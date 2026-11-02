@@ -535,6 +535,18 @@ shirudo-target: $(MAIN_OBJ) $(VERSION_OBJ) $(LIBBPF_A) \
 	$(Q)sh .github/scripts/check-static-target.sh $@ || \
 	    { rm -f $@; exit 1; }
 
+# The host/bootstrap ELF stays independently usable and inventoried. Resolve
+# its trusted host closure, then link the same target objects with fixed runtime
+# paths; never mutate a signed/inventoried binary after packaging.
+shirudo-runtime: shirudo-target tools/gen-image/shirudo-runtime-elf
+	@printf '  LD      $@ (authenticated static runtime entry)\n'
+	$(Q)$(LD) $(CFLAGS) $(TARGET_TLS_CFLAGS) $(HARDEN_STATIC_PIE_LDFLAGS) $(LDFLAGS) \
+	    -static-pie -static-libgcc -o $@ \
+	    $(MAIN_OBJ) $(VERSION_OBJ) \
+	    $(RUST_LIB) $(STATIC_LIBS) $(TARGET_TLS_STATIC_LINK_LIBS) \
+	    $(TARGET_STATIC_RUNTIME_LINK_LIBS) $(RUST_LDLIBS)
+	$(Q)sh .github/scripts/check-static-target.sh $@
+
 # shirudo-build uses a Rust main() and embeds its BPF template in Rust.
 tools/shirudo-build/shirudo-build: $(BUILD_MAIN_OBJ) $(VERSION_OBJ) \
                                    $(LIBBPF_A) $(RUST_LIB)
@@ -633,7 +645,7 @@ install-common:
 # Target machines additionally get the reboot-persistence, periodic map
 # export, and status keepalive units. They are deliberately NOT in
 # install-operator.
-install-target: shirudo-target install-common systemd/shirudo.service \
+install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.service \
 		systemd/shirudo-initrd.service \
 		systemd/shirudo-map-export.service \
 		systemd/shirudo-map-export.timer \
@@ -648,6 +660,9 @@ install-target: shirudo-target install-common systemd/shirudo.service \
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo (static PIE)\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
 	$(Q)install -m 0755 shirudo-target $(DESTDIR)$(bindir)/shirudo
+	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime (runtime entry)\n'
+	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
+	$(Q)install -m 0755 shirudo-runtime $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-gen-initrd\n'
 	$(Q)install -m 0755 tools/gen-initrd/shirudo-gen-initrd \
 	    $(DESTDIR)$(bindir)/shirudo-gen-initrd
@@ -684,7 +699,7 @@ install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HE
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo/gen-image
-	$(Q)install -m 0755 tools/gen-image/shirudo-gen-* \
+	$(Q)install -m 0755 tools/gen-image/shirudo-gen-* tools/gen-image/shirudo-runtime-elf \
 	    $(DESTDIR)$(libexecdir)/shirudo/gen-image/
 	$(Q)install -m 0644 tools/gen-image/common.sh \
 	    tools/gen-image/runtime-service*.conf.in \
@@ -754,6 +769,7 @@ build/verity-tests/shirudo-policy-probe: \
 
 
 ifeq ($(PROFILE),target)
+VERITY_RUNTIME_DEPS := shirudo-target tools/gen-image/shirudo-runtime-elf
 # The helpers that link libbpf take its libelf, static with the zstd it
 # takes, which the target itself links neither of; the zlib it takes
 # too comes after.
@@ -765,7 +781,7 @@ VERITY_TEST_LIBS := $(DYNAMIC_LIBS)
 endif
 
 build/verity-tests/shirudo-image-fault: $(MAIN_OBJ) $(VERSION_OBJ) \
-		$(LIBBPF_A) $(RUST_HELPER_LIB)
+		$(LIBBPF_A) $(RUST_HELPER_LIB) | $(VERITY_RUNTIME_DEPS)
 	@printf '  LD      $@\n'
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) \
@@ -1288,7 +1304,7 @@ replay-targets: $(REPLAY_TARGETS)
 # ----- clean ------------------------------------------------------
 
 clean:
-	$(Q)rm -f shirudo shirudo-target tools/shirudo-build/shirudo-build \
+	$(Q)rm -f shirudo shirudo-target shirudo-runtime tools/shirudo-build/shirudo-build \
 	          tools/quote-check/shirudo-quote-check $(TEST_HELPERS) \
 	          $(PARITY_ORACLES)
 	$(Q)rm -f $(MAIN_OBJ) $(BUILD_MAIN_OBJ) \

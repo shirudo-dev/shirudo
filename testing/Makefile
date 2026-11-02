@@ -107,7 +107,7 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 	$(ROOT)/testing/helper/main.rs.in $(ROOT)/testing/helper/test-preload.rs \
 	$(ROOT)/testing/helper/version.rs \
 	$(ROOT)/testing/vm/bundle-images.sh $(ROOT)/testing/vm/image-fixtures.sh \
-	$(ROOT)/tools/gen-image/shirudo-gen-* $(ROOT)/tools/gen-image/*.sh \
+	$(ROOT)/tools/gen-image/shirudo-runtime-elf $(ROOT)/tools/gen-image/shirudo-gen-* $(ROOT)/tools/gen-image/*.sh \
 	$(ROOT)/tools/gen-image/*.in \
 	$(ROOT)/testing/vm/files/* \
 	$(ROOT)/testing/end2end/*.c $(ROOT)/completion/* $(ROOT)/systemd/*.in \
