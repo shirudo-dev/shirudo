@@ -66,6 +66,7 @@ pub(crate) mod otel;
 pub(crate) mod paths;
 pub(crate) mod preflight;
 pub(crate) mod report;
+pub(crate) mod runtime_entry;
 pub(crate) mod seal;
 pub(crate) mod serializer;
 pub(crate) mod similar;

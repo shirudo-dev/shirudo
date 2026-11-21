@@ -34,6 +34,8 @@ pub(crate) const BPF_ANY: u64 = 0;
 const F_DUPFD_CLOEXEC: c_int = 1030;
 /// BPF_F_PATH_FD for a pin name relative to path_fd.
 const BPF_F_PATH_FD: u32 = 1 << 14;
+/// BPF_F_RDONLY: a descriptor that may read the object, not write it.
+pub(crate) const BPF_F_RDONLY: u32 = 1 << 3;
 
 /// `union bpf_attr`, filled by hand.
 #[repr(C, align(8))]
@@ -164,6 +166,22 @@ pub(crate) fn obj_get(path: &CStr) -> Result<OwnedFd, c_int> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// The BPF object pinned at `path`, opened with the BPF_F_* `flags` of
+/// `file_flags`, BPF_F_RDONLY for one, or -errno.
+pub(crate) fn obj_get_flags(path: &CStr, flags: u32) -> Result<OwnedFd, c_int> {
+    let fd = good_fd(
+        Attr::new()
+            .ptr(0, path.as_ptr())
+            .u32(12, flags)
+            .run(BPF_OBJ_GET),
+    );
+    if fd < 0 {
+        return Err(fd);
+    }
+    // SAFETY: the descriptor the kernel just made, owned here alone.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// The BPF object pinned at `name` relative to `dir`.
 pub(crate) fn obj_get_at(dir: BorrowedFd<'_>, name: &CStr) -> Result<OwnedFd, c_int> {
     let dirfd = u32::try_from(dir.as_raw_fd()).map_err(|_| -EINVAL)?;
@@ -198,9 +216,14 @@ pub(crate) fn bpf_prog_get_fd_by_id(id: u32) -> c_int {
     good_fd(Attr::new().u32(0, id).run(BPF_PROG_GET_FD_BY_ID))
 }
 
-/// Map `id`, opened.
-pub(crate) fn bpf_map_get_fd_by_id(id: u32) -> c_int {
-    good_fd(Attr::new().u32(0, id).run(BPF_MAP_GET_FD_BY_ID))
+/// Map `id`, opened with the BPF_F_* `flags` of `open_flags`.
+pub(crate) fn bpf_map_get_fd_by_id(id: u32, flags: u32) -> c_int {
+    good_fd(
+        Attr::new()
+            .u32(0, id)
+            .u32(8, flags)
+            .run(BPF_MAP_GET_FD_BY_ID),
+    )
 }
 
 /// BTF object `id`, opened.

@@ -18,8 +18,8 @@ use crate::sys::libc::{SYS_PIDFD_OPEN, errno, syscall};
 use crate::text::cstr;
 use crate::util::bpf_info::{Info, LINK_INFO_SIZE, MAP_INFO_SIZE, PROG_INFO_SIZE};
 use crate::util::bpf_sys::{
-    self, bpf_btf_get_fd_by_id, bpf_map_get_fd_by_id, bpf_map_lookup_elem, bpf_map_update_elem,
-    bpf_prog_get_fd_by_id,
+    self, BPF_F_RDONLY, bpf_btf_get_fd_by_id, bpf_map_get_fd_by_id, bpf_map_lookup_elem,
+    bpf_map_update_elem, bpf_prog_get_fd_by_id,
 };
 use crate::util::identity;
 use crate::util::kernel_btf;
@@ -60,7 +60,8 @@ pub(crate) const GUARD_DEVICES: usize = 2;
 pub(crate) const GUARD_ROOTS: usize = 3;
 pub(crate) const GUARD_TAMPER: usize = 4;
 pub(crate) const GUARD_INTEGRITY: usize = 7;
-pub(crate) const GUARD_MAP_COUNT: usize = 9;
+pub(crate) const GUARD_RUNTIME_ENTRY: usize = 9;
+pub(crate) const GUARD_MAP_COUNT: usize = 10;
 
 const fn guard_map(def: MapDef, pin: &'static CStr) -> GuardMap {
     GuardMap { def, pin }
@@ -341,6 +342,7 @@ pub(crate) static GUARD_MAPS: [GuardMap; GUARD_MAP_COUNT] = [
         def::SHIRUDO_UNLINK_GRANT,
         c"/run/shirudo/bpffs/unlink_grant",
     ),
+    guard_map(def::SHIRUDO_RT_ENT, c"/run/shirudo/bpffs/runtime_entry_v1"),
 ];
 
 /// The map and task descriptor kept open while a config root is staged.
@@ -536,7 +538,9 @@ fn opened_fd(fd: c_int) -> Result<OwnedFd, c_int> {
 fn guard_map_ids() -> Result<[u32; GUARD_MAP_COUNT], c_int> {
     let mut ids = [0u32; GUARD_MAP_COUNT];
     for (id, expected) in ids.iter_mut().zip(&GUARD_MAPS) {
-        let fd = bpf_sys::obj_get(expected.pin)?;
+        // Read-only: only the bootstrap may open the runtime entry map
+        // writable.
+        let fd = bpf_sys::obj_get_flags(expected.pin, BPF_F_RDONLY)?;
         let checked = guard_map_check(fd.as_fd(), expected);
         match checked {
             Ok(found) => *id = found,
@@ -561,7 +565,7 @@ fn guard_map_ids() -> Result<[u32; GUARD_MAP_COUNT], c_int> {
 /// the one pinned: 0, -EPROTO, or -errno.
 fn guard_program_maps(map_ids: &[u32], expected: &[u32; GUARD_MAP_COUNT]) -> c_int {
     for &id in map_ids {
-        let fd = match opened_fd(bpf_map_get_fd_by_id(id)) {
+        let fd = match opened_fd(bpf_map_get_fd_by_id(id, BPF_F_RDONLY)) {
             Ok(fd) => fd,
             Err(e) => return e,
         };

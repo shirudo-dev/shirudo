@@ -42,6 +42,7 @@ mod policy_exec;
 mod policy_probe;
 mod register;
 mod register_cli;
+mod runtime_entry;
 mod seal;
 mod seal_output;
 mod signed_load;

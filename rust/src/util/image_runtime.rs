@@ -56,6 +56,7 @@ use crate::util::io::{self, kernel_dev, read_whole};
 use crate::util::json::JsonEmit;
 use crate::util::keyring;
 use crate::util::keys::{TrustedCert, TrustedSet, members, read_der_fd};
+use crate::util::runtime_entry;
 use crate::util::seal;
 use crate::util::tpm::Tpm;
 
@@ -438,7 +439,10 @@ fn load_runtime_config(s: &mut State, trusted_boot: bool) -> c_int {
         Err(err) => return err,
     };
     if !trusted_boot {
-        let ret = device_observed(dev, Some(&s.bootstrap.runtime_root), DEVICE_RUNTIME);
+        let mut ret = device_observed(dev, Some(&s.bootstrap.runtime_root), DEVICE_RUNTIME);
+        if ret == 0 {
+            ret = runtime_entry::check(RUNTIME_DIR).err().unwrap_or(0);
+        }
         if ret != 0 {
             return ret;
         }
@@ -526,6 +530,11 @@ fn mount_runtime(s: &mut State, trusted_boot: bool) -> c_int {
         if ret == 0 {
             step = "mount runtime image";
             ret = dm_verity::mount_at(&device, RUNTIME_DIR, true);
+        }
+        if ret == 0 && !trusted_boot {
+            ret = runtime_entry::bind(RUNTIME_DIR, device.device)
+                .err()
+                .unwrap_or(0);
         }
     }
     if ret != 0 && created {
@@ -1324,6 +1333,9 @@ fn config_mount_check(s: &State, record: &ConfigUpdateRecord) -> c_int {
 /// Completes the boot's activation once the config it selected is the
 /// one mounted.
 pub(crate) fn boot_complete() -> c_int {
+    if let Err(err) = runtime_entry::check(RUNTIME_DIR) {
+        return err;
+    }
     let ret = match with_journal(|j| j.read_state()) {
         Ok(record) => with_state(|s| config_mount_check(s, &record)),
         Err(err) => err,

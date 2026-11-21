@@ -28,9 +28,9 @@ use crate::util::bpf_sys::bpf_map_freeze;
 use crate::util::identity;
 use crate::util::image_guards::{
     GATE_GUARDS, GATE_HOOK_COUNT, GUARD_BPF, GUARD_BPF_MAP, GUARD_BPF_PROG, GUARD_KEY_PERMISSION,
-    GUARD_MAPS, GUARD_PROG_LOAD, GUARD_REMOVEXATTR, GUARD_ROOTS, GUARD_SETXATTR, GUARD_TASKS,
-    GUARD_TPM_COMMAND, GUARD_UNLINK, IMAGE_OBSERVER_GUARDS, IMAGE_SEAL_GUARDS, ImageGuard,
-    MOUNT_GUARDS, OBSERVER_GUARDS, SEAL_GUARDS,
+    GUARD_MAPS, GUARD_PROG_LOAD, GUARD_REMOVEXATTR, GUARD_ROOTS, GUARD_RUNTIME_ENTRY,
+    GUARD_SETXATTR, GUARD_TASKS, GUARD_TPM_COMMAND, GUARD_UNLINK, IMAGE_OBSERVER_GUARDS,
+    IMAGE_SEAL_GUARDS, ImageGuard, MOUNT_GUARDS, OBSERVER_GUARDS, SEAL_GUARDS,
 };
 use crate::util::image_runtime;
 use crate::util::io::kernel_dev;
@@ -46,7 +46,7 @@ const TAMPER_PIN: &CStr = c"/run/shirudo/bpffs/tamper";
 const INTEGRITY_PIN: &CStr = c"/run/shirudo/bpffs/integrity";
 const TPM_COMMAND_LINK_PIN: &CStr = c"/run/shirudo/bpffs/bpf2_tpm_command_link";
 /// What a failed run removes besides its links: every map it pinned.
-const MAP_PINS: [&CStr; 9] = [
+const MAP_PINS: [&CStr; 10] = [
     IDENTITY_PIN,
     TAMPER_PIN,
     INTEGRITY_PIN,
@@ -56,6 +56,7 @@ const MAP_PINS: [&CStr; 9] = [
     c"/run/shirudo/bpffs/socket_policy",
     c"/run/shirudo/bpffs/devices",
     c"/run/shirudo/bpffs/config_roots",
+    c"/run/shirudo/bpffs/runtime_entry_v1",
 ];
 /// `IDENTITY_KEYS_MAX`: the keys the identity map records.
 const IDENTITY_KEYS_MAX: usize = 16;
@@ -196,8 +197,9 @@ fn record_ek_name(id: &mut Identity) -> c_int {
 }
 
 /// Seeds the bootstrap task's authority, freezes the shared state but
-/// the expected config roots, which change with each mapping, and pins
-/// it.
+/// the expected config roots, which change with each mapping, and the
+/// runtime entry, which the bootstrap freezes once it binds the runtime,
+/// and pins it.
 fn freeze_task_maps(obj: &Skeleton) -> c_int {
     let authority = TaskAuthority {
         trusted: TASK_BOOTSTRAP,
@@ -215,7 +217,7 @@ fn freeze_task_maps(obj: &Skeleton) -> c_int {
         maps.try_for_each(|(i, m)| {
             let fd = obj.map_fd(m.def.index);
             // Expected roots change for each mapping.
-            let err = if i == GUARD_ROOTS {
+            let err = if i == GUARD_ROOTS || i == GUARD_RUNTIME_ENTRY {
                 0
             } else {
                 bpf_map_freeze(fd)
@@ -328,6 +330,7 @@ impl Attached {
             shirudo_task_policy: &m.shirudo_task_policy,
             shirudo_sock_policy: &m.shirudo_sock_policy,
             shirudo_unlink_grant: &m.shirudo_unlink_grant,
+            shirudo_rt_ent: &m.shirudo_rt_ent,
         };
         let obj = match seal::load(&shared) {
             Ok(obj) => obj,
