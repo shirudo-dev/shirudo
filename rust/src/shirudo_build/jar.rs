@@ -182,6 +182,9 @@ pub(super) fn premain_class(jar: &[u8]) -> Result<(), c_int> {
     }
 }
 
+#[cfg(shirudo_fuzz)]
+mod fuzz;
+
 #[cfg(test)]
 mod tests {
     use super::*;
