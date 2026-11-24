@@ -17,6 +17,78 @@ runs every proof after a push to main but the CBMC proofs
 memory than CI gives a proof: only a run a developer starts checks
 those.
 
+Clight refinements
+------------------
+
+These optional proofs relate the x86-64 Clight exports to the existing
+Lean models for valid inputs under the memory and external-call
+hypotheses in their theorem statements. :doc:`proofs` describes the
+export and runner.
+
+.. list-table::
+   :header-rows: 1
+
+   * - C functions
+     - Lean model
+   * - ``hex_encode()``
+     - ``Hex.encode``
+   * - ``hex_decode()``, ``hex_nibble()``
+     - ``Hex.decode``, ``Hex.nibble``, with the string length and saturating
+       multiplication contracts and separate input and output blocks.
+       A digit error can leave a written prefix.
+   * - ``hex_decode_max()``
+     - ``Hex.decodeMax``, with the string length and saturating arithmetic
+       contracts. The wrapper calls the proved decoder and stores the
+       length on success. Failure leaves the length unchanged.
+   * - ``utf8_width()``
+     - ``JsonString.width``
+   * - ``upatch_name_valid()``
+     - ``Events.nameValid``
+   * - ``upatch_bpffs_name()``, ``upatch_name_from_bpffs()``
+     - ``PinName.bpffsName``, ``PinName.nameFromBpffs``
+   * - ``bpm_archive_rel_ok()``, ``package_member_name_ok()``
+     - ``ArchivePath.relOk``, ``ArchivePath.memberNameOk``
+   * - ``kernel_release_prefix_matches()``
+     - ``TreeOverlap.prefixMatches``
+   * - ``measured_event()``, ``measured_holds()``
+     - ``Measured.measuredEvent``, ``Measured.measuredHolds``
+   * - ``parse_base()``, ``parse_u64()``, ``parse_x64()``
+     - ``Number.parse`` for bases 10 and 16, with the overflow shim
+   * - ``bpm_semver_compare()``
+     - ``SemVer.compareStrings`` when at least one version is invalid,
+       under the parser and ``strcmp()`` contracts. After two successful
+       parses, ``SemVer.semverCompare`` under the parsed field layout and
+       the ``prerelease_compare()`` contract for two nonempty spans.
+   * - ``parse_string()``
+     - ``JsonString.readString``
+   * - ``chain_history_step()``
+     - ``Events.historyStep``
+   * - ``chain_upatch_event()``
+     - ``Events.upatchBytes`` under the hash contract
+   * - ``eventlog_upatch_record()``
+     - ``EventlogRecord.upatchRecordName`` for BPF and Java loads and
+       unloads, and NULL for an unknown type, in the initialized table
+   * - ``eventlog_upatch_record_parse()``
+     - ``EventlogRecord.upatchRecordClass`` for a C string, under the
+       ``strcmp()`` contract and the table and output memory layout.
+       A recognized name writes the kind and direction. An unrecognized
+       name leaves memory unchanged.
+   * - ``upatch_member_valid()``
+     - ``EventlogRecord.memberValid`` for valid C strings under the
+       ``upatch_name_valid()`` and ``hex_decode()`` contracts
+   * - ``chain_fold()``
+     - ``Events.fold`` under the copy and hash contracts
+   * - ``chain_upatch_tag()``
+     - ``Events.tagUpatch``, ``Events.tagUnload``, ``Events.tagJava``,
+       ``Events.tagJavaUnload``, or NULL for an unknown type
+   * - ``on_record()`` capacity guard
+     - The ``AttestReplay.step`` rejection at the record limit, under the
+       count field and stack hypotheses
+   * - ``verify_epoch()``
+     - The epoch and reset-count predicates in ``AttestReplay.Passes``.
+       The certified reset count is checked only when certification
+       succeeds. The fixed-signature reporters are external contracts.
+
 CBMC proofs
 -----------
 
@@ -1336,9 +1408,10 @@ the model follows the C.
        ``upatches_line()`` of :src:`util/eventlog.c` on the records
        :src:`builtin-upatch.c`, :src:`builtin-init.c`,
        :src:`builtin-keys.c` and :src:`builtin-bpm.c` write
-     - ``read_upatch``, ``read_init``, ``read_key``, ``read_tree``: every
+     - ``read_upatch_kind``, ``read_init``, ``read_key``, ``read_tree``: every
        record the writers give reads back as exactly the events
-       ``Shirudo.Measured`` folds, whatever its other fields hold;
+       ``Shirudo.Measured`` folds, whatever its other fields hold. This
+       covers BPF and Java load and unload records.
        ``load_from_fields``, ``unload_from_fields``, ``init_from_type``:
        from any line, a load or an unload comes only from that line's
        ``type`` and ``upatch`` member, or from an entry of an init
@@ -1350,7 +1423,7 @@ the model follows the C.
        ``upatch_name_valid()`` accepts and 64 hex digits from the
        writers; the limits on a key's, a string's and a line's length,
        on depth and on the number of keys, which only refuse more, are
-       left out
+       left out.
      - Review; the ``eventlog`` unit suite reads a line whose set entry
        names no upatch
    * - ``Shirudo.AttestReplay``, ``on_record()``, ``verify_epoch()``,
@@ -1369,7 +1442,8 @@ the model follows the C.
        ``attest verify`` computes when given ``--cert``; SHA-256 as
        ``Shirudo.Events`` takes it for ``verify_history``
      - CBMC, ``attest-replay-model``, for ``on_record()`` up to three
-       records; the checks after it by review
+       records; Clight, ``verify_epoch()`` under the reporting
+       contracts; review for the remaining checks
    * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
        :src:`util/bpm_package.c`
      - ``compareStrings_refl``, ``compareStrings_swap``,

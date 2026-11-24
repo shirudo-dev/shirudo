@@ -33,8 +33,9 @@ record's other fields hold. For every line at all, `load_from_fields` and
 `unload_from_fields` show that a load or an unload comes only from the
 fields that name it: the `type` and the `upatch` member's `name` and
 `payload_sha256` of that line, or an entry of an init record's `set`,
-each a name and a payload `upatch_member_valid()` accepts; and
-`init_from_type` that an init event comes only from a `type` of `init`.
+each a name and a payload `upatch_member_valid()` accepts. The
+same field requirements apply to Java loads and unloads.
+`init_from_type` shows that an init event comes only from a `type` of `init`.
 -/
 
 namespace Shirudo.EventlogRecord
@@ -60,6 +61,48 @@ def kPayload : Str := Events.ascii "payload_sha256"
 def tInit : Str := Events.ascii "init"
 def tLoad : Str := Events.ascii "upatch_load"
 def tUnload : Str := Events.ascii "upatch_unload"
+
+def tJavaLoad : Str := Events.ascii "java_load"
+def tJavaUnload : Str := Events.ascii "java_unload"
+
+def LoadType (type : Str) : Prop := type = tLoad ∨ type = tJavaLoad
+def UnloadType (type : Str) : Prop := type = tUnload ∨ type = tJavaUnload
+
+instance (type : Str) : Decidable (LoadType type) :=
+  inferInstanceAs (Decidable (type = tLoad ∨ type = tJavaLoad))
+
+instance (type : Str) : Decidable (UnloadType type) :=
+  inferInstanceAs (Decidable (type = tUnload ∨ type = tJavaUnload))
+
+/-- The first output of `eventlog_upatch_record_parse()`. -/
+inductive UpatchKind where
+  | bpf
+  | java
+  deriving DecidableEq
+
+/-- Type and load direction returned by `eventlog_upatch_record_parse()`. -/
+def upatchRecordClass (type : Str) : Option (UpatchKind × Bool) :=
+  if type = tLoad then some (.bpf, true)
+  else if type = tUnload then some (.bpf, false)
+  else if type = tJavaLoad then some (.java, true)
+  else if type = tJavaUnload then some (.java, false)
+  else none
+
+theorem upatchRecordClass_direction (type : Str) :
+    (upatchRecordClass type).map Prod.snd =
+      if LoadType type then some true else if UnloadType type then some false else none := by
+  by_cases hl : type = tLoad
+  · simp [hl, upatchRecordClass, LoadType]
+  by_cases hu : type = tUnload
+  · simp [hu, upatchRecordClass, LoadType, UnloadType, show tUnload ≠ tLoad by decide,
+      show tUnload ≠ tJavaLoad by decide]
+  by_cases hjl : type = tJavaLoad
+  · simp [hjl, upatchRecordClass, LoadType, show tJavaLoad ≠ tLoad by decide,
+      show tJavaLoad ≠ tUnload by decide]
+  by_cases hju : type = tJavaUnload
+  · simp [hju, upatchRecordClass, LoadType, UnloadType, show tJavaUnload ≠ tLoad by decide,
+      show tJavaUnload ≠ tUnload by decide, show tJavaUnload ≠ tJavaLoad by decide]
+  · simp [hl, hu, hjl, hju, upatchRecordClass, LoadType, UnloadType]
 
 /-- What `parse_string()` writes into a buffer of `cap` bytes: a string
 without a NUL, which the parser never decodes, and room for its own. -/
@@ -176,9 +219,9 @@ def upatchesLine (isInit : Bool) : JVal → Option (List Measured.Event)
     | none => none
     | some t =>
       if isInit then some (.init :: t.loads.map fun p => .load p.1 p.2)
-      else if t.type = tLoad || t.type = tUnload then
+      else if LoadType t.type ∨ UnloadType t.type then
         if t.upatchSeen && memberValid t.name t.payload then
-          some [if t.type = tLoad then .load t.name t.payload
+          some [if LoadType t.type then .load t.name t.payload
             else .unload t.name t.payload]
         else none
       else some []
@@ -230,12 +273,24 @@ def reasonMembers : Option Str → List (Str × JVal)
   | some r => [(Events.ascii "reason", .str r)]
   | none => []
 
+/-- The record name written for a BPF or Java load or unload. -/
+def upatchRecordName (kind : UpatchKind) (load : Bool) : Str :=
+  match kind with
+  | .bpf => if load then tLoad else tUnload
+  | .java => if load then tJavaLoad else tJavaUnload
+
 /-- `format_upatch_event()` of builtin-upatch.c. -/
-def upatchRecord (load : Bool) (name payload digest ts bootId : Str)
+def upatchRecordOfKind (kind : UpatchKind) (load : Bool) (name payload digest ts bootId : Str)
     (reason : Option Str) : JVal :=
-  .obj (openMembers (if load then tLoad else tUnload) digest ts bootId ++
+  .obj (openMembers (upatchRecordName kind load) digest ts bootId ++
     ((kUpatch, .obj [(kName, .str name), (kPayload, .str payload)]) ::
       reasonMembers reason))
+
+def upatchRecord := upatchRecordOfKind .bpf
+
+theorem upatchRecordClass_name (kind : UpatchKind) (load : Bool) :
+    upatchRecordClass (upatchRecordName kind load) = some (kind, load) := by
+  cases kind <;> cases load <;> decide
 
 /-- `append_init_event()` of builtin-init.c: the restored set and the
 register's binding. -/
@@ -462,25 +517,23 @@ theorem upatch_walkSkips (name payload : Str) (reason : Option Str) :
 
 /-- A load or an unload record reads back as its event, whatever its
 digest, time, boot ID and reason. -/
-theorem read_upatch (load : Bool) (name payload digest ts bootId : Str)
+theorem read_upatch_kind (kind : UpatchKind) (load : Bool) (name payload digest ts bootId : Str)
     (reason : Option Str) (hw : Written name payload)
     (hb : fits bootId 64 = true) :
-    readLine (upatchRecord load name payload digest ts bootId reason) =
+    readLine (upatchRecordOfKind kind load name payload digest ts bootId reason) =
       some [if load then .load name payload else .unload name payload] := by
   have hname := fits_name hw.1
   have hpay := fits_payload hw.2.1 hw.2.2
   have hmv := written_valid hw
-  have hty : fits (if load then tLoad else tUnload) 32 = true := by
-    cases load
-    · exact tUnload_fits
-    · exact tLoad_fits
-  have hwalk := walk_open (if load then tLoad else tUnload) digest ts bootId
+  let type := upatchRecordName kind load
+  have hty : fits type 32 = true := by cases kind <;> cases load <;> decide
+  have hwalk := walk_open type digest ts bootId
     _ hty hb (upatch_walkSkips name payload reason)
   have hentry := entry_pair [] [] name payload hname hpay
-  have htop : (openMembers (if load then tLoad else tUnload) digest ts bootId ++
+  have htop : (openMembers type digest ts bootId ++
       ((kUpatch, JVal.obj [(kName, .str name), (kPayload, .str payload)]) ::
         reasonMembers reason)).foldlM (topMember false) {} =
-      some { type := if load then tLoad else tUnload
+      some { type := type
              namedType := true
              name := name
              payload := payload
@@ -490,11 +543,13 @@ theorem read_upatch (load : Bool) (name payload digest ts bootId : Str)
       Option.bind_some, List.foldlM_cons,
       top_upatch_step _ _ _ _ rfl hentry, Option.bind_eq_bind,
       Option.bind_some, top_skip _ _ _ (reason_skips reason)]
-  have hni : decide ((if load then tLoad else tUnload) = tInit) = false := by
-    cases load
-    · simpa using tUnload_ne_init
-    · simpa using tLoad_ne_init
-  unfold readLine upatchRecord
+  have hni : decide (type = tInit) = false := by
+    cases kind <;> cases load <;> decide
+  have hknown : LoadType type ∨ UnloadType type := by
+    cases kind <;> cases load <;> decide
+  have hload : decide (LoadType type) = load := by
+    cases kind <;> cases load <;> decide
+  unfold readLine upatchRecordOfKind
   dsimp only
   rw [hwalk]
   dsimp only
@@ -502,9 +557,19 @@ theorem read_upatch (load : Bool) (name payload digest ts bootId : Str)
   unfold upatchesLine
   dsimp only
   rw [htop]
+  simp only [hknown, ite_true, hmv, Bool.and_self]
   cases load
-  · simp [hmv, tUnload_ne_load]
-  · simp [hmv]
+  · have h : ¬LoadType type := of_decide_eq_false hload
+    simp [h]
+  · have h : LoadType type := of_decide_eq_true hload
+    simp [h]
+
+theorem read_upatch (load : Bool) (name payload digest ts bootId : Str)
+    (reason : Option Str) (hw : Written name payload)
+    (hb : fits bootId 64 = true) :
+    readLine (upatchRecord load name payload digest ts bootId reason) =
+      some [if load then .load name payload else .unload name payload] :=
+  read_upatch_kind .bpf load name payload digest ts bootId reason hw hb
 
 /-- The entries of a written set: each taken, the buffers cleared. -/
 theorem set_fold (set : List (Str × Str)) (hset : ∀ q ∈ set, Written q.1 q.2)
@@ -655,7 +720,7 @@ theorem read_init (set : List (Str × Str)) (digest ts bootId : Str)
 upatch event, whatever members follow its first ones. -/
 theorem read_other (type digest ts bootId : Str) (rest : List (Str × JVal))
     (ht : fits type 32 = true) (hb : fits bootId 64 = true)
-    (hi : type ≠ tInit) (hl : type ≠ tLoad) (hu : type ≠ tUnload)
+    (hi : type ≠ tInit) (hl : ¬LoadType type) (hu : ¬UnloadType type)
     (hr : (rest.map Prod.fst).all Skips = true) :
     readLine (.obj (openMembers type digest ts bootId ++ rest)) = some [] := by
   have hwalk := walk_open type digest ts bootId rest ht hb
@@ -893,9 +958,9 @@ theorem readLine_obj {ms : List (Str × JVal)} {evs : List Measured.Event}
     ∃ w t, ms.foldlM walkMember {} = some w ∧
       ms.foldlM (topMember (decide (w.type = tInit))) {} = some t ∧
       (w.type = tInit → evs = .init :: t.loads.map fun q => .load q.1 q.2) ∧
-      (w.type ≠ tInit → (t.type = tLoad ∨ t.type = tUnload) ∧
+      (w.type ≠ tInit → (LoadType t.type ∨ UnloadType t.type) ∧
         t.upatchSeen = true ∧ memberValid t.name t.payload = true ∧
-        evs = [if t.type = tLoad then .load t.name t.payload
+        evs = [if LoadType t.type then .load t.name t.payload
           else .unload t.name t.payload] ∨ evs = []) := by
   cases hw : ms.foldlM walkMember {} with
   | none => simp [readLine, hw] at h
@@ -919,28 +984,19 @@ theorem readLine_obj {ms : List (Str × JVal)} {evs : List Measured.Event}
         refine ⟨w, t, rfl, by rw [hd]; exact ht, fun h' => absurd h' hi, ?_⟩
         intro _
         simp only [upatchesLine, ht, Bool.false_eq_true, ite_false] at h
-        by_cases hlu : t.type = tLoad ∨ t.type = tUnload
-        · have hlu' : (decide (t.type = tLoad) || decide (t.type = tUnload)) =
-              true := by
-            rcases hlu with h1 | h1 <;> simp [h1]
-          simp only [hlu', ite_true] at h
+        by_cases hlu : LoadType t.type ∨ UnloadType t.type
+        · rw [ite_eq_left hlu] at h
           by_cases hok : t.upatchSeen = true ∧ memberValid t.name t.payload = true
           · left
-            have hok' : (t.upatchSeen && memberValid t.name t.payload) = true := by
-              simp [hok.1, hok.2]
-            simp only [hok', ite_true, Option.some.injEq] at h
+            simp [hok.1, hok.2] at h
             exact ⟨hlu, hok.1, hok.2, h.symm⟩
           · have hok' : (t.upatchSeen && memberValid t.name t.payload) = false := by
               cases h1 : t.upatchSeen <;> cases h2 : memberValid t.name t.payload <;>
                 simp_all
             simp [hok'] at h
         · right
-          have hlu' : (decide (t.type = tLoad) || decide (t.type = tUnload)) =
-              false := by
-            simp only [not_or] at hlu
-            simp [hlu.1, hlu.2]
-          simp only [hlu', Bool.false_eq_true, ite_false, Option.some.injEq] at h
-          exact h.symm
+          simp [hlu] at h
+          exact h
 
 theorem tLoad_ne_unload : tLoad ≠ tUnload := by decide
 
@@ -961,14 +1017,14 @@ theorem upatch_fields {ms : List (Str × JVal)} {isInit : Bool} {t : Top}
   · exact ⟨ums, hu, hn.resolve_left hne, hp.resolve_left hpe⟩
 
 /-- A load comes only from the line's own fields: its `type` of
-`upatch_load` and its `upatch` member's `name` and `payload_sha256`, or,
+`upatch_load` or `java_load` and its `upatch` member's `name` and `payload_sha256`, or,
 in an init record, an entry of its `set` that names both itself; either
 way a name and a payload `upatch_member_valid()` accepts. -/
 theorem load_from_fields {v : JVal} {evs : List Measured.Event}
     (h : readLine v = some evs) {n p : Str}
     (he : Measured.Event.load n p ∈ evs) :
     memberValid n p = true ∧ ∃ ms, v = .obj ms ∧
-      (UpatchFields ms tLoad n p ∨
+      ((∃ ty, LoadType ty ∧ UpatchFields ms ty n p) ∨
         ((kType, .str tInit) ∈ ms ∧ SetEntry ms n p)) := by
   cases v with
   | obj ms =>
@@ -984,28 +1040,30 @@ theorem load_from_fields {v : JVal} {evs : List Measured.Event}
       have htype := walk_type hw
       rw [hwi] at htype
       exact ⟨hmv, ms, rfl, Or.inr ⟨str_mem_of_type (by decide) htype, hset⟩⟩
-    · rcases hother hwi with ⟨hlu, -, hmv, hevs⟩ | hevs
+    · rcases hother hwi with ⟨-, -, hmv, hevs⟩ | hevs
       · rw [hevs] at he
-        by_cases hl : t.type = tLoad
+        by_cases hl : LoadType t.type
         · simp only [hl, ite_true, List.mem_singleton,
             Measured.Event.load.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hmv, ms, rfl, Or.inl ⟨?_, upatch_fields hi hmv⟩⟩
-          have := hi.type
-          rw [hl] at this
-          exact str_mem_of_type (by decide) this
+          have hne : t.type ≠ [] := by
+            rcases hl with h | h
+            · rw [h]; decide
+            · rw [h]; decide
+          exact ⟨hmv, ms, rfl, Or.inl ⟨t.type, hl, str_mem_of_type hne hi.type,
+            upatch_fields hi hmv⟩⟩
         · simp [hl] at he
       · rw [hevs] at he
         cases he
   | _ => simp [readLine] at h
 
-/-- An unload comes only from the line's own `type` of `upatch_unload` and
-its `upatch` member's `name` and `payload_sha256`, a name and a payload
+/-- An unload comes only from the line's own `type` of `upatch_unload` or
+`java_unload` and its `upatch` member's `name` and `payload_sha256`, a name and a payload
 `upatch_member_valid()` accepts. -/
 theorem unload_from_fields {v : JVal} {evs : List Measured.Event}
     (h : readLine v = some evs) {n p : Str}
     (he : Measured.Event.unload n p ∈ evs) :
-    memberValid n p = true ∧ ∃ ms, v = .obj ms ∧ UpatchFields ms tUnload n p := by
+    memberValid n p = true ∧ ∃ ms ty, v = .obj ms ∧ UnloadType ty ∧ UpatchFields ms ty n p := by
   cases v with
   | obj ms =>
     obtain ⟨w, t, hw, ht, hinit, hother⟩ := readLine_obj h
@@ -1015,16 +1073,17 @@ theorem unload_from_fields {v : JVal} {evs : List Measured.Event}
       simp at he
     · rcases hother hwi with ⟨hlu, -, hmv, hevs⟩ | hevs
       · rw [hevs] at he
-        by_cases hl : t.type = tLoad
+        by_cases hl : LoadType t.type
         · simp [hl] at he
-        · have hu : t.type = tUnload := hlu.resolve_left hl
+        · have hu : UnloadType t.type := hlu.resolve_left hl
           simp only [hl, ite_false, List.mem_singleton,
             Measured.Event.unload.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hmv, ms, rfl, ?_, upatch_fields hi hmv⟩
-          have := hi.type
-          rw [hu] at this
-          exact str_mem_of_type (by decide) this
+          have hne : t.type ≠ [] := by
+            rcases hu with h | h
+            · rw [h]; decide
+            · rw [h]; decide
+          exact ⟨hmv, ms, t.type, rfl, hu, str_mem_of_type hne hi.type, upatch_fields hi hmv⟩
       · rw [hevs] at he
         cases he
   | _ => simp [readLine] at h
@@ -1042,7 +1101,7 @@ theorem init_from_type {v : JVal} {evs : List Measured.Event}
       exact ⟨ms, rfl, str_mem_of_type (by decide) htype⟩
     · rcases hother hwi with ⟨-, -, -, hevs⟩ | hevs
       · rw [hevs] at he
-        by_cases hl : t.type = tLoad <;> simp [hl] at he
+        by_cases hl : LoadType t.type <;> simp [hl] at he
       · rw [hevs] at he
         cases he
   | _ => simp [readLine] at h

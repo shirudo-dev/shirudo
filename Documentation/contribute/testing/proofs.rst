@@ -95,6 +95,37 @@ Run the proofs
    check: the input that breaks it and the steps that lead there. Lean
    prints the theorem and the goal it could not close.
 
+Run the Clight refinements
+--------------------------
+
+The optional runner under :src:`testing/proofs/clight/` checks generated
+Clight functions against the existing Lean models. Use Lean 4.35.0 and
+a built CLean ``export`` package from revision
+``123f7f7767e215aceb4821f0d044336d78103ade``.
+
+.. code-block:: console
+
+   $ testing/proofs/clight/run.sh /path/to/clean/export
+
+The runner checks the extracted C slices against the recorded input
+checksums. It compiles the checked-in Clight and proofs and replays the
+theorems with the Lean kernel. CLean's external-call and inline-assembly
+axioms fall outside the model runner's nanoda allowlist. The Clight
+runner is opt-in.
+
+The Clight files come from ``clightgen -normalize -lean`` on the slices
+produced by :src:`testing/proofs/clight/extract.py`. They use the x86-64
+ABI and unsigned plain ``char`` to match the production
+``-funsigned-char`` flag. Build ``clightgen`` with
+``char_signed = false`` in the ``x86_64`` machine entry of
+``cparser/Machine.ml``. The number export replaces the overflow builtins using
+:src:`testing/proofs/clight/overflow_shim.h` with
+``EXPORT_FOR_CLIGHT`` defined. The attestation export keeps the
+``strscpy_literal()`` copy and omits its compile-time array check. The
+``verify_epoch()`` export uses fixed-signature adapters for the two
+``say()`` calls, with their original arguments. The proofs apply to
+those exports under the hypotheses in their theorem statements.
+
 Run the proofs as CI does
 -------------------------
 

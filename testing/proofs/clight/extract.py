@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+from pathlib import Path
+import re
+import sys
+
+repo = Path(sys.argv[1])
+
+def definition(file, name):
+    text = (repo / file).read_text()
+    match = re.search(rf"^[^\s/#][^\n]*\b{re.escape(name)}\([^;]*?\n\{{\n.*?^\}}", text, re.M | re.S)
+    if match is None:
+        raise ValueError(f"{name} in {file}")
+    return match.group()
+
+def block(file, head):
+    text = (repo / file).read_text()
+    return re.search(rf"^{re.escape(head)}\s*\{{.*?^\}};", text, re.M | re.S).group()
+
+def macro(file, name):
+    text = (repo / file).read_text()
+    return re.search(rf"^#define\s+{name}\b[^\n]*(?<=\\)\n[^\n]*|^#define\s+{name}\b[^\n]*", text, re.M).group()
+
+def defs(file, *names):
+    return [definition(file, name) for name in names]
+
+def write(name, *parts):
+    Path(name + ".c").write_text(base + "\n\n".join(parts) + "\n")
+
+base = """typedef __SIZE_TYPE__ size_t;
+typedef __PTRDIFF_TYPE__ ssize_t;
+typedef unsigned char __u8;
+typedef unsigned int __u32;
+typedef unsigned long long __u64;
+typedef _Bool bool;
+#define false 0
+#define true 1
+#define NULL ((void *)0)
+#define EINVAL 22
+#define E2BIG 7
+#define ENOSPC 28
+#define ERANGE 34
+#define ENAMETOOLONG 36
+extern size_t strlen(const char *);
+extern size_t strnlen(const char *, size_t);
+extern int strcmp(const char *, const char *);
+extern int strncmp(const char *, const char *, size_t);
+extern char *strchr(const char *, int);
+extern void *memcpy(void *, const void *, size_t);
+extern void *memset(void *, int, size_t);
+extern int sha256_buffer(const void *, size_t, __u8 *);
+"""
+sh = "include/shirudo/string.h"
+over = "include/shirudo/overflow.h"
+up = "include/shirudo/upatch.h"
+write("hex_encoder", *defs("util/hex.c", "hex_encode"))
+write("pin_codec", *defs("util/paths.h", "upatch_bpffs_name", "upatch_name_from_bpffs"),
+      "int (*retain_encode)(char *, size_t, const char *) = upatch_bpffs_name;",
+      "int (*retain_decode)(char *, size_t, const char *) = upatch_name_from_bpffs;")
+write("archive_paths", macro(sh, "span_equals"), macro(sh, "str_has_prefix"),
+      *defs("util/bpm_package.c", "bpm_archive_rel_ok", "package_member_name_ok"),
+      "bool (*retain_member)(const char *, const char *) = package_member_name_ok;")
+write("release_prefix", *defs(sh, "str_after_prefix"),
+      *defs("util/kernel_release.c", "kernel_release_prefix_matches"))
+write("upatch_name", "#define NAME_MAX 255", *defs("util/upatch.c", "upatch_name_valid"))
+write("utf8", *defs("util/string.c", "utf8_width"))
+write("json_reader", macro("util/json.h", "JSON_MAX_STRING_BYTES"),
+      block("util/json.c", "struct pctx"), *defs("util/hex.c", "hex_nibble"),
+      *defs("util/string.c", "utf8_width"),
+      *defs("util/json.c", "hex4", "emit_byte", "utf8_emit", "parse_string"),
+      "int (*retain_reader)(struct pctx *, char *, size_t) = parse_string;")
+write("measured", *(macro(up, name) for name in ("UPATCH_NAME_MAX", "UPATCH_PAYLOAD_HASH_LEN")),
+      macro("util/measured.h", "MEASURED_MAX"), "extern ssize_t strscpy(char *, const char *, size_t);",
+      block("util/eventlog.h", "enum eventlog_upatch_event"),
+      *(block("util/measured.c", "struct " + name) for name in ("measured_entry", "measured_set")),
+      *defs("util/measured.c", "measured_event", "measured_holds"),
+      "int (*retain_event)(enum eventlog_upatch_event, const char *, const char *, void *) = measured_event;")
+write("chain_history", *defs("util/chain_history.c", "chain_history_step"))
+write("chain_upatch", macro(up, "UPATCH_NAME_MAX"), *defs("util/chain.c", "chain_upatch_event"))
+write("number", "#define EXPORT_FOR_CLIGHT",
+      (repo / "testing/proofs/clight/overflow_shim.h").read_text().rstrip(),
+      "#define __must_check", *(macro(over, name) for name in ("check_mul_overflow", "check_add_overflow")),
+      *defs(over, "__must_check_overflow"), *defs("util/string.c", "digit_value", "parse_base",
+      "parse_u64", "parse_x64"))
+
+Path("fold.c").write_text(
+    "typedef unsigned char __u8;\n"
+    "typedef __SIZE_TYPE__ size_t;\n"
+    "extern void *memcpy(void *, const void *, size_t);\n"
+    "extern int sha256_buffer(const void *, size_t, __u8 *);\n\n"
+    + definition("util/chain.c", "chain_fold") + "\n"
+)
+Path("tag.c").write_text(
+    "typedef unsigned int __u32;\n"
+    "typedef _Bool bool;\n"
+    "#define NULL ((void *)0)\n"
+    + block(up, "enum upatch_type") + "\n"
+    + definition("util/chain.c", "chain_upatch_tag") + "\n"
+)
+
+write("eventlog_member", macro(up, "UPATCH_PAYLOAD_HASH_LEN"),
+      "extern bool upatch_name_valid(const char *);",
+      "extern int hex_decode(const char *, __u8 *, size_t);",
+      *defs("util/upatch.c", "upatch_member_valid"))
+
+eventlog = "util/eventlog.c"
+records = re.search(r"^static const struct \{\n.*?^\};",
+                    (repo / eventlog).read_text(), re.M | re.S).group()
+assert "upatch_records[]" in records
+write("eventlog_types", "#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))",
+      block(up, "enum upatch_type"), records,
+      *defs(eventlog, "eventlog_upatch_record_parse", "eventlog_upatch_record"))
+
+write("semver_compare", block("util/bpm_package.c", "struct semver"),
+      "extern bool semver_parse(const char *, struct semver *);",
+      "extern int prerelease_compare(const char *, size_t, const char *, size_t);",
+      *defs("util/bpm_package.c", "bpm_semver_compare"))
+
+write("hex_decode", "extern size_t size_mul(size_t, size_t);",
+      "extern size_t size_add(size_t, size_t);",
+      *defs("util/hex.c", "hex_nibble", "hex_decode", "hex_decode_max"))
+
+attest = "util/attest.c"
+attest_prefix = ["typedef long long __s64;", "#define UINT32_MAX 4294967295U"]
+for header, names in (
+    (up, ("UPATCH_NAME_MAX",)),
+    ("include/shirudo/tpm.h", ("TPM_NV_RSA_BYTES", "TPM_NAME_LEN")),
+    ("util/tpm.h", ("TPM_PUBLIC_MAX", "TPM_ATTEST_MAX", "TPM_SIGNATURE_MAX")),
+    ("util/tpm_wire.h", ("TPM_CREDENTIAL_LEN",)),
+    ("util/attest.h", ("ATTEST_NONCE_MAX",)),
+    ("util/chain.h", ("CHAIN_ANCHOR_MAX",)),
+    (attest, ("RECORDS_MAX",)),
+):
+    attest_prefix.extend(macro(header, name) for name in names)
+write("attest_record", *attest_prefix,
+      *(block(attest, "struct " + name) for name in ("record", "init_record", "parse")),
+      "extern ssize_t strscpy(char *, const char *, size_t);",
+      '#define strscpy_literal(dst, lit) do { memcpy(dst, "" lit, sizeof(lit)); } while (0)',
+      "extern int hex_decode(const char *, __u8 *, size_t);",
+      "extern int sha256_digest_decode(const char *, __u8 *);",
+      "extern bool upatch_name_valid(const char *);",
+      "extern bool eventlog_upatch_record_parse(const char *, __u32 *, bool *);",
+      "extern const char *chain_upatch_tag(__u32, bool);",
+      "extern int chain_upatch_event(const char *, const char *, const __u8 *, __u8 *);",
+      "extern int chain_tree_event(__s64, const __u8 *, __u8 *);",
+      "extern int chain_key_event(const char *, const __u8 *, __u8 *);",
+      "extern int memneq_explicit(const void *, const void *, size_t);",
+      "extern int strsprintf(char *, size_t, const char *, ...);",
+      *defs(attest, "record_word", "on_record"),
+      "int (*retain_record)(void *) = on_record;")
+
+wire = "util/tpm_wire.h"
+write("attest_checks", "typedef unsigned short __u16;",
+      macro(wire, "TPM_DIGEST_LEN"), *attest_prefix,
+      *(block(attest, "struct " + name) for name in ("record", "init_record", "parse", "reporter")),
+      block("util/config_attest.h", "struct config_evidence"),
+      block(wire, "struct tpm_ecc_public"), block(wire, "struct tpm_attest"),
+      block(attest, "struct verify"),
+      "extern void report_status(struct reporter *, bool, const char *);",
+      "extern void report_epoch_count(struct reporter *, bool, const char *, __u32);",
+      "#define REPORT_SITE(a,b,c,d,fn,...) fn\n"
+      "#define say(...) REPORT_SITE(__VA_ARGS__, report_epoch_count, report_status, unused)(__VA_ARGS__)",
+      *defs(attest, "verify_epoch"),
+      "void (*retain_epoch)(struct verify *) = verify_epoch;")
