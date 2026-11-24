@@ -193,3 +193,20 @@ write("attest_derived", *attest_checks_prefix,
       "#define say report_derived_failure",
       *defs(attest, "verify_derived"),
       "void (*retain_derived)(struct verify *) = verify_derived;")
+
+write("attest_replay", *attest_checks_prefix, "#define __sensitive",
+      block("util/attest.h", "struct attest_expect"),
+      "extern int memneq_explicit(const void *, const void *, size_t);",
+      "extern void report_status(struct reporter *, bool, const char *);",
+      "extern void report_count(struct reporter *, bool, const char *, size_t, const char *);",
+      "extern void note_one(struct reporter *, const char *, const char *);",
+      "extern void note_two(struct reporter *, const char *, const char *, const char *);",
+      "#define SAY_SITE(a,b,c,d,e,fn,...) fn\n"
+      "#define say(...) SAY_SITE(__VA_ARGS__, report_count, unused, report_status, unused)(__VA_ARGS__)\n"
+      "#define NOTE_SITE(a,b,c,d,fn,...) fn\n"
+      "#define note(...) NOTE_SITE(__VA_ARGS__, note_two, note_one, unused)(__VA_ARGS__)",
+      definition("util/chain.c", "chain_fold"),
+      *(body.replace(" = {};", " = {0};")
+        for body in defs(attest, "verify_replay", "verify_state")),
+      "void (*retain_replay)(struct verify *) = verify_replay;",
+      "void (*retain_state)(struct verify *) = verify_state;")

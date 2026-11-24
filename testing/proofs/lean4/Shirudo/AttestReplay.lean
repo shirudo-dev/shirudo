@@ -122,7 +122,9 @@ def parse (l : List Rec) : Option St := l.foldlM (step sha) St.empty
 
 /-- `verify_epoch()`, `verify_replay()`, `verify_derived()` and the init
 check of `verify_state()` pass, for the certified register value `value`
-and reset count `reset` and the expected init digest `init`. -/
+and reset count `reset` and the expected init digest `init`. The C checks
+`initDigest` when the caller supplies an expected init digest
+(`have_init`). The `replay` predicate assumes successful SHA-256 calls. -/
 structure Passes (st : St) (value : Digest) (reset : Nat) (init : Digest) :
     Prop where
   epoch : st.epoch = 1
@@ -130,6 +132,48 @@ structure Passes (st : St) (value : Digest) (reset : Nat) (init : Digest) :
   replay : (st.recs.map Prod.fst).foldl (fold sha) Digest.zero = value
   derived : ∀ x ∈ st.recs.tail, x.2 = true
   initDigest : st.initDigest = init
+
+/-! ### Replay when SHA-256 can fail -/
+
+/-- A failed fold clears the digest and marks replay as failed. Later
+records still fold in order. -/
+def replayStep (hash : List UInt8 → Option Digest) (acc : Digest × Bool) (d : Digest) :
+    Digest × Bool :=
+  match hash (acc.1.bytes ++ d.bytes) with
+  | some digest => (digest, acc.2)
+  | none => (Digest.zero, false)
+
+theorem replayStep_failure_stays (hash : List UInt8 → Option Digest)
+    (r d : Digest) : (replayStep hash (r, false) d).2 = false := by
+  unfold replayStep
+  split <;> rfl
+
+/-- Whether hashing succeeds at each input of the total fold. -/
+def replayHashesOk (hash : List UInt8 → Option Digest) (r : Digest) : List Digest → Prop
+  | [] => True
+  | d :: ds => (hash (r.bytes ++ d.bytes)).isSome = true ∧
+      replayHashesOk hash (fold sha r d) ds
+
+/-- A successful replay has the digest of the total SHA-256 model. If
+every call succeeds the flag also stays true. -/
+theorem replaySteps_success (hash : List UInt8 → Option Digest)
+    (agrees : ∀ input d, hash input = some d → d = sha input)
+    (ds : List Digest) (r : Digest) (ok : Bool) :
+    ((ds.foldl (replayStep hash) (r, ok)).2 = true →
+      (ds.foldl (replayStep hash) (r, ok)).1 = ds.foldl (fold sha) r) ∧
+    ((ds.foldl (replayStep hash) (r, ok)).2 = true ↔
+      ok = true ∧ replayHashesOk sha hash r ds) := by
+  induction ds generalizing r ok with
+  | nil => simp [replayHashesOk]
+  | cons d ds ih =>
+    rw [List.foldl_cons, List.foldl_cons]
+    cases h : hash (r.bytes ++ d.bytes) with
+    | none =>
+      simp [replayStep, replayHashesOk, h, (ih Digest.zero false).2]
+    | some result =>
+      have eq : result = fold sha r d := agrees _ _ h
+      subst result
+      simpa [replayStep, replayHashesOk, h] using ih (fold sha r d) ok
 
 /-! ### The records after the last init -/
 

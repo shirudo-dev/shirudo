@@ -50,6 +50,7 @@ compile generated archive_paths chain_history chain_upatch hex_encoder \
 compile generated attest_derived
 compile generated prerelease_compare
 compile generated semver_parse
+compile generated attest_replay
 compile . Refinement RefinementSupport CStringSupport BufferSupport \
 	ByteStoreSupport CallContextSupport TerminationSupport OverflowProof
 compile hex HexRefinement HexTotal
@@ -70,6 +71,7 @@ compile number NumberRefinement NumberDigit NumberOperations NumberArithmetic \
 compile semver SemVerNumber SemVerCore SemVerParts SemVerSuffix \
 	SemVerParseRefinement SemVerReject
 compile chain FoldProof TagProof
+compile attest ReplaySupport ReplayMemory ReplayLoop ReplayProof InitDigestProof
 compile history HistoryAll
 compile upatch-event UpatchEventRefinement
 compile json JsonEmitProof JsonNibbleProof JsonHex4Proof JsonUtf8EmitProof \
@@ -84,5 +86,5 @@ bin=$(lean --print-prefix)/bin
 	Utf8Refinement NameRefinement PinEncode \
 	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
 	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
-	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject DerivedProof RecordCapacity EpochProof
-printf 'proofs: 26 Clight refinement cases replayed by the Lean kernel\n'
+	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject DerivedProof RecordCapacity EpochProof ReplayProof InitDigestProof
+printf 'proofs: 28 Clight refinement cases replayed by the Lean kernel\n'

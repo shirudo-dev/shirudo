@@ -126,6 +126,8 @@ ABI and unsigned plain ``char`` to match the production
 adapters for the ``say()`` calls, with their original arguments.
 The prerelease export expands ``min(na, nb)`` to a conditional on the
 two unsigned local lengths.
+The replay and state export likewise adapts ``say()`` and ``note()`` and
+translates empty byte-array initializers to ``{0}``.
 The
 proofs apply to those exports under the hypotheses in their theorem
 statements.

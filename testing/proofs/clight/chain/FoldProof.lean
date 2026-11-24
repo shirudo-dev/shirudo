@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: BSD-2-Clause
 -- Copyright (c) 2026 Authors of shirudo
 
-import Refinement
+import RefinementSupport
 import FoldGenerated
 
 open CC ShirudoClight
@@ -76,14 +76,14 @@ private abbrev retId := Fold._t'1
 private abbrev copyId := Fold._memcpy
 private abbrev hashId := Fold._sha256_buffer
 
-private def copyTys : List Ty := [tptr tvoid, tptr tvoid, tulong]
-private def hashTys : List Ty := [tptr tvoid, tulong, tptr tuchar]
-private def memcpy : ExtFun :=
+def copyTys : List Ty := [tptr tvoid, tptr tvoid, tulong]
+def hashTys : List Ty := [tptr tvoid, tulong, tptr tuchar]
+def memcpy : ExtFun :=
   .EF_external "memcpy" (mksignature [.Xptr, .Xptr, .Xlong] .Xptr cc_default)
-private def sha256 : ExtFun :=
+def sha256 : ExtFun :=
   .EF_external "sha256_buffer" (mksignature [.Xptr, .Xlong, .Xptr] .Xint cc_default)
-private def copyFd : FunDef := .External memcpy copyTys (tptr tvoid) cc_default
-private def hashFd : FunDef := .External sha256 hashTys tint cc_default
+def copyFd : FunDef := .External memcpy copyTys (tptr tvoid) cc_default
+def hashFd : FunDef := .External sha256 hashTys tint cc_default
 
 private def catTy : Ty := .Tarray tuchar 64 noattr
 private def cat : Expr := .Evar catId catTy
@@ -101,7 +101,13 @@ private def hashStmt : Stmt :=
 private def retStmt : Stmt := .Sreturn (some (.Etempvar retId tint))
 
 private abbrev f := Fold.f_chain_fold
-private abbrev ge := Fold.prog.globalenv
+variable {ge : CGenv}
+
+structure Bindings (ge : CGenv) : Prop where
+  copy : ∃ b, Genv.findSymbol ge.genv_genv copyId = some b ∧
+    Genv.findFunctPtr ge.genv_genv b = some copyFd
+  hash : ∃ b, Genv.findSymbol ge.genv_genv hashId = some b ∧
+    Genv.findFunctPtr ge.genv_genv b = some hashFd
 private def locals (b : Block) : Env := emptyEnv.set catId (b, catTy)
 private def temps (chain event : Val) : TempEnv :=
   ((createUndefTemps f.fn_temps).set chainId chain).set eventId event
@@ -114,25 +120,87 @@ private def copyEventCont (b : Block) (chain event : Val) : Cont :=
 private def hashCont (b : Block) (chain event : Val) : Cont :=
   .Kcall (some retId) f (locals b) (temps chain event) (.Kseq retStmt .Kstop)
 
+private theorem enterExternal (m : Mem) (k : Cont) (e : Env) (t : TempEnv)
+    (id : Ident) (dest : Option Ident) (ef : ExtFun) (tys : List Ty) (res : Ty)
+    (args : List Expr) (vals : List Val) (b : Block)
+    (localNone : e.get id = none)
+    (symbol : Genv.findSymbol ge.genv_genv id = some b)
+    (fn : Genv.findFunctPtr ge.genv_genv b = some (.External ef tys res cc_default))
+    (eval : doEvalExprlist ge e t m args tys = some vals) :
+    doStep ge (.State f (.Scall dest (.Evar id (.Tfunction tys res cc_default)) args) k e t m) =
+      some (E0, .Callstate (.External ef tys res cc_default) vals (.Kcall dest f e t k) m) := by
+  have evalFn : doEvalExpr ge e t m (.Evar id (.Tfunction tys res cc_default)) =
+      some (.Vptr b 0) := by
+    simp only [doEvalExpr, lvalOfVar, localNone, symbol, doDerefLoc, accessMode]
+    rfl
+  have funAt : Genv.findFunct ge.genv_genv (.Vptr b 0) =
+      some (.External ef tys res cc_default) := fn
+  simp only [doStep, typeof, Cop.classifyFun, evalFn, eval, funAt, typeOfFundef, ite_true]
+
 set_option maxRecDepth 8192 in
-private theorem reach_copy_chain (m : Mem) (rc ev : Block) (ro eo : Ptrofs) :
+private theorem reach_copy_chain (bindings : Bindings ge)
+    (m : Mem) (rc ev : Block) (ro eo : Ptrofs) :
     advance ge 3 (.Callstate (.Internal f) [.Vptr rc ro, .Vptr ev eo] .Kstop m) =
       some (.Callstate copyFd [.Vptr m.nextblock 0, .Vptr rc ro, .Vlong 32]
-        (copyChainCont m.nextblock (.Vptr rc ro) (.Vptr ev eo)) (Mem.alloc m 0 64).1) := rfl
+        (copyChainCont m.nextblock (.Vptr rc ro) (.Vptr ev eo)) (Mem.alloc m 0 64).1) := by
+  obtain ⟨b, hs, hf⟩ := bindings.copy
+  let args := [cat, chain, .Econst_int 32 tint]
+  let t := temps (.Vptr rc ro) (.Vptr ev eo)
+  let k := Cont.Kseq (.Ssequence copyEvent (.Ssequence hashStmt retStmt)) .Kstop
+  have pre : advance ge 2 (.Callstate (.Internal f) [.Vptr rc ro, .Vptr ev eo] .Kstop m) =
+      some (.State f (copyStmt cat chain) k (locals m.nextblock) t (Mem.alloc m 0 64).1) := rfl
+  rw [show (3 : Nat) = 1 + 2 by decide, advance_add _ _ _ _ _ pre]
+  have call := enterExternal (ge := ge) (Mem.alloc m 0 64).1 k (locals m.nextblock) t
+    copyId none memcpy copyTys (tptr tvoid) args [.Vptr m.nextblock 0, .Vptr rc ro, .Vlong 32]
+    b rfl hs hf rfl
+  simp only [advance, show copyStmt cat chain = .Scall none
+    (.Evar copyId (.Tfunction copyTys (tptr tvoid) cc_default)) args from rfl, call]
+  rfl
 
 set_option maxRecDepth 8192 in
-private theorem reach_copy_event (m : Mem) (b rc ev : Block) (ro eo : Ptrofs) :
+private theorem reach_copy_event (bindings : Bindings ge)
+    (m : Mem) (b rc eventBlock : Block) (ro eo : Ptrofs) :
     advance ge 4 (.Returnstate (.Vptr b 0)
-      (copyChainCont b (.Vptr rc ro) (.Vptr ev eo)) m) =
-      some (.Callstate copyFd [.Vptr b 32, .Vptr ev eo, .Vlong 32]
-        (copyEventCont b (.Vptr rc ro) (.Vptr ev eo)) m) := rfl
+      (copyChainCont b (.Vptr rc ro) (.Vptr eventBlock eo)) m) =
+      some (.Callstate copyFd [.Vptr b 32, .Vptr eventBlock eo, .Vlong 32]
+        (copyEventCont b (.Vptr rc ro) (.Vptr eventBlock eo)) m) := by
+  obtain ⟨sym, hs, hf⟩ := bindings.copy
+  let t := temps (.Vptr rc ro) (.Vptr eventBlock eo)
+  let k := Cont.Kseq (.Ssequence hashStmt retStmt) .Kstop
+  let args : List Expr := [.Ebinop .Oadd cat (.Econst_int 32 tint) (tptr tuchar), ev]
+  have pre : advance ge 3 (.Returnstate (.Vptr b 0)
+      (copyChainCont b (.Vptr rc ro) (.Vptr eventBlock eo)) m) =
+      some (.State f copyEvent k (locals b) t m) := rfl
+  rw [show (4 : Nat) = 1 + 3 by decide, advance_add _ _ _ _ _ pre]
+  have call := enterExternal (ge := ge) m k (locals b) t
+    copyId none memcpy copyTys (tptr tvoid) (args ++ [.Econst_int 32 tint])
+    [.Vptr b 32, .Vptr eventBlock eo, .Vlong 32] sym rfl hs hf rfl
+  simp only [advance, show copyEvent = .Scall none
+    (.Evar copyId (.Tfunction copyTys (tptr tvoid) cc_default))
+      (args ++ [.Econst_int 32 tint]) from rfl, call]
+  rfl
 
 set_option maxRecDepth 8192 in
-private theorem reach_sha (m : Mem) (b rc ev : Block) (ro eo : Ptrofs) :
+private theorem reach_sha (bindings : Bindings ge)
+    (m : Mem) (b rc ev : Block) (ro eo : Ptrofs) :
     advance ge 4 (.Returnstate (.Vptr b 32)
       (copyEventCont b (.Vptr rc ro) (.Vptr ev eo)) m) =
       some (.Callstate hashFd [.Vptr b 0, .Vlong 64, .Vptr rc ro]
-        (hashCont b (.Vptr rc ro) (.Vptr ev eo)) m) := rfl
+        (hashCont b (.Vptr rc ro) (.Vptr ev eo)) m) := by
+  obtain ⟨sym, hs, hf⟩ := bindings.hash
+  let t := temps (.Vptr rc ro) (.Vptr ev eo)
+  let k := Cont.Kseq retStmt .Kstop
+  let args := [cat, .Esizeof catTy tulong, chain]
+  have pre : advance ge 3 (.Returnstate (.Vptr b 32)
+      (copyEventCont b (.Vptr rc ro) (.Vptr ev eo)) m) =
+      some (.State f hashStmt k (locals b) t m) := rfl
+  rw [show (4 : Nat) = 1 + 3 by decide, advance_add _ _ _ _ _ pre]
+  have call := enterExternal (ge := ge) m k (locals b) t
+    hashId (some retId) sha256 hashTys tint args
+    [.Vptr b 0, .Vlong 64, .Vptr rc ro] sym rfl hs hf rfl
+  simp only [advance, show hashStmt = .Scall (some retId)
+    (.Evar hashId (.Tfunction hashTys tint cc_default)) args from rfl, call]
+  rfl
 
 set_option maxRecDepth 8192 in
 private theorem reach_return (m mf : Mem) (b rc ev : Block) (ro eo : Ptrofs)
@@ -204,7 +272,7 @@ set_option maxRecDepth 8192 in
 /-- The call to SHA-256 sees exactly the existing Events model's input.
 The caller gets the hash return code and the model digest, or zero on
 failure, for every choice of modeled result. The two read buffers may alias. -/
-theorem chain_fold_refines (hash : List UInt8 → HashResult)
+theorem chain_fold_in_env (bindings : Bindings ge) (hash : List UInt8 → HashResult)
     (r event : Shirudo.Events.Digest) (m : Mem) (rc ev : Block) (ro eo : Ptrofs)
     (hrc : rc ≠ m.nextblock) (hev : ev ≠ m.nextblock)
     (hreadR : Mem.loadbytes m rc (Ptrofs.unsigned ro) 32 = some (memBytes r.bytes))
@@ -222,15 +290,18 @@ theorem chain_fold_refines (hash : List UInt8 → HashResult)
     ∃ after, Steps (SStep ge (FunctionEntry2 ge))
       (.Callstate (.Internal f) [.Vptr rc ro, .Vptr ev eo] .Kstop m)
       (.Returnstate (.Vint result.status) .Kstop after) ∧
-      Mem.loadbytes after rc (Ptrofs.unsigned ro) 32 =
-        some (memBytes expected.bytes) := by
+      Mem.loadbytes after rc (Ptrofs.unsigned ro) 32 = some (memBytes expected.bytes) ∧
+      (∀ other, other ≠ rc → other ≠ m.nextblock →
+        PMap.get other after.contents = PMap.get other m.contents) ∧
+      (∀ other lo hi k p, other ≠ m.nextblock →
+        Mem.rangePerm after other lo hi k p = Mem.rangePerm m other lo hi k p) := by
   let b := m.nextblock
   let m0 := (Mem.alloc m 0 64).1
   let result := hash (r.bytes ++ event.bytes)
   change ∃ after, Steps (SStep ge (FunctionEntry2 ge))
     (.Callstate (.Internal f) [.Vptr rc ro, .Vptr ev eo] .Kstop m)
     (.Returnstate (.Vint result.status) .Kstop after) ∧
-      Mem.loadbytes after rc (Ptrofs.unsigned ro) 32 = some (memBytes result.output.bytes)
+      Mem.loadbytes after rc (Ptrofs.unsigned ro) 32 = some (memBytes result.output.bytes) ∧ _
   have lengthR : (memBytes r.bytes).length = 32 := by simp [memBytes, r.length_eq]
   have lengthE : (memBytes event.bytes).length = 32 := by simp [memBytes, event.length_eq]
   have lengthOut : (memBytes result.output.bytes).length = 32 :=
@@ -273,16 +344,54 @@ theorem chain_fold_refines (hash : List UInt8 → HashResult)
     change Mem.loadbytes m1 ev (Ptrofs.unsigned eo) 32 = _
     rw [store_loadbytes_other hm1 ev (Ptrofs.unsigned eo) 32 hev]
     exact (alloc_loadbytes m ev (Ptrofs.unsigned eo) 32 hev).trans hreadE
-  refine ⟨Mem.uncheckedFree m3 b 0 64, ?_, (free_loadbytes_other _ _ _ _ _ hrc).trans outRead⟩
-  exact (advance_sound (reach_copy_chain m rc ev ro eo)).trans
-    ((copy_exec _ _ _ _ _ hcopy firstCopy).trans
-    ((advance_sound (reach_copy_event m1 b rc ev ro eo)).trans
-    ((copy_exec _ _ _ _ _ hcopy secondCopy).trans
-    ((advance_sound (reach_sha m2 b rc ev ro eo)).trans
-    ((sha_exec hash _ _ _ _ _ hsha
-        (fold_hash_result hash r event m0 m1 m2 m3 b rc ro hm1 hm2 hcat hm3)).trans
-      (advance_sound (reach_return m3 _ b rc ev ro eo result.status
-        (Mem.free_isSome hfree))))))))
+  refine ⟨Mem.uncheckedFree m3 b 0 64, ?_, (free_loadbytes_other _ _ _ _ _ hrc).trans outRead,
+    ?_, ?_⟩
+  · exact (advance_sound (reach_copy_chain bindings m rc ev ro eo)).trans
+      ((copy_exec _ _ _ _ _ hcopy firstCopy).trans
+      ((advance_sound (reach_copy_event bindings m1 b rc ev ro eo)).trans
+      ((copy_exec _ _ _ _ _ hcopy secondCopy).trans
+      ((advance_sound (reach_sha bindings m2 b rc ev ro eo)).trans
+      ((sha_exec hash _ _ _ _ _ hsha
+          (fold_hash_result hash r event m0 m1 m2 m3 b rc ro hm1 hm2 hcat hm3)).trans
+        (advance_sound (reach_return m3 _ b rc ev ro eo result.status
+          (Mem.free_isSome hfree))))))))
+  · intro other hc hb
+    rw [Mem.uncheckedFree_contents, Mem.storebytes_contents hm3,
+      PMap.gso _ _ _ _ (Ne.symm hc), Mem.storebytes_contents hm2,
+      PMap.gso _ _ _ _ (Ne.symm hb), Mem.storebytes_contents hm1,
+      PMap.gso _ _ _ _ (Ne.symm hb), Mem.alloc_contents, PMap.gso _ _ _ _ (Ne.symm hb)]
+  · intro other lo hi k p hb
+    rw [Mem.rangePerm_congr (fun x => Mem.perm_free_other m3 b 0 64 other hb x k p)]
+    rw [Mem.rangePerm_congr (fun x => Mem.perm_storebytes hm3 other x k p),
+      Mem.rangePerm_congr (fun x => Mem.perm_storebytes hm2 other x k p),
+      Mem.rangePerm_congr (fun x => Mem.perm_storebytes hm1 other x k p)]
+    exact Mem.rangePerm_congr (fun x => Mem.perm_alloc_other m 0 64 other hb x k p)
+
+private abbrev foldEnv := Fold.prog.globalenv
+
+theorem chain_fold_refines (hash : List UInt8 → HashResult)
+    (r event : Shirudo.Events.Digest) (m : Mem) (rc ev : Block) (ro eo : Ptrofs)
+    (hrc : rc ≠ m.nextblock) (hev : ev ≠ m.nextblock)
+    (hreadR : Mem.loadbytes m rc (Ptrofs.unsigned ro) 32 = some (memBytes r.bytes))
+    (hreadE : Mem.loadbytes m ev (Ptrofs.unsigned eo) 32 = some (memBytes event.bytes))
+    (hwrite : Mem.rangePerm m rc (Ptrofs.unsigned ro) (Ptrofs.unsigned ro + 32)
+      .Cur .Writable = true)
+    (hcopy : ∀ args m ret m', memcpyResult args m ret m' →
+      externalCall memcpy foldEnv.genv_genv.toSenv args m E0 ret m')
+    (hsha : ∀ args m ret m', sha256Buffer hash args m ret m' →
+      externalCall sha256 foldEnv.genv_genv.toSenv args m E0 ret m') :
+    let result := hash (r.bytes ++ event.bytes)
+    let expected := if result.status = 0 then
+      Shirudo.Events.fold (fun bytes => (hash bytes).digest) r event
+      else Shirudo.Events.Digest.zero
+    ∃ after, Steps (SStep foldEnv (FunctionEntry2 foldEnv))
+      (.Callstate (.Internal f) [.Vptr rc ro, .Vptr ev eo] .Kstop m)
+      (.Returnstate (.Vint result.status) .Kstop after) ∧
+      Mem.loadbytes after rc (Ptrofs.unsigned ro) 32 = some (memBytes expected.bytes) := by
+  have bindings : Bindings foldEnv := ⟨⟨_, rfl, rfl⟩, ⟨_, rfl, rfl⟩⟩
+  obtain ⟨after, run, read, _, _⟩ :=
+    chain_fold_in_env bindings hash r event m rc ev ro eo hrc hev hreadR hreadE hwrite hcopy hsha
+  exact ⟨after, run, read⟩
 
 #print axioms chain_fold_refines
 end FoldProof

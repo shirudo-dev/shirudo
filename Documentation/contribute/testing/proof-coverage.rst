@@ -127,6 +127,20 @@ export and runner.
        index, type and label. It returns without a failure report exactly
        when every post-init flag is true. The reporting contract preserves
        the input fields and strings.
+   * - ``verify_replay()``
+     - The ``AttestReplay.Passes.replay`` predicate when every fold
+       succeeds. The proof calls the exported ``chain_fold()`` and
+       shows that a hash error clears the digest and causes a failing
+       report even though replay continues. The runtime count advances
+       for every record after the first. Copy, SHA-256, digest comparison
+       and reporting are external contracts. The hash contract assigns
+       one outcome to each input byte string.
+   * - Init-digest branch of ``verify_state()``
+     - The ``AttestReplay.Passes.initDigest`` predicate. The branch
+       compares the 32-byte digests and reports the result exactly
+       when ``expect->have_init`` is set, under the digest comparison and
+       reporting contracts. Expected-chain and runtime-event policy
+       follow this branch.
 
 CBMC proofs
 -----------
@@ -1481,8 +1495,9 @@ the model follows the C.
        ``attest verify`` computes when given ``--cert``; SHA-256 as
        ``Shirudo.Events`` takes it for ``verify_history``
      - CBMC, ``attest-replay-model``, for ``on_record()`` up to three
-       records; Clight, ``verify_epoch()`` and ``verify_derived()``
-       under the reporting contracts; review for the remaining checks
+       records; Clight for ``verify_epoch()``, ``verify_derived()``,
+       ``verify_replay()`` and the init-digest branch of
+       ``verify_state()`` under their external contracts
    * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
        :src:`util/bpm_package.c`
      - ``compareStrings_refl``, ``compareStrings_swap``,
