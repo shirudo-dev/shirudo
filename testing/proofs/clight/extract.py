@@ -117,6 +117,19 @@ write("eventlog_types", "#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))",
       block(up, "enum upatch_type"), records,
       *defs(eventlog, "eventlog_upatch_record_parse", "eventlog_upatch_record"))
 
+json = "util/json.h"
+write("eventlog_line", "#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))",
+      *(macro(up, name) for name in ("UPATCH_NAME_MAX", "UPATCH_PAYLOAD_HASH_LEN")),
+      block("util/eventlog.h", "enum eventlog_upatch_event"),
+      block(json, "enum json_vtype"),
+      *(block(json, "struct " + name) for name in ("json_array", "json_field")),
+      *(block(eventlog, "struct " + name) for name in ("upatches_ctx", "upatches_set")),
+      "extern int json_parse(const char *, size_t, struct json_field *, size_t);",
+      "extern bool eventlog_upatch_record_parse(const char *, __u32 *, bool *);",
+      "extern bool upatch_member_valid(const char *, const char *);",
+      *defs(eventlog, "upatches_set_entry", "upatches_line"),
+      "int (*retain_line)(const char *, size_t, bool, void *) = upatches_line;")
+
 write("semver_compare", block("util/bpm_package.c", "struct semver"),
       "extern bool semver_parse(const char *, struct semver *);",
       "extern int prerelease_compare(const char *, size_t, const char *, size_t);",

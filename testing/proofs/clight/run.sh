@@ -51,10 +51,12 @@ compile generated attest_derived
 compile generated prerelease_compare
 compile generated semver_parse
 compile generated attest_replay
+compile generated eventlog_line
 compile . Refinement RefinementSupport CStringSupport BufferSupport \
 	ByteStoreSupport CallContextSupport TerminationSupport OverflowProof
 compile hex HexRefinement HexTotal
-compile eventlog MemberProof SetEntryProof RecordNames RecordParse
+compile eventlog MemberProof SetEntryProof RecordNames RecordParse \
+	LineModel LineSetup LineContracts LineProof
 compile attest RecordCapacity EpochProof DerivedProof
 compile semver SemVerFallback PrereleaseProof SemVerParseSupport SemVerStep SemVerIdentifiers
 compile utf8 Utf8Refinement
@@ -83,8 +85,9 @@ compile hex HexDecodeEntry HexMaxProof
 
 bin=$(lean --print-prefix)/bin
 "$bin/leanchecker" -v HexTotal HexDecodeEntry HexMaxProof MemberProof SetEntryProof RecordNames RecordParse \
+	LineModel LineSetup LineContracts LineProof \
 	Utf8Refinement NameRefinement PinEncode \
 	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
 	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
 	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject DerivedProof RecordCapacity EpochProof ReplayProof InitDigestProof
-printf 'proofs: 28 Clight refinement cases replayed by the Lean kernel\n'
+printf 'proofs: 29 Clight refinement cases replayed by the Lean kernel\n'

@@ -109,6 +109,13 @@ export and runner.
        emit a trace under the contract that it preserves the parser's
        blocks. The model records admission and the load pair. The
        callback contract carries its effects and status.
+   * - ``upatches_line()``
+     - ``EventlogRecord.upatchesLine`` on decoded JSON, under the
+       parser schema, callback, memory and helper linkage contracts.
+       The refinement checks the schema passed to ``json_parse()``,
+       dispatch of init, load, unload and unknown types, and the
+       callback prefix and return status on failure. Raw decoding and
+       execution of the set-entry callback are contract boundaries.
    * - ``chain_fold()``
      - ``Events.fold`` under the copy and hash contracts
    * - ``chain_upatch_tag()``
@@ -1477,8 +1484,9 @@ the model follows the C.
        writers; the limits on a key's, a string's and a line's length,
        on depth and on the number of keys, which only refuse more, are
        left out.
-     - Review; the ``eventlog`` unit suite reads a line whose set entry
-       names no upatch
+     - Clight, ``upatches_line()`` at the decoded JSON boundary; review,
+       ``walk_lines()``; the ``eventlog`` unit suite reads a line whose
+       set entry names no upatch
    * - ``Shirudo.AttestReplay``, ``on_record()``, ``verify_epoch()``,
        ``verify_replay()``, ``verify_derived()`` and the init check of
        ``verify_state()`` of :src:`util/attest.c`
