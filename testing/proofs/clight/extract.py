@@ -99,12 +99,17 @@ Path("tag.c").write_text(
     + definition("util/chain.c", "chain_upatch_tag") + "\n"
 )
 
+eventlog = "util/eventlog.c"
 write("eventlog_member", macro(up, "UPATCH_PAYLOAD_HASH_LEN"),
       "extern bool upatch_name_valid(const char *);",
       "extern int hex_decode(const char *, __u8 *, size_t);",
-      *defs("util/upatch.c", "upatch_member_valid"))
+      *defs("util/upatch.c", "upatch_member_valid"), macro(up, "UPATCH_NAME_MAX"),
+      block("util/eventlog.h", "enum eventlog_upatch_event"),
+      block("util/json.h", "enum json_vtype"), block("util/json.h", "struct json_field"),
+      block(eventlog, "struct upatches_ctx"), block(eventlog, "struct upatches_set"),
+      *defs(eventlog, "upatches_set_entry"),
+      "int (*retain_set_entry)(void *) = upatches_set_entry;")
 
-eventlog = "util/eventlog.c"
 records = re.search(r"^static const struct \{\n.*?^\};",
                     (repo / eventlog).read_text(), re.M | re.S).group()
 assert "upatch_records[]" in records

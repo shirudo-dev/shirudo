@@ -6,6 +6,34 @@ import RefinementSupport
 open CC
 namespace ShirudoClight
 
+/-- Resolution of a direct function call in a linked global environment. -/
+def FunctionSymbol (ge : CGenv) (id : Ident) (fd : FunDef) : Prop :=
+  ∃ b, Genv.findSymbol ge.genv_genv id = some b ∧
+    Genv.findFunct ge.genv_genv (.Vptr b 0) = some fd
+
+theorem FunctionSymbol.eval {ge : CGenv} {id : Ident} {fd : FunDef}
+    (h : FunctionSymbol ge id fd) (e : Env) (t : TempEnv) (m : Mem)
+    (he : e.get id = none) (args : List Ty) (ret : Ty) (cc : CallConv) :
+    ∃ b, doEvalExpr ge e t m (.Evar id (.Tfunction args ret cc)) = some (.Vptr b 0) ∧
+      Genv.findFunct ge.genv_genv (.Vptr b 0) = some fd := by
+  obtain ⟨b, sym, fn⟩ := h
+  refine ⟨b, ?_, fn⟩
+  simp only [doEvalExpr, lvalOfVar, he, sym]
+  rfl
+
+theorem callStep {ge : CGenv} {f : Function} {target : Expr} {args : List Expr}
+    {result : Option Ident} {k : Cont} {e : Env} {t : TempEnv} {m : Mem}
+    {tyargs : List Ty} {tyret : Ty} {cc : CallConv}
+    {v : Val} {vs : List Val} {fd : FunDef}
+    (hclass : Cop.classifyFun (typeof target) = .f tyargs tyret cc)
+    (hval : doEvalExpr ge e t m target = some v)
+    (hargs : doEvalExprlist ge e t m args tyargs = some vs)
+    (hfind : Genv.findFunct ge.genv_genv v = some fd)
+    (htype : typeOfFundef fd = .Tfunction tyargs tyret cc) :
+    doStep ge (.State f (.Scall result target args) k e t m) =
+      some (E0, .Callstate fd vs (.Kcall result f e t k) m) := by
+  simp only [doStep, hclass, hval, hargs, hfind, ite_eq_left htype]
+
 /-- Replace a callee's top-level stop by the enclosing call continuation. -/
 def appendCont (tail : Cont) : Cont → Cont
   | .Kstop => tail
@@ -126,6 +154,15 @@ theorem steps_append {ge : CGenv} {fe : EntryRel} (tail : Cont)
   | refl => exact Steps.refl _
   | step _ _ _ next _ ih =>
     exact Steps.step _ _ _ (step_append tail ht next) ih
+
+theorem star_append {ge : CGenv} {fe : EntryRel} (tail : Cont)
+    (ht : isCallCont tail = true) {start final : State} {trace : Trace}
+    (h : Star (Step ge fe) start trace final) :
+    Star (Step ge fe) (appendState tail start) trace (appendState tail final) := by
+  induction h with
+  | refl => exact Star.refl _
+  | step _ _ _ _ _ _ first _ traceEq ih =>
+    exact Star.step _ _ _ _ _ _ (step_append tail ht first) ih traceEq
 
 theorem call_in_context {ge : CGenv} {fe : EntryRel} {fn : FunDef} {args : List Val}
     {m final : Mem} {v : Val} (k : Cont) (hk : isCallCont k = true)

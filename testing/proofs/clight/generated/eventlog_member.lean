@@ -76,17 +76,43 @@ def ___compcert_va_composite : Ident := identOfString "__compcert_va_composite"
 def ___compcert_va_float64 : Ident := identOfString "__compcert_va_float64"
 def ___compcert_va_int32 : Ident := identOfString "__compcert_va_int32"
 def ___compcert_va_int64 : Ident := identOfString "__compcert_va_int64"
+def _arg : Ident := identOfString "arg"
+def _cb : Ident := identOfString "cb"
+def _ctx : Ident := identOfString "ctx"
+def _dst : Ident := identOfString "dst"
+def _dst_cap : Ident := identOfString "dst_cap"
+def _entry : Ident := identOfString "entry"
 def _hex_decode : Ident := identOfString "hex_decode"
+def _json_field : Ident := identOfString "json_field"
+def _key : Ident := identOfString "key"
 def _main : Ident := identOfString "main"
+def _n_sub : Ident := identOfString "n_sub"
 def _name : Ident := identOfString "name"
 def _payload : Ident := identOfString "payload"
 def _payload_hex : Ident := identOfString "payload_hex"
+def _ret : Ident := identOfString "ret"
+def _retain_set_entry : Ident := identOfString "retain_set_entry"
+def _s : Ident := identOfString "s"
+def _seen : Ident := identOfString "seen"
+def _sub : Ident := identOfString "sub"
+def _type : Ident := identOfString "type"
+def _u : Ident := identOfString "u"
 def _upatch_member_valid : Ident := identOfString "upatch_member_valid"
 def _upatch_name_valid : Ident := identOfString "upatch_name_valid"
+def _upatches_ctx : Ident := identOfString "upatches_ctx"
+def _upatches_set : Ident := identOfString "upatches_set"
+def _upatches_set_entry : Ident := identOfString "upatches_set_entry"
 def _t'1 : Ident := (Positive.ofNat 128)
+def _t'10 : Ident := (Positive.ofNat 137)
+def _t'11 : Ident := (Positive.ofNat 138)
 def _t'2 : Ident := (Positive.ofNat 129)
 def _t'3 : Ident := (Positive.ofNat 130)
 def _t'4 : Ident := (Positive.ofNat 131)
+def _t'5 : Ident := (Positive.ofNat 132)
+def _t'6 : Ident := (Positive.ofNat 133)
+def _t'7 : Ident := (Positive.ofNat 134)
+def _t'8 : Ident := (Positive.ofNat 135)
+def _t'9 : Ident := (Positive.ofNat 136)
 
 def f_upatch_member_valid : Function := {
   fn_return := tbool,
@@ -122,8 +148,198 @@ def f_upatch_member_valid : Function := {
   (Stmt.Sreturn (some (Expr.Etempvar _t'3 tint))))
 }
 
+def f_upatches_set_entry : Function := {
+  fn_return := tint,
+  fn_callconv := cc_default,
+  fn_params := [(_arg, (tptr tvoid))],
+  fn_vars := [],
+  fn_temps := [(_s, (tptr (Ty.Tstruct _upatches_set noattr))),
+               (_u, (tptr (Ty.Tstruct _upatches_ctx noattr))), (_t'4, tint),
+               (_t'3, tbool), (_t'2, tint), (_t'1, tint), (_t'11, tint),
+               (_t'10, (tptr (Ty.Tstruct _json_field noattr))), (_t'9, tint),
+               (_t'8, (tptr (Ty.Tstruct _json_field noattr))),
+               (_t'7, (tptr tvoid)),
+               (_t'6,
+                (tptr (Ty.Tfunction
+                        [tint, (tptr tuchar), (tptr tuchar), (tptr tvoid)]
+                        tint cc_default))), (_t'5, tint)],
+  fn_body :=
+(Stmt.Ssequence
+  (Stmt.Sset _s (Expr.Etempvar _arg (tptr tvoid)))
+  (Stmt.Ssequence
+    (Stmt.Sset _u
+      (Expr.Efield
+        (Expr.Ederef
+          (Expr.Etempvar _s (tptr (Ty.Tstruct _upatches_set noattr)))
+          (Ty.Tstruct _upatches_set noattr)) _u
+        (tptr (Ty.Tstruct _upatches_ctx noattr))))
+    (Stmt.Ssequence
+      (Stmt.Ssequence
+        (Stmt.Ssequence
+          (Stmt.Ssequence
+            (Stmt.Sset _t'8
+              (Expr.Efield
+                (Expr.Ederef
+                  (Expr.Etempvar _s (tptr (Ty.Tstruct _upatches_set noattr)))
+                  (Ty.Tstruct _upatches_set noattr)) _entry
+                (tptr (Ty.Tstruct _json_field noattr))))
+            (Stmt.Ssequence
+              (Stmt.Sset _t'9
+                (Expr.Efield
+                  (Expr.Ederef
+                    (Expr.Ebinop Binop.Oadd
+                      (Expr.Etempvar _t'8 (tptr (Ty.Tstruct _json_field noattr)))
+                      (Expr.Econst_int (Integers.Int.repr 0) tint)
+                      (tptr (Ty.Tstruct _json_field noattr)))
+                    (Ty.Tstruct _json_field noattr)) _seen tint))
+              (Stmt.Sifthenelse (Expr.Eunop Unop.Onotbool
+                                  (Expr.Etempvar _t'9 tint) tint)
+                (Stmt.Sset _t'1 (Expr.Econst_int (Integers.Int.repr 1) tint))
+                (Stmt.Ssequence
+                  (Stmt.Sset _t'10
+                    (Expr.Efield
+                      (Expr.Ederef
+                        (Expr.Etempvar _s (tptr (Ty.Tstruct _upatches_set noattr)))
+                        (Ty.Tstruct _upatches_set noattr)) _entry
+                      (tptr (Ty.Tstruct _json_field noattr))))
+                  (Stmt.Ssequence
+                    (Stmt.Sset _t'11
+                      (Expr.Efield
+                        (Expr.Ederef
+                          (Expr.Ebinop Binop.Oadd
+                            (Expr.Etempvar _t'10 (tptr (Ty.Tstruct _json_field noattr)))
+                            (Expr.Econst_int (Integers.Int.repr 1) tint)
+                            (tptr (Ty.Tstruct _json_field noattr)))
+                          (Ty.Tstruct _json_field noattr)) _seen tint))
+                    (Stmt.Sset _t'1
+                      (Expr.Ecast
+                        (Expr.Eunop Unop.Onotbool (Expr.Etempvar _t'11 tint)
+                          tint) tbool)))))))
+          (Stmt.Sifthenelse (Expr.Etempvar _t'1 tint)
+            (Stmt.Sset _t'2 (Expr.Econst_int (Integers.Int.repr 1) tint))
+            (Stmt.Ssequence
+              (Stmt.Scall (some _t'3)
+                (Expr.Evar _upatch_member_valid (Ty.Tfunction
+                                                  [(tptr tuchar),
+                                                   (tptr tuchar)] tbool
+                                                  cc_default))
+                [(Expr.Efield
+                   (Expr.Ederef
+                     (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                     (Ty.Tstruct _upatches_ctx noattr)) _name
+                   (tarray tuchar 257)),
+                 (Expr.Efield
+                   (Expr.Ederef
+                     (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                     (Ty.Tstruct _upatches_ctx noattr)) _payload_hex
+                   (tarray tuchar 65))])
+              (Stmt.Sset _t'2
+                (Expr.Ecast
+                  (Expr.Eunop Unop.Onotbool (Expr.Etempvar _t'3 tbool) tint)
+                  tbool)))))
+        (Stmt.Sifthenelse (Expr.Etempvar _t'2 tint)
+          (Stmt.Sreturn (some (Expr.Eunop Unop.Oneg
+                                (Expr.Econst_int (Integers.Int.repr 22) tint)
+                                tint)))
+          Stmt.Sskip))
+      (Stmt.Ssequence
+        (Stmt.Ssequence
+          (Stmt.Ssequence
+            (Stmt.Sset _t'6
+              (Expr.Efield
+                (Expr.Ederef
+                  (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                  (Ty.Tstruct _upatches_ctx noattr)) _cb
+                (tptr (Ty.Tfunction
+                        [tint, (tptr tuchar), (tptr tuchar), (tptr tvoid)]
+                        tint cc_default))))
+            (Stmt.Ssequence
+              (Stmt.Sset _t'7
+                (Expr.Efield
+                  (Expr.Ederef
+                    (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                    (Ty.Tstruct _upatches_ctx noattr)) _ctx (tptr tvoid)))
+              (Stmt.Scall (some _t'4)
+                (Expr.Etempvar _t'6 (tptr (Ty.Tfunction
+                                            [tint, (tptr tuchar),
+                                             (tptr tuchar), (tptr tvoid)]
+                                            tint cc_default)))
+                [(Expr.Econst_int (Integers.Int.repr 1) tint),
+                 (Expr.Efield
+                   (Expr.Ederef
+                     (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                     (Ty.Tstruct _upatches_ctx noattr)) _name
+                   (tarray tuchar 257)),
+                 (Expr.Efield
+                   (Expr.Ederef
+                     (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                     (Ty.Tstruct _upatches_ctx noattr)) _payload_hex
+                   (tarray tuchar 65)), (Expr.Etempvar _t'7 (tptr tvoid))])))
+          (Stmt.Sassign
+            (Expr.Efield
+              (Expr.Ederef
+                (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                (Ty.Tstruct _upatches_ctx noattr)) _ret tint)
+            (Expr.Etempvar _t'4 tint)))
+        (Stmt.Ssequence
+          (Stmt.Sassign
+            (Expr.Ederef
+              (Expr.Ebinop Binop.Oadd
+                (Expr.Efield
+                  (Expr.Ederef
+                    (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                    (Ty.Tstruct _upatches_ctx noattr)) _name
+                  (tarray tuchar 257))
+                (Expr.Econst_int (Integers.Int.repr 0) tint) (tptr tuchar))
+              tuchar) (Expr.Econst_int (Integers.Int.repr 0) tint))
+          (Stmt.Ssequence
+            (Stmt.Sassign
+              (Expr.Ederef
+                (Expr.Ebinop Binop.Oadd
+                  (Expr.Efield
+                    (Expr.Ederef
+                      (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                      (Ty.Tstruct _upatches_ctx noattr)) _payload_hex
+                    (tarray tuchar 65))
+                  (Expr.Econst_int (Integers.Int.repr 0) tint) (tptr tuchar))
+                tuchar) (Expr.Econst_int (Integers.Int.repr 0) tint))
+            (Stmt.Ssequence
+              (Stmt.Sset _t'5
+                (Expr.Efield
+                  (Expr.Ederef
+                    (Expr.Etempvar _u (tptr (Ty.Tstruct _upatches_ctx noattr)))
+                    (Ty.Tstruct _upatches_ctx noattr)) _ret tint))
+              (Stmt.Sreturn (some (Expr.Etempvar _t'5 tint))))))))))
+}
+
+def v_retain_set_entry : GlobVar Ty := {
+  gvar_info := (tptr (Ty.Tfunction [(tptr tvoid)] tint cc_default)),
+  gvar_init := [(InitData.Init_addrof _upatches_set_entry (Integers.Ptrofs.repr 0))],
+  gvar_readonly := false,
+  gvar_volatile := false
+}
+
 def composites : List CompositeDef :=
-[]
+[(CompositeDef.Composite _json_field SU.Struct
+   [(Member.Member_plain _key (tptr tuchar)),
+    (Member.Member_plain _type tint),
+    (Member.Member_plain _dst (tptr tvoid)),
+    (Member.Member_plain _dst_cap tulong), (Member.Member_plain _seen tint),
+    (Member.Member_plain _sub (tptr (Ty.Tstruct _json_field noattr))),
+    (Member.Member_plain _n_sub tulong)]
+   noattr),
+ (CompositeDef.Composite _upatches_ctx SU.Struct
+   [(Member.Member_plain _cb
+      (tptr (Ty.Tfunction [tint, (tptr tuchar), (tptr tuchar), (tptr tvoid)]
+              tint cc_default))), (Member.Member_plain _ctx (tptr tvoid)),
+    (Member.Member_plain _name (tarray tuchar 257)),
+    (Member.Member_plain _payload_hex (tarray tuchar 65)),
+    (Member.Member_plain _ret tint)]
+   noattr),
+ (CompositeDef.Composite _upatches_set SU.Struct
+   [(Member.Member_plain _u (tptr (Ty.Tstruct _upatches_ctx noattr))),
+    (Member.Member_plain _entry (tptr (Ty.Tstruct _json_field noattr)))]
+   noattr)]
 
 def global_definitions : List (Ident × GlobDef FunDef Ty) :=
 [(___compcert_va_int32,
@@ -416,11 +632,13 @@ def global_definitions : List (Ident × GlobDef FunDef Ty) :=
                                      [XType.Xptr, XType.Xptr, XType.Xlong]
                                      XType.Xint cc_default))
      [(tptr tuchar), (tptr tuchar), tulong] tint cc_default)),
- (_upatch_member_valid, GlobDef.Gfun (FunDef.Internal f_upatch_member_valid))]
+ (_upatch_member_valid, GlobDef.Gfun (FunDef.Internal f_upatch_member_valid)),
+ (_upatches_set_entry, GlobDef.Gfun (FunDef.Internal f_upatches_set_entry)),
+ (_retain_set_entry, GlobDef.Gvar v_retain_set_entry)]
 
 def public_idents : List Ident :=
-[_upatch_member_valid, _hex_decode, _upatch_name_valid, ___builtin_debug,
- ___builtin_write32_reversed, ___builtin_write16_reversed,
+[_retain_set_entry, _upatch_member_valid, _hex_decode, _upatch_name_valid,
+ ___builtin_debug, ___builtin_write32_reversed, ___builtin_write16_reversed,
  ___builtin_read32_reversed, ___builtin_read16_reversed, ___builtin_fnmsub,
  ___builtin_fnmadd, ___builtin_fmsub, ___builtin_fmadd, ___builtin_fmin,
  ___builtin_fmax, ___builtin_expect, ___builtin_unreachable,

@@ -3,6 +3,7 @@
 
 import eventlog_member
 import CStringSupport
+import CallContextSupport
 import Shirudo.EventlogRecord
 
 open CC ShirudoClight Eventlog_member
@@ -12,7 +13,6 @@ namespace MemberProof
 open Shirudo.EventlogRecord
 open Shirudo.Hex (decode decode_spec sizeMax isHex)
 
-private abbrev ge := prog.globalenv
 private abbrev f := f_upatch_member_valid
 private abbrev ptrTy := tptr tuchar
 private abbrev localTy := tarray tuchar 32
@@ -22,7 +22,13 @@ private abbrev decodeHex := ExtFun.EF_external "hex_decode"
   (mksignature [.Xptr, .Xptr, .Xlong] .Xint cc_default)
 private abbrev nameFd := FunDef.External nameCheck [ptrTy] tbool cc_default
 private abbrev decodeFd := FunDef.External decodeHex [ptrTy, ptrTy, tulong] tint cc_default
-private abbrev Run := Steps (SStep ge (FunctionEntry2 ge))
+private abbrev Run (ge : CGenv) := Steps (SStep ge (FunctionEntry2 ge))
+
+structure Links (ge : CGenv) : Prop where
+  name : FunctionSymbol ge _upatch_name_valid nameFd
+  decode : FunctionSymbol ge _hex_decode decodeFd
+
+variable {ge : CGenv}
 
 private def left : Stmt → Stmt
   | .Ssequence s _ => s
@@ -58,13 +64,26 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
 set_option pp.maxSteps 100
 
-private theorem enter (m : Mem) (bn bp : Block) (no po : Ptrofs) :
+private theorem enter (links : Links ge) (m : Mem) (bn bp : Block) (no po : Ptrofs) :
     advance ge 5 (start m (.Vptr bn no) (.Vptr bp po)) =
       some (.Callstate nameFd [.Vptr bn no]
         (nameCont m.nextblock (.Vptr bn no) (.Vptr bp po)) (Mem.alloc m 0 32).1) := by
+  let a := Expr.Evar _upatch_name_valid (.Tfunction [ptrTy] tbool cc_default)
+  let args := [Expr.Etempvar _name ptrTy]
+  let e := env m.nextblock
+  let t := temps (.Vptr bn no) (.Vptr bp po)
+  let ma := (Mem.alloc m 0 32).1
+  let k := Cont.Kseq test1 afterTest1
+  have pre : advance ge 4 (start m (.Vptr bn no) (.Vptr bp po)) =
+      some (.State f (.Scall (some _t'1) a args) k e t ma) := rfl
+  obtain ⟨b, he, hf⟩ := links.name.eval e t ma (by rfl) [ptrTy] tbool cc_default
+  change advance ge (1 + 4) _ = _
+  rw [advance_add _ 4 1 _ _ pre]
+  rw [advance, callStep (by rfl) he (by rfl : doEvalExprlist ge e t ma args [ptrTy] =
+    some [.Vptr bn no]) hf (by rfl)]
   rfl
 
-private theorem nextDecode (m : Mem) (stack bn bp : Block) (no po : Ptrofs)
+private theorem nextDecode (links : Links ge) (m : Mem) (stack bn bp : Block) (no po : Ptrofs)
     (hptr : Mem.weakValidPointer m bp (Ptrofs.unsigned po) = true) :
     advance ge 8 (.Returnstate (Val.ofBool true)
       (nameCont stack (.Vptr bn no) (.Vptr bp po)) m) =
@@ -92,6 +111,18 @@ private theorem nextDecode (m : Mem) (stack bn bp : Block) (no po : Ptrofs)
     change doStep ge (.State f (.Sset _t'2 expr) afterTest1 (env stack) t m) = _
     rw [doStep, he]
   rw [advance, castStep]
+  let a := Expr.Evar _hex_decode (.Tfunction [ptrTy, ptrTy, tulong] tint cc_default)
+  let args := [Expr.Etempvar _payload_hex ptrTy, .Evar _payload localTy, .Esizeof localTy tulong]
+  let tt := t.set _t'2 (Val.ofBool true)
+  let k := Cont.Kseq afterDecodeStmt (.Kseq retStmt .Kstop)
+  have pre : advance ge 3 (.State f .Sskip afterTest1 (env stack) tt m) =
+      some (.State f (.Scall (some _t'4) a args) k (env stack) tt m) := rfl
+  change advance ge (1 + 3) _ = _
+  rw [advance_add _ 3 1 _ _ pre]
+  obtain ⟨b, he, hf⟩ := links.decode.eval (env stack) tt m (by rfl)
+    [ptrTy, ptrTy, tulong] tint cc_default
+  rw [advance, callStep (by rfl) he (by rfl : doEvalExprlist ge (env stack) tt m args
+    [ptrTy, ptrTy, tulong] = some [.Vptr bp po, .Vptr stack 0, .Vlong 32]) hf (by rfl)]
   rfl
 
 private theorem returned (m mf : Mem) (stack : Block) (t : TempEnv) (ok : Bool)
@@ -162,19 +193,56 @@ private theorem memberModel (name payload : List UInt8) (hlen : payload.length <
   · rintro ⟨h, hm⟩
     exact ⟨h, fun b hb => hm b.toNat ⟨b, hb, rfl⟩⟩
 
-def NameContract : Prop :=
+def NameContract (ge : CGenv) : Prop :=
   ∀ m b ofs name, CStringAt m b (Ptrofs.unsigned ofs) name →
     externalCall nameCheck ge.genv_genv.toSenv [.Vptr b ofs] m E0
       (Val.ofBool (Shirudo.Events.nameValid name)) m
 
-def DecodeContract : Prop :=
+/-- A caller-owned block keeps its bytes and permissions across a call. -/
+structure BlockFrame (before after : Mem) (b : Block) : Prop where
+  contents : PMap.get b after.contents = PMap.get b before.contents
+  perm : ∀ ofs k p, after.perm b ofs k p = before.perm b ofs k p
+
+theorem BlockFrame.trans {m₁ m₂ m₃ : Mem} {b : Block}
+    (h₁ : BlockFrame m₁ m₂ b) (h₂ : BlockFrame m₂ m₃ b) :
+    BlockFrame m₁ m₃ b :=
+  ⟨h₂.contents.trans h₁.contents, fun ofs k p => (h₂.perm ofs k p).trans (h₁.perm ofs k p)⟩
+
+theorem BlockFrame.load {m m' : Mem} {b : Block} (h : BlockFrame m m' b)
+    (chunk : Chunk) (ofs : CC.Z) :
+    Mem.load chunk m' b ofs = Mem.load chunk m b ofs := by
+  unfold Mem.load
+  rw [Mem.validAccess_congr (fun o => h.perm o .Cur .Readable), h.contents]
+
+theorem BlockFrame.loadbytes {m m' : Mem} {b : Block} (h : BlockFrame m m' b)
+    (ofs len : CC.Z) :
+    Mem.loadbytes m' b ofs len = Mem.loadbytes m b ofs len := by
+  unfold Mem.loadbytes
+  rw [Mem.rangePerm_congr (fun o => h.perm o .Cur .Readable), h.contents]
+
+def DecodeContract (ge : CGenv) : Prop :=
   ∀ m b ofs payload stack, b ≠ stack →
     CStringAt m b (Ptrofs.unsigned ofs) payload →
     Mem.rangePerm m stack 0 32 .Cur .Freeable = true →
     let ok := (decode (payload.map UInt8.toNat) 32).isSome
     ∃ md, md.access = m.access ∧
+      (∀ other, other ≠ stack → PMap.get other md.contents = PMap.get other m.contents) ∧
       externalCall decodeHex ge.genv_genv.toSenv [.Vptr b ofs, .Vptr stack 0, .Vlong 32]
         m E0 (if ok then .Vint 0 else .Vint (-22)) md
+
+private theorem callerFrame (m md : Mem)
+    (hc : ∀ other, other ≠ m.nextblock →
+      PMap.get other md.contents = PMap.get other (Mem.alloc m 0 32).1.contents)
+    (hp : md.access = (Mem.alloc m 0 32).1.access) :
+    ∀ b, b ≠ m.nextblock → BlockFrame m (Mem.uncheckedFree md m.nextblock 0 32) b := by
+  intro b hb
+  constructor
+  · rw [Mem.uncheckedFree_contents, hc b hb, Mem.alloc_contents, PMap.gso _ _ _ _ (Ne.symm hb)]
+  · intro ofs k p
+    rw [Mem.perm_free_other md m.nextblock 0 32 b hb,
+      show md.perm b ofs k p = (Mem.alloc m 0 32).1.perm b ofs k p from
+        by unfold Mem.perm; rw [hp],
+      Mem.perm_alloc_other m 0 32 b hb]
 
 private theorem cstringAlloc (m : Mem) (b : Block) (ofs : Ptrofs) (xs : List UInt8)
     (str : CStringAt m b (Ptrofs.unsigned ofs) xs) :
@@ -188,16 +256,17 @@ theorem upatch_member_valid_refines (m : Mem) (bn bp : Block) (no po : Ptrofs)
     (name payload : List UInt8)
     (hn : CStringAt m bn (Ptrofs.unsigned no) name)
     (hp : CStringAt m bp (Ptrofs.unsigned po) payload) (hlen : payload.length < sizeMax)
-    (hName : NameContract) (hDecode : DecodeContract) :
-    ∃ mf, Run (start m (.Vptr bn no) (.Vptr bp po))
-      (.Returnstate (Val.ofBool (memberValid name payload)) .Kstop mf) := by
+    (links : Links ge) (hName : NameContract ge) (hDecode : DecodeContract ge) :
+    ∃ mf, Run ge (start m (.Vptr bn no) (.Vptr bp po))
+      (.Returnstate (Val.ofBool (memberValid name payload)) .Kstop mf) ∧
+      (∀ b, b ≠ m.nextblock → BlockFrame m mf b) := by
   let stack := m.nextblock
   let ma := (Mem.alloc m 0 32).1
   have ⟨_, hna⟩ := cstringAlloc m bn no name hn
   have ⟨hbp, hpa⟩ := cstringAlloc m bp po payload hp
   have hc : Mem.rangePerm ma stack 0 32 .Cur .Freeable = true :=
     Mem.rangePerm_intro _ _ _ _ _ _ (fun o lo hi => Mem.perm_alloc_same m 0 32 o .Cur lo hi)
-  have eName : Run (.Callstate nameFd [.Vptr bn no]
+  have eName : Run ge (.Callstate nameFd [.Vptr bn no]
         (nameCont stack (.Vptr bn no) (.Vptr bp po)) ma)
       (.Returnstate (Val.ofBool (Shirudo.Events.nameValid name))
         (nameCont stack (.Vptr bn no) (.Vptr bp po)) ma) := Steps.one (Step.external_function _ _ _ _ _ _ _ _ _ _
@@ -206,28 +275,30 @@ theorem upatch_member_valid_refines (m : Mem) (bn bp : Block) (no po : Ptrofs)
   cases he : Shirudo.Events.nameValid name with
   | false =>
     rw [he] at eName
-    exact ⟨_, (advance_sound (enter m bn bp no po)).trans (eName.trans
-      (advance_sound (rejectedName ma _ stack bn bp no po (Mem.free_isSome hc))))⟩
+    exact ⟨_, (advance_sound (enter links m bn bp no po)).trans (eName.trans
+      (advance_sound (rejectedName ma _ stack bn bp no po (Mem.free_isSome hc)))),
+      callerFrame m ma (fun _ _ => rfl) rfl⟩
   | true =>
     rw [he] at eName
     have hptr : Mem.weakValidPointer ma bp (Ptrofs.unsigned po) = true := by
       have hvalid := cstring_valid_pointer hpa 0 (Nat.zero_le _)
       have hv : Mem.validPointer ma bp (Ptrofs.unsigned po) = true := by simpa using hvalid
       simp [Mem.weakValidPointer, hv]
-    obtain ⟨md, haccess, hext⟩ := hDecode ma bp po payload stack hbp hpa hc
+    obtain ⟨md, haccess, hcontents, hext⟩ := hDecode ma bp po payload stack hbp hpa hc
     have hcd : Mem.rangePerm md stack 0 32 .Cur .Freeable = true := by
       apply Mem.rangePerm_intro
       intro o lo hi
       unfold Mem.perm
       rw [haccess]
       exact Mem.rangePerm_perm ma stack 0 32 .Cur .Freeable hc o lo hi
-    have eDecode : Run (.Callstate decodeFd [.Vptr bp po, .Vptr stack 0, .Vlong 32]
+    have eDecode : Run ge (.Callstate decodeFd [.Vptr bp po, .Vptr stack 0, .Vlong 32]
           (decodeCont stack (.Vptr bn no) (.Vptr bp po)) ma)
         (.Returnstate (if (decode (payload.map UInt8.toNat) 32).isSome then .Vint 0 else .Vint (-22))
           (decodeCont stack (.Vptr bn no) (.Vptr bp po)) md) := Steps.one (Step.external_function _ _ _ _ _ _ _ _ _ _ hext)
-    exact ⟨_, (advance_sound (enter m bn bp no po)).trans (eName.trans
-      ((advance_sound (nextDecode ma stack bn bp no po hptr)).trans (eDecode.trans
-        (advance_sound (finishDecode md _ stack bn bp no po _ (Mem.free_isSome hcd))))))⟩
+    exact ⟨_, (advance_sound (enter links m bn bp no po)).trans (eName.trans
+      ((advance_sound (nextDecode links ma stack bn bp no po hptr)).trans (eDecode.trans
+        (advance_sound (finishDecode md _ stack bn bp no po _ (Mem.free_isSome hcd)))))),
+      callerFrame m md hcontents haccess⟩
 
 #print axioms upatch_member_valid_refines
 

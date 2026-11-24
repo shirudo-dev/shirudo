@@ -52,7 +52,7 @@ compile generated prerelease_compare
 compile . Refinement RefinementSupport CStringSupport BufferSupport \
 	ByteStoreSupport CallContextSupport TerminationSupport OverflowProof
 compile hex HexRefinement HexTotal
-compile eventlog MemberProof RecordNames RecordParse
+compile eventlog MemberProof SetEntryProof RecordNames RecordParse
 compile attest RecordCapacity EpochProof DerivedProof
 compile semver SemVerFallback PrereleaseProof
 compile utf8 Utf8Refinement
@@ -77,9 +77,9 @@ compile json JsonEmitProof JsonNibbleProof JsonHex4Proof JsonUtf8EmitProof \
 compile hex HexDecodeEntry HexMaxProof
 
 bin=$(lean --print-prefix)/bin
-"$bin/leanchecker" -v HexTotal HexDecodeEntry HexMaxProof MemberProof RecordNames RecordParse \
+"$bin/leanchecker" -v HexTotal HexDecodeEntry HexMaxProof MemberProof SetEntryProof RecordNames RecordParse \
 	Utf8Refinement NameRefinement PinEncode \
 	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
 	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
 	JsonCompleteProof SemVerFallback PrereleaseProof DerivedProof RecordCapacity EpochProof
-printf 'proofs: 23 Clight refinement cases replayed by the Lean kernel\n'
+printf 'proofs: 24 Clight refinement cases replayed by the Lean kernel\n'

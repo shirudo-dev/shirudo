@@ -84,7 +84,19 @@ export and runner.
        name leaves memory unchanged.
    * - ``upatch_member_valid()``
      - ``EventlogRecord.memberValid`` for valid C strings under the
-       ``upatch_name_valid()`` and ``hex_decode()`` contracts
+       ``upatch_name_valid()`` and ``hex_decode()`` contracts. The
+       decoder may write to the predicate's local output block.
+   * - ``upatches_set_entry()``
+     - ``EventlogRecord.setElem`` after JSON has populated one entry.
+       Both seen flags and the member predicate determine admission.
+       A rejected entry returns ``-EINVAL`` and preserves the parser's
+       blocks. An accepted entry calls the linked callback with the load
+       event, both original strings, and the saved context. It saves the
+       callback's status, clears the first byte of each buffer, and
+       returns that status. The callback may change its own state and
+       emit a trace under the contract that it preserves the parser's
+       blocks. The model records admission and the load pair. The
+       callback contract carries its effects and status.
    * - ``chain_fold()``
      - ``Events.fold`` under the copy and hash contracts
    * - ``chain_upatch_tag()``
