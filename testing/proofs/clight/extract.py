@@ -151,15 +151,24 @@ write("attest_record", *attest_prefix,
       "int (*retain_record)(void *) = on_record;")
 
 wire = "util/tpm_wire.h"
-write("attest_checks", "typedef unsigned short __u16;",
-      macro(wire, "TPM_DIGEST_LEN"), *attest_prefix,
-      *(block(attest, "struct " + name) for name in ("record", "init_record", "parse", "reporter")),
-      block("util/config_attest.h", "struct config_evidence"),
-      block(wire, "struct tpm_ecc_public"), block(wire, "struct tpm_attest"),
-      block(attest, "struct verify"),
+attest_checks_prefix = (
+    "typedef unsigned short __u16;", macro(wire, "TPM_DIGEST_LEN"), *attest_prefix,
+    *(block(attest, "struct " + name) for name in ("record", "init_record", "parse", "reporter")),
+    block("util/config_attest.h", "struct config_evidence"),
+    block(wire, "struct tpm_ecc_public"), block(wire, "struct tpm_attest"),
+    block(attest, "struct verify"),
+)
+write("attest_checks", *attest_checks_prefix,
       "extern void report_status(struct reporter *, bool, const char *);",
       "extern void report_epoch_count(struct reporter *, bool, const char *, __u32);",
       "#define REPORT_SITE(a,b,c,d,fn,...) fn\n"
       "#define say(...) REPORT_SITE(__VA_ARGS__, report_epoch_count, report_status, unused)(__VA_ARGS__)",
       *defs(attest, "verify_epoch"),
       "void (*retain_epoch)(struct verify *) = verify_epoch;")
+
+write("attest_derived", *attest_checks_prefix,
+      "extern void report_derived_failure(struct reporter *, bool, const char *,\n"
+      "                                   size_t, const char *, const char *);",
+      "#define say report_derived_failure",
+      *defs(attest, "verify_derived"),
+      "void (*retain_derived)(struct verify *) = verify_derived;")

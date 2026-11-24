@@ -122,9 +122,10 @@ ABI and unsigned plain ``char`` to match the production
 :src:`testing/proofs/clight/overflow_shim.h` with
 ``EXPORT_FOR_CLIGHT`` defined. The attestation export keeps the
 ``strscpy_literal()`` copy and omits its compile-time array check. The
-``verify_epoch()`` export uses fixed-signature adapters for the two
-``say()`` calls, with their original arguments. The proofs apply to
-those exports under the hypotheses in their theorem statements.
+``verify_epoch()`` and ``verify_derived()`` exports use fixed-signature
+adapters for the ``say()`` calls, with their original arguments. The
+proofs apply to those exports under the hypotheses in their theorem
+statements.
 
 Run the proofs as CI does
 -------------------------

@@ -88,6 +88,12 @@ export and runner.
      - The epoch and reset-count predicates in ``AttestReplay.Passes``.
        The certified reset count is checked only when certification
        succeeds. The fixed-signature reporters are external contracts.
+   * - ``verify_derived()``
+     - The derived predicate in ``AttestReplay.Passes``. From index 1,
+       reports each record whose flag is false, in order, passing its
+       index, type and label. It returns without a failure report exactly
+       when every post-init flag is true. The reporting contract preserves
+       the input fields and strings.
 
 CBMC proofs
 -----------
@@ -1442,8 +1448,8 @@ the model follows the C.
        ``attest verify`` computes when given ``--cert``; SHA-256 as
        ``Shirudo.Events`` takes it for ``verify_history``
      - CBMC, ``attest-replay-model``, for ``on_record()`` up to three
-       records; Clight, ``verify_epoch()`` under the reporting
-       contracts; review for the remaining checks
+       records; Clight, ``verify_epoch()`` and ``verify_derived()``
+       under the reporting contracts; review for the remaining checks
    * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
        :src:`util/bpm_package.c`
      - ``compareStrings_refl``, ``compareStrings_swap``,
