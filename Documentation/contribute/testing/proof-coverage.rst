@@ -58,7 +58,16 @@ export and runner.
      - ``SemVer.compareStrings`` when at least one version is invalid,
        under the parser and ``strcmp()`` contracts. After two successful
        parses, ``SemVer.semverCompare`` under the parsed field layout and
-       the ``prerelease_compare()`` contract for two nonempty spans.
+       the ``prerelease_compare()`` contract for two valid, nonempty
+       spans within the x86-64 pointer and length bounds.
+   * - ``prerelease_compare()``
+     - ``prereleaseCompareRefines`` proves ``SemVer.preCmp`` for two
+       nonempty parsed spans of valid prerelease identifiers. Each pair
+       follows ``SemVer.identCmp``
+       under the ``memchr()``, ``digits()``, and ``memcmp()`` contracts.
+       Matching identifiers advance to the next pair, and exhaustion
+       orders shorter sequences first. The caller's export retains its
+       external comparison contract.
    * - ``parse_string()``
      - ``JsonString.readString``
    * - ``chain_history_step()``
@@ -1461,7 +1470,9 @@ the model follows the C.
        precedence
      - None; numeric identifiers compare by value only without a leading
        zero, which ``semverParse_wellFormed`` shows the parser ensures
-     - CBMC, ``bpm-semver-model``, up to 9 bytes
+     - CBMC, ``bpm-semver-model``, up to 9 bytes. The Clight refinements
+       above cover the comparator and its prerelease helper under their
+       memory and call contracts.
    * - ``Shirudo.PinName``, ``upatch_bpffs_name()`` and
        ``upatch_name_from_bpffs()`` of :src:`util/paths.h`
      - ``decode_encode``: a name without ``~`` decodes back from its

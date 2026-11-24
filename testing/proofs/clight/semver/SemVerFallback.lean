@@ -870,11 +870,18 @@ structure PreSpan (m : Mem) (out : Block) (ids : List (List Nat)) (b : Block) (o
     some (memBytes ((joinOn 46 ids).map UInt8.ofNat))
   octets : ∀ u ∈ joinOn 46 ids, u < 256
 
+/-- Valid prerelease identifiers contain no dot. The end offset fits the
+pointer width and the length fits signed `ptrdiff_t` on x86-64. -/
+def PreInput (ids : List (List Nat)) (o : Ptrofs) : Prop :=
+  (∀ id ∈ ids, identOk true id = true) ∧
+    o.toNat + (joinOn 46 ids).length < 2^64 ∧ (joinOn 46 ids).length < 2^63
+
 /-- The remaining comparison call consumes the two parsed spans and
 returns the modeled identifier order without modifying memory. -/
 def PrereleaseContract : Prop :=
   ∀ m sa sb x y ba bb oa ob,
     PreSpan m sa x ba oa → PreSpan m sb y bb ob → x ≠ [] → y ≠ [] →
+    PreInput x oa → PreInput y ob →
     externalCall preExt ge.genv_genv.toSenv
       [.Vptr ba oa, preWord (joinOn 46 x).length, .Vptr bb ob, preWord (joinOn 46 y).length]
       m E0 (code (preCmp x y)) m
@@ -882,7 +889,8 @@ def PrereleaseContract : Prop :=
 private theorem presentPrerelease (m mf : Mem) (sa sb ba bb : Block) (oa ob : Ptrofs)
     (t : TempEnv) (x y : List (List Nat))
     (ha : PreSpan m sa x ba oa) (hb : PreSpan m sb y bb ob)
-    (hx : x ≠ []) (hy : y ≠ []) (contract : PrereleaseContract)
+    (hx : x ≠ []) (hy : y ≠ []) (ia : PreInput x oa) (ib : PreInput y ob)
+    (contract : PrereleaseContract)
     (hf : Mem.freeList m (blocksOfEnv ge.genv_cenv (env sa sb)) = some mf) :
     Run (CS afterCore .Kstop sa sb t m) (.Returnstate (code (preCmp x y)) .Kstop mf) := by
   let a := (joinOn 46 x).length
@@ -947,7 +955,8 @@ private theorem presentPrerelease (m mf : Mem) (sa sb ba bb : Block) (oa ob : Pt
     change doStep ge (CS (.Scall (some _t'10) fn passed) kPreCall sa sb td m) = _
     simp only [doStep, ec, find, ea]
     rfl
-  have result := extStep preExt preTypes tint k args m m _ (contract m sa sb x y ba bb oa ob ha hb hx hy)
+  have result := extStep preExt preTypes tint k args m m _
+    (contract m sa sb x y ba bb oa ob ha hb hx hy ia ib)
   have post : Run (.Returnstate (code (preCmp x y)) k m)
       (CS (right prePath) .Kstop sa sb (td.set _t'10 (code (preCmp x y))) m) :=
     advance_sound (n := 2) rfl
@@ -964,6 +973,7 @@ theorem validComparisonRefines (m mf : Mem) (ba bb sa sb : Block) (oa ob : Ptrof
     (ha : CoreFields m sa 0 [ma, na, pa]) (hb : CoreFields m sb 0 [mb, nb, pb])
     (baPre bbPre : Block) (oaPre obPre : Ptrofs)
     (hpa : PreSpan m sa x baPre oaPre) (hpb : PreSpan m sb y bbPre obPre)
+    (ia : PreInput x oaPre) (ib : PreInput y obPre)
     (hf : Mem.freeList m (blocksOfEnv ge.genv_cenv (env sa sb)) = some mf)
     (hcmp : PrereleaseContract) :
     Run (.Returnstate (Val.ofBool true) (callB (.Vptr ba oa) (.Vptr bb ob) sa sb true) m)
@@ -989,7 +999,7 @@ theorem validComparisonRefines (m mf : Mem) (ba bb sa sb : Block) (oa ob : Ptrof
           hpa.length hpb.length (Or.inr zero) hf
         simpa [preCmp, hx, hy, zero, hpa.lengthZero] using run.trans step
       · exact run.trans (presentPrerelease m mf sa sb baPre bbPre oaPre obPre t x y
-          hpa hpb hx hy hcmp hf)
+          hpa hpb hx hy ia ib hcmp hf)
 
 #print axioms validComparisonRefines
 

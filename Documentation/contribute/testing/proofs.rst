@@ -123,7 +123,10 @@ ABI and unsigned plain ``char`` to match the production
 ``EXPORT_FOR_CLIGHT`` defined. The attestation export keeps the
 ``strscpy_literal()`` copy and omits its compile-time array check. The
 ``verify_epoch()`` and ``verify_derived()`` exports use fixed-signature
-adapters for the ``say()`` calls, with their original arguments. The
+adapters for the ``say()`` calls, with their original arguments.
+The prerelease export expands ``min(na, nb)`` to a conditional on the
+two unsigned local lengths.
+The
 proofs apply to those exports under the hypotheses in their theorem
 statements.
 

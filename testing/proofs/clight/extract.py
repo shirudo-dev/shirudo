@@ -117,6 +117,13 @@ write("semver_compare", block("util/bpm_package.c", "struct semver"),
       "extern int prerelease_compare(const char *, size_t, const char *, size_t);",
       *defs("util/bpm_package.c", "bpm_semver_compare"))
 
+write("prerelease_compare", "#define min(a, b) ((a) < (b) ? (a) : (b))",
+      "extern void *memchr(const void *, int, size_t);",
+      "extern int memcmp(const void *, const void *, size_t);",
+      "extern size_t digits(const char *, size_t);",
+      *defs("util/bpm_package.c", "prerelease_compare"),
+      "int (*retain_prerelease)(const char *, size_t, const char *, size_t) = prerelease_compare;")
+
 write("hex_decode", "extern size_t size_mul(size_t, size_t);",
       "extern size_t size_add(size_t, size_t);",
       *defs("util/hex.c", "hex_nibble", "hex_decode", "hex_decode_max"))
