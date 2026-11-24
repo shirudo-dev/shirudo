@@ -128,8 +128,9 @@ The prerelease export expands ``min(na, nb)`` to a conditional on the
 two unsigned local lengths.
 The replay and state export likewise adapts ``say()`` and ``note()`` and
 translates empty byte-array initializers to ``{0}``.
-The
-proofs apply to those exports under the hypotheses in their theorem
+The ``on_record()`` export uses fixed-signature adapters for its three
+``strsprintf()`` calls and retains the original arguments.
+The proofs apply to those exports under the hypotheses in their theorem
 statements.
 
 Run the proofs as CI does

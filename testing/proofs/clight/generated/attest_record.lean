@@ -108,6 +108,9 @@ def _event : Ident := identOfString "event"
 def _event__1 : Ident := identOfString "event__1"
 def _event__2 : Ident := identOfString "event__2"
 def _eventlog_upatch_record_parse : Ident := identOfString "eventlog_upatch_record_parse"
+def _format_record_certificate : Ident := identOfString "format_record_certificate"
+def _format_record_operation : Ident := identOfString "format_record_operation"
+def _format_record_seq : Ident := identOfString "format_record_seq"
 def _have_reset_count : Ident := identOfString "have_reset_count"
 def _hex_decode : Ident := identOfString "hex_decode"
 def _in : Ident := identOfString "in"
@@ -174,7 +177,6 @@ def _sha256_digest_decode : Ident := identOfString "sha256_digest_decode"
 def _strcmp : Ident := identOfString "strcmp"
 def _strlen : Ident := identOfString "strlen"
 def _strscpy : Ident := identOfString "strscpy"
-def _strsprintf : Ident := identOfString "strsprintf"
 def _tree_digest_hex : Ident := identOfString "tree_digest_hex"
 def _tree_id : Ident := identOfString "tree_id"
 def _tree_op : Ident := identOfString "tree_op"
@@ -1410,12 +1412,13 @@ def f_on_record : Function := {
                                       (Ty.Tstruct _parse noattr)) _tree_seq
                                     tlong))
                                 (Stmt.Scall (some _t'35)
-                                  (Expr.Evar _strsprintf (Ty.Tfunction
-                                                           [(tptr tuchar),
-                                                            tulong,
-                                                            (tptr tuchar)]
-                                                           tint
-                                                           { cc_vararg := (some 3), cc_unproto := false, cc_structret := false }))
+                                  (Expr.Evar _format_record_seq (Ty.Tfunction
+                                                                  [(tptr tuchar),
+                                                                   tulong,
+                                                                   (tptr tuchar),
+                                                                   tlong]
+                                                                  tint
+                                                                  cc_default))
                                   [(Expr.Efield
                                      (Expr.Ederef
                                        (Expr.Etempvar _r (tptr (Ty.Tstruct _record noattr)))
@@ -1524,12 +1527,11 @@ def f_on_record : Function := {
                                             (Ty.Tstruct _parse noattr))
                                           _tree_seq tlong))
                                       (Stmt.Scall (some _t'37)
-                                        (Expr.Evar _strsprintf (Ty.Tfunction
-                                                                 [(tptr tuchar),
-                                                                  tulong,
-                                                                  (tptr tuchar)]
-                                                                 tint
-                                                                 { cc_vararg := (some 3), cc_unproto := false, cc_structret := false }))
+                                        (Expr.Evar _format_record_operation
+                                        (Ty.Tfunction
+                                          [(tptr tuchar), tulong,
+                                           (tptr tuchar), tlong,
+                                           (tptr tuchar)] tint cc_default))
                                         [(Expr.Efield
                                            (Expr.Ederef
                                              (Expr.Etempvar _r (tptr (Ty.Tstruct _record noattr)))
@@ -1635,12 +1637,11 @@ def f_on_record : Function := {
                                           (Expr.Etempvar _t'42 tint) tint)))
                                     (Stmt.Ssequence
                                       (Stmt.Scall (some _t'43)
-                                        (Expr.Evar _strsprintf (Ty.Tfunction
-                                                                 [(tptr tuchar),
-                                                                  tulong,
-                                                                  (tptr tuchar)]
-                                                                 tint
-                                                                 { cc_vararg := (some 3), cc_unproto := false, cc_structret := false }))
+                                        (Expr.Evar _format_record_certificate
+                                        (Ty.Tfunction
+                                          [(tptr tuchar), tulong,
+                                           (tptr tuchar), (tptr tuchar)] tint
+                                          cc_default))
                                         [(Expr.Efield
                                            (Expr.Ederef
                                              (Expr.Etempvar _r (tptr (Ty.Tstruct _record noattr)))
@@ -2380,41 +2381,53 @@ def global_definitions : List (Ident × GlobDef FunDef Ty) :=
                                      [XType.Xptr, XType.Xptr, XType.Xlong]
                                      XType.Xint cc_default))
      [(tptr tvoid), (tptr tvoid), tulong] tint cc_default)),
- (_strsprintf,
-   GlobDef.Gfun (FunDef.External (ExtFun.EF_external "strsprintf"
+ (_format_record_seq,
+   GlobDef.Gfun (FunDef.External (ExtFun.EF_external "format_record_seq"
                                    (mksignature
-                                     [XType.Xptr, XType.Xlong, XType.Xptr]
-                                     XType.Xint
-                                     { cc_vararg := (some 3), cc_unproto := false, cc_structret := false }))
-     [(tptr tuchar), tulong, (tptr tuchar)] tint
-     { cc_vararg := (some 3), cc_unproto := false, cc_structret := false })),
+                                     [XType.Xptr, XType.Xlong, XType.Xptr,
+                                      XType.Xlong] XType.Xint cc_default))
+     [(tptr tuchar), tulong, (tptr tuchar), tlong] tint cc_default)),
+ (_format_record_operation,
+   GlobDef.Gfun (FunDef.External (ExtFun.EF_external "format_record_operation"
+                                   (mksignature
+                                     [XType.Xptr, XType.Xlong, XType.Xptr,
+                                      XType.Xlong, XType.Xptr] XType.Xint
+                                     cc_default))
+     [(tptr tuchar), tulong, (tptr tuchar), tlong, (tptr tuchar)] tint
+     cc_default)),
+ (_format_record_certificate,
+   GlobDef.Gfun (FunDef.External (ExtFun.EF_external "format_record_certificate"
+                                   (mksignature
+                                     [XType.Xptr, XType.Xlong, XType.Xptr,
+                                      XType.Xptr] XType.Xint cc_default))
+     [(tptr tuchar), tulong, (tptr tuchar), (tptr tuchar)] tint cc_default)),
  (_record_word, GlobDef.Gfun (FunDef.Internal f_record_word)),
  (_on_record, GlobDef.Gfun (FunDef.Internal f_on_record)),
  (_retain_record, GlobDef.Gvar v_retain_record)]
 
 def public_idents : List Ident :=
-[_retain_record, _strsprintf, _memneq_explicit, _chain_key_event,
- _chain_tree_event, _chain_upatch_event, _chain_upatch_tag,
- _eventlog_upatch_record_parse, _upatch_name_valid, _sha256_digest_decode,
- _hex_decode, _strscpy, _memset, _memcpy, _strcmp, _strlen, ___builtin_debug,
- ___builtin_write32_reversed, ___builtin_write16_reversed,
- ___builtin_read32_reversed, ___builtin_read16_reversed, ___builtin_fnmsub,
- ___builtin_fnmadd, ___builtin_fmsub, ___builtin_fmadd, ___builtin_fmin,
- ___builtin_fmax, ___builtin_expect, ___builtin_unreachable,
- ___builtin_va_end, ___builtin_va_copy, ___builtin_va_arg,
- ___builtin_va_start, ___builtin_membar, ___builtin_annot_intval,
- ___builtin_annot, ___builtin_sel, ___builtin_memcpy_aligned,
- ___builtin_sqrt, ___builtin_fsqrt, ___builtin_fabsf, ___builtin_fabs,
- ___builtin_ctzll, ___builtin_ctzl, ___builtin_ctz, ___builtin_clzll,
- ___builtin_clzl, ___builtin_clz, ___builtin_bswap16, ___builtin_bswap32,
- ___builtin_bswap, ___builtin_bswap64, ___builtin_ais_annot,
- ___compcert_i64_umulh, ___compcert_i64_smulh, ___compcert_i64_sar,
- ___compcert_i64_shr, ___compcert_i64_shl, ___compcert_i64_umod,
- ___compcert_i64_smod, ___compcert_i64_udiv, ___compcert_i64_sdiv,
- ___compcert_i64_utof, ___compcert_i64_stof, ___compcert_i64_utod,
- ___compcert_i64_stod, ___compcert_i64_dtou, ___compcert_i64_dtos,
- ___compcert_va_composite, ___compcert_va_float64, ___compcert_va_int64,
- ___compcert_va_int32]
+[_retain_record, _format_record_certificate, _format_record_operation,
+ _format_record_seq, _memneq_explicit, _chain_key_event, _chain_tree_event,
+ _chain_upatch_event, _chain_upatch_tag, _eventlog_upatch_record_parse,
+ _upatch_name_valid, _sha256_digest_decode, _hex_decode, _strscpy, _memset,
+ _memcpy, _strcmp, _strlen, ___builtin_debug, ___builtin_write32_reversed,
+ ___builtin_write16_reversed, ___builtin_read32_reversed,
+ ___builtin_read16_reversed, ___builtin_fnmsub, ___builtin_fnmadd,
+ ___builtin_fmsub, ___builtin_fmadd, ___builtin_fmin, ___builtin_fmax,
+ ___builtin_expect, ___builtin_unreachable, ___builtin_va_end,
+ ___builtin_va_copy, ___builtin_va_arg, ___builtin_va_start,
+ ___builtin_membar, ___builtin_annot_intval, ___builtin_annot,
+ ___builtin_sel, ___builtin_memcpy_aligned, ___builtin_sqrt,
+ ___builtin_fsqrt, ___builtin_fabsf, ___builtin_fabs, ___builtin_ctzll,
+ ___builtin_ctzl, ___builtin_ctz, ___builtin_clzll, ___builtin_clzl,
+ ___builtin_clz, ___builtin_bswap16, ___builtin_bswap32, ___builtin_bswap,
+ ___builtin_bswap64, ___builtin_ais_annot, ___compcert_i64_umulh,
+ ___compcert_i64_smulh, ___compcert_i64_sar, ___compcert_i64_shr,
+ ___compcert_i64_shl, ___compcert_i64_umod, ___compcert_i64_smod,
+ ___compcert_i64_udiv, ___compcert_i64_sdiv, ___compcert_i64_utof,
+ ___compcert_i64_stof, ___compcert_i64_utod, ___compcert_i64_stod,
+ ___compcert_i64_dtou, ___compcert_i64_dtos, ___compcert_va_composite,
+ ___compcert_va_float64, ___compcert_va_int64, ___compcert_va_int32]
 
 def prog : Program :=
   mkprogram composites global_definitions public_idents _main

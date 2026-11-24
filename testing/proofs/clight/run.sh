@@ -57,7 +57,8 @@ compile . Refinement RefinementSupport CStringSupport BufferSupport \
 compile hex HexRefinement HexTotal
 compile eventlog MemberProof SetEntryProof RecordNames RecordParse \
 	LineModel LineSetup LineContracts LineProof
-compile attest RecordCapacity EpochProof DerivedProof
+compile attest RecordCapacity EpochProof DerivedProof RecordCommit RecordInit \
+	RecordInitSlot RecordDerived
 compile semver SemVerFallback PrereleaseProof SemVerParseSupport SemVerStep SemVerIdentifiers
 compile utf8 Utf8Refinement
 compile name NameRefinement
@@ -89,5 +90,7 @@ bin=$(lean --print-prefix)/bin
 	Utf8Refinement NameRefinement PinEncode \
 	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
 	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
-	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject DerivedProof RecordCapacity EpochProof ReplayProof InitDigestProof
-printf 'proofs: 29 Clight refinement cases replayed by the Lean kernel\n'
+	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject \
+	DerivedProof RecordCapacity EpochProof ReplayProof InitDigestProof \
+	RecordCommit RecordInit RecordInitSlot RecordDerived
+printf 'proofs: 33 Clight refinement cases replayed by the Lean kernel\n'

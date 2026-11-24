@@ -124,6 +124,36 @@ export and runner.
    * - ``on_record()`` capacity guard
      - The ``AttestReplay.step`` rejection at the record limit, under the
        count field and stack hypotheses
+   * - ``on_record()`` init state updates
+     - After the init guards, the signed reset field determines
+       presence and the low 32 bits. From the decoded init snapshot,
+       the total and epoch agree with ``AttestReplay.step`` under
+       the counter bounds. The following statements reset the record
+       count and write slot zero using the byte copy and zero contracts.
+       The success suffix returns with exactly that singleton sequence.
+   * - ``on_record()`` type and digest rejection
+     - The ``AttestReplay.step`` rejections for a non-word type or
+       missing digest. The guards are checked from the classification
+       and decoding results.
+   * - ``on_record()`` digest comparison
+     - In the typed upatch, tree and key branches, a decoded and
+       successfully hashed event determines the ``derivedOf`` bit under
+       the digest comparison contract. When the callback skips the
+       comparison, it preserves the zeroed bit. These proofs start after
+       branch selection and hashing. The upatch name rejection starts
+       at the result of the name validator. The tree and key label
+       guards continue on a nonnegative adapter result and refuse a
+       negative one. The tree sequence guard compares the decoded
+       signed sequence against zero before operation digest decoding.
+   * - ``on_record()`` success suffix
+     - A pending non-init slot is appended as in ``AttestReplay.step``
+       under the decoded-slot and memory layout hypotheses. This also
+       covers execution from the final type discriminator for an
+       unknown type and from the failed decode or hash gate for an
+       underived upatch, tree or key record. The suffix increments the
+       count, zeroes the first byte of the 17 per-element strings,
+       restores the four scalar defaults and preserves the previous
+       slots.
    * - ``verify_epoch()``
      - The epoch and reset-count predicates in ``AttestReplay.Passes``.
        The certified reset count is checked only when certification
@@ -148,6 +178,11 @@ export and runner.
        when ``expect->have_init`` is set, under the digest comparison and
        reporting contracts. Expected-chain and runtime-event policy
        follow this branch.
+
+The ``on_record()`` cases use layout and helper-result hypotheses at
+their entry points. The callback's dispatch, init-field validation
+before the counter updates, event construction and hashing, and calls
+to the label formatters remain to be connected to those cases.
 
 CBMC proofs
 -----------
@@ -1503,9 +1538,10 @@ the model follows the C.
        ``attest verify`` computes when given ``--cert``; SHA-256 as
        ``Shirudo.Events`` takes it for ``verify_history``
      - CBMC, ``attest-replay-model``, for ``on_record()`` up to three
-       records; Clight for ``verify_epoch()``, ``verify_derived()``,
-       ``verify_replay()`` and the init-digest branch of
-       ``verify_state()`` under their external contracts
+       records; Clight for the ``on_record()`` segments above,
+       ``verify_epoch()``, ``verify_derived()``, ``verify_replay()`` and
+       the init-digest branch of ``verify_state()`` under their
+       external contracts
    * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
        :src:`util/bpm_package.c`
      - ``compareStrings_refl``, ``compareStrings_swap``,

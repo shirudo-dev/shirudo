@@ -167,6 +167,18 @@ for header, names in (
     (attest, ("RECORDS_MAX",)),
 ):
     attest_prefix.extend(macro(header, name) for name in names)
+record_callback = definition(attest, "on_record")
+for fmt, adapter in (
+    ("seq %lld", "format_record_seq"),
+    ("seq %lld operation %.12s", "format_record_operation"),
+    ("certificate %.12s", "format_record_certificate"),
+):
+    # CLean's argument evaluator requires a complete, fixed signature.
+    record_callback, replaced = re.subn(
+        r'\bstrsprintf(?=\(r->label, sizeof\(r->label\),\s*"' + re.escape(fmt) + r'")',
+        adapter, record_callback,
+    )
+    assert replaced == 1
 write("attest_record", *attest_prefix,
       *(block(attest, "struct " + name) for name in ("record", "init_record", "parse")),
       "extern ssize_t strscpy(char *, const char *, size_t);",
@@ -180,8 +192,10 @@ write("attest_record", *attest_prefix,
       "extern int chain_tree_event(__s64, const __u8 *, __u8 *);",
       "extern int chain_key_event(const char *, const __u8 *, __u8 *);",
       "extern int memneq_explicit(const void *, const void *, size_t);",
-      "extern int strsprintf(char *, size_t, const char *, ...);",
-      *defs(attest, "record_word", "on_record"),
+      "extern int format_record_seq(char *, size_t, const char *, __s64);",
+      "extern int format_record_operation(char *, size_t, const char *, __s64, const char *);",
+      "extern int format_record_certificate(char *, size_t, const char *, const char *);",
+      definition(attest, "record_word"), record_callback,
       "int (*retain_record)(void *) = on_record;")
 
 wire = "util/tpm_wire.h"
