@@ -68,6 +68,18 @@ export and runner.
        Matching identifiers advance to the next pair, and exhaustion
        orders shorter sequences first. The caller's export retains its
        external comparison contract.
+   * - ``semver_identifiers()``
+     - ``SemVer.identifiers`` for a readable counted span with representable
+       offsets, under the C-locale ``isalnum()`` and leading digit count
+       contracts. Both build and prerelease validation preserve memory.
+   * - ``semver_parse()``
+     - ``SemVer.semverParse`` for an initialized C string and a separate,
+       writable output struct. Success stores the three core numbers and a
+       pointer and length into the original prerelease bytes, or NULL and
+       zero when absent. Rejection may leave partial writes. The proof
+       uses the identifier refinement, the checked ``parse_u64()`` result
+       under a call and memory frame contract, and the ``strlen()``,
+       ``digits()``, and ``span_until()`` contracts.
    * - ``parse_string()``
      - ``JsonString.readString``
    * - ``chain_history_step()``

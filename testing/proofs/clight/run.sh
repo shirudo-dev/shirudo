@@ -49,12 +49,13 @@ compile generated archive_paths chain_history chain_upatch hex_encoder \
 	hex_decode eventlog_member eventlog_types semver_compare attest_record attest_checks
 compile generated attest_derived
 compile generated prerelease_compare
+compile generated semver_parse
 compile . Refinement RefinementSupport CStringSupport BufferSupport \
 	ByteStoreSupport CallContextSupport TerminationSupport OverflowProof
 compile hex HexRefinement HexTotal
 compile eventlog MemberProof SetEntryProof RecordNames RecordParse
 compile attest RecordCapacity EpochProof DerivedProof
-compile semver SemVerFallback PrereleaseProof
+compile semver SemVerFallback PrereleaseProof SemVerParseSupport SemVerStep SemVerIdentifiers
 compile utf8 Utf8Refinement
 compile name NameRefinement
 compile pin PinRun PinExec PinMemory PinDecode PinEncodeExec PinEncode
@@ -66,6 +67,8 @@ compile measured MeasuredLookup MeasuredEventScan MeasuredLayout \
 	MeasuredLoadFinish MeasuredEventResult MeasuredLoadResult MeasuredRefinement
 compile number NumberRefinement NumberDigit NumberOperations NumberArithmetic \
 	NumberValidation NumberCalculation NumberParser NumberEntry
+compile semver SemVerNumber SemVerCore SemVerParts SemVerSuffix \
+	SemVerParseRefinement SemVerReject
 compile chain FoldProof TagProof
 compile history HistoryAll
 compile upatch-event UpatchEventRefinement
@@ -81,5 +84,5 @@ bin=$(lean --print-prefix)/bin
 	Utf8Refinement NameRefinement PinEncode \
 	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
 	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
-	JsonCompleteProof SemVerFallback PrereleaseProof DerivedProof RecordCapacity EpochProof
-printf 'proofs: 24 Clight refinement cases replayed by the Lean kernel\n'
+	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject DerivedProof RecordCapacity EpochProof
+printf 'proofs: 26 Clight refinement cases replayed by the Lean kernel\n'

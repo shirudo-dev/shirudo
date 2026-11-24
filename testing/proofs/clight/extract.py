@@ -129,6 +129,15 @@ write("prerelease_compare", "#define min(a, b) ((a) < (b) ? (a) : (b))",
       *defs("util/bpm_package.c", "prerelease_compare"),
       "int (*retain_prerelease)(const char *, size_t, const char *, size_t) = prerelease_compare;")
 
+write("semver_parse", "#define UINT64_MAX 18446744073709551615ULL",
+      block("util/bpm_package.c", "struct semver"),
+      "extern int isalnum(int);",
+      "extern size_t digits(const char *, size_t);",
+      "extern size_t span_until(const char *, size_t, const char *);",
+      "extern int parse_u64(const char *, size_t, __u64, __u64 *);",
+      *defs("util/bpm_package.c", "semver_identifiers", "semver_parse"),
+      "bool (*retain_semver_parse)(const char *, struct semver *) = semver_parse;")
+
 write("hex_decode", "extern size_t size_mul(size_t, size_t);",
       "extern size_t size_add(size_t, size_t);",
       *defs("util/hex.c", "hex_nibble", "hex_decode", "hex_decode_max"))
