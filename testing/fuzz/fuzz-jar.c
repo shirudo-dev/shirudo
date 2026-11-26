@@ -12,7 +12,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "tools/shirudo-build/jar.c"
+#include "util/jar.c"
 
 #define MANIFEST_NAME_LEN	(sizeof(manifest_name) - 1)
 #define JAR_OVERHEAD		(ZIP_LOCAL_LEN + MANIFEST_NAME_LEN + \

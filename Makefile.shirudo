@@ -246,6 +246,7 @@ UTIL_SRCS := \
     util/xdp.c \
     util/measured.c \
     util/java_agent.c \
+    util/jar.c \
     util/keyring.c \
     util/keys.c \
     util/identity.c \
@@ -363,7 +364,6 @@ BUILD_SRCS := \
     tools/shirudo-build/compile.c \
     tools/shirudo-build/package.c \
     tools/shirudo-build/uprobe-source.c \
-    tools/shirudo-build/jar.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
@@ -589,7 +589,7 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
                                    util/upatch_rodata.o util/format.o \
                                    util/bpm_tree.o util/bpm_tree_overlap.o \
                                    util/chain_history.o util/options.o \
-                                   util/help.o util/similar.o \
+                                   util/help.o util/similar.o util/jar.o \
                                    util/kernel_release.o $(VERSION_OBJ) \
                                    $(LIBBPF_A)
 	@printf '  LD      $@\n'
@@ -1180,10 +1180,6 @@ $(UNIT_LIB): $(UTIL_OBJS) $(VERSION_OBJ)
 build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o
 build/unit/quote_check: tools/quote-check/row.o
 
-# The same for the builder's jar check.
-build/unit/jar: UNIT_OBJS := tools/shirudo-build/jar.o
-build/unit/jar: tools/shirudo-build/jar.o
-
 build/unit/image_cache: CFLAGS += -pthread
 
 UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
@@ -1395,7 +1391,7 @@ $(FUZZ_OUT)/fuzz-quote-check: testing/fuzz/fuzz-quote-check.c $(FUZZ_BASE) \
                                tools/quote-check/row.c util/tpm_wire.c \
                                util/crypto_openssl.c util/io.c util/seal.c
 $(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
-                       tools/shirudo-build/jar.c
+                       util/jar.c
 $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               testing/fuzz/output.c builtin-upatch.c \
                               builtin.h util/chain.c util/crypto_openssl.c \
@@ -1467,7 +1463,7 @@ $(FUZZ_OUT)/fuzz-config-update: FUZZ_INCLUDED := util/config_update.c
 $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_INCLUDED := builtin-upatch.c
 $(FUZZ_OUT)/fuzz-bpm-info: FUZZ_INCLUDED := builtin-bpm.c
 $(FUZZ_OUT)/fuzz-attest-report: FUZZ_INCLUDED := builtin-attest.c
-$(FUZZ_OUT)/fuzz-jar: FUZZ_INCLUDED := tools/shirudo-build/jar.c
+$(FUZZ_OUT)/fuzz-jar: FUZZ_INCLUDED := util/jar.c
 
 # A target compiles its sources and links in one step, so it depends on
 # every header a source may include, and on the compiler and flags it was
