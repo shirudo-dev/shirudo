@@ -756,6 +756,13 @@ signed config image.
        renamed or opened, and the second mount is not unmounted,
        remounted or mounted over; each refusal is counted, and nothing
        reaches the namespace of ``init``
+   * - ``t6160-livepatch-admission``
+     - Root's load of the signed livepatch sample, by
+       ``finit_module(2)`` and by ``init_module(2)``, and of a copy
+       without its signature, is refused and counted on ``Livepatch``
+       before the signature check; a module whose license entry became
+       a ``livepatch`` tag is refused too, and one that is no livepatch
+       loads. Skipped on a kernel without the sample
 
 ``bpm`` (7)
 ~~~~~~~~~~~
@@ -1510,7 +1517,8 @@ Coverage of integrity counters
 ``t6003`` checks that every integrity counter has a name and a meaning.
 ``t6154`` asserts that a refusal moves ``ModuleSignature``, ``Kcore``
 and ``PciAccess``, the last two where the kernel has them, and that
-``status``, its JSON and the keepalive report the counters. No test
+``status``, its JSON and the keepalive report the counters. ``t6160``
+moves ``Livepatch``. No test
 moves the others. The test guest boots without UEFI firmware, so it has
 no efivarfs for ``HibernateLocation``, and ``KexecSignature`` cannot
 move while the ``Kexec`` guard refuses every kexec image first.

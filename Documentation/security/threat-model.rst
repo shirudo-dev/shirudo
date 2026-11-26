@@ -185,7 +185,9 @@ without the protection.
        other integrity counters, ``t6154``). The
        kernel's lockdown LSM is not needed for them, and where it runs
        it decides first. A kernel without ``CONFIG_MODULE_SIG`` asks
-       nothing and loads any module.
+       nothing and loads any module. A livepatch module, whatever key
+       signed it, needs runtime authority (``Livepatch``, ``t6160``,
+       T6).
      - Yes. The pre-flight check ``module_signatures`` refuses a
        kernel whose BTF shows modules (``__module_address``) without
        ``mod_verify_sig``, which only ``CONFIG_MODULE_SIG`` builds.
@@ -1244,22 +1246,40 @@ EFI variable, which would have the next boot's initrd resume from a
 device root chose (``HibernateLocation``), and A9 keeps the UKI from
 naming one. :doc:`integrity-counters` lists the counters.
 
+A livepatch module redirects kernel functions to code of its own, and a
+signature from any key the kernel trusts for modules lets it pass the
+kernel's own check. One root loads could replace the livepatches
+already applied, and an older cumulative one would take a fix back
+with them. ``lsm/kernel_post_read_file`` and
+``lsm/kernel_post_load_data`` read the copy of the module the kernel
+goes on to load and refuse one whose ``.modinfo`` has a ``livepatch``
+tag, without which the kernel enables no livepatch, to every task
+without runtime authority, by either system call and before the
+signature check (``Livepatch``). They read every section named
+``.modinfo`` and compare a tag past the end of its section as the
+kernel does, so that they take every tag the kernel would; a module
+whose ``.modinfo`` sections exceed 1 MiB together counts as a
+livepatch.
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key
 :Enforced at: ``lsm/kernel_load_data``, ``lsm/kernel_read_file``,
-   ``lsm/locked_down``, ``lsm/file_open``
+   ``lsm/locked_down``, ``lsm/file_open``,
+   ``lsm/kernel_post_read_file``, ``lsm/kernel_post_load_data``
 :Refusal: ``EPERM`` from ``kexec_load(2)`` and ``kexec_file_load(2)``,
-   from each lockdown check and from the open of a
-   ``HibernateLocation`` EFI variable for writing
+   from each lockdown check, from the open of a
+   ``HibernateLocation`` EFI variable for writing and from
+   ``finit_module(2)`` and ``init_module(2)`` of a livepatch module
 :Counters: ``Kexec``; the integrity counters ``ModuleSignature``,
    ``DevMem``, ``EfiTest``, ``KexecSignature``, ``PciAccess``,
    ``IoPort``, ``Msr``, ``AcpiTables``, ``DeviceTree``, ``PcmciaCis``,
    ``Tiocsserial``, ``ModuleParameters``, ``Mmiotrace``, ``Debugfs``,
    ``XmonWrite``, ``BpfWriteUser``, ``DbgWriteKernel``,
    ``RtasErrorInjection``, ``XenUserActions``, ``Kcore``,
-   ``HibernateLocation`` and ``Other``
-:Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``
+   ``HibernateLocation``, ``Other`` and ``Livepatch``
+:Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``,
+   ``t6160``
 :Residual: R6, R7, R12, U11, U16
 
 .. _tm-t7:

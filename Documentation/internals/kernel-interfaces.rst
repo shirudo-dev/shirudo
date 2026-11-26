@@ -340,6 +340,7 @@ LSM hooks
        ``inode_rmdir``, ``inode_mkdir``, ``inode_symlink``,
        ``inode_link``, ``inode_rename``, ``inode_setxattr``,
        ``inode_removexattr``, ``kernel_load_data``, ``kernel_read_file``,
+       ``kernel_post_read_file``, ``kernel_post_load_data``,
        ``locked_down``, ``file_open``, ``sb_umount``, ``move_mount``, ``sb_mount``,
        ``sb_remount``, ``file_ioctl``, ``file_ioctl_compat``,
        ``bdev_setintegrity`` (sleepable), ``bdev_free_security``

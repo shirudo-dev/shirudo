@@ -41,10 +41,9 @@ its builds, by a pipeline of one's own.
 A live patch can replace any function that ftrace can trace, so it can
 carry the fix itself. It is native kernel code: no verifier checks it, it
 is built for one kernel build, and who may load it is decided by module
-signature enforcement and lockdown. Where neither is enforced, root can
-load any module and change the running kernel at will. The livepatch
-subsystem does not measure the patches it applies into the TPM, though
-IMA can measure module loads.
+signature enforcement and lockdown, and on a shirudo target by runtime
+authority as well. The livepatch subsystem does not measure the patches
+it applies into the TPM, though IMA can measure module loads.
 
 shirudo complements live patching. A BPF upatch cannot replace a
 function body. It can refuse a call before the function runs, at an LSM
@@ -57,14 +56,14 @@ kernel build, and each load and unload is measured. upatches also reach
 user space, through ``uprobe`` programs, LSM programs that confine a
 process whatever its runtime, and Java agent upatches.
 
-A target can run both when every livepatch module is signed with a key
-the kernel trusts, since shirudo refuses unsigned modules
-(:doc:`/operate/plan/interoperability`). Such a module runs outside
-shirudo's checks, and its register does not record it. Used together, a
-upatch blocks a vulnerable path until a live patch or a fixed kernel is
-in place, and a signed unload directive removes it then. Kernel live
-patches are planned as a upatch payload too, signed, delivered and
-measured as BPF and Java agent upatches are, tracked in `issue 83
+A target does not take live patches from other tools: shirudo refuses a
+livepatch module to every task without runtime authority, whatever key
+signed it, so that root cannot replace a patch or load an older one that
+takes a fix back (:doc:`/operate/plan/interoperability`). A upatch
+blocks a vulnerable path until a fixed kernel is in place, and a signed
+unload directive removes it then. Kernel live patches are planned as a
+upatch payload too, signed, delivered and measured as BPF and Java agent
+upatches are, tracked in `issue 83
 <https://github.com/shirudo-dev/shirudo/issues/83>`__.
 
 Both need a prepared kernel. A live patch loads only on the build it was

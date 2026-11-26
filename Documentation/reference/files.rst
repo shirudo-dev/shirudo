@@ -378,8 +378,10 @@ by ``BPF_OBJ_GET`` (``ObjGet``). Directories stay listable.
        ``inode_rmdir_link``, ``bpf2_inode_rename_link``,
        ``inode_mkdir_link``, ``inode_symlink_link``, ``inode_link_link``,
        ``kernel_load_data_link``, ``kernel_read_file_link``,
+       ``kernel_post_read_file_link``, ``kernel_post_load_data_link``,
        ``locked_down_link``
-     - Links of the exec identity, directory entry and kexec guards.
+     - Links of the exec identity, directory entry, kexec and livepatch
+       guards.
    * - ``file_ioctl_link``, ``file_ioctl_compat_link``,
        ``bdev_integrity_link``, ``bdev_free_link``
      - Links of the ioctl guard and the dm-verity device recorders.

@@ -548,6 +548,156 @@ int BPF_PROG(shirudo_lsm_kernel_read_file, struct file *file,
 	return shirudo_tamper_deny(TAMPER_KEXEC, -EPERM);
 }
 
+#define EI_CLASS		4
+#define ELFCLASS64		2
+#define MODINFO_SCAN_MAX	(1024U * 1024U)
+#define MODINFO_SECTION		".modinfo"
+#define MODINFO_LIVEPATCH	"livepatch="
+
+/* A module image as the kernel copied it, before it checks the ELF. */
+struct module_image {
+	const char	*buf;
+	__u64		size;
+};
+
+static __always_inline int module_read(const struct module_image *m,
+				       void *dst, __u32 len, __u64 off)
+{
+	if (off > m->size || len > m->size - off)
+		return -1;
+	return bpf_probe_read_kernel(dst, len, m->buf + off);
+}
+
+static __always_inline bool module_bytes_equal(const struct module_image *m,
+					       __u64 off, const char *want,
+					       __u32 len)
+{
+	char have[sizeof(MODINFO_LIVEPATCH)];
+	__u32 i;
+
+	if (len > sizeof(have) || module_read(m, have, len, off))
+		return false;
+	for (i = 0; i < len && i < sizeof(have); i++) {
+		if (have[i] != want[i])
+			return false;
+	}
+	return true;
+}
+
+/*
+ * The kernel takes a tag at the start of every entry, the section's
+ * first byte or one after a NUL, and compares it with an unbounded
+ * strncmp() that may read past the section's end; so the comparison
+ * here reads on into the image as well. *budget bounds the bytes all
+ * sections may take together.
+ */
+static __always_inline bool modinfo_has_livepatch(const struct module_image *m,
+						  __u64 off, __u64 size,
+						  __u32 *budget)
+{
+	__u32 i, len;
+	char prev = 0;
+	char c;
+
+	if (size > *budget)
+		return true;
+	len = size;
+	*budget -= len;
+	bpf_for(i, 0, len) {
+		if (module_read(m, &c, 1, off + i))
+			return false;
+		if (!prev && c == MODINFO_LIVEPATCH[0] &&
+		    module_bytes_equal(m, off + i, MODINFO_LIVEPATCH,
+				       sizeof(MODINFO_LIVEPATCH) - 1))
+			return true;
+		prev = c;
+	}
+	return false;
+}
+
+/*
+ * Whether the kernel would take the module for a livepatch: its one
+ * .modinfo section has a livepatch tag. Every section of that name is
+ * read, since the kernel refuses a second only after this hook, and a
+ * module too large to read through counts as one. An ELF the kernel
+ * refuses anyway, too short or with its tables out of the image, is
+ * none.
+ */
+static __always_inline bool module_is_livepatch(const char *buf, loff_t size)
+{
+	struct module_image m = { .buf = buf, .size = size };
+	__u32 budget = MODINFO_SCAN_MAX;
+	Elf64_Shdr shdr, strtab;
+	Elf64_Ehdr ehdr;
+	__u32 i, count;
+
+	if (size < 0 || module_read(&m, &ehdr, sizeof(ehdr), 0))
+		return false;
+	if (ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
+	    ehdr.e_shentsize != sizeof(Elf64_Shdr) ||
+	    ehdr.e_shstrndx >= ehdr.e_shnum)
+		return false;
+	if (module_read(&m, &strtab, sizeof(strtab), ehdr.e_shoff +
+			(__u64)ehdr.e_shstrndx * sizeof(Elf64_Shdr)))
+		return false;
+	count = ehdr.e_shnum;
+	bpf_for(i, 1, count) {
+		if (module_read(&m, &shdr, sizeof(shdr), ehdr.e_shoff +
+				(__u64)i * sizeof(Elf64_Shdr)))
+			return false;
+		if (!module_bytes_equal(&m, strtab.sh_offset + shdr.sh_name,
+					MODINFO_SECTION,
+					sizeof(MODINFO_SECTION)))
+			continue;
+		if (modinfo_has_livepatch(&m, shdr.sh_offset, shdr.sh_size,
+					  &budget))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * A livepatch module redirects kernel functions to code of its own. One
+ * root loads, signed by any key the kernel trusts for modules, could
+ * replace the livepatches shirudo applied or take a fix back, so only a
+ * task with runtime authority loads one. The post hooks see the copy of
+ * the module the kernel goes on to load, a compressed one after
+ * decompression, as READING_MODULE.
+ */
+static __always_inline int shirudo_livepatch_guard(const char *buf,
+						   loff_t size)
+{
+	struct sb_id *id = shirudo_policy();
+
+	if (id && shirudo_task_is_self(id))
+		return 0;
+	if (!module_is_livepatch(buf, size))
+		return 0;
+	return shirudo_integrity_deny(INTEGRITY_LIVEPATCH, -EPERM);
+}
+
+SEC("lsm/kernel_post_read_file")
+int BPF_PROG(shirudo_lsm_kernel_post_read_file, struct file *file,
+	     char *buf, loff_t size, enum kernel_read_file_id id, int ret)
+{
+	if (ret)
+		return ret;
+	if (id != READING_MODULE)
+		return 0;
+	return shirudo_livepatch_guard(buf, size);
+}
+
+SEC("lsm/kernel_post_load_data")
+int BPF_PROG(shirudo_lsm_kernel_post_load_data, char *buf, loff_t size,
+	     enum kernel_load_data_id id, char *description, int ret)
+{
+	if (ret)
+		return ret;
+	if (id != LOADING_MODULE)
+		return 0;
+	return shirudo_livepatch_guard(buf, size);
+}
+
 #define REASON(name)	bpf_core_enum_value(enum lockdown_reason, name)
 
 /* The kernel's numbers move between releases; the counters' do not. */

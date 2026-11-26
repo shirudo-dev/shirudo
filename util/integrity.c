@@ -58,6 +58,8 @@ static const struct {
 		"EFI variable naming a resume device" },
 	[INTEGRITY_OTHER] = { "Other",
 		"lockdown reason this build does not name" },
+	[INTEGRITY_LIVEPATCH] = { "Livepatch",
+		"livepatch loaded or changed by a task without authority" },
 };
 
 const char *integrity_name(enum integrity_point point)

@@ -11,7 +11,7 @@
 #define SEAL_HOOK_COUNT 29
 #define IMAGE_SEAL_HOOK_COUNT 2
 #define MOUNT_HOOK_COUNT 6
-#define OBSERVER_HOOK_COUNT 10
+#define OBSERVER_HOOK_COUNT 12
 #define IMAGE_OBSERVER_HOOK_COUNT 4
 
 struct image_guard {
