@@ -97,7 +97,8 @@ shirudo's ``main``, then dispatch ``Publish test kernel`` with the
 successful build run ID. The workflow publishes ``test-kernel-<run-id>``
 with the original x86-64 and arm64 bundle ZIPs and
 ``kernel-ci-source.tar.zst``. The source archive contains the patched
-kernel, the patch series, the CI configuration fragments and the build
+kernel, the patch series, the CI configuration fragments, the test klp
+certificate the kernel trusts for module signatures and the build
 script. The bundles contain the generated configurations and build
 metadata. Use the release's ``SHA256SUMS`` to update both architecture
 checksums and the run ID in :src:`testing/vm/kernel-artifact.sh` together.

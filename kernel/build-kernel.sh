@@ -257,6 +257,15 @@ for f in "${FRAGMENTS[@]}"; do lint_file "$f"; done
 # ---------------------------------------------------------------------------
 kmake() { make -C "$SRC" O="$OBJ" ARCH="$KARCH" LLVM="${LLVM_SFX:-1}" "$@"; }
 
+# The test kernel's CONFIG_SYSTEM_TRUSTED_KEYS names this path relative to
+# the object tree.
+KLP_CERT=""
+if [ "$PROFILE" = ci ]; then
+	KLP_CERT="testing/fixtures/klp/test-klp-cert.pem"
+	mkdir -p "$OBJ/certs"
+	cp "$REPO/../$KLP_CERT" "$OBJ/certs/shirudo-klp-test.pem"
+fi
+
 log "base: $KARCH $BASE"
 kmake -s "$BASE"
 
@@ -420,7 +429,7 @@ rm -f "$OBJ/.vmlinux.btf-tmp"
 # so every architecture and profile writes the same source archive.
 git -C "$SRC" archive --format=tar --prefix=linux/ HEAD >"$OUT/kernel-ci-source.tar"
 tar --append --file="$OUT/kernel-ci-source.tar" --sort=name --owner=0 --group=0 \
-	--numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$REPO/.." kernel
+	--numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$REPO/.." kernel ${KLP_CERT:+"$KLP_CERT"}
 zstd -q -f "$OUT/kernel-ci-source.tar" -o "$OUT/kernel-ci-source.tar.zst"
 rm -f "$OUT/kernel-ci-source.tar"
 source_sha256=$(sha256sum "$OUT/kernel-ci-source.tar.zst")
