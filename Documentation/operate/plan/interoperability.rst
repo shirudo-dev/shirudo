@@ -333,14 +333,15 @@ Module loading and kernel live patching
    signed module count as unsigned. The same calls fail with ``EPERM``
    for every livepatch module, signed or not, and ``Livepatch`` counts
    them: ``kpatch load``, ``insmod`` of a ``klp-build`` module and the
-   livepatch services of distributions fail on a target.
+   livepatch services of distributions fail on a target. shirudo itself
+   loads a ``klp-build`` module shipped as a klp upatch.
 :What to do: Build the kernel with ``CONFIG_MODULE_SIG``, as
    :doc:`/operate/plan/hardening` lists and the pre-flight check
    ``module_signatures`` requires, and sign every module the
    target loads with a key the kernel trusts. A signed module runs as
-   kernel code outside every shirudo check. A target does not take
-   live patches from any tool: patch it with a upatch or a fixed
-   kernel. Unloading a
+   kernel code outside every shirudo check. A target takes live
+   patches only as klp upatches (:doc:`/upatches/write/livepatches`):
+   patch it with one, a BPF upatch or a fixed kernel. Unloading a
    module that a kprobe upatch targets leaves the upatch loaded and
    measured but without effect, a reading of the kernel source (R21).
 

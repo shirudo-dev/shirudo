@@ -43,6 +43,7 @@
 #include "util/initrd.h"
 #include "util/io.h"
 #include "util/java_agent.h"
+#include "util/klp.h"
 #include "util/image_config.h"
 #include "util/image_guards.h"
 #include "util/image_runtime.h"
@@ -1050,6 +1051,53 @@ static int java_restore(const char *name, const char *path, bool recorded)
 }
 
 /*
+ * A klp upatch is in place when the livepatch of its build for this
+ * kernel is, and dormant without such a build: a kernel it was not built
+ * for leaves it archived and measured, to be taken up again by a kernel
+ * it was, and is no failure. Once the register was bound this boot a
+ * missing livepatch is refused, as a BPF upatch without its pins is.
+ */
+static int klp_restore(const char *name, const char *path, bool recorded)
+{
+	struct klp_module m;
+	struct upatch u;
+	int ret;
+
+	ret = upatch_open(path, &u);
+	if (ret)
+		return ret;
+	ret = klp_module_running(&u, &m);
+	upatch_close(&u);
+	if (ret == -ENOENT) {
+		pr_info("boot-restore: %s has no livepatch for this kernel; dormant",
+			name);
+		return 0;
+	}
+	if (!ret)
+		ret = klp_patch_present(m.name);
+	if (ret == 1) {
+		pr_info("boot-restore: %s already loaded", name);
+		return 0;
+	}
+	if (ret) {
+		pr_err("boot-restore: cannot tell whether %s is loaded: %s",
+		       name, strerror(-ret));
+		return ret;
+	}
+	if (recorded) {
+		pr_err("boot-restore: the livepatch of %s is missing after the "
+		       "register was bound this boot (tampered); unload it or "
+		       "reboot", name);
+		return -EPERM;
+	}
+	if (upatch_restore(path) != 0) {
+		pr_err("boot-restore: failed to load %s", name);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/*
  * All or nothing: one failure leaves init incomplete and the register
  * unextended. The eventlog says which archives are shirudo's to
  * restore: those whose load it records without a later unload. One it
@@ -1148,6 +1196,12 @@ static int boot_restore_locked(bool recorded,
 		}
 		if (set[cnt].type == UPATCH_TYPE_JAVA) {
 			ret = java_restore(set[cnt].name, path, recorded);
+			if (!ret)
+				cnt++;
+			goto next;
+		}
+		if (set[cnt].type == UPATCH_TYPE_KLP) {
+			ret = klp_restore(set[cnt].name, path, recorded);
 			if (!ret)
 				cnt++;
 			goto next;

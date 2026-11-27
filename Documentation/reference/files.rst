@@ -313,6 +313,9 @@ to ``/run/shirudo/runtime/``.
        all allowed certificates.
    * - ``keys/cert.der``
      - The initial BPF signing certificate.
+   * - ``keys/klp-cert-<n>.der``
+     - The livepatch module signers added with ``--klp-cert``, which
+       the bootstrap's ``klp.module_signer`` entries name.
    * - Library paths
      - The interpreter and shared libraries of a dynamically linked
        binary.
@@ -552,7 +555,12 @@ Kernel and system interfaces
      - Attaching ``cgroup_skb`` programs at the root cgroup.
    * - ``/sys/kernel/notes``, ``/boot/config-<release>``,
        ``/proc/config.gz``
-     - Kernel build ID and configuration, matched by tree selectors.
+     - Kernel build ID and configuration, matched by tree selectors. The
+       build ID also selects the module of a klp upatch.
+   * - ``/sys/kernel/livepatch/<module>/``
+     - The livepatch of a klp upatch: ``replace`` and ``transition``
+       read, ``enabled`` written to take it out, and its directory's
+       change time for ``status``.
    * - ``/etc/os-release``, ``/etc/machine-id``, ``/proc/meminfo``,
        ``/proc/uptime``
      - ``status --include-system``.

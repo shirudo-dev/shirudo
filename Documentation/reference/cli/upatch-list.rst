@@ -31,9 +31,11 @@ Description
 
 - one row per archived artifact: its name, ``LOADED`` ``yes``, ``no``
   or ``?``, its type (``load`` or ``unload``), its payload kind (``bpf``
-  or ``java``) and the first 16 hexadecimal characters of its payload
-  digest. A Java upatch is loaded while its installed jar is the
-  archived one.
+  ``java`` or ``klp``) and the first 16 hexadecimal characters of its
+  payload digest. A Java upatch is loaded while its installed jar is the
+  archived one, a klp upatch while the livepatch of its build for the
+  running kernel is in the kernel; a dormant one, without such a build,
+  is not.
 - one row per pinned upatch without an archive copy, marked
   ``not archived, gone at reboot``
 

@@ -46,7 +46,8 @@ the rest of the artifact in ``parse``, and then goes from
    * - ``pin``
      - Load: refusing a name that is loaded. Unload: comparing the
        payload recorded on the pin directory, or the archive of a Java
-       upatch, with the directive's, and removing the pins or the jar.
+       or klp upatch, with the directive's, and removing the pins, the
+       jar or the livepatch.
    * - ``target_verify``
      - Opening each ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
        ``uretprobe.multi`` target binary and comparing its GNU build ID
@@ -64,6 +65,18 @@ the rest of the artifact in ``parse``, and then goes from
      - A Java load only, in place of ``payload_load`` and
        ``link_create``: writing the jar to
        ``/run/shirudo-java/<name>.jar``.
+   * - ``klp_verify``
+     - A klp upatch only, in place of ``signed_loader_load``: its signed
+       name, type and payload digest and its signature, as for
+       ``java_verify``; then, for a load, whether the runtime pins a
+       ``klp.module_signer``, the build for the running kernel, and the
+       signature of its module against the pinned signers.
+   * - ``klp_load``
+     - A klp load only, in place of ``payload_load`` and
+       ``link_create``: refusing a livepatch of that module's name that
+       is in the kernel already, ``init_module()`` of the module, the
+       ``replace`` attribute of its livepatch and the wait for its
+       transition.
    * - ``payload_load``
      - ``BPF_PROG_TEST_RUN`` of the loader, which loads the payload
        programs and maps through the verifier.
@@ -141,7 +154,8 @@ Categories
        :doc:`/reference/configuration`. The eventlog is sealed
        and cannot be rotated.
    * - ``parser_rejected``
-     - ``parse``, ``target_verify``, ``java_verify``
+     - ``parse``, ``target_verify``, ``java_verify``, ``klp_verify``,
+       ``klp_load``
      - - The artifact cannot be read or is malformed: the errno of the
          read.
        - Wrong kind (a directive given to ``load`` or the reverse),
@@ -151,8 +165,24 @@ Categories
        - In ``target_verify``, a uprobe offset beyond the target file or
          another target the checks refuse: ``ERANGE``, ``EINVAL`` or
          ``E2BIG``.
+       - In ``klp_verify``, the module of the running kernel's build is
+         no signed livepatch module: ``EBADMSG``. In ``klp_load``, its
+         livepatch does not replace the livepatches before it, and was
+         taken out again: ``EOPNOTSUPP``.
      - Rebuild the artifact with ``shirudo build`` and check it with
        ``shirudo upatch info``.
+   * - ``klp_disabled``
+     - ``klp_verify``
+     - ``EPERM``. The runtime's settings pin no ``klp.module_signer``,
+       which leaves klp upatches off. Nothing was loaded.
+     - Pin the klp signer in the runtime image, see
+       :doc:`/upatches/write/livepatches`.
+   * - ``kernel_mismatch``
+     - ``klp_verify``
+     - ``ENOENT``. The klp upatch has no build for the running kernel's
+       build ID. Nothing was loaded. Boot restore keeps such an upatch,
+       dormant, instead.
+     - Build the upatch with a module for this kernel.
    * - ``attach_target_missing``
      - ``target_verify``, ``link_create``
      - ``ENOENT`` or ``ENOTDIR``. The uprobe binary, the kprobe symbol or
@@ -196,9 +226,13 @@ Categories
        while it was opened, or its build ID differs from the recorded one.
      - Rebuild the upatch against the installed binary.
    * - ``signature_rejected``
-     - ``signed_loader_load``, ``java_verify``
+     - ``signed_loader_load``, ``java_verify``, ``klp_verify``,
+       ``klp_load``
      - ``EKEYREJECTED``. The kernel rejected the loader's signature, or
-       no enrolled certificate verifies a Java upatch's signature.
+       no enrolled certificate verifies a Java or klp upatch's
+       signature. In ``klp_verify``, no ``klp.module_signer`` signed the
+       livepatch module; in ``klp_load``, the kernel refused the module's
+       signature (``EKEYREJECTED`` or ``ENOKEY``).
      - Fetch or rebuild the artifact. Check that the file was not
        modified after signing.
    * - ``signature_unsupported``
@@ -208,7 +242,7 @@ Categories
        :doc:`/operate/plan/system-requirements`.
    * - ``lsm_denied``
      - ``pre_flight``, ``target_verify``, ``signed_loader_load``,
-       ``link_create``
+       ``link_create``, ``klp_load``
      - ``EACCES`` or ``EPERM``. The kernel refused an operation with
        ``EACCES`` or ``EPERM``, normally an LSM, shirudo's own or another
        one. In ``pre_flight`` it refused to open the ``lsm_link`` pin or,
@@ -240,9 +274,10 @@ Categories
      - Run the load in the host's initial cgroup and network namespaces
        and with the host's sysfs.
    * - ``already_loaded``
-     - ``pin``
+     - ``pin``, ``klp_load``
      - ``EEXIST``. A upatch of that name is loaded, with the payload a
-       completed load records. Nothing was touched. A ``bpm`` install or a
+       completed load records, or, in ``klp_load``, a livepatch of the
+       module's name is in the kernel. Nothing was touched. A ``bpm`` install or a
        tree sync of an artifact with that very payload counts it as
        installed instead.
      - Unload it with its signed directive first.
@@ -261,7 +296,8 @@ Categories
    * - ``detach_failed``
      - ``pin``
      - The errno of the removal. The unload was measured, then removing the
-       pins failed.
+       pins, the jar or the livepatch failed; for a livepatch,
+       ``ETIMEDOUT`` when its transition back did not end in 30 seconds.
      - Repeat the unload. Each attempt records another unload event.
    * - ``tpm_error``
      - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``
@@ -279,7 +315,8 @@ Categories
    * - ``unknown``
      - ``pre_flight``, ``parse``, ``target_verify``,
        ``signed_loader_load``, ``java_verify``, ``java_install``,
-       ``payload_load``, ``link_create``, ``persist``, ``pin``
+       ``klp_verify``, ``klp_load``, ``payload_load``, ``link_create``,
+       ``persist``, ``pin``
      - The errno of the call. Any other failure: out of memory, a failed
        hash of the loader, an unclassified attach error, a payload that
        cannot be recorded on the pin directory or a failed archive copy

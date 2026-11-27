@@ -56,15 +56,14 @@ kernel build, and each load and unload is measured. upatches also reach
 user space, through ``uprobe`` programs, LSM programs that confine a
 process whatever its runtime, and Java agent upatches.
 
-A target does not take live patches from other tools: shirudo refuses a
-livepatch module to every task without runtime authority, whatever key
-signed it, so that root cannot replace a patch or load an older one that
-takes a fix back (:doc:`/operate/plan/interoperability`). A upatch
-blocks a vulnerable path until a fixed kernel is in place, and a signed
-unload directive removes it then. Kernel live patches are planned as a
-upatch payload too, signed, delivered and measured as BPF and Java agent
-upatches are, tracked in `issue 83
-<https://github.com/shirudo-dev/shirudo/issues/83>`__.
+A target takes live patches only from shirudo, as klp upatches that
+carry ``klp-build`` modules signed, delivered and measured as BPF and
+Java agent upatches are (:doc:`/upatches/write/livepatches`): shirudo
+refuses a livepatch module to every other task, whatever key signed it,
+so that root cannot replace a patch or load an older one that takes a
+fix back (:doc:`/operate/plan/interoperability`). A upatch blocks a
+vulnerable path until a live patch or a fixed kernel is in place, and a
+signed unload directive removes it then.
 
 Both need a prepared kernel. A live patch loads only on the build it was
 made for. shirudo needs one boot into a kernel with the signed-loader ABI
@@ -263,7 +262,8 @@ Summary
      - shirudo
    * - Kernel live patching
      - Replacing kernel functions, with native code in a module
-     - Complements: refuses or observes with verified BPF, measured
+     - Complements: refuses or observes with verified BPF, and ships
+       ``klp-build`` modules as signed, measured klp upatches
    * - IMA and IPE
      - Files the kernel executes, maps or loads
      - Complements: covers ``bpf()``

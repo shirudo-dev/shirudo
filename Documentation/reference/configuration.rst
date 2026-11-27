@@ -119,24 +119,35 @@ Bootstrap keys
      - Allowed
      - Required, or ``config.pcr``
      - Extend the config NvPCR, NV index ``0x01818E04``, instead of a PCR
+   * - ``klp.module_signer``
+     - Absolute path under ``/run/shirudo/runtime/``
+     - Allowed
+     - Allowed
+     - Repeatable, at most 4 DER certificates: the signers a livepatch
+       module of a klp upatch must be signed by, besides the kernel's own
+       check. Without one klp upatches are off and a klp load refuses
+       with ``klp_disabled``. ``shirudo-gen-runtime --klp-cert`` installs
+       them as ``keys/klp-cert-1.der`` and on.
 
-The runtime bootstrap's ``config.*`` values are the ones in effect: the
-root file system's run of ``init`` and every later command read only the
-runtime bootstrap.
+The runtime bootstrap's ``config.*`` and ``klp.*`` values are the ones in
+effect: the root file system's run of ``init`` and every later command
+read only the runtime bootstrap.
 
 Bootstrap rules:
 
 - A ``runtime.*`` key in the runtime bootstrap is refused with
   ``EINVAL``.
-- A ``config.*`` or ``runtime.*`` key not in the table is refused with
-  ``EINVAL``. A repeated ``runtime.image`` or ``runtime.root_hash`` is
+- A ``config.*``, ``klp.*`` or ``runtime.*`` key not in the table is
+  refused with ``EINVAL``. A repeated ``runtime.image`` or ``runtime.root_hash`` is
   refused with ``EINVAL``.
 - A repeated ``config.verification_key`` adds another allowed certificate.
   A repeated path is refused with ``EEXIST`` and more than 16 entries
   with ``E2BIG``. Runtime loading also rejects duplicate public keys and
   certificates other than ML-DSA-87.
-- A ``config.verification_key`` outside ``/run/shirudo/runtime/`` is
-  refused with ``EPERM``.
+- A repeated ``klp.module_signer`` adds another signer. A repeated path
+  is refused with ``EEXIST`` and more than 4 entries with ``E2BIG``.
+- A ``config.verification_key`` or ``klp.module_signer`` outside
+  ``/run/shirudo/runtime/`` is refused with ``EPERM``.
 - A path is valid when it is absolute and contains no ``//``, ``/./`` or
   ``/../``, does not end in ``/..`` and is not ``/``.
 - A non-blank line that is not a comment and has no ``=`` is refused
@@ -425,6 +436,9 @@ Runtime image
      - Additional config verification certificates (repeat ``--config-cert``).
    * - The ELF interpreter and libraries
      - Copied at their own paths for a dynamic binary.
+   * - ``keys/klp-cert-<n>.der``
+     - The livepatch module signers (``--klp-cert``), the
+       ``klp.module_signer`` entries.
 
 shirudo's part of the initrd
 ----------------------------

@@ -2009,6 +2009,7 @@ a proof covers.
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
+       :src:`util/klp.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
        :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
@@ -2021,7 +2022,8 @@ a proof covers.
    * - :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
        :src:`util/elf_target.c`, :src:`util/kernel_abi.c`,
        :src:`util/nv_writer.c`, :src:`util/sign.c`,
-       :src:`util/tls_openssl.c`, :src:`util/upatch_decode.c`
+       :src:`util/tls_openssl.c`, :src:`util/upatch_decode.c`,
+       :src:`tools/shirudo-build/klp.c`
      - Mostly calls into a library a harness would have to model whole:
        OpenSSL, libcurl, libelf, the BTF reader of libbpf and LuaJIT
    * - :src:`util/format.c`, :src:`util/help.c`, :src:`util/report.c`,

@@ -465,6 +465,38 @@ Device mapper and loop
    * - ``BLKGETDISKSEQ``, ``BLKGETSIZE64``, ``BLKROGET``
      - Identify a mapping and check its size and read-only state.
 
+Livepatch modules
+-----------------
+
+A klp upatch reaches the kernel's module loader and its livepatch
+interface, and nothing else of them.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Call
+     - Use
+   * - ``init_module(module, len, "")``
+     - Load the module of a klp upatch's build for the running kernel,
+       from the bytes the upatch's signature covers. The kernel checks
+       the module's signature against its builtin and secondary trusted
+       keys before ``klp_enable_patch()`` runs.
+   * - ``delete_module(name, O_NONBLOCK)``
+     - Remove a livepatch module once its livepatch is gone: after an
+       unload's transition back, or after a replacing livepatch's
+       transition freed it.
+   * - ``/sys/kernel/livepatch/<name>/replace``, ``transition``,
+       ``enabled``
+     - Check that a livepatch replaces the ones before it, wait up to 30
+       seconds for its transition, and write ``0`` to ``enabled`` to take
+       it out.
+
+An ML-DSA module signature carries signed attributes when OpenSSL 3
+writes it, which the kernel refuses for a module unless
+``CONFIG_PKCS7_WAIVE_AUTHATTRS_REJECTION_FOR_MLDSA`` is set; klp upatches
+need ``CONFIG_LIVEPATCH`` and that option besides.
+
 Process setup and prctl
 -----------------------
 

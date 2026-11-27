@@ -133,11 +133,16 @@ Event kinds
        signed it.
      - As ``upatch_unload``.
    * - ``klp_load``
-     - ``shirudo upatch load`` of a klp upatch.
+     - ``shirudo upatch load`` of a klp upatch, after its livepatch is
+       in the kernel.
      - As ``upatch_load``.
    * - ``klp_unload``
-     - ``shirudo upatch unload`` of a klp upatch.
-     - As ``upatch_unload``.
+     - ``shirudo upatch unload`` of a klp upatch, before its livepatch
+       is taken out; a live config activation that revokes the key that
+       signed it; and each klp upatch a klp load replaced, after that
+       load's ``klp_load``.
+     - As ``upatch_unload``, with ``reason`` ``klp_replace`` for the
+       unload of a replaced klp upatch.
    * - ``key_revoke``
      - ``shirudo image update``, when the activated config revokes a
        certificate that is in the ``.bpf`` keyring. A revocation

@@ -14,6 +14,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "${REPO_ROOT}/testing/vm/arch.sh"
 BUNDLE_DIR="${TEST_VM_HOST_BUNDLE:-${REPO_ROOT}/build/test-vm/host-bundle}"
 WORK_DIR="${TEST_VM_WORK_DIR:-${REPO_ROOT}/build/test-vm}"
+# The kernel CI build's test livepatches, built into klp fixtures when present.
+KLP_TEST_DIR="${TEST_VM_KERNEL_ARTIFACT_DIR:-${REPO_ROOT}/artifacts/bpf-next-kernel-debs}/klp-test"
 HOST_PRIVATE_DIR="${TEST_VM_HOST_PRIVATE_DIR:-/tmp/shirudo-test-vm-private-$(id -u)}"
 RUNTIME_CACHE_DIR="${TEST_VM_RUNTIME_CACHE_DIR:-${WORK_DIR}/cache/runtime}"
 LIBGUESTFS_KERNEL_CACHE="${WORK_DIR}/cache/libguestfs/ubuntu"
@@ -412,6 +414,11 @@ build_payload_in_container()
 		export "$name=$FIXTURE_WORK/inputs/$name"
 		pass+=(-e "$name")
 	done
+	if [[ -d "$KLP_TEST_DIR" ]]; then
+		cp -a "$KLP_TEST_DIR" "$FIXTURE_WORK/inputs/klp-test"
+		export TEST_VM_KLP_TEST_DIR="$FIXTURE_WORK/inputs/klp-test"
+		pass+=(-e TEST_VM_KLP_TEST_DIR)
+	fi
 	log "building the payload in $("$container" --image)"
 	TARGET_DEPS_DIR="$deps" TEST_VM_COVERAGE="${COVERAGE:-0}" "$container" -v "$TMP_DIR" -v "$FIXTURE_WORK" \
 		-v "$deps" "${pass[@]}" -- \

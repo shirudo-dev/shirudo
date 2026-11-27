@@ -77,6 +77,7 @@ struct image_context {
 	struct tpm *tpm;
 	int candidate_fd;
 	struct config_certificate certificates[KEYS_MAX];
+	struct cert klp_signers[KLP_SIGNERS_MAX];
 	int config_state;	/* what current_config() refused status with */
 	bool loaded;
 	bool boot_keys_open;
@@ -321,6 +322,42 @@ static int read_config_certificate(size_t index, dev_t device)
 	return 0;
 }
 
+static void close_klp_signers(void)
+{
+	for (size_t i = 0; i < KLP_SIGNERS_MAX; i++)
+		cert_free(&image.klp_signers[i]);
+}
+
+/* Kept for the command, as the runtime may be unmounted before it acts. */
+static int read_klp_signers(dev_t device)
+{
+	__u8 *der;
+	size_t size;
+	int fd, ret = 0;
+
+	close_klp_signers();
+	for (size_t i = 0; i < image.bootstrap.n_klp_signers && !ret; i++) {
+		fd = open_runtime_file(image.bootstrap.klp_signers[i], device);
+		if (fd < 0)
+			return fd;
+		ret = keys_read_der_fd(fd, &der, &size);
+		close(fd);
+		if (ret)
+			break;
+		ret = cert_read_der(der, size, &image.klp_signers[i]);
+		xfree(der, size);
+	}
+	if (ret)
+		close_klp_signers();
+	return ret;
+}
+
+size_t image_klp_signers(const struct cert **certs)
+{
+	*certs = image.klp_signers;
+	return image.loaded ? image.bootstrap.n_klp_signers : 0;
+}
+
 static int verify_config_root(const struct config_image_open *opened, void *ctx)
 {
 	struct image_context *current = ctx;
@@ -373,6 +410,7 @@ static int load_runtime_config(bool trusted_boot)
 	if (fd < 0)
 		return fd;
 	image.bootstrap.n_certificates = 0;
+	image.bootstrap.n_klp_signers = 0;
 	ret = image_bootstrap_read_fd(fd, &image.bootstrap, false);
 	if (!ret)
 		ret = config_load_fd(&image.bootstrap_config, fd,
@@ -395,6 +433,9 @@ static int load_runtime_config(bool trusted_boot)
 			return ret;
 		}
 	}
+	ret = read_klp_signers(root.st_dev);
+	if (ret)
+		return ret;
 
 	fd = open_runtime_file(RUNTIME_CERT_PATH, root.st_dev);
 	if (fd < 0)

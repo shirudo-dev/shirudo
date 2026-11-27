@@ -40,23 +40,23 @@ static char *trim(char *text)
 	return text;
 }
 
-static int bootstrap_add_certificate(struct image_bootstrap *boot,
-				     const char *path)
+/* A certificate of the runtime image, which dm-verity authenticates. */
+static int bootstrap_add_certificate(char (*paths)[PATH_MAX], size_t max,
+				     size_t *n, const char *path)
 {
 	size_t i;
 
 	if (!str_has_prefix(path, RUNTIME_DIR "/") ||
 	    !image_path_valid(path))
 		return -EPERM;
-	if (boot->n_certificates == KEYS_MAX)
+	if (*n == max)
 		return -E2BIG;
-	for (i = 0; i < boot->n_certificates; i++)
-		if (!strcmp(boot->certificates[i], path))
+	for (i = 0; i < *n; i++)
+		if (!strcmp(paths[i], path))
 			return -EEXIST;
-	if (strscpy(boot->certificates[i], path,
-		    sizeof(boot->certificates[i])) < 0)
+	if (strscpy(paths[i], path, PATH_MAX) < 0)
 		return -ENAMETOOLONG;
-	boot->n_certificates++;
+	(*n)++;
 	return 0;
 }
 
@@ -108,7 +108,15 @@ static int bootstrap_parse(FILE *file, struct image_bootstrap *boot,
 					 sizeof(boot->config)) < 0)
 				ret = -ENAMETOOLONG;
 		} else if (!strcmp(key, "config.verification_key")) {
-			ret = bootstrap_add_certificate(boot, value);
+			ret = bootstrap_add_certificate(boot->certificates,
+							KEYS_MAX,
+							&boot->n_certificates,
+							value);
+		} else if (!strcmp(key, "klp.module_signer")) {
+			ret = bootstrap_add_certificate(boot->klp_signers,
+							KLP_SIGNERS_MAX,
+							&boot->n_klp_signers,
+							value);
 		} else if (!strcmp(key, "config.pcr")) {
 			__u64 pcr;
 
@@ -127,7 +135,8 @@ static int bootstrap_parse(FILE *file, struct image_bootstrap *boot,
 				boot->have_pcr = true;
 			}
 		} else if (str_has_prefix(key, "config.") ||
-			   str_has_prefix(key, "runtime.")) {
+			   str_has_prefix(key, "runtime.") ||
+			   str_has_prefix(key, "klp.")) {
 			ret = -EINVAL;
 		}
 		if (ret)

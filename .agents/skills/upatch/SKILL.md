@@ -193,7 +193,10 @@ shirudo build --unload <name> --keys-dir <keys> -o <name>.unload.upatch \
   `shirudo build <fix.ko>=<vmlinux>...`, one per kernel, with
   `--klp-key` and `--klp-cert` beside the signing key: the klp key
   signs each module for the kernel's module loader. Its directive takes
-  `--klp` beside `--payload-sha256`.
+  `--klp` beside `--payload-sha256`. A target takes klp upatches once its
+  runtime image pins the klp certificate (`shirudo-gen-runtime
+  --klp-cert`, `klp.module_signer`) and its kernel trusts it for modules
+  (`upatches/write/livepatches.rst`).
 
 ## Build a package
 

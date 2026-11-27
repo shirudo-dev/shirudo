@@ -313,6 +313,7 @@ UTIL_SRCS := \
     util/upatch_maps_otel.c \
     util/elf_target.c \
     util/kmod.c \
+    util/klp.c \
     util/upatch_pins.c \
     util/upatch_verify.c \
     util/upatch_resolve.c \

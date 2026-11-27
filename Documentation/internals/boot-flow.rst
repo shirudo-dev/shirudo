@@ -102,7 +102,9 @@ the switch to the root file system. It needs
 #. Restore the archived upatches from ``/var/lib/shirudo/upatches`` in
    sorted order through the signed loader path. An entry without the
    seal label, one that is not a valid artifact, or one whose load the
-   eventlog does not record as still loaded, is ignored. The
+   eventlog does not record as still loaded, is ignored. A klp upatch
+   without a build for the kernel that booted stays archived and in the
+   restored set, dormant, and is no failure. The
    first failure stops the restore; upatches restored before it stay
    loaded.
 #. Bind the measurement register, extend it with one ``init`` event that

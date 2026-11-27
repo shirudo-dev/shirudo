@@ -380,8 +380,8 @@ which the kernel checks when the target loads the module.
 A livepatch is built for one kernel, so a klp load carries one build of
 the same fix for each kernel it applies to, at most 16, in its ``KLPM``
 section, and the build for a kernel is the one that carries its build ID.
-The target does not load a klp payload yet: check 2 of
-`Target admission`_ refuses it, and so does an unload.
+The target loads the build whose build ID is the running kernel's, and
+keeps an upatch without one dormant, see `Target admission`_.
 
 KLPM section
 ~~~~~~~~~~~~
@@ -968,6 +968,29 @@ certificate ``init`` enrolled in the ``.bpf`` keyring
 (``signature_rejected``). A Java unload directive takes the same checks
 with ``UNLD`` in place of ``JAVA`` and bit 0 set. See
 :doc:`/upatches/write/java-agents`.
+
+A klp load artifact takes the checks of a Java one, with ``KLPM`` in
+place of ``JAVA`` and ``PTYP`` 3 (``klp_verify``), then:
+
+#. The runtime's settings pin at least one ``klp.module_signer``
+   (``klp_disabled``).
+#. A build carries the running kernel's build ID, as
+   ``/sys/kernel/notes`` gives it (``kernel_mismatch``).
+#. That build's module is a 64-bit relocatable object with one
+   ``.modinfo``, a ``livepatch`` tag, a ``name`` of 1 to 55 of
+   ``[A-Za-z0-9_-]`` that the ``struct module`` of its
+   ``.gnu.linkonce.this_module`` carries too, a ``vermagic`` and an
+   appended module signature (``parser_rejected``).
+#. A pinned ``klp.module_signer`` verifies that signature over the object
+   (``signature_rejected``).
+#. No livepatch of the module's name is in the kernel
+   (``already_loaded``).
+#. The kernel takes the module in ``init_module()``, checking its
+   signature against its builtin and secondary trusted keys, and its
+   livepatch replaces the ones before it (``klp_load``).
+
+A klp unload directive takes the checks of a Java one, with ``PTYP`` 3.
+See :doc:`/upatches/write/livepatches`.
 
 An unload directive passes the reader, then these checks:
 

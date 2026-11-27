@@ -43,12 +43,14 @@
 #include "util/chain.h"
 #include "util/config.h"
 #include "util/crypto.h"
+#include "util/image_runtime.h"
 #include "util/eventlog.h"
 #include "util/elf_target.h"
 #include "util/format.h"
 #include "util/help.h"
 #include "util/io.h"
 #include "util/java_agent.h"
+#include "util/klp.h"
 #include "util/json.h"
 #include "util/kernel_abi.h"
 #include "util/identity.h"
@@ -692,6 +694,17 @@ static int is_not_dot(const struct dirent *e)
 	return strcmp(e->d_name, ".") && strcmp(e->d_name, "..");
 }
 
+/* 1 when the livepatch of the klp upatch name is in the kernel, 0 when not. */
+static int klp_loaded(const char *name)
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	int ret = klp_upatch_payload(name, payload);
+
+	if (ret == KLP_DORMANT || ret == -ESTALE || ret == -ENOENT)
+		return 0;
+	return ret ? ret : 1;
+}
+
 /* 1 when loaded, 0 when not, -errno when the pins cannot be read. */
 static int upatch_is_loaded(const char *name)
 {
@@ -829,7 +842,9 @@ static int cmd_upatch_list(int argc, const char **argv)
 		type = upatch_is_unload(&u) ? "unload" : "load";
 		payload_type = upatch_type_str(&u);
 		loaded = u.hdr.type == UPATCH_TYPE_JAVA ?
-			 java_agent_loaded(name) : upatch_is_loaded(name);
+			 java_agent_loaded(name) :
+			 u.hdr.type == UPATCH_TYPE_KLP ? klp_loaded(name) :
+			 upatch_is_loaded(name);
 		upatch_close(&u);
 		if (loaded < 0) {
 			pr_err("upatch list: cannot read the pins of %s: %s",
@@ -2862,22 +2877,30 @@ static void signed_load_release(struct signed_load *sl)
 		close(sl->map_fd);
 }
 
-static int java_verify(const struct upatch *u, const char *label,
+/* phase is java_verify or klp_verify, kind Java or klp. */
+static int data_verify(const struct upatch *u, const char *label,
+		       const char *phase, const char *kind,
 		       struct op_report *rep)
 {
-	int ret = java_upatch_verify(u);
+	int ret = data_upatch_verify(u);
 
 	if (!ret)
 		return 0;
-	pr_err("upatch: %s: the Java upatch %s (%s)", label,
+	pr_err("upatch: %s: the %s upatch %s (%s)", label, kind,
 	       ret == -EKEYREJECTED ? "is not signed by an enrolled key" :
 	       ret == -EBADMSG ? "is malformed or its payload digest differs" :
 	       "cannot be verified", strerror(-ret));
-	rep_fail(rep, "java_verify",
+	rep_fail(rep, phase,
 		 ret == -EKEYREJECTED ? "signature_rejected" :
 		 ret == -EBADMSG ? "parser_rejected" : "unknown", -ret,
-		 "Java upatch verification failed");
+		 "upatch verification failed");
 	return 1;
+}
+
+static int java_verify(const struct upatch *u, const char *label,
+		       struct op_report *rep)
+{
+	return data_verify(u, label, "java_verify", "Java", rep);
 }
 
 /*
@@ -2925,6 +2948,124 @@ static int java_apply(const struct upatch *u, const char *label,
 	return 0;
 }
 
+/*
+ * The livepatch module of a klp load for the running kernel, once klp
+ * upatches are on and one of the signers the runtime pins signed it.
+ */
+static int klp_module_admit(const struct upatch *u, const char *label,
+			    struct klp_module *m, struct op_report *rep)
+{
+	const struct cert *signers;
+	size_t n = image_klp_signers(&signers);
+	int ret;
+
+	if (!n) {
+		pr_err("upatch: %s: klp upatches are off: the runtime's settings pin no klp.module_signer",
+		       label);
+		rep_fail(rep, "klp_verify", "klp_disabled", EPERM,
+			 "klp upatches are off");
+		return 1;
+	}
+	ret = klp_module_running(u, m);
+	if (ret == -ENOENT) {
+		pr_err("upatch: %s has no livepatch module for the running kernel",
+		       label);
+		rep_fail(rep, "klp_verify", "kernel_mismatch", ENOENT,
+			 "no build for the running kernel");
+		return 1;
+	}
+	if (ret) {
+		pr_err("upatch: %s: %s", label, ret == -EBADMSG ?
+		       "its module is no signed livepatch module" :
+		       "cannot read the running kernel's build ID");
+		rep_fail(rep, "klp_verify", ret == -EBADMSG ?
+			 "parser_rejected" : "unknown", -ret,
+			 "livepatch module refused");
+		return 1;
+	}
+	if (klp_module_signed_by(m, signers, n)) {
+		pr_err("upatch: %s: livepatch module %s is not signed by a klp.module_signer",
+		       label, m->name);
+		rep_fail(rep, "klp_verify", "signature_rejected", EKEYREJECTED,
+			 "livepatch module signer not pinned");
+		return 1;
+	}
+	return 0;
+}
+
+static int klp_load_failed(const struct klp_module *m, int err,
+			   struct op_report *rep)
+{
+	const char *category = err == -EKEYREJECTED || err == -ENOKEY ?
+			       "signature_rejected" :
+			       err == -EEXIST ? "already_loaded" :
+			       err == -EOPNOTSUPP ? "parser_rejected" :
+			       err == -EPERM || err == -EACCES ? "lsm_denied" :
+			       "unknown";
+
+	pr_err("upatch load: the kernel did not take livepatch module %s: %s",
+	       m->name, err == -EOPNOTSUPP ?
+	       "it does not replace the livepatches before it" :
+	       strerror(-err));
+	rep_fail(rep, "klp_load", category, -err,
+		 "livepatch module not loaded");
+	return 1;
+}
+
+/*
+ * A klp upatch's signature is checked here, as a Java upatch's is, and a
+ * load hands the kernel the livepatch module built for it, which the
+ * kernel checks against its own keys once more. A transition that goes on
+ * past the wait is no failure: the livepatch is in, and patches each task
+ * as it leaves the code it replaces.
+ */
+static int klp_apply(const struct upatch *u, const char *label,
+		     bool verify_only, struct op_report *rep)
+{
+	char name[UPATCH_NAME_MAX + 1];
+	struct klp_module m;
+	int ret;
+
+	if (!verify_only && upatch_is_unload(u)) {
+		pr_err("upatch load: %s is an UNLOAD directive; "
+		       "use `shirudo upatch unload`", label);
+		rep_fail(rep, "parse", "parser_rejected", 0,
+			 "is an UNLOAD directive");
+		return 1;
+	}
+	upatch_header_name(u, name);
+	if (!upatch_name_valid(name)) {
+		pr_err("upatch: %s: refusing unsafe upatch name '%s'", label,
+		       name);
+		rep_fail(rep, "parse", "parser_rejected", 0,
+			 "unsafe upatch name");
+		return 1;
+	}
+	if (data_verify(u, label, "klp_verify", "klp", rep))
+		return 1;
+	if (verify_only)
+		return 0;
+	if (klp_module_admit(u, label, &m, rep))
+		return 1;
+	ret = klp_patch_present(m.name);
+	if (ret) {
+		pr_err("upatch load: a livepatch named %s is in the kernel already",
+		       m.name);
+		rep_fail(rep, "klp_load", ret < 0 ? "unknown" : "already_loaded",
+			 ret < 0 ? -ret : EEXIST, "livepatch already loaded");
+		return 1;
+	}
+	ret = klp_patch_load(&m);
+	if (ret == -ETIMEDOUT)
+		pr_warn("upatch load: livepatch %s is in, its transition still going on",
+			m.name);
+	else if (ret)
+		return klp_load_failed(&m, ret, rep);
+	pr_audit("upatch load: %s loaded, livepatch %s for %s", name, m.name,
+		 m.release);
+	return 0;
+}
+
 /* Shared by `upatch load` and boot restore: one signature-verified path. */
 /*
  * Load and run the signed loader of u, which the caller read once and
@@ -2951,6 +3092,8 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 
 	if (u->hdr.type == UPATCH_TYPE_JAVA)
 		return java_apply(u, label, verify_only, rep);
+	if (u->hdr.type == UPATCH_TYPE_KLP)
+		return klp_apply(u, label, verify_only, rep);
 	sl.vlog = xmalloc(VERIFIER_LOG_MAX);
 	if (!sl.vlog) {
 		rep_fail(rep, "parse", "unknown", ENOMEM, "out of memory");
@@ -3485,16 +3628,40 @@ static void java_options_sync(const char *op)
 }
 
 /*
- * Take a load the register did not record back out: pins or jar, then
- * archive. A Java upatch has no pins and a BPF one no jar.
+ * The livepatch of a klp load in memory taken out of the kernel: its
+ * archive may not be written yet.
  */
-static int undo_load(const char *name, __u32 type)
+static int klp_load_retire(const struct upatch *u)
+{
+	struct klp_module m;
+	int ret = klp_module_running(u, &m);
+
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+	return klp_patch_remove(m.name);
+}
+
+/*
+ * Take a load the register did not record back out: pins, jar or
+ * livepatch, then archive. A Java upatch has no pins and a BPF one no
+ * jar; the livepatch of a klp upatch is the one u holds for this kernel.
+ */
+static int undo_load(const char *name, const struct upatch *u)
 {
 	char persisted[PATH_MAX];
 	int ret;
 
-	ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
-					 remove_pin_dir(name);
+	switch (u->hdr.type) {
+	case UPATCH_TYPE_JAVA:
+		ret = java_agent_retire(name);
+		break;
+	case UPATCH_TYPE_KLP:
+		ret = klp_load_retire(u);
+		break;
+	default:
+		ret = remove_pin_dir(name);
+		break;
+	}
 	if (!ret && strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
 			       UPATCHES_DIR, name) >= 0 &&
 	    unlink(persisted) != 0 && errno != ENOENT)
@@ -3502,9 +3669,9 @@ static int undo_load(const char *name, __u32 type)
 	return ret;
 }
 
-static void unload_unmeasured(const char *name, __u32 type)
+static void unload_unmeasured(const char *name, const struct upatch *u)
 {
-	int ret = undo_load(name, type);
+	int ret = undo_load(name, u);
 
 	if (ret)
 		pr_err("upatch load: %s is loaded but not measured and could "
@@ -3518,7 +3685,8 @@ static void unload_unmeasured(const char *name, __u32 type)
 /* The rest are still undone when one fails; *ctx keeps the first error. */
 static int undo_unmeasured_pin(const char *name, void *ctx)
 {
-	int *failed = ctx, ret = undo_load(name, UPATCH_TYPE_BPF);
+	struct upatch bpf = { .hdr.type = UPATCH_TYPE_BPF };
+	int *failed = ctx, ret = undo_load(name, &bpf);
 
 	if (ret) {
 		pr_err("upatch: %s is pinned without a record of this boot and could not be undone: %s; operator must reconcile",
@@ -3535,9 +3703,11 @@ static int undo_unmeasured_pin(const char *name, void *ctx)
 static int undo_unmeasured_archive(const char *name, const char *path,
 				   void *ctx)
 {
-	int *failed = ctx, ret = 0;
+	int *failed = ctx, ret;
 
-	if (unlink(path) != 0 && errno != ENOENT)
+	/* A klp archive's livepatch goes with it; any other has none. */
+	ret = klp_upatch_retire(name);
+	if (!ret && unlink(path) != 0 && errno != ENOENT)
 		ret = -errno;
 	if (ret) {
 		pr_err("upatch: %s is archived without a record of its load and could not be removed: %s; operator must reconcile",
@@ -3601,6 +3771,97 @@ static int undo_unmeasured(struct op_report *rep, const char *op)
 	rep_fail(rep, "tpm_extend", "tpm_error", ret,
 		 "cannot undo what this boot's records do not cover");
 	return ret;
+}
+
+struct klp_replaced {
+	char	name[UPATCH_NAME_MAX + 1];
+	__u8	payload[UPATCH_PAYLOAD_HASH_LEN];
+};
+
+/* The other klp loads archived beside name, at most max of them. */
+static int klp_archived_others(const char *name, struct klp_replaced *out,
+			       size_t max, size_t *n)
+{
+	struct dirent **names = NULL;
+	int count, i, ret = 0;
+
+	*n = 0;
+	count = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
+	if (count < 0)
+		return errno == ENOENT ? 0 : -errno;
+	for (i = 0; i < count; i++) {
+		char path[PATH_MAX];
+		struct upatch u;
+
+		if (!ret &&
+		    strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
+			       names[i]->d_name) >= 0 &&
+		    seal_owns(path) && !upatch_open(path, &u)) {
+			if (u.hdr.type == UPATCH_TYPE_KLP &&
+			    !upatch_is_unload(&u) && upatch_name_signed(&u)) {
+				upatch_header_name(&u, out[*n].name);
+				memcpy(out[*n].payload, u.hdr.payload_sha256,
+				       UPATCH_PAYLOAD_HASH_LEN);
+				if (strcmp(out[*n].name, name) && ++*n == max)
+					ret = -E2BIG;
+			}
+			upatch_close(&u);
+		}
+		libc_free(names[i]);
+	}
+	libc_free(names);
+	return ret;
+}
+
+/*
+ * A klp load replaces every livepatch loaded before it, so the upatches
+ * those came from are unloaded: as for an unload, the event first, then
+ * the module the replace left without a patch, then the archive. One that
+ * is dormant on this kernel goes too: one klp upatch is current at a
+ * time, the last loaded.
+ */
+static int klp_replace_others(const char *name, struct op_report *rep)
+{
+	struct klp_replaced others[16];
+	char module[KMOD_NAME_MAX + 1];
+	char persisted[PATH_MAX];
+	size_t n;
+	int err;
+
+	err = klp_archived_others(name, others, ARRAY_SIZE(others), &n);
+	if (err) {
+		pr_err("upatch load: cannot read the klp upatches %s replaces: %s",
+		       name, strerror(-err));
+		rep_fail(rep, "persist", "unknown", -err,
+			 "cannot read the replaced klp upatches");
+		return 1;
+	}
+	for (size_t i = 0; i < n; i++) {
+		err = upatch_chain_event_locked(UPATCH_TYPE_KLP, false, "load",
+						others[i].name,
+						others[i].payload,
+						"klp_replace", rep->chain_after,
+						NULL);
+		if (err) {
+			rep_fail(rep, "tpm_extend",
+				 chain_event_category(err, false), err,
+				 "the unload of a replaced klp upatch was not measured");
+			return 1;
+		}
+		err = klp_upatch_module(others[i].name, module);
+		if (!err)
+			err = klp_module_remove(module);
+		if (err && err != -ENOENT)
+			pr_warn("upatch load: livepatch module of %s stays loaded: %s",
+				others[i].name, strerror(-err));
+		if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
+			       UPATCHES_DIR, others[i].name) >= 0 &&
+		    unlink(persisted) && errno != ENOENT)
+			pr_warn("upatch load: could not remove %s: %s",
+				persisted, strerror(errno));
+		pr_audit("upatch load: %s replaced %s", name, others[i].name);
+	}
+	return 0;
 }
 
 struct load_args {
@@ -3693,7 +3954,7 @@ static int upatch_load(const struct load_args *args, int fd)
 	}
 	if (!err || err == -ESTALE) {
 		pr_err("upatch load: %s is already loaded%s; unload it with its signed directive first",
-		       name, err ? ", without the jar it archived" : "");
+		       name, err ? ", without the jar or livepatch it archived running" : "");
 		rep_fail(&rep, "pin", "already_loaded", EEXIST,
 			 "upatch already loaded");
 		goto done;
@@ -3723,7 +3984,7 @@ static int upatch_load(const struct load_args *args, int fd)
 	if (err) {
 		pr_err("upatch load: loaded but not archived under %s: %s; "
 		       "not measured", UPATCHES_DIR, strerror(-err));
-		unload_unmeasured(name, u.hdr.type);
+		unload_unmeasured(name, &u);
 		rep_fail(&rep, "persist", "unknown", -err,
 			 "persist failed; the load was undone");
 		goto done;
@@ -3734,7 +3995,7 @@ static int upatch_load(const struct load_args *args, int fd)
 					&measured);
 	if (err) {
 		if (!measured)
-			unload_unmeasured(name, u.hdr.type);
+			unload_unmeasured(name, &u);
 		rep_fail(&rep, "tpm_extend", chain_event_category(err, measured),
 			 err, measured ?
 			 "eventlog append failed after the extend" :
@@ -3743,6 +4004,8 @@ static int upatch_load(const struct load_args *args, int fd)
 	}
 	if (u.hdr.type == UPATCH_TYPE_JAVA)
 		java_options_sync("load");
+	if (u.hdr.type == UPATCH_TYPE_KLP && klp_replace_others(name, &rep))
+		goto done;
 	rep.ok = true;
 	rep.phase = "done";
 	rep.tpm_present = rep.chain_after[0] != '\0';
@@ -3830,6 +4093,68 @@ static int java_unload_locked(const char *name,
 		return 1;
 	}
 	java_options_sync("unload");
+	pr_info("upatch unload: %s removed", name);
+	rep->ok = true;
+	rep->phase = "done";
+	rep->tpm_present = rep->chain_after[0] != '\0';
+	return 0;
+}
+
+/*
+ * The unload of a klp upatch, under the register lock and past the
+ * directive's verification, as java_unload_locked() does it: the event,
+ * then the livepatch is disabled, its transition back seen through and
+ * its module removed, then the archive. A dormant one has no livepatch
+ * to take out.
+ */
+static int klp_unload_locked(const char *name,
+			     const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+			     const char *persisted, struct op_report *rep)
+{
+	struct upatch archived;
+	__u32 type;
+	int err;
+
+	err = upatch_archive_verify(name, payload, &archived);
+	if (err == -ESTALE && access(persisted, F_OK)) {
+		pr_info("upatch unload: %s already unloaded (no archive)", name);
+		rep->ok = true;
+		rep->category = "already_unloaded";
+		strscpy_literal(rep->message, "already unloaded");
+		return 0;
+	}
+	if (!err) {
+		type = archived.hdr.type;
+		upatch_close(&archived);
+		if (type != UPATCH_TYPE_KLP)
+			err = -ESTALE;
+	}
+	if (err) {
+		pr_err("upatch unload: payload_mismatch, %s is not the klp "
+		       "upatch the directive expects; refused", persisted);
+		rep_fail(rep, "pin", "payload_mismatch",
+			 err == -ESTALE ? EPERM : -err,
+			 "archived payload does not match directive");
+		return 1;
+	}
+	err = upatch_chain_event_locked(UPATCH_TYPE_KLP, false, "unload",
+					name, payload, NULL, rep->chain_after,
+					NULL);
+	if (err) {
+		rep_fail(rep, "tpm_extend", chain_event_category(err, false),
+			 err, "chain extend failed; nothing removed");
+		return 1;
+	}
+	err = klp_upatch_retire(name);
+	if (!err && unlink(persisted) && errno != ENOENT)
+		err = -errno;
+	if (err) {
+		pr_err("upatch unload: measured, but failed to remove %s: %s; repeat the unload",
+		       name, strerror(-err));
+		rep_fail(rep, "pin", "detach_failed", -err,
+			 "removal failed after the event was measured");
+		return 1;
+	}
 	pr_info("upatch unload: %s removed", name);
 	rep->ok = true;
 	rep->phase = "done";
@@ -3938,6 +4263,10 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 	}
 	if (u.hdr.type == UPATCH_TYPE_JAVA) {
 		ret = java_unload_locked(name, payload, persisted, &rep);
+		goto done;
+	}
+	if (u.hdr.type == UPATCH_TYPE_KLP) {
+		ret = klp_unload_locked(name, payload, persisted, &rep);
 		goto done;
 	}
 
@@ -4080,6 +4409,13 @@ static int purge_is_loaded(const char *name, __u32 type)
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
+	/* A dormant klp upatch is measured: its unload is recorded too. */
+	if (type == UPATCH_TYPE_KLP) {
+		ret = klp_upatch_payload(name, payload);
+		if (ret == -ESTALE || ret == -ENOENT)
+			return 0;
+		return ret < 0 ? ret : 1;
+	}
 	if (type != UPATCH_TYPE_JAVA)
 		return upatch_pinned(name);
 	ret = java_agent_payload(name, payload);
@@ -4214,7 +4550,8 @@ static int upatch_purge_locked(const char *name, const struct cert *signer,
 		if (ret)
 			return ret;
 		ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
-						 remove_pin_dir(name);
+		      type == UPATCH_TYPE_KLP ? klp_upatch_retire(name) :
+						remove_pin_dir(name);
 		if (ret) {
 			pr_err("upatch purge: measured, but failed to remove "
 			       "%s: %s", name, strerror(-ret));

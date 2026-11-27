@@ -106,6 +106,7 @@ shirudo-gen-runtime
                        [--size <mib>] [--builder <helper>]
                        [--unit-output <file>] [--extra-binary <file>]...
                        [--config-cert <additional-certificate>]...
+                       [--klp-cert <certificate>]...
 
 Builds the runtime image, the image whose root hash the bootstrap
 settings pin. It holds:
@@ -117,6 +118,8 @@ settings pin. It holds:
 - ``etc/shirudo/config-cert.der``: the first ``--config-cert``;
   additional certificates are ``config-cert-2.der``, ``config-cert-3.der``
   and on. Any of them may sign a config image
+- ``keys/klp-cert-1.der`` and on: each ``--klp-cert``, a signer of
+  livepatch modules
 - for a dynamically linked binary, its ELF interpreter and libraries
   under their own paths, found with ``ldd``
 - each ``--extra-binary`` under ``usr/bin/`` with its libraries
@@ -156,6 +159,13 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
        With several certificates, the generator replaces the bootstrap's
        ``config.verification_key`` entries with their installed paths.
        With one certificate it preserves the bootstrap file.
+   * - ``--klp-cert``
+     - none
+     - A certificate livepatch modules may be signed by, DER. Repeatable,
+       at most 4. The generator replaces the bootstrap's
+       ``klp.module_signer`` entries with their installed paths, so that
+       klp upatches are on exactly when it is given (see
+       :doc:`/upatches/write/livepatches`).
    * - ``--output``
      - required
      - Output prefix.

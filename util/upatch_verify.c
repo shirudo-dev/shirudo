@@ -20,6 +20,7 @@
 #include "chain.h"
 #include "hex.h"
 #include "java_agent.h"
+#include "klp.h"
 #include "keyring.h"
 #include "keys.h"
 #include "malloc.h"
@@ -44,21 +45,24 @@ int upatch_payload_digest(const struct upatch *u,
 			upatch_data(u), u->hdr.data_len, out);
 }
 
-static bool java_sections_complete(const struct upatch *u)
+static bool data_sections_complete(const struct upatch *u)
 {
-	__u32 len;
+	__u32 len, flags;
 
-	if (u->hdr.type != UPATCH_TYPE_JAVA ||
-	    upatch_signed_type(u) != UPATCH_TYPE_JAVA || !upatch_name_signed(u))
+	if ((u->hdr.type != UPATCH_TYPE_JAVA &&
+	     u->hdr.type != UPATCH_TYPE_KLP) ||
+	    upatch_signed_type(u) != u->hdr.type || !upatch_name_signed(u))
 		return false;
 	if (upatch_is_unload(u))
 		return upatch_signed_unload_payload(u);
+	if (u->hdr.type == UPATCH_TYPE_KLP)
+		return upatch_klp_builds(u, &flags);
 	return upatch_signed_jar(u, &len);
 }
 
 /*
  * The kernel trusts a BPF signer only through the .bpf keyring, so a
- * Java signer has to be there too. Activation already refuses a set the
+ * Java or klp signer has to be there too. Activation already refuses a set the
  * ring does not hold; this keeps the Java check from resting on that.
  */
 static int signer_enrolled(const struct trusted_set *set,
@@ -84,7 +88,7 @@ static int signer_enrolled(const struct trusted_set *set,
 	return ret ? 0 : -EKEYREJECTED;
 }
 
-static int java_signature_verify(const struct upatch *u)
+static int data_signature_verify(const struct upatch *u)
 {
 	struct trusted_set *set;
 	__u8 signer[32];
@@ -107,19 +111,19 @@ static int java_signature_verify(const struct upatch *u)
 	return ret;
 }
 
-int java_upatch_verify(const struct upatch *u)
+int data_upatch_verify(const struct upatch *u)
 {
 	__u8 digest[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
-	if (!java_sections_complete(u))
+	if (!data_sections_complete(u))
 		return -EBADMSG;
 	ret = upatch_payload_digest(u, digest);
 	if (ret)
 		return ret;
 	if (memneq_explicit(digest, u->hdr.payload_sha256, sizeof(digest)))
 		return -EBADMSG;
-	return java_signature_verify(u);
+	return data_signature_verify(u);
 }
 
 int upatch_verify_fd(int fd, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
@@ -326,9 +330,15 @@ int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
+	int ret;
+
 	if (!upatch_pin_payload(name, payload))
 		return 0;
-	return java_agent_payload(name, payload);
+	ret = java_agent_payload(name, payload);
+	if (ret != -ENOENT)
+		return ret;
+	ret = klp_upatch_payload(name, payload);
+	return ret == KLP_DORMANT ? 0 : ret;
 }
 
 struct unpinned_walk {

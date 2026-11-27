@@ -269,7 +269,7 @@ the formulas, ``\0`` is the NUL that ends the tag.
    * - ``klp_unload``
      - ``SHA256("shirudo-klp-unload\0" || payload_sha256 || name)``
      - ``upatch unload``, ``bpm`` removals and revocation purges of a
-       klp upatch
+       klp upatch, and each klp upatch a klp load replaced
    * - ``tree_op``
      - ``SHA256("shirudo-tree\0" || seq || operation_digest)``, ``seq``
        as eight big-endian bytes

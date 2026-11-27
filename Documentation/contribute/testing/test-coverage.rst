@@ -402,6 +402,21 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-klp-livepatch``
+     - A klp load hands the kernel the module of the running kernel's
+       build, which patches ``/proc/cmdline``, and measures a
+       ``klp_load`` that ``upatch list`` and ``status`` show; a second klp
+       load, of a upatch with a build for another kernel as well,
+       replaces it and measures its ``klp_unload`` with the reason
+       ``klp_replace``, removing its module and archive; a re-run of
+       ``init`` adopts the livepatch without an event; a livepatch that
+       does not replace, a upatch without a build for the running
+       kernel and a module another klp key signed are refused with
+       ``parser_rejected``, ``kernel_mismatch`` and
+       ``signature_rejected`` and leave nothing; the directive of the
+       replaced upatch reports ``already_unloaded``; an unload takes the
+       livepatch out and measures a ``klp_unload``. Skipped when the
+       staged kernel carries no ``klp-test`` modules
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -501,7 +516,8 @@ signed config image.
        exact root, the generator scripts and their refusal of a
        certificate that is not ML-DSA-87, and multiple config certificates
    * - ``t5002-image-config``
-     - Settings a config may set, symbolic links and special files
+     - Settings a config may set, bootstrap settings it may not,
+       ``klp.module_signer`` among them, symbolic links and special files
    * - ``t5003-image-keys``
      - Signer set and revocation records in a config; a runtime
        certificate or a vouched signer whose key is not ML-DSA-87
@@ -513,7 +529,8 @@ signed config image.
      - Candidate removal and its ``EBUSY`` retries
    * - ``t5006-image-bootstrap``
      - Bootstrap settings in the initrd, ordered config verification keys,
-       duplicate paths and too many keys
+       duplicate paths and too many keys, livepatch module signers from
+       the runtime image and at most four of them
    * - ``t5007-config-update``
      - Activation events, the pending latch across a resume and a TPM
        restart, interruption, locks, symbolic links in state
@@ -560,6 +577,12 @@ signed config image.
        and after it; the boot that revokes completes ``init`` and leaves
        the file, its upatch is not restored, and ``status`` and the
        keepalive show the smaller loaded set without a condition for it
+   * - ``t5108-klp-restore``
+     - In ``functional/image-reboot/``, with ``t5106``. A klp upatch
+       loaded before the reboot: the next boot's ``init`` loads its
+       livepatch again from the initrd, lists it in the ``init`` event's
+       set as a ``klp`` member with no ``klp_load`` after it, and its
+       directive unloads it
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~
@@ -1152,13 +1175,13 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 48 of the modules in
+The unit suites in :src:`testing/unit/` cover 49 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
+``java_agent``, ``json``, ``kconfig``, ``kernel_abi``, ``klp``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``, ``kmod``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,

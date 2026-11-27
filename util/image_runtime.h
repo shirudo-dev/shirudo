@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 
+struct cert;
 struct config_update;
 struct trusted_set;
 
@@ -35,5 +36,12 @@ int image_status(bool json);
 int image_config_state(__u8 root[32]);
 
 __u32 shirudo_image_config_pcr(void);
+
+/*
+ * The certificates the runtime's settings pin as the signers of livepatch
+ * modules, klp.module_signer, as *certs: how many, 0 when they pin none
+ * and klp upatches are off.
+ */
+size_t image_klp_signers(const struct cert **certs);
 
 #endif /* SHIRUDO_IMAGE_RUNTIME_H */

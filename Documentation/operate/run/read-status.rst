@@ -428,8 +428,9 @@ counts skipped runs of, such as ``lsm``, ``xdp`` or a uprobe, and ``?``
 when they cannot be read. A count that grows means the upatch misses
 events it is meant to see; :ref:`runs-the-kernel-skips` says when that
 happens, and ``shirudo upatch get`` splits the count by program. A
-loaded Java agent follows them with the location ``java``, no maps and
-``-`` for ``MISSED``. ``Loaded upatches (0):`` followed by
+loaded Java agent follows them with the location ``java``, and a klp
+upatch whose livepatch is in the kernel with ``klp``, each with no maps
+and ``-`` for ``MISSED``; a dormant klp upatch is not listed. ``Loaded upatches (0):`` followed by
 ``none`` means nothing is loaded.
 
 TPM measurement

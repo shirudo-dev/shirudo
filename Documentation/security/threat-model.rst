@@ -1261,6 +1261,19 @@ kernel does, so that they take every tag the kernel would; a module
 whose ``.modinfo`` sections exceed 1 MiB together counts as a
 livepatch.
 
+shirudo loads livepatches itself, as klp upatches, and two signatures
+stand before each. The operator's covers the upatch, checked as a Java
+upatch's is (T1); the module inside carries a module signature that
+shirudo checks against the ``klp.module_signer`` certificates the
+runtime image pins, and the kernel against its own trusted keys in
+``init_module(2)``. A key the kernel trusts for modules that the runtime
+does not pin, a distribution's say, signs no module shirudo loads, and a
+config image cannot pin another (``t3121``). Only a livepatch that
+replaces the ones before it loads, so the measured history names the one
+livepatch in effect: a load measures a ``klp_unload`` for each klp upatch
+it replaced. Root can still disable a loaded livepatch through
+``/sys/kernel/livepatch`` (U21).
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key
@@ -1279,8 +1292,8 @@ livepatch.
    ``RtasErrorInjection``, ``XenUserActions``, ``Kcore``,
    ``HibernateLocation``, ``Other`` and ``Livepatch``
 :Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``,
-   ``t6160``
-:Residual: R6, R7, R12, U11, U16
+   ``t6160``, ``t3121``
+:Residual: R6, R7, R12, R25, U11, U16, U21
 
 .. _tm-t7:
 
@@ -2135,6 +2148,16 @@ R24 A Java agent reaches only the JVMs its options reach
    which only a BPF upatch is. Detection: a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
 
+R25 A klp upatch is in effect only on a kernel it has a build for
+   A livepatch is built for one kernel. After a kernel update, a klp
+   upatch without a build for the new kernel stays archived and
+   measured, dormant, and its fix is not in effect until a build for
+   that kernel loads; boot restore does not fail for it. A livepatch
+   whose transition does not end patches only the tasks that left the
+   functions it replaces. Detection: ``upatch list`` and ``status``
+   show a dormant klp upatch as not loaded, and the keepalive set leaves
+   it out.
+
 Threats to resolve
 ------------------
 
@@ -2330,6 +2353,17 @@ U20 The keepalive reports only the last 512 tree operations
    :Meanwhile: Compare such a node with its peers, and attest it with
       ``shirudo attest`` when its set matters: the register measures
       every upatch it loaded. See :doc:`/operate/run/attest`.
+
+U21 Root can take a klp upatch's livepatch out
+   :Affects: klp upatches on a running target.
+   :Consequence: ``/sys/kernel/livepatch/<module>/enabled`` takes ``0``
+      from root, which disables the livepatch and lets the kernel free
+      it, with the fix; ``force`` completes a transition that tasks hold
+      up. The register still records the load. A load stopped between
+      ``init_module(2)`` and its archive leaves a livepatch no archive
+      or record names, until the next boot.
+   :Status: Confirmed in code.
+   :Meanwhile: Compare ``/sys/kernel/livepatch`` with ``upatch list``.
 
 Deferred mitigations
 --------------------

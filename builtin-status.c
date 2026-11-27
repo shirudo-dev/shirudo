@@ -40,6 +40,7 @@
 #include "util/help.h"
 #include "util/io.h"
 #include "util/java_agent.h"
+#include "util/klp.h"
 #include "util/json.h"
 #include "util/identity.h"
 #include "util/keepalive.h"
@@ -444,31 +445,61 @@ static const struct help status_help = {
 	.n_sections = ARRAY_SIZE(status_help_sections),
 };
 
-struct java_rows {
+struct data_rows {
 	struct upatch_table_row	*rows;
 	size_t			n;
 };
 
-/* A Java agent has no pin: its jar's change time is when it was loaded. */
-static int java_row(const char *name,
-		    const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
+/* The rows of the upatches loaded without pins: Java agents, livepatches. */
+static struct upatch_table_row *data_row(struct data_rows *j,
+					 const char *name, const char *location,
+					 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
-	struct java_rows *j = ctx;
 	struct upatch_table_row *r;
-	char path[PATH_MAX];
-	struct stat st;
 
 	r = xreallocarray(j->rows, j->n, j->n + 1, sizeof(*r));
 	if (!r)
-		return -ENOMEM;
+		return NULL;
 	j->rows = r;
 	r = &j->rows[j->n++];
 	memset(r, 0, sizeof(*r));
 	if (strscpy(r->name, name, sizeof(r->name)) < 0)
 		strscpy_literal(r->name, "?");
-	strscpy_literal(r->location, "java");
+	if (strscpy(r->location, location, sizeof(r->location)) < 0)
+		strscpy_literal(r->location, "?");
 	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, r->payload_sha256);
+	return r;
+}
+
+/* A Java agent has no pin: its jar's change time is when it was loaded. */
+static int java_row(const char *name,
+		    const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
+{
+	struct upatch_table_row *r = data_row(ctx, name, "java", payload);
+	char path[PATH_MAX];
+	struct stat st;
+
+	if (!r)
+		return -ENOMEM;
 	if (!java_agent_path(name, path, sizeof(path)) && !stat(path, &st))
+		iso8601(st.st_ctim.tv_sec, r->loaded_at, sizeof(r->loaded_at));
+	r->age_sec = upatch_age_sec(r->loaded_at);
+	return 0;
+}
+
+/* A livepatch's sysfs directory is made when its module loads. */
+static int klp_row(const char *name,
+		   const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
+{
+	struct upatch_table_row *r = data_row(ctx, name, "klp", payload);
+	char module[KMOD_NAME_MAX + 1], path[PATH_MAX];
+	struct stat st;
+
+	if (!r)
+		return -ENOMEM;
+	if (!klp_upatch_module(name, module) &&
+	    strsprintf(path, sizeof(path), "%s/%s", KLP_SYSFS_DIR, module) >= 0 &&
+	    !stat(path, &st))
 		iso8601(st.st_ctim.tv_sec, r->loaded_at, sizeof(r->loaded_at));
 	r->age_sec = upatch_age_sec(r->loaded_at);
 	return 0;
@@ -634,7 +665,7 @@ static int loaded_set_pins(struct loaded_set *l)
  * The member carries no type: the tree operation a collector compares the
  * set with names an upatch and its payload, not what kind it is.
  */
-static int loaded_set_java(const char *name,
+static int loaded_set_data(const char *name,
 			   const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			   void *ctx)
 {
@@ -652,7 +683,8 @@ static int loaded_set_java(const char *name,
 
 /*
  * The set_digest form of an init event, over every upatch loaded now:
- * the pinned ones and the Java agents installed as archived.
+ * the pinned ones, the Java agents installed as archived and the klp
+ * upatches whose livepatch is in the kernel.
  */
 static int keepalive_loaded_set(struct keepalive_view *v)
 {
@@ -664,7 +696,9 @@ static int keepalive_loaded_set(struct keepalive_view *v)
 	v->not_ok = 0;
 	ret = loaded_set_pins(&l);
 	if (!ret)
-		ret = java_agents_each_loaded(loaded_set_java, &l);
+		ret = java_agents_each_loaded(loaded_set_data, &l);
+	if (!ret)
+		ret = klp_each_loaded(loaded_set_data, &l);
 	if (!ret)
 		ret = chain_init_event(none, l.set, l.n, none, digest, event);
 	if (!ret) {
@@ -1240,7 +1274,7 @@ struct status_view {
 	struct status_keyring	dmv;
 	struct dirent		**ups;
 	int			n_ups;
-	struct java_rows	java;
+	struct data_rows	data;
 	struct status_pins	pins;
 	struct asset_view	assets;
 	struct guard_counts	counts;
@@ -1534,8 +1568,10 @@ static void status_gather(struct status_view *v, bool include_system)
 	v->n_ups = scandir(BPFFS_UPATCHES_DIR, &v->ups, notdot, alphasort);
 	if (v->n_ups < 0)
 		v->n_ups = 0;
-	if (java_agents_each_loaded(java_row, &v->java))
+	if (java_agents_each_loaded(java_row, &v->data))
 		pr_warn("status: the Java agents could not all be read");
+	if (klp_each_loaded(klp_row, &v->data))
+		pr_warn("status: the klp upatches could not all be read");
 	status_check_pins(&v->pins);
 	gather_assets(&v->assets);
 	v->counts.tamper_rc = tamper_read(&v->counts.tamper);
@@ -1554,7 +1590,7 @@ static void status_view_free(struct status_view *v)
 	for (i = 0; i < v->n_ups; i++)
 		libc_free(v->ups[i]);
 	libc_free(v->ups);
-	xfree(v->java.rows, v->java.n * sizeof(*v->java.rows));
+	xfree(v->data.rows, v->data.n * sizeof(*v->data.rows));
 }
 
 static void emit_verdict_json(struct json_emit *e,
@@ -1632,7 +1668,7 @@ static void emit_certs_json(struct json_emit *e, const struct status_view *v)
 static size_t build_upatches_table(const struct status_view *v,
 				   struct upatch_table_row **out)
 {
-	size_t n_rows = (size_t)v->n_ups + v->java.n;
+	size_t n_rows = (size_t)v->n_ups + v->data.n;
 	struct dirent **ups = v->ups;
 	struct upatch_table_row *rows;
 	int n_ups = v->n_ups;
@@ -1645,9 +1681,9 @@ static size_t build_upatches_table(const struct status_view *v,
 	rows = xcalloc(n_rows, sizeof(*rows));
 	if (!rows)
 		return 0;
-	if (v->java.n)
-		memcpy(&rows[n_ups], v->java.rows,
-		       v->java.n * sizeof(*rows));
+	if (v->data.n)
+		memcpy(&rows[n_ups], v->data.rows,
+		       v->data.n * sizeof(*rows));
 	/*
 	 * vmlinux BTF loaded once; per-upatch reload would burn syscalls
 	 * for no gain since every shirudo upatch attaches to vmlinux.
@@ -1851,7 +1887,7 @@ static size_t status_json_cap(const struct status_view *v,
 {
 	size_t json_cap;
 
-	json_cap = 16384 + ((size_t)v->n_ups + v->java.n) *
+	json_cap = 16384 + ((size_t)v->n_ups + v->data.n) *
 		   (6 * sizeof(struct upatch_table_row) + 256);
 	json_cap += (v->bpf.n_certs + v->bpf.n_links + v->dmv.n_certs +
 		     v->dmv.n_links) *

@@ -28,14 +28,14 @@ int upatch_payload_digest(const struct upatch *u,
 
 /*
  * What the kernel checks of a BPF upatch, checked in userspace for a Java
- * one, which has no loader: the signed type and name, the section its
+ * or klp one, which has no loader: the signed type and name, the section its
  * direction needs, the payload digest, and the signature over the data
  * under a certificate of the runtime's set that the .bpf keyring still
  * holds. -EBADMSG for a malformed or mismatched upatch, -EKEYREJECTED
  * for a signature no such certificate made, or another negative errno
  * when the check could not run.
  */
-int java_upatch_verify(const struct upatch *u) __must_check;
+int data_upatch_verify(const struct upatch *u) __must_check;
 
 /*
  * 0 with the artifact open in *out, -ESTALE when it is not what payload
@@ -81,9 +81,11 @@ struct measured_set;
 
 /*
  * The payload loaded under name: the one its pins record, else the
- * archived one of a Java upatch whose jar is installed as archived.
- * -ENOENT when neither, -ESTALE for a Java load whose jar is missing or
- * another, or another negative errno when that cannot be told.
+ * archived one of a Java upatch whose jar is installed as archived or of
+ * a klp upatch whose livepatch is in the kernel, or that is dormant
+ * without a build for it. -ENOENT when none, -ESTALE for a Java load
+ * whose jar is missing or another, or a klp load whose livepatch is not
+ * in the kernel, or another negative errno when that cannot be told.
  */
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN]) __must_check;
