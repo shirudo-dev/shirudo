@@ -21,6 +21,7 @@ paths-bpffs-name	--unwind 18
 upatch-header		--unwind 2 --unwindset memchr.0:257
 upatch-decoders		--unwind 2 --unwindset memchr.0:65,parse_decoders.0:3,harness.0:3
 upatch-klp		--unwind 2 --unwindset parse_klp.0:3,klp_build_id_seen.0:2,klp_release_valid.0:72,strnlen.0:73,memcmp.0:65,harness.0:3
+kmod			--unwind 2 --unwindset memcmp.0:29,find_section.0:2,parse_modinfo.0:82,strnlen.0:82,strlen.0:11,span_until.0:82,kmod_release.0:16,kmod_name_valid.0:56 LEN=0,1,12,40,64,72,80
 upatch-policy-labels	--unwind 3 --unwindset policy_path_valid.0:257,path_valid.0:257 LEN=0,19,20,4187,4188,4189,8356
 upatch-policy-pattern	--unwind 15
 upatch-name		--unwind 33 --unwindset upatch_name_valid.0:251,long_name_valid.1:251

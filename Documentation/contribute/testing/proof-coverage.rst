@@ -1179,6 +1179,16 @@ Upatch format, metadata, and writers
      - Names terminated, each source non-empty and inside the section
        behind the entries, every kind set, nothing kept on refusal,
        ``-ENOENT`` past the last decoder
+   * - ``kmod``
+     - ``kmod_parse()``, ``kmod_release()``, ``kmod_name_valid()``,
+       ``kmod_names_agree()``
+     - Modules of 0, 1, 12, 40, 64, 72 and 80 bytes
+     - Reads nothing outside the module; a signature it takes ends the
+       module behind an object of at least an ELF header, a module
+       without one is all object, the name and the vermagic it takes lie
+       inside the object, as does a terminated struct module name, a
+       release is terminated and not empty, and a refusal keeps
+       nothing
    * - ``upatch-klp``
      - ``parse_klp()``, ``upatch_klp_builds()``, ``upatch_klp_build()``
      - Sections of every length declaring up to 2 builds, and any count

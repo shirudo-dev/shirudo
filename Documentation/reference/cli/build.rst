@@ -8,8 +8,9 @@
 shirudo build
 =============
 
-Compile and sign a BPF program, or sign a Java agent ``.jar``, into a
-``.upatch`` artifact, or sign an unload directive for a loaded upatch.
+Compile and sign a BPF program, or sign a Java agent ``.jar`` or kernel
+livepatch modules, into a ``.upatch`` artifact, or sign an unload
+directive for a loaded upatch.
 
 Runs on: operator host, without the image gate. Requires: the
 ``shirudo-build`` helper, the signing key and certificate, and for a
@@ -27,8 +28,12 @@ Usage
                  [--vmlinux <vmlinux-h>] [--extra-cflags <flags>]
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--emit-artifacts]
+   shirudo build <module.ko>=<kernel>... --klp-key <key> --klp-cert <cert>
+                 [-o <output> | --output <output>] [--name <name>]
+                 [--keys-dir <dir> | --keys-dir=<dir>]
+                 [--key <signing-key>] [--cert <certificate>]
    shirudo build --unload <name> [-o <output> | --output <output>]
-                 [--payload-sha256 <digest> [--java]]
+                 [--payload-sha256 <digest> [--java | --klp]]
                  [--keys-dir <dir> | --keys-dir=<dir>]
                  [--key <signing-key>] [--cert <certificate>]
    shirudo build --help
@@ -77,8 +82,9 @@ Building a upatch
    not searched. The object goes to a temporary file in
    ``/tmp``, or with ``--emit-artifacts`` beside the output.
 #. A ``.bpf.o`` or ``.o`` input is packaged as it is. A ``.jar`` input is
-   a Java agent, see `Building a Java upatch`_. Any other input is
-   refused.
+   a Java agent, see `Building a Java upatch`_, and an input of the form
+   ``<module.ko>=<kernel>`` a livepatch module, see
+   `Building a klp upatch`_. Any other input is refused.
 #. It names the upatch: ``--name``, else the input file name without
    ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``.
 #. It generates the loader for the object, signs it with the key and
@@ -129,6 +135,44 @@ type and the jar, and the detached CMS signature covers that data alone
 The helper prints ``wrote <output> (java sig=<n> data=<n> name=<name>)``.
 :doc:`/upatches/write/java-agents` describes what a target does with it.
 
+Building a klp upatch
+~~~~~~~~~~~~~~~~~~~~~
+
+Each input ``<module.ko>=<kernel>`` is a livepatch module that
+``klp-build`` wrote, unsigned, and the kernel it is built for: that
+kernel's ``vmlinux``, or a copy of ``/sys/kernel/notes`` from a machine
+that runs it. The module path runs to the first ``.ko=``. Up to 16 inputs
+build one upatch, one for each kernel the fix applies to. The helper:
+
+#. refuses a module that is no 64-bit relocatable object with one
+   ``.modinfo``, has no ``livepatch`` tag there, carries a signature
+   already, names itself other than 1 to 55 of ``[A-Za-z0-9_-]``, or
+   names itself in ``.modinfo`` other than its ``struct module`` in
+   ``.gnu.linkonce.this_module`` does, which is the name the kernel loads
+   it under, and modules of two names;
+#. reads the GNU build ID of each kernel, and refuses two modules for one
+   kernel;
+#. signs each module with ``--klp-key`` and ``--klp-cert``, as the
+   kernel's module signing does: a detached CMS signature over the
+   module, appended with the kernel's trailer. The target's kernel must
+   trust the certificate for modules, in its builtin or secondary
+   trusted keys;
+#. names the upatch ``--name``, else the first module's file name without
+   ``.ko``, and writes ``<name>.upatch`` in the current directory unless
+   ``-o`` names another;
+#. signs, with the signing key, the name, the payload type and the
+   modules, each beside its kernel's build ID and the release its
+   ``vermagic`` names (see the klp payloads of
+   :doc:`/reference/formats/upatch-format`).
+
+The klp key is a key of its own: create it with :doc:`genkey` in a
+directory of its own. The signing key decides what a target accepts as
+a upatch, the klp key what its kernel accepts as a module, so that
+neither alone loads a livepatch.
+
+The helper prints ``wrote <output> (klp sig=<n> data=<n> name=<name>)``
+and ``<name>: livepatch module <module>, <n> builds``.
+
 Signing an unload directive
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -142,10 +186,10 @@ digest:
 #. Without ``--payload-sha256``, the helper reads the digest from
    ``/var/lib/shirudo/upatches/<name>.upatch`` on the host it runs on,
    and refuses with exit status 2 when that file is absent. It signs a
-   Java directive when that upatch is a Java one.
+   Java or klp directive when that upatch is a Java or a klp one.
 #. With ``--payload-sha256``, ``--java`` signs the directive of a Java
-   upatch: no unload program, the name, the payload type and the digest
-   in the signed data.
+   upatch and ``--klp`` that of a klp upatch: no unload program, the
+   name, the payload type and the digest in the signed data.
 #. The output is ``-o``, else ``<name>.unload.upatch`` in the current
    directory.
 
@@ -246,6 +290,20 @@ Options
      - off
      - Sign the directive of a Java upatch. Only with ``--unload`` and
        ``--payload-sha256``.
+   * - ``--klp``
+     - none
+     - off
+     - Sign the directive of a klp upatch. Only with ``--unload`` and
+       ``--payload-sha256``, and not with ``--java``.
+   * - ``--klp-key``
+     - ``<key>``, PEM
+     - none
+     - The key that signs livepatch modules for the kernel's module
+       loader. Required with livepatch modules.
+   * - ``--klp-cert``
+     - ``<certificate>``, PEM or DER
+     - none
+     - Its certificate. Required with livepatch modules.
    * - ``-h``, ``--help``
      - none
      -
@@ -267,17 +325,22 @@ Exit status
        missing, compilation failed, a ``.jar`` input is no zip archive,
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
-       uprobe cannot be read, or packaging and signing failed.
+       uprobe cannot be read, a livepatch module or its kernel is refused,
+       or packaging and signing failed.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
        ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
-       together with ``--unload``, ``--java`` without ``--unload`` and
-       ``--payload-sha256``, a ``--payload-sha256`` that is not 64
-       hexadecimal characters, a ``--uprobe-file`` that is not
-       ``<path>=<file>`` with an absolute ``<path>``, or names a
-       ``<path>`` twice or a 65th one, or ``--sysroot`` or
-       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. Also a usage error of ``image sign-root`` or ``upatch
+       together with ``--unload``, livepatch modules together with
+       another input or more than 16 of them, livepatch modules without
+       ``--klp-key`` and ``--klp-cert``, ``--java`` or ``--klp`` without
+       ``--unload`` and ``--payload-sha256``, both of them, a
+       ``--payload-sha256`` that is not 64 hexadecimal characters, a
+       ``--uprobe-file`` that is not ``<path>=<file>`` with an absolute
+       ``<path>``, or names a ``<path>`` twice or a 65th one, or
+       ``--sysroot`` or ``--uprobe-file`` with ``--unload``, a ``.jar``
+       input or livepatch modules. Also a usage error of ``image
+       sign-root`` or ``upatch
        rewrite-rodata``.
    * - 127
      - ``shirudo`` cannot execute the helper.
@@ -286,8 +349,9 @@ Files and environment
 ---------------------
 
 - Reads the key and certificate, ``vmlinux.h``, the binary of each
-  uprobe section (see `Reading the binary of a uprobe`_), and for
-  ``--unload`` without a digest
+  uprobe section (see `Reading the binary of a uprobe`_), livepatch
+  modules, the klp key and certificate and each kernel's ``vmlinux`` or
+  notes, and for ``--unload`` without a digest
   ``/var/lib/shirudo/upatches/<name>.upatch``
 - Writes the output, and ``/tmp/shirudo-build-*.bpf.o`` while it compiles
 - ``SHIRUDO_KEYS_DIR``: the default keys directory

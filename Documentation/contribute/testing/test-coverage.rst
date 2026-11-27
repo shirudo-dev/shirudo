@@ -277,6 +277,14 @@ signed config image.
        that is no jar, a jar without a ``Premain-Class``, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
        refused
+   * - ``t3015-klp-build``
+     - Livepatch modules for two kernels sign into one klp load, each
+       module with a module signature by the klp key and beside its
+       kernel's build ID, and an unload directive of it; a module that
+       is no livepatch or signed already, modules of two names or for
+       one kernel, a kernel without a build ID, a module name sysfs
+       would not take, a module whose ``struct module`` names it
+       otherwise and a build without the klp key are refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -1144,14 +1152,14 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 47 of the modules in
+The unit suites in :src:`testing/unit/` cover 48 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``, ``io``,
 ``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
-``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
+``keepalive``, ``keepalive_quote``, ``kernel_build_id``, ``kmod``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``tpm``,
@@ -1233,6 +1241,9 @@ output.
      - A kernel configuration and ``node.labels``
    * - ``kernel``
      - The kernel's ELF notes
+   * - ``kmod``
+     - A kernel module of a klp upatch: its ``.modinfo`` and its
+       appended signature
    * - ``oci-http``
      - Registry and token server responses
    * - ``oci-manifest``

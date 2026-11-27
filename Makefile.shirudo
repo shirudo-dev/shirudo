@@ -312,6 +312,7 @@ UTIL_SRCS := \
     util/upatch_decode.c \
     util/upatch_maps_otel.c \
     util/elf_target.c \
+    util/kmod.c \
     util/upatch_pins.c \
     util/upatch_verify.c \
     util/upatch_resolve.c \
@@ -361,6 +362,7 @@ BUILD_SRCS := \
     tools/shirudo-build/package.c \
     tools/shirudo-build/uprobe-source.c \
     tools/shirudo-build/jar.c \
+    tools/shirudo-build/klp.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
@@ -579,8 +581,10 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
                                    util/log.o util/json.o util/loader.o \
                                    util/io.o util/malloc.o util/paths.o util/config.o \
                                    util/image_config.o util/upatch.o util/timefmt.o \
-                                   util/elf_target.o util/hex.o util/keys.o \
-                                   util/seal.o util/harden.o util/string.o \
+                                   util/elf_target.o util/kmod.o util/hex.o \
+                                   util/kernel_build_id.o \
+                                   util/keys.o util/seal.o util/harden.o \
+                                   util/string.o \
                                    util/crypto_openssl.o util/tls_openssl.o \
                                    util/bpm_oci.o util/curl.o util/bpm_package.o \
                                    util/upatch_rodata.o util/format.o \
@@ -1279,6 +1283,7 @@ $(FUZZ_OUT)/fuzz-tree: testing/fuzz/fuzz-tree.c $(FUZZ_BASE) \
                         util/upatch.c $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-upatch: testing/fuzz/fuzz-upatch.c $(FUZZ_BASE) \
                           util/upatch.c
+$(FUZZ_OUT)/fuzz-kmod: testing/fuzz/fuzz-kmod.c $(FUZZ_BASE) util/kmod.c
 $(FUZZ_OUT)/fuzz-prog-metadata: testing/fuzz/fuzz-prog-metadata.c \
                                  $(FUZZ_BASE) util/upatch.c
 $(FUZZ_OUT)/fuzz-rodata: testing/fuzz/fuzz-rodata.c $(FUZZ_BASE) \

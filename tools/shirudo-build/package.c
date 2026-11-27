@@ -32,6 +32,7 @@
 #include "elf_target.h"
 #include "io.h"
 #include "jar.h"
+#include "klp.h"
 #include "loader.h"
 #include "help.h"
 #include "log.h"
@@ -2418,15 +2419,18 @@ int build_package_unload(const char *upatch_name,
 }
 
 /*
- * A Java upatch has no loader: its data is the signed sections alone,
- * NAME and PTYP, then the jar of a load or the digest an unload expects.
- * The target verifies the signature over that data in userspace.
+ * A Java or klp upatch has no loader: its data is the signed sections
+ * alone, NAME and PTYP, then the jar or the modules of a load, or the
+ * digest an unload expects. The target verifies the signature over that
+ * data in userspace.
  */
-static int finalize_java(const char *out_path, const char *upatch_name,
-			 __u32 flags, const struct signed_section *payload,
+static int finalize_data(const char *out_path, const char *upatch_name,
+			 __u32 payload_type, __u32 flags,
+			 const struct signed_section *payload,
 			 const char *pkey_path, const char *cert_path)
 {
-	__le32 type = cpu_to_le32(UPATCH_TYPE_JAVA);
+	const char *label = payload_type == UPATCH_TYPE_KLP ? "klp" : "java";
+	__le32 type = cpu_to_le32(payload_type);
 	char signed_name[UPATCH_NAME_MAX] = {};
 	__u32 signed_data_len = 0, data_off;
 	struct signed_section sections[3];
@@ -2468,12 +2472,12 @@ static int finalize_java(const char *out_path, const char *upatch_name,
 	if (check_add_overflow(sizeof(hdr), sio.signature_sz, &data_off) ||
 	    data_off > UPATCH_FILE_MAX ||
 	    signed_data_len > UPATCH_FILE_MAX - data_off) {
-		pr_err("%s: the jar and its signature do not fit a upatch of %u bytes",
+		pr_err("%s: the payload and its signature do not fit a upatch of %u bytes",
 		       upatch_name, UPATCH_FILE_MAX);
 		err = -E2BIG;
 		goto out;
 	}
-	err = pack_header(&hdr, upatch_name, UPATCH_TYPE_JAVA, flags,
+	err = pack_header(&hdr, upatch_name, payload_type, flags,
 			  sio.payload_sha256, 0, 0,
 			  (__u32)sizeof(hdr), (__u32)sio.signature_sz,
 			  data_off, signed_data_len, 0, 0, 0, 0);
@@ -2482,8 +2486,8 @@ static int finalize_java(const char *out_path, const char *upatch_name,
 				     sio.signature_sz, signed_data,
 				     signed_data_len);
 	if (!err)
-		pr_info("wrote %s (java sig=%zu data=%u name=%s%s)", out_path,
-			sio.signature_sz, signed_data_len, upatch_name,
+		pr_info("wrote %s (%s sig=%zu data=%u name=%s%s)", out_path,
+			label, sio.signature_sz, signed_data_len, upatch_name,
 			(flags & DIRECTIVE_UNLOAD) ? " UNLOAD" : "");
 out:
 	xfree(sig_buf, MAX_SIG_SIZE);
@@ -2533,8 +2537,8 @@ int build_package_java_load(const char *jar_path, const char *out_path,
 	if (err)
 		goto out;
 	jar = (struct signed_section){ UPATCH_SECTION_JAR, buf, (__u32)len };
-	err = finalize_java(out_path, upatch_name, 0, &jar, pkey_path,
-			    cert_path);
+	err = finalize_data(out_path, upatch_name, UPATCH_TYPE_JAVA, 0, &jar,
+			    pkey_path, cert_path);
 out:
 	xfree(buf, len + 1);
 	return err;
@@ -2553,6 +2557,51 @@ int build_package_java_unload(const char *upatch_name,
 	err = check_upatch_name(upatch_name);
 	if (err)
 		return err;
-	return finalize_java(out_path, upatch_name, DIRECTIVE_UNLOAD, &unload,
-			     pkey_path, cert_path);
+	return finalize_data(out_path, upatch_name, UPATCH_TYPE_JAVA,
+			     DIRECTIVE_UNLOAD, &unload, pkey_path, cert_path);
+}
+
+int build_package_klp_load(const struct klp_input *in, __u32 n,
+			   const char *out_path, const char *upatch_name,
+			   const char *pkey_path, const char *cert_path,
+			   const char *klp_key, const char *klp_cert)
+{
+	char module_name[KMOD_NAME_MAX + 1];
+	struct signed_section klp;
+	__u8 *section;
+	__u32 len;
+	int err;
+
+	err = check_upatch_name(upatch_name);
+	if (err)
+		return err;
+	err = klp_section_build(in, n, klp_key, klp_cert, &section, &len,
+				module_name);
+	if (err)
+		return err;
+	klp = (struct signed_section){ UPATCH_SECTION_KLP, section, len };
+	err = finalize_data(out_path, upatch_name, UPATCH_TYPE_KLP, 0, &klp,
+			    pkey_path, cert_path);
+	if (!err)
+		pr_info("%s: livepatch module %s, %u build%s", upatch_name,
+			module_name, n, n == 1 ? "" : "s");
+	xfree(section, len);
+	return err;
+}
+
+int build_package_klp_unload(const char *upatch_name,
+			     const __u8 payload_sha256[32],
+			     const char *out_path,
+			     const char *pkey_path, const char *cert_path)
+{
+	struct signed_section unload = {
+		UPATCH_SECTION_UNLOAD, payload_sha256, UPATCH_PAYLOAD_HASH_LEN,
+	};
+	int err;
+
+	err = check_upatch_name(upatch_name);
+	if (err)
+		return err;
+	return finalize_data(out_path, upatch_name, UPATCH_TYPE_KLP,
+			     DIRECTIVE_UNLOAD, &unload, pkey_path, cert_path);
 }
