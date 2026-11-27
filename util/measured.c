@@ -363,17 +363,47 @@ void measured_upatch_of(struct measured_upatch *e, const struct upatch *u)
 	e->type = u->hdr.type;
 }
 
+static const char *const member_labels[] = {
+	[UPATCH_TYPE_JAVA]	= "java",
+	[UPATCH_TYPE_KLP]	= "klp",
+};
+
+const char *measured_member_label(__u32 type)
+{
+	return type < ARRAY_SIZE(member_labels) ? member_labels[type] : NULL;
+}
+
+static int member_type_of(const char *text, size_t len, __u32 *type)
+{
+	for (__u32 i = 0; i < ARRAY_SIZE(member_labels); i++) {
+		if (member_labels[i] && span_equals_str(text, len,
+							member_labels[i])) {
+			*type = i;
+			return 0;
+		}
+	}
+	return -EINVAL;
+}
+
 int measured_member_type(const char *text, __u32 *type)
 {
 	if (!text[0]) {
 		*type = UPATCH_TYPE_BPF;
 		return 0;
 	}
-	if (!strcmp(text, "java")) {
-		*type = UPATCH_TYPE_JAVA;
+	return member_type_of(text, strlen(text), type);
+}
+
+int measured_member_spec(const char *spec, __u32 *type, const char **rest)
+{
+	const char *colon = strchr(spec, ':');
+
+	*rest = spec;
+	*type = UPATCH_TYPE_BPF;
+	if (!colon)
 		return 0;
-	}
-	return -EINVAL;
+	*rest = colon + 1;
+	return member_type_of(spec, (size_t)(colon - spec), type);
 }
 
 int measured_set_add(struct measured_upatch *set, size_t *n, size_t max,

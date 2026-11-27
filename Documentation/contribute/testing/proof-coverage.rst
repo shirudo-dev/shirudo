@@ -945,7 +945,8 @@ Attestation, event logs, and TPM
        ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
        name cut at 256 bytes and the sequence number most significant byte
        first; the event, or the next history root, is the digest, or zeros
-       with the error; a BPF or Java load or unload takes the model's tag
+       with the error; a BPF, Java or klp load or unload takes the
+       model's tag
    * - ``measured-fold-model``
      - ``measured_event()``, ``measured_holds()``
      - Every sequence of up to six init, load and unload records over two
@@ -1785,8 +1786,9 @@ Attestation, event logs, and TPM
    * - ``Shirudo.Events``, the event encodings of :src:`util/chain.c`
        and the history root's step of :src:`util/chain_history.c`
      - ``bytes_injective``: two admitted events hash the same bytes only
-       when they are the same event, a Java load or unload never a BPF
-       one; ``listing_injective``: the init event's listing spells one set,
+       when they are the same event, a load or unload of one payload
+       type never one of another; ``listing_injective``: the init event's
+       listing spells one set,
        each member's type with it, while no name holds a newline;
        ``sorts_unique``: ``qsort()`` leaves a set of distinct names in one
        order; ``replay_injective_on``, ``replay_collision``: equal

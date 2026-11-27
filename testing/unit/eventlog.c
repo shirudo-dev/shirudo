@@ -256,7 +256,17 @@ static void upatch_records_name_type_and_direction(void)
 		     "upatch_load");
 	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_JAVA, false),
 		     "java_unload");
-	EXPECT_FALSE(eventlog_upatch_record(3, true));
+	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_KLP, true),
+		     "klp_load");
+	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_KLP, false),
+		     "klp_unload");
+	EXPECT_FALSE(eventlog_upatch_record(4, true));
+	EXPECT_TRUE(eventlog_upatch_record_parse("klp_unload", &type, &load));
+	EXPECT_UEQ(type, UPATCH_TYPE_KLP);
+	EXPECT_FALSE(load);
+	EXPECT_TRUE(eventlog_upatch_kind_parse("klp-load", 8, &type, &load));
+	EXPECT_UEQ(type, UPATCH_TYPE_KLP);
+	EXPECT_TRUE(load);
 	EXPECT_TRUE(eventlog_upatch_record_parse("java_load", &type, &load));
 	EXPECT_UEQ(type, UPATCH_TYPE_JAVA);
 	EXPECT_TRUE(load);
@@ -288,6 +298,28 @@ static void java_records_count_as_upatch_events(void)
 	EXPECT_EQ(s.inits, 1);
 	EXPECT_EQ(s.loads, 2);
 	EXPECT_STREQ(s.last, "agent");
+	drop_log();
+}
+
+/* So do a klp load and unload. */
+static void klp_records_count_as_upatch_events(void)
+{
+	char init[1024], load[1024], unload[1024], text[4096];
+	struct seen_upatches s = {};
+	int len;
+
+	use_log();
+	set_record(init, sizeof(init), "init", "fix");
+	upatch_record(load, sizeof(load), "klp_load", "cve-fix");
+	upatch_record(unload, sizeof(unload), "klp_unload", "cve-fix");
+	len = strsprintf(text, sizeof(text), "%s\n%s\n%s\n", init, load,
+			 unload);
+	ASSERT_TRUE(len > 0);
+	write_log(text, (size_t)len);
+	ASSERT_EQ(eventlog_boot_upatches(count_upatch, &s), 0);
+	EXPECT_EQ(s.inits, 1);
+	EXPECT_EQ(s.loads, 2);
+	EXPECT_STREQ(s.last, "cve-fix");
 	drop_log();
 }
 
@@ -341,6 +373,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(set_counts_in_an_init_record_alone),
 	UNIT_CASE(upatch_records_name_type_and_direction),
 	UNIT_CASE(java_records_count_as_upatch_events),
+	UNIT_CASE(klp_records_count_as_upatch_events),
 	UNIT_CASE(set_entry_takes_only_its_own_fields),
 	{}
 };

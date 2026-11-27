@@ -186,8 +186,12 @@ static void upatch_tags(void)
 			 !strcmp(chain_upatch_tag(UPATCH_TYPE_JAVA, true),
 				 "shirudo-java") &&
 			 !strcmp(chain_upatch_tag(UPATCH_TYPE_JAVA, false),
-				 "shirudo-java-unload"),
-			 "tagUpatch, tagUnload, tagJava and tagJavaUnload");
+				 "shirudo-java-unload") &&
+			 !strcmp(chain_upatch_tag(UPATCH_TYPE_KLP, true),
+				 "shirudo-klp") &&
+			 !strcmp(chain_upatch_tag(UPATCH_TYPE_KLP, false),
+				 "shirudo-klp-unload"),
+			 "tagUpatch, tagUnload, tagJava, tagJavaUnload, tagKlp and tagKlpUnload");
 }
 
 /* keyBytes: the tag and its NUL, then the certificate's digest. */
@@ -310,6 +314,8 @@ void harness(void)
 	upatch_event("shirudo-unload");
 	upatch_event("shirudo-java");
 	upatch_event("shirudo-java-unload");
+	upatch_event("shirudo-klp");
+	upatch_event("shirudo-klp-unload");
 	key_event();
 	tree_event();
 	fold();
