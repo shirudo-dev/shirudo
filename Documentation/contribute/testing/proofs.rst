@@ -136,12 +136,15 @@ statements.
 To try a cached replay against another source checkout, run
 ``python3 testing/proofs/clight/shadow.py SOURCE CLEAN_EXPORT CLIGHTGEN CACHE``.
 Use a private writable CLean package on the same Lean toolchain. The
-runner extracts the source checkout and regenerates slices whose input
-hashes match. The export comparison normalizes the recorded source path,
-the license header, and trailing whitespace. It skips targets that import stale
-exports. Lake rechecks build inputs by content and the runner replays
-the selected modules with the Lean kernel. Exit status 2 marks stale
-inputs. A build or replay error gives status 1.
+runner extracts the source checkout and regenerates its Clight exports.
+The export comparison normalizes the recorded source path, the license
+header, and trailing whitespace. If a changed slice produces a different
+export, the runner uses that export in the private Lake workspace and
+replays the existing proofs. Lake rechecks build inputs by content and
+the runner replays the selected modules with the Lean kernel. Exit status
+2 marks a partial run due to an unavailable export or a failed proof
+that depends on a changed export. A runner error or an unaffected proof
+failure gives status 1.
 
 Run the proofs as CI does
 -------------------------
