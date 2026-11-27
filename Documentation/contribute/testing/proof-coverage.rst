@@ -1151,11 +1151,11 @@ Upatch format, metadata, and writers
      - Every file: the header is read from a buffer of exactly its size
        for files of any size
      - Reads nothing past the header; an accepted header has its magic,
-       version, zero reserved fields and a terminated name, a BPF or Java
-       payload, a signature, every section inside the file and behind
-       the header; a BPF payload has a loader of whole aligned
-       instructions and a ``.rodata`` offset inside the data, a Java
-       payload data and none of the loader's fields
+       version, zero reserved fields and a terminated name, a BPF, Java
+       or klp payload, a signature, every section inside the file and
+       behind the header; a BPF payload has a loader of whole aligned
+       instructions and a ``.rodata`` offset inside the data, a Java or
+       klp payload data and none of the loader's fields
    * - ``upatch-signed-sections``
      - ``parse_signed_sections()``
      - Data of 15, 16, 40 and 64 bytes
@@ -1178,6 +1178,14 @@ Upatch format, metadata, and writers
      - Names terminated, each source non-empty and inside the section
        behind the entries, every kind set, nothing kept on refusal,
        ``-ENOENT`` past the last decoder
+   * - ``upatch-klp``
+     - ``parse_klp()``, ``upatch_klp_builds()``, ``upatch_klp_build()``
+     - Sections of every length declaring up to 2 builds, and any count
+       in a section too short for 3 entries
+     - The replace flag and a count of at least one; each build ID of 1
+       to 64 bytes inside its entry, each release terminated and not
+       empty, each module non-empty and inside the section behind the
+       table and the module before it, ``-ENOENT`` past the last build
    * - ``upatch-policy-labels``
      - ``parse_policy_labels()``
      - Sections of 0, 1 and 2 labels and the lengths around them

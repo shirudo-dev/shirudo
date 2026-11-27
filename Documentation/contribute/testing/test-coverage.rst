@@ -1259,7 +1259,8 @@ output.
    * - ``tree-state``
      - The tree's ``state.json``, eventlog and outcome lines
    * - ``upatch``
-     - A ``.upatch`` container and its decoder table
+     - A ``.upatch`` container, its decoder table and the builds of a
+       klp load
    * - ``upatch-info``
      - A ``.upatch`` as ``upatch info`` prints it, as text and as JSON
 

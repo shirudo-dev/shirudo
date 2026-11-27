@@ -449,6 +449,49 @@ static char *printable(char *s)
 	return s;
 }
 
+static void info_klp_json(struct json_emit *e, const struct upatch *u)
+{
+	struct upatch_klp_view b;
+	char id[2 * UPATCH_BUILD_ID_MAX + 1];
+	__u32 flags, nr = upatch_klp_builds(u, &flags);
+
+	if (!nr) {
+		json_kv_null(e, "klp");
+		return;
+	}
+	json_obj_open_key(e, "klp");
+	json_kv_bool(e, "replace", flags & UPATCH_KLP_REPLACE);
+	json_arr_open(e, "builds");
+	for (__u32 i = 0; !upatch_klp_build(u, i, &b); i++) {
+		hex_encode(b.build_id, b.build_id_len, id);
+		json_obj_open(e);
+		json_kv_string(e, "build_id", id);
+		json_kv_string(e, "release", b.release);
+		json_kv_int(e, "module_len", b.module_len);
+		json_obj_close(e);
+	}
+	json_arr_close(e);
+	json_obj_close(e);
+}
+
+static void info_klp_text(const struct upatch *u)
+{
+	struct upatch_klp_view b;
+	char id[2 * UPATCH_BUILD_ID_MAX + 1];
+	__u32 flags;
+
+	if (!upatch_klp_builds(u, &flags))
+		return;
+	printf("\nLivepatch builds:%s\n",
+	       flags & UPATCH_KLP_REPLACE ? " (replace)" : "");
+	for (__u32 i = 0; !upatch_klp_build(u, i, &b); i++) {
+		hex_encode(b.build_id, b.build_id_len, id);
+		printf("  %-22s %s\n", "Kernel:", b.release);
+		printf("    %-20s %s\n", "Build ID:", id);
+		printf("    %-20s %u bytes\n", "Module:", b.module_len);
+	}
+}
+
 static int cmd_upatch_info(int argc, const char **argv)
 {
 	char name[UPATCH_NAME_MAX + 1];	/* not NUL-term on disk */
@@ -556,6 +599,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 			json_obj_close(&e);
 		}
 		json_arr_close(&e);
+		info_klp_json(&e, &u);
 		json_obj_close(&e);
 		if (e.err)
 			fprintf(stderr, "upatch info: json encode failed: %s\n",
@@ -636,6 +680,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 			       printable(d.entrypoint), d.source_len);
 		}
 	}
+	info_klp_text(&u);
 	ret = 0;
 out:
 	upatch_close(&u);
