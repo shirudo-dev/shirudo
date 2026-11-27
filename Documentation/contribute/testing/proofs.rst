@@ -110,6 +110,9 @@ a built CLean ``export`` package from revision
 Pass the source checkout as the second argument when it differs from
 the proof checkout. The membership slices on the shadow refresh branch
 use source revision ``fe0a13f6ef0a732f17712e107b11ea08aed0a2fc``.
+The attestation slices use ``5e6084d72a860bca3d49c39c6434a3992028f235``,
+which also contains the membership change. Use that revision to replay
+both sets of checked exports after the layout update.
 
 The runner checks the extracted C slices against the recorded input
 checksums. It compiles the checked-in Clight and proofs and replays the

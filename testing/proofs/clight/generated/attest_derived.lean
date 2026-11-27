@@ -77,6 +77,7 @@ def ___compcert_va_float64 : Ident := identOfString "__compcert_va_float64"
 def ___compcert_va_int32 : Ident := identOfString "__compcert_va_int32"
 def ___compcert_va_int64 : Ident := identOfString "__compcert_va_int64"
 def ___stringlit_1 : Ident := identOfString "__stringlit_1"
+def _after_nonce : Ident := identOfString "after_nonce"
 def _ak_name : Ident := identOfString "ak_name"
 def _ak_name_hex : Ident := identOfString "ak_name_hex"
 def _ak_pub : Ident := identOfString "ak_pub"
@@ -86,6 +87,8 @@ def _anchor_digest : Ident := identOfString "anchor_digest"
 def _anchor_digest_hex : Ident := identOfString "anchor_digest_hex"
 def _attest : Ident := identOfString "attest"
 def _attest_expect : Ident := identOfString "attest_expect"
+def _attest_hex : Ident := identOfString "attest_hex"
+def _attest_len : Ident := identOfString "attest_len"
 def _attrs : Ident := identOfString "attrs"
 def _bound_in : Ident := identOfString "bound_in"
 def _buf : Ident := identOfString "buf"
@@ -142,9 +145,9 @@ def _nonce_len : Ident := identOfString "nonce_len"
 def _nv_data : Ident := identOfString "nv_data"
 def _nv_len : Ident := identOfString "nv_len"
 def _nv_name_hex : Ident := identOfString "nv_name_hex"
-def _nvpcr_attest_hex : Ident := identOfString "nvpcr_attest_hex"
+def _nvpcr : Ident := identOfString "nvpcr"
+def _nvpcr_after : Ident := identOfString "nvpcr_after"
 def _nvpcr_name_hex : Ident := identOfString "nvpcr_name_hex"
-def _nvpcr_sig_hex : Ident := identOfString "nvpcr_sig_hex"
 def _nvpcr_value : Ident := identOfString "nvpcr_value"
 def _offset : Ident := identOfString "offset"
 def _p : Ident := identOfString "p"
@@ -164,19 +167,18 @@ def _phase_pcr : Ident := identOfString "phase_pcr"
 def _present : Ident := identOfString "present"
 def _qrc : Ident := identOfString "qrc"
 def _quote : Ident := identOfString "quote"
-def _quote_attest_hex : Ident := identOfString "quote_attest_hex"
-def _quote_sig_hex : Ident := identOfString "quote_sig_hex"
+def _quote_nonce : Ident := identOfString "quote_nonce"
 def _rec_pcr : Ident := identOfString "rec_pcr"
 def _rec_phase_pcr : Ident := identOfString "rec_phase_pcr"
 def _rec_reset : Ident := identOfString "rec_reset"
 def _record : Ident := identOfString "record"
 def _recs : Ident := identOfString "recs"
-def _reg_attest_hex : Ident := identOfString "reg_attest_hex"
+def _reg : Ident := identOfString "reg"
+def _reg_after : Ident := identOfString "reg_after"
 def _reg_index : Ident := identOfString "reg_index"
 def _reg_name : Ident := identOfString "reg_name"
 def _reg_name_hex : Ident := identOfString "reg_name_hex"
 def _reg_pcr : Ident := identOfString "reg_pcr"
-def _reg_sig_hex : Ident := identOfString "reg_sig_hex"
 def _reg_value : Ident := identOfString "reg_value"
 def _reg_value_hex : Ident := identOfString "reg_value_hex"
 def _rep : Ident := identOfString "rep"
@@ -188,9 +190,14 @@ def _retain_derived : Ident := identOfString "retain_derived"
 def _runtime : Ident := identOfString "runtime"
 def _safe : Ident := identOfString "safe"
 def _scheme : Ident := identOfString "scheme"
+def _sig_hex : Ident := identOfString "sig_hex"
+def _signature : Ident := identOfString "signature"
+def _signature_len : Ident := identOfString "signature_len"
+def _signed_fields : Ident := identOfString "signed_fields"
 def _signer : Ident := identOfString "signer"
 def _signer_len : Ident := identOfString "signer_len"
 def _tpm_attest : Ident := identOfString "tpm_attest"
+def _tpm_attestation : Ident := identOfString "tpm_attestation"
 def _tpm_ecc_public : Ident := identOfString "tpm_ecc_public"
 def _tree_digest_hex : Ident := identOfString "tree_digest_hex"
 def _tree_id : Ident := identOfString "tree_id"
@@ -203,6 +210,7 @@ def _v : Ident := identOfString "v"
 def _value : Ident := identOfString "value"
 def _verify : Ident := identOfString "verify"
 def _verify_derived : Ident := identOfString "verify_derived"
+def _wire : Ident := identOfString "wire"
 def _writer_public : Ident := identOfString "writer_public"
 def _writer_public_hex : Ident := identOfString "writer_public_hex"
 def _x : Ident := identOfString "x"
@@ -398,7 +406,18 @@ def v_retain_derived : GlobVar Ty := {
 }
 
 def composites : List CompositeDef :=
-[(CompositeDef.Composite _record SU.Struct
+[(CompositeDef.Composite _tpm_attestation SU.Struct
+   [(Member.Member_plain _attest (tarray tuchar 1024)),
+    (Member.Member_plain _attest_len tulong),
+    (Member.Member_plain _signature (tarray tuchar 160)),
+    (Member.Member_plain _signature_len tulong)]
+   noattr),
+ (CompositeDef.Composite _signed_fields SU.Struct
+   [(Member.Member_plain _attest_hex (tarray tuchar 2049)),
+    (Member.Member_plain _sig_hex (tarray tuchar 321)),
+    (Member.Member_plain _wire (Ty.Tstruct _tpm_attestation noattr))]
+   noattr),
+ (CompositeDef.Composite _record SU.Struct
    [(Member.Member_plain _type (tarray tuchar 16)),
     (Member.Member_plain _label (tarray tuchar 320)),
     (Member.Member_plain _digest (tarray tuchar 32)),
@@ -420,16 +439,17 @@ def composites : List CompositeDef :=
     (Member.Member_plain _anchor (tarray tuchar 128))]
    noattr),
  (CompositeDef.Composite _parse SU.Struct
-   [(Member.Member_plain _writer_public_hex (tarray tuchar 769)),
+   [(Member.Member_plain _quote (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _reg (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _reg_after (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _nvpcr (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _nvpcr_after (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _writer_public_hex (tarray tuchar 769)),
     (Member.Member_plain _nvpcr_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _nvpcr_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _nvpcr_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _nonce_hex (tarray tuchar 129)),
     (Member.Member_plain _pcr_mask tlong),
     (Member.Member_plain _ak_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ak_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _quote_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _quote_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _ek_type (tarray tuchar 8)),
     (Member.Member_plain _ek_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ek_name_hex (tarray tuchar 69)),
@@ -438,8 +458,6 @@ def composites : List CompositeDef :=
     (Member.Member_plain _reg_pcr tlong),
     (Member.Member_plain _reg_name_hex (tarray tuchar 69)),
     (Member.Member_plain _reg_value_hex (tarray tuchar 65)),
-    (Member.Member_plain _reg_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _reg_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _pcr_index tlong),
     (Member.Member_plain _pcr_value_hex (tarray tuchar 65)),
     (Member.Member_plain _pcr_have tuint),
@@ -526,7 +544,8 @@ def composites : List CompositeDef :=
     (Member.Member_plain _nonce_len tulong),
     (Member.Member_plain _ak_pub (Ty.Tstruct _tpm_ecc_public noattr)),
     (Member.Member_plain _ak_name (tarray tuchar 34)),
-    (Member.Member_plain _attest (tarray tuchar 1024)),
+    (Member.Member_plain _quote_nonce (tarray tuchar 32)),
+    (Member.Member_plain _after_nonce (tarray tuchar 32)),
     (Member.Member_plain _quote (Ty.Tstruct _tpm_attest noattr)),
     (Member.Member_plain _certify (Ty.Tstruct _tpm_attest noattr)),
     (Member.Member_plain _qrc tint), (Member.Member_plain _crc tint),

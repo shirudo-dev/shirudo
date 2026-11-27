@@ -181,6 +181,12 @@ for header, names in (
     (attest, ("RECORDS_MAX",)),
 ):
     attest_prefix.extend(macro(header, name) for name in names)
+attest_signed = []
+if re.search(block_pattern("struct signed_fields"), (repo / attest).read_text(), re.M | re.S):
+    attest_signed = [
+        block("util/tpm.h", "struct tpm_attestation"),
+        block(attest, "struct signed_fields"),
+    ]
 record_callback = definition(attest, "on_record")
 for fmt, adapter in (
     ("seq %lld", "format_record_seq"),
@@ -193,7 +199,7 @@ for fmt, adapter in (
         adapter, record_callback,
     )
     assert replaced == 1
-write("attest_record", *attest_prefix,
+write("attest_record", *attest_prefix, *attest_signed,
       *(block(attest, "struct " + name) for name in ("record", "init_record", "parse")),
       "extern ssize_t strscpy(char *, const char *, size_t);",
       '#define strscpy_literal(dst, lit) do { memcpy(dst, "" lit, sizeof(lit)); } while (0)',
@@ -214,7 +220,7 @@ write("attest_record", *attest_prefix,
 
 wire = "util/tpm_wire.h"
 attest_checks_prefix = (
-    "typedef unsigned short __u16;", macro(wire, "TPM_DIGEST_LEN"), *attest_prefix,
+    "typedef unsigned short __u16;", macro(wire, "TPM_DIGEST_LEN"), *attest_prefix, *attest_signed,
     *(block(attest, "struct " + name) for name in ("record", "init_record", "parse", "reporter")),
     block("util/config_attest.h", "struct config_evidence"),
     block(wire, "struct tpm_ecc_public"), block(wire, "struct tpm_attest"),

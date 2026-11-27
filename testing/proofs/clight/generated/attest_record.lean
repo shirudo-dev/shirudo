@@ -89,6 +89,9 @@ def _ak_public_hex : Ident := identOfString "ak_public_hex"
 def _anchor : Ident := identOfString "anchor"
 def _anchor_digest : Ident := identOfString "anchor_digest"
 def _anchor_digest_hex : Ident := identOfString "anchor_digest_hex"
+def _attest : Ident := identOfString "attest"
+def _attest_hex : Ident := identOfString "attest_hex"
+def _attest_len : Ident := identOfString "attest_len"
 def _bound_in : Ident := identOfString "bound_in"
 def _chain : Ident := identOfString "chain"
 def _chain_hex : Ident := identOfString "chain_hex"
@@ -131,9 +134,9 @@ def _n_recs : Ident := identOfString "n_recs"
 def _name : Ident := identOfString "name"
 def _nonce_hex : Ident := identOfString "nonce_hex"
 def _nv_name_hex : Ident := identOfString "nv_name_hex"
-def _nvpcr_attest_hex : Ident := identOfString "nvpcr_attest_hex"
+def _nvpcr : Ident := identOfString "nvpcr"
+def _nvpcr_after : Ident := identOfString "nvpcr_after"
 def _nvpcr_name_hex : Ident := identOfString "nvpcr_name_hex"
-def _nvpcr_sig_hex : Ident := identOfString "nvpcr_sig_hex"
 def _on_record : Ident := identOfString "on_record"
 def _operation : Ident := identOfString "operation"
 def _p : Ident := identOfString "p"
@@ -154,8 +157,7 @@ def _phase_pcr : Ident := identOfString "phase_pcr"
 def _present : Ident := identOfString "present"
 def _prev_have : Ident := identOfString "prev_have"
 def _prev_reset : Ident := identOfString "prev_reset"
-def _quote_attest_hex : Ident := identOfString "quote_attest_hex"
-def _quote_sig_hex : Ident := identOfString "quote_sig_hex"
+def _quote : Ident := identOfString "quote"
 def _r : Ident := identOfString "r"
 def _rec_pcr : Ident := identOfString "rec_pcr"
 def _rec_phase_pcr : Ident := identOfString "rec_phase_pcr"
@@ -163,20 +165,25 @@ def _rec_reset : Ident := identOfString "rec_reset"
 def _record : Ident := identOfString "record"
 def _record_word : Ident := identOfString "record_word"
 def _recs : Ident := identOfString "recs"
-def _reg_attest_hex : Ident := identOfString "reg_attest_hex"
+def _reg : Ident := identOfString "reg"
+def _reg_after : Ident := identOfString "reg_after"
 def _reg_index : Ident := identOfString "reg_index"
 def _reg_name_hex : Ident := identOfString "reg_name_hex"
 def _reg_pcr : Ident := identOfString "reg_pcr"
-def _reg_sig_hex : Ident := identOfString "reg_sig_hex"
 def _reg_value_hex : Ident := identOfString "reg_value_hex"
 def _reset_count : Ident := identOfString "reset_count"
 def _retain_record : Ident := identOfString "retain_record"
 def _s : Ident := identOfString "s"
 def _sha : Ident := identOfString "sha"
 def _sha256_digest_decode : Ident := identOfString "sha256_digest_decode"
+def _sig_hex : Ident := identOfString "sig_hex"
+def _signature : Ident := identOfString "signature"
+def _signature_len : Ident := identOfString "signature_len"
+def _signed_fields : Ident := identOfString "signed_fields"
 def _strcmp : Ident := identOfString "strcmp"
 def _strlen : Ident := identOfString "strlen"
 def _strscpy : Ident := identOfString "strscpy"
+def _tpm_attestation : Ident := identOfString "tpm_attestation"
 def _tree_digest_hex : Ident := identOfString "tree_digest_hex"
 def _tree_id : Ident := identOfString "tree_id"
 def _tree_op : Ident := identOfString "tree_op"
@@ -185,6 +192,7 @@ def _type : Ident := identOfString "type"
 def _upatch_name : Ident := identOfString "upatch_name"
 def _upatch_name_valid : Ident := identOfString "upatch_name_valid"
 def _upatch_payload_hex : Ident := identOfString "upatch_payload_hex"
+def _wire : Ident := identOfString "wire"
 def _writer_public : Ident := identOfString "writer_public"
 def _writer_public_hex : Ident := identOfString "writer_public_hex"
 def _t'1 : Ident := (Positive.ofNat 128)
@@ -671,7 +679,7 @@ def f_on_record : Function := {
                                                           (Expr.Etempvar _p (tptr (Ty.Tstruct _parse noattr)))
                                                           (Ty.Tstruct _parse noattr))
                                                         _rec_pcr tlong))
-                                                    (Stmt.Sifthenelse 
+                                                    (Stmt.Sifthenelse
                                                       (Expr.Ebinop Binop.Olt
                                                         (Expr.Etempvar _t'72 tlong)
                                                         (Expr.Econst_int (Integers.Int.repr 0) tint)
@@ -752,7 +760,7 @@ def f_on_record : Function := {
                                                 (Expr.Econst_int (Integers.Int.repr 1) tint))
                                               (Stmt.Ssequence
                                                 (Stmt.Scall (some _t'10)
-                                                  (Expr.Evar _strlen 
+                                                  (Expr.Evar _strlen
                                                   (Ty.Tfunction
                                                     [(tptr tuchar)] tulong
                                                     cc_default))
@@ -775,7 +783,7 @@ def f_on_record : Function := {
                                               (Expr.Econst_int (Integers.Int.repr 1) tint))
                                             (Stmt.Ssequence
                                               (Stmt.Scall (some _t'12)
-                                                (Expr.Evar _hex_decode 
+                                                (Expr.Evar _hex_decode
                                                 (Ty.Tfunction
                                                   [(tptr tuchar),
                                                    (tptr tuchar), tulong]
@@ -802,7 +810,7 @@ def f_on_record : Function := {
                                             (Expr.Econst_int (Integers.Int.repr 1) tint))
                                           (Stmt.Ssequence
                                             (Stmt.Scall (some _t'14)
-                                              (Expr.Evar _hex_decode 
+                                              (Expr.Evar _hex_decode
                                               (Ty.Tfunction
                                                 [(tptr tuchar),
                                                  (tptr tuchar), tulong] tint
@@ -1101,7 +1109,7 @@ def f_on_record : Function := {
                                                           (Expr.Etempvar _p (tptr (Ty.Tstruct _parse noattr)))
                                                           (Ty.Tstruct _parse noattr))
                                                         _inits tuint))
-                                                    (Stmt.Sifthenelse 
+                                                    (Stmt.Sifthenelse
                                                       (Expr.Ebinop Binop.Oeq
                                                         (Expr.Etempvar _t'60 tuint)
                                                         (Expr.Econst_int (Integers.Int.repr 1) tint)
@@ -1198,7 +1206,7 @@ def f_on_record : Function := {
                                                           (tptr (Ty.Tstruct _record noattr)))))
                                                     (Stmt.Ssequence
                                                       (Stmt.Scall none
-                                                        (Expr.Evar _memset 
+                                                        (Expr.Evar _memset
                                                         (Ty.Tfunction
                                                           [(tptr tvoid),
                                                            tint, tulong]
@@ -1210,7 +1218,7 @@ def f_on_record : Function := {
                                                       (Stmt.Ssequence
                                                         (Stmt.Sloop
                                                           (Stmt.Scall none
-                                                            (Expr.Evar _memcpy 
+                                                            (Expr.Evar _memcpy
                                                             (Ty.Tfunction
                                                               [(tptr tvoid),
                                                                (tptr tvoid),
@@ -1227,7 +1235,7 @@ def f_on_record : Function := {
                                                              (Expr.Esizeof (tarray tuchar 5) tulong)])
                                                           Stmt.Sbreak)
                                                         (Stmt.Scall none
-                                                          (Expr.Evar _memcpy 
+                                                          (Expr.Evar _memcpy
                                                           (Ty.Tfunction
                                                             [(tptr tvoid),
                                                              (tptr tvoid),
@@ -1338,7 +1346,7 @@ def f_on_record : Function := {
                                       (Stmt.Sset _t'57
                                         (Expr.Evar _load tbool))
                                       (Stmt.Scall (some _t'33)
-                                        (Expr.Evar _chain_upatch_tag 
+                                        (Expr.Evar _chain_upatch_tag
                                         (Ty.Tfunction [tuint, tbool]
                                           (tptr tuchar) cc_default))
                                         [(Expr.Etempvar _t'56 tuint),
@@ -1451,7 +1459,7 @@ def f_on_record : Function := {
                                                       tint)
                                     (Stmt.Ssequence
                                       (Stmt.Scall (some _t'39)
-                                        (Expr.Evar _sha256_digest_decode 
+                                        (Expr.Evar _sha256_digest_decode
                                         (Ty.Tfunction
                                           [(tptr tuchar), (tptr tuchar)] tint
                                           cc_default))
@@ -1479,7 +1487,7 @@ def f_on_record : Function := {
                                             (Ty.Tstruct _parse noattr))
                                           _tree_seq tlong))
                                       (Stmt.Scall (some _t'41)
-                                        (Expr.Evar _chain_tree_event 
+                                        (Expr.Evar _chain_tree_event
                                         (Ty.Tfunction
                                           [tlong, (tptr tuchar),
                                            (tptr tuchar)] tint cc_default))
@@ -1941,7 +1949,18 @@ def v_retain_record : GlobVar Ty := {
 }
 
 def composites : List CompositeDef :=
-[(CompositeDef.Composite _record SU.Struct
+[(CompositeDef.Composite _tpm_attestation SU.Struct
+   [(Member.Member_plain _attest (tarray tuchar 1024)),
+    (Member.Member_plain _attest_len tulong),
+    (Member.Member_plain _signature (tarray tuchar 160)),
+    (Member.Member_plain _signature_len tulong)]
+   noattr),
+ (CompositeDef.Composite _signed_fields SU.Struct
+   [(Member.Member_plain _attest_hex (tarray tuchar 2049)),
+    (Member.Member_plain _sig_hex (tarray tuchar 321)),
+    (Member.Member_plain _wire (Ty.Tstruct _tpm_attestation noattr))]
+   noattr),
+ (CompositeDef.Composite _record SU.Struct
    [(Member.Member_plain _type (tarray tuchar 16)),
     (Member.Member_plain _label (tarray tuchar 320)),
     (Member.Member_plain _digest (tarray tuchar 32)),
@@ -1963,16 +1982,17 @@ def composites : List CompositeDef :=
     (Member.Member_plain _anchor (tarray tuchar 128))]
    noattr),
  (CompositeDef.Composite _parse SU.Struct
-   [(Member.Member_plain _writer_public_hex (tarray tuchar 769)),
+   [(Member.Member_plain _quote (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _reg (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _reg_after (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _nvpcr (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _nvpcr_after (Ty.Tstruct _signed_fields noattr)),
+    (Member.Member_plain _writer_public_hex (tarray tuchar 769)),
     (Member.Member_plain _nvpcr_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _nvpcr_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _nvpcr_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _nonce_hex (tarray tuchar 129)),
     (Member.Member_plain _pcr_mask tlong),
     (Member.Member_plain _ak_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ak_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _quote_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _quote_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _ek_type (tarray tuchar 8)),
     (Member.Member_plain _ek_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ek_name_hex (tarray tuchar 69)),
@@ -1981,8 +2001,6 @@ def composites : List CompositeDef :=
     (Member.Member_plain _reg_pcr tlong),
     (Member.Member_plain _reg_name_hex (tarray tuchar 69)),
     (Member.Member_plain _reg_value_hex (tarray tuchar 65)),
-    (Member.Member_plain _reg_attest_hex (tarray tuchar 2049)),
-    (Member.Member_plain _reg_sig_hex (tarray tuchar 321)),
     (Member.Member_plain _pcr_index tlong),
     (Member.Member_plain _pcr_value_hex (tarray tuchar 65)),
     (Member.Member_plain _pcr_have tuint),

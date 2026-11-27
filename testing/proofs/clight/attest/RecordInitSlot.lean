@@ -12,8 +12,8 @@ namespace RecordInitSlot
 set_option maxRecDepth 32768
 set_option maxHeartbeats 4000000
 
-abbrev recsOfs : Int := 12752
-abbrev initOfs : Int := 12776
+abbrev recsOfs : Int := 23520
+abbrev initOfs : Int := 23544
 abbrev initDigestOfs : Int := 400
 abbrev digestOfs : Int := 336
 abbrev recordSize : Nat := 369
