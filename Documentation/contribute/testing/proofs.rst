@@ -137,6 +137,11 @@ To try a cached replay against another source checkout, run
 ``python3 testing/proofs/clight/shadow.py SOURCE CLEAN_EXPORT CLIGHTGEN CACHE``.
 Use a private writable CLean package on the same Lean toolchain. The
 runner extracts the source checkout and regenerates its Clight exports.
+When the exporter identifies a missing definition in a changed
+attestation or eventlog slice, the runner can copy a uniquely named
+struct from the attestation source or TPM header, a static helper from
+the eventlog source, or one of the explicitly listed eventlog external
+declarations. It retries compilation with the added source.
 The export comparison normalizes the recorded source path, the license
 header, and trailing whitespace. If a changed slice produces a different
 export, the runner uses that export in the private Lake workspace and

@@ -16,6 +16,8 @@ import sys
 import tempfile
 from time import monotonic
 
+from slice_source import missing_definition
+
 
 CLIGHT = Path(__file__).resolve().parent
 MODELS = CLIGHT.parent / "lean4"
@@ -36,6 +38,27 @@ def write_if_changed(path, text):
 def normalize_export(text):
     text = SOURCE_FILE.sub(r'\1"<source>"', text)
     return re.sub(r"[ \t]+$", "", text, flags=re.M)
+
+
+def build_export(source, exporter, work, name, changed):
+    path = work / name
+    env = {**os.environ, "LC_ALL": "C"}
+    while True:
+        # Each translation unit needs the exporter's initial identifier state.
+        result = subprocess.run(
+            [exporter, "-Werror=implicit-function-declaration", "-normalize", "-lean", name],
+            cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        if result.returncode and changed:
+            repair = missing_definition(source, path.stem, path.read_text(), result.stdout)
+            if repair:
+                contents, dependency, file = repair
+                print(f"include {dependency} from {file} in {name}", flush=True)
+                path.write_text(contents)
+                continue
+        if result.stdout:
+            print(result.stdout, end="", flush=True)
+        return result.returncode == 0
 
 
 def refresh_exports(source, exporter, work):
@@ -62,11 +85,7 @@ def refresh_exports(source, exporter, work):
         changed = hashlib.sha256((work / name).read_bytes()).hexdigest() != digest
         if changed:
             print(f"changed slice: {name}", flush=True)
-        try:
-            # Each translation unit needs the exporter's initial identifier state.
-            run(exporter, "-Werror=implicit-function-declaration",
-                "-normalize", "-lean", name, cwd=work)
-        except subprocess.CalledProcessError:
+        if not build_export(source, exporter, work, name, changed):
             print(f"export failed: {module}.lean", flush=True)
             unavailable.add(module)
             continue

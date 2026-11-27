@@ -5,18 +5,20 @@ from pathlib import Path
 import re
 import sys
 
+from slice_source import block_pattern, function_pattern
+
 repo = Path(sys.argv[1])
 
 def definition(file, name):
     text = (repo / file).read_text()
-    match = re.search(rf"^[^\s/#][^\n]*\b{re.escape(name)}\([^;]*?\n\{{\n.*?^\}}", text, re.M | re.S)
+    match = re.search(function_pattern(re.escape(name)), text, re.M | re.S)
     if match is None:
         raise ValueError(f"{name} in {file}")
     return match.group()
 
 def block(file, head):
     text = (repo / file).read_text()
-    return re.search(rf"^{re.escape(head)}\s*\{{.*?^\}};", text, re.M | re.S).group()
+    return re.search(block_pattern(re.escape(head)), text, re.M | re.S).group()
 
 def macro(file, name):
     text = (repo / file).read_text()
