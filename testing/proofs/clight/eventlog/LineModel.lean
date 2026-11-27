@@ -15,16 +15,24 @@ The Boolean records whether dispatch reached the end. -/
 structure Dispatch where
   top : Top
   accepted : Bool
+  invalidMember : Bool
 
 def Dispatch.result (d : Dispatch) : Option Top :=
   if d.accepted then some d.top else none
 
+private def rejectedMember (t : Top) : JVal → Bool
+  | .obj ms =>
+    match entryObj t.name t.payload ms with
+    | some e => e.seenName && e.seenPayload && !memberValid e.name e.payload
+    | none => false
+  | _ => false
+
 private def dispatchSet (t : Top) : List JVal → Dispatch
-  | [] => ⟨t, true⟩
+  | [] => ⟨t, true, false⟩
   | x :: xs =>
     match setElem t x with
     | some t' => dispatchSet t' xs
-    | none => ⟨t, false⟩
+    | none => ⟨t, false, rejectedMember t x⟩
 
 private theorem dispatchSet_result (t : Top) (xs : List JVal) :
     (dispatchSet t xs).result = xs.foldlM setElem t := by
@@ -34,8 +42,8 @@ private theorem dispatchSet_result (t : Top) (xs : List JVal) :
     cases h : setElem t x <;> simp only [dispatchSet, h, List.foldlM_cons, ih] <;> rfl
 
 private def dispatchOption (t : Top) : Option Top → Dispatch
-  | some t' => ⟨t', true⟩
-  | none => ⟨t, false⟩
+  | some t' => ⟨t', true, false⟩
+  | none => ⟨t, false, false⟩
 
 @[simp] private theorem dispatchOption_result (t : Top) (r : Option Top) :
     (dispatchOption t r).result = r := by
@@ -64,7 +72,7 @@ private theorem dispatchMember_result (isInit : Bool) (t : Top) (m : Str × JVal
     simp only [dispatchMember, hs, Bool.false_eq_true, ite_false, dispatchOption_result]
 
 private def dispatchMembers (isInit : Bool) (t : Top) : List (Str × JVal) → Dispatch
-  | [] => ⟨t, true⟩
+  | [] => ⟨t, true, false⟩
   | m :: ms =>
     let d := dispatchMember isInit t m
     if d.accepted then dispatchMembers isInit d.top ms else d
@@ -76,14 +84,14 @@ private theorem dispatchMembers_result (isInit : Bool) (t : Top) (ms : List (Str
   | cons m ms ih =>
     simp only [dispatchMembers, List.foldlM_cons]
     rw [← dispatchMember_result]
-    rcases dispatchMember isInit t m with ⟨t', b⟩
+    rcases dispatchMember isInit t m with ⟨t', b, bad⟩
     cases b
     · rfl
     · exact ih t'
 
 def dispatch (isInit : Bool) : JVal → Dispatch
   | .obj ms => dispatchMembers isInit {} ms
-  | _ => ⟨{}, false⟩
+  | _ => ⟨{}, false, false⟩
 
 theorem dispatch_result (isInit : Bool) (val : JVal) :
     (dispatch isInit val).result =
@@ -96,20 +104,20 @@ def event (load : Bool) (name payload : Str) : Event :=
   if load then .load name payload else .unload name payload
 
 def Dispatch.loads (d : Dispatch) : List Event :=
-  d.top.loads.map fun p => .load p.1 p.2
+  d.top.loads.map fun p => .load p.1 (canonicalPayload p.2)
 
 def finish (t : Top) : Option (List Event) :=
   match upatchRecordClass t.type with
   | none => some []
   | some (_, load) =>
-    if t.upatchSeen && memberValid t.name t.payload then some [event load t.name t.payload]
+    if t.upatchSeen && memberValid t.name t.payload then some [event load t.name (canonicalPayload t.payload)]
     else none
 
 private theorem finish_eq (t : Top) :
     finish t =
       if LoadType t.type ∨ UnloadType t.type then
         if t.upatchSeen && memberValid t.name t.payload then
-          some [if LoadType t.type then .load t.name t.payload else .unload t.name t.payload]
+          some [if LoadType t.type then .load t.name (canonicalPayload t.payload) else .unload t.name (canonicalPayload t.payload)]
         else none
       else some [] := by
   have h := upatchRecordClass_direction t.type
@@ -138,7 +146,7 @@ theorem upatchesLine_dispatch (isInit : Bool) (val : JVal) :
     | none => none
     | some t => _) = _
   cases dispatch isInit (.obj _) with
-  | mk t b => cases b <;> simp [Dispatch.result, Dispatch.loads, finish_eq]
+  | mk t b bad => cases b <;> simp [Dispatch.result, Dispatch.loads, finish_eq]
 
 /-- The callback status depends on its preceding attempted events. The
 first nonzero result stops dispatch, and the failed attempt is retained. -/
@@ -160,7 +168,9 @@ def parseDelivery (sink : Sink) (prior : List Event) (d : Dispatch) : Delivery :
 /-- The line reads the saved set callback status only when parsing fails.
 A line that makes no set callback leaves it alone. -/
 def savedStatus (incoming : Status) (d : Dispatch) (r : Delivery) : Status :=
-  if d.loads.isEmpty then incoming else r.status
+  if r.status ≠ 0 then r.status
+  else if d.invalidMember then invalid
+  else if d.loads.isEmpty then incoming else 0
 
 def parseRejected (d : Dispatch) (r : Delivery) : Prop := d.accepted = false ∨ r.status ≠ 0
 
@@ -246,13 +256,13 @@ theorem lineDelivery_upatchesLine (prior : List Event) (isInit : Bool) (val : JV
   · simp only [lineDelivery, Bool.false_eq_true, ite_false, deliver_nonfailing, List.append_nil,
       ne_eq, not_true_eq_false, parsedDelivery, parseDelivery, parseRejected, nonInitLoads]
     cases (dispatch false val).accepted
-    · simp [savedStatus]
+    · simp [savedStatus, invalid]
     · cases hf : finish (dispatch false val).top
       · simp [hf, postDelivery]
       · simp only [Bool.true_eq_false, false_or, ite_false, postDelivery, hf]
         exact deliver_nonfailing _ _
   · simp only [lineDelivery, ite_true, deliver_nonfailing, ne_eq, not_true_eq_false,
       ite_false, parsedDelivery, parseDelivery, parseRejected]
-    cases (dispatch true val).accepted <;> simp [savedStatus, List.append_assoc]
+    cases (dispatch true val).accepted <;> simp [savedStatus, List.append_assoc, invalid]
 
 end EventlogLine

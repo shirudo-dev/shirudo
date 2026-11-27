@@ -105,7 +105,11 @@ a built CLean ``export`` package from revision
 
 .. code-block:: console
 
-   $ testing/proofs/clight/run.sh /path/to/clean/export
+   $ testing/proofs/clight/run.sh /path/to/clean/export [SOURCE]
+
+Pass the source checkout as the second argument when it differs from
+the proof checkout. The membership slices on the shadow refresh branch
+use source revision ``fe0a13f6ef0a732f17712e107b11ea08aed0a2fc``.
 
 The runner checks the extracted C slices against the recorded input
 checksums. It compiles the checked-in Clight and proofs and replays the

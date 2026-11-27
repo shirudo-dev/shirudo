@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: BSD-2-Clause
 -- Copyright (c) 2026 Authors of shirudo
 
-import MemberProof
+import CanonicalMemberProof
 
-open CC ShirudoClight Eventlog_member
+open CC ShirudoClight Eventlog_line
 open CC.Integers (Ptrofs)
 open Shirudo.EventlogRecord
 
@@ -11,7 +11,7 @@ namespace SetEntryProof
 
 variable {ge : CGenv}
 private abbrev f := f_upatches_set_entry
-private abbrev member := f_upatch_member_valid
+private abbrev member := f_upatches_member
 private abbrev Run (ge : CGenv) := Steps (SStep ge (FunctionEntry2 ge))
 private abbrev setTy := Ty.Tstruct _upatches_set noattr
 private abbrev ctxTy := Ty.Tstruct _upatches_ctx noattr
@@ -70,9 +70,7 @@ structure EntryMemory (a : Addresses) (m : Mem) (e : Entry)
     some (Val.ofBool e.seenName)
   seenPayload : Mem.load .Mint32 m a.schemaBlock (atOffset a.schemaOfs 88) =
     some (Val.ofBool e.seenPayload)
-  name : CStringAt m a.ctxBlock (Ptrofs.unsigned a.nameOfs) e.name
-  payload : CStringAt m a.ctxBlock (Ptrofs.unsigned a.payloadOfs) e.payload
-  payloadLength : e.payload.length < 65
+  buffers : CanonicalMemberProof.Input ⟨a.ctxBlock, a.ctxOfs⟩ m e.name e.payload
   callback : Mem.load Mptr m a.ctxBlock (atOffset a.ctxOfs 0) = some callback
   context : Mem.load Mptr m a.ctxBlock (atOffset a.ctxOfs 8) = some context
   nameWrite : hold a m .Mint8unsigned a.nameOfs = true
@@ -93,15 +91,16 @@ structure CallbackContract (ge : CGenv) (a : Addresses)
   resolve : Genv.findFunct ge.genv_genv callback = some fn
   signature : typeOfFundef fn = cbTy
   contextValue : (∃ n, context = .Vlong n) ∨ (∃ b ofs, context = .Vptr b ofs)
-  call : ∀ m (e : Entry), memberValid e.name e.payload = true →
+  call : ∀ m stack (e : Entry), memberValid e.name e.payload = true →
     CStringAt m a.ctxBlock (Ptrofs.unsigned a.nameOfs) e.name →
-    CStringAt m a.ctxBlock (Ptrofs.unsigned a.payloadOfs) e.payload →
+    CStringAt m a.ctxBlock (Ptrofs.unsigned a.payloadOfs) (canonicalPayload e.payload) →
     ∃ trace status after,
       Star (Step2 ge) (.Callstate fn (loadArgs a context) .Kstop m)
         trace (.Returnstate (.Vint status) .Kstop after) ∧
       MemberProof.BlockFrame m after a.setBlock ∧
       MemberProof.BlockFrame m after a.schemaBlock ∧
-      MemberProof.BlockFrame m after a.ctxBlock
+      MemberProof.BlockFrame m after a.ctxBlock ∧
+      MemberProof.BlockFrame m after stack
 
 private def left : Stmt → Stmt
   | .Ssequence s _ => s
@@ -122,14 +121,12 @@ private def no : Stmt → Stmt
 private abbrev body := right (right f.fn_body)
 private abbrev check := left body
 private abbrev test := right check
-private abbrev flagGroup := left (left check)
+private abbrev flagGroup := left check
 private abbrev nameFlag := left (right flagGroup)
 private abbrev payloadGroup := no (right (right flagGroup))
 private abbrev payloadFlag := left (right payloadGroup)
-private abbrev afterFlags := right (left check)
-private abbrev validGroup := no afterFlags
+private abbrev afterFlags := test
 private abbrev finish := right body
-private abbrev callGroup := left (left finish)
 private abbrev retStore := right (left finish)
 private abbrev nameClear := left (right finish)
 private abbrev payloadClear := left (right (right finish))
@@ -142,9 +139,9 @@ private def temps (a : Addresses) : TempEnv :=
 
 private def seenTemps (a : Addresses) (name payload : Bool) : TempEnv :=
   let p := Val.Vptr a.schemaBlock a.schemaOfs
-  let t := temps a |>.set _t'8 p |>.set _t'9 (Val.ofBool name)
+  let t := temps a |>.set _t'4 p |>.set _t'5 (Val.ofBool name)
   if name then
-    t |>.set _t'10 p |>.set _t'11 (Val.ofBool payload) |>.set _t'1 (Val.ofBool (!payload))
+    t |>.set _t'6 p |>.set _t'7 (Val.ofBool payload) |>.set _t'1 (Val.ofBool (!payload))
   else
     t |>.set _t'1 (Val.ofBool true)
 
@@ -206,10 +203,10 @@ private theorem stepSet {id : Ident} {expr : Expr} {k : Cont}
 private theorem seenExec (layout : CompositeLayout ge) (a : Addresses) (m : Mem) (e : Entry) (cb ctx : Val)
     (h : EntryMemory a m e cb ctx) :
     ∃ n, advance ge n (start a m) =
-      some (state afterFlags (.Kseq test (.Kseq finish .Kstop))
+      some (state afterFlags (.Kseq finish .Kstop)
         (seenTemps a e.seenName e.seenPayload) m) := by
   let t₀ := (createUndefTemps f.fn_temps).set _arg a.arg |>.set _s a.arg
-  let k := Cont.Kseq test (.Kseq finish .Kstop)
+  let k := Cont.Kseq finish .Kstop
   let ks := Cont.Kseq afterFlags k
   let setExpr := Expr.Ederef (.Etempvar _s (tptr setTy)) setTy
   let uExpr := Expr.Efield setExpr _u (tptr ctxTy)
@@ -219,8 +216,8 @@ private theorem seenExec (layout : CompositeLayout ge) (a : Addresses) (m : Mem)
       (tptr fieldTy)) fieldTy) _seen tint
   let p := Val.Vptr a.schemaBlock a.schemaOfs
   let t := temps a
-  let t₁ := t.set _t'8 p
-  let t₂ := t₁.set _t'9 (Val.ofBool e.seenName)
+  let t₁ := t.set _t'4 p
+  let t₂ := t₁.set _t'5 (Val.ofBool e.seenName)
   let nameTest := right (right flagGroup)
   have first : advance ge 5 (start a m) =
       some (state (.Sset _u uExpr) (.Kseq body .Kstop) t₀ m) := rfl
@@ -228,17 +225,17 @@ private theorem seenExec (layout : CompositeLayout ge) (a : Addresses) (m : Mem)
     (evalField (by rfl : doEvalExpr ge emptyEnv t₀ m setExpr = some a.arg)
       (layout.setField _ _ _)).trans h.setCtx
   have uStep := stepSet (id := _u) (k := .Kseq body .Kstop) uRead
-  have preFlags : advance ge 5 (state .Sskip (.Kseq body .Kstop) t m) =
-      some (state (.Sset _t'8 schemaExpr) (.Kseq (right flagGroup) ks) t m) := rfl
+  have preFlags : advance ge 4 (state .Sskip (.Kseq body .Kstop) t m) =
+      some (state (.Sset _t'4 schemaExpr) (.Kseq (right flagGroup) ks) t m) := rfl
   have schemaRead : doEvalExpr ge emptyEnv t m schemaExpr = some p :=
     (evalField (by rfl : doEvalExpr ge emptyEnv t m setExpr = some a.arg)
       (layout.setField _ _ _)).trans h.setSchema
-  have schemaStep := stepSet (id := _t'8) (k := .Kseq (right flagGroup) ks) schemaRead
+  have schemaStep := stepSet (id := _t'4) (k := .Kseq (right flagGroup) ks) schemaRead
   have preName : advance ge 2 (state .Sskip (.Kseq (right flagGroup) ks) t₁ m) =
       some (state nameFlag (.Kseq nameTest ks) t₁ m) := rfl
-  have nameRead : doEvalExpr ge emptyEnv t₁ m (seenExpr _t'8 0) =
+  have nameRead : doEvalExpr ge emptyEnv t₁ m (seenExpr _t'4 0) =
       some (Val.ofBool e.seenName) := by
-    refine (evalField (schemaAddress layout a t₁ m _t'8 0 rfl)
+    refine (evalField (schemaAddress layout a t₁ m _t'4 0 rfl)
       (layout.schemaField _ _ _)).trans ?_
     change Mem.load .Mint32 m a.schemaBlock
       (Ptrofs.unsigned (Ptrofs.add (Ptrofs.add a.schemaOfs 0) 32)) = _
@@ -248,39 +245,39 @@ private theorem seenExec (layout : CompositeLayout ge) (a : Addresses) (m : Mem)
       some (E0, state .Sskip (.Kseq nameTest ks) t₂ m) :=
     stepSet nameRead
   have branch (e' : Bool) :
-      advance ge 2 (state .Sskip (.Kseq nameTest ks) (t₁.set _t'9 (Val.ofBool e')) m) =
+      advance ge 2 (state .Sskip (.Kseq nameTest ks) (t₁.set _t'5 (Val.ofBool e')) m) =
         some (state (if e' then payloadGroup else yes nameTest) ks
-          (t₁.set _t'9 (Val.ofBool e')) m) := by cases e' <;> rfl
-  have gate : advance ge 17 (start a m) =
+          (t₁.set _t'5 (Val.ofBool e')) m) := by cases e' <;> rfl
+  have gate : advance ge 16 (start a m) =
       some (state (if e.seenName then payloadGroup else yes nameTest) ks t₂ m) := by
-    change advance ge (12 + 5) _ = _
-    rw [advance_add _ 5 12 _ _ first, advance, uStep]
-    change advance ge (6 + 5) (state .Sskip (.Kseq body .Kstop) t m) = _
-    rw [advance_add _ 5 6 _ _ preFlags, advance, schemaStep]
+    change advance ge (11 + 5) _ = _
+    rw [advance_add _ 5 11 _ _ first, advance, uStep]
+    change advance ge (6 + 4) (state .Sskip (.Kseq body .Kstop) t m) = _
+    rw [advance_add _ 4 6 _ _ preFlags, advance, schemaStep]
     change advance ge (3 + 2) (state .Sskip (.Kseq (right flagGroup) ks) t₁ m) = _
     rw [advance_add _ 2 3 _ _ preName, advance, nameStep]
     exact branch _
   cases hn : e.seenName
-  · refine ⟨19, ?_⟩
-    change advance ge (2 + 17) _ = _
-    rw [advance_add _ 17 2 _ _ gate]
+  · refine ⟨18, ?_⟩
+    change advance ge (2 + 16) _ = _
+    rw [advance_add _ 16 2 _ _ gate]
     simp only [t₂, hn, Bool.false_eq_true, ↓reduceIte]
     rfl
-  · let t₃ := t₂.set _t'10 p
-    let t₄ := t₃.set _t'11 (Val.ofBool e.seenPayload)
+  · let t₃ := t₂.set _t'6 p
+    let t₄ := t₃.set _t'7 (Val.ofBool e.seenPayload)
     let kp := Cont.Kseq (right payloadGroup) ks
     let kv := Cont.Kseq (right (right payloadGroup)) ks
     have prePayload : advance ge 1 (state payloadGroup ks t₂ m) =
-        some (state (.Sset _t'10 schemaExpr) kp t₂ m) := rfl
+        some (state (.Sset _t'6 schemaExpr) kp t₂ m) := rfl
     have reload : doEvalExpr ge emptyEnv t₂ m schemaExpr = some p :=
       (evalField (by rfl : doEvalExpr ge emptyEnv t₂ m setExpr = some a.arg)
         (layout.setField _ _ _)).trans h.setSchema
-    have reloadStep := stepSet (id := _t'10) (k := kp) reload
+    have reloadStep := stepSet (id := _t'6) (k := kp) reload
     have second : advance ge 2 (state .Sskip kp t₃ m) =
         some (state payloadFlag kv t₃ m) := rfl
-    have payloadRead : doEvalExpr ge emptyEnv t₃ m (seenExpr _t'10 1) =
+    have payloadRead : doEvalExpr ge emptyEnv t₃ m (seenExpr _t'6 1) =
         some (Val.ofBool e.seenPayload) := by
-      refine (evalField (schemaAddress layout a t₃ m _t'10 1 rfl)
+      refine (evalField (schemaAddress layout a t₃ m _t'6 1 rfl)
         (layout.schemaField _ _ _)).trans ?_
       change Mem.load .Mint32 m a.schemaBlock
         (Ptrofs.unsigned (Ptrofs.add (Ptrofs.add a.schemaOfs 56) 32)) = _
@@ -290,119 +287,41 @@ private theorem seenExec (layout : CompositeLayout ge) (a : Addresses) (m : Mem)
     have payloadStep : doStep ge (state payloadFlag kv t₃ m) =
         some (E0, state .Sskip kv t₄ m) :=
       stepSet payloadRead
-    refine ⟨25, ?_⟩
-    change advance ge (8 + 17) _ = _
-    rw [advance_add _ 17 8 _ _ gate, hn, ite_eq_left rfl]
+    refine ⟨24, ?_⟩
+    change advance ge (8 + 16) _ = _
+    rw [advance_add _ 16 8 _ _ gate, hn, ite_eq_left rfl]
     change advance ge (7 + 1) _ = _
     rw [advance_add _ 1 7 _ _ prePayload, advance, reloadStep]
     change advance ge (4 + 2) (state .Sskip kp t₃ m) = _
     rw [advance_add _ 2 4 _ _ second, advance, payloadStep]
     cases hp : e.seenPayload <;> simp [seenTemps, hn, hp, t₄, t₃, t₂] <;> rfl
 
-private abbrev checkCont := Cont.Kseq test (.Kseq finish .Kstop)
+private abbrev checkCont := Cont.Kseq finish .Kstop
 private abbrev checkedTemps (a : Addresses) := seenTemps a true true
-private abbrev memberCont (a : Addresses) :=
-  Cont.Kcall (some _t'3) f emptyEnv (checkedTemps a) (.Kseq (right validGroup) checkCont)
+private abbrev afterMember := Cont.Kseq retStore (.Kseq (right finish) .Kstop)
+
+def memberCont (a : Addresses) : Cont :=
+  .Kcall (some _t'2) f emptyEnv (checkedTemps a) afterMember
 
 private theorem missingField (a : Addresses) (m : Mem) (name payload : Bool)
     (h : (name && payload) = false) :
-    advance ge 5 (state afterFlags checkCont (seenTemps a name payload) m) =
+    advance ge 2 (state afterFlags checkCont (seenTemps a name payload) m) =
       some (.Returnstate (.Vint (-22)) .Kstop m) := by
   cases name <;> cases payload <;> first | rfl | contradiction
 
-private theorem toMember (layout : CompositeLayout ge) (a : Addresses) (m : Mem)
-    (link : FunctionSymbol ge _upatch_member_valid (.Internal member)) :
-    advance ge 3 (state afterFlags checkCont (checkedTemps a) m) =
-      some (.Callstate (.Internal member)
-        [.Vptr a.ctxBlock a.nameOfs, .Vptr a.ctxBlock a.payloadOfs] (memberCont a) m) := by
-  let target := Expr.Evar _upatch_member_valid (.Tfunction [ptrTy, ptrTy] tbool cc_default)
-  let args := [Expr.Efield ctxExpr _name (tarray tuchar 257),
-    Expr.Efield ctxExpr _payload_hex (tarray tuchar 65)]
+private theorem toMember (a : Addresses) (m : Mem)
+    (link : FunctionSymbol ge _upatches_member (.Internal member)) :
+    advance ge 5 (state afterFlags checkCont (checkedTemps a) m) =
+      some (.Callstate (.Internal member) [.Vptr a.ctxBlock a.ctxOfs, .Vint 1] (memberCont a) m) := by
+  let target := Expr.Evar _upatches_member (.Tfunction [tptr ctxTy, tint] tint cc_default)
+  let args := [Expr.Etempvar _u (tptr ctxTy), Expr.Econst_int 1 tint]
   let t := checkedTemps a
-  let k := Cont.Kseq (right validGroup) checkCont
-  have pre : advance ge 2 (state afterFlags checkCont t m) =
-      some (state (.Scall (some _t'3) target args) k t m) := rfl
-  obtain ⟨b, he, hf⟩ := link.eval emptyEnv t m (by rfl) [ptrTy, ptrTy] tbool cc_default
-  change advance ge (1 + 2) _ = _
-  have name : doEvalExpr ge emptyEnv t m (.Efield ctxExpr _name (tarray tuchar 257)) =
-      some (.Vptr a.ctxBlock a.nameOfs) := ctxFieldVal layout a t m _ _ rfl
-  have payload : doEvalExpr ge emptyEnv t m (.Efield ctxExpr _payload_hex (tarray tuchar 65)) =
-      some (.Vptr a.ctxBlock a.payloadOfs) := ctxFieldVal layout a t m _ _ rfl
-  have ha : doEvalExprlist ge emptyEnv t m args [ptrTy, ptrTy] =
-      some [.Vptr a.ctxBlock a.nameOfs, .Vptr a.ctxBlock a.payloadOfs] := by
-    simp only [args, doEvalExprlist, name, payload]
-    rfl
-  rw [advance_add _ 2 1 _ _ pre, advance, callStep (by rfl) he ha hf (by rfl)]
-  rfl
-
-private abbrev passedTemps (a : Addresses) :=
-  checkedTemps a |>.set _t'3 (Val.ofBool true) |>.set _t'2 (Val.ofBool false)
-
-private theorem invalidMember (a : Addresses) (m : Mem) :
-    advance ge 6 (.Returnstate (Val.ofBool false) (memberCont a) m) =
-      some (.Returnstate (.Vint (-22)) .Kstop m) := rfl
-
-private theorem validMember (a : Addresses) (m : Mem) :
-    advance ge 6 (.Returnstate (Val.ofBool true) (memberCont a) m) =
-      some (state finish .Kstop (passedTemps a) m) := rfl
-
-private def callbackTemps (a : Addresses) (cb ctx : Val) : TempEnv :=
-  passedTemps a |>.set _t'6 cb |>.set _t'7 ctx
-
-private abbrev afterCallback := Cont.Kseq retStore (.Kseq (right finish) .Kstop)
-
-def callbackCont (a : Addresses) (cb ctx : Val) : Cont :=
-  .Kcall (some _t'4) f emptyEnv (callbackTemps a cb ctx) afterCallback
-
-private theorem toCallback (layout : CompositeLayout ge) (a : Addresses) (m : Mem) (cb ctx : Val) (fd : FunDef)
-    (contract : CallbackContract ge a cb ctx fd)
-    (hcb : Mem.load Mptr m a.ctxBlock (atOffset a.ctxOfs 0) = some cb)
-    (hctx : Mem.load Mptr m a.ctxBlock (atOffset a.ctxOfs 8) = some ctx) :
-    advance ge 9 (state finish .Kstop (passedTemps a) m) =
-      some (.Callstate fd (loadArgs a ctx) (callbackCont a cb ctx) m) := by
-  let ptr := ctxExpr
-  let cbExpr := Expr.Efield ptr _cb (tptr cbTy)
-  let ctxExpr := Expr.Efield ptr _ctx (tptr tvoid)
-  let t := passedTemps a
-  let tc := t.set _t'6 cb
-  let tk := callbackTemps a cb ctx
-  let kc := Cont.Kseq (right callGroup) afterCallback
-  let kk := Cont.Kseq (right (right callGroup)) afterCallback
-  have first : advance ge 3 (state finish .Kstop t m) =
-      some (state (.Sset _t'6 cbExpr) kc t m) := rfl
-  have cbRead : doEvalExpr ge emptyEnv t m cbExpr = some cb :=
-    (ctxFieldVal layout a t m _ _ rfl).trans hcb
-  have cbStep := stepSet (id := _t'6) (k := kc) cbRead
-  have second : advance ge 2 (state .Sskip kc tc m) =
-      some (state (.Sset _t'7 ctxExpr) kk tc m) := rfl
-  have ctxRead : doEvalExpr ge emptyEnv tc m ctxExpr = some ctx :=
-    (ctxFieldVal layout a tc m _ _ rfl).trans hctx
-  have ctxStep := stepSet (id := _t'7) (k := kk) ctxRead
-  let target := Expr.Etempvar _t'6 (tptr cbTy)
-  let args := [Expr.Econst_int 1 tint, .Efield ptr _name (tarray tuchar 257),
-    .Efield ptr _payload_hex (tarray tuchar 65), .Etempvar _t'7 (tptr tvoid)]
-  have third : advance ge 1 (state .Sskip kk tk m) =
-      some (state (.Scall (some _t'4) target args) afterCallback tk m) := rfl
-  change advance ge (6 + 3) _ = _
-  rw [advance_add _ 3 6 _ _ first, advance, cbStep]
-  change advance ge (3 + 2) _ = _
-  rw [advance_add _ 2 3 _ _ second, advance, ctxStep]
-  have nameArg (context : Val) : doEvalExpr ge emptyEnv (callbackTemps a cb context) m
-      (.Efield ptr _name (tarray tuchar 257)) = some (.Vptr a.ctxBlock a.nameOfs) :=
-    ctxFieldVal layout a (callbackTemps a cb context) m _ _ rfl
-  have payloadArg (context : Val) : doEvalExpr ge emptyEnv (callbackTemps a cb context) m
-      (.Efield ptr _payload_hex (tarray tuchar 65)) = some (.Vptr a.ctxBlock a.payloadOfs) :=
-    ctxFieldVal layout a (callbackTemps a cb context) m _ _ rfl
-  have ha : doEvalExprlist ge emptyEnv tk m args cbArgs = some (loadArgs a ctx) := by
-    rcases contract.contextValue with ⟨n, he⟩ | ⟨b, ofs, he⟩
-    · simp only [tk, he, args, doEvalExprlist, nameArg, payloadArg]
-      rfl
-    · simp only [tk, he, args, doEvalExprlist, nameArg, payloadArg]
-      rfl
-  change advance ge (1 + 1) (state .Sskip kk tk m) = _
-  rw [advance_add _ 1 1 _ _ third, advance,
-    callStep (by rfl) (by rfl : doEvalExpr ge emptyEnv tk m target = some cb)
-      ha contract.resolve contract.signature]
+  have pre : advance ge 4 (state afterFlags checkCont t m) =
+      some (state (.Scall (some _t'2) target args) afterMember t m) := rfl
+  obtain ⟨_, he, hf⟩ := link.eval emptyEnv t m (by rfl) [tptr ctxTy, tint] tint cc_default
+  rw [show 5 = 1 + 4 from rfl, advance_add _ 4 1 _ _ pre, advance,
+    callStep (by rfl) he (by rfl : doEvalExprlist ge emptyEnv t m args [tptr ctxTy, tint] =
+      some [.Vptr a.ctxBlock a.ctxOfs, .Vint 1]) hf (by rfl)]
   rfl
 
 private theorem stepAssign {l r : Expr} {k : Cont} {t : TempEnv}
@@ -435,8 +354,8 @@ private theorem storeExists (m : Mem) (b : Block) (ofs : CC.Z) (chunk : Chunk) (
 C strings, and returns the stored status. -/
 theorem return_after_load (layout : CompositeLayout ge) (a : Addresses) (m mc : Mem) (e : Entry) (cb ctx : Val)
     (rc : CC.Integers.Int) (h : EntryMemory a m e cb ctx)
-    (frame : MemberProof.BlockFrame m mc a.ctxBlock) :
-    ∃ mf, Run ge (.Returnstate (.Vint rc) (callbackCont a cb ctx) mc)
+    (perm : ∀ o k p, mc.perm a.ctxBlock o k p = m.perm a.ctxBlock o k p) :
+    ∃ mf, Run ge (.Returnstate (.Vint rc) (memberCont a) mc)
         (.Returnstate (.Vint rc) .Kstop mf) ∧
       Writes a rc mc mf ∧
       Mem.load .Mint32 mf a.ctxBlock (Ptrofs.unsigned a.retOfs) = some (.Vint rc) ∧
@@ -444,7 +363,7 @@ theorem return_after_load (layout : CompositeLayout ge) (a : Addresses) (m mc : 
       Mem.load .Mint8unsigned mf a.ctxBlock (Ptrofs.unsigned a.payloadOfs) = some zchar := by
   have writable (chunk : Chunk) (ofs : Ptrofs) (hw : hold a m chunk ofs = true) :
       Mem.validAccess mc chunk a.ctxBlock (Ptrofs.unsigned ofs) .Writable = true :=
-    (Mem.validAccess_congr (fun o => frame.perm o .Cur .Writable)).trans hw
+    (Mem.validAccess_congr (fun o => perm o .Cur .Writable)).trans hw
   obtain ⟨mr, sr⟩ := storeExists mc a.ctxBlock (Ptrofs.unsigned a.retOfs) .Mint32
     (.Vint rc) (writable _ _ h.retWrite)
   obtain ⟨mn, sn⟩ := storeExists mr a.ctxBlock (Ptrofs.unsigned a.nameOfs) .Mint8unsigned zchar
@@ -481,7 +400,7 @@ theorem return_after_load (layout : CompositeLayout ge) (a : Addresses) (m mc : 
   have payloadZero : Mem.load .Mint8unsigned mf a.ctxBlock (Ptrofs.unsigned a.payloadOfs) =
       some zchar := Mem.load_store_same sp
   refine ⟨mf, advance_sound (n := 14) ?_, ⟨mr, mn, sr, sn, sp⟩, retVal, nameZero, payloadZero⟩
-  let t := (callbackTemps a cb ctx).set _t'4 (.Vint rc)
+  let t := (checkedTemps a).set _t'2 (.Vint rc)
   let k₁ := Cont.Kseq (right finish) .Kstop
   let k₂ := Cont.Kseq (right (right finish)) .Kstop
   let k₃ := Cont.Kseq (right (right (right finish))) .Kstop
@@ -491,12 +410,12 @@ theorem return_after_load (layout : CompositeLayout ge) (a : Addresses) (m mc : 
   let bufExpr (id : Ident) (cap : CC.Z) := Expr.Ederef
     (.Ebinop .Oadd (.Efield ptr id (tarray tuchar cap)) (.Econst_int 0 tint) (tptr tuchar)) tuchar
   let zero := Expr.Econst_int 0 tint
-  have first : advance ge 2 (.Returnstate (.Vint rc) (callbackCont a cb ctx) mc) =
+  have first : advance ge 2 (.Returnstate (.Vint rc) (memberCont a) mc) =
       some (state retStore k₁ t mc) := rfl
   have retLval : doEvalLvalue ge emptyEnv t mc retExpr =
       some (a.ctxBlock, a.retOfs, .Full) := layout.ctxField _ _ _
   have firstStore : doStep ge (state retStore k₁ t mc) = some (E0, state .Sskip k₁ t mr) :=
-    stepAssign (l := retExpr) (r := .Etempvar _t'4 tint) retLval rfl rfl sr
+    stepAssign (l := retExpr) (r := .Etempvar _t'2 tint) retLval rfl rfl sr
   have second : advance ge 2 (state .Sskip k₁ t mr) = some (state nameClear k₂ t mr) := rfl
   have secondStore : doStep ge (state nameClear k₂ t mr) = some (E0, state .Sskip k₂ t mn) := by
     apply stepAssign (l := bufExpr _name 257) (r := zero) (v' := zchar) (ofs := a.nameOfs)
@@ -525,7 +444,7 @@ theorem return_after_load (layout : CompositeLayout ge) (a : Addresses) (m mc : 
   have gotRet : doEvalExpr ge emptyEnv t mf retExpr = some (.Vint rc) :=
     (ctxFieldVal layout a t mf _ _ rfl).trans retVal
   have readStep : doStep ge (state retRead k₄ t mf) =
-      some (E0, state .Sskip k₄ (t.set _t'5 (.Vint rc)) mf) := stepSet gotRet
+      some (E0, state .Sskip k₄ (t.set _t'3 (.Vint rc)) mf) := stepSet gotRet
   change advance ge (12 + 2) _ = _
   rw [advance_add _ 2 12 _ _ first, advance, firstStore]
   change advance ge (9 + 2) _ = _
@@ -561,25 +480,32 @@ def Protected (a : Addresses) (before after : Mem) : Prop :=
   MemberProof.BlockFrame before after a.schemaBlock ∧
   MemberProof.BlockFrame before after a.ctxBlock
 
-/-- The call cut points identify the one load call and show that the
-generated handler reaches it before any of its three writes. The trace of
-the handler is exactly the trace supplied by that callback. -/
+private abbrev location (a : Addresses) : CanonicalMemberProof.Location :=
+  ⟨a.ctxBlock, a.ctxOfs⟩
+
+private def callbackCont (a : Addresses) (stack : Block) (cb ctx : Val) : Cont :=
+  appendCont (memberCont a) (CanonicalMemberProof.beforeCallback (location a) 1 stack cb ctx)
+
+/-- The callback sees the same buffers, with the payload encoded in
+lowercase. Its trace is the entire trace of the set-entry handler. -/
 def LoadExecution (ge : CGenv) (a : Addresses) (m : Mem)
     (e : Entry) (cb ctx : Val) (fn : FunDef) : Prop :=
-  let tail := callbackCont a cb ctx
-  ∃ checked returned final trace status,
+  let tail := callbackCont a m.nextblock cb ctx
+  ∃ checked returned released final trace status,
     Run ge (start a m) (.Callstate fn (loadArgs a ctx) tail checked) ∧
-    Protected a m checked ∧
+    CanonicalMemberProof.Frame (location a) m checked ∧
     CStringAt checked a.ctxBlock (Ptrofs.unsigned a.nameOfs) e.name ∧
-    CStringAt checked a.ctxBlock (Ptrofs.unsigned a.payloadOfs) e.payload ∧
+    CStringAt checked a.ctxBlock (Ptrofs.unsigned a.payloadOfs) (canonicalPayload e.payload) ∧
     Star (Step2 ge) (.Callstate fn (loadArgs a ctx) tail checked)
       trace (.Returnstate (.Vint status) tail returned) ∧
     Protected a checked returned ∧
     Run ge (.Returnstate (.Vint status) tail returned)
+      (.Returnstate (.Vint status) (memberCont a) released) ∧
+    Run ge (.Returnstate (.Vint status) (memberCont a) released)
       (.Returnstate (.Vint status) .Kstop final) ∧
     Star (Step2 ge) (start a m)
       trace (.Returnstate (.Vint status) .Kstop final) ∧
-    Writes a status returned final ∧
+    Writes a status released final ∧
     Mem.load .Mint32 final a.ctxBlock (Ptrofs.unsigned a.retOfs) = some (.Vint status) ∧
     Mem.load .Mint8unsigned final a.ctxBlock (Ptrofs.unsigned a.nameOfs) = some (.Vint 0) ∧
     Mem.load .Mint8unsigned final a.ctxBlock (Ptrofs.unsigned a.payloadOfs) = some (.Vint 0)
@@ -595,20 +521,27 @@ private theorem existingBlock {m : Mem} {chunk : Chunk} {b : Block} {ofs : _root
       (show ofs < ofs + (sizeChunk chunk : _root_.Int) from by omega)
   next => contradiction
 
-/-- At the post-JSON boundary the existing set model determines admission
-and appends exactly the load that the callback receives. Callback I/O and
-its arbitrary status are specified by the execution contract. -/
+/-- After JSON has filled both fields, the handler stores the result of
+membership dispatch and clears both buffers. An entry missing a field
+returns EINVAL before any write or callback. -/
 theorem upatches_set_entry_refines (layout : CompositeLayout ge) (a : Addresses) (m : Mem) (t : Top) (e : Entry)
     (fields : List (Str × JVal)) (cb ctx : Val) (fn : FunDef)
     (parsed : entryObj t.name t.payload fields = some e)
     (h : EntryMemory a m e cb ctx)
-    (memberLink : FunctionSymbol ge _upatch_member_valid (.Internal member))
-    (links : MemberProof.Links ge)
-    (nameContract : MemberProof.NameContract ge) (decodeContract : MemberProof.DecodeContract ge)
+    (memberLink : FunctionSymbol ge _upatches_member (.Internal member))
+    (links : CanonicalMemberProof.Links ge)
+    (nameContract : MemberProof.NameContract ge) (decodeContract : CanonicalMemberProof.DecodeBytesContract ge)
+    (encodeContract : CanonicalMemberProof.EncodeContract ge)
     (callback : CallbackContract ge a cb ctx fn) :
     match setElem t (.obj fields) with
-    | none => ∃ final, Run ge (start a m) (.Returnstate (.Vint (-22)) .Kstop final) ∧
-        Protected a m final
+    | none =>
+      ∃ final, Run ge (start a m) (.Returnstate (.Vint (-22)) .Kstop final) ∧
+        if e.seenName && e.seenPayload then
+          ∃ released, Protected a m released ∧ Writes a (-22) released final ∧
+            Mem.load .Mint32 final a.ctxBlock (Ptrofs.unsigned a.retOfs) = some (.Vint (-22)) ∧
+            Mem.load .Mint8unsigned final a.ctxBlock (Ptrofs.unsigned a.nameOfs) = some (.Vint 0) ∧
+            Mem.load .Mint8unsigned final a.ctxBlock (Ptrofs.unsigned a.payloadOfs) = some (.Vint 0)
+        else Protected a m final
     | some next =>
         next = { t with name := [], payload := [], loads := t.loads ++ [(e.name, e.payload)] } ∧
         LoadExecution ge a m e cb ctx fn := by
@@ -626,44 +559,41 @@ theorem upatches_set_entry_refines (layout : CompositeLayout ge) (a : Addresses)
   case false.true => exact rejected (by rw [hn, hp]; rfl)
   case true.false => exact rejected (by rw [hn, hp]; rfl)
   have initial : Run ge (start a m)
-      (.Callstate (.Internal member) [.Vptr a.ctxBlock a.nameOfs, .Vptr a.ctxBlock a.payloadOfs]
-        (memberCont a) m) := by
+      (.Callstate (.Internal member) [.Vptr a.ctxBlock a.ctxOfs, .Vint 1] (memberCont a) m) := by
     rw [hn, hp] at first
-    exact (advance_sound first).trans (advance_sound (toMember layout a m memberLink))
-  have bound : e.payload.length < Shirudo.Hex.sizeMax := by
-    exact Nat.lt_trans h.payloadLength (by decide)
-  obtain ⟨checked, run, frame⟩ := MemberProof.upatch_member_valid_refines m
-    a.ctxBlock a.ctxBlock a.nameOfs a.payloadOfs e.name e.payload h.name h.payload bound
-    links nameContract decodeContract
-  have saved : Protected a m checked := by
-    refine ⟨frame _ ?_, frame _ ?_, frame _ ?_⟩
-    · exact existingBlock h.setCtx (by decide)
-    · exact existingBlock h.seenName (by decide)
-    · exact existing_block_of_load h.name.2 (by omega)
-  have nestedRun := call_in_context (memberCont a) rfl run
-  cases hv : memberValid e.name e.payload
-  · rw [hv] at nestedRun
-    exact ⟨checked, initial.trans (nestedRun.trans (advance_sound (invalidMember a checked))),
-      saved⟩
-  · rw [hv] at nestedRun
-    have ready := initial.trans (nestedRun.trans (advance_sound (validMember a checked)))
-    obtain ⟨setFrame, schemaFrame, ctxFrame⟩ := saved
-    have name : CStringAt checked a.ctxBlock (Ptrofs.unsigned a.nameOfs) e.name :=
-      ⟨h.name.1, (ctxFrame.loadbytes _ _).trans h.name.2⟩
-    have payload : CStringAt checked a.ctxBlock (Ptrofs.unsigned a.payloadOfs) e.payload :=
-      ⟨h.payload.1, (ctxFrame.loadbytes _ _).trans h.payload.2⟩
-    have entered := ready.trans (advance_sound (toCallback layout a checked cb ctx fn callback
-      ((ctxFrame.load _ _).trans h.callback) ((ctxFrame.load _ _).trans h.context)))
-    obtain ⟨trace, status, returned, callbackRun, savedSet, savedSchema, savedCtx⟩ :=
-      callback.call checked e hv name payload
-    have called := star_append (callbackCont a cb ctx) rfl callbackRun
+    exact (advance_sound first).trans (advance_sound (toMember a m memberLink))
+  have hset := existingBlock h.setCtx (by decide)
+  have hschema := existingBlock h.seenName (by decide)
+  have hctx := existing_block_of_load h.buffers.nameAt.2 (by omega)
+  have prep := CanonicalMemberProof.prepare layout.ctxField links decodeContract nameContract encodeContract
+    (location a) 1 m e.name e.payload h.buffers cb ctx fn
+    (by have q := h.callback; change Mem.load Mptr m a.ctxBlock (Ptrofs.unsigned (offset a.ctxOfs 0)) = some cb at q
+        rwa [show offset a.ctxOfs 0 = a.ctxOfs from BitVec.add_zero _] at q)
+    h.context callback.contextValue callback.resolve callback.signature
+  cases hv : memberValid e.name e.payload <;> simp only [hv, Bool.false_eq_true, ite_false, ite_true] at prep
+  · obtain ⟨released, ran, frame⟩ := prep
+    obtain ⟨final, finished, stores, retVal, n, p⟩ :=
+      return_after_load layout a m released e cb ctx (-22) h (frame _ hctx).perm
+    exact ⟨final, initial.trans ((call_in_context _ rfl ran).trans finished),
+      released, ⟨frame _ hset, frame _ hschema, frame _ hctx⟩, stores, retVal, n, p⟩
+  · obtain ⟨checked, ready, frame, nameAt, payloadAt, stackLive⟩ := prep
+    have entered := initial.trans (steps_append (memberCont a) rfl ready)
+    obtain ⟨trace, status, returned, ran, savedSet, savedSchema, savedCtx, savedStack⟩ :=
+      callback.call checked m.nextblock e hv nameAt payloadAt
+    have called := star_append (callbackCont a m.nextblock cb ctx) rfl ran
+    have canFree : Mem.rangePerm returned m.nextblock 0 32 .Cur .Freeable = true :=
+      (Mem.rangePerm_congr (fun o => savedStack.perm o .Cur .Freeable)).trans stackLive
+    let released := Mem.uncheckedFree returned m.nextblock 0 32
+    have freed := steps_append (memberCont a) rfl
+      (CanonicalMemberProof.afterCallback (ge := ge) (location a) 1 m.nextblock cb ctx returned status canFree)
+    have perm o k p : released.perm a.ctxBlock o k p = m.perm a.ctxBlock o k p :=
+      (Mem.perm_free_other returned m.nextblock 0 32 a.ctxBlock hctx o k p).trans
+        ((savedCtx.perm o k p).trans (frame.perm _ hctx o k p))
     obtain ⟨final, finished, stores, retValue, nameZero, payloadZero⟩ :=
-      return_after_load layout a m returned e cb ctx status h
-        (ctxFrame.trans savedCtx)
-    have total := appendRun entered.toStar (appendRun called finished.toStar)
-    exact ⟨rfl, checked, returned, final, trace, status, entered,
-      ⟨setFrame, schemaFrame, ctxFrame⟩, name, payload, called,
-      ⟨savedSet, savedSchema, savedCtx⟩, finished, by simpa [Eapp, E0] using total,
+      return_after_load layout a m released e cb ctx status h perm
+    have total := appendRun entered.toStar (appendRun called (freed.trans finished).toStar)
+    exact ⟨rfl, checked, returned, released, final, trace, status, entered, frame, nameAt, payloadAt, called,
+      ⟨savedSet, savedSchema, savedCtx⟩, freed, finished, by simpa [Eapp, E0] using total,
       stores, retValue, nameZero, payloadZero⟩
 
 #print axioms return_after_load

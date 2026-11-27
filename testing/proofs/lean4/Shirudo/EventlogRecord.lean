@@ -2,6 +2,7 @@
 -- Copyright (c) 2026 Authors of shirudo
 
 import Shirudo.Events
+import Shirudo.Hex
 import Shirudo.Measured
 
 /-!
@@ -28,12 +29,12 @@ refuse more, are left out.
 For every record the writer gives, with an upatch name that
 `upatch_name_valid()` accepts and its payload's 64 hex digits:
 `read_upatch`, `read_init`, `read_key`, `read_tree` show that the reader
-returns exactly the events of `Measured.Record.events`, whatever the
-record's other fields hold. For every line at all, `load_from_fields` and
+returns the events of `Measured.Record.events` with lowercase payload
+digests, whatever the record's other fields hold. For every line at all, `load_from_fields` and
 `unload_from_fields` show that a load or an unload comes only from the
 fields that name it: the `type` and the `upatch` member's `name` and
 `payload_sha256` of that line, or an entry of an init record's `set`,
-each a name and a payload `upatch_member_valid()` accepts. The
+each a name and a payload `upatches_member()` accepts. The
 same field requirements apply to Java loads and unloads.
 `init_from_type` shows that an init event comes only from a `type` of `init`.
 -/
@@ -117,6 +118,15 @@ payload `hex_decode()` takes as 32 bytes. -/
 def memberValid (name payload : Str) : Bool :=
   Events.nameValid name && decide (payload.length = 64) &&
     payload.all hexDigit
+
+/-- The lowercase spelling of the payload decoded by membership replay. -/
+def canonicalPayload (payload : Str) : Str :=
+  payload.map fun b => UInt8.ofNat (Hex.lower b.toNat)
+
+theorem canonicalPayload_of_decode {payload bytes : List Nat}
+    (hlen : payload.length < Hex.sizeMax) (h : Hex.decode payload 32 = some bytes) :
+    Hex.encode bytes = payload.map Hex.lower :=
+  ((Hex.decode_spec payload 32 hlen).2 bytes h).2.2
 
 /-! ### The reader -/
 
@@ -218,11 +228,11 @@ def upatchesLine (isInit : Bool) : JVal → Option (List Measured.Event)
     match ms.foldlM (topMember isInit) {} with
     | none => none
     | some t =>
-      if isInit then some (.init :: t.loads.map fun p => .load p.1 p.2)
+      if isInit then some (.init :: t.loads.map fun p => .load p.1 (canonicalPayload p.2))
       else if LoadType t.type ∨ UnloadType t.type then
         if t.upatchSeen && memberValid t.name t.payload then
-          some [if LoadType t.type then .load t.name t.payload
-            else .unload t.name t.payload]
+          some [if LoadType t.type then .load t.name (canonicalPayload t.payload)
+            else .unload t.name (canonicalPayload t.payload)]
         else none
       else some []
   | _ => none
@@ -521,7 +531,8 @@ theorem read_upatch_kind (kind : UpatchKind) (load : Bool) (name payload digest 
     (reason : Option Str) (hw : Written name payload)
     (hb : fits bootId 64 = true) :
     readLine (upatchRecordOfKind kind load name payload digest ts bootId reason) =
-      some [if load then .load name payload else .unload name payload] := by
+      some [if load then .load name (canonicalPayload payload)
+        else .unload name (canonicalPayload payload)] := by
   have hname := fits_name hw.1
   have hpay := fits_payload hw.2.1 hw.2.2
   have hmv := written_valid hw
@@ -568,7 +579,8 @@ theorem read_upatch (load : Bool) (name payload digest ts bootId : Str)
     (reason : Option Str) (hw : Written name payload)
     (hb : fits bootId 64 = true) :
     readLine (upatchRecord load name payload digest ts bootId reason) =
-      some [if load then .load name payload else .unload name payload] :=
+      some [if load then .load name (canonicalPayload payload)
+        else .unload name (canonicalPayload payload)] :=
   read_upatch_kind .bpf load name payload digest ts bootId reason hw hb
 
 /-- The entries of a written set: each taken, the buffers cleared. -/
@@ -669,7 +681,7 @@ theorem read_init (set : List (Str × Str)) (digest ts bootId : Str)
     readLine (initRecord set digest ts bootId reset pcr phase cert setDigest
         treeRoot pcrBefore phaseBefore boundIn nvName writer anchor
         anchorDigest chain certs) =
-      some (Measured.Record.events (.init set)) := by
+      some (.init :: set.map fun q => .load q.1 (canonicalPayload q.2)) := by
   have hmid := initMid_skips reset cert setDigest treeRoot certs
   have htail := initTail_skips pcr phase pcrBefore phaseBefore boundIn nvName
     writer anchor anchorDigest chain
@@ -714,7 +726,7 @@ theorem read_init (set : List (Str × Str)) (digest ts bootId : Str)
   unfold upatchesLine
   dsimp only
   rw [htop]
-  simp [Measured.Record.events]
+  rfl
 
 /-- A record of another type than an upatch's or init reads back as no
 upatch event, whatever members follow its first ones. -/
@@ -957,11 +969,11 @@ theorem readLine_obj {ms : List (Str × JVal)} {evs : List Measured.Event}
     (h : readLine (.obj ms) = some evs) :
     ∃ w t, ms.foldlM walkMember {} = some w ∧
       ms.foldlM (topMember (decide (w.type = tInit))) {} = some t ∧
-      (w.type = tInit → evs = .init :: t.loads.map fun q => .load q.1 q.2) ∧
+      (w.type = tInit → evs = .init :: t.loads.map fun q => .load q.1 (canonicalPayload q.2)) ∧
       (w.type ≠ tInit → (LoadType t.type ∨ UnloadType t.type) ∧
         t.upatchSeen = true ∧ memberValid t.name t.payload = true ∧
-        evs = [if LoadType t.type then .load t.name t.payload
-          else .unload t.name t.payload] ∨ evs = []) := by
+        evs = [if LoadType t.type then .load t.name (canonicalPayload t.payload)
+          else .unload t.name (canonicalPayload t.payload)] ∨ evs = []) := by
   cases hw : ms.foldlM walkMember {} with
   | none => simp [readLine, hw] at h
   | some w =>
@@ -1019,13 +1031,14 @@ theorem upatch_fields {ms : List (Str × JVal)} {isInit : Bool} {t : Top}
 /-- A load comes only from the line's own fields: its `type` of
 `upatch_load` or `java_load` and its `upatch` member's `name` and `payload_sha256`, or,
 in an init record, an entry of its `set` that names both itself; either
-way a name and a payload `upatch_member_valid()` accepts. -/
+way a name and a payload `upatches_member()` accepts. The event
+uses the lowercase spelling of the input payload. -/
 theorem load_from_fields {v : JVal} {evs : List Measured.Event}
     (h : readLine v = some evs) {n p : Str}
     (he : Measured.Event.load n p ∈ evs) :
-    memberValid n p = true ∧ ∃ ms, v = .obj ms ∧
-      ((∃ ty, LoadType ty ∧ UpatchFields ms ty n p) ∨
-        ((kType, .str tInit) ∈ ms ∧ SetEntry ms n p)) := by
+    ∃ raw, canonicalPayload raw = p ∧ memberValid n raw = true ∧ ∃ ms, v = .obj ms ∧
+      ((∃ ty, LoadType ty ∧ UpatchFields ms ty n raw) ∨
+        ((kType, .str tInit) ∈ ms ∧ SetEntry ms n raw)) := by
   cases v with
   | obj ms =>
     obtain ⟨w, t, hw, ht, hinit, hother⟩ := readLine_obj h
@@ -1039,7 +1052,7 @@ theorem load_from_fields {v : JVal} {evs : List Measured.Event}
       obtain ⟨hmv, -, hset⟩ := hi.loads q hq
       have htype := walk_type hw
       rw [hwi] at htype
-      exact ⟨hmv, ms, rfl, Or.inr ⟨str_mem_of_type (by decide) htype, hset⟩⟩
+      exact ⟨q.2, rfl, hmv, ms, rfl, Or.inr ⟨str_mem_of_type (by decide) htype, hset⟩⟩
     · rcases hother hwi with ⟨-, -, hmv, hevs⟩ | hevs
       · rw [hevs] at he
         by_cases hl : LoadType t.type
@@ -1050,7 +1063,7 @@ theorem load_from_fields {v : JVal} {evs : List Measured.Event}
             rcases hl with h | h
             · rw [h]; decide
             · rw [h]; decide
-          exact ⟨hmv, ms, rfl, Or.inl ⟨t.type, hl, str_mem_of_type hne hi.type,
+          exact ⟨t.payload, rfl, hmv, ms, rfl, Or.inl ⟨t.type, hl, str_mem_of_type hne hi.type,
             upatch_fields hi hmv⟩⟩
         · simp [hl] at he
       · rw [hevs] at he
@@ -1059,11 +1072,13 @@ theorem load_from_fields {v : JVal} {evs : List Measured.Event}
 
 /-- An unload comes only from the line's own `type` of `upatch_unload` or
 `java_unload` and its `upatch` member's `name` and `payload_sha256`, a name and a payload
-`upatch_member_valid()` accepts. -/
+`upatches_member()` accepts. The event uses the lowercase spelling of
+the input payload. -/
 theorem unload_from_fields {v : JVal} {evs : List Measured.Event}
     (h : readLine v = some evs) {n p : Str}
     (he : Measured.Event.unload n p ∈ evs) :
-    memberValid n p = true ∧ ∃ ms ty, v = .obj ms ∧ UnloadType ty ∧ UpatchFields ms ty n p := by
+    ∃ raw, canonicalPayload raw = p ∧ memberValid n raw = true ∧
+      ∃ ms ty, v = .obj ms ∧ UnloadType ty ∧ UpatchFields ms ty n raw := by
   cases v with
   | obj ms =>
     obtain ⟨w, t, hw, ht, hinit, hother⟩ := readLine_obj h
@@ -1083,7 +1098,7 @@ theorem unload_from_fields {v : JVal} {evs : List Measured.Event}
             rcases hu with h | h
             · rw [h]; decide
             · rw [h]; decide
-          exact ⟨hmv, ms, t.type, rfl, hu, str_mem_of_type hne hi.type, upatch_fields hi hmv⟩
+          exact ⟨t.payload, rfl, hmv, ms, t.type, rfl, hu, str_mem_of_type hne hi.type, upatch_fields hi hmv⟩
       · rw [hevs] at he
         cases he
   | _ => simp [readLine] at h

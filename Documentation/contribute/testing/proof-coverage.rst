@@ -98,23 +98,27 @@ export and runner.
      - ``EventlogRecord.memberValid`` for valid C strings under the
        ``upatch_name_valid()`` and ``hex_decode()`` contracts. The
        decoder may write to the predicate's local output block.
+   * - ``upatches_member()``
+     - Validates the name and decodes the payload into a local 32-byte
+       buffer. Under the name, decode and encode contracts, rejection
+       returns ``-EINVAL`` and preserves caller blocks. Success reaches
+       the callback with the original name and lowercase payload in
+       the caller's buffers, including when the input uses both cases.
    * - ``upatches_set_entry()``
      - ``EventlogRecord.setElem`` after JSON has populated one entry.
-       Both seen flags and the member predicate determine admission.
-       A rejected entry returns ``-EINVAL`` and preserves the parser's
-       blocks. An accepted entry calls the linked callback with the load
-       event, both original strings, and the saved context. It saves the
-       callback's status, clears the first byte of each buffer, and
-       returns that status. The callback may change its own state and
-       emit a trace under the contract that it preserves the parser's
-       blocks. The model records admission and the load pair. The
-       callback contract carries its effects and status.
+       A missing seen flag returns ``-EINVAL`` and preserves the parser's
+       blocks. When both flags are set, the handler uses the checked
+       member dispatch, saves its status, clears the first byte of both
+       buffers and returns the saved status. An admitted entry calls
+       the linked callback once. The callback may emit a trace and
+       change its state under the frame contract.
    * - ``upatches_line()``
      - ``EventlogRecord.upatchesLine`` on decoded JSON, under the
        parser schema, callback, memory and helper linkage contracts.
        The refinement checks the schema passed to ``json_parse()``,
        dispatch of init, load, unload and unknown types, and the
-       callback prefix and return status on failure. Raw decoding and
+       canonical payload bytes, callback prefix and return status on
+       failure. Raw decoding and
        execution of the set-entry callback are contract boundaries.
    * - ``chain_fold()``
      - ``Events.fold`` under the copy and hash contracts
@@ -1504,14 +1508,16 @@ the model follows the C.
        :src:`builtin-upatch.c`, :src:`builtin-init.c`,
        :src:`builtin-keys.c` and :src:`builtin-bpm.c` write
      - ``read_upatch_kind``, ``read_init``, ``read_key``, ``read_tree``: every
-       record the writers give reads back as exactly the events
-       ``Shirudo.Measured`` folds, whatever its other fields hold. This
+       record the writers give reads back as the events
+       ``Shirudo.Measured`` folds with lowercase payload digests,
+       whatever its other fields hold. This
        covers BPF and Java load and unload records.
        ``load_from_fields``, ``unload_from_fields``, ``init_from_type``:
        from any line, a load or an unload comes only from that line's
        ``type`` and ``upatch`` member, or from an entry of an init
        record's ``set`` that names both its fields, each with a name and
-       a payload ``upatch_member_valid()`` accepts, and an init event only
+       a payload ``upatches_member()`` accepts. The event uses the lowercase
+       spelling of that payload. An init event comes only
        from a ``type`` of ``init``
      - ``json_parse()`` hands over the members as the line holds them,
        its strings as ``Shirudo.JsonString`` proves them read; names

@@ -102,6 +102,13 @@ Path("tag.c").write_text(
 )
 
 eventlog = "util/eventlog.c"
+membership = []
+membership_hex = "extern void hex_encode(const __u8 *, size_t, char *);"
+if re.search(function_pattern("upatches_member"), (repo / eventlog).read_text(), re.M | re.S):
+    membership = [
+        membership_hex,
+        definition(eventlog, "upatches_member"),
+    ]
 write("eventlog_member", macro(up, "UPATCH_PAYLOAD_HASH_LEN"),
       "extern bool upatch_name_valid(const char *);",
       "extern int hex_decode(const char *, __u8 *, size_t);",
@@ -109,6 +116,7 @@ write("eventlog_member", macro(up, "UPATCH_PAYLOAD_HASH_LEN"),
       block("util/eventlog.h", "enum eventlog_upatch_event"),
       block("util/json.h", "enum json_vtype"), block("util/json.h", "struct json_field"),
       block(eventlog, "struct upatches_ctx"), block(eventlog, "struct upatches_set"),
+      *membership,
       *defs(eventlog, "upatches_set_entry"),
       "int (*retain_set_entry)(void *) = upatches_set_entry;")
 
@@ -128,7 +136,11 @@ write("eventlog_line", "#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))",
       *(block(eventlog, "struct " + name) for name in ("upatches_ctx", "upatches_set")),
       "extern int json_parse(const char *, size_t, struct json_field *, size_t);",
       "extern bool eventlog_upatch_record_parse(const char *, __u32 *, bool *);",
-      "extern bool upatch_member_valid(const char *, const char *);",
+      *(
+          ["extern bool upatch_name_valid(const char *);",
+           "extern int hex_decode(const char *, __u8 *, size_t);", *membership]
+          if membership else ["extern bool upatch_member_valid(const char *, const char *);"]
+      ),
       *defs(eventlog, "upatches_set_entry", "upatches_line"),
       "int (*retain_line)(const char *, size_t, bool, void *) = upatches_line;")
 

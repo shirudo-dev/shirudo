@@ -4,14 +4,15 @@
 
 set -eu
 
-if [ "$#" -ne 1 ]; then
-	printf 'usage: %s CLEAN_EXPORT_DIR\n' "$0" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+	printf 'usage: %s CLEAN_EXPORT_DIR [SOURCE]\n' "$0" >&2
 	exit 2
 fi
 
 clight_dir=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$clight_dir/../../.." && pwd)
 models="$repo/testing/proofs/lean4"
+source=$(cd "${2:-$repo}" && pwd)
 clight_lib=$(cd "$1/.lake/build/lib/lean" && pwd)
 scratch=$(mktemp -d "${SHIRUDO_CLIGHT_TMPDIR:-${TMPDIR:-/tmp}}/shirudo-clight.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
@@ -20,7 +21,7 @@ cd "$scratch"
 mkdir -p sources Shirudo
 (
 	cd sources
-	python3 "$clight_dir/extract.py" "$repo"
+	python3 "$clight_dir/extract.py" "$source"
 	if ! sha256sum --check --quiet "$clight_dir/sources.sha256"; then
 		printf 'Clight source slices differ from the recorded export inputs\n' >&2
 		exit 1
@@ -55,7 +56,7 @@ compile generated eventlog_line
 compile . Refinement RefinementSupport CStringSupport BufferSupport \
 	ByteStoreSupport CallContextSupport TerminationSupport OverflowProof
 compile hex HexRefinement HexTotal
-compile eventlog MemberProof SetEntryProof RecordNames RecordParse \
+compile eventlog MemberProof CanonicalMemberProof SetEntryProof RecordNames RecordParse \
 	LineModel LineSetup LineContracts LineProof
 compile attest RecordCapacity EpochProof DerivedProof RecordCommit RecordInit \
 	RecordInitSlot RecordDerived

@@ -16,12 +16,12 @@ open Shirudo.Hex (decode decode_spec sizeMax isHex)
 private abbrev f := f_upatch_member_valid
 private abbrev ptrTy := tptr tuchar
 private abbrev localTy := tarray tuchar 32
-private abbrev nameCheck := ExtFun.EF_external "upatch_name_valid"
+abbrev nameCheck := ExtFun.EF_external "upatch_name_valid"
   (mksignature [.Xptr] .Xbool cc_default)
-private abbrev decodeHex := ExtFun.EF_external "hex_decode"
+abbrev decodeHex := ExtFun.EF_external "hex_decode"
   (mksignature [.Xptr, .Xptr, .Xlong] .Xint cc_default)
-private abbrev nameFd := FunDef.External nameCheck [ptrTy] tbool cc_default
-private abbrev decodeFd := FunDef.External decodeHex [ptrTy, ptrTy, tulong] tint cc_default
+abbrev nameFd := FunDef.External nameCheck [ptrTy] tbool cc_default
+abbrev decodeFd := FunDef.External decodeHex [ptrTy, ptrTy, tulong] tint cc_default
 private abbrev Run (ge : CGenv) := Steps (SStep ge (FunctionEntry2 ge))
 
 structure Links (ge : CGenv) : Prop where
@@ -178,7 +178,7 @@ private theorem hexDigit_eq (b : UInt8) : hexDigit b = isHex b.toNat := by
   have h : ∀ n : Fin 256, hexDigit (UInt8.ofNat n.val) = isHex n.val := by decide
   simpa using h ⟨b.toNat, b.toNat_lt⟩
 
-private theorem memberModel (name payload : List UInt8) (hlen : payload.length < sizeMax) :
+theorem memberModel (name payload : List UInt8) (hlen : payload.length < sizeMax) :
     memberValid name payload =
       (Shirudo.Events.nameValid name && (decode (payload.map UInt8.toNat) 32).isSome) := by
   simp only [memberValid, Bool.and_assoc]
@@ -230,7 +230,7 @@ def DecodeContract (ge : CGenv) : Prop :=
       externalCall decodeHex ge.genv_genv.toSenv [.Vptr b ofs, .Vptr stack 0, .Vlong 32]
         m E0 (if ok then .Vint 0 else .Vint (-22)) md
 
-private theorem callerFrame (m md : Mem)
+theorem callerFrame (m md : Mem)
     (hc : ∀ other, other ≠ m.nextblock →
       PMap.get other md.contents = PMap.get other (Mem.alloc m 0 32).1.contents)
     (hp : md.access = (Mem.alloc m 0 32).1.access) :
@@ -244,7 +244,7 @@ private theorem callerFrame (m md : Mem)
         by unfold Mem.perm; rw [hp],
       Mem.perm_alloc_other m 0 32 b hb]
 
-private theorem cstringAlloc (m : Mem) (b : Block) (ofs : Ptrofs) (xs : List UInt8)
+theorem cstringAlloc (m : Mem) (b : Block) (ofs : Ptrofs) (xs : List UInt8)
     (str : CStringAt m b (Ptrofs.unsigned ofs) xs) :
     b ≠ m.nextblock ∧ CStringAt (Mem.alloc m 0 32).1 b (Ptrofs.unsigned ofs) xs := by
   have hne := existing_block_of_load str.2 (by omega)

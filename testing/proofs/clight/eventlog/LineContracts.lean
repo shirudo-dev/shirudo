@@ -3,7 +3,7 @@
 
 import LineSetup
 import LineModel
-import MemberProof
+import CanonicalMemberProof
 import RecordParse
 import CallContextSupport
 
@@ -29,9 +29,8 @@ abbrev jsonFd := FunDef.External jsonExt jsonArgs tint cc_default
 abbrev classExt := ExtFun.EF_external "eventlog_upatch_record_parse"
   (mksignature [.Xptr, .Xptr, .Xptr] .Xbool cc_default)
 abbrev classFd := FunDef.External classExt [strTy, tptr tuint, tptr tbool] tbool cc_default
-abbrev memberExt := ExtFun.EF_external "upatch_member_valid"
-  (mksignature [.Xptr, .Xptr] .Xbool cc_default)
-abbrev memberFd := FunDef.External memberExt [strTy, strTy] tbool cc_default
+abbrev memberFd := FunDef.Internal f_upatches_member
+abbrev memberLocation (a : Args) : CanonicalMemberProof.Location := ⟨a.context, a.offset⟩
 
 def StringAt (m : Mem) (ptr : Val) (s : Str) : Prop :=
   match ptr with
@@ -132,11 +131,12 @@ def PayloadAt (m : Mem) (a : Args) : Shirudo.Measured.Event → Prop
   | .load n p | .unload n p => NamesAt m a n p
 
 def CallbackContract (obs : Observation) (sink : Sink) (c : Callback) : Prop :=
-  ∀ a e m prior ev, CallbackAt c m a → Live e m → obs m prior → PayloadAt m a ev →
+  ∀ a e m prior ev (scratch : Option Block), CallbackAt c m a → Live e m → obs m prior → PayloadAt m a ev →
     ∃ m', Run (.Callstate c.fn (eventArgs a c ev) .Kstop m)
         (.Returnstate (.Vint (sink prior ev)) .Kstop m') ∧
       KeepsFrame a e m m' ∧ Live e m' ∧
-      CallbackAt c m' a ∧ obs m' (prior ++ [ev])
+      CallbackAt c m' a ∧ obs m' (prior ++ [ev]) ∧
+      ∀ b, scratch = some b → MemberProof.BlockFrame m m' b
 
 def setEntryAccepted (entry : Entry) : Bool :=
   entry.seenName && entry.seenPayload && memberValid entry.name entry.payload
@@ -146,35 +146,34 @@ structure EntryAt (a : Args) (e : Env) (m : Mem) (entry : Entry) : Prop where
   fields : Mem.loadv .Mint64 m (localPtr e _entries 8) = some (localPtr e _entry)
   nameSeen : Mem.loadv .Mint32 m (localPtr e _entry 32) = some (Val.ofBool entry.seenName)
   payloadSeen : Mem.loadv .Mint32 m (localPtr e _entry 88) = some (Val.ofBool entry.seenPayload)
-  strings : NamesAt m a entry.name entry.payload
+  buffers : CanonicalMemberProof.Input (memberLocation a) m entry.name entry.payload
 
 def SavedAt (m : Mem) (a : Args) (saved : Status) : Prop :=
   Mem.loadv .Mint32 m a.statusPtr = some (.Vint saved)
 
-/-- The array parser resets the seen flags, fills the shared entry
-buffers, and invokes the actual Clight set-entry callback. Validation
-failure retains the preceding status and emits nothing. An accepted
-entry invokes the sink, saves its result, and clears both buffers even
-when the sink declines that load. -/
+/-- The array parser fills the shared buffers before calling the handler.
+When both strings are present, the handler saves its result and clears
+the buffers. An admitted entry attempts a load with lowercase hex. -/
 def SetEntryContract (obs : Observation) (sink : Sink) (c : Callback) : Prop :=
   ∀ a e m prior entry saved,
     EntryAt a e m entry → CallbackAt c m a → Live e m → obs m prior → SavedAt m a saved →
+    let present := entry.seenName && entry.seenPayload
     let accept := setEntryAccepted entry
-    let ev := Shirudo.Measured.Event.load entry.name entry.payload
+    let ev := Shirudo.Measured.Event.load entry.name (canonicalPayload entry.payload)
     let code := if accept then sink prior ev else invalid
     ∃ m', Run (.Callstate (.Internal f_upatches_set_entry) [localPtr e _entries] .Kstop m)
         (.Returnstate (.Vint code) .Kstop m') ∧
       Live e m' ∧ CallbackAt c m' a ∧
       obs m' (if accept then prior ++ [ev] else prior) ∧
-      SavedAt m' a (if accept then code else saved) ∧
-      NamesAt m' a (if accept then [] else entry.name) (if accept then [] else entry.payload)
+      SavedAt m' a (if present then code else saved) ∧
+      NamesAt m' a (if present then [] else entry.name) (if present then [] else entry.payload)
 
 def SeenAt (m : Mem) (e : Env) (t : Top) : Prop :=
   Mem.loadv .Mint32 m (localPtr e _f 144) = some (Val.ofBool t.upatchSeen)
 
 def ParsedAt (m : Mem) (e : Env) (a : Args) (t : Top) : Prop :=
   StringAt m (localPtr e _type) t.type ∧
-  SeenAt m e t ∧ NamesAt m a t.name t.payload ∧ t.payload.length < Shirudo.Hex.sizeMax
+  SeenAt m e t ∧ CanonicalMemberProof.Input (memberLocation a) m t.name t.payload
 
 /-- Parsing is a boundary on already-decoded JSON within the parser's
 raw-input limits. The three rows and the array callback come from the
@@ -196,30 +195,17 @@ def JsonContract (obs : Observation) (sink : Sink) (c : Callback) (decode : Deco
       (rc ≠ 0 ↔ parseRejected d r) ∧ Live e m' ∧ CallbackAt c m' a ∧ obs m' r.attempted ∧
       SavedAt m' a (savedStatus incoming d r) ∧ (rc = 0 → ParsedAt m' e a d.top)
 
-/-- Changing exported global environments requires a linkage hypothesis.
-Each witness runs the previously checked member predicate on the same
-strings. The linked call frames out that predicate's private stack. -/
-def MemberLink : Prop :=
-  ∀ m a n p, NamesAt m a n p →
-    ∃ old bn bp no po, CStringAt old bn (Ptrofs.unsigned no) n ∧
-      CStringAt old bp (Ptrofs.unsigned po) p ∧
-      ∀ v final,
-        Steps (SStep Eventlog_member.prog.globalenv (FunctionEntry2 Eventlog_member.prog.globalenv))
-          (.Callstate (.Internal Eventlog_member.f_upatch_member_valid)
-            [.Vptr bn no, .Vptr bp po] .Kstop old) (.Returnstate v .Kstop final) →
-        externalCall memberExt ge.genv_genv.toSenv [a.namePtr, a.payloadPtr] m E0 v m
-
-theorem member_from_refinement (link : MemberLink)
-    (symbols : MemberProof.Links Eventlog_member.prog.globalenv)
-    (name : MemberProof.NameContract Eventlog_member.prog.globalenv)
-    (hex : MemberProof.DecodeContract Eventlog_member.prog.globalenv) (m : Mem) (a : Args) (n p : Str)
-    (hs : NamesAt m a n p) (hlen : p.length < Shirudo.Hex.sizeMax) :
-    externalCall memberExt ge.genv_genv.toSenv [a.namePtr, a.payloadPtr] m E0
-      (Val.ofBool (memberValid n p)) m := by
-  obtain ⟨old, bn, bp, no, po, hn, hp, transfer⟩ := link m a n p hs
-  obtain ⟨final, ran, _⟩ :=
-    MemberProof.upatch_member_valid_refines old bn bp no po n p hn hp hlen symbols name hex
-  exact transfer _ final ran
+/-- Event history survives the member's payload write and private stack
+allocation and release. The callback alone changes the observed history. -/
+structure MemberObservation (obs : Observation) : Prop where
+  prepared : ∀ a m m' prior, CanonicalMemberProof.Frame (memberLocation a) m m' →
+    obs m prior → obs m' prior
+  rejected : ∀ m m' prior, (∀ b, b ≠ m.nextblock → MemberProof.BlockFrame m m' b) →
+    obs m prior → obs m' prior
+  released : ∀ a before checked returned prior,
+    CanonicalMemberProof.Frame (memberLocation a) before checked →
+    MemberProof.BlockFrame checked returned before.nextblock →
+    obs returned prior → obs (Mem.uncheckedFree returned before.nextblock 0 32) prior
 
 def DirectionAt (m : Mem) (e : Env) : Option (UpatchKind × Bool) → Prop
   | none => True
