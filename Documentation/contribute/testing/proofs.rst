@@ -133,6 +133,16 @@ The ``on_record()`` export uses fixed-signature adapters for its three
 The proofs apply to those exports under the hypotheses in their theorem
 statements.
 
+To try a cached replay against another source checkout, run
+``python3 testing/proofs/clight/shadow.py SOURCE CLEAN_EXPORT CLIGHTGEN CACHE``.
+Use a private writable CLean package on the same Lean toolchain. The
+runner extracts the source checkout and regenerates slices whose input
+hashes match. The export comparison normalizes the recorded source path,
+the license header, and trailing whitespace. It skips targets that import stale
+exports. Lake rechecks build inputs by content and the runner replays
+the selected modules with the Lean kernel. Exit status 2 marks stale
+inputs. A build or replay error gives status 1.
+
 Run the proofs as CI does
 -------------------------
 

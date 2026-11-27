@@ -85,12 +85,9 @@ compile json JsonEmitProof JsonNibbleProof JsonHex4Proof JsonUtf8EmitProof \
 compile hex HexDecodeEntry HexMaxProof
 
 bin=$(lean --print-prefix)/bin
-"$bin/leanchecker" -v HexTotal HexDecodeEntry HexMaxProof MemberProof SetEntryProof RecordNames RecordParse \
-	LineModel LineSetup LineContracts LineProof \
-	Utf8Refinement NameRefinement PinEncode \
-	PinDecode ArchiveTotal ReleaseProof MeasuredRefinement MeasuredLookup \
-	NumberParser NumberEntry FoldProof TagProof HistoryAll UpatchEventRefinement \
-	JsonCompleteProof SemVerFallback PrereleaseProof SemVerIdentifiers SemVerReject \
-	DerivedProof RecordCapacity EpochProof ReplayProof InitDigestProof \
-	RecordCommit RecordInit RecordInitSlot RecordDerived
+set --
+while IFS= read -r module; do
+	set -- "$@" "$module"
+done <"$clight_dir/replay.list"
+"$bin/leanchecker" -v "$@"
 printf 'proofs: 33 Clight refinement cases replayed by the Lean kernel\n'

@@ -79,7 +79,7 @@ write("measured", *(macro(up, name) for name in ("UPATCH_NAME_MAX", "UPATCH_PAYL
 write("chain_history", *defs("util/chain_history.c", "chain_history_step"))
 write("chain_upatch", macro(up, "UPATCH_NAME_MAX"), *defs("util/chain.c", "chain_upatch_event"))
 write("number", "#define EXPORT_FOR_CLIGHT",
-      (repo / "testing/proofs/clight/overflow_shim.h").read_text().rstrip(),
+      (Path(__file__).resolve().parent / "overflow_shim.h").read_text().rstrip(),
       "#define __must_check", *(macro(over, name) for name in ("check_mul_overflow", "check_add_overflow")),
       *defs(over, "__must_check_overflow"), *defs("util/string.c", "digit_value", "parse_base",
       "parse_u64", "parse_x64"))
