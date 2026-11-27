@@ -281,7 +281,11 @@ The details other than ``OK`` are below, with what each means.
      - What a load stopped between its pins and its extend leaves, or an
        archive root brought back after its unload. The next ``upatch
        load`` or ``upatch unload`` undoes them before it acts. The count
-       includes the jar of a Java agent that no archive backs.
+       includes the jar of a Java agent that no archive backs, and a
+       livepatch in the kernel that no klp upatch's archive names, by its
+       module name: one loaded before ``init``, or by a klp load stopped
+       before its archive. Such a livepatch is reported and left in
+       place until the next boot.
    * - ``UpatchesMeasured``
      - ``ALERT``
      - ``<n> XDP archives differ from the loaded payload: <names>``

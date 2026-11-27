@@ -253,12 +253,28 @@ static void absent_livepatch_is_not_present(void)
 	EXPECT_EQ(klp_patch_present("shirudo_unit_no_such_livepatch"), 0);
 }
 
+static int count_unbacked(const char *module, void *ctx)
+{
+	(*(int *)ctx)++;
+	return 0;
+}
+
+/* Every livepatch of a host shirudo does not run on is unbacked. */
+static void livepatches_without_an_archive_are_unbacked(void)
+{
+	int seen = 0, n = klp_unbacked(count_unbacked, &seen);
+
+	ASSERT_TRUE(n >= 0);
+	EXPECT_EQ(n, seen);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(build_for_the_running_kernel_is_taken),
 	UNIT_CASE(upatch_without_that_build_is_dormant),
 	UNIT_CASE(unsigned_module_is_refused),
 	UNIT_CASE(no_signer_takes_no_module),
 	UNIT_CASE(absent_livepatch_is_not_present),
+	UNIT_CASE(livepatches_without_an_archive_are_unbacked),
 	{}
 };
 

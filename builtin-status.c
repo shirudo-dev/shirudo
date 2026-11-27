@@ -1421,6 +1421,12 @@ static int count_unmeasured(const struct measured_set *mset, char *names)
 
 		unmeasured = jars < 0 ? jars : unmeasured + jars;
 	}
+	if (unmeasured >= 0) {
+		int livepatches = klp_unbacked(note_unmeasured, names);
+
+		unmeasured = livepatches < 0 ? livepatches :
+			     unmeasured + livepatches;
+	}
 	return unmeasured;
 }
 

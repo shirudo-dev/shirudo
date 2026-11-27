@@ -2365,7 +2365,8 @@ U21 A stopped klp load leaves a livepatch no record names
       unmeasured load finds a klp upatch by its archive. It stays until
       the next boot, and blocks a klp load of a module of its name.
    :Status: Code-path reading, not reproduced.
-   :Meanwhile: Compare ``/sys/kernel/livepatch`` with ``upatch list``.
+   :Meanwhile: ``status`` reports such a livepatch under
+      ``UpatchesMeasured``, by its module name; reboot to take it out.
 
 Deferred mitigations
 --------------------

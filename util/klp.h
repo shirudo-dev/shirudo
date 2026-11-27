@@ -101,4 +101,12 @@ int klp_each_loaded(int (*cb)(const char *name,
  */
 int klp_upatch_retire(const char *name);
 
+/*
+ * cb for each livepatch in the kernel that no klp upatch's archive names
+ * as its module for this kernel: one loaded before init, or by a load
+ * stopped before its archive. The number found, the first nonzero return
+ * of cb, or -errno.
+ */
+int klp_unbacked(int (*cb)(const char *module, void *ctx), void *ctx);
+
 #endif /* SHIRUDO_UTIL_KLP_H */

@@ -16,6 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <shirudo/misc.h>
 #include <shirudo/string.h>
 
 #include "crypto.h"
@@ -323,4 +324,53 @@ int klp_upatch_retire(const char *name)
 	if (ret == -ENOENT)
 		return 0;
 	return ret ? ret : klp_patch_remove(module);
+}
+
+struct klp_backed {
+	char	modules[16][KMOD_NAME_MAX + 1];
+	size_t	n;
+};
+
+static int backed_one(const char *name,
+		      const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
+{
+	struct klp_backed *b = ctx;
+
+	if (b->n < ARRAY_SIZE(b->modules) &&
+	    !klp_upatch_module(name, b->modules[b->n]))
+		b->n++;
+	return 0;
+}
+
+static bool backed(const struct klp_backed *b, const char *module)
+{
+	for (size_t i = 0; i < b->n; i++)
+		if (!strcmp(b->modules[i], module))
+			return true;
+	return false;
+}
+
+int klp_unbacked(int (*cb)(const char *module, void *ctx), void *ctx)
+{
+	struct klp_backed b = {};
+	struct dirent *e;
+	int n = 0, ret;
+	DIR *d;
+
+	ret = klp_each_loaded(backed_one, &b);
+	if (ret)
+		return ret;
+	d = opendir(KLP_SYSFS_DIR);
+	if (!d)
+		return errno == ENOENT ? 0 : -errno;
+	while ((e = readdir(d))) {
+		if (e->d_name[0] == '.' || backed(&b, e->d_name))
+			continue;
+		n++;
+		ret = cb ? cb(e->d_name, ctx) : 0;
+		if (ret)
+			break;
+	}
+	closedir(d);
+	return ret ? ret : n;
 }
