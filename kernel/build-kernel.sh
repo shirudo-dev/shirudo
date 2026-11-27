@@ -425,6 +425,17 @@ fi
 	"$OBJCOPY" --dump-section .BTF="$PKGDIR/vmlinux-$KREL.btf" "$OBJ/vmlinux" "$OBJ/.vmlinux.btf-tmp"
 rm -f "$OBJ/.vmlinux.btf-tmp"
 [ -s "$PKGDIR/vmlinux-$KREL.btf" ] || die "vmlinux has no .BTF section"
+# The test kernel's livepatches of kernel/klp-test, unsigned as klp-build
+# leaves a module, and the kernel's notes, /sys/kernel/notes byte for
+# byte, which hold the build ID a klp upatch selects its module by.
+if [ "$PROFILE" = ci ]; then
+	KLP_TEST="$PKGDIR/klp-test-$KREL"
+	mkdir -p "$KLP_TEST" "$OBJ/klp-test"
+	kmake -j"$JOBS" M="$REPO/klp-test" MO="$OBJ/klp-test" modules
+	cp "$OBJ"/klp-test/*.ko "$KLP_TEST"/
+	"$OBJCOPY" -O binary --only-section=.notes "$OBJ/vmlinux" "$KLP_TEST/kernel.notes"
+	[ -s "$KLP_TEST/kernel.notes" ] || die "vmlinux has no .notes section"
+fi
 # Use commit metadata for the kernel archive and fixed metadata for the recipe
 # so every architecture and profile writes the same source archive.
 git -C "$SRC" archive --format=tar --prefix=linux/ HEAD >"$OUT/kernel-ci-source.tar"

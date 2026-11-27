@@ -15,7 +15,8 @@
 # when present. It checks the BTF for the signed-loader ABI and every
 # LSM hook a program in bpf/ attaches to. It puts the image, BTF,
 # configuration and modules under artifacts/bpf-next-kernel-debs/,
-# where testing/Makefile looks for them.
+# where testing/Makefile looks for them, and the test livepatches of
+# kernel/klp-test under its klp-test/ when the build has them.
 # With VM=0 it stages the BTF alone and invalidates the staged VM kernel
 # if the BTF changes.
 #
@@ -184,7 +185,11 @@ stage_kernel_ci_artifact() {
 		return 1
 	}
 	validate_kernel_install "$install_root" || return 1
-	stage_kernel_install
+	stage_kernel_install || return 1
+	# The test livepatches and kernel notes the klp fixtures are built from.
+	rm -rf "$kernel/klp-test" || return 1
+	[ ! -d "$package_dir/klp-test-$release" ] ||
+		cp -a "$package_dir/klp-test-$release" "$kernel/klp-test"
 }
 
 run_id() {
