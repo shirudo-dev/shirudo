@@ -1171,6 +1171,43 @@ static __always_inline bool hibernate_location(struct file *file)
 	return !bpf_strncmp(name, sizeof(name) - 1, HIBERNATE_LOCATION);
 }
 
+#define SYSFS_MAGIC		0x62656572
+#define LIVEPATCH_DIR		"livepatch"
+#define KERNEL_DIR		"kernel"
+
+/* Whether d is named want, of size bytes with its NUL; at most 11. */
+static __always_inline bool dentry_named(struct dentry *d, const char *want,
+					 __u32 size)
+{
+	char name[sizeof(LIVEPATCH_DIR) + 1];
+	const unsigned char *s = BPF_CORE_READ(d, d_name.name);
+
+	if (bpf_probe_read_kernel_str(name, sizeof(name), s) != size)
+		return false;
+	return !bpf_strncmp(name, size - 1, want);
+}
+
+/*
+ * A file of /sys/kernel/livepatch/<patch>/ opened for writing, enabled
+ * or force: writing 0 to enabled takes a livepatch and the fix it carries
+ * out, and force ends a transition the tasks it waits for hold up. Found
+ * by its place in sysfs, whatever the mount point.
+ */
+static __always_inline bool livepatch_attr_write(struct file *file)
+{
+	struct dentry *dir, *kernel, *root;
+
+	if (BPF_CORE_READ(file, f_inode, i_sb, s_magic) != SYSFS_MAGIC ||
+	    !(BPF_CORE_READ(file, f_mode) & FMODE_WRITE))
+		return false;
+	dir = BPF_CORE_READ(file, f_path.dentry, d_parent, d_parent);
+	kernel = BPF_CORE_READ(dir, d_parent);
+	root = BPF_CORE_READ(kernel, d_parent);
+	return root && root == BPF_CORE_READ(root, d_parent) &&
+	       dentry_named(dir, LIVEPATCH_DIR, sizeof(LIVEPATCH_DIR)) &&
+	       dentry_named(kernel, KERNEL_DIR, sizeof(KERNEL_DIR));
+}
+
 /*
  * A pin opened as a file reads a map's contents through bpffs, so pins
  * open for shirudo alone; directories stay listable. The bpffs mount of
@@ -1191,6 +1228,8 @@ int BPF_PROG(shirudo_lsm_file_open, struct file *file, int ret)
 	if (hibernate_location(file))
 		return shirudo_integrity_deny(INTEGRITY_HIBERNATE_LOCATION,
 					      -EPERM);
+	if (livepatch_attr_write(file) && !(id && shirudo_task_is_self(id)))
+		return shirudo_integrity_deny(INTEGRITY_LIVEPATCH, -EPERM);
 	if (!id)
 		return 0;
 	mnt = BPF_CORE_READ(file, f_path.mnt);

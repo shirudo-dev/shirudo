@@ -5,8 +5,9 @@
 # t3121 -- klp upatches: a load hands the kernel the livepatch module built
 # for it, which then patches /proc/cmdline, and measures a klp_load; a
 # second klp load replaces the first, whose unload is measured and whose
-# module and archive go; a re-run of init adopts the loaded livepatch; an
-# unload takes it out again. A livepatch that does not replace, one with
+# module and archive go; root cannot disable or force the livepatch
+# through sysfs; a re-run of init adopts it; an unload takes it out
+# again. A livepatch that does not replace, one with
 # no build for the running kernel and one whose module the pinned klp
 # signer did not sign are refused and leave nothing behind.
 
@@ -76,6 +77,21 @@ test_expect_success 'a second klp load replaces the first and unloads it' '
 	[ ! -e /sys/module/shirudo_klp_test_a ] &&
 	[ ! -e /var/lib/shirudo/upatches/shirudo-test-klp-a.upatch ] &&
 	loaded shirudo-test-klp-b
+'
+
+counter() {
+	"$SHIRUDO_BIN" status --json | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["integrity_attempts"]["counters"][sys.argv[1]])' "$1"
+}
+
+test_expect_success 'root cannot disable or force the loaded livepatch' '
+	now=$(counter Livepatch) &&
+	! sh -c "echo 0 >$LP/shirudo_klp_test_b/enabled" 2>/dev/null &&
+	! sh -c "echo 1 >$LP/shirudo_klp_test_b/force" 2>/dev/null &&
+	[ "$(counter Livepatch)" -ge $((now + 2)) ] &&
+	[ "$(cat $LP/shirudo_klp_test_b/enabled)" = 1 ] &&
+	patched b
 '
 
 test_expect_success 'a re-run of init adopts the loaded livepatch' '

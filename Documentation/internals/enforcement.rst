@@ -225,7 +225,12 @@ Livepatch
     ``lsm/kernel_post_load_data`` read the copy of a module the kernel
     goes on to load, and refuse one whose ``.modinfo`` has a
     ``livepatch`` tag to tasks without authority, before the signature
-    check.
+    check. ``lsm/file_open`` refuses them a write open of
+    ``/sys/kernel/livepatch/<patch>/enabled``, which would take a
+    livepatch out, and of ``force``, which ends a transition early. It
+    finds the file by its place in sysfs, two levels below the
+    ``livepatch`` directory of sysfs's ``kernel`` directory, wherever
+    sysfs is mounted.
 
 Writable state
     ``seal`` refuses changes to labeled inodes under
@@ -372,8 +377,10 @@ Hooks in bpf2
        mount of it, to a task without authority. Records the bpffs mount
        when the bootstrap task opens its root. Opening a
        ``HibernateLocation`` EFI variable for writing, to every caller.
+       Opening a file of ``/sys/kernel/livepatch/<patch>/`` for writing,
+       ``enabled`` or ``force``, to a task without authority.
      - ``EACCES``: ``ObjGet``. ``EPERM`` for the EFI variable:
-       ``HibernateLocation``
+       ``HibernateLocation``; for a livepatch attribute: ``Livepatch``
      - Closed.
    * - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``
      - ``PERF_EVENT_IOC_SET_BPF`` on any file,

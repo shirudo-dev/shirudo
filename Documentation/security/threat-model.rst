@@ -1271,8 +1271,10 @@ does not pin, a distribution's say, signs no module shirudo loads, and a
 config image cannot pin another (``t3121``). Only a livepatch that
 replaces the ones before it loads, so the measured history names the one
 livepatch in effect: a load measures a ``klp_unload`` for each klp upatch
-it replaced. Root can still disable a loaded livepatch through
-``/sys/kernel/livepatch`` (U21).
+it replaced. ``lsm/file_open`` refuses root a write open of
+``/sys/kernel/livepatch/<patch>/enabled``, which would take a livepatch
+out with its fix, and of ``force``, which ends a transition early
+(``Livepatch``, ``t3121``).
 
 .. rst-class:: facts
 
@@ -1282,8 +1284,9 @@ it replaced. Root can still disable a loaded livepatch through
    ``lsm/kernel_post_read_file``, ``lsm/kernel_post_load_data``
 :Refusal: ``EPERM`` from ``kexec_load(2)`` and ``kexec_file_load(2)``,
    from each lockdown check, from the open of a
-   ``HibernateLocation`` EFI variable for writing and from
-   ``finit_module(2)`` and ``init_module(2)`` of a livepatch module
+   ``HibernateLocation`` EFI variable or a livepatch attribute for
+   writing and from ``finit_module(2)`` and ``init_module(2)`` of a
+   livepatch module
 :Counters: ``Kexec``; the integrity counters ``ModuleSignature``,
    ``DevMem``, ``EfiTest``, ``KexecSignature``, ``PciAccess``,
    ``IoPort``, ``Msr``, ``AcpiTables``, ``DeviceTree``, ``PcmciaCis``,
@@ -2354,15 +2357,14 @@ U20 The keepalive reports only the last 512 tree operations
       ``shirudo attest`` when its set matters: the register measures
       every upatch it loaded. See :doc:`/operate/run/attest`.
 
-U21 Root can take a klp upatch's livepatch out
+U21 A stopped klp load leaves a livepatch no record names
    :Affects: klp upatches on a running target.
-   :Consequence: ``/sys/kernel/livepatch/<module>/enabled`` takes ``0``
-      from root, which disables the livepatch and lets the kernel free
-      it, with the fix; ``force`` completes a transition that tasks hold
-      up. The register still records the load. A load stopped between
-      ``init_module(2)`` and its archive leaves a livepatch no archive
-      or record names, until the next boot.
-   :Status: Confirmed in code.
+   :Consequence: A load stopped between ``init_module(2)`` and its
+      archive leaves a livepatch in the kernel that no archive or record
+      names, and no later command takes it out: the undo of an
+      unmeasured load finds a klp upatch by its archive. It stays until
+      the next boot, and blocks a klp load of a module of its name.
+   :Status: Code-path reading, not reproduced.
    :Meanwhile: Compare ``/sys/kernel/livepatch`` with ``upatch list``.
 
 Deferred mitigations

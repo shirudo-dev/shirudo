@@ -119,7 +119,9 @@ to every caller, shirudo's own tasks included.
      - ``lsm/kernel_post_read_file`` and ``lsm/kernel_post_load_data``:
        a module whose ``.modinfo`` has a ``livepatch`` tag, loaded by
        ``finit_module(2)`` or ``init_module(2)`` by a task without
-       runtime authority, before the kernel checks its signature
+       runtime authority, before the kernel checks its signature.
+       ``lsm/file_open``: a file of ``/sys/kernel/livepatch/<patch>/``,
+       ``enabled`` or ``force``, opened for writing by such a task
 
 The hibernation check, ``LOCKDOWN_HIBERNATION``, is refused without a
 count: every read of ``/sys/power/state`` makes it.

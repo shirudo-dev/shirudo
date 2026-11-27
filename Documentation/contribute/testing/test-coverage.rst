@@ -408,8 +408,10 @@ signed config image.
        ``klp_load`` that ``upatch list`` and ``status`` show; a second klp
        load, of a upatch with a build for another kernel as well,
        replaces it and measures its ``klp_unload`` with the reason
-       ``klp_replace``, removing its module and archive; a re-run of
-       ``init`` adopts the livepatch without an event; a livepatch that
+       ``klp_replace``, removing its module and archive; root cannot
+       open its ``enabled`` or ``force`` for writing, each refusal counted
+       on ``Livepatch``; a re-run of ``init`` adopts the livepatch without
+       an event; a livepatch that
        does not replace, a upatch without a build for the running
        kernel and a module another klp key signed are refused with
        ``parser_rejected``, ``kernel_mismatch`` and
@@ -1553,7 +1555,7 @@ Coverage of integrity counters
 ``t6154`` asserts that a refusal moves ``ModuleSignature``, ``Kcore``
 and ``PciAccess``, the last two where the kernel has them, and that
 ``status``, its JSON and the keepalive report the counters. ``t6160``
-moves ``Livepatch``. No test
+and ``t3121`` move ``Livepatch``. No test
 moves the others. The test guest boots without UEFI firmware, so it has
 no efivarfs for ``HibernateLocation``, and ``KexecSignature`` cannot
 move while the ``Kexec`` guard refuses every kexec image first.
