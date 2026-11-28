@@ -1212,7 +1212,7 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
 ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
+``java_agent``, ``java_attach_wire``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
@@ -1222,9 +1222,9 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
-``shirudo-build`` checks of a Java agent's jar in
-:src:`util/jar.c`: stored and deflated manifests, a
-missing or empty ``Premain-Class``, one outside the main section, every
+checks of a Java agent's jar in :src:`util/jar.c`: stored and deflated manifests, a
+missing or empty ``Premain-Class``, one outside the main section, an
+``Agent-Class`` in the main section or only in an entry's, every
 truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
 a jar: read whatever the case of its name, none for a jar that names it
 nowhere or outside the main section, and refused when it is empty,
@@ -1297,6 +1297,10 @@ output.
    * - ``jar``
      - A Java agent's jar, and a manifest in a jar written around it, as
        ``shirudo-build`` checks them
+   * - ``java-attach``
+     - A HotSpot attach listener's answer to an agent load and to a
+       request for the system properties, and the ``/proc`` status and
+       memory map lines of a JVM
    * - ``json``
      - The JSON parser
    * - ``kconfig``
