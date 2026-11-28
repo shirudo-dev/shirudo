@@ -37,6 +37,17 @@
 int jar_premain_class(const __u8 *jar, size_t len) __must_check;
 
 /**
+ * jar_agent_class() - tell whether a jar's manifest names an Agent-Class
+ * @jar: the jar's bytes
+ * @len: their number
+ *
+ * A running JVM refuses a jar without an Agent-Class as an agent to attach.
+ *
+ * Return: 0 when the manifest names one, or the errors of jar_premain_class().
+ */
+int jar_agent_class(const __u8 *jar, size_t len) __must_check;
+
+/**
  * jar_agent_version() - read the Shirudo-Agent-Version of a jar's manifest
  * @jar: the jar's bytes
  * @len: their number
