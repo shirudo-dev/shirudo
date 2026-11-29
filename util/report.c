@@ -22,6 +22,7 @@
 #include "paths.h"
 #include "report.h"
 #include "seal.h"
+#include "xdp.h"
 
 int report_encode(const struct op_report *r, const char *kernel_release,
 		  char **out, size_t *cap)
@@ -152,4 +153,50 @@ void report_free(struct op_report *r)
 {
 	xstrfree(r->verifier_log);
 	r->verifier_log = NULL;
+}
+
+const char *report_attach_category(int err, bool hook_full)
+{
+	if (hook_full && err == -E2BIG)
+		return "attach_hook_full";
+	switch (err) {
+	case XDP_ERR_NO_MULTIBUF:
+		return "xdp_multibuf_unsupported";
+	case XDP_ERR_DRIVER_SETTINGS:
+		return "xdp_driver_refused";
+	case XDP_ERR_OCCUPIED:
+		return "xdp_device_occupied";
+	case XDP_ERR_LINK_SCOPE:
+	case -EXDEV:
+		return "attach_scope_mismatch";
+	case -ENOENT:
+	case -ENOTDIR:
+	case -ESRCH:
+		return "attach_target_missing";
+	case -ESTALE:
+		return "binary_mismatch";
+	case -EOPNOTSUPP:
+		return "kernel_abi_unsupported";
+	case -EACCES:
+	case -EPERM:
+		return "lsm_denied";
+	default:
+		return "unknown";
+	}
+}
+
+void report_attach_message(bool hook_full, const char *hook,
+			   char *out, size_t cap)
+{
+	const char *fallback;
+
+	if (!out || !cap)
+		return;
+	if (hook_full && hook && hook[0] &&
+	    strsprintf(out, cap, "hook full: %s has no free slots", hook) >= 0)
+		return;
+	fallback = hook_full ? "hook full: no free slots" :
+			       "attach or pin failed";
+	if (strscpy(out, fallback, cap) < 0 && cap >= 4)
+		memcpy(out + cap - 4, "...", 4);
 }
