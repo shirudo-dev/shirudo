@@ -499,6 +499,7 @@ TARGET_UNITS=(
 	shirudo-bpm-repo-update.timer
 	shirudo-bpm-tree-sync.service
 	shirudo-bpm-tree-sync.timer
+	shirudo-enroll.service
 )
 install -d /usr/lib/systemd/system
 for unit in "${TARGET_UNITS[@]}"; do

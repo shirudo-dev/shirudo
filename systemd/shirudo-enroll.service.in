@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[Unit]
+Description=shirudo: enroll the attestation key with the enrollment service
+Wants=network-online.target
+After=network-online.target shirudo.service
+ConditionPathExists=/run/shirudo/bpffs/lsm_link
+RequiresMountsFor=/var/lib/shirudo
+StartLimitIntervalSec=0
+
+[Service]
+# Type=exec, so that a service that cannot be reached holds up neither
+# the boot nor the units ordered after this one: the start job ends once
+# the command runs, and the restarts below go on behind it.
+Type=exec
+RemainAfterExit=yes
+SyslogIdentifier=shirudo
+LimitMEMLOCK=infinity
+TimeoutStartSec=2min
+Restart=on-failure
+RestartSec=10s
+RestartSteps=3
+RestartMaxDelaySec=1min
+ExecStart=@bindir@/shirudo attest enroll
+
+[Install]
+WantedBy=multi-user.target

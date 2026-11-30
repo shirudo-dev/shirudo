@@ -679,6 +679,11 @@ systemd/shirudo-bpm-tree-sync.service: systemd/shirudo-bpm-tree-sync.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
+# Self-enrollment is target-only and exits cleanly when enroll.url is unset.
+systemd/shirudo-enroll.service: systemd/shirudo-enroll.service.in
+	@printf '  GEN     $@\n'
+	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
+
 install: shirudo install-common
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
@@ -704,7 +709,8 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 		systemd/shirudo-bpm-repo-update.service \
 		systemd/shirudo-bpm-repo-update.timer \
 		systemd/shirudo-bpm-tree-sync.service \
-		systemd/shirudo-bpm-tree-sync.timer
+		systemd/shirudo-bpm-tree-sync.timer \
+		systemd/shirudo-enroll.service
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo (static PIE)\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
 	$(Q)install -m 0755 shirudo-target $(DESTDIR)$(bindir)/shirudo
@@ -732,6 +738,7 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-bpm-repo-update.timer \
 	    systemd/shirudo-bpm-tree-sync.service \
 	    systemd/shirudo-bpm-tree-sync.timer \
+	    systemd/shirudo-enroll.service \
 	    $(DESTDIR)$(systemdunitdir)/
 	@printf '  INSTALL $(DESTDIR)$(udevrulesdir)/90-shirudo-xdp-reconcile.rules\n'
 	$(Q)install -d $(DESTDIR)$(udevrulesdir)
@@ -1501,7 +1508,8 @@ clean:
 	          systemd/shirudo-map-export.service \
 	          systemd/shirudo-keepalive.service \
 	          systemd/shirudo-bpm-repo-update.service \
-	          systemd/shirudo-bpm-tree-sync.service
+	          systemd/shirudo-bpm-tree-sync.service \
+	          systemd/shirudo-enroll.service
 
 distclean:
 	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean
