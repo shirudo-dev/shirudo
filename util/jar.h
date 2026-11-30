@@ -11,6 +11,15 @@
 #include <stddef.h>
 
 #include <shirudo/misc.h>
+#include <shirudo/types.h>
+
+/*
+ * What shirudo and a Java agent expect of each other: the agent's class is
+ * the one the manifest names for a JVM to run, it takes the options
+ * shirudo hands it, which start with this version, and it sets the system
+ * property they name once it is installed.
+ */
+#define JAR_AGENT_VERSION	1u
 
 /**
  * jar_premain_class() - tell whether a jar's manifest names a Premain-Class
@@ -26,5 +35,18 @@
  * * %-EINVAL - no zip archive, or a damaged one
  */
 int jar_premain_class(const __u8 *jar, size_t len) __must_check;
+
+/**
+ * jar_agent_version() - read the Shirudo-Agent-Version of a jar's manifest
+ * @jar: the jar's bytes
+ * @len: their number
+ * @version: where the version goes
+ *
+ * Return: 0 with *@version set, or
+ * * %-ENOENT - the manifest names no version
+ * * %-EBADMSG - the value is no decimal number from 1 up, on one line
+ * * the other errors of jar_premain_class()
+ */
+int jar_agent_version(const __u8 *jar, size_t len, __u32 *version) __must_check;
 
 #endif /* SHIRUDO_UTIL_JAR_H */
