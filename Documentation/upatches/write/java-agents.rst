@@ -140,6 +140,45 @@ before its archive leaves until the next upatch command replaces it.
 A BPF and a Java upatch share one name space: a load is refused as
 ``already_loaded`` when a upatch of either kind is loaded under its name.
 
+The class an agent runs through
+-------------------------------
+
+The class ``com.shirudo.agent.v1.Runner`` of
+:src:`upatches/java-agent` runs what the agent installs. Compile its
+source into the agent's jar with the agent, as
+:src:`upatches/java-base64/build.sh` does, and call it from the agent's
+entry points:
+
+.. code-block:: java
+
+   public static void premain(String options, Instrumentation inst) throws Exception {
+       Runner.premain("my-agent", options, rest -> install(inst));
+   }
+
+   public static void agentmain(String options, Instrumentation inst) throws Exception {
+       Runner.agentmain(options, rest -> install(inst));
+   }
+
+- An exception from ``premain`` ends the JVM. When the install throws,
+  ``Runner.premain()`` prints ``<name>: not installed: <exception>`` and
+  returns, so that the JVM starts without the agent;
+  ``Runner.agentmain()`` passes the exception on to the JVM's answer.
+- shirudo hands the agent no options, and ``rest`` is ``null``.
+
+The jars of a JVM's agents share one class path, and the JVM takes the
+class from the first of them it loads, for every agent. Its package
+carries the version for that reason. Compile it for release 8 in a
+``javac`` step of its own, whatever release the agent needs:
+
+.. code-block:: sh
+
+   javac --release 8 -Xlint:-options -d classes ../java-agent/src/com/shirudo/agent/v1/*.java
+   javac --release 24 -cp classes -d classes src/com/example/*.java
+
+A copy compiled for a later release, in the first jar, ends every older
+JVM that starts with another agent after it, with an
+``UnsupportedClassVersionError``.
+
 What reaches a JVM
 ------------------
 
