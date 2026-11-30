@@ -1534,8 +1534,12 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
 :src:`util/jar.c`: stored and deflated manifests, a
-missing or empty ``Premain-Class``, one outside the main section, and
-every truncation and byte flip of a jar. ``tree_snapshot`` covers the
+missing or empty ``Premain-Class``, one outside the main section, every
+truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
+a jar: read whatever the case of its name, none for a jar that names it
+nowhere or outside the main section, and refused when it is empty,
+continued on a second line or no number from 1 to 2\ :sup:`32` - 1.
+``tree_snapshot`` covers the
 snapshot a sealed segment leaves in
 :src:`tools/shirudo-build/tree-snapshot.c`: the adds no delete took
 back, a delete of some nodes kept with its add, a delete left out once
