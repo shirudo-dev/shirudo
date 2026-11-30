@@ -1,0 +1,4 @@
+TTL toDateTime(at) + toIntervalDay(30) WHERE verdict = \'refused\'
+aaaa	enrolled		rack3-node07	1111	2222	verdict: ok	{"schema":"shirudo.evidence"}	
+cccc	refused	verify	rack3-node09			verdict: fail		4444
+2

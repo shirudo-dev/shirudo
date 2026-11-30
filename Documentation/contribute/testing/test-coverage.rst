@@ -1277,7 +1277,9 @@ SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, and what it refuses (``test/sbom-put``), the label put job
 and the labels each node reads from it (``test/labels-put``), the
 enroll put job, a key bound once and what it refuses
-(``test/enroll-put``), the helper that allows builds
+(``test/enroll-put``), the enrollment records, kept when enrolled and
+for 30 days when refused (``test/enrollment-records``), the helper that
+allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
 a shield and what it refuses (``test/shields-put``), and the queries
 of :src:`tools/xtop/sql/`, with the names and types of their columns,
