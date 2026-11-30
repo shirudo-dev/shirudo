@@ -40,7 +40,7 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R25
+   * - R1 to R26
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
@@ -2157,6 +2157,24 @@ R24 A Java agent reaches only the JVMs its options reach
    started before it loaded without its agents, which that JVM opened
    before it could see them. Without it, a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``.
+
+R26 An enrollment service is trusted with enrollment
+   An enrollment service decides which attestation keys a backend
+   reads as ``enrolled``. Whoever controls it can enroll any key, as an
+   operator running ``enroll-put`` can. What it cannot do is make
+   ``attest verify`` pass for a key that is in no TPM it vouches for:
+   the answer it verified, with the nonce and the credential of its
+   challenge, verifies again offline.
+
+   A node's request is not authenticated. Anyone who reaches the
+   service can claim any EC2 instance or endorsement key, and gets a
+   credential challenge that only the TPM behind that key answers. On
+   the ``tpm`` provider the certificate shows that the key is in a
+   genuine TPM, and the service's own records that the machine is the
+   operator's, so a wrong record enrolls a wrong machine. On the
+   ``aws`` provider the EC2 API vouches for the key, and whoever can
+   launch an instance the service accepts can enroll it. Detection: the
+   service's records and its log.
 
 Threats to resolve
 ------------------
