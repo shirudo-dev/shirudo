@@ -17,14 +17,43 @@ runs every proof after a push to main but the CBMC proofs
 memory than CI gives a proof: only a run a developer starts checks
 those.
 
+How the proofs connect
+----------------------
+
+CBMC checks the C code for the inputs and bounds in each harness. A
+harness can check an interface by passing one component's output to
+another, or check that the C agrees with a Lean model on those inputs.
+Lean proves properties for every input of its model under the stated
+assumptions.
+
+The ``Follows the C`` column in `Lean 4 proofs`_ names the CBMC
+harnesses that check the C against the Lean models and identifies the
+steps checked by review.
+
+Other CBMC harnesses check agreement between components:
+
+- ``bpm-beefile-members`` and ``bpm-tar-writer`` connect the package
+  builder to the archive reader. ``bpm-index-writer``,
+  ``bpm-index-append`` and ``bpm-tree-manifest`` connect the publisher to
+  the target's index and manifest readers.
+- ``config-evidence-collect`` checks which journal events are exported.
+  ``config-evidence-roundtrip`` checks that the exported fields read back
+  through a modeled JSON interface, and ``config-evidence-verify`` checks
+  that the replayed history matches the quoted or certified register.
+- The ``upatch-writer-*`` harnesses connect individual format writers
+  to their readers. See `Not covered yet`_ for the whole-file path.
+
 CBMC proofs
 -----------
 
 Every CBMC proof shows that the code reads and writes nothing outside its
 objects and has no undefined arithmetic for the inputs it covers, besides
-the properties the table lists. "Every input" means every input of any
+the properties the tables list. "Every input" means every input of any
 length. A bound such as "up to 22 bytes" means every input of that length
 or shorter, and "lengths 0 to 6" every input of each of those lengths.
+
+Strings, hex, paths, and file I/O
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. list-table::
    :header-rows: 1
@@ -131,24 +160,6 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - A line holding a line break or a NUL refused, the file unchanged;
        else the file cut back to its last line break, then the line and
        one line break; a failed write or sync cut back to that line break
-   * - ``attest-pcrs``
-     - ``attest_parse_pcrs()``, ``attest_parse_pcr_value()``
-     - Up to 6 bytes
-     - A list is accepted exactly when it is decimal PCRs 0 to 23 apart
-       by single commas, into the mask of those PCRs; a value exactly
-       after a PCR to 23 and an equals sign
-   * - ``attest-name-digest``
-     - ``attest_parse_name_digest()``
-     - Lengths 64 to 70
-     - Accepted exactly when a name of 1 to 256 bytes runs to the first
-       equals sign and 64 hex digits follow, into that name and their
-       value
-   * - ``attest-name-digest-long``
-     - ``attest_parse_name_digest()``
-     - Lengths 321 and 322: any 8 bytes, then letters to an equals sign
-       and any 64 bytes
-     - The rule of ``attest-name-digest`` at the name's limit of 256
-       bytes
    * - ``paths-bpffs-name``
      - ``upatch_bpffs_name()``, ``upatch_name_from_bpffs()``
      - Names up to 4 bytes, pin names up to 8
@@ -169,15 +180,106 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - The pin directory, the pin name and each part after one slash,
        terminated, exactly when they fit, else ``-ENAMETOOLONG`` with an
        empty string
+   * - ``paths-bpffs-name-model``
+     - ``upatch_bpffs_name()``, ``upatch_name_from_bpffs()``
+     - Up to 8 bytes, buffers up to 18
+     - The result and the string of the Lean model ``Shirudo.PinName``
+
+JSON
+~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
+   * - ``json-string``
+     - ``parse_string()`` of :src:`util/json.c`
+     - Lengths 0 to 6, every room up to one byte more
+     - Accepts exactly the ECMA-404 strings without ``\u0000``, a lone
+       surrogate or bytes that are not UTF-8, decoded as a reference
+       decoder does; ``-ENOSPC`` exactly when the value does not fit;
+       nothing written past its room
+   * - ``json-escape``
+     - ``\u`` escapes and surrogate pairs
+     - Every pair of code units
+     - A pair is its 4-byte UTF-8, a code unit its own; ``\u0000`` and
+       a lone surrogate refused
+   * - ``json-field``
+     - ``parse_value()`` into an integer, string or boolean field
+     - Values of 0 to 6 bytes
+     - An integer field takes exactly an ECMA-404 integer at its value; a
+       string fits its room; a boolean takes ``true`` or ``false``;
+       ``null`` gives no value
+   * - ``json-string-model``
+     - ``parse_string()``
+     - Lengths 0 to 6, every buffer up to 7 bytes or none, a
+       ``JSON_MAX_STRING_BYTES`` of 3
+     - The result, end and bytes of the Lean model ``Shirudo.JsonString``
+   * - ``json-escape-model``
+     - ``parse_string()``
+     - Every pair of ``\u`` escapes in either case, every buffer up to 8
+       bytes or none
+     - The result, end and bytes of the Lean model ``Shirudo.JsonString``,
+       surrogate pairs, ``\u0000`` and lone surrogates included
+   * - ``json-walk``
+     - ``json_walk()``
+     - Every document of up to 2 bytes, depth 2
+     - Agrees with an independent ECMA-404 recognizer; containers in
+       pairs, numbers whole with their integer flag
+   * - ``json-limits``
+     - The bounds of ``json_walk()`` and ``json_parse()``
+     - Fixed documents at small bounds
+     - Past the size or depth limit ``-E2BIG`` before any read; a
+       callback's error ends the walk; a declared key named twice,
+       null or not, refused
+   * - ``json-emit-string``
+     - ``put_string_n()`` of the JSON writer, strict and lossy
+     - Strings of 0 to 4 bytes
+     - Refuses exactly a NUL or bytes that are not UTF-8; writes one
+       ECMA-404 string that decodes back to the input, or with U+FFFD in
+       place of each NUL and stray byte
+   * - ``json-roundtrip``
+     - The writer and ``parse_string()``
+     - Strings of 0 to 4 bytes
+     - Every string the strict writer takes reads back whole
+   * - ``json-emit-string-model``
+     - ``put_string_n()``, strict
+     - Lengths 0 to 4
+     - Refuses exactly where the Lean model ``Shirudo.JsonString`` does,
+       and otherwise writes the same bytes
+   * - ``json-emit-buffer``
+     - ``put()``, ``grow()``
+     - Texts of 0 to 4 bytes, every room and limit, allocations allowed
+       to fail
+     - Grows only up to its limit; fails exactly when the text does not
+       fit, keeping the longest prefix that does, terminated
+   * - ``json-emit-nest``
+     - Every container and key writer, ``json_kv_u64()`` and
+       ``json_u64_value()`` among them
+     - Every sequence of up to 4 calls, every depth
+     - Valid JSON by a byte-level recognizer; a comma only after a
+       member; ``-E2BIG`` past the deepest level
+
+Packages, archives, and Beefiles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
    * - ``bpm-tar-octal``
      - ``bpm_tar_octal()``
      - Every field of 8 and 12 bytes
      - Accepted exactly as octal digits with blanks or NULs around them,
        at their value; nothing written on refusal
-   * - ``paths-bpffs-name-model``
-     - ``upatch_bpffs_name()``, ``upatch_name_from_bpffs()``
-     - Up to 8 bytes, buffers up to 18
-     - The result and the string of the Lean model ``Shirudo.PinName``
    * - ``bpm-tar-header``
      - ``bpm_tar_header_ok()``
      - Every header without an octal checksum; the checksum against
@@ -222,6 +324,116 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
        ``prerelease_compare()``
      - Every pair of strings up to 9 bytes
      - The sign of the Lean model ``Shirudo.SemVer``
+   * - ``bpm-upatch-member``
+     - ``bpm_upatch_member()``, ``bpm_upatch_pair()``
+     - Lengths 0 to 18
+     - What install loads and uninstall unloads goes by the suffix alone;
+       a pair refused exactly for a name that is neither and for a room
+       short of what its kind needs, 8 bytes more than the name for a
+       load and 6 fewer for an unload; else terminated, the other half,
+       and pairing back to the name
+   * - ``bpm-tar-writer``
+     - ``tar_entry()``, ``tar_octal()``, ``tar_write()`` of
+       :src:`tools/shirudo-build/bpm-build.c`, against
+       ``bpm_tar_header_ok()`` and ``bpm_tar_octal()``
+     - Names of 1, 99 and 100 bytes, every size and mode, after members
+       of every total up to 256 MiB, a file or a directory without
+       content; the checksum for names that end in 16 free bytes; every
+       value into a field of 8 and 12 bytes; ``gzwrite()`` a stub that
+       takes every write
+     - Refused before a byte is written or counted from 100 bytes of name
+       on, and with ``EFBIG`` when the member takes the archive past the
+       256 MiB the extractor unpacks; else counted, and one 512-byte
+       header the reader takes, with its checksum, the name terminated
+       in its field, no prefix, and name, size and type read back, uid,
+       gid and mtime 0, the content padded to where the reader looks for
+       the next header; a value wider than its field is refused
+   * - ``bpm-beefile-targets``
+     - ``build_target_ok()``, ``build_add_target()``, against
+       ``bpm_archive_rel_ok()``
+     - Targets of 0 to 8 bytes; up to 4 bytes into a table that holds one
+       target
+     - Takes exactly the paths the archive reader takes that have no
+       final slash; a target joins the table once, none above or below
+       one that is in it, and a refused one is not counted
+   * - ``bpm-beefile-members``
+     - ``build_entry_name()``, against ``package_member_name_ok()`` and
+       ``bpm_archive_rel_ok()``
+     - Targets of 0 to 6 bytes below a directory of 2, every buffer size
+     - Refused exactly when it does not fit, with nothing written; else
+       the directory, a slash and the target, terminated; a target bpm
+       build takes is the member the reader finds, and the directory's
+       own entry a path it takes
+   * - ``bpm-beefile-names``
+     - ``build_name_ok()``, against ``bpm_package_name_ok()`` and
+       ``bpm_name_ok()``
+     - Up to 129 bytes, past the 128-byte limit
+     - Takes exactly the names the target takes as a package's, each one
+       the repository index takes
+   * - ``bpm-beefile-version``
+     - ``build_version_ok()``, against ``bpm_version_ok()`` and
+       ``bpm_archive_rel_ok()``
+     - Versions of 5 to 9 bytes, behind a name of 1
+     - A version bpm build takes is one the target takes, and
+       ``<name>-<version>`` one component to the archive reader
+   * - ``bpm-beefile-string``
+     - ``build_parse_string()``, ``build_parse_value()``
+     - Values of 0 to 12 bytes, every buffer size up to one byte more
+     - Takes exactly a quoted string between blanks that fits, decoded as
+       a reference decoder does, with ``\n``, ``\r``, ``\t``, ``\\`` and
+       ``\"`` in a ``"..."`` string alone; nothing written past its
+       buffer; a value read past is a string or starts as an array
+   * - ``bpm-beefile-array``
+     - ``build_parse_string_array()``
+     - Values up to 10 bytes, a limit of 1 or 2 strings
+     - One string or more up to the limit, each terminated, between
+       brackets; no row past the limit written; a refused array is not
+       counted
+   * - ``bpm-beefile-array-long``
+     - ``build_parse_string_array()``
+     - One element of 1023 to 1025 bytes with its quotes, around the
+       1024 its copy holds
+     - Refused, as too long for the copy or for its row, and not
+       counted
+   * - ``bpm-beefile-fixes``
+     - ``build_parse_fixes()``, ``bpm_fix_id_ok()``,
+       ``bpm_strings_sort()``
+     - Arrays of three IDs of 0 to 2 bytes each, of any bytes but a
+       quote, a backslash and NUL; ``qsort()`` modelled as an insertion
+       sort
+     - Taken exactly when each ID is a nonempty run of
+       ``[A-Za-z0-9._:-]`` and no two are the same, then kept whole and
+       in ascending order; a second ``fixes`` in one table refused
+   * - ``bpm-beefile-lines``
+     - ``build_strip_comment()``, ``build_trim()``, ``build_bare_key()``
+     - Lines of 0 to 10 bytes; a string, a ``#`` and 2 bytes behind it
+     - A line is cut at a ``#`` or not at all, at the first one in a line
+       without a quote, and a string the reader takes stays whole before
+       its comment; trimming drops the blanks at both ends alone; a name
+       is bare parts apart by single dots
+   * - ``bpm-beefile-tables``
+     - ``build_parse_spec()``, ``build_add_target()``
+     - One table header after every count of its kind up to the limit;
+       ``[upatches.tree]`` and the sub-tables without a upatch; four
+       fixed targets
+     - ``[[files]]``, ``[[upatches]]``, ``[[upatches.rodata]]`` and
+       ``[[upatches.policy]]`` are counted below 128, 128, 16 and 64 and
+       refused there; a table without its upatch is refused and counted
+       nowhere; ``Beefile``, ``README.md``, ``cert.der`` and
+       ``build-environment.json`` are no targets, nor is a path below
+       one of them
+
+Registry, index, and package state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
    * - ``bpm-oci-challenge``
      - ``parse_challenge()``
      - ``WWW-Authenticate`` values up to 17 bytes
@@ -288,6 +500,38 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - 0 exactly when the document fits with its NUL, then the state
        document byte for byte and its length; nothing written past the
        buffer, nor to the length on ``-E2BIG``
+   * - ``bpm-index-writer``
+     - ``push_index()`` of :src:`tools/shirudo-build/bpm-publish.c`,
+       against ``bpm_index_parse()``
+     - One package of fixed short strings into a namespace without an
+       index, of sizes 1, 2\ :sup:`63` - 1, 0 and -1; registry, clock
+       and signer stubs
+     - The document handed to the signer is one the target reads, with
+       the one package and each field as pushed, but for a size of 0 or
+       less, which the target refuses; one document signed, one manifest
+       put
+   * - ``bpm-index-append``
+     - ``push_index()``, ``fetch_index()``, ``index_entry_compare()``,
+       against ``bpm_index_parse()``
+     - An index of one package as the registry serves it, and a push of
+       another package, of the same version again, and of the same
+       version with another digest; registry, signature check, clock and
+       signer stubs
+     - The index signed next is one the target reads, with the pushed
+       package once and before the one listed, which is kept as it was;
+       a version with other content is refused and nothing signed
+
+Package tree
+~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
    * - ``bpm-tree-selector``
      - ``tree_selector_kv_add()``, ``tree_selector_copy()``,
        ``tree_selector_free()``, ``tree_text()``
@@ -475,124 +719,6 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - Each whole line read once and in order, nothing of a last line
        without its newline; a log with a NUL refused unread; the log
        released once
-   * - ``bpm-upatch-member``
-     - ``bpm_upatch_member()``, ``bpm_upatch_pair()``
-     - Lengths 0 to 18
-     - What install loads and uninstall unloads goes by the suffix alone;
-       a pair refused exactly for a name that is neither and for a room
-       short of what its kind needs, 8 bytes more than the name for a
-       load and 6 fewer for an unload; else terminated, the other half,
-       and pairing back to the name
-   * - ``bpm-tar-writer``
-     - ``tar_entry()``, ``tar_octal()``, ``tar_write()`` of
-       :src:`tools/shirudo-build/bpm-build.c`, against
-       ``bpm_tar_header_ok()`` and ``bpm_tar_octal()``
-     - Names of 1, 99 and 100 bytes, every size and mode, after members
-       of every total up to 256 MiB, a file or a directory without
-       content; the checksum for names that end in 16 free bytes; every
-       value into a field of 8 and 12 bytes; ``gzwrite()`` a stub that
-       takes every write
-     - Refused before a byte is written or counted from 100 bytes of name
-       on, and with ``EFBIG`` when the member takes the archive past the
-       256 MiB the extractor unpacks; else counted, and one 512-byte
-       header the reader takes, with its checksum, the name terminated
-       in its field, no prefix, and name, size and type read back, uid,
-       gid and mtime 0, the content padded to where the reader looks for
-       the next header; a value wider than its field is refused
-   * - ``bpm-beefile-targets``
-     - ``build_target_ok()``, ``build_add_target()``, against
-       ``bpm_archive_rel_ok()``
-     - Targets of 0 to 8 bytes; up to 4 bytes into a table that holds one
-       target
-     - Takes exactly the paths the archive reader takes that have no
-       final slash; a target joins the table once, none above or below
-       one that is in it, and a refused one is not counted
-   * - ``bpm-beefile-members``
-     - ``build_entry_name()``, against ``package_member_name_ok()`` and
-       ``bpm_archive_rel_ok()``
-     - Targets of 0 to 6 bytes below a directory of 2, every buffer size
-     - Refused exactly when it does not fit, with nothing written; else
-       the directory, a slash and the target, terminated; a target bpm
-       build takes is the member the reader finds, and the directory's
-       own entry a path it takes
-   * - ``bpm-beefile-names``
-     - ``build_name_ok()``, against ``bpm_package_name_ok()`` and
-       ``bpm_name_ok()``
-     - Up to 129 bytes, past the 128-byte limit
-     - Takes exactly the names the target takes as a package's, each one
-       the repository index takes
-   * - ``bpm-beefile-version``
-     - ``build_version_ok()``, against ``bpm_version_ok()`` and
-       ``bpm_archive_rel_ok()``
-     - Versions of 5 to 9 bytes, behind a name of 1
-     - A version bpm build takes is one the target takes, and
-       ``<name>-<version>`` one component to the archive reader
-   * - ``bpm-beefile-string``
-     - ``build_parse_string()``, ``build_parse_value()``
-     - Values of 0 to 12 bytes, every buffer size up to one byte more
-     - Takes exactly a quoted string between blanks that fits, decoded as
-       a reference decoder does, with ``\n``, ``\r``, ``\t``, ``\\`` and
-       ``\"`` in a ``"..."`` string alone; nothing written past its
-       buffer; a value read past is a string or starts as an array
-   * - ``bpm-beefile-array``
-     - ``build_parse_string_array()``
-     - Values up to 10 bytes, a limit of 1 or 2 strings
-     - One string or more up to the limit, each terminated, between
-       brackets; no row past the limit written; a refused array is not
-       counted
-   * - ``bpm-beefile-array-long``
-     - ``build_parse_string_array()``
-     - One element of 1023 to 1025 bytes with its quotes, around the
-       1024 its copy holds
-     - Refused, as too long for the copy or for its row, and not
-       counted
-   * - ``bpm-beefile-fixes``
-     - ``build_parse_fixes()``, ``bpm_fix_id_ok()``,
-       ``bpm_strings_sort()``
-     - Arrays of three IDs of 0 to 2 bytes each, of any bytes but a
-       quote, a backslash and NUL; ``qsort()`` modelled as an insertion
-       sort
-     - Taken exactly when each ID is a nonempty run of
-       ``[A-Za-z0-9._:-]`` and no two are the same, then kept whole and
-       in ascending order; a second ``fixes`` in one table refused
-   * - ``bpm-beefile-lines``
-     - ``build_strip_comment()``, ``build_trim()``, ``build_bare_key()``
-     - Lines of 0 to 10 bytes; a string, a ``#`` and 2 bytes behind it
-     - A line is cut at a ``#`` or not at all, at the first one in a line
-       without a quote, and a string the reader takes stays whole before
-       its comment; trimming drops the blanks at both ends alone; a name
-       is bare parts apart by single dots
-   * - ``bpm-beefile-tables``
-     - ``build_parse_spec()``, ``build_add_target()``
-     - One table header after every count of its kind up to the limit;
-       ``[upatches.tree]`` and the sub-tables without a upatch; four
-       fixed targets
-     - ``[[files]]``, ``[[upatches]]``, ``[[upatches.rodata]]`` and
-       ``[[upatches.policy]]`` are counted below 128, 128, 16 and 64 and
-       refused there; a table without its upatch is refused and counted
-       nowhere; ``Beefile``, ``README.md``, ``cert.der`` and
-       ``build-environment.json`` are no targets, nor is a path below
-       one of them
-   * - ``bpm-index-writer``
-     - ``push_index()`` of :src:`tools/shirudo-build/bpm-publish.c`,
-       against ``bpm_index_parse()``
-     - One package of fixed short strings into a namespace without an
-       index, of sizes 1, 2\ :sup:`63` - 1, 0 and -1; registry, clock
-       and signer stubs
-     - The document handed to the signer is one the target reads, with
-       the one package and each field as pushed, but for a size of 0 or
-       less, which the target refuses; one document signed, one manifest
-       put
-   * - ``bpm-index-append``
-     - ``push_index()``, ``fetch_index()``, ``index_entry_compare()``,
-       against ``bpm_index_parse()``
-     - An index of one package as the registry serves it, and a push of
-       another package, of the same version again, and of the same
-       version with another digest; registry, signature check, clock and
-       signer stubs
-     - The index signed next is one the target reads, with the pushed
-       package once and before the one listed, which is kept as it was;
-       a version with other content is refused and nothing signed
    * - ``bpm-tree-writer``
      - ``tree_emit_publication()``, against ``tree_parse()`` and
        ``tree_publication_check()``
@@ -603,6 +729,315 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
        the target reads up to generation and sequence number
        2\ :sup:`63` - 2 and refuses the three ``bpm tree append`` does
        not write
+
+Attestation, event logs, and TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
+   * - ``attest-pcrs``
+     - ``attest_parse_pcrs()``, ``attest_parse_pcr_value()``
+     - Up to 6 bytes
+     - A list is accepted exactly when it is decimal PCRs 0 to 23 apart
+       by single commas, into the mask of those PCRs; a value exactly
+       after a PCR to 23 and an equals sign
+   * - ``attest-name-digest``
+     - ``attest_parse_name_digest()``
+     - Lengths 64 to 70
+     - Accepted exactly when a name of 1 to 256 bytes runs to the first
+       equals sign and 64 hex digits follow, into that name and their
+       value
+   * - ``attest-name-digest-long``
+     - ``attest_parse_name_digest()``
+     - Lengths 321 and 322: any 8 bytes, then letters to an equals sign
+       and any 64 bytes
+     - The rule of ``attest-name-digest`` at the name's limit of 256
+       bytes
+   * - ``vouch-payload``
+     - ``keys_vouch_payload()``, ``keys_verify_vouch()`` and
+       ``keys_verify_signature()`` of :src:`util/keys.c`, the signature
+       check a stub that takes the signed bytes from their signer alone
+     - Certificates of 0 to 2 bytes, a set of two members, every
+       allocation allowed to fail
+     - What ``shirudo-build keys vouch`` signs is the prefix, its NUL and
+       the certificate; the vouch admits that certificate under the
+       member that signed it, and no other certificate of its length or
+       longer; without memory nothing is written
+   * - ``tpm-reader``
+     - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
+       to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
+     - Every reader state over an input of any size
+     - Every read stays inside what is left, and what is left still ends
+       at the input's end; a sized field lies inside the input and its
+       bound; a name is at most 34 bytes
+   * - ``tpm-signature``
+     - ``tpm_ecdsa_signature_parse()``
+     - Every input
+     - Accepts exactly ECDSA over SHA-256 with 32-byte r and s, in 72
+       bytes, and returns those bytes
+   * - ``tpm-attest``
+     - ``tpm_attest_parse()``
+     - Every input; takes about 27 minutes
+     - Starts with ``TPM_GENERATED``; names fit 34 bytes; extra data of
+       at most 64 bytes inside the input; a quote spans the input with a
+       24-bit PCR mask; an NV certification ends with its data, at most
+       2048 bytes; every field the bytes at its place: the type, the
+       signer's and the index's names, the clock, the counts, the
+       firmware, the PCRs a quote selects, the digest it signs and the
+       offset certified
+   * - ``tpm-signer``
+     - ``tpm_attest_signer()``, ``tpm_attest_verify()``
+     - Every signer of up to 34 bytes and key name; attestations of up
+       to 16 bytes and signatures of up to 72; SHA-256 recording its
+       input and ECDSA as any verdict
+     - The signer is the key exactly when it is ``0x000b`` and the
+       SHA-256 of the endorsement hierarchy's handle and the key's name;
+       a signature passes only on the digest of the whole attestation,
+       an unparseable one is ``-EBADMSG`` and checks nothing, a rejection
+       ``-EKEYREJECTED``
+   * - ``tpm-public``
+     - ``tpm_public_parse()``, ``tpm_ecc_public_parse()``
+     - Every input
+     - Accepts only the key shapes shirudo uses, P-256 or RSA-2048 with a
+       256-byte modulus, each spanning exactly the input
+   * - ``tpm-digest``
+     - The policy, name and cpHash digests of :src:`util/tpm_wire.c`,
+       the register's policy, ``tpm_writer_auth_hash()``
+     - Names of any length, every PCR mask, up to 24 PCR values, SHA-256
+       as any result
+     - Each reads only whole inputs and writes only its output; an object
+       name has a public area of 4 bytes or more; a writer's
+       authorization takes a nonce of 1 to 64 bytes
+   * - ``tpm-kdf``
+     - ``tpm_kdfa()``, ``tpm_kdfe()``, ``tpm_credential_protect()``
+     - Labels up to 66 bytes, outputs up to 64, any context
+     - Reads and writes only what it is given; an oversized context or
+       party is refused
+   * - ``attest-fields``
+     - ``record_word()``
+     - Up to 16 characters
+     - Passes exactly ``[a-z_]``
+   * - ``attest-replay-model``
+     - ``on_record()``
+     - Eventlogs of 1 to 3 records: an init of any reset count, the load
+       of a BPF upatch, the unload of a Java one, a tree operation or
+       another type, each with or without a record word, a digest, fields
+       that decode and a valid name; hex decoding and event digests as
+       stubs, the record types and their tags as copies
+     - Refuses exactly where ``step`` of ``Shirudo.AttestReplay`` does and
+       keeps the records of the last init, their digests, which are
+       derived, ``inits_epoch`` and the last init's reset count and digest
+       as it does; a record without a digest is refused
+   * - ``attest-pcr``
+     - ``on_pcr()`` of the evidence parser
+     - Every index and 64-byte value text
+     - Stores only PCRs 0 to 23, the value its 64 hex digits spell under
+       its index, and marks exactly that one; the other PCRs stay as they
+       were; a refusal marks nothing
+   * - ``chain-events``
+     - ``chain_upatch_tag()``, ``chain_upatch_event()``,
+       ``chain_key_event()``, ``chain_tree_event()``, ``chain_fold()``,
+       ``chain_history_step()``, ``chain_init_event()`` of an empty set
+     - Names of 0 to 8 and 255 to 257 bytes; every payload, digest,
+       sequence number, register and history root
+     - SHA-256 is given exactly the bytes of the Lean model
+       ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
+       name cut at 256 bytes and the sequence number most significant byte
+       first; the event, or the next history root, is the digest, or zeros
+       with the error; a BPF or Java load or unload takes the model's tag
+   * - ``measured-fold-model``
+     - ``measured_event()``, ``measured_holds()``
+     - Every sequence of up to six init, load and unload records over two
+       names and two payloads
+     - The set holds a name with a payload exactly as the Lean model
+       ``Shirudo.UpatchLoad`` folds the records, and never with the empty
+       payload of a missing xattr
+   * - ``eventlog-records``
+     - ``log_records()``
+     - Logs of 0 to 32 bytes
+     - Refuses exactly a log with a NUL; keeps whole lines unchanged up
+       to the last newline, cutting only a torn last line
+
+Config activation and system inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
+   * - ``config-image``
+     - ``config_image_read_header()``
+     - Hash files of 0, 511, 512 and 4096 bytes
+     - Accepts exactly the version 1 SHA-256 layout with 4096-byte blocks,
+       a 32-byte salt and 1 to 2^28 data blocks; the hash tree's size
+       by dm-verity's own formula; nothing changed on refusal
+   * - ``config-auth``
+     - ``set_owner_auth()``
+     - Values of 0 to 16 bytes, any earlier value
+     - A passphrase as it stands, ``hex:`` digits as the bytes they spell;
+       a refusal keeps the value before
+   * - ``config-auth-long``
+     - ``set_owner_auth()``
+     - Passphrases of 255 to 258 bytes, any 8 bytes and then letters,
+       any earlier value
+     - A passphrase of up to 256 bytes as it stands; a longer one
+       refused, the value before kept
+   * - ``config-hosts``
+     - ``tls_classical_hosts_valid()``, ``dns_name_valid()``
+     - Values and names of 0 to 7 bytes
+     - A list exactly when empty or names apart by single commas; a name
+       exactly when labels of 1 to 63 letters, digits and hyphens apart
+       by single dots, none starting or ending with a hyphen, at most 253
+       bytes in all, not every label a number, decimal or ``0x`` and hex
+   * - ``config-update-follows``
+     - ``event_follows()`` and ``same_event()`` of :src:`util/config_update.c`
+     - Every record ``record_decode()`` accepts, and the zeroed one before
+       the first line
+     - ``event_follows()`` accepts exactly what ``Follows`` of
+       ``Shirudo.ConfigActivation`` does and refuses with ``EUCLEAN``;
+       ``same_event()`` is the equality of TPM boot, the reset count,
+       sequence, PCR, kind, initial value and root
+   * - ``config-evidence-event``
+     - ``on_event()``, ``append_event()`` of :src:`util/config_attest.c`
+     - Every event the JSON parser can hand over, into a history of 0, 1,
+       15, 16, 128, 4095 and 4096 events, allocations allowed to fail
+     - Joins exactly when whole, with a positive sequence, a boot or
+       update kind and a root of 64 hex digits, below 4096 events, as the
+       values given; a refusal keeps the history as it was; room for
+       more than 4096 events is never asked for
+   * - ``config-evidence-parse``
+     - ``config_evidence_parse()``, ``config_evidence_clear()``
+     - Every value, or none, under each key of a config history of 0 to 2
+       events, cut or malformed at any point; ``json_parse()`` a model of
+       its contract, SHA-256 as any result
+     - Takes exactly a history with every key, schema 1, a PCR from 0 to
+       15 but 9 and 11 or the config NvPCR's index, 32-bit counts, 64 hex
+       digits of initial value and one boot event then updates in
+       sequence, as said, and names one out of order with
+       ``EKEYREJECTED``; a refusal and evidence without a history return
+       nothing, with nothing left allocated
+   * - ``config-evidence-roundtrip``
+     - ``config_evidence_emit()``, ``emit_hash()`` into
+       ``config_evidence_parse()``
+     - Every view of 0 to 2 events; the JSON writer a model that records
+       each member under its key, ``json_parse()`` one that hands them to
+       the schema
+     - The parser returns every field the writer was given, exactly for a
+       view that replays; a sequence past a ``__s64`` is refused with
+       ``EOVERFLOW``; a view without a history writes nothing
+   * - ``config-evidence-verify``
+     - ``replay()``, ``config_evidence_verify()``,
+       ``config_measure_event()``
+     - Every view of 0 to 3 events, without events or past 4096 of them,
+       every quote mask, TPM boot, PCR value, certified NvPCR value or
+       none, and expectation; SHA-256 as any digest or failure
+     - Passes exactly when the register is a PCR from 0 to 15 but 9 and 11
+       that is quoted, or the config NvPCR, certified and with a history
+       that starts at the digest of 64 zero bytes, and is the expected
+       one, the reset count the quote's, the events one boot event then
+       updates in sequence, the quoted or certified value the initial one
+       extended by each event's digest in order, and the last root the
+       expected one; a digest hashes the tag, the kind and the root; a
+       root without its PCR is refused
+   * - ``config-evidence-collect``
+     - ``config_evidence_collect()``, ``collect_event()``
+     - Every journal of 0 to 2 records and every active selection, the
+       journal's reader a stub that may fail; SHA-256 as any result
+     - Exports exactly the records of the selection's reset count, in order,
+       when they are on its PCR from its initial value, one boot event
+       then updates in sequence, and end at the selection; a refusal
+       returns nothing, with nothing left allocated
+   * - ``image-bootstrap``
+     - ``bootstrap_parse()`` with ``read_text_line()``
+     - One settings line of 0 to 8 bytes, failed reads and allocations,
+       and an initially empty state with the root flag and runtime
+       presence varied. These lines cannot contain a complete setting.
+     - A short line cannot add a certificate or set a PCR; the runtime
+       and root presence flags stay unchanged
+   * - ``image-bootstrap-certificates``
+     - ``bootstrap_add_certificate()``
+     - Every earlier key count through capacity, each of the runtime's
+       ``key-A`` to ``key-Q`` there or not, and two fixed paths that
+       escape the runtime: one outside it, one through ``..``
+     - Only a distinct runtime path joins a non-full set; duplicates,
+       those two paths and overflow leave the count unchanged; earlier
+       paths keep their order
+   * - ``image-path``
+     - ``image_path_valid()``
+     - Up to 8 bytes
+     - An accepted path is absolute, not ``/``, with no ``..`` component
+       and no empty one but the last; every absolute path of plain
+       components is accepted
+   * - ``dm-names``
+     - ``dm_name_ok()``, ``dm_device()``
+     - Up to 7 bytes; names of 127 and 128 bytes, any 7 and then
+       letters
+     - A name exactly when 1 to 127 of ``[A-Za-z0-9._-]``, not ``.`` or
+       ``..``; a device as decimal major and minor
+   * - ``kernel-notes``
+     - ``kernel_build_id_from_notes()``
+     - Notes of 0 to 24, 28, 32, 36 and 40 bytes; of 80 and 84 bytes
+       with any first note header and name and fixed bytes after them
+     - Reads nothing past the notes; a build ID of 1 to 64 bytes, in 2 to
+       128 lowercase hex digits, that is the first GNU build ID note's,
+       or empty, none from a section whose one note is another, and none
+       from a first GNU build ID of more than 64 bytes
+   * - ``kernel-release``
+     - ``kernel_release_prefix_matches()``
+     - Releases and prefixes up to 8 bytes
+     - Matches exactly where the prefix ends with the release or before a
+       ``.`` or ``-``
+   * - ``sysinfo-image``
+     - ``os_release_unquote()``, ``os_release_value()``,
+       ``cmdline_image_root()``
+     - Values and texts of 0 to 6 bytes; values of 255, 256 and 257
+       bytes; command lines of a word, ``usrhash=`` and ``roothash=``,
+       each there or not, with hashes of any 63, 64 or 65 bytes but
+       blanks
+     - A value taken exactly when one or more printable bytes remain
+       after one pair of quotes and the escapes of double quotes, at
+       most 255 of them; of a key's lines the last; the root
+       ``roothash=`` names, else ``usrhash=``, in lowercase when it is
+       64 hex digits, else none
+   * - ``xdp-attrs``
+     - ``attr_find()``, ``attr_string()``, ``attr_number()``,
+       ``xdp_device_parse()`` of :src:`util/xdp.c`
+     - Netlink replies of 0 to 12, 16, 20, 24, 28, 32 and 40 bytes
+     - An attribute exactly in a run of whole attributes that names its
+       type at most once, found where it lies; a string NUL-terminated
+       within its room; a number only of its exact size; a device with
+       an index, a name, terminated strings, and the bus and device of a
+       devlink port
+   * - ``kconfig-line``
+     - ``kconfig_line()`` of :src:`util/kconfig.c`
+     - Lines of 0 to 2, 10 and 21 to 23 bytes of any value, which reach
+       an option set, one not set and every refusal
+     - Nothing read or written outside the line; a name that is
+       ``CONFIG_`` and more, in the line; a value in the line, or the
+       ``n`` of an option not set; a comment sets an option only as one
+       that is not set
+
+Upatch format, metadata, and writers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
    * - ``upatch-header``
      - ``parse_header()``, ``validate_bounds()`` of the ``.upatch``
        reader
@@ -808,83 +1243,24 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
        below 4 GiB; a refusal leaves nothing written and nothing allocated
-   * - ``vouch-payload``
-     - ``keys_vouch_payload()``, ``keys_verify_vouch()`` and
-       ``keys_verify_signature()`` of :src:`util/keys.c`, the signature
-       check a stub that takes the signed bytes from their signer alone
-     - Certificates of 0 to 2 bytes, a set of two members, every
-       allocation allowed to fail
-     - What ``shirudo-build keys vouch`` signs is the prefix, its NUL and
-       the certificate; the vouch admits that certificate under the
-       member that signed it, and no other certificate of its length or
-       longer; without memory nothing is written
-   * - ``json-string``
-     - ``parse_string()`` of :src:`util/json.c`
-     - Lengths 0 to 6, every room up to one byte more
-     - Accepts exactly the ECMA-404 strings without ``\u0000``, a lone
-       surrogate or bytes that are not UTF-8, decoded as a reference
-       decoder does; ``-ENOSPC`` exactly when the value does not fit;
-       nothing written past its room
-   * - ``json-escape``
-     - ``\u`` escapes and surrogate pairs
-     - Every pair of code units
-     - A pair is its 4-byte UTF-8, a code unit its own; ``\u0000`` and
-       a lone surrogate refused
-   * - ``json-field``
-     - ``parse_value()`` into an integer, string or boolean field
-     - Values of 0 to 6 bytes
-     - An integer field takes exactly an ECMA-404 integer at its value; a
-       string fits its room; a boolean takes ``true`` or ``false``;
-       ``null`` gives no value
-   * - ``json-string-model``
-     - ``parse_string()``
-     - Lengths 0 to 6, every buffer up to 7 bytes or none, a
-       ``JSON_MAX_STRING_BYTES`` of 3
-     - The result, end and bytes of the Lean model ``Shirudo.JsonString``
-   * - ``json-escape-model``
-     - ``parse_string()``
-     - Every pair of ``\u`` escapes in either case, every buffer up to 8
-       bytes or none
-     - The result, end and bytes of the Lean model ``Shirudo.JsonString``,
-       surrogate pairs, ``\u0000`` and lone surrogates included
-   * - ``json-walk``
-     - ``json_walk()``
-     - Every document of up to 2 bytes, depth 2
-     - Agrees with an independent ECMA-404 recognizer; containers in
-       pairs, numbers whole with their integer flag
-   * - ``json-limits``
-     - The bounds of ``json_walk()`` and ``json_parse()``
-     - Fixed documents at small bounds
-     - Past the size or depth limit ``-E2BIG`` before any read; a
-       callback's error ends the walk; a declared key named twice,
-       null or not, refused
-   * - ``json-emit-string``
-     - ``put_string_n()`` of the JSON writer, strict and lossy
-     - Strings of 0 to 4 bytes
-     - Refuses exactly a NUL or bytes that are not UTF-8; writes one
-       ECMA-404 string that decodes back to the input, or with U+FFFD in
-       place of each NUL and stray byte
-   * - ``json-roundtrip``
-     - The writer and ``parse_string()``
-     - Strings of 0 to 4 bytes
-     - Every string the strict writer takes reads back whole
-   * - ``json-emit-string-model``
-     - ``put_string_n()``, strict
-     - Lengths 0 to 4
-     - Refuses exactly where the Lean model ``Shirudo.JsonString`` does,
-       and otherwise writes the same bytes
-   * - ``json-emit-buffer``
-     - ``put()``, ``grow()``
-     - Texts of 0 to 4 bytes, every room and limit, allocations allowed
-       to fail
-     - Grows only up to its limit; fails exactly when the text does not
-       fit, keeping the longest prefix that does, terminated
-   * - ``json-emit-nest``
-     - Every container and key writer, ``json_kv_u64()`` and
-       ``json_u64_value()`` among them
-     - Every sequence of up to 4 calls, every depth
-     - Valid JSON by a byte-level recognizer; a comma only after a
-       member; ``-E2BIG`` past the deepest level
+   * - ``serializer-chunk``
+     - ``serial_chunk_validate()``
+     - Every chunk
+     - Accepted exactly as the chunk asked for, by index, count, page and
+       cursors, of this invocation and format, naming no more bytes than
+       a chunk carries; ``-EINVAL`` without a chunk or for invocation 0
+
+CLI, status, logging, and telemetry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 26 18 34
+
+   * - Proof
+     - Code
+     - Inputs
+     - Properties
    * - ``keepalive-emit``
      - ``keepalive_emit()``
      - Three fixed bodies, without a tree, with a tree and nothing else
@@ -930,234 +1306,12 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
      - A delay is at most 30 seconds, the value itself when shorter; a
        header line read only within itself, its value copied only when
        it fits
-   * - ``tpm-reader``
-     - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
-       to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
-     - Every reader state over an input of any size
-     - Every read stays inside what is left, and what is left still ends
-       at the input's end; a sized field lies inside the input and its
-       bound; a name is at most 34 bytes
-   * - ``tpm-signature``
-     - ``tpm_ecdsa_signature_parse()``
-     - Every input
-     - Accepts exactly ECDSA over SHA-256 with 32-byte r and s, in 72
-       bytes, and returns those bytes
-   * - ``tpm-attest``
-     - ``tpm_attest_parse()``
-     - Every input; takes about 27 minutes
-     - Starts with ``TPM_GENERATED``; names fit 34 bytes; extra data of
-       at most 64 bytes inside the input; a quote spans the input with a
-       24-bit PCR mask; an NV certification ends with its data, at most
-       2048 bytes; every field the bytes at its place: the type, the
-       signer's and the index's names, the clock, the counts, the
-       firmware, the PCRs a quote selects, the digest it signs and the
-       offset certified
-   * - ``tpm-signer``
-     - ``tpm_attest_signer()``, ``tpm_attest_verify()``
-     - Every signer of up to 34 bytes and key name; attestations of up
-       to 16 bytes and signatures of up to 72; SHA-256 recording its
-       input and ECDSA as any verdict
-     - The signer is the key exactly when it is ``0x000b`` and the
-       SHA-256 of the endorsement hierarchy's handle and the key's name;
-       a signature passes only on the digest of the whole attestation,
-       an unparseable one is ``-EBADMSG`` and checks nothing, a rejection
-       ``-EKEYREJECTED``
-   * - ``tpm-public``
-     - ``tpm_public_parse()``, ``tpm_ecc_public_parse()``
-     - Every input
-     - Accepts only the key shapes shirudo uses, P-256 or RSA-2048 with a
-       256-byte modulus, each spanning exactly the input
-   * - ``tpm-digest``
-     - The policy, name and cpHash digests of :src:`util/tpm_wire.c`,
-       the register's policy, ``tpm_writer_auth_hash()``
-     - Names of any length, every PCR mask, up to 24 PCR values, SHA-256
-       as any result
-     - Each reads only whole inputs and writes only its output; an object
-       name has a public area of 4 bytes or more; a writer's
-       authorization takes a nonce of 1 to 64 bytes
-   * - ``tpm-kdf``
-     - ``tpm_kdfa()``, ``tpm_kdfe()``, ``tpm_credential_protect()``
-     - Labels up to 66 bytes, outputs up to 64, any context
-     - Reads and writes only what it is given; an oversized context or
-       party is refused
-   * - ``attest-fields``
-     - ``record_word()``
-     - Up to 16 characters
-     - Passes exactly ``[a-z_]``
-   * - ``attest-replay-model``
-     - ``on_record()``
-     - Eventlogs of 1 to 3 records: an init of any reset count, the load
-       of a BPF upatch, the unload of a Java one, a tree operation or
-       another type, each with or without a record word, a digest, fields
-       that decode and a valid name; hex decoding and event digests as
-       stubs, the record types and their tags as copies
-     - Refuses exactly where ``step`` of ``Shirudo.AttestReplay`` does and
-       keeps the records of the last init, their digests, which are
-       derived, ``inits_epoch`` and the last init's reset count and digest
-       as it does; a record without a digest is refused
-   * - ``attest-pcr``
-     - ``on_pcr()`` of the evidence parser
-     - Every index and 64-byte value text
-     - Stores only PCRs 0 to 23, the value its 64 hex digits spell under
-       its index, and marks exactly that one; the other PCRs stay as they
-       were; a refusal marks nothing
-   * - ``chain-events``
-     - ``chain_upatch_tag()``, ``chain_upatch_event()``,
-       ``chain_key_event()``, ``chain_tree_event()``, ``chain_fold()``,
-       ``chain_history_step()``, ``chain_init_event()`` of an empty set
-     - Names of 0 to 8 and 255 to 257 bytes; every payload, digest,
-       sequence number, register and history root
-     - SHA-256 is given exactly the bytes of the Lean model
-       ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
-       name cut at 256 bytes and the sequence number most significant byte
-       first; the event, or the next history root, is the digest, or zeros
-       with the error; a BPF or Java load or unload takes the model's tag
-   * - ``measured-fold-model``
-     - ``measured_event()``, ``measured_holds()``
-     - Every sequence of up to six init, load and unload records over two
-       names and two payloads
-     - The set holds a name with a payload exactly as the Lean model
-       ``Shirudo.UpatchLoad`` folds the records, and never with the empty
-       payload of a missing xattr
-   * - ``eventlog-records``
-     - ``log_records()``
-     - Logs of 0 to 32 bytes
-     - Refuses exactly a log with a NUL; keeps whole lines unchanged up
-       to the last newline, cutting only a torn last line
-   * - ``config-image``
-     - ``config_image_read_header()``
-     - Hash files of 0, 511, 512 and 4096 bytes
-     - Accepts exactly the version 1 SHA-256 layout with 4096-byte blocks,
-       a 32-byte salt and 1 to 2^28 data blocks; the hash tree's size
-       by dm-verity's own formula; nothing changed on refusal
-   * - ``config-auth``
-     - ``set_owner_auth()``
-     - Values of 0 to 16 bytes, any earlier value
-     - A passphrase as it stands, ``hex:`` digits as the bytes they spell;
-       a refusal keeps the value before
-   * - ``config-auth-long``
-     - ``set_owner_auth()``
-     - Passphrases of 255 to 258 bytes, any 8 bytes and then letters,
-       any earlier value
-     - A passphrase of up to 256 bytes as it stands; a longer one
-       refused, the value before kept
-   * - ``config-hosts``
-     - ``tls_classical_hosts_valid()``, ``dns_name_valid()``
-     - Values and names of 0 to 7 bytes
-     - A list exactly when empty or names apart by single commas; a name
-       exactly when labels of 1 to 63 letters, digits and hyphens apart
-       by single dots, none starting or ending with a hyphen, at most 253
-       bytes in all, not every label a number, decimal or ``0x`` and hex
-   * - ``config-update-follows``
-     - ``event_follows()`` and ``same_event()`` of :src:`util/config_update.c`
-     - Every record ``record_decode()`` accepts, and the zeroed one before
-       the first line
-     - ``event_follows()`` accepts exactly what ``Follows`` of
-       ``Shirudo.ConfigActivation`` does and refuses with ``EUCLEAN``;
-       ``same_event()`` is the equality of TPM boot, the reset count,
-       sequence, PCR, kind, initial value and root
-   * - ``config-evidence-event``
-     - ``on_event()``, ``append_event()`` of :src:`util/config_attest.c`
-     - Every event the JSON parser can hand over, into a history of 0, 1,
-       15, 16, 128, 4095 and 4096 events, allocations allowed to fail
-     - Joins exactly when whole, with a positive sequence, a boot or
-       update kind and a root of 64 hex digits, below 4096 events, as the
-       values given; a refusal keeps the history as it was; room for
-       more than 4096 events is never asked for
-   * - ``config-evidence-parse``
-     - ``config_evidence_parse()``, ``config_evidence_clear()``
-     - Every value, or none, under each key of a config history of 0 to 2
-       events, cut or malformed at any point; ``json_parse()`` a model of
-       its contract, SHA-256 as any result
-     - Takes exactly a history with every key, schema 1, a PCR from 0 to
-       15 but 9 and 11 or the config NvPCR's index, 32-bit counts, 64 hex
-       digits of initial value and one boot event then updates in
-       sequence, as said, and names one out of order with
-       ``EKEYREJECTED``; a refusal and evidence without a history return
-       nothing, with nothing left allocated
-   * - ``config-evidence-roundtrip``
-     - ``config_evidence_emit()``, ``emit_hash()`` into
-       ``config_evidence_parse()``
-     - Every view of 0 to 2 events; the JSON writer a model that records
-       each member under its key, ``json_parse()`` one that hands them to
-       the schema
-     - The parser returns every field the writer was given, exactly for a
-       view that replays; a sequence past a ``__s64`` is refused with
-       ``EOVERFLOW``; a view without a history writes nothing
-   * - ``config-evidence-verify``
-     - ``replay()``, ``config_evidence_verify()``,
-       ``config_measure_event()``
-     - Every view of 0 to 3 events, without events or past 4096 of them,
-       every quote mask, TPM boot, PCR value, certified NvPCR value or
-       none, and expectation; SHA-256 as any digest or failure
-     - Passes exactly when the register is a PCR from 0 to 15 but 9 and 11
-       that is quoted, or the config NvPCR, certified and with a history
-       that starts at the digest of 64 zero bytes, and is the expected
-       one, the reset count the quote's, the events one boot event then
-       updates in sequence, the quoted or certified value the initial one
-       extended by each event's digest in order, and the last root the
-       expected one; a digest hashes the tag, the kind and the root; a
-       root without its PCR is refused
-   * - ``config-evidence-collect``
-     - ``config_evidence_collect()``, ``collect_event()``
-     - Every journal of 0 to 2 records and every active selection, the
-       journal's reader a stub that may fail; SHA-256 as any result
-     - Exports exactly the records of the selection's reset count, in order,
-       when they are on its PCR from its initial value, one boot event
-       then updates in sequence, and end at the selection; a refusal
-       returns nothing, with nothing left allocated
-   * - ``image-bootstrap``
-     - ``bootstrap_parse()`` with ``read_text_line()``
-     - One settings line of 0 to 8 bytes, failed reads and allocations,
-       and an initially empty state with the root flag and runtime
-       presence varied. These lines cannot contain a complete setting.
-     - A short line cannot add a certificate or set a PCR; the runtime
-       and root presence flags stay unchanged
-   * - ``image-bootstrap-certificates``
-     - ``bootstrap_add_certificate()``
-     - Every earlier key count through capacity, each of the runtime's
-       ``key-A`` to ``key-Q`` there or not, and two fixed paths that
-       escape the runtime: one outside it, one through ``..``
-     - Only a distinct runtime path joins a non-full set; duplicates,
-       those two paths and overflow leave the count unchanged; earlier
-       paths keep their order
-   * - ``image-path``
-     - ``image_path_valid()``
-     - Up to 8 bytes
-     - An accepted path is absolute, not ``/``, with no ``..`` component
-       and no empty one but the last; every absolute path of plain
-       components is accepted
-   * - ``dm-names``
-     - ``dm_name_ok()``, ``dm_device()``
-     - Up to 7 bytes; names of 127 and 128 bytes, any 7 and then
-       letters
-     - A name exactly when 1 to 127 of ``[A-Za-z0-9._-]``, not ``.`` or
-       ``..``; a device as decimal major and minor
-   * - ``kernel-notes``
-     - ``kernel_build_id_from_notes()``
-     - Notes of 0 to 24, 28, 32, 36 and 40 bytes; of 80 and 84 bytes
-       with any first note header and name and fixed bytes after them
-     - Reads nothing past the notes; a build ID of 1 to 64 bytes, in 2 to
-       128 lowercase hex digits, that is the first GNU build ID note's,
-       or empty, none from a section whose one note is another, and none
-       from a first GNU build ID of more than 64 bytes
-   * - ``kernel-release``
-     - ``kernel_release_prefix_matches()``
-     - Releases and prefixes up to 8 bytes
-     - Matches exactly where the prefix ends with the release or before a
-       ``.`` or ``-``
    * - ``log-escape``
      - ``escape()`` of :src:`util/log.c`
      - Messages of 0 to 5 bytes, every buffer size
      - Terminated printable ASCII, every backslash a ``\\`` or three octal
        digits, decoding to the message or to a prefix cut between
        characters
-   * - ``serializer-chunk``
-     - ``serial_chunk_validate()``
-     - Every chunk
-     - Accepted exactly as the chunk asked for, by index, count, page and
-       cursors, of this invocation and format, naming no more bytes than
-       a chunk carries; ``-EINVAL`` without a chunk or for invocation 0
    * - ``similar-distance``
      - ``edit_distance()``
      - Two strings of 0 to 3 bytes each, caps 1 to 3
@@ -1231,35 +1385,6 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
        first highest, the last byte padded with zeros. Each condition's
        pair at the place of its type name, from the first of that type,
        ``00`` for a missing one or an unknown status, none past seven
-   * - ``sysinfo-image``
-     - ``os_release_unquote()``, ``os_release_value()``,
-       ``cmdline_image_root()``
-     - Values and texts of 0 to 6 bytes; values of 255, 256 and 257
-       bytes; command lines of a word, ``usrhash=`` and ``roothash=``,
-       each there or not, with hashes of any 63, 64 or 65 bytes but
-       blanks
-     - A value taken exactly when one or more printable bytes remain
-       after one pair of quotes and the escapes of double quotes, at
-       most 255 of them; of a key's lines the last; the root
-       ``roothash=`` names, else ``usrhash=``, in lowercase when it is
-       64 hex digits, else none
-   * - ``xdp-attrs``
-     - ``attr_find()``, ``attr_string()``, ``attr_number()``,
-       ``xdp_device_parse()`` of :src:`util/xdp.c`
-     - Netlink replies of 0 to 12, 16, 20, 24, 28, 32 and 40 bytes
-     - An attribute exactly in a run of whole attributes that names its
-       type at most once, found where it lies; a string NUL-terminated
-       within its room; a number only of its exact size; a device with
-       an index, a name, terminated strings, and the bus and device of a
-       devlink port
-   * - ``kconfig-line``
-     - ``kconfig_line()`` of :src:`util/kconfig.c`
-     - Lines of 0 to 2, 10 and 21 to 23 bytes of any value, which reach
-       an option set, one not set and every refusal
-     - Nothing read or written outside the line; a name that is
-       ``CONFIG_`` and more, in the line; a value in the line, or the
-       ``n`` of an option not set; a comment sets an option only as one
-       that is not set
 
 Lean 4 proofs
 -------------
