@@ -831,6 +831,23 @@ Attestation, event logs, and TPM
        endorsement key type ``rsa`` or ``ecc-p384``, as the result
        names it; the key's name is 34 bytes for the first and 50 for
        the second, the blob exactly 68 and 84, and the seed 1 to 256
+   * - ``enroll-instance-id``
+     - ``enroll_instance_id()``
+     - Every DMI board asset tag of 0 to 21 bytes
+     - Taken exactly when it is ``i-`` and 8 to 17 lowercase hex digits,
+       with or without one newline behind; what is taken is that text,
+       terminated
+   * - ``enroll-replies``
+     - ``enroll_challenge_parse()``, ``enroll_result_parse()``
+     - Every length of reply and every outcome of ``json_parse()``, each
+       member any string that fits its room; ``attest_challenge_parse()``
+       and the emitter that hands it the challenge as any verdict
+     - A reply past its limit is refused; a challenge is taken only with
+       every member present and a session token of 1 to 1024 characters
+       of ``[A-Za-z0-9_-]``; a result only as enrolled with its key and
+       node named and no reason, or as refused with one of the four
+       reasons; a node's name holds no control byte; a refusal leaves
+       nothing of the reply in the result
    * - ``tpm-reader``
      - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
        to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
@@ -2118,6 +2135,13 @@ challenge's file on the target, or ``attest_challenge_make()`` and
 ``cert_describes()``, which read a target's evidence to make one.
 The config NvPCR certification check, ``verify_config_nvpcr()``, has no
 proof.
+
+Of :src:`util/enroll.c` the proofs cover ``enroll_instance_id()`` and the
+two parsers of a service's replies. ``enroll_request_emit()`` and
+``enroll_answer_emit()`` write through the emitter the ``json-`` proofs
+cover and have none, and neither have ``enroll_marker_emit()`` and
+``enroll_marker_parse()``, which write and read a file of the target's
+own sealed state; the ``enroll`` unit cases read what all four write.
 
 Of the other files the proofs read in part, these functions have no
 proof: ``dns_name_valid()`` of :src:`util/string.c` at its limits of a
