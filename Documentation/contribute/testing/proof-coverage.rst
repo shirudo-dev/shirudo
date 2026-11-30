@@ -2086,6 +2086,14 @@ entries, whose proof runs past 40 minutes; and of :src:`util/xdp.c` the loop of
 ``nl_exchange()`` over a reply's messages, the requests ``attr_put()``
 builds and the device class and selection that ``xdp_device_class()``,
 ``veth_peer()`` and ``xdp_device_selected()`` decide.
+Nor have the loaders of a trusted set in :src:`util/keys.c`,
+``load_set()`` and ``load_set_at()`` with ``scan_trusted()``,
+``scan_trusted_at()``, ``admit_vouched()``, ``select_der()``,
+``set_holds()`` and ``set_add()``, which decide the certificates a
+target trusts, nor ``keys_set_digest()`` and ``keys_anchor_digest()``:
+the proofs of that file cover the vouch alone. ``read_root()`` of
+:src:`util/config_image.c`, which takes the root of a config image from
+the 64 lowercase hex digits of its root file, has none either.
 Logic of the files without a proof that sits between their calls and
 could be proven, as neither a proof nor a fuzz target reads it:
 ``split_describe()`` and the match of ``keyring_holds_exactly()`` in
