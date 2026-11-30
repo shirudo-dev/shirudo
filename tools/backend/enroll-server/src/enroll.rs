@@ -1,0 +1,810 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! The two exchanges of an enrollment: a request answered with a
+//! credential challenge, and the answer to that challenge, verified and
+//! recorded.
+//!
+//! Everything a node sends is an unauthenticated claim. What authorizes
+//! an enrollment is an endorsement key an authority vouches for, the
+//! EC2 API or a CA with the inventory, and a credential only that TPM
+//! can recover. A false claim gets a challenge nobody can answer.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
+use tracing::{error, info, warn};
+use zeroize::Zeroizing;
+
+use crate::cache::Cache;
+use crate::clickhouse::{Binding, ClickHouse, Outcome, Record};
+use crate::ec2::{Ec2, Ec2Error, Instance};
+use crate::policy::{Aws, NodeIdFrom, Policy, Tpm};
+use crate::proto::{
+    self, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult, Provider,
+    RESULT_SCHEMA, Reason,
+};
+use crate::shirudo::{RunError, Shirudo, credential_line, report_of};
+use crate::token::{Session, TokenError, TokenKey};
+use crate::{hex, tpm};
+
+/// How long a decision about an instance is reused, refusals too.
+const INSTANCE_TTL: Duration = Duration::from_secs(300);
+/// Instances remembered at once. Anyone can name an instance.
+const INSTANCES_MAX: usize = 65536;
+/// Endorsement keys remembered. Only authorized instances get here.
+const EKS_MAX: usize = 262144;
+
+/// Seconds since the epoch. The tests move it.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+pub fn system_clock() -> Clock {
+    Arc::new(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    })
+}
+
+/// What the service decided about an instance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AwsVerdict {
+    Allowed {
+        region: String,
+        account: String,
+        image_id: String,
+    },
+    /// Why, for the log. The node only learns `policy`.
+    Refused(&'static str),
+}
+
+/// An HTTP status and a body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub json: bool,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// A reply without a document: 400, 429, 5xx. The node acts on the
+    /// status alone.
+    pub fn plain(status: u16, text: &str) -> Reply {
+        Reply {
+            status,
+            json: false,
+            body: format!("{text}\n").into_bytes(),
+        }
+    }
+
+    fn document<T: Serialize>(status: u16, document: &T) -> Reply {
+        match serde_json::to_vec(document) {
+            Ok(body) => Reply {
+                status,
+                json: true,
+                body,
+            },
+            Err(_) => Reply::plain(500, "internal error"),
+        }
+    }
+
+    fn refused(reason: Reason, ak_name: &str, node_id: &str) -> Reply {
+        let status = match reason {
+            Reason::Policy | Reason::Verify => 403,
+            Reason::Rebound => 409,
+            Reason::Expired => 410,
+        };
+        Reply::document(
+            status,
+            &EnrollResult {
+                schema: RESULT_SCHEMA,
+                status: "refused",
+                ak_name,
+                node_id,
+                reason: Some(reason),
+            },
+        )
+    }
+
+    fn busy() -> Reply {
+        Reply::plain(429, "too many requests")
+    }
+
+    fn unavailable() -> Reply {
+        Reply::plain(503, "try again later")
+    }
+}
+
+/// An endorsement key that passed its provider's authorization, and
+/// what the node is enrolled as.
+struct Grant {
+    provider: Provider,
+    subject: String,
+    region: String,
+    ek_kind: String,
+    ek_public: String,
+    ek_name: String,
+    /// The certificate to chain to the policy's bundle, on `tpm`.
+    ek_certificate: Option<String>,
+    node_id: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct KeyName<'a> {
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+struct KeyPublic<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    public: &'a str,
+    name: &'a str,
+}
+
+/// The fields attest_challenge_make() reads from its --evidence file.
+#[derive(Serialize)]
+struct ChallengeInput<'a> {
+    ak: KeyName<'a>,
+    ek: KeyPublic<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ek_certificate: Option<&'a str>,
+}
+
+pub struct Service {
+    policy: Policy,
+    key: TokenKey,
+    shirudo: Shirudo,
+    ec2: Option<Arc<dyn Ec2>>,
+    clickhouse: ClickHouse,
+    clock: Clock,
+    instances: Cache<AwsVerdict>,
+    eks: Cache<tpm::Ek>,
+}
+
+impl Service {
+    /// `ec2` is None when the policy has no `aws` provider.
+    pub fn new(
+        policy: Policy,
+        key: TokenKey,
+        shirudo: Shirudo,
+        ec2: Option<Arc<dyn Ec2>>,
+        clickhouse: ClickHouse,
+        clock: Clock,
+    ) -> Service {
+        Service {
+            policy,
+            key,
+            shirudo,
+            ec2,
+            clickhouse,
+            clock,
+            instances: Cache::new(Some(INSTANCE_TTL), INSTANCES_MAX),
+            eks: Cache::new(None, EKS_MAX),
+        }
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// Commands started so far.
+    pub fn commands_run(&self) -> u64 {
+        self.shirudo.runs()
+    }
+
+    /// POST /v1/enroll.
+    pub async fn enroll(&self, body: &[u8]) -> Reply {
+        let request = match proto::parse_request(body) {
+            Ok(request) => request,
+            Err(why) => {
+                info!(why, "malformed request");
+                return Reply::plain(400, "malformed request");
+            }
+        };
+        let ak_name = request.ak_name;
+        let grant = match request.claim {
+            Claim::Aws { instance_id } => match (&self.policy.aws, &self.ec2) {
+                (Some(aws), Some(ec2)) => {
+                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name)
+                        .await
+                }
+                _ => Err(self.refuse_policy(
+                    &ak_name,
+                    &instance_id,
+                    "the aws provider is not configured",
+                )),
+            },
+            Claim::Tpm { ek, ek_certificate } => match &self.policy.tpm {
+                Some(tpm) => self.authorize_tpm(tpm, ek, ek_certificate, &ak_name),
+                None => Err(self.refuse_policy(
+                    &ak_name,
+                    &ek.name,
+                    "the tpm provider is not configured",
+                )),
+            },
+        };
+        match grant {
+            Ok(grant) => self.challenge(&ak_name, grant).await,
+            Err(reply) => reply,
+        }
+    }
+
+    fn refuse_policy(&self, ak_name: &str, subject: &str, why: &str) -> Reply {
+        info!(subject, ak_name, why, "refused by policy");
+        Reply::refused(Reason::Policy, ak_name, "")
+    }
+
+    /// Holds an instance against the policy.
+    fn judge(aws: &Aws, region: &str, instance: &Instance) -> AwsVerdict {
+        if instance.state != "running" {
+            return AwsVerdict::Refused("the instance is not running");
+        }
+        if !aws.accounts.contains(&instance.owner_id) {
+            return AwsVerdict::Refused("the instance is of another account");
+        }
+        if let Some(images) = &aws.image_ids
+            && !images.contains(&instance.image_id)
+        {
+            return AwsVerdict::Refused("the instance runs another image");
+        }
+        for (key, value) in &aws.require_tags {
+            if !instance.tags.iter().any(|(k, v)| k == key && v == value) {
+                return AwsVerdict::Refused("the instance lacks a required tag");
+            }
+        }
+        AwsVerdict::Allowed {
+            region: region.to_string(),
+            account: instance.owner_id.clone(),
+            image_id: instance.image_id.clone(),
+        }
+    }
+
+    async fn authorize_aws(
+        &self,
+        aws: &Aws,
+        ec2: &dyn Ec2,
+        instance_id: &str,
+        ak_name: &str,
+    ) -> Result<Grant, Reply> {
+        let now = Instant::now();
+        let verdict = match self.instances.get(instance_id, now) {
+            Some(verdict) => verdict,
+            None => {
+                let mut verdict = AwsVerdict::Refused("no region of the policy knows the instance");
+                for region in &aws.regions {
+                    match ec2.describe_instances(region, instance_id).await {
+                        Ok(Some(instance)) => {
+                            verdict = Self::judge(aws, region, &instance);
+                            break;
+                        }
+                        Ok(None) => {}
+                        // Not a decision, so not cached: the node
+                        // tries again and so does the service.
+                        Err(Ec2Error::Unavailable(why)) | Err(Ec2Error::Refused(why)) => {
+                            warn!(instance_id, region, why, "DescribeInstances failed");
+                            return Err(Reply::unavailable());
+                        }
+                    }
+                }
+                self.instances.insert(instance_id, verdict.clone(), now);
+                verdict
+            }
+        };
+        let region = match verdict {
+            AwsVerdict::Allowed { region, .. } => region,
+            AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
+        };
+
+        let ek = match self.eks.get(instance_id, now) {
+            Some(ek) => ek,
+            None => {
+                let value = match ec2.get_instance_tpm_ek_pub(&region, instance_id).await {
+                    Ok(value) => value,
+                    Err(Ec2Error::Unavailable(why)) => {
+                        warn!(instance_id, region, why, "GetInstanceTpmEkPub failed");
+                        return Err(Reply::unavailable());
+                    }
+                    Err(Ec2Error::Refused(why)) => {
+                        warn!(
+                            instance_id,
+                            region, why, "EC2 has no endorsement key for the instance"
+                        );
+                        return Err(Reply::refused(Reason::Policy, ak_name, ""));
+                    }
+                };
+                // A key the service cannot challenge is not cached, so
+                // a later answer from EC2 is read afresh.
+                let ek = match tpm::aws_ek(&value) {
+                    Ok(ek) => ek,
+                    Err(why) => {
+                        warn!(
+                            instance_id,
+                            region,
+                            ?why,
+                            "EC2 returned an endorsement key the service does not accept"
+                        );
+                        return Err(Reply::refused(Reason::Policy, ak_name, ""));
+                    }
+                };
+                self.eks.insert(instance_id, ek.clone(), now);
+                ek
+            }
+        };
+        let node_id = match aws.node_id {
+            NodeIdFrom::InstanceId => instance_id.to_string(),
+        };
+        Ok(Grant {
+            provider: Provider::Aws,
+            subject: instance_id.to_string(),
+            region,
+            ek_kind: "rsa".into(),
+            ek_public: ek.public_hex,
+            ek_name: ek.name,
+            ek_certificate: None,
+            node_id,
+            source: aws.source.clone(),
+        })
+    }
+
+    fn authorize_tpm(
+        &self,
+        tpm: &Tpm,
+        ek: EkClaim,
+        ek_certificate: String,
+        ak_name: &str,
+    ) -> Result<Grant, Reply> {
+        if !tpm::name_matches(&ek.public, &ek.name) {
+            return Err(self.refuse_policy(
+                ak_name,
+                &ek.name,
+                "ek.name is not the name of ek.public",
+            ));
+        }
+        // A genuine TPM is not enough. It has to be one of ours.
+        let Some(node_id) = tpm.node_of(&ek.name) else {
+            return Err(self.refuse_policy(
+                ak_name,
+                &ek.name,
+                "the endorsement key is not in the inventory",
+            ));
+        };
+        Ok(Grant {
+            provider: Provider::Tpm,
+            subject: ek.name.clone(),
+            region: String::new(),
+            ek_kind: ek.kind,
+            ek_public: ek.public,
+            ek_name: ek.name,
+            ek_certificate: Some(ek_certificate),
+            node_id: node_id.to_string(),
+            source: tpm.source.clone(),
+        })
+    }
+
+    /// Makes the credential challenge for a granted key and seals the
+    /// session.
+    async fn challenge(&self, ak_name: &str, grant: Grant) -> Reply {
+        let Some(slot) = self.shirudo.try_slot() else {
+            return Reply::busy();
+        };
+        let dir = match Shirudo::scratch() {
+            Ok(dir) => dir,
+            Err(e) => {
+                error!(error = %e, "cannot make a scratch directory");
+                return Reply::unavailable();
+            }
+        };
+        let input = ChallengeInput {
+            ak: KeyName { name: ak_name },
+            ek: KeyPublic {
+                kind: &grant.ek_kind,
+                public: &grant.ek_public,
+                name: &grant.ek_name,
+            },
+            ek_certificate: grant.ek_certificate.as_deref(),
+        };
+        let written = match serde_json::to_vec(&input) {
+            Ok(bytes) => tokio::fs::write(dir.path().join("keys.json"), bytes).await,
+            Err(e) => Err(e.into()),
+        };
+        if let Err(e) = written {
+            error!(error = %e, "cannot write the challenge input");
+            return Reply::unavailable();
+        }
+        // Relative paths: the command runs in the scratch directory.
+        let mut args = vec![
+            "attest",
+            "challenge",
+            "--evidence",
+            "keys.json",
+            "--ak-name",
+            ak_name,
+        ];
+        match grant.provider {
+            // EC2 vouched for this name. The challenge is for no other.
+            Provider::Aws => args.extend(["--ek-name", &grant.ek_name]),
+            // The bundle vouches. No --ek-name here: with it, attest
+            // challenge would accept a key without a certificate.
+            Provider::Tpm => match &self.policy.tpm {
+                Some(tpm) => args.extend(["--ek-ca", &tpm.ek_ca]),
+                None => return Reply::unavailable(),
+            },
+        }
+        args.extend(["--output", "challenge.json"]);
+        let output = match self.shirudo.run(&slot, dir.path(), &args).await {
+            Ok(output) => output,
+            Err(e) => return self.command_failed("challenge", e),
+        };
+        match output.status {
+            Some(0) => {}
+            // attest challenge said no: the key is not an endorsement
+            // key, or its certificate does not chain to the bundle.
+            Some(1) | Some(2) => {
+                return self.refuse_policy(
+                    ak_name,
+                    &grant.subject,
+                    "attest challenge refused the endorsement key",
+                );
+            }
+            status => {
+                error!(?status, "attest challenge ended unexpectedly");
+                return Reply::unavailable();
+            }
+        }
+        let Some(credential) = credential_line(&output.stdout) else {
+            error!("attest challenge printed no credential");
+            return Reply::unavailable();
+        };
+        drop(output);
+        let document = match tokio::fs::read(dir.path().join("challenge.json")).await {
+            Ok(bytes) if bytes.len() <= CHALLENGE_MAX => String::from_utf8(bytes).ok(),
+            _ => None,
+        };
+        let Some(document) = document
+            .filter(|text| text.trim_start().starts_with('{'))
+            .and_then(|text| RawValue::from_string(text.trim().to_string()).ok())
+        else {
+            error!("attest challenge wrote no challenge document");
+            return Reply::unavailable();
+        };
+        drop(slot);
+
+        let mut nonce = [0u8; 32];
+        if aws_lc_rs::rand::fill(&mut nonce).is_err() {
+            error!("no random bytes for a nonce");
+            return Reply::unavailable();
+        }
+        let nonce = hex::encode(&nonce);
+        let session = Session {
+            provider: grant.provider,
+            subject: grant.subject,
+            region: grant.region,
+            ak_name: ak_name.to_string(),
+            ek_name: grant.ek_name,
+            node_id: grant.node_id,
+            source: grant.source,
+            nonce: nonce.clone(),
+            credential,
+            expires: (self.clock)().saturating_add(self.policy.challenge_ttl_s),
+        };
+        let token = match self.key.seal(&session) {
+            Ok(token) => token,
+            Err(e) => {
+                error!(error = ?e, "cannot seal a session token");
+                return Reply::unavailable();
+            }
+        };
+        // Never the credential, never the token.
+        info!(
+            nonce,
+            subject = session.subject,
+            ak_name,
+            "challenge issued"
+        );
+        Reply::document(
+            200,
+            &Challenge {
+                schema: CHALLENGE_SCHEMA,
+                nonce: &nonce,
+                session: &token,
+                challenge: &document,
+            },
+        )
+    }
+
+    fn command_failed(&self, what: &str, e: RunError) -> Reply {
+        match e {
+            RunError::Timeout => error!(what, "the shirudo command timed out"),
+            RunError::Io(e) => error!(what, error = %e, "cannot run the shirudo command"),
+        }
+        Reply::unavailable()
+    }
+
+    /// POST /v1/enroll/answer.
+    pub async fn answer(&self, body: &[u8]) -> Reply {
+        let answer = match proto::parse_answer(body) {
+            Ok(answer) => answer,
+            Err(why) => {
+                info!(why, "malformed answer");
+                return Reply::plain(400, "malformed answer");
+            }
+        };
+        let session = match self.key.open(&answer.session, (self.clock)()) {
+            Ok(session) => session,
+            Err(e) => {
+                // Changed, sealed before a restart, or too old. The
+                // node starts over either way.
+                let why = if e == TokenError::Expired {
+                    "expired"
+                } else {
+                    "unreadable"
+                };
+                info!(why, "session token refused");
+                return Reply::refused(Reason::Expired, "", "");
+            }
+        };
+        let (ak_name, node_id) = (session.ak_name.as_str(), session.node_id.as_str());
+
+        // Junk never reaches the command.
+        let seen = proto::peek_evidence(answer.evidence);
+        if seen.nonce != session.nonce || seen.ak_name != session.ak_name {
+            info!(
+                nonce = session.nonce,
+                ak_name, "the evidence is not for this session"
+            );
+            return Reply::refused(Reason::Verify, ak_name, node_id);
+        }
+
+        let Some(slot) = self.shirudo.try_slot() else {
+            return Reply::busy();
+        };
+        let dir = match Shirudo::scratch() {
+            Ok(dir) => dir,
+            Err(e) => {
+                error!(error = %e, "cannot make a scratch directory");
+                return Reply::unavailable();
+            }
+        };
+        if let Err(e) = tokio::fs::write(dir.path().join("evidence.json"), answer.evidence).await {
+            error!(error = %e, "cannot write the evidence");
+            return Reply::unavailable();
+        }
+        let mut args: Vec<&str> = vec![
+            "attest",
+            "verify",
+            "--evidence",
+            "evidence.json",
+            "--nonce",
+            &session.nonce,
+            "--ak-name",
+            ak_name,
+            "--ek-name",
+            &session.ek_name,
+            "--expect-credential",
+            session.credential.as_str(),
+        ];
+        let pins = self
+            .policy
+            .expect
+            .as_ref()
+            .map(|e| e.verify_args())
+            .unwrap_or_default();
+        args.extend(pins.iter().map(String::as_str));
+        let output = match self.shirudo.run(&slot, dir.path(), &args).await {
+            Ok(output) => output,
+            Err(e) => return self.command_failed("verify", e),
+        };
+        drop(slot);
+        drop(dir);
+        let report = report_of(&output.stdout);
+
+        let (account, image_id) = match self.instances.peek(&session.subject) {
+            Some(AwsVerdict::Allowed {
+                account, image_id, ..
+            }) if session.provider == Provider::Aws => (account, image_id),
+            _ => Default::default(),
+        };
+        // What every record of this answer says, whatever the verdict.
+        let base = Record {
+            provider: session.provider.as_str(),
+            ak_name: session.ak_name.clone(),
+            ek_name: session.ek_name.clone(),
+            node_id: session.node_id.clone(),
+            source: session.source.clone(),
+            subject: session.subject.clone(),
+            account,
+            region: session.region.clone(),
+            image_id,
+            boot_id: seen.boot_id,
+            report,
+            ..Record::default()
+        };
+        let refusal = |reason: Reason| Record {
+            verdict: "refused",
+            reason: reason.as_str(),
+            answer_sha256: hex::encode(&Sha256::digest(answer.evidence.as_bytes())),
+            ..base.clone()
+        };
+
+        match output.status {
+            Some(0) => {}
+            // 1 is verdict: fail. 2 is a document attest verify cannot
+            // read as evidence, which only the node can have caused:
+            // the service builds every argument from checked values.
+            Some(1) | Some(2) => {
+                info!(
+                    nonce = session.nonce,
+                    ak_name, "the evidence did not verify"
+                );
+                // Nothing is used up: the node may answer again.
+                if let Err(e) = self.clickhouse.record(&refusal(Reason::Verify)).await {
+                    warn!(ak_name, error = %e, "cannot record a verify refusal");
+                }
+                return Reply::refused(Reason::Verify, ak_name, node_id);
+            }
+            status => {
+                error!(?status, "attest verify ended unexpectedly");
+                return Reply::unavailable();
+            }
+        }
+
+        let binding = Binding {
+            ak_name: session.ak_name.clone(),
+            ek_name: session.ek_name.clone(),
+            node_id: session.node_id.clone(),
+            source: session.source.clone(),
+        };
+        // --ek-name pinned the evidence's endorsement key to the one
+        // that was vouched for, so its public area and certificate are
+        // that key's.
+        let enrolled = Record {
+            verdict: "enrolled",
+            ek_public: seen.ek_public,
+            ek_certificate: seen.ek_certificate,
+            nonce: session.nonce.clone(),
+            credential: Zeroizing::new(session.credential.to_string()),
+            answer: answer.evidence.to_string(),
+            ..base.clone()
+        };
+        match self
+            .clickhouse
+            .enroll(&binding, &enrolled, &refusal(Reason::Rebound))
+            .await
+        {
+            Ok(Outcome::New) => {
+                info!(
+                    nonce = session.nonce,
+                    subject = session.subject,
+                    ak_name,
+                    node_id,
+                    "enrolled"
+                );
+            }
+            Ok(Outcome::Repeat) => {
+                info!(
+                    nonce = session.nonce,
+                    subject = session.subject,
+                    ak_name,
+                    node_id,
+                    "already enrolled"
+                );
+            }
+            Ok(Outcome::Rebound) => {
+                warn!(
+                    subject = session.subject,
+                    ak_name, node_id, "the key is bound otherwise"
+                );
+                return Reply::refused(Reason::Rebound, ak_name, node_id);
+            }
+            Err(e) => {
+                warn!(ak_name, error = %e, "cannot enroll the binding");
+                return Reply::unavailable();
+            }
+        }
+        Reply::document(
+            200,
+            &EnrollResult {
+                schema: RESULT_SCHEMA,
+                status: "enrolled",
+                ak_name,
+                node_id,
+                reason: None,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn aws() -> Aws {
+        Aws {
+            source: "aws:123456789012".into(),
+            accounts: vec!["123456789012".into()],
+            regions: vec!["eu-central-1".into()],
+            image_ids: Some(vec!["ami-0123456789abcdef0".into()]),
+            require_tags: BTreeMap::from([("shirudo:group".to_string(), "prod-eu".to_string())]),
+            node_id: NodeIdFrom::InstanceId,
+        }
+    }
+
+    fn instance() -> Instance {
+        Instance {
+            owner_id: "123456789012".into(),
+            state: "running".into(),
+            image_id: "ami-0123456789abcdef0".into(),
+            tags: vec![
+                ("Name".into(), "edge".into()),
+                ("shirudo:group".into(), "prod-eu".into()),
+            ],
+        }
+    }
+
+    #[test]
+    fn an_instance_is_held_against_every_rule() {
+        let allowed = Service::judge(&aws(), "eu-central-1", &instance());
+        assert_eq!(
+            allowed,
+            AwsVerdict::Allowed {
+                region: "eu-central-1".into(),
+                account: "123456789012".into(),
+                image_id: "ami-0123456789abcdef0".into(),
+            }
+        );
+        let refused = |change: fn(&mut Instance)| {
+            let mut other = instance();
+            change(&mut other);
+            matches!(
+                Service::judge(&aws(), "eu-central-1", &other),
+                AwsVerdict::Refused(_)
+            )
+        };
+        assert!(refused(|i| i.state = "stopped".into()));
+        assert!(refused(|i| i.state = String::new()));
+        assert!(refused(|i| i.owner_id = "999999999999".into()));
+        assert!(refused(|i| i.image_id = "ami-00000000".into()));
+        assert!(refused(|i| i.tags.pop().map(|_| ()).unwrap_or(())));
+        assert!(refused(|i| i.tags[1].1 = "prod-us".into()));
+        // A tag's key is matched whole, and so is its value.
+        assert!(refused(|i| i.tags[1].0 = "shirudo:group2".into()));
+    }
+
+    #[test]
+    fn rules_left_open_accept_anything() {
+        let open = Aws {
+            image_ids: None,
+            require_tags: BTreeMap::new(),
+            ..aws()
+        };
+        let other = Instance {
+            image_id: "ami-ffffffff".into(),
+            tags: Vec::new(),
+            ..instance()
+        };
+        assert!(matches!(
+            Service::judge(&open, "r", &other),
+            AwsVerdict::Allowed { .. }
+        ));
+    }
+
+    #[test]
+    fn refusals_map_to_their_status() {
+        assert_eq!(Reply::refused(Reason::Policy, "a", "").status, 403);
+        assert_eq!(Reply::refused(Reason::Verify, "a", "n").status, 403);
+        assert_eq!(Reply::refused(Reason::Rebound, "a", "n").status, 409);
+        let expired = Reply::refused(Reason::Expired, "", "");
+        assert_eq!(expired.status, 410);
+        assert_eq!(
+            String::from_utf8(expired.body).unwrap(),
+            r#"{"schema":"shirudo.enroll.result/1","status":"refused","ak_name":"","node_id":"","reason":"expired"}"#
+        );
+    }
+}

@@ -1,0 +1,293 @@
+..
+   SPDX-License-Identifier: BSD-2-Clause
+   Copyright (c) 2026 Authors of shirudo
+
+:page-type: How-to
+:audience: Operators
+
+Run the enrollment service
+==========================
+
+A node reads ``untrusted`` until the backend knows its attestation key
+lives in a TPM of yours. :doc:`/operate/run/attest` enrolls one node by
+hand and :doc:`enroll-put` loads a builder's records.
+:src:`tools/backend/enroll-server` is a service that nodes enroll with
+themselves: it decides whether a node's endorsement key belongs to one
+of your machines, sends a credential challenge for it, verifies the
+answer with ``shirudo attest verify`` and writes the binding to
+ClickHouse as ``enroll-put`` does.
+:doc:`/reference/formats/enroll` gives the messages.
+
+The service is an example, like the rest of the backend. It can enroll
+any key, as an operator running ``enroll-put`` can, so run it where you
+would run that job, and in the network of the nodes it serves.
+
+What authorizes a node
+----------------------
+
+A provider says where the endorsement key and the authorization come
+from. A policy configures one or both.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 44 44
+
+   * - Provider
+     - The endorsement key
+     - The authorization
+   * - ``aws``
+     - ``GetInstanceTpmEkPub`` returns the key of the instance the node
+       names. A NitroTPM has no endorsement certificate.
+     - ``DescribeInstances``: the instance is ``running``, in an account
+       and under an AMI the policy lists, with the tags it requires.
+   * - ``tpm``
+     - The node sends the key and its certificate, which must chain to
+       the issuers in ``tpm.ek_ca``.
+     - The key's name is in the policy's ``inventory``.
+
+On ``tpm`` the two checks do different jobs. The inventory says the
+machine is yours. The certificate guards against an inventory entry
+recorded from a key that is in no TPM, by an installer on a compromised
+machine for example. A genuine TPM that is not in the inventory is
+refused.
+
+Everything a node sends is a claim. The service encrypts the credential
+to the key the provider vouches for and binds it to the name of the
+attestation key the node claims, so only that TPM, with that
+attestation key in it, recovers the credential. A false claim gets a
+challenge nobody can answer.
+
+Build it
+--------
+
+The crate needs the Rust release ``rust-toolchain.toml`` names, CMake
+and a C compiler, which its TLS library builds with.
+
+.. code-block:: console
+
+   $ cd tools/backend/enroll-server
+   $ cargo build --release --locked
+
+The binary is ``target/release/enroll-server``. The host that runs it
+also needs the operator's ``shirudo`` binary, for ``attest challenge``
+and ``attest verify``.
+
+Write the policy
+----------------
+
+.. code-block:: json
+
+   {"challenge_ttl_s": 600,
+    "expect": null,
+    "limits": {"per_ip_burst": 10, "per_ip_per_minute": 10, "commands": 4},
+    "aws": {"source": "aws:123456789012",
+            "accounts": ["123456789012"],
+            "regions": ["eu-central-1"],
+            "image_ids": null,
+            "require_tags": {"shirudo:group": "prod-eu"},
+            "node_id": "instance-id"},
+    "tpm": {"source": "inventory:dc1",
+            "ek_ca": "/etc/enroll/ek-ca.pem",
+            "inventory": {"000b5df9...": "rack3-node07"}}}
+
+The service refuses a policy file with a key it does not know or a key
+given twice.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Key
+     - Value
+   * - ``challenge_ttl_s``
+     - How long a node has to answer a challenge, 1 to 3600 seconds.
+       Default 600.
+   * - ``expect``
+     - ``null``, or pins that ``attest verify`` holds every answer to:
+       ``pcrs`` and ``bind_pcrs`` (PCR number to value),
+       ``config_root``, ``config_pcr``, ``config_nvpcr``,
+       ``require_initrd``, ``strict_anchor`` and
+       ``allow_runtime_events``, each the ``attest verify`` option of
+       that name (:doc:`/reference/cli/attest`). With pins, a node
+       enrolls only from a boot state you expect.
+   * - ``limits.per_ip_burst``, ``limits.per_ip_per_minute``
+     - Requests one source address may make at once, and how many it
+       regains each minute. Default 10 and 10. An IPv6 address counts by
+       its /64.
+   * - ``limits.commands``
+     - ``shirudo`` commands that may run at once. Default 4.
+   * - ``aws.source``, ``tpm.source``
+     - What vouched, as ``shirudo.enrollments`` records it: 1 to 128
+       bytes with no control character.
+   * - ``aws.accounts``
+     - The account the service's role sees. An instance of another
+       account is refused. The service assumes no role in other
+       accounts.
+   * - ``aws.regions``
+     - The regions to look an instance up in, in order.
+   * - ``aws.image_ids``
+     - The AMIs an instance may run, or ``null`` for any.
+   * - ``aws.require_tags``
+     - Tags an instance must carry, each with this value.
+   * - ``aws.node_id``
+     - ``instance-id``: the node is named after its instance.
+   * - ``tpm.ek_ca``
+     - Absolute path of the PEM bundle of issuers an endorsement
+       certificate must chain to.
+   * - ``tpm.inventory``
+     - Endorsement key name to node ID, for each machine that is yours.
+       Take the names from your records of the machines, never from a
+       node's request.
+
+On ``aws``, whoever can launch an instance in the account under an
+allowed AMI and give it the required tags can enroll it. Restrict
+``ec2:RunInstances`` and ``ec2:CreateTags`` to match, and set ``expect``
+where the AMI alone does not say what the node booted.
+
+Give it a certificate
+---------------------
+
+Nodes trust the service through a certificate authority of your own,
+whose certificate you put in the config image and name with
+``enroll.ca_file`` (:doc:`/reference/configuration`). Renewing the
+service's certificate under the same authority touches no node.
+Replacing the authority takes a new config image.
+
+The service speaks TLS 1.3 only and offers the key exchange groups
+``X25519MLKEM768`` and ``SecP256r1MLKEM768`` only, which is what a
+target accepts.
+
+TLS keeps a node's answer private, which carries its eventlog, its
+firmware and systemd measurement logs and its config history, and it
+keeps a node from being told ``enrolled`` by someone else. It does not
+protect the binding: that rests on the credential.
+
+Run it
+------
+
+.. code-block:: console
+
+   $ SHIRUDO=/usr/bin/shirudo CLICKHOUSE_USER=enroll \
+       CLICKHOUSE_KEY_FILE=/run/credentials/clickhouse.key \
+       enroll-server --listen=10.0.0.5:8443 \
+       --cert=/etc/enroll/server.pem --key=/etc/enroll/server.key \
+       --policy=/etc/enroll/policy.json --clickhouse=http://127.0.0.1:8123
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Variable
+     - Purpose
+   * - ``SHIRUDO``
+     - The operator's ``shirudo`` binary. Default: ``shirudo`` on the
+       path.
+   * - ``CLICKHOUSE_USER``
+     - The ClickHouse user, when the server wants one.
+   * - ``CLICKHOUSE_KEY_FILE``
+     - A file that holds that user's key.
+   * - ``CLICKHOUSE_CA_FILE``
+     - PEM roots for an ``https`` ClickHouse URL. Default: the system's.
+
+AWS credentials come from the SDK's usual chain: the instance role, the
+environment, a profile.
+
+A unit for it, with the key file as a systemd credential:
+
+.. code-block:: ini
+
+   [Service]
+   DynamicUser=yes
+   ProtectSystem=strict
+   LoadCredential=clickhouse.key:/etc/enroll/clickhouse.key
+   Environment=SHIRUDO=/usr/bin/shirudo CLICKHOUSE_USER=enroll
+   Environment=CLICKHOUSE_KEY_FILE=%d/clickhouse.key
+   ExecStart=/usr/local/bin/enroll-server --listen=10.0.0.5:8443 \
+       --cert=/etc/enroll/server.pem --key=/etc/enroll/server.key \
+       --policy=/etc/enroll/policy.json --clickhouse=http://127.0.0.1:8123
+
+The service exits with status 0 on ``SIGTERM``, 1 when a file cannot be
+read or parsed or it cannot start, and 2 for wrong usage. It reads the
+policy once, at start: restart it after a change.
+
+Least privilege
+~~~~~~~~~~~~~~~
+
+- IAM, for ``aws``: ``ec2:DescribeInstances`` and
+  ``ec2:GetInstanceTpmEkPub``.
+- ClickHouse: ``SELECT`` on ``shirudo.enrollments``, and ``INSERT`` on
+  ``shirudo.enrollments``, ``shirudo.nodes`` and
+  ``shirudo.enrollment_records``.
+
+What it keeps and what it does not
+----------------------------------
+
+The service keeps no table of challenges. It seals the credential and
+what it decided about a request into the session token, under a key it
+draws at start and holds only in memory, and the node sends the token
+back with its answer.
+
+- A restart makes outstanding tokens unreadable. A node between its two
+  requests gets status 410 and starts over.
+- A node can send an answer again until its token expires. The service
+  verifies it again, finds the same binding and writes nothing.
+- One instance only: a second one cannot open the first one's tokens.
+
+Each answer it verifies leaves a row in ``shirudo.enrollment_records``
+(:doc:`tables/reference`). An enrolled row holds the whole answer, so
+you can check a binding again without the service:
+
+.. code-block:: console
+
+   operator$ shirudo attest verify --evidence=answer.json --nonce=<nonce> \
+       --ak-name=<ak-name> --ek-name=<ek-name> --expect-credential=<credential>
+
+with ``answer``, ``nonce``, ``ak_name``, ``ek_name`` and ``credential``
+from the row. A refused row holds the report and the digest of the
+answer and leaves after 30 days.
+
+When a load fails between the record and the binding, the node's next
+attempt finishes the binding and writes a second enrolled row for the
+key. Both verify.
+
+Read its log
+------------
+
+The service logs one line per decision to standard error: a challenge
+issued, with its nonce, subject and attestation key, a refusal with why,
+an enrollment. It never logs a credential or a session token.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Line
+     - What to do
+   * - ``refused by policy``
+     - Read ``why``: the instance or the endorsement key is not one the
+       policy allows. A refused instance stays refused for 5 minutes,
+       so one that enrolls before it is ``running`` or tagged waits
+       that long.
+   * - ``the evidence did not verify``
+     - Read the row's ``report`` in ``shirudo.enrollment_records`` for
+       the check that failed.
+   * - ``the key is bound otherwise``
+     - The attestation key is enrolled with another endorsement key or
+       node ID, and the node gets ``rebound``. A key is bound once:
+       compare the row in ``shirudo.enrollments`` with the policy and
+       decide which of the two is wrong. To give an enrolled node
+       another name, rename it (:doc:`maintain`) and leave its node ID
+       in the policy as it was.
+   * - ``DescribeInstances failed``, ``cannot enroll the binding``
+     - AWS or ClickHouse did not answer. The node gets status 503 and
+       tries again.
+
+Limits
+------
+
+- Trust only rises. The service revokes nothing.
+- Anyone who can reach the service can claim any instance or endorsement
+  key. Each claim for an instance or key the policy allows costs one
+  ``shirudo attest challenge`` run, within ``limits``.
+- The ``aws`` provider has not been run against EC2 by the tests of the
+  tree, which use a stand-in for the EC2 API.

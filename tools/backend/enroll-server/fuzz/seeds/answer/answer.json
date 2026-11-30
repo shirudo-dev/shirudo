@@ -1,0 +1,1 @@
+{"schema":"shirudo.enroll.answer/1","session":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","evidence":{"schema":1,"kind":"shirudo-attestation","boot_id":"0f0e","nonce":"00","ak":{"public":"00","name":"000b"},"ek":{"type":"rsa","public":"0001000b","name":"000b"},"credential":{"value":"00"},"ek_certificate":"QUJD"}}

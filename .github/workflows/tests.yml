@@ -229,7 +229,7 @@ jobs:
           key: ${{ steps.images.outputs.cache-primary-key }}
 
   backend:
-    name: Backend SQL tests
+    name: Backend tests
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
 
@@ -237,7 +237,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run the SQL tests in a ClickHouse container
+      - name: Install the Rust toolchain of the enrollment service
+        run: .github/scripts/install-rust.sh fuzz
+
+      - name: Check the enrollment service and run the SQL tests in a ClickHouse container
         run: make -C tools/backend tests
 
   xtop:

@@ -36,6 +36,7 @@ R=$W/good
 repo "$R"
 put "$R/good.c" '// SPDX-License-Identifier: BSD-2-Clause' 'int x;'
 put "$R/good.h" '/* SPDX-License-Identifier: BSD-2-Clause */' 'int x;'
+put "$R/good.rs" '// SPDX-License-Identifier: BSD-2-Clause' 'fn main() {}'
 put "$R/good.sh" '#!/bin/sh' '# SPDX-License-Identifier: BSD-2-Clause'
 put "$R/lib.sh" '# SPDX-License-Identifier: BSD-2-Clause'
 put "$R/tool" '#!/bin/bash' '# SPDX-License-Identifier: BSD-2-Clause'
@@ -72,13 +73,14 @@ put "$R/testing/coccinelle/bpf_map_use_after_delete.cocci" \
 
 test_expect_success 'a tree of well-tagged files passes' '
 	check "$R" &&
-	grep -q "SPDX: 21 files checked" "$W/out"
+	grep -q "SPDX: 22 files checked" "$W/out"
 '
 
 B=$W/bad
 repo "$B"
 put "$B/style.c" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/style.h" '// SPDX-License-Identifier: BSD-2-Clause'
+put "$B/style.rs" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/late.sh" '#!/bin/sh' '#' '# SPDX-License-Identifier: BSD-2-Clause'
 put "$B/none.py" 'import os'
 put "$B/tool" '#!/bin/bash' 'echo'
@@ -109,11 +111,12 @@ put "$B/notag.toml" 'name = "x"'
 
 test_expect_success 'a tree of badly tagged files fails' '
 	! check "$B" &&
-	grep -q "^19 SPDX problems" "$W/err"
+	grep -q "^20 SPDX problems" "$W/err"
 '
 
 test_expect_success 'the form of the tag follows the file type' '
 	grep -q "^style.c: the tag of a c file reads .// SPDX-License-Identifier: BSD-2-Clause., found: /\* SPDX" "$W/err" &&
+	grep -q "^style.rs: the tag of a c file reads .// SPDX-License-Identifier: BSD-2-Clause., found: /\* SPDX" "$W/err" &&
 	grep -q "^style.h: the tag of a h file reads ./\* SPDX-License-Identifier: BSD-2-Clause \*/., found: // SPDX" "$W/err" &&
 	grep -q "^indent.rst: the tag of a rst file reads .   SPDX-License-Identifier: BSD-2-Clause., found: SPDX" "$W/err" &&
 	grep -q "^Style.lean: the tag of a lua file reads .-- SPDX-License-Identifier: BSD-2-Clause., found: # SPDX" "$W/err"

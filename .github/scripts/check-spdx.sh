@@ -88,11 +88,12 @@ check_vendor() {
 }
 
 # The comment form of the tag by file type, the kernel's rules with --
-# for Lua and Lean, .. for reStructuredText and % for TeX. Any other file
-# needs a tag only when it starts with a shebang.
+# for Lua and Lean, .. for reStructuredText and % for TeX. Rust takes the
+# // of a C source. Any other file needs a tag only when it starts with a
+# shebang.
 kind_of() {
 	case "$1" in
-	*.c|*.cocci) echo c ;;
+	*.c|*.cocci|*.rs) echo c ;;
 	*.h) echo h ;;
 	*.lua|*.lean) echo lua ;;
 	*.rst) echo rst ;;

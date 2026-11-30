@@ -75,7 +75,9 @@ make proofs-cbmc CHANGED=$range                      # the proofs that read
 make proofs-lean4                                    # what the series changed
 make -C testing functional/<family>                  # each family it touches
 make -C testing backend                              # after a change to
-                                                     # tools/backend
+                                                     # tools/backend; checks
+                                                     # enroll-server where
+                                                     # cargo is found
 make -C tools/xtop tests                             # after one to tools/xtop;
                                                      # not in make tests
 ```

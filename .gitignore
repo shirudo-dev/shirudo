@@ -109,3 +109,9 @@ __pycache__/
 /testing/proofs/lean4/.lake/
 # Final runtime is linked separately from the bootstrap target.
 /shirudo-runtime
+
+# The enrollment service's cargo build output, its fuzz crate's too
+/tools/backend/enroll-server/target/
+/tools/backend/enroll-server/fuzz/target/
+/tools/backend/enroll-server/fuzz/corpus/
+/tools/backend/enroll-server/fuzz/artifacts/

@@ -1,0 +1,78 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# .github/scripts/check-enroll-server.sh -- check the enrollment service,
+# the Rust crate of tools/backend/enroll-server: its formatting, clippy
+# with every warning an error, its unit and integration tests, and the
+# licences, sources and advisories of its dependencies with cargo deny.
+# Then it runs each fuzz target for a short time, as the C fuzz targets
+# get a short run, when cargo fuzz and a nightly toolchain are there.
+# The build is --locked: a dependency moves only with Cargo.lock.
+#
+#   .github/scripts/check-enroll-server.sh
+#
+#   FUZZ_SECONDS  how long each fuzz target runs. Default: 10; 0 leaves
+#                 the fuzz runs out.
+#
+# Needs cargo with the toolchain rust-toolchain.toml pins, clippy and
+# rustfmt, a C compiler and cmake for aws-lc, and cargo-deny; in CI,
+# .github/scripts/install-rust.sh provides them. Outside CI a missing
+# cargo-deny or cargo-fuzz leaves its step out with a note. The tests
+# leave target/debug/enroll-server-binding behind, which the SQL test
+# tools/backend/test/enroll-server.sh runs.
+
+set -eu
+
+fuzz_seconds=${FUZZ_SECONDS:-10}
+work=
+
+die() {
+	printf 'check-enroll-server: %s\n' "$*" >&2
+	exit 1
+}
+
+cleanup() {
+	[ -z "$work" ] || rm -rf "$work"
+}
+
+cd "$(dirname "$0")/../../tools/backend/enroll-server"
+command -v cargo >/dev/null 2>&1 || {
+	printf 'check-enroll-server: cargo not found; run .github/scripts/install-rust.sh\n' >&2
+	exit 2
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+work=$(mktemp -d)
+
+cargo fmt --check || die 'cargo fmt --check found unformatted code; run cargo fmt'
+cargo clippy --all-targets --locked -- -D warnings || die 'clippy reports warnings'
+cargo test --locked || die 'the tests fail'
+
+if cargo deny --version >/dev/null 2>&1; then
+	cargo deny --locked check || die 'cargo deny refuses a dependency'
+elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+	printf 'check-enroll-server: cargo-deny not found; run .github/scripts/install-rust.sh\n' >&2
+	exit 2
+else
+	printf 'check-enroll-server: cargo-deny not found, dependencies not checked\n' >&2
+fi
+
+if [ "$fuzz_seconds" -eq 0 ]; then
+	:
+elif cargo +nightly fuzz --version >/dev/null 2>&1; then
+	for target in request answer policy; do
+		# New inputs go to the scratch corpus, never into the tree.
+		mkdir "$work/$target"
+		cargo +nightly fuzz run "$target" "$work/$target" \
+			"fuzz/seeds/$target" -- -max_total_time="$fuzz_seconds" \
+			-max_len=65536 >"$work/$target.log" 2>&1 || {
+			tail -n 40 "$work/$target.log" >&2
+			die "the fuzz target $target failed; its input is under fuzz/artifacts/$target"
+		}
+	done
+else
+	printf 'check-enroll-server: cargo-fuzz or the nightly toolchain not found, fuzz targets not run\n' >&2
+fi
+
+printf 'enroll-server: checks passed\n'

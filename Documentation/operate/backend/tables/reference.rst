@@ -11,9 +11,10 @@ Reference
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; enroll-put loads enrollments and
-raises trust in nodes; whoever verifies the answer to a credential
-challenge records the outcome in enrollment_records; the operator writes
-builds, manual fixes and settings.
+raises trust in nodes; enroll-server does the same for a node that
+enrolls itself and records each answer it verified in
+enrollment_records; the operator writes builds, manual fixes and
+settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
 
@@ -44,6 +45,14 @@ Views, functions and jobs
    Checks a builder's file of key bindings against enrollments, raises
    each key's trust in nodes to enrolled and names its node there, then
    records the new bindings in enrollments. A key is bound once.
+
+``enroll-server``
+   external service.
+
+   Verifies a node's answer to a credential challenge, records it in
+   enrollment_records, then raises the key's trust in nodes, names its
+   node there and records the binding in enrollments, as enroll-put
+   does for a builder's file.
 
 shirudo.nodes
 -------------
@@ -299,7 +308,7 @@ shirudo.enrollment_records
 
 .. clickhouse-table:: shirudo.enrollment_records
    :kind: ref
-   :written-by: the verifier of an answer to a credential challenge
+   :written-by: enroll-server
    :ttl: A refused row leaves 30 days after ``at``. An enrolled row is
       never removed.
    :row-size: ~100 KB for an enrolled row (estimate: the answer, with its
