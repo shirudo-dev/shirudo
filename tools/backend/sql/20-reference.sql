@@ -187,3 +187,38 @@ CREATE TABLE IF NOT EXISTS shirudo.enrollments
 )
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
+
+-- One row per answer to a credential challenge that was verified: what
+-- the verifier decided and what it decided on. An enrolled row keeps
+-- the whole answer with the nonce and the credential the challenge
+-- held, so that shirudo attest verify --ek-name --expect-credential
+-- repeats the check offline. A refused row keeps the report and the
+-- digest of the answer, and leaves after 30 days. subject is what the
+-- key was authorized as, an instance or an endorsement key; account,
+-- region and image_id are empty where the provider has none.
+CREATE TABLE IF NOT EXISTS shirudo.enrollment_records
+(
+    at DateTime64(3) DEFAULT now64(3),
+    verdict Enum8('refused' = 0, 'enrolled' = 1),
+    reason LowCardinality(String),
+    provider LowCardinality(String),
+    ak_name String,
+    ek_name String,
+    ek_public String,
+    ek_certificate String,
+    node_id String,
+    source String,
+    subject String,
+    account String,
+    region String,
+    image_id String,
+    boot_id String,
+    nonce String,
+    credential String,
+    report String,
+    answer String,
+    answer_sha256 String
+)
+ENGINE = MergeTree
+ORDER BY (ak_name, at)
+TTL toDateTime(at) + INTERVAL 30 DAY DELETE WHERE verdict = 'refused';

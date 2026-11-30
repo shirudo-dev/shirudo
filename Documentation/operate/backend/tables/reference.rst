@@ -11,8 +11,9 @@ Reference
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; enroll-put loads enrollments and
-raises trust in nodes; the operator writes builds, manual fixes and
-settings.
+raises trust in nodes; whoever verifies the answer to a credential
+challenge records the outcome in enrollment_records; the operator writes
+builds, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
 
@@ -292,3 +293,48 @@ shirudo.enrollments
    :node_id: The name the builder gave the node, empty when it gave none.
    :source: The builder, as the file named it.
    :put_at: When enroll-put loaded it.
+
+shirudo.enrollment_records
+--------------------------
+
+.. clickhouse-table:: shirudo.enrollment_records
+   :kind: ref
+   :written-by: the verifier of an answer to a credential challenge
+   :ttl: A refused row leaves 30 days after ``at``. An enrolled row is
+      never removed.
+   :row-size: ~100 KB for an enrolled row (estimate: the answer, with its
+      eventlog and firmware log, dominates); ~4 KB for a refused one.
+   :scale: One enrolled row per key, and the refused answers of the last
+      30 days.
+   :reference: 10,000 enrolled rows ≈ 1 GB
+   :bytes: 1e+09
+
+   The outcome of each answer to a credential challenge that was
+   verified, with what the verifier decided on. enrollments says that a
+   key is bound; the enrolled row here lets you check again why.
+
+   - Append-only: no row is replaced.
+   - To repeat the check of an enrolled row, write ``answer`` to a file
+     and run shirudo attest verify on it with ``--nonce``, ``--ak-name``,
+     ``--ek-name`` and ``--expect-credential`` from the row.
+   - ``credential`` is spent once the row exists: the challenge that held
+     it was answered.
+
+   :at: When the answer was verified.
+   :verdict: ``enrolled`` when the answer passed and the key was bound, ``refused`` otherwise.
+   :reason: Empty for an enrolled row; why a refused one was refused.
+   :provider: Where the endorsement key and the authorization came from.
+   :ak_name: The attestation key's name.
+   :ek_name: The name of the endorsement key the challenge was made for.
+   :ek_public: Its public area, in an enrolled row.
+   :ek_certificate: Its certificate, in an enrolled row whose provider has one.
+   :node_id: The name the node was authorized under.
+   :source: What vouched for the endorsement key, as enrollments records it.
+   :subject: What the key was authorized as: an instance or an endorsement key.
+   :account, region, image_id: The instance's, empty where the provider has none.
+   :boot_id: The boot the answer came from.
+   :nonce: The nonce of the answer, 64 hex digits, in an enrolled row.
+   :credential: The credential the challenge held, 64 hex digits, in an enrolled row.
+   :report: What attest verify printed.
+   :answer: The whole answer, in an enrolled row.
+   :answer_sha256: The SHA-256 of the answer, in a refused row.
