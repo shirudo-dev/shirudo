@@ -202,11 +202,14 @@ Publish and deliver the agent
         NAME                      LOADED  TYPE    KIND  PAYLOAD
         java-pqc-tls              yes     load    java  4fb08aa0493a0e74..
       target# cat /run/environment.d/shirudo.conf
-      JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/run/shirudo-java/java-pqc-tls.jar"
+      JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74.."
 
    The target verified the jar as it verifies a BPF upatch, sealed it as
    ``/run/shirudo-java/java-pqc-tls.jar`` and named it in
    ``JAVA_TOOL_OPTIONS`` for the user managers that start from here on.
+   The value after the jar is the agent's property, with the upatch's
+   payload digest, which the guide cuts short as ``upatch list`` does
+   (:ref:`java-agents-property`).
 
 Run the JVMs under the policy
 -----------------------------
@@ -216,7 +219,7 @@ Run the JVMs under the policy
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh client /workspace/shirudo/upatches/test/pqcTlsProbe.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       default any bc TLSv1.3 X25519MLKEM768
       default pinned bc TLSv1.3 X25519MLKEM768
       x25519 any refused
@@ -226,7 +229,7 @@ Run the JVMs under the policy
       tls12 any refused
       tls12 pinned refused
       target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh server /workspace/shirudo/upatches/test/pqcTlsServer.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       default server bc TLSv1.3 X25519MLKEM768
       x25519 server refused
       p384 server refused
@@ -244,7 +247,7 @@ Run the JVMs under the policy
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/guarded-jvm.sh /workspace/shirudo/upatches/test/pqcTlsProbe.jar | head -3
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
       java-pqc-tls: BCJSSE is the first TLS provider, to load at the first TLS use, mode strict, SSLContext rewritten with the Class-File API
 

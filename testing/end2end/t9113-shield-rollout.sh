@@ -123,6 +123,13 @@ sun_server() {
 	EOT
 }
 
+# The first line of $W/tls says that the JVM started with the agent of
+# java-pqc-tls, handed its property with the payload digest.
+picked_up() {
+	sed -n 1p "$W/tls" |
+		grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT=1:shirudo\.agent\.$PQC=[0-9a-f]\{64\}"
+}
+
 test_expect_success 'the node has followed no tree, and the registry holds no tree and no shield' '
 	on edge "[ ! -e $STATE/state.json ] && [ ! -e $STATE/outcomes ]" &&
 	on edge "[ ! -e $AGENT ] && [ ! -e $PQC_AGENT ]" &&
@@ -205,7 +212,7 @@ test_expect_success 'the node pulls the tree and installs the agent' '
 
 test_expect_success 'a JVM a user manager starts refuses the crafted input by the guard' '
 	jvm &&
-	grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$AGENT" "$W/jvm" &&
+	grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$AGENT=1:shirudo\.agent\.$SHIELD=[0-9a-f]\{64\}" "$W/jvm" &&
 	grep -qx "badDecoder: refused by the guard" "$W/jvm" &&
 	grep -qx "status 0" "$W/jvm"
 '
@@ -282,8 +289,8 @@ test_expect_success 'the node pulls it and installs the agent' '
 
 test_expect_success 'a JVM client a user manager starts completes a handshake only in TLS 1.3 with ML-KEM' '
 	tls client &&
+	picked_up &&
 	cat >"$W/expected" <<-EOT &&
-	Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT
 	default any bc TLSv1.3 X25519MLKEM768
 	default pinned bc TLSv1.3 X25519MLKEM768
 	x25519 any refused
@@ -293,19 +300,19 @@ test_expect_success 'a JVM client a user manager starts completes a handshake on
 	tls12 any refused
 	tls12 pinned refused
 	EOT
-	diff -u "$W/expected" "$W/tls" >&2
+	sed 1d "$W/tls" | diff -u "$W/expected" - >&2
 '
 
 test_expect_success 'and a JVM server too' '
 	tls server &&
+	picked_up &&
 	cat >"$W/expected" <<-EOT &&
-	Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT
 	default server bc TLSv1.3 X25519MLKEM768
 	x25519 server refused
 	p384 server refused
 	tls12 server refused
 	EOT
-	diff -u "$W/expected" "$W/tls" >&2
+	sed 1d "$W/tls" | diff -u "$W/expected" - >&2
 '
 
 # Its user manager read environment.d before the load.
