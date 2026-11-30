@@ -11,7 +11,9 @@ Proof coverage
 This page lists the CBMC proofs under :src:`testing/proofs/cbmc/` and the
 Lean 4 proofs under :src:`testing/proofs/lean4/`, what each one proves and
 for which inputs, the source files no proof reads and the parsers no
-proof covers yet. :doc:`proofs` explains how to run and write them. CI
+proof covers yet. The :ref:`Specifications <existing-proof-specifications>`
+section explains where the properties come from. :doc:`proofs` explains
+how to run and write the proofs. CI
 runs every proof after a push to main but the CBMC proofs
 :src:`testing/proofs/cbmc/ci-skip.list` names, which need more time or
 memory than CI gives a proof: only a run a developer starts checks
@@ -57,7 +59,9 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
 Strings, hex, paths, and file I/O
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-strings>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-strings>` :ref:`→ Lean 4 proof coverage <lean-coverage-strings>`
 
 .. list-table::
    :header-rows: 1
@@ -194,7 +198,9 @@ Strings, hex, paths, and file I/O
 JSON
 ~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-json>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-json>` :ref:`→ Lean 4 proof coverage <lean-coverage-json>`
 
 .. list-table::
    :header-rows: 1
@@ -277,7 +283,9 @@ JSON
 Packages, archives, and Beefiles
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-packages>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-packages>` :ref:`→ Lean 4 proof coverage <lean-coverage-packages>`
 
 .. list-table::
    :header-rows: 1
@@ -435,8 +443,14 @@ Packages, archives, and Beefiles
        ``build-environment.json`` are no targets, nor is a path below
        one of them
 
+.. _cbmc-coverage-registry:
+
 Registry, index, and package state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-registry>`
 
 .. list-table::
    :header-rows: 1
@@ -538,7 +552,9 @@ Registry, index, and package state
 Package tree
 ~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-package-tree>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-package-tree>` :ref:`→ Lean 4 proof coverage <lean-coverage-package-tree>`
 
 .. list-table::
    :header-rows: 1
@@ -751,7 +767,9 @@ Package tree
 Attestation, event logs, and TPM
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-attestation>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-attestation>` :ref:`→ Lean 4 proof coverage <lean-coverage-attestation>`
 
 .. list-table::
    :header-rows: 1
@@ -889,7 +907,9 @@ Attestation, event logs, and TPM
 Config activation and system inputs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-config>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-config>` :ref:`→ Lean 4 proof coverage <lean-coverage-config>`
 
 .. list-table::
    :header-rows: 1
@@ -1056,7 +1076,9 @@ Config activation and system inputs
 Upatch format, metadata, and writers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ Lean 4 proof coverage <lean-coverage-upatch>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-upatch>` :ref:`→ Lean 4 proof coverage <lean-coverage-upatch>`
 
 .. list-table::
    :header-rows: 1
@@ -1278,8 +1300,14 @@ Upatch format, metadata, and writers
        cursors, of this invocation and format, naming no more bytes than
        a chunk carries; ``-EINVAL`` without a chunk or for invocation 0
 
+.. _cbmc-coverage-cli:
+
 CLI, status, logging, and telemetry
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-cli>`
 
 .. list-table::
    :header-rows: 1
@@ -1414,6 +1442,8 @@ CLI, status, logging, and telemetry
        pair at the place of its type name, from the first of that type,
        ``00`` for a missing one or an unknown status, none past seven
 
+.. _lean-proof-coverage:
+
 Lean 4 proofs
 -------------
 
@@ -1425,7 +1455,9 @@ the model follows the C.
 Strings, hex, paths, and file I/O
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-strings>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-strings>` :ref:`→ CBMC proof coverage <cbmc-coverage-strings>`
 
 .. list-table::
    :header-rows: 1
@@ -1467,7 +1499,9 @@ Strings, hex, paths, and file I/O
 JSON
 ~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-json>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-json>` :ref:`→ CBMC proof coverage <cbmc-coverage-json>`
 
 .. list-table::
    :header-rows: 1
@@ -1498,7 +1532,9 @@ JSON
 Packages, archives, and Beefiles
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-packages>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-packages>` :ref:`→ CBMC proof coverage <cbmc-coverage-packages>`
 
 .. list-table::
    :header-rows: 1
@@ -1542,7 +1578,9 @@ Packages, archives, and Beefiles
 Package tree
 ~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-package-tree>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-package-tree>` :ref:`→ CBMC proof coverage <cbmc-coverage-package-tree>`
 
 .. list-table::
    :header-rows: 1
@@ -1638,7 +1676,9 @@ Package tree
 Attestation, event logs, and TPM
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-attestation>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-attestation>` :ref:`→ CBMC proof coverage <cbmc-coverage-attestation>`
 
 .. list-table::
    :header-rows: 1
@@ -1744,7 +1784,9 @@ Attestation, event logs, and TPM
 Config activation and system inputs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-config>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-config>` :ref:`→ CBMC proof coverage <cbmc-coverage-config>`
 
 .. list-table::
    :header-rows: 1
@@ -1807,7 +1849,9 @@ Config activation and system inputs
 Upatch format, metadata, and writers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:ref:`→ CBMC proof coverage <cbmc-coverage-upatch>`
+.. rst-class:: section-link
+
+:ref:`→ specifications <specifications-upatch>` :ref:`→ CBMC proof coverage <cbmc-coverage-upatch>`
 
 .. list-table::
    :header-rows: 1

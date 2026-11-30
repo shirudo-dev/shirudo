@@ -7,9 +7,30 @@ description: Runs, writes and debugs shirudo's proofs, CBMC under testing/proofs
 
 `Documentation/contribute/testing/proofs.rst` is the how-to, and
 `Documentation/contribute/testing/proof-coverage.rst` lists every proof
-and what no proof covers yet. A change to code a proof covers adapts the
-harness or the Lean 4 model in the same commit, where the change moved
-what it states, and runs that proof (`git grep -n '<file>.c\|<function>'
+and what no proof covers yet. Update "How the proofs connect" when a
+CBMC interface check it names changes. The Lean tables' "Follows the C"
+columns name the CBMC comparisons and the steps checked by review.
+
+`Documentation/contribute/testing/proofs-overview.rst` lists Proof
+coverage before the how-to. Its "Specifications" groups match the
+CBMC subsection names and order. Use the same headings for Lean
+tables where a model exists. Give the headings explicit labels and
+use Sphinx `:ref:` links in both directions between each specification
+and its tables, and between matching CBMC and Lean tables.
+
+Name the source of each group's properties: a standard or system
+interface, a shirudo format or protocol requirement, or a local
+contract, including any stated in a harness assertion. Distinguish
+model assumptions from requirements. Keep one sentence per group on
+how the source rules become CBMC assertions or Lean definitions and
+theorems. Keep per-proof properties, bounds, and assumptions in Proof
+coverage. Update the overview when a group's scope, sources, or
+formal properties change.
+A change to a specification invalidates its recorded human validation.
+
+A change to code a proof covers adapts the harness or the Lean 4 model
+in the same commit, where the change moved what it states, and runs
+that proof (`git grep -n '<file>.c\|<function>'
 testing/proofs/cbmc` finds the harnesses that reach the code); a change to
 a proof or to what it covers updates the coverage page too. A source
 file that is new gets a harness or a line under "Files without a proof"

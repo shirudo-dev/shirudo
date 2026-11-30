@@ -8,32 +8,12 @@
 Prove code with CBMC and Lean 4
 ===============================
 
-A test checks the inputs someone thought of, and a fuzz target the ones it
-happens to find. shirudo's proofs check all of them, in two ways that
-complement each other:
-
-- `CBMC <https://www.cprover.org/cbmc/>`_ proves properties of the C
-  itself. The proofs under :src:`testing/proofs/cbmc/` turn shirudo's C
-  and a harness into a formula and ask a SAT solver for an input that
-  breaks a property; when none exists, the property holds for every input
-  within the harness's bounds.
-- `Lean 4 <https://lean-lang.org/>`_ proves properties of a model of an
-  algorithm. The proofs under :src:`testing/proofs/lean4/` state the
-  algorithm in Lean and prove it meets its specification for every input,
-  of any length, without a bound. Lean does not read shirudo's C: a CBMC
-  proof checks the C against the model within its bounds, where one does.
-
-A CBMC proof states two kinds of property. CBMC adds the first to every
-proof: no read or write outside an object, no null or dangling pointer,
-no signed overflow, no shift past the width of a type, no division by
-zero, no conversion that changes a value, and no loop that runs longer
-than the harness allows. The harness states the second: what the code
-must do, such as that a parser accepts exactly the well-formed inputs and
-that every offset it returns lies inside the input. A CBMC proof covers
-every input up to the bound its harness names. Where the format itself
-bounds what the code reads, as a fixed-size header does, the proof covers
-every input of any size; elsewhere it covers every input up to the stated
-length, and :doc:`proof-coverage` says which is which.
+:doc:`proofs-overview` describes what CBMC and Lean 4 prove.
+The steps below show how to run those proofs and how to add a harness
+or model when the code changes.
+A CBMC harness calls the C code with symbolic inputs and asserts the
+expected behavior, and a Lean model defines the algorithm or protocol
+whose properties the theorems prove.
 
 Before you begin
 ----------------
