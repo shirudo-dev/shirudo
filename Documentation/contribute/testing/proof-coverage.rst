@@ -822,6 +822,15 @@ Attestation, event logs, and TPM
        the certificate; the vouch admits that certificate under the
        member that signed it, and no other certificate of its length or
        longer; without memory nothing is written
+   * - ``attest-challenge``
+     - ``attest_challenge_parse()``
+     - Every length of document and every outcome of ``json_parse()``,
+       each member any string that fits its room
+     - A document past 16 KiB is refused unread; one is taken only as
+       ``shirudo-credential`` with every member present and the
+       endorsement key type ``rsa`` or ``ecc-p384``, as the result
+       names it; the key's name is 34 bytes for the first and 50 for
+       the second, the blob exactly 68 and 84, and the seed 1 to 256
    * - ``tpm-reader``
      - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
        to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
@@ -2110,7 +2119,7 @@ other steps of ``verify_document()``, ``evidence_parse()`` to
 have none; the ``attest`` fuzz target runs them. Neither has
 ``quote_covers()``, with which the target checks its own quote,
 ``read_file_base64()`` and ``attest_challenge_read()``, which read the
-challenge on the target, or ``attest_challenge_make()`` and
+challenge's file on the target, or ``attest_challenge_make()`` and
 ``cert_describes()``, which read a target's evidence to make one.
 The config NvPCR certification check, ``verify_config_nvpcr()``, has no
 proof.

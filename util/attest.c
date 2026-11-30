@@ -1743,8 +1743,8 @@ int attest_verify(const char *evidence, size_t len,
 	return ret;
 }
 
-int attest_challenge_read(const char *path,
-			  struct attest_challenge *out)
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out)
 {
 	char blob_hex[2 * TPM_ID_OBJECT_SHA384_LEN + 1], secret_hex[2 * 256 + 1];
 	char ak_hex[2 * TPM_NAME_LEN + 1], kind[32], type[16];
@@ -1767,8 +1767,6 @@ int attest_challenge_read(const char *path,
 		{ "secret", JSON_T_STRING, secret_hex,
 		  sizeof(secret_hex), 0, NULL, 0 },
 	};
-	size_t len;
-	char *doc;
 	int ret;
 
 	memset(out, 0, sizeof(*out));
@@ -1778,11 +1776,9 @@ int attest_challenge_read(const char *path,
 	ak_hex[0] = '\0';
 	blob_hex[0] = '\0';
 	secret_hex[0] = '\0';
-	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
-	if (ret)
-		return ret;
+	if (len > ATTEST_CHALLENGE_MAX)
+		return -EINVAL;
 	ret = json_parse(doc, len, top, ARRAY_SIZE(top));
-	xfree(doc, len + 1);
 	if (ret || !top[0].seen || strcmp(kind, "shirudo-credential") ||
 	    !ek_sub[0].seen || !ek_sub[1].seen || !top[2].seen ||
 	    !top[3].seen || !top[4].seen ||
@@ -1804,6 +1800,22 @@ int attest_challenge_read(const char *path,
 			   &out->secret_len) || !out->secret_len)
 		return -EINVAL;
 	return 0;
+}
+
+int attest_challenge_read(const char *path,
+			  struct attest_challenge *out)
+{
+	size_t len;
+	char *doc;
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
+	if (ret)
+		return ret;
+	ret = attest_challenge_parse(doc, len, out);
+	xfree(doc, len + 1);
+	return ret;
 }
 
 /* The certificate's key must be the endorsement key of the evidence. */
