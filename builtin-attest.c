@@ -24,11 +24,15 @@
 #include "util/attest.h"
 #include "util/chain.h"
 #include "util/crypto.h"
+#include "util/config.h"
 #include "util/config_measure.h"
+#include "util/enroll.h"
 #include "util/eventlog.h"
 #include "util/image_runtime.h"
 #include "util/help.h"
 #include "util/hex.h"
+#include "util/http.h"
+#include "util/image_config.h"
 #include "util/io.h"
 #include "util/json.h"
 #include "util/keys.h"
@@ -47,6 +51,7 @@ static const struct help_item attest_subcmds[] = {
 	{ "verify",    "check an evidence document against the expected state" },
 	{ "predict",   "compute the register value a set of upatches yields" },
 	{ "challenge", "make a credential challenge for a target's attestation key" },
+	{ "enroll",    "enroll this target's attestation key with the enrollment service" },
 };
 
 enum evidence_opt {
@@ -160,6 +165,15 @@ static const struct opt_spec challenge_opts[] = {
 		"write the challenge there (0600)" },
 };
 
+enum enroll_opt {
+	ENROLL_FORCE,
+};
+
+static const struct opt_spec enroll_opts[] = {
+	[ENROLL_FORCE] = { "--force", 0, 0, NULL,
+		"enroll although this key is recorded as enrolled" },
+};
+
 enum predict_opt {
 	PREDICT_CERT,
 	PREDICT_UPATCH,
@@ -197,6 +211,7 @@ static const struct help_section attest_help_sections[] = {
 	HELP_OPTIONS("verify options (operator):", verify_opts),
 	HELP_OPTIONS("predict options (operator):", predict_opts),
 	HELP_OPTIONS("challenge options (operator):", challenge_opts),
+	HELP_OPTIONS("enroll options (target):", enroll_opts),
 };
 
 static const struct help attest_help = {
@@ -207,14 +222,18 @@ static const struct help attest_help = {
 		      "       shirudo attest predict --cert=<cert.der> [options]\n"
 		      "       shirudo attest challenge --evidence=<path> "
 		      "--output=<path> --ek-ca=<bundle>|--ek-name=<hex>|"
-		      "--trust-presented-ek [options]",
+		      "--trust-presented-ek [options]\n"
+		      "       shirudo attest enroll [--force]",
 	.summary    = "Without a subcommand: emit a TPM-signed evidence document "
 		      "for this\ntarget (quote over the PCRs, certification of "
 		      "the measurement register,\nthis boot's eventlog, the "
 		      "firmware and systemd measurement logs), activating\n"
 		      "the verifier's challenge when given one.\n"
 		      "verify, predict and challenge run on the operator and "
-		      "touch no TPM.",
+		      "touch no TPM.\n"
+		      "enroll has the enrollment service of enroll.url bind "
+		      "this target's\nattestation key to its endorsement key, "
+		      "once per key.",
 	.sections   = attest_help_sections,
 	.n_sections = ARRAY_SIZE(attest_help_sections),
 };
@@ -1053,6 +1072,386 @@ static int cmd_attest_evidence(int argc, const char **argv)
 	return ret ? 1 : 0;
 }
 
+/*
+ * How an enrollment ended short of success. Each is a word the message
+ * carries in parentheses, as tpm_error is in attest's.
+ */
+enum enroll_failure {
+	ENROLL_OK,
+	ENROLL_AGAIN,		/* the session is gone: start over */
+	ENROLL_NOT_READY,
+	ENROLL_UNREACHABLE,
+	ENROLL_REFUSED,
+	ENROLL_PROTOCOL,
+};
+
+static const char *const enroll_failure_names[] = {
+	[ENROLL_NOT_READY]	= "enroll_not_ready",
+	[ENROLL_UNREACHABLE]	= "enroll_unreachable",
+	[ENROLL_REFUSED]	= "enroll_refused",
+	[ENROLL_PROTOCOL]	= "enroll_protocol",
+};
+
+struct enroll_service {
+	const struct config	*cfg;
+	struct tls_ca		ca;
+};
+
+static int enroll_fail(enum enroll_failure failure, const char *why)
+{
+	pr_err("attest enroll: %s (%s)", why, enroll_failure_names[failure]);
+	return failure;
+}
+
+/* The keys this TPM enrolls with, once its register is bound. */
+static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
+{
+	struct tpm_key ak = { .handle = 0 }, ek = { .handle = 0 };
+	struct tpm_nv_info nv;
+	struct tpm *tpm;
+	int ret;
+
+	if (tpm_open(&tpm))
+		return enroll_fail(ENROLL_NOT_READY, "no TPM answered");
+	ret = ENROLL_NOT_READY;
+	if (tpm_nv_info(tpm, NV_INDEX, &nv) || !nv.defined || !nv.written) {
+		enroll_fail(ret, "the register is not bound this boot");
+		goto out;
+	}
+	if (tpm_ak_create(tpm, &ak) || ak.name_len != sizeof(id->ak_name)) {
+		enroll_fail(ret, "the TPM made no attestation key");
+		goto out;
+	}
+	memcpy(id->ak_name, ak.name, sizeof(id->ak_name));
+	tpm_key_flush(tpm, &ak);
+	ret = ENROLL_OK;
+	if (!with_endorsement)
+		goto out;
+	if (tpm_ek_certificate(tpm, id->ek_cert, sizeof(id->ek_cert),
+			       &id->ek_cert_len, &id->ek_rsa)) {
+		ret = enroll_fail(ENROLL_REFUSED,
+				  "the TPM holds no endorsement certificate, which the tpm provider needs");
+		goto out;
+	}
+	if (tpm_ek_create(tpm, id->ek_rsa, &ek) ||
+	    ek.name_len != sizeof(id->ek_name) ||
+	    ek.public_len > sizeof(id->ek_public)) {
+		ret = enroll_fail(ENROLL_NOT_READY,
+				  "the TPM made no endorsement key");
+		goto out;
+	}
+	memcpy(id->ek_public, ek.public, ek.public_len);
+	id->ek_public_len = ek.public_len;
+	memcpy(id->ek_name, ek.name, sizeof(id->ek_name));
+out:
+	tpm_key_flush(tpm, &ek);
+	tpm_close(tpm);
+	return ret;
+}
+
+static int enroll_instance(struct enroll_identity *id)
+{
+	char tag[ENROLL_INSTANCE_ID_SIZE + 1];
+	ssize_t n;
+	int fd;
+
+	fd = open(ENROLL_INSTANCE_ID_PATH, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return enroll_fail(ENROLL_REFUSED,
+				   "no DMI board asset tag, which the aws provider reads the instance ID from");
+	do {
+		n = read(fd, tag, sizeof(tag));
+	} while (n < 0 && errno == EINTR);
+	close(fd);
+	if (n < 0 || enroll_instance_id(tag, (size_t)n, id->instance_id))
+		return enroll_fail(ENROLL_REFUSED,
+				   "the DMI board asset tag is no EC2 instance ID");
+	return ENROLL_OK;
+}
+
+static int enroll_identify(const struct config *cfg,
+			   struct enroll_identity *id)
+{
+	int ret;
+
+	id->aws = !strcmp(cfg->enroll_provider, "aws");
+	ret = enroll_keys(!id->aws, id);
+	if (ret || !id->aws)
+		return ret;
+	return enroll_instance(id);
+}
+
+/* The service's reason, when its refusal reads as one. */
+static int enroll_refusal(const struct http_reply *reply)
+{
+	struct enroll_result result;
+
+	if (enroll_result_parse(reply->body, reply->len, &result) ||
+	    result.enrolled)
+		return enroll_fail(ENROLL_PROTOCOL,
+				   "the service refused without a result");
+	if (result.reason == ENROLL_REASON_EXPIRED)
+		return ENROLL_AGAIN;
+	pr_err("attest enroll: the service refused: %s (%s)",
+	       enroll_reason_name(result.reason),
+	       enroll_failure_names[ENROLL_REFUSED]);
+	return ENROLL_REFUSED;
+}
+
+/* One request to the service: ENROLL_OK with the body of a 200 in reply. */
+static int enroll_post(struct enroll_service *service, const char *path,
+		       const char *body, size_t len, size_t max,
+		       struct http_reply *reply)
+{
+	const struct config *cfg = service->cfg;
+	char url[ENROLL_URL_MAX + 32];
+	size_t base = strlen(cfg->enroll_url);
+	int ret;
+
+	while (base && cfg->enroll_url[base - 1] == '/')
+		base--;
+	if (strsprintf(url, sizeof(url), "%.*s%s", (int)base, cfg->enroll_url,
+		       path) < 0)
+		return enroll_fail(ENROLL_PROTOCOL, "enroll.url is too long");
+	ret = http_post_json(url, cfg->enroll_ca_file[0] ? &service->ca : NULL,
+			     body, len, max, reply);
+	if (ret == -EFBIG)
+		return enroll_fail(ENROLL_PROTOCOL,
+				   "the service's reply is larger than its limit");
+	if (ret) {
+		pr_err("attest enroll: %s: %s (%s)", url, strerror(-ret),
+		       enroll_failure_names[ENROLL_UNREACHABLE]);
+		return ENROLL_UNREACHABLE;
+	}
+	switch (reply->status) {
+	case 200:
+		return ENROLL_OK;
+	case 403:
+	case 409:
+	case 410:
+		return enroll_refusal(reply);
+	case 400:
+	case 413:
+		pr_err("attest enroll: %s: the service did not take the message, HTTP %d (%s)",
+		       url, reply->status,
+		       enroll_failure_names[ENROLL_PROTOCOL]);
+		return ENROLL_PROTOCOL;
+	default:
+		pr_err("attest enroll: %s: HTTP %d (%s)", url, reply->status,
+		       enroll_failure_names[ENROLL_UNREACHABLE]);
+		return ENROLL_UNREACHABLE;
+	}
+}
+
+static int enroll_request(struct enroll_service *service,
+			  const struct enroll_identity *id,
+			  struct enroll_challenge *challenge)
+{
+	struct http_reply reply = {};
+	size_t len, cap;
+	char *doc;
+	int ret;
+
+	if (enroll_request_emit(id, &doc, &len, &cap))
+		return enroll_fail(ENROLL_PROTOCOL,
+				   "the request does not fit its limit");
+	ret = enroll_post(service, "/v1/enroll", doc, len,
+			  ENROLL_CHALLENGE_MAX, &reply);
+	xfree(doc, cap);
+	if (!ret && enroll_challenge_parse(reply.body, reply.len, challenge))
+		ret = enroll_fail(ENROLL_PROTOCOL,
+				  "the service's reply is no challenge");
+	http_reply_free(&reply);
+	return ret;
+}
+
+/* The evidence that answers the challenge, with the credential in it. */
+static int enroll_evidence(const struct enroll_challenge *challenge,
+			   char **doc, size_t *len, size_t *cap)
+{
+	int ret;
+
+	ret = attest_evidence_config(challenge->nonce, sizeof(challenge->nonce),
+				     ATTEST_PCR_DEFAULT, &challenge->challenge,
+				     image_update_context(), doc, len, cap);
+	if (ret == -EKEYREJECTED)
+		return enroll_fail(ENROLL_REFUSED,
+				   "the TPM refused the challenge; the service made it for another attestation key or endorsement key");
+	if (ret) {
+		pr_err("attest enroll: evidence failed: %s (%s)",
+		       strerror(-ret), enroll_failure_names[ENROLL_NOT_READY]);
+		return ENROLL_NOT_READY;
+	}
+	return ENROLL_OK;
+}
+
+static int enroll_answer(struct enroll_service *service,
+			 const struct enroll_challenge *challenge,
+			 struct enroll_result *result)
+{
+	size_t len, cap, evidence_len, evidence_cap;
+	struct http_reply reply = {};
+	char *doc, *evidence;
+	int ret;
+
+	ret = enroll_evidence(challenge, &evidence, &evidence_len,
+			      &evidence_cap);
+	if (ret)
+		return ret;
+	ret = enroll_answer_emit(challenge->session, evidence, evidence_len,
+				 &doc, &len, &cap);
+	xfree(evidence, evidence_cap);
+	if (ret)
+		return enroll_fail(ENROLL_PROTOCOL,
+				   "the answer does not fit its limit");
+	ret = enroll_post(service, "/v1/enroll/answer", doc, len,
+			  ENROLL_RESULT_MAX, &reply);
+	xfree(doc, cap);
+	if (!ret && (enroll_result_parse(reply.body, reply.len, result) ||
+		     !result->enrolled))
+		ret = enroll_fail(ENROLL_PROTOCOL,
+				  "the service's reply is no result");
+	http_reply_free(&reply);
+	return ret;
+}
+
+/* Whether the marker says this key is enrolled with this service. */
+static bool enroll_recorded(const struct config *cfg,
+			    const struct enroll_identity *id)
+{
+	struct enroll_marker marker;
+
+	return !enroll_marker_read(&marker) &&
+	       !memcmp(marker.ak_name, id->ak_name, sizeof(id->ak_name)) &&
+	       !strcmp(marker.url, cfg->enroll_url);
+}
+
+static int enroll_record(const struct config *cfg,
+			 const struct enroll_result *result)
+{
+	struct enroll_marker marker = {};
+	char text[ENROLL_MARKER_MAX + 1];
+	size_t len;
+	int ret;
+
+	memcpy(marker.ak_name, result->ak_name, sizeof(marker.ak_name));
+	memcpy(marker.node_id, result->node_id, sizeof(marker.node_id));
+	memcpy(marker.url, cfg->enroll_url, sizeof(marker.url));
+	ret = enroll_marker_emit(&marker, text, sizeof(text), &len);
+	if (!ret)
+		ret = seal_write_file(ENROLL_MARKER_PATH, text, len, 0644);
+	if (ret)
+		pr_err("attest enroll: enrolled, but %s was not written: %s",
+		       ENROLL_MARKER_PATH, strerror(-ret));
+	return ret;
+}
+
+static int enroll_once(struct enroll_service *service,
+		       const struct enroll_identity *id,
+		       struct enroll_result *result)
+{
+	struct enroll_challenge challenge;
+	int ret;
+
+	ret = enroll_request(service, id, &challenge);
+	if (!ret)
+		ret = enroll_answer(service, &challenge, result);
+	if (!ret && (!result->have_ak_name ||
+		     memcmp(result->ak_name, id->ak_name, sizeof(id->ak_name))))
+		ret = enroll_fail(ENROLL_PROTOCOL,
+				  "the service enrolled another attestation key");
+	return ret;
+}
+
+/*
+ * The authority enroll.ca_file names, when it names one. With a config
+ * image active it is read from the image: the image is signed, and a
+ * path is root's to mount over.
+ */
+static int enroll_authority_read(const struct config *cfg, struct cert *cert)
+{
+	const char *ca = cfg->enroll_ca_file;
+	int ret;
+
+	if (!ca[0])
+		return 0;
+	ret = keys_read_authority(ca, cert);
+	if (ret)
+		pr_err("attest enroll: enroll.ca_file %s cannot be read%s: %s",
+		       ca, image_config_active() ? " from the config image" : "",
+		       strerror(-ret));
+	return ret;
+}
+
+static int enroll(const struct config *cfg, bool force)
+{
+	static struct enroll_identity id;
+	struct enroll_service service = { .cfg = cfg };
+	struct enroll_result result;
+	struct cert authority = {};
+	int ret;
+
+	ret = enroll_identify(cfg, &id);
+	if (ret)
+		return 1;
+	if (!force && enroll_recorded(cfg, &id))
+		return 0;
+	if (enroll_authority_read(cfg, &authority))
+		return 1;
+	service.ca.cert = &authority;
+	ret = enroll_once(&service, &id, &result);
+	if (ret == ENROLL_AGAIN)
+		ret = enroll_once(&service, &id, &result);
+	tls_ca_cleanup(&service.ca);
+	cert_free(&authority);
+	if (ret == ENROLL_AGAIN)
+		enroll_fail(ENROLL_UNREACHABLE,
+			    "the service lost the session twice");
+	if (ret)
+		return 1;
+	if (enroll_record(cfg, &result))
+		return 1;
+	text_sanitize(result.node_id, strlen(result.node_id), false);
+	pr_info("attest enroll: enrolled as %s", result.node_id);
+	return 0;
+}
+
+static int cmd_attest_enroll(int argc, const char **argv)
+{
+	struct config cfg __cleanup(config_clear);
+	struct opt_parser p;
+	bool force = false;
+	int ret, opt;
+
+	OPT_INIT(&p, "attest enroll", enroll_opts, &attest_help, argc, argv, 2);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case ENROLL_FORCE:
+			force = true;
+			break;
+		case OPT_ARG:
+			opt_usage(&p, "unexpected argument '%s'", p.value);
+			return EXIT_USAGE;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
+	}
+	ret = config_load(&cfg);
+	if (ret) {
+		pr_err("attest enroll: settings: %s", strerror(-ret));
+		return 1;
+	}
+	if (!cfg.enroll_valid) {
+		pr_err("attest enroll: the enroll settings are invalid; see shirudo config");
+		return 1;
+	}
+	if (!cfg.enroll_url[0])
+		return 0;
+	return enroll(&cfg, force);
+}
+
 int cmd_attest(int argc, const char **argv)
 {
 	if (argc >= 2 && is_help(argv[1])) {
@@ -1077,6 +1476,8 @@ int cmd_attest(int argc, const char **argv)
 			return cmd_attest_verify(argc, argv);
 		if (!strcmp(sub, "challenge"))
 			return cmd_attest_challenge(argc, argv);
+		if (!strcmp(sub, "enroll"))
+			return cmd_attest_enroll(argc, argv);
 		return cmd_attest_predict(argc, argv);
 	}
 	return cmd_attest_evidence(argc, argv);
