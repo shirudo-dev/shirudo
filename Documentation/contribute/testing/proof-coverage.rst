@@ -26,7 +26,7 @@ another, or check that the C agrees with a Lean model on those inputs.
 Lean proves properties for every input of its model under the stated
 assumptions.
 
-The ``Follows the C`` column in `Lean 4 proofs`_ names the CBMC
+The ``Follows the C`` columns in `Lean 4 proofs`_ name the CBMC
 harnesses that check the C against the Lean models and identifies the
 steps checked by review.
 
@@ -52,8 +52,12 @@ the properties the tables list. "Every input" means every input of any
 length. A bound such as "up to 22 bytes" means every input of that length
 or shorter, and "lengths 0 to 6" every input of each of those lengths.
 
+.. _cbmc-coverage-strings:
+
 Strings, hex, paths, and file I/O
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-strings>`
 
 .. list-table::
    :header-rows: 1
@@ -185,8 +189,12 @@ Strings, hex, paths, and file I/O
      - Up to 8 bytes, buffers up to 18
      - The result and the string of the Lean model ``Shirudo.PinName``
 
+.. _cbmc-coverage-json:
+
 JSON
 ~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-json>`
 
 .. list-table::
    :header-rows: 1
@@ -264,8 +272,12 @@ JSON
      - Valid JSON by a byte-level recognizer; a comma only after a
        member; ``-E2BIG`` past the deepest level
 
+.. _cbmc-coverage-packages:
+
 Packages, archives, and Beefiles
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-packages>`
 
 .. list-table::
    :header-rows: 1
@@ -521,8 +533,12 @@ Registry, index, and package state
        package once and before the one listed, which is kept as it was;
        a version with other content is refused and nothing signed
 
+.. _cbmc-coverage-package-tree:
+
 Package tree
 ~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-package-tree>`
 
 .. list-table::
    :header-rows: 1
@@ -730,8 +746,12 @@ Package tree
        2\ :sup:`63` - 2 and refuses the three ``bpm tree append`` does
        not write
 
+.. _cbmc-coverage-attestation:
+
 Attestation, event logs, and TPM
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-attestation>`
 
 .. list-table::
    :header-rows: 1
@@ -864,8 +884,12 @@ Attestation, event logs, and TPM
      - Refuses exactly a log with a NUL; keeps whole lines unchanged up
        to the last newline, cutting only a torn last line
 
+.. _cbmc-coverage-config:
+
 Config activation and system inputs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-config>`
 
 .. list-table::
    :header-rows: 1
@@ -1027,8 +1051,12 @@ Config activation and system inputs
        ``n`` of an option not set; a comment sets an option only as one
        that is not set
 
+.. _cbmc-coverage-upatch:
+
 Upatch format, metadata, and writers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ Lean 4 proof coverage <lean-coverage-upatch>`
 
 .. list-table::
    :header-rows: 1
@@ -1392,6 +1420,13 @@ Lean 4 proofs
 Each proof holds for every input of the model; the last column says how
 the model follows the C.
 
+.. _lean-coverage-strings:
+
+Strings, hex, paths, and file I/O
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-strings>`
+
 .. list-table::
    :header-rows: 1
    :widths: 22 30 26 22
@@ -1405,6 +1440,214 @@ the model follows the C.
        spell, or ``-ERANGE`` exactly when it passes ``max``
      - ``max`` fits a ``__u64``
      - CBMC, ``string-number-model``, up to 4 bytes
+   * - ``Shirudo.PinName``, ``upatch_bpffs_name()`` and
+       ``upatch_name_from_bpffs()`` of :src:`util/paths.h`
+     - ``decode_encode``: a name without ``~`` decodes back from its
+       encoding; ``dot_not_mem_encode``: an encoding holds no dot;
+       ``encode_injective``: no two names without ``~`` share a pin;
+       ``encode_decode``, ``tilde_not_mem_decode``: a pin name without a
+       dot that decodes is the encoding of a name without ``~``;
+       ``bpffsName_ok``, ``nameFromBpffs_ok``, ``pin_round_trip``: the
+       same through the buffers, ``-ENAMETOOLONG`` exactly where the C
+       refuses
+     - A C string is shorter than 2^63 bytes
+     - CBMC, ``paths-bpffs-name-model``, up to 8 bytes
+   * - ``Shirudo.Hex``, :src:`util/hex.c`
+     - ``decode_encode``, ``length_encode``, ``encode_lower``: an encoding
+       is lowercase hex twice its length that decodes back;
+       ``decode_spec``: ``hex_decode()`` takes exactly ``2 * n`` hex
+       digits of either case, and its bytes encode back to them in
+       lowercase; ``decodeMax_spec``: ``hex_decode_max()`` takes exactly
+       the even runs of at most ``2 * cap``; ``encode_injective``
+     - A string is shorter than ``SIZE_MAX``
+     - CBMC, ``hex-model``, up to 8 bytes and 17 digits
+
+.. _lean-coverage-json:
+
+JSON
+~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-json>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
+   * - ``Shirudo.JsonString``, the strict ``put_string_n()`` that
+       ``json_str()`` calls and ``parse_string()`` of :src:`util/json.c`
+     - ``read_write``: the reader returns exactly every string the writer
+       takes and stops at its closing quote; ``write_isSome``: the writer
+       takes exactly well-formed UTF-8 without NUL; ``write_string``: it
+       writes one ECMA-404 string in well-formed UTF-8, with no control
+       byte and no ``"`` or ``\`` outside an escape; ``readString_wf``:
+       whatever the reader returns, from any input, is well-formed UTF-8
+       without NUL
+     - The emitter has room; for ``read_write``, the string fits
+       ``JSON_MAX_STRING_BYTES`` and the buffer; well-formed UTF-8 is
+       Table 3-7, which ``string-utf8`` proves ``utf8_width()`` computes
+     - CBMC, ``json-emit-string-model`` up to 4 bytes,
+       ``json-string-model`` lengths 0 to 6, ``json-escape-model`` every
+       pair of ``\u`` escapes
+
+.. _lean-coverage-packages:
+
+Packages, archives, and Beefiles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-packages>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
+   * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
+       :src:`util/bpm_package.c`
+     - ``compareStrings_refl``, ``compareStrings_swap``,
+       ``compareStrings_trans``: a total order on strings of every
+       length; ``compareStrings_eq_iff``, ``compareStrings_invalid``,
+       ``compareStrings_valid``: equal exactly for the same version up to
+       build metadata, and for strings that are not SemVer for the same
+       bytes; ``numCmp_value`` and the other rules of SemVer 2.0.0
+       precedence
+     - None; numeric identifiers compare by value only without a leading
+       zero, which ``semverParse_wellFormed`` shows the parser ensures
+     - CBMC, ``bpm-semver-model``, up to 9 bytes
+   * - ``Shirudo.ArchivePath``, ``bpm_archive_rel_ok()``,
+       ``package_member_name_ok()`` and the member checks of
+       ``bpm_pkg_extract()`` of :src:`util/bpm_package.c`
+     - ``relOk_iff``, ``relOk_plain``: the check takes exactly the relative
+       paths of plain components, with or without a final ``/``;
+       ``relOk_contained``: every name it takes, resolved below any
+       directory, leads strictly below it, as does each directory on the
+       way; ``memberNameOk_iff``: a member matches only as one plain
+       component, ``/`` and the member; ``extract_contained``: every
+       member extracted is a regular file or a directory strictly below
+       ``dest``, or ``dest`` itself
+     - Resolution as the kernel walks a path, ``.`` staying, ``..`` going
+       up and an empty component refused; the extraction's limits on
+       count, size and path length are left out
+     - CBMC, ``bpm-archive-path-model``, names of lengths 0 to 10; review
+       for ``bpm_pkg_extract()``
+
+.. _lean-coverage-package-tree:
+
+Package tree
+~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-package-tree>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
+   * - ``Shirudo.TreeSync``, ``cmd_bpm_tree_sync()`` and
+       ``tree_recover_pending()`` of :src:`builtin-bpm.c`
+     - ``generation_mono``, ``lastSeq_mono``, ``log_grows``: between any two
+       points of any history of syncs of signed publications, stops after
+       any write and reboots, the generation, the cursor and the tree
+       eventlog never go back; ``manifest_fixed``: at an equal generation
+       only the recorded manifest; ``older_refused``,
+       ``accepted_older_refused``: a publication older than one accepted
+       writes nothing; ``log_increasing``, ``measured_increasing``: each
+       operation applied at most once, in increasing order, in the tree
+       eventlog and in this boot's records; ``recover_pending``,
+       ``measured_kept``, ``recover_settles``: after a stop between
+       ``pending.json`` and the commit, recovery appends the operation once,
+       exactly when it was measured or appended, and otherwise leaves the
+       cursor below it; nothing measured is lost; ``state_is_fold``,
+       ``replay_not_bad``: the state is the fold of the tree eventlog but
+       between an append and its commit; ``applied_signed``,
+       ``applied_consistent``: an applied operation is one of a signed
+       publication of the tree, and that of every one when the signer never
+       gives a number two operations; ``outcomes_cover``,
+       ``outcomes_fixed``, ``lastSeq_le_head``: the outcomes record has a
+       line for every operation from 1 to the cursor, in order, no line
+       at or below the cursor ever changes, and the cursor never passes
+       the head of the recorded publication; ``recover_progress``,
+       ``sync_progress``: given a checked publication that follows a
+       reachable node and holds its pending operation when that is
+       above the cursor, recovery refuses nothing and the sync runs to
+       its end, recording the publication's head as the cursor. They
+       cover a publication of any base, and a sync that walks only as a
+       sync of each segment in turn; ``walk_same_ops``: the segments of a
+       walk, each recorded before
+       its operations, apply the operations of the tree taken as one
+       publication, in its order, with the same ``pending.json``,
+       register, tree eventlog and outcomes writes, and end at the same
+       cursor and projection root
+     - A sync that walks is taken as one sync per segment, which it is
+       but for the state each segment but the last writes at its end, a
+       pending record an earlier segment passed, which stays to the next
+       sync rather than the next segment, and the cut a sync makes before
+       a walk back that refuses; the base and prefix checks are left out
+       of the model, as they only refuse more. A manifest digest names
+       one publication; the hash is injective on every (root, digest)
+       pair, an idealized hash, which no hash onto 32 bytes is, and
+       never 64 zeros; only sync writes the tree files,
+       each write whole, one sync at a time; the unlink of ``pending.json``
+       succeeds; an extend and its eventlog record are one write. An
+       outcome line holds whether the selector matched, not which of 1
+       and 3, and no history root; the check that the record covers the
+       cursor is a theorem, not a branch of the model
+     - CBMC, all run in CI: ``bpm-tree-follows`` for
+       ``tree_publication_follows()``; ``bpm-tree-sync-model`` and its
+       two-operation variants and ``bpm-tree-sync-walk`` check
+       ``cmd_bpm_tree_sync()``, its loop, recovery and a walk over one
+       sealed segment against the C restatement of ``run``, ``recover``
+       and ``loop``, writes and refusals alike;
+       ``bpm-tree-recovery-model`` for pending recovery,
+       ``bpm-tree-state-replay`` for ``tree_event_replay()``. The
+       restatement, ``tree_parse()`` and the walk as one sync per
+       segment by review
+   * - ``Shirudo.TreeOverlap``, :src:`util/bpm_tree_overlap.c` against
+       ``tree_selector_matches()`` of :src:`util/bpm_tree_state.c`
+     - ``disjoint_sound``: no node matches two selectors that
+       ``tree_selectors_disjoint()`` calls disjoint; ``covers_sound``: a
+       selector that ``selector_covers()`` says covers another matches
+       every node the other matches; ``addLive_false``: an add that
+       ``tree_add_live()`` says is no longer live is followed by a delete
+       of the same upatch that matches every node the add matches;
+       ``prefixes_meet_iff``: two release prefixes take a common release
+       exactly when one takes the other read as a release;
+       ``disjoint_comm``, ``covers_refl``: the order of two selectors
+       does not matter, and a selector covers itself
+     - One node for both selectors: its release, machine, build ID,
+       config values and labels are the same for the two matches, and
+       ``/proc/config.gz`` and ``/boot/config-<release>`` give an option
+       the same value; a match that returns an error is no answer
+     - CBMC, ``bpm-tree-overlap-model`` and ``bpm-tree-overlap-live`` for
+       the publisher's checks, ``bpm-tree-state-match``,
+       ``bpm-tree-state-pairs`` and ``bpm-tree-state-options`` for the
+       node's match, each on short selectors; the match of a kernel
+       option against the config by review
+
+.. _lean-coverage-attestation:
+
+Attestation, event logs, and TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-attestation>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
    * - ``Shirudo.Chain``, the register of :src:`util/chain.c`
      - ``register_injective``, ``register_tagged_injective``: for an
        idealized hash, equal registers come from the same events, tagged
@@ -1495,70 +1738,22 @@ the model follows the C.
        ``Shirudo.Events`` takes it for ``verify_history``
      - CBMC, ``attest-replay-model``, for ``on_record()`` up to three
        records; the checks after it by review
-   * - ``Shirudo.SemVer``, ``bpm_semver_compare()`` of
-       :src:`util/bpm_package.c`
-     - ``compareStrings_refl``, ``compareStrings_swap``,
-       ``compareStrings_trans``: a total order on strings of every
-       length; ``compareStrings_eq_iff``, ``compareStrings_invalid``,
-       ``compareStrings_valid``: equal exactly for the same version up to
-       build metadata, and for strings that are not SemVer for the same
-       bytes; ``numCmp_value`` and the other rules of SemVer 2.0.0
-       precedence
-     - None; numeric identifiers compare by value only without a leading
-       zero, which ``semverParse_wellFormed`` shows the parser ensures
-     - CBMC, ``bpm-semver-model``, up to 9 bytes
-   * - ``Shirudo.PinName``, ``upatch_bpffs_name()`` and
-       ``upatch_name_from_bpffs()`` of :src:`util/paths.h`
-     - ``decode_encode``: a name without ``~`` decodes back from its
-       encoding; ``dot_not_mem_encode``: an encoding holds no dot;
-       ``encode_injective``: no two names without ``~`` share a pin;
-       ``encode_decode``, ``tilde_not_mem_decode``: a pin name without a
-       dot that decodes is the encoding of a name without ``~``;
-       ``bpffsName_ok``, ``nameFromBpffs_ok``, ``pin_round_trip``: the
-       same through the buffers, ``-ENAMETOOLONG`` exactly where the C
-       refuses
-     - A C string is shorter than 2^63 bytes
-     - CBMC, ``paths-bpffs-name-model``, up to 8 bytes
-   * - ``Shirudo.ArchivePath``, ``bpm_archive_rel_ok()``,
-       ``package_member_name_ok()`` and the member checks of
-       ``bpm_pkg_extract()`` of :src:`util/bpm_package.c`
-     - ``relOk_iff``, ``relOk_plain``: the check takes exactly the relative
-       paths of plain components, with or without a final ``/``;
-       ``relOk_contained``: every name it takes, resolved below any
-       directory, leads strictly below it, as does each directory on the
-       way; ``memberNameOk_iff``: a member matches only as one plain
-       component, ``/`` and the member; ``extract_contained``: every
-       member extracted is a regular file or a directory strictly below
-       ``dest``, or ``dest`` itself
-     - Resolution as the kernel walks a path, ``.`` staying, ``..`` going
-       up and an empty component refused; the extraction's limits on
-       count, size and path length are left out
-     - CBMC, ``bpm-archive-path-model``, names of lengths 0 to 10; review
-       for ``bpm_pkg_extract()``
-   * - ``Shirudo.Hex``, :src:`util/hex.c`
-     - ``decode_encode``, ``length_encode``, ``encode_lower``: an encoding
-       is lowercase hex twice its length that decodes back;
-       ``decode_spec``: ``hex_decode()`` takes exactly ``2 * n`` hex
-       digits of either case, and its bytes encode back to them in
-       lowercase; ``decodeMax_spec``: ``hex_decode_max()`` takes exactly
-       the even runs of at most ``2 * cap``; ``encode_injective``
-     - A string is shorter than ``SIZE_MAX``
-     - CBMC, ``hex-model``, up to 8 bytes and 17 digits
-   * - ``Shirudo.JsonString``, the strict ``put_string_n()`` that
-       ``json_str()`` calls and ``parse_string()`` of :src:`util/json.c`
-     - ``read_write``: the reader returns exactly every string the writer
-       takes and stops at its closing quote; ``write_isSome``: the writer
-       takes exactly well-formed UTF-8 without NUL; ``write_string``: it
-       writes one ECMA-404 string in well-formed UTF-8, with no control
-       byte and no ``"`` or ``\`` outside an escape; ``readString_wf``:
-       whatever the reader returns, from any input, is well-formed UTF-8
-       without NUL
-     - The emitter has room; for ``read_write``, the string fits
-       ``JSON_MAX_STRING_BYTES`` and the buffer; well-formed UTF-8 is
-       Table 3-7, which ``string-utf8`` proves ``utf8_width()`` computes
-     - CBMC, ``json-emit-string-model`` up to 4 bytes,
-       ``json-string-model`` lengths 0 to 6, ``json-escape-model`` every
-       pair of ``\u`` escapes
+
+.. _lean-coverage-config:
+
+Config activation and system inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-config>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
    * - ``Shirudo.ConfigActivation``, the config activation of
        :src:`util/config_update.c` as ``image update``, ``image stage``,
        ``status`` and ``init`` drive it
@@ -1606,6 +1801,22 @@ the model follows the C.
        (R4 of :doc:`/security/threat-model`)
      - Review; CBMC, ``config-update-follows``, for ``event_follows()`` and
        ``same_event()``
+
+.. _lean-coverage-upatch:
+
+Upatch format, metadata, and writers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:ref:`→ CBMC proof coverage <cbmc-coverage-upatch>`
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 30 26 22
+
+   * - Model
+     - Theorems
+     - Assumptions
+     - Follows the C
    * - ``Shirudo.UpatchLoad``, the load, unload and purge of
        :src:`builtin-upatch.c`, the gate of :src:`util/image_runtime.c` and
        the boot restore of :src:`builtin-init.c`
@@ -1643,86 +1854,6 @@ the model follows the C.
        tree operations, which extend the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and
        ``measured_holds()`` up to six records; review for the rest
-   * - ``Shirudo.TreeSync``, ``cmd_bpm_tree_sync()`` and
-       ``tree_recover_pending()`` of :src:`builtin-bpm.c`
-     - ``generation_mono``, ``lastSeq_mono``, ``log_grows``: between any two
-       points of any history of syncs of signed publications, stops after
-       any write and reboots, the generation, the cursor and the tree
-       eventlog never go back; ``manifest_fixed``: at an equal generation
-       only the recorded manifest; ``older_refused``,
-       ``accepted_older_refused``: a publication older than one accepted
-       writes nothing; ``log_increasing``, ``measured_increasing``: each
-       operation applied at most once, in increasing order, in the tree
-       eventlog and in this boot's records; ``recover_pending``,
-       ``measured_kept``, ``recover_settles``: after a stop between
-       ``pending.json`` and the commit, recovery appends the operation once,
-       exactly when it was measured or appended, and otherwise leaves the
-       cursor below it; nothing measured is lost; ``state_is_fold``,
-       ``replay_not_bad``: the state is the fold of the tree eventlog but
-       between an append and its commit; ``applied_signed``,
-       ``applied_consistent``: an applied operation is one of a signed
-       publication of the tree, and that of every one when the signer never
-       gives a number two operations; ``outcomes_cover``,
-       ``outcomes_fixed``, ``lastSeq_le_head``: the outcomes record has a
-       line for every operation from 1 to the cursor, in order, no line
-       at or below the cursor ever changes, and the cursor never passes
-       the head of the recorded publication; ``recover_progress``,
-       ``sync_progress``: given a checked publication that follows a
-       reachable node and holds its pending operation when that is
-       above the cursor, recovery refuses nothing and the sync runs to
-       its end, recording the publication's head as the cursor. They
-       cover a publication of any base, and a sync that walks only as a
-       sync of each segment in turn; ``walk_same_ops``: the segments of a
-       walk, each recorded before
-       its operations, apply the operations of the tree taken as one
-       publication, in its order, with the same ``pending.json``,
-       register, tree eventlog and outcomes writes, and end at the same
-       cursor and projection root
-     - A sync that walks is taken as one sync per segment, which it is
-       but for the state each segment but the last writes at its end, a
-       pending record an earlier segment passed, which stays to the next
-       sync rather than the next segment, and the cut a sync makes before
-       a walk back that refuses; the base and prefix checks are left out
-       of the model, as they only refuse more. A manifest digest names
-       one publication; the hash is injective on every (root, digest)
-       pair, an idealized hash, which no hash onto 32 bytes is, and
-       never 64 zeros; only sync writes the tree files,
-       each write whole, one sync at a time; the unlink of ``pending.json``
-       succeeds; an extend and its eventlog record are one write. An
-       outcome line holds whether the selector matched, not which of 1
-       and 3, and no history root; the check that the record covers the
-       cursor is a theorem, not a branch of the model
-     - CBMC, all run in CI: ``bpm-tree-follows`` for
-       ``tree_publication_follows()``; ``bpm-tree-sync-model`` and its
-       two-operation variants and ``bpm-tree-sync-walk`` check
-       ``cmd_bpm_tree_sync()``, its loop, recovery and a walk over one
-       sealed segment against the C restatement of ``run``, ``recover``
-       and ``loop``, writes and refusals alike;
-       ``bpm-tree-recovery-model`` for pending recovery,
-       ``bpm-tree-state-replay`` for ``tree_event_replay()``. The
-       restatement, ``tree_parse()`` and the walk as one sync per
-       segment by review
-   * - ``Shirudo.TreeOverlap``, :src:`util/bpm_tree_overlap.c` against
-       ``tree_selector_matches()`` of :src:`util/bpm_tree_state.c`
-     - ``disjoint_sound``: no node matches two selectors that
-       ``tree_selectors_disjoint()`` calls disjoint; ``covers_sound``: a
-       selector that ``selector_covers()`` says covers another matches
-       every node the other matches; ``addLive_false``: an add that
-       ``tree_add_live()`` says is no longer live is followed by a delete
-       of the same upatch that matches every node the add matches;
-       ``prefixes_meet_iff``: two release prefixes take a common release
-       exactly when one takes the other read as a release;
-       ``disjoint_comm``, ``covers_refl``: the order of two selectors
-       does not matter, and a selector covers itself
-     - One node for both selectors: its release, machine, build ID,
-       config values and labels are the same for the two matches, and
-       ``/proc/config.gz`` and ``/boot/config-<release>`` give an option
-       the same value; a match that returns an error is no answer
-     - CBMC, ``bpm-tree-overlap-model`` and ``bpm-tree-overlap-live`` for
-       the publisher's checks, ``bpm-tree-state-match``,
-       ``bpm-tree-state-pairs`` and ``bpm-tree-state-options`` for the
-       node's match, each on short selectors; the match of a kernel
-       option against the config by review
 
 Files without a proof
 ---------------------

@@ -18,7 +18,7 @@
    `testing/proofs/cbmc/run.sh -v <name>`. It has to fit the 6 GB and
    60 minutes CI gives one proof.
 4. Break the code it proves, see the proof fail, and restore the file.
-5. Add its row to the "CBMC proofs" table of
+5. Add its row to the relevant subsystem table under "CBMC proofs" in
    `Documentation/contribute/testing/proof-coverage.rst` (proof, code,
    inputs, properties), and take every file it now reads off "Files
    without a proof" there. `.github/scripts/check-docs.sh` fails on a
