@@ -15,7 +15,8 @@
 # a test whose script needs rows to read puts them there too.
 # A test that has a test/<name>.sh runs it next, with CLICKHOUSE_CLIENT
 # naming the client of the test's server, as the jobs under jobs/ read
-# it; what the script prints comes before the output of the SQL in
+# it, and CLICKHOUSE_URL its HTTP interface, published on a port of the
+# loopback address; what the script prints comes before the output of the SQL in
 # test/<name>.expected, and a script that fails fails the test. A
 # script that exits with status 77 skips the test, and the first line it
 # printed says why.
@@ -87,6 +88,7 @@ run_step()
 {
 	[ -f "$repo/test/$1.sh" ] || return 0
 	CLICKHOUSE_CLIENT="$runtime exec -i $container clickhouse-client" \
+	CLICKHOUSE_URL="$url" \
 		sh "$repo/test/$1.sh" >"$work/out" 2>>"$work/log"
 }
 
@@ -144,8 +146,10 @@ trap 'exit 2' HUP INT TERM
 work=$(mktemp -d)
 
 "$runtime" run -d --name "$container" -e CLICKHOUSE_SKIP_USER_SETUP=1 \
-	"$CLICKHOUSE_IMAGE" >/dev/null || die "cannot start $CLICKHOUSE_IMAGE"
+	-p 127.0.0.1::8123 "$CLICKHOUSE_IMAGE" >/dev/null ||
+	die "cannot start $CLICKHOUSE_IMAGE"
 wait_for 'SELECT 1' 'ClickHouse did not start'
+url=http://$("$runtime" port "$container" 8123/tcp | head -n 1)
 
 # The server picks the function up from its configuration directory and
 # the program from user_scripts, where an installation puts them too.

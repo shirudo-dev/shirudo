@@ -125,6 +125,10 @@ signed config image.
        ``lvh-target-deps.sh``, ``msan-deps.sh``,
        ``sanitizer-openssl-deps.sh``, ``vm-toolchain.sh`` and the
        Coverity workflow match ``Makefile.target-deps``
+   * - ``t0013-check-enroll-server``
+     - ``check-enroll-server.sh``: its steps in order with the lock file
+       held, the step that fails named, the fuzz runs and their scratch
+       corpus, and what a missing cargo or cargo-deny does
 
 ``build`` (1)
 ~~~~~~~~~~~~~
@@ -1266,6 +1270,27 @@ feed, and its JSON to one document :src:`util/json.c` reads.
 Backend tests
 ~~~~~~~~~~~~~
 
+The tests of the enrollment service
+:src:`tools/backend/enroll-server` run it in-process, with a stand-in
+for the EC2 API and for ClickHouse and ``test/stub-shirudo.sh`` in
+place of ``shirudo``, behind a TLS client that offers the hybrid groups
+only. They cover, on both providers, an enrollment, an answer sent
+again, an expired, changed and foreign session token, an answer whose
+nonce or attestation key is not its session's, a failed verification
+and its record, a key bound otherwise, the per-address limit, a
+malformed and an oversized request and a client that offers classical
+key exchange only; on ``aws``, an instance refused as unknown or by
+account, AMI, tag or state, a refusal served from the cache, an
+instance found in a second region, and EC2 throttling, denying access
+or returning a malformed key; on ``tpm``, an endorsement key that is
+not in the inventory, whose name is not its public area's, or whose
+certificate does not chain; and ClickHouse failing. Its unit tests
+cover the session token, the policy and message parsers, the limiter
+and the caches, and its fuzz targets the request, answer and policy
+parsers. No test runs the ``aws`` provider against EC2, and none runs
+the service against a real ``shirudo attest verify``; the end-to-end
+tier does the second.
+
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, a key's
@@ -1279,7 +1304,9 @@ another SBOM, and what it refuses (``test/sbom-put``), the label put job
 and the labels each node reads from it (``test/labels-put``), the
 enroll put job, a key bound once and what it refuses
 (``test/enroll-put``), the enrollment records, kept when enrolled and
-for 30 days when refused (``test/enrollment-records``), the helper that
+for 30 days when refused (``test/enrollment-records``), the enrollment
+service's binding of a key, again, otherwise and under an operator's
+rename (``test/enroll-server``), the helper that
 allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
 a shield and what it refuses (``test/shields-put``), and the queries

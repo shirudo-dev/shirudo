@@ -1688,7 +1688,19 @@ prerequisite scripts or skip the normal build and VM setup.
 Run the backend tests
 ---------------------
 
-The SQL tests of the backend start a ClickHouse container with docker
+The backend tier first checks the enrollment service
+:src:`tools/backend/enroll-server`, a Rust crate, with
+:src:`.github/scripts/check-enroll-server.sh`: ``cargo fmt --check``,
+clippy with every warning an error, the crate's unit and integration
+tests, ``cargo deny`` over its dependencies and a short run of its fuzz
+targets. The integration tests run the service in-process against a
+stand-in for the EC2 API, one for ClickHouse's HTTP interface and
+``test/stub-shirudo.sh`` in place of ``shirudo``. The checks need cargo
+with the toolchain ``rust-toolchain.toml`` pins, which
+:src:`.github/scripts/install-rust.sh` installs in CI; a host without
+cargo skips them, and ``ENROLL_SERVER=0`` leaves them out.
+
+The SQL tests of the backend then start a ClickHouse container with docker
 or podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
 :src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``,
 and run every ``test/<name>.sql`` against a freshly loaded schema,
@@ -1705,8 +1717,13 @@ in place when that script runs puts them in ``test/<name>.setup.sql``,
 and so does a test whose script needs rows to read.
 
 A test that has a ``test/<name>.sh`` runs that script before its SQL,
-with ``CLICKHOUSE_CLIENT`` set to the client of the test's server, and
-what the script prints comes first in ``test/<name>.expected``. The
+with ``CLICKHOUSE_CLIENT`` set to the client of the test's server and
+``CLICKHOUSE_URL`` to its HTTP interface, and
+what the script prints comes first in ``test/<name>.expected``.
+``test/enroll-server`` enrolls bindings through the crate's own
+ClickHouse client, with the ``enroll-server-binding`` program the
+crate's tests leave in ``target/debug``, and skips where that program
+is not built. The
 tests of ``jobs/tree-ingest`` run the job this way, on
 ``test/tree-show-1.1.0.json``, a ``bpm tree show`` output built from
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up
@@ -1715,7 +1732,9 @@ manifest digest, and on ``test/tree-show-walk.json``, a ``bpm tree show
 segments of two, two and one operation, at generations 2, 4 and 5. Its
 manifest digests and the artifacts of operations 4 and 5 are made up.
 Its operation digests and history roots are computed from them with
-shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
+shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``,
+for ``bpm tree show`` here and for ``attest challenge`` and ``attest
+verify`` in the tests of the enrollment service.
 The tests need ``python3`` on the host.
 
 The tests of ``jobs/sbom-scan`` run the job the same way, on the store

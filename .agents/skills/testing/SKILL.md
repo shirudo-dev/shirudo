@@ -38,7 +38,9 @@ make -C testing unit|ci-checks|functional|end2end|backend
 make -C testing unit/<suite>                # one unit suite
 make -C testing functional/<family>         # one family, its VM tests too
 make tests VM=0                             # without the target tests
-make tests BACKEND=0                        # without the backend's SQL tests
+make tests BACKEND=0                        # without the backend tier
+make -C tools/backend tests ENROLL_SERVER=0 # its SQL tests without the enroll-server checks
+.github/scripts/check-enroll-server.sh      # enroll-server alone: fmt, clippy, tests, deny, fuzz; needs cargo
 make tests VM=0 BACKEND=0 SANITIZE=address,undefined  # CI: gcc on a PR, clang too on main
 make tests VM=0 BACKEND=0 SANITIZE=thread CC=clang    # CI on main: TSan, for threads and handlers
 sh .github/scripts/msan-deps.sh             # MSan: instrumented libraries once,

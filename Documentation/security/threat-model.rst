@@ -40,7 +40,7 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R25
+   * - R1 to R26
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
@@ -2114,6 +2114,36 @@ R24 A Java agent reaches only the JVMs its options reach
    the applications that start with it, not a boundary against root,
    which only a BPF upatch is. Detection: a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
+
+R26 An enrollment service is trusted with enrollment
+   The example backend's enrollment service
+   (:doc:`/operate/backend/enroll-server`) decides which attestation
+   keys a backend reads as ``enrolled``. Whoever controls it, its
+   policy file, its ClickHouse user or, on the ``aws`` provider, its
+   IAM role can enroll any key, as an operator running ``enroll-put``
+   can. What the service cannot do is make ``attest verify`` pass for
+   a key that is in no TPM it vouches for: each enrolled row of
+   ``shirudo.enrollment_records`` holds the answer, the nonce and the
+   credential, and verifies again offline.
+
+   A node's request is not authenticated. Anyone who reaches the
+   service can claim any EC2 instance or endorsement key and gets a
+   credential challenge that only the TPM behind that key answers,
+   which costs the service a command run, within its limits, and
+   enrolls nothing. On the ``tpm`` provider the certificate shows that
+   the key is in a genuine TPM and the policy's inventory that the
+   machine is the operator's, so a wrong inventory entry enrolls a
+   wrong machine. On the ``aws`` provider the EC2 API vouches for the
+   key, and whoever can launch an instance in the account under an
+   allowed AMI with the required tags can enroll it.
+
+   The service keeps no record of the challenges it issued. An answer
+   can be sent again until its session token expires and is then
+   verified again to the same binding. The token key lives in the
+   service's memory: a restart makes outstanding challenges
+   unanswerable, and nodes start over. Trust only rises, so the
+   service revokes nothing. Detection: the rows of
+   ``shirudo.enrollment_records`` and the service's log.
 
 Threats to resolve
 ------------------
