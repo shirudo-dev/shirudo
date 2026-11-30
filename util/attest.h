@@ -42,6 +42,13 @@ struct attest_challenge {
 
 #define ATTEST_CHALLENGE_MAX	(16 * 1024)
 
+/*
+ * -EINVAL for a document that is not a shirudo-credential challenge or
+ * is longer than ATTEST_CHALLENGE_MAX; attest_challenge_read() also
+ * returns what reading the file does.
+ */
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out);
 int attest_challenge_read(const char *path,
 			  struct attest_challenge *out);
 
