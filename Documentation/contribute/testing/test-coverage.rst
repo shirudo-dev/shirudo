@@ -419,6 +419,20 @@ signed config image.
        file by its signed path. The file rewritten in place, the
        patterns and the reasons a check cannot run are covered by the
        ``upatch_files`` and ``conditions`` unit cases
+   * - ``t3123-java-attach``
+     - The load of a Java upatch whose jar names an ``Agent-Class`` has
+       real JVMs already running load the agent: one of root's and one
+       of another user's are counted ``attached`` in the report, one
+       started with ``-XX:+DisableAttachMechanism`` is counted
+       ``unreached`` and keeps running, one started with ``-Xrs`` is not
+       signalled and keeps running, as does a process that is no JVM,
+       and no trigger file stays in ``/tmp``. A later load of the
+       payload counts the JVMs that took the agent ``present`` and asks
+       none again, and a load of another payload under the name names
+       them as running the earlier agent. A JVM started with options of
+       another version than ``1`` starts without the agent and says so.
+       The load of a jar without an ``Agent-Class`` reports no
+       ``java_attach`` and attaches to nothing
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1008,6 +1022,11 @@ signed config image.
        install refuses: neither the archive nor the version lands in
        what the bind shows, nothing is loaded and no state is written.
        Without a bind it installs again.
+   * - ``t7117-bpm-package-java``
+     - A package with a Java upatch and real JVMs: an install that finds
+       the payload already loaded, as one retried after a stop, has a
+       JVM started since the load take the agent and leaves alone the
+       one that has it
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1212,7 +1231,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
 ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``java_attach_wire``, ``json``, ``kconfig``, ``kernel_abi``,
+``java_agent``, ``java_attach``, ``java_attach_wire``, ``json``, ``kconfig``,
+``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
