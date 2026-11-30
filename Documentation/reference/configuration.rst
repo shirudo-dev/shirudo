@@ -212,6 +212,18 @@ Settings
      - Decimal integer, 1 to 8388608
      - ``4194304``
      - Config image
+   * - ``enroll.url``
+     - ``https`` URL, at most 2047 bytes, or empty
+     - Empty
+     - Config image
+   * - ``enroll.provider``
+     - ``aws`` or ``tpm``, or empty
+     - Empty
+     - Config image
+   * - ``enroll.ca_file``
+     - Absolute path, or empty
+     - Empty
+     - Config image
 
 .. list-table::
    :header-rows: 1
@@ -266,12 +278,24 @@ Settings
        ``map_export.otlp_max_bytes``.
    * - ``map_export.otlp_max_bytes``
      - Largest OTLP request body.
+   * - ``enroll.url``
+     - Base URL of the enrollment service the target enrolls its
+       attestation key with. Empty leaves self-enrollment off. Requires
+       ``enroll.provider``.
+   * - ``enroll.provider``
+     - What the target names itself by to the service: ``aws`` for its
+       EC2 instance, ``tpm`` for its endorsement key and certificate.
+   * - ``enroll.ca_file``
+     - PEM certificate of the authority that issued the service's TLS
+       certificate, trusted for that connection in addition to the
+       system's authorities.
 
 On a target, the effective settings combine the files as follows:
 
 - ``tpm.owner_auth``, ``tpm.tcti`` and ``tls.classical_hosts`` come from
   the bootstrap. The config image cannot carry them.
-- ``eventlog.max_bytes`` and ``map_export.*`` come from the config image.
+- ``eventlog.max_bytes``, ``map_export.*`` and ``enroll.*`` come from the
+  config image.
   A value in a bootstrap file applies only while no config image is
   active, as for ``status`` during an activation it cannot verify.
 - On a host without a config image, ``SHIRUDO_TPM_TCTI`` and
@@ -309,6 +333,11 @@ How each reader treats a bad value:
      - Warning. Map export is invalid: ``status --otel`` and
        ``upatch map --all`` exit with status 2, ``shirudo config`` with
        status 1.
+   * - Unknown ``enroll.*`` key, an ``enroll.*`` value that is not one
+       of those the settings table allows, or ``enroll.url`` without
+       ``enroll.provider``
+     - Warning. Self-enrollment is invalid: ``shirudo config`` exits
+       with status 1.
    * - Unknown ``tls.*`` key, or an invalid ``tls.classical_hosts``
      - Warning. No host may use classical key exchange. ``shirudo
        config`` exits with status 1.
@@ -327,10 +356,10 @@ image is refused when:
 - the file is missing;
 - a line is longer than 1023 bytes or contains a NUL byte (``E2BIG``);
 - a non-blank line that is not a comment has no ``=`` (``EINVAL``);
-- a key is neither ``eventlog.max_bytes`` nor ``map_export.*``
-  (``EPERM``);
+- a key is none of ``eventlog.max_bytes``, ``map_export.*`` and
+  ``enroll.*`` (``EPERM``);
 - ``eventlog.max_bytes`` is not a decimal integer (``EINVAL``);
-- the map export settings are invalid (``EINVAL``).
+- the map export or the enroll settings are invalid (``EINVAL``).
 
 .. _trusted-files:
 
@@ -380,7 +409,8 @@ links, devices, FIFOs and sockets are refused with ``EPERM``.
    * - Path in the image
      - Content
    * - ``etc/shirudo/shirudo.conf``
-     - Required. ``eventlog.max_bytes`` and ``map_export.*`` only.
+     - Required. ``eventlog.max_bytes``, ``map_export.*`` and ``enroll.*``
+       only.
    * - ``etc/shirudo/bpm/registries.d/<name>.conf``
      - One repository definition each, see `Repository definition`_.
    * - ``etc/shirudo/bpm/keys/<file>``

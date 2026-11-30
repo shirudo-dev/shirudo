@@ -962,7 +962,7 @@ signed config image.
      - OTLP mapping, retries, S3 uploads, tenant IDs, the insecure
        override
    * - ``t8002-map-export-config``
-     - Map export settings
+     - Map export and enroll settings
    * - ``t8003-systemd-map-export``
      - Exporter units and timers and their package scriptlets, as text
    * - ``t8004-status-otel``
