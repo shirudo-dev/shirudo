@@ -456,6 +456,10 @@ signed config image.
        NUL in the log hides no record behind it and its line reads as
        ``unparseable``, an append that did not finish is no entry, and
        the entries counted are the entries listed
+   * - ``t4010-systemd-enroll``
+     - ``shirudo-enroll.service`` as text: what it runs and after what,
+       its retries, that it does not hold up the boot, and the packages
+       that enable it
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
        messages in the journal once, adoption, PCR 11 after the binding,

@@ -141,6 +141,7 @@ Install the target package
       shirudo: shirudo-xdp-reconcile.timer enabled for the next boot
       shirudo: shirudo-bpm-repo-update.timer enabled for the next boot
       shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot
+      shirudo: shirudo-enroll.service enabled for the next boot
 
    On an RPM distribution, run
    ``dnf install ./shirudo-target-<version>-<release>.<arch>.rpm``. The RPM

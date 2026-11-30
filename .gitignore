@@ -46,6 +46,7 @@
 /systemd/shirudo-xdp-reconcile.service
 /systemd/shirudo-bpm-repo-update.service
 /systemd/shirudo-bpm-tree-sync.service
+/systemd/shirudo-enroll.service
 
 # Vendored bpf-next build state (do not commit)
 

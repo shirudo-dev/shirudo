@@ -418,7 +418,10 @@ has such a service (:doc:`/operate/backend/enroll-server`).
    Build, sign and activate the image
    (:doc:`/operate/run/deliver-packages`).
 
-3. Enroll the target:
+3. Boot the target. ``shirudo-enroll.service`` runs ``shirudo attest
+   enroll`` after ``init`` and tries again until the service has
+   enrolled the key (:doc:`/reference/systemd-units`). To enroll at
+   once:
 
    .. code-block:: console
 
