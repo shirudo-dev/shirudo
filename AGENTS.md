@@ -76,9 +76,10 @@ what is present on the machine, never by separate builds:
   load, emits TPM-signed evidence on request
   (`shirudo attest`) and is agentless: no daemon, no listening socket,
   every operation is a one-shot CLI invocation run locally, by systemd
-  when udev reports a new network device (`upatch reconcile`), or by the
+  when udev reports a new network device (`upatch reconcile`), by the
   systemd timers that pull packages (`bpm repo update`, `bpm upgrade`,
-  `bpm tree sync`) and export status (OTLP). The operator verifies that
+  `bpm tree sync`) and export status (OTLP), or by the unit that
+  enrolls the attestation key at boot (`attest enroll`). The operator verifies that
   evidence offline (`shirudo attest verify`, `shirudo attest predict`).
 
 Delivery is pull-based: the operator publishes to an OCI registry, the
