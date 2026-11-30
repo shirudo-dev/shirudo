@@ -31,7 +31,9 @@ A change to a specification invalidates its recorded human validation.
 A change to code a proof covers adapts the harness or the Lean 4 model
 in the same commit, where the change moved what it states, and runs
 that proof (`git grep -n '<file>.c\|<function>'
-testing/proofs/cbmc` finds the harnesses that reach the code); a change to
+testing/proofs/cbmc` finds the harnesses that reach the code, and `git
+grep -n '<function>()' testing/proofs/lean4` the models that follow it,
+each of which names the C functions it follows); a change to
 a proof or to what it covers updates the coverage page too. A source
 file that is new gets a harness or a line under "Files without a proof"
 there, and one a harness starts to read leaves that list:

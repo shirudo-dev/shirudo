@@ -17,7 +17,11 @@
 3. Run it, `make proofs-cbmc PROOFS=<name>`, and read the traces with
    `testing/proofs/cbmc/run.sh -v <name>`. It has to fit the 6 GB and
    60 minutes CI gives one proof.
-4. Break the code it proves, see the proof fail, and restore the file.
+4. Break the code it proves, see the proof fail, and restore the file:
+   one change at a time for each rule its row claims, a bound, a
+   comparison, a result. A change the proof lets through is a rule the
+   harness does not state, or one the contract of the callers makes
+   moot; the commit says which.
 5. Run `testing/proofs/cbmc/run.sh -r <name>`: it fails on an assertion
    that no input reaches at any of the proof's lengths. Give the proof
    a length or an assumption at which the code gets there. Where none
@@ -53,6 +57,11 @@
   size it is told symbolic, as `upatch-header.c` does.
 - Then run it on broken code: make a loop read one byte too many or drop
   a check, see the proof fail, and restore the file.
+- A file a harness includes is not proven whole. `goto-instrument
+  --reachable-call-graph x.goto`, on the binary "Keep it fast" builds
+  for `--show-loops`, lists the functions the harness can call. One
+  that no harness reaches gets a harness or a place under "Not covered
+  yet" on the coverage page.
 - A harness that fixes the lengths inside its input reaches only the
   inputs that fit them. Code that takes an input only when its last
   record ends where the input does accepts one shape per length, so
