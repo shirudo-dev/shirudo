@@ -138,13 +138,15 @@ Strings, hex, paths, and file I/O
        either case exactly with the same letters and length
    * - ``hex``
      - ``hex_encode()``, ``hex_alloc()``, ``hex_decode()``,
-       ``hex_decode_max()``
+       ``hex_decode_max()``, ``hex_is_lower()``
      - Up to 4 bytes, strings up to 9 characters
      - Lowercase hex that decodes back to the input, in the caller's
        buffer or one ``hex_alloc()`` allocates; a decode takes
        exactly ``2 * n`` hex digits of either case and yields their
        value, and ``hex_decode_max()`` any even count up to ``2 * cap``,
-       reading no further than the digit after them
+       reading no further than the digit after them; ``hex_is_lower()``
+       takes a run of ``n`` bytes exactly when each is a lowercase hex
+       digit, and reads none past them
    * - ``hex-model``
      - ``hex_encode()``, ``hex_decode()``, ``hex_decode_max()``
      - Up to 8 bytes, strings up to 17 characters, counts and capacities
