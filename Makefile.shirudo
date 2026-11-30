@@ -273,6 +273,7 @@ UTIL_SRCS := \
     util/bpm_oci.c \
     util/curl.c \
     util/http.c \
+    util/enroll.c \
     util/bpm_cleanup.c \
     util/bpm_install.c \
     util/bpm_package.c \
@@ -1305,6 +1306,18 @@ $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
+$(FUZZ_OUT)/fuzz-enroll: testing/fuzz/fuzz-enroll.c $(FUZZ_BASE) \
+                          util/enroll.c \
+                          util/attest.c util/chain.c util/chain_history.c \
+                          util/nv_writer.c util/tpm.c \
+                          util/tpm_wire.c util/eventlog.c util/timefmt.c \
+                          util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
+                          util/config_attest.c util/config_update.c \
+                          util/config_measure.c util/initrd.c util/identity.c \
+                          util/keyring.c util/version_id.c util/upatch.c \
+                          $(LIBBPF_A)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
 $(FUZZ_OUT)/fuzz-eventlog: testing/fuzz/fuzz-eventlog.c $(FUZZ_BASE) \
                             util/eventlog.c util/timefmt.c util/upatch.c \
                             $(FUZZ_SEAL) util/io.c util/crypto_openssl.c \

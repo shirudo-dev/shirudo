@@ -195,7 +195,9 @@ govern accepted structures and field bounds. The specification's
 and the reference implementation's ``PCRRead()`` how many PCRs one
 request may select; the bounds of the tpm2-tss unmarshaler are model
 assumptions. TPM and shirudo protocol rules govern the inputs to
-hashing, key derivation, and signature checking. Certificate vouching and attestation record parsing
+hashing, key derivation, and signature checking. Certificate vouching,
+attestation record parsing and the replies of an enrollment service
+(:doc:`/reference/formats/enroll`)
 follow shirudo's formats. Its replay requirements relate
 :doc:`event records </reference/eventlog>` to the measured set and
 the :doc:`certified register </internals/measurement-register>`.
