@@ -9,9 +9,10 @@ Enrollment messages
 ===================
 
 The four JSON documents a target and an enrollment service exchange
-when the target enrolls its attestation key: the target's request, the
-service's challenge, the target's answer and the service's result.
-:doc:`/operate/backend/enroll-server` describes the service.
+when ``shirudo attest enroll`` enrolls the target's attestation key:
+the target's request, the service's challenge, the target's answer and
+the service's result. :doc:`/operate/backend/enroll-server` describes
+the service and :doc:`/reference/cli/attest-enroll` the command.
 
 Transport
 ---------

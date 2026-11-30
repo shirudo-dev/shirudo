@@ -288,7 +288,11 @@ Settings
    * - ``enroll.ca_file``
      - PEM certificate of the authority that issued the service's TLS
        certificate, trusted for that connection in addition to the
-       system's authorities.
+       system's authorities. With a config image active the path names
+       a file under the image root, as ``key_file`` of a package source
+       does: ``/etc/shirudo/enroll-ca.pem`` is the image's
+       ``etc/shirudo/enroll-ca.pem``, and a path with ``..`` or a
+       symbolic link on it is refused.
 
 On a target, the effective settings combine the files as follows:
 
