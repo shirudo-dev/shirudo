@@ -37,6 +37,7 @@
 #include "util/crypto.h"
 #include "util/eventlog.h"
 
+#include "util/enroll.h"
 #include "util/help.h"
 #include "util/io.h"
 #include "util/java_agent.h"
@@ -1222,6 +1223,24 @@ struct status_tpm {
  * index and the config root, so the view lives as long as cin is used.
  * At over 80 KB it goes by pointer only.
  */
+enum enrollment_state {
+	ENROLLMENT_NOT_CONFIGURED,
+	ENROLLMENT_NOT_ENROLLED,
+	ENROLLMENT_ENROLLED,
+};
+
+static const char *const enrollment_names[] = {
+	[ENROLLMENT_NOT_CONFIGURED]	= "not_configured",
+	[ENROLLMENT_NOT_ENROLLED]	= "not_enrolled",
+	[ENROLLMENT_ENROLLED]		= "enrolled",
+};
+
+/* What the enrollment service told this target, never a check of it. */
+struct status_enrollment {
+	enum enrollment_state	state;
+	struct enroll_marker	marker;
+};
+
 struct status_view {
 	struct conditions_input	cin;
 	char			hostname[256];
@@ -1246,6 +1265,7 @@ struct status_view {
 	struct guard_counts	counts;
 	int			config_state;
 	char			config_root_hex[65];
+	struct status_enrollment	enrollment;
 	struct status_tpm	tpm;
 	struct sysinfo		sysi;
 };
@@ -1433,6 +1453,42 @@ static void status_read_config(struct status_view *v)
 }
 
 /*
+ * Whether marker names the attestation key of this TPM. A marker that
+ * came with a disk image, or that outlived its TPM, names another key. A
+ * TPM that does not answer leaves the marker as it reads: the TPM's own
+ * lines of the report say so.
+ */
+static bool enroll_marker_of_this_tpm(const struct enroll_marker *marker)
+{
+	struct tpm_key ak = { .handle = 0 };
+	struct tpm *tpm;
+	bool same;
+
+	if (tpm_open(&tpm))
+		return true;
+	same = tpm_ak_create(tpm, &ak) ||
+	       (ak.name_len == sizeof(marker->ak_name) &&
+		!memcmp(marker->ak_name, ak.name, sizeof(marker->ak_name)));
+	tpm_key_flush(tpm, &ak);
+	tpm_close(tpm);
+	return same;
+}
+
+static void status_read_enrollment(struct status_enrollment *enrollment)
+{
+	struct config cfg __cleanup(config_clear);
+
+	enrollment->state = ENROLLMENT_NOT_CONFIGURED;
+	if (config_load(&cfg) || !cfg.enroll_valid || !cfg.enroll_url[0])
+		return;
+	enrollment->state = ENROLLMENT_NOT_ENROLLED;
+	if (!enroll_marker_read(&enrollment->marker) &&
+	    !strcmp(enrollment->marker.url, cfg.enroll_url) &&
+	    enroll_marker_of_this_tpm(&enrollment->marker))
+		enrollment->state = ENROLLMENT_ENROLLED;
+}
+
+/*
  * Tamper check: the live register must be the index init
  * bound this boot and equal this boot's eventlog records
  * replayed from zero. A replay failure (malformed log, or
@@ -1541,6 +1597,7 @@ static void status_gather(struct status_view *v, bool include_system)
 	v->counts.tamper_rc = tamper_read(&v->counts.tamper);
 	v->counts.integrity_rc = integrity_read(&v->counts.integrity);
 	status_read_config(v);
+	status_read_enrollment(&v->enrollment);
 	status_read_tpm(&v->tpm);
 	status_cond_input(v);
 }
@@ -1767,6 +1824,23 @@ static void emit_config_json(struct json_emit *e, int config_state,
 	}
 }
 
+static void emit_enrollment_json(struct json_emit *e,
+				 const struct status_enrollment *enrollment)
+{
+	char ak_name[2 * TPM_NAME_LEN + 1];
+
+	json_obj_open_key(e, "enrollment");
+	json_kv_string(e, "state", enrollment_names[enrollment->state]);
+	if (enrollment->state == ENROLLMENT_ENROLLED) {
+		hex_encode(enrollment->marker.ak_name,
+			   sizeof(enrollment->marker.ak_name), ak_name);
+		json_kv_string_lossy(e, "node_id", enrollment->marker.node_id);
+		json_kv_string(e, "ak_name", ak_name);
+		json_kv_string_lossy(e, "service", enrollment->marker.url);
+	}
+	json_obj_close(e);
+}
+
 static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 			  bool include_eventlog)
 {
@@ -1837,6 +1911,7 @@ static void status_emit_json(struct json_emit *e, const struct status_view *v,
 		sysinfo_emit_json(e, &v->sysi);
 	emit_tpm_json(e, &v->tpm, a->include_eventlog);
 	tree_emit_status(e);
+	emit_enrollment_json(e, &v->enrollment);
 	json_obj_close(e);
 }
 
@@ -1851,7 +1926,8 @@ static size_t status_json_cap(const struct status_view *v,
 {
 	size_t json_cap;
 
-	json_cap = 16384 + ((size_t)v->n_ups + v->java.n) *
+	json_cap = 16384 + 6 * sizeof(struct enroll_marker) +
+		   ((size_t)v->n_ups + v->java.n) *
 		   (6 * sizeof(struct upatch_table_row) + 256);
 	json_cap += (v->bpf.n_certs + v->bpf.n_links + v->dmv.n_certs +
 		     v->dmv.n_links) *
@@ -1908,6 +1984,24 @@ static void unfold_sections(const struct condition *conds, size_t nc,
 	}
 }
 
+/* The service's word for it, which the line says. */
+static void print_enrollment(const struct status_enrollment *enrollment)
+{
+	printf("%-22s ", "Enrollment:");
+	switch (enrollment->state) {
+	case ENROLLMENT_ENROLLED:
+		fputs("enrolled as ", stdout);
+		fputs_sanitized(enrollment->marker.node_id, stdout);
+		fputs(", as reported by ", stdout);
+		fputs_sanitized(enrollment->marker.url, stdout);
+		putchar('\n');
+		break;
+	default:
+		puts("not enrolled");
+		break;
+	}
+}
+
 static void print_summary(const struct status_view *v, const char *verdict,
 			  const char *reason)
 {
@@ -1919,6 +2013,8 @@ static void print_summary(const struct status_view *v, const char *verdict,
 	else
 		printf("%-22s %s\n", "Status:", verdict);
 	printf("%-22s %s\n", "Version ID:", shirudo_version_id);
+	if (v->enrollment.state != ENROLLMENT_NOT_CONFIGURED)
+		print_enrollment(&v->enrollment);
 	printf("\n");
 }
 
