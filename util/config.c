@@ -47,6 +47,13 @@ static void map_export_bad(struct config *cfg, const char *key,
 	pr_warn("config: %s: bad value '%s' (%s)", key, val, reason);
 }
 
+static void enroll_bad(struct config *cfg, const char *key,
+		       const char *val, const char *reason)
+{
+	cfg->enroll_valid = false;
+	pr_warn("config: %s: bad value '%s' (%s)", key, val, reason);
+}
+
 static bool parse_bool(const char *val, bool *out)
 {
 	if (strcmp(val, "true") == 0) {
@@ -103,11 +110,44 @@ static bool tls_classical_hosts_valid(const char *value)
 	return true;
 }
 
+static bool enroll_provider_known(const char *val)
+{
+	return !strcmp(val, "aws") || !strcmp(val, "tpm");
+}
+
+static void set_enroll(struct config *cfg, const char *key, const char *val)
+{
+	const char *host = val;
+
+	if (!strcmp(key, "enroll.url")) {
+		if (!set_string(cfg->enroll_url, sizeof(cfg->enroll_url), val))
+			enroll_bad(cfg, key, val, "value too long");
+		else if (val[0] &&
+			 (!str_skip_prefix(&host, "https://") || !host[0]))
+			enroll_bad(cfg, key, val, "expected an https URL");
+	} else if (!strcmp(key, "enroll.ca_file")) {
+		if (!set_string(cfg->enroll_ca_file,
+				sizeof(cfg->enroll_ca_file), val))
+			enroll_bad(cfg, key, val, "value too long");
+		else if (val[0] && val[0] != '/')
+			enroll_bad(cfg, key, val, "path must be absolute");
+	} else if (!strcmp(key, "enroll.provider")) {
+		if (val[0] && !enroll_provider_known(val))
+			enroll_bad(cfg, key, val, "expected aws or tpm");
+		else if (!set_string(cfg->enroll_provider,
+				     sizeof(cfg->enroll_provider), val))
+			enroll_bad(cfg, key, val, "value too long");
+	} else {
+		enroll_bad(cfg, key, val, "unknown key");
+	}
+}
+
 static void config_defaults(struct config *cfg)
 {
 	*cfg = (struct config){};
 	cfg->map_export_valid = true;
 	cfg->tls_classical_hosts_valid = true;
+	cfg->enroll_valid = true;
 	cfg->map_export_otel_retries = 3;
 	cfg->map_export_log_record_max_bytes = MAP_EXPORT_LOG_RECORD_MAX_DEFAULT;
 	cfg->map_export_otlp_max_bytes = MAP_EXPORT_OTLP_MAX_DEFAULT;
@@ -254,6 +294,8 @@ static int config_parse(struct config *cfg, FILE *f,
 				cfg->map_export_log_record_max_bytes = (__u32)v;
 			else
 				cfg->map_export_otlp_max_bytes = (__u32)v;
+		} else if (str_has_prefix(key, "enroll.")) {
+			set_enroll(cfg, key, val);
 		} else if (str_has_prefix(key, "config.") ||
 			   str_has_prefix(key, "runtime.")) {
 			continue;
@@ -302,6 +344,9 @@ static int config_finish(struct config *cfg, int ret)
 	if (cfg->map_export_log_record_max_bytes > cfg->map_export_otlp_max_bytes)
 		map_export_bad(cfg, "map_export.log_record_max_bytes", "",
 			       "must not exceed otlp_max_bytes");
+	if (cfg->enroll_url[0] && !cfg->enroll_provider[0])
+		enroll_bad(cfg, "enroll.url", cfg->enroll_url,
+			   "requires enroll.provider");
 	return ret;
 }
 

@@ -5,7 +5,7 @@
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
 
-test_expect_success 'map export configuration validates defaults and values' '
+test_expect_success 'map export and enroll configuration validate defaults and values' '
 	helper/test-config
 '
 

@@ -194,8 +194,8 @@ while it runs.
           --keys-dir <config-keys-dir> --kind config
 
    ``<config-root>`` is the source directory. It must contain
-   ``etc/shirudo/shirudo.conf``, which accepts only ``eventlog.max_bytes``
-   and ``map_export.*`` keys, and it must not contain symbolic links or
+   ``etc/shirudo/shirudo.conf``, which accepts only ``eventlog.max_bytes``,
+   ``map_export.*`` and ``enroll.*`` keys, and it must not contain symbolic links or
    special files. ``<prefix>`` is the output path without a suffix: the
    command writes ``<prefix>.img``, ``<prefix>.verity``,
    ``<prefix>.roothash`` and ``<prefix>.p7s`` and refuses to replace an

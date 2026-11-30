@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * Focused tests for map_export.* configuration parsing.
+ * Focused tests for map_export.* and enroll.* configuration parsing.
  */
 
 #include <errno.h>
@@ -86,6 +86,43 @@ static int check_invalid(const char *path, const char *input)
 	       cfg.map_export_valid;
 }
 
+static int check_enroll_valid(const char *path)
+{
+	static const char input[] =
+		"enroll.url = https://enroll.example:8443\n"
+		"enroll.provider = tpm\n"
+		"enroll.ca_file = /etc/shirudo/enroll-ca.pem\n";
+	struct config cfg;
+
+	if (write_config(path, input) != 0 ||
+	    config_load_path(&cfg, path) != 0)
+		return 1;
+	return !cfg.enroll_valid ||
+	       strcmp(cfg.enroll_url, "https://enroll.example:8443") != 0 ||
+	       strcmp(cfg.enroll_provider, "tpm") != 0 ||
+	       strcmp(cfg.enroll_ca_file,
+		      "/etc/shirudo/enroll-ca.pem") != 0;
+}
+
+/* Unset, self-enrollment is off and the settings are valid. */
+static int check_enroll_off(const char *path)
+{
+	struct config cfg;
+
+	return write_config(path, "enroll.url =\nenroll.provider =\n") != 0 ||
+	       config_load_path(&cfg, path) != 0 ||
+	       !cfg.enroll_valid || cfg.enroll_url[0];
+}
+
+static int check_enroll_invalid(const char *path, const char *input)
+{
+	struct config cfg;
+
+	return write_config(path, input) != 0 ||
+	       config_load_path(&cfg, path) != 0 ||
+	       cfg.enroll_valid || !cfg.map_export_valid;
+}
+
 /* A bad eventlog.max_bytes is ignored, leaving the default of 0. */
 static int check_max_bytes(const char *path, const char *value,
 			   __u64 expected)
@@ -128,6 +165,18 @@ int main(void)
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		"a\n");
 	failed += check_invalid(path, "map_export.unknown = value\n");
+	failed += check_enroll_valid(path);
+	failed += check_enroll_off(path);
+	failed += check_enroll_invalid(path,
+		"enroll.url = https://enroll.example\n");
+	failed += check_enroll_invalid(path,
+		"enroll.url = http://enroll.example\nenroll.provider = aws\n");
+	failed += check_enroll_invalid(path,
+		"enroll.url = https://\nenroll.provider = aws\n");
+	failed += check_enroll_invalid(path, "enroll.provider = gcp\n");
+	failed += check_enroll_invalid(path, "enroll.provider = AWS\n");
+	failed += check_enroll_invalid(path, "enroll.ca_file = ca.pem\n");
+	failed += check_enroll_invalid(path, "enroll.unknown = value\n");
 	failed += check_max_bytes(path, "1048576", 1048576);
 	failed += check_max_bytes(path, "010", 10);
 	failed += check_max_bytes(path, "0x10", 0);
