@@ -16,7 +16,7 @@ on the operator host against what you installed.
 
 This page enrolls a target once, then collects and verifies evidence.
 Enrollment records the names of the TPM's attestation key and
-endorsement key, and there are two ways to trust them:
+endorsement key, and there are three ways to trust them:
 
 - `Enroll from a target activation`_: the target answers a credential
   challenge, which the TPM can only answer when the attestation key is in
@@ -26,6 +26,10 @@ endorsement key, and there are two ways to trust them:
 - `Enroll from a builder's records`_: the hypervisor or provisioning step
   that created the TPM's keys records their names before handover, with
   no exchange with the target. Use it when you trust that builder.
+- `Enroll through an enrollment service`_: the target runs the
+  activation itself, at boot, with a service that vouches for its
+  endorsement key from the EC2 API or from your inventory. Use it for
+  more targets than you want to enroll by hand.
 
 Either way, every later verification pins those names. The checks only
 mean something when you pin the values the target reports about itself,
@@ -383,6 +387,58 @@ A builder that records only the endorsement key's name still saves the
 endorsement certificate check: pass that name as ``--ek-name`` in step 4
 of `Enroll from a target activation`_, and the challenge proves that the
 attestation key is in that TPM.
+
+Enroll through an enrollment service
+------------------------------------
+
+The two paths above take an operator for each target. With an
+enrollment service a target does the activation itself: ``shirudo
+attest enroll`` sends the service the name of its attestation key and
+what it claims to be, answers the credential challenge the service
+makes for the endorsement key it vouches for, and the service verifies
+the answer and records the binding in the backend.
+
+1. Run the service where the targets reach it, with a policy that says
+   which machines are yours.
+
+2. Put the certificate of the authority that issued the service's TLS
+   certificate into the config image's source tree, for example as
+   ``etc/shirudo/enroll-ca.pem``, and add the settings to its
+   ``etc/shirudo/shirudo.conf``:
+
+   .. code-block:: none
+
+      enroll.url = https://enroll.example:8443
+      enroll.provider = tpm
+      enroll.ca_file = /etc/shirudo/enroll-ca.pem
+
+   ``enroll.provider`` is ``aws`` on an EC2 instance with a NitroTPM and
+   ``tpm`` on a machine whose TPM holds an endorsement certificate.
+   Build, sign and activate the image
+   (:doc:`/operate/run/deliver-packages`).
+
+3. Enroll the target:
+
+   .. code-block:: console
+
+      target# shirudo attest enroll
+
+   The command prints nothing on success and logs ``attest enroll:
+   enrolled as <node>``. A failure names its kind in parentheses
+   (:doc:`/reference/cli/attest-enroll`).
+
+4. Read the result in the backend, where the node reads ``enrolled``
+   in place of ``untrusted``.
+
+The target enrolls once for its attestation key and service, and later
+boots find ``/var/lib/shirudo/enrolled`` and send nothing. What the
+target reports about its enrollment is what the service told it. The
+evidence that the key is in a TPM of yours is the answer the service
+verified, which verifies again offline with the nonce and the credential
+of its challenge.
+
+Every later verification still pins the names, as after the other two
+paths: take ``ak_name`` and ``ek_name`` from ``shirudo.enrollments``.
 
 Predict the register
 --------------------

@@ -40,7 +40,7 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R26
+   * - R1 to R27
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
@@ -1860,11 +1860,14 @@ R10 Endorsement key trust
    ``--ek-ca``, the key is pinned with ``--ek-name`` from an inventory,
    or the operator waives the check with ``--trust-presented-ek``,
    which proves only that the same party answers each time. Virtual
-   TPMs usually have no certificate. Which issuers to trust is the
-   operator's decision. Independent of that choice, a chain is refused
-   if it has a key with less than 112 bits of security, such as an RSA
-   key shorter than 2048 bits, or a SHA-1 or MD5 signature on a
-   certificate below the trusted issuer.
+   TPMs usually have no certificate: an operator then needs the name
+   from whoever made the TPM. With ``attest enroll`` an enrollment
+   service supplies it, from the EC2 API for a NitroTPM, or checks the
+   certificate and an inventory (R26). Which issuers, which inventory
+   and which service to trust is the operator's decision. Independent
+   of that choice, a chain is refused if it has a key with less than
+   112 bits of security, such as an RSA key shorter than 2048 bits, or
+   a SHA-1 or MD5 signature on a certificate below the trusted issuer.
 
 R11 The anchor shares PCR 9
    PCR 9 also carries the initrd measurements and systemd's NvPCR
@@ -1946,7 +1949,8 @@ R17 Telemetry has no proof of origin
    backend's check 2 does, or a silent node reads as alive. It does not prove
    that the key lives in a genuine TPM: only ``attest challenge`` ties
    the key to an endorsement key, and a backend treats every node as
-   ``untrusted`` until a future workflow does that. Nor does it vouch
+   ``untrusted`` until an operator, a builder's records or an
+   enrollment service (R26) has done that. Nor does it vouch
    for the body: root on the target can have the TPM quote a body of
    its own. ``host.name`` is the target's host name, and the
    credentials come from files root reads. ``map_export.otel_insecure``
@@ -2175,6 +2179,31 @@ R26 An enrollment service is trusted with enrollment
    ``aws`` provider the EC2 API vouches for the key, and whoever can
    launch an instance the service accepts can enroll it. Detection: the
    service's records and its log.
+
+R27 Self-enrollment takes input from the network with seal authority
+   ``attest enroll`` runs from the runtime image, so it holds the task
+   mark while it reads an enrollment service's replies. A flaw in how
+   it reads them would run with that authority, as one in ``bpm`` or
+   the OTLP export would. What it reads is small: a challenge and a
+   result of bounded size, through ``json_parse()`` and the parser
+   ``attest`` reads a challenge file with, each with a fuzz target and
+   a proof, and on the ``aws`` provider the DMI board asset tag, held
+   to the form of an instance ID. It writes one sealed file,
+   ``/var/lib/shirudo/enrolled``.
+
+   Nothing the target sends is trusted by the service, and nothing the
+   service answers changes what the target enforces. TLS to the
+   service, under the authority ``enroll.ca_file`` names, keeps the
+   evidence private, which carries the eventlog, the measurement logs
+   and the config history, and keeps another party from answering
+   ``enrolled``, after which the target would not ask again until
+   ``attest enroll --force``. It does not protect the binding, which
+   rests on the credential. With a config image active the authority
+   has to lie in the image, so that root cannot name its own in the
+   bootstrap file. ``/var/lib/shirudo/enrolled`` is what the service
+   told the target, not evidence of enrollment. Root can remove the file, which only
+   makes the target enroll again. Detection: ``shirudo.nodes`` in the
+   backend and the enrollment service's records.
 
 Threats to resolve
 ------------------

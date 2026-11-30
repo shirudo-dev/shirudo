@@ -11,7 +11,9 @@ Failure categories and exit status
 ``shirudo upatch load``, ``unload`` and ``reconcile`` classify every
 refusal by a phase and a category. Both appear in the operation report
 (``--report``) and in the ``upatch unload failed:`` journal line. Other
-commands report failures as messages and exit status only.
+commands report failures as messages and exit status only; ``attest
+enroll`` ends its message with one of four words, which
+:doc:`/reference/cli/attest-enroll` lists.
 
 Phases
 ------
@@ -433,6 +435,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``attest challenge``
      - 0; 1 for ``verdict: fail`` or a write error; 2 for a usage error,
        an unreadable evidence file or evidence without an endorsement key.
+   * - ``attest enroll``
+     - 0 when the target is enrolled, was enrolled before or
+       ``enroll.url`` is unset; 1 on failure; 2 for a usage error.
    * - ``keys``
      - 0; 1 when no key material or no ``.bpf`` keyring is found; 2 for a
        usage error.
