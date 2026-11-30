@@ -1138,6 +1138,11 @@ Upatch format, metadata, and writers
        per label, a terminated name and an absolute path of at most 255
        bytes that does not end in ``/`` and has no wildcard before its
        last component; a refusal writes nothing
+   * - ``upatch-policy-pattern``
+     - ``policy_path_pattern()``
+     - Paths up to 12 bytes that ``policy_path_valid()`` accepts
+     - The path's last component exactly when it holds ``*`` or ``?``,
+       and nothing for a path without a wildcard
    * - ``upatch-name``
      - ``upatch_name_valid()``, ``upatch_select()``,
        ``upatch_prog_name()``
