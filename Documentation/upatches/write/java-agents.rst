@@ -119,9 +119,10 @@ package, or a ``bpm tree sync`` that takes its ``add``:
 #. writes the jar, sealed, to ``/run/shirudo-java/agent.jar``, mode
    ``0644``, archives the upatch and measures a ``java_load`` event;
 #. writes ``/run/environment.d/shirudo.conf`` with one
-   ``-javaagent:/run/shirudo-java/<name>.jar`` for each loaded Java
-   upatch, in name order, appended to the ``JAVA_TOOL_OPTIONS`` that
-   ``environment.d`` files sorting before it set.
+   ``-javaagent:/run/shirudo-java/<name>.jar=1:shirudo.agent.<name>=<payload>``
+   for each loaded Java upatch, in name order, appended to the
+   ``JAVA_TOOL_OPTIONS`` that ``environment.d`` files sorting before it
+   set. ``<payload>`` is the upatch's payload digest in hex.
 
 ``shirudo upatch unload agent.unload.upatch``, or a tree ``delete``,
 measures a ``java_unload`` event, replaces the jar with a placeholder
@@ -140,14 +141,29 @@ before its archive leaves until the next upatch command replaces it.
 A BPF and a Java upatch share one name space: a load is refused as
 ``already_loaded`` when a upatch of either kind is loaded under its name.
 
-The class an agent runs through
--------------------------------
+.. _java-agents-property:
+
+The agent's property
+--------------------
+
+shirudo hands the agent one string as its options, the argument of its
+``premain``:
+
+.. code-block:: text
+
+   1:shirudo.agent.<name>=<payload>
+
+``1`` is the agent version, the version of what shirudo and an agent
+expect of each other, and the rest the system property the agent sets
+once it is installed, with the upatch's payload digest as its value. The
+property says, in the JVM itself, that the agent runs there and from
+which upatch: ``jcmd <pid> VM.system_properties`` shows it.
 
 The class ``com.shirudo.agent.v1.Runner`` of
-:src:`upatches/java-agent` runs what the agent installs. Compile its
-source into the agent's jar with the agent, as
-:src:`upatches/java-base64/build.sh` does, and call it from the agent's
-entry points:
+:src:`upatches/java-agent` checks the version, runs what the agent
+installs and sets the property. Compile its source into the agent's jar
+with the agent, as :src:`upatches/java-base64/build.sh` does, and call
+it from the agent's entry points:
 
 .. code-block:: java
 
@@ -159,11 +175,19 @@ entry points:
        Runner.agentmain(options, rest -> install(inst));
    }
 
-- An exception from ``premain`` ends the JVM. When the install throws,
-  ``Runner.premain()`` prints ``<name>: not installed: <exception>`` and
-  returns, so that the JVM starts without the agent;
-  ``Runner.agentmain()`` passes the exception on to the JVM's answer.
-- shirudo hands the agent no options, and ``rest`` is ``null``.
+- Options of another version install nothing. ``Runner.premain()``
+  prints why under the agent's name and returns, so that the JVM starts:
+  an exception from ``premain`` ends the JVM. ``Runner.agentmain()``
+  throws, and the JVM answers that the agent failed.
+- The property is set after the install returned, not before. An
+  install that throws sets none. ``Runner.premain()`` prints
+  ``<name>: not installed: <exception>`` and returns, so that the JVM
+  starts without the agent; ``Runner.agentmain()`` passes the exception
+  on to the JVM's answer. Let the exception leave the install: an
+  install that catches it and returns has the property set in a JVM
+  without the agent.
+- With no options, as from a ``-javaagent`` written by hand, the agent
+  installs and no property is set.
 
 The jars of a JVM's agents share one class path, and the JVM takes the
 class from the first of them it loads, for every agent. Its package
@@ -178,6 +202,19 @@ carries the version for that reason. Compile it for release 8 in a
 A copy compiled for a later release, in the first jar, ends every older
 JVM that starts with another agent after it, with an
 ``UnsupportedClassVersionError``.
+
+The property's value ends at the first ``,``. ``Runner`` hands the
+install what follows it, as it is, and ``null`` where there is no ``,``
+or no text after it:
+
+.. code-block:: text
+
+   1:shirudo.agent.<name>=<payload>[,<rest>]
+
+shirudo writes nothing after the payload, so ``rest`` is ``null`` in
+every JVM, and a upatch has no options of its own. The place is kept for
+them: a JVM takes ``Runner`` from the first jar that has it, so the
+class cannot get another method once agents ship it.
 
 What reaches a JVM
 ------------------
@@ -204,8 +241,9 @@ reads it is outside shirudo:
   edit the file, and so start a JVM without the agent.
 - A Java 8 JVM reads at most 1024 bytes and 64 options from
   ``JAVA_TOOL_OPTIONS`` and drops options past that without an error
-  (JDK-8288483). Each agent adds ``-javaagent:/run/shirudo-java/<name>.jar``
-  to what other ``environment.d`` files set, so keep the agents few and
+  (JDK-8288483). Each agent adds its ``-javaagent`` option, 116 bytes
+  and twice its name, to what other ``environment.d`` files set: seven
+  agents with names of ten bytes fill the 1024. Keep the agents few and
   their names short where Java 8 runs.
 
 The ``java-watch`` package of :src:`upatches/java-watch` lists the

@@ -9,6 +9,7 @@
 #ifndef SHIRUDO_UTIL_JAVA_AGENT_H
 #define SHIRUDO_UTIL_JAVA_AGENT_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -75,13 +76,41 @@ int java_agents_each_loaded(int (*cb)(const char *name,
  */
 int java_agents_unbacked(int (*cb)(const char *name, void *ctx), void *ctx);
 
-/*
- * The JAVA_TOOL_OPTIONS line of an environment.d file for the n agents,
- * each a -javaagent of its jar, in the order given, NUL-terminated in
- * out. The length, or -E2BIG when it does not fit.
+/* The system property an agent of the Java upatch <name> sets in its JVM. */
+#define JAVA_AGENT_PROPERTY	"shirudo.agent."
+#define JAVA_AGENT_PROPERTY_MAX	\
+	(sizeof(JAVA_AGENT_PROPERTY) + NAME_MAX + 1 + 2 * UPATCH_PAYLOAD_HASH_LEN)
+
+/**
+ * java_agent_property() - format the system property of a Java upatch's agent
+ * @name: the Java upatch
+ * @payload: its payload digest
+ * @buf: where "shirudo.agent.<name>=<payload in hex>" goes
+ * @cap: the size of @buf
+ *
+ * The agent is handed the string as its options, after JAR_AGENT_VERSION, and
+ * sets the property with it once it runs in a JVM.
+ *
+ * Return: 0, or %-ENAMETOOLONG when it does not fit.
  */
-int java_tool_options(const char *const *names, size_t n, char *out,
-		      size_t cap) __must_check;
+int java_agent_property(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+			char *buf, size_t cap) __must_check;
+
+/**
+ * java_tool_options() - format the JAVA_TOOL_OPTIONS line of an environment.d file
+ * @names: the agents, in the order their options are written
+ * @properties: the property of each, or NULL for an agent that takes no options
+ * @n: the number of agents
+ * @out: where the line goes, NUL-terminated
+ * @cap: the size of @out
+ *
+ * Each agent is a -javaagent of its jar with "<JAR_AGENT_VERSION>:" and its
+ * property as the options.
+ *
+ * Return: the length of the line, or %-E2BIG when it does not fit.
+ */
+int java_tool_options(const char *const *names, const char *const *properties, size_t n,
+		      char *out, size_t cap) __must_check;
 
 /*
  * The jars and the options brought in line with the archive: a jar whose
