@@ -199,6 +199,77 @@ static void a_challenge_reads_back_as_the_target_takes_it(void)
 	unit_tmpdir_leave(&tmp);
 }
 
+/* The blob of a credential for the RSA key and for the P-384 one, in hex. */
+#define RSA_BLOB_HEX_LEN	(2 * TPM_ID_OBJECT_LEN)
+#define BLOB_HEX_LEN	(2 * TPM_ID_OBJECT_SHA384_LEN)
+
+/* A challenge with the given kind, key type and blob length in hex digits. */
+static size_t challenge_doc(char *doc, size_t cap, const char *kind,
+			    const char *type, size_t blob_digits)
+{
+	static const char fmt[] =
+		"{\"kind\":\"%s\",\"ek\":{\"type\":\"%s\"},"
+		"\"ak_name\":\"000b%064d\",\"credential_blob\":\"%s\","
+		"\"secret\":\"0102\"}";
+	char blob[BLOB_HEX_LEN + 3];
+	int len;
+
+	memset(blob, 'a', blob_digits);
+	blob[blob_digits] = '\0';
+	len = strsprintf(doc, cap, fmt, kind, type, 0, blob);
+	return len > 0 ? (size_t)len : 0;
+}
+
+static void challenge_parses_from_a_buffer(void)
+{
+	static char big[ATTEST_CHALLENGE_MAX + 2];
+	struct attest_challenge c;
+	char doc[512];
+	size_t len;
+
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "rsa",
+			    RSA_BLOB_HEX_LEN);
+	ASSERT_TRUE(len > 0);
+	ASSERT_EQ(attest_challenge_parse(doc, len, &c), 0);
+	EXPECT_TRUE(c.ek_rsa);
+	EXPECT_EQ(c.blob_len, (size_t)TPM_ID_OBJECT_LEN);
+	EXPECT_EQ(c.secret_len, 2U);
+	EXPECT_EQ(c.secret[1], 2);
+	EXPECT_EQ(c.ak_name[1], 0x0b);
+
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "ecc-p384",
+			    BLOB_HEX_LEN);
+	ASSERT_EQ(attest_challenge_parse(doc, len, &c), 0);
+	EXPECT_TRUE(!c.ek_rsa);
+
+	len = challenge_doc(doc, sizeof(doc), "shirudo-evidence", "ecc-p384",
+			    BLOB_HEX_LEN);
+	EXPECT_EQ(attest_challenge_parse(doc, len, &c), -EINVAL);
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "dsa",
+			    BLOB_HEX_LEN);
+	EXPECT_EQ(attest_challenge_parse(doc, len, &c), -EINVAL);
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "ecc-p384",
+			    BLOB_HEX_LEN - 2);
+	EXPECT_EQ(attest_challenge_parse(doc, len, &c), -EINVAL);
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "ecc-p384",
+			    BLOB_HEX_LEN + 2);
+	EXPECT_EQ(attest_challenge_parse(doc, len, &c), -EINVAL);
+	/* A blob of the other key's size. */
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "ecc-p384",
+			    RSA_BLOB_HEX_LEN);
+	EXPECT_EQ(attest_challenge_parse(doc, len, &c), -EINVAL);
+	EXPECT_EQ(attest_challenge_parse("{}", 2, &c), -EINVAL);
+	EXPECT_EQ(attest_challenge_parse("", 0, &c), -EINVAL);
+
+	memset(big, ' ', sizeof(big) - 1);
+	len = challenge_doc(doc, sizeof(doc), "shirudo-credential", "ecc-p384",
+			    BLOB_HEX_LEN);
+	memcpy(big, doc, len);
+	EXPECT_EQ(attest_challenge_parse(big, ATTEST_CHALLENGE_MAX, &c), 0);
+	EXPECT_EQ(attest_challenge_parse(big, ATTEST_CHALLENGE_MAX + 1, &c),
+		  -EINVAL);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(pcrs_are_a_list_up_to_23),
 	UNIT_CASE(pcr_value_is_a_pcr_and_an_equals),
@@ -206,6 +277,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(report_ends_its_last_line_at_any_size),
 	UNIT_CASE(record_without_digest_is_refused),
 	UNIT_CASE(a_challenge_reads_back_as_the_target_takes_it),
+	UNIT_CASE(challenge_parses_from_a_buffer),
 	{}
 };
 
