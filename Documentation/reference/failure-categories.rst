@@ -442,8 +442,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``keys revoke``
      - 1.
    * - ``config``
-     - 0; 1 when the configuration cannot be loaded or ``map_export`` or
-       ``tls.classical_hosts`` is invalid; 2 for an unknown option.
+     - 0; 1 when the configuration cannot be loaded or ``map_export``,
+       ``enroll`` or ``tls.classical_hosts`` is invalid; 2 for an unknown
+       option.
    * - ``version``
      - 0.
 

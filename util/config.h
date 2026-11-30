@@ -24,6 +24,9 @@
 #define MAP_EXPORT_URI_MAX	2048
 #define MAP_EXPORT_LOG_RECORD_MAX_DEFAULT	(1u * 1024u * 1024u)
 #define MAP_EXPORT_OTLP_MAX_DEFAULT		(4u * 1024u * 1024u)
+#define ENROLL_URL_MAX	2048
+#define ENROLL_CA_FILE_MAX	4096
+#define ENROLL_PROVIDER_MAX	8
 
 struct config {
 	__u64		eventlog_max_bytes;	/* 0 = unlimited */
@@ -51,6 +54,11 @@ struct config {
 	char		map_export_s3_uri[MAP_EXPORT_URI_MAX];
 	__u32		map_export_log_record_max_bytes;
 	__u32		map_export_otlp_max_bytes;
+	/* An empty URL leaves self-enrollment off. */
+	bool		enroll_valid;
+	char		enroll_url[ENROLL_URL_MAX];
+	char		enroll_ca_file[ENROLL_CA_FILE_MAX];
+	char		enroll_provider[ENROLL_PROVIDER_MAX];
 };
 
 /* A missing file is not an error. */
