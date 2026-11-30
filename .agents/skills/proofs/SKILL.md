@@ -60,6 +60,7 @@ make proofs                                  # CBMC and Lean 4
 make proofs-cbmc PROOFS="string-number hex"  # some CBMC proofs
 make proofs-cbmc CHANGED=origin/main..HEAD   # those reading a changed file
 testing/proofs/cbmc/run.sh -v <proof>        # whole output and traces
+testing/proofs/cbmc/run.sh -r <proof>        # is each assertion reached
 make proofs-lean4                            # the Lean 4 proofs
 .github/scripts/proofs.sh run 3 8            # CI's shard 3 of 8
 ```
@@ -83,6 +84,14 @@ pins CBMC 5.95.1 and elan, and Lean is the release `lean-toolchain`
 names; `proofs.sh install-cbmc` unpacks the same CBMC into `build/cbmc`
 without root, and `proofs.sh install-headers` installs with `sudo` on
 Ubuntu the headers of libcurl, OpenSSL and zlib the harnesses include.
+
+`run.sh -r` proves nothing. It has CBMC look for an input that reaches
+each assertion the harness files state and fails on one that none
+reaches, which holds whatever the code does. It leaves out an assertion
+of `false` and the ones `testing/proofs/cbmc/unreached.list` names with
+why, and it runs with a proof every other one that compiles the same
+harness files. Run it on a proof you add or change; CI does not, and
+without a name it takes hours of CPU.
 
 A real bug is fixed in a commit of its own, with the proof that found it
 or a unit test, and the proof commit follows.
