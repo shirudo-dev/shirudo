@@ -1157,12 +1157,14 @@ Upatch format, metadata, and writers
        with nothing returned
    * - ``upatch-prog-uprobes``
      - What ``prog_specs_parse()`` makes of a uprobe target block
-     - One program and one record in 226 bytes, the table's program
-       count and the record's lengths fixed: a path and a build ID of one
-       byte, 1 or 2 offsets
-     - A uprobe program accepted with its entry valid, a glob without
-       ``,`` or ``|``, and the uprobe fields of the record; a refusal of
-       the block, or a block that ends before the table, leaves nothing
+     - One program and one record in 218 and in 226 bytes, the table's
+       program count and the record's lengths fixed: a path and a build
+       ID of one byte, 1 or 2 offsets, of which the record of one ends
+       with the table at 218 bytes and that of two at 226
+     - A uprobe program accepted with its entry valid, one offset for a
+       uprobe and a glob without ``,`` or ``|`` for a multi-uprobe, and
+       the uprobe fields of the record; a refusal of the block, or a
+       block that ends before or past the table, leaves nothing
        allocated
    * - ``upatch-uprobe-targets``
      - ``parse_uprobe_targets()``
