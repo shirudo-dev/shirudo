@@ -80,12 +80,16 @@ Strings, hex, paths, and file I/O
 defines the valid UTF-8 sequences. Local function contracts define
 number parsing and range checks, text sanitizing, string and token
 operations, reversible hex and pin-name encodings, and bounded path
-construction. The file I/O contract preserves complete lines and
-restores that boundary on modeled append failures.
+construction. The :doc:`/reference/formats/beefile` defines what ``*``
+and ``?`` match in the last component of a policy path. The file I/O
+contract preserves complete lines and restores that boundary on modeled
+append failures.
 
 The UTF-8 specification encodes each table row as byte-range tests,
-and the conversion and I/O specifications use equations and assertions
-about the bytes that remain after each outcome.
+the wildcard specification evaluates that definition for every position
+of the pattern and the name and compares the matcher with it, and the
+conversion and I/O specifications use equations and assertions about
+the bytes that remain after each outcome.
 
 .. _specifications-json:
 

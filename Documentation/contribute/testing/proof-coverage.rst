@@ -119,6 +119,13 @@ Strings, hex, paths, and file I/O
        in either case for the ``_nocase`` forms, and the empty prefix
        starts every string; a span equals a string of its length and
        bytes alone; nothing past a span's length is read
+   * - ``string-glob``
+     - ``name_glob_match()``
+     - Patterns and names up to 5 bytes
+     - A match exactly where the pattern spells the name, a byte for
+       itself, ``?`` for any one byte and ``*`` for any run of them, and
+       never ``.`` or ``..``; the pattern is read to its NUL and the name
+       for its length, no further
    * - ``string-tokens``
      - ``token_next()``, ``for_each_token()``
      - Lengths 0 to 4, one or two delimiters, every cursor
