@@ -2168,9 +2168,10 @@ R27 Self-enrollment takes input from the network with seal authority
    ``enrolled``, after which the target would not ask again until
    ``attest enroll --force``. It does not protect the binding, which
    rests on the credential. With a config image active the authority
-   has to lie in the image, so that root cannot name its own in the
-   bootstrap file. ``/var/lib/shirudo/enrolled`` is what the service
-   told the target, not evidence of enrollment. Root can remove the file, which only
+   is read from the image's verified root, so that root cannot name its
+   own in the bootstrap file or mount one over the path. ``/var/lib/shirudo/enrolled`` and the line of
+   ``shirudo status`` it feeds are what the service told the target,
+   not evidence of enrollment. Root can remove the file, which only
    makes the target enroll again. Detection: ``shirudo.nodes`` and
    ``shirudo.enrollment_records`` in the backend.
 

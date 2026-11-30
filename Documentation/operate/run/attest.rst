@@ -428,8 +428,14 @@ has such a service (:doc:`/operate/backend/enroll-server`).
    enrolled as <node>``. A failure names its kind in parentheses
    (:doc:`/reference/cli/attest-enroll`).
 
-4. Read the result in the backend, where the node reads ``enrolled``
-   in place of ``untrusted``.
+4. Read the result on the target:
+
+   .. code-block:: console
+
+      target# shirudo status
+
+   and in the backend, where the node reads ``enrolled`` in place of
+   ``untrusted``.
 
 The target enrolls once for its attestation key and service, and later
 boots find ``/var/lib/shirudo/enrolled`` and send nothing. What the
