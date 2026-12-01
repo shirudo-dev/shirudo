@@ -13,8 +13,10 @@
 # t9111 runs against them. On x86-64, which the java-base64 shield
 # selects, a third fresh edge node takes theirs, the registry empty again,
 # and t9113 runs against it. A fourth fresh edge node and an empty
-# registry are for t9114, and on x86-64, which tls-pqc-kex is written
-# for, a last one for t9115.
+# registry are for t9114, on x86-64, which tls-pqc-kex is written for,
+# a fifth one for t9115, and a last fresh edge node for t9116, which
+# enrolls it through the enrollment service of tools/backend, run on the
+# host.
 
 set -eu
 
@@ -49,6 +51,7 @@ BEE=$W/pkg/kernel-obs-1.0.0.bee
 OPERATOR_SH=/workspace/shirudo/testing/end2end/operator.sh
 OPERATOR_OUT=/mnt/shirudo-out/end2end
 CHECKER=$REPO/tools/quote-check/shirudo-quote-check
+ENROLL_CRATE=$REPO/tools/backend/enroll-server
 KEEPALIVE=$REPO/testing/fixtures/keepalive
 NODES_DIR=$W
 NODES_HOST=127.0.0.1
@@ -159,6 +162,8 @@ host_test() {
 	say "${1%%-*}, on the host, against the nodes of this round"
 	rc=0
 	(cd testing && E2E=$W END2END_BACKEND=$BACKEND END2END_KEYS=$KEYS \
+		END2END_ENROLL_SERVER=$END2END_ENROLL_SERVER \
+		BACKEND_CLICKHOUSE=$BACKEND_CLICKHOUSE \
 		NODES_DIR=$NODES_DIR NODES_HOST=$NODES_HOST \
 		sh "end2end/$1.sh") >"$log" 2>&1 || rc=$?
 	cat "$log"
@@ -305,6 +310,19 @@ fi
 
 command -v docker >/dev/null 2>&1 || die "docker is required"
 [ -x "$CHECKER" ] || die "no quote checker: $CHECKER; run make quote-check"
+# t9116 runs the enrollment service on the host: the binary
+# END2END_ENROLL_SERVER names, or the crate built here. Found out now, not
+# after an hour of other rounds.
+if [ -z "${END2END_ENROLL_SERVER-}" ]; then
+	command -v cargo >/dev/null 2>&1 ||
+		die "no cargo to build the enrollment service; run .github/scripts/install-rust.sh or name a binary with END2END_ENROLL_SERVER"
+	say "the enrollment service, built from $ENROLL_CRATE"
+	(cd "$ENROLL_CRATE" && cargo build --release --locked) ||
+		die "the enrollment service does not build"
+	END2END_ENROLL_SERVER=$ENROLL_CRATE/target/release/enroll-server
+fi
+[ -x "$END2END_ENROLL_SERVER" ] ||
+	die "no enrollment service: $END2END_ENROLL_SERVER"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
 repo_dir="$(realpath -m "$REPO")"
 [ "$private_dir" != "$repo_dir" ] &&
@@ -430,5 +448,10 @@ if [ "$(uname -m)" = x86_64 ]; then
 	node_down edge ""
 	node_clean edge
 fi
+
+lone_node -6 sixth
+host_test t9116-enroll
+node_down edge ""
+node_clean edge
 
 say "ok"

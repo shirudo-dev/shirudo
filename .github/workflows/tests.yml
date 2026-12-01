@@ -179,11 +179,23 @@ jobs:
         if: ${{ github.event_name != 'merge_group' && !cancelled() && steps.setup.outcome == 'success' && matrix.suite == 'host' }}
         run: .github/scripts/tests.sh run functional
 
+      # The suite runs under sudo, where rustup's toolchain is not set
+      # up, so the enrollment service t9116 starts is built here and
+      # named to host.sh.
+      - name: Install the Rust toolchain of the enrollment service
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        run: .github/scripts/install-rust.sh
+
+      - name: Build the enrollment service
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        run: .github/scripts/build-enroll-server.sh
+
       - name: Run selected test suite
         if: github.event_name != 'merge_group' && matrix.vm == '1'
         id: suite
         env:
           TEST_SUITE: ${{ matrix.suite }}
+          END2END_ENROLL_SERVER: ${{ matrix.suite == 'end2end' && format('{0}/tools/backend/enroll-server/target/release/enroll-server', github.workspace) || '' }}
         run: .github/scripts/tests.sh run "$TEST_SUITE"
 
       - name: Upload guest logs

@@ -50,7 +50,11 @@ Before you begin
 - For the end-to-end tests: Docker on the host, and network access the
   first time, when the runner adds clang 23 from apt.llvm.org and the
   operator's build dependencies, a JDK among them, to the image of the
-  operator VM.
+  operator VM. Also cargo with the toolchain
+  ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
+  C compiler, with which ``host.sh`` builds the enrollment service that
+  ``t9116`` starts; ``END2END_ENROLL_SERVER=<binary>`` names one already
+  built in their place.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -328,11 +332,11 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` carry target numbers but run on the host:
+``t9109`` to ``t9116`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
-``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114`` and then
-``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
-A's runner leaves them out.
+``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115`` and
+then ``t9116``, against other nodes (see :ref:`testing-two-nodes`), and
+node A's runner leaves them out.
 
 Run the tests
 -------------
@@ -1072,9 +1076,10 @@ shows the run in order.
          second pair boots. 8: t9111 on the host. 9, on x86-64 only: the
          registry starts again empty, a third fresh edge node boots and
          t9113 runs on the host. 10: the registry starts again empty, a
-         fourth fresh edge node boots and t9114 runs on the host. 11, on
-         x86-64 only: the registry starts again empty, a fifth fresh edge
-         node boots and t9115 runs on the host, then teardown.
+         fourth fresh edge node boots and t9114 runs on the host. 11: on
+         x86-64 only, the registry starts again empty, a fifth fresh edge
+         node boots and t9115 runs on the host; then a sixth boots and
+         t9116 runs on the host, then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1120,7 +1125,10 @@ shows the run in order.
    (:ref:`testing-sandbox`).
 #. On x86-64, the registry starts again without a volume and a fifth
    fresh edge node boots alone; ``t9115`` runs on the host against it
-   (:ref:`testing-tls`). Then the nodes and the containers stop.
+   (:ref:`testing-tls`).
+#. A sixth fresh edge node boots alone; ``t9116`` runs on the host
+   against it, with the enrollment service started on the host
+   (:ref:`testing-enroll`). Then the nodes and the containers stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
 dependencies of the operator package added, which the runner prepares
@@ -1135,7 +1143,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9115``, which
+keepalive backend's example tree and for ``t9109`` to ``t9116``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1180,10 +1188,11 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9115`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9116`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
-:ref:`testing-sandbox` and :ref:`testing-tls`. ``host.sh`` writes
+:ref:`testing-sandbox`, :ref:`testing-tls` and :ref:`testing-enroll`.
+``host.sh`` writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -1244,6 +1253,12 @@ config image, as ``t9105`` configures node A:
      - ``role=core``
      - The same as ``config-edge``. Node B activates it while it is
        prepared.
+   * - ``config-enroll``
+     - ``role=edge``
+     - The same as ``config-edge``, and the enrollment service
+       ``t9116`` starts on the host, with the ``tpm`` provider and the
+       authority of that service's certificate inside the image. The
+       sixth fresh edge node activates it in ``t9116``.
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1659,6 +1674,62 @@ A node whose ``libssl`` is another build fails the second step: the
 offsets of ``tls-pqc-kex.bpf.c`` then have to be read again, as the
 package's ``README.md`` says. Like ``t9113``, it does not check that the
 node is ``healthy``.
+
+.. _testing-enroll:
+
+A node that enrolls itself
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9116`` has a node enroll its attestation key as
+:doc:`/operate/run/attest` describes under "Enroll through an
+enrollment service". It needs a node whose key no earlier test
+enrolled, so ``host.sh`` gives it a sixth fresh edge node, and the same
+backend. Its output is ``build/test-vm/end2end/t9116.log``.
+
+The enrollment service of :src:`tools/backend/enroll-server` runs on
+the host, as the registry and the backend do, and writes to the
+backend's ClickHouse. ``host.sh`` builds it with cargo before the first
+VM boots, or takes the binary ``END2END_ENROLL_SERVER`` names, and stops
+the run without either. The test starts and stops it with one policy
+after another. Its TLS certificate and that certificate's authority are
+fixtures of the bundle (``verity/enroll-server.pem``,
+``enroll-server.key`` and ``enroll-ca.pem``): the config image
+``config-enroll`` is built before the run and has to name the authority.
+The key lies in the bundle, which the guests read; it protects nothing
+but the suite's own nodes.
+
+The service's policy takes the ``tpm`` provider, with the CA of the
+node's vTPM as its issuer bundle and the name the vTPM's builder
+recorded for the endorsement key as its inventory, so the names come
+from the builder and never from the node. The test:
+
+#. activates ``config-enroll`` on the node, whose ``status`` then reads
+   ``not enrolled``;
+#. starts ``shirudo-enroll.service`` with the service down: the start
+   returns, the unit restarts itself and the journal names
+   ``enroll_unreachable``;
+#. runs ``attest enroll`` against a policy whose inventory names
+   another key, and against one whose issuer bundle is another
+   authority's: both end as ``enroll_refused`` with the service's
+   reason ``policy``, and neither issues a challenge;
+#. starts the unit against the node's own policy: the unit ends
+   ``active (exited)``, ``/var/lib/shirudo/enrolled`` holds the key, the
+   node ID of the inventory and the service's URL, and ``status`` and
+   ``status --json`` report them;
+#. checks the backend: ``enrolled`` in ``shirudo.nodes`` under the
+   inventory's node ID, the binding in ``shirudo.enrollments`` and one
+   enrolled row in ``shirudo.enrollment_records``;
+#. takes the answer, the nonce and the credential from that row and
+   verifies them again on the host with ``attest verify``, which
+   refuses another credential;
+#. runs ``attest enroll`` and the unit again, which ask the service
+   nothing, and ``attest enroll --force``, which enrolls again without a
+   second record;
+#. checks that the service's log holds no credential.
+
+It does not cover the ``aws`` provider, a service restarted between a
+challenge and its answer, or an ``enroll.ca_file`` the config image
+does not hold.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

@@ -1118,7 +1118,7 @@ signed config image.
        the node's status at each step
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
-       run by ``host.sh`` last, on x86-64, on a fifth fresh edge node
+       run by ``host.sh`` on x86-64, on a fifth fresh edge node
        and an empty registry: the node's ``libssl.so.3`` checked for the
        build ID of the source's offsets and copied to the host, ``bpm
        build --uprobe-file`` against the copy signing its build ID,
@@ -1129,6 +1129,17 @@ signed config image.
        the ``kex`` counters by server and key exchange, then ``--op
        delete`` and every handshake completing at seq 2, with ``5 head``
        and ``6 set`` of the node's status at each step
+   * - ``t9116-enroll``
+     - A node enrolling itself through the enrollment service of
+       ``tools/backend/enroll-server``, run by ``host.sh`` last, on a
+       sixth fresh edge node, with the ``tpm`` provider: the unit
+       retrying while the service is down without holding up its start,
+       a key outside the inventory and a certificate of another
+       authority refused, the unit enrolling the node, the marker and
+       ``status``, the backend's trust, binding and record, that record
+       verified again offline with ``attest verify``, an enrolled node
+       asking no more, ``--force`` adding no record, and no credential
+       in the service's log
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
