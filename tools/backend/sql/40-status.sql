@@ -141,6 +141,46 @@ FROM shirudo.node_label_items AS i
 GROUP BY i.ak_name, i.key
 HAVING uniqExact(i.value) > 1;
 
+-- The tree each bound node is assigned, beside the tree its newest
+-- record reports: one row per key bound in shirudo.node_groups, with its
+-- tenant, its group and that group's tree. reported_at is null for a
+-- node that has sent no record, and reported_tree_id for one that has
+-- sent none or follows no tree. Where reported_tree_id is not tree_id,
+-- the node does not follow the tree it is assigned.
+CREATE VIEW IF NOT EXISTS shirudo.tree_assignments AS
+SELECT
+    n.ak_name AS ak_name,
+    n.tenant AS tenant,
+    n.deploy_group AS deploy_group,
+    g.tree_id AS tree_id,
+    t.endpoint AS endpoint,
+    t.reference AS reference,
+    k.tree_id AS reported_tree_id,
+    k.received AS reported_at
+FROM
+(
+    SELECT ak_name, tenant, deploy_group
+    FROM shirudo.node_groups FINAL
+    WHERE removed = 0
+) AS n
+INNER JOIN
+(
+    SELECT tenant, name, tree_id
+    FROM shirudo.deploy_groups FINAL
+    WHERE removed = 0
+) AS g ON g.tenant = n.tenant AND g.name = n.deploy_group
+INNER JOIN
+(
+    SELECT tenant, tree_id, endpoint, reference
+    FROM shirudo.trees FINAL
+    WHERE removed = 0
+) AS t ON t.tenant = g.tenant AND t.tree_id = g.tree_id
+LEFT JOIN
+(
+    SELECT ak_name, tree_id, toNullable(received) AS received
+    FROM shirudo.keepalive_latest FINAL
+) AS k ON k.ak_name = n.ak_name;
+
 -- History: what each node did at every operation of its tree that the
 -- backend has seen it reach, so that checks 4 and 6 and node_vulns can
 -- look below the window of the last 512 operations a keepalive covers.

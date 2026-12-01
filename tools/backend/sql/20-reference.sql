@@ -222,3 +222,77 @@ CREATE TABLE IF NOT EXISTS shirudo.enrollment_records
 ENGINE = MergeTree
 ORDER BY (ak_name, at)
 TTL toDateTime(at) + INTERVAL 30 DAY DELETE WHERE verdict = 'refused';
+
+-- The upatch trees a tenant's nodes may be assigned: where a tree is
+-- published and the reference a node fetches. tree_id is the tree's
+-- package name, at most 127 bytes, endpoint its
+-- oci://<host>[:<port>]/<repository> and reference a tag or a
+-- sha256:<digest>. Whoever writes a row has checked all three, so that
+-- a node is never handed a value bpm tree sync refuses. A put of the
+-- same tenant and tree_id replaces the row, and a delete puts it again
+-- with removed set: read it with FINAL and removed = 0. put_by is the
+-- operator who wrote the row.
+CREATE TABLE IF NOT EXISTS shirudo.trees
+(
+    tenant String,
+    tree_id String,
+    endpoint String,
+    reference String,
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY (tenant, tree_id);
+
+-- The deployment groups of a tenant, each bound to one tree of that
+-- tenant in shirudo.trees. A tree is not deleted while a group names
+-- it. Replaced and deleted as shirudo.trees is; read it with FINAL and
+-- removed = 0.
+CREATE TABLE IF NOT EXISTS shirudo.deploy_groups
+(
+    tenant String,
+    name String,
+    tree_id String,
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY (tenant, name);
+
+-- The deployment group of each node, by the name of its attestation
+-- key. The key alone orders the table, so a key has one row across all
+-- tenants and is bound in one tenant at a time; a group is not deleted
+-- while a node is in it. Replaced and deleted as shirudo.trees is; read
+-- it with FINAL and removed = 0. The row may come before the node's
+-- first record.
+CREATE TABLE IF NOT EXISTS shirudo.node_groups
+(
+    ak_name String,
+    tenant String,
+    deploy_group String,
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY ak_name;
+
+-- One row per change to shirudo.trees, shirudo.deploy_groups and
+-- shirudo.node_groups, appended before the change itself: who made it
+-- and what it set. action is tree, group or node and put or delete,
+-- joined by a dot; subject is the tree_id, the group's name or the
+-- ak_name; value is what a put set, as JSON text, and empty for a
+-- delete. Rows are never replaced or removed.
+CREATE TABLE IF NOT EXISTS shirudo.tree_changes
+(
+    at DateTime64(3) DEFAULT now64(3),
+    tenant String,
+    operator String,
+    action LowCardinality(String),
+    subject String,
+    value String
+)
+ENGINE = MergeTree
+ORDER BY (tenant, at);

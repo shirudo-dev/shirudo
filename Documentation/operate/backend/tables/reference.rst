@@ -13,8 +13,9 @@ node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; enroll-put loads enrollments and
 raises trust in nodes; enroll-server does the same for a node that
 enrolls itself and records each answer it verified in
-enrollment_records; the operator writes builds, manual fixes and
-settings.
+enrollment_records; whoever assigns trees to nodes writes trees,
+deploy_groups and node_groups and logs each change in tree_changes; the
+operator writes builds, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
 
@@ -347,3 +348,115 @@ shirudo.enrollment_records
    :report: What attest verify printed.
    :answer: The whole answer, in an enrolled row.
    :answer_sha256: The SHA-256 of the answer, in a refused row.
+
+shirudo.trees
+-------------
+
+.. clickhouse-table:: shirudo.trees
+   :kind: ref
+   :written-by: whoever assigns trees to nodes
+   :row-size: ~250 B (estimate: the endpoint dominates).
+   :scale: Trees per tenant, each put once more until a merge. Not per
+      node.
+   :reference: tens of rows, negligible
+   :bytes: 10000
+
+   The upatch trees a tenant's nodes may be assigned: where each is
+   published and the reference a node fetches. tree_pubs and tree_ops
+   hold what a tree contains; this table only says where it is.
+
+   - Read with FINAL and ``removed = 0``: a put of the same tenant and
+     tree_id replaces the row, and a delete puts it again with removed
+     set.
+   - The writer checks tree_id, endpoint and reference before it stores
+     them, so that a node is never handed a value ``bpm tree sync``
+     refuses.
+   - Two tenants may each have a tree of one name.
+
+   :tenant: Who the tree belongs to.
+   :tree_id: The tree's name, a package name of at most 127 bytes.
+   :endpoint: Where it is published, oci://<host>[:<port>]/<repository>, under 512 bytes.
+   :reference: The tag or sha256:<digest> a node fetches, at most 127 bytes.
+   :removed: 1 in the row a delete puts.
+   :put_by: The operator who put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
+
+shirudo.deploy_groups
+---------------------
+
+.. clickhouse-table:: shirudo.deploy_groups
+   :kind: ref
+   :written-by: whoever assigns trees to nodes
+   :row-size: ~100 B (estimate).
+   :scale: Groups per tenant, each put once more until a merge. Not per
+      node.
+   :reference: hundreds of rows, negligible
+   :bytes: 20000
+
+   The deployment groups of a tenant, each bound to one tree of that
+   tenant. Binding a group to another tree changes what every node in
+   it is assigned.
+
+   - Read with FINAL and ``removed = 0``, as trees.
+   - A tree is not deleted while a group names it.
+
+   :tenant: Who the group belongs to.
+   :name: The group's name, unique in its tenant.
+   :tree_id: The tree of the same tenant in trees that the group's nodes follow.
+   :removed: 1 in the row a delete puts.
+   :put_by: The operator who put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
+
+shirudo.node_groups
+-------------------
+
+.. clickhouse-table:: shirudo.node_groups
+   :kind: ref
+   :written-by: whoever assigns trees to nodes
+   :row-size: ~200 B (estimate: a TPM name, a tenant, a group and an
+      operator).
+   :scale: Every key ever bound, each put once more until a merge. No TTL.
+   :reference: 10,000 rows ≈ 2 MB
+   :bytes: 2e+06
+
+   The deployment group of each node, by the name of its attestation
+   key. tree_assignments joins it to the group's tree.
+
+   - Read with FINAL and ``removed = 0``, as trees.
+   - The key alone orders the table, so a key has one row across all
+     tenants: it is bound in one tenant at a time.
+   - A group is not deleted while a node is in it.
+   - The row may come before the node's first record.
+
+   :ak_name: The attestation key's name.
+   :tenant: The tenant the key is bound in.
+   :deploy_group: The group of that tenant in deploy_groups.
+   :removed: 1 in the row an unbind puts.
+   :put_by: The operator who put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
+
+shirudo.tree_changes
+--------------------
+
+.. clickhouse-table:: shirudo.tree_changes
+   :kind: ref
+   :written-by: whoever assigns trees to nodes
+   :ttl: None: a row is never removed.
+   :row-size: ~250 B (estimate: a subject and the value a put set).
+   :scale: One row per change to trees, deploy_groups and node_groups.
+   :reference: 20,000 rows ≈ 5 MB
+   :bytes: 5e+06
+
+   Who changed which tree, group or node binding, and to what. The three
+   tables keep the newest row of a name; this one keeps every change.
+
+   - Append-only: no row is replaced.
+   - A change is logged before it is made. A row whose change then failed
+     stays, and the change made again logs a second row.
+
+   :at: When the change was logged.
+   :tenant: The tenant the change was made in.
+   :operator: Who made it.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put`` or ``node.delete``.
+   :subject: The tree_id, the group's name or the ak_name.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node. Empty for a delete.
