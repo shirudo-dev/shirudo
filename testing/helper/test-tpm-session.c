@@ -440,6 +440,7 @@ int main(int argc, char **argv)
 	bool register_defined = false;
 	struct tpm_nv_info info;
 	const char *log_setting;
+	__u8 ak_name[TPM_NAME_LEN];
 	struct tpm_key ak = {};
 	__u32 reset, restart;
 	bool defined = false;
@@ -468,6 +469,9 @@ int main(int argc, char **argv)
 	CHECK(!tpm_pcr_read(t, 9, values));
 	CHECK(!tpm_pcr_read(t, 11, values + 32));
 	CHECK(!tpm_ak_create(t, &ak));
+	CHECK(!tpm_ak_name(t, ak_name));
+	CHECK(ak.name_len == sizeof(ak_name) &&
+	      !memcmp(ak.name, ak_name, sizeof(ak_name)));
 	CHECK(!tpm_quote(t, &ak, event, sizeof(event), 1u << 9, &attestation));
 	CHECK(!activate(t, &ak));
 	tpm_key_flush(t, &ak);
