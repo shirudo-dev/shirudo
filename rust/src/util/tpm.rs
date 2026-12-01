@@ -388,6 +388,120 @@ fn pcr_selection(mask: u32) -> PcrSelectionList {
     sel
 }
 
+/// The PCRs a selection of PCR_SELECT_LEN bytes names.
+pub(crate) const PCR_COUNT: u32 = 8 * PCR_SELECT_LEN as u32;
+/// A TPML_DIGEST, and so a PCR_Read reply, holds eight digests.
+const PCR_READ_MAX: u32 = 8;
+
+/// The SHA-256 values of the PCRs by number, as Tpm::pcr_read_mask()
+/// writes them.
+pub(crate) type PcrValues = [[u8; DIGEST_LEN]; PCR_COUNT as usize];
+
+/// The PCRs the first `size` bytes of `select` name.
+fn pcr_select_mask(size: u8, select: &[u8]) -> u32 {
+    select
+        .iter()
+        .take(usize::from(size))
+        .enumerate()
+        .fold(0, |mask, (i, &byte)| mask | u32::from(byte) << (8 * i))
+}
+
+/// The lowest PCRs of `mask`, as many as a reply holds. A TPM that cuts a
+/// longer request short clears the bits of the PCRs it leaves out, but
+/// PCRRead() of ms-tpm-20-ref clears the whole selection it returns, the
+/// PCRs it did return included, when the TPM implements more PCRs than
+/// the 24 a selection of PCR_SELECT_LEN bytes names.
+fn pcr_chunk(mask: u32) -> u32 {
+    let rest = (0..PCR_READ_MAX).fold(mask, |rest, _| rest & rest.wrapping_sub(1));
+    mask & !rest
+}
+
+/// The PCRs a PCR_Read of `mask` that returned `ret` read, each digest
+/// written to its PCR in `out`. The TPM leaves out of its reply the PCRs
+/// that its SHA-256 bank does not hold, clears their bits in the
+/// selection it returns and packs the digests of the rest: digest n
+/// belongs to the n-th PCR of that selection, not of the request. A reply
+/// with no SHA-256 selection returns no PCR. -EIO for a failed command,
+/// -EPROTO for a reply whose digests do not match its selection.
+fn pcr_reply(
+    mask: u32,
+    ret: Rc,
+    got: Option<&PcrSelectionList>,
+    values: Option<&DigestList>,
+    out: &mut PcrValues,
+) -> Result<u32, c_int> {
+    if ret != RC_SUCCESS {
+        crate::log::err(format!("tpm: PCR_Read(0x{mask:06x}): rc=0x{ret:08x}").as_bytes());
+        return Err(-EIO);
+    }
+    let reply = got.zip(values).and_then(|(got, values)| {
+        let first = &got.pcrSelections[0];
+        let selected = if got.count == 1 && first.hash == ALG_SHA256 {
+            pcr_select_mask(first.sizeofSelect, &first.pcrSelect)
+        } else {
+            0
+        };
+        let digests = values.digests.get(..usize::try_from(values.count).ok()?)?;
+        let matches = got.count <= 1
+            && selected & !mask == 0
+            && values.count == selected.count_ones()
+            && digests.iter().all(|d| usize::from(d.size) == DIGEST_LEN);
+        matches.then_some((selected, digests))
+    });
+    let Some((returned, digests)) = reply else {
+        crate::log::err(
+            format!("tpm: PCR_Read(0x{mask:06x}) returned a malformed reply").as_bytes(),
+        );
+        return Err(-EPROTO);
+    };
+    let mut rest = returned;
+    for digest in digests {
+        out[rest.trailing_zeros() as usize].copy_from_slice(&digest.buffer[..DIGEST_LEN]);
+        rest &= rest - 1;
+    }
+    Ok(returned)
+}
+
+/// The PCR_Read commands of Tpm::pcr_read_mask(): `command` reads a chunk
+/// of the mask and returns the PCRs its reply held, until every PCR of
+/// `mask` is read.
+fn pcr_read_chunks(
+    mut mask: u32,
+    mut command: impl FnMut(u32) -> Result<u32, c_int>,
+) -> Result<(), c_int> {
+    if mask == 0 || mask >> PCR_COUNT != 0 {
+        return Err(-EINVAL);
+    }
+    while mask != 0 {
+        let chunk = pcr_chunk(mask);
+        let returned = command(chunk)?;
+        // A TPM fills a reply in ascending order, so one that returns
+        // none of the PCRs asked for lacks the lowest.
+        if returned == 0 {
+            crate::log::err(
+                format!("tpm: PCR {} has no SHA-256 bank", chunk.trailing_zeros()).as_bytes(),
+            );
+            return Err(-ENOENT);
+        }
+        mask &= !returned;
+    }
+    Ok(())
+}
+
+/// The value of one PCR, read through `read_mask` as a mask of it alone.
+fn pcr_read_one(
+    pcr: u32,
+    read_mask: impl FnOnce(u32, &mut PcrValues) -> Result<(), c_int>,
+) -> Result<[u8; DIGEST_LEN], c_int> {
+    let mut values = [[0; DIGEST_LEN]; PCR_COUNT as usize];
+
+    if pcr >= PCR_COUNT {
+        return Err(-EINVAL);
+    }
+    read_mask(1 << pcr, &mut values)?;
+    Ok(values[pcr as usize])
+}
+
 /// `data` as a TPM2B_DIGEST.
 fn digest2b(data: &[u8]) -> Result<Tpm2bDigest, c_int> {
     let mut digest = Tpm2bDigest::zeroed();
@@ -791,44 +905,39 @@ impl Tpm {
         Ok(())
     }
 
+    /// Reads the SHA-256 bank of every PCR in `mask` into `out`. A reply
+    /// holds at most eight PCRs, so a wider mask takes several
+    /// TPM2_PCR_Read commands, and their values need not be one state of
+    /// the TPM. Only the selected entries of `out` are written, on an
+    /// error some of them. -EINVAL for an empty mask or one past PCR 23,
+    /// -EIO on a TPM failure, -ENOENT when the TPM's SHA-256 bank does not
+    /// hold a selected PCR, -EPROTO for a malformed reply.
+    pub(crate) fn pcr_read_mask(&self, mask: u32, out: &mut PcrValues) -> Result<(), c_int> {
+        pcr_read_chunks(mask, |chunk| {
+            let sel = pcr_selection(chunk);
+            let mut got = EsysOut::<PcrSelectionList>::new();
+            let mut values = EsysOut::<DigestList>::new();
+            let mut counter = 0u32;
+            // SAFETY: the context, handles, the selection and room for the
+            // results.
+            let ret = unsafe {
+                Esys_PCR_Read(
+                    self.context(),
+                    self.session,
+                    ESYS_TR_NONE,
+                    ESYS_TR_NONE,
+                    &sel,
+                    &mut counter,
+                    got.room(),
+                    values.room(),
+                )
+            };
+            pcr_reply(chunk, ret, got.get(), values.get(), out)
+        })
+    }
+
     pub(crate) fn pcr_read(&self, pcr: u32) -> Result<[u8; DIGEST_LEN], c_int> {
-        let mut values = EsysOut::<DigestList>::new();
-        let mut counter = 0u32;
-
-        if pcr >= 24 {
-            return Err(-EINVAL);
-        }
-        let sel = pcr_selection(1 << pcr);
-        // SAFETY: the context, handles, the selection and room for the
-        // results.
-        let ret = unsafe {
-            Esys_PCR_Read(
-                self.context(),
-                self.session,
-                ESYS_TR_NONE,
-                ESYS_TR_NONE,
-                &sel,
-                &mut counter,
-                ptr::null_mut(),
-                values.room(),
-            )
-        };
-        if ret != RC_SUCCESS {
-            crate::log::err(format!("tpm: PCR_Read({pcr}): rc=0x{ret:08x}").as_bytes());
-            return Err(-EIO);
-        }
-        match values.get() {
-            Some(v) if v.count == 1 && usize::from(v.digests[0].size) == DIGEST_LEN => {
-                let mut value = [0u8; DIGEST_LEN];
-
-                value.copy_from_slice(&v.digests[0].buffer[..DIGEST_LEN]);
-                Ok(value)
-            }
-            _ => {
-                crate::log::err(format!("tpm: PCR {pcr} has no SHA-256 bank").as_bytes());
-                Err(-ENOENT)
-            }
-        }
+        pcr_read_one(pcr, |mask, out| self.pcr_read_mask(mask, out))
     }
 
     pub(crate) fn pcr_extend(&self, pcr: u32, digest: &[u8; DIGEST_LEN]) -> Result<(), c_int> {
@@ -2175,35 +2284,4 @@ impl Tpm {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{NvInfo, nvpcr_policy_valid};
-
-    #[test]
-    fn nvpcr_requires_initialized_extend_index_and_exact_policy() {
-        let policy = [0x5a; 32];
-        let mut info = NvInfo {
-            defined: true,
-            written: true,
-            attrs: 0x48,
-            data_size: 32,
-            policy,
-            ..NvInfo::UNDEFINED
-        };
-        assert!(nvpcr_policy_valid(&info, &policy));
-        info.defined = false;
-        assert!(!nvpcr_policy_valid(&info, &policy));
-        info.defined = true;
-        info.written = false;
-        assert!(!nvpcr_policy_valid(&info, &policy));
-        info.written = true;
-        info.data_size = 64;
-        assert!(!nvpcr_policy_valid(&info, &policy));
-        info.data_size = 32;
-        for attrs in [0x40, 0x49, 0x4a, 0x4c, 0x08] {
-            info.attrs = attrs;
-            assert!(!nvpcr_policy_valid(&info, &policy));
-        }
-        info.attrs = 0x48;
-        assert!(!nvpcr_policy_valid(&info, &[0; 32]));
-    }
-}
+mod tests;
