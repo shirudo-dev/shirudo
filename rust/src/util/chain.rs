@@ -19,7 +19,7 @@ use crate::util::crypto_openssl::sha256_into;
 use crate::util::eventlog::{EventlogInit, NV_INDEX, boot_init};
 use crate::util::initrd::in_initrd;
 use crate::util::nv_writer;
-use crate::util::tpm::{Branches, NvInfo, REGISTER_ATTRS, Tpm};
+use crate::util::tpm::{Branches, NvInfo, PcrValues, REGISTER_ATTRS, Tpm};
 use crate::util::tpm_wire::{
     DIGEST_LEN, NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy,
 };
@@ -591,8 +591,10 @@ fn bind(tpm: &mut Tpm, event: &[u8; DIGEST_LEN], info: &mut ChainInitInfo) -> Re
         );
     }
 
-    info.pcr_before = tpm.pcr_read(PCR)?;
-    info.phase_before = tpm.pcr_read(PHASE_PCR)?;
+    let mut pcrs: PcrValues = Default::default();
+    tpm.pcr_read_mask(PCR_MASK, &mut pcrs)?;
+    info.pcr_before = pcrs[PCR as usize];
+    info.phase_before = pcrs[PHASE_PCR as usize];
     info.initrd = in_initrd();
     info.writer_public = register_writer(tpm)?;
     zero_or(register_expectation(
