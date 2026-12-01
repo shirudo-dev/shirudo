@@ -3,10 +3,12 @@
 --
 -- Check 6 folds the applied operations into the set they leave loaded and
 -- holds its hash against set_sha256. It is exact: the first record with
--- flags bits 4 and 5 clear whose set differs is drift. A record taken
+-- flags bits 4, 5 and 7 clear whose set differs is drift. A record taken
 -- while the node was busy is not evaluated and says why, and bit 4 on a
 -- node at the head of its tree is a contradiction that fails at once,
--- since an operation in flight has a seq above last_seq. The nodes here
+-- since an operation in flight has a seq above last_seq. A node that is
+-- leaving its tree, bit 7, has a set no tree accounts for, whatever else
+-- its record says. The nodes here
 -- report the set of release 1.0.0 after applying 1.1.0, first at the head
 -- and then one operation behind it.
 
@@ -37,7 +39,9 @@ FROM
         ('drift-pending', 'node-a-1.1.0', [('74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', '6c9e113d02cd14646f617d7bba4a092b91bc3802dfdaae50e2fef7a01e0580aa'), ('"flags":0', '"flags":16')]),
         ('drift-unsettled', 'node-a-1.1.0', [('74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', '6c9e113d02cd14646f617d7bba4a092b91bc3802dfdaae50e2fef7a01e0580aa'), ('"flags":0', '"flags":32')]),
         ('drift-both', 'node-a-1.1.0', [('74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', '6c9e113d02cd14646f617d7bba4a092b91bc3802dfdaae50e2fef7a01e0580aa'), ('"flags":0', '"flags":48')]),
-        ('pending', 'node-a-1.1.0', [('"flags":0', '"flags":16')])
+        ('pending', 'node-a-1.1.0', [('"flags":0', '"flags":16')]),
+        ('drift-leaving', 'node-a-1.1.0', [('74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'), ('"flags":0', '"flags":128'), ('"count":1', '"count":0')]),
+        ('leaving-pending', 'node-a-1.1.0', [('"flags":0', '"flags":144')])
     ]) AS node
 ) AS n
 INNER JOIN fixture AS f ON f.name = node.2;
