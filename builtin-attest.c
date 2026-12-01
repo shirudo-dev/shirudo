@@ -1106,7 +1106,7 @@ static int enroll_fail(enum enroll_failure failure, const char *why)
 /* The keys this TPM enrolls with, once its register is bound. */
 static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
 {
-	struct tpm_key ak = { .handle = 0 }, ek = { .handle = 0 };
+	struct tpm_key ek = { .handle = 0 };
 	struct tpm_nv_info nv;
 	struct tpm *tpm;
 	int ret;
@@ -1118,12 +1118,10 @@ static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
 		enroll_fail(ret, "the register is not bound this boot");
 		goto out;
 	}
-	if (tpm_ak_create(tpm, &ak) || ak.name_len != sizeof(id->ak_name)) {
+	if (tpm_ak_name(tpm, id->ak_name)) {
 		enroll_fail(ret, "the TPM made no attestation key");
 		goto out;
 	}
-	memcpy(id->ak_name, ak.name, sizeof(id->ak_name));
-	tpm_key_flush(tpm, &ak);
 	ret = ENROLL_OK;
 	if (!with_endorsement)
 		goto out;

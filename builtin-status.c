@@ -1460,18 +1460,15 @@ static void status_read_config(struct status_view *v)
  */
 static bool enroll_marker_of_this_tpm(const struct enroll_marker *marker)
 {
-	struct tpm_key ak = { .handle = 0 };
+	__u8 ak_name[TPM_NAME_LEN];
 	struct tpm *tpm;
-	bool same;
+	int ret;
 
 	if (tpm_open(&tpm))
 		return true;
-	same = tpm_ak_create(tpm, &ak) ||
-	       (ak.name_len == sizeof(marker->ak_name) &&
-		!memcmp(marker->ak_name, ak.name, sizeof(marker->ak_name)));
-	tpm_key_flush(tpm, &ak);
+	ret = tpm_ak_name(tpm, ak_name);
 	tpm_close(tpm);
-	return same;
+	return ret || !memcmp(marker->ak_name, ak_name, sizeof(ak_name));
 }
 
 static void status_read_enrollment(struct status_enrollment *enrollment)

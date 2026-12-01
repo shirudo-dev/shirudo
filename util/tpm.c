@@ -1264,6 +1264,22 @@ int tpm_ak_create(struct tpm *t, struct tpm_key *ak)
 	return endorsement_primary(t, &in_pub, "attestation key", ak);
 }
 
+int tpm_ak_name(struct tpm *t, __u8 name[TPM_NAME_LEN])
+{
+	struct tpm_key ak = { .handle = 0 };
+	int ret;
+
+	ret = tpm_ak_create(t, &ak);
+	if (ret)
+		return ret;
+	if (ak.name_len == TPM_NAME_LEN)
+		memcpy(name, ak.name, TPM_NAME_LEN);
+	else
+		ret = -EPROTO;
+	tpm_key_flush(t, &ak);
+	return ret;
+}
+
 /*
  * The ECC endorsement key template on P-384. Only TPM2_StartAuthSession
  * recovers a salt with it: TPM2_ECDH_ZGen refuses a restricted key, and
