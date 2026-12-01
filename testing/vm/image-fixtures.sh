@@ -136,7 +136,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-segments config-tree-segments-other \
 	config-tree-segments-none \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
-	config-edge config-core config-enroll config-local-stack config-builtin \
+	config-edge config-core config-enroll config-assign config-local-stack \
+	config-builtin \
 	config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
@@ -241,6 +242,19 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$templates/pipeline-tree.conf" \
 			"$root/etc/shirudo/bpm/upatch-tree.conf"
 		cp "$templates/enroll.conf" "$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		;;
+	config-assign)
+		# t9117: the tree comes from the tree service the host runs,
+		# under the authority that signed the enrollment service's
+		# certificate, which is the tree service's too.
+		mkdir -p "$root/etc/shirudo/bpm"
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		printf '%s\n' 'endpoint = shirudo://10.0.2.2:15447' \
+			'ca_file = /etc/shirudo/enroll-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
 		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
 		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
 		;;
