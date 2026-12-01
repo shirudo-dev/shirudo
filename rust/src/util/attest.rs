@@ -421,12 +421,7 @@ fn quote_pcrs(
     values: &mut [[u8; 32]; 24],
 ) -> Result<Attestation, c_int> {
     for _ in 0..QUOTE_ATTEMPTS {
-        for (i, value) in (0u32..).zip(values.iter_mut()) {
-            if mask & (1 << i) == 0 {
-                continue;
-            }
-            *value = tpm.pcr_read(i)?;
-        }
+        tpm.pcr_read_mask(mask, values)?;
         let quote = tpm.quote(ak, nonce, mask)?;
         if quote_covers(&quote, mask, values) {
             return Ok(quote);
