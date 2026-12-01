@@ -235,8 +235,8 @@ Check 3 passes when all of these hold:
 - ``version_id`` is in ``shirudo.expected_builds``.
 
 It fails as ``FAIL``, with every item on the line; an unexpected build
-is marked ``(not expected)``. Bits 4 and 5 of ``flags`` say a node is
-busy, not broken, and do not fail it, see `Check 6`_.
+is marked ``(not expected)``. Bits 4, 5 and 7 of ``flags`` say a node
+is busy, not broken, and do not fail it, see `Check 6`_.
 
 The baseline of check 3 is a boot's first readable total. A record
 whose ``tamper`` is ``null`` could not read the counters: it says so in
@@ -309,6 +309,10 @@ line reads the first of these that applies:
    * - Line reads
      - When
      - Check 6
+   * - ``leaving its tree``
+     - ``flags`` bit 7: the node is leaving the tree its record names
+       and has unloaded some or all of what the tree loaded.
+     - Passes, the set not compared
    * - ``FAIL sync in progress at head``
      - ``flags`` bit 4, a tree operation in flight, on a node at the head.
      - Fails

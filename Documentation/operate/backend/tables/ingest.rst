@@ -285,7 +285,7 @@ shirudo.checked
       to read 0x1555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+      snapshot unsettled. Bit 7: leaving its tree.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
    :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
@@ -360,7 +360,7 @@ shirudo.keepalive
       to read 0x1555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+      snapshot unsettled. Bit 7: leaving its tree.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
    :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7

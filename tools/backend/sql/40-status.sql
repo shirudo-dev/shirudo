@@ -679,7 +679,8 @@ WITH
                   toInt64(arraySum(k.tamper)) - toInt64(b.tamper_first)) AS tamper_rise,
                k.version_id IN (SELECT version_id FROM shirudo.expected_builds) AS build_ok,
                -- The seven condition pairs this schema knows, all OK,
-               -- and flags bits 0 to 3; bits 4 and 5 say busy, not broken.
+               -- and flags bits 0 to 3; bits 4, 5 and 7 say busy, not
+               -- broken.
                k.verdict = 'ok' AND bitAnd(k.cond, 0x3FFF) = 0x1555 AND bitAnd(k.flags, 15) = 0
                    AND tamper_rise = 0 AND build_ok AS ok3,
                -- A gap row holds the base_root of the record that found
@@ -704,8 +705,11 @@ WITH
                k.skip != '' OR at_head
                    OR dateDiff('second', u.behind_since, now64(3)) <= stuck_after AS ok5,
                -- An operation in flight has a seq above last_seq, so a
-               -- pending one at the head is a contradiction.
+               -- pending one at the head is a contradiction. A node that
+               -- is leaving its tree has unloaded some of what the tree
+               -- loaded, or all of it, with the tree still in its record.
                multiIf(k.skip != '', '',
+                       bitTest(k.flags, 7), 'leaving its tree',
                        bitTest(k.flags, 4) AND at_head, 'FAIL sync in progress at head',
                        bitTest(k.flags, 4), 'sync in progress',
                        bitTest(k.flags, 5), 'snapshot unsettled',
