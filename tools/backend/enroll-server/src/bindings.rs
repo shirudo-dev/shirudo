@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! What the enrollment service keeps in ClickHouse: it reads
+//! shirudo.enrollments for one key at a time and inserts into
+//! shirudo.enrollment_records, shirudo.nodes and shirudo.enrollments.
+//! It needs no other grant.
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::clickhouse::{ChError, ClickHouse};
+
+const LOOKUP: &str = "SELECT ak_name, ek_name, node_id FROM shirudo.enrollments FINAL \
+     WHERE ak_name = {ak:String} FORMAT JSONEachRow";
+
+/// As jobs/enroll-put raises a key's trust. The node ID sorts after
+/// epoch 0, where an operator's rename goes, so the rename still wins.
+/// Run again, the insert changes nothing.
+const INSERT_NODE: &str = "INSERT INTO shirudo.nodes (ak_name, node_id, trust) \
+     SELECT ak_name, argMinStateIf(node_id, toDateTime64(0.001, 3), node_id != ''), 'enrolled' \
+     FROM input('ak_name String, node_id String') GROUP BY ak_name FORMAT JSONEachRow";
+
+const INSERT_BINDING: &str =
+    "INSERT INTO shirudo.enrollments (ak_name, ek_name, node_id, source) FORMAT JSONEachRow";
+
+const INSERT_RECORD: &str = "INSERT INTO shirudo.enrollment_records \
+     (verdict, reason, provider, ak_name, ek_name, ek_public, ek_certificate, node_id, source, \
+     subject, account, region, image_id, boot_id, nonce, credential, report, answer, answer_sha256) \
+     FORMAT JSONEachRow";
+
+/// A key's binding, the row of shirudo.enrollments.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Binding {
+    pub ak_name: String,
+    pub ek_name: String,
+    pub node_id: String,
+    pub source: String,
+}
+
+#[derive(Deserialize)]
+struct BoundRow {
+    ak_name: String,
+    ek_name: String,
+    node_id: String,
+}
+
+#[derive(Serialize)]
+struct NodeRow<'a> {
+    ak_name: &'a str,
+    node_id: &'a str,
+}
+
+/// A row of shirudo.enrollment_records, without `at`, which the table
+/// sets. The credential is wiped when the record is dropped.
+#[derive(Clone, Default, Serialize)]
+pub struct Record {
+    /// `enrolled` or `refused`.
+    pub verdict: &'static str,
+    pub reason: &'static str,
+    pub provider: &'static str,
+    pub ak_name: String,
+    pub ek_name: String,
+    pub ek_public: String,
+    pub ek_certificate: String,
+    pub node_id: String,
+    pub source: String,
+    pub subject: String,
+    pub account: String,
+    pub region: String,
+    pub image_id: String,
+    pub boot_id: String,
+    pub nonce: String,
+    pub credential: Zeroizing<String>,
+    pub report: String,
+    pub answer: String,
+    pub answer_sha256: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The key was not bound. It is now, and its record is written.
+    New,
+    /// The key is bound just so already. Nothing was written.
+    Repeat,
+    /// The key is bound otherwise.
+    Rebound,
+}
+
+pub struct Bindings {
+    clickhouse: ClickHouse,
+    /// One enrollment decides and writes at a time, so that two answers
+    /// for one key cannot both read "not bound" and bind it twice. This
+    /// holds for one instance of the service, which is what v1 runs.
+    binding: Mutex<()>,
+}
+
+impl Bindings {
+    pub fn new(clickhouse: ClickHouse) -> Bindings {
+        Bindings {
+            clickhouse,
+            binding: Mutex::new(()),
+        }
+    }
+
+    /// The binding shirudo.enrollments holds for a key, if any.
+    async fn lookup(&self, ak_name: &str) -> Result<Option<BoundRow>, ChError> {
+        let text = self
+            .clickhouse
+            .post(LOOKUP, &[("ak", ak_name)], Vec::new())
+            .await?;
+        let mut rows = text.lines().filter(|line| !line.is_empty());
+        let Some(line) = rows.next() else {
+            return Ok(None);
+        };
+        // The table is ordered by ak_name, so FINAL leaves one row.
+        if rows.next().is_some() {
+            return Err(ChError(
+                "shirudo.enrollments holds two rows for one key".into(),
+            ));
+        }
+        let row: BoundRow = serde_json::from_str(line)
+            .map_err(|e| ChError(format!("unreadable row of shirudo.enrollments: {e}")))?;
+        if row.ak_name != ak_name {
+            return Err(ChError(
+                "shirudo.enrollments answered for another key".into(),
+            ));
+        }
+        Ok(Some(row))
+    }
+
+    /// Appends a row to shirudo.enrollment_records.
+    pub async fn record(&self, record: &Record) -> Result<(), ChError> {
+        self.clickhouse.insert(INSERT_RECORD, record).await
+    }
+
+    /// Enrolls a binding the way jobs/enroll-put does for a builder's
+    /// file. `enrolled` is the record of a new binding, `rebound` the
+    /// one of a key that is bound otherwise.
+    ///
+    /// A new binding is written as record, node, binding. The binding
+    /// goes last because it is what a later run reads: until it is in,
+    /// the next answer for the key is a new binding again and writes
+    /// all three. So a failed insert is retried and never leaves a
+    /// binding without its record. The price is that an attempt which
+    /// wrote its record and then failed leaves that row behind, and
+    /// the retry adds a second enrolled row for the key. Both rows
+    /// verify offline, and the table is append-only, so that is
+    /// accepted.
+    pub async fn enroll(
+        &self,
+        binding: &Binding,
+        enrolled: &Record,
+        rebound: &Record,
+    ) -> Result<Outcome, ChError> {
+        let _one_at_a_time = self.binding.lock().await;
+        match self.lookup(&binding.ak_name).await? {
+            Some(row) if row.ek_name == binding.ek_name && row.node_id == binding.node_id => {
+                Ok(Outcome::Repeat)
+            }
+            Some(_) => {
+                // The refusal stands whether or not its record is kept.
+                if let Err(e) = self.record(rebound).await {
+                    tracing::warn!(ak_name = %binding.ak_name, error = %e, "cannot record a rebound refusal");
+                }
+                Ok(Outcome::Rebound)
+            }
+            None => {
+                self.record(enrolled).await?;
+                let node = NodeRow {
+                    ak_name: &binding.ak_name,
+                    node_id: &binding.node_id,
+                };
+                self.clickhouse.insert(INSERT_NODE, &node).await?;
+                self.clickhouse.insert(INSERT_BINDING, binding).await?;
+                Ok(Outcome::New)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_is_one_row_of_the_table() {
+        let record = Record {
+            verdict: "refused",
+            reason: "verify",
+            provider: "tpm",
+            report: "verdict: fail\n".into(),
+            ..Record::default()
+        };
+        let row: serde_json::Value = serde_json::to_value(&record).unwrap();
+        let columns: Vec<&str> = INSERT_RECORD
+            .split(['(', ')'])
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .map(str::trim)
+            .collect();
+        // Every column the insert names is a key of the row, and no
+        // other key is there for ClickHouse to skip in silence.
+        let keys: Vec<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut sorted = columns.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted);
+        assert_eq!(row["verdict"], "refused");
+    }
+}

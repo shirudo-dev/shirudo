@@ -15,7 +15,8 @@
 
 use std::process::ExitCode;
 
-use enroll_server::clickhouse::{Binding, ClickHouse, Outcome, Record};
+use enroll_server::bindings::{Binding, Bindings, Outcome, Record};
+use enroll_server::clickhouse::ClickHouse;
 use zeroize::Zeroizing;
 
 #[tokio::main(flavor = "current_thread")]
@@ -29,8 +30,8 @@ async fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    let clickhouse = match ClickHouse::new(&url, None, None, None) {
-        Ok(clickhouse) => clickhouse,
+    let bindings = match ClickHouse::new(&url, None, None, None) {
+        Ok(clickhouse) => Bindings::new(clickhouse),
         Err(why) => {
             eprintln!("enroll-server-binding: {why}");
             return ExitCode::from(2);
@@ -71,7 +72,7 @@ async fn main() -> ExitCode {
         answer_sha256: "33".repeat(32),
         ..base
     };
-    match clickhouse.enroll(&binding, &enrolled, &rebound).await {
+    match bindings.enroll(&binding, &enrolled, &rebound).await {
         Ok(outcome) => {
             println!(
                 "{}",

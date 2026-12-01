@@ -17,21 +17,20 @@
 //! the service cannot start, 2 for wrong usage.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use enroll_server::clickhouse::{self, ClickHouse};
+use enroll_server::clock::system_clock;
 use enroll_server::ec2::{Ec2, SdkEc2};
-use enroll_server::enroll::{Service, system_clock};
+use enroll_server::enroll::Service;
+use enroll_server::options::{self, Usage, env, read};
 use enroll_server::policy::{POLICY_MAX, Policy};
 use enroll_server::server;
 use enroll_server::shirudo::Shirudo;
 use enroll_server::token::TokenKey;
-use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
-use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: enroll-server --listen=<addr>:<port> --cert=<pem> --key=<pem> \
 --policy=<policy.json> --clickhouse=<url>";
@@ -47,65 +46,16 @@ struct Options {
     clickhouse: String,
 }
 
-enum Usage {
-    Help,
-    Wrong(String),
-}
-
 fn parse_options(args: &[String]) -> Result<Options, Usage> {
-    let (mut listen, mut cert, mut key, mut policy, mut clickhouse) =
-        (None, None, None, None, None);
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--help" || arg == "-h" {
-            return Err(Usage::Help);
-        }
-        // --name=value, or --name value.
-        let (name, value) = match arg.split_once('=') {
-            Some((name, value)) => (name, value.to_string()),
-            None => match args.next() {
-                Some(value) if arg.starts_with("--") => (arg.as_str(), value.clone()),
-                _ => return Err(Usage::Wrong(format!("unexpected argument '{arg}'"))),
-            },
-        };
-        let slot = match name {
-            "--listen" => &mut listen,
-            "--cert" => &mut cert,
-            "--key" => &mut key,
-            "--policy" => &mut policy,
-            "--clickhouse" => &mut clickhouse,
-            _ => return Err(Usage::Wrong(format!("unknown option '{name}'"))),
-        };
-        if slot.replace(value).is_some() {
-            return Err(Usage::Wrong(format!("{name} given twice")));
-        }
-    }
-    let need = |value: Option<String>, name: &str| {
-        value.ok_or_else(|| Usage::Wrong(format!("{name} is required")))
-    };
-    let listen = need(listen, "--listen")?;
+    let names = ["--listen", "--cert", "--key", "--policy", "--clickhouse"];
+    let mut given = options::parse(args, &names)?;
     Ok(Options {
-        listen: listen
-            .parse()
-            .map_err(|_| Usage::Wrong(format!("--listen: '{listen}' is not <addr>:<port>")))?,
-        cert: need(cert, "--cert")?.into(),
-        key: need(key, "--key")?.into(),
-        policy: need(policy, "--policy")?.into(),
-        clickhouse: need(clickhouse, "--clickhouse")?,
+        listen: given.addr("--listen")?,
+        cert: given.path("--cert")?,
+        key: given.path("--key")?,
+        policy: given.path("--policy")?,
+        clickhouse: given.need("--clickhouse")?,
     })
-}
-
-fn read(path: &PathBuf, max: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if bytes.len() > max {
-        return Err(format!("{} is larger than {max} bytes", path.display()));
-    }
-    Ok(bytes)
-}
-
-/// A variable that is set and not empty.
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 async fn run(options: Options) -> Result<(), String> {
@@ -117,36 +67,9 @@ async fn run(options: Options) -> Result<(), String> {
     )?;
     if let Some(tpm) = &policy.tpm {
         // Found now, not at the first enrollment.
-        read(&PathBuf::from(&tpm.ek_ca), 16 << 20)?;
+        read(Path::new(&tpm.ek_ca), 16 << 20)?;
     }
-
-    let key = match env("CLICKHOUSE_KEY_FILE") {
-        Some(path) => {
-            let text = Zeroizing::new(
-                std::fs::read_to_string(&path)
-                    .map_err(|e| format!("cannot read CLICKHOUSE_KEY_FILE {path}: {e}"))?,
-            );
-            Some(Zeroizing::new(
-                text.trim_end_matches(['\r', '\n']).to_string(),
-            ))
-        }
-        None => None,
-    };
-    let clickhouse_tls = if options.clickhouse.starts_with("https:") {
-        let ca = match env("CLICKHOUSE_CA_FILE") {
-            Some(path) => Some(read(&PathBuf::from(path), 16 << 20)?),
-            None => None,
-        };
-        Some(clickhouse::tls_config(ca.as_deref())?)
-    } else {
-        None
-    };
-    let clickhouse = ClickHouse::new(
-        &options.clickhouse,
-        env("CLICKHOUSE_USER"),
-        key,
-        clickhouse_tls,
-    )?;
+    let clickhouse = options::clickhouse(&options.clickhouse)?;
 
     let ec2: Option<Arc<dyn Ec2>> = match &policy.aws {
         Some(aws) => Some(Arc::new(SdkEc2::new(&aws.regions).await)),
@@ -167,17 +90,8 @@ async fn run(options: Options) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(options.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", options.listen))?;
-    let mut term =
-        signal(SignalKind::terminate()).map_err(|e| format!("cannot wait for SIGTERM: {e}"))?;
-    let mut int =
-        signal(SignalKind::interrupt()).map_err(|e| format!("cannot wait for SIGINT: {e}"))?;
+    let shutdown = server::terminated()?;
     info!(listen = %options.listen, "serving");
-    let shutdown = async move {
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = int.recv() => {}
-        }
-    };
     server::serve(
         listener,
         tls,
@@ -190,39 +104,7 @@ async fn run(options: Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = match parse_options(&args) {
-        Ok(options) => options,
-        Err(Usage::Help) => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Err(Usage::Wrong(why)) => {
-            eprintln!("enroll-server: {why}\n{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .init();
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(e) => {
-            eprintln!("enroll-server: cannot start: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match runtime.block_on(run(options)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("enroll-server: {why}");
-            ExitCode::FAILURE
-        }
-    }
+    options::run("enroll-server", USAGE, parse_options, run)
 }
 
 #[cfg(test)]

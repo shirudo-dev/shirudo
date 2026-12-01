@@ -3,7 +3,8 @@
 
 //! The HTTPS front: TLS 1.3 with hybrid ML-KEM key exchange only, as
 //! tls_curl_policy() has the target ask for, then HTTP/1.1 with every
-//! read bounded in size and time before a handler sees it.
+//! read bounded in size and time before a handler sees it. A service
+//! gives the front its routes and serves the calls the front hands it.
 
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -13,26 +14,30 @@ use std::time::{Duration, Instant};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
+use hyper::http::request::Parts;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use serde::Serialize;
 use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
 
-use crate::enroll::{Reply, Service};
 use crate::limit::RateLimiter;
-use crate::proto::{ANSWER_MAX, REQUEST_MAX};
 
 /// Connections served at once. Beyond it a new one waits in the
 /// kernel's backlog.
 const CONNECTIONS_MAX: usize = 1024;
-/// Answers read at once. An answer may be 8 MiB, so this bounds the
-/// memory that bodies hold.
-const ANSWERS_MAX: usize = 32;
+/// What a connection buffers of a request. A body a route allows to be
+/// larger than this is a large one.
+const BUFFER_MAX: usize = 64 * 1024;
+/// Large bodies read at once. An enrollment answer may be 8 MiB, so
+/// this bounds the memory that bodies hold.
+const LARGE_BODIES_MAX: usize = 32;
 /// How long open connections get to finish after SIGTERM.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -92,10 +97,75 @@ pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerC
     Ok(Arc::new(config))
 }
 
-struct Front {
-    service: Arc<Service>,
+/// An HTTP status and a body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub json: bool,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    /// A reply without a document: 400, 429, 5xx. The peer acts on the
+    /// status alone.
+    pub fn plain(status: u16, text: &str) -> Reply {
+        Reply {
+            status,
+            json: false,
+            body: format!("{text}\n").into_bytes(),
+        }
+    }
+
+    /// A reply that carries a JSON document.
+    pub fn document<T: Serialize>(status: u16, document: &T) -> Reply {
+        match serde_json::to_vec(document) {
+            Ok(body) => Reply {
+                status,
+                json: true,
+                body,
+            },
+            Err(_) => Reply::plain(500, "internal error"),
+        }
+    }
+}
+
+/// What a service does with a request, decided from its head alone.
+pub enum Route<C> {
+    /// A call the service takes, and the most bytes its body may hold.
+    Call(C, usize),
+    /// A path the service has, asked for with another method.
+    WrongMethod,
+    /// No path of the service.
+    Unknown,
+}
+
+/// The requests a service takes behind the front. The front answers
+/// `GET /healthz` itself.
+pub trait Routes: Send + Sync + 'static {
+    /// A request the service takes, as `route` read it from the head.
+    type Call: Send;
+
+    /// What one source address may send: requests at once, and how
+    /// many it regains each minute.
+    fn budget(&self) -> (u32, u32);
+
+    /// Finds the call a request's head asks for. Nothing has been
+    /// counted against the peer's budget yet.
+    fn route(&self, head: &Parts) -> Route<Self::Call>;
+
+    /// Serves a call once the front has read its body.
+    fn call(
+        &self,
+        peer: IpAddr,
+        call: Self::Call,
+        body: Bytes,
+    ) -> impl Future<Output = Reply> + Send;
+}
+
+struct Front<R> {
+    routes: Arc<R>,
     limiter: RateLimiter,
-    answers: Semaphore,
+    large_bodies: Semaphore,
     timeouts: Timeouts,
 }
 
@@ -129,11 +199,12 @@ enum BodyError {
 /// is refused before a byte of the body is read, and one that was not
 /// declared is cut off at the cap.
 async fn read_body(
-    request: Request<Incoming>,
+    head: &Parts,
+    body: Incoming,
     cap: usize,
     limit: Duration,
 ) -> Result<Bytes, BodyError> {
-    if let Some(length) = request.headers().get(CONTENT_LENGTH) {
+    if let Some(length) = head.headers.get(CONTENT_LENGTH) {
         let length = length.to_str().ok().and_then(|s| s.parse::<u64>().ok());
         match length {
             Some(length) if length <= cap as u64 => {}
@@ -141,7 +212,7 @@ async fn read_body(
             None => return Err(BodyError::Broken),
         }
     }
-    let limited = Limited::new(request.into_body(), cap);
+    let limited = Limited::new(body, cap);
     match tokio::time::timeout(limit, limited.collect()).await {
         Err(_) => Err(BodyError::Timeout),
         Ok(Ok(body)) => Ok(body.to_bytes()),
@@ -150,71 +221,82 @@ async fn read_body(
     }
 }
 
-async fn route(
-    front: Arc<Front>,
+async fn route<R: Routes>(
+    front: Arc<Front<R>>,
     peer: IpAddr,
     request: Request<Incoming>,
 ) -> Response<Full<Bytes>> {
-    let path = request.uri().path().to_string();
-    let method = request.method().clone();
-    let cap = match (&method, path.as_str()) {
+    let (head, body) = request.into_parts();
+    let path = head.uri.path().to_string();
+    let (call, cap) = match (&head.method, path.as_str()) {
         (&Method::GET, "/healthz") => return respond(Reply::plain(200, "ok"), false),
-        (&Method::POST, "/v1/enroll") => REQUEST_MAX,
-        (&Method::POST, "/v1/enroll/answer") => ANSWER_MAX,
-        (_, "/healthz" | "/v1/enroll" | "/v1/enroll/answer") => {
-            return respond(Reply::plain(405, "method not allowed"), true);
-        }
-        _ => return respond(Reply::plain(404, "not found"), true),
+        (_, "/healthz") => return respond(Reply::plain(405, "method not allowed"), true),
+        _ => match front.routes.route(&head) {
+            Route::Call(call, cap) => (call, cap),
+            Route::WrongMethod => return respond(Reply::plain(405, "method not allowed"), true),
+            Route::Unknown => return respond(Reply::plain(404, "not found"), true),
+        },
     };
     // By who sends, before anything the request says is read.
     if !front.limiter.allow(peer, Instant::now()) {
         debug!(%peer, "over the per-address limit");
         return respond(Reply::plain(429, "too many requests"), true);
     }
-    let answer = cap == ANSWER_MAX;
-    let _reading = if answer {
-        match front.answers.try_acquire() {
+    let _reading = if cap > BUFFER_MAX {
+        match front.large_bodies.try_acquire() {
             Ok(permit) => Some(permit),
             Err(_) => return respond(Reply::plain(429, "too many requests"), true),
         }
     } else {
         None
     };
-    let body = match read_body(request, cap, front.timeouts.body).await {
+    let body = match read_body(&head, body, cap, front.timeouts.body).await {
         Ok(body) => body,
         // The rest of the body is not read, so the connection ends.
         Err(BodyError::TooLarge) => return respond(Reply::plain(413, "body too large"), true),
         Err(BodyError::Timeout) => return respond(Reply::plain(408, "body too slow"), true),
         Err(BodyError::Broken) => return respond(Reply::plain(400, "malformed request"), true),
     };
-    let reply = if answer {
-        front.service.answer(&body).await
-    } else {
-        front.service.enroll(&body).await
-    };
+    let reply = front.routes.call(peer, call, body).await;
     if reply.status != 200 {
         debug!(%peer, path, status = reply.status, "refused");
     }
     respond(reply, false)
 }
 
+/// Resolves at SIGTERM or SIGINT, which is when a service stops
+/// serving.
+pub fn terminated() -> Result<impl Future<Output = ()>, String> {
+    let mut term =
+        signal(SignalKind::terminate()).map_err(|e| format!("cannot wait for SIGTERM: {e}"))?;
+    let mut int =
+        signal(SignalKind::interrupt()).map_err(|e| format!("cannot wait for SIGINT: {e}"))?;
+    Ok(async move {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+    })
+}
+
 /// Serves until `shutdown` resolves, then lets open connections finish
 /// for a moment.
-pub async fn serve<F>(
+pub async fn serve<R, F>(
     listener: TcpListener,
     tls: Arc<rustls::ServerConfig>,
-    service: Arc<Service>,
+    routes: Arc<R>,
     timeouts: Timeouts,
     shutdown: F,
 ) where
+    R: Routes,
     F: Future<Output = ()>,
 {
-    let limits = &service.policy().limits;
+    let (burst, per_minute) = routes.budget();
     let front = Arc::new(Front {
-        limiter: RateLimiter::new(limits.per_ip_burst, limits.per_ip_per_minute),
-        answers: Semaphore::new(ANSWERS_MAX),
+        limiter: RateLimiter::new(burst, per_minute),
+        large_bodies: Semaphore::new(LARGE_BODIES_MAX),
         timeouts,
-        service: service.clone(),
+        routes,
     });
     let acceptor = TlsAcceptor::from(tls);
     let connections = Arc::new(Semaphore::new(CONNECTIONS_MAX));
@@ -265,7 +347,7 @@ pub async fn serve<F>(
             let connection = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(timeouts.header)
-                .max_buf_size(64 * 1024)
+                .max_buf_size(BUFFER_MAX)
                 .serve_connection(TokioIo::new(stream), service);
             tokio::pin!(connection);
             tokio::select! {

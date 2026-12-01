@@ -10,23 +10,30 @@
 //! EC2 API or a CA with the inventory, and a credential only that TPM
 //! can recover. A false claim gets a challenge nobody can answer.
 
+use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use hyper::Method;
+use hyper::body::Bytes;
+use hyper::http::request::Parts;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
+use crate::bindings::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
-use crate::clickhouse::{Binding, ClickHouse, Outcome, Record};
+use crate::clickhouse::ClickHouse;
+use crate::clock::Clock;
 use crate::ec2::{Ec2, Ec2Error, Instance};
 use crate::policy::{Aws, NodeIdFrom, Policy, Tpm};
 use crate::proto::{
-    self, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult, Provider,
-    RESULT_SCHEMA, Reason,
+    self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
+    Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
 };
+use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{RunError, Shirudo, credential_line, report_of};
 use crate::token::{Session, TokenError, TokenKey};
 use crate::{hex, tpm};
@@ -37,18 +44,6 @@ const INSTANCE_TTL: Duration = Duration::from_secs(300);
 const INSTANCES_MAX: usize = 65536;
 /// Endorsement keys remembered. Only authorized instances get here.
 const EKS_MAX: usize = 262144;
-
-/// Seconds since the epoch. The tests move it.
-pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
-
-pub fn system_clock() -> Clock {
-    Arc::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    })
-}
 
 /// What the service decided about an instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,36 +57,8 @@ enum AwsVerdict {
     Refused(&'static str),
 }
 
-/// An HTTP status and a body.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Reply {
-    pub status: u16,
-    pub json: bool,
-    pub body: Vec<u8>,
-}
-
+/// The replies only an enrollment makes.
 impl Reply {
-    /// A reply without a document: 400, 429, 5xx. The node acts on the
-    /// status alone.
-    pub fn plain(status: u16, text: &str) -> Reply {
-        Reply {
-            status,
-            json: false,
-            body: format!("{text}\n").into_bytes(),
-        }
-    }
-
-    fn document<T: Serialize>(status: u16, document: &T) -> Reply {
-        match serde_json::to_vec(document) {
-            Ok(body) => Reply {
-                status,
-                json: true,
-                body,
-            },
-            Err(_) => Reply::plain(500, "internal error"),
-        }
-    }
-
     fn refused(reason: Reason, ak_name: &str, node_id: &str) -> Reply {
         let status = match reason {
             Reason::Policy | Reason::Verify => 403,
@@ -161,7 +128,7 @@ pub struct Service {
     key: TokenKey,
     shirudo: Shirudo,
     ec2: Option<Arc<dyn Ec2>>,
-    clickhouse: ClickHouse,
+    bindings: Bindings,
     clock: Clock,
     instances: Cache<AwsVerdict>,
     eks: Cache<tpm::Ek>,
@@ -182,7 +149,7 @@ impl Service {
             key,
             shirudo,
             ec2,
-            clickhouse,
+            bindings: Bindings::new(clickhouse),
             clock,
             instances: Cache::new(Some(INSTANCE_TTL), INSTANCES_MAX),
             eks: Cache::new(None, EKS_MAX),
@@ -643,7 +610,7 @@ impl Service {
                     ak_name, "the evidence did not verify"
                 );
                 // Nothing is used up: the node may answer again.
-                if let Err(e) = self.clickhouse.record(&refusal(Reason::Verify)).await {
+                if let Err(e) = self.bindings.record(&refusal(Reason::Verify)).await {
                     warn!(ak_name, error = %e, "cannot record a verify refusal");
                 }
                 return Reply::refused(Reason::Verify, ak_name, node_id);
@@ -673,7 +640,7 @@ impl Service {
             ..base.clone()
         };
         match self
-            .clickhouse
+            .bindings
             .enroll(&binding, &enrolled, &refusal(Reason::Rebound))
             .await
         {
@@ -717,6 +684,37 @@ impl Service {
                 reason: None,
             },
         )
+    }
+}
+
+/// The two requests of an enrollment.
+pub enum Call {
+    Enroll,
+    Answer,
+}
+
+impl Routes for Service {
+    type Call = Call;
+
+    fn budget(&self) -> (u32, u32) {
+        let limits = &self.policy.limits;
+        (limits.per_ip_burst, limits.per_ip_per_minute)
+    }
+
+    fn route(&self, head: &Parts) -> Route<Call> {
+        match (&head.method, head.uri.path()) {
+            (&Method::POST, "/v1/enroll") => Route::Call(Call::Enroll, REQUEST_MAX),
+            (&Method::POST, "/v1/enroll/answer") => Route::Call(Call::Answer, ANSWER_MAX),
+            (_, "/v1/enroll" | "/v1/enroll/answer") => Route::WrongMethod,
+            _ => Route::Unknown,
+        }
+    }
+
+    async fn call(&self, _peer: IpAddr, call: Call, body: Bytes) -> Reply {
+        match call {
+            Call::Enroll => self.enroll(&body).await,
+            Call::Answer => self.answer(&body).await,
+        }
     }
 }
 
