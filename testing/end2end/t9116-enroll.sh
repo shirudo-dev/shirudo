@@ -55,7 +55,6 @@ EK_CA=$NODES_DIR/node-edge/ek-ca.pem
 AK=$(node_builder_name edge ak)
 EK=$(node_builder_name edge ek)
 W=$(mktemp -d)
-SERVER_PID=
 
 cleanup() {
 	server_stop
@@ -80,25 +79,11 @@ server_start() {
 		--cert="$FIXTURES/enroll-server.pem" \
 		--key="$FIXTURES/enroll-server.key" --policy="$W/policy.json" \
 		--clickhouse="$CLICKHOUSE_URL" >>"$W/server.log" 2>&1 &
-	SERVER_PID=$!
-	python3 - "$PORT" <<'PY'
-import socket, sys, time
-
-for _ in range(100):
-    try:
-        socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()
-        sys.exit(0)
-    except OSError:
-        time.sleep(0.1)
-sys.exit(1)
-PY
+	service_started "$W/server.pid" "$PORT"
 }
 
 server_stop() {
-	[ -n "$SERVER_PID" ] || return 0
-	kill "$SERVER_PID" 2>/dev/null || :
-	wait "$SERVER_PID" 2>/dev/null || :
-	SERVER_PID=
+	service_stop "$W/server.pid"
 }
 
 # How many challenges the service has issued.
