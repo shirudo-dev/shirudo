@@ -23,4 +23,5 @@ patching, system hardening and runtime observability.
    how-it-works
    install
    guides/index
+   try-aws-enrollment
    faq
