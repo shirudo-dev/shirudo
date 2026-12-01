@@ -66,6 +66,26 @@ static int keys_read_der_at(int dirfd, const char *name, __u8 **out,
 	return ret;
 }
 
+int keys_read_authority(const char *path, struct cert *cert)
+{
+	size_t len;
+	__u8 *buf;
+	int fd, ret;
+
+	if (!image_config_active())
+		return cert_read_file(path, cert);
+	fd = image_open_relative(path[0] == '/' ? path + 1 : path, O_RDONLY);
+	if (fd < 0)
+		return fd;
+	ret = keys_read_der_fd(fd, &buf, &len);
+	close(fd);
+	if (ret)
+		return ret;
+	ret = cert_read_memory(buf, len, cert);
+	xfree(buf, len + 1);
+	return ret;
+}
+
 int keys_read_der(const char *path, __u8 **out,
 		  size_t *out_sz)
 {

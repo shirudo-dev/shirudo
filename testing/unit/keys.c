@@ -13,6 +13,7 @@
 
 #include <shirudo/string.h>
 
+#include "crypto.h"
 #include "keys.h"
 #include "unit.h"
 
@@ -208,6 +209,16 @@ static void a_revoked_certificate_keeps_any_key(void)
 	drop_set();
 }
 
+/* Without a config image an authority is a file of the host. */
+static void an_authority_that_is_no_file_is_not_read(void)
+{
+	struct cert cert = {};
+
+	EXPECT_EQ(keys_read_authority("/nonexistent/shirudo-unit-ca.pem",
+				      &cert), -ENOENT);
+	EXPECT_TRUE(!cert.impl);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(member_is_found_by_fingerprint),
 	UNIT_CASE(member_past_the_count_is_none),
@@ -215,6 +226,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_host_set_takes_mldsa87_alone),
 	UNIT_CASE(an_image_set_takes_mldsa87_alone),
 	UNIT_CASE(a_revoked_certificate_keeps_any_key),
+	UNIT_CASE(an_authority_that_is_no_file_is_not_read),
 	{}
 };
 
