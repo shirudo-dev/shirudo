@@ -1325,7 +1325,9 @@ enroll put job, a key bound once and what it refuses
 (``test/enroll-put``), the enrollment records, kept when enrolled and
 for 30 days when refused (``test/enrollment-records``), the enrollment
 service's binding of a key, again, otherwise and under an operator's
-rename (``test/enroll-server``), the helper that
+rename (``test/enroll-server``), the trees, groups and node bindings of
+two tenants, replaced and removed, with the tree each node is assigned
+beside the one it reports (``test/tree-assignments``), the helper that
 allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
 a shield and what it refuses (``test/shields-put``), and the queries

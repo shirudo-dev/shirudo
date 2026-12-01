@@ -1,0 +1,31 @@
+trees
+acme	fleet-base	oci://registry.example.com/acme/fleet-base	stable	carol
+acme	fleet-canary	oci://registry.example.com/acme/fleet-canary	stable	alice
+umbrella	fleet-base	oci://registry.example.com/umbrella/fleet-base	sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08	bob
+groups
+acme	canary	fleet-canary	alice
+acme	prod	fleet-base	carol
+umbrella	prod	fleet-base	bob
+nodes
+000b01	acme	prod	0	alice
+000b02	acme	canary	0	carol
+000b03	acme	prod	0	alice
+000b04	acme	prod	0	alice
+000b05	acme	prod	1	carol
+000b06	umbrella	prod	0	bob
+000b07	umbrella	prod	0	bob
+assignments
+000b01	acme	prod	fleet-base	oci://registry.example.com/acme/fleet-base	stable	fleet-base	2026-11-03 09:00:00.000
+000b02	acme	canary	fleet-canary	oci://registry.example.com/acme/fleet-canary	stable	fleet-base	2026-11-03 09:01:00.000
+000b03	acme	prod	fleet-base	oci://registry.example.com/acme/fleet-base	stable	\N	2026-11-03 09:02:00.000
+000b04	acme	prod	fleet-base	oci://registry.example.com/acme/fleet-base	stable	\N	\N
+000b06	umbrella	prod	fleet-base	oci://registry.example.com/umbrella/fleet-base	sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08	fleet-base	2026-11-03 09:03:00.000
+000b07	umbrella	prod	fleet-base	oci://registry.example.com/umbrella/fleet-base	sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08	fleet-base	2026-11-03 09:04:00.000
+Nullable(String)	Nullable(DateTime64(3))
+not on the assigned tree
+000b02	fleet-canary	fleet-base
+000b03	fleet-base	\N
+changes
+2026-11-01 10:00:00.000	acme	alice	tree.put	fleet-base	v1	
+2026-11-01 12:00:00.000	acme	alice	node.put	000b05		prod
+2026-11-02 12:00:00.000	acme	carol	node.delete	000b05		

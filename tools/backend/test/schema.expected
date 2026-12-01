@@ -9,6 +9,7 @@ shirudo	boot_first_keep_mv	MaterializedView
 shirudo	boot_first_mv	MaterializedView	
 shirudo	checked	Null	
 shirudo	checked_mv	MaterializedView	
+shirudo	deploy_groups	ReplacingMergeTree	tenant, name
 shirudo	enrollment_records	MergeTree	ak_name, at
 shirudo	enrollments	ReplacingMergeTree	ak_name
 shirudo	expected_builds	ReplacingMergeTree	version_id
@@ -23,6 +24,7 @@ shirudo	kernel_vulns	ReplacingMergeTree	vuln_id, introduced
 shirudo	label_conflicts	View	
 shirudo	label_sets	ReplacingMergeTree	by, node
 shirudo	latest	View	
+shirudo	node_groups	ReplacingMergeTree	ak_name
 shirudo	node_label_items	View	
 shirudo	node_labels	View	
 shirudo	node_ops	ReplacingMergeTree	ak_name, tree_id, seq
@@ -41,8 +43,11 @@ shirudo	sbom_images	ReplacingMergeTree	image_id, image_version, image_root
 shirudo	sbom_vulns	MergeTree	sbom_sha256, vuln_id, package
 shirudo	settings	ReplacingMergeTree	id
 shirudo	shield_catalog	ReplacingMergeTree	reference, id
+shirudo	tree_assignments	View	
+shirudo	tree_changes	MergeTree	tenant, at
 shirudo	tree_ops	ReplacingMergeTree	tree_id, seq
 shirudo	tree_pubs	ReplacingMergeTree	tree_id, generation
+shirudo	trees	ReplacingMergeTree	tenant, tree_id
 shirudo	upatch_fixes	ReplacingMergeTree	tree_id, seq, advisory, source
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192
