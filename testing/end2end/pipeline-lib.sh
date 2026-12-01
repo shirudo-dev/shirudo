@@ -8,7 +8,8 @@
 # STACK_NAME, and TREE_ID and WINDOW where it uses them, and sources
 # node-lib.sh and stack-lib.sh first. t9113 to t9115, which roll one
 # package out to the edge node and take it back, also set S, KEYS,
-# BACKEND, REGISTRY and TREE for the functions at the end.
+# BACKEND, REGISTRY and TREE for the functions after them. t9116, which
+# starts a service of tools/backend on the host, uses the last two.
 
 # Run the query $1 on the backend's ClickHouse and print its result.
 ch() {
@@ -210,4 +211,47 @@ head_report() {
 	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line" >"$W/log" &&
 	grep -qx "5 head: pass, seq $1 of $1, generation $1" "$W/log" &&
 	grep -qx "6 set: pass, $2 loaded" "$W/log"
+}
+
+# A case runs in a shell of its own, so the service that one case starts
+# and a later one stops is known by the file that holds its PID, never by
+# a variable.
+
+# Record the service the caller just started in the background in the
+# file $1, and wait up to ten seconds for it to listen on each port after
+# it.
+service_started() {
+	service_pid=$!
+	printf '%s\n' "$service_pid" >"$1" || return 1
+	shift
+	python3 - "$@" <<'PY' || return 1
+import socket, sys, time
+
+for port in sys.argv[1:]:
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", int(port)), 1).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        sys.exit(1)
+PY
+	# A listener that an earlier run left behind answers for a service
+	# that could not bind.
+	kill -0 "$service_pid" 2>/dev/null
+}
+
+# Stop the service the file $1 records and wait until it is gone, so
+# that its ports are free. A child of this shell is reaped by wait;
+# another shell's is gone once no signal reaches it.
+service_stop() {
+	[ -s "$1" ] || return 0
+	service_pid=$(cat "$1") || return 0
+	rm -f "$1"
+	kill "$service_pid" 2>/dev/null || return 0
+	wait "$service_pid" 2>/dev/null || :
+	while kill -0 "$service_pid" 2>/dev/null; do
+		sleep 0.1
+	done
 }

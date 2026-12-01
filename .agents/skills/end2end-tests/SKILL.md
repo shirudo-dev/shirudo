@@ -110,7 +110,11 @@ the registry and the backend, and reaches every node.
      node's records against the backend's rows; `registry_mark` and
      `requests` to read what the registry served between two marks;
      `manifest_status`, `tree_append_pushed`, `tree_ingest`, `sync_to`
-     and `head_report` for a package rolled out to the edge node.
+     and `head_report` for a package rolled out to the edge node;
+     `service_started` and `service_stop` for a service the test runs
+     on the host and a later case stops. A case runs in a subshell, so
+     a PID or a token kept in a variable is lost with it: keep it in a
+     file under `$W`.
    - `testing/vm/stack-lib.sh`: `stack_backend_schema`,
      `stack_backend_client`, `stack_oci_log`.
 5. A test that needs an empty backend drops and loads it again, as the
