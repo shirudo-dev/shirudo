@@ -1330,7 +1330,7 @@ environment of the bpm units selects parts of the transport (U3).
 :Counters: none
 :Tests: ``t7005``, ``t7008``, ``t7101``, ``t7102``, ``t7103``, ``t7104``,
    ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t7117``,
-   ``t7118``, ``t7119``, ``t8005``
+   ``t7118``, ``t7119``, ``t8005``, ``t9117``
 :Proofs: ``bpm-tar-header``, ``bpm-tar-octal``, ``bpm-archive-path``,
    ``bpm-oci-challenge``, ``bpm-oci-token``, ``bpm-oci-header``,
    ``bpm-oci-descriptor``, ``bpm-semver-model``, ``Shirudo.SemVer``,
@@ -2213,8 +2213,8 @@ R28 A tree service is trusted with the choice of a tree
    is fetched from the registry and verified against the config's signer
    set as any tree is, the tree ID it names is held against the
    publication, and a target that follows a tree leaves it only for a
-   tree whose signed publication lists that tree in ``accepts``. Within
-   that, the service decides. A target that follows
+   tree whose signed publication lists that tree in ``accepts``
+   (``t9117``). Within that, the service decides. A target that follows
    no tree yet takes whichever signed tree it names, an old or an empty
    one included. Between trees that accept each other it can move a
    target back and forth, and each move unloads what the left tree

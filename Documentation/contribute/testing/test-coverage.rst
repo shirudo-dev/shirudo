@@ -1177,6 +1177,18 @@ signed config image.
        verified again offline with ``attest verify``, an enrolled node
        asking no more, ``--force`` adding no record, and no credential
        in the service's log
+   * - ``t9117-tree-service``
+     - A node whose tree a tree service names, run by ``host.sh`` last,
+       on a sixth fresh edge node: the sync that fails while the service
+       is down, the operator API refusing a call without a token of its
+       issuer, a node no group holds syncing nothing, the node joining
+       its group's tree, a second tenant that can neither read nor take
+       it, the move to another tree refused until that tree's signed
+       publication accepts the first, then the leave, measured, and the
+       join, the evidence verified offline, the assignment and its
+       changes in the backend, the delete of a group refused while the
+       node is in it, and the node taken out of its group syncing
+       nothing and keeping its tree
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

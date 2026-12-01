@@ -14,9 +14,10 @@
 # selects, a third fresh edge node takes theirs, the registry empty again,
 # and t9113 runs against it. A fourth fresh edge node and an empty
 # registry are for t9114, on x86-64, which tls-pqc-kex is written for,
-# a fifth one for t9115, and a last fresh edge node for t9116, which
+# a fifth one for t9115, a sixth fresh edge node for t9116, which
 # enrolls it through the enrollment service of tools/backend, run on the
-# host.
+# host, and a last one with an empty registry for t9117, which the tree
+# service of tools/backend, run on the host, assigns its tree.
 
 set -eu
 
@@ -163,6 +164,7 @@ host_test() {
 	rc=0
 	(cd testing && E2E=$W END2END_BACKEND=$BACKEND END2END_KEYS=$KEYS \
 		END2END_ENROLL_SERVER=$END2END_ENROLL_SERVER \
+		END2END_TREE_SERVER=$END2END_TREE_SERVER \
 		BACKEND_CLICKHOUSE=$BACKEND_CLICKHOUSE \
 		NODES_DIR=$NODES_DIR NODES_HOST=$NODES_HOST \
 		sh "end2end/$1.sh") >"$log" 2>&1 || rc=$?
@@ -323,6 +325,12 @@ if [ -z "${END2END_ENROLL_SERVER-}" ]; then
 fi
 [ -x "$END2END_ENROLL_SERVER" ] ||
 	die "no enrollment service: $END2END_ENROLL_SERVER"
+# t9117 runs the tree service, a second program of the same crate, with
+# the program that stands in for a token issuer beside it.
+: "${END2END_TREE_SERVER:=${END2END_ENROLL_SERVER%/*}/tree-server}"
+[ -x "$END2END_TREE_SERVER" ] &&
+	[ -x "${END2END_TREE_SERVER%/*}/tree-server-token" ] ||
+	die "no tree service with its tree-server-token: $END2END_TREE_SERVER"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
 repo_dir="$(realpath -m "$REPO")"
 [ "$private_dir" != "$repo_dir" ] &&
@@ -451,6 +459,11 @@ fi
 
 lone_node -6 sixth
 host_test t9116-enroll
+node_down edge ""
+node_clean edge
+
+lone_node -7 seventh
+host_test t9117-tree-service
 node_down edge ""
 node_clean edge
 

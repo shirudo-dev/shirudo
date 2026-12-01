@@ -53,8 +53,10 @@ Before you begin
   operator VM. Also cargo with the toolchain
   ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
   C compiler, with which ``host.sh`` builds the enrollment service that
-  ``t9116`` starts; ``END2END_ENROLL_SERVER=<binary>`` names one already
-  built in their place.
+  ``t9116`` starts and the tree service that ``t9117`` starts;
+  ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
+  built in their place, with ``tree-server`` and ``tree-server-token``
+  beside it, or ``END2END_TREE_SERVER=<binary>`` elsewhere.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -333,11 +335,11 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9116`` carry target numbers but run on the host:
+``t9109`` to ``t9117`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
-``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115`` and
-then ``t9116``, against other nodes (see :ref:`testing-two-nodes`), and
-node A's runner leaves them out.
+``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115``,
+``t9116`` and then ``t9117``, against other nodes (see
+:ref:`testing-two-nodes`), and node A's runner leaves them out.
 
 Run the tests
 -------------
@@ -1079,8 +1081,9 @@ shows the run in order.
          t9113 runs on the host. 10: the registry starts again empty, a
          fourth fresh edge node boots and t9114 runs on the host. 11: on
          x86-64 only, the registry starts again empty, a fifth fresh edge
-         node boots and t9115 runs on the host; then a sixth boots and
-         t9116 runs on the host, then teardown.
+         node boots and t9115 runs on the host; a sixth boots and t9116
+         runs on the host, the registry starts again empty, a seventh
+         boots and t9117 runs on the host, then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1129,7 +1132,11 @@ shows the run in order.
    (:ref:`testing-tls`).
 #. A sixth fresh edge node boots alone; ``t9116`` runs on the host
    against it, with the enrollment service started on the host
-   (:ref:`testing-enroll`). Then the nodes and the containers stop.
+   (:ref:`testing-enroll`).
+#. The registry starts again without a volume and a seventh fresh edge
+   node boots alone; ``t9117`` runs on the host against it, with the
+   tree service started on the host (:ref:`testing-tree-service`). Then
+   the nodes and the containers stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
 dependencies of the operator package added, which the runner prepares
@@ -1144,7 +1151,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9116``, which
+keepalive backend's example tree and for ``t9109`` to ``t9117``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1189,7 +1196,7 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9116`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9117`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
 :ref:`testing-sandbox`, :ref:`testing-tls` and :ref:`testing-enroll`.
@@ -1207,7 +1214,7 @@ failing the family on its skip.
 The nodes
 ~~~~~~~~~
 
-The tier boots up to five targets, at most two at once, each with its
+The tier boots up to six targets, at most two at once, each with its
 own software TPM and so its own attestation key. Figure 1 shows when
 each runs. Node A is the family's VM, named ``<name>-end2end``, and runs
 the target tests in number order. Node B is ``<name>-end2end-b``, the
@@ -1260,6 +1267,13 @@ config image, as ``t9105`` configures node A:
        ``t9116`` starts on the host, with the ``tpm`` provider and the
        authority of that service's certificate inside the image. The
        sixth fresh edge node activates it in ``t9116``.
+   * - ``config-assign``
+     - ``role=edge``
+     - The exports of ``config-edge``, and a tree subscription that
+       names the tree service ``t9117`` starts on the host,
+       ``shirudo://10.0.2.2:15447``, with the authority of that
+       service's certificate inside the image. The seventh fresh edge
+       node activates it in ``t9117``.
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1731,6 +1745,68 @@ from the builder and never from the node. The test:
 It does not cover the ``aws`` provider, a service restarted between a
 challenge and its answer, or an ``enroll.ca_file`` the config image
 does not hold.
+
+.. _testing-tree-service:
+
+A node a tree service assigns its tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9117`` has a tree service say which tree a node follows, and move the
+node to another one, as :doc:`/operate/backend/tree-server` describes.
+It needs a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it a seventh fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9117.log``.
+
+The tree service is a second program of the crate
+:src:`tools/backend/enroll-server`, which ``host.sh`` builds or finds
+beside the enrollment service, with ``tree-server-token`` next to it.
+The test starts it on ``127.0.0.1:15447`` for the node, which names it
+``shirudo://10.0.2.2:15447``, and on ``127.0.0.1:15448`` for operator
+calls, with the TLS identity of the enrollment service, whose authority
+``config-assign`` holds. ``tree-server-token`` stands in for a token
+issuer: the test makes an Ed25519 key, gives the service its public half
+and mints tokens for two tenants. The node syncs through
+``shirudo-bpm-tree-sync.service``, as its timer has it, and the test
+reads what each run logged from the unit's journal. The test:
+
+#. publishes two trees with the operator key, ``fleet-a`` with release
+   1.0.0 of ``xfs-fix`` and ``fleet-b`` with 1.1.0;
+#. activates ``config-assign`` on the node and syncs with the service
+   down: the sync fails under ``assignment_fetch``;
+#. starts the service and calls its operator API without a token, with
+   a token another key signed and with one of another issuer: each is
+   status 401;
+#. syncs the node, which the service knows nothing of: the sync says
+   that no tree is assigned and records nothing;
+#. stores ``fleet-a``, binds the group ``prod`` to it and the node to
+   the group: the node joins ``fleet-a`` and loads release 1.0.0;
+#. as the second tenant, reads the node and the tree, status 404, and
+   binds the node, status 409;
+#. binds the node to a group on ``fleet-b``, whose publication does not
+   accept ``fleet-a``: the sync fails under ``leave_check`` with
+   ``EPERM`` and the node keeps its tree and its upatch;
+#. appends to ``fleet-b`` with ``--accept-from fleet-a``: the next sync
+   unloads release 1.0.0 with the reason ``tree_leave``, measures a
+   ``tree_leave`` of ``fleet-a`` and applies ``fleet-b``, and the node's
+   evidence verifies on the host;
+#. reads the backend after a keepalive: ``shirudo.tree_assignments``
+   holds ``fleet-b`` as assigned and as reported, and
+   ``shirudo.tree_changes`` each change with its tenant and operator;
+#. deletes the group ``prod``, which the node left, and is refused the
+   delete of the group the node is in, status 409;
+#. deletes the node's binding: the next sync says that no tree is
+   assigned, and the node keeps ``fleet-b`` and its upatch;
+#. deletes the group, which no node is in now: the tenant has no group
+   left, ``shirudo.tree_changes`` holds the three deletes and
+   ``shirudo.tree_assignments`` no row of the node;
+#. stops the service: the sync fails and the node keeps what it loaded;
+#. checks that the service's log holds no token.
+
+It does not cover a token outside its lifetime, the delete of a tree,
+a list longer than one answer or a ClickHouse that is down, which the
+crate's tests run without a node, a leave that stops midway, which
+``bpm-tree-leave-model`` proves, or a service behind a path prefix.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

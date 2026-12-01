@@ -180,13 +180,14 @@ jobs:
         run: .github/scripts/tests.sh run functional
 
       # The suite runs under sudo, where rustup's toolchain is not set
-      # up, so the enrollment service t9116 starts is built here and
-      # named to host.sh.
-      - name: Install the Rust toolchain of the enrollment service
+      # up, so the enrollment service t9116 starts and the tree service
+      # t9117 starts, programs of one crate, are built here and the
+      # first named to host.sh, which finds the second beside it.
+      - name: Install the Rust toolchain of the backend's services
         if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
         run: .github/scripts/install-rust.sh
 
-      - name: Build the enrollment service
+      - name: Build the enrollment service and the tree service
         if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
         run: .github/scripts/build-enroll-server.sh
 
