@@ -86,6 +86,15 @@ const struct trusted_cert *keys_member(const struct trusted_set *set,
 int keys_cert_read(const struct trusted_cert *c,
 		   struct cert *cert);
 
+/*
+ * The certificate, DER or PEM, of an authority a setting names with an
+ * absolute path. With a config image active the path is taken beneath
+ * the image's verified root, as image_open_relative() opens it, so a
+ * path or a link that leaves the image is refused; otherwise it is opened
+ * as open_trusted() does.
+ */
+int keys_read_authority(const char *path, struct cert *cert) __must_check;
+
 /* A whole file of at most KEYS_DER_MAX bytes, xmalloc'd. */
 int keys_read_der(const char *path, __u8 **out,
 		  size_t *out_sz);

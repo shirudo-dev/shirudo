@@ -95,7 +95,9 @@ int cms_check_signers(const __u8 *signature, size_t len) __must_check;
 int cms_signed_by(const __u8 *signature, size_t signature_len,
 		  const struct cert *cert) __must_check;
 
+/* An extra trust anchor: cert when it is set, else the file at path. */
 struct tls_ca {
+	const struct cert *cert;
 	const char *path;
 	void *impl;
 };

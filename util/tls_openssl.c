@@ -159,6 +159,14 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userptr)
 		ERR_clear_error();
 		return CURLE_SSL_CIPHER;
 	}
+	if (ca && ca->cert) {
+		if (!ca->cert->impl)
+			return CURLE_SSL_CACERT_BADFILE;
+		if (X509_STORE_add_cert(SSL_CTX_get_cert_store(ctx),
+					ca->cert->impl) != 1)
+			ERR_clear_error();
+		return CURLE_OK;
+	}
 	if (!path || !path[0])
 		return CURLE_OK;
 	fd = open_trusted(path, O_RDONLY);
