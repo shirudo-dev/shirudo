@@ -1,0 +1,536 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! The messages of the tree service: the query a node sends and the
+//! assignment it gets, and the records operators put and read. Every
+//! parser refuses what it does not know: an unknown key, a key given
+//! twice, a value in another form.
+
+use serde::de::Deserializer;
+use serde::{Deserialize, Serialize};
+
+use super::{names, strict};
+use crate::tpm;
+
+pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
+pub const ASSIGNMENT_SCHEMA: &str = "shirudo.tree.assignment/1";
+pub const TREE_SCHEMA: &str = "shirudo.tree.record/1";
+pub const TREES_SCHEMA: &str = "shirudo.tree.records/1";
+pub const GROUP_SCHEMA: &str = "shirudo.tree.group/1";
+pub const GROUPS_SCHEMA: &str = "shirudo.tree.groups/1";
+pub const NODE_SCHEMA: &str = "shirudo.tree.node/1";
+pub const NODES_SCHEMA: &str = "shirudo.tree.nodes/1";
+
+/// A query holds a schema and a name of 68 characters.
+pub const QUERY_MAX: usize = 1024;
+/// The most an assignment takes, and what a target reads of a reply.
+pub const ASSIGNMENT_MAX: usize = 4096;
+/// The body of an operator's put. A tree record is the largest, under
+/// 1 KiB without white space.
+pub const RECORD_MAX: usize = 4096;
+/// The entries of one list reply. The rest follows `next`.
+pub const LIST_MAX: usize = 256;
+
+/// Reads a key that may be left out but, when given, is not null.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawQuery {
+    schema: String,
+    ak_name: String,
+}
+
+/// Parses a node's query and returns the attestation key's name. The
+/// error says what is wrong, for the service's log, never for the
+/// reply.
+pub fn parse_query(body: &[u8]) -> Result<String, String> {
+    if body.len() > QUERY_MAX {
+        return Err("larger than a query".into());
+    }
+    let raw: RawQuery = strict::from_slice(body).map_err(|e| e.to_string())?;
+    if raw.schema != QUERY_SCHEMA {
+        return Err("not a shirudo.tree.query/1".into());
+    }
+    if !tpm::is_name(&raw.ak_name) {
+        return Err("ak_name is not 000b and 64 lowercase hex digits".into());
+    }
+    Ok(raw.ak_name)
+}
+
+/// Where a tree is published. The values are checked ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tree {
+    pub tree_id: String,
+    pub endpoint: String,
+    pub reference: String,
+}
+
+/// A deployment group and the tree its nodes follow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    pub tree_id: String,
+}
+
+/// A node, by its attestation key's name, and its deployment group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub ak_name: String,
+    pub group: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTree {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    tree_id: Option<String>,
+    endpoint: String,
+    reference: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGroup {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    group: Option<String>,
+    tree_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNode {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    ak_name: Option<String>,
+    group: String,
+}
+
+/// The name a record is put under is its path's. A body may repeat it,
+/// as a reply does, but not name another.
+fn same_name(what: &str, path: &str, body: Option<String>) -> Result<(), String> {
+    match body {
+        Some(name) if name != path => Err(format!("{what} is not the name in the path")),
+        _ => Ok(()),
+    }
+}
+
+fn body_of<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, String> {
+    if body.len() > RECORD_MAX {
+        return Err("larger than a record".into());
+    }
+    strict::from_slice(body).map_err(|e| e.to_string())
+}
+
+/// Parses the body of `PUT /v1/trees/<tree_id>`.
+pub fn parse_tree(tree_id: &str, body: &[u8]) -> Result<Tree, String> {
+    let raw: RawTree = body_of(body)?;
+    if raw.schema != TREE_SCHEMA {
+        return Err("not a shirudo.tree.record/1".into());
+    }
+    if !names::is_tree_id(tree_id) {
+        return Err("the tree_id is not a package name of at most 127 bytes".into());
+    }
+    same_name("tree_id", tree_id, raw.tree_id)?;
+    if !names::is_endpoint(&raw.endpoint) {
+        return Err("endpoint is not oci://<host>[:<port>]/<repository> under 512 bytes".into());
+    }
+    if !names::is_reference(&raw.reference) {
+        return Err("reference is not a tag or digest of at most 127 bytes".into());
+    }
+    Ok(Tree {
+        tree_id: tree_id.to_string(),
+        endpoint: raw.endpoint,
+        reference: raw.reference,
+    })
+}
+
+/// Parses the body of `PUT /v1/groups/<group>`.
+pub fn parse_group(name: &str, body: &[u8]) -> Result<Group, String> {
+    let raw: RawGroup = body_of(body)?;
+    if raw.schema != GROUP_SCHEMA {
+        return Err("not a shirudo.tree.group/1".into());
+    }
+    if !names::is_name(name) {
+        return Err("the group is not a name of at most 63 bytes".into());
+    }
+    same_name("group", name, raw.group)?;
+    if !names::is_tree_id(&raw.tree_id) {
+        return Err("tree_id is not a package name of at most 127 bytes".into());
+    }
+    Ok(Group {
+        name: name.to_string(),
+        tree_id: raw.tree_id,
+    })
+}
+
+/// Parses the body of `PUT /v1/nodes/<ak_name>`.
+pub fn parse_node(ak_name: &str, body: &[u8]) -> Result<Node, String> {
+    let raw: RawNode = body_of(body)?;
+    if raw.schema != NODE_SCHEMA {
+        return Err("not a shirudo.tree.node/1".into());
+    }
+    if !tpm::is_name(ak_name) {
+        return Err("the ak_name is not 000b and 64 lowercase hex digits".into());
+    }
+    same_name("ak_name", ak_name, raw.ak_name)?;
+    if !names::is_name(&raw.group) {
+        return Err("group is not a name of at most 63 bytes".into());
+    }
+    Ok(Node {
+        ak_name: ak_name.to_string(),
+        group: raw.group,
+    })
+}
+
+/// The reply to a query. The members are written in this order, the
+/// one the format page gives.
+#[derive(Serialize)]
+pub struct Assignment<'a> {
+    pub schema: &'static str,
+    /// `assigned` or `unassigned`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<&'a str>,
+}
+
+impl<'a> Assignment<'a> {
+    pub fn of(tree: Option<&'a Tree>) -> Assignment<'a> {
+        Assignment {
+            schema: ASSIGNMENT_SCHEMA,
+            status: if tree.is_some() {
+                "assigned"
+            } else {
+                "unassigned"
+            },
+            tree_id: tree.map(|t| t.tree_id.as_str()),
+            endpoint: tree.map(|t| t.endpoint.as_str()),
+            reference: tree.map(|t| t.reference.as_str()),
+        }
+    }
+}
+
+/// A tree as a reply names it. In a list it has no schema of its own.
+#[derive(Serialize)]
+pub struct TreeDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub tree_id: &'a str,
+    pub endpoint: &'a str,
+    pub reference: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct GroupDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub group: &'a str,
+    pub tree_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct NodeDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub ak_name: &'a str,
+    pub group: &'a str,
+}
+
+impl Tree {
+    pub fn doc(&self, schema: Option<&'static str>) -> TreeDoc<'_> {
+        TreeDoc {
+            schema,
+            tree_id: &self.tree_id,
+            endpoint: &self.endpoint,
+            reference: &self.reference,
+        }
+    }
+}
+
+impl Group {
+    pub fn doc(&self, schema: Option<&'static str>) -> GroupDoc<'_> {
+        GroupDoc {
+            schema,
+            group: &self.name,
+            tree_id: &self.tree_id,
+        }
+    }
+}
+
+impl Node {
+    pub fn doc(&self, schema: Option<&'static str>) -> NodeDoc<'_> {
+        NodeDoc {
+            schema,
+            ak_name: &self.ak_name,
+            group: &self.group,
+        }
+    }
+}
+
+/// A list reply. `next` is the name to ask for the rest after, and is
+/// there only when the list was cut at LIST_MAX entries.
+#[derive(Serialize)]
+pub struct TreesDoc<'a> {
+    pub schema: &'static str,
+    pub trees: Vec<TreeDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct GroupsDoc<'a> {
+    pub schema: &'static str,
+    pub groups: Vec<GroupDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct NodesDoc<'a> {
+    pub schema: &'static str,
+    pub nodes: Vec<NodeDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ak() -> String {
+        format!("000b{}", "a".repeat(64))
+    }
+
+    fn query() -> String {
+        format!(
+            r#"{{"schema":"shirudo.tree.query/1","ak_name":"{}"}}"#,
+            ak()
+        )
+    }
+
+    #[test]
+    fn a_query_parses() {
+        assert_eq!(parse_query(query().as_bytes()).unwrap(), ak());
+        // White space is JSON's, and the order of the keys is free.
+        let spaced = format!(
+            "{{ \"ak_name\" : \"{}\",\n \"schema\" : \"shirudo.tree.query/1\" }}\n",
+            ak()
+        );
+        assert_eq!(parse_query(spaced.as_bytes()).unwrap(), ak());
+    }
+
+    #[test]
+    fn a_query_is_refused_for_what_it_does_not_know() {
+        let good = query();
+        for bad in [
+            good.replace("query/1", "query/2"),
+            good.replace("shirudo.tree.query/1", "shirudo.enroll.request/1"),
+            good.replace(r#""schema":"shirudo.tree.query/1","#, ""),
+            good.replace(r#"{"schema""#, r#"{"tenant":"acme","schema""#),
+            good.replace(
+                r#"{"schema""#,
+                r#"{"schema":"shirudo.tree.query/1","schema""#,
+            ),
+            good.replace(r#","ak_name""#, r#","ak_name":"000b","ak_name""#),
+            good.replace("000ba", "000Ba"),
+            good.replace("000ba", "000ca"),
+            good.replace(&ak(), &ak()[..66]),
+            good.replace(&ak(), &format!("{}00", ak())),
+            good.replace(&format!("\"{}\"", ak()), "null"),
+            good.replace(&format!("\"{}\"", ak()), "7"),
+            format!("{good}{good}"),
+            format!("[{good}]"),
+            // The members in their order, without their names.
+            format!(r#"["shirudo.tree.query/1","{}"]"#, ak()),
+            String::new(),
+            "null".into(),
+            "{".into(),
+        ] {
+            assert!(parse_query(bad.as_bytes()).is_err(), "{bad}");
+        }
+        assert!(parse_query(&[0xff, 0xfe]).is_err());
+        let padded = format!("{good}{}", " ".repeat(QUERY_MAX));
+        assert!(parse_query(padded.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn an_assignment_is_written_as_documented() {
+        let tree = Tree {
+            tree_id: "fleet-base".into(),
+            endpoint: "oci://registry.example.com/shirudo/fleet-base".into(),
+            reference: "stable".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&Assignment::of(Some(&tree))).unwrap(),
+            concat!(
+                r#"{"schema":"shirudo.tree.assignment/1","status":"assigned","#,
+                r#""tree_id":"fleet-base","#,
+                r#""endpoint":"oci://registry.example.com/shirudo/fleet-base","#,
+                r#""reference":"stable"}"#
+            )
+        );
+        assert_eq!(
+            serde_json::to_string(&Assignment::of(None)).unwrap(),
+            r#"{"schema":"shirudo.tree.assignment/1","status":"unassigned"}"#
+        );
+    }
+
+    #[test]
+    fn the_largest_assignment_fits_a_reply() {
+        let tree = Tree {
+            tree_id: "t".repeat(names::TREE_ID_MAX),
+            endpoint: format!("oci://h/{}", "r".repeat(names::ENDPOINT_MAX - 8)),
+            reference: "r".repeat(names::REFERENCE_MAX),
+        };
+        assert!(names::is_endpoint(&tree.endpoint));
+        let reply = serde_json::to_vec(&Assignment::of(Some(&tree))).unwrap();
+        assert!(reply.len() <= ASSIGNMENT_MAX, "{}", reply.len());
+    }
+
+    const TREE: &str = r#"{"schema":"shirudo.tree.record/1","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}"#;
+
+    #[test]
+    fn a_tree_record_parses() {
+        let tree = parse_tree("fleet-base", TREE.as_bytes()).unwrap();
+        assert_eq!(tree.tree_id, "fleet-base");
+        assert_eq!(
+            tree.endpoint,
+            "oci://registry.example.com/shirudo/fleet-base"
+        );
+        assert_eq!(tree.reference, "stable");
+        // What a reply gave can be put back under the same name.
+        let reply = serde_json::to_vec(&tree.doc(Some(TREE_SCHEMA))).unwrap();
+        assert_eq!(parse_tree("fleet-base", &reply).unwrap(), tree);
+        assert!(parse_tree("fleet-other", &reply).is_err());
+    }
+
+    #[test]
+    fn a_tree_record_is_checked_field_by_field() {
+        for bad in [
+            TREE.replace("record/1", "record/2"),
+            TREE.replace("shirudo.tree.record/1", "shirudo.tree.group/1"),
+            TREE.replace(r#","reference":"stable""#, ""),
+            TREE.replace(r#","reference":"stable""#, r#","reference":null"#),
+            TREE.replace(
+                r#","reference":"stable""#,
+                r#","reference":"stable","tenant":"acme""#,
+            ),
+            TREE.replace(
+                r#","reference":"stable""#,
+                r#","reference":"stable","reference":"other""#,
+            ),
+            TREE.replace(r#""reference":"stable""#, r#""reference":"a/b""#),
+            TREE.replace(r#""reference":"stable""#, r#""reference":"""#),
+            TREE.replace("oci://", "https://"),
+            TREE.replace("/shirudo/fleet-base", ""),
+            TREE.replace("/shirudo/fleet-base", "/shirudo/../fleet-base"),
+            TREE.replace(r#"{"schema""#, r#"{"tree_id":null,"schema""#),
+            r#"["shirudo.tree.record/1","fleet-base","oci://h/r","stable"]"#.to_string(),
+            format!("{TREE}{}", " ".repeat(RECORD_MAX)),
+            String::new(),
+        ] {
+            assert!(parse_tree("fleet-base", bad.as_bytes()).is_err(), "{bad}");
+        }
+        for name in ["", ".x", "a/b", &"t".repeat(128)] {
+            assert!(parse_tree(name, TREE.as_bytes()).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_parses_and_is_checked() {
+        let doc = r#"{"schema":"shirudo.tree.group/1","tree_id":"fleet-base"}"#;
+        let group = parse_group("prod", doc.as_bytes()).unwrap();
+        assert_eq!(
+            (group.name.as_str(), group.tree_id.as_str()),
+            ("prod", "fleet-base")
+        );
+        let reply = serde_json::to_string(&group.doc(Some(GROUP_SCHEMA))).unwrap();
+        assert_eq!(
+            reply,
+            r#"{"schema":"shirudo.tree.group/1","group":"prod","tree_id":"fleet-base"}"#
+        );
+        assert_eq!(parse_group("prod", reply.as_bytes()).unwrap(), group);
+        assert!(parse_group("canary", reply.as_bytes()).is_err());
+        for bad in [
+            doc.replace("group/1", "node/1"),
+            doc.replace("fleet-base", ".fleet"),
+            doc.replace(r#","tree_id":"fleet-base""#, ""),
+            doc.replace(r#""tree_id""#, r#""tree_id":"a","tree_id""#),
+            doc.replace(r#"{"schema""#, r#"{"endpoint":"oci://h/r","schema""#),
+            r#"["shirudo.tree.group/1","prod","fleet-base"]"#.to_string(),
+        ] {
+            assert!(parse_group("prod", bad.as_bytes()).is_err(), "{bad}");
+        }
+        for name in ["", "Prod", "-prod", &"g".repeat(64)] {
+            assert!(parse_group(name, doc.as_bytes()).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_parses_and_is_checked() {
+        let doc = r#"{"schema":"shirudo.tree.node/1","group":"prod"}"#;
+        let node = parse_node(&ak(), doc.as_bytes()).unwrap();
+        assert_eq!(
+            (node.ak_name.as_str(), node.group.as_str()),
+            (ak().as_str(), "prod")
+        );
+        let reply = serde_json::to_vec(&node.doc(Some(NODE_SCHEMA))).unwrap();
+        assert_eq!(parse_node(&ak(), &reply).unwrap(), node);
+        let other = format!("000b{}", "b".repeat(64));
+        assert!(parse_node(&other, &reply).is_err());
+        for bad in [
+            doc.replace("node/1", "group/1"),
+            doc.replace(r#""group":"prod""#, r#""group":"Prod""#),
+            doc.replace(r#","group":"prod""#, ""),
+            doc.replace(r#""group":"prod""#, r#""group":"prod","tenant":"acme""#),
+            format!(r#"["shirudo.tree.node/1","{}","prod"]"#, ak()),
+        ] {
+            assert!(parse_node(&ak(), bad.as_bytes()).is_err(), "{bad}");
+        }
+        for name in ["", "000b", &ak().to_uppercase(), &ak()[..66]] {
+            assert!(parse_node(name, doc.as_bytes()).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_names_what_follows_it() {
+        let tree = Tree {
+            tree_id: "fleet-base".into(),
+            endpoint: "oci://h/r".into(),
+            reference: "stable".into(),
+        };
+        let cut = TreesDoc {
+            schema: TREES_SCHEMA,
+            trees: vec![tree.doc(None)],
+            next: Some("fleet-base"),
+        };
+        assert_eq!(
+            serde_json::to_string(&cut).unwrap(),
+            concat!(
+                r#"{"schema":"shirudo.tree.records/1","trees":[{"tree_id":"fleet-base","#,
+                r#""endpoint":"oci://h/r","reference":"stable"}],"next":"fleet-base"}"#
+            )
+        );
+        let whole = NodesDoc {
+            schema: NODES_SCHEMA,
+            nodes: Vec::new(),
+            next: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&whole).unwrap(),
+            r#"{"schema":"shirudo.tree.nodes/1","nodes":[]}"#
+        );
+    }
+}

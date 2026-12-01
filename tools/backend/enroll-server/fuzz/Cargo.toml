@@ -39,3 +39,24 @@ path = "fuzz_targets/policy.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tree_query"
+path = "fuzz_targets/tree_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_token"
+path = "fuzz_targets/tree_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_policy"
+path = "fuzz_targets/tree_policy.rs"
+test = false
+doc = false
+bench = false

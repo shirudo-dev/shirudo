@@ -127,8 +127,9 @@ signed config image.
        Coverity workflow match ``Makefile.target-deps``
    * - ``t0013-check-enroll-server``
      - ``check-enroll-server.sh``: its steps in order with the lock file
-       held, the step that fails named, the fuzz runs and their scratch
-       corpus, and what a missing cargo or cargo-deny does
+       held, the step that fails named, the fuzz runs of the six targets
+       and their scratch corpus, and what a missing cargo or cargo-deny
+       does
 
 ``build`` (1)
 ~~~~~~~~~~~~~
@@ -1310,6 +1311,31 @@ parsers. No test runs the ``aws`` provider against EC2, and none runs
 the service against a real ``shirudo attest verify``; the end-to-end
 tier does the second.
 
+The tests of the tree service, in the same crate, run it in-process
+behind both of its listeners, with a stand-in for ClickHouse that keeps
+its tables in memory and tokens the tests sign. They cover a node's
+query for a bound, an unbound and an unknown key and a malformed one;
+every operator call under a good token, with its reply and its row in
+the change log; a call without a token and with one that is malformed,
+expired, issued or valid later than the clock, longer-lived than
+allowed, from another issuer, for another audience, signed by another
+key or under another algorithm; two tenants with records of the same
+names, a key one of them holds that the other can neither bind, read
+nor unbind, and the key moving once its holder lets go; a tree and a
+group that are in use; an answer remembered until an operator's change
+and looked up again after its lifetime; ClickHouse down, with an
+earlier answer still served, and failing between a change's log line
+and its row; a row the service did not write; a malformed name, value,
+body and query string; a list cut at 256 entries and continued; the
+paths of each listener refused on the other; an oversized body; the
+per-address limit of each listener; a client that offers classical key
+exchange only; tokens kept out of the log; and both listeners stopping
+on request. Its unit tests cover the token check claim by claim, the
+key file, the policy and message parsers and the name rules, and its
+fuzz targets the query and record parsers, the token check with the
+claims and the key file, and the policy. No test runs the service
+against an identity provider.
+
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, a key's
@@ -1327,7 +1353,11 @@ for 30 days when refused (``test/enrollment-records``), the enrollment
 service's binding of a key, again, otherwise and under an operator's
 rename (``test/enroll-server``), the trees, groups and node bindings of
 two tenants, replaced and removed, with the tree each node is assigned
-beside the one it reports (``test/tree-assignments``), the helper that
+beside the one it reports (``test/tree-assignments``), the tree
+service's statements on those tables, a put again and replaced, a key
+held by one tenant, a delete of what is in use, a list cut and
+continued, and a row put past the service (``test/tree-server``), the
+helper that
 allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
 a shield and what it refuses (``test/shields-put``), and the queries

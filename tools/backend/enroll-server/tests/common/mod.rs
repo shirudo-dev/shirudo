@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! What the integration tests share: the service in-process behind its
-//! real TLS front, a fake EC2, a fake of ClickHouse's HTTP interface
-//! that records what it is sent, the stub shirudo, a node without a
-//! TPM, and TLS clients with and without the hybrid groups.
+//! What the integration tests share: the enrollment service in-process
+//! behind its real TLS front, a fake EC2, a fake of ClickHouse's HTTP
+//! interface that records what it is sent, the stub shirudo, a node
+//! without a TPM, and TLS clients with and without the hybrid groups.
+//! `tree` has the tree service and its fake of ClickHouse.
 
 #![allow(dead_code)]
+
+pub mod tree;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -231,7 +234,14 @@ impl FakeClickHouse {
             json!({"ak_name": ak_name, "ek_name": ek_name, "node_id": node_id}),
         );
     }
+}
 
+/// What a fake of ClickHouse does with one query: a status and a body.
+pub trait Answers: Send + Sync + 'static {
+    fn answer(&self, query: Query) -> (u16, String);
+}
+
+impl Answers for FakeClickHouse {
     fn answer(&self, query: Query) -> (u16, String) {
         if self.down.load(Ordering::SeqCst) {
             return (503, "Code: 210. DB::NetException: down".into());
@@ -264,65 +274,66 @@ impl FakeClickHouse {
             _ => (400, "Code: 62. DB::Exception: Syntax error".into()),
         }
     }
+}
 
-    async fn handle(
-        self: Arc<Self>,
-        request: Request<Incoming>,
-    ) -> Result<Response<Full<Bytes>>, hyper::Error> {
-        let header = |name: &str| {
-            request
-                .headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_string()
-        };
-        let (user, key) = (header("X-ClickHouse-User"), header("X-ClickHouse-Key"));
-        // As ClickHouse does, for the lookup's empty body too.
-        if header("Content-Length").is_empty() {
-            let mut response = Response::new(Full::new(Bytes::from(
-                "Code: 381. DB::Exception: no Content-Length",
-            )));
-            *response.status_mut() = hyper::StatusCode::LENGTH_REQUIRED;
-            return Ok(response);
-        }
-        let mut query = String::new();
-        let mut params = HashMap::new();
-        for pair in request.uri().query().unwrap_or_default().split('&') {
-            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            let value = percent_decode(value);
-            if name == "query" {
-                query = value;
-            } else if let Some(name) = name.strip_prefix("param_") {
-                params.insert(name.to_string(), value);
-            }
-        }
-        let body = request.into_body().collect().await?.to_bytes();
-        let (status, text) = self.answer(Query {
-            query,
-            params,
-            body: String::from_utf8(body.to_vec()).unwrap(),
-            user,
-            key,
-        });
-        let mut response = Response::new(Full::new(Bytes::from(text)));
-        *response.status_mut() = hyper::StatusCode::from_u16(status).unwrap();
-        Ok(response)
+async fn handle<A: Answers>(
+    fake: Arc<A>,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (user, key) = (header("X-ClickHouse-User"), header("X-ClickHouse-Key"));
+    // As ClickHouse does, for the lookup's empty body too.
+    if header("Content-Length").is_empty() {
+        let mut response = Response::new(Full::new(Bytes::from(
+            "Code: 381. DB::Exception: no Content-Length",
+        )));
+        *response.status_mut() = hyper::StatusCode::LENGTH_REQUIRED;
+        return Ok(response);
     }
-
-    async fn serve(self: Arc<Self>, listener: TcpListener) {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                return;
-            };
-            let fake = self.clone();
-            tokio::spawn(async move {
-                let service = service_fn(move |request| fake.clone().handle(request));
-                let _ = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
-            });
+    let mut query = String::new();
+    let mut params = HashMap::new();
+    for pair in request.uri().query().unwrap_or_default().split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let value = percent_decode(value);
+        if name == "query" {
+            query = value;
+        } else if let Some(name) = name.strip_prefix("param_") {
+            params.insert(name.to_string(), value);
         }
+    }
+    let body = request.into_body().collect().await?.to_bytes();
+    let (status, text) = fake.answer(Query {
+        query,
+        params,
+        body: String::from_utf8(body.to_vec()).unwrap(),
+        user,
+        key,
+    });
+    let mut response = Response::new(Full::new(Bytes::from(text)));
+    *response.status_mut() = hyper::StatusCode::from_u16(status).unwrap();
+    Ok(response)
+}
+
+/// Serves a fake of ClickHouse's HTTP interface on a listener.
+pub async fn serve_clickhouse<A: Answers>(fake: Arc<A>, listener: TcpListener) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |request| handle(fake.clone(), request));
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+        });
     }
 }
 
@@ -448,6 +459,133 @@ impl Default for Options {
     }
 }
 
+/// What a reply held.
+pub struct Replied {
+    pub status: u16,
+    pub headers: hyper::HeaderMap,
+    pub body: Vec<u8>,
+}
+
+/// A TLS client of one listener, which trusts the listener's
+/// certificate under its name.
+#[derive(Clone)]
+pub struct Client {
+    pub addr: SocketAddr,
+    pub name: &'static str,
+    pub cert: CertificateDer<'static>,
+}
+
+impl Client {
+    fn client_config(
+        &self,
+        provider: rustls::crypto::CryptoProvider,
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Arc<rustls::ClientConfig> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(self.cert.clone()).unwrap();
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+                .with_protocol_versions(versions)
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    /// A client as the target is: TLS 1.3 with the hybrid groups only.
+    pub fn hybrid(&self) -> Arc<rustls::ClientConfig> {
+        self.client_config(server::tls_provider(), &[&rustls::version::TLS13])
+    }
+
+    /// A client that offers only the given key exchange groups.
+    pub fn with_groups(
+        &self,
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Arc<rustls::ClientConfig> {
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        };
+        self.client_config(provider, versions)
+    }
+
+    pub async fn connect(
+        &self,
+        config: Arc<rustls::ClientConfig>,
+    ) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+        let tcp = TcpStream::connect(self.addr).await?;
+        let name = ServerName::try_from(self.name).unwrap();
+        tokio_rustls::TlsConnector::from(config)
+            .connect(name, tcp)
+            .await
+    }
+
+    /// One request on a connection of its own, with these headers
+    /// beside Host.
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Vec<u8>>,
+    ) -> Replied {
+        let stream = self.connect(self.hybrid()).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .unwrap();
+        let driver = tokio::spawn(connection);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Host", self.name);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Full::new(Bytes::from(body.into()))).unwrap();
+        let response = sender.send_request(request).await.unwrap();
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        driver.abort();
+        Replied {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    /// One request on a connection of its own. Returns the status and
+    /// the body.
+    pub async fn send(&self, method: &str, path: &str, body: impl Into<Vec<u8>>) -> (u16, Vec<u8>) {
+        let answer = self.request(method, path, &[], body).await;
+        (answer.status, answer.body)
+    }
+
+    pub async fn post(&self, path: &str, body: impl Into<Vec<u8>>) -> (u16, Vec<u8>) {
+        self.send("POST", path, body).await
+    }
+
+    /// Writes bytes as they are and returns everything the service
+    /// sends until it closes the connection.
+    pub async fn raw(&self, bytes: &[u8]) -> String {
+        let mut stream = self.connect(self.hybrid()).await.unwrap();
+        stream.write_all(bytes).await.unwrap();
+        let mut reply = Vec::new();
+        let read =
+            tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut reply)).await;
+        // A close without close_notify still leaves what was read.
+        assert!(read.is_ok(), "the service kept the connection open");
+        String::from_utf8_lossy(&reply).into_owned()
+    }
+}
+
 pub struct Harness {
     pub addr: SocketAddr,
     pub ec2: Arc<FakeEc2>,
@@ -459,7 +597,7 @@ pub struct Harness {
     /// providers.
     pub node: Node,
     dir: tempfile::TempDir,
-    cert: CertificateDer<'static>,
+    client: Client,
     stop: Option<oneshot::Sender<()>>,
     served: Option<tokio::task::JoinHandle<()>>,
 }
@@ -530,7 +668,7 @@ impl Harness {
         let clickhouse = Arc::new(FakeClickHouse::default());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        tokio::spawn(clickhouse.clone().serve(listener));
+        tokio::spawn(serve_clickhouse(clickhouse.clone(), listener));
         let client = ClickHouse::new(
             &url,
             Some("enroll".into()),
@@ -582,7 +720,11 @@ impl Harness {
             clock,
             node,
             dir,
-            cert: cert.der().clone(),
+            client: Client {
+                addr,
+                name: "enroll.test",
+                cert: cert.der().clone(),
+            },
             stop: Some(stop),
             served: Some(served),
         }
@@ -620,25 +762,9 @@ impl Harness {
         self.dir.path().join("ek-ca.txt").display().to_string()
     }
 
-    fn client_config(
-        &self,
-        provider: rustls::crypto::CryptoProvider,
-        versions: &[&'static rustls::SupportedProtocolVersion],
-    ) -> Arc<rustls::ClientConfig> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add(self.cert.clone()).unwrap();
-        Arc::new(
-            rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-                .with_protocol_versions(versions)
-                .unwrap()
-                .with_root_certificates(roots)
-                .with_no_client_auth(),
-        )
-    }
-
     /// A client as the target is: TLS 1.3 with the hybrid groups only.
     pub fn hybrid(&self) -> Arc<rustls::ClientConfig> {
-        self.client_config(server::tls_provider(), &[&rustls::version::TLS13])
+        self.client.hybrid()
     }
 
     /// A client that offers only the given key exchange groups.
@@ -647,66 +773,30 @@ impl Harness {
         groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
         versions: &[&'static rustls::SupportedProtocolVersion],
     ) -> Arc<rustls::ClientConfig> {
-        let provider = rustls::crypto::CryptoProvider {
-            kx_groups: groups,
-            ..rustls::crypto::aws_lc_rs::default_provider()
-        };
-        self.client_config(provider, versions)
+        self.client.with_groups(groups, versions)
     }
 
     pub async fn connect(
         &self,
         config: Arc<rustls::ClientConfig>,
     ) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
-        let tcp = TcpStream::connect(self.addr).await?;
-        let name = ServerName::try_from("enroll.test").unwrap();
-        tokio_rustls::TlsConnector::from(config)
-            .connect(name, tcp)
-            .await
+        self.client.connect(config).await
     }
 
     /// One request on a connection of its own. Returns the status and
     /// the body.
     pub async fn send(&self, method: &str, path: &str, body: impl Into<Vec<u8>>) -> (u16, Vec<u8>) {
-        let stream = self.connect(self.hybrid()).await.unwrap();
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .unwrap();
-        let driver = tokio::spawn(connection);
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("Host", "enroll.test")
-            .body(Full::new(Bytes::from(body.into())))
-            .unwrap();
-        let response = sender.send_request(request).await.unwrap();
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .unwrap()
-            .to_bytes()
-            .to_vec();
-        driver.abort();
-        (status, body)
+        self.client.send(method, path, body).await
     }
 
     pub async fn post(&self, path: &str, body: impl Into<Vec<u8>>) -> (u16, Vec<u8>) {
-        self.send("POST", path, body).await
+        self.client.send("POST", path, body).await
     }
 
     /// Writes bytes as they are and returns everything the service
     /// sends until it closes the connection.
     pub async fn raw(&self, bytes: &[u8]) -> String {
-        let mut stream = self.connect(self.hybrid()).await.unwrap();
-        stream.write_all(bytes).await.unwrap();
-        let mut reply = Vec::new();
-        let read =
-            tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut reply)).await;
-        // A close without close_notify still leaves what was read.
-        assert!(read.is_ok(), "the service kept the connection open");
-        String::from_utf8_lossy(&reply).into_owned()
+        self.client.raw(bytes).await
     }
 }
 

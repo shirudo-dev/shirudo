@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
+use hyper::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue, WWW_AUTHENTICATE};
 use hyper::http::request::Parts;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -91,7 +91,8 @@ pub fn tls_config(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<rustls::ServerC
         .map_err(|e| e.to_string())?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     // A resumed session would skip the key exchange this policy is
-    // about, and a node makes two requests in its life.
+    // about. Tickets would save little: a node makes two requests to
+    // enroll, and asks for its tree from a new process each time.
     config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
     Ok(Arc::new(config))
@@ -103,6 +104,8 @@ pub struct Reply {
     pub status: u16,
     pub json: bool,
     pub body: Vec<u8>,
+    /// The scheme a 401 asks the caller for.
+    pub authenticate: Option<&'static str>,
 }
 
 impl Reply {
@@ -113,6 +116,17 @@ impl Reply {
             status,
             json: false,
             body: format!("{text}\n").into_bytes(),
+            authenticate: None,
+        }
+    }
+
+    /// The reply to a call without a token the service accepts. It
+    /// says which kind of token to send and never what was wrong with
+    /// the one that came.
+    pub fn unauthorized() -> Reply {
+        Reply {
+            authenticate: Some("Bearer"),
+            ..Reply::plain(401, "unauthorized")
         }
     }
 
@@ -123,6 +137,7 @@ impl Reply {
                 status,
                 json: true,
                 body,
+                authenticate: None,
             },
             Err(_) => Reply::plain(500, "internal error"),
         }
@@ -181,6 +196,11 @@ fn respond(reply: Reply, close: bool) -> Response<Full<Bytes>> {
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    if let Some(scheme) = reply.authenticate {
+        response
+            .headers_mut()
+            .insert(WWW_AUTHENTICATE, HeaderValue::from_static(scheme));
+    }
     if close {
         response
             .headers_mut()

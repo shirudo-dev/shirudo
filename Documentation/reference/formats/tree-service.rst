@@ -1,0 +1,482 @@
+..
+   SPDX-License-Identifier: BSD-2-Clause
+   Copyright (c) 2026 Authors of shirudo
+
+:page-type: Reference
+:audience: Operators
+
+Tree service messages
+=====================
+
+The JSON documents of a tree service: the query a target sends to learn
+which upatch tree it follows and the assignment it gets back, the
+records operators store and read, and the token every operator call
+carries. :doc:`/operate/backend/tree-server` describes the service and
+:doc:`upatch-tree` the tree an assignment points at.
+
+Transport
+---------
+
+The service has two listeners, one for targets and one for operators.
+Both speak HTTPS under TLS 1.3 with a hybrid ML-KEM key exchange and
+present the same certificate. A body is ``application/json``. A path of
+one listener is status 404 on the other.
+
+.. list-table:: Node API
+   :header-rows: 1
+   :widths: 34 26 40
+
+   * - Method and path
+     - Body
+     - Reply with status 200
+   * - ``POST /v1/tree``
+     - Query
+     - Assignment
+
+.. list-table:: Operator API
+   :header-rows: 1
+   :widths: 34 26 40
+
+   * - Method and path
+     - Body
+     - Reply with status 200
+   * - ``PUT /v1/trees/<tree-id>``
+     - Tree record
+     - The tree record as stored
+   * - ``GET /v1/trees/<tree-id>``
+     - None
+     - Tree record
+   * - ``DELETE /v1/trees/<tree-id>``
+     - None
+     - The tree record that was deleted
+   * - ``GET /v1/trees``
+     - None
+     - Tree list
+   * - ``PUT /v1/groups/<group>``
+     - Group
+     - The group as stored
+   * - ``GET /v1/groups/<group>``
+     - None
+     - Group
+   * - ``DELETE /v1/groups/<group>``
+     - None
+     - The group that was deleted
+   * - ``GET /v1/groups``
+     - None
+     - Group list
+   * - ``PUT /v1/nodes/<ak-name>``
+     - Node
+     - The node as stored
+   * - ``GET /v1/nodes/<ak-name>``
+     - None
+     - Node
+   * - ``DELETE /v1/nodes/<ak-name>``
+     - None
+     - The node that was unbound
+   * - ``GET /v1/nodes``
+     - None
+     - Node list
+
+Every call of the operator API carries a token in its ``Authorization``
+header, ``Bearer <token>``. The token names the caller's tenant, which
+no path and no body does. A call reads and changes the records of that
+tenant only.
+
+A list call takes the query string ``after=<name>`` and answers with
+the records whose name sorts after ``<name>``, in byte order. No other
+call takes a query string.
+
+``GET /healthz`` on either listener answers status 200 and the text
+``ok``, without a token.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Status
+     - Meaning
+   * - 200
+     - The assignment, or the record or list the call asked for.
+   * - 400
+     - The body is not the message the call takes, a name in the path
+       is not in its form, or the query string is not ``after=<name>``.
+   * - 401
+     - Operator API. The call has no token, or one the service does not
+       accept. The reply has the header ``WWW-Authenticate: Bearer`` and
+       does not say what was wrong.
+   * - 404
+     - The listener has no such path. On the operator API also: the
+       tenant has no such record, or a group names a tree, or a node a
+       group, that the tenant does not have.
+   * - 405
+     - The path does not take the method.
+   * - 408
+     - The body did not arrive within 30 seconds.
+   * - 409
+     - A ``DELETE`` of a tree that a group names or of a group that a
+       node is in, or a ``PUT`` of a node whose key another tenant
+       holds.
+   * - 413
+     - The body is larger than its limit. A ``GET`` or a ``DELETE`` takes
+       no body.
+   * - 429
+     - The source address is over its limit.
+   * - 503
+     - The service could not ask ClickHouse and has no earlier answer
+       for the key, or ClickHouse holds a record the service did not
+       write.
+
+The service checks a call in this order: path and method, the limit of
+the source address, the size of the body, the token, the names and the
+body, and then the records. A reply with a status other than 200 has a
+line of text for a body and no document.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Message
+     - Largest body
+   * - Query
+     - 1 KiB
+   * - Assignment
+     - 4 KiB
+   * - Tree record, group or node in a ``PUT``
+     - 4 KiB
+   * - List
+     - 256 entries
+
+A parser of the service refuses a member it does not know and a member
+given twice.
+
+Names and values
+----------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Value
+     - Form
+   * - ``tree_id``
+     - A package name (:doc:`bpm-formats`), 1 to 127 bytes: a letter or
+       a digit, then letters, digits, ``.``, ``_`` and ``-``.
+   * - ``endpoint``
+     - ``oci://<host>[:<port>]/<repository>``, at most 511 bytes of
+       printable ASCII without a space. No ``?``, ``#`` or ``@``. The
+       repository has no ``..``, ``//`` or ``:`` and neither starts nor
+       ends with ``/``.
+   * - ``reference``
+     - A tag or ``sha256:<digest>``, 1 to 127 bytes of printable ASCII
+       without a space, ``/``, ``?``, ``#`` or ``..``.
+   * - ``ak_name``
+     - The name of a target's attestation key: ``000b`` and 64 lowercase
+       hex digits.
+   * - Group, tenant
+     - 1 to 63 bytes: a lowercase letter or a digit, then lowercase
+       letters, digits, ``.``, ``_`` and ``-``.
+   * - Operator
+     - 1 to 128 bytes without a control character.
+
+The service checks ``tree_id``, ``endpoint`` and ``reference`` when an
+operator stores a tree and again when it reads one, so an assignment
+holds only values ``shirudo bpm tree sync`` takes.
+
+Query
+-----
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.query/1",
+    "ak_name": "000b..."}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.query/1``
+   * - ``ak_name``
+     - The name of the target's attestation key.
+
+Nothing in a query is authenticated. The service answers whoever names
+a key with that key's assignment.
+
+Assignment
+----------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.assignment/1",
+    "status": "assigned",
+    "tree_id": "fleet-base",
+    "endpoint": "oci://registry.example.com/shirudo/fleet-base",
+    "reference": "stable"}
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.assignment/1",
+    "status": "unassigned"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.assignment/1``
+   * - ``status``
+     - ``assigned`` or ``unassigned``.
+   * - ``tree_id``
+     - With ``assigned`` only. The tree the node follows.
+   * - ``endpoint``
+     - With ``assigned`` only. The repository the tree is published in.
+   * - ``reference``
+     - With ``assigned`` only. The tag or digest to fetch.
+
+The service writes the members in this order. A key that no operator
+has bound and a key the service has never heard of get the same
+``unassigned`` answer.
+
+Token
+-----
+
+A token is a JWT in the compact serialization of JWS: three parts of
+base64url without padding, joined by ``.``, at most 4096 bytes. An
+issuer outside the service signs it. The service takes a token as often
+as it is sent until it expires.
+
+.. list-table:: Header
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``alg``
+     - ``EdDSA``, an Ed25519 signature, or ``ES256``, ECDSA with P-256
+       and SHA-256. It must be the algorithm of the key that ``kid``
+       names.
+   * - ``kid``
+     - Required. The ``kid`` of a key in the service's key file.
+   * - ``typ``
+     - Optional. A string.
+   * - ``crit``
+     - Refused.
+
+The service passes over any other header member.
+
+.. list-table:: Claims
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Claim
+     - Value
+   * - ``iss``
+     - The issuer the policy names in ``tokens.issuer``.
+   * - ``aud``
+     - A string or an array of strings that holds the policy's
+       ``tokens.audience``.
+   * - ``iat``
+     - When the token was issued, an integer of seconds since the epoch.
+       Not later than the service's clock.
+   * - ``exp``
+     - When it expires, an integer. Later than the service's clock, and
+       at most ``tokens.max_lifetime_s`` after ``iat``.
+   * - ``nbf``
+     - Optional. An integer, not later than the service's clock.
+   * - ``sub``
+     - The operator's name.
+   * - ``tenant``
+     - The tenant's name.
+
+The service compares its clock with ``iat``, ``exp`` and ``nbf`` with
+``tokens.leeway_s`` seconds to spare. It passes over any other claim.
+
+The key file is a JWK set of the issuer's public keys, 1 to 64:
+
+.. code-block:: json
+
+   {"keys": [
+     {"kty": "OKP", "crv": "Ed25519", "kid": "2026-11",
+      "x": "vAW_gfy6Vu7kSiizF56LLK_Rgr0mpRr_y9CeWGl_wbA"},
+     {"kty": "EC", "crv": "P-256", "kid": "2026-11-ec",
+      "x": "G8B3sCUUQTTavv643JggT27a0OhKj2ONKK1P_xUsag8",
+      "y": "mq75ypttPF0TZzoAiyIMjUwhgiS1abosLpns-QXqI7c"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``kty``, ``crv``
+     - ``OKP`` with ``Ed25519``, or ``EC`` with ``P-256``.
+   * - ``kid``
+     - 1 to 128 bytes without a control character, unique in the file.
+   * - ``x``
+     - The public key of ``Ed25519``, or the x coordinate of a ``P-256``
+       point: 32 bytes in base64url without padding.
+   * - ``y``
+     - With ``EC`` only. The y coordinate.
+   * - ``use``
+     - Optional. ``sig``.
+   * - ``alg``
+     - Optional. ``EdDSA`` for ``OKP``, ``ES256`` for ``EC``.
+
+The service refuses a key file with a key of another type, a ``kid``
+given twice or any other member, the ``d`` of a private key among them.
+
+Tree record
+-----------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.record/1",
+    "tree_id": "fleet-base",
+    "endpoint": "oci://registry.example.com/shirudo/fleet-base",
+    "reference": "stable"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.record/1``
+   * - ``tree_id``
+     - The tree's name. A reply has it. The body of a ``PUT`` may leave
+       it out, and when it has it, it is the name in the path.
+   * - ``endpoint``
+     - The repository the tree is published in.
+   * - ``reference``
+     - The tag or digest a node fetches.
+
+A ``PUT`` stores the record under the name in its path, in place of one
+the tenant has under that name.
+
+Tree list
+---------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.records/1",
+    "trees": [
+      {"tree_id": "fleet-base",
+       "endpoint": "oci://registry.example.com/shirudo/fleet-base",
+       "reference": "stable"}],
+    "next": "fleet-base"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.records/1``
+   * - ``trees``
+     - The tenant's trees in the byte order of ``tree_id``, at most 256,
+       each with the members of a tree record but ``schema``.
+   * - ``next``
+     - Only when the tenant has more trees than the list holds: the
+       ``tree_id`` to pass as ``after`` for the ones that follow.
+
+Group
+-----
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.group/1",
+    "group": "prod",
+    "tree_id": "fleet-base"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.group/1``
+   * - ``group``
+     - The group's name. A reply has it. The body of a ``PUT`` may leave
+       it out, and when it has it, it is the name in the path.
+   * - ``tree_id``
+     - The tree the nodes of the group follow, a tree of the same
+       tenant.
+
+Group list
+----------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.groups/1",
+    "groups": [{"group": "prod", "tree_id": "fleet-base"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.groups/1``
+   * - ``groups``
+     - The tenant's groups in the byte order of ``group``, at most 256,
+       each with the members of a group but ``schema``.
+   * - ``next``
+     - As in a tree list, with the ``group`` to pass as ``after``.
+
+Node
+----
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.node/1",
+    "ak_name": "000b...",
+    "group": "prod"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.node/1``
+   * - ``ak_name``
+     - The name of the node's attestation key. A reply has it. The body
+       of a ``PUT`` may leave it out, and when it has it, it is the name
+       in the path.
+   * - ``group``
+     - The group the node is in, a group of the same tenant.
+
+A key is bound in one tenant at a time. A ``PUT`` for a key another
+tenant holds is status 409, and a ``GET`` or a ``DELETE`` for it is
+status 404, as for a key nobody holds.
+
+Node list
+---------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.nodes/1",
+    "nodes": [{"ak_name": "000b...", "group": "prod"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.nodes/1``
+   * - ``nodes``
+     - The tenant's nodes in the byte order of ``ak_name``, at most 256,
+       each with the members of a node but ``schema``.
+   * - ``next``
+     - As in a tree list, with the ``ak_name`` to pass as ``after``.

@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! tree-server-store -- make one change or one lookup the way the tree
+//! service does once it has checked a call, for
+//! tools/backend/test/tree-server.sh, which runs it against a real
+//! ClickHouse. It is a test program and is not installed.
+//!
+//!   tree-server-store assignment <ak_name>
+//!   tree-server-store <tenant> <operator> put-tree <tree_id> <endpoint> <reference>
+//!   tree-server-store <tenant> <operator> put-group <group> <tree_id>
+//!   tree-server-store <tenant> <operator> put-node <ak_name> <group>
+//!   tree-server-store <tenant> <operator> delete-tree|delete-group|delete-node <name>
+//!   tree-server-store <tenant> <operator> trees|groups|nodes [<after>]
+//!
+//!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
+//!
+//! A put prints `put`, or `unchanged` when the row already holds what
+//! is put. A delete prints `deleted`. A change the store does not make
+//! prints why: `missing`, `in use` or `held`. A list prints one line
+//! per row and `more` when rows follow, and `assignment` prints
+//! `assigned` with the tree or `unassigned`. Exit status: 0; 1 when
+//! ClickHouse fails; 2 for wrong usage.
+
+use std::process::ExitCode;
+
+use enroll_server::clickhouse::{ChError, ClickHouse};
+use enroll_server::tree::jwt::Caller;
+use enroll_server::tree::proto::{Group, Node, Tree};
+use enroll_server::tree::store::{Failure, Page, Store};
+
+const USAGE: &str = "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name>
+       CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...";
+
+/// What a run prints, or None for a command line that is not one.
+type Outcome = Option<Result<String, ChError>>;
+
+fn changed(result: Result<bool, Failure>) -> Result<String, ChError> {
+    refused(result.map(|changed| if changed { "put" } else { "unchanged" }.to_string()))
+}
+
+fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
+    match result {
+        Ok(text) => Ok(text),
+        Err(Failure::Missing) => Ok("missing".into()),
+        Err(Failure::InUse) => Ok("in use".into()),
+        Err(Failure::Held) => Ok("held".into()),
+        Err(Failure::Unavailable(e)) => Err(e),
+    }
+}
+
+fn listed<T>(page: Result<Page<T>, ChError>, line: fn(&T) -> String) -> Result<String, ChError> {
+    let page = page?;
+    let mut lines: Vec<String> = page.items.iter().map(line).collect();
+    if page.more {
+        lines.push("more".into());
+    }
+    Ok(lines.join("\n"))
+}
+
+async fn run(store: &Store, args: &[String]) -> Outcome {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["assignment", ak_name] = args[..] {
+        return Some(store.assignment(ak_name).await.map(|tree| match tree {
+            Some(tree) => format!(
+                "assigned {} {} {}",
+                tree.tree_id, tree.endpoint, tree.reference
+            ),
+            None => "unassigned".into(),
+        }));
+    }
+    let [tenant, operator, rest @ ..] = &args[..] else {
+        return None;
+    };
+    let caller = Caller {
+        tenant: tenant.to_string(),
+        operator: operator.to_string(),
+    };
+    Some(match *rest {
+        ["put-tree", tree_id, endpoint, reference] => {
+            let tree = Tree {
+                tree_id: tree_id.into(),
+                endpoint: endpoint.into(),
+                reference: reference.into(),
+            };
+            changed(store.put_tree(&caller, &tree).await)
+        }
+        ["put-group", name, tree_id] => {
+            let group = Group {
+                name: name.into(),
+                tree_id: tree_id.into(),
+            };
+            changed(store.put_group(&caller, &group).await)
+        }
+        ["put-node", ak_name, group] => {
+            let node = Node {
+                ak_name: ak_name.into(),
+                group: group.into(),
+            };
+            changed(store.put_node(&caller, &node).await)
+        }
+        ["delete-tree", name] => {
+            let deleted = store.delete_tree(&caller, name).await;
+            refused(deleted.map(|_| "deleted".into()))
+        }
+        ["delete-group", name] => {
+            let deleted = store.delete_group(&caller, name).await;
+            refused(deleted.map(|_| "deleted".into()))
+        }
+        ["delete-node", name] => {
+            let deleted = store.delete_node(&caller, name).await;
+            refused(deleted.map(|_| "deleted".into()))
+        }
+        ["trees", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.trees(tenant, after).await, |tree| {
+                format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference)
+            })
+        }
+        ["groups", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.groups(tenant, after).await, |group| {
+                format!("{} {}", group.name, group.tree_id)
+            })
+        }
+        ["nodes", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.nodes(tenant, after).await, |node| {
+                format!("{} {}", node.ak_name, node.group)
+            })
+        }
+        _ => return None,
+    })
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(url) = std::env::var("CLICKHOUSE_URL") else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let store = match ClickHouse::new(&url, None, None, None) {
+        Ok(clickhouse) => Store::new(clickhouse),
+        Err(why) => {
+            eprintln!("tree-server-store: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&store, &args).await {
+        None => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        Some(Ok(text)) => {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some(Err(e)) => {
+            eprintln!("tree-server-store: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

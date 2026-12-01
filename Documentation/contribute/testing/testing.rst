@@ -1759,17 +1759,44 @@ prerequisite scripts or skip the normal build and VM setup.
 Run the backend tests
 ---------------------
 
-The backend tier first checks the enrollment service
-:src:`tools/backend/enroll-server`, a Rust crate, with
+The backend tier first checks :src:`tools/backend/enroll-server`, the
+Rust crate of the enrollment service and the tree service, with
 :src:`.github/scripts/check-enroll-server.sh`: ``cargo fmt --check``,
 clippy with every warning an error, the crate's unit and integration
 tests, ``cargo deny`` over its dependencies and a short run of its fuzz
-targets. The integration tests run the service in-process against a
-stand-in for the EC2 API, one for ClickHouse's HTTP interface and
-``test/stub-shirudo.sh`` in place of ``shirudo``. The checks need cargo
+targets. The integration tests run each service in-process. The
+enrollment service runs against a stand-in for the EC2 API, one for
+ClickHouse's HTTP interface and ``test/stub-shirudo.sh`` in place of
+``shirudo``. The tree service runs behind both of its listeners against
+a stand-in for ClickHouse that keeps its tables in memory, with tokens
+the tests sign themselves. The checks need cargo
 with the toolchain ``rust-toolchain.toml`` pins, which
 :src:`.github/scripts/install-rust.sh` installs in CI; a host without
 cargo skips them, and ``ENROLL_SERVER=0`` leaves them out.
+
+The crate builds three test programs beside the two services, none of
+which is installed. ``enroll-server-binding`` and ``tree-server-store``
+run one store operation of their service against a real ClickHouse, for
+the SQL tests below. ``tree-server-token`` stands in for the token
+issuer of the tree service's operator API, for a test that runs a
+``tree-server``:
+
+.. code-block:: console
+
+   $ openssl genpkey -algorithm ed25519 -out issuer.pem
+   $ tree-server-token jwks --key=issuer.pem --kid=test >keys.json
+   $ tree-server-token mint --key=issuer.pem --kid=test \
+       --issuer=https://issuer.test --audience=shirudo-tree \
+       --tenant=acme --operator=alice --ttl=600
+
+``jwks`` prints the key set that the policy's ``tokens.keys_file``
+names, with the public half of the key under ``--kid``. ``mint`` prints
+a token signed with the key, issued at the time of the call and valid
+for ``--ttl`` seconds, with ``--operator`` as its ``sub``. It checks
+none of the values, so a test can mint a token the service refuses.
+The key is an unencrypted PEM private key, Ed25519 or P-256. The
+program exits with status 1 when it cannot read the key and 2 for wrong
+usage.
 
 The SQL tests of the backend then start a ClickHouse container with docker
 or podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
@@ -1794,7 +1821,8 @@ what the script prints comes first in ``test/<name>.expected``.
 ``test/enroll-server`` enrolls bindings through the crate's own
 ClickHouse client, with the ``enroll-server-binding`` program the
 crate's tests leave in ``target/debug``, and skips where that program
-is not built. The
+is not built. ``test/tree-server`` puts, reads and deletes trees,
+groups and node bindings the same way, with ``tree-server-store``. The
 tests of ``jobs/tree-ingest`` run the job this way, on
 ``test/tree-show-1.1.0.json``, a ``bpm tree show`` output built from
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up

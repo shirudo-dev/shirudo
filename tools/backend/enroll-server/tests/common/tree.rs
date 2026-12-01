@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! The tree service in-process behind its two listeners, a fake of
+//! ClickHouse that keeps the service's tables in memory, and a stand-in
+//! for the token issuer.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use enroll_server::clickhouse::ClickHouse;
+use enroll_server::server;
+use enroll_server::tree::issuer::{self, SigningKey};
+use enroll_server::tree::jwt::Keys;
+use enroll_server::tree::policy::Policy;
+use enroll_server::tree::service::{NodeApi, OperatorApi, Service};
+use enroll_server::tree::store;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+use super::{Answers, Client, Query, Replied, capture_log, serve_clickhouse};
+
+pub const ISSUER: &str = "https://issuer.test";
+pub const AUDIENCE: &str = "shirudo-tree";
+pub const START: u64 = 1_800_000_000;
+
+/// A row of one of the three tables, without its name: the values, in
+/// the order of the table's columns, and who put it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub values: Vec<String>,
+    pub removed: bool,
+    pub by: String,
+}
+
+/// ClickHouse's HTTP interface from memory: the newest row of every
+/// name, as FINAL reads the tables, and the change log. It takes the
+/// service's statements and no other text.
+#[derive(Default)]
+pub struct FakeStore {
+    /// By tenant and tree_id: endpoint, reference.
+    pub trees: Mutex<BTreeMap<(String, String), Row>>,
+    /// By tenant and name: tree_id.
+    pub groups: Mutex<BTreeMap<(String, String), Row>>,
+    /// By ak_name: tenant, deploy_group.
+    pub nodes: Mutex<BTreeMap<String, Row>>,
+    /// The rows of shirudo.tree_changes, in order.
+    pub changes: Mutex<Vec<Value>>,
+    pub queries: Mutex<Vec<Query>>,
+    /// Answer every query with an error.
+    pub down: AtomicBool,
+    /// Answer this statement with an error.
+    pub fail: Mutex<Option<&'static str>>,
+}
+
+/// A row as ClickHouse writes one in JSONEachRow, where a slash has a
+/// backslash before it.
+fn line(row: Value) -> String {
+    format!("{}\n", row.to_string().replace('/', "\\/"))
+}
+
+fn live(row: &&Row) -> bool {
+    !row.removed
+}
+
+impl FakeStore {
+    /// How many statements of this text arrived.
+    pub fn count(&self, statement: &str) -> usize {
+        let queries = self.queries.lock().unwrap();
+        queries.iter().filter(|q| q.query == statement).count()
+    }
+
+    /// The lookups made for nodes' queries.
+    pub fn lookups(&self) -> usize {
+        self.count(store::ASSIGNMENT)
+    }
+
+    /// The change log as (tenant, operator, action, subject, value).
+    pub fn log(&self) -> Vec<(String, String, String, String, String)> {
+        let field = |row: &Value, name: &str| row[name].as_str().unwrap().to_string();
+        self.changes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    field(row, "tenant"),
+                    field(row, "operator"),
+                    field(row, "action"),
+                    field(row, "subject"),
+                    field(row, "value"),
+                )
+            })
+            .collect()
+    }
+
+    fn put(table: &Mutex<BTreeMap<(String, String), Row>>, q: &Query, values: &[&str]) {
+        let key = (q.params["tenant"].clone(), q.params["name"].clone());
+        let row = Row {
+            values: values.iter().map(|name| q.params[*name].clone()).collect(),
+            removed: q.params["removed"] == "1",
+            by: q.params["by"].clone(),
+        };
+        table.lock().unwrap().insert(key, row);
+    }
+
+    /// The rows of a tenant after a name, as a list statement asks.
+    fn list(
+        table: &Mutex<BTreeMap<(String, String), Row>>,
+        q: &Query,
+        row: impl Fn(&str, &Row) -> Value,
+    ) -> String {
+        let limit: usize = q.params["limit"].parse().unwrap();
+        let table = table.lock().unwrap();
+        table
+            .iter()
+            .filter(|((tenant, name), found)| {
+                *tenant == q.params["tenant"] && *name > q.params["after"] && !found.removed
+            })
+            .take(limit)
+            .map(|((_, name), found)| line(row(name, found)))
+            .collect()
+    }
+
+    fn tree(name: &str, row: &Row) -> Value {
+        json!({"tree_id": name, "endpoint": row.values[0], "reference": row.values[1]})
+    }
+
+    fn group(name: &str, row: &Row) -> Value {
+        json!({"name": name, "tree_id": row.values[0]})
+    }
+
+    fn node(ak_name: &str, row: &Row) -> Value {
+        json!({"ak_name": ak_name, "tenant": row.values[0], "deploy_group": row.values[1]})
+    }
+
+    fn select(&self, q: &Query) -> Option<String> {
+        let (trees, groups, nodes) = (
+            self.trees.lock().unwrap(),
+            self.groups.lock().unwrap(),
+            self.nodes.lock().unwrap(),
+        );
+        let named = || (q.params["tenant"].clone(), q.params["name"].clone());
+        let text = match q.query.as_str() {
+            store::ASSIGNMENT => nodes
+                .get(&q.params["name"])
+                .filter(live)
+                .and_then(|node| {
+                    let tenant = &node.values[0];
+                    let group = groups
+                        .get(&(tenant.clone(), node.values[1].clone()))
+                        .filter(live)?;
+                    let tree_id = &group.values[0];
+                    let tree = trees.get(&(tenant.clone(), tree_id.clone())).filter(live)?;
+                    Some(line(Self::tree(tree_id, tree)))
+                })
+                .unwrap_or_default(),
+            store::GET_TREE => trees
+                .get(&named())
+                .filter(live)
+                .map(|row| line(Self::tree(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::GET_GROUP => groups
+                .get(&named())
+                .filter(live)
+                .map(|row| line(Self::group(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::GET_NODE => nodes
+                .get(&q.params["name"])
+                .filter(live)
+                .map(|row| line(Self::node(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::TREE_USED => groups
+                .iter()
+                .find(|((tenant, _), row)| {
+                    *tenant == q.params["tenant"] && row.values[0] == q.params["name"] && live(row)
+                })
+                .map(|((_, name), _)| line(json!({ "name": name })))
+                .unwrap_or_default(),
+            store::GROUP_USED => nodes
+                .iter()
+                .find(|(_, row)| {
+                    row.values[0] == q.params["tenant"]
+                        && row.values[1] == q.params["name"]
+                        && live(row)
+                })
+                .map(|(ak_name, _)| line(json!({ "ak_name": ak_name })))
+                .unwrap_or_default(),
+            store::LIST_NODES => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                nodes
+                    .iter()
+                    .filter(|(ak_name, row)| {
+                        row.values[0] == q.params["tenant"]
+                            && **ak_name > q.params["after"]
+                            && live(row)
+                    })
+                    .take(limit)
+                    .map(|(ak_name, row)| line(Self::node(ak_name, row)))
+                    .collect()
+            }
+            _ => return None,
+        };
+        Some(text)
+    }
+}
+
+impl Answers for FakeStore {
+    fn answer(&self, q: Query) -> (u16, String) {
+        if self.down.load(Ordering::SeqCst) {
+            return (503, "Code: 210. DB::NetException: down".into());
+        }
+        self.queries.lock().unwrap().push(q.clone());
+        if *self.fail.lock().unwrap() == Some(q.query.as_str()) {
+            return (
+                500,
+                "Code: 241. DB::Exception: Memory limit exceeded".into(),
+            );
+        }
+        if let Some(text) = self.select(&q) {
+            return (200, text);
+        }
+        match q.query.as_str() {
+            store::LIST_TREES => return (200, Self::list(&self.trees, &q, Self::tree)),
+            store::LIST_GROUPS => return (200, Self::list(&self.groups, &q, Self::group)),
+            store::PUT_TREE => Self::put(&self.trees, &q, &["endpoint", "reference"]),
+            store::PUT_GROUP => Self::put(&self.groups, &q, &["tree_id"]),
+            store::PUT_NODE => {
+                let row = Row {
+                    values: vec![q.params["tenant"].clone(), q.params["group"].clone()],
+                    removed: q.params["removed"] == "1",
+                    by: q.params["by"].clone(),
+                };
+                self.nodes
+                    .lock()
+                    .unwrap()
+                    .insert(q.params["name"].clone(), row);
+            }
+            store::LOG_CHANGE => {
+                let row = serde_json::from_str(q.body.trim()).unwrap();
+                self.changes.lock().unwrap().push(row);
+            }
+            // A value in the text, or a statement the service lacks.
+            _ => return (400, "Code: 62. DB::Exception: Syntax error".into()),
+        }
+        (200, String::new())
+    }
+}
+
+pub struct TreeOptions {
+    pub burst: u32,
+    pub ttl: u64,
+    pub timeouts: server::Timeouts,
+}
+
+impl Default for TreeOptions {
+    fn default() -> TreeOptions {
+        TreeOptions {
+            burst: 1000,
+            ttl: 30,
+            timeouts: server::Timeouts::default(),
+        }
+    }
+}
+
+pub struct TreeHarness {
+    /// A client of the listener nodes reach.
+    pub nodes: Client,
+    /// A client of the listener operators reach.
+    pub operators: Client,
+    pub store: Arc<FakeStore>,
+    pub service: Arc<Service>,
+    /// The service's clock, seconds since the epoch.
+    pub clock: Arc<AtomicU64>,
+    /// The issuer's keys: `ed` and `ec` in the service's key file.
+    pub ed: SigningKey,
+    pub ec: SigningKey,
+    stop: watch::Sender<bool>,
+    served: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// An attestation key's name from a seed.
+pub fn ak(seed: u8) -> String {
+    enroll_server::tpm::name(&[b't', seed])
+}
+
+pub fn query_body(ak_name: &str) -> String {
+    json!({"schema": "shirudo.tree.query/1", "ak_name": ak_name}).to_string()
+}
+
+pub fn tree_body(endpoint: &str, reference: &str) -> String {
+    json!({"schema": "shirudo.tree.record/1", "endpoint": endpoint, "reference": reference})
+        .to_string()
+}
+
+pub fn group_body(tree_id: &str) -> String {
+    json!({"schema": "shirudo.tree.group/1", "tree_id": tree_id}).to_string()
+}
+
+pub fn node_body(group: &str) -> String {
+    json!({"schema": "shirudo.tree.node/1", "group": group}).to_string()
+}
+
+impl TreeHarness {
+    pub async fn start() -> TreeHarness {
+        TreeHarness::start_with(TreeOptions::default()).await
+    }
+
+    pub async fn start_with(options: TreeOptions) -> TreeHarness {
+        capture_log();
+        let ed = SigningKey::generate_ed25519().unwrap();
+        let ec = SigningKey::generate_p256().unwrap();
+        let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let policy = json!({
+            "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1},
+            "assignment_ttl_s": options.ttl,
+            "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
+                       "max_lifetime_s": 3600, "leeway_s": 60},
+        });
+        let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
+
+        let store = Arc::new(FakeStore::default());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(serve_clickhouse(store.clone(), listener));
+        let clickhouse = ClickHouse::new(
+            &url,
+            Some("tree".into()),
+            Some("s3cret-key".to_string().into()),
+            None,
+        )
+        .unwrap();
+
+        let clock = Arc::new(AtomicU64::new(START));
+        let now = clock.clone();
+        let service = Arc::new(Service::new(
+            policy,
+            keys,
+            clickhouse,
+            Arc::new(move || now.load(Ordering::SeqCst)),
+        ));
+
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["tree.test".to_string()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let tls =
+            server::tls_config(cert.pem().as_bytes(), key.serialize_pem().as_bytes()).unwrap();
+        let (stop, _) = watch::channel(false);
+        let stopped = |mut stopping: watch::Receiver<bool>| async move {
+            let _ = stopping.changed().await;
+        };
+        let node_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let operator_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = |listener: &TcpListener| Client {
+            addr: listener.local_addr().unwrap(),
+            name: "tree.test",
+            cert: cert.der().clone(),
+        };
+        let (nodes, operators) = (client(&node_listener), client(&operator_listener));
+        let served = vec![
+            tokio::spawn(server::serve(
+                node_listener,
+                tls.clone(),
+                Arc::new(NodeApi(service.clone())),
+                options.timeouts,
+                stopped(stop.subscribe()),
+            )),
+            tokio::spawn(server::serve(
+                operator_listener,
+                tls,
+                Arc::new(OperatorApi(service.clone())),
+                options.timeouts,
+                stopped(stop.subscribe()),
+            )),
+        ];
+        TreeHarness {
+            nodes,
+            operators,
+            store,
+            service,
+            clock,
+            ed,
+            ec,
+            stop,
+            served,
+        }
+    }
+
+    /// Stops both listeners as SIGTERM would and waits for them.
+    pub async fn stop(&mut self) {
+        let _ = self.stop.send(true);
+        for served in self.served.drain(..) {
+            served.await.unwrap();
+        }
+    }
+
+    /// The claims the issuer gives an operator of a tenant at the
+    /// service's time, for ten minutes.
+    pub fn claims(&self, tenant: &str, operator: &str) -> Value {
+        let now = self.clock.load(Ordering::SeqCst);
+        issuer::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
+    }
+
+    /// A token the service accepts.
+    pub fn token(&self, tenant: &str, operator: &str) -> String {
+        self.ed.token("ed", &self.claims(tenant, operator))
+    }
+
+    /// A node's query. Returns the status and the reply's bytes.
+    pub async fn query(&self, ak_name: &str) -> (u16, Vec<u8>) {
+        self.nodes
+            .send("POST", "/v1/tree", query_body(ak_name))
+            .await
+    }
+
+    /// The tree a node is told to follow, which it must be told.
+    pub async fn assigned(&self, ak_name: &str) -> Option<(String, String, String)> {
+        let (status, body) = self.query(ak_name).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert!(body.len() <= 4096);
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(reply["schema"], "shirudo.tree.assignment/1");
+        let field = |name: &str| reply[name].as_str().unwrap().to_string();
+        match reply["status"].as_str().unwrap() {
+            "assigned" => {
+                assert_eq!(reply.as_object().unwrap().len(), 5);
+                Some((field("tree_id"), field("endpoint"), field("reference")))
+            }
+            "unassigned" => {
+                assert_eq!(reply.as_object().unwrap().len(), 2);
+                None
+            }
+            other => panic!("status {other}"),
+        }
+    }
+
+    /// An operator's call under a token, or under none.
+    pub async fn call(
+        &self,
+        token: Option<&str>,
+        method: &str,
+        path: &str,
+        body: impl Into<Vec<u8>>,
+    ) -> Replied {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let headers: Vec<(&str, &str)> = bearer
+            .iter()
+            .map(|value| ("Authorization", value.as_str()))
+            .collect();
+        self.operators.request(method, path, &headers, body).await
+    }
+
+    /// An operator's call under a good token of a tenant. Returns the
+    /// status and the reply as JSON, or as a string when it is text.
+    pub async fn as_tenant(
+        &self,
+        tenant: &str,
+        method: &str,
+        path: &str,
+        body: impl Into<Vec<u8>>,
+    ) -> (u16, Value) {
+        let token = self.token(tenant, &format!("{tenant}-operator"));
+        let answer = self.call(Some(&token), method, path, body).await;
+        let text = String::from_utf8(answer.body).unwrap();
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (answer.status, value)
+    }
+
+    /// Stores a tree, a group on it and a node in the group, for a
+    /// tenant, and returns the node's key.
+    pub async fn bind(&self, tenant: &str, tree_id: &str, group: &str, seed: u8) -> String {
+        let endpoint = format!("oci://registry.test/{tenant}/{tree_id}");
+        let put = |path: String, body: String| async move {
+            let (status, reply) = self.as_tenant(tenant, "PUT", &path, body).await;
+            assert_eq!(status, 200, "{path}: {reply}");
+        };
+        put(
+            format!("/v1/trees/{tree_id}"),
+            tree_body(&endpoint, "stable"),
+        )
+        .await;
+        put(format!("/v1/groups/{group}"), group_body(tree_id)).await;
+        put(format!("/v1/nodes/{}", ak(seed)), node_body(group)).await;
+        ak(seed)
+    }
+}

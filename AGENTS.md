@@ -376,10 +376,11 @@ one usually still compiles and passes tests.
   fuzz target, and a shell test `t<F><K><NN>` lives in its family's
   directory (`Documentation/contribute/testing/testing.rst`). The
   `testing` and `fuzz-target` skills say how to run and add them. Its
-  last tier is the backend's: the checks of the enrollment service
-  `tools/backend/enroll-server`, a Rust crate, which run where cargo is
-  found (`.github/scripts/check-enroll-server.sh`; `ENROLL_SERVER=0`
-  leaves them out), and the SQL tests of `tools/backend`, which need
+  last tier is the backend's: the checks of
+  `tools/backend/enroll-server`, the Rust crate of the enrollment
+  service and the tree service, which run where cargo is found
+  (`.github/scripts/check-enroll-server.sh`; `ENROLL_SERVER=0` leaves
+  them out), and the SQL tests of `tools/backend`, which need
   docker or podman (`BACKEND=0` leaves the tier out). The tests of xtop
   are not part of it: `make -C tools/xtop tests`, which needs bun, runs
   them.

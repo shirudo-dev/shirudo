@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! JSON objects read as objects only. A struct that derives
+//! Deserialize also reads an array of its fields in their order, so
+//! `["shirudo.tree.query/1", "000b..."]` would pass for a query. No
+//! message or file of the tree service is written that way, and a
+//! parser that refuses what it does not know refuses that too.
+
+use std::fmt;
+use std::marker::PhantomData;
+
+use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Deserializer, MapAccess, Visitor};
+
+/// Reads a `T` from an object. For a member that is a struct:
+/// `#[serde(deserialize_with = "strict::object")]`.
+pub fn object<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    d.deserialize_map(Object(PhantomData))
+}
+
+/// A `T` that is read from an object, for the elements of a list.
+#[derive(Debug, PartialEq)]
+pub struct Strict<T>(pub T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Strict<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Strict<T>, D::Error> {
+        object(d).map(Strict)
+    }
+}
+
+/// Reads a whole document, which is one object and nothing after it.
+pub fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result<T> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let value = object(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Inner {
+        n: u32,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Outer {
+        name: String,
+        #[serde(deserialize_with = "object")]
+        inner: Inner,
+        #[serde(default)]
+        list: Vec<Strict<Inner>>,
+    }
+
+    fn read(doc: &str) -> serde_json::Result<Outer> {
+        from_slice(doc.as_bytes())
+    }
+
+    #[test]
+    fn an_object_is_read() {
+        let outer = read(r#" {"name": "a", "inner": {"n": 1}, "list": [{"n": 2}]} "#).unwrap();
+        assert_eq!((outer.name.as_str(), outer.inner.n), ("a", 1));
+        assert_eq!(outer.list[0].0, Inner { n: 2 });
+    }
+
+    #[test]
+    fn an_array_of_the_fields_is_not() {
+        // What the derive alone would take.
+        assert!(serde_json::from_str::<Inner>("[1]").is_ok());
+        for bad in [
+            r#"["a", {"n": 1}]"#,
+            r#"{"name": "a", "inner": [1]}"#,
+            r#"{"name": "a", "inner": {"n": 1}, "list": [[2]]}"#,
+            r#""a""#,
+            "null",
+            "7",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_checks_of_the_struct_still_hold() {
+        for bad in [
+            r#"{"name": "a", "inner": {"n": 1, "m": 2}}"#,
+            r#"{"name": "a", "inner": {"n": 1, "n": 2}}"#,
+            r#"{"name": "a", "name": "b", "inner": {"n": 1}}"#,
+            r#"{"name": "a"}"#,
+            r#"{"name": "a", "inner": {"n": 1}} x"#,
+            r#"{"name": "a", "inner": {"n": 1}}{}"#,
+            "",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,111 @@
+missing
+a group without its tree: status 0
+put
+a tree: status 0
+unchanged
+the tree again: status 0
+put
+the tree at another reference: status 0
+put
+a group: status 0
+missing
+a node without its group: status 0
+put
+a node: status 0
+unchanged
+the node again: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+its assignment: status 0
+unassigned
+the assignment of an unknown key: status 0
+put
+a tree of the same name in another tenant: status 0
+missing
+a group on a tree of another tenant: status 0
+put
+its group: status 0
+held
+a key another tenant holds: status 0
+missing
+unbinding it: status 0
+put
+a key of its own: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the first assignment still: status 0
+in use
+a tree a group names: status 0
+in use
+a group a node is in: status 0
+fleet-base oci://registry.example.com/acme/fleet-base stable
+the trees of acme: status 0
+prod fleet-base
+the groups of acme: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa prod
+the nodes of acme: status 0
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb prod
+the nodes of umbrella: status 0
+deleted
+the holder lets go: status 0
+unassigned
+unbound: status 0
+put
+the other tenant binds it: status 0
+assigned fleet-base oci://registry.example.com/umbrella/fleet-base stable
+its new assignment: status 0
+the nodes of acme now: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa prod
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb prod
+the nodes of umbrella now: status 0
+deleted
+the group, now empty: status 0
+deleted
+the tree, now free: status 0
+missing
+the tree once more: status 0
+the trees of acme now: status 0
+g000 fleet-base
+g255 fleet-base
+more
+a list that is cut: status 0
+257
+its lines: status 0
+g256 fleet-base
+g299 fleet-base
+the rest of it: status 0
+44
+its lines: status 0
+put
+an operator with a quote: status 0
+tree-server-store: shirudo.trees holds a row the service did not write
+a row the service did not write: status 1
+tree-server-store: shirudo.trees holds a row the service did not write
+read by its tenant: status 1
+usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name>
+       CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
+no argument: status 2
+trees
+acme	fleet-base	oci://registry.example.com/acme/fleet-base	stable	1	alice
+acme	fleet-quote	oci://registry.example.com/acme/quote	v1	0	o\'brien \\ é
+umbrella	fleet-base	https://registry.example.com/fleet-base	stable	0	by hand
+groups
+acme	prod	fleet-base	1	alice
+umbrella	prod	fleet-base	0	bob
+nodes
+aaaa	umbrella	prod	0	bob
+bbbb	umbrella	prod	0	bob
+assignments
+aaaa	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-base
+bbbb	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-old
+changes
+acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"v1"}	1
+acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"stable"}	1
+acme	alice	group.put	prod	{"tree_id":"fleet-base"}	1
+acme	alice	node.put	aaaa	{"group":"prod"}	1
+umbrella	bob	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/umbrella/fleet-base","reference":"stable"}	1
+umbrella	bob	group.put	prod	{"tree_id":"fleet-base"}	1
+umbrella	bob	node.put	bbbb	{"group":"prod"}	1
+acme	alice	node.delete	aaaa		1
+umbrella	bob	node.put	aaaa	{"group":"prod"}	1
+acme	alice	group.delete	prod		1
+acme	alice	tree.delete	fleet-base		1
+acme	o\'brien \\ é	tree.put	fleet-quote	{"endpoint":"oci://registry.example.com/acme/quote","reference":"v1"}	1

@@ -1,0 +1,1182 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! The tree service end to end, in-process: both listeners behind the
+//! TLS front, the node's query, every operator call, the tokens, and a
+//! fake ClickHouse that holds the tables.
+
+mod common;
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use common::tree::*;
+use common::{Replied, log_text};
+use enroll_server::tree::issuer::SigningKey;
+use enroll_server::tree::store;
+use serde_json::{Value, json};
+
+const UNASSIGNED: &str = r#"{"schema":"shirudo.tree.assignment/1","status":"unassigned"}"#;
+
+fn tree_of(tenant: &str, tree_id: &str) -> Option<(String, String, String)> {
+    Some((
+        tree_id.to_string(),
+        format!("oci://registry.test/{tenant}/{tree_id}"),
+        "stable".to_string(),
+    ))
+}
+
+fn text(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bound_node_is_told_its_tree() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    // The reply byte for byte, its members in the documented order.
+    let (status, body) = h.query(&key).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        text(&body),
+        concat!(
+            r#"{"schema":"shirudo.tree.assignment/1","status":"assigned","tree_id":"fleet-base","#,
+            r#""endpoint":"oci://registry.test/acme/fleet-base","reference":"stable"}"#
+        )
+    );
+    let answer = h
+        .nodes
+        .request("POST", "/v1/tree", &[], query_body(&key))
+        .await;
+    assert_eq!(answer.headers["content-type"], "application/json");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_and_an_unbound_key_get_one_answer() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    // A key nobody stored.
+    let unknown = h.query(&ak(9)).await;
+    assert_eq!((unknown.0, text(&unknown.1).as_str()), (200, UNASSIGNED));
+    // A key that was bound and is not any more.
+    let path = format!("/v1/nodes/{key}");
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await.0, 200);
+    let unbound = h.query(&key).await;
+    assert_eq!(unbound, unknown);
+    assert_eq!(h.assigned(&key).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_query_is_refused() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let good = query_body(&key);
+    let before = h.store.lookups();
+    for bad in [
+        good.replace("query/1", "query/2"),
+        good.replace(&key, &key.to_uppercase()),
+        good.replace(&key, &key[..66]),
+        good.replace(&key, "000b"),
+        good.replace(&key, &format!("{key}' OR '1'='1")),
+        good.replace(r#"{"ak_name""#, r#"{"tenant":"acme","ak_name""#),
+        good.replace(r#"{"ak_name""#, r#"{"ak_name":"000b","ak_name""#),
+        format!(r#"["shirudo.tree.query/1","{key}"]"#),
+        format!("{good}{good}"),
+        "{".into(),
+        String::new(),
+    ] {
+        let (status, body) = h.nodes.send("POST", "/v1/tree", bad.clone()).await;
+        assert_eq!(status, 400, "{bad}");
+        // Why is for the log, never for the reply.
+        assert_eq!(text(&body), "malformed request\n");
+    }
+    // None of them was looked up.
+    assert_eq!(h.store.lookups(), before);
+}
+
+fn record(schema: &str, members: Value) -> Value {
+    let mut document = json!({ "schema": schema });
+    for (name, value) in members.as_object().unwrap() {
+        document[name] = value.clone();
+    }
+    document
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_operator_call_with_a_good_token() {
+    let h = TreeHarness::start().await;
+    let call = |method: &'static str, path: String, body: String| {
+        let h = &h;
+        async move { h.as_tenant("acme", method, &path, body).await }
+    };
+    let none = String::new;
+    let endpoint = "oci://registry.test:5000/acme/fleet-base";
+
+    // Trees.
+    let tree = record(
+        "shirudo.tree.record/1",
+        json!({"tree_id": "fleet-base", "endpoint": endpoint, "reference": "stable"}),
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, "stable")
+        )
+        .await,
+        (200, tree.clone())
+    );
+    assert_eq!(
+        call("GET", "/v1/trees/fleet-base".into(), none()).await,
+        (200, tree.clone())
+    );
+    // What a reply gave can be put back.
+    assert_eq!(
+        call("PUT", "/v1/trees/fleet-base".into(), tree.to_string()).await,
+        (200, tree.clone())
+    );
+    let digest = format!("sha256:{}", "ab".repeat(32));
+    assert_eq!(
+        call(
+            "PUT",
+            "/v1/trees/fleet-canary".into(),
+            tree_body(endpoint, &digest)
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call("GET", "/v1/trees".into(), none()).await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.records/1", "trees": [
+                {"tree_id": "fleet-base", "endpoint": endpoint, "reference": "stable"},
+                {"tree_id": "fleet-canary", "endpoint": endpoint, "reference": digest},
+            ]})
+        )
+    );
+
+    // Groups.
+    let group = record(
+        "shirudo.tree.group/1",
+        json!({"group": "prod", "tree_id": "fleet-base"}),
+    );
+    assert_eq!(
+        call("PUT", "/v1/groups/prod".into(), group_body("fleet-base")).await,
+        (200, group.clone())
+    );
+    assert_eq!(
+        call("GET", "/v1/groups/prod".into(), none()).await,
+        (200, group.clone())
+    );
+    assert_eq!(
+        call("GET", "/v1/groups".into(), none()).await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.groups/1",
+                   "groups": [{"group": "prod", "tree_id": "fleet-base"}]})
+        )
+    );
+
+    // Nodes.
+    let key = ak(1);
+    let node = record(
+        "shirudo.tree.node/1",
+        json!({"ak_name": key, "group": "prod"}),
+    );
+    assert_eq!(
+        call("PUT", format!("/v1/nodes/{key}"), node_body("prod")).await,
+        (200, node.clone())
+    );
+    assert_eq!(
+        call("GET", format!("/v1/nodes/{key}"), none()).await,
+        (200, node.clone())
+    );
+    assert_eq!(
+        call("GET", "/v1/nodes".into(), none()).await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.nodes/1", "nodes": [{"ak_name": key, "group": "prod"}]})
+        )
+    );
+    assert_eq!(h.assigned(&key).await.unwrap().0, "fleet-base");
+
+    // A delete answers with what it removed.
+    assert_eq!(
+        call("DELETE", format!("/v1/nodes/{key}"), none()).await,
+        (200, node)
+    );
+    assert_eq!(
+        call("DELETE", "/v1/groups/prod".into(), none()).await,
+        (200, group)
+    );
+    assert_eq!(
+        call("DELETE", "/v1/trees/fleet-base".into(), none()).await,
+        (200, tree)
+    );
+    for path in [
+        format!("/v1/nodes/{key}"),
+        "/v1/groups/prod".to_string(),
+        "/v1/trees/fleet-base".to_string(),
+    ] {
+        let gone = (404, json!("not found\n"));
+        assert_eq!(call("GET", path.clone(), none()).await, gone, "{path}");
+        assert_eq!(call("DELETE", path.clone(), none()).await, gone, "{path}");
+    }
+    assert_eq!(
+        call("GET", "/v1/nodes".into(), none()).await.1["nodes"],
+        json!([])
+    );
+
+    // Each change is in the log, in order, under the token's names.
+    let log = h.store.log();
+    let actions: Vec<&str> = log.iter().map(|row| row.2.as_str()).collect();
+    assert_eq!(
+        actions,
+        [
+            "tree.put",
+            "tree.put",
+            "group.put",
+            "node.put",
+            "node.delete",
+            "group.delete",
+            "tree.delete"
+        ]
+    );
+    assert!(
+        log.iter()
+            .all(|row| row.0 == "acme" && row.1 == "acme-operator")
+    );
+    assert_eq!(log[0].3, "fleet-base");
+    assert_eq!(
+        serde_json::from_str::<Value>(&log[0].4).unwrap(),
+        json!({"endpoint": endpoint, "reference": "stable"})
+    );
+    assert_eq!(log[3].4, r#"{"group":"prod"}"#);
+    assert_eq!(log[4].4, "");
+    // The rows name who put them, and a delete keeps what it removed.
+    let trees = h.store.trees.lock().unwrap();
+    let removed = &trees[&("acme".to_string(), "fleet-base".to_string())];
+    assert!(removed.removed);
+    assert_eq!(removed.values, [endpoint, "stable"]);
+    assert_eq!(removed.by, "acme-operator");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_put_that_changes_nothing_writes_nothing() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    let (log, lookups) = (h.store.log().len(), h.store.lookups());
+    // The same three again.
+    h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.store.log().len(), log);
+    assert_eq!(h.store.count(store::PUT_TREE), 1);
+    assert_eq!(h.store.count(store::PUT_GROUP), 1);
+    assert_eq!(h.store.count(store::PUT_NODE), 1);
+    // And the answers the service remembers stand.
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.lookups(), lookups);
+}
+
+/// A call's status, its WWW-Authenticate header and its body.
+fn refusal(answer: &Replied) -> (u16, String, String) {
+    let scheme = answer
+        .headers
+        .get("www-authenticate")
+        .map(|value| value.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    (answer.status, scheme, text(&answer.body))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_without_a_good_token_is_refused() {
+    let h = TreeHarness::start().await;
+    let good = h.claims("acme", "alice");
+    let with = |change: fn(&mut Value)| {
+        let mut claims = good.clone();
+        change(&mut claims);
+        claims
+    };
+    let other = SigningKey::generate_ed25519().unwrap();
+    let body = good.to_string();
+    let cases: Vec<(&str, String)> = vec![
+        ("malformed", "abc".into()),
+        ("malformed", "a.b.c".into()),
+        ("malformed", format!("{}=", h.ed.token("ed", &good))),
+        (
+            "too long-lived",
+            h.ed.token("ed", &with(|c| c["exp"] = json!(START + 3601))),
+        ),
+        (
+            "issued in the future",
+            h.ed.token(
+                "ed",
+                &with(|c| {
+                    c["iat"] = json!(START + 3600);
+                    c["exp"] = json!(START + 4200);
+                }),
+            ),
+        ),
+        (
+            "not yet valid",
+            h.ed.token("ed", &with(|c| c["nbf"] = json!(START + 300))),
+        ),
+        (
+            "another issuer",
+            h.ed.token("ed", &with(|c| c["iss"] = json!("https://other.test"))),
+        ),
+        (
+            "another audience",
+            h.ed.token("ed", &with(|c| c["aud"] = json!("shirudo-enroll"))),
+        ),
+        ("another key", other.token("ed", &good)),
+        ("a key the file lacks", h.ed.token("old", &good)),
+        (
+            "the other key's algorithm",
+            h.ec.sign_as(r#"{"alg":"EdDSA","kid":"ec"}"#, &body),
+        ),
+        (
+            "an algorithm the service lacks",
+            h.ed.sign_as(r#"{"alg":"HS256","kid":"ed"}"#, &body),
+        ),
+        (
+            "no algorithm",
+            h.ed.sign_as(r#"{"alg":"none","kid":"ed"}"#, &body),
+        ),
+        (
+            "no tenant",
+            h.ed.token(
+                "ed",
+                &with(|c| {
+                    c.as_object_mut().unwrap().remove("tenant");
+                }),
+            ),
+        ),
+        (
+            "a tenant that is no name",
+            h.ed.token("ed", &with(|c| c["tenant"] = json!("Acme"))),
+        ),
+    ];
+    let unauthorized = (401, "Bearer".to_string(), "unauthorized\n".to_string());
+    for (what, token) in &cases {
+        let put = h
+            .call(
+                Some(token),
+                "PUT",
+                "/v1/trees/fleet-base",
+                tree_body("oci://h/r", "stable"),
+            )
+            .await;
+        assert_eq!(refusal(&put), unauthorized, "{what}");
+        let get = h.call(Some(token), "GET", "/v1/trees", "").await;
+        assert_eq!(refusal(&get), unauthorized, "{what}");
+    }
+    // No token, and a header that is not a bearer token.
+    assert_eq!(
+        refusal(&h.call(None, "GET", "/v1/trees", "").await),
+        unauthorized
+    );
+    for header in ["Basic YWxpY2U6c2VjcmV0", "Bearer", "Token abc"] {
+        let answer = h
+            .operators
+            .request("GET", "/v1/nodes", &[("Authorization", header)], "")
+            .await;
+        assert_eq!(refusal(&answer), unauthorized, "{header}");
+    }
+    // Nothing was asked of ClickHouse for any of them.
+    assert!(h.store.queries.lock().unwrap().is_empty());
+
+    // The token of either key passes, as often as it is shown.
+    for token in [h.ed.token("ed", &good), h.ec.token("ec", &good)] {
+        for _ in 0..2 {
+            assert_eq!(
+                h.call(Some(&token), "GET", "/v1/trees", "").await.status,
+                200
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_is_good_from_iat_to_exp() {
+    let h = TreeHarness::start().await;
+    let token = h.token("acme", "alice");
+    let status = |token: String| {
+        let h = &h;
+        async move { h.call(Some(&token), "GET", "/v1/trees", "").await.status }
+    };
+    assert_eq!(status(token.clone()).await, 200);
+    // Ten minutes of life and a minute of leeway.
+    h.clock.store(START + 659, Ordering::SeqCst);
+    assert_eq!(status(token.clone()).await, 200);
+    h.clock.store(START + 660, Ordering::SeqCst);
+    assert_eq!(status(token.clone()).await, 401);
+    // Before it was issued, by more than the leeway.
+    h.clock.store(START - 61, Ordering::SeqCst);
+    assert_eq!(status(token.clone()).await, 401);
+    h.clock.store(START - 60, Ordering::SeqCst);
+    assert_eq!(status(token).await, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_sees_and_changes_only_its_own_rows() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let gone = (404, json!("not found\n"));
+    let node = format!("/v1/nodes/{key}");
+
+    // umbrella has none of acme's rows, by name or in a list.
+    for path in ["/v1/trees/fleet-base", "/v1/groups/prod", node.as_str()] {
+        assert_eq!(
+            h.as_tenant("umbrella", "GET", path, "").await,
+            gone,
+            "{path}"
+        );
+        assert_eq!(
+            h.as_tenant("umbrella", "DELETE", path, "").await,
+            gone,
+            "{path}"
+        );
+    }
+    for (path, list) in [
+        ("/v1/trees", "trees"),
+        ("/v1/groups", "groups"),
+        ("/v1/nodes", "nodes"),
+    ] {
+        let (status, reply) = h.as_tenant("umbrella", "GET", path, "").await;
+        assert_eq!((status, &reply[list]), (200, &json!([])), "{path}");
+    }
+    // A group cannot name another tenant's tree, nor a node its group.
+    assert_eq!(
+        h.as_tenant(
+            "umbrella",
+            "PUT",
+            "/v1/groups/prod",
+            group_body("fleet-base")
+        )
+        .await,
+        gone
+    );
+    assert_eq!(
+        h.as_tenant(
+            "umbrella",
+            "PUT",
+            &format!("/v1/nodes/{}", ak(2)),
+            node_body("prod")
+        )
+        .await,
+        gone
+    );
+
+    // umbrella has a tree and a group of the same names, with its own
+    // values, and acme's stay as they were.
+    h.bind("umbrella", "fleet-base", "prod", 2).await;
+    assert_eq!(h.assigned(&ak(2)).await, tree_of("umbrella", "fleet-base"));
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    let (_, mine) = h.as_tenant("umbrella", "GET", "/v1/nodes", "").await;
+    assert_eq!(mine["nodes"], json!([{"ak_name": ak(2), "group": "prod"}]));
+
+    // A key acme holds is not umbrella's to bind, to read or to
+    // unbind, and the refusal does not say who holds it.
+    let held = h
+        .as_tenant("umbrella", "PUT", &node, node_body("prod"))
+        .await;
+    assert_eq!(held, (409, json!("bound in another tenant\n")));
+    assert_eq!(h.as_tenant("umbrella", "GET", &node, "").await, gone);
+    assert_eq!(h.as_tenant("umbrella", "DELETE", &node, "").await, gone);
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.nodes.lock().unwrap()[&key].values, ["acme", "prod"]);
+
+    // Once acme lets go of it, umbrella binds it.
+    assert_eq!(h.as_tenant("acme", "DELETE", &node, "").await.0, 200);
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &node, node_body("prod"))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(h.assigned(&key).await, tree_of("umbrella", "fleet-base"));
+    assert_eq!(h.as_tenant("acme", "GET", &node, "").await, gone);
+    // And now acme is the one refused.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &node, node_body("prod")).await.0,
+        409
+    );
+    let log = log_text();
+    assert!(log.contains("the key is bound in another tenant"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_in_use_is_not_deleted() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let in_use = (409, json!("in use\n"));
+    let node = format!("/v1/nodes/{key}");
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/trees/fleet-base", "")
+            .await,
+        in_use
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/groups/prod", "").await,
+        in_use
+    );
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    // A group of another tenant does not hold a tree of this name.
+    h.bind("umbrella", "fleet-base", "prod", 2).await;
+    assert_eq!(h.as_tenant("acme", "DELETE", &node, "").await.0, 200);
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/trees/fleet-base", "")
+            .await,
+        in_use
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/groups/prod", "").await.0,
+        200
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/trees/fleet-base", "")
+            .await
+            .0,
+        200
+    );
+    // umbrella's are untouched.
+    assert_eq!(h.assigned(&ak(2)).await, tree_of("umbrella", "fleet-base"));
+    // A group moves to another tree, which frees the first.
+    h.bind("acme", "fleet-base", "prod", 1).await;
+    let put = tree_body("oci://registry.test/acme/fleet-next", "stable");
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/trees/fleet-next", put)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/groups/prod", group_body("fleet-next"))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/trees/fleet-base", "")
+            .await
+            .0,
+        200
+    );
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-next"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_is_remembered_until_an_operator_writes() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.store.lookups(), 0);
+    for _ in 0..3 {
+        assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+        assert_eq!(h.assigned(&ak(9)).await, None);
+    }
+    // One lookup for each key, the unbound one too.
+    assert_eq!(h.store.lookups(), 2);
+    // A read forgets nothing.
+    assert_eq!(h.as_tenant("acme", "GET", "/v1/trees", "").await.0, 200);
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.lookups(), 2);
+
+    // The tree's reference moves: the next query has it.
+    let moved = tree_body("oci://registry.test/acme/fleet-base", "v2");
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/trees/fleet-base", moved)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(h.assigned(&key).await.unwrap().2, "v2");
+    assert_eq!(h.store.lookups(), 3);
+    // So does a change in another tenant, and a key bound since.
+    h.bind("umbrella", "fleet-base", "prod", 9).await;
+    assert_eq!(h.assigned(&ak(9)).await, tree_of("umbrella", "fleet-base"));
+    // A refused change forgets nothing.
+    let lookups = h.store.lookups();
+    assert_eq!(h.assigned(&key).await.unwrap().2, "v2");
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", "/v1/trees/fleet-base", "")
+            .await
+            .0,
+        409
+    );
+    assert_eq!(h.assigned(&key).await.unwrap().2, "v2");
+    assert_eq!(h.store.lookups(), lookups + 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_is_looked_up_again_after_its_ttl() {
+    let h = TreeHarness::start_with(TreeOptions {
+        ttl: 1,
+        ..TreeOptions::default()
+    })
+    .await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.lookups(), 1);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.lookups(), 2);
+
+    // ClickHouse goes away. The answer has outlived its time again and
+    // cannot be looked up: what the key was last told still serves.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    h.store.down.store(true, Ordering::SeqCst);
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    // A key that was never asked for has no answer to fall back on.
+    let (status, body) = h.query(&ak(9)).await;
+    assert_eq!((status, text(&body).as_str()), (503, "try again later\n"));
+    h.store.down.store(false, Ordering::SeqCst);
+    assert_eq!(h.assigned(&ak(9)).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clickhouse_down() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    h.store.down.store(true, Ordering::SeqCst);
+    // A remembered answer serves, and nothing else does.
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.query(&ak(9)).await.0, 503);
+    let unavailable = (503, json!("try again later\n"));
+    for (method, path, body) in [
+        ("GET", "/v1/trees", String::new()),
+        ("GET", "/v1/trees/fleet-base", String::new()),
+        ("PUT", "/v1/trees/fleet-base", tree_body("oci://h/r", "v2")),
+        ("DELETE", "/v1/groups/prod", String::new()),
+        ("PUT", "/v1/groups/prod", group_body("fleet-base")),
+    ] {
+        assert_eq!(
+            h.as_tenant("acme", method, path, body).await,
+            unavailable,
+            "{method} {path}"
+        );
+    }
+    // A token is still checked first.
+    assert_eq!(h.call(None, "GET", "/v1/trees", "").await.status, 401);
+    // The health check does not ask ClickHouse.
+    assert_eq!(h.nodes.send("GET", "/healthz", "").await.0, 200);
+    h.store.down.store(false, Ordering::SeqCst);
+    assert_eq!(h.assigned(&ak(9)).await, None);
+    assert_eq!(h.as_tenant("acme", "GET", "/v1/trees", "").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_that_fails_half_way_is_made_again() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    assert_eq!(h.assigned(&key).await.unwrap().2, "stable");
+    let moved = || tree_body("oci://registry.test/acme/fleet-base", "v2");
+    let put = || h.as_tenant("acme", "PUT", "/v1/trees/fleet-base", moved());
+
+    // The log cannot be written: nothing changes.
+    *h.store.fail.lock().unwrap() = Some(store::LOG_CHANGE);
+    assert_eq!(put().await.0, 503);
+    assert_eq!(h.store.count(store::PUT_TREE), 1);
+    // The log line went in and the row did not.
+    *h.store.fail.lock().unwrap() = Some(store::PUT_TREE);
+    let log = h.store.log().len();
+    assert_eq!(put().await.0, 503);
+    assert_eq!(h.store.log().len(), log + 1);
+    assert_eq!(h.assigned(&key).await.unwrap().2, "stable");
+    // Made again, it is logged again and takes effect.
+    *h.store.fail.lock().unwrap() = None;
+    assert_eq!(put().await.0, 200);
+    assert_eq!(h.store.log().len(), log + 2);
+    assert_eq!(h.assigned(&key).await.unwrap().2, "v2");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_the_service_did_not_write_is_no_answer() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    // Someone inserts a tree a node would refuse, past the service.
+    let name = ("acme".to_string(), "fleet-base".to_string());
+    h.store.trees.lock().unwrap().get_mut(&name).unwrap().values[0] =
+        "https://registry.test/acme/fleet-base".into();
+    let (status, body) = h.query(&key).await;
+    assert_eq!((status, text(&body).as_str()), (503, "try again later\n"));
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/trees/fleet-base", "")
+            .await
+            .0,
+        503
+    );
+    assert!(log_text().contains("holds a row the service did not write"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_operator_call_is_refused() {
+    let h = TreeHarness::start().await;
+    h.bind("acme", "fleet-base", "prod", 1).await;
+    let writes = h.store.log().len();
+    let malformed = (400, json!("malformed request\n"));
+    let endpoint = "oci://registry.test/acme/fleet-base";
+    let long = "t".repeat(128);
+    let cases: Vec<(&str, String, String)> = vec![
+        // A name that is not one of its kind.
+        ("PUT", "/v1/trees/.hidden".into(), tree_body(endpoint, "v1")),
+        (
+            "PUT",
+            format!("/v1/trees/{long}"),
+            tree_body(endpoint, "v1"),
+        ),
+        ("GET", "/v1/trees/a%20b".into(), String::new()),
+        ("DELETE", "/v1/trees/a:b".into(), String::new()),
+        ("PUT", "/v1/groups/Prod".into(), group_body("fleet-base")),
+        ("GET", "/v1/groups/-prod".into(), String::new()),
+        ("PUT", "/v1/nodes/000b".into(), node_body("prod")),
+        (
+            "GET",
+            format!("/v1/nodes/{}", ak(1).to_uppercase()),
+            String::new(),
+        ),
+        // A value that is not in its form.
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body("https://registry.test/fleet", "v1"),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body("oci://registry.test/a/../b", "v1"),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body("oci://user@registry.test/fleet", "v1"),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, "a/b"),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, &"r".repeat(128)),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(&format!("oci://h/{}", "r".repeat(504)), "v1"),
+        ),
+        ("PUT", "/v1/groups/prod".into(), group_body(".fleet")),
+        ("PUT", format!("/v1/nodes/{}", ak(1)), node_body("Prod")),
+        // A body of another schema, with a member too many, without
+        // one, with one twice, or naming another record than its path.
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            group_body("fleet-base"),
+        ),
+        ("PUT", "/v1/groups/prod".into(), node_body("prod")),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, "v1")
+                .replace(r#"{"endpoint""#, r#"{"tenant":"umbrella","endpoint""#),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            r#"{"schema":"shirudo.tree.record/1","endpoint":"oci://h/r"}"#.into(),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, "v1")
+                .replace(r#"{"endpoint""#, r#"{"endpoint":"oci://h/r","endpoint""#),
+        ),
+        (
+            "PUT",
+            "/v1/trees/fleet-base".into(),
+            tree_body(endpoint, "v1")
+                .replace(r#"{"endpoint""#, r#"{"tree_id":"fleet-other","endpoint""#),
+        ),
+        ("PUT", "/v1/trees/fleet-base".into(), String::new()),
+        ("PUT", "/v1/trees/fleet-base".into(), "{".into()),
+        // A query string where none belongs, or one that is not after=.
+        ("GET", "/v1/trees/fleet-base?after=a".into(), String::new()),
+        (
+            "DELETE",
+            "/v1/trees/fleet-base?force=1".into(),
+            String::new(),
+        ),
+        ("GET", "/v1/trees?limit=5".into(), String::new()),
+        ("GET", "/v1/trees?after=".into(), String::new()),
+        ("GET", "/v1/groups?after=Prod".into(), String::new()),
+        (
+            "GET",
+            "/v1/nodes?after=000b&after=000c".into(),
+            String::new(),
+        ),
+    ];
+    for (method, path, body) in cases {
+        assert_eq!(
+            h.as_tenant("acme", method, &path, body.clone()).await,
+            malformed,
+            "{method} {path} {body}"
+        );
+    }
+    assert_eq!(h.store.log().len(), writes);
+    // The largest values pass.
+    let longest = format!("oci://h/{}", "r".repeat(503));
+    assert_eq!(longest.len(), 511);
+    let path = format!("/v1/trees/{}", "t".repeat(127));
+    let body = tree_body(&longest, &"r".repeat(127));
+    assert_eq!(h.as_tenant("acme", "PUT", &path, body).await.0, 200);
+    let group = format!("/v1/groups/{}", "g".repeat(63));
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &group, group_body(&"t".repeat(127)))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        h.as_tenant(
+            "acme",
+            "PUT",
+            &format!("/v1/nodes/{}", ak(3)),
+            node_body(&"g".repeat(63))
+        )
+        .await
+        .0,
+        200
+    );
+    // And a node is still answered within 4 KiB.
+    assert_eq!(h.assigned(&ak(3)).await.unwrap().1, longest);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_listener_serves_its_own_routes() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let token = h.token("acme", "alice");
+    let bearer = format!("Bearer {token}");
+    let auth = [("Authorization", bearer.as_str())];
+    let not_found =
+        |answer: Replied| (answer.status, text(&answer.body)) == (404, "not found\n".into());
+
+    // No operator route on the nodes' listener, token or not.
+    for (method, path) in [
+        ("GET", "/v1/trees".to_string()),
+        ("GET", "/v1/trees/fleet-base".to_string()),
+        ("PUT", "/v1/trees/fleet-base".to_string()),
+        ("DELETE", "/v1/groups/prod".to_string()),
+        ("GET", format!("/v1/nodes/{key}")),
+        ("GET", "/v1/nodes".to_string()),
+    ] {
+        let body = tree_body("oci://h/r", "v9");
+        assert!(
+            not_found(h.nodes.request(method, &path, &auth, body).await),
+            "{method} {path}"
+        );
+    }
+    // No node route on the operators' listener.
+    assert!(not_found(
+        h.operators
+            .request("POST", "/v1/tree", &auth, query_body(&key))
+            .await
+    ));
+    assert!(not_found(
+        h.operators
+            .request("POST", "/v1/tree", &[], query_body(&key))
+            .await
+    ));
+    // Nothing changed and nothing was looked up.
+    assert_eq!(h.store.lookups(), 0);
+    assert_eq!(h.store.count(store::PUT_TREE), 1);
+
+    // Other paths and other methods, on each.
+    for (client, method, path, status) in [
+        (&h.nodes, "GET", "/v1/tree", 405),
+        (&h.nodes, "PUT", "/v1/tree", 405),
+        (&h.nodes, "POST", "/v1/tree/", 404),
+        (&h.nodes, "POST", "/v1/enroll", 404),
+        (&h.nodes, "GET", "/", 404),
+        (&h.nodes, "POST", "/healthz", 405),
+        (&h.operators, "POST", "/v1/trees", 405),
+        (&h.operators, "POST", "/v1/trees/fleet-base", 405),
+        (&h.operators, "PATCH", "/v1/groups/prod", 405),
+        (&h.operators, "DELETE", "/v1/nodes", 405),
+        (&h.operators, "GET", "/v1/trees/", 404),
+        (&h.operators, "GET", "/v1/trees/a/b", 404),
+        (&h.operators, "GET", "/v1/tenants", 404),
+        (&h.operators, "GET", "/v2/trees", 404),
+    ] {
+        let answer = client.request(method, path, &auth, "").await;
+        assert_eq!(answer.status, status, "{method} {path}");
+    }
+    // The health check is on both, without a token.
+    for client in [&h.nodes, &h.operators] {
+        let (status, body) = client.send("GET", "/healthz", "").await;
+        assert_eq!((status, text(&body).as_str()), (200, "ok\n"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_body_over_its_cap_is_refused() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let token = h.token("acme", "alice");
+    // A query of 1 KiB passes and one byte more does not.
+    let fits = format!("{}{}", query_body(&key), " ".repeat(1024));
+    let (most, over) = (&fits[..1024], &fits[..1025]);
+    assert_eq!(h.nodes.send("POST", "/v1/tree", most).await.0, 200);
+    assert_eq!(h.nodes.send("POST", "/v1/tree", over).await.0, 413);
+    // A declared length over the cap is refused before the body: none
+    // is sent here, and the reply comes all the same.
+    let head = "POST /v1/tree HTTP/1.1\r\nHost: tree.test\r\nContent-Length: 1025\r\n\r\n";
+    assert!(
+        h.nodes
+            .raw(head.as_bytes())
+            .await
+            .starts_with("HTTP/1.1 413 ")
+    );
+
+    // A record of 4 KiB, and a call that takes no body.
+    let record = tree_body("oci://registry.test/acme/fleet-base", "stable");
+    let padded = format!("{record}{}", " ".repeat(4096));
+    let call = |method: &'static str, body: String| {
+        let (h, token) = (&h, &token);
+        async move {
+            h.call(Some(token), method, "/v1/trees/fleet-base", body)
+                .await
+                .status
+        }
+    };
+    assert_eq!(call("PUT", padded[..4096].to_string()).await, 200);
+    assert_eq!(call("PUT", padded[..4097].to_string()).await, 413);
+    assert_eq!(call("GET", "{}".to_string()).await, 413);
+    assert_eq!(call("DELETE", record).await, 413);
+    assert_eq!(call("GET", String::new()).await, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_is_cut_and_goes_on_after_its_last_name() {
+    let h = TreeHarness::start().await;
+    h.bind("acme", "fleet-base", "prod", 0).await;
+    // 300 nodes of acme and one of umbrella among them, put past the
+    // service, which a list of 256 entries has to be cut for.
+    let key = |n: u32| format!("000b{n:064x}");
+    {
+        let mut nodes = h.store.nodes.lock().unwrap();
+        nodes.clear();
+        for n in 0..300 {
+            let tenant = if n == 7 { "umbrella" } else { "acme" };
+            nodes.insert(
+                key(n),
+                Row {
+                    values: vec![tenant.into(), "prod".into()],
+                    removed: n == 9,
+                    by: "test".into(),
+                },
+            );
+        }
+    }
+    let (status, first) = h.as_tenant("acme", "GET", "/v1/nodes", "").await;
+    assert_eq!(status, 200);
+    let names = |reply: &Value| -> Vec<String> {
+        reply["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["ak_name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let head = names(&first);
+    assert_eq!(head.len(), 256);
+    assert_eq!(first["next"], json!(head[255]));
+    // 0 to 257 without the other tenant's 7 and the removed 9.
+    assert_eq!(head[255], key(257));
+    assert!(!head.contains(&key(7)) && !head.contains(&key(9)));
+
+    let rest_path = format!("/v1/nodes?after={}", head[255]);
+    let (status, rest) = h.as_tenant("acme", "GET", &rest_path, "").await;
+    assert_eq!(status, 200);
+    let tail = names(&rest);
+    assert_eq!(tail.len(), 42);
+    assert_eq!((tail[0].clone(), tail[41].clone()), (key(258), key(299)));
+    // The last page names nothing to go on after.
+    assert!(rest.get("next").is_none());
+    // After the last name there is nothing.
+    let end = format!("/v1/nodes?after={}", key(299));
+    let (_, none) = h.as_tenant("acme", "GET", &end, "").await;
+    assert_eq!(none, json!({"schema": "shirudo.tree.nodes/1", "nodes": []}));
+
+    // Exactly 256 are one page.
+    {
+        let mut groups = h.store.groups.lock().unwrap();
+        groups.clear();
+        for n in 0..256 {
+            groups.insert(
+                ("acme".into(), format!("g{n:03}")),
+                Row {
+                    values: vec!["fleet-base".into()],
+                    removed: false,
+                    by: "test".into(),
+                },
+            );
+        }
+    }
+    let (_, whole) = h.as_tenant("acme", "GET", "/v1/groups", "").await;
+    assert_eq!(whole["groups"].as_array().unwrap().len(), 256);
+    assert!(whole.get("next").is_none());
+    let (_, after) = h
+        .as_tenant("acme", "GET", "/v1/groups?after=g253", "")
+        .await;
+    assert_eq!(
+        after["groups"],
+        json!([{"group": "g254", "tree_id": "fleet-base"},
+               {"group": "g255", "tree_id": "fleet-base"}])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_per_address_limit_holds_on_each_listener() {
+    let h = TreeHarness::start_with(TreeOptions {
+        burst: 3,
+        ..TreeOptions::default()
+    })
+    .await;
+    let token = h.token("acme", "alice");
+    // A malformed query counts as well.
+    assert_eq!(h.query(&ak(1)).await.0, 200);
+    assert_eq!(h.nodes.send("POST", "/v1/tree", "{").await.0, 400);
+    assert_eq!(h.query(&ak(1)).await.0, 200);
+    let lookups = h.store.lookups();
+    let (status, body) = h.query(&ak(1)).await;
+    assert_eq!((status, text(&body).as_str()), (429, "too many requests\n"));
+    assert_eq!(h.query(&ak(2)).await.0, 429);
+    assert_eq!(h.store.lookups(), lookups);
+    // The health check is not a request a node makes, and a path the
+    // listener does not have is turned away before it is counted.
+    assert_eq!(h.nodes.send("GET", "/healthz", "").await.0, 200);
+    assert_eq!(h.nodes.send("GET", "/v1/trees", "").await.0, 404);
+
+    // The operators' listener counts on its own, a call without a
+    // token too.
+    assert_eq!(
+        h.call(Some(&token), "GET", "/v1/trees", "").await.status,
+        200
+    );
+    assert_eq!(h.call(None, "GET", "/v1/trees", "").await.status, 401);
+    assert_eq!(
+        h.call(Some(&token), "GET", "/v1/groups", "").await.status,
+        200
+    );
+    let queries = h.store.queries.lock().unwrap().len();
+    assert_eq!(
+        h.call(Some(&token), "GET", "/v1/trees", "").await.status,
+        429
+    );
+    assert_eq!(h.call(None, "GET", "/v1/trees", "").await.status, 429);
+    assert_eq!(h.store.queries.lock().unwrap().len(), queries);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_classical_client_is_refused_on_both_listeners() {
+    use rustls::crypto::aws_lc_rs::kx_group::{
+        SECP256R1, SECP256R1MLKEM768, SECP384R1, X25519, X25519MLKEM768,
+    };
+    use rustls::version::{TLS12, TLS13};
+
+    let h = TreeHarness::start().await;
+    for client in [&h.nodes, &h.operators] {
+        for group in [X25519MLKEM768, SECP256R1MLKEM768] {
+            let hybrid = client.with_groups(vec![group], &[&TLS13]);
+            assert!(client.connect(hybrid).await.is_ok());
+        }
+        let classical = vec![X25519, SECP256R1, SECP384R1];
+        let refused = client.with_groups(classical.clone(), &[&TLS13]);
+        assert!(client.connect(refused).await.is_err());
+        let refused = client.with_groups(classical, &[&TLS13, &TLS12]);
+        assert!(client.connect(refused).await.is_err());
+        let old = client.with_groups(vec![X25519MLKEM768, X25519], &[&TLS12]);
+        assert!(client.connect(old).await.is_err());
+    }
+    assert!(h.store.queries.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tokens_stay_out_of_the_log() {
+    let h = TreeHarness::start().await;
+    let good = h.token("logged-tenant", "logged-operator");
+    let expired = h.ed.token(
+        "ed",
+        &json!({"iss": ISSUER, "aud": AUDIENCE, "iat": START - 7200, "exp": START - 3600,
+                "sub": "mallory", "tenant": "logged-tenant"}),
+    );
+    let put = tree_body("oci://registry.test/logged/fleet", "stable");
+    assert_eq!(
+        h.call(Some(&good), "PUT", "/v1/trees/logged-tree", put.clone())
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        h.call(Some(&expired), "PUT", "/v1/trees/logged-tree", put)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(h.call(None, "GET", "/v1/trees", "").await.status, 401);
+    h.store.down.store(true, Ordering::SeqCst);
+    assert_eq!(
+        h.call(Some(&good), "GET", "/v1/trees", "").await.status,
+        503
+    );
+
+    let log = log_text();
+    // An accepted write names the tenant, the operator and the change.
+    let changed = log
+        .lines()
+        .find(|line| line.contains("changed") && line.contains("logged-tree"))
+        .expect("no line for the write");
+    for part in ["logged-tenant", "logged-operator", "tree.put"] {
+        assert!(changed.contains(part), "{changed}");
+    }
+    // A refused call names the reason and the peer.
+    let refused: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("operator call refused"))
+        .collect();
+    assert!(
+        refused
+            .iter()
+            .any(|line| line.contains("expired") && line.contains("127.0.0.1"))
+    );
+    assert!(refused.iter().any(|line| line.contains("no token")));
+    // No token, whole or in part, and not the ClickHouse key.
+    for token in [&good, &expired] {
+        let parts: Vec<&str> = token.split('.').collect();
+        assert!(!log.contains(token.as_str()));
+        assert!(!log.contains(parts[1]) && !log.contains(parts[2]));
+    }
+    assert!(!log.contains("s3cret-key"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_listeners_stop_on_request() {
+    let mut h = TreeHarness::start().await;
+    assert_eq!(h.assigned(&ak(1)).await, None);
+    // An idle connection does not hold the service up.
+    let idle = h.operators.connect(h.operators.hybrid()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(8), h.stop())
+        .await
+        .unwrap();
+    drop(idle);
+    assert!(h.nodes.connect(h.nodes.hybrid()).await.is_err());
+    assert!(h.operators.connect(h.operators.hybrid()).await.is_err());
+}
