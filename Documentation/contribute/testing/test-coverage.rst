@@ -255,8 +255,10 @@ signed config image.
    * - ``t3014-java-build``
      - A jar signs into a Java load whose signature covers its data, and
        an unload directive of it, by ``build`` and by ``bpm build``; a file
-       that is no jar, a jar without a ``Premain-Class``, ``--java``
-       alone, rodata on a Java upatch and a header relabelled BPF are
+       that is no jar, a jar without a ``Premain-Class``, a jar
+       without a ``Shirudo-Agent-Version`` that is a number or with a
+       later one than ``build`` signs, ``--java`` alone, rodata on a
+       Java upatch and a header relabelled BPF are
        refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
@@ -375,6 +377,31 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-java-watch``
+     - The ``java-watch`` upatch of ``upatches/java-watch``, built from
+       its shipped source, lists real JVMs through its serializer and
+       decoder: one started before the load, which the load's scan
+       lists with its agents unknown, one started without options with
+       no agent, both of them with the agent once the load of a Java
+       upatch had them take it, one started with the agent that upatch
+       installed with that agent, and one started with a copy of that
+       jar outside the sealed directory with none. A read without
+       ``--peek`` takes nothing away, and a JVM that exits leaves the
+       list through ``tp_btf/sched_process_exit``
+   * - ``t3122-java-attach``
+     - The load of a Java upatch whose jar names an ``Agent-Class`` has
+       real JVMs already running load the agent: one of root's and one
+       of another user's are counted ``attached`` in the report, one
+       started with ``-XX:+DisableAttachMechanism`` is counted
+       ``unreached`` and keeps running, one started with ``-Xrs`` is not
+       signalled and keeps running, as does a process that is no JVM,
+       and no trigger file stays in ``/tmp``. A later load of the
+       payload counts the JVMs that took the agent ``present`` and asks
+       none again, and a load of another payload under the name names
+       them as running the earlier agent. A JVM started with options of
+       another version than ``1`` starts without the agent and says so.
+       The load of a jar without an ``Agent-Class`` reports no
+       ``java_attach`` and attaches to nothing
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -901,6 +928,11 @@ signed config image.
        install refuses: neither the archive nor the version lands in
        what the bind shows, nothing is loaded and no state is written.
        Without a bind it installs again.
+   * - ``t7117-bpm-package-java``
+     - A package with a Java upatch and real JVMs: an install that finds
+       the payload already loaded, as one retried after a stop, has a
+       JVM started since the load take the agent and leaves alone the
+       one that has it
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1069,13 +1101,13 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 45 of the modules in
+The unit suites in :src:`testing/unit/` cover 47 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``io``,
-``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
+``java_agent``, ``java_attach``, ``java_attach_wire``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
@@ -1084,10 +1116,14 @@ The unit suites in :src:`testing/unit/` cover 45 of the modules in
 and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
-``shirudo-build`` checks of a Java agent's jar in
-:src:`tools/shirudo-build/jar.c`: stored and deflated manifests, a
-missing or empty ``Premain-Class``, one outside the main section, and
-every truncation and byte flip of a jar. ``quote_check`` covers the rows of
+checks of a Java agent's jar in :src:`util/jar.c`: stored and deflated manifests, a
+missing or empty ``Premain-Class``, one outside the main section, an
+``Agent-Class`` in the main section or only in an entry's, every
+truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
+a jar: read whatever the case of its name, none for a jar that names it
+nowhere or outside the main section, and refused when it is empty,
+continued on a second line or no number from 1 to 2\ :sup:`32` - 1.
+``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-256 key signs: every reject reason, the signer's qualified
 name, the empty PCR selection and the base64 of each field. The other
@@ -1131,6 +1167,10 @@ the functional tests run.
    * - ``image``
      - Runtime image bootstrap settings and a config image's verity
        superblock
+   * - ``java-attach``
+     - A HotSpot attach listener's answer to an agent load and to a
+       request for the system properties, and the ``/proc`` status and
+       memory map lines of a JVM
    * - ``json``
      - The JSON parser
    * - ``kconfig``
@@ -1534,7 +1574,8 @@ several of them are tested, the counter is not.
 Attach kinds
 ~~~~~~~~~~~~
 
-- ``tp_btf`` and ``kretprobe`` have no test, offline or on a target.
+- ``kretprobe`` has no test, offline or on a target. ``tp_btf`` is
+  covered by ``t3121`` alone, on ``sched_process_exit``.
 - kprobe override is checked offline only (``t3008``).
 - ``t3119`` runs its cases for a tagged function only on a kernel whose
   BTF carries the tags. On another kernel it checks the refusal instead.

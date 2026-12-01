@@ -57,7 +57,9 @@ FIXTURE_WORK="$2"
 for dependency in \
 	"make:make:make" "cc:gcc:gcc" "python3:python3:python3" \
 	"openssl:openssl:openssl" "veritysetup:cryptsetup-bin:cryptsetup" \
-	"mkfs.ext4:e2fsprogs:e2fsprogs"; do
+	"mkfs.ext4:e2fsprogs:e2fsprogs" \
+	"javac:openjdk-25-jdk-headless:java-25-openjdk-devel" \
+	"jar:openjdk-25-jdk-headless:java-25-openjdk-devel"; do
 	IFS=: read -r command_name deb_package rpm_package <<<"$dependency"
 	require_command "$command_name" "$deb_package" "$rpm_package"
 done
@@ -666,7 +668,8 @@ import zipfile
 
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF",
-               "Manifest-Version: 1.0\nPremain-Class: shirudo.test.Agent\n\n")
+               "Manifest-Version: 1.0\nPremain-Class: shirudo.test.Agent\n"
+               "Shirudo-Agent-Version: 1\n\n")
     z.writestr("shirudo/test/Agent.class", b"\xca\xfe\xba\xbe")
 PY
 	cp "$jar" "$out.jar"
@@ -683,6 +686,75 @@ PY
 	"$builder" "$jar" -o "$out-foreign.upatch" --name shirudo-test-java-foreign \
 		--key "$FIXTURE_WORK/foreign/signing_key.pem" \
 		--cert "$FIXTURE_WORK/foreign/cert.der"
+}
+
+# The java-watch upatch of upatches/java-watch and its unload, and a Java
+# upatch of an agent that sets its property and does nothing else, whose
+# jar is also a JVM to watch.
+# idle_agent_jar JAR RELEASE: the agent of testing/fixtures/java-agent with
+# the class that runs every agent, as that release of it.
+idle_agent_jar()
+{
+	local jar="$1" release="$2"
+	local work="$FIXTURE_WORK/idle-agent"
+
+	if [[ ! -d "$work/classes" ]]; then
+		mkdir -p "$work/classes"
+		javac --release 11 -d "$work/classes" \
+			"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java \
+			"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/v1/*.java
+	fi
+	printf '%s\n' 'Premain-Class: shirudo.test.Idle' \
+		'Agent-Class: shirudo.test.Idle' \
+		'Shirudo-Agent-Version: 1' >"$work/manifest"
+	mkdir -p "$work/$release"
+	printf '%s\n' "$release" >"$work/$release/release"
+	jar --create --file "$jar" --manifest "$work/manifest" \
+		-C "$work/classes" . -C "$work/$release" release
+}
+
+build_java_watch_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local out="$TMP_DIR/fixtures"
+	local agent=shirudo-test-java-watch
+	local payload
+
+	(
+		cd "$REPO_ROOT"
+		"$builder" upatches/java-watch/java-watch.bpf.c \
+			-o "$out/java-watch.upatch" --name java-watch \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/java-watch.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload java-watch --payload-sha256 "$payload" \
+		-o "$out/java-watch.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+
+	idle_agent_jar "$out/idle-agent.jar" 1
+	"$builder" "$out/idle-agent.jar" -o "$out/$agent.upatch" --name "$agent" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/$agent.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload "$agent" --java --payload-sha256 "$payload" \
+		-o "$out/$agent.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+
+	# The agent under the same name with another payload, as a later
+	# release of it is.
+	idle_agent_jar "$FIXTURE_WORK/idle-agent-next.jar" 2
+	"$builder" "$FIXTURE_WORK/idle-agent-next.jar" -o "$out/$agent-next.upatch" \
+		--name "$agent" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/$agent-next.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload "$agent" --java --payload-sha256 "$payload" \
+		-o "$out/$agent-next.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
 }
 
 build_obs_fixture()
@@ -898,6 +970,7 @@ queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
+queue_fixture build_java_watch_fixture
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \

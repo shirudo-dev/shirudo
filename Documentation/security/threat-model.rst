@@ -1642,6 +1642,23 @@ load and unload are measured as ``java_load`` and
 ``java_unload`` events, which no BPF event can be read as, and
 ``status`` reports a measured agent whose jar is missing or another.
 
+A load also asks the JVMs already running to load the agent, through the
+attach listener of each (:ref:`java-agents-running`). The jar it names
+is the sealed one, by its path, and a JVM is asked only where that path
+names the same file. What a JVM is and answers belongs to its user, who
+may be the adversary: ``load`` reads the JVM's ``/proc`` entries through
+a descriptor of the process, creates its one file in the JVM's ``/tmp``
+exclusively, without following a link and inside the JVM's root, takes
+the listener only for a socket of the JVM's user whose listening process
+is the JVM, and bounds the answer in size and time. It connects with the
+JVM's effective user and group while its real and saved IDs stay root's,
+so that user can neither signal nor trace it meanwhile. It signals only a
+process that handles ``SIGQUIT``, by a pidfd. It asks a JVM for the
+system property the agent sets and leaves out one that has it: the
+property is the JVM user's to set, who keeps the agent out of that
+user's own JVM with it, as with the JVM's options. Nothing a JVM answers
+is measured or trusted, and none of it fails the load.
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key
@@ -1651,9 +1668,10 @@ load and unload are measured as ``java_load`` and
    the jar
 :Counters: ``SealWrite``, ``SealUnlink``, ``SealRename``, ``SealSetattr``,
    ``SealXattr`` for the jar; none for a refused load
-:Tests: ``t3014``, ``t3114``
+:Tests: ``t3014``, ``t3114``, ``t3122``
 :Proofs: ``upatch-header``, ``upatch-signed-sections``, ``chain-events``,
-   ``Shirudo.Events``
+   ``Shirudo.Events``, ``java-attach-reply``, ``java-attach-property``,
+   ``java-attach-proc``
 :Residual: R2, R24
 
 Residual risks
@@ -2058,15 +2076,29 @@ R24 A Java agent reaches only the JVMs its options reach
    ``/run/environment.d/shirudo.conf``, which is not sealed, and which
    systemd's user managers read. Root can change or remove it, set
    ``JAVA_TOOL_OPTIONS`` for a JVM of its own, or start one without a
-   user manager, and a JVM running when the agent loads keeps the agents
-   it started with. A user manager reads the options when it starts: one
+   user manager. A JVM running when the agent loads takes it only through
+   its attach listener: the jar must name an ``Agent-Class``, and a JVM
+   that does not see the jar, as in a container, one started with
+   ``-XX:+DisableAttachMechanism``, or with ``-Xrs`` on a JVM that opens
+   no listener at its start, and one that refuses the load keep the
+   agents they started with. An agent stays in a JVM until the JVM
+   restarts, past an unload, a purge and a load of another payload under
+   the name: the code of a revoked signer runs on in the JVMs that have
+   it. A process that handles
+   ``SIGQUIT`` when ``load`` reads its status and executes another
+   program before the signal arrives is ended by it. A user manager reads the options when it starts: one
    started before a load starts its JVMs without the agent until it
    restarts, and another ``environment.d`` file can set
    ``JAVA_TOOL_OPTIONS`` over shirudo's. An agent is Java code in the JVM it guards, which
    the application can undo. A Java upatch is therefore a mitigation in
    the applications that start with it, not a boundary against root,
-   which only a BPF upatch is. Detection: a JVM's ``-javaagent``
-   arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
+   which only a BPF upatch is. Detection: the ``java-watch`` upatch of
+   :src:`upatches/java-watch` lists the running JVMs with the sealed
+   agent jars each opened. It finds a JVM by the name of its
+   ``libjvm.so``, so a renamed copy runs unlisted, and lists a JVM that
+   started before it loaded without its agents, which that JVM opened
+   before it could see them. Without it, a JVM's ``-javaagent``
+   arguments, ``jcmd <pid> VM.command_line``.
 
 Threats to resolve
 ------------------
