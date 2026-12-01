@@ -1,0 +1,1 @@
+{"limits":{"per_ip_burst":1000,"per_ip_per_minute":1000},"assignment_ttl_s":30,"tokens":{"issuer":"https://issuer.example","audience":"shirudo-tree","keys_file":"/etc/tree/keys.json","max_lifetime_s":3600,"leeway_s":60}}

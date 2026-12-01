@@ -1,0 +1,394 @@
+..
+   SPDX-License-Identifier: BSD-2-Clause
+   Copyright (c) 2026 Authors of shirudo
+
+:page-type: How-to
+:audience: Operators
+
+Run the tree service
+====================
+
+A node follows one upatch tree. The tree service of
+:src:`tools/backend/enroll-server` tells a node which one: the node asks
+with the name of its attestation key, and the service answers with the
+tree's ``tree_id``, the repository it is published in and the reference
+to fetch. You say which tree a node follows by putting the node in a
+deployment group and binding the group to a tree, through an API of the
+service that takes a token for every call.
+:doc:`/reference/formats/tree-service` gives the messages of both APIs.
+
+The service stores assignments and answers them, and that is all it
+does. It serves no tree and holds no signing key. A node fetches the
+tree from the registry and verifies it as :doc:`/reference/formats/upatch-tree`
+describes, whoever told it where the tree is.
+
+The service is an example, like the rest of the backend. Run it where
+the nodes it serves reach it, and keep its second listener, for
+operators, off that network.
+
+Trees, groups, nodes and tenants
+--------------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Record
+     - What it says
+   * - Tree
+     - Where a tree is published: its ``tree_id``, the ``oci://``
+       repository and the tag or digest a node fetches. The service
+       checks all three when you store them, so that it never hands a
+       node a value ``shirudo bpm tree sync`` refuses.
+   * - Group
+     - A deployment group and the tree its nodes are assigned. Binding
+       the group to another tree changes the assignment of every node
+       in it.
+   * - Node
+     - The name of a node's attestation key and the group the node is
+       in.
+
+Every record belongs to a tenant, which the caller's token names. A
+call reads and changes the records of its tenant only: the trees and
+groups of two tenants may have the same names, and the records of
+another tenant read as not there. A key is the exception. A node is
+one machine, so its key is bound in one tenant at a time, and binding a
+key that another tenant holds is refused with status 409.
+
+The service does not delete a tree while a group names it, or a group
+while a node is in it. Unbind the nodes, then delete the group, then
+the tree.
+
+Build it
+--------
+
+The crate needs the Rust release ``rust-toolchain.toml`` names, CMake
+and a C compiler, which its TLS library builds with.
+
+.. code-block:: console
+
+   $ cd tools/backend/enroll-server
+   $ cargo build --release --locked
+
+The binary is ``target/release/tree-server``. The same build makes
+``enroll-server`` (:doc:`enroll-server`). The tree service runs no
+other program and needs no ``shirudo`` binary.
+
+Write the policy
+----------------
+
+.. code-block:: json
+
+   {"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000},
+    "assignment_ttl_s": 30,
+    "tokens": {"issuer": "https://issuer.example.com",
+               "audience": "shirudo-tree",
+               "keys_file": "/etc/tree/keys.json",
+               "max_lifetime_s": 3600,
+               "leeway_s": 60}}
+
+The service refuses a policy file with a key it does not know or a key
+given twice.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Key
+     - Value
+   * - ``limits.per_ip_burst``, ``limits.per_ip_per_minute``
+     - Requests one source address may make at once, and how many it
+       regains each minute. Default 1000 and 1000: a node asks once a
+       minute, so the default serves 1000 nodes behind one address.
+       Raise both for a larger site behind one address. Each listener
+       counts on its own, and an IPv6 address counts by its /64.
+   * - ``assignment_ttl_s``
+     - How long the service reuses the answer to a node's query before
+       it asks ClickHouse again, 1 to 3600 seconds. Default 30. A change
+       you make through the service reaches the next query whatever
+       this is: every change drops the answers the service holds.
+   * - ``tokens.issuer``
+     - The ``iss`` a token must carry, 1 to 255 bytes.
+   * - ``tokens.audience``
+     - The value a token's ``aud`` must hold, 1 to 255 bytes. Give the
+       service an audience of its own, so that a token your issuer
+       makes for another service is not good here.
+   * - ``tokens.keys_file``
+     - Absolute path of the issuer's public keys, a JWK set.
+   * - ``tokens.max_lifetime_s``
+     - The longest a token may live from ``iat`` to ``exp``, 1 to 86400
+       seconds. Default 3600.
+   * - ``tokens.leeway_s``
+     - How far the issuer's clock and the service's may differ, 0 to
+       300 seconds. Default 60.
+
+Issue tokens
+------------
+
+The service makes no tokens and keeps none. An issuer of yours signs a
+JWT for each operator, and the service checks the signature and the
+claims of every call:
+
+- ``iss`` is ``tokens.issuer`` and ``aud`` holds ``tokens.audience``.
+- ``iat`` and ``exp`` are there, ``exp`` is at most
+  ``tokens.max_lifetime_s`` after ``iat``, and the service's clock is
+  between the two. ``nbf`` counts when the token has one.
+- ``sub`` is the operator's name, which the service records with every
+  change.
+- ``tenant`` is the tenant the operator works in. Whoever your issuer
+  gives a tenant's name can change that tenant's assignments.
+
+Have the issuer sign with Ed25519 (``EdDSA``) or ECDSA over P-256
+(``ES256``), and put its public keys in the key file, each under the
+``kid`` its tokens carry:
+
+.. code-block:: json
+
+   {"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "2026-11",
+              "x": "vAW_gfy6Vu7kSiizF56LLK_Rgr0mpRr_y9CeWGl_wbA"}]}
+
+The service reads the key file once, at start, and fetches no key from
+anywhere. It refuses a file that holds a key of another type or any
+member of a private key. To add or retire a key, change the file and
+restart the service.
+
+Both signatures are classical, not ML-DSA. A stolen token works until
+it expires, at most ``tokens.max_lifetime_s`` after it was issued, and
+in the one tenant it names: keep that lifetime short. The service has
+no list of revoked tokens, so a token you want to end early ends when
+you retire its key. An attacker who can forge the issuer's signature
+makes tokens for any tenant for as long as the key is in the key file.
+Either changes which tree a node is told to follow and nothing else: a
+node accepts a tree only under the signatures
+:doc:`/reference/formats/upatch-tree` names.
+
+Give it a certificate
+---------------------
+
+Both listeners present the certificate of ``--cert``. Issue it from a
+certificate authority of your own, so that renewing it under the same
+authority touches no node.
+
+The service speaks TLS 1.3 only and offers the key exchange groups
+``X25519MLKEM768`` and ``SecP256r1MLKEM768`` only, which is what a
+target accepts. A client of the operator API has to offer one of them
+too. With curl on OpenSSL 3.5 that is ``--curves X25519MLKEM768``.
+
+Run it
+------
+
+.. code-block:: console
+
+   $ CLICKHOUSE_USER=tree \
+       CLICKHOUSE_KEY_FILE=/run/credentials/clickhouse.key \
+       tree-server --listen=10.0.0.5:8444 --admin-listen=127.0.0.1:8445 \
+       --cert=/etc/tree/server.pem --key=/etc/tree/server.key \
+       --policy=/etc/tree/policy.json --clickhouse=http://127.0.0.1:8123
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Option
+     - Purpose
+   * - ``--listen``
+     - Where nodes ask for their tree. It serves ``POST /v1/tree`` and
+       no path of the operator API.
+   * - ``--admin-listen``
+     - Where operators call. It serves the operator API and not
+       ``POST /v1/tree``. Bind it to an address only operators reach.
+   * - ``--cert``, ``--key``
+     - The PEM certificate chain and private key of both listeners.
+   * - ``--policy``
+     - The policy file.
+   * - ``--clickhouse``
+     - The URL of ClickHouse's HTTP interface, ``http`` or ``https``,
+       without credentials.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Variable
+     - Purpose
+   * - ``CLICKHOUSE_USER``
+     - The ClickHouse user, when the server wants one.
+   * - ``CLICKHOUSE_KEY_FILE``
+     - A file that holds that user's key.
+   * - ``CLICKHOUSE_CA_FILE``
+     - PEM roots for an ``https`` ClickHouse URL. Default: the system's.
+
+A unit for it, with the key file as a systemd credential:
+
+.. code-block:: ini
+
+   [Service]
+   DynamicUser=yes
+   ProtectSystem=strict
+   LoadCredential=clickhouse.key:/etc/tree/clickhouse.key
+   Environment=CLICKHOUSE_USER=tree
+   Environment=CLICKHOUSE_KEY_FILE=%d/clickhouse.key
+   ExecStart=/usr/local/bin/tree-server --listen=10.0.0.5:8444 \
+       --admin-listen=127.0.0.1:8445 \
+       --cert=/etc/tree/server.pem --key=/etc/tree/server.key \
+       --policy=/etc/tree/policy.json --clickhouse=http://127.0.0.1:8123
+
+The service exits with status 0 on ``SIGTERM``, 1 when a file cannot be
+read or parsed or it cannot start, and 2 for wrong usage. It reads the
+policy and the key file once, at start: restart it after a change.
+
+Least privilege
+~~~~~~~~~~~~~~~
+
+- ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
+  ``shirudo.deploy_groups`` and ``shirudo.node_groups``, and ``INSERT``
+  on ``shirudo.tree_changes``.
+- Network: nodes reach ``--listen`` and nothing else of the service.
+  Only operators reach ``--admin-listen``.
+- The service needs no registry credentials and no access to a signing
+  key.
+
+Assign a tree
+-------------
+
+Get a token from your issuer and store a tree, a group on it and a node
+in the group. ``<ak-name>`` is the name of the node's attestation key,
+the ``ak_name`` that ``shirudo.nodes`` and ``shirudo.enrollments`` have
+for the node (:doc:`tables/reference`):
+
+.. code-block:: console
+
+   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
+       -H "Authorization: Bearer $TOKEN" -X PUT \
+       -d '{"schema":"shirudo.tree.record/1","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}' \
+       https://127.0.0.1:8445/v1/trees/fleet-base
+   {"schema":"shirudo.tree.record/1","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
+   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
+       -H "Authorization: Bearer $TOKEN" -X PUT \
+       -d '{"schema":"shirudo.tree.group/1","tree_id":"fleet-base"}' \
+       https://127.0.0.1:8445/v1/groups/prod
+   {"schema":"shirudo.tree.group/1","group":"prod","tree_id":"fleet-base"}
+   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
+       -H "Authorization: Bearer $TOKEN" -X PUT \
+       -d '{"schema":"shirudo.tree.node/1","group":"prod"}' \
+       https://127.0.0.1:8445/v1/nodes/<ak-name>
+   {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod"}
+
+Check what the node is told, as the node asks it:
+
+.. code-block:: console
+
+   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
+       -d '{"schema":"shirudo.tree.query/1","ak_name":"<ak-name>"}' \
+       https://10.0.0.5:8444/v1/tree
+   {"schema":"shirudo.tree.assignment/1","status":"assigned","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
+
+To assign every node of a group another tree, put the group again with
+that ``tree_id``. To point a tree at another tag or digest, put the tree
+again. ``GET`` reads a record back, ``GET`` without a name lists
+the tenant's records 256 at a time, and ``DELETE`` removes one.
+
+Find the nodes that are not on their tree
+-----------------------------------------
+
+The view ``shirudo.tree_assignments`` (:doc:`tables/status`) has the
+tree each bound node is assigned beside the ``tree_id`` of the node's
+newest keepalive. A node whose record names another tree, or none, does
+not follow its assignment:
+
+.. code-block:: sql
+
+   SELECT ak_name, tenant, deploy_group, tree_id, reported_tree_id, reported_at
+   FROM shirudo.tree_assignments
+   WHERE reported_at IS NOT NULL AND ifNull(reported_tree_id, '') != tree_id;
+
+``reported_at`` is null for a node that has sent no keepalive.
+
+What it keeps and what it does not
+----------------------------------
+
+Everything the service knows is in ClickHouse: ``shirudo.trees``,
+``shirudo.deploy_groups`` and ``shirudo.node_groups``
+(:doc:`tables/reference`). In memory it holds the answer it last gave
+each key, which it reuses for ``assignment_ttl_s``, and nothing else.
+
+- A restart loses only those answers. The next query of each node
+  looks its assignment up again.
+- While ClickHouse is away, a node gets the answer the service last
+  gave its key, however old, when the service still holds one: it drops
+  them all at a restart and at every change. Any other query gets
+  status 503, and so does every operator call.
+- One instance only. The service checks that a key is bound in one
+  tenant, and that nothing in use is deleted, under a lock of its own
+  process. A second instance could bind a key in two tenants or delete
+  a tree while the first binds a group to it.
+- It keeps no token and no list of tokens it has seen. A token works
+  for every call until it expires.
+
+Each change leaves a row in ``shirudo.tree_changes``: the tenant, the
+operator, what was put or deleted and the value a put set. The service
+writes that row before the change. When ClickHouse fails between the
+two, the caller gets status 503, the row stays, and making the change
+again logs it again. A put that changes nothing writes nothing.
+
+Write the three tables only through the service. It refuses to answer
+from a row whose values it would not have stored, with status 503.
+
+Read its log
+------------
+
+The service logs to standard error: one line for each change it made,
+each call it refused and each failure of ClickHouse. It does not log a
+node's query that it answered, and it never logs a token.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Line
+     - What to do
+   * - ``changed``
+     - Nothing: a tree, a group or a node was put or deleted. The line
+       has the ``tenant``, the ``operator``, the ``action`` and its
+       ``subject``, as the row in ``shirudo.tree_changes`` does.
+   * - ``operator call refused``
+     - Read ``why`` and ``peer``, the caller's address. ``expired``,
+       ``not yet valid`` and ``lives too long`` are about the token's
+       times: compare the issuer's clock with the service's and the
+       token's life with ``tokens.max_lifetime_s``. ``unknown key`` is
+       a ``kid`` the key file lacks. ``another issuer`` and ``another
+       audience`` are a token made for something else. ``no token`` from
+       an address that is not an operator's is someone probing the
+       listener.
+   * - ``refused: in use``
+     - A tree still has a group, or a group a node. Delete in the order
+       node, group, tree.
+   * - ``refused: the key is bound in another tenant``
+     - Another tenant holds the key. That tenant unbinds it first.
+   * - ``malformed call``, ``malformed query``
+     - Read ``why``: the body is not the message the call takes, or a
+       name or a value is not in its form
+       (:doc:`/reference/formats/tree-service`).
+   * - ``cannot look up an assignment``, ``ClickHouse failed``
+     - ClickHouse did not answer, and the caller got status 503 unless
+       the service had an earlier answer for the key. When the error
+       says that a table holds a row the service did not write, someone
+       inserted a tree, a group or a node past the service: put the
+       record again through the service.
+
+Limits
+------
+
+- A node's query is not authenticated. Anyone who reaches ``--listen``
+  and knows the name of an attestation key learns the ``tree_id``, the
+  repository and the reference that node is assigned.
+- Whoever can call the operator API for a tenant decides which tree
+  each of its nodes is told to follow, and can leave a node without
+  one. The service cannot make a node accept a tree that is not signed
+  as :doc:`/reference/formats/upatch-tree` requires.
+- The service does not ask the registry whether a tree it stores is
+  there, or whether its reference resolves.
+- The limit counts by source address. Nodes behind one address share
+  its budget, and so do operators behind one address.
+- The tests of the tree run the service with tokens of a stand-in
+  issuer. No test runs it against an identity provider.

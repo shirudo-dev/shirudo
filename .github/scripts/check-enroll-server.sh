@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# .github/scripts/check-enroll-server.sh -- check the enrollment service,
-# the Rust crate of tools/backend/enroll-server: its formatting, clippy
-# with every warning an error, its unit and integration tests, and the
-# licences, sources and advisories of its dependencies with cargo deny.
-# Then it runs each fuzz target for a short time, as the C fuzz targets
-# get a short run, when cargo fuzz and a nightly toolchain are there.
-# The build is --locked: a dependency moves only with Cargo.lock.
+# .github/scripts/check-enroll-server.sh -- check the Rust crate of
+# tools/backend/enroll-server, which builds the enrollment service and
+# the tree service: its formatting, clippy with every warning an error,
+# its unit and integration tests, and the licences, sources and
+# advisories of its dependencies with cargo deny. Then it runs each fuzz
+# target of both services for a short time, as the C fuzz targets get a
+# short run, when cargo fuzz and a nightly toolchain are there. The
+# build is --locked: a dependency moves only with Cargo.lock.
 #
 #   .github/scripts/check-enroll-server.sh
 #
@@ -19,8 +20,9 @@
 # rustfmt, a C compiler and cmake for aws-lc, and cargo-deny; in CI,
 # .github/scripts/install-rust.sh provides them. Outside CI a missing
 # cargo-deny or cargo-fuzz leaves its step out with a note. The tests
-# leave target/debug/enroll-server-binding behind, which the SQL test
-# tools/backend/test/enroll-server.sh runs.
+# leave target/debug/enroll-server-binding and tree-server-store behind,
+# which the SQL tests tools/backend/test/enroll-server.sh and
+# tree-server.sh run.
 
 set -eu
 
@@ -61,7 +63,7 @@ fi
 if [ "$fuzz_seconds" -eq 0 ]; then
 	:
 elif cargo +nightly fuzz --version >/dev/null 2>&1; then
-	for target in request answer policy; do
+	for target in request answer policy tree_query tree_token tree_policy; do
 		# New inputs go to the scratch corpus, never into the tree.
 		mkdir "$work/$target"
 		cargo +nightly fuzz run "$target" "$work/$target" \

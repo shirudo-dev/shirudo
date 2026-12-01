@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! A bounded cache with an optional lifetime. Anyone who reaches the
-//! service can name an instance, so the number of entries is capped: a
-//! flood of claims costs lookups, never memory.
+//! A bounded cache with an optional lifetime. Anyone who reaches a
+//! service can name an instance or a key, so the number of entries is
+//! capped: a flood of claims costs lookups, never memory.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -58,6 +58,14 @@ impl<V: Clone> Cache<V> {
         entries.insert(key.to_string(), (value, now));
     }
 
+    /// Forgets every entry.
+    pub fn clear(&self) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
     pub fn len(&self) -> usize {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
@@ -102,6 +110,21 @@ mod tests {
         let start = Instant::now();
         cache.insert("i-1", 1, start);
         assert_eq!(cache.get("i-1", start + 10_000 * MINUTE), Some(1));
+    }
+
+    #[test]
+    fn a_cleared_cache_holds_nothing() {
+        let cache = Cache::new(Some(5 * MINUTE), 8);
+        let start = Instant::now();
+        cache.insert("a", 1, start);
+        cache.insert("b", 2, start);
+        cache.clear();
+        assert!(cache.is_empty());
+        assert_eq!(cache.get("a", start), None);
+        // Not what was decided before, either.
+        assert_eq!(cache.peek("b"), None);
+        cache.insert("a", 3, start);
+        assert_eq!(cache.get("a", start), Some(3));
     }
 
     #[test]

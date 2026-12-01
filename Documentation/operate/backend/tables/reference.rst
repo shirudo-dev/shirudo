@@ -13,9 +13,9 @@ node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; enroll-put loads enrollments and
 raises trust in nodes; enroll-server does the same for a node that
 enrolls itself and records each answer it verified in
-enrollment_records; whoever assigns trees to nodes writes trees,
-deploy_groups and node_groups and logs each change in tree_changes; the
-operator writes builds, manual fixes and settings.
+enrollment_records; tree-server writes trees, deploy_groups and
+node_groups for the operators who call it and logs each change in
+tree_changes; the operator writes builds, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
 
@@ -54,6 +54,15 @@ Views, functions and jobs
    enrollment_records, then raises the key's trust in nodes, names its
    node there and records the binding in enrollments, as enroll-put
    does for a builder's file.
+
+``tree-server``
+   external service.
+
+   Stores the trees, deployment groups and node bindings operators put
+   through its API in trees, deploy_groups and node_groups, each change
+   first in tree_changes, and answers a node's query for its tree from
+   the three. One change at a time: a key is bound in one tenant, and a
+   tree or group in use is not deleted.
 
 shirudo.nodes
 -------------
@@ -354,7 +363,7 @@ shirudo.trees
 
 .. clickhouse-table:: shirudo.trees
    :kind: ref
-   :written-by: whoever assigns trees to nodes
+   :written-by: tree-server
    :row-size: ~250 B (estimate: the endpoint dominates).
    :scale: Trees per tenant, each put once more until a merge. Not per
       node.
@@ -386,7 +395,7 @@ shirudo.deploy_groups
 
 .. clickhouse-table:: shirudo.deploy_groups
    :kind: ref
-   :written-by: whoever assigns trees to nodes
+   :written-by: tree-server
    :row-size: ~100 B (estimate).
    :scale: Groups per tenant, each put once more until a merge. Not per
       node.
@@ -412,7 +421,7 @@ shirudo.node_groups
 
 .. clickhouse-table:: shirudo.node_groups
    :kind: ref
-   :written-by: whoever assigns trees to nodes
+   :written-by: tree-server
    :row-size: ~200 B (estimate: a TPM name, a tenant, a group and an
       operator).
    :scale: Every key ever bound, each put once more until a merge. No TTL.
@@ -440,7 +449,7 @@ shirudo.tree_changes
 
 .. clickhouse-table:: shirudo.tree_changes
    :kind: ref
-   :written-by: whoever assigns trees to nodes
+   :written-by: tree-server
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
    :scale: One row per change to trees, deploy_groups and node_groups.

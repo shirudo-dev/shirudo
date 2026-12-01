@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# What cargo deny holds the enrollment service's dependencies to. The
-# service is BSD-2-Clause, so every crate linked into it carries a
-# permissive licence, comes from crates.io, and has no open advisory.
+# What cargo deny holds the dependencies of the enrollment service and
+# the tree service to. Both are BSD-2-Clause, so every crate linked
+# into them carries a permissive licence, comes from crates.io, and has
+# no open advisory.
 
 [graph]
 all-features = false

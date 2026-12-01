@@ -76,8 +76,9 @@ make proofs-lean4                                    # what the series changed
 make -C testing functional/<family>                  # each family it touches
 make -C testing backend                              # after a change to
                                                      # tools/backend; checks
-                                                     # enroll-server where
-                                                     # cargo is found
+                                                     # the enroll-server
+                                                     # crate, both services,
+                                                     # where cargo is found
 make -C tools/xtop tests                             # after one to tools/xtop;
                                                      # not in make tests
 ```

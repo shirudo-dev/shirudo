@@ -5,7 +5,8 @@
 //! is fixed text: a value goes in as a query parameter (`param_<name>`)
 //! or as a JSONEachRow row in the body, never into the query string.
 //! Each service keeps its statements with the rows they read and
-//! write: the enrollment service in bindings.rs.
+//! write: the enrollment service in bindings.rs, the tree service in
+//! tree/store.rs.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -21,9 +22,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use zeroize::Zeroizing;
 
-/// The lookup returns one short row, an insert nothing. An error text
-/// is cut to this.
-const RESPONSE_MAX: usize = 64 * 1024;
+/// A lookup returns one short row and an insert nothing. The largest
+/// answer is a list of the tree service: 257 trees of under 1.5 KiB
+/// each, as ClickHouse writes them. An error text is cut to this.
+const RESPONSE_MAX: usize = 512 * 1024;
 
 #[derive(Debug)]
 pub struct ChError(pub String);
