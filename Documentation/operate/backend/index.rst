@@ -18,7 +18,10 @@ run against, at the scale of many nodes and many upatches, which
 validates the event structure and the workflows with a working backend.
 
 A target only sends its keepalive to the collector it is configured
-with, and nothing on the target depends on the backend. The backend does
+with, and nothing on the target depends on the backend unless its signed
+config names one of the backend's two services: the enrollment service,
+which a target asks once, and the tree service, which a target whose
+tree subscription names it asks at every tree sync. The backend does
 make it possible to test many nodes and to validate resource
 requirements. Start from it and adapt retention, access control, sizing
 and features for your deployment.

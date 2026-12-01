@@ -283,10 +283,56 @@ Check what the node is told, as the node asks it:
        https://10.0.0.5:8444/v1/tree
    {"schema":"shirudo.tree.assignment/1","status":"assigned","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
 
-To assign every node of a group another tree, put the group again with
-that ``tree_id``. To point a tree at another tag or digest, put the tree
+To point a tree at another tag or digest, put the tree
 again. ``GET`` reads a record back, ``GET`` without a name lists
 the tenant's records 256 at a time, and ``DELETE`` removes one.
+
+Point a target at the service
+-----------------------------
+
+A target asks the service when the ``upatch-tree.conf`` of its signed
+config image names it (:doc:`/reference/configuration`):
+
+.. code-block:: text
+
+   endpoint = shirudo://10.0.0.5:8444
+   ca_file = /etc/shirudo/tree-ca.pem
+
+Put the certificate authority of the service's certificate in the config
+source directory as ``etc/shirudo/tree-ca.pem``, so that it is part of
+the signed image. One image then serves every group: which tree a target
+follows is the service's answer, asked at every run of
+``shirudo-bpm-tree-sync.timer``. A target the service assigns no tree
+syncs nothing and reports that. A target that cannot reach the service
+fails its sync and keeps what it has loaded.
+
+Move a group to another tree
+----------------------------
+
+A target leaves the tree it follows for another one only when the other
+tree's publication accepts it, which the operator's key signs. The
+service's answer alone moves no target that already follows a tree.
+
+#. Publish to the other tree with the first tree named:
+
+   .. code-block:: console
+
+      $ shirudo bpm tree append <package> oci://registry.example.com/shirudo/fleet-canary \
+          --tree-id fleet-canary --accept-from fleet-base --keys-dir <dir>
+
+   Every later generation of ``fleet-canary`` carries the list. For the
+   way back, publish to ``fleet-base`` with ``--accept-from
+   fleet-canary``.
+#. Load the other tree into the backend with ``tree-ingest``.
+#. Put the group again with the other ``tree_id``.
+
+At its next sync each target of the group unloads what ``fleet-base``
+loaded, measures the leave and applies ``fleet-canary`` from its first
+operation (:doc:`/reference/formats/upatch-tree`, "Leaving a tree"). A
+target whose new tree does not accept its tree fails its sync with
+``leave_check`` and stays as it was;
+``shirudo.tree_assignments`` shows it with a ``reported_tree_id`` that
+differs from its ``tree_id``.
 
 Find the nodes that are not on their tree
 -----------------------------------------
@@ -385,7 +431,10 @@ Limits
 - Whoever can call the operator API for a tenant decides which tree
   each of its nodes is told to follow, and can leave a node without
   one. The service cannot make a node accept a tree that is not signed
-  as :doc:`/reference/formats/upatch-tree` requires.
+  as :doc:`/reference/formats/upatch-tree` requires, and cannot move a
+  node that follows a tree to one whose publication does not accept
+  that tree. A node that follows no tree yet takes whichever signed
+  tree the service names.
 - The service does not ask the registry whether a tree it stores is
   there, or whether its reference resolves.
 - The limit counts by source address. Nodes behind one address share

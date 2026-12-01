@@ -422,6 +422,25 @@ publication:
    Figure 2. One target going through a tree publication. Skipped
    operations stay skipped.
 
+Let a tree service name the tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With many groups of targets, one config image per tree is a lot of
+images. A tree service of the backend
+(:doc:`/operate/backend/tree-server`) says which tree each target
+follows instead. In the config source directory, name the service and
+its certificate authority in ``etc/shirudo/bpm/upatch-tree.conf``:
+
+.. code-block:: text
+
+   endpoint = shirudo://<service-host>:<port>
+   ca_file = /etc/shirudo/tree-ca.pem
+
+and place the authority's PEM file at ``etc/shirudo/tree-ca.pem``. The
+file takes no ``reference`` and no ``tree_id``: the service names both.
+The target then asks the service at every sync and fetches the tree it
+is told from the registry, with the checks of a tree the config names.
+
 Move a target to another tree
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -439,6 +458,11 @@ A target follows one tree at a time. To move it, activate a config whose
    first operation.
 #. Check ``shirudo status --json``: ``upatch_tree.tree_id`` names the
    new tree and ``upatch_tree.leaving`` is ``null``.
+
+With a tree service, bind the target's group to the other tree in the
+service instead, after you published to the other tree with
+``--accept-from <the-tree-it-leaves>``: a service's answer moves a
+target only to a tree that accepts the one it follows.
 
 A upatch both trees carry is unloaded and then loaded again, so the
 target runs without it for the length of one sync. The target does not

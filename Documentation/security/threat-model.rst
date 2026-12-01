@@ -40,11 +40,11 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R27
+   * - R1 to R29
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
-   * - D1 to D10
+   * - D1 to D13
      - Deferred mitigations that are in scope.
 
 Each threat is explained in prose and then summarized in a fact box.
@@ -1277,6 +1277,14 @@ certificate in the signed config image. A package installed from a
 repository must match the digests in that index, and the loader in it
 is a signed upatch the kernel verifies at load (T1).
 
+Which tree a target follows comes from its signed config image, or from
+a tree service the image names. The service's answer is a tree ID, a
+repository and a reference, and is not signed. The target fetches and
+verifies that tree as it does one the config names, holds the
+publication to the tree ID, and leaves a tree it already follows only
+for one whose signed publication accepts it, so the service chooses
+among what the operator signed and no more (R28, R29).
+
 ``shirudo bpm tree sync`` fetches a signed tree publication and verifies
 it against the active config's non-revoked BPF signer set. Every
 member must also be present in the sealed ``.bpf`` keyring. A publication
@@ -1322,7 +1330,7 @@ environment of the bpm units selects parts of the transport (U3).
 :Counters: none
 :Tests: ``t7005``, ``t7008``, ``t7101``, ``t7102``, ``t7103``, ``t7104``,
    ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t7117``,
-   ``t7118``, ``t8005``
+   ``t7118``, ``t7119``, ``t8005``
 :Proofs: ``bpm-tar-header``, ``bpm-tar-octal``, ``bpm-archive-path``,
    ``bpm-oci-challenge``, ``bpm-oci-token``, ``bpm-oci-header``,
    ``bpm-oci-descriptor``, ``bpm-semver-model``, ``Shirudo.SemVer``,
@@ -1332,9 +1340,9 @@ environment of the bpm units selects parts of the transport (U3).
    ``bpm-tree-sync-pending``, ``bpm-tree-recovery-model``,
    ``bpm-tree-leave-model``,
    ``bpm-tree-state-pending``, ``bpm-tree-state-replay``,
-   ``bpm-tree-reader``, ``json-string``,
+   ``bpm-tree-reader``, ``tree-service-replies``, ``json-string``,
    ``json-limits``
-:Residual: R8, R9, U3, U15
+:Residual: R8, R9, R28, R29, U3, U15
 
 T8 Quantum and cryptanalytic attacks on the trust anchor
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2196,6 +2204,56 @@ R27 Self-enrollment takes input from the network with seal authority
    makes the target enroll again. Detection: ``shirudo.nodes`` and
    ``shirudo.enrollment_records`` in the backend.
 
+R28 A tree service is trusted with the choice of a tree
+   A target whose tree subscription names a tree service asks it which
+   tree to follow. Whoever controls the service, its ClickHouse user,
+   the key of the issuer whose tokens it takes or a token of a tenant
+   decides what each of the tenant's targets is told. What the service
+   cannot do is make a target load anything unsigned: the tree it names
+   is fetched from the registry and verified against the config's signer
+   set as any tree is, the tree ID it names is held against the
+   publication, and a target that follows a tree leaves it only for a
+   tree whose signed publication lists that tree in ``accepts``. Within
+   that, the service decides. A target that follows
+   no tree yet takes whichever signed tree it names, an old or an empty
+   one included. Between trees that accept each other it can move a
+   target back and forth, and each move unloads what the left tree
+   loaded and adds records to the eventlog (U6). It can answer
+   ``unassigned`` or not at all, and the target then stops following
+   its tree, as with a registry that withholds (R8). It names the
+   registry the target fetches the tree from, so a target presents the
+   registry credentials of ``/etc/shirudo/bpm/environment`` to a host of
+   the service's choosing; credentials given for one host in an auth
+   file go to that host alone. A target's query is not authenticated,
+   so whoever reaches the service and knows the name of an attestation
+   key learns which tree that target follows. A key is bound in one
+   tenant at a time, and nothing ties a key to the tenant whose target
+   holds it: a tenant can bind a key of another tenant's target first,
+   which stops that target's sync on a tree its signer set did not
+   sign, and no more. The tokens are signed with Ed25519 or ECDSA, not
+   ML-DSA, and are valid for at most the lifetime the service's policy
+   allows. Detection: ``shirudo.tree_assignments`` holds each target's
+   assigned tree beside the one its keepalive reports,
+   ``shirudo.tree_changes`` who changed what, and a target's evidence
+   carries a ``tree_leave`` event for every tree it left. Mitigation:
+   D13.
+
+R29 Tree sync takes an answer from the network with runtime authority
+   ``bpm tree sync`` runs from the runtime image, so it holds the task
+   mark while it reads a tree service's answer, as it does while it
+   reads a registry. What it reads is one document of at most 4 KiB,
+   through ``json_parse()`` and a parser with a fuzz target and a proof
+   (``tree-service-replies``), which takes a tree ID, an ``oci://``
+   repository and a reference of plain bytes and nothing else. TLS to
+   the service, under the authority ``ca_file`` of ``upatch-tree.conf``
+   names, keeps another party from answering in its place. With a
+   config image active the authority is read from the image's verified
+   root (``t7119``), not through a path, which root can mount over. The
+   sync writes
+   nothing of the answer to the target's state: the tree ID a target
+   records is the one of the signed publication. Detection: the
+   ``assignment_`` phases of a failed sync in the journal.
+
 Threats to resolve
 ------------------
 
@@ -2444,6 +2502,19 @@ D11 Propagation changes through the new mount API
    both interfaces when testing a kernel with that hook. See the
    `propagation review on PR 213
    <https://github.com/shirudo-dev/shirudo/pull/213#issuecomment-7111496290>`__.
+
+D12 Leave a tree without a gap
+   A target that leaves a tree unloads what that tree loaded and loads
+   the new tree's set, so a upatch both trees carry is gone for the
+   length of one sync (R1). Walk the new tree before the leave and
+   spare what it would load again.
+
+D13 Tie a tree service's bindings to enrollment
+   Record with a key's enrollment which tenant it belongs to, and let
+   the tree service bind a key for that tenant alone (R28). Take
+   ML-DSA signatures on operator tokens once the token format has them.
+   Let a target that cannot reach the service go on with the
+   assignment it last had.
 
 Out of scope
 ------------
