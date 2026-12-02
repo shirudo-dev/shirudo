@@ -1,0 +1,410 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t9118 -- a upatch goes from the catalog of the upatch service through
+# two trees the service publishes, as "Run the upatch service" of the
+# backend pages has it. The upatch service and the tree service of
+# tools/backend/enroll-server run on the host, with the keys of a
+# stand-in issuer, the upatch service with the operator key for its
+# tenant, and the node activates config-assign, whose tree subscription
+# names the tree service. Neither service takes a token made for the
+# other. put-shields pushes a upatch and puts it into the catalog. The
+# service creates a tree without operations and tells the tree service
+# where it is; the node, bound to a group on that tree, joins it and
+# loads nothing. The upatch added through the service is loaded at the
+# node's next sync, and added again it publishes nothing. A second tree
+# that accepts the first gets the upatch too; moved to it with the tree
+# service, the node leaves the first tree, measured, and loads the
+# upatch from the second, and unloads it once the service deletes it
+# there. The node's evidence then verifies offline, the backend holds
+# each change of the service with who made it and loads the service's
+# tree, a version a tree holds stays in the catalog, a tree appended to
+# by hand takes no further change, and a tree forgotten and created
+# again is the tree it was.
+#
+# end2end/host.sh runs it on the host last, against a fresh edge node of
+# its own and an empty registry.
+
+cd "$(dirname "$0")/.."
+. ./test-lib.sh
+
+REPO=$(cd .. && pwd)
+E2E=${E2E:-$REPO/build/test-vm/end2end}
+FIX=$PWD/fixtures/pipeline
+S=$REPO/shirudo
+STACK_NAME=${STACK_NAME:-shirudo-end2end}
+REGISTRY=${REGISTRY:-127.0.0.1:15443}
+RUNTIME=/usr/local/bin/shirudo-runtime
+TREES=${END2END_TREE_SERVER-}
+UPATCH_SERVER=${END2END_UPATCH_SERVER-}
+TOKEN=${TREES%/*}/tree-server-token
+FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
+PORT=15447
+ADMIN=15448
+UPATCH_PORT=15449
+CLICKHOUSE_URL=http://${BACKEND_CLICKHOUSE:-127.0.0.1:18125}
+STATE=/var/lib/shirudo/bpm/upatch-tree
+UNIT=shirudo-bpm-tree-sync.service
+PIN=/run/shirudo/bpffs/upatches/xfs-fix
+NAMESPACE=oci://$REGISTRY/upatches
+OBSERVE=$NAMESPACE/trees/qa-observe
+ENFORCE=$NAMESPACE/trees/qa-enforce
+CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
+export CLICKHOUSE_CLIENT
+
+[ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
+	test_skip_all "end2end/host.sh runs it last, with a keepalive backend"
+BACKEND=$END2END_BACKEND
+KEYS=$END2END_KEYS
+[ -n "$TREES" ] && [ -x "$TREES" ] && [ -x "$TOKEN" ] ||
+	test_skip_all "no tree service: END2END_TREE_SERVER names none"
+[ -n "$UPATCH_SERVER" ] && [ -x "$UPATCH_SERVER" ] ||
+	test_skip_all "no upatch service: END2END_UPATCH_SERVER names none"
+[ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
+	test_skip_all "the bundle holds no TLS identity for the services"
+command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
+command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
+command -v curl >/dev/null 2>&1 || test_skip_all "no curl"
+[ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
+. ./vm/stack-lib.sh
+. ./end2end/node-lib.sh
+. ./end2end/pipeline-lib.sh
+node_wait edge 0 || test_skip_all "the fresh edge node is not up"
+# The name comes from the builder of the node's vTPM, never from the node.
+AK=$(node_builder_name edge ak)
+W=$(mktemp -d)
+
+cleanup() {
+	service_stop "$W/upatch.pid"
+	service_stop "$W/trees.pid"
+	rm -rf "$W"
+}
+trap cleanup EXIT
+
+trees_start() {
+	"$TREES" --listen="127.0.0.1:$PORT" --admin-listen="127.0.0.1:$ADMIN" \
+		--cert="$FIXTURES/enroll-server.pem" \
+		--key="$FIXTURES/enroll-server.key" --policy="$W/trees-policy.json" \
+		--clickhouse="$CLICKHOUSE_URL" >>"$W/trees.log" 2>&1 &
+	service_started "$W/trees.pid" "$PORT" "$ADMIN"
+}
+
+# The upatch service signs with the operator key, by running the
+# checkout's shirudo, which reaches the registry under the run's CA.
+upatch_start() {
+	SHIRUDO="$S" SHIRUDO_BUILD="$REPO/tools/shirudo-build/shirudo-build" \
+		"$UPATCH_SERVER" --listen="127.0.0.1:$UPATCH_PORT" \
+		--cert="$FIXTURES/enroll-server.pem" \
+		--key="$FIXTURES/enroll-server.key" --policy="$W/upatch-policy.json" \
+		--clickhouse="$CLICKHOUSE_URL" --registry-ca="$E2E/ca.pem" \
+		>>"$W/upatch.log" 2>&1 &
+	service_started "$W/upatch.pid" "$UPATCH_PORT"
+}
+
+# Mint the token $W/$1.token of the stand-in issuer for the tenant acme
+# and the audience $2. A later case reads it from the file.
+token() {
+	"$TOKEN" mint --key="$W/issuer.pem" --kid=end2end \
+		--issuer=end2end-issuer --audience="$2" \
+		--tenant=acme --operator=ci --ttl=900 >"$W/$1.token"
+}
+
+# One call of an operator API: on the port $1, with the token $2, or
+# none, the method $3, the path $4 and the body $5, or none. Prints the
+# status; the reply is in $W/reply.
+call() {
+	curl -s -o "$W/reply" -w "%{http_code}" \
+		--cacert "$FIXTURES/enroll-ca.pem" --tlsv1.3 \
+		--curves X25519MLKEM768 -X "$3" \
+		${2:+-H "Authorization: Bearer $(cat "$W/$2.token")"} \
+		${5:+-d "$5"} "https://127.0.0.1:$1$4"
+}
+
+# A call of the upatch service, and one of the tree service, each
+# under its own token.
+upatch() {
+	call "$UPATCH_PORT" upatch "$@"
+}
+
+trees() {
+	call "$ADMIN" trees "$@"
+}
+
+# The member $1 of the JSON document in $W/reply.
+reply() {
+	python3 -c '
+import json, sys
+value = json.load(open(sys.argv[1]))[sys.argv[2]]
+print(value if isinstance(value, (str, int)) else json.dumps(value, separators=(",", ":")))' \
+		"$W/reply" "$1"
+}
+
+# Sync the node as its timer does, with what the run logged in
+# $W/sync.log. The start limit of the unit is for a timer, not for a
+# test that starts it every second.
+sync_run() {
+	on edge "systemctl reset-failed $UNIT 2>/dev/null
+		systemctl start $UNIT; status=\$?
+		journalctl --sync
+		journalctl -b -u $UNIT --cursor-file=/run/t9118.cursor \
+			-o cat --no-pager
+		exit \$status" >"$W/sync.log" 2>&1
+}
+
+# A sync that has to pass says why it did not.
+sync_ok() {
+	sync_run || {
+		cat "$W/sync.log" >&2
+		return 1
+	}
+}
+
+state_field() {
+	on edge "cat $STATE/state.json" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
+
+loaded() {
+	on edge "$RUNTIME status --json" | python3 -c '
+import json, sys
+print(" ".join(u["name"] for u in json.load(sys.stdin)["upatches_loaded"]))'
+}
+
+# The manifest digest the registry holds for the tree at $1.
+held() {
+	"$S" bpm tree show "$1" --cert "$KEYS/cert.der" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["manifest_digest"])'
+}
+
+test_expect_success 'the backend starts empty and the registry holds no tree' '
+	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
+	ch "DROP DATABASE IF EXISTS otel SYNC" &&
+	stack_backend_schema "$BACKEND" &&
+	test "$(ch "SELECT count() FROM shirudo.shield_catalog")" = 0 &&
+	test "$(manifest_status upatches/trees/qa-observe/manifests/stable)" = 404
+'
+
+test_expect_success 'the node activates the config that names the tree service' '
+	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign" &&
+	on edge "cat /run/shirudo/config/etc/shirudo/bpm/upatch-tree.conf" \
+		>"$W/subscription" &&
+	grep -qx "endpoint = shirudo://10.0.2.2:$PORT" "$W/subscription" &&
+	node_reach edge &&
+	on edge "test ! -e $STATE/state.json"
+'
+
+test_expect_success 'each service takes the tokens made for it and no other' '
+	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
+	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
+	cat >"$W/trees-policy.json" <<-EOF &&
+	{"tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
+	            "keys_file": "$W/keys.json"}}
+	EOF
+	cat >"$W/upatch-policy.json" <<-EOF &&
+	{"tokens": {"issuer": "end2end-issuer", "audience": "upatch-server",
+	            "keys_file": "$W/keys.json"},
+	 "registry": "$REGISTRY",
+	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"}}}
+	EOF
+	trees_start && upatch_start &&
+	token trees tree-server && token upatch upatch-server &&
+	test "$(call "$UPATCH_PORT" "" GET /v1/upatches)" = 401 &&
+	test "$(call "$UPATCH_PORT" trees GET /v1/upatches)" = 401 &&
+	test "$(call "$ADMIN" upatch GET /v1/trees)" = 401 &&
+	test "$(upatch GET /v1/upatches)" = 200 &&
+	test "$(reply upatches)" = "[]" &&
+	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(reply publications)" = "[]"
+'
+
+test_expect_success 'put-shields pushes the upatch and puts it into the catalog' '
+	mkdir -p "$W/pkg" &&
+	cp -R "$FIX/xfs-fix" "$W/pkg/xfs-fix" &&
+	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
+		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
+		"$REPO/tools/put-shields" --version 1.0.0 --keys-dir "$KEYS" \
+		--new-index --service "https://127.0.0.1:$UPATCH_PORT" \
+		"$NAMESPACE" "$W/pkg/xfs-fix/Beefile" >"$W/append" 2>"$W/put.err" ||
+		{ cat "$W/put.err" >&2; false; } &&
+	grep -qx "put-shields: put xfs-fix in the catalog of https://127.0.0.1:$UPATCH_PORT" \
+		"$W/put.err" &&
+	read -r _shirudo _bpm _tree _append reference _option digest _rest \
+		<"$W/append" &&
+	test "$reference" = "$NAMESPACE/xfs-fix:1.0.0" &&
+	test "$(upatch GET /v1/upatches/xfs-fix)" = 200 &&
+	test "$(reply reference)" = "$reference" &&
+	test "$(reply manifest_digest)" = "$digest" &&
+	test "$(reply fixes)" = "[\"EXAMPLE-0101\"]" &&
+	test "$(reply selector)" = "{\"labels\":{\"role\":[\"edge\"]}}"
+'
+
+test_expect_success 'the service creates a tree without operations and records where it is' '
+	test "$(upatch PUT /v1/publications/qa-observe \
+		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(reply endpoint)" = "$OBSERVE" &&
+	test "$(reply generation) $(reply head_seq) $(reply upatches)" = "1 0 []" &&
+	held "$OBSERVE" >"$W/observe-1" &&
+	test "$(reply manifest_digest)" = "$(cat "$W/observe-1")" &&
+	test "$(trees GET /v1/trees/qa-observe)" = 200 &&
+	test "$(reply endpoint) $(reply reference)" = "$OBSERVE stable"
+'
+
+test_expect_success 'bound to a group on the empty tree, the node joins it and loads nothing' '
+	test "$(trees PUT /v1/groups/qa \
+		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"qa-observe\"}")" = 200 &&
+	test "$(trees PUT "/v1/nodes/$AK" \
+		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"qa\"}")" = 200 &&
+	sync_ok &&
+	test "$(state_field tree_id)" = qa-observe &&
+	test "$(state_field generation) $(state_field last_seq)" = "1 0" &&
+	test -z "$(loaded)" &&
+	on edge "test ! -e $PIN"
+'
+
+test_expect_success 'the upatch the service adds is loaded at the next sync' '
+	test "$(upatch PUT /v1/publications/qa-observe/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 200 &&
+	test "$(reply op) $(reply seq) $(reply generation) $(reply version)" = \
+		"add 1 2 1.0.0" &&
+	held "$OBSERVE" >"$W/observe-2" &&
+	test "$(reply manifest_digest)" = "$(cat "$W/observe-2")" &&
+	! cmp -s "$W/observe-1" "$W/observe-2" &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 1 &&
+	test "$(loaded)" = xfs-fix &&
+	on edge "test -d $PIN"
+'
+
+test_expect_success 'the upatch added again, and the tree created again, publish nothing' '
+	test "$(upatch PUT /v1/publications/qa-observe/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.append/1\",\"version\":\"1.0.0\"}")" = 200 &&
+	test "$(reply op) $(reply seq) $(reply generation)" = "add 1 2" &&
+	test "$(upatch PUT /v1/publications/qa-observe \
+		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(reply generation) $(reply head_seq)" = "2 1" &&
+	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
+	test "$(upatch PUT /v1/publications/qa-observe \
+		"{\"schema\":\"shirudo.upatch.publication/1\",\"accepts\":[\"qa-enforce\"]}")" = 409
+'
+
+test_expect_success 'a second tree accepts the first and carries the upatch' '
+	test "$(upatch PUT /v1/publications/qa-enforce \
+		"{\"schema\":\"shirudo.upatch.publication/1\",\"accepts\":[\"qa-observe\"]}")" = 200 &&
+	test "$(reply endpoint) $(reply accepts)" = "$ENFORCE [\"qa-observe\"]" &&
+	test "$(upatch PUT /v1/publications/qa-enforce/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 200 &&
+	test "$(reply seq) $(reply generation)" = "1 2" &&
+	test "$(upatch GET /v1/publications)" = 200 &&
+	python3 -c "
+import json, sys
+trees = [t[\"tree_id\"] for t in json.load(open(sys.argv[1]))[\"publications\"]]
+assert trees == [\"qa-enforce\", \"qa-observe\"], trees" "$W/reply"
+'
+
+test_expect_success 'moved to the second tree, the node leaves the first and loads from the second' '
+	test "$(trees PUT /v1/groups/qa \
+		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"qa-enforce\"}")" = 200 &&
+	on edge "wc -l </var/lib/shirudo/eventlog" >"$W/before" &&
+	sync_ok &&
+	test "$(state_field tree_id)" = qa-enforce &&
+	test "$(state_field last_seq)" = 1 &&
+	test "$(loaded)" = xfs-fix &&
+	on edge "tail -n +$(($(cat "$W/before") + 1)) /var/lib/shirudo/eventlog" |
+		python3 -c "
+import json, sys
+kinds = []
+for line in sys.stdin:
+    r = json.loads(line)
+    kinds.append(r[\"type\"] + \":\" + r.get(\"reason\", r.get(\"leave\", {}).get(\"tree_id\", \"\")))
+print(\" \".join(kinds))" >"$W/kinds" &&
+	grep -qx "upatch_unload:tree_leave tree_leave:qa-observe upatch_load: tree_op:" \
+		"$W/kinds" ||
+		{ cat "$W/kinds" >&2; false; }
+'
+
+test_expect_success 'the upatch the service deletes is unloaded at the next sync' '
+	test "$(upatch DELETE /v1/publications/qa-enforce/upatches/xfs-fix)" = 200 &&
+	test "$(reply op) $(reply seq) $(reply generation) $(reply version)" = \
+		"delete 2 3 1.0.0" &&
+	test "$(upatch DELETE /v1/publications/qa-enforce/upatches/xfs-fix)" = 404 &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 2 &&
+	test -z "$(loaded)" &&
+	on edge "test ! -e $PIN" &&
+	test "$(upatch GET /v1/publications/qa-enforce)" = 200 &&
+	test "$(reply generation) $(reply head_seq) $(reply upatches)" = "3 2 []"
+'
+
+test_expect_success 'the evidence after the rollout verifies offline' '
+	nonce=$(openssl rand -hex 16) &&
+	on edge "$RUNTIME attest --nonce=$nonce" >"$W/evidence.json" &&
+	"$S" attest verify --evidence="$W/evidence.json" --nonce="$nonce" \
+		--ak-name="$AK" --allow-runtime-events >"$W/verify.out" ||
+		{ cat "$W/verify.out" >&2; false; } &&
+	grep -qx "verdict: ok" "$W/verify.out" &&
+	grep -q "tree qa-observe at seq 1" "$W/verify.out"
+'
+
+test_expect_success 'the backend holds each change with who made it, and loads the tree' '
+	test "$(ch "SELECT action, tree_id, upatch FROM shirudo.upatch_changes
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
+		ORDER BY tree_id, at FORMAT TSV" | tr "\t\n" " ;")" = \
+"catalog.put  xfs-fix;tree.create qa-enforce ;tree.create.done qa-enforce ;upatch.add qa-enforce xfs-fix;upatch.add.done qa-enforce xfs-fix;upatch.delete qa-enforce xfs-fix;upatch.delete.done qa-enforce xfs-fix;tree.create qa-observe ;tree.create.done qa-observe ;upatch.add qa-observe xfs-fix;upatch.add.done qa-observe xfs-fix;" &&
+	test "$(ch "SELECT tree_id, endpoint, put_by FROM shirudo.trees FINAL
+		WHERE tenant = '\''acme'\'' AND removed = 0 ORDER BY tree_id FORMAT TSV" |
+		tr "\t\n" " ;")" = "qa-enforce $ENFORCE ci;qa-observe $OBSERVE ci;" &&
+	TREE=$ENFORCE &&
+	tree_ingest &&
+	test "$(ch "SELECT seq, op, id FROM shirudo.tree_ops FINAL
+		WHERE tree_id = '\''qa-enforce'\'' ORDER BY seq FORMAT TSV" |
+		tr "\t\n" " ;")" = "1 add xfs-fix;2 delete xfs-fix;"
+'
+
+test_expect_success 'a version a tree holds stays in the catalog' '
+	test "$(upatch DELETE "/v1/upatches/xfs-fix?version=1.0.0")" = 409 &&
+	grep -qx "in a tree" "$W/reply" &&
+	test "$(upatch GET /v1/upatches/xfs-fix)" = 200
+'
+
+test_expect_success 'a tree appended to by hand takes no further change' '
+	held "$ENFORCE" >"$W/enforce-3" &&
+	read -r _shirudo _bpm _tree _append reference _option digest _rest \
+		<"$W/append" &&
+	"$S" bpm tree append "$reference" --package-digest "$digest" \
+		"$ENFORCE" --keys-dir "$KEYS" --tree-id qa-enforce >&2 &&
+	held "$ENFORCE" >"$W/enforce-4" &&
+	! cmp -s "$W/enforce-3" "$W/enforce-4" &&
+	test "$(upatch PUT /v1/publications/qa-enforce/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 409 &&
+	grep -qx "the tree was changed outside the service" "$W/reply" &&
+	test "$(held "$ENFORCE")" = "$(cat "$W/enforce-4")" &&
+	test "$(upatch GET /v1/publications/qa-enforce)" = 200 &&
+	test "$(reply manifest_digest)" = "$(cat "$W/enforce-3")"
+'
+
+test_expect_success 'a tree forgotten and created again is the tree it was' '
+	test "$(upatch DELETE /v1/publications/qa-enforce)" = 409 &&
+	grep -qx "in use" "$W/reply" &&
+	test "$(upatch DELETE /v1/publications/qa-observe)" = 200 &&
+	test "$(trees GET /v1/trees/qa-observe)" = 404 &&
+	test "$(upatch GET /v1/publications/qa-observe)" = 404 &&
+	test "$(upatch PUT /v1/publications/qa-observe \
+		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(reply generation) $(reply head_seq)" = "2 1" &&
+	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
+	test "$(trees GET /v1/trees/qa-observe)" = 200
+'
+
+test_expect_success 'neither service logged a token, and no command of the service failed' '
+	for t in trees upatch; do
+		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" "$W/upatch.log" ||
+			exit 1
+	done &&
+	grep -q "changed" "$W/upatch.log" &&
+	! grep -q "the command failed" "$W/upatch.log"
+'
+
+test_done

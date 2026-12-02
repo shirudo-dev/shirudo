@@ -19,8 +19,8 @@
 # group holds is assigned nothing and keeps what its tree loaded. With the
 # service down the node keeps what it has loaded.
 #
-# end2end/host.sh runs it on the host last, against a fresh edge node of
-# its own and an empty registry.
+# end2end/host.sh runs it on the host after t9116, against a fresh edge
+# node of its own and an empty registry.
 
 cd "$(dirname "$0")/.."
 . ./test-lib.sh
@@ -47,7 +47,7 @@ CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-clie
 export CLICKHOUSE_CLIENT
 
 [ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
-	test_skip_all "end2end/host.sh runs it last, with a keepalive backend"
+	test_skip_all "end2end/host.sh runs it after t9116, with a keepalive backend"
 BACKEND=$END2END_BACKEND
 KEYS=$END2END_KEYS
 [ -n "$SERVER" ] && [ -x "$SERVER" ] && [ -x "$TOKEN" ] ||

@@ -53,10 +53,12 @@ Before you begin
   operator VM. Also cargo with the toolchain
   ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
   C compiler, with which ``host.sh`` builds the enrollment service that
-  ``t9116`` starts and the tree service that ``t9117`` starts;
+  ``t9116`` starts, the tree service that ``t9117`` starts and the
+  upatch service that ``t9118`` starts beside it;
   ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
-  built in their place, with ``tree-server`` and ``tree-server-token``
-  beside it, or ``END2END_TREE_SERVER=<binary>`` elsewhere.
+  built in their place, with ``tree-server``, ``tree-server-token`` and
+  ``upatch-server`` beside it, or ``END2END_TREE_SERVER=<binary>`` and
+  ``END2END_UPATCH_SERVER=<binary>`` elsewhere.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -335,10 +337,10 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9117`` carry target numbers but run on the host:
+``t9109`` to ``t9118`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
 ``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115``,
-``t9116`` and then ``t9117``, against other nodes (see
+``t9116``, ``t9117`` and then ``t9118``, against other nodes (see
 :ref:`testing-two-nodes`), and node A's runner leaves them out.
 
 Run the tests
@@ -1083,7 +1085,9 @@ shows the run in order.
          x86-64 only, the registry starts again empty, a fifth fresh edge
          node boots and t9115 runs on the host; a sixth boots and t9116
          runs on the host, the registry starts again empty, a seventh
-         boots and t9117 runs on the host, then teardown.
+         boots and t9117 runs on the host, the registry starts again
+         empty, an eighth boots and t9118 runs on the host, then
+         teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1135,8 +1139,12 @@ shows the run in order.
    (:ref:`testing-enroll`).
 #. The registry starts again without a volume and a seventh fresh edge
    node boots alone; ``t9117`` runs on the host against it, with the
-   tree service started on the host (:ref:`testing-tree-service`). Then
-   the nodes and the containers stop.
+   tree service started on the host (:ref:`testing-tree-service`).
+#. The registry starts again without a volume and an eighth fresh edge
+   node boots alone; ``t9118`` runs on the host against it, with the
+   upatch service and the tree service started on the host
+   (:ref:`testing-upatch-service`). Then the nodes and the containers
+   stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
 dependencies of the operator package added, which the runner prepares
@@ -1151,7 +1159,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9117``, which
+keepalive backend's example tree and for ``t9109`` to ``t9118``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1196,10 +1204,11 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9117`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9118`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
-:ref:`testing-sandbox`, :ref:`testing-tls` and :ref:`testing-enroll`.
+:ref:`testing-sandbox`, :ref:`testing-tls`, :ref:`testing-enroll`,
+:ref:`testing-tree-service` and :ref:`testing-upatch-service`.
 ``host.sh`` writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
@@ -1273,7 +1282,7 @@ config image, as ``t9105`` configures node A:
        names the tree service ``t9117`` starts on the host,
        ``shirudo://10.0.2.2:15447``, with the authority of that
        service's certificate inside the image. The seventh fresh edge
-       node activates it in ``t9117``.
+       node activates it in ``t9117`` and the eighth in ``t9118``.
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1807,6 +1816,76 @@ It does not cover a token outside its lifetime, the delete of a tree,
 a list longer than one answer or a ClickHouse that is down, which the
 crate's tests run without a node, a leave that stops midway, which
 ``bpm-tree-leave-model`` proves, or a service behind a path prefix.
+
+.. _testing-upatch-service:
+
+A upatch rolled through two trees by the upatch service
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9118`` has the upatch service publish two trees and carry a upatch
+through them, as :doc:`/operate/backend/upatch-server` describes, with
+a node that follows what the service publishes. Like ``t9117`` it needs
+a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it an eighth fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9118.log``.
+
+The upatch service is a third program of the crate
+:src:`tools/backend/enroll-server`, which ``host.sh`` builds or finds
+beside the enrollment service. The test starts it on
+``127.0.0.1:15449`` and the tree service as ``t9117`` does, both with
+the TLS identity of the enrollment service. Its policy names the
+registry of the run, the namespace ``upatches`` and the host's operator
+key for the tenant ``acme``, and the service runs the checkout's
+``shirudo`` with the registry's authority. ``tree-server-token`` mints
+a token for each service, of one issuer and two audiences. The node
+activates ``config-assign`` and syncs through
+``shirudo-bpm-tree-sync.service``. The test:
+
+#. calls each service without a token and with the token of the other:
+   each is status 401;
+#. pushes ``xfs-fix`` with ``tools/put-shields --service`` and reads the
+   upatch back from the catalog, with the reference and the digest the
+   push printed;
+#. creates the tree ``qa-observe``: the registry holds a first
+   generation without operations, and the tree service the tree's
+   record;
+#. binds a group to the tree and the node to the group with the tree
+   service: the node joins the tree at sequence number 0 and loads
+   nothing;
+#. adds the upatch to the tree: the node's next sync loads it;
+#. adds the upatch and creates the tree again: neither publishes, and
+   the tree created again with another list of accepted trees is status
+   409;
+#. creates ``qa-enforce``, which accepts ``qa-observe``, and adds the
+   upatch there;
+#. puts the group on ``qa-enforce`` with the tree service: the node
+   unloads the upatch with the reason ``tree_leave``, measures a
+   ``tree_leave`` of ``qa-observe`` and loads the upatch from
+   ``qa-enforce``;
+#. deletes the upatch from ``qa-enforce``: the node's next sync unloads
+   it;
+#. verifies the node's evidence on the host;
+#. reads the backend: ``shirudo.upatch_changes`` holds each change with
+   its two rows and the operator, ``shirudo.trees`` both trees as the
+   operator's, and ``tree-ingest`` loads the two operations of
+   ``qa-enforce``;
+#. is refused the delete of the upatch's version from the catalog while
+   ``qa-observe`` holds it, status 409;
+#. appends to ``qa-enforce`` by hand with the operator key: the service
+   then refuses to add the upatch there, status 409, and the registry
+   keeps what the hand published;
+#. is refused the forgetting of ``qa-enforce``, which the group is on,
+   forgets ``qa-observe``, whose record leaves the tree service, and
+   creates it again: it is the tree it was, at generation 2 with its
+   upatch, and nothing is published;
+#. checks that neither service logged a token and that no command of
+   the upatch service failed.
+
+It does not cover a publish that is killed or times out, a registry
+that is away, two tenants or a second change while one publishes, which
+the crate's tests run with a stand-in for ``shirudo``, or registry
+credentials.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

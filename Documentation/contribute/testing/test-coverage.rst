@@ -1209,8 +1209,8 @@ signed config image.
        asking no more, ``--force`` adding no record, and no credential
        in the service's log
    * - ``t9117-tree-service``
-     - A node whose tree a tree service names, run by ``host.sh`` last,
-       on a sixth fresh edge node: the sync that fails while the service
+     - A node whose tree a tree service names, run by ``host.sh`` on a
+       seventh fresh edge node: the sync that fails while the service
        is down, the operator API refusing a call without a token of its
        issuer, a node no group holds syncing nothing, the node joining
        its group's tree, a second tenant that can neither read nor take
@@ -1220,6 +1220,19 @@ signed config image.
        changes in the backend, the delete of a group refused while the
        node is in it, and the node taken out of its group syncing
        nothing and keeping its tree
+   * - ``t9118-upatch-service``
+     - A upatch rolled through two trees the upatch service publishes,
+       run by ``host.sh`` last, on a node of its own: each service
+       refuses the token of the other, ``put-shields --service`` puts a
+       pushed upatch into the catalog, a tree is created without
+       operations and recorded with the tree service, a node bound to
+       it joins at sequence number 0, loads the upatch once the service
+       adds it, leaves for a second tree that accepts the first and
+       unloads the upatch the service deletes there, its evidence
+       verifies offline, the backend holds each change and ingests the
+       tree, a version in a tree stays in the catalog, a tree appended
+       to by hand takes no change, and a tree forgotten and created
+       again is the tree it was
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

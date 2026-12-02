@@ -3,8 +3,9 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # .github/scripts/build-enroll-server.sh -- build the release programs of
-# the crate tools/backend/enroll-server for the end2end tier, which takes
-# them from target/release when END2END_ENROLL_SERVER names the first.
+# the crate tools/backend/enroll-server, the enrollment, tree and
+# upatch services, for the end2end tier, which takes them from
+# target/release when END2END_ENROLL_SERVER names the first.
 # The suite runs under sudo, where rustup's toolchain is not set up, so
 # CI builds them before it. The build is --locked: a dependency moves
 # only with Cargo.lock.
