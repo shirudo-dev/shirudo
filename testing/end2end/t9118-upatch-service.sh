@@ -23,7 +23,10 @@
 # each change of the service with who made it and loads the service's
 # tree, a version a tree holds stays in the catalog, a tree appended to
 # by hand takes no further change, and a tree forgotten and created
-# again is the tree it was.
+# again is the tree it was. Last the setup is taken apart in the order
+# the services allow: the node out of its group, which is then assigned
+# nothing, the group, and the records of both trees, which the registry
+# keeps.
 #
 # end2end/host.sh runs it on the host last, against a fresh edge node of
 # its own and an empty registry.
@@ -432,6 +435,43 @@ test_expect_success 'a tree forgotten and created again is the tree it was' '
 	test "$(reply generation) $(reply head_seq)" = "2 1" &&
 	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
 	test "$(trees GET /v1/trees/qa-observe)" = 200
+'
+
+test_expect_success 'a group with a node in it stays, and the node taken out of it is assigned nothing' '
+	test "$(trees DELETE /v1/groups/qa)" = 409 &&
+	test "$(trees DELETE "/v1/nodes/$AK")" = 200 &&
+	test "$(trees GET "/v1/nodes/$AK")" = 404 &&
+	sync_ok &&
+	grep -q "the tree service assigns this node no tree" "$W/sync.log" &&
+	test "$(state_field tree_id)" = qa-enforce &&
+	test "$(state_field last_seq)" = 2 &&
+	test -z "$(loaded)"
+'
+
+test_expect_success 'the group goes once no node is in it' '
+	test "$(trees DELETE /v1/groups/qa)" = 200 &&
+	test "$(trees GET /v1/groups/qa)" = 404 &&
+	test "$(trees GET /v1/groups)" = 200 &&
+	test "$(reply groups)" = "[]"
+'
+
+test_expect_success 'with no group on them, the trees are forgotten and the registry keeps them' '
+	test "$(upatch DELETE /v1/publications/qa-enforce)" = 200 &&
+	test "$(reply tree_id) $(reply endpoint)" = "qa-enforce $ENFORCE" &&
+	test "$(upatch DELETE /v1/publications/qa-observe)" = 200 &&
+	test "$(upatch DELETE /v1/publications/qa-observe)" = 404 &&
+	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(reply publications)" = "[]" &&
+	test "$(trees GET /v1/trees)" = 200 &&
+	test "$(reply trees)" = "[]" &&
+	test "$(held "$ENFORCE")" = "$(cat "$W/enforce-4")" &&
+	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
+	test "$(ch "SELECT action FROM shirudo.tree_changes
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = \
+"tree.put group.put node.put tree.put group.put tree.delete tree.put node.delete group.delete tree.delete tree.delete " &&
+	test "$(ch "SELECT count() FROM shirudo.trees FINAL
+		WHERE tenant = '\''acme'\'' AND removed = 0")" = 0
 '
 
 test_expect_success 'neither service logged a token, and no command of the service failed' '

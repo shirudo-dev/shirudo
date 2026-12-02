@@ -1885,6 +1885,15 @@ activates ``config-assign`` and syncs through
    forgets ``qa-observe``, whose record leaves the tree service, and
    creates it again: it is the tree it was, at generation 2 with its
    upatch, and nothing is published;
+#. is refused the delete of the group while the node is in it, status
+   409, and deletes the node's binding with the tree service: the next
+   sync says that no tree is assigned, and the node keeps the tree it
+   recorded;
+#. deletes the group, which no node is in now;
+#. forgets ``qa-enforce`` and ``qa-observe``, which no group is on now:
+   neither service lists a tree, the registry holds both publications
+   as they were, and ``shirudo.tree_changes`` has each put and each
+   delete in order, with the operator;
 #. checks that neither service logged a token and that no command of
    the upatch service failed.
 

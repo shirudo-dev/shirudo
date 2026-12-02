@@ -1232,8 +1232,10 @@ signed config image.
        unloads the upatch the service deletes there, its evidence
        verifies offline, the backend holds each change and ingests the
        tree, a version in a tree stays in the catalog, a tree appended
-       to by hand takes no change, and a tree forgotten and created
-       again is the tree it was
+       to by hand takes no change, a tree forgotten and created again
+       is the tree it was, and the setup is taken apart in order: the
+       node out of its group, the group, then the records of both
+       trees, which the registry keeps
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
