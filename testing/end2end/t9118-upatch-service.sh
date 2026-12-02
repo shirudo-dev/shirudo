@@ -9,12 +9,14 @@
 # stand-in issuer, the upatch service with the operator key for its
 # tenant, and the node activates config-assign, whose tree subscription
 # names the tree service. Neither service takes a token made for the
-# other. put-shields pushes a upatch and puts it into the catalog. The
-# service creates a tree without operations and tells the tree service
-# where it is; the node, bound to a group on that tree, joins it and
-# loads nothing. The upatch added through the service is loaded at the
-# node's next sync, and added again it publishes nothing. A second tree
-# that accepts the first gets the upatch too; moved to it with the tree
+# other. The operator builds a upatch, pushes it and puts it into the
+# catalog with a call of the service's API, from the reference and the
+# digest the push printed; put-shields puts a second one. The service
+# creates a tree without operations and tells the tree service where it
+# is; the node, bound to a group on that tree, joins it and loads
+# nothing. The upatch added through the service is loaded at the node's
+# next sync, and added again it publishes nothing. A second tree that
+# accepts the first gets the upatch too; moved to it with the tree
 # service, the node leaves the first tree, measured, and loads the
 # upatch from the second, and unloads it once the service deletes it
 # there. The node's evidence then verifies offline, the backend holds
@@ -220,25 +222,60 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	test "$(reply publications)" = "[]"
 '
 
-test_expect_success 'put-shields pushes the upatch and puts it into the catalog' '
+test_expect_success 'the operator builds a upatch and pushes it to the registry' '
 	mkdir -p "$W/pkg" &&
 	cp -R "$FIX/xfs-fix" "$W/pkg/xfs-fix" &&
-	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
-		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
-		"$REPO/tools/put-shields" --version 1.0.0 --keys-dir "$KEYS" \
-		--new-index --service "https://127.0.0.1:$UPATCH_PORT" \
-		"$NAMESPACE" "$W/pkg/xfs-fix/Beefile" >"$W/append" 2>"$W/put.err" ||
-		{ cat "$W/put.err" >&2; false; } &&
-	grep -qx "put-shields: put xfs-fix in the catalog of https://127.0.0.1:$UPATCH_PORT" \
-		"$W/put.err" &&
-	read -r _shirudo _bpm _tree _append reference _option digest _rest \
-		<"$W/append" &&
+	ln -s "$REPO/vendor" "$W/pkg/xfs-fix/vendor" &&
+	ln -s "$REPO/bpf" "$W/pkg/xfs-fix/bpf" &&
+	(cd "$W/pkg" && "$S" bpm build xfs-fix --version 1.0.0 \
+		--keys-dir "$KEYS") >&2 &&
+	"$S" bpm push "$W/pkg/xfs-fix-1.0.0.bee" "$NAMESPACE/xfs-fix" \
+		--keys-dir "$KEYS" --new-index >"$W/pushed" &&
+	read -r reference digest <"$W/pushed" &&
 	test "$reference" = "$NAMESPACE/xfs-fix:1.0.0" &&
+	test "$(manifest_status upatches/xfs-fix/manifests/1.0.0)" = 200
+'
+
+# What an operator sends for a upatch: where the push put the package,
+# the digest the push printed, and what the catalog is to say of it.
+test_expect_success 'the upatch goes into the catalog with a call of the API' '
+	read -r reference digest <"$W/pushed" &&
+	record="{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\",\"manifest_digest\":\"$digest\",\"fixes\":[\"EXAMPLE-0101\"],\"selector\":{\"labels\":{\"role\":[\"edge\"]}},\"description\":\"Bounds the extent count\"}" &&
+	test "$(upatch PUT /v1/upatches/xfs-fix "$record")" = 200 &&
+	test "$(reply id) $(reply package) $(reply version)" = "xfs-fix xfs-fix 1.0.0" &&
 	test "$(upatch GET /v1/upatches/xfs-fix)" = 200 &&
 	test "$(reply reference)" = "$reference" &&
 	test "$(reply manifest_digest)" = "$digest" &&
 	test "$(reply fixes)" = "[\"EXAMPLE-0101\"]" &&
-	test "$(reply selector)" = "{\"labels\":{\"role\":[\"edge\"]}}"
+	test "$(reply selector)" = "{\"labels\":{\"role\":[\"edge\"]}}" &&
+	test "$(reply description)" = "Bounds the extent count" &&
+	test "$(upatch GET "/v1/upatches/xfs-fix?version=1.0.0")" = 200 &&
+	test "$(upatch GET "/v1/upatches/xfs-fix?version=1.0.1")" = 404 &&
+	test "$(upatch PUT /v1/upatches/xfs-fix "$record")" = 200 &&
+	test "$(upatch PUT /v1/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"oci://$REGISTRY/other/xfs-fix:1.0.0\",\"manifest_digest\":\"$digest\"}")" = 403 &&
+	grep -qx "outside the tenant'"'"'s namespace" "$W/reply" &&
+	test "$(upatch PUT /v1/upatches/xfs-fix \
+		"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\"}")" = 400
+'
+
+test_expect_success 'put-shields puts a second upatch into the catalog' '
+	cp -R "$FIX/net-guard" "$W/pkg/net-guard" &&
+	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
+		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
+		"$REPO/tools/put-shields" --version 1.0.0 --keys-dir "$KEYS" \
+		--service "https://127.0.0.1:$UPATCH_PORT" \
+		"$NAMESPACE" "$W/pkg/net-guard/Beefile" >"$W/put.out" 2>"$W/put.err" ||
+		{ cat "$W/put.err" >&2; false; } &&
+	grep -qx "put-shields: put net-guard in the catalog of https://127.0.0.1:$UPATCH_PORT" \
+		"$W/put.err" &&
+	test "$(upatch GET /v1/upatches/net-guard)" = 200 &&
+	test "$(reply reference)" = "$NAMESPACE/net-guard:1.0.0" &&
+	test "$(upatch GET /v1/upatches)" = 200 &&
+	python3 -c "
+import json, sys
+upatches = [(u[\"id\"], u[\"version\"]) for u in json.load(open(sys.argv[1]))[\"upatches\"]]
+assert upatches == [(\"net-guard\", \"1.0.0\"), (\"xfs-fix\", \"1.0.0\")], upatches" "$W/reply"
 '
 
 test_expect_success 'the service creates a tree without operations and records where it is' '
@@ -352,7 +389,7 @@ test_expect_success 'the backend holds each change with who made it, and loads t
 	test "$(ch "SELECT action, tree_id, upatch FROM shirudo.upatch_changes
 		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
 		ORDER BY tree_id, at FORMAT TSV" | tr "\t\n" " ;")" = \
-"catalog.put  xfs-fix;tree.create qa-enforce ;tree.create.done qa-enforce ;upatch.add qa-enforce xfs-fix;upatch.add.done qa-enforce xfs-fix;upatch.delete qa-enforce xfs-fix;upatch.delete.done qa-enforce xfs-fix;tree.create qa-observe ;tree.create.done qa-observe ;upatch.add qa-observe xfs-fix;upatch.add.done qa-observe xfs-fix;" &&
+"catalog.put  xfs-fix;catalog.put  net-guard;tree.create qa-enforce ;tree.create.done qa-enforce ;upatch.add qa-enforce xfs-fix;upatch.add.done qa-enforce xfs-fix;upatch.delete qa-enforce xfs-fix;upatch.delete.done qa-enforce xfs-fix;tree.create qa-observe ;tree.create.done qa-observe ;upatch.add qa-observe xfs-fix;upatch.add.done qa-observe xfs-fix;" &&
 	test "$(ch "SELECT tree_id, endpoint, put_by FROM shirudo.trees FINAL
 		WHERE tenant = '\''acme'\'' AND removed = 0 ORDER BY tree_id FORMAT TSV" |
 		tr "\t\n" " ;")" = "qa-enforce $ENFORCE ci;qa-observe $OBSERVE ci;" &&
@@ -371,8 +408,7 @@ test_expect_success 'a version a tree holds stays in the catalog' '
 
 test_expect_success 'a tree appended to by hand takes no further change' '
 	held "$ENFORCE" >"$W/enforce-3" &&
-	read -r _shirudo _bpm _tree _append reference _option digest _rest \
-		<"$W/append" &&
+	read -r reference digest <"$W/pushed" &&
 	"$S" bpm tree append "$reference" --package-digest "$digest" \
 		"$ENFORCE" --keys-dir "$KEYS" --tree-id qa-enforce >&2 &&
 	held "$ENFORCE" >"$W/enforce-4" &&
