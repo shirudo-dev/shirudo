@@ -1453,8 +1453,10 @@ rename (``test/enroll-server``), the trees, groups and node bindings of
 two tenants, replaced and removed, with the tree each node is assigned
 beside the one it reports (``test/tree-assignments``), the tree
 service's statements on those tables, a put again and replaced, a key
-held by one tenant, a delete of what is in use, a list cut and
-continued, and a row put past the service (``test/tree-server``), the
+held by one tenant, a delete of what is in use, a tree added where the
+tenant has none of its name and refused where it has one elsewhere, the
+trees under one endpoint, a list cut and continued, and a row put past
+the service (``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put
 last, a delete with and without a version, two tenants and the rows of

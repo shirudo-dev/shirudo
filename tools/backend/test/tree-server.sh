@@ -7,8 +7,10 @@
 # same put again changes nothing; a newer put replaces the row; a tree
 # with a group and a group with a node are not deleted; a key one
 # tenant holds is not bound, read or unbound by another, and moves once
-# its holder lets go; a list is cut at 256 rows and goes on after a
-# name; a value keeps its characters on its way through a query
+# its holder lets go; a tree is added where the tenant has none of its
+# name and refused where it has one elsewhere, and a list is held to
+# the trees under one endpoint; a list is cut at 256 rows and goes on
+# after a name; a value keeps its characters on its way through a query
 # parameter; and a row put past the service that a node would refuse is
 # an error, never an answer. The crate's test program tree-server-store
 # does what the service does once it has checked a call, over
@@ -104,6 +106,22 @@ run 'the group, now empty' acme delete-group prod
 run 'the tree, now free' acme delete-tree fleet-base
 run 'the tree once more' acme delete-tree fleet-base
 run 'the trees of acme now' acme trees
+
+# A tree is added only where the tenant has none of that name, and a
+# list can be held to the trees under one place in the registry.
+run 'a tree added' acme add-tree fleet-edge "$registry/acme/trees/fleet-edge" stable
+run 'added again' acme add-tree fleet-edge "$registry/acme/trees/fleet-edge" stable
+run 'added at another reference' acme add-tree fleet-edge "$registry/acme/trees/fleet-edge" v2
+run 'added at another endpoint' acme add-tree fleet-edge "$registry/acme/elsewhere/fleet-edge" stable
+run 'a second tree there' acme add-tree fleet-core "$registry/acme/trees/fleet-core" stable
+run 'a tree beside them' acme put-tree fleet-hand "$registry/acme/trees-by-hand/fleet-hand" stable
+run 'the trees under one place' acme trees-under "$registry/acme/trees/"
+run 'the rest of them' acme trees-under "$registry/acme/trees/" fleet-core
+run 'the trees under another' acme trees-under "$registry/acme/trees-by-hand/"
+run 'none of another tenant there' umbrella trees-under "$registry/acme/trees/"
+run 'a deleted tree' acme delete-tree fleet-core
+run 'the trees under the place now' acme trees-under "$registry/acme/trees/"
+run 'added once more, elsewhere' acme add-tree fleet-core "$registry/acme/elsewhere/fleet-core" stable
 
 # One list holds 256 rows and says that more follow.
 run 'a list that is cut' ends

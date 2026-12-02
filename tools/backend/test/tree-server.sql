@@ -3,7 +3,9 @@
 --
 -- The tables after test/tree-server.sh. acme has deleted its tree and
 -- its group and kept the tree its operator with a quote in his name
--- put; the rows it deleted stay, removed, with what they held. Both
+-- put and the three it added or put later, fleet-core where it was
+-- added after its delete; the rows it deleted stay, removed, with what
+-- they held. Both
 -- keys are umbrella's: the one acme held first has one row, as every
 -- key has. umbrella's tree is the row put by hand, so the view, which
 -- reads what the tables hold, shows it where the service refuses to.

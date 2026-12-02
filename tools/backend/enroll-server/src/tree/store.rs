@@ -40,6 +40,12 @@ pub const LIST_TREES: &str = "SELECT tree_id, endpoint, reference FROM shirudo.t
      WHERE tenant = {tenant:String} AND removed = 0 AND tree_id > {after:String} \
      ORDER BY tree_id LIMIT {limit:UInt32} FORMAT JSONEachRow";
 
+/// The tenant's trees whose endpoint starts as `under` does.
+pub const LIST_TREES_UNDER: &str = "SELECT tree_id, endpoint, reference FROM shirudo.trees FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND tree_id > {after:String} \
+     AND startsWith(endpoint, {under:String}) \
+     ORDER BY tree_id LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
 /// A group of the tenant that names the tree, if any.
 pub const TREE_USED: &str = "SELECT name FROM shirudo.deploy_groups FINAL \
      WHERE tenant = {tenant:String} AND tree_id = {name:String} AND removed = 0 \
@@ -100,6 +106,9 @@ pub enum Failure {
     InUse,
     /// Another tenant holds the key.
     Held,
+    /// The tenant has a tree of that name at another endpoint or
+    /// reference, and the caller asked not to replace one.
+    Elsewhere,
     Unavailable(ChError),
 }
 
@@ -405,12 +414,33 @@ impl Store {
             .await
     }
 
-    /// Puts a tree. False when the tenant's tree of that name already
-    /// holds these values, and nothing was written.
-    pub async fn put_tree(&self, caller: &Caller, tree: &Tree) -> Result<bool, Failure> {
+    /// The tenant's trees after the name `after` whose endpoint starts
+    /// as `under` does, in the order of their names.
+    pub async fn trees_under(
+        &self,
+        tenant: &str,
+        under: &str,
+        after: &str,
+    ) -> Result<Page<Tree>, ChError> {
+        let limit = (LIST_MAX + 1).to_string();
+        let params = [
+            ("tenant", tenant),
+            ("after", after),
+            ("under", under),
+            ("limit", &limit),
+        ];
+        let rows = self.select::<TreeRow, Tree>("trees", LIST_TREES_UNDER, &params);
+        Ok(page(rows.await?))
+    }
+
+    /// Writes a tree in place of the one the tenant has under that
+    /// name, or only where it has none when `replace` is false.
+    async fn set_tree(&self, caller: &Caller, tree: &Tree, replace: bool) -> Result<bool, Failure> {
         let _one_at_a_time = self.changing.lock().await;
-        if self.tree(&caller.tenant, &tree.tree_id).await?.as_ref() == Some(tree) {
-            return Ok(false);
+        match self.tree(&caller.tenant, &tree.tree_id).await? {
+            Some(held) if held == *tree => return Ok(false),
+            Some(_) if !replace => return Err(Failure::Elsewhere),
+            _ => {}
         }
         let value = TreeValue {
             endpoint: &tree.endpoint,
@@ -420,6 +450,19 @@ impl Store {
             .await?;
         self.write_tree(caller, tree, false).await?;
         Ok(true)
+    }
+
+    /// Puts a tree. False when the tenant's tree of that name already
+    /// holds these values, and nothing was written.
+    pub async fn put_tree(&self, caller: &Caller, tree: &Tree) -> Result<bool, Failure> {
+        self.set_tree(caller, tree, true).await
+    }
+
+    /// Puts a tree where the tenant has none of that name. False when
+    /// it has this very tree. A tree of that name at another endpoint
+    /// or reference stays, and the call is refused.
+    pub async fn add_tree(&self, caller: &Caller, tree: &Tree) -> Result<bool, Failure> {
+        self.set_tree(caller, tree, false).await
     }
 
     /// Deletes a tree no group names and returns what it was.

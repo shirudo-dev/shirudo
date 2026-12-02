@@ -8,16 +8,19 @@
 //!
 //!   tree-server-store assignment <ak_name>
 //!   tree-server-store <tenant> <operator> put-tree <tree_id> <endpoint> <reference>
+//!   tree-server-store <tenant> <operator> add-tree <tree_id> <endpoint> <reference>
 //!   tree-server-store <tenant> <operator> put-group <group> <tree_id>
 //!   tree-server-store <tenant> <operator> put-node <ak_name> <group>
 //!   tree-server-store <tenant> <operator> delete-tree|delete-group|delete-node <name>
 //!   tree-server-store <tenant> <operator> trees|groups|nodes [<after>]
+//!   tree-server-store <tenant> <operator> trees-under <endpoint-prefix> [<after>]
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
 //! A put prints `put`, or `unchanged` when the row already holds what
-//! is put. A delete prints `deleted`. A change the store does not make
-//! prints why: `missing`, `in use` or `held`. A list prints one line
+//! is put; add-tree puts a tree only where the tenant has none of that
+//! name. A delete prints `deleted`. A change the store does not make
+//! prints why: `missing`, `in use`, `held` or `elsewhere`. A list prints one line
 //! per row and `more` when rows follow, and `assignment` prints
 //! `assigned` with the tree or `unassigned`. Exit status: 0; 1 when
 //! ClickHouse fails; 2 for wrong usage.
@@ -45,6 +48,7 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::Missing) => Ok("missing".into()),
         Err(Failure::InUse) => Ok("in use".into()),
         Err(Failure::Held) => Ok("held".into()),
+        Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::Unavailable(e)) => Err(e),
     }
 }
@@ -77,13 +81,21 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
         operator: operator.to_string(),
     };
     Some(match *rest {
-        ["put-tree", tree_id, endpoint, reference] => {
+        [
+            verb @ ("put-tree" | "add-tree"),
+            tree_id,
+            endpoint,
+            reference,
+        ] => {
             let tree = Tree {
                 tree_id: tree_id.into(),
                 endpoint: endpoint.into(),
                 reference: reference.into(),
             };
-            changed(store.put_tree(&caller, &tree).await)
+            changed(match verb {
+                "put-tree" => store.put_tree(&caller, &tree).await,
+                _ => store.add_tree(&caller, &tree).await,
+            })
         }
         ["put-group", name, tree_id] => {
             let group = Group {
@@ -114,6 +126,12 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
         ["trees", ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();
             listed(store.trees(tenant, after).await, |tree| {
+                format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference)
+            })
+        }
+        ["trees-under", under, ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.trees_under(tenant, under, after).await, |tree| {
                 format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference)
             })
         }
