@@ -220,6 +220,19 @@ and selectors, for the keepalive backend to list as available
 file holds the shields pushed before it: load it, and push the rest
 under the same version, naming their Beefiles.
 
+``--service <url>`` puts each shield into the catalog of the backend's
+upatch service at ``https://<host>[:<port>]``, right after its
+package is pushed (:doc:`/operate/backend/upatch-server`). It needs
+``curl`` on OpenSSL 3.5 or newer, since the service takes a hybrid
+ML-KEM key exchange only. ``UPATCH_TOKEN_FILE`` names a file that holds
+your token for the service, a token of the tenant whose namespace you
+push to, and ``UPATCH_CA_FILE`` the PEM authority of the service's
+certificate where the system's does not cover it. A service that
+answers with a status other than 200 stops the run with ``put-shields:
+the upatch service answered <status> for <id>: <reply>``: what was
+pushed stays pushed, and the service takes the same shield again when
+you put it by hand or with a later run under a new version.
+
 Segments and registry retention
 -------------------------------
 

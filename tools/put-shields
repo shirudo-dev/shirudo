@@ -8,8 +8,8 @@
 # `shirudo bpm tree append` takes a package by.
 #
 #   tools/put-shields --version <version> [--keys-dir <dir>] [--new-index]
-#                     [--catalog <file>] oci://<registry>/<namespace>
-#                     [<beefile>|<dir>...]
+#                     [--catalog <file>] [--service <url>]
+#                     oci://<registry>/<namespace> [<beefile>|<dir>...]
 #
 # A shield is a package whose Beefile has an [upatches.tree] entry. The
 # Beefiles are the ones given and, for each directory given, every
@@ -31,13 +31,26 @@
 # them as available. When a build or a push fails it holds the shields
 # pushed before, which the index does not take a second time.
 #
-#   SHIRUDO           the shirudo binary. Default: shirudo.
-#   SHIRUDO_BUILD     its helper, as shirudo reads it.
-#   SHIRUDO_KEYS_DIR  the keys directory when --keys-dir is not given.
-#   BPM_OCI_*         registry access, as for shirudo bpm push.
+# --service puts each shield pushed into the catalog of the upatch
+# service at <url>, https://<host>[:<port>], as a PUT of
+# /v1/upatches/<id> with curl, under the token UPATCH_TOKEN_FILE holds:
+# a token of the tenant whose namespace the shields are pushed to. A
+# shield goes in right after its package is pushed, so a run that fails
+# leaves in the catalog what it pushed before.
 #
-# Exit status: 0 when every package is pushed; 1 when a build or a push
-# fails, with the packages before it pushed; 2 for wrong usage.
+#   SHIRUDO             the shirudo binary. Default: shirudo.
+#   SHIRUDO_BUILD       its helper, as shirudo reads it.
+#   SHIRUDO_KEYS_DIR    the keys directory when --keys-dir is not given.
+#   BPM_OCI_*           registry access, as for shirudo bpm push.
+#   UPATCH_TOKEN_FILE  with --service, a file that holds the operator's
+#                       token for the upatch service. The token goes
+#                       to curl in a file, never on a command line.
+#   UPATCH_CA_FILE     with --service, a PEM file of the authority of
+#                       the service's certificate. Default: the system's.
+#
+# Exit status: 0 when every package is pushed, and put with --service; 1
+# when a build, a push or a put fails, with the packages before it
+# pushed; 2 for wrong usage.
 
 set -eu
 
@@ -47,6 +60,7 @@ keys=${SHIRUDO_KEYS_DIR:-}
 version=
 new_index=
 catalog=
+service=
 work=
 
 die()
@@ -59,7 +73,8 @@ usage()
 {
 	printf '%s\n' \
 		'usage: put-shields --version <version> [--keys-dir <dir>] [--new-index]' \
-		'                   [--catalog <file>] oci://<registry>/<namespace> [<beefile>|<dir>...]' >&2
+		'                   [--catalog <file>] [--service <url>]' \
+		'                   oci://<registry>/<namespace> [<beefile>|<dir>...]' >&2
 	exit 2
 }
 
@@ -84,6 +99,21 @@ fail()
 {
 	write_catalog
 	die "$1"
+}
+
+# put_shield <id> <record>: put a shield into the catalog of the upatch
+# service, which speaks TLS 1.3 with a hybrid key exchange only.
+put_shield()
+{
+	printf '%s' "$2" >"$work/record"
+	status=$(curl -sS -o "$work/reply" -w '%{http_code}' --tlsv1.3 \
+		--curves X25519MLKEM768 ${UPATCH_CA_FILE:+--cacert "$UPATCH_CA_FILE"} \
+		-H @"$work/auth" -H 'Content-Type: application/json' -X PUT \
+		--data-binary @"$work/record" "$service/v1/upatches/$1" </dev/null) ||
+		fail "cannot reach the upatch service at $service for $1"
+	[ "$status" = 200 ] ||
+		fail "the upatch service answered $status for $1: $(head -n 1 "$work/reply" | cut -c 1-200)"
+	printf 'put-shields: put %s in the catalog of %s\n' "$1" "$service" >&2
 }
 
 is_shield()
@@ -123,12 +153,28 @@ while [ $# -gt 0 ]; do
 		catalog=$2
 		shift 2
 		;;
+	--service)
+		[ $# -ge 2 ] || usage
+		service=$2
+		shift 2
+		;;
 	-*) usage ;;
 	*) break ;;
 	esac
 done
 [ -n "$version" ] && [ $# -ge 1 ] || usage
 [ -n "$keys" ] || keys=/var/lib/shirudo/keys
+case "$service" in
+'') ;;
+https://*/* | https://) usage ;;
+https://*)
+	[ -n "${UPATCH_TOKEN_FILE:-}" ] || {
+		printf 'put-shields: --service needs UPATCH_TOKEN_FILE\n' >&2
+		exit 2
+	}
+	;;
+*) usage ;;
+esac
 case "$1" in
 oci://*/?*) namespace=${1%/} ;;
 *) usage ;;
@@ -138,6 +184,17 @@ shift
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 work=$(mktemp -d)
+if [ -n "$service" ]; then
+	command -v curl >/dev/null 2>&1 || die '--service needs curl'
+	token=$(cat "$UPATCH_TOKEN_FILE") && [ -n "$token" ] ||
+		die "cannot read a token from $UPATCH_TOKEN_FILE"
+	[ -z "${UPATCH_CA_FILE:-}" ] || [ -r "$UPATCH_CA_FILE" ] ||
+		die "cannot read $UPATCH_CA_FILE"
+	# The header goes to curl in a file only this user reads.
+	( umask 077 && printf 'Authorization: Bearer %s\n' "$token" >"$work/auth" ) ||
+		die 'cannot write the token for curl'
+	token=
+fi
 [ $# -gt 0 ] || set -- "$repo/upatches"
 for shield; do
 	if [ -d "$shield" ]; then
@@ -198,5 +255,12 @@ while read -r beefile; do
 	python3 "$repo/tools/shield-entries.py" "$beefile" "$1" "$2" "$version" \
 		>>"$work/entries" || fail "cannot read the tree entries of $beefile"
 	rm -f "$work/out/$bee"
+	[ -n "$service" ] || continue
+	python3 "$repo/tools/shield-entries.py" --records "$beefile" "$1" "$2" \
+		"$version" >"$work/records" ||
+		fail "cannot read the tree entries of $beefile"
+	while IFS='	' read -r id record; do
+		put_shield "$id" "$record"
+	done <"$work/records"
 done <"$work/beefiles"
 write_catalog

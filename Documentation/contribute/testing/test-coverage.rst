@@ -880,6 +880,15 @@ signed config image.
        registry; another reference of the repository takes a tree of its
        own; ``bpm tree append`` extends the tree from sequence number 1
        and carries its ``accepts`` list
+   * - ``t7014-put-shields-service``
+     - ``tools/put-shields --service`` puts each tree entry of a package
+       it pushed into the catalog of a upatch service, with a stand-in
+       for ``curl``: the record with the reference and digest pushed,
+       the ``PUT`` of the shield's ``id`` over TLS 1.3 with the hybrid
+       group, the token in a file and not on the command line, the
+       authority of ``UPATCH_CA_FILE``, a refusal of the service and a
+       service out of reach after the push, and the wrong usage of the
+       option before anything is built
    * - ``t7101-bpm-tree``
      - Tree sync with a selector
    * - ``t7102-bpm-tree-sequential``
