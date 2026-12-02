@@ -5,7 +5,10 @@
 -- tools/xtop, at the version put last: the reference and manifest digest
 -- bpm tree append takes it by, its selector, the advisories it fixes with
 -- their severity and the nodes they leave exposed, and the trees whose
--- newest operation of it is an add. Times are epoch milliseconds.
+-- newest operation of it is an add. A row a delete put again with
+-- removed set is no shield. The view knows no tenants: a shield two
+-- tenants have under one id is one row, at the version put last in
+-- either. Times are epoch milliseconds.
 
 WITH
 newest AS
@@ -22,6 +25,7 @@ newest AS
         max(put_at) AS last_put,
         count() AS versions
     FROM shirudo.shield_catalog FINAL
+    WHERE removed = 0
     GROUP BY id
 ),
 in_trees AS

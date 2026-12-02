@@ -1434,7 +1434,8 @@ continued, and a row put past the service (``test/tree-server``), the
 helper that
 allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
-a shield and what it refuses (``test/shields-put``), and the queries
+a shield, what it refuses and its rows beside a tenant's, one of them
+deleted (``test/shields-put``), and the queries
 of :src:`tools/xtop/sql/`, with the names and types of their columns,
 over nodes healthy, unhealthy, stale and without a tree or an image, a
 tree with one upatch deployed and one still rolling out, the shields

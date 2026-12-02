@@ -266,9 +266,10 @@ shirudo.shield_catalog
 
 .. clickhouse-table:: shirudo.shield_catalog
    :kind: ref
-   :written-by: jobs/shields-put, from what tools/put-shields --catalog wrote
+   :written-by: the upatch service for a tenant; jobs/shields-put, from what tools/put-shields --catalog wrote, under the empty tenant
    :row-size: ~500 B (estimate: a reference, a 64-hex digest, selector JSON).
-   :scale: Every version of every shield pushed. Not per node.
+   :scale: Every version of every shield pushed, each put once more until
+           a merge. Not per node.
    :reference: thousands of rows, negligible
    :bytes: 1000000
 
@@ -276,9 +277,14 @@ shirudo.shield_catalog
    one row per [upatches.tree] entry of a pushed package. xtop's shields
    view lists the newest of each id as available.
 
-   - Read with FINAL: a put of the same reference and id replaces the row.
+   - Read with FINAL and removed = 0: a put of the same tenant, reference
+     and id replaces the row, and a delete puts it again with removed set.
+   - The empty tenant holds what jobs/shields-put loaded. No operator's
+     token names it, so the upatch service neither lists nor changes
+     those rows.
    - selector is copied as JSON text and never evaluated, as in tree_ops.
 
+   :tenant: The tenant whose shield it is; empty for a row of shields-put.
    :reference: The package, oci://<registry>/<repository>:<version>.
    :id: The upatch, the id of its tree entry.
    :package: Package name.
@@ -287,7 +293,46 @@ shirudo.shield_catalog
    :fixes: The advisories of the entry's fixes, in byte order.
    :selector: The entry's selector as compact JSON.
    :description: The package's description.
-   :put_at: When shields-put loaded it; the version ReplacingMergeTree keeps the newest of.
+   :removed: 1 when the row marks a deleted shield.
+   :put_by: The operator who put the row; empty for a row of shields-put.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
+
+shirudo.upatch_changes
+----------------------
+
+.. clickhouse-table:: shirudo.upatch_changes
+   :kind: ref
+   :written-by: the upatch service
+   :ttl: None: a row is never removed.
+   :row-size: ~400 B (estimate: a reference and two manifest digests in the value).
+   :scale: One row per change to a tenant's upatches in shield_catalog, two
+           per change to a tree the service publishes.
+   :reference: 20,000 rows ≈ 8 MB
+   :bytes: 8e+06
+
+   Every change the upatch service made, and the service's own account
+   of the trees it publishes: the rows of a tree, in the order of at, say
+   which publication it signed last and which upatches the tree holds, each
+   at the version it was added.
+
+   - Append-only: no row is replaced.
+   - A change to the catalog is one row, logged before it is made, with
+     an empty tree_id.
+   - A change to a tree is two rows: one before the service signs, and
+     one with ``.done`` or ``.failed`` after the action once it knows
+     what the registry holds. A first row without a second is a change
+     whose end the service did not see; it settles it from the registry
+     before the tree's next change.
+   - Removing rows makes the service refuse to change the trees they were
+     about.
+
+   :at: When the row was appended, later than the tree's row before.
+   :tenant: The tenant the change was made in.
+   :operator: Who made it.
+   :action: ``catalog.put`` or ``catalog.delete``; ``tree.create``, ``upatch.add`` or ``upatch.delete``, and each of those three again with ``.done`` or ``.failed``.
+   :tree_id: The tree the change is to; empty for a change to the catalog.
+   :upatch: The upatch's id; empty for ``tree.create``.
+   :value: JSON text. For the catalog, the version and what a put set. For a tree, what was to be published and the manifest digest of the publication it extends; a ``.done`` row adds the manifest digest, generation and head sequence number of the result.
 
 shirudo.enrollments
 -------------------
