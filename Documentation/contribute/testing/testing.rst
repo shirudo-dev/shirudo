@@ -1848,7 +1848,9 @@ ClickHouse's HTTP interface and ``test/stub-shirudo.sh`` in place of
 ``shirudo``. The tree service runs behind both of its listeners against
 a stand-in for ClickHouse that keeps its tables in memory, with tokens
 the tests sign themselves, and the upatch service behind its one
-listener the same way. The checks need cargo
+listener the same way, with ``test/stub-shirudo.sh`` for the ``bpm
+tree`` commands it publishes with and a directory for a registry. The
+checks need cargo
 with the toolchain ``rust-toolchain.toml`` pins, which
 :src:`.github/scripts/install-rust.sh` installs in CI; a host without
 cargo skips them, and ``ENROLL_SERVER=0`` leaves them out.
@@ -1903,8 +1905,8 @@ ClickHouse client, with the ``enroll-server-binding`` program the
 crate's tests leave in ``target/debug``, and skips where that program
 is not built. ``test/tree-server`` puts, reads and deletes trees,
 groups and node bindings the same way, with ``tree-server-store``, and
-``test/upatch-server`` the upatches of a catalog, with
-``upatch-server-store``. The
+``test/upatch-server`` the upatches of a catalog and the rows about a
+tree, with ``upatch-server-store``. The
 tests of ``jobs/tree-ingest`` run the job this way, on
 ``test/tree-show-1.1.0.json``, a ``bpm tree show`` output built from
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up

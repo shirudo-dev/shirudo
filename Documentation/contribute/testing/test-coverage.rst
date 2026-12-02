@@ -127,7 +127,7 @@ signed config image.
        Coverity workflow match ``Makefile.target-deps``
    * - ``t0013-check-enroll-server``
      - ``check-enroll-server.sh``: its steps in order with the lock file
-       held, the step that fails named, the fuzz runs of the eight
+       held, the step that fails named, the fuzz runs of the nine
        targets and their scratch corpus, and what a missing cargo or
        cargo-deny does
 
@@ -1428,11 +1428,32 @@ and query string; a list cut at 64 entries and continued; a path or a
 method the listener does not have; an oversized body and the largest
 record the form allows; the per-address limit; a client that offers
 classical key exchange only; tokens kept out of the log; and the
-listener stopping on request. Its unit tests cover the name rules, the
-policy and record parsers, the one form a selector is kept in and a
-row held to its form, and its fuzz targets the record parser, with the
-record read back from its own reply, and the policy. No test runs the
-service against a registry: it asks none.
+listener stopping on request. For the trees it publishes they run the
+stub's ``bpm tree create``, ``append`` and ``show`` against a directory
+that stands for the registry, and cover a tree created, read, listed,
+forgotten while no group follows it and found again; upatches added and
+deleted, each as two rows and one command with the publication it
+extends; a change made again, which publishes nothing; a tree created
+again with another list of accepted trees; a second version of a
+upatch the tree holds; a delete made from the package of the add after
+the catalog moved on, and a version a tree holds kept in the catalog;
+a upatch or a version the catalog lacks, and a record the registry
+does not bear out; a tree record of that name elsewhere; a tree found
+in the registry as asked for, with other accepted trees, with an
+operation, under another name and under another key; a publish whose
+command is killed after its push, with the registry at hand and away,
+and one that fails before it; a tree appended to by hand; two tenants
+with a tree of the same name, each under its key; a second change
+while one publishes; a command that runs out of time; malformed names,
+bodies and query strings; and ClickHouse down, failing before a
+change's first row, and holding a row about a tree that the service
+did not write. Its unit tests cover the name rules, the policy, record
+and request parsers, the one form a selector is kept in, a row held to
+its form, what ``bpm tree show`` and a publish print, and the server's
+options, and its fuzz targets the record parser, with the record read
+back from its own reply, the policy, and the reading of a command's
+output. No test of the crate runs the service against a registry or a
+real ``shirudo``.
 
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
@@ -1461,7 +1482,10 @@ upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put
 last, a delete with and without a version, two tenants and the rows of
 the shield put job, a list cut and continued, values with the
-characters a query parameter escapes, and a row put past the service
+characters a query parameter escapes, a row put past the service, and
+what the service reads back of a tree after each row of creating it,
+adding, failing to add and deleting a upatch and leaving a change
+open, with a version a tree holds kept in the catalog
 (``test/upatch-server``), the
 helper that
 allows builds

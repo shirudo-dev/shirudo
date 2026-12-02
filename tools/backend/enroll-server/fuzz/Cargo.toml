@@ -74,3 +74,10 @@ path = "fuzz_targets/upatch_policy.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "upatch_show"
+path = "fuzz_targets/upatch_show.rs"
+test = false
+doc = false
+bench = false

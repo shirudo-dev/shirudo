@@ -9,8 +9,10 @@ upatch service messages
 =======================
 
 The JSON documents of a upatch service: the records of the upatches a
-tenant has published, which operators put and read, and the list of
-them. :doc:`/operate/backend/upatch-server` describes the service.
+tenant has published, which operators put and read, the trees the
+service publishes for a tenant, and the upatches it adds to a tree and
+deletes from one. :doc:`/operate/backend/upatch-server` describes the
+service and :doc:`upatch-tree` the tree a publication is.
 
 Transport
 ---------
@@ -44,6 +46,25 @@ The service has one listener, for operators. It speaks HTTPS under TLS
    * - ``GET /v1/upatches``
      - None
      - upatch list
+   * - ``PUT /v1/publications/<tree-id>``
+     - Publication request
+     - Publication
+   * - ``GET /v1/publications/<tree-id>``
+     - None
+     - Publication
+   * - ``DELETE /v1/publications/<tree-id>``
+     - None
+     - The publication whose record was removed, with where it is and
+       no more
+   * - ``GET /v1/publications``
+     - None
+     - Publication list
+   * - ``PUT /v1/publications/<tree-id>/upatches/<id>``
+     - Append request
+     - Change
+   * - ``DELETE /v1/publications/<tree-id>/upatches/<id>``
+     - None
+     - Change
 
 Every call carries a token in its ``Authorization`` header, ``Bearer
 <token>``, in the form the tree service takes
@@ -53,7 +74,8 @@ which no path and no body does. A call reads and changes the records of
 that tenant only.
 
 A query string is taken as it is sent, without percent-decoding: no
-value it may hold needs any. A ``PUT`` takes none.
+value it may hold needs any. Only the calls shown with one, and the two
+lists, take a query string.
 
 ``GET /healthz`` answers status 200 and the text ``ok``, without a
 token.
@@ -65,10 +87,11 @@ token.
    * - Status
      - Meaning
    * - 200
-     - The record or the list the call asked for.
+     - The record, publication, change or list the call asked for. A
+       ``PUT`` that finds what it asks for in place answers 200 too.
    * - 400
-     - The body is not the message the call takes, the ``id`` in the
-       path is not in its form, or the query string is not one the call
+     - The body is not the message the call takes, a name in the path
+       is not in its form, or the query string is not one the call
        takes.
    * - 401
      - The call has no token, or one the service does not accept. The
@@ -79,24 +102,30 @@ token.
        service's, or not under the namespace the policy gives the
        tenant.
    * - 404
-     - The listener has no such path, the tenant has no such upatch or
-       version, or the policy does not name the token's tenant.
+     - The listener has no such path, the policy does not name the
+       token's tenant, or the tenant has no such upatch or version in
+       its catalog, no publication of that name, or no such upatch in
+       the tree.
    * - 405
      - The path does not take the method.
    * - 408
      - The body did not arrive within 30 seconds.
    * - 409
-     - A ``PUT`` of a version the tenant has at another ``reference``,
-       or a ``DELETE`` without ``version`` of a upatch that has more
-       than one version.
+     - The state of the catalog, of a tree or of the registry does not
+       allow the change. The body names the reason, see `Refusals with
+       status 409`_.
    * - 413
      - The body is larger than its limit. A ``GET`` or a ``DELETE`` takes
        no body.
    * - 429
-     - The source address is over its limit.
+     - The source address is over its limit, with ``too many
+       requests``; or the call would publish, or delete from the
+       catalog, while another call publishes, with ``a publish is
+       running``.
    * - 503
-     - The service could not ask ClickHouse, or ClickHouse holds a
-       record the service did not write.
+     - The service could not ask ClickHouse, ClickHouse holds a row the
+       service did not write, or the registry could not be asked what a
+       tree's reference holds, before a change or after one.
 
 The service checks a call in this order: path and method, the limit of
 the source address, the size of the body, the token, the tenant, the
@@ -112,8 +141,14 @@ document.
      - Largest body
    * - upatch record in a ``PUT``
      - 16 KiB
-   * - List
+   * - Publication request, append request
+     - 4 KiB
+   * - upatch list
      - 64 entries
+   * - Publication list
+     - 256 entries
+   * - upatches of one publication
+     - 256
 
 A parser of the service refuses a member it does not know and a member
 given twice, in the selector too.
@@ -156,6 +191,12 @@ Names and values
    * - Tenant
      - 1 to 63 bytes: a lowercase letter or a digit, then lowercase
        letters, digits, ``.``, ``_`` and ``-``.
+   * - ``<tree-id>`` of a publication
+     - 1 to 63 bytes of lowercase letters and digits, with single
+       ``.``, ``_`` or ``-`` between them. It is the tree's ID and the
+       last component of the repository the tree is published in.
+   * - A tree in ``accepts``
+     - A tree ID: a package name, 1 to 127 bytes.
 
 The service checks every value when an operator puts a record and
 again when it reads one.
@@ -260,3 +301,222 @@ upatch list
 The call takes the query string ``after=<id>/<version>`` and answers
 with the entries after that place, which need not be an entry. Pass a
 reply's ``next`` to get the rest.
+
+Publication request
+-------------------
+
+The body of ``PUT /v1/publications/<tree-id>``.
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.publication/1",
+    "accepts": ["qa-observe"]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 14 64
+
+   * - Member
+     - In a ``PUT``
+     - Value
+   * - ``schema``
+     - Required
+     - ``shirudo.upatch.publication/1``
+   * - ``tree_id``
+     - Optional
+     - When a body has it, it is the name in the path.
+   * - ``accepts``
+     - Optional
+     - The IDs of the trees whose nodes may leave them for this one, at
+       most 16, each once and none of them the tree itself. Default:
+       none.
+
+The call publishes the first generation of the tree, without
+operations, at ``oci://<registry>/<namespace>/trees/<tree-id>`` under
+the tag ``stable``, and stores that place as the tenant's tree record
+of that name with the tree service (:doc:`tree-service`). Where the
+service already published the tree with that list, or finds an empty
+first generation of the tree with that list at that place, it
+publishes nothing and stores the record where it is missing.
+
+Publication
+-----------
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.publication/1",
+    "tree_id": "qa-enforce",
+    "endpoint": "oci://registry.example.com/acme/trees/qa-enforce",
+    "reference": "stable",
+    "accepts": ["qa-observe"],
+    "generation": 3,
+    "head_seq": 2,
+    "manifest_digest": "sha256:41c7...",
+    "upatches": [
+      {"id": "xfs-fix", "version": "1.0.0",
+       "reference": "oci://registry.example.com/acme/xfs-fix:1.0.0",
+       "seq": 2}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.upatch.publication/1``
+   * - ``tree_id``
+     - The tree's ID.
+   * - ``endpoint``, ``reference``
+     - Where the tree is published, as the tenant's tree record has
+       it. The reference is ``stable``.
+   * - ``accepts``
+     - The trees the tree accepts nodes from, in byte order.
+   * - ``generation``, ``head_seq``, ``manifest_digest``
+     - The generation, the newest sequence number and the manifest
+       digest of the publication the service made last.
+   * - ``upatches``
+     - The upatches the tree holds, in the byte order of ``id``: each
+       with its ``version``, the ``reference`` of the package it was
+       added from and the ``seq`` of the operation that added it.
+
+Every member after ``reference`` is the service's own record of what it
+published, not read from the registry for the call. A reply lacks them
+all for a tree whose record is at the service's place and which the
+service did not publish, and the reply to a ``DELETE`` lacks them too.
+
+Publication list
+----------------
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.publications/1",
+    "publications": [
+      {"tree_id": "qa-enforce",
+       "endpoint": "oci://registry.example.com/acme/trees/qa-enforce",
+       "reference": "stable"}],
+    "next": "qa-enforce"}
+
+``publications`` has the tenant's tree records at the place the service
+publishes a tree of that name at, in the byte order of ``tree_id``:
+each a publication with its first three members and no ``schema``.
+``next`` is there only when the tenant has more tree records than the
+call read: pass it as the query string ``after=<tree-id>`` to get the
+rest. A reply may hold fewer entries than a full one and still have a
+``next``.
+
+Append request
+--------------
+
+The body of ``PUT /v1/publications/<tree-id>/upatches/<id>``.
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.append/1",
+    "version": "1.0.0"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 14 64
+
+   * - Member
+     - In a ``PUT``
+     - Value
+   * - ``schema``
+     - Required
+     - ``shirudo.upatch.append/1``
+   * - ``version``
+     - Optional
+     - The version of the upatch in the tenant's catalog to add.
+       Default: the version put last.
+
+The call publishes the tree's next generation with one ``add``
+operation, made from the package the catalog names for that version of
+the upatch and from the entry of the upatch's ``id`` in it, once the
+tree's reference is found to hold the publication the service made
+last. The
+``DELETE`` of the same path takes no body and publishes one ``delete``
+operation, made from the package the upatch was added from.
+
+Change
+------
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.change/1",
+    "tree_id": "qa-enforce",
+    "upatch": "xfs-fix",
+    "version": "1.0.0",
+    "op": "add",
+    "seq": 2,
+    "generation": 3,
+    "manifest_digest": "sha256:41c7..."}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.upatch.change/1``
+   * - ``tree_id``, ``upatch``, ``version``
+     - The tree, the upatch and the version the operation is about.
+   * - ``op``
+     - ``add`` or ``delete``.
+   * - ``seq``
+     - The sequence number of the operation in the tree.
+   * - ``generation``, ``manifest_digest``
+     - The generation and the manifest digest of the publication that
+       holds the operation as its newest.
+
+A ``PUT`` of the version a tree holds publishes nothing and answers
+with the change that added it.
+
+Refusals with status 409
+------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Body
+     - The call and what it found
+   * - ``the version has another reference``
+     - ``PUT`` of a upatch: the catalog has that version at another
+       ``reference``.
+   * - ``several versions``
+     - ``DELETE`` of a upatch without ``version``: the upatch has more
+       than one.
+   * - ``in a tree``
+     - ``DELETE`` of a upatch: a tree the service publishes holds the
+       version.
+   * - ``a tree record of that name is elsewhere``
+     - ``PUT`` of a publication: the tenant's tree record of that name
+       has another endpoint or another reference.
+   * - ``the publication accepts other trees``
+     - ``PUT`` of a publication: the service published the tree with
+       another ``accepts``.
+   * - ``the repository holds another publication``
+     - ``PUT`` of a publication: the tree's place holds a publication
+       of another tree, with operations, or with another ``accepts``.
+   * - ``in use``
+     - ``DELETE`` of a publication: a group is bound to the tree.
+   * - ``the service did not publish the tree``
+     - ``PUT`` or ``DELETE`` of a upatch in a tree: the tree's record
+       is at the service's place and the service has no record of
+       publishing it.
+   * - ``in the tree at another version``
+     - ``PUT`` of a upatch in a tree: the tree holds another version of
+       the upatch, or the same version from another package.
+   * - ``the tree holds as many upatches as it may``
+     - ``PUT`` of a upatch in a tree that holds 256.
+   * - ``not published``
+     - ``PUT`` or ``DELETE`` of a upatch in a tree: ``shirudo bpm tree
+       append`` refused, and the registry holds the publication the
+       tree had.
+   * - ``the tree was changed outside the service``
+     - ``PUT`` or ``DELETE`` of a upatch in a tree: the tree's
+       reference holds another publication than the one the service
+       made last, read before the change, or after it neither that one
+       nor one that extends it by the change.

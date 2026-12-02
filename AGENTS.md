@@ -92,7 +92,10 @@ remote-management or transport layers. Which target follows which tree
 is state of the example backend's tree service, never of the `shirudo`
 binary: a target asks it, the answer is a location and a tree ID, and a
 target that follows a tree leaves it only for one whose signed
-publication accepts that tree.
+publication accepts that tree. The backend's upatch service is an
+operator: it holds a signing key, publishes trees by running the
+operator's `shirudo bpm tree create` and `append`, keeps what it
+published in its own tables and never runs on a target.
 
 ## Where things are documented
 

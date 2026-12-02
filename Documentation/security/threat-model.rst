@@ -40,11 +40,11 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R29
+   * - R1 to R30
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
-   * - D1 to D13
+   * - D1 to D14
      - Deferred mitigations that are in scope.
 
 Each threat is explained in prose and then summarized in a fact box.
@@ -260,7 +260,9 @@ without the protection.
        ``bpf.keyring_unsealed=1`` leaves.
    * - A12
      - The operator host is trusted: the signing key, clang/LLVM,
-       libbpf, ``veritysetup`` and ``mkfs.ext4``.
+       libbpf, ``veritysetup`` and ``mkfs.ext4``. A host that runs the
+       example backend's upatch service holds a signing key and is an
+       operator host (R30).
      - They produce every signature and every image.
      - No.
    * - A13
@@ -1834,7 +1836,8 @@ R8 Registry withholding and replay
    first generation in the tree's place (``t7005``). With
    ``--parent-digest``, the append extends only the generation whose
    manifest digest the caller names, which a caller that kept the digest
-   of its last publication passes (``t7005``). The append extends
+   of its last publication passes (``t7005``), as the example backend's
+   upatch service does for every operation it signs. The append extends
    only the tree ``--tree-id`` names, which an existing tree requires,
    so a registry that serves another tree the key signs in its place, a
    canary tree at ``stable``, is refused (``t7005``, ``t7008``). A target
@@ -2260,6 +2263,51 @@ R29 Tree sync takes an answer from the network with runtime authority
    records is the one of the signed publication. Detection: the
    ``assignment_`` phases of a failed sync in the journal.
 
+R30 A upatch service signs with a BPF signing key
+   The example backend's upatch service creates tree publications and
+   appends to them on an operator's call, with a key it holds for each
+   tenant. A target verifies a tree against its BPF signers, and a
+   signer has one role: whatever key signs a tenant's trees is admitted
+   for loaders on every target that admits it. Whoever reads the
+   service's keys directory, as the service's user, as root on its
+   host or through a flaw in the service or in the ``shirudo`` it runs,
+   is ADV-F for those targets until a config revokes the key (R13). The
+   service is a network listener that parses requests and holds that
+   key: it puts a signing key where the operator host of A12 has none,
+   behind a TLS front and a token check.
+
+   A token alone reaches less. Under an operator's token the service
+   signs a first generation at the tenant's place in the registry and
+   operations made from packages that the tenant's catalog names under
+   the tenant's namespace. The catalog is that operator's word, so the
+   bound is the namespace: the token's holder, the issuer's key or the
+   service's ClickHouse user decides which of the packages published
+   there a tree carries, and can withdraw any of them, which unloads
+   them on the tree's targets (R1). It cannot make a target load what
+   no admitted key signed: a target verifies each artifact a tree
+   names, and ``bpm tree append`` takes a package only at the manifest
+   digest the catalog records. It can create a tree that accepts
+   another tree, and with the tree service's records (R28) move that
+   tree's targets to it. The tokens are signed with Ed25519 or ECDSA,
+   not ML-DSA.
+
+   The service reads a tree's reference before each change and
+   extends the publication it made last and no other
+   (``--parent-digest``, R8), so a registry that replays an older
+   generation gets no second branch signed, and a publication made
+   past the service ends the service's part in that tree. It keeps
+   what it published
+   in ClickHouse: whoever writes ``shirudo.upatch_changes`` past the
+   service can make it refuse to change a tree, or sign an operation
+   on the tree's current publication from a package of the tenant's
+   namespace that the row names. One instance runs one change at a
+   time; a second instance could sign two changes on one publication.
+   Detection: ``shirudo.upatch_changes`` holds every change with its
+   operator, the service's log every command that failed, and a
+   target's evidence the operations it applied. Mitigation: give the
+   service a key of its own that the config vouches for, so that it
+   can be revoked alone, one for each tenant, and D14.
+
 Threats to resolve
 ------------------
 
@@ -2521,6 +2569,13 @@ D13 Tie a tree service's bindings to enrollment
    ML-DSA signatures on operator tokens once the token format has them.
    Let a target that cannot reach the service go on with the
    assignment it last had.
+
+D14 A signer for trees alone
+   Let a config vouch for a key that signs tree publications and no
+   loader, and have the target hold a tree's signer and a loader's
+   signer to their roles. A service that publishes trees (R30) then
+   holds a key that orders and withdraws what the operator signed and
+   can introduce no code of its own.
 
 Out of scope
 ------------

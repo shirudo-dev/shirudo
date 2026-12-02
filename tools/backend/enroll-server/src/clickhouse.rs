@@ -41,6 +41,7 @@ impl std::fmt::Display for ChError {
 trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
+#[derive(Clone)]
 pub struct ClickHouse {
     host: String,
     port: u16,

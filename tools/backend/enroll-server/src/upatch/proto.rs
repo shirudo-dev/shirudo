@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The messages of the upatch service: the records operators put and
-//! read. Every parser refuses what it does not know: an unknown key, a
-//! key given twice, a value in another form.
+//! read, the trees they have the service publish and the upatches they
+//! have it add to a tree and delete from one. Every parser refuses
+//! what it does not know: an unknown key, a key given twice, a value in
+//! another form.
 
 use std::fmt;
 
@@ -13,11 +15,16 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Number, Value};
 
 use super::names::{self, Reference};
+use crate::tree::names::is_tree_id;
 use crate::tree::proto::present;
 use crate::tree::strict;
 
 pub const UPATCH_SCHEMA: &str = "shirudo.upatch.record/1";
 pub const UPATCHES_SCHEMA: &str = "shirudo.upatch.records/1";
+pub const PUBLICATION_SCHEMA: &str = "shirudo.upatch.publication/1";
+pub const PUBLICATIONS_SCHEMA: &str = "shirudo.upatch.publications/1";
+pub const APPEND_SCHEMA: &str = "shirudo.upatch.append/1";
+pub const CHANGE_SCHEMA: &str = "shirudo.upatch.change/1";
 
 /// The body of an operator's put. A record with 16 advisories, a
 /// selector and a description of the longest each may be is under
@@ -25,6 +32,12 @@ pub const UPATCHES_SCHEMA: &str = "shirudo.upatch.records/1";
 pub const RECORD_MAX: usize = 16 * 1024;
 /// The entries of one list reply. The rest follows `next`.
 pub const LIST_MAX: usize = 64;
+/// The body of a put of a publication or of a upatch in one. A
+/// publication that accepts 16 trees is under 2.5 KiB.
+pub const REQUEST_MAX: usize = 4096;
+/// The upatches one tree holds through the service. A reply names them
+/// all.
+pub const TREE_UPATCHES_MAX: usize = 256;
 
 /// A JSON value none of whose objects gives a key twice. serde_json's
 /// own value would keep the last one in silence.
@@ -327,6 +340,134 @@ impl Upatch {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPublication {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    tree_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    accepts: Option<Vec<String>>,
+}
+
+/// Parses the body of `PUT /v1/publications/<tree-id>` and returns the
+/// trees the publication accepts nodes from, each once, in byte order.
+pub fn parse_publication(tree_id: &str, body: &[u8]) -> Result<Vec<String>, String> {
+    if body.len() > REQUEST_MAX {
+        return Err("larger than a request".into());
+    }
+    let raw: RawPublication = strict::from_slice(body).map_err(|e| e.to_string())?;
+    if raw.schema != PUBLICATION_SCHEMA {
+        return Err("not a shirudo.upatch.publication/1".into());
+    }
+    if !names::is_publication_id(tree_id) {
+        return Err("the tree_id is not the name of a publication".into());
+    }
+    same("tree_id", "path", tree_id, raw.tree_id)?;
+    let mut accepts = raw.accepts.unwrap_or_default();
+    if accepts.len() > names::ACCEPTS_MAX {
+        return Err(format!(
+            "accepts names more than {} trees",
+            names::ACCEPTS_MAX
+        ));
+    }
+    if !accepts.iter().all(|tree| is_tree_id(tree)) {
+        return Err("accepts holds what is not a tree ID".into());
+    }
+    accepts.sort_unstable();
+    if accepts.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("accepts names a tree twice".into());
+    }
+    if accepts.iter().any(|tree| tree == tree_id) {
+        return Err("accepts names the tree itself".into());
+    }
+    Ok(accepts)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAppend {
+    schema: String,
+    #[serde(default, deserialize_with = "present")]
+    version: Option<String>,
+}
+
+/// Parses the body of `PUT /v1/publications/<tree-id>/upatches/<id>` and
+/// returns the version it names, if any.
+pub fn parse_append(body: &[u8]) -> Result<Option<String>, String> {
+    if body.len() > REQUEST_MAX {
+        return Err("larger than a request".into());
+    }
+    let raw: RawAppend = strict::from_slice(body).map_err(|e| e.to_string())?;
+    if raw.schema != APPEND_SCHEMA {
+        return Err("not a shirudo.upatch.append/1".into());
+    }
+    if raw
+        .version
+        .as_deref()
+        .is_some_and(|v| !names::is_version(v))
+    {
+        return Err("version is not a package version".into());
+    }
+    Ok(raw.version)
+}
+
+/// A upatch a tree holds, as a publication's reply names it.
+#[derive(Serialize)]
+pub struct HeldDoc<'a> {
+    pub id: &'a str,
+    pub version: &'a str,
+    pub reference: &'a str,
+    /// The sequence number of the operation that added it.
+    pub seq: u64,
+}
+
+/// A tree the service publishes. In a list it has no schema of its own
+/// and names only where the tree is. The reply to a call about one
+/// tree also says what the service published last and which upatches the
+/// tree holds, when the service published the tree.
+#[derive(Serialize)]
+pub struct PublicationDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub tree_id: &'a str,
+    pub endpoint: &'a str,
+    pub reference: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepts: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_digest: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upatches: Option<Vec<HeldDoc<'a>>>,
+}
+
+#[derive(Serialize)]
+pub struct PublicationsDoc<'a> {
+    pub schema: &'static str,
+    pub publications: Vec<PublicationDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+/// The reply to a put or a delete of a upatch in a tree: the operation
+/// that added or deleted it and the publication that holds it.
+#[derive(Serialize)]
+pub struct ChangeDoc<'a> {
+    pub schema: &'static str,
+    pub tree_id: &'a str,
+    pub upatch: &'a str,
+    pub version: &'a str,
+    /// `add` or `delete`.
+    pub op: &'static str,
+    pub seq: u64,
+    pub generation: u64,
+    pub manifest_digest: &'a str,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,5 +692,143 @@ mod tests {
         for bad in ["", "xfs-fix", "xfs-fix/", "/1.0.0", "a/b/c", ".a/1", "a/.1"] {
             assert_eq!(After::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_publication_parses() {
+        let parse = |body: Value| parse_publication("qa-observe", body.to_string().as_bytes());
+        assert_eq!(parse(json!({"schema": PUBLICATION_SCHEMA})), Ok(Vec::new()));
+        assert_eq!(
+            parse(
+                json!({"schema": PUBLICATION_SCHEMA, "tree_id": "qa-observe",
+                         "accepts": ["qa-base", "Fleet_1"]})
+            ),
+            Ok(vec!["Fleet_1".to_string(), "qa-base".to_string()])
+        );
+        let sixteen: Vec<String> = (0..16).map(|n| format!("tree-{n:02}")).collect();
+        assert_eq!(
+            parse(json!({"schema": PUBLICATION_SCHEMA, "accepts": sixteen})),
+            Ok(sixteen.clone())
+        );
+        let mut seventeen = sixteen;
+        seventeen.push("tree-16".into());
+        for bad in [
+            json!({}),
+            json!({"schema": "shirudo.tree.record/1"}),
+            json!({"schema": PUBLICATION_SCHEMA, "tree_id": "qa-enforce"}),
+            json!({"schema": PUBLICATION_SCHEMA, "tree_id": null}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": null}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": "qa-base"}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": ["qa base"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": ["qa-base", "qa-base"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": ["qa-observe"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "accepts": seventeen}),
+            json!({"schema": PUBLICATION_SCHEMA, "endpoint": "oci://r/t"}),
+            json!([PUBLICATION_SCHEMA]),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let body = json!({"schema": PUBLICATION_SCHEMA}).to_string();
+        for id in ["", "Qa", "qa--observe", "qa-", "a/b", &"t".repeat(64)] {
+            assert!(parse_publication(id, body.as_bytes()).is_err(), "{id}");
+        }
+        let padded = format!("{body}{}", " ".repeat(REQUEST_MAX));
+        assert!(parse_publication("qa-observe", padded.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn an_append_parses() {
+        let parse = |body: Value| parse_append(body.to_string().as_bytes());
+        assert_eq!(parse(json!({"schema": APPEND_SCHEMA})), Ok(None));
+        assert_eq!(
+            parse(json!({"schema": APPEND_SCHEMA, "version": "1.0.0"})),
+            Ok(Some("1.0.0".to_string()))
+        );
+        for bad in [
+            json!({}),
+            json!({"schema": UPATCH_SCHEMA}),
+            json!({"schema": APPEND_SCHEMA, "version": null}),
+            json!({"schema": APPEND_SCHEMA, "version": "1.0 0"}),
+            json!({"schema": APPEND_SCHEMA, "version": 1}),
+            json!({"schema": APPEND_SCHEMA, "op": "delete"}),
+            json!([APPEND_SCHEMA, "1.0.0"]),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_publication_is_written_in_the_order_of_the_format() {
+        let accepts = vec!["qa-base".to_string()];
+        let digest = digest();
+        let doc = PublicationDoc {
+            schema: Some(PUBLICATION_SCHEMA),
+            tree_id: "qa-observe",
+            endpoint: "oci://registry.example.com/acme/trees/qa-observe",
+            reference: "stable",
+            accepts: Some(&accepts),
+            generation: Some(2),
+            head_seq: Some(1),
+            manifest_digest: Some(&digest),
+            upatches: Some(vec![HeldDoc {
+                id: "xfs-fix",
+                version: "1.0.0",
+                reference: REFERENCE,
+                seq: 1,
+            }]),
+        };
+        assert_eq!(
+            serde_json::to_string(&doc).unwrap(),
+            format!(
+                concat!(
+                    r#"{{"schema":"shirudo.upatch.publication/1","tree_id":"qa-observe","#,
+                    r#""endpoint":"oci://registry.example.com/acme/trees/qa-observe","#,
+                    r#""reference":"stable","accepts":["qa-base"],"generation":2,"head_seq":1,"#,
+                    r#""manifest_digest":"{}","upatches":[{{"id":"xfs-fix","version":"1.0.0","#,
+                    r#""reference":"{}","seq":1}}]}}"#
+                ),
+                digest, REFERENCE
+            )
+        );
+        // In a list, and for a tree the service did not publish, only
+        // where the tree is.
+        let listed = PublicationDoc {
+            schema: None,
+            accepts: None,
+            generation: None,
+            head_seq: None,
+            manifest_digest: None,
+            upatches: None,
+            ..doc
+        };
+        assert_eq!(
+            serde_json::to_string(&listed).unwrap(),
+            concat!(
+                r#"{"tree_id":"qa-observe","#,
+                r#""endpoint":"oci://registry.example.com/acme/trees/qa-observe","#,
+                r#""reference":"stable"}"#
+            )
+        );
+        let change = ChangeDoc {
+            schema: CHANGE_SCHEMA,
+            tree_id: "qa-observe",
+            upatch: "xfs-fix",
+            version: "1.0.0",
+            op: "add",
+            seq: 1,
+            generation: 2,
+            manifest_digest: &digest,
+        };
+        assert_eq!(
+            serde_json::to_string(&change).unwrap(),
+            format!(
+                concat!(
+                    r#"{{"schema":"shirudo.upatch.change/1","tree_id":"qa-observe","#,
+                    r#""upatch":"xfs-fix","version":"1.0.0","op":"add","seq":1,"generation":2,"#,
+                    r#""manifest_digest":"{}"}}"#
+                ),
+                digest
+            )
+        );
     }
 }

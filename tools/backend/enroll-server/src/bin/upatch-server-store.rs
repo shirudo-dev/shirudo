@@ -10,24 +10,37 @@
 //!   upatch-server-store <tenant> <operator> delete <id> [<version>]
 //!   upatch-server-store <tenant> <operator> get <id> [<version>]
 //!   upatch-server-store <tenant> <operator> list [<id>/<version>]
+//!   upatch-server-store <tenant> <operator> step <tree-id> <action> <upatch> <value.json>
+//!   upatch-server-store <tenant> <operator> tree <tree-id>
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
 //! `<record.json>` is the body of a put, a shirudo.upatch.record/1. A
 //! put prints `put`, or `unchanged` when the catalog already holds
 //! what is put. A delete prints `deleted` and the version. A change the
-//! store does not make prints why: `missing`, `elsewhere` or `several`.
+//! store does not make prints why: `missing`, `elsewhere`, `several` or
+//! `in a tree`.
 //! A get prints the record as a reply holds it, or `missing`. A list
 //! prints one line per version, the id and the version, and `more` when
-//! versions follow. Exit status: 0; 1 when ClickHouse fails; 2 for
-//! wrong usage or a record that is not one.
+//! versions follow.
+//!
+//! `step` appends a row about a tree as a change to it does: `<action>`
+//! is `tree.create`, `upatch.add` or `upatch.delete`, alone or with
+//! `.done` or `.failed`, `<upatch>` is empty for `tree.create`, and
+//! `<value.json>` is the row's value. `tree` prints what the service
+//! then knows of the tree: `created`, `head`, `open` and one `holds`
+//! line per upatch, each with what the row says, or `unknown`.
+//!
+//! Exit status: 0; 1 when ClickHouse fails or holds a row the service
+//! did not write; 2 for wrong usage or a record or value that is not
+//! one.
 
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse};
 use enroll_server::tree::jwt::Caller;
 use enroll_server::upatch::proto::{self, After, UPATCH_SCHEMA};
-use enroll_server::upatch::store::{Failure, Store};
+use enroll_server::upatch::store::{Creation, Entry, Failure, Open, Published, Store};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...";
@@ -41,6 +54,7 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::Missing) => Ok("missing".into()),
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::Several) => Ok("several".into()),
+        Err(Failure::InTree) => Ok("in a tree".into()),
         Err(Failure::Unavailable(e)) => Err(e),
     }
 }
@@ -91,6 +105,61 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
                 lines.join("\n")
             })
         }
+        ["step", tree_id, action, upatch, value] => if action.starts_with("tree.create") {
+            let creation: Creation = serde_json::from_str(value).ok()?;
+            store
+                .log_creation(&caller, action, tree_id, &creation)
+                .await
+        } else {
+            let entry: Entry = serde_json::from_str(value).ok()?;
+            store
+                .log_entry(&caller, action, tree_id, upatch, &entry)
+                .await
+        }
+        .map(|()| "logged".to_string()),
+        ["tree", tree_id] => store.tree_state(tenant, tree_id).await.map(|state| {
+            let at = |published: &Option<Published>| match published {
+                Some(p) => format!(
+                    "generation {} seq {} {}",
+                    p.generation,
+                    p.head_seq,
+                    &p.manifest_digest[p.manifest_digest.len() - 4..]
+                ),
+                None => "unpublished".to_string(),
+            };
+            let mut lines = Vec::new();
+            if let Some(created) = &state.created {
+                lines.push(format!(
+                    "created {} accepts [{}]",
+                    created.endpoint,
+                    created.accepts.join(" ")
+                ));
+            }
+            if state.head.is_some() {
+                lines.push(format!("head {}", at(&state.head)));
+            }
+            match &state.open {
+                Some(Open::Create(_)) => lines.push("open create".into()),
+                Some(Open::Add(upatch, entry)) => {
+                    lines.push(format!("open add {upatch} {}", entry.version));
+                }
+                Some(Open::Delete(upatch, entry)) => {
+                    lines.push(format!("open delete {upatch} {}", entry.version));
+                }
+                None => {}
+            }
+            for (upatch, entry) in &state.upatches {
+                lines.push(format!(
+                    "holds {upatch} {} {}",
+                    entry.version,
+                    at(&entry.published)
+                ));
+            }
+            if lines.is_empty() {
+                lines.push("unknown".into());
+            }
+            lines.join("\n")
+        }),
         _ => return None,
     })
 }

@@ -2,15 +2,19 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The upatch service in-process behind its listener, a fake of
-//! ClickHouse that keeps the service's tables in memory, and a stand-in
-//! for the token issuer.
+//! ClickHouse that keeps the service's tables in memory, a stand-in for
+//! the token issuer, and the stub shirudo with a directory for a
+//! registry.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
 use enroll_server::server;
+use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::tree::issuer::{self, SigningKey};
 use enroll_server::tree::jwt::Keys;
 use enroll_server::upatch::policy::Policy;
@@ -20,8 +24,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use super::tree::line;
-use super::{Answers, Client, Query, Replied, capture_log, serve_clickhouse};
+use super::tree::{FakeStore, line};
+use super::{Answers, Client, Query, Replied, capture_log, manifest_dir, serve_clickhouse};
 
 pub const ISSUER: &str = "https://issuer.test";
 pub const AUDIENCE: &str = "shirudo-upatch";
@@ -46,13 +50,16 @@ pub struct Row {
 }
 
 /// ClickHouse's HTTP interface from memory: the newest row of every
-/// tenant, reference and id, as FINAL reads the catalog, and the
-/// change log. It takes the service's statements and no other text.
+/// tenant, reference and id, as FINAL reads the catalog, the change
+/// log, and the tree service's tables. It takes the statements of the
+/// two stores and no other text.
 #[derive(Default)]
 pub struct FakeCatalog {
     pub rows: Mutex<BTreeMap<(String, String, String), Row>>,
     /// The rows of shirudo.upatch_changes, in order.
     pub changes: Mutex<Vec<Value>>,
+    /// shirudo.trees, shirudo.deploy_groups and shirudo.tree_changes.
+    pub trees: FakeStore,
     pub queries: Mutex<Vec<Query>>,
     /// Answer every query with an error.
     pub down: AtomicBool,
@@ -182,6 +189,89 @@ impl FakeCatalog {
         Some(text)
     }
 
+    /// The rows of shirudo.upatch_changes a statement about a tree
+    /// reads, oldest first.
+    fn steps(&self, q: &Query) -> Vec<Value> {
+        let changes = self.changes.lock().unwrap();
+        changes
+            .iter()
+            .filter(|row| {
+                row["tenant"] == q.params["tenant"].as_str()
+                    && row["tree_id"] == q.params["tree_id"].as_str()
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The newest of some rows, as a statement about a tree answers it.
+    fn step(rows: &[Value], wanted: impl Fn(&str) -> bool) -> String {
+        rows.iter()
+            .rev()
+            .find(|row| wanted(row["action"].as_str().unwrap()))
+            .map(|row| {
+                line(json!({"action": row["action"], "upatch": row["upatch"],
+                            "value": row["value"]}))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The newest published operation of each key among the rows, where
+    /// that operation is an add.
+    fn added(rows: &[Value], key: &str) -> BTreeMap<String, Value> {
+        let mut newest = BTreeMap::new();
+        for row in rows {
+            let action = row["action"].as_str().unwrap();
+            if matches!(action, "upatch.add.done" | "upatch.delete.done") {
+                newest.insert(row[key].as_str().unwrap().to_string(), row.clone());
+            }
+        }
+        newest.retain(|_, row| row["action"] == "upatch.add.done");
+        newest
+    }
+
+    fn select_tree(&self, q: &Query) -> Option<String> {
+        let text = match q.query.as_str() {
+            store::TREE_NEWEST => Self::step(&self.steps(q), |_| true),
+            store::TREE_PUBLISHED => Self::step(&self.steps(q), |action| action.ends_with(".done")),
+            store::TREE_CREATED => {
+                Self::step(&self.steps(q), |action| action == "tree.create.done")
+            }
+            store::TREE_UPATCHES => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                Self::added(&self.steps(q), "upatch")
+                    .iter()
+                    .take(limit)
+                    .map(|(upatch, row)| {
+                        line(json!({"upatch": upatch, "last_action": row["action"],
+                                    "last_value": row["value"]}))
+                    })
+                    .collect()
+            }
+            store::IN_A_TREE => {
+                let changes = self.changes.lock().unwrap();
+                let of_upatch: Vec<Value> = changes
+                    .iter()
+                    .filter(|row| {
+                        row["tenant"] == q.params["tenant"].as_str()
+                            && row["upatch"] == q.params["id"].as_str()
+                    })
+                    .cloned()
+                    .collect();
+                Self::added(&of_upatch, "tree_id")
+                    .iter()
+                    .find(|(_, row)| {
+                        let value: Value =
+                            serde_json::from_str(row["value"].as_str().unwrap()).unwrap();
+                        value["version"] == q.params["version"].as_str()
+                    })
+                    .map(|(tree_id, _)| line(json!({ "tree_id": tree_id })))
+                    .unwrap_or_default()
+            }
+            _ => return None,
+        };
+        Some(text)
+    }
+
     fn put(&self, q: &Query) {
         let param = |name: &str| unescaped(&q.params[name]);
         let key = (param("tenant"), param("reference"), param("id"));
@@ -212,7 +302,7 @@ impl Answers for FakeCatalog {
                 "Code: 241. DB::Exception: Memory limit exceeded".into(),
             );
         }
-        if let Some(text) = self.select(&q) {
+        if let Some(text) = self.select(&q).or_else(|| self.select_tree(&q)) {
             return (200, text);
         }
         match q.query.as_str() {
@@ -225,8 +315,9 @@ impl Answers for FakeCatalog {
                     "upatch": param("upatch"), "value": param("value"),
                 }));
             }
-            // A value in the text, or a statement the service lacks.
-            _ => return (400, "Code: 62. DB::Exception: Syntax error".into()),
+            // The tree service's tables, or a value in the text, or a
+            // statement no store has.
+            _ => return self.trees.answer(q),
         }
         (200, String::new())
     }
@@ -234,6 +325,7 @@ impl Answers for FakeCatalog {
 
 pub struct UpatchOptions {
     pub burst: u32,
+    pub command_timeout: Duration,
     pub timeouts: server::Timeouts,
 }
 
@@ -241,6 +333,7 @@ impl Default for UpatchOptions {
     fn default() -> UpatchOptions {
         UpatchOptions {
             burst: 1000,
+            command_timeout: Duration::from_secs(20),
             timeouts: server::Timeouts::default(),
         }
     }
@@ -256,8 +349,28 @@ pub struct UpatchHarness {
     /// The issuer's keys: `ed` and `ec` in the service's key file.
     pub ed: SigningKey,
     pub ec: SigningKey,
+    /// The stub shirudo, its settings, the keys directory of each
+    /// tenant under `keys/` and the registry under `registry/`.
+    pub dir: tempfile::TempDir,
     stop: watch::Sender<bool>,
     served: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// Where the service publishes a tree of the tenant acme.
+pub fn endpoint(tree_id: &str) -> String {
+    format!("oci://{REGISTRY}/acme/trees/{tree_id}")
+}
+
+pub fn publication_body(accepts: &[&str]) -> String {
+    json!({"schema": "shirudo.upatch.publication/1", "accepts": accepts}).to_string()
+}
+
+pub fn append_body(version: Option<&str>) -> String {
+    match version {
+        Some(version) => json!({"schema": "shirudo.upatch.append/1", "version": version}),
+        None => json!({"schema": "shirudo.upatch.append/1"}),
+    }
+    .to_string()
 }
 
 /// A manifest digest from a seed.
@@ -288,15 +401,51 @@ impl UpatchHarness {
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
         let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // Links, not copies: a file written and at once executed can
+        // fail with ETXTBSY while another test forks.
+        std::os::unix::fs::symlink(
+            manifest_dir().join("tests/stub-wrapper.sh"),
+            dir.path().join("shirudo"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            manifest_dir().join("../test/stub-shirudo.sh"),
+            dir.path().join("stub-shirudo.sh"),
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("registry")).unwrap();
+        // The stub takes a keys directory's certificate for the
+        // signature of what the directory signed.
+        let keys_dir = |tenant: &str| {
+            let keys = dir.path().join("keys").join(tenant);
+            std::fs::create_dir_all(&keys).unwrap();
+            std::fs::write(
+                keys.join("cert.der"),
+                format!("the certificate of {tenant}\n"),
+            )
+            .unwrap();
+            std::fs::write(keys.join("signing_key.pem"), "a key\n").unwrap();
+            keys
+        };
         let policy = json!({
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1},
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60},
             "registry": REGISTRY,
-            "tenants": {"acme": {"namespace": "acme"},
-                        "globex": {"namespace": "customers/globex"}},
+            "tenants": {"acme": {"namespace": "acme", "keys_dir": keys_dir("acme")},
+                        "globex": {"namespace": "customers/globex",
+                                   "keys_dir": keys_dir("globex")}},
         });
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
+        let shirudo = Shirudo::new(Setup {
+            program: dir.path().join("shirudo"),
+            slots: 1,
+            timeout: options.command_timeout,
+            env: Vec::new(),
+            stderr_max: 2048,
+            scratch: "upatch-server-",
+        });
 
         let store = Arc::new(FakeCatalog::default());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -316,6 +465,7 @@ impl UpatchHarness {
             policy,
             keys,
             clickhouse,
+            shirudo,
             Arc::new(move || now.load(Ordering::SeqCst)),
         ));
 
@@ -343,16 +493,118 @@ impl UpatchHarness {
                 let _ = stopping.changed().await;
             },
         ));
-        UpatchHarness {
+        let harness = UpatchHarness {
             operators,
             store,
             service,
             clock,
             ed,
             ec,
+            dir,
             stop,
             served: Some(served),
-        }
+        };
+        harness.stub("");
+        harness
+    }
+
+    /// Writes the stub's settings: where its registry and its log are,
+    /// and the lines of `more`, as `STUB_TREE_FAIL=append`. The count of
+    /// the runs STUB_TREE_SPARE let pass starts again.
+    pub fn stub(&self, more: &str) {
+        let dir = self.dir.path().display();
+        let _ = std::fs::remove_file(self.dir.path().join("registry/spared"));
+        let env = format!(
+            "STUB_REGISTRY={dir}/registry\nSTUB_TREE_LOG={dir}/tree.log\n{more}\n\
+             export STUB_REGISTRY STUB_TREE_LOG STUB_TREE_FAIL STUB_TREE_SPARE STUB_TREE_AFTER \\\n\
+             \tSTUB_TREE_SLEEP STUB_TREE_SLOW\n"
+        );
+        // Whole at once: a command may be reading it.
+        let next = self.dir.path().join("stub.env.next");
+        std::fs::write(&next, env).unwrap();
+        std::fs::rename(next, self.dir.path().join("stub.env")).unwrap();
+    }
+
+    /// The keys directory the policy names for a tenant.
+    pub fn keys_dir(&self, tenant: &str) -> PathBuf {
+        self.dir.path().join("keys").join(tenant)
+    }
+
+    /// Has the registry hold a package with these tree entries.
+    pub fn push(&self, reference: &str, seed: u8, entries: &[&str]) {
+        use std::io::Write;
+        let path = self.dir.path().join("registry/packages");
+        let mut packages = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(
+            packages,
+            "{reference} {} {}",
+            digest(seed),
+            entries.join(" ")
+        )
+        .unwrap();
+    }
+
+    /// The commands the stub ran, each as `<subcommand> <arguments>`.
+    pub fn commands(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.dir.path().join("tree.log"));
+        log.unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The commands that publish, `create` and `append`, among those
+    /// the stub ran: the service also reads a tree with `show`.
+    pub fn publishes(&self) -> Vec<String> {
+        let mut commands = self.commands();
+        commands.retain(|command| !command.starts_with("show "));
+        commands
+    }
+
+    /// Runs the stub as an operator would run shirudo by hand, with the
+    /// registry the service uses. Returns what it printed, when it
+    /// succeeded.
+    pub fn by_hand(&self, args: &[&str]) -> Option<String> {
+        let output = std::process::Command::new("sh")
+            .arg(self.dir.path().join("stub-shirudo.sh"))
+            .args(args)
+            .env("STUB_REGISTRY", self.dir.path().join("registry"))
+            .output()
+            .unwrap();
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8(output.stdout).unwrap())
+    }
+
+    /// The manifest digest the registry holds for a tree of acme.
+    pub fn held(&self, tree_id: &str) -> String {
+        let cert = self.keys_dir("acme").join("cert.der");
+        let shown = self
+            .by_hand(&[
+                "bpm",
+                "tree",
+                "show",
+                &endpoint(tree_id),
+                &format!("--cert={}", cert.display()),
+            ])
+            .expect("the registry holds no such tree");
+        let shown: Value = serde_json::from_str(&shown).unwrap();
+        shown["manifest_digest"].as_str().unwrap().to_string()
+    }
+
+    /// The rows of shirudo.upatch_changes about a tree, as (operator,
+    /// action, upatch, value).
+    pub fn steps(&self, tree_id: &str) -> Vec<(String, String, String, Value)> {
+        let log = self.store.log();
+        log.into_iter()
+            .filter(|row| row.3 == tree_id)
+            .map(|row| (row.1, row.2, row.4, row.5))
+            .collect()
     }
 
     /// Stops the listener as SIGTERM would and waits for it.
@@ -405,6 +657,36 @@ impl UpatchHarness {
         let text = String::from_utf8(answer.body).unwrap();
         let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
         (answer.status, value)
+    }
+
+    /// Puts a version of a upatch for the tenant acme and has the
+    /// registry hold its package, with the upatch for its one entry.
+    pub async fn publish(&self, id: &str, version: &str, seed: u8) -> Value {
+        self.push(&reference(id, version), seed, &[id]);
+        self.put(id, version, seed).await
+    }
+
+    /// Has the service publish a tree of acme, which must pass.
+    pub async fn create(&self, tree_id: &str, accepts: &[&str]) -> Value {
+        let path = format!("/v1/publications/{tree_id}");
+        let (status, reply) = self
+            .as_tenant("acme", "PUT", &path, publication_body(accepts))
+            .await;
+        assert_eq!(status, 200, "{tree_id}: {reply}");
+        reply
+    }
+
+    /// Adds a upatch to a tree of acme, at the version put last.
+    pub async fn add(&self, tree_id: &str, id: &str) -> (u16, Value) {
+        let path = format!("/v1/publications/{tree_id}/upatches/{id}");
+        self.as_tenant("acme", "PUT", &path, append_body(None))
+            .await
+    }
+
+    /// Deletes a upatch from a tree of acme.
+    pub async fn remove(&self, tree_id: &str, id: &str) -> (u16, Value) {
+        let path = format!("/v1/publications/{tree_id}/upatches/{id}");
+        self.as_tenant("acme", "DELETE", &path, "").await
     }
 
     /// Puts a version of a upatch for the tenant acme, which must pass.

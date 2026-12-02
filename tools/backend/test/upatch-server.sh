@@ -13,9 +13,14 @@
 # after an id and a version; a value keeps its characters on its way
 # through a query parameter, an array of advisories too; and a row put
 # past the service that is not in its form is an error, never an
-# answer. The crate's test program upatch-server-store does what the
-# service does once it has checked a call, over ClickHouse's HTTP
-# interface.
+# answer. Then the rows about a tree: what the service knows of one
+# after each step of creating it, adding two upatches, deleting one and
+# starting a change it does not end, a change that failed, a tree of
+# another tenant under the same name, a version a tree holds kept in
+# the catalog until the tree lets go of it, and a row about a tree put
+# past the service. The crate's test program upatch-server-store does
+# what the service does once it has checked a call, over ClickHouse's
+# HTTP interface.
 #
 #   UPATCH_SERVER_STORE  that program. Default: the one cargo built in
 #                         enroll-server/target/debug.
@@ -124,5 +129,65 @@ $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.shield_catalog
 run 'a row the service did not write' umbrella get xfs-fix
 run 'listed by its tenant' umbrella list
 
+# The rows about a tree, as a change to it writes them, and what the
+# service reads back from them.
+place=$registry/acme/trees/qa-observe
+# digest <n>: a manifest digest that ends in <n>.
+digest()
+{
+	printf 'sha256:%064d' "$1"
+}
+
+# entry <version> <parent> [<published>]: the value of a row about a
+# upatch, made from xfs-fix or ssl-fix by the name in $upatch.
+entry()
+{
+	printf '{"version": "%s", "reference": "%s/acme/%s:%s", "package_digest": "%s", "parent": "%s"%s}' \
+		"$1" "$registry" "$upatch" "$1" "$(digest 1)" "$(digest "$2")" "${3:-}"
+}
+
+# published <generation> <seq> <digest>: what a .done row adds.
+published()
+{
+	printf ', "published": {"manifest_digest": "%s", "generation": %d, "head_seq": %d}' \
+		"$(digest "$3")" "$1" "$2"
+}
+
+run 'a tree it knows nothing of' acme tree qa-observe
+created='{"endpoint": "'$place'", "accepts": ["Fleet_1", "qa-base"]'
+run 'a tree to be created' acme step qa-observe tree.create '' "$created}"
+run 'while it is' acme tree qa-observe
+run 'created' acme step qa-observe tree.create.done '' "$created$(published 1 0 10)}"
+run 'the tree' acme tree qa-observe
+upatch=xfs-fix
+run 'a upatch to be added' acme step qa-observe upatch.add xfs-fix "$(entry 1.0.0 10)"
+run 'while it is' acme tree qa-observe
+run 'added' acme step qa-observe upatch.add.done xfs-fix "$(entry 1.0.0 10 "$(published 2 1 11)")"
+upatch=ssl-fix
+run 'a second' acme step qa-observe upatch.add ssl-fix "$(entry 2.0.0 11)"
+run 'added' acme step qa-observe upatch.add.done ssl-fix "$(entry 2.0.0 11 "$(published 3 2 12)")"
+run 'the tree with both' acme tree qa-observe
+run 'a version a tree holds' acme delete xfs-fix 1.0.0
+run 'the version in no tree' acme delete xfs-extents
+upatch=xfs-fix
+run 'a third that fails' acme step qa-observe upatch.add xfs-fix "$(entry 1.1.0 12)"
+run 'failed' acme step qa-observe upatch.add.failed xfs-fix "$(entry 1.1.0 12)"
+run 'the tree as it was' acme tree qa-observe
+run 'the first to be deleted' acme step qa-observe upatch.delete xfs-fix "$(entry 1.0.0 12)"
+run 'deleted' acme step qa-observe upatch.delete.done xfs-fix "$(entry 1.0.0 12 "$(published 4 3 13)")"
+run 'the tree without it' acme tree qa-observe
+run 'the version, now in no tree' acme delete xfs-fix 1.0.0
+run 'added again, and not ended' acme step qa-observe upatch.add xfs-fix "$(entry 1.1.0 13)"
+run 'the tree with a change open' acme tree qa-observe
+run 'the tree of that name in another tenant' umbrella tree qa-observe
+
+# A row about a tree put past the service, with a value that is none.
+# shellcheck disable=SC2086 # a command with its options, to be split
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.upatch_changes
+	(tenant, operator, action, tree_id, upatch, value)
+	VALUES ('umbrella', 'by hand', 'upatch.add.done', 'fleet', 'xfs-fix', '{\"version\": \"1.0.0\"}')" </dev/null
+run 'a tree with a row the service did not write' umbrella tree fleet
+
 run 'no argument' "$store"
 run 'a record that is not one' acme put xfs-fix '{"schema": "shirudo.upatch.record/1"}'
+run 'a value that is not one' acme step qa-observe upatch.add xfs-fix '{"version": "1.0.0"}'

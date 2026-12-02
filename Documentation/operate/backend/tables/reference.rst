@@ -408,7 +408,7 @@ shirudo.trees
 
 .. clickhouse-table:: shirudo.trees
    :kind: ref
-   :written-by: tree-server
+   :written-by: tree-server; the upatch service, for the trees it publishes
    :row-size: ~250 B (estimate: the endpoint dominates).
    :scale: Trees per tenant, each put once more until a merge. Not per
       node.
@@ -494,7 +494,7 @@ shirudo.tree_changes
 
 .. clickhouse-table:: shirudo.tree_changes
    :kind: ref
-   :written-by: tree-server
+   :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
    :scale: One row per change to trees, deploy_groups and node_groups.

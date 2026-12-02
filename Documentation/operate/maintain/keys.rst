@@ -473,6 +473,12 @@ Limits
   whose authorization is no longer trusted.
 - A certificate's validity dates do not end its trust. shirudo verifies
   vouches and index and tree signatures without checking them.
+- A BPF signer has one role. A key that signs tree publications, such
+  as the one the example backend's upatch service holds
+  (:doc:`/operate/backend/upatch-server`), is admitted for upatches on
+  every target that admits it. Give that service a standby signer of
+  its own, so that you can revoke it without the key your packages are
+  signed with, and keep its host as you keep the operator host.
 - Older signed configs can still be selected. Local rollback prevention
   is not provided; a verifier must check the approved config root and
   boot measurements. See :doc:`/security/threat-model`.

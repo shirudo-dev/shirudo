@@ -224,6 +224,32 @@ impl Answers for FakeStore {
         }
         match q.query.as_str() {
             store::LIST_TREES => return (200, Self::list(&self.trees, &q, Self::tree)),
+            store::LIST_TREES_UNDER => {
+                let under = Self::tree;
+                let starts = |name: &str, row: &Row| {
+                    let found = under(name, row);
+                    let endpoint = found["endpoint"].as_str().unwrap_or_default();
+                    if endpoint.starts_with(q.params["under"].as_str()) {
+                        found
+                    } else {
+                        Value::Null
+                    }
+                };
+                // The limit counts the rows that match.
+                let limit: usize = q.params["limit"].parse().unwrap();
+                let trees = self.trees.lock().unwrap();
+                let text: String = trees
+                    .iter()
+                    .filter(|((tenant, name), found)| {
+                        *tenant == q.params["tenant"] && *name > q.params["after"] && !found.removed
+                    })
+                    .map(|((_, name), found)| starts(name, found))
+                    .filter(|row| !row.is_null())
+                    .take(limit)
+                    .map(line)
+                    .collect();
+                return (200, text);
+            }
             store::LIST_GROUPS => return (200, Self::list(&self.groups, &q, Self::group)),
             store::PUT_TREE => Self::put(&self.trees, &q, &["endpoint", "reference"]),
             store::PUT_GROUP => Self::put(&self.groups, &q, &["tree_id"]),
