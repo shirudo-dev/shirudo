@@ -322,9 +322,21 @@ Get a token from your issuer and put the record under the upatch's
        https://127.0.0.1:8446/v1/upatches/xfs-fix
    {"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:65fc...","fixes":["CVE-2026-63984"],"selector":{},"description":"Bounds the extent count"}
 
-``fixes``, ``selector`` and ``description`` may be left out. An entry
-of the catalog :src:`tools/put-shields` writes with ``--catalog`` has
-every member of a record but ``schema``.
+``fixes``, ``selector`` and ``description`` may be left out.
+
+:src:`tools/put-shields` does both steps for every upatch of a
+checkout: with ``--service`` it puts each upatch it pushes, with the
+entry's ``fixes`` and selector and the package's description, under the
+token in the file ``UPATCH_TOKEN_FILE`` names
+(:doc:`/upatches/publish/publishing`):
+
+.. code-block:: console
+
+   operator$ UPATCH_TOKEN_FILE=token UPATCH_CA_FILE=ca.pem \
+       tools/put-shields --version 1.0.0 --keys-dir <keys-dir> \
+       --service https://127.0.0.1:8446 oci://registry.example.com/acme
+   put-shields: pushed oci://registry.example.com/acme/xfs-fix:1.0.0 sha256:65fc...
+   put-shields: put xfs-fix in the catalog of https://127.0.0.1:8446
 
 Read the catalog back:
 

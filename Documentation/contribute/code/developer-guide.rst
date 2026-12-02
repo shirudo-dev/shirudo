@@ -423,7 +423,8 @@ Project layout
      - The script that refreshes :src:`vendor/libbpf`.
    * - :src:`tools/put-shields`
      - Builds every shield package under :src:`upatches/` and pushes it
-       to one registry namespace and its index, see
+       to one registry namespace and its index, and with ``--service``
+       puts it into the catalog of a upatch service, see
        :doc:`/upatches/publish/publishing`.
    * - :src:`vendor/libbpf/`
      - Vendored libbpf and BPF UAPI headers.
