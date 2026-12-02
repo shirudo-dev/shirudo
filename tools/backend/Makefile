@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # The backend's jobs and SQL have nothing to build; this runs the checks
-# of enroll-server, the Rust crate of the enrollment service and the
-# tree service, and the SQL tests. Its documentation is
-# Documentation/operate/backend/.
+# of enroll-server, the Rust crate of the enrollment service, the tree
+# service and the upatch service, and the SQL tests. Its documentation
+# is Documentation/operate/backend/.
 
 .DEFAULT_GOAL := help
 
@@ -17,8 +17,8 @@ ENROLL_SERVER ?= 1
 
 help:
 	@printf '%s\n' \
-	  'make tests       check enroll-server, the crate of the enrollment and the' \
-	  '                 tree service (.github/scripts/check-enroll-server.sh),' \
+	  'make tests       check enroll-server, the crate of the enrollment, the tree' \
+	  '                 and the upatch service (.github/scripts/check-enroll-server.sh),' \
 	  '                 and run the SQL tests (test/run.sh)' \
 	  '  ENROLL_SERVER=0 leaves out the checks of enroll-server, which need cargo.'
 

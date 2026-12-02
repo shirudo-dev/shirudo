@@ -60,3 +60,17 @@ path = "fuzz_targets/tree_policy.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "upatch_record"
+path = "fuzz_targets/upatch_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upatch_policy"
+path = "fuzz_targets/upatch_policy.rs"
+test = false
+doc = false
+bench = false

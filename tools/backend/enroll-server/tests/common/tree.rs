@@ -57,7 +57,7 @@ pub struct FakeStore {
 
 /// A row as ClickHouse writes one in JSONEachRow, where a slash has a
 /// backslash before it.
-fn line(row: Value) -> String {
+pub fn line(row: Value) -> String {
     format!("{}\n", row.to_string().replace('/', "\\/"))
 }
 

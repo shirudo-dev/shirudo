@@ -1,0 +1,92 @@
+put
+a upatch: status 0
+unchanged
+the upatch again: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}
+read back: status 0
+put
+a second version: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","fixes":[],"selector":{},"description":""}
+the version put last: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}
+the first version: status 0
+missing
+a version it does not have: status 0
+missing
+a upatch it does not have: status 0
+elsewhere
+the version under another reference: status 0
+put
+the version with another manifest: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","fixes":[],"selector":{},"description":"pushed again"}
+read back: status 0
+put
+another upatch of the package: status 0
+put
+the same upatch in another tenant: status 0
+xfs-extents 1.0.0
+xfs-fix 0.9.0
+xfs-fix 1.0.0
+the upatches of acme: status 0
+xfs-fix 1.0.0
+the upatches of umbrella: status 0
+missing
+what shields-put loaded, for a tenant: status 0
+several
+a delete without a version: status 0
+deleted 1.0.0
+a delete of a version: status 0
+missing
+the delete again: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","fixes":[],"selector":{},"description":"pushed again"}
+the upatch now: status 0
+deleted 0.9.0
+a delete of the version left: status 0
+missing
+nothing left: status 0
+{"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"1.0.0","reference":"oci://registry.example.com/umbrella/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000004","fixes":[],"selector":{},"description":""}
+the upatch of the other tenant: status 0
+put
+the version put again: status 0
+xfs-extents 1.0.0
+xfs-fix 1.0.0
+the upatches of acme now: status 0
+ssl-fix 1.0.0
+xfs-fix 1.0.62
+more
+a list that is cut: status 0
+65
+its lines: status 0
+xfs-fix 1.0.63
+xfs-fix 1.0.69
+the rest of it: status 0
+7
+its lines: status 0
+put
+a record with a quote: status 0
+{"schema":"shirudo.upatch.record/1","id":"quote","package":"quote","version":"1.0.0","reference":"oci://registry.example.com/acme/quote:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000005","fixes":["GHSA-x:1_2.3"],"selector":{"labels":{"owner":["o'brien \\ \"q\""]}},"description":"o'brien \\ é \"q\""}
+read back: status 0
+upatch-server-store: shirudo.shield_catalog holds a row the service did not write
+a row the service did not write: status 1
+upatch-server-store: shirudo.shield_catalog holds a row the service did not write
+listed by its tenant: status 1
+usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
+no argument: status 2
+usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
+a record that is not one: status 2
+catalog
+acme	oci://registry.example.com/acme/quote:1.0.0	quote	1.0.0	05	['GHSA-x:1_2.3']	{"labels":{"owner":["o\'brien \\\\ \\"q\\""]}}	o\'brien \\ é "q"	0	o\'brien \\ é
+acme	oci://registry.example.com/acme/xfs-fix:0.9.0	xfs-fix	0.9.0	03	[]	{}	pushed again	1	alice
+acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-extents	1.0.0	01	[]	{}		0	alice
+acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-fix	1.0.0	01	['EXAMPLE-0101','EXAMPLE-0202']	{"architecture":["x86_64"],"labels":{"role":["edge"]}}	xfs-fix at 1.0.0	0	alice
+umbrella	oci://registry.example.com/umbrella/xfs-fix:1.0.0	xfs-fix	1.0.0	44	[]	{"b": 1, "a": 2}		0	by hand
+changes
+acme	alice	catalog.put		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}	1
+acme	alice	catalog.put		xfs-fix	{"version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","fixes":[],"selector":{},"description":""}	1
+acme	alice	catalog.put		xfs-fix	{"version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000003","fixes":[],"selector":{},"description":"pushed again"}	1
+acme	alice	catalog.put		xfs-extents	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":[],"selector":{},"description":""}	1
+umbrella	bob	catalog.put		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/umbrella/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000004","fixes":[],"selector":{},"description":""}	1
+acme	alice	catalog.delete		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0"}	1
+acme	alice	catalog.delete		xfs-fix	{"version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0"}	1
+acme	alice	catalog.put		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}	1
+acme	o\'brien \\ é	catalog.put		quote	{"version":"1.0.0","reference":"oci://registry.example.com/acme/quote:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000005","fixes":["GHSA-x:1_2.3"],"selector":{"labels":{"owner":["o\'brien \\\\ \\"q\\""]}},"description":"o\'brien \\\\ é \\"q\\""}	1

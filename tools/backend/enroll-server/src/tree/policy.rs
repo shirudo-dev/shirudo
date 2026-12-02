@@ -108,21 +108,27 @@ impl Policy {
         if !(1..=3600).contains(&self.assignment_ttl_s) {
             return Err("assignment_ttl_s is not from 1 to 3600".into());
         }
-        let tokens = &self.tokens;
-        for (name, value) in [("issuer", &tokens.issuer), ("audience", &tokens.audience)] {
+        self.tokens.check()
+    }
+}
+
+impl Tokens {
+    /// Checks the values of a policy file's `tokens`.
+    pub fn check(&self) -> Result<(), String> {
+        for (name, value) in [("issuer", &self.issuer), ("audience", &self.audience)] {
             if !is_text(value, CLAIM_MAX) {
                 return Err(format!(
                     "tokens.{name} is not 1 to {CLAIM_MAX} bytes with no control character"
                 ));
             }
         }
-        if !tokens.keys_file.starts_with('/') || tokens.keys_file.contains('\0') {
+        if !self.keys_file.starts_with('/') || self.keys_file.contains('\0') {
             return Err("tokens.keys_file is not an absolute path".into());
         }
-        if !(1..=86400).contains(&tokens.max_lifetime_s) {
+        if !(1..=86400).contains(&self.max_lifetime_s) {
             return Err("tokens.max_lifetime_s is not from 1 to 86400".into());
         }
-        if tokens.leeway_s > 300 {
+        if self.leeway_s > 300 {
             return Err("tokens.leeway_s is not from 0 to 300".into());
         }
         Ok(())

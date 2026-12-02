@@ -162,7 +162,7 @@ struct NodeValue<'a> {
     group: &'a str,
 }
 
-fn parse_rows<T: DeserializeOwned>(table: &str, text: &str) -> Result<Vec<T>, ChError> {
+pub(crate) fn parse_rows<T: DeserializeOwned>(table: &str, text: &str) -> Result<Vec<T>, ChError> {
     text.lines()
         .filter(|line| !line.is_empty())
         .map(|line| {
@@ -174,7 +174,7 @@ fn parse_rows<T: DeserializeOwned>(table: &str, text: &str) -> Result<Vec<T>, Ch
 
 /// A stored value is held to its form again when it is read. A row
 /// someone wrote past the service is an error, never an answer.
-fn not_ours(table: &str) -> ChError {
+pub(crate) fn not_ours(table: &str) -> ChError {
     ChError(format!(
         "shirudo.{table} holds a row the service did not write"
     ))
@@ -240,7 +240,7 @@ impl TryFrom<NodeRow> for Bound {
 
 /// The one row a name has, if any. The tables are ordered by the names
 /// the statements ask for, so FINAL leaves at most one.
-fn at_most_one<T>(table: &str, mut rows: Vec<T>) -> Result<Option<T>, ChError> {
+pub(crate) fn at_most_one<T>(table: &str, mut rows: Vec<T>) -> Result<Option<T>, ChError> {
     if rows.len() > 1 {
         return Err(ChError(format!(
             "shirudo.{table} holds two rows for one name"
@@ -544,7 +544,7 @@ impl Store {
     }
 }
 
-fn json_of<T: Serialize>(value: &T) -> Result<String, ChError> {
+pub(crate) fn json_of<T: Serialize>(value: &T) -> Result<String, ChError> {
     serde_json::to_string(value).map_err(|e| ChError(format!("cannot write a value: {e}")))
 }
 

@@ -127,9 +127,9 @@ signed config image.
        Coverity workflow match ``Makefile.target-deps``
    * - ``t0013-check-enroll-server``
      - ``check-enroll-server.sh``: its steps in order with the lock file
-       held, the step that fails named, the fuzz runs of the six targets
-       and their scratch corpus, and what a missing cargo or cargo-deny
-       does
+       held, the step that fails named, the fuzz runs of the eight
+       targets and their scratch corpus, and what a missing cargo or
+       cargo-deny does
 
 ``build`` (1)
 ~~~~~~~~~~~~~
@@ -1410,6 +1410,30 @@ fuzz targets the query and record parsers, the token check with the
 claims and the key file, and the policy. No test runs the service
 against an identity provider.
 
+The tests of the upatch service, in the same crate, run it in-process
+behind its listener, with a stand-in for ClickHouse that keeps its
+tables in memory and tokens the tests sign. They cover every call on
+the catalog under a good token, with its reply, its row in the table
+and its row in the change log; a put again, which writes nothing, and
+one that replaces a version's description or manifest; a version put
+at a second reference; a reference on another registry or outside the
+tenant's namespace; a tenant the policy does not name; two tenants
+with a upatch of the same ``id``; a delete without a version of a
+upatch that has two; a call without a token and with one that is
+malformed, expired, from another issuer, for the tree service's
+audience or signed by a key the file lacks; ClickHouse down, and
+failing between a change's log line and its row; a row the service did
+not write and a version with two rows; a malformed ``id``, value, body
+and query string; a list cut at 64 entries and continued; a path or a
+method the listener does not have; an oversized body and the largest
+record the form allows; the per-address limit; a client that offers
+classical key exchange only; tokens kept out of the log; and the
+listener stopping on request. Its unit tests cover the name rules, the
+policy and record parsers, the one form a selector is kept in and a
+row held to its form, and its fuzz targets the record parser, with the
+record read back from its own reply, and the policy. No test runs the
+service against a registry: it asks none.
+
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, a key's
@@ -1431,6 +1455,12 @@ beside the one it reports (``test/tree-assignments``), the tree
 service's statements on those tables, a put again and replaced, a key
 held by one tenant, a delete of what is in use, a list cut and
 continued, and a row put past the service (``test/tree-server``), the
+upatch service's statements on its catalog, a version put again,
+replaced and refused at a second reference, a read of the version put
+last, a delete with and without a version, two tenants and the rows of
+the shield put job, a list cut and continued, values with the
+characters a query parameter escapes, and a row put past the service
+(``test/upatch-server``), the
 helper that
 allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of

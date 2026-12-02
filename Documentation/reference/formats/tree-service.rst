@@ -241,6 +241,8 @@ The service writes the members in this order. A key that no operator
 has bound and a key the service has never heard of get the same
 ``unassigned`` answer.
 
+.. _tree-service-token:
+
 Token
 -----
 

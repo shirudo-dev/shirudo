@@ -5,11 +5,13 @@
 //! behind its real TLS front, a fake EC2, a fake of ClickHouse's HTTP
 //! interface that records what it is sent, the stub shirudo, a node
 //! without a TPM, and TLS clients with and without the hybrid groups.
-//! `tree` has the tree service and its fake of ClickHouse.
+//! `tree` has the tree service and its fake of ClickHouse, and
+//! `upatch` the upatch service and its.
 
 #![allow(dead_code)]
 
 pub mod tree;
+pub mod upatch;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
