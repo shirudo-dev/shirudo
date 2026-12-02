@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The one external command: the operator's shirudo binary, for attest
-//! challenge and attest verify. The service does none of that
-//! cryptography itself, so there is one implementation to audit.
+//! The one external command: the operator's shirudo binary. The
+//! enrollment service runs attest challenge and attest verify with it.
+//! A service does none of that cryptography itself, so there is one
+//! implementation to audit.
 //!
-//! A run gets an explicit argument vector, never a shell, an empty
-//! environment, a scratch directory of its own that leaves with it, and
-//! a time limit. A semaphore bounds how many run at once.
+//! A run gets an explicit argument vector, never a shell, an
+//! environment of PATH and what the service names, a scratch directory
+//! of its own that leaves with it, and a time limit. A semaphore bounds
+//! how many run at once.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -17,22 +19,39 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
-/// ATTEST_REPORT_MAX of util/attest.h is 8 KiB, and attest challenge
-/// adds two lines to its report.
-const STDOUT_MAX: u64 = 16 * 1024;
+/// The most an attest command prints: ATTEST_REPORT_MAX of
+/// util/attest.h is 8 KiB, and attest challenge adds two lines to its
+/// report.
+pub const ATTEST_STDOUT_MAX: u64 = 16 * 1024;
 
 /// The longest report a record keeps.
 pub const REPORT_MAX: usize = 8 * 1024;
 
+/// How a service runs the binary.
+pub struct Setup {
+    pub program: PathBuf,
+    /// How many commands may run at once.
+    pub slots: u32,
+    /// How long a command may take.
+    pub timeout: Duration,
+    /// What a command finds in its environment beside PATH.
+    pub env: Vec<(OsString, OsString)>,
+    /// How much of what a command writes to standard error is kept,
+    /// for the service's log. With 0 the command has no standard
+    /// error.
+    pub stderr_max: usize,
+    /// How the name of a scratch directory starts.
+    pub scratch: &'static str,
+}
+
 pub struct Shirudo {
-    program: PathBuf,
+    setup: Setup,
     slots: Arc<Semaphore>,
-    timeout: Duration,
     runs: AtomicU64,
 }
 
@@ -47,19 +66,50 @@ pub enum RunError {
 }
 
 /// What a command left: its exit status, None when a signal ended it,
-/// and its standard output. The output of attest challenge holds the
-/// credential, so it is wiped when dropped and never logged.
+/// its standard output and the start of its standard error. The output
+/// of attest challenge holds the credential, so it is wiped when
+/// dropped and never logged.
 pub struct Output {
     pub status: Option<i32>,
     pub stdout: Zeroizing<Vec<u8>>,
+    /// At most `stderr_max` bytes, as text without control characters.
+    pub stderr: String,
+}
+
+/// Reads a pipe to its end and keeps the first `max` bytes of it. The
+/// rest is read and dropped, so that a command is never held up by a
+/// reader that has enough.
+async fn drained(pipe: Option<impl AsyncRead + Unpin>, max: usize) -> std::io::Result<Vec<u8>> {
+    let mut kept = Vec::new();
+    let Some(mut pipe) = pipe else {
+        return Ok(kept);
+    };
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = pipe.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(kept);
+        }
+        let room = max - kept.len();
+        kept.extend_from_slice(&chunk[..n.min(room)]);
+    }
+}
+
+/// What a command said, for a log line: every control character is a
+/// space, so that a line of output cannot pass for a line of the log.
+fn said(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .trim_end()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 impl Shirudo {
-    pub fn new(program: PathBuf, slots: u32, timeout: Duration) -> Shirudo {
+    pub fn new(setup: Setup) -> Shirudo {
         Shirudo {
-            program,
-            slots: Arc::new(Semaphore::new(slots as usize)),
-            timeout,
+            slots: Arc::new(Semaphore::new(setup.slots as usize)),
+            setup,
             runs: AtomicU64::new(0),
         }
     }
@@ -76,53 +126,74 @@ impl Shirudo {
     }
 
     /// A scratch directory for one run, mode 0700, removed when dropped.
-    pub fn scratch() -> std::io::Result<TempDir> {
-        tempfile::Builder::new().prefix("enroll-server-").tempdir()
+    pub fn scratch(&self) -> std::io::Result<TempDir> {
+        tempfile::Builder::new()
+            .prefix(self.setup.scratch)
+            .tempdir()
     }
 
-    /// Runs the binary with `args` in `dir`.
+    /// Runs the binary with `args` in `dir`. A command that prints more
+    /// than `stdout_max` bytes fails the run.
     pub async fn run<S: AsRef<OsStr>>(
         &self,
         _slot: &Slot,
         dir: &Path,
         args: &[S],
+        stdout_max: u64,
     ) -> Result<Output, RunError> {
         self.runs.fetch_add(1, Ordering::Relaxed);
-        let mut command = Command::new(&self.program);
+        let stderr_max = self.setup.stderr_max;
+        let mut command = Command::new(&self.setup.program);
         command
             .args(args)
             .current_dir(dir)
             // The service's environment may hold AWS credentials.
             .env_clear()
+            .envs(self.setup.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if stderr_max == 0 {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
             .kill_on_drop(true);
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);
         }
         let mut child = command.spawn().map_err(RunError::Io)?;
-        let pipe = child.stdout.take();
+        let (out, err) = (child.stdout.take(), child.stderr.take());
         let finish = async {
-            let mut stdout = Zeroizing::new(Vec::new());
-            if let Some(pipe) = pipe {
-                // Read one byte past the cap, so that longer output is
-                // seen and not cut into something that parses.
-                pipe.take(STDOUT_MAX + 1).read_to_end(&mut stdout).await?;
+            let read_out = async {
+                let mut stdout = Zeroizing::new(Vec::new());
+                if let Some(pipe) = out {
+                    // Read one byte past the cap, so that longer output
+                    // is seen and not cut into something that parses.
+                    pipe.take(stdout_max + 1).read_to_end(&mut stdout).await?;
+                }
+                Ok::<_, std::io::Error>(stdout)
+            };
+            // Both pipes at once: a command that fills one while the
+            // other is being read would never end.
+            let (stdout, stderr) = tokio::try_join!(read_out, drained(err, stderr_max))?;
+            if stdout.len() as u64 > stdout_max {
+                // The command may be writing still. Dropping the child
+                // kills it.
+                return Err(std::io::Error::other(
+                    "the command printed more than it may",
+                ));
             }
             let status = child.wait().await?;
-            Ok::<_, std::io::Error>((status, stdout))
+            Ok((status, stdout, stderr))
         };
-        match tokio::time::timeout(self.timeout, finish).await {
+        match tokio::time::timeout(self.setup.timeout, finish).await {
             // Dropping the child kills it.
             Err(_) => Err(RunError::Timeout),
             Ok(Err(e)) => Err(RunError::Io(e)),
-            Ok(Ok((_, stdout))) if stdout.len() as u64 > STDOUT_MAX => Err(RunError::Io(
-                std::io::Error::other("the command printed more than a report"),
-            )),
-            Ok(Ok((status, stdout))) => Ok(Output {
+            Ok(Ok((status, stdout, stderr))) => Ok(Output {
                 status: status.code(),
                 stdout,
+                stderr: said(&stderr),
             }),
         }
     }
@@ -215,33 +286,52 @@ mod tests {
         assert_eq!(report_of(b"a\xffb"), "a\u{fffd}b");
     }
 
+    fn sh(slots: u32, timeout: Duration) -> Shirudo {
+        Shirudo::new(Setup {
+            program: "/bin/sh".into(),
+            slots,
+            timeout,
+            env: vec![("SHIRUDO_BUILD".into(), "/opt/shirudo-build".into())],
+            stderr_max: 64,
+            scratch: "shirudo-test-",
+        })
+    }
+
     #[tokio::test]
     async fn a_run_reports_status_and_output() {
-        let shirudo = Shirudo::new("/bin/sh".into(), 1, Duration::from_secs(10));
+        let shirudo = sh(1, Duration::from_secs(10));
         let slot = shirudo.try_slot().unwrap();
         // One slot: a second command would wait, so it is refused.
         assert!(shirudo.try_slot().is_none());
-        let dir = Shirudo::scratch().unwrap();
+        let dir = shirudo.scratch().unwrap();
+        let name = dir.path().file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("shirudo-test-"), "{name}");
         let out = shirudo
             .run(
                 &slot,
                 dir.path(),
                 &[
                     "-c",
-                    "pwd; echo \"$#:${HOME:-unset}\"; exit 3",
+                    "pwd; echo \"$#:${HOME:-unset}:$SHIRUDO_BUILD\"; echo why >&2; exit 3",
                     "sh",
                     "a b",
                     "c",
                 ],
+                1024,
             )
             .await
             .unwrap();
         assert_eq!(out.status, Some(3));
         let text = String::from_utf8(out.stdout.to_vec()).unwrap();
         let scratch = dir.path().canonicalize().unwrap();
-        // It ran in the scratch directory, with its arguments unsplit
-        // and without the service's environment.
-        assert_eq!(text, format!("{}\n2:unset\n", scratch.display()));
+        // It ran in the scratch directory, with its arguments unsplit,
+        // without the service's environment and with what the setup
+        // names.
+        assert_eq!(
+            text,
+            format!("{}\n2:unset:/opt/shirudo-build\n", scratch.display())
+        );
+        assert_eq!(out.stderr, "why");
         assert_eq!(shirudo.runs(), 1);
         drop(slot);
         assert!(shirudo.try_slot().is_some());
@@ -252,24 +342,67 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_is_bounded_in_time_and_output() {
-        let shirudo = Shirudo::new("/bin/sh".into(), 2, Duration::from_millis(200));
+        let shirudo = sh(2, Duration::from_millis(200));
         let slot = shirudo.try_slot().unwrap();
-        let dir = Shirudo::scratch().unwrap();
-        let slow = shirudo.run(&slot, dir.path(), &["-c", "sleep 30"]).await;
-        assert!(matches!(slow, Err(RunError::Timeout)));
+        let dir = shirudo.scratch().unwrap();
+        let slow = shirudo.run(&slot, dir.path(), &["-c", "sleep 30"], 1024);
+        assert!(matches!(slow.await, Err(RunError::Timeout)));
 
-        let shirudo = Shirudo::new("/bin/sh".into(), 2, Duration::from_secs(10));
+        let shirudo = sh(2, Duration::from_secs(10));
         let slot = shirudo.try_slot().unwrap();
-        let loud = shirudo
-            .run(&slot, dir.path(), &["-c", "head -c 100000 /dev/zero"])
-            .await;
-        assert!(matches!(loud, Err(RunError::Io(_))));
+        // The cap is the run's: what one command may print is too much
+        // of another.
+        let print = ["-c", "head -c 100000 /dev/zero"];
+        let loud = shirudo.run(&slot, dir.path(), &print, 99_999);
+        assert!(matches!(loud.await, Err(RunError::Io(_))));
+        let fits = shirudo.run(&slot, dir.path(), &print, 100_000).await;
+        assert_eq!(fits.unwrap().stdout.len(), 100_000);
 
-        let missing = Shirudo::new("/nonexistent/shirudo".into(), 1, Duration::from_secs(1));
+        let missing = Shirudo::new(Setup {
+            program: "/nonexistent/shirudo".into(),
+            ..sh(1, Duration::from_secs(1)).setup
+        });
         let slot = missing.try_slot().unwrap();
         assert!(matches!(
-            missing.run(&slot, dir.path(), &["x"]).await,
+            missing.run(&slot, dir.path(), &["x"], 1024).await,
             Err(RunError::Io(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn standard_error_is_kept_in_part_and_read_whole() {
+        let shirudo = sh(1, Duration::from_secs(10));
+        let slot = shirudo.try_slot().unwrap();
+        let dir = shirudo.scratch().unwrap();
+        // More than a pipe holds on each side: the command ends only
+        // when both are read. 64 bytes of the error are kept, and a
+        // line break in them is no line break in a log.
+        let script = "printf 'bpm tree append: refused\\nNo such file\\t\\033[1m' >&2; \
+                      head -c 200000 /dev/zero | tr '\\0' e >&2; head -c 200000 /dev/zero";
+        let out = shirudo
+            .run(&slot, dir.path(), &["-c", script], 200_000)
+            .await
+            .unwrap();
+        assert_eq!((out.status, out.stdout.len()), (Some(0), 200_000));
+        assert_eq!(out.stderr.len(), 64);
+        assert!(
+            out.stderr
+                .starts_with("bpm tree append: refused No such file  [1meee")
+        );
+        assert!(!out.stderr.chars().any(char::is_control));
+
+        // With no room for it, a command has no standard error.
+        let quiet = Shirudo::new(Setup {
+            stderr_max: 0,
+            ..sh(1, Duration::from_secs(10)).setup
+        });
+        let slot = quiet.try_slot().unwrap();
+        let script = "echo out; echo err >&2 || echo closed";
+        let out = quiet.run(&slot, dir.path(), &["-c", script], 1024).await;
+        let out = out.unwrap();
+        assert_eq!(
+            (out.stdout.as_slice(), out.stderr.as_str()),
+            (&b"out\n"[..], "")
+        );
     }
 }

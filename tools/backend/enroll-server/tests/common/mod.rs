@@ -26,7 +26,7 @@ use enroll_server::clickhouse::ClickHouse;
 use enroll_server::ec2::{Ec2, Ec2Error, Ec2Future, Instance};
 use enroll_server::enroll::Service;
 use enroll_server::policy::Policy;
-use enroll_server::shirudo::Shirudo;
+use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::token::TokenKey;
 use enroll_server::{server, tpm};
 use http_body_util::{BodyExt, Full};
@@ -681,11 +681,14 @@ impl Harness {
 
         let clock = Arc::new(AtomicU64::new(START));
         let now = clock.clone();
-        let shirudo = Shirudo::new(
-            dir.path().join("shirudo"),
-            options.commands,
-            options.command_timeout,
-        );
+        let shirudo = Shirudo::new(Setup {
+            program: dir.path().join("shirudo"),
+            slots: options.commands,
+            timeout: options.command_timeout,
+            env: Vec::new(),
+            stderr_max: 0,
+            scratch: "enroll-server-",
+        });
         let service = Arc::new(Service::new(
             policy,
             TokenKey::generate().unwrap(),

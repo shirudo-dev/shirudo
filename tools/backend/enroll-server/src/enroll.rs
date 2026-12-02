@@ -34,7 +34,7 @@ use crate::proto::{
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::shirudo::{RunError, Shirudo, credential_line, report_of};
+use crate::shirudo::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, report_of};
 use crate::token::{Session, TokenError, TokenKey};
 use crate::{hex, tpm};
 
@@ -360,7 +360,7 @@ impl Service {
         let Some(slot) = self.shirudo.try_slot() else {
             return Reply::busy();
         };
-        let dir = match Shirudo::scratch() {
+        let dir = match self.shirudo.scratch() {
             Ok(dir) => dir,
             Err(e) => {
                 error!(error = %e, "cannot make a scratch directory");
@@ -404,7 +404,10 @@ impl Service {
             },
         }
         args.extend(["--output", "challenge.json"]);
-        let output = match self.shirudo.run(&slot, dir.path(), &args).await {
+        let run = self
+            .shirudo
+            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("challenge", e),
         };
@@ -531,7 +534,7 @@ impl Service {
         let Some(slot) = self.shirudo.try_slot() else {
             return Reply::busy();
         };
-        let dir = match Shirudo::scratch() {
+        let dir = match self.shirudo.scratch() {
             Ok(dir) => dir,
             Err(e) => {
                 error!(error = %e, "cannot make a scratch directory");
@@ -563,7 +566,10 @@ impl Service {
             .map(|e| e.verify_args())
             .unwrap_or_default();
         args.extend(pins.iter().map(String::as_str));
-        let output = match self.shirudo.run(&slot, dir.path(), &args).await {
+        let run = self
+            .shirudo
+            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("verify", e),
         };

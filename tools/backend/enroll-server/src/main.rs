@@ -28,7 +28,7 @@ use enroll_server::enroll::Service;
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::policy::{POLICY_MAX, Policy};
 use enroll_server::server;
-use enroll_server::shirudo::Shirudo;
+use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::token::TokenKey;
 use tracing::info;
 
@@ -76,7 +76,15 @@ async fn run(options: Options) -> Result<(), String> {
         None => None,
     };
     let program = PathBuf::from(env("SHIRUDO").unwrap_or_else(|| "shirudo".into()));
-    let shirudo = Shirudo::new(program, policy.limits.commands, COMMAND_TIMEOUT);
+    let shirudo = Shirudo::new(Setup {
+        program,
+        slots: policy.limits.commands,
+        timeout: COMMAND_TIMEOUT,
+        env: Vec::new(),
+        // A report is the command's standard output.
+        stderr_max: 0,
+        scratch: "enroll-server-",
+    });
     let key = TokenKey::generate().map_err(|_| "cannot draw the session token key".to_string())?;
     let service = Arc::new(Service::new(
         policy,
