@@ -1223,8 +1223,9 @@ signed config image.
    * - ``t9118-upatch-service``
      - A upatch rolled through two trees the upatch service publishes,
        run by ``host.sh`` last, on a node of its own: each service
-       refuses the token of the other, ``put-shields --service`` puts a
-       pushed upatch into the catalog, a tree is created without
+       refuses the token of the other, a upatch built and pushed by
+       hand goes into the catalog with a call of the API and a second
+       with ``put-shields --service``, a tree is created without
        operations and recorded with the tree service, a node bound to
        it joins at sequence number 0, loads the upatch once the service
        adds it, leaves for a second tree that accepts the first and

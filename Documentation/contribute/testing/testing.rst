@@ -1844,9 +1844,15 @@ activates ``config-assign`` and syncs through
 
 #. calls each service without a token and with the token of the other:
    each is status 401;
-#. pushes ``xfs-fix`` with ``tools/put-shields --service`` and reads the
-   upatch back from the catalog, with the reference and the digest the
-   push printed;
+#. builds ``xfs-fix`` with ``bpm build`` and pushes it with ``bpm
+   push``, as an operator does by hand;
+#. puts the upatch into the catalog with a call of the API, ``PUT
+   /v1/upatches/xfs-fix`` with the reference and the digest the push
+   printed, and reads it back; the same record again changes nothing, a
+   record of a package outside the tenant's namespace is status 403 and
+   one without a digest status 400;
+#. puts a second upatch, ``net-guard``, with ``tools/put-shields
+   --service``, and lists both;
 #. creates the tree ``qa-observe``: the registry holds a first
    generation without operations, and the tree service the tree's
    record;
