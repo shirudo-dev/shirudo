@@ -152,6 +152,15 @@ int build_compile(const char *source, const char *output,
 		if (inc_shirudo_bpf)
 			push(argv, &n, inc_shirudo_bpf);
 	}
+#ifdef BPF_SYS_INCDIR
+	/*
+	 * Last, so that no header of the build host's architecture shadows
+	 * one above: libbpf's usdt.bpf.h includes <linux/errno.h>, whose
+	 * <asm/errno.h> a multiarch host keeps here.
+	 */
+	push(argv, &n, "-idirafter");
+	push(argv, &n, BPF_SYS_INCDIR);
+#endif
 	push(argv, &n, "-c");
 	push(argv, &n, source);
 	push(argv, &n, "-o");
