@@ -63,6 +63,32 @@ the tree, now free: status 0
 missing
 the tree once more: status 0
 the trees of acme now: status 0
+put
+a tree added: status 0
+unchanged
+added again: status 0
+elsewhere
+added at another reference: status 0
+elsewhere
+added at another endpoint: status 0
+put
+a second tree there: status 0
+put
+a tree beside them: status 0
+fleet-core oci://registry.example.com/acme/trees/fleet-core stable
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the trees under one place: status 0
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the rest of them: status 0
+fleet-hand oci://registry.example.com/acme/trees-by-hand/fleet-hand stable
+the trees under another: status 0
+none of another tenant there: status 0
+deleted
+a deleted tree: status 0
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the trees under the place now: status 0
+put
+added once more, elsewhere: status 0
 g000 fleet-base
 g255 fleet-base
 more
@@ -85,6 +111,9 @@ usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name>
 no argument: status 2
 trees
 acme	fleet-base	oci://registry.example.com/acme/fleet-base	stable	1	alice
+acme	fleet-core	oci://registry.example.com/acme/elsewhere/fleet-core	stable	0	alice
+acme	fleet-edge	oci://registry.example.com/acme/trees/fleet-edge	stable	0	alice
+acme	fleet-hand	oci://registry.example.com/acme/trees-by-hand/fleet-hand	stable	0	alice
 acme	fleet-quote	oci://registry.example.com/acme/quote	v1	0	o\'brien \\ é
 umbrella	fleet-base	https://registry.example.com/fleet-base	stable	0	by hand
 groups
@@ -108,4 +137,9 @@ acme	alice	node.delete	aaaa		1
 umbrella	bob	node.put	aaaa	{"group":"prod"}	1
 acme	alice	group.delete	prod		1
 acme	alice	tree.delete	fleet-base		1
+acme	alice	tree.put	fleet-edge	{"endpoint":"oci://registry.example.com/acme/trees/fleet-edge","reference":"stable"}	1
+acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/trees/fleet-core","reference":"stable"}	1
+acme	alice	tree.put	fleet-hand	{"endpoint":"oci://registry.example.com/acme/trees-by-hand/fleet-hand","reference":"stable"}	1
+acme	alice	tree.delete	fleet-core		1
+acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/elsewhere/fleet-core","reference":"stable"}	1
 acme	o\'brien \\ é	tree.put	fleet-quote	{"endpoint":"oci://registry.example.com/acme/quote","reference":"v1"}	1

@@ -205,6 +205,14 @@ impl Service {
                 );
                 Reply::plain(409, "bound in another tenant")
             }
+            // A put of the tree service replaces a tree.
+            Failure::Elsewhere => {
+                info!(
+                    tenant,
+                    operator, action, subject, "refused: at another place"
+                );
+                Reply::plain(409, "at another place")
+            }
             Failure::Unavailable(e) => {
                 warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
                 unavailable()
