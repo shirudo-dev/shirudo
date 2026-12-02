@@ -378,7 +378,11 @@ two, the caller gets status 503, the row stays, and making the change
 again logs it again. A put that changes nothing writes nothing.
 
 Write the three tables only through the service. It refuses to answer
-from a row whose values it would not have stored, with status 503.
+from a row whose values it would not have stored, with status 503. The
+upatch service (:doc:`upatch-server`) is the one other writer: it
+stores and removes the record of each tree it publishes in
+``shirudo.trees``, with the same checks and a row in
+``shirudo.tree_changes``, under a lock of its own.
 
 Read its log
 ------------

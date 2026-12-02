@@ -2,23 +2,26 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the upatch service keeps in ClickHouse: it reads and inserts
-//! into shirudo.shield_catalog and shirudo.upatch_changes. It needs no
-//! other grant.
+//! into shirudo.shield_catalog and shirudo.upatch_changes. The records
+//! of where its trees are go through the tree service's store.
 //!
-//! A row is replaced by a newer one of its tenant, reference and id
-//! and never updated. A delete puts the row again with `removed` set.
-//! Every statement is fixed text, and a value goes in as a query
-//! parameter.
+//! A row of the catalog is replaced by a newer one of its tenant,
+//! reference and id and never updated. A delete puts the row again with
+//! `removed` set. The rows of shirudo.upatch_changes about a tree are
+//! what the service knows of it, read back in the order of `at`. Every
+//! statement is fixed text, and a value goes in as a query parameter.
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::names::{self, Reference};
-use super::proto::{After, LIST_MAX, Selector, Upatch};
+use super::proto::{After, LIST_MAX, Selector, TREE_UPATCHES_MAX, Upatch};
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::hex;
 use crate::tree::jwt::Caller;
+use crate::tree::names::{is_endpoint, is_tree_id};
 use crate::tree::store::{Page, at_most_one, json_of, not_ours, parse_rows};
+use crate::tree::strict;
 
 /// The version of a upatch the tenant put last.
 pub const GET_NEWEST: &str = "SELECT reference, id, package, version, manifest_digest, fixes, \
@@ -67,6 +70,39 @@ pub const LOG_CHANGE: &str = "INSERT INTO shirudo.upatch_changes \
      {tenant:String}, {by:String}, {action:String}, {tree_id:String}, {upatch:String}, \
      {value:String}";
 
+/// The newest row about a tree.
+pub const TREE_NEWEST: &str = "SELECT action, upatch, value FROM shirudo.upatch_changes \
+     WHERE tenant = {tenant:String} AND tree_id = {tree_id:String} \
+     ORDER BY at DESC LIMIT 1 FORMAT JSONEachRow";
+
+/// The newest row that says what the registry held of a tree.
+pub const TREE_PUBLISHED: &str = "SELECT action, upatch, value FROM shirudo.upatch_changes \
+     WHERE tenant = {tenant:String} AND tree_id = {tree_id:String} \
+     AND endsWith(action, '.done') ORDER BY at DESC LIMIT 1 FORMAT JSONEachRow";
+
+/// The row of the publication the service made a tree with.
+pub const TREE_CREATED: &str = "SELECT action, upatch, value FROM shirudo.upatch_changes \
+     WHERE tenant = {tenant:String} AND tree_id = {tree_id:String} \
+     AND action = 'tree.create.done' ORDER BY at DESC LIMIT 1 FORMAT JSONEachRow";
+
+/// The upatches a tree holds: those whose newest published operation is
+/// an add, each with the row of that add.
+pub const TREE_UPATCHES: &str = "SELECT upatch, argMax(action, at) AS last_action, \
+     argMax(value, at) AS last_value FROM shirudo.upatch_changes \
+     WHERE tenant = {tenant:String} AND tree_id = {tree_id:String} \
+     AND action IN ('upatch.add.done', 'upatch.delete.done') \
+     GROUP BY upatch HAVING last_action = 'upatch.add.done' \
+     ORDER BY upatch LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+/// A tree of the tenant that holds this version of a upatch, if any.
+pub const IN_A_TREE: &str = "SELECT tree_id FROM (SELECT tree_id, \
+     argMax(action, at) AS last_action, argMax(value, at) AS last_value \
+     FROM shirudo.upatch_changes WHERE tenant = {tenant:String} AND upatch = {id:String} \
+     AND action IN ('upatch.add.done', 'upatch.delete.done') GROUP BY tree_id) \
+     WHERE last_action = 'upatch.add.done' \
+     AND JSONExtractString(last_value, 'version') = {version:String} \
+     LIMIT 1 FORMAT JSONEachRow";
+
 /// Why a change was not made.
 #[derive(Debug)]
 pub enum Failure {
@@ -78,6 +114,8 @@ pub enum Failure {
     Elsewhere,
     /// A delete names no version and the upatch has more than one.
     Several,
+    /// A tree the service publishes holds the version.
+    InTree,
     Unavailable(ChError),
 }
 
@@ -115,6 +153,119 @@ struct PutValue<'a> {
 struct DeleteValue<'a> {
     version: &'a str,
     reference: &'a str,
+}
+
+/// What the registry held of a tree after a change: the publication
+/// the tree's reference named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Published {
+    pub manifest_digest: String,
+    pub generation: u64,
+    pub head_seq: u64,
+}
+
+/// The value of a `tree.create` row, and with `published` of the row
+/// that follows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Creation {
+    pub endpoint: String,
+    /// The trees the publication accepts nodes from, in byte order.
+    pub accepts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<Published>,
+}
+
+/// The value of a `upatch.add` or `upatch.delete` row, and with
+/// `published` of the row that follows it: the package the operation
+/// is made from and the publication it extends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub version: String,
+    pub reference: String,
+    /// The digest of the package's manifest.
+    pub package_digest: String,
+    /// The manifest digest of the publication the operation extends.
+    pub parent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<Published>,
+}
+
+/// A change to a tree whose first row has no second: the service did
+/// not see how its publish ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    Create(Creation),
+    Add(String, Entry),
+    Delete(String, Entry),
+}
+
+/// What the service knows of a tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TreeState {
+    /// How the service created the tree, when it did.
+    pub created: Option<Creation>,
+    /// The publication the service made last.
+    pub head: Option<Published>,
+    pub open: Option<Open>,
+    /// The upatches the tree holds, in the order of their ids, each
+    /// with the operation that added it.
+    pub upatches: Vec<(String, Entry)>,
+}
+
+#[derive(Deserialize)]
+struct StepRow {
+    action: String,
+    upatch: String,
+    value: String,
+}
+
+/// A upatch a tree holds, with the row of the operation that added it.
+#[derive(Deserialize)]
+struct HeldRow {
+    upatch: String,
+    last_action: String,
+    last_value: String,
+}
+
+impl Published {
+    fn is_ours(&self) -> bool {
+        names::is_digest(&self.manifest_digest) && self.head_seq < u64::MAX
+    }
+}
+
+/// Whether a value says how its publish ended exactly when its row is
+/// one that does, and holds a publication in its form when it does.
+fn ended(done: bool, published: &Option<Published>) -> bool {
+    match published {
+        Some(published) => done && published.is_ours(),
+        None => !done,
+    }
+}
+
+impl Creation {
+    fn read(value: &str, done: bool) -> Option<Creation> {
+        let creation: Creation = strict::from_slice(value.as_bytes()).ok()?;
+        let ok = is_endpoint(&creation.endpoint)
+            && creation.accepts.len() <= names::ACCEPTS_MAX
+            && creation.accepts.iter().all(|tree| is_tree_id(tree))
+            && ended(done, &creation.published);
+        ok.then_some(creation)
+    }
+}
+
+impl Entry {
+    fn read(value: &str, done: bool) -> Option<Entry> {
+        let entry: Entry = strict::from_slice(value.as_bytes()).ok()?;
+        let named = Reference::parse(&entry.reference).is_some_and(|r| r.version == entry.version);
+        let ok = named
+            && names::is_digest(&entry.package_digest)
+            && names::is_digest(&entry.parent)
+            && ended(done, &entry.published);
+        ok.then_some(entry)
+    }
 }
 
 impl TryFrom<UpatchRow> for Upatch {
@@ -182,28 +333,125 @@ impl Store {
     }
 
     /// Appends a row to shirudo.upatch_changes. A change to the catalog
-    /// goes in before the row it is about: a change that then fails
-    /// leaves its line behind and is logged again when it is made
-    /// again, and no row changes without a line.
+    /// has an empty `tree_id` and goes in before the row it is about: a
+    /// change that then fails leaves its line behind and is logged
+    /// again when it is made again, and no row changes without a line.
     async fn log(
         &self,
         caller: &Caller,
         action: &str,
+        tree_id: &str,
         upatch: &str,
-        value: String,
+        value: &str,
     ) -> Result<(), ChError> {
         let params = [
             ("tenant", caller.tenant.as_str()),
             ("by", &caller.operator),
             ("action", action),
-            ("tree_id", ""),
+            ("tree_id", tree_id),
             ("upatch", upatch),
-            ("value", &value),
+            ("value", value),
         ];
         self.clickhouse
             .post(LOG_CHANGE, &params, Vec::new())
             .await
             .map(|_| ())
+    }
+
+    /// Appends a row about a tree's creation: `tree.create` before the
+    /// service signs, and the same with `.done` or `.failed` once it
+    /// knows what the registry holds.
+    pub async fn log_creation(
+        &self,
+        caller: &Caller,
+        action: &str,
+        tree_id: &str,
+        creation: &Creation,
+    ) -> Result<(), ChError> {
+        self.log(caller, action, tree_id, "", &json_of(creation)?)
+            .await
+    }
+
+    /// Appends a row about a upatch in a tree: `upatch.add` or
+    /// `upatch.delete`, and the same with `.done` or `.failed`.
+    pub async fn log_entry(
+        &self,
+        caller: &Caller,
+        action: &str,
+        tree_id: &str,
+        upatch: &str,
+        entry: &Entry,
+    ) -> Result<(), ChError> {
+        self.log(caller, action, tree_id, upatch, &json_of(entry)?)
+            .await
+    }
+
+    async fn step(
+        &self,
+        query: &str,
+        tenant: &str,
+        tree_id: &str,
+    ) -> Result<Option<StepRow>, ChError> {
+        let params = [("tenant", tenant), ("tree_id", tree_id)];
+        let text = self.clickhouse.post(query, &params, Vec::new()).await?;
+        at_most_one(
+            "upatch_changes",
+            parse_rows::<StepRow>("upatch_changes", &text)?,
+        )
+    }
+
+    /// What the service knows of a tree, from the rows it wrote about
+    /// it. A row someone wrote past the service is an error, never an
+    /// answer.
+    pub async fn tree_state(&self, tenant: &str, tree_id: &str) -> Result<TreeState, ChError> {
+        let lost = || not_ours("upatch_changes");
+        let mut state = TreeState::default();
+        let Some(newest) = self.step(TREE_NEWEST, tenant, tree_id).await? else {
+            return Ok(state);
+        };
+        state.open = match newest.action.as_str() {
+            "tree.create" => Some(Open::Create(
+                Creation::read(&newest.value, false).ok_or_else(lost)?,
+            )),
+            action @ ("upatch.add" | "upatch.delete") => {
+                let entry = Entry::read(&newest.value, false).ok_or_else(lost)?;
+                if !names::is_upatch_id(&newest.upatch) {
+                    return Err(lost());
+                }
+                Some(match action {
+                    "upatch.add" => Open::Add(newest.upatch, entry),
+                    _ => Open::Delete(newest.upatch, entry),
+                })
+            }
+            _ => None,
+        };
+        if let Some(row) = self.step(TREE_CREATED, tenant, tree_id).await? {
+            state.created = Some(Creation::read(&row.value, true).ok_or_else(lost)?);
+        }
+        if let Some(row) = self.step(TREE_PUBLISHED, tenant, tree_id).await? {
+            let published = match row.action.as_str() {
+                "tree.create.done" => Creation::read(&row.value, true).and_then(|c| c.published),
+                "upatch.add.done" | "upatch.delete.done" => {
+                    Entry::read(&row.value, true).and_then(|e| e.published)
+                }
+                _ => None,
+            };
+            state.head = Some(published.ok_or_else(lost)?);
+        }
+        let limit = (TREE_UPATCHES_MAX + 1).to_string();
+        let params = [("tenant", tenant), ("tree_id", tree_id), ("limit", &limit)];
+        let text = self
+            .clickhouse
+            .post(TREE_UPATCHES, &params, Vec::new())
+            .await?;
+        for row in parse_rows::<HeldRow>("upatch_changes", &text)? {
+            let entry = Entry::read(&row.last_value, true).ok_or_else(lost)?;
+            if row.last_action != "upatch.add.done" || !names::is_upatch_id(&row.upatch) {
+                return Err(lost());
+            }
+            state.upatches.push((row.upatch, entry));
+        }
+        Ok(state)
     }
 
     async fn write(&self, caller: &Caller, upatch: &Upatch, removed: bool) -> Result<(), ChError> {
@@ -289,14 +537,16 @@ impl Store {
             selector: &upatch.selector,
             description: &upatch.description,
         };
-        self.log(caller, "catalog.put", &upatch.id, json_of(&value)?)
+        self.log(caller, "catalog.put", "", &upatch.id, &json_of(&value)?)
             .await?;
         self.write(caller, upatch, false).await?;
         Ok(true)
     }
 
     /// Deletes a version of a upatch and returns what it was. Without a
-    /// version, the one version the upatch has.
+    /// version, the one version the upatch has. A version a tree holds
+    /// stays: the caller sees to it that no upatch is being added to a
+    /// tree meanwhile.
     pub async fn delete_upatch(
         &self,
         caller: &Caller,
@@ -318,11 +568,20 @@ impl Store {
         let Some(upatch) = found else {
             return Err(Failure::Missing);
         };
+        let params = [
+            ("tenant", caller.tenant.as_str()),
+            ("id", id),
+            ("version", &upatch.version),
+        ];
+        let held = self.clickhouse.post(IN_A_TREE, &params, Vec::new()).await?;
+        if held.lines().any(|line| !line.is_empty()) {
+            return Err(Failure::InTree);
+        }
         let value = DeleteValue {
             version: &upatch.version,
             reference: &upatch.reference,
         };
-        self.log(caller, "catalog.delete", id, json_of(&value)?)
+        self.log(caller, "catalog.delete", "", id, &json_of(&value)?)
             .await?;
         self.write(caller, &upatch, true).await?;
         Ok(upatch)

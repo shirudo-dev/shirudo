@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
 use super::names;
-use crate::tree::names::is_name;
+use crate::tree::names::{is_endpoint, is_name};
 use crate::tree::policy::Tokens;
 use crate::tree::strict::{self, Strict};
 
@@ -44,6 +44,14 @@ pub struct Limits {
     /// Requests one source address regains each minute.
     #[serde(default = "default_budget")]
     pub per_ip_per_minute: u32,
+    /// How long one run of shirudo may take: a publish fetches a
+    /// package and pushes a publication.
+    #[serde(default = "default_timeout")]
+    pub command_timeout_s: u64,
+}
+
+fn default_timeout() -> u64 {
+    120
 }
 
 /// Only operators call, and a run of tools/put-shields makes one call
@@ -57,16 +65,22 @@ impl Default for Limits {
         Limits {
             per_ip_burst: default_budget(),
             per_ip_per_minute: default_budget(),
+            command_timeout_s: default_timeout(),
         }
     }
 }
 
-/// What a tenant has on the registry.
+/// What a tenant has on the registry, and the key its trees are signed
+/// with.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Tenant {
-    /// The path under the registry that holds the tenant's packages.
+    /// The path under the registry that holds the tenant's packages,
+    /// and its trees under `trees/`.
     pub namespace: String,
+    /// The keys directory bpm tree create and bpm tree append sign
+    /// with: `signing_key.pem` and `cert.der`.
+    pub keys_dir: String,
 }
 
 /// The tenants, refusing a name given twice. serde's own map would keep
@@ -116,6 +130,9 @@ impl Policy {
         if limits.per_ip_burst == 0 || limits.per_ip_per_minute == 0 {
             return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
         }
+        if !(1..=900).contains(&limits.command_timeout_s) {
+            return Err("limits.command_timeout_s is not from 1 to 900".into());
+        }
         self.tokens.check()?;
         if !names::is_registry(&self.registry) {
             return Err("registry is not <host>[:<port>]".into());
@@ -131,6 +148,17 @@ impl Policy {
             }
             if !names::is_namespace(&tenant.namespace) {
                 return Err(format!("tenants.{name}.namespace is not a repository path"));
+            }
+            // The longest name a tree may have still makes an endpoint.
+            let longest = "t".repeat(names::PUBLICATION_ID_MAX);
+            let endpoint = names::tree_endpoint(&self.registry, &tenant.namespace, &longest);
+            if !is_endpoint(&endpoint) {
+                return Err(format!(
+                    "tenants.{name}.namespace leaves no room for a tree's name in an endpoint"
+                ));
+            }
+            if !tenant.keys_dir.starts_with('/') || tenant.keys_dir.contains('\0') {
+                return Err(format!("tenants.{name}.keys_dir is not an absolute path"));
             }
         }
         // What is under one tenant's namespace is under no other's.
@@ -149,47 +177,70 @@ impl Policy {
 mod tests {
     use super::*;
 
-    const DOC: &str = r#"{"limits": {"per_ip_burst": 600, "per_ip_per_minute": 600},
- "tokens": {"issuer": "https://issuer.example", "audience": "shirudo-upatch",
-            "keys_file": "/etc/upatch/keys.json", "max_lifetime_s": 3600, "leeway_s": 60},
+    const TENANTS: &str = r#"{"acme": {"namespace": "acme", "keys_dir": "/etc/upatch/keys/acme"},
+             "globex": {"namespace": "customers/globex", "keys_dir": "/etc/upatch/keys/globex"}}"#;
+
+    fn doc() -> String {
+        format!(
+            r#"{{"limits": {{"per_ip_burst": 600, "per_ip_per_minute": 600,
+            "command_timeout_s": 120}},
+ "tokens": {{"issuer": "https://issuer.example", "audience": "shirudo-upatch",
+            "keys_file": "/etc/upatch/keys.json", "max_lifetime_s": 3600, "leeway_s": 60}},
  "registry": "registry.example.com",
- "tenants": {"acme": {"namespace": "acme"},
-             "globex": {"namespace": "customers/globex"}}}"#;
+ "tenants": {TENANTS}}}"#
+        )
+    }
 
     fn refused(doc: &str) -> String {
         Policy::parse(doc.as_bytes()).expect_err(doc)
     }
 
     fn with(from: &str, to: &str) -> String {
-        assert!(DOC.contains(from), "{from}");
-        DOC.replacen(from, to, 1)
+        let doc = doc();
+        assert!(doc.contains(from), "{from}");
+        doc.replacen(from, to, 1)
+    }
+
+    /// The policy with a third tenant at a namespace.
+    fn with_third(namespace: &str) -> String {
+        with(
+            r#""globex": {"#,
+            &format!(r#""third": {{"namespace": "{namespace}", "keys_dir": "/k"}}, "globex": {{"#),
+        )
     }
 
     #[test]
     fn the_documented_policy_parses() {
-        let policy = Policy::parse(DOC.as_bytes()).unwrap();
+        let policy = Policy::parse(doc().as_bytes()).unwrap();
         assert_eq!(policy.limits, Limits::default());
+        assert_eq!(policy.limits.command_timeout_s, 120);
         assert_eq!(policy.tokens.audience, "shirudo-upatch");
         assert_eq!(policy.registry, "registry.example.com");
         assert_eq!(policy.tenants.len(), 2);
         assert_eq!(policy.tenants["acme"].namespace, "acme");
+        assert_eq!(policy.tenants["acme"].keys_dir, "/etc/upatch/keys/acme");
         assert_eq!(policy.tenants["globex"].namespace, "customers/globex");
     }
 
     #[test]
     fn what_is_left_out_takes_its_default() {
         let least = r#"{"tokens": {"issuer": "i", "audience": "a", "keys_file": "/k"},
-            "registry": "r", "tenants": {"t": {"namespace": "n"}}}"#;
+            "registry": "r", "tenants": {"t": {"namespace": "n", "keys_dir": "/k"}}}"#;
         let policy = Policy::parse(least.as_bytes()).unwrap();
         assert_eq!(policy.limits, Limits::default());
         assert_eq!(policy.tokens.max_lifetime_s, 3600);
         for (gone, named) in [
             (r#""registry": "r", "#, "registry"),
-            (r#", "tenants": {"t": {"namespace": "n"}}"#, "tenants"),
+            (
+                r#", "tenants": {"t": {"namespace": "n", "keys_dir": "/k"}}"#,
+                "tenants",
+            ),
             (
                 r#""tokens": {"issuer": "i", "audience": "a", "keys_file": "/k"},"#,
                 "tokens",
             ),
+            (r#""namespace": "n", "#, "namespace"),
+            (r#", "keys_dir": "/k""#, "keys_dir"),
         ] {
             assert!(least.contains(gone), "{gone}");
             assert!(refused(&least.replacen(gone, "", 1)).contains(named));
@@ -202,10 +253,10 @@ mod tests {
         assert!(refused(&with(r#""per_ip_burst": 600"#, r#""per_ip": 600"#)).contains("per_ip"));
         assert!(
             refused(&with(
-                r#"{"namespace": "acme"}"#,
-                r#"{"namespace": "acme", "keys": "/k"}"#
+                r#""keys_dir": "/etc/upatch/keys/acme""#,
+                r#""keys_dir": "/etc/upatch/keys/acme", "signing_key": "/k""#
             ))
-            .contains("keys")
+            .contains("signing_key")
         );
         assert!(refused(&with(r#""leeway_s": 60"#, r#""leeway": 60"#)).contains("leeway"));
     }
@@ -219,17 +270,11 @@ mod tests {
             ))
             .contains("duplicate")
         );
+        assert!(refused(&with(r#""globex": {"#, r#""acme": {"#)).contains("twice"));
         assert!(
             refused(&with(
-                r#""globex": {"namespace": "customers/globex"}"#,
-                r#""acme": {"namespace": "other"}"#
-            ))
-            .contains("twice")
-        );
-        assert!(
-            refused(&with(
-                r#"{"namespace": "acme"}"#,
-                r#"{"namespace": "acme", "namespace": "b"}"#
+                r#"{"namespace": "acme","#,
+                r#"{"namespace": "acme", "namespace": "b","#
             ))
             .contains("duplicate")
         );
@@ -237,9 +282,12 @@ mod tests {
 
     #[test]
     fn values_are_checked() {
+        let acme = r#"{"namespace": "acme", "keys_dir": "/etc/upatch/keys/acme"}"#;
         for (from, to) in [
             (r#""per_ip_burst": 600"#, r#""per_ip_burst": 0"#),
             (r#""per_ip_per_minute": 600"#, r#""per_ip_per_minute": 0"#),
+            (r#""command_timeout_s": 120"#, r#""command_timeout_s": 0"#),
+            (r#""command_timeout_s": 120"#, r#""command_timeout_s": 901"#),
             (r#""https://issuer.example""#, r#""""#),
             (r#""shirudo-upatch""#, r#""""#),
             (r#""/etc/upatch/keys.json""#, r#""keys.json""#),
@@ -261,53 +309,67 @@ mod tests {
             (r#""namespace": "acme""#, r#""namespace": "/acme""#),
             (r#""namespace": "acme""#, r#""namespace": "acme/../globex""#),
             (r#""namespace": "acme""#, r#""namespace": null"#),
-            (r#"{"namespace": "acme"}"#, r#"["acme"]"#),
-            (r#"{"namespace": "acme"}"#, r#""acme""#),
+            (
+                r#""keys_dir": "/etc/upatch/keys/acme""#,
+                r#""keys_dir": "keys/acme""#,
+            ),
+            (
+                r#""keys_dir": "/etc/upatch/keys/acme""#,
+                r#""keys_dir": """#,
+            ),
+            (acme, r#"{"namespace": "acme"}"#),
+            (acme, r#"["acme", "/etc/upatch/keys/acme"]"#),
+            (acme, r#""acme""#),
         ] {
             refused(&with(from, to));
         }
         // No tenant, and tenants in a list.
-        assert!(
-            refused(&with(
-                r#"{"acme": {"namespace": "acme"},
-             "globex": {"namespace": "customers/globex"}}"#,
-                "{}"
-            ))
-            .contains("tenants")
-        );
-        refused(&with(
-            r#"{"acme": {"namespace": "acme"},
-             "globex": {"namespace": "customers/globex"}}"#,
-            r#"[{"namespace": "acme"}]"#,
-        ));
+        assert!(refused(&with(TENANTS, "{}")).contains("tenants"));
+        refused(&with(TENANTS, &format!("[{acme}]")));
+        // The bounds themselves pass.
+        for (from, to) in [
+            (r#""command_timeout_s": 120"#, r#""command_timeout_s": 1"#),
+            (r#""command_timeout_s": 120"#, r#""command_timeout_s": 900"#),
+        ] {
+            assert!(Policy::parse(with(from, to).as_bytes()).is_ok(), "{to}");
+        }
         // Not JSON, trailing bytes, over the cap.
+        let doc = doc();
         refused("{");
-        refused(&format!("{DOC} x"));
-        refused(&format!("{DOC}{}", " ".repeat(POLICY_MAX)));
+        refused(&format!("{doc} x"));
+        refused(&format!("{doc}{}", " ".repeat(POLICY_MAX)));
+    }
+
+    #[test]
+    fn a_namespace_leaves_room_for_the_name_of_a_tree() {
+        // oci://<registry>/<namespace>/trees/<63 bytes> in 511 bytes:
+        // beside a registry of 255 bytes, a namespace of 179.
+        let room = 511 - "oci:////trees/".len() - 255 - 63;
+        assert_eq!(room, 179);
+        let at = |length: usize| {
+            let registry = format!(r#""registry": "{}""#, "r".repeat(255));
+            let namespace = format!(r#""namespace": "{}""#, "n".repeat(length));
+            with(r#""namespace": "acme""#, &namespace).replacen(
+                r#""registry": "registry.example.com""#,
+                &registry,
+                1,
+            )
+        };
+        assert!(Policy::parse(at(room).as_bytes()).is_ok());
+        assert!(refused(&at(room + 1)).contains("no room"));
     }
 
     #[test]
     fn no_two_tenants_share_what_is_under_a_namespace() {
         for other in ["acme", "acme/upatches", "customers", "customers/globex"] {
-            let doc = DOC.replacen(
-                r#""globex": {"namespace": "customers/globex"}"#,
-                &format!(
-                    r#""globex": {{"namespace": "customers/globex"}}, "third": {{"namespace": "{other}"}}"#
-                ),
-                1,
-            );
-            assert!(refused(&doc).contains("overlap"), "{other}");
+            assert!(refused(&with_third(other)).contains("overlap"), "{other}");
         }
         // A name that only starts as another does is apart from it.
         for other in ["acme2", "customers/globex2", "customers/initech", "a"] {
-            let doc = DOC.replacen(
-                r#""globex": {"namespace": "customers/globex"}"#,
-                &format!(
-                    r#""globex": {{"namespace": "customers/globex"}}, "third": {{"namespace": "{other}"}}"#
-                ),
-                1,
+            assert!(
+                Policy::parse(with_third(other).as_bytes()).is_ok(),
+                "{other}"
             );
-            assert!(Policy::parse(doc.as_bytes()).is_ok(), "{other}");
         }
     }
 }

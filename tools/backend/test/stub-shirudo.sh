@@ -3,12 +3,53 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # test/stub-shirudo.sh -- stand in for `shirudo bpm tree show` in the
-# tests of jobs/tree-ingest, and for `shirudo attest challenge` and
-# `shirudo attest verify` in the tests of enroll-server.
+# tests of jobs/tree-ingest, for `shirudo attest challenge` and
+# `shirudo attest verify` in the tests of the enrollment service, and
+# for `shirudo bpm tree create`, `append` and `show` in those of the
+# upatch service.
 #
 # For bpm tree show it fetches and verifies nothing: it names its
 # arguments on standard error, prints the file STUB_SHOW_OUTPUT names
 # and exits with STUB_SHOW_STATUS, 0 by default.
+#
+# With STUB_REGISTRY set, the three bpm tree commands publish to that
+# directory and read from it, with the options the upatch service
+# passes, each value after `=`. They sign and verify nothing. A
+# publication is a directory of its endpoint's name that holds the
+# tree's ID, generation, accepted trees and operations, the digest of
+# those for a manifest digest, and the certificate of the keys
+# directory it was made with, which stands for its signature.
+#
+#   bpm tree create <endpoint> --tree-id=<id> --keys-dir=<dir>
+#       [--accept-from=<id>]...
+#   bpm tree append <reference> --package-digest=<digest> <endpoint>
+#       --tree-id=<id> --entry=<id> --parent-digest=<digest>
+#       --keys-dir=<dir> [--op=delete]
+#   bpm tree show <endpoint> --cert=<cert.der>
+#
+# create refuses an endpoint that holds a publication. append refuses
+# one that holds none, another tree, a publication made with another
+# certificate or another manifest digest than --parent-digest names, a
+# package that is not a line of <STUB_REGISTRY>/packages, each
+# `<reference> <digest> <entry>...`, and an entry the line lacks. show
+# refuses an endpoint without a publication and a certificate other
+# than the publication's. A refusal says why on standard error, in
+# shirudo's words where the service's log is tested for them, and exits
+# with status 1; a command line that is not one of the three forms
+# exits with status 2.
+#
+#   STUB_TREE_LOG    a file that gets one line per run: the subcommand
+#                    and its arguments.
+#   STUB_TREE_FAIL   `create`, `append` or `show`: that subcommand does
+#                    nothing and exits with status 1.
+#   STUB_TREE_SPARE  how many runs of the subcommand STUB_TREE_FAIL
+#                    names pass before it fails, counted in the file
+#                    <STUB_REGISTRY>/spared. Default: 0.
+#   STUB_TREE_AFTER  `create` or `append`: that subcommand publishes,
+#                    prints nothing and exits with status 1, as a
+#                    command that is killed after its push.
+#   STUB_TREE_SLEEP  sleep this many seconds first.
+#   STUB_TREE_SLOW   the one subcommand that sleeps. Default: each.
 #
 # For attest it does no cryptography and reads its documents as text, so
 # they have to be compact JSON, as the tests write them. It takes the
@@ -173,6 +214,151 @@ attest_verify()
 	fi
 	echo 'verdict: ok'
 }
+
+# The directory of the publication at an endpoint.
+tree_dir()
+{
+	printf '%s/%s' "$STUB_REGISTRY" "$(printf '%s' "$1" | tr '/:' '__')"
+}
+
+# tree_digest <dir>: the manifest digest of what the directory holds.
+tree_digest()
+{
+	printf 'sha256:%s' "$(cat "$1/tree_id" "$1/generation" "$1/parent" \
+		"$1/accepts" "$1/ops" | sha256sum | cut -d ' ' -f 1)"
+}
+
+# tree_refuse <text>: say why and exit as shirudo does.
+tree_refuse()
+{
+	printf '%s\n' "$1" >&2
+	exit 1
+}
+
+# tree_published <subcommand> <dir> <endpoint>: end a command that
+# wrote the publication.
+tree_published()
+{
+	tree_digest "$2" >"$2/digest"
+	[ "${STUB_TREE_AFTER:-}" != "$1" ] || tree_refuse "stub-shirudo: killed after the push"
+	printf '%s:stable %s\n' "$3" "$(cat "$2/digest")"
+}
+
+tree_run()
+{
+	sub=$1
+	shift
+	[ -z "${STUB_TREE_LOG:-}" ] || printf '%s %s\n' "$sub" "$*" >>"$STUB_TREE_LOG"
+	[ -z "${STUB_TREE_SLEEP:-}" ] || [ "${STUB_TREE_SLOW:-$sub}" != "$sub" ] ||
+		sleep "$STUB_TREE_SLEEP"
+	if [ "${STUB_TREE_FAIL:-}" = "$sub" ]; then
+		spared=$(cat "$STUB_REGISTRY/spared" 2>/dev/null || echo 0)
+		[ "$spared" -lt "${STUB_TREE_SPARE:-0}" ] ||
+			tree_refuse "stub-shirudo: told to fail"
+		echo "$((spared + 1))" >"$STUB_REGISTRY/spared"
+	fi
+
+	reference=
+	endpoint=
+	tree_id=
+	keys=
+	cert=
+	entry=
+	parent=
+	package=
+	op=add
+	accepts=
+	for arg; do
+		case "$arg" in
+		--tree-id=*) tree_id=${arg#*=} ;;
+		--keys-dir=*) keys=${arg#*=} ;;
+		--cert=*) cert=${arg#*=} ;;
+		--entry=*) entry=${arg#*=} ;;
+		--parent-digest=*) parent=${arg#*=} ;;
+		--package-digest=*) package=${arg#*=} ;;
+		--accept-from=*) accepts="$accepts ${arg#*=}" ;;
+		--op=add | --op=delete) op=${arg#*=} ;;
+		-*) exit 2 ;;
+		*)
+			# append names the package before the endpoint.
+			[ -z "$endpoint" ] || reference=$endpoint
+			endpoint=$arg ;;
+		esac
+	done
+	[ -n "$endpoint" ] || exit 2
+	dir=$(tree_dir "$endpoint")
+	place=${endpoint#oci://*/}:stable
+
+	case "$sub" in
+	create)
+		[ -n "$tree_id" ] && [ -n "$keys" ] && [ -z "$reference" ] || exit 2
+		[ ! -d "$dir" ] ||
+			tree_refuse "bpm tree create: $place already holds tree $(cat "$dir/tree_id")"
+		[ -s "$keys/signing_key.pem" ] ||
+			tree_refuse "bpm tree create: cannot read $keys/signing_key.pem"
+		mkdir -p "$dir"
+		cp "$keys/cert.der" "$dir/signer"
+		printf '%s\n' "$tree_id" >"$dir/tree_id"
+		echo 1 >"$dir/generation"
+		: >"$dir/parent"
+		: >"$dir/ops"
+		# shellcheck disable=SC2086 # a list of tree IDs, to be split
+		printf '%s\n' $accepts | sed '/^$/d' >"$dir/accepts"
+		tree_published create "$dir" "$endpoint" ;;
+	append)
+		[ -n "$tree_id" ] && [ -n "$keys" ] && [ -n "$reference" ] &&
+			[ -n "$entry" ] && [ -n "$parent" ] && [ -n "$package" ] || exit 2
+		[ -d "$dir" ] ||
+			tree_refuse "bpm tree append: $place holds no publication, not $parent"
+		cmp -s "$keys/cert.der" "$dir/signer" ||
+			tree_refuse "bpm tree append: cannot read the publication at $place: Key was rejected by service"
+		[ "$(cat "$dir/tree_id")" = "$tree_id" ] ||
+			tree_refuse "bpm tree append: $place holds tree $(cat "$dir/tree_id"), not $tree_id"
+		[ "$(cat "$dir/digest")" = "$parent" ] ||
+			tree_refuse "bpm tree append: $place holds publication $(cat "$dir/digest"), not $parent; refusing to extend another generation"
+		line=$(grep -F -- "$reference $package " "$STUB_REGISTRY/packages" 2>/dev/null | head -n 1)
+		[ -n "$line" ] ||
+			tree_refuse "bpm tree append: cannot fetch $reference: No such file or directory"
+		case " ${line#"$reference $package "} " in
+		*" $entry "*) ;;
+		*) tree_refuse "bpm tree append: $reference has no [upatches.tree] entry $entry" ;;
+		esac
+		seq=$(($(wc -l <"$dir/ops") + 1))
+		printf '%d %s %s\n' "$seq" "$op" "$entry" >>"$dir/ops"
+		echo "$(($(cat "$dir/generation") + 1))" >"$dir/generation"
+		cp "$dir/digest" "$dir/parent"
+		tree_published append "$dir" "$endpoint" ;;
+	show)
+		[ -n "$cert" ] && [ -z "$reference" ] || exit 2
+		[ -d "$dir" ] || tree_refuse 'bpm tree show: No such file or directory'
+		cmp -s "$cert" "$dir/signer" ||
+			tree_refuse 'bpm tree show: Key was rejected by service'
+		printf '{"manifest_digest":"%s","document":{"schema":1,"tree_id":"%s","generation":%d' \
+			"$(cat "$dir/digest")" "$(cat "$dir/tree_id")" "$(cat "$dir/generation")"
+		[ ! -s "$dir/parent" ] ||
+			printf ',"parent_manifest_digest":"%s"' "$(cat "$dir/parent")"
+		[ ! -s "$dir/accepts" ] ||
+			printf ',"accepts":[%s]' "$(sed 's/.*/"&"/' "$dir/accepts" | paste -s -d , -)"
+		printf ',"base":{"seq":0},"operations":['
+		sep=
+		while read -r seq op id; do
+			printf '%s{"seq":%d,"op":"%s","id":"%s","selector":{},"artifact":{"repository":"%s"},"operation_digest":"sha256:%064d"}' \
+				"$sep" "$seq" "$op" "$id" "$endpoint" "$seq"
+			sep=,
+		done <"$dir/ops"
+		printf '],"head":{"seq":%d}}}\n' "$(wc -l <"$dir/ops")" ;;
+	*) exit 2 ;;
+	esac
+}
+
+case "${1:-} ${2:-}" in
+'bpm tree')
+	if [ -n "${STUB_REGISTRY:-}" ]; then
+		shift 2
+		tree_run "$@"
+		exit 0
+	fi ;;
+esac
 
 case "${1:-} ${2:-}" in
 'attest challenge')

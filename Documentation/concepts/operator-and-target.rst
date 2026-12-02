@@ -71,6 +71,13 @@ The operator writes only the key pair and the files the caller names:
 artifacts, packages, images, challenges and reports. It keeps no cache, no
 inventory of targets and no record of what it published.
 
+A service that publishes for you keeps that record itself. The example
+backend's upatch service (:doc:`/operate/backend/upatch-server`) runs
+``bpm tree create`` and ``bpm tree append`` with a key it holds, on an
+operator's call, and remembers in its own tables which publication it
+made last. It is an operator in every sense of this page: its host
+holds a signing key, and it never runs on a target.
+
 Everything a check needs comes from the caller. To verify a target, the
 operator names the certificates, the artifacts that should be installed
 and, when events happened after boot, the expected register value, which

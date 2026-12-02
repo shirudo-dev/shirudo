@@ -3,14 +3,15 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # tests/stub-wrapper.sh -- what the integration tests name as SHIRUDO.
-# The service runs its command with an empty environment, so a test
+# A service runs its command with an environment it chooses, so a test
 # cannot hand the stub its settings there. Each test links this file
 # and tools/backend/test/stub-shirudo.sh into a directory of its own,
 # and this script finds its settings beside the link it was started by:
-# the runs are logged to attest.log there, and stub.env, when a test
-# wrote one, is read first.
+# the attest runs are logged to attest.log there, and stub.env, when a
+# test wrote one, is read first.
 #
 #   <dir>/shirudo attest challenge|verify <option>...
+#   <dir>/shirudo bpm tree create|append|show <argument>...
 
 set -eu
 

@@ -70,15 +70,79 @@ upatch-server-store: shirudo.shield_catalog holds a row the service did not writ
 a row the service did not write: status 1
 upatch-server-store: shirudo.shield_catalog holds a row the service did not write
 listed by its tenant: status 1
+unknown
+a tree it knows nothing of: status 0
+logged
+a tree to be created: status 0
+open create
+while it is: status 0
+logged
+created: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 1 seq 0 0010
+the tree: status 0
+logged
+a upatch to be added: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 1 seq 0 0010
+open add xfs-fix 1.0.0
+while it is: status 0
+logged
+added: status 0
+logged
+a second: status 0
+logged
+added: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 3 seq 2 0012
+holds ssl-fix 2.0.0 generation 3 seq 2 0012
+holds xfs-fix 1.0.0 generation 2 seq 1 0011
+the tree with both: status 0
+in a tree
+a version a tree holds: status 0
+deleted 1.0.0
+the version in no tree: status 0
+logged
+a third that fails: status 0
+logged
+failed: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 3 seq 2 0012
+holds ssl-fix 2.0.0 generation 3 seq 2 0012
+holds xfs-fix 1.0.0 generation 2 seq 1 0011
+the tree as it was: status 0
+logged
+the first to be deleted: status 0
+logged
+deleted: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 4 seq 3 0013
+holds ssl-fix 2.0.0 generation 3 seq 2 0012
+the tree without it: status 0
+deleted 1.0.0
+the version, now in no tree: status 0
+logged
+added again, and not ended: status 0
+created oci://registry.example.com/acme/trees/qa-observe accepts [Fleet_1 qa-base]
+head generation 4 seq 3 0013
+open add xfs-fix 1.1.0
+holds ssl-fix 2.0.0 generation 3 seq 2 0012
+the tree with a change open: status 0
+unknown
+the tree of that name in another tenant: status 0
+upatch-server-store: shirudo.upatch_changes holds a row the service did not write
+a tree with a row the service did not write: status 1
 usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
 no argument: status 2
 usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
 a record that is not one: status 2
+usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
+a value that is not one: status 2
 catalog
 acme	oci://registry.example.com/acme/quote:1.0.0	quote	1.0.0	05	['GHSA-x:1_2.3']	{"labels":{"owner":["o\'brien \\\\ \\"q\\""]}}	o\'brien \\ é "q"	0	o\'brien \\ é
 acme	oci://registry.example.com/acme/xfs-fix:0.9.0	xfs-fix	0.9.0	03	[]	{}	pushed again	1	alice
-acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-extents	1.0.0	01	[]	{}		0	alice
-acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-fix	1.0.0	01	['EXAMPLE-0101','EXAMPLE-0202']	{"architecture":["x86_64"],"labels":{"role":["edge"]}}	xfs-fix at 1.0.0	0	alice
+acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-extents	1.0.0	01	[]	{}		1	alice
+acme	oci://registry.example.com/acme/xfs-fix:1.0.0	xfs-fix	1.0.0	01	['EXAMPLE-0101','EXAMPLE-0202']	{"architecture":["x86_64"],"labels":{"role":["edge"]}}	xfs-fix at 1.0.0	1	alice
 umbrella	oci://registry.example.com/umbrella/xfs-fix:1.0.0	xfs-fix	1.0.0	44	[]	{"b": 1, "a": 2}		0	by hand
 changes
 acme	alice	catalog.put		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}	1
@@ -90,3 +154,18 @@ acme	alice	catalog.delete		xfs-fix	{"version":"1.0.0","reference":"oci://registr
 acme	alice	catalog.delete		xfs-fix	{"version":"0.9.0","reference":"oci://registry.example.com/acme/xfs-fix:0.9.0"}	1
 acme	alice	catalog.put		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","fixes":["EXAMPLE-0101","EXAMPLE-0202"],"selector":{"architecture":["x86_64"],"labels":{"role":["edge"]}},"description":"xfs-fix at 1.0.0"}	1
 acme	o\'brien \\ é	catalog.put		quote	{"version":"1.0.0","reference":"oci://registry.example.com/acme/quote:1.0.0","manifest_digest":"sha256:0000000000000000000000000000000000000000000000000000000000000005","fixes":["GHSA-x:1_2.3"],"selector":{"labels":{"owner":["o\'brien \\\\ \\"q\\""]}},"description":"o\'brien \\\\ é \\"q\\""}	1
+acme	alice	catalog.delete		xfs-extents	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0"}	1
+acme	alice	catalog.delete		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0"}	1
+steps
+acme	tree.create					1
+acme	tree.create.done				10	1
+acme	upatch.add	xfs-fix	1.0.0	10		1
+acme	upatch.add.done	xfs-fix	1.0.0	10	11	1
+acme	upatch.add	ssl-fix	2.0.0	11		1
+acme	upatch.add.done	ssl-fix	2.0.0	11	12	1
+acme	upatch.add	xfs-fix	1.1.0	12		1
+acme	upatch.add.failed	xfs-fix	1.1.0	12		1
+acme	upatch.delete	xfs-fix	1.0.0	12		1
+acme	upatch.delete.done	xfs-fix	1.0.0	12	13	1
+acme	upatch.add	xfs-fix	1.1.0	13		1
+umbrella	upatch.add.done	xfs-fix	1.0.0			1

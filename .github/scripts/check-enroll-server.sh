@@ -66,7 +66,7 @@ if [ "$fuzz_seconds" -eq 0 ]; then
 	:
 elif cargo +nightly fuzz --version >/dev/null 2>&1; then
 	for target in request answer policy tree_query tree_token tree_policy \
-		upatch_record upatch_policy; do
+		upatch_record upatch_policy upatch_show; do
 		# New inputs go to the scratch corpus, never into the tree.
 		mkdir "$work/$target"
 		cargo +nightly fuzz run "$target" "$work/$target" \

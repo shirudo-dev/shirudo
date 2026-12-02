@@ -24,6 +24,13 @@ pub const DESCRIPTION_MAX: usize = 1024;
 pub const SELECTOR_MAX: usize = 1024;
 pub const REGISTRY_MAX: usize = 255;
 pub const NAMESPACE_MAX: usize = 255;
+/// The name of a tree the service publishes.
+pub const PUBLICATION_ID_MAX: usize = 63;
+/// TREE_MAX_ACCEPTS of util/bpm_tree.h.
+pub const ACCEPTS_MAX: usize = 16;
+/// The tag the service publishes every tree at, which is the one bpm
+/// tree create and bpm tree append write without --reference.
+pub const TREE_REFERENCE: &str = "stable";
 
 fn is_word(b: &u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
@@ -106,6 +113,37 @@ fn is_component(s: &str) -> bool {
 /// or more components with `/` between them, 255 bytes at most.
 pub fn is_namespace(s: &str) -> bool {
     s.len() <= NAMESPACE_MAX && s.split('/').all(is_component)
+}
+
+/// The name of a tree the service publishes, which is the tree's ID
+/// and the last component of its repository: lowercase letters and
+/// digits, with single `.`, `_` or `-` between them, 63 bytes at most.
+/// Every such name is a tree ID bpm takes and a repository name any
+/// registry takes.
+pub fn is_publication_id(s: &str) -> bool {
+    let mut after_separator = true;
+    for b in s.bytes() {
+        let separator = matches!(b, b'.' | b'_' | b'-');
+        if !(b.is_ascii_lowercase() || b.is_ascii_digit() || separator) {
+            return false;
+        }
+        if separator && after_separator {
+            return false;
+        }
+        after_separator = separator;
+    }
+    !after_separator && s.len() <= PUBLICATION_ID_MAX
+}
+
+/// The repository a tenant's tree is published in: `trees/<tree-id>`
+/// under the tenant's namespace.
+pub fn tree_endpoint(registry: &str, namespace: &str, tree_id: &str) -> String {
+    format!("{}{tree_id}", trees_under(registry, namespace))
+}
+
+/// How the endpoint of every tree of a tenant starts.
+pub fn trees_under(registry: &str, namespace: &str) -> String {
+    format!("oci://{registry}/{namespace}/trees/")
 }
 
 /// Where a package is published.
@@ -350,6 +388,41 @@ mod tests {
         assert_eq!(long.len(), ENDPOINT_MAX);
         assert!(Reference::parse(&format!("{long}:1")).is_some());
         assert!(Reference::parse(&format!("oci://r/n{}:1", &long[8..])).is_none());
+    }
+
+    #[test]
+    fn publication_ids() {
+        for good in ["qa-observe", "a", "0", "fleet.base_1-x", &"t".repeat(63)] {
+            assert!(is_publication_id(good), "{good}");
+            assert!(is_tree_id(good), "{good}");
+        }
+        for bad in [
+            "",
+            "Qa",
+            "-qa",
+            "qa-",
+            ".qa",
+            "qa.",
+            "qa--observe",
+            "qa..observe",
+            "qa._observe",
+            "qa/observe",
+            "qa observe",
+            "qa:1",
+            "q\u{00e9}",
+            &"t".repeat(64),
+        ] {
+            assert!(!is_publication_id(bad), "{bad:?}");
+        }
+        assert_eq!(
+            tree_endpoint(
+                "registry.example.com:5000",
+                "customers/globex",
+                "qa-observe"
+            ),
+            "oci://registry.example.com:5000/customers/globex/trees/qa-observe"
+        );
+        assert_eq!(trees_under("r", "acme"), "oci://r/acme/trees/");
     }
 
     #[test]
