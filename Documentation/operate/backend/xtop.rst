@@ -258,7 +258,10 @@ Available
 ``available`` has one row per shield of ``shirudo.shield_catalog``, at
 the version put last, which :src:`tools/put-shields` writes and
 :src:`tools/backend/jobs/shields-put` loads. It lists the shields
-before any tree takes them, so that you can choose which to append.
+before any tree takes them, so that you can choose which to append. A
+deleted shield, a row with ``removed`` set, is not listed. The tab knows
+no tenants: a shield two tenants have under one ``id`` is one row, at
+the version put last in either.
 
 .. list-table::
    :header-rows: 1

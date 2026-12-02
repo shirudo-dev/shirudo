@@ -118,15 +118,20 @@ ENGINE = ReplacingMergeTree(put_at)
 ORDER BY (by, node);
 
 -- The shields published to a registry and available to append to a tree:
--- one row per [upatches.tree] entry of a pushed package, as jobs/shields-put
--- loads what tools/put-shields wrote. reference is the package's
+-- one row per [upatches.tree] entry of a pushed package. The upatch
+-- service writes the rows of a tenant, with the operator who put each
+-- in put_by; jobs/shields-put loads what tools/put-shields wrote with
+-- an empty tenant, which no operator's token names, and an empty
+-- put_by. reference is the package's
 -- oci://<registry>/<repository>:<version> and manifest_digest its manifest,
 -- 64 lowercase hex digits without "sha256:", as tree_ops has them: bpm
 -- tree append takes the package by the two. selector is the entry's
 -- selector as JSON text, copied and never evaluated. A put of the same
--- reference and id replaces the row. Read it with FINAL.
+-- tenant, reference and id replaces the row, and a delete puts it again
+-- with removed set: read it with FINAL and removed = 0.
 CREATE TABLE IF NOT EXISTS shirudo.shield_catalog
 (
+    tenant String DEFAULT '',
     reference String,
     id String,
     package String,
@@ -135,10 +140,49 @@ CREATE TABLE IF NOT EXISTS shirudo.shield_catalog
     fixes Array(String),
     selector String,
     description String,
+    removed UInt8 DEFAULT 0,
+    put_by String DEFAULT '',
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)
-ORDER BY (reference, id);
+ORDER BY (tenant, reference, id);
+
+-- One row per step of a change the upatch service makes, appended and
+-- never replaced or removed. tenant and operator are the caller's.
+--
+-- A change to shirudo.shield_catalog is one row, appended before the
+-- change itself as in shirudo.tree_changes: action is catalog.put or
+-- catalog.delete, tree_id is empty, upatch is the upatch's id and value
+-- names the version and what a put set, as JSON text.
+--
+-- A change to a tree the service publishes is two rows under the
+-- tree's tree_id. The first is appended before the service signs:
+-- action is tree.create, upatch.add or upatch.delete, upatch the id of
+-- the upatch, empty for tree.create, and value what is to be published
+-- as JSON text, with the manifest digest of the publication it extends.
+-- The second follows the publish with the same action and .done, and
+-- its value adds the manifest digest, generation and head sequence
+-- number of the publication the registry then holds; or with .failed,
+-- when the registry holds what it held before. A first row without a
+-- second is a change the service did not see the end of, which it
+-- settles from the registry before the tree's next change.
+--
+-- The rows of a tree, in the order of at, are what the service knows
+-- of it: the publication it signed last and the upatches it added and
+-- did not delete, each at the version it was added. at is later than
+-- the tree's row before, whatever the clock did in between.
+CREATE TABLE IF NOT EXISTS shirudo.upatch_changes
+(
+    at DateTime64(3) DEFAULT now64(3),
+    tenant String,
+    operator String,
+    action LowCardinality(String),
+    tree_id String,
+    upatch String,
+    value String
+)
+ENGINE = MergeTree
+ORDER BY (tenant, tree_id, at);
 
 -- The thresholds of the checks, the retention of shirudo.keepalive and
 -- shirudo.boot_first and the age at which an SBOM's scan is stale, in one

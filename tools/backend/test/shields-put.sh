@@ -11,10 +11,14 @@
 # too few, a name, version, digest or advisory bpm build or bpm push
 # would refuse, a reference of another package or version, a selector
 # that is not an object, a description with a control character, one
-# shield twice, a missing file and wrong usage. Last, the query the
-# shields view of tools/xtop sends for the available shields, with the
-# names and types of its columns, which the view reads by name, and
-# without the time of the put, which changes from run to run.
+# shield twice, a missing file and wrong usage. Then three rows as the
+# upatch service writes them for a tenant: a shield the job did not
+# load, probe at a newer version and a shield the tenant deleted. Last,
+# the query the shields view of tools/xtop sends for the available
+# shields, with the names and types of its columns, which the view reads
+# by name, and without the time of the put, which changes from run to
+# run: it has the tenant's shield, probe at the tenant's version and
+# nothing of the deleted one.
 
 set -eu
 
@@ -83,6 +87,18 @@ refused 'control in description' "{\"shields\": [$(printf '%s' "$ok" | sed 's|a 
 refused 'twice' "{\"shields\": [$ok, $ok]}"
 (cd "$work" && run 'no file' "$job" none.json)
 run 'no argument' "$job"
+
+# service_row <id> <version> <digest> <removed>: a row of the tenant acme.
+service_row()
+{
+	printf "('acme', '%s/%s:%s', '%s', '%s', '%s', '%064d', [], '{}', '%s at %s', %d, 'alice')" \
+		"$reg" "$1" "$2" "$1" "$1" "$2" "$3" "$1" "$2" "$4"
+}
+
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.shield_catalog
+	(tenant, reference, id, package, version, manifest_digest, fixes, selector, description, removed, put_by)
+	VALUES $(service_row web-fix 2.0.0 5 0), $(service_row probe 0.2.0 6 0), $(service_row old-fix 1.0.0 7 1)" \
+	</dev/null
 
 {
 	printf '%s\n' "SELECT * EXCEPT (put_ms) FROM ("

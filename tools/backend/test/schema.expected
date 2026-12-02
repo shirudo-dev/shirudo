@@ -42,12 +42,13 @@ shirudo	rejected_mv	MaterializedView
 shirudo	sbom_images	ReplacingMergeTree	image_id, image_version, image_root
 shirudo	sbom_vulns	MergeTree	sbom_sha256, vuln_id, package
 shirudo	settings	ReplacingMergeTree	id
-shirudo	shield_catalog	ReplacingMergeTree	reference, id
+shirudo	shield_catalog	ReplacingMergeTree	tenant, reference, id
 shirudo	tree_assignments	View	
 shirudo	tree_changes	MergeTree	tenant, at
 shirudo	tree_ops	ReplacingMergeTree	tree_id, seq
 shirudo	tree_pubs	ReplacingMergeTree	tree_id, generation
 shirudo	trees	ReplacingMergeTree	tenant, tree_id
+shirudo	upatch_changes	MergeTree	tenant, tree_id, at
 shirudo	upatch_fixes	ReplacingMergeTree	tree_id, seq, advisory, source
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192
