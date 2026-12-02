@@ -163,7 +163,8 @@ pub(crate) fn cmd_config(args: &[&CStr]) -> c_int {
         }
 
         printf(
-            c"# Exact DNS hosts that may use classical TLS key exchange.\n\
+            c"# Exact DNS hosts that may use classical TLS key exchange,\n\
+              # P-384 and P-521 offered before X25519 and P-256.\n\
               # Targets honor this only from the immutable runtime image;\n\
               # operators use the root-managed /etc/shirudo/shirudo.conf.\n\
               # Leave empty for hybrid-only TLS.\n"
