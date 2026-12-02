@@ -77,8 +77,9 @@ make -C testing functional/<family>                  # each family it touches
 make -C testing backend                              # after a change to
                                                      # tools/backend; checks
                                                      # the enroll-server
-                                                     # crate, both services,
-                                                     # where cargo is found
+                                                     # crate, its three
+                                                     # services, where cargo
+                                                     # is found
 make -C tools/xtop tests                             # after one to tools/xtop;
                                                      # not in make tests
 ```

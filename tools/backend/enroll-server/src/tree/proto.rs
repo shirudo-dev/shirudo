@@ -32,7 +32,7 @@ pub const RECORD_MAX: usize = 4096;
 pub const LIST_MAX: usize = 256;
 
 /// Reads a key that may be left out but, when given, is not null.
-fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

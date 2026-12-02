@@ -95,8 +95,10 @@ Files
        records (:doc:`enroll-put`).
    * - :src:`tools/backend/enroll-server`
      - The service nodes enroll their attestation keys with
-       (:doc:`enroll-server`), and the service that tells a node which
-       upatch tree it follows (:doc:`tree-server`).
+       (:doc:`enroll-server`), the service that tells a node which
+       upatch tree it follows (:doc:`tree-server`), and the service that
+       keeps the catalog of the upatches each tenant has published
+       (:doc:`upatch-server`).
    * - :src:`tools/backend/jobs/shields-put`
      - Loads the shields that :src:`tools/put-shields` pushed, as
        available to append to a tree (:doc:`shields-put`).
@@ -131,6 +133,7 @@ Files
    enroll-put
    enroll-server
    tree-server
+   upatch-server
    shields-put
    maintain
    boot-baselines

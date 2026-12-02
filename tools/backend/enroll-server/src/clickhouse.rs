@@ -23,9 +23,10 @@ use tokio::net::TcpStream;
 use zeroize::Zeroizing;
 
 /// A lookup returns one short row and an insert nothing. The largest
-/// answer is a list of the tree service: 257 trees of under 1.5 KiB
-/// each, as ClickHouse writes them. An error text is cut to this.
-const RESPONSE_MAX: usize = 512 * 1024;
+/// answer is a list of the upatch service: 65 upatches of under 10 KiB
+/// each, as ClickHouse writes them. A list of the tree service is 257
+/// trees of under 1.5 KiB each. An error text is cut to this.
+const RESPONSE_MAX: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct ChError(pub String);

@@ -5,7 +5,9 @@
 //! enrollment service a target proves that its attestation key sits in
 //! a TPM whose endorsement key an authority vouches for, and the
 //! service records the binding in ClickHouse. The tree service, under
-//! `tree`, answers a target which upatch tree it follows.
+//! `tree`, answers a target which upatch tree it follows. Operators
+//! alone talk to the third, the upatch service under `upatch`, which
+//! keeps the catalog of the upatches a tenant has published.
 
 pub mod bindings;
 pub mod cache;
@@ -23,3 +25,4 @@ pub mod shirudo;
 pub mod token;
 pub mod tpm;
 pub mod tree;
+pub mod upatch;

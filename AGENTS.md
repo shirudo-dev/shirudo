@@ -390,7 +390,8 @@ one usually still compiles and passes tests.
   `testing` and `fuzz-target` skills say how to run and add them. Its
   last tier is the backend's: the checks of
   `tools/backend/enroll-server`, the Rust crate of the enrollment
-  service and the tree service, which run where cargo is found
+  service, the tree service and the upatch service, which run where
+  cargo is found
   (`.github/scripts/check-enroll-server.sh`; `ENROLL_SERVER=0` leaves
   them out), and the SQL tests of `tools/backend`, which need
   docker or podman (`BACKEND=0` leaves the tier out). The tests of xtop

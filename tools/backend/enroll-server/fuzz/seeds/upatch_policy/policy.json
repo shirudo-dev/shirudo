@@ -1,0 +1,6 @@
+{"limits": {"per_ip_burst": 600, "per_ip_per_minute": 600},
+ "tokens": {"issuer": "https://issuer.example", "audience": "shirudo-upatch",
+            "keys_file": "/etc/upatch/keys.json", "max_lifetime_s": 3600, "leeway_s": 60},
+ "registry": "registry.example.com",
+ "tenants": {"acme": {"namespace": "acme"},
+             "globex": {"namespace": "customers/globex"}}}

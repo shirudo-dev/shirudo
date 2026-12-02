@@ -6,8 +6,8 @@
 # cargo that records what it is asked: the script formats, lints, tests
 # and checks the dependencies in that order with the lock file held,
 # stops at the first step that fails and says which, leaves the fuzz
-# runs out for FUZZ_SECONDS=0, runs each of the six fuzz targets of the
-# two services into a scratch corpus otherwise, exits 2 without cargo,
+# runs out for FUZZ_SECONDS=0, runs each of the eight fuzz targets of the
+# three services into a scratch corpus otherwise, exits 2 without cargo,
 # and without cargo-deny goes on with a note outside CI and exits 2 in
 # it.
 
@@ -65,10 +65,11 @@ test_expect_success 'a step that fails ends the check and is named' '
 
 test_expect_success 'each fuzz target runs into a scratch corpus' '
 	check none 3 &&
-	for target in request answer policy tree_query tree_token tree_policy; do
+	for target in request answer policy tree_query tree_token tree_policy \
+		upatch_record upatch_policy; do
 		grep -q "^+nightly fuzz run $target /.* fuzz/seeds/$target -- -max_total_time=3 " "$W/log" || exit 1
 	done &&
-	test "$(grep -c "^+nightly fuzz run " "$W/log")" -eq 6 &&
+	test "$(grep -c "^+nightly fuzz run " "$W/log")" -eq 8 &&
 	! grep -q "fuzz run [a-z_]* fuzz/corpus" "$W/log"
 '
 
