@@ -17,13 +17,13 @@ use std::os::unix::fs::OpenOptionsExt;
 
 use super::{err, helper_main, perror};
 use crate::sys::tss2::{
-    ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_SHA256, CC_NV_EXTEND, ECC_NIST_P256, ESYS_TR_NONE,
-    ESYS_TR_PASSWORD, EccParms, Esys_CreatePrimary, Esys_Finalize, Esys_FlushContext, Esys_Free,
-    Esys_Initialize, Esys_Sign, EsysContext, EsysTr, OBJECT_FIXEDPARENT, OBJECT_FIXEDTPM,
-    OBJECT_SENSITIVEDATAORIGIN, OBJECT_SIGN_ENCRYPT, OBJECT_USERWITHAUTH, PcrSelectionList,
-    RC_SUCCESS, RH_NULL, Rc, ST_HASHCHECK, Signature, TctiContext, TkHashcheck, Tpm2bData,
-    Tpm2bDigest, Tpm2bPublic, Tpm2bSensitiveCreate, Tss2_TctiLdr_Finalize, Tss2_TctiLdr_Initialize,
-    Zeroed, ecc_scheme, kdf_null, sig_scheme, sym_def,
+    ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_SHA256, ALG_SHA384, CC_NV_EXTEND, ECC_NIST_P384,
+    ESYS_TR_NONE, ESYS_TR_PASSWORD, EccParms, Esys_CreatePrimary, Esys_Finalize, Esys_FlushContext,
+    Esys_Free, Esys_Initialize, Esys_Sign, EsysContext, EsysTr, OBJECT_FIXEDPARENT,
+    OBJECT_FIXEDTPM, OBJECT_SENSITIVEDATAORIGIN, OBJECT_SIGN_ENCRYPT, OBJECT_USERWITHAUTH,
+    PcrSelectionList, RC_SUCCESS, RH_NULL, Rc, ST_HASHCHECK, Signature, TctiContext, TkHashcheck,
+    Tpm2bData, Tpm2bDigest, Tpm2bPublic, Tpm2bSensitiveCreate, Tss2_TctiLdr_Finalize,
+    Tss2_TctiLdr_Initialize, Zeroed, ecc_scheme, kdf_null, sig_scheme, sym_def,
 };
 use crate::util::eventlog::{EventlogInit, NV_INDEX, boot_init};
 
@@ -89,10 +89,10 @@ fn sign_once(esys: *mut EsysContext, key: EsysTr) -> c_int {
     let mut validation = TkHashcheck::zeroed();
     validation.tag = ST_HASHCHECK;
     validation.hierarchy = RH_NULL;
-    let scheme = sig_scheme(ALG_ECDSA, ALG_SHA256);
+    let scheme = sig_scheme(ALG_ECDSA, ALG_SHA384);
     let mut digest = Tpm2bDigest::zeroed();
-    digest.size = 32;
-    digest.buffer[..32].fill(0x5a);
+    digest.size = 48;
+    digest.buffer[..48].fill(0x5a);
     let mut signature: *mut Signature = core::ptr::null_mut();
     // SAFETY: the context, the key, the digest, scheme and ticket, and
     // room for the signature, freed once.
@@ -137,8 +137,8 @@ fn sign_check(device: &CStr, inherited: bool) -> c_int {
         | OBJECT_SIGN_ENCRYPT;
     p.parameters.eccDetail = EccParms {
         symmetric: sym_def(ALG_NULL, 0, 0),
-        scheme: ecc_scheme(ALG_ECDSA, ALG_SHA256),
-        curveID: ECC_NIST_P256,
+        scheme: ecc_scheme(ALG_ECDSA, ALG_SHA384),
+        curveID: ECC_NIST_P384,
         kdf: kdf_null(),
     };
     // SAFETY: the TCTI and ESYS contexts, the templates and the rooms the

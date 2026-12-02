@@ -30,7 +30,7 @@ pub(crate) struct Signer {
 
 fn key_for(algorithm: &str) -> PKey<Private> {
     if algorithm == "EC" {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
         return PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
     }
     if algorithm == "RSA" {

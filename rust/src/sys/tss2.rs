@@ -46,6 +46,9 @@ pub const RC_NV_UNINITIALIZED: Rc = 0x14a;
 pub const ALG_RSA: u16 = 0x0001;
 pub const ALG_AES: u16 = 0x0006;
 pub const ALG_SHA256: u16 = 0x000b;
+/// Only the test helpers name it yet.
+#[cfg(feature = "test-helpers")]
+pub const ALG_SHA384: u16 = 0x000c;
 pub const ALG_NULL: u16 = 0x0010;
 pub const ALG_RSASSA: u16 = 0x0014;
 pub const ALG_ECDSA: u16 = 0x0018;

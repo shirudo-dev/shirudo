@@ -1626,7 +1626,7 @@ mod tests {
         use openssl::nid::Nid;
 
         let dir = TempDir::new();
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
         let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
         std::fs::write(dir.join("first.der"), cert_for_key(&key, "first")).unwrap();
         std::fs::write(dir.join("second.der"), cert_for_key(&key, "second")).unwrap();
