@@ -120,7 +120,9 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 	$(ROOT)/testing/fixtures/decoders/* \
 	$(ROOT)/upatches/kernel-obs/*.c $(ROOT)/upatches/kernel-obs/*.h $(ROOT)/upatches/kernel-obs/*.list \
 		$(ROOT)/upatches/kernel-obs/*.py $(ROOT)/upatches/kernel-obs/Beefile \
-	$(ROOT)/upatches/kernel-obs/decoders/*))
+	$(ROOT)/upatches/kernel-obs/decoders/* \
+	$(ROOT)/testing/fixtures/*.py \
+	$(ROOT)/upatches/java-watch/*.c $(ROOT)/upatches/java-watch/decoders/*))
 # The Rust library and the tools written in Rust, which wildcard() cannot
 # reach at every depth.
 TEST_VM_BUNDLE_SOURCES += $(sort $(shell find $(ROOT)/rust/src -name '*.rs') \
