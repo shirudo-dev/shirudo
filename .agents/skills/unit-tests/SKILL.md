@@ -69,8 +69,10 @@ namespace before a test changes mounts. An LSM decision belongs in a
 target functional test, where enforcement is active.
 
 Certificate and signature fixtures live in `rust/src/testutil/cert.rs`.
-The shared helper makes self-signed certificates with each named algorithm
-and detached CMS signatures for accepted and rejected algorithm tests.
+The shared helper makes self-signed certificates with each named algorithm,
+`signer_with_algorithm()`, a certificate under an issuer and with a digest
+the case names, `signer_issue()`, and detached CMS signatures for accepted
+and rejected algorithm tests.
 
 ## The remaining C suite
 

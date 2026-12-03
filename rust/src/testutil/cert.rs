@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! Certificates and CMS signatures for tests of the accepted key type.
+//! Certificates and CMS signatures for tests of the accepted key type,
+//! and certificates under an issuer for tests of a chain.
 
 use core::ffi::c_int;
 use core::ptr;
@@ -15,6 +16,7 @@ use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::{PKey, Private};
 use openssl::rsa::Rsa;
+use openssl::x509::extension::BasicConstraints;
 use openssl::x509::{X509, X509Extension, X509NameBuilder};
 use openssl_sys as ffi;
 
@@ -34,6 +36,9 @@ fn key_for(algorithm: &str) -> PKey<Private> {
     if algorithm == "RSA" {
         return PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
     }
+    if algorithm == "RSA-1024" {
+        return PKey::from_rsa(Rsa::generate(1024).unwrap()).unwrap();
+    }
     let name = CString::new(algorithm).unwrap();
     // SAFETY: the name is NUL terminated and no library context is needed.
     let key = unsafe { ffi::EVP_PKEY_Q_keygen(ptr::null_mut(), ptr::null(), name.as_ptr()) };
@@ -50,15 +55,39 @@ pub(crate) fn signer(name: &str) -> Signer {
     signer_with_algorithm(name, "ML-DSA-87")
 }
 
+/// A key of `algorithm` and its self-signed certificate with subject `name`.
 pub(crate) fn signer_with_algorithm(name: &str, algorithm: &str) -> Signer {
+    // Ed25519 and ML-DSA hash the message themselves.
+    let digest = (algorithm == "EC" || algorithm == "RSA").then(MessageDigest::sha256);
+    signer_issue(name, algorithm, None, digest, false)
+        .unwrap_or_else(|| panic!("{algorithm}: {:?}", openssl::error::ErrorStack::get()))
+}
+
+/// A key of `algorithm` and its certificate, signed with `digest` by
+/// `issuer`, or by the key itself where `issuer` is None; `ca` marks a
+/// certificate that may issue others. An issued certificate gets the
+/// subject "issued", apart from its issuer's; a self-signed one `name`.
+/// None when libcrypto does not sign with `digest`.
+pub(crate) fn signer_issue(
+    name: &str,
+    algorithm: &str,
+    issuer: Option<&Signer>,
+    digest: Option<MessageDigest>,
+    ca: bool,
+) -> Option<Signer> {
     let key = key_for(algorithm);
     let mut subject = X509NameBuilder::new().unwrap();
-    subject.append_entry_by_text("CN", name).unwrap();
+    subject
+        .append_entry_by_text("CN", if issuer.is_some() { "issued" } else { name })
+        .unwrap();
     let subject = subject.build();
     let mut cert = X509::builder().unwrap();
     cert.set_version(2).unwrap();
     cert.set_subject_name(&subject).unwrap();
-    cert.set_issuer_name(&subject).unwrap();
+    match issuer {
+        Some(issuer) => cert.set_issuer_name(issuer.cert.subject_name()).unwrap(),
+        None => cert.set_issuer_name(&subject).unwrap(),
+    }
     cert.set_pubkey(&key).unwrap();
     let ski = {
         let context = cert.x509v3_context(None, None);
@@ -66,20 +95,25 @@ pub(crate) fn signer_with_algorithm(name: &str, algorithm: &str) -> Signer {
         X509Extension::new_nid(None, Some(&context), Nid::SUBJECT_KEY_IDENTIFIER, "hash").unwrap()
     };
     cert.append_extension(ski).unwrap();
+    if ca {
+        let may_issue = BasicConstraints::new().critical().ca().build().unwrap();
+        cert.append_extension(may_issue).unwrap();
+    }
     cert.set_not_before(&Asn1Time::days_from_now(0).unwrap())
         .unwrap();
     cert.set_not_after(&Asn1Time::days_from_now(1).unwrap())
         .unwrap();
-    let digest = if algorithm == "EC" || algorithm == "RSA" {
-        MessageDigest::sha256()
-    } else {
+    let digest = digest.unwrap_or_else(|| {
         // SAFETY: X509_sign takes a null digest for a key that hashes internally.
         unsafe { MessageDigest::from_ptr(ptr::null()) }
-    };
-    cert.sign(&key, digest).unwrap();
+    });
+    let signed = cert.sign(issuer.map_or(&key, |issuer| &issuer.key), digest);
+    if signed.is_err() {
+        return None;
+    }
     let cert = cert.build();
     let der = cert.to_der().unwrap();
-    Signer { key, cert, der }
+    Some(Signer { key, cert, der })
 }
 
 /// A detached CMS signature with the form used by shirudo-build.
