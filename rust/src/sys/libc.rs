@@ -18,8 +18,8 @@ pub use libc::{
     opendir, openlog, personality, posix_memalign, prctl, pread, printf, putchar, raise, read,
     readdir, readlinkat, recvmsg, renameat, renameat2, sendto, setenv, setitimer, setrlimit,
     setsockopt, setxattr, sigaction, sigemptyset, snprintf, socket, statfs, statvfs, statx,
-    strcasecmp, strerror, strftime, strlen, strptime, syscall, sysconf, syslog, timegm, umount2,
-    uname, unlink, unlinkat, unsetenv, write,
+    strerror, strftime, strlen, strptime, syscall, sysconf, syslog, timegm, umount2, uname, unlink,
+    unlinkat, unsetenv, write,
 };
 
 /// explicit_bzero(3), for Miri, which cannot call the C library: the `n`

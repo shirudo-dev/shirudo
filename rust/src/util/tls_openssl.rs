@@ -23,7 +23,7 @@ use crate::sys::curl::{
     CURLE_SSL_CONNECT_ERROR, CURLOPT_FORBID_REUSE, CURLOPT_SSL_SESSIONID_CACHE, CURLOPT_SSLVERSION,
     CURLUPART_HOST, CURLUPART_SCHEME, Curl, CurlCode,
 };
-use crate::sys::libc::{O_RDONLY, strcasecmp};
+use crate::sys::libc::O_RDONLY;
 use crate::sys::openssl::{
     SSL_CB_HANDSHAKE_DONE, SSL_CTRL_GET_NEGOTIATED_GROUP, SSL_CTX_set_info_callback,
     SSL_group_to_name,
@@ -34,11 +34,28 @@ use crate::util::curl::{Easy, Url};
 use crate::util::image_config;
 use crate::util::io::open_trusted;
 
-/// The groups of every host by default: hybrid ML-KEM alone.
-const TLS_GROUPS: &str = "*X25519MLKEM768:SecP256r1MLKEM768";
-/// The groups of a host tls.classical_hosts names: hybrid first, and
-/// classical ones after.
-const TLS_CLASSICAL_GROUPS: &str = "*X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1";
+/// The groups of every host by default: hybrid ML-KEM alone. The client
+/// sends key shares for the first two groups. Without the second one, a
+/// server that only supports X25519MLKEM768 would need a
+/// HelloRetryRequest.
+macro_rules! tls_groups {
+    () => {
+        "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768"
+    };
+}
+const TLS_GROUPS: &str = tls_groups!();
+/// The groups of a host tls.classical_hosts names: the hybrid ones first,
+/// and classical ones after.
+const TLS_CLASSICAL_GROUPS: &str = concat!(tls_groups!(), ":X25519:secp256r1");
+/// The hybrid groups TLS_GROUPS offers, whose use is no cause to warn.
+const HYBRID_GROUPS: [&str; 3] = ["SecP384r1MLKEM1024", "X25519MLKEM768", "SecP256r1MLKEM768"];
+
+/// Whether `group` names one of the hybrid groups, case aside.
+fn group_is_hybrid(group: &[u8]) -> bool {
+    HYBRID_GROUPS
+        .iter()
+        .any(|hybrid| hybrid.as_bytes().eq_ignore_ascii_case(group))
+}
 
 /// Whether `host`, without its trailing dot, is a DNS name the list of
 /// exact names apart by commas holds, case aside. An entry too long to
@@ -102,10 +119,7 @@ unsafe extern "C" fn info_callback(ssl: *const SSL, kind: c_int, _ret: c_int) {
             SSL_group_to_name(ssl_mut, id)
         };
 
-        if !group.is_null()
-            && (strcasecmp(group, c"X25519MLKEM768".as_ptr()) == 0
-                || strcasecmp(group, c"SecP256r1MLKEM768".as_ptr()) == 0)
-        {
+        if !group.is_null() && group_is_hybrid(CStr::from_ptr(group).to_bytes()) {
             return;
         }
         (group, SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name))

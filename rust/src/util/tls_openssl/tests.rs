@@ -40,3 +40,30 @@ fn entry_that_is_no_name_matches_nothing() {
     assert_eq!(long.len(), 255);
     assert!(!host_listed(&long, &long));
 }
+
+#[test]
+fn key_shares_go_to_secp384r1_mlkem1024_then_x25519_mlkem768() {
+    assert_eq!(
+        TLS_GROUPS,
+        "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768"
+    );
+    assert_eq!(
+        TLS_CLASSICAL_GROUPS,
+        "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1"
+    );
+}
+
+#[test]
+fn every_offered_hybrid_group_is_hybrid_case_aside() {
+    for group in TLS_GROUPS.split(':') {
+        let group = group.trim_start_matches('*');
+        assert!(group_is_hybrid(group.as_bytes()), "{group}");
+        assert!(
+            group_is_hybrid(group.to_ascii_lowercase().as_bytes()),
+            "{group}"
+        );
+    }
+    for group in ["X25519", "secp256r1", "SecP384r1MLKEM", "MLKEM1024", ""] {
+        assert!(!group_is_hybrid(group.as_bytes()), "{group}");
+    }
+}
