@@ -78,8 +78,8 @@ file refuses none of the runtime image's keys.
        ``config.verification_key``, one or more certificate paths under
        ``/run/shirudo/runtime/``; ``config.pcr``, a PCR from 0 to 15
        other than 9 and 11, or ``config.nvpcr``, the config NvPCR
-     - ``tpm.tcti``, ``tpm.owner_auth``, ``tls.classical_hosts``. Any
-       ``runtime.*`` key is refused.
+     - ``tpm.tcti``, ``tpm.owner_auth``, ``tls.classical_hosts``,
+       ``image.<name>.allow``. Any ``runtime.*`` key is refused.
 
 The initrd's file must exist before the runtime image is known, and the
 runtime root hash it names is known only once the runtime image is built,
@@ -186,6 +186,8 @@ A config image holds:
   repositories and their certificates;
 - ``etc/shirudo/bpm/upatch-tree.conf``, the tree subscription;
 - ``etc/shirudo/node.labels``, the labels tree selectors match;
+- ``etc/shirudo/images.json``, the list of `Program images`_, when the
+  target has any;
 - ``keys/trusted/``, further BPF certificates, each with a ``.vouch``
   signature by a certificate already in the set;
 - ``keys/revoked/``, revoked certificates named
@@ -199,6 +201,71 @@ descriptor, never through a path string.
 The BPF trust set of a config is the runtime image's ``keys/cert.der``
 plus every certificate in ``keys/trusted/`` that a member of the set
 vouches for, less the revoked ones.
+
+Program images
+--------------
+
+A program that needs one guarded action, and no more of the runtime
+authority than that, lives on a program image: a third kind of dm-verity
+image, built like the other two, that a target maps beside them. Three
+things decide what a program on it may do.
+
+The runtime image's bootstrap file allows a program image, by name, a
+set of permissions with ``image.<name>.allow``. Like every setting that
+decides trust, it changes only with the runtime image.
+
+The config image says which image carries a name.
+``etc/shirudo/images.json`` lists a name and a root hash for each:
+
+.. code-block:: json
+
+   {
+     "format": "shirudo.images.v1",
+     "images": [
+       {
+         "name": "storage",
+         "root_hash": "41d7c9a05e3b8f12c6a4097de1b25f83a07c6e9d54f1b2380ac7e65d9013bf4e"
+       }
+     ]
+   }
+
+The list has no signature of its own: it is a file of the config image,
+so the config signature covers it and the config PCR measures it. A name
+is 1 to 31 lowercase letters, digits and inner hyphens, a root hash 64
+lowercase hexadecimal digits. A list of another format, of more than 16
+images or 8192 bytes, or one that names an image or a root twice, makes
+the config invalid, which every activation refuses. A config without the
+file lists no program image.
+
+The image builder labels each program that asks for permissions with
+``security.bpf.shirudo.allow``. :doc:`seal` explains the label and what
+a task with permissions may do.
+
+A program image is two files and its root, ``<prefix>.img``,
+``<prefix>.verity`` and ``<prefix>.roothash``, as `Image files`_
+describes them. A target reads no signature of one: the list names its
+exact root, as the initrd names the runtime root. ``init`` looks for the
+three files in ``/var/lib/shirudo/images/<root hash>/`` under the name
+``image``.
+
+``shirudo image add <prefix>`` puts them there: it copies the files,
+reads the copy whole through a mapping under the root they name, and
+gives the image no status by that. ``image stage`` refuses a config that
+lists an allowed program image the cache does not hold.
+
+After it completed the boot's config activation, ``init`` maps each
+listed image whose name has an allow line: it stages the root, with the
+permissions the line allows, in ``shirudo_roots``, creates the mapping
+``shirudo-program-<root hash>``, reads it whole, requires the device
+record and mounts it at ``/run/shirudo/images/<name>`` with
+``ro,nodev,nosuid``. ``lsm.s/bdev_setintegrity`` records the device as
+a program image with those permissions. A listed image without an allow
+line is not mapped. A listed and allowed image that cannot be mapped
+fails ``init`` and leaves no activation pending.
+
+A config signature thereby decides which image runs under a name the
+runtime image allows something. It gives no runtime authority, and no
+permission the runtime image does not allow.
 
 Activation
 ----------
@@ -376,6 +443,12 @@ What can change without a reboot
    * - Revoking an enrolled BPF certificate
      - A new config image with the certificate in ``keys/revoked/``. It
        is unlinked, measured and its upatches purged.
+   * - The program images
+     - Not live. They are mapped at boot alone: ``image update`` refuses
+       a config whose image list differs from the active one, with
+       ``EBUSY``, and ``image stage`` selects it for the next boot.
+   * - What a program image is allowed
+     - Not live. The allow lines are on the runtime image.
    * - Adding a BPF certificate
      - Not live. The ``.bpf`` keyring is sealed, so activation refuses a
        candidate whose trust set holds a certificate the keyring lacks.

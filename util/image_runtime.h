@@ -18,11 +18,15 @@ int image_runtime_mount(void);
 int image_boot_keys(struct trusted_set *set);
 int image_boot_keys_close(void);
 int image_boot(void);
+/* Map the program images the booted config lists and the runtime image allows. */
+int image_boot_programs(void);
 int image_boot_complete(void);
 int image_enter(const char *command, int argc, const char **argv);
 void image_leave(void);
 int image_update(const char *prefix);
 int image_stage(const char *prefix);
+/* Copy a program image into the image cache; root is its root hash. */
+int image_add(const char *prefix, __u8 root[32]);
 int image_stage_cancel(void);
 int image_status(bool json);
 

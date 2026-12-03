@@ -465,7 +465,8 @@ signed config image.
      - Image builder and ``veritysetup`` format, superblock and size
        checks, the ML-DSA-87 root signature, runtime acceptance by the
        exact root, the generator scripts and their refusal of a
-       certificate that is not ML-DSA-87, and multiple config certificates
+       certificate that is not ML-DSA-87, the labels of a program image,
+       and multiple config certificates
    * - ``t5002-image-config``
      - Settings a config may set, symbolic links and special files
    * - ``t5003-image-keys``
@@ -479,7 +480,8 @@ signed config image.
      - Candidate removal and its ``EBUSY`` retries
    * - ``t5006-image-bootstrap``
      - Bootstrap settings in the initrd, ordered config verification keys,
-       duplicate paths and too many keys
+       duplicate paths and too many keys, and the allow lines of program
+       images
    * - ``t5007-config-update``
      - Activation events, the pending latch across a resume and a TPM
        restart, interruption, locks, symbolic links in state
@@ -495,6 +497,19 @@ signed config image.
        ``init`` refuses the trusted set and names the certificate,
        ``.bpf`` stays empty and the target runs without enforcement.
        Runs in the signer-algorithm VM
+   * - ``t5012-program-permissions``
+     - With a boot config that lists two program images: the one the
+       runtime image allows something is mapped and the other is not, a
+       labelled program holds ``device-mapper`` while an unlabelled one
+       and a labelled copy outside the image do not, a fork keeps the
+       permission and the next exec decides it again, executable memory
+       comes from the program's own image alone, memory reads from
+       outside and a traced exec are refused, and a live update keeps
+       the image list. ``image add`` refuses a damaged image and keeps a
+       sound one, a config that lists an image the cache lacks is not
+       staged, and after a reboot into the staged config the added image
+       is mapped and its program holds the permission. Runs in the
+       program-images VM, over two boots
    * - ``t5100-verity-stage``
      - A new signer may be staged without live enrollment, activation or
        measurement; same-boot init leaves it staged and cancellation is
@@ -1095,12 +1110,13 @@ The unit suites in :src:`testing/unit/` cover 45 of the modules in
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
-``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``, ``io``,
+``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``,
+``image_list``, ``io``,
 ``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
-``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``upatch``,
+``paths``, ``permission``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``upatch``,
 ``upatch_decode``, ``upatch_pins``, ``upatch_resolve``, ``upatch_verify``
 and ``xdp``, and
 ``overflow`` the arithmetic of
@@ -1167,8 +1183,8 @@ output.
    * - ``eventlog``
      - The eventlog and its replay
    * - ``image``
-     - Runtime image bootstrap settings and a config image's verity
-       superblock
+     - Runtime image bootstrap settings, a config image's verity
+       superblock and its list of program images
    * - ``json``
      - The JSON parser
    * - ``kconfig``

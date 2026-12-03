@@ -286,6 +286,14 @@ without the protection.
        key live in it.
      - Partly. ``init`` requires ECC endorsement-key creation, salted
        session setup and RSA-3072 NV writer creation.
+   * - A16
+     - A program that holds a permission uses it as its operator means
+       it to: a program image holds only such programs, labelled for no
+       more than they need.
+     - A permission follows the exec, as authority does. With
+       ``device-mapper`` a program can change every device-mapper
+       device, the mappings of shirudo's own images included.
+     - No.
 
 Assets
 ------
@@ -425,7 +433,10 @@ objects, ``bpf2`` and ``seal``, the libraries it links (OpenSSL,
 libcurl, tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library),
 every other executable on the image (A14), the certificates
 and the bootstrap settings. The memory of every task with runtime
-authority is in the TCB too, the Lua decoders it runs included.
+authority is in the TCB too, the Lua decoders it runs included. So are
+the program images that the booted config lists and the runtime image
+allows something, their labelled programs and the memory of the tasks
+that run them, for what their permissions guard (A16).
 
 Every other process on the target, root with every capability among
 them, is outside the TCB and constrained by it. Root is not trusted
@@ -1468,9 +1479,17 @@ staged that exact root for itself first, and the stage is used once.
 Other mappings gain no status. Only a file directly on a runtime device,
 on a read-only superblock, grants authority at exec (T3).
 
+A program image is a third kind of device. The config image lists its
+root under a name, the runtime image's bootstrap settings say which
+permissions that name may give, and ``init`` stages the root with those
+permissions before it creates the mapping. A labelled file directly on
+such a device gets the permissions that its label and the device record
+both name, and no authority.
+
 ``lsm/file_ioctl`` and ``lsm/file_ioctl_compat`` refuse every
 device-mapper control ioctl other than the read-only ones to tasks
-without authority, through old and inherited descriptors too, and for
+without authority or the ``device-mapper`` permission, through old and
+inherited descriptors too, and for
 unrelated device-mapper devices as well. The mount hooks refuse every
 caller an unmount, a move, a mount over or a remount of the runtime
 image. For a config image they refuse a remount to every caller and the
@@ -1480,7 +1499,9 @@ shirudo validates the verity superblock, the format and the sizes,
 creates or validates a strict read-only mapping, and reads every data
 block of a config mapping before it parses or measures it. It reads
 the config's files through the held root and refuses symbolic links and
-special files. A config never authorizes an executable, supplies no
+special files. A config gives no executable authority: it names the
+program images, and the runtime image decides what their labelled
+programs may hold. It supplies no
 bootstrap key or TPM setting, and cannot enroll a key while the target
 runs: a live activation that would trust a key the ``.bpf`` keyring does
 not hold refuses before it changes anything.
@@ -1499,11 +1520,11 @@ The configured certificate set determines which keys can sign a config (A7).
    calls; ``shirudo image update`` and ``init`` fail
 :Counters: ``KeyringWrite``; the mapping, ioctl and image mount
    refusals move none
-:Tests: ``t5101``, ``t5102``, ``t5103``, ``t5104``, ``t6101``,
-   ``t6113``, ``t6127``, ``t6130``, ``t6131``, ``t6132``
+:Tests: ``t5012``, ``t5101``, ``t5102``, ``t5103``, ``t5104``,
+   ``t6101``, ``t6113``, ``t6127``, ``t6130``, ``t6131``, ``t6132``
 :Proofs: ``config-image``, ``image-bootstrap``, ``image-path``,
-   ``dm-names``
-:Residual: R5, R14
+   ``image-name``, ``permissions``, ``dm-names``
+:Residual: R5, R14, R25
 
 T12 Interrupted image activation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2077,6 +2098,18 @@ R24 A Java agent reaches only the JVMs its options reach
    the applications that start with it, not a boundary against root,
    which only a BPF upatch is. Detection: a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
+
+R25 A permission is as wide as its guard
+   The ``device-mapper`` permission opens every device-mapper control
+   command, since ``lsm/file_ioctl`` sees the command and not the table.
+   A program that holds it can create, change and remove any
+   device-mapper device, the mappings of the runtime and config images
+   included (A16). Which image carries an allowed name is the choice of
+   whoever holds a config key, and any config ever signed can be
+   activated again, so an older program image comes back with an older
+   config. Detection: the config PCR and the config log name the active
+   config, whose list names each program image by its root. Mitigation:
+   label only programs that are trusted this far.
 
 Threats to resolve
 ------------------

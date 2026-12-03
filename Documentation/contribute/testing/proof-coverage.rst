@@ -1016,8 +1016,9 @@ Config activation and system inputs
      - One settings line of 0 to 8 bytes, failed reads and allocations,
        and an initially empty state with the root flag and runtime
        presence varied. These lines cannot contain a complete setting.
-     - A short line cannot add a certificate or set a PCR; the runtime
-       and root presence flags stay unchanged
+     - A short line cannot add a certificate, set a PCR or allow a
+       program image anything; the runtime and root presence flags stay
+       unchanged
    * - ``image-bootstrap-certificates``
      - ``bootstrap_add_certificate()``
      - Every earlier key count through capacity, each of the runtime's
@@ -1032,6 +1033,16 @@ Config activation and system inputs
      - An accepted path is absolute, not ``/``, with no ``..`` component
        and no empty one but the last; every absolute path of plain
        components is accepted
+   * - ``image-name``
+     - ``image_name_valid()``
+     - Up to 33 bytes
+     - Accepted exactly when the name is 1 to 31 lowercase letters,
+       digits and hyphens with no hyphen at either end
+   * - ``permissions``
+     - ``permissions_parse()``
+     - Up to 15 bytes, the one permission name and two more
+     - Accepted exactly when the text is that name between blanks; its
+       bit is returned, and a refusal leaves the mask as it was
    * - ``dm-names``
      - ``dm_name_ok()``, ``dm_device()``
      - Up to 7 bytes; names of 127 and 128 bytes, any 7 and then
@@ -2001,7 +2012,8 @@ the labels it reads,
 the tree's ``state.json`` and its outcomes record, the evidence document
 beyond its PCRs and its config
 history, the config update record, the site configuration file, the
-config image's settings and tree and the fields of a
+config image's settings and tree, its list of program images, of which
+``image-name`` covers the names, and the fields of a
 ``shirudo-quote-check`` row. Of the eventlog's lines, the Lean model
 ``Shirudo.EventlogRecord`` covers what the reader takes from the fields
 ``json_parse()`` returns, by review; the parse of a line itself, as the

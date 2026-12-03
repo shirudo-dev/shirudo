@@ -152,10 +152,14 @@ shirudo_gate_guards[GATE_HOOK_COUNT] = {
 };
 
 /* Initial authenticated boot creates mappings before these guards exist. */
-int config_root_begin(const __u8 root[32],
+static int root_begin(const __u8 root[32], __u32 kind, __u64 allow,
 		      struct config_root_guard *guard)
 {
-	struct expected_root previous = {}, expected = { .valid = 1 };
+	struct expected_root previous = {}, expected = {
+		.valid = 1,
+		.kind = kind,
+		.allow = allow,
+	};
 	const struct guard_map *map =
 		&shirudo_guard_maps[GUARD_ROOTS];
 	int mode, ret;
@@ -203,6 +207,18 @@ fail:
 	guard->map_fd = -1;
 	guard->task_fd = -1;
 	return ret;
+}
+
+int config_root_begin(const __u8 root[32],
+		      struct config_root_guard *guard)
+{
+	return root_begin(root, DEVICE_CONFIG, 0, guard);
+}
+
+int program_root_begin(const __u8 root[32], __u64 allow,
+		       struct config_root_guard *guard)
+{
+	return root_begin(root, DEVICE_PROGRAM, allow, guard);
 }
 
 /* Clear through retained FDs on every exit; report failure to clear. */
