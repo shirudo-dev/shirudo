@@ -18,6 +18,17 @@ systemd's user managers read, and only after it is loaded. Root can
 start a JVM without it. It is a mitigation inside the application, not
 a boundary against root; see `Documentation/upatches/write/java-agents.rst`.
 
+A JVM that runs when the upatch is loaded is not asked to take the
+agent: the jar names no `Agent-Class`, and the agent has no
+`agentmain`. An `agentmain` alone would not make it one for running
+JVMs. Byte Buddy's default redefinition strategy, `DISABLED`, transforms
+only classes a JVM loads after the agent installs, and a running JVM
+has usually loaded its driver's `Statement` classes already. The agent
+would block nothing there and still set `shirudo.agent.java-sql-inj`,
+which says the JVM has it. An agent for running JVMs also needs
+`.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)` and a test
+that attaches after a query has run.
+
 ## Build
 
 The build needs Maven and a JDK of release 11 or newer, and fetches

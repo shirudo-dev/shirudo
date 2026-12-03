@@ -50,6 +50,7 @@
 #include "util/io.h"
 #include "util/jar.h"
 #include "util/java_agent.h"
+#include "util/java_attach.h"
 #include "util/json.h"
 #include "util/kernel_abi.h"
 #include "util/identity.h"
@@ -244,9 +245,22 @@ enum upatch_op_opt {
 	UPATCH_OP_EXPECT_CHAIN,
 	UPATCH_OP_EXPECT_VERSION_ID,
 	UPATCH_OP_REPORT,
+	/* Of a load alone. */
+	UPATCH_OP_NO_JAVA_ATTACH,
 };
 
-static const struct opt_spec upatch_op_opts[] = {
+static const struct opt_spec upatch_load_opts[] = {
+	[UPATCH_OP_EXPECT_CHAIN] = { "--expect-chain", 0, 0, "<register>",
+		"refuse unless the register holds this" },
+	[UPATCH_OP_EXPECT_VERSION_ID] = { "--expect-version-id", 0, 0,
+		"<version-id>", "refuse unless SHIRUDO_VERSION_ID is this" },
+	[UPATCH_OP_REPORT] = { "--report", 0, 0, "<path>",
+		"write the JSON report; - for standard output" },
+	[UPATCH_OP_NO_JAVA_ATTACH] = { "--no-java-attach", 0, 0, NULL,
+		"do not ask running JVMs to load a Java upatch's agent" },
+};
+
+static const struct opt_spec upatch_unload_opts[] = {
 	[UPATCH_OP_EXPECT_CHAIN] = { "--expect-chain", 0, 0, "<register>",
 		"refuse unless the register holds this" },
 	[UPATCH_OP_EXPECT_VERSION_ID] = { "--expect-version-id", 0, 0,
@@ -255,8 +269,12 @@ static const struct opt_spec upatch_op_opts[] = {
 		"write the JSON report; - for standard output" },
 };
 
-static const struct help_section upatch_op_sections[] = {
-	HELP_OPTIONS("options:", upatch_op_opts),
+static const struct help_section upatch_load_sections[] = {
+	HELP_OPTIONS("options:", upatch_load_opts),
+};
+
+static const struct help_section upatch_unload_sections[] = {
+	HELP_OPTIONS("options:", upatch_unload_opts),
 };
 
 static const struct help upatch_info_help = {
@@ -289,7 +307,8 @@ static const struct help upatch_list_help = {
 static const struct help upatch_load_help = {
 	.usage   = "shirudo upatch load [--expect-chain <register>]\n"
 		   "                           [--expect-version-id <version-id>]\n"
-		   "                           [--report <path>] <file>",
+		   "                           [--report <path>] [--no-java-attach]\n"
+		   "                           <file>",
 	.summary = "Load a signed .upatch into the kernel: verify its "
 		   "signature, run its\nloader, pin what it attached and "
 		   "extend this boot's TPM measurement\nregister (target).",
@@ -299,9 +318,10 @@ static const struct help upatch_load_help = {
 "  shirudo upatch load --expect-chain \\\n"
 "    c50b22ac27c5bb6a90ee5ff9b440fbbd5bb60b84a2aa7b395daec3f330886fcd \\\n"
 "    cve-2026-31431-af-alg-block.upatch\n"
-"  shirudo upatch load --report - cve-2026-31431-af-alg-block.upatch",
-	.sections   = upatch_op_sections,
-	.n_sections = ARRAY_SIZE(upatch_op_sections),
+"  shirudo upatch load --report - cve-2026-31431-af-alg-block.upatch\n"
+"  shirudo upatch load --no-java-attach java-base64.upatch",
+	.sections   = upatch_load_sections,
+	.n_sections = ARRAY_SIZE(upatch_load_sections),
 };
 
 static const struct help upatch_unload_help = {
@@ -317,8 +337,8 @@ static const struct help upatch_unload_help = {
 "  shirudo upatch unload cve-2026-31431-af-alg-block.unload.upatch\n"
 "  shirudo upatch unload --report - \\\n"
 "    cve-2026-31431-af-alg-block.unload.upatch",
-	.sections   = upatch_op_sections,
-	.n_sections = ARRAY_SIZE(upatch_op_sections),
+	.sections   = upatch_unload_sections,
+	.n_sections = ARRAY_SIZE(upatch_unload_sections),
 };
 
 enum upatch_map_opt {
@@ -3572,47 +3592,46 @@ struct op_args {
 	const char	*expect_version_id;
 	const char	*report;
 	bool		skip_preflight;
+	bool		no_java_attach;
 	bool		loaded_is_done;
 };
 
 /*
- * The options and the file of a load or an unload into args, which the
- * caller zeroed: 0 to go on, or the status to exit with, 0 after help.
+ * The options and the file of a load or an unload from p, which the caller
+ * initialized, into args, which it zeroed: 0 to go on, or the status to
+ * exit with, 0 after help.
  */
-static int parse_op_args(int argc, const char **argv, const char *verb,
-			 const struct help *help, struct op_args *args)
+static int parse_op_args(struct opt_parser *p, struct op_args *args)
 {
 	__u8 want[CHAIN_DIGEST_LEN];
-	struct opt_parser p;
-	char command[16];
 	int opt;
 
-	if (strsprintf(command, sizeof(command), "upatch %s", verb) < 0)
-		return EXIT_USAGE;
-	OPT_INIT(&p, command, upatch_op_opts, help, argc, argv, 1);
-	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+	for (opt = opt_next(p); opt != OPT_END; opt = opt_next(p)) {
 		switch (opt) {
 		case UPATCH_OP_EXPECT_CHAIN:
-			if (hex_decode(p.value, want, sizeof(want))) {
-				opt_usage(&p, "--expect-chain must be %d hexadecimal characters",
+			if (hex_decode(p->value, want, sizeof(want))) {
+				opt_usage(p, "--expect-chain must be %d hexadecimal characters",
 					  2 * CHAIN_DIGEST_LEN);
 				return EXIT_USAGE;
 			}
-			args->expect_chain = p.value;
+			args->expect_chain = p->value;
 			break;
 		case UPATCH_OP_EXPECT_VERSION_ID:
-			args->expect_version_id = p.value;
+			args->expect_version_id = p->value;
 			break;
 		case UPATCH_OP_REPORT:
-			args->report = p.value;
+			args->report = p->value;
+			break;
+		case UPATCH_OP_NO_JAVA_ATTACH:
+			args->no_java_attach = true;
 			break;
 		case OPT_ARG:
 			if (args->file) {
-				opt_usage(&p, "unexpected argument '%s'",
-					  p.value);
+				opt_usage(p, "unexpected argument '%s'",
+					  p->value);
 				return EXIT_USAGE;
 			}
-			args->file = p.value;
+			args->file = p->value;
 			break;
 		case OPT_DONE:
 			return OPT_DONE;
@@ -3621,7 +3640,7 @@ static int parse_op_args(int argc, const char **argv, const char *verb,
 		}
 	}
 	if (!args->file) {
-		opt_usage(&p, "takes %s", help == &upatch_load_help ?
+		opt_usage(p, "takes %s", p->help == &upatch_load_help ?
 			  "<file>" : "<directive>");
 		return EXIT_USAGE;
 	}
@@ -3864,6 +3883,114 @@ static int undo_unmeasured(struct op_report *rep, const char *op,
 	return ret;
 }
 
+struct jvms_attached {
+	const char			*name;
+	struct java_attach_counts	counts;
+};
+
+static void jvm_unreached(const struct jvms_attached *a, const struct java_attach_event *ev,
+			  const char *why)
+{
+	pr_warn("upatch load: %s: JVM %d runs without the agent until it restarts: %s",
+		a->name, ev->pid, why);
+}
+
+/* What the JVM answered is its user's to write: it is printed cut and sanitized. */
+static void jvm_refused(const struct jvms_attached *a, const struct java_attach_event *ev)
+{
+	char text[256];
+
+	if (span_to_str(text, sizeof(text), ev->text, min(ev->text_len, sizeof(text) - 1)))
+		text[0] = '\0';
+	text_sanitize(text, strlen(text), false);
+	pr_warn("upatch load: %s: JVM %d runs without the agent until it restarts: it refused the load (%lld)%s%s",
+		a->name, ev->pid, ev->code, *text ? ": " : "", text);
+}
+
+static void jvm_attached(const struct java_attach_event *ev, void *ctx)
+{
+	struct jvms_attached *a = ctx;
+	char why[64];
+
+	if (ev->result == JAVA_ATTACH_RESULT_PRESENT) {
+		a->counts.present++;
+		return;
+	}
+	if (ev->result == JAVA_ATTACH_RESULT_OLDER) {
+		a->counts.unreached++;
+		pr_warn("upatch load: %s: JVM %d runs an earlier agent of this name until it restarts",
+			a->name, ev->pid);
+		return;
+	}
+	if (ev->result == JAVA_ATTACH_RESULT_LOADED) {
+		a->counts.attached++;
+		pr_audit("upatch load: %s: agent loaded into running JVM %d", a->name, ev->pid);
+		return;
+	}
+	a->counts.unreached++;
+	switch (ev->result) {
+	case JAVA_ATTACH_RESULT_JAR_UNSEEN:
+		jvm_unreached(a, ev, "it does not see the jar, as in a container");
+		break;
+	case JAVA_ATTACH_RESULT_NO_LISTENER:
+		jvm_unreached(a, ev, "it starts no attach listener");
+		break;
+	case JAVA_ATTACH_RESULT_REFUSED:
+		jvm_refused(a, ev);
+		break;
+	case JAVA_ATTACH_RESULT_AGENT_FAILED:
+		if (strsprintf(why, sizeof(why), "the agent failed in it (%lld)", ev->code) < 0)
+			why[0] = '\0';
+		jvm_unreached(a, ev, why);
+		break;
+	default:
+		jvm_unreached(a, ev, strerror(ev->err));
+		break;
+	}
+}
+
+/*
+ * A -javaagent option reaches a JVM that starts. The JVMs already
+ * running are asked to load the agent now, which they do for a jar that
+ * names an Agent-Class. The load is measured and stands whatever they
+ * answer: what a JVM answers is no state of the target's.
+ */
+static void java_attach_loaded(const struct upatch *u, const char *name, bool no_java_attach,
+			       struct op_report *rep)
+{
+	struct jvms_attached a = { .name = name };
+	char property[JAVA_AGENT_PROPERTY_MAX];
+	char path[PATH_MAX];
+	const void *jar;
+	__u32 len;
+	int ret;
+
+	jar = upatch_signed_jar(u, &len);
+	if (jar_agent_class(jar, len)) {
+		pr_info("upatch load: %s names no Agent-Class; JVMs already running keep running without it",
+			name);
+		return;
+	}
+	if (no_java_attach) {
+		pr_info("upatch load: %s: --no-java-attach was given; JVMs already running keep running without the agent",
+			name);
+		return;
+	}
+	ret = java_agent_path(name, path, sizeof(path));
+	if (!ret)
+		ret = java_agent_property(name, u->hdr.payload_sha256, property, sizeof(property));
+	if (!ret)
+		ret = java_attach_running(path, property, jvm_attached, &a);
+	if (ret)
+		pr_warn("upatch load: %s: cannot ask the running JVMs to load the agent: %s",
+			name, strerror(-ret));
+	if (a.counts.attached || a.counts.present || a.counts.unreached)
+		pr_info("upatch load: %s: agent loaded into %zu running JVMs, %zu had it, %zu not reached",
+			name, a.counts.attached, a.counts.present, a.counts.unreached);
+	rep->java_attach = &rep->java_attach_counts;
+	*rep->java_attach = a.counts;
+}
+
 /*
  * The mark of a upatch boot restore left out goes once it is loaded
  * again, or once its signer's directive says that it is to stay unloaded.
@@ -3885,7 +4012,7 @@ static int upatch_load(const struct op_args *args, int fd)
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN], live[UPATCH_PAYLOAD_HASH_LEN];
 	struct op_report rep = { .op = "upatch_load", .phase = "done" };
 	struct upatch u = {};
-	bool measured;
+	bool measured, java_attach = false;
 	int err, lock = -1, ret = 1;
 	__u8 *buf = NULL;
 	size_t len = 0;
@@ -3962,6 +4089,8 @@ static int upatch_load(const struct op_args *args, int fd)
 			name);
 		rep.ok = true;
 		rep.category = "already_loaded";
+		/* The stop may have come before the JVMs were asked. */
+		java_attach = u.hdr.type == UPATCH_TYPE_JAVA;
 		ret = 0;
 		goto done;
 	}
@@ -4021,9 +4150,13 @@ static int upatch_load(const struct op_args *args, int fd)
 	rep.ok = true;
 	rep.phase = "done";
 	rep.tpm_present = rep.chain_after[0] != '\0';
+	java_attach = u.hdr.type == UPATCH_TYPE_JAVA;
 	ret = 0;
 done:
 	eventlog_unlock(lock);
+	/* Outside the register lock: a JVM may take its time to answer. */
+	if (java_attach)
+		java_attach_loaded(&u, name, args->no_java_attach, &rep);
 	if (ret == 1 && rep.category &&
 	    !strcmp(rep.category, "attach_target_missing"))
 		ret = UPATCH_INSTALL_TARGET_MISSING;
@@ -4038,9 +4171,11 @@ done:
 static int cmd_upatch_load(int argc, const char **argv)
 {
 	struct op_args args = {};
+	struct opt_parser p;
 	int err;
 
-	err = parse_op_args(argc, argv, "load", &upatch_load_help, &args);
+	OPT_INIT(&p, "upatch load", upatch_load_opts, &upatch_load_help, argc, argv, 1);
+	err = parse_op_args(&p, &args);
 	if (err)
 		return err == OPT_DONE ? 0 : err;
 	err = upatch_load(&args, -1);
@@ -4334,9 +4469,11 @@ done:
 static int cmd_upatch_unload(int argc, const char **argv)
 {
 	struct op_args args = {};
+	struct opt_parser p;
 	int err;
 
-	err = parse_op_args(argc, argv, "unload", &upatch_unload_help, &args);
+	OPT_INIT(&p, "upatch unload", upatch_unload_opts, &upatch_unload_help, argc, argv, 1);
+	err = parse_op_args(&p, &args);
 	if (err)
 		return err == OPT_DONE ? 0 : err;
 	return upatch_unload(&args, -1);
