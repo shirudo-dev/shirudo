@@ -1153,9 +1153,11 @@ signed config image.
        a JVM server doing their TLS on BouncyCastle and completing a
        handshake only in TLS 1.3 with ``X25519MLKEM768``, refusing the
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
-       and a JVM that ran at the load taking every peer; on SunJSSE
-       taking every peer after, with ``5 head`` and ``6 set`` of the
-       node's status at each step
+       and a JVM that ran at the load doing the same once the load
+       had it load the agent; after the delete a JVM started then
+       taking every peer on SunJSSE and the one that kept running
+       keeping the agent, with ``5 head`` and ``6 set`` of the node's
+       status at each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty

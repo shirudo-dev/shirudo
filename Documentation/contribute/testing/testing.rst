@@ -1579,12 +1579,14 @@ Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
    sockets, the pinned one too, and refuses the other three kinds, the
    shield being strict by default. The group alone cannot tell the shield
    ran, as the JDK negotiates it without it. The probe that ran at the
-   load, whose user manager read ``environment.d`` before it, still takes
-   every server;
+   load, whose user manager read ``environment.d`` before it, refuses
+   the same three kinds: the load had it load the agent
+   (:ref:`java-agents-running`);
 #. checks ``seq 3 of 3`` and ``1 loaded``, deletes the shield at seq 4,
    checks that a JVM started after it takes every peer on SunJSSE again,
-   as client and as server, and the probe that kept running too, and
-   ``seq 4 of 4`` and ``0 loaded``.
+   as client and as server, that the probe that kept running keeps the
+   agent and still refuses the three kinds, and ``seq 4 of 4`` and ``0
+   loaded``.
 
 It does not check that the node is ``healthy``: a user manager tries
 ``bpf()`` as it starts, which shirudo refuses and counts, and check 3
