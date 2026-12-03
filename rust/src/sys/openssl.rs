@@ -9,7 +9,7 @@ use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 
 use openssl_sys::{
     ASN1_INTEGER, ASN1_OCTET_STRING, BIO, CMS_ContentInfo, EVP_MD, EVP_PKEY, EVP_PKEY_CTX,
-    OPENSSL_STACK, SSL, SSL_CTX, X509, X509_NAME, X509_STORE,
+    OPENSSL_STACK, SSL, SSL_CTX, X509, X509_NAME, X509_STORE, X509_STORE_CTX, X509_VERIFY_PARAM,
 };
 
 /// An `X509_PUBKEY`.
@@ -53,6 +53,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn X509_NAME_oneline(a: *const X509_NAME, buf: *mut c_char, size: c_int) -> *mut c_char;
     pub fn X509_STORE_load_file(ctx: *mut X509_STORE, file: *const c_char) -> c_int;
+    pub fn X509_STORE_CTX_get0_param(ctx: *mut X509_STORE_CTX) -> *mut X509_VERIFY_PARAM;
 
     pub fn CMS_get0_SignerInfos(cms: *mut CMS_ContentInfo) -> *mut OPENSSL_STACK;
     pub fn CMS_SignerInfo_cert_cmp(si: *mut CmsSignerInfo, cert: *mut X509) -> c_int;

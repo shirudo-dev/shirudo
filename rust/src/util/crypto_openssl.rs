@@ -1159,9 +1159,17 @@ pub(crate) unsafe fn cert_pubkey(cert: *const Cert, out: *mut CertPubkey) -> c_i
     ret
 }
 
+/// Without an auth level, libcrypto does not check key sizes or signature
+/// digests in a chain. Level 2 requires 112 bits of security. RSA-2048
+/// keys pass, RSA-1024 keys and SHA-1 or MD5 signatures do not. Level 3
+/// would refuse every RSA-2048 endorsement key.
+const CHAIN_AUTH_LEVEL: c_int = 2;
+
 /// Chains the cert to the PEM bundle of trusted issuers at the path, an
 /// intermediate in it a trust anchor too: 0, -EKEYREJECTED with libcrypto's
-/// static explanation, or -EINVAL when the bundle cannot be loaded.
+/// static explanation when it does not chain or when a key or a signature
+/// digest in the chain has less than 112 bits of security, or -EINVAL when
+/// the bundle cannot be loaded.
 ///
 /// # Safety
 ///
@@ -1193,6 +1201,12 @@ pub(crate) unsafe fn cert_verify_chain(
         return -EIO;
     };
     let verified = ctx.init(&store, x509, &untrusted, |ctx| {
+        // SAFETY: the parameters of the context being verified, which it
+        // owns and keeps for the call.
+        unsafe {
+            let param = more::X509_STORE_CTX_get0_param(ctx.as_ptr());
+            ffi::X509_VERIFY_PARAM_set_auth_level(param, CHAIN_AUTH_LEVEL);
+        }
         Ok((ctx.verify_cert(), ctx.error()))
     });
     match verified {

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
+use core::ffi::CStr;
+use core::ptr;
+
+use openssl::hash::MessageDigest;
+
 use super::*;
-use crate::testutil::cert::{sign_detached, signer_with_algorithm};
+use crate::testutil::TempDir;
+use crate::testutil::cert::{Signer, sign_detached, signer_issue, signer_with_algorithm};
 
 #[test]
 #[cfg_attr(miri, ignore = "uses OpenSSL to compute the digest")]
@@ -174,4 +180,79 @@ fn base64_decode_keeps_libcrypto_input_rules() {
     assert_eq!(&out[..1], b"a");
     assert_eq!(base64_decode(b"Y@==", &mut out), Err(-EINVAL));
     assert_eq!(base64_decode(b"YQ==", &mut out[..2]), Err(-EINVAL));
+}
+
+/// Verifies `leaf` against a bundle that holds only `issuer`.
+fn chain_verdict(leaf: &Signer, issuer: &Signer) -> c_int {
+    let dir = TempDir::new();
+    std::fs::write(dir.join("issuers.pem"), issuer.cert.to_pem().unwrap()).unwrap();
+    let bundle = dir.cpath("issuers.pem");
+    let mut cert = Cert::new();
+    assert_eq!(cert_read_memory(&leaf.der, &mut cert), 0);
+    let mut reason = ptr::null();
+    // SAFETY: a read cert, the bundle's C string and a place for the reason.
+    let ret = unsafe { cert_verify_chain(&cert, bundle.as_ptr(), &mut reason) };
+    // SAFETY: cert_verify_chain leaves a C string there.
+    let reason = unsafe { CStr::from_ptr(reason) };
+    assert_eq!(ret != 0, !reason.is_empty(), "{ret} {reason:?}");
+    ret
+}
+
+/// A self-signed CA of `algorithm` whose self-signature uses `digest`;
+/// None when libcrypto does not sign with it.
+fn ca(algorithm: &str, digest: MessageDigest) -> Option<Signer> {
+    signer_issue(algorithm, algorithm, None, Some(digest), true)
+}
+
+/// A certificate of `algorithm` that `issuer` signed with `digest`; None
+/// when libcrypto does not sign with it.
+fn issued(algorithm: &str, issuer: &Signer, digest: MessageDigest) -> Option<Signer> {
+    signer_issue(algorithm, algorithm, Some(issuer), Some(digest), false)
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to make and verify certificates")]
+fn a_certificate_chains_to_its_issuer_alone() {
+    let issuer = ca("RSA", MessageDigest::sha256()).unwrap();
+    let other = ca("RSA", MessageDigest::sha256()).unwrap();
+    let ec_leaf = issued("EC", &issuer, MessageDigest::sha256()).unwrap();
+    let rsa_leaf = issued("RSA", &issuer, MessageDigest::sha256()).unwrap();
+
+    assert_eq!(chain_verdict(&ec_leaf, &issuer), 0);
+    assert_eq!(chain_verdict(&rsa_leaf, &issuer), 0);
+    assert_eq!(chain_verdict(&ec_leaf, &other), -EKEYREJECTED);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to make and verify certificates")]
+fn a_chain_under_an_rsa_1024_issuer_is_refused() {
+    let issuer = ca("RSA-1024", MessageDigest::sha256()).unwrap();
+    let leaf = issued("EC", &issuer, MessageDigest::sha256()).unwrap();
+
+    assert_eq!(chain_verdict(&leaf, &issuer), -EKEYREJECTED);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to make and verify certificates")]
+fn a_chain_signed_with_sha1_or_md5_is_refused() {
+    let issuer = ca("RSA", MessageDigest::sha256()).unwrap();
+    for digest in [MessageDigest::sha1(), MessageDigest::md5()] {
+        // A libcrypto that does not sign with the digest has nothing to refuse.
+        if let Some(leaf) = issued("EC", &issuer, digest) {
+            assert_eq!(chain_verdict(&leaf, &issuer), -EKEYREJECTED);
+        }
+    }
+}
+
+/// The self-signature of a trust anchor is not checked.
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to make and verify certificates")]
+fn an_issuer_self_signed_with_sha1_is_trusted() {
+    // A libcrypto that does not sign with SHA-1 has no such anchor.
+    let Some(issuer) = ca("RSA", MessageDigest::sha1()) else {
+        return;
+    };
+    let leaf = issued("EC", &issuer, MessageDigest::sha256()).unwrap();
+
+    assert_eq!(chain_verdict(&leaf, &issuer), 0);
 }
