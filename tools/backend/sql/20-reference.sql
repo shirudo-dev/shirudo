@@ -236,6 +236,22 @@ CREATE TABLE IF NOT EXISTS shirudo.enrollments
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
 
+-- The SHA-256 of each tenant token, in lowercase hex, beside its tenant,
+-- as jobs/tenants-put loads them from the enrollment service's policy. A
+-- node sends its tenant's token to the tree service and with its
+-- telemetry; the digest says which tenant the token names, and the
+-- token itself is stored nowhere. A digest is one tenant's for good; one
+-- the policy no longer names is put again removed.
+CREATE TABLE IF NOT EXISTS shirudo.tenant_tokens
+(
+    token_sha256 String,
+    tenant String,
+    removed UInt8 DEFAULT 0,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY token_sha256;
+
 -- One row per answer to a credential challenge that was verified: what
 -- the verifier decided and what it decided on. An enrolled row keeps
 -- the whole answer with the nonce and the credential the challenge

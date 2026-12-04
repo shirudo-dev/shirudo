@@ -1,0 +1,50 @@
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: loaded
+tenants-put: loaded digests: 2
+first put: status 0
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+again: status 0
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: already loaded
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 1
+a second token: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: removed
+tenants-put: loaded digests: 1
+the first dropped: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: acme dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+check: status 0
+tenants-put: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is acme's, not umbrella's, nothing loaded
+a removed digest in another tenant: status 1
+tenants-put: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is umbrella's, not acme's, nothing loaded
+a digest in another tenant: status 1
+tenants-put: the file is not a JSON value, nothing loaded
+not json: status 1
+tenants-put: the file is not an object with the object "tenants", nothing loaded
+no tenants: status 1
+tenants-put: tenants does not name 1 to 1024 tenants, nothing loaded
+none: status 1
+tenants-put: tenants: "Acme" is not a lowercase letter or digit and up to 62 of a-z, 0-9, ., _ and -, nothing loaded
+tenant upper: status 1
+tenants-put: tenants.acme has the key "namespace", which is not tokens, aws_accounts or eks, nothing loaded
+another key: status 1
+tenants-put: tenants.acme.tokens is not an array of digests, nothing loaded
+no token: status 1
+tenants-put: tenants.acme.tokens: a digest is not 64 lowercase hex digits, nothing loaded
+not a digest: status 1
+tenants-put: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd is named twice, by acme and other, nothing loaded
+twice: status 1
+tenants-put: cannot read none.json, nothing loaded
+no file: status 1
+usage: tenants-put [--check] <policy.json>|-
+no argument: status 2
+aaaa	acme	1
+bbbb	umbrella	0
+cccc	acme	0
+4

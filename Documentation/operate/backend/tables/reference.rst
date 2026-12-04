@@ -11,7 +11,8 @@ Reference
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; enroll-put loads enrollments and
-raises trust in nodes; enroll-server does the same for a node that
+raises trust in nodes; tenants-put loads tenant_tokens from the
+enrollment service's policy; enroll-server does the same for a node that
 enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
 node_groups for the operators who call it and logs each change in
@@ -46,6 +47,13 @@ Views, functions and jobs
    Checks a builder's file of key bindings against enrollments, raises
    each key's trust in nodes to enrolled and names its node there, then
    records the new bindings in enrollments. A key is bound once.
+
+``jobs/tenants-put``
+   external job.
+
+   Puts the token digests of the enrollment service's policy into
+   tenant_tokens under their tenants and removes those the policy no
+   longer names. A digest is one tenant's for good.
 
 ``enroll-server``
    external service.
@@ -362,6 +370,30 @@ shirudo.enrollments
    :source: The builder, as the file named it.
    :tenant: The tenant the node belongs to.
    :put_at: When enroll-put loaded it.
+
+shirudo.tenant_tokens
+---------------------
+
+.. clickhouse-table:: shirudo.tenant_tokens
+   :kind: ref
+   :written-by: jobs/tenants-put
+   :row-size: ~120 B (estimate: a digest and a tenant name).
+   :scale: Every token a tenant has had, about two a tenant. No TTL.
+   :reference: 2,000 rows ≈ 240 kB
+   :bytes: 2.4e+05
+
+   The digest of each tenant token and the tenant it names. A node
+   sends its tenant's token; this table says which tenant that is,
+   without the token being stored.
+
+   - Read with FINAL and ``removed = 0``.
+   - A digest is one tenant's for good: tenants-put refuses to put it
+     under another, removed or not.
+
+   :token_sha256: The SHA-256 of the token, 64 lowercase hex digits.
+   :tenant: The tenant the token names.
+   :removed: 1 once the policy no longer names the token.
+   :put_at: When tenants-put loaded the row.
 
 shirudo.enrollment_records
 --------------------------

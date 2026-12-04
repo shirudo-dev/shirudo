@@ -192,7 +192,9 @@ and name the file in the image's ``etc/shirudo/shirudo.conf``:
    tenant.token_file = /etc/shirudo/tenant-token
 
 The file holds the token and at most one newline after it. Anyone who
-reads the image reads the token.
+reads the image reads the token. Load the policy's digests into the
+backend with :doc:`tenants-put`, so that the rest of the backend knows
+the token too.
 
 Give it a certificate
 ---------------------
