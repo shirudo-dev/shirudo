@@ -138,6 +138,7 @@ shirudo_shared_guards[SHARED_HOOK_COUNT] = {
 	{ "shirudo_lsm_bpf_prog_free", BPFFS_DIR "/bpf2_bpf_prog_free_link" },
 	{ "shirudo_lsm_bpf_map_create",
 	  BPFFS_DIR "/bpf2_bpf_map_create_link" },
+	{ "shirudo_link_settle", BPFFS_DIR "/bpf2_link_settle_link" },
 };
 
 const struct image_guard
@@ -329,30 +330,85 @@ static int guard_kernel_btf(__u32 id, struct btf **result)
 	return 0;
 }
 
-static int guard_link(const struct image_guard *guard,
-		      const __u32 maps[GUARD_MAP_COUNT],
-		      struct btf **kernel, __u32 *kernel_id)
-{
-	struct bpf_link_info link = {};
-	struct bpf_prog_info program = {};
-	__u32 map_ids[16] = {};
+struct guard_target {
+	__u32 prog_type;
+	__u32 attach_type;
 	char function[96];
-	__u32 length;
-	const char *suffix;
-	int fd, prog, ret, type_id;
+};
+
+/* The program that records every link enters a kernel function. */
+static const struct {
+	const char *prog;
+	__u32 attach_type;
+	const char *function;
+} guard_tracing[] = {
+	{ "shirudo_link_settle", BPF_TRACE_FENTRY, "bpf_link_settle" },
+};
+
+/* Every other guard is an LSM program on bpf_lsm_<hook>, its name's end. */
+static int guard_target(const struct image_guard *guard,
+			struct guard_target *target)
+{
+	const char *suffix = guard->prog;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(guard_tracing); i++) {
+		if (strcmp(guard->prog, guard_tracing[i].prog))
+			continue;
+		target->prog_type = BPF_PROG_TYPE_TRACING;
+		target->attach_type = guard_tracing[i].attach_type;
+		if (strscpy(target->function, guard_tracing[i].function,
+			    sizeof(target->function)) < 0)
+			return -ENAMETOOLONG;
+		return 0;
+	}
+	if (!str_skip_prefix(&suffix, "shirudo_lsm_") &&
+	    !str_skip_prefix(&suffix, "shirudo_seal_"))
+		return -EPROTO;
+	target->prog_type = BPF_PROG_TYPE_LSM;
+	target->attach_type = BPF_LSM_MAC;
+	if (strsprintf(target->function, sizeof(target->function),
+		       "bpf_lsm_%s", suffix) < 0)
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+static int guard_link_read(const struct image_guard *guard,
+			   const struct guard_target *target,
+			   struct bpf_link_info *link)
+{
+	__u32 length = sizeof(*link);
+	int fd, ret;
 
 	fd = bpf_obj_get(guard->pin);
 	if (fd < 0)
 		return -errno;
-	length = sizeof(link);
-	ret = bpf_link_get_info_by_fd(fd, &link, &length);
+	ret = bpf_link_get_info_by_fd(fd, link, &length);
 	if (ret)
 		ret = -errno;
-	else if (link.type != BPF_LINK_TYPE_TRACING ||
-		 !link.id || !link.prog_id ||
-		 link.tracing.attach_type != BPF_LSM_MAC)
+	else if (link->type != BPF_LINK_TYPE_TRACING ||
+		 !link->id || !link->prog_id ||
+		 link->tracing.attach_type != target->attach_type)
 		ret = -EPROTO;
 	close(fd);
+	return ret;
+}
+
+static int guard_link(const struct image_guard *guard,
+		      const __u32 maps[GUARD_MAP_COUNT],
+		      struct btf **kernel, __u32 *kernel_id)
+{
+	struct bpf_prog_info program = {};
+	struct guard_target target = {};
+	struct bpf_link_info link = {};
+	__u32 map_ids[16] = {};
+	int prog, ret, type_id;
+	__u32 length;
+
+	ret = guard_target(guard, &target);
+	if (ret)
+		return ret;
+	ret = guard_link_read(guard, &target, &link);
 	if (ret)
 		return ret;
 	prog = bpf_prog_get_fd_by_id(link.prog_id);
@@ -367,7 +423,7 @@ static int guard_link(const struct image_guard *guard,
 	close(prog);
 	if (ret)
 		return ret;
-	if (program.type != BPF_PROG_TYPE_LSM || !program.attach_btf_id ||
+	if (program.type != target.prog_type || !program.attach_btf_id ||
 	    !program.attach_btf_obj_id || program.id != link.prog_id ||
 	    program.nr_map_ids > ARRAY_SIZE(map_ids) ||
 	    !guard_name_matches(program.name, guard->prog) ||
@@ -382,13 +438,8 @@ static int guard_link(const struct image_guard *guard,
 	}
 	if (*kernel_id != program.attach_btf_obj_id)
 		return -EPROTO;
-	suffix = guard->prog;
-	if (!str_skip_prefix(&suffix, "shirudo_lsm_") &&
-	    !str_skip_prefix(&suffix, "shirudo_seal_"))
-		return -EPROTO;
-	if (strsprintf(function, sizeof(function), "bpf_lsm_%s", suffix) < 0)
-		return -ENAMETOOLONG;
-	type_id = btf__find_by_name_kind(*kernel, function, BTF_KIND_FUNC);
+	type_id = btf__find_by_name_kind(*kernel, target.function,
+					 BTF_KIND_FUNC);
 	if (type_id <= 0 || (__u32)type_id != program.attach_btf_id)
 		return -EPROTO;
 	return guard_program_maps(&program, map_ids, maps);

@@ -100,19 +100,207 @@ static __always_inline int shirudo_own(const void *object)
 }
 
 /*
+ * Link ids come from idr_alloc_cyclic(), so the kernel gives an id out
+ * again only once its cursor has come round, close to 2^31 allocations
+ * later. Every allocation happens in a bpf() command lsm/bpf counts in
+ * shirudo_link_ids, and fewer than 2^22 commands can be in flight at
+ * once, so a record of root's taken less than SHIRUDO_LINK_WINDOW counted
+ * commands after its link's command began still names the link holding
+ * its id, unless 2^30 links are alive. A stale record is therefore never
+ * believed, and no link needs to be seen freed.
+ */
+#define SHIRUDO_LINK_WINDOW	(1ULL << 30)
+
+struct link_ids {
+	__u64	clock;		/* counted commands since init */
+	__u64	reused;		/* an id came back inside the window */
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct link_ids);
+} shirudo_link_ids SEC(".maps");
+
+/* The clock when the task's latest counted command began. */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, __u64);
+} shirudo_link_begun SEC(".maps");
+
+struct link_record {
+	__u64	begun;		/* clock at its command's start, root's link */
+	__u8	shirudo;
+	__u8	pad[7];
+};
+
+/*
+ * Every link settled in shared mode, by id. A link the record lacks,
+ * whether the map evicted it or the fentry program never saw it, is
+ * refused like one of shirudo's.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 16384);
+	__type(key, __u32);
+	__type(value, struct link_record);
+} shirudo_links SEC(".maps");
+
+static __always_inline bool shirudo_shared(void)
+{
+	struct sb_id *id;
+	__u32 zero = 0;
+
+	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
+	return id && id->enforcement == ENFORCEMENT_SHARED;
+}
+
+/* Only these commands can never allocate a link id; every other counts. */
+static __always_inline bool shirudo_link_counted(int cmd)
+{
+	switch (cmd) {
+	case BPF_MAP_LOOKUP_ELEM:
+	case BPF_MAP_UPDATE_ELEM:
+	case BPF_MAP_DELETE_ELEM:
+	case BPF_MAP_GET_NEXT_KEY:
+	case BPF_MAP_LOOKUP_AND_DELETE_ELEM:
+	case BPF_MAP_LOOKUP_BATCH:
+	case BPF_MAP_LOOKUP_AND_DELETE_BATCH:
+	case BPF_MAP_UPDATE_BATCH:
+	case BPF_MAP_DELETE_BATCH:
+	case BPF_PROG_GET_NEXT_ID:
+	case BPF_MAP_GET_NEXT_ID:
+	case BPF_BTF_GET_NEXT_ID:
+	case BPF_LINK_GET_NEXT_ID:
+	case BPF_PROG_GET_FD_BY_ID:
+	case BPF_MAP_GET_FD_BY_ID:
+	case BPF_BTF_GET_FD_BY_ID:
+	case BPF_LINK_GET_FD_BY_ID:
+	case BPF_OBJ_GET_INFO_BY_FD:
+	case BPF_PROG_QUERY:
+	case BPF_TASK_FD_QUERY:
+		return false;
+	default:
+		return true;
+	}
+}
+
+/*
+ * Runs for every caller, from userspace and from inside the kernel. A
+ * task without authority whose start cannot be kept is refused, so that
+ * every link of root's has one.
+ */
+static __always_inline int shirudo_link_count(int cmd)
+{
+	struct link_ids *ids;
+	__u64 now, *begun;
+	__u32 zero = 0;
+
+	if (!shirudo_shared() || !shirudo_link_counted(cmd))
+		return 0;
+	ids = bpf_map_lookup_elem(&shirudo_link_ids, &zero);
+	if (!ids)
+		return -ENOMEM;
+	now = __sync_fetch_and_add(&ids->clock, 1) + 1;
+	if (!shirudo_shared_other())
+		return 0;
+	begun = bpf_task_storage_get(&shirudo_link_begun,
+				     bpf_get_current_task_btf(), NULL,
+				     BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!begun)
+		return -ENOMEM;
+	*begun = now;
+	return 0;
+}
+
+/*
+ * A link is shirudo's when a shirudo task makes it or when its program
+ * is shirudo's: root holds no descriptor of shirudo's programs to attach
+ * them with.
+ */
+static __always_inline bool shirudo_link_owned(struct bpf_link *link)
+{
+	struct bpf_prog *prog = link->prog;
+
+	return !shirudo_shared_other() ||
+	       (prog && shirudo_owns(prog->aux, BOOT_OBJECT_PROG,
+				     prog->aux->id));
+}
+
+/*
+ * bpf_link_settle() makes a link fetchable by id once it has run, so the
+ * record is in place before root can name the link. A record of root's
+ * still inside the window for the same id means the kernel gave an id
+ * out again sooner than idr_alloc_cyclic() does, and no record of root's
+ * is believed after that.
+ */
+SEC("fentry/bpf_link_settle")
+int BPF_PROG(shirudo_link_settle, struct bpf_link_primer *primer)
+{
+	struct link_record record = { .shirudo = 1 }, *old;
+	struct link_ids *ids;
+	__u32 key = primer->id;
+	__u32 zero = 0;
+	__u64 *begun;
+
+	ids = bpf_map_lookup_elem(&shirudo_link_ids, &zero);
+	if (!ids)
+		return 0;
+	if (!shirudo_link_owned(primer->link)) {
+		begun = bpf_task_storage_get(&shirudo_link_begun,
+					     bpf_get_current_task_btf(),
+					     NULL, 0);
+		if (!begun)
+			return 0;
+		record.begun = *begun;
+		record.shirudo = 0;
+	}
+	old = bpf_map_lookup_elem(&shirudo_links, &key);
+	if (old && !old->shirudo &&
+	    ids->clock - old->begun < SHIRUDO_LINK_WINDOW)
+		ids->reused = 1;
+	if (bpf_map_update_elem(&shirudo_links, &key, &record, BPF_ANY))
+		bpf_map_delete_elem(&shirudo_links, &key);
+	return 0;
+}
+
+/*
+ * A link of shirudo's does not exist for root, as its maps and programs
+ * do not. Neither does one the record lacks or no longer vouches for,
+ * nor an id that names no link, which is what the kernel answers for it.
+ */
+static __always_inline int shirudo_shared_link(__u32 link_id)
+{
+	struct link_record *record;
+	struct link_ids *ids;
+	__u32 zero = 0;
+
+	record = bpf_map_lookup_elem(&shirudo_links, &link_id);
+	if (record && record->shirudo)
+		return shirudo_tamper_deny(TAMPER_OBJ_GET, -ENOENT);
+	ids = bpf_map_lookup_elem(&shirudo_link_ids, &zero);
+	if (!record || !ids || ids->reused ||
+	    ids->clock - record->begun >= SHIRUDO_LINK_WINDOW)
+		return -ENOENT;
+	return 0;
+}
+
+/*
  * What shared mode still refuses is every route to shirudo's own
  * objects. lsm/bpf_map and lsm/bpf_prog keep its maps and programs from
- * every descriptor, but no hook sees a link descriptor handed out, so no
- * link is handed out by id, and lsm/inode_permission keeps the pins of
- * the private bpffs out of reach. A token would hand BPF to tasks root
- * never vetted. A command not listed here stays refused until it is
- * classified.
+ * every descriptor, shirudo_shared_link() its links from every id, and
+ * lsm/inode_permission the pins of the private bpffs. A token would hand
+ * BPF to tasks root never vetted. A command not listed here stays
+ * refused until it is classified.
  */
-static __always_inline int shirudo_shared_bpf(int cmd)
+static __always_inline int shirudo_shared_bpf(int cmd, union bpf_attr *attr)
 {
 	switch (cmd) {
 	case BPF_LINK_GET_FD_BY_ID:
-		return shirudo_tamper_deny(TAMPER_OBJ_GET, -EACCES);
+		return shirudo_shared_link(BPF_CORE_READ(attr, link_id));
 
 	case BPF_MAP_CREATE:
 	case BPF_MAP_LOOKUP_ELEM:
@@ -161,13 +349,17 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	     unsigned int size, bool kernel, int ret)
 {
 	enum tamper_point point;
+	int err;
 
 	if (ret)
 		return ret;
+	err = shirudo_link_count(cmd);
+	if (err)
+		return err;
 	if (kernel)
 		return 0;
 	if (shirudo_shared_other())
-		return shirudo_shared_bpf(cmd);
+		return shirudo_shared_bpf(cmd, attr);
 
 	switch (cmd) {
 	case BPF_PROG_LOAD:

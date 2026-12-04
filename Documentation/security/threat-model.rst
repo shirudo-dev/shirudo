@@ -1749,10 +1749,29 @@ and ``lsm/bpf_prog_load`` record by address in ``shirudo_owned`` and
 ``lsm/bpf_map_free`` and ``lsm/bpf_prog_free`` remove. A creation that
 cannot be recorded fails.
 
-No hook sees a link descriptor handed out, so ``lsm/bpf`` refuses
-``BPF_LINK_GET_FD_BY_ID``, and ``lsm/inode_permission`` refuses the
-permission check ``BPF_OBJ_GET`` makes on a pin of the private bpffs
-(``ObjGet``). It also refuses a write to a directory of the private
+No LSM hook sees a link descriptor handed out, so ``lsm/bpf`` decides
+``BPF_LINK_GET_FD_BY_ID`` by the id. An ``fentry`` program on
+``bpf_link_settle()``, which runs before a link becomes fetchable by
+id, records every link in ``shirudo_links``, as shirudo's when a
+shirudo task makes it or its program is shirudo's, and otherwise as
+root's with the clock its creating command began at. ``lsm/bpf``
+answers ``ENOENT`` for a link of shirudo's (``ObjGet``) and, uncounted,
+for an id whose record is missing or expired: a call the compiler
+inlined, which the ``fentry`` program never sees, or an evicted record,
+can only hide a link of root's from it. No link has to be seen freed.
+Link ids come from ``idr_alloc_cyclic()``, so an id comes back only
+after close to 2^31 allocations, every allocation happens in a
+``bpf()`` command ``lsm/bpf`` counts, and a record of root's is
+believed for 2^30 counted commands from the start of its link's
+command. Root could get one of shirudo's links only by keeping 2^30
+links alive, or on a kernel that gives link ids out again sooner than
+``idr_alloc_cyclic()``. ``t6160`` checks that a freed link's id is not
+given out again at once, and the first id the ``fentry`` program meets
+again inside its window stops root's links by id for the rest of the
+boot. ``lsm/bpf`` refuses a command of a task without authority whose
+start it cannot keep (``ENOMEM``). ``lsm/inode_permission`` refuses the permission check
+``BPF_OBJ_GET`` makes on a pin of the private bpffs (``ObjGet``).
+It also refuses a write to a directory of the private
 bpffs (``PinEntry``), which ``BPF_OBJ_PIN``, every other new entry,
 an unlink and a rename there need: a pin of root's in a upatch's directory would
 make ``status`` report the target tampered. ``BPF_TOKEN_CREATE`` and
@@ -1776,11 +1795,14 @@ would hand out a descriptor of ``shirudo_tasks``.
    and the programs it loads (A17)
 :Enforced at: ``lsm/bpf``, ``lsm/bpf_map``, ``lsm/bpf_prog``,
    ``lsm/bpf_prog_load``, ``lsm/bpf_map_create``, ``lsm/bpf_map_free``,
-   ``lsm/bpf_prog_free``, ``lsm/inode_permission``
-:Refusal: ``ENOENT`` from opening one of shirudo's maps or programs;
+   ``lsm/bpf_prog_free``, ``lsm/inode_permission``,
+   and after them ``fentry/bpf_link_settle``
+:Refusal: ``ENOENT`` from opening one of shirudo's maps, programs or
+   links, or a link the record does not vouch for;
    ``EACCES`` from the other refused ``bpf()`` calls and from opening a
    pin of the private bpffs; ``EPERM`` from creating an entry there;
-   ``ENOMEM`` from a creation by shirudo that cannot be recorded
+   ``ENOMEM`` from a creation by shirudo that cannot be recorded, and
+   from a command whose start cannot be kept
 :Counters: ``ObjGet``, ``MapFdWrite``, ``PinEntry``, ``LoadNotLoader``,
    ``BpfCommand``
 :Tests: ``t5006``, ``t6160``
