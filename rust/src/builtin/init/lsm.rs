@@ -434,7 +434,7 @@ impl Attached {
         let err = record_ek_name(&mut id);
         if err != 0 {
             error(&cat!(
-                "init: record the endorsement key name: ",
+                "init: record the session key name: ",
                 strerr(-err),
                 " (tpm_error)"
             ));

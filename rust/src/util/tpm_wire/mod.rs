@@ -52,6 +52,9 @@ const ALG_RSASSA: u16 = 0x0014;
 const ALG_NULL: u16 = 0x0010;
 const ALG_CFB: u16 = 0x0043;
 pub(crate) const ECC_NIST_P256: u16 = 0x0003;
+pub(crate) const ECC_NIST_P384: u16 = 0x0004;
+pub(crate) const P256_BYTES: usize = 32;
+pub(crate) const P384_BYTES: usize = 48;
 pub(crate) const ST_ATTEST_NV: u16 = 0x8014;
 pub(crate) const ST_ATTEST_QUOTE: u16 = 0x8018;
 const GENERATED: u32 = 0xFF54_4347;
@@ -64,7 +67,8 @@ const CC_NV_EXTEND: u32 = 0x0000_0136;
 pub(crate) const RH_ENDORSEMENT: u32 = 0x4000_000B;
 
 /// `struct tpm_public`: a TPMT_PUBLIC of the shapes shirudo makes or
-/// checks.
+/// checks. An ECC point's coordinates take ecc_point_len() of its
+/// curve, at the front of `x` and `y`.
 #[derive(Clone, Copy)]
 pub struct TpmPublic {
     pub(crate) ty: u16,
@@ -77,8 +81,8 @@ pub struct TpmPublic {
     pub(crate) scheme: u16,
     pub(crate) scheme_hash: u16,
     pub(crate) curve: u16,
-    pub(crate) x: [u8; 32],
-    pub(crate) y: [u8; 32],
+    pub(crate) x: [u8; P384_BYTES],
+    pub(crate) y: [u8; P384_BYTES],
     pub(crate) rsa_bits: u16,
     pub(crate) rsa_exponent: u32,
     pub(crate) n_len: usize,
@@ -187,13 +191,23 @@ impl TpmPublic {
             scheme: 0,
             scheme_hash: 0,
             curve: 0,
-            x: [0; 32],
-            y: [0; 32],
+            x: [0; P384_BYTES],
+            y: [0; P384_BYTES],
             rsa_bits: 0,
             rsa_exponent: 0,
             n_len: 0,
             n: [0; 256],
         }
+    }
+}
+
+/// The size of a coordinate on `curve`, or none for a curve shirudo
+/// refuses.
+pub(crate) const fn ecc_point_len(curve: u16) -> Option<usize> {
+    match curve {
+        ECC_NIST_P256 => Some(P256_BYTES),
+        ECC_NIST_P384 => Some(P384_BYTES),
+        _ => None,
     }
 }
 

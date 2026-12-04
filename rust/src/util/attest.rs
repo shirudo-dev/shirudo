@@ -41,7 +41,7 @@ use crate::util::tpm::{
     SIGNATURE_MAX, Tpm,
 };
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_RSA, CREDENTIAL_LEN, EK_POLICY, ID_OBJECT_LEN, NAME_LEN, NV_RSA_BYTES,
+    ALG_ECC, ALG_RSA, CREDENTIAL_LEN, EK_POLICY, ID_OBJECT_LEN, NAME_LEN, NV_RSA_BYTES, P256_BYTES,
     RegisterPolicy, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic,
     attest_parse, attest_signer, attest_verify as signature_verify, credential_protect,
     ecc_public_parse, kdfe, nv_name, object_name, public_parse, register_policy,
@@ -2027,7 +2027,8 @@ fn cert_describes(key: &CertPubkey, public: &TpmPublic) -> bool {
         };
         return key.n_len == public.n_len && !memneq_explicit(key_n, public_n) && key.e == e;
     }
-    !memneq_explicit(&key.x, &public.x) && !memneq_explicit(&key.y, &public.y)
+    !memneq_explicit(&key.x, &public.x[..P256_BYTES])
+        && !memneq_explicit(&key.y, &public.y[..P256_BYTES])
 }
 
 /// A challenge made: the document that carries it, and the credential
@@ -2268,14 +2269,10 @@ fn seal_seed(rsa: bool, public: &TpmPublic, seed: &mut Seed) -> Result<Vec<u8>, 
         return secret.get(..secret_len).map(<[u8]>::to_vec).ok_or(-EIO);
     }
     let (mut eph_x, mut eph_y) = ([0u8; 32], [0u8; 32]);
-    if ecdh_p256_ephemeral(&public.x, &public.y, &mut eph_x, &mut eph_y, &mut seed.z) != 0
-        || kdfe(
-            &seed.z,
-            IDENTITY.to_bytes(),
-            &eph_x,
-            &public.x,
-            &mut seed.seed,
-        ) != 0
+    let x = public.x.first_chunk::<P256_BYTES>().ok_or(-EIO)?;
+    let y = public.y.first_chunk::<P256_BYTES>().ok_or(-EIO)?;
+    if ecdh_p256_ephemeral(x, y, &mut eph_x, &mut eph_y, &mut seed.z) != 0
+        || kdfe(&seed.z, IDENTITY.to_bytes(), &eph_x, x, &mut seed.seed) != 0
     {
         return Err(-EIO);
     }

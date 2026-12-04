@@ -21,8 +21,9 @@ use crate::util::json::JsonEmit;
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser};
 use crate::util::tpm::{ATTEST_MAX, PUBLIC_MAX, SIGNATURE_MAX};
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_ECDSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256, NAME_LEN, ST_ATTEST_QUOTE,
-    TpmAttest, TpmPublic, attest_parse, attest_signer, attest_verify, object_name, public_parse,
+    ALG_ECC, ALG_ECDSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256, NAME_LEN, P256_BYTES,
+    ST_ATTEST_QUOTE, TpmAttest, TpmPublic, attest_parse, attest_signer, attest_verify, object_name,
+    public_parse,
 };
 
 /// The length of the standard base64 of `n` bytes.
@@ -201,7 +202,11 @@ fn row_check(row: &[u8], res: &mut QuoteResult) -> Result<(), c_int> {
         res.verdict = QUOTE_BAD_SIGNATURE;
         return Ok(());
     }
-    match attest_verify(&attest, &sig, &public.x, &public.y) {
+    let (x, y) = (
+        public.x.first_chunk::<P256_BYTES>().ok_or(-EINVAL)?,
+        public.y.first_chunk::<P256_BYTES>().ok_or(-EINVAL)?,
+    );
+    match attest_verify(&attest, &sig, x, y) {
         0 => {}
         err if err == -EBADMSG => return Ok(()),
         err if err == -EKEYREJECTED => {

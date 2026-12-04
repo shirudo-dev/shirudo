@@ -14,14 +14,14 @@ use core::ffi::c_int;
 
 use super::{
     ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256,
-    GENERATED, NAME_LEN, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest,
-    TpmEccPublic, TpmPublic, errno,
+    GENERATED, NAME_LEN, P256_BYTES, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE,
+    TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno,
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 
-/// A TPMT_PUBLIC of a SHA-256-named P-256 or RSA-2048 key, its symmetric
-/// protector absent or AES-128-CFB, its scheme absent or ECDSA with
-/// SHA-256.
+/// A TPMT_PUBLIC of a SHA-256-named P-256, P-384 or RSA-2048 key, its
+/// symmetric protector absent or AES-128-CFB, its scheme absent or ECDSA
+/// with SHA-256.
 pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
     errno(public_fields(&mut Reader::new(buf), out))
 }
@@ -53,8 +53,9 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
             if r.u16()? != ALG_NULL {
                 return Err(-EINVAL);
             }
-            r.sized_into(&mut out.x)?;
-            r.sized_into(&mut out.y)?;
+            let n = ecc_point_len(out.curve).ok_or(-EPROTONOSUPPORT)?;
+            r.sized_into(&mut out.x[..n])?;
+            r.sized_into(&mut out.y[..n])?;
         }
         ALG_RSA => {
             out.rsa_bits = r.u16()?;
@@ -72,14 +73,10 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
         || (out.sym_alg == ALG_AES && out.sym_bits == 128 && out.sym_mode == ALG_CFB);
     let scheme_ok =
         out.scheme == ALG_NULL || (out.scheme == ALG_ECDSA && out.scheme_hash == ALG_SHA256);
-    let key_ok = match out.ty {
-        ALG_ECC => out.curve == ECC_NIST_P256,
-        _ => {
-            out.rsa_bits == 2048
-                && out.n_len == 256
-                && (out.rsa_exponent == 0 || out.rsa_exponent == 65537)
-        }
-    };
+    let key_ok = out.ty == ALG_ECC
+        || (out.rsa_bits == 2048
+            && out.n_len == 256
+            && (out.rsa_exponent == 0 || out.rsa_exponent == 65537));
     if !(sym_ok && scheme_ok && key_ok) {
         return Err(-EPROTONOSUPPORT);
     }
@@ -98,8 +95,13 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
     if public.scheme != ALG_NULL {
         need += 2;
     }
-    if public.ty == ALG_ECC {
-        need += 2 + 2 + 2 + 32 + 2 + 32;
+    let point_len = if public.ty == ALG_ECC {
+        ecc_point_len(public.curve)
+    } else {
+        None
+    };
+    if let Some(n) = point_len {
+        need += 2 + 2 + 2 + n + 2 + n;
     } else if public.ty == ALG_RSA && public.n_len <= public.n.len() {
         need += 2 + 4 + 2 + public.n_len;
     } else {
@@ -127,13 +129,13 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
     if public.scheme != ALG_NULL {
         put(&public.scheme_hash.to_be_bytes());
     }
-    if public.ty == ALG_ECC {
+    if let Some(n) = point_len {
         put(&public.curve.to_be_bytes());
         put(&ALG_NULL.to_be_bytes());
-        put(&32u16.to_be_bytes());
-        put(&public.x);
-        put(&32u16.to_be_bytes());
-        put(&public.y);
+        put(&(n as u16).to_be_bytes());
+        put(&public.x[..n]);
+        put(&(n as u16).to_be_bytes());
+        put(&public.y[..n]);
     } else {
         put(&public.rsa_bits.to_be_bytes());
         put(&public.rsa_exponent.to_be_bytes());
@@ -152,15 +154,19 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     if ret != 0 {
         return ret;
     }
-    if public.ty != ALG_ECC || public.sym_alg != ALG_NULL || public.scheme != ALG_ECDSA {
+    if public.ty != ALG_ECC
+        || public.curve != ECC_NIST_P256
+        || public.sym_alg != ALG_NULL
+        || public.scheme != ALG_ECDSA
+    {
         return -EPROTONOSUPPORT;
     }
     out.attrs = public.attrs;
     out.scheme = public.scheme;
     out.hash = public.scheme_hash;
     out.curve = public.curve;
-    out.x = public.x;
-    out.y = public.y;
+    out.x.copy_from_slice(&public.x[..P256_BYTES]);
+    out.y.copy_from_slice(&public.y[..P256_BYTES]);
     0
 }
 

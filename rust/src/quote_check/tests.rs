@@ -72,8 +72,8 @@ impl Quote {
         ak.scheme = ALG_ECDSA;
         ak.scheme_hash = ALG_SHA256;
         ak.curve = ECC_NIST_P256;
-        ak.x.copy_from_slice(&x.to_vec_padded(32).unwrap());
-        ak.y.copy_from_slice(&y.to_vec_padded(32).unwrap());
+        ak.x[..32].copy_from_slice(&x.to_vec_padded(32).unwrap());
+        ak.y[..32].copy_from_slice(&y.to_vec_padded(32).unwrap());
         let extra = sha256(KEEPALIVE_BODY).unwrap().to_vec();
         let body_sha256 = crate::util::hex::encode(&extra);
         Quote {

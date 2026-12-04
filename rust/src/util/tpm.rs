@@ -24,8 +24,8 @@ use crate::util::config::{self, Scrubbed};
 use crate::util::identity;
 use crate::util::image_config;
 use crate::util::tpm_wire::{
-    EK_POLICY, TpmPublic, nv_extend_cphash, object_name, policy_nv_written, policy_or,
-    public_marshal, register_policy_final, writer_auth_hash, writer_public,
+    EK_POLICY, TpmPublic, ecc_point_len, nv_extend_cphash, object_name, policy_nv_written,
+    policy_or, public_marshal, register_policy_final, writer_auth_hash, writer_public,
 };
 
 const EK_CERT_NV_RSA: u32 = 0x01C0_0002;
@@ -599,11 +599,15 @@ fn ecc_public_from_tss(p: &Public, public: &mut TpmPublic) -> Result<(), c_int> 
         public.scheme_hash = unsafe { ecc.scheme.details.anySig.hashAlg };
     }
     public.curve = ecc.curveID;
-    if ecc.kdf.scheme != ALG_NULL || point.x.size != 32 || point.y.size != 32 {
-        return Err(-EINVAL);
-    }
-    public.x.copy_from_slice(&point.x.buffer[..32]);
-    public.y.copy_from_slice(&point.y.buffer[..32]);
+    let n = ecc_point_len(ecc.curveID)
+        .filter(|&n| {
+            ecc.kdf.scheme == ALG_NULL
+                && usize::from(point.x.size) == n
+                && usize::from(point.y.size) == n
+        })
+        .ok_or(-EINVAL)?;
+    public.x[..n].copy_from_slice(&point.x.buffer[..n]);
+    public.y[..n].copy_from_slice(&point.y.buffer[..n]);
     Ok(())
 }
 
@@ -799,8 +803,9 @@ impl Tpm {
         }
     }
 
-    /// The session key: the ECC endorsement key, which once enforcement
-    /// is active must be the one init froze in the identity.
+    /// The session key: the ECC endorsement key template on P-384, which
+    /// once enforcement is active must be the one init froze in the
+    /// identity.
     fn session_setup(&mut self, active: bool) -> Result<(), c_int> {
         let id = if active {
             let id = match identity::read() {
@@ -820,7 +825,7 @@ impl Tpm {
         } else {
             Identity::zeroed()
         };
-        let (key, public) = self.ek_create(false)?.into_raw();
+        let (key, public) = self.session_key_create()?.into_raw();
 
         self.session_key = key;
         self.ek_name = public.name;
@@ -1977,8 +1982,22 @@ impl Tpm {
         self.endorsement_primary(&in_pub, c"attestation key")
     }
 
+    /// The ECC endorsement key template on P-384. Only
+    /// TPM2_StartAuthSession recovers a salt with it: TPM2_ECDH_ZGen
+    /// refuses a restricted key, and credential activation and import use
+    /// other KDFe labels.
+    fn session_key_create(&self) -> Result<Key<'_>, c_int> {
+        self.ek_template_create(false, ECC_NIST_P384, c"session key")
+    }
+
     /// The TCG endorsement key, RSA 2048 or ECC P-256.
     pub(crate) fn ek_create(&self, rsa: bool) -> Result<Key<'_>, c_int> {
+        self.ek_template_create(rsa, ECC_NIST_P256, c"endorsement key")
+    }
+
+    /// A primary of the TCG endorsement key template, RSA 2048 or ECC on
+    /// `curve`.
+    fn ek_template_create(&self, rsa: bool, curve: u16, what: &CStr) -> Result<Key<'_>, c_int> {
         let mut in_pub = Tpm2bPublic::zeroed();
         let p = &mut in_pub.publicArea;
         let symmetric = sym_def(ALG_AES, 128, ALG_CFB);
@@ -2001,16 +2020,16 @@ impl Tpm {
         } else {
             let mut empty = Tpm2bEccParameter::zeroed();
 
-            empty.size = 32;
+            empty.size = ecc_point_len(curve).unwrap_or(0) as u16;
             p.parameters.eccDetail = EccParms {
                 symmetric,
                 scheme: ecc_scheme(ALG_NULL, 0),
-                curveID: ECC_NIST_P256,
+                curveID: curve,
                 kdf: kdf_null(),
             };
             p.unique.ecc = EccPoint { x: empty, y: empty };
         }
-        self.endorsement_primary(&in_pub, c"endorsement key")
+        self.endorsement_primary(&in_pub, what)
     }
 
     pub(crate) fn quote(

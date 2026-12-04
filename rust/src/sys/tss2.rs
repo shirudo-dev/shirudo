@@ -52,6 +52,7 @@ pub const ALG_ECDSA: u16 = 0x0018;
 pub const ALG_ECC: u16 = 0x0023;
 pub const ALG_CFB: u16 = 0x0043;
 pub const ECC_NIST_P256: u16 = 0x0003;
+pub const ECC_NIST_P384: u16 = 0x0004;
 
 /// `TPM2_SE`.
 pub const SE_HMAC: u8 = 0;
