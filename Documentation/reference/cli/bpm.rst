@@ -44,6 +44,7 @@ Usage
                     [--new-index]
    shirudo bpm build [<context>] --version <version> [--file <beefile>]
                      [--keys-dir <dir>] [--vmlinux <vmlinux-h>]
+                     [--rustc <path>] [--rust-sysroot <dir>]
                      [--rodata-input <name>=<path>]...
                      [--sysroot <dir>] [--uprobe-file <path>=<file>]...
    shirudo bpm install <source>/<name>[@<version>]
@@ -536,6 +537,10 @@ build
   reads, and writes no package then.
 - ``--version`` is a SemVer 2.0.0 version, such as ``1.2.0`` or
   ``1.2.0-rc.1``.
+- For ``.bpf.rs`` sources, ``--rustc`` selects an absolute compiler path
+  (default ``/usr/bin/rustc``) and ``--rust-sysroot`` selects its matching
+  BPF sysroot. A relative sysroot is resolved from the invocation directory.
+  The Rust toolchain requirements are the same as for :doc:`build`.
 - Every upatch is compiled in the Beefile's directory and signed.
 - The output is ``<name>-<version>.bee`` in the current directory, and
   ``build`` prints its path.
