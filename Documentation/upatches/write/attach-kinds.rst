@@ -341,7 +341,8 @@ user stack with ``bpf_copy_to_user()`` and unmaps the page with
 ``bpf_user_munmap()``, sleepable kfuncs, hence the ``.s``, which
 shirudo allows only inside a signed loader. A glob that matches several
 functions sends each of them to the one replacement. Only the integer
-argument registers survive the first call.
+argument registers survive the first call (R26 in
+:doc:`/security/threat-model`).
 
 .. list-table::
    :header-rows: 1
