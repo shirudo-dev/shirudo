@@ -450,6 +450,16 @@ static char *printable(char *s)
 	return s;
 }
 
+static void info_required_build_print(const struct binary_id *id)
+{
+	char path[UPATCH_UPROBE_PATH_MAX];
+
+	if (span_to_str(path, sizeof(path), id->path, id->path_len))
+		printf("  %-22s ?\n", "Required build:");
+	else
+		printf("  %-22s %s\n", "Required build:", printable(path));
+}
+
 static int cmd_upatch_info(int argc, const char **argv)
 {
 	char name[UPATCH_NAME_MAX + 1];	/* not NUL-term on disk */
@@ -461,6 +471,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 	int opt, err, ret = 1;
 	bool json = false;
 	__u32 attach_len, jar_len, library_len;
+	const struct binary_id *required;
 
 	OPT_INIT(&p, "upatch info", upatch_info_opts, &upatch_info_help, argc,
 		 argv, 1);
@@ -498,6 +509,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 	upatch_signed_attach(&u, &attach_len);
 	upatch_signed_jar(&u, &jar_len);
 	upatch_signed_so(&u, &library_len);
+	required = upatch_signed_binary_id(&u);
 	unload_payload = upatch_signed_unload_payload(&u);
 
 	if (json) {
@@ -531,6 +543,12 @@ static int cmd_upatch_info(int argc, const char **argv)
 		json_kv_int(&e, "attach_metadata_len", attach_len);
 		json_kv_int(&e, "jar_len", jar_len);
 		json_kv_int(&e, "library_len", library_len);
+		if (required) {
+			json_key(&e, "required_build");
+			json_str_lossy(&e, required->path, required->path_len);
+		} else {
+			json_kv_null(&e, "required_build");
+		}
 		if (unload_payload) {
 			hex_encode(unload_payload, 32, payload_hex);
 			json_kv_string(&e, "unload_payload_sha256", payload_hex);
@@ -611,6 +629,8 @@ static int cmd_upatch_info(int argc, const char **argv)
 		printf("  %-22s %u bytes\n", "Java agent jar:", jar_len);
 	if (library_len)
 		printf("  %-22s %u bytes\n", "Library:", library_len);
+	if (required)
+		info_required_build_print(required);
 	if (unload_payload) {
 		printf("  %-22s ", "Unload payload:");
 		print_sha256_hex(unload_payload);
@@ -2486,6 +2506,31 @@ static int upatch_payload_check(const struct signed_load *sl)
  * open target fds stay live through link creation to prevent
  * pathname replacement races.
  */
+/*
+ * An offset a program holds in its .rodata, such as that of the dlopen()
+ * a uprobe enters, is that of one build: in another, the process would
+ * run whatever lies there.
+ */
+static int required_build_check(const struct upatch *u)
+{
+	const struct binary_id *id = upatch_signed_binary_id(u);
+	char path[UPATCH_UPROBE_PATH_MAX];
+	struct stat st, opened_stat;
+	int fd, ret;
+
+	if (!id)
+		return 0;
+	ret = span_to_str(path, sizeof(path), id->path, id->path_len);
+	if (ret)
+		return ret;
+	fd = open_binary(path, &st, &opened_stat);
+	if (fd < 0)
+		return fd;
+	ret = binary_build_check(fd, id->build_id, id->build_id_len);
+	close(fd);
+	return ret;
+}
+
 static int upatch_attach_prepare(struct signed_load *sl)
 {
 	struct op_report *rep = sl->rep;
@@ -2522,6 +2567,14 @@ static int upatch_attach_prepare(struct signed_load *sl)
 		       cat, strerror(-ret));
 		rep_fail(rep, "target_verify", cat, -ret,
 			 "uprobe target verification failed");
+		return 1;
+	}
+	ret = required_build_check(u);
+	if (ret) {
+		const char *cat = cat_from_target_errno(-ret);
+
+		pr_err("required build verification failed (%s): %s", cat, strerror(-ret));
+		rep_fail(rep, "target_verify", cat, -ret, "required build verification failed");
 		return 1;
 	}
 	return 0;

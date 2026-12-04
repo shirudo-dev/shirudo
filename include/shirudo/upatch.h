@@ -78,7 +78,7 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * its payload type, which the header's type must match, and a Java LOAD
  * its agent .jar. A BPF LOAD whose uprobe makes a process load a shared
  * library carries that library, byte for byte, which the target installs
- * for it.
+ * for it, and may name a binary it requires at one build.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -93,6 +93,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
 	UPATCH_SECTION_SO	= 0x42494c53u,	/* "SLIB" le */
+	UPATCH_SECTION_BINARY_ID	= 0x49425055u,	/* "UPBI" le */
 };
 
 #define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
@@ -117,6 +118,18 @@ struct upatch_policy_label_entry {
 	char	path[UPATCH_POLICY_PATH_MAX];
 };
 
+/*
+ * The UPBI section: this header, path_len path bytes (without NUL) and
+ * build_id_len build-ID bytes, which end the section. It names a binary
+ * the load requires at one build though no program attaches to it: the
+ * libc whose dlopen() a uprobe enters at an offset its .rodata holds.
+ */
+struct upatch_binary_id {
+	__le32	path_len;	/* below UPATCH_UPROBE_PATH_MAX */
+	__le32	build_id_len;	/* 1 to UPATCH_BUILD_ID_MAX */
+};
+
+BUILD_BUG_ON(sizeof(struct upatch_binary_id) != 8);
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_header) != 20);
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_entry) != 4168);
 

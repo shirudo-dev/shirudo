@@ -338,12 +338,50 @@ Section tags
        Present in a BPF load artifact that ships one. On load the target
        writes it sealed to ``/run/shirudo-so/<upatch>.so`` before a
        uprobe attaches; unload and purge remove it.
+   * - ``UPBI``
+     - ``0x49425055``
+     - variable
+     - A binary the load requires at one build although no program
+       attaches to it, see `UPBI section`_. Present in a BPF load
+       artifact whose uprobe enters a function of that binary at an
+       offset its ``.rodata`` holds.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
-directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``SLIB``
-sections for a load artifact. For a Java payload it emits ``NAME`` and
-``PTYP``, then ``UNLD`` for an unload directive or ``JAVA`` for a load
-artifact.
+directive, or ``UPGM`` and optional ``DCDB``, ``SHPL``, ``SLIB`` and
+``UPBI`` sections for a load artifact. For a Java payload it emits
+``NAME`` and ``PTYP``, then ``UNLD`` for an unload directive or ``JAVA``
+for a load artifact.
+
+UPBI section
+~~~~~~~~~~~~
+
+An 8-byte header followed, without padding, by a path and a GNU build
+ID, which end the section.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 10 78
+
+   * - Offset
+     - Type
+     - Field
+   * - 0
+     - ``__le32``
+     - ``path_len``: 1 to 4095.
+   * - 4
+     - ``__le32``
+     - ``build_id_len``: 1 to 64.
+   * - 8
+     - bytes
+     - The path, ``path_len`` bytes, absolute and without a NUL.
+   * - then
+     - bytes
+     - The GNU build ID of the ELF file at that path, ``build_id_len``
+       bytes.
+
+On load the target opens the file at the path as it opens the binary of
+a uprobe, and refuses the load with ``binary_mismatch`` when its GNU
+build ID differs.
 
 Java payloads
 ~~~~~~~~~~~~~
@@ -812,10 +850,11 @@ unload later refuses for the section it lacks, and
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
 #. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
-   ``JAVA`` or ``SLIB``, and appears at most once.
+   ``JAVA``, ``SLIB`` or ``UPBI``, and appears at most once.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
    ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` and ``SLIB`` are
-   not empty.
+   not empty. ``UPBI`` holds an absolute path without a NUL and a build
+   ID, each within its limit, that end it.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
@@ -857,7 +896,8 @@ of checks 1 to 7 is reported as ``parser_rejected``, see
    section.
 #. Each ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
    ``uretprobe.multi`` target file is a regular file whose GNU build ID
-   equals the recorded one.
+   equals the recorded one, and so is the file a ``UPBI`` section names
+   (``binary_mismatch`` otherwise).
 #. The kernel verifies the signature in ``BPF_PROG_LOAD``.
 
 A Java load artifact passes the reader, then, in place of the checks
