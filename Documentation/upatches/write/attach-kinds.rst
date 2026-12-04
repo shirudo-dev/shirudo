@@ -326,6 +326,23 @@ read. They take the same attach kinds, 7 and 9: ``BPF_F_SLEEPABLE`` is a
 load flag the signed loader sets, so the signature covers it, and the
 target attaches them as it does the others.
 
+A ``uprobe.multi.s`` whose glob names one function can replace it with
+one in a shared library the upatch ships: ``shirudo build --replace-func
+<library.so>:<function>:<libc.so.6>`` puts the library in the signed
+``SLIB`` section and the addresses the program needs in its ``.rodata``,
+and the target installs the library as ``/run/shirudo-so/<upatch>.so``
+before the probe attaches. The address of ``dlopen()`` is that of one
+build of libc, which the ``UPBI`` section records and the target checks
+on load. :src:`upatches/func-replace/func_replace.h` holds the program
+side, which takes each thread through ``dlopen()`` of the library on its
+first call and enters the replacement on every later one. It maps the
+page for the path with ``bpf_user_anon_mmap()``, writes the page and the
+user stack with ``bpf_copy_to_user()`` and unmaps the page with
+``bpf_user_munmap()``, sleepable kfuncs, hence the ``.s``, which
+shirudo allows only inside a signed loader. A glob that matches several
+functions sends each of them to the one replacement. Only the integer
+argument registers survive the first call.
+
 .. list-table::
    :header-rows: 1
    :widths: 40 60
