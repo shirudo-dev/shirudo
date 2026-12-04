@@ -274,6 +274,31 @@ int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs)
 	return 0;
 }
 
+int upatch_archive_modules_loaded(const char *path)
+{
+	struct prog_spec *specs = NULL;
+	const void *attach;
+	struct upatch u;
+	__u32 len;
+	int ret;
+
+	ret = upatch_open(path, &u);
+	if (ret)
+		return stale_unless_resources(ret);
+	attach = upatch_signed_attach(&u, &len);
+	ret = attach ? prog_specs_parse(attach, len, u.hdr.nr_maps,
+					u.hdr.nr_progs, &specs) : -ESTALE;
+	if (ret) {
+		ret = stale_unless_resources(ret);
+		goto out;
+	}
+	ret = prog_specs_modules_loaded(specs, u.hdr.nr_progs);
+	prog_specs_free(specs, u.hdr.nr_progs);
+out:
+	upatch_close(&u);
+	return ret;
+}
+
 /* -ESTALE for metadata that does not parse, -ENOMEM; u stays open. */
 static int upatch_verified_specs(const struct upatch *u,
 				 struct prog_spec **specs)
@@ -344,6 +369,32 @@ int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
 	return 0;
 }
 
+/*
+ * The payload of a BPF upatch init left dormant, archived without links
+ * because a module it attaches in is not loaded; -ENOENT for any other.
+ */
+static int dormant_payload(const char *name,
+			   __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
+{
+	char path[PATH_MAX];
+	struct upatch u;
+	int ret = 0;
+
+	if (strsprintf(path, sizeof(path), "%s/%s.upatch", UPATCHES_DIR,
+		       name) < 0)
+		return -ENAMETOOLONG;
+	if (!seal_owns(path) || upatch_open(path, &u))
+		return -ENOENT;
+	if (u.hdr.type == UPATCH_TYPE_BPF)
+		ret = upatch_archive_modules_loaded(path);
+	if (ret == -ENOENT)
+		memcpy(payload, u.hdr.payload_sha256, UPATCH_PAYLOAD_HASH_LEN);
+	upatch_close(&u);
+	if (ret == -ENOENT)
+		return 0;
+	return !ret || ret == -ESTALE ? -ENOENT : ret;
+}
+
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
@@ -355,7 +406,9 @@ int upatch_loaded_payload(const char *name,
 	if (ret != -ENOENT)
 		return ret;
 	ret = klp_upatch_payload(name, payload);
-	return ret == KLP_DORMANT ? 0 : ret;
+	if (ret == KLP_DORMANT)
+		return 0;
+	return ret == -ENOENT ? dormant_payload(name, payload) : ret;
 }
 
 struct unpinned_walk {

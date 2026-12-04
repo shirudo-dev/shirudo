@@ -35,7 +35,7 @@ Description
   payload digest. A Java upatch is loaded while its installed jar is the
   archived one, a klp upatch while the livepatch of its build for the
   running kernel is in the kernel; a dormant one, without such a build,
-  is not.
+  is not, nor is a dormant BPF upatch, whose module is not loaded.
 - one row per pinned upatch without an archive copy, marked
   ``not archived, gone at reboot``
 

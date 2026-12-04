@@ -2155,7 +2155,8 @@ R25 A klp upatch is in effect only on a kernel it has a build for
    A livepatch is built for one kernel. After a kernel update, a klp
    upatch without a build for the new kernel stays archived and
    measured, dormant, and its fix is not in effect until a build for
-   that kernel loads; boot restore does not fail for it. A livepatch
+   that kernel loads; boot restore does not fail for it, nor for a BPF
+   upatch that attaches in its module, dormant as well. A livepatch
    whose transition does not end patches only the tasks that left the
    functions it replaces. Detection: ``upatch list`` and ``status``
    show a dormant klp upatch as not loaded, and the keepalive set leaves

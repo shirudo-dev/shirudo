@@ -1098,6 +1098,62 @@ static int klp_restore(const char *name, const char *path, bool recorded)
 }
 
 /*
+ * 1 when the BPF upatch archived at path attaches in a module that is not
+ * loaded, a livepatch's whose klp upatch has no build for this kernel
+ * say: it is dormant, kept in the set and loaded again on a boot that
+ * has the module, and no failure. 0 when it loads now, or -errno.
+ */
+static int module_dormant(const char *name, const char *path)
+{
+	int ret = upatch_archive_modules_loaded(path);
+
+	if (ret == -ENOENT) {
+		pr_info("boot-restore: %s attaches in a module that is not loaded; dormant",
+			name);
+		return 1;
+	}
+	if (ret)
+		pr_err("boot-restore: cannot tell whether the modules %s attaches in are loaded: %s",
+		       name, strerror(-ret));
+	return ret;
+}
+
+/* Whether name in UPATCHES_DIR is shirudo's archive of a klp load. */
+static bool archived_klp_load(const char *name)
+{
+	char path[PATH_MAX];
+	struct upatch u;
+	bool klp;
+
+	if (strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR, name) < 0 ||
+	    !seal_owns(path) || upatch_open(path, &u))
+		return false;
+	klp = u.hdr.type == UPATCH_TYPE_KLP;
+	upatch_close(&u);
+	return klp;
+}
+
+/*
+ * The klp archives first, each kind in name order: a BPF upatch that
+ * attaches in a livepatch's module finds it only once its klp upatch is
+ * restored. What cannot be read is left to the restore to report.
+ */
+static void klp_first(struct dirent **names, int n)
+{
+	int i, k = 0;
+
+	for (i = 0; i < n; i++) {
+		struct dirent *entry = names[i];
+
+		if (!archived_klp_load(entry->d_name))
+			continue;
+		memmove(names + k + 1, names + k,
+			(size_t)(i - k) * sizeof(*names));
+		names[k++] = entry;
+	}
+}
+
+/*
  * All or nothing: one failure leaves init incomplete and the register
  * unextended. The eventlog says which archives are shirudo's to
  * restore: those whose load it records without a later unload. One it
@@ -1145,6 +1201,7 @@ static int boot_restore_locked(bool recorded,
 		libc_free(names);
 		return -ENOMEM;
 	}
+	klp_first(names, n);
 	ret = measured_set_log(&measured);
 	if (ret) {
 		pr_err("boot-restore: cannot read the eventlog's loads: %s",
@@ -1163,7 +1220,7 @@ static int boot_restore_locked(bool recorded,
 		char pinned_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 		char path[PATH_MAX];
 		struct upatch u;
-		int loaded;
+		int loaded, dormant;
 
 		if (ret)
 			goto next;
@@ -1234,6 +1291,12 @@ static int boot_restore_locked(bool recorded,
 			pr_info("boot-restore: %s already loaded",
 				set[cnt].name);
 			cnt++;
+			goto next;
+		}
+		dormant = module_dormant(set[cnt].name, path);
+		if (dormant) {
+			ret = dormant < 0 ? dormant : 0;
+			cnt += dormant > 0;
 			goto next;
 		}
 		if (recorded) {

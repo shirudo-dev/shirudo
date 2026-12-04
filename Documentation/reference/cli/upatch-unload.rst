@@ -86,7 +86,9 @@ that does not end in time reports ``detach_failed``; repeat the
 unload. A dormant klp upatch, one with no build for the running kernel,
 has no livepatch to take out, and its archive goes alone. The directive
 of a klp upatch that a later klp load replaced finds no archive and
-reports ``already_unloaded``.
+reports ``already_unloaded``. A dormant BPF upatch, one ``init`` left
+without links because a module it attaches in is not loaded, extends
+the register with its ``unload`` event, and its archive goes.
 
 An unload moves the register forward. It never returns the register to
 the value it had before the load.

@@ -64,6 +64,12 @@ int upatch_links_complete(const char *name, const char *path);
 int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs);
 
 /*
+ * The same for the BPF upatch archived at path; -ESTALE when the archive
+ * is gone or unusable.
+ */
+int upatch_archive_modules_loaded(const char *path);
+
+/*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.
  */
@@ -91,7 +97,8 @@ struct measured_set;
  * The payload loaded under name: the one its pins record, else the
  * archived one of a Java upatch whose jar is installed as archived or of
  * a klp upatch whose livepatch is in the kernel, or that is dormant
- * without a build for it. -ENOENT when none, -ESTALE for a Java load
+ * without a build for it, or of a BPF upatch that is dormant without the
+ * module it attaches in. -ENOENT when none, -ESTALE for a Java load
  * whose jar is missing or another, or a klp load whose livepatch is not
  * in the kernel, or another negative errno when that cannot be told.
  */

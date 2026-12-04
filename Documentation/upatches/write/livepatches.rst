@@ -119,7 +119,11 @@ The module name is the one ``/sys/module`` gives the livepatch, with
 ``CONFIG_DEBUG_INFO_BTF_MODULES``, and loads the observer only after the
 klp upatch, while the livepatch's module is loaded
 (:doc:`attach-kinds`). Unload the observer first: while it is loaded the
-kernel holds the module.
+kernel holds the module. At boot ``init`` restores the klp upatches
+before the BPF upatches, so the observer finds the module; on a kernel
+the klp upatch has no build for, the observer stays dormant with it,
+archived and in the ``init`` event's set but not loaded, until a boot
+that has the module.
 
 What the kernel holds
 ---------------------

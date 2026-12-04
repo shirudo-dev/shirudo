@@ -594,11 +594,13 @@ signed config image.
        the file, its upatch is not restored, and ``status`` and the
        keepalive show the smaller loaded set without a condition for it
    * - ``t5108-klp-restore``
-     - In ``functional/image-reboot/``, with ``t5106``. A klp upatch
-       loaded before the reboot: the next boot's ``init`` loads its
-       livepatch again from the initrd, lists it in the ``init`` event's
-       set as a ``klp`` member with no ``klp_load`` after it, and its
-       directive unloads it
+     - In ``functional/image-reboot/``, with ``t5106``. A klp upatch and
+       a BPF upatch that watches its livepatch, whose name sorts first,
+       loaded before the reboot: the next boot's ``init`` loads the
+       livepatch again from the initrd and then the observer in its
+       module, lists both in the ``init`` event's set, the klp upatch as
+       a ``klp`` member, with no load after it, and their directives
+       unload both
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~

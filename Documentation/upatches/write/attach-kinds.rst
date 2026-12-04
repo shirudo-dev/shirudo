@@ -152,7 +152,9 @@ The target refuses the load as ``attach_target_missing`` while the
 module has no BTF under ``/sys/kernel/btf``, and as
 ``attach_scope_mismatch`` when the link the kernel made attaches in
 vmlinux or another module. While the upatch is loaded the kernel holds
-the module, which cannot be removed until the upatch is unloaded.
+the module, which cannot be removed until the upatch is unloaded. At
+boot, a upatch whose module is not loaded stays dormant: archived and
+in the ``init`` event's set, not loaded, and no failure.
 
 fmod_ret
 --------

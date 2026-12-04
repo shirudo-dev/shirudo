@@ -4149,6 +4149,41 @@ static int java_unload_locked(const char *name,
 }
 
 /*
+ * The unload of a BPF upatch init left dormant, without links, because a
+ * module it attaches in is not loaded: it is in the register's set, so
+ * the event goes first, then the archive. 0 on success, 1 refused or
+ * failed.
+ */
+static int dormant_unload_locked(const char *name,
+				 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+				 const char *persisted, struct op_report *rep)
+{
+	int err;
+
+	err = upatch_chain_event_locked(UPATCH_TYPE_BPF, false, "unload",
+					name, payload, NULL, rep->chain_after,
+					NULL);
+	if (err) {
+		rep_fail(rep, "tpm_extend", chain_event_category(err, false),
+			 err, "chain extend failed; nothing removed");
+		return 1;
+	}
+	if (unlink(persisted) && errno != ENOENT) {
+		err = -errno;
+		pr_err("upatch unload: measured, but failed to remove %s: %s; repeat the unload",
+		       persisted, strerror(-err));
+		rep_fail(rep, "pin", "detach_failed", -err,
+			 "removal failed after the event was measured");
+		return 1;
+	}
+	pr_info("upatch unload: %s removed (dormant)", name);
+	rep->ok = true;
+	rep->phase = "done";
+	rep->tpm_present = rep->chain_after[0] != '\0';
+	return 0;
+}
+
+/*
  * The unload of a klp upatch, under the register lock and past the
  * directive's verification, as java_unload_locked() does it: the event,
  * then the livepatch is disabled, its transition back seen through and
@@ -4372,6 +4407,11 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 			if (archived.hdr.type != UPATCH_TYPE_BPF)
 				err = -ESTALE;
 			upatch_close(&archived);
+		}
+		if (!err && upatch_archive_modules_loaded(persisted) == -ENOENT) {
+			ret = dormant_unload_locked(name, payload, persisted,
+						    &rep);
+			goto done;
 		}
 		if (!err) {
 			if (unlink(persisted) != 0 && errno != ENOENT)
