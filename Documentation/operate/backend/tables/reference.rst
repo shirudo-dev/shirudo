@@ -339,23 +339,26 @@ shirudo.enrollments
 
 .. clickhouse-table:: shirudo.enrollments
    :kind: ref
-   :written-by: jobs/enroll-put
+   :written-by: jobs/enroll-put; enroll-server
    :row-size: ~250 B (estimate: two TPM names, a node_id and a source).
    :scale: Every key a builder enrolled. No TTL.
    :reference: 10,000 rows ≈ 2.5 MB
    :bytes: 2.5e+06
 
-   The attestation keys a builder created in a TPM, as it recorded them:
-   what enrolled each key, where nodes only keeps that it is.
+   The attestation keys a builder created in a TPM, as it recorded them,
+   and the keys the enrollment service enrolled: what enrolled each key
+   and into which tenant, where nodes only keeps that it is.
 
-   - Read with FINAL. A key's binding is written once; enroll-put refuses
-     another.
+   - Read with FINAL. A key's binding is written once; enroll-put and
+     the enrollment service refuse another, in another tenant too.
+   - tenant is where a node's tenant comes from.
    - The row may come before the node's first record.
 
    :ak_name: The attestation key's name.
    :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Nothing checks against it; attest verify --ek-name does.
    :node_id: The name the builder gave the node, empty when it gave none.
    :source: The builder, as the file named it.
+   :tenant: The tenant the node belongs to.
    :put_at: When enroll-put loaded it.
 
 shirudo.enrollment_records

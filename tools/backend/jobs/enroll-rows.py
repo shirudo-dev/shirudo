@@ -8,13 +8,13 @@
 #
 #   enroll-rows.py <bindings.json> <enrolled.jsonl> <rows.jsonl>
 #
-# Reads {"source": <builder>, "nodes": [{"ak_name": <name>, "ek_name":
-# <name>, "node_id": <name>}, ...]}, where ek_name and node_id may be left
-# out, and the enrollments already loaded, one JSONEachRow object of
-# ak_name, ek_name and node_id per key. Writes one row per binding, with
+# Reads {"source": <builder>, "tenant": <tenant>, "nodes": [{"ak_name":
+# <name>, "ek_name": <name>, "node_id": <name>}, ...]}, where ek_name and
+# node_id may be left out, and the enrollments already loaded, one
+# JSONEachRow object of ak_name, ek_name, node_id and tenant per key. Writes one row per binding, with
 # new set to 1 for a key not enrolled yet, and prints a line per binding.
-# A key is bound once: a binding that differs from the one loaded is
-# refused.
+# A key is bound once, in one tenant: a binding that differs from the
+# one loaded is refused.
 #
 # Exit status: 0; 1 when the file is refused, named on standard error,
 # with nothing written; 2 for wrong usage.
@@ -36,6 +36,8 @@ TPM_NAMES = {
                 "000c and 96 or 000b and 64"),
 }
 TEXT = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
+# A tenant's name, as the services take it.
+TENANT = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 KEYS = {"ak_name", "ek_name", "node_id"}
 
 
@@ -51,7 +53,7 @@ def name_of(where, entry, key):
     return name
 
 
-def binding_of(n, entry):
+def binding_of(n, entry, tenant):
     where = "binding %d" % n
     if type(entry) is not dict:
         raise Refused("%s is not an object" % where)
@@ -68,22 +70,26 @@ def binding_of(n, entry):
                                or not TEXT.fullmatch(node_id)):
         raise Refused("%s: node_id is not 1 to 255 characters with no"
                       " control character" % where)
-    return ak_name, ek_name, node_id
+    return ak_name, ek_name, node_id, tenant
 
 
 def bindings_of(doc):
-    if type(doc) is not dict or set(doc) != {"source", "nodes"}:
-        raise Refused('the file is not an object whose keys are "source"'
-                      ' and "nodes"')
+    if type(doc) is not dict or set(doc) != {"source", "tenant", "nodes"}:
+        raise Refused('the file is not an object whose keys are "source",'
+                      ' "tenant" and "nodes"')
     source = doc["source"]
     if type(source) is not str or not TEXT.fullmatch(source):
         raise Refused("source is not 1 to 255 characters with no control"
                       " character")
+    tenant = doc["tenant"]
+    if type(tenant) is not str or not TENANT.fullmatch(tenant):
+        raise Refused("tenant is not a lowercase letter or digit and up to"
+                      " 62 of a-z, 0-9, ., _ and -")
     if type(doc["nodes"]) is not list:
         raise Refused("nodes is not an array")
     out, seen = [], set()
     for n, entry in enumerate(doc["nodes"], 1):
-        binding = binding_of(n, entry)
+        binding = binding_of(n, entry, tenant)
         if binding[0] in seen:
             raise Refused("%s is bound twice" % binding[0])
         seen.add(binding[0])
@@ -97,14 +103,15 @@ def enrolled_of(path):
         for line in f:
             row = json.loads(line)
             enrolled[row["ak_name"]] = (row["ak_name"], row["ek_name"],
-                                        row["node_id"])
+                                        row["node_id"], row["tenant"])
     return enrolled
 
 
 def shown(binding):
-    ak_name, ek_name, node_id = binding
-    return "ek_name %s, node_id %s" % (ek_name or "none",
-                                       printable(node_id) or "none")
+    ak_name, ek_name, node_id, tenant = binding
+    return "ek_name %s, node_id %s, tenant %s" % (
+        ek_name or "none", printable(node_id) or "none",
+        printable(tenant) or "none")
 
 
 def check_against(bindings, enrolled):
@@ -138,9 +145,10 @@ def main():
               % (PROG, printable(error.filename or path)), file=sys.stderr)
         return 1
     with open(rows, "w", encoding="utf-8") as f:
-        for ak_name, ek_name, node_id in bindings:
+        for ak_name, ek_name, node_id, tenant in bindings:
             f.write(json.dumps({"ak_name": ak_name, "ek_name": ek_name,
                                 "node_id": node_id, "source": source,
+                                "tenant": tenant,
                                 "new": int(ak_name in new)},
                                ensure_ascii=False, separators=(",", ":")))
             f.write("\n")
