@@ -1263,8 +1263,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
-``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``,
-``tpm``, ``tree_service``, ``upatch``,
+``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tenant``,
+``timefmt``, ``tpm``, ``tree_service``, ``upatch``,
 ``upatch_decode``, ``upatch_pins``, ``upatch_resolve``, ``upatch_verify``
 and ``xdp``, and
 ``overflow`` the arithmetic of
