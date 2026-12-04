@@ -215,11 +215,27 @@ category looks like.
 Test the Rust BPF examples
 --------------------------
 
+Functional CI shard 1 downloads and verifies the experimental BPF
+sysroot release for the pinned stable Rust toolchain. It installs the
+sysroot in Shirudo's search directory and builds the AF_ALG object with
+``shirudo build --bpf
+--emit-artifacts`` and the other three objects with
+``testing/Makefile.rust``.
+The VM bundle builder signs the objects and their unload directives with
+the same key as the C fixtures before the upatch VM boots.
+To run that guest test locally with a prepared toolchain, pass
+``TEST_BPF_SYSROOT`` and ``TEST_VM_RUST_OBJECTS`` in
+the environment of ``make -C testing functional/upatch``.
+``TEST_VM_RUST_OBJECTS`` is the absolute output directory of
+``make -C testing rust-upatches``.
+Set ``TEST_BPF_RELEASE_SYSROOT=1`` in place of ``TEST_BPF_SYSROOT`` to
+exercise automatic lookup of the installed release.
+
 The Rust fixtures in :src:`testing/fixtures/` and upatches in
 :src:`upatches/` use Rust
 ``nightly-2026-09-17`` with ``rust-src``, clang 23 and LLVM 23. The
 fixtures use nightly Cargo with ``-Z build-std``. For a ``.bpf.rs`` input,
-``shirudo build`` uses the pinned stable toolchain and the published sysroot;
+``shirudo build`` uses the pinned stable toolchain and can use the published sysroot;
 see :doc:`/operate/plan/system-requirements`. On the
 operator, build the objects and sign them with the test VM's key. Set
 ``KEYS`` to an absolute path. Sign from the output directory so the
@@ -249,19 +265,17 @@ library, select its Cargo and rustc and clear ``BUILD_STD``:
    make -C testing rust-upatches CARGO="$DIST_CARGO" RUSTC="$DIST_RUSTC" BUILD_STD=
 
 Set ``DIST_CARGO`` and ``DIST_RUSTC`` to the corresponding executable
-paths. Sign the objects from ``build/rust-bpf-sysroot/`` for this run.
+paths. A published sysroot from :doc:`/operate/plan/system-requirements` also works
+with ``BUILD_STD=`` and the pinned compiler. Sign the objects from
+``build/rust-bpf-sysroot/`` for this run.
 
-Stable rustc can use a prebuilt BPF core from the same toolchain.
-To build core from source, follow the `Rust BPF target guide
-<https://doc.rust-lang.org/rustc/platform-support/bpf-unknown-none.html#building-rust-programs>`_.
-Cargo's `build-std
-<https://doc.rust-lang.org/cargo/reference/unstable.html#build-std>`_
-requires nightly Cargo, nightly rustc and the matching Rust sources.
-Install the pinned toolchain on the operator if needed:
+Stable rustc can use a BPF sysroot built with the same compiler.
+Install the pinned toolchain and its Rust sources on the operator:
 
 .. code-block:: sh
 
-   rustup toolchain install nightly-2026-09-17 --profile minimal --component rust-src
+   version=$(make -s rust-version)
+   rustup toolchain install "$version" --profile minimal --component rust-src
 
 From the checkout root, use the fixture manifest to build ``core`` and
 ``compiler_builtins`` in a fresh directory. Copy both libraries into
@@ -271,12 +285,13 @@ the layout rustc expects under ``--sysroot``:
 
    mkdir -p build
    prep=$(mktemp -d "$PWD/build/rust-sysroot.XXXXXXXX")
+   unset RUSTC_BOOTSTRAP
    BPF_SYSROOT="$prep/sysroot"
    target=bpfel-unknown-none
    lib="$BPF_SYSROOT/lib/rustlib/$target/lib"
    mkdir -p "$lib"
-   RUSTFLAGS='-C target-cpu=v4 -C jump-tables=no' \
-       cargo +nightly-2026-09-17 build --manifest-path testing/Cargo.toml --lib --locked \
+   RUSTC_BOOTSTRAP=1 RUSTFLAGS='-C target-cpu=v4 -C jump-tables=no -C embed-bitcode=yes' \
+       cargo "+$version" build --manifest-path testing/Cargo.toml --lib --locked \
        --release --target "$target" --target-dir "$prep/target" -Z build-std=core
    deps="$prep/target/$target/release/build"
    for ext in rlib rmeta; do
@@ -304,7 +319,6 @@ upatch. With the prepared sysroot and its matching rustup toolchain:
 .. code-block:: sh
 
    shirudo build upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.rs --name af-alg \
-       --rustc "$(rustup which --toolchain nightly-2026-09-17 rustc)" \
        --rust-sysroot "$BPF_SYSROOT" --keys-dir "$KEYS" -o af-alg.upatch
    digest=$(shirudo upatch info --json af-alg.upatch | jq -er .payload_sha256)
    shirudo build --unload af-alg --payload-sha256 "$digest" --keys-dir "$KEYS"

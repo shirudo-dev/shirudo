@@ -21,10 +21,12 @@ linked_examples := rust-noatime rust-userns-unshare-counter rust-fentry-fexit
 # Ordinary Make recipes do not inherit jobserver descriptors.
 cargo_bpf := MAKEFLAGS= CARGO_TARGET_DIR="$(build)/cargo" $(CARGO) rustc \
 	--locked --offline --release --target bpfel-unknown-none $(BUILD_STD)
-rust_bpf_flags := -C target-cpu=v4 -C jump-tables=no -C debuginfo=2
+rust_bpf_flags := -C target-cpu=v4 -C jump-tables=no -C debuginfo=2 -C opt-level=2
 
-.PHONY: all
-all: $(build)/af-alg.bpf.o $(addprefix $(build)/,$(addsuffix .bpf.o,$(linked_examples)))
+.PHONY: all linked
+all: $(build)/af-alg.bpf.o linked
+
+linked: $(addprefix $(build)/,$(addsuffix .bpf.o,$(linked_examples)))
 
 $(build):
 	mkdir -p "$@"

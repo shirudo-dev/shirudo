@@ -485,6 +485,12 @@ signed config image.
        --bpf`` in its parse phase as ``parser_rejected`` with
        ``ENOEXEC``, and adds no pin, no archive and no eventlog line; its
        program loaded with ``bpf()`` is refused as ``LoadNotLoader``.
+   * - ``t3121-rust-upatches``
+     - Functional CI shard 1 builds four Rust fixtures with Rust
+       nightly-2026-09-17. The upatch guest checks socket and file denials, the
+       user-namespace counter and decoder, and paired tracing hooks
+       before load, while attached and after unload. The final eight
+       load and unload events carry the signed payload digests.
 
 ``tpm`` (4)
 ~~~~~~~~~~~
