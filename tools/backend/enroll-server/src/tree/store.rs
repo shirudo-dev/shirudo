@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the tree service keeps in ClickHouse: it reads and inserts
-//! into shirudo.trees, shirudo.deploy_groups and shirudo.node_groups
-//! and inserts into shirudo.tree_changes. It needs no other grant.
+//! into shirudo.trees, shirudo.deploy_groups and shirudo.node_groups,
+//! inserts into shirudo.tree_changes and reads shirudo.enrollments. It
+//! needs no other grant.
 //!
 //! A row is replaced by a newer one of its name and never updated. A
 //! delete puts the row again with `removed` set. Every statement is
@@ -21,11 +22,13 @@ use crate::clickhouse::{ChError, ClickHouse};
 use crate::tpm;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
-/// bound in.
+/// bound in, which has to be the tenant it enrolled into.
 pub const ASSIGNMENT: &str = "SELECT g.tree_id AS tree_id, t.endpoint AS endpoint, \
      t.reference AS reference \
      FROM (SELECT tenant, deploy_group FROM shirudo.node_groups FINAL \
      WHERE ak_name = {name:String} AND removed = 0) AS n \
+     INNER JOIN (SELECT tenant FROM shirudo.enrollments FINAL \
+     WHERE ak_name = {name:String}) AS e ON e.tenant = n.tenant \
      INNER JOIN (SELECT tenant, name, tree_id FROM shirudo.deploy_groups FINAL \
      WHERE removed = 0) AS g ON g.tenant = n.tenant AND g.name = n.deploy_group \
      INNER JOIN (SELECT tenant, tree_id, endpoint, reference FROM shirudo.trees FINAL \
@@ -78,6 +81,10 @@ pub const PUT_GROUP: &str = "INSERT INTO shirudo.deploy_groups \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.deploy_groups \
      WHERE tenant = {tenant:String} AND name = {name:String}) + toIntervalMillisecond(1))";
 
+/// The tenant a key enrolled into, if it did.
+pub const ENROLLED_IN: &str = "SELECT tenant FROM shirudo.enrollments FINAL \
+     WHERE ak_name = {name:String} FORMAT JSONEachRow";
+
 /// A key's binding in whichever tenant holds it: the table has one row
 /// per key.
 pub const GET_NODE: &str = "SELECT ak_name, tenant, deploy_group FROM shirudo.node_groups FINAL \
@@ -104,8 +111,8 @@ pub enum Failure {
     Missing,
     /// A group names the tree, or a node is in the group.
     InUse,
-    /// Another tenant holds the key.
-    Held,
+    /// The key did not enroll into the caller's tenant.
+    NotEnrolled,
     /// The tenant has a tree of that name at another endpoint or
     /// reference, and the caller asked not to replace one.
     Elsewhere,
@@ -244,6 +251,22 @@ impl TryFrom<NodeRow> for Bound {
                 group: row.deploy_group,
             },
         })
+    }
+}
+
+#[derive(Deserialize)]
+struct EnrolledRow {
+    tenant: String,
+}
+
+impl TryFrom<EnrolledRow> for String {
+    type Error = ChError;
+
+    fn try_from(row: EnrolledRow) -> Result<String, ChError> {
+        if !names::is_name(&row.tenant) {
+            return Err(not_ours("enrollments"));
+        }
+        Ok(row.tenant)
     }
 }
 
@@ -554,18 +577,27 @@ impl Store {
         })
     }
 
-    /// Binds a node to a group the tenant has. A key another tenant
-    /// holds is not taken from it. False when the node is in the group
-    /// already.
+    /// The tenant a key enrolled into, if it did.
+    async fn enrolled_in(&self, ak_name: &str) -> Result<Option<String>, ChError> {
+        let rows = self
+            .select::<EnrolledRow, String>("enrollments", ENROLLED_IN, &[("name", ak_name)])
+            .await?;
+        at_most_one("enrollments", rows)
+    }
+
+    /// Binds a node to a group the tenant has. Only a key that enrolled
+    /// into the tenant is its to bind. False when the node is in the
+    /// group already.
     pub async fn put_node(&self, caller: &Caller, node: &Node) -> Result<bool, Failure> {
         let _one_at_a_time = self.changing.lock().await;
         if self.group(&caller.tenant, &node.group).await?.is_none() {
             return Err(Failure::Missing);
         }
-        match self.bound(&node.ak_name).await? {
-            Some(bound) if bound.tenant != caller.tenant => return Err(Failure::Held),
-            Some(bound) if bound.node == *node => return Ok(false),
-            _ => {}
+        if self.enrolled_in(&node.ak_name).await?.as_deref() != Some(caller.tenant.as_str()) {
+            return Err(Failure::NotEnrolled);
+        }
+        if self.node(&caller.tenant, &node.ak_name).await?.as_ref() == Some(node) {
+            return Ok(false);
         }
         let value = NodeValue { group: &node.group };
         self.log(caller, "node.put", &node.ak_name, json_of(&value)?)
@@ -661,6 +693,7 @@ mod tests {
             LIST_GROUPS,
             GROUP_USED,
             PUT_GROUP,
+            ENROLLED_IN,
             GET_NODE,
             LIST_NODES,
             PUT_NODE,

@@ -2243,11 +2243,11 @@ R28 A tree service is trusted with the choice of a tree
    the service's choosing; credentials given for one host in an auth
    file go to that host alone. A target's query is not authenticated,
    so whoever reaches the service and knows the name of an attestation
-   key learns which tree that target follows. A key is bound in one
-   tenant at a time, and nothing ties a key to the tenant whose target
-   holds it: a tenant can bind a key of another tenant's target first,
-   which stops that target's sync on a tree its signer set did not
-   sign, and no more. The tokens are signed with Ed25519 or ECDSA, not
+   key learns which tree that target follows. A key is bound only in
+   the tenant ``shirudo.enrollments`` gives it, so a tenant's token
+   binds no key of another tenant's target; whoever writes that table,
+   the enrollment service or ``enroll-put`` (R26), decides a key's
+   tenant. The tokens are signed with Ed25519 or ECDSA, not
    ML-DSA, and are valid for at most the lifetime the service's policy
    allows. Detection: ``shirudo.tree_assignments`` holds each target's
    assigned tree beside the one its keepalive reports,
@@ -2571,10 +2571,9 @@ D12 Leave a tree without a gap
    length of one sync (R1). Walk the new tree before the leave and
    spare what it would load again.
 
-D13 Tie a tree service's bindings to enrollment
-   Record with a key's enrollment which tenant it belongs to, and let
-   the tree service bind a key for that tenant alone (R28). Take
-   ML-DSA signatures on operator tokens once the token format has them.
+D13 Harden a tree service's operator tokens and outages
+   Take ML-DSA signatures on operator tokens once the token format has
+   them (R28).
    Let a target that cannot reach the service go on with the
    assignment it last had.
 

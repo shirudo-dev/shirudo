@@ -5,9 +5,9 @@
 # tree-server: the tree service keeps trees, deployment groups and node
 # bindings per tenant. A group needs its tree and a node its group; the
 # same put again changes nothing; a newer put replaces the row; a tree
-# with a group and a group with a node are not deleted; a key one
-# tenant holds is not bound, read or unbound by another, and moves once
-# its holder lets go; a tree is added where the tenant has none of its
+# with a group and a group with a node are not deleted; a key is bound
+# only in the tenant it enrolled into, and read or unbound by no other,
+# even once that tenant lets go of it; a tree is added where the tenant has none of its
 # name and refused where it has one elsewhere, and a list is held to
 # the trees under one endpoint; a list is cut at 256 rows and goes on
 # after a name; a value keeps its characters on its way through a query
@@ -84,7 +84,8 @@ run 'the assignment of an unknown key' "$store" assignment "$c"
 run 'a tree of the same name in another tenant' umbrella put-tree fleet-base "$registry/umbrella/fleet-base" stable
 run 'a group on a tree of another tenant' umbrella put-group prod fleet-canary
 run 'its group' umbrella put-group prod fleet-base
-run 'a key another tenant holds' umbrella put-node "$a" prod
+run 'a key of another tenant' umbrella put-node "$a" prod
+run 'a key that enrolled nowhere' acme put-node "$c" prod
 run 'unbinding it' umbrella delete-node "$a"
 run 'a key of its own' umbrella put-node "$b" prod
 run 'the first assignment still' "$store" assignment "$a"
@@ -99,7 +100,7 @@ run 'the nodes of umbrella' umbrella nodes
 run 'the holder lets go' acme delete-node "$a"
 run 'unbound' "$store" assignment "$a"
 run 'the other tenant binds it' umbrella put-node "$a" prod
-run 'its new assignment' "$store" assignment "$a"
+run 'still unbound' "$store" assignment "$a"
 run 'the nodes of acme now' acme nodes
 run 'the nodes of umbrella now' umbrella nodes
 run 'the group, now empty' acme delete-group prod

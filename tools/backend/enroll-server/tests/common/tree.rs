@@ -46,6 +46,9 @@ pub struct FakeStore {
     pub groups: Mutex<BTreeMap<(String, String), Row>>,
     /// By ak_name: tenant, deploy_group.
     pub nodes: Mutex<BTreeMap<String, Row>>,
+    /// shirudo.enrollments, by ak_name: the tenant the key enrolled
+    /// into.
+    pub enrolled: Mutex<BTreeMap<String, String>>,
     /// The rows of shirudo.tree_changes, in order.
     pub changes: Mutex<Vec<Value>>,
     pub queries: Mutex<Vec<Query>>,
@@ -137,10 +140,11 @@ impl FakeStore {
     }
 
     fn select(&self, q: &Query) -> Option<String> {
-        let (trees, groups, nodes) = (
+        let (trees, groups, nodes, enrolled) = (
             self.trees.lock().unwrap(),
             self.groups.lock().unwrap(),
             self.nodes.lock().unwrap(),
+            self.enrolled.lock().unwrap(),
         );
         let named = || (q.params["tenant"].clone(), q.params["name"].clone());
         let text = match q.query.as_str() {
@@ -149,6 +153,9 @@ impl FakeStore {
                 .filter(live)
                 .and_then(|node| {
                     let tenant = &node.values[0];
+                    if enrolled.get(&q.params["name"]) != Some(tenant) {
+                        return None;
+                    }
                     let group = groups
                         .get(&(tenant.clone(), node.values[1].clone()))
                         .filter(live)?;
@@ -166,6 +173,10 @@ impl FakeStore {
                 .get(&named())
                 .filter(live)
                 .map(|row| line(Self::group(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::ENROLLED_IN => enrolled
+                .get(&q.params["name"])
+                .map(|tenant| line(json!({ "tenant": tenant })))
                 .unwrap_or_default(),
             store::GET_NODE => nodes
                 .get(&q.params["name"])
@@ -496,9 +507,18 @@ impl TreeHarness {
         (answer.status, value)
     }
 
+    /// Enrolls the key of `seed` into a tenant and returns it.
+    pub fn enroll(&self, tenant: &str, seed: u8) -> String {
+        let key = ak(seed);
+        let mut enrolled = self.store.enrolled.lock().unwrap();
+        enrolled.insert(key.clone(), tenant.into());
+        key
+    }
+
     /// Stores a tree, a group on it and a node in the group, for a
-    /// tenant, and returns the node's key.
+    /// tenant the node enrolled into, and returns the node's key.
     pub async fn bind(&self, tenant: &str, tree_id: &str, group: &str, seed: u8) -> String {
+        self.enroll(tenant, seed);
         let endpoint = format!("oci://registry.test/{tenant}/{tree_id}");
         let put = |path: String, body: String| async move {
             let (status, reply) = self.as_tenant(tenant, "PUT", &path, body).await;

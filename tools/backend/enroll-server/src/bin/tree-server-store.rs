@@ -20,10 +20,10 @@
 //! A put prints `put`, or `unchanged` when the row already holds what
 //! is put; add-tree puts a tree only where the tenant has none of that
 //! name. A delete prints `deleted`. A change the store does not make
-//! prints why: `missing`, `in use`, `held` or `elsewhere`. A list prints one line
-//! per row and `more` when rows follow, and `assignment` prints
-//! `assigned` with the tree or `unassigned`. Exit status: 0; 1 when
-//! ClickHouse fails; 2 for wrong usage.
+//! prints why: `missing`, `in use`, `not enrolled` or `elsewhere`. A
+//! list prints one line per row and `more` when rows follow, and
+//! `assignment` prints `assigned` with the tree or `unassigned`. Exit
+//! status: 0; 1 when ClickHouse fails; 2 for wrong usage.
 
 use std::process::ExitCode;
 
@@ -47,7 +47,7 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Ok(text) => Ok(text),
         Err(Failure::Missing) => Ok("missing".into()),
         Err(Failure::InUse) => Ok("in use".into()),
-        Err(Failure::Held) => Ok("held".into()),
+        Err(Failure::NotEnrolled) => Ok("not enrolled".into()),
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::Unavailable(e)) => Err(e),
     }

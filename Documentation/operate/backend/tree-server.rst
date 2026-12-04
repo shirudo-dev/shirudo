@@ -51,9 +51,12 @@ Trees, groups, nodes and tenants
 Every record belongs to a tenant, which the caller's token names. A
 call reads and changes the records of its tenant only: the trees and
 groups of two tenants may have the same names, and the records of
-another tenant read as not there. A key is the exception. A node is
-one machine, so its key is bound in one tenant at a time, and binding a
-key that another tenant holds is refused with status 409.
+another tenant read as not there. A key belongs to the tenant it
+enrolled into, which ``shirudo.enrollments`` records
+(:doc:`enroll-server`, :doc:`enroll-put`). Only that tenant binds it;
+for any other, and for a key that has not enrolled, the key reads as
+not there, status 404. A node whose binding is not in its enrollment's
+tenant is assigned no tree.
 
 The service does not delete a tree while a group names it, or a group
 while a node is in it. Unbind the nodes, then delete the group, then
@@ -241,8 +244,8 @@ Least privilege
 ~~~~~~~~~~~~~~~
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
-  ``shirudo.deploy_groups`` and ``shirudo.node_groups``, and ``INSERT``
-  on ``shirudo.tree_changes``.
+  ``shirudo.deploy_groups`` and ``shirudo.node_groups``, ``INSERT`` on
+  ``shirudo.tree_changes`` and ``SELECT`` on ``shirudo.enrollments``.
 - Network: nodes reach ``--listen`` and nothing else of the service.
   Only operators reach ``--admin-listen``.
 - The service needs no registry credentials and no access to a signing
@@ -254,7 +257,8 @@ Assign a tree
 Get a token from your issuer and store a tree, a group on it and a node
 in the group. ``<ak-name>`` is the name of the node's attestation key,
 the ``ak_name`` that ``shirudo.nodes`` and ``shirudo.enrollments`` have
-for the node (:doc:`tables/reference`):
+for the node (:doc:`tables/reference`). The node has to have enrolled
+into the tenant of your token:
 
 .. code-block:: console
 
@@ -364,10 +368,9 @@ each key, which it reuses for ``assignment_ttl_s``, and nothing else.
   gave its key, however old, when the service still holds one: it drops
   them all at a restart and at every change. Any other query gets
   status 503, and so does every operator call.
-- One instance only. The service checks that a key is bound in one
-  tenant, and that nothing in use is deleted, under a lock of its own
-  process. A second instance could bind a key in two tenants or delete
-  a tree while the first binds a group to it.
+- One instance only. The service checks that nothing in use is
+  deleted under a lock of its own process. A second instance could
+  delete a tree while the first binds a group to it.
 - It keeps no token and no list of tokens it has seen. A token works
   for every call until it expires.
 
@@ -413,8 +416,10 @@ node's query that it answered, and it never logs a token.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
        node, group, tree.
-   * - ``refused: the key is bound in another tenant``
-     - Another tenant holds the key. That tenant unbinds it first.
+   * - ``refused: the key did not enroll into the tenant``
+     - The key has not enrolled, or enrolled into another tenant. Check
+       ``shirudo.enrollments`` for its ``ak_name``; the caller got
+       status 404.
    * - ``malformed call``, ``malformed query``
      - Read ``why``: the body is not the message the call takes, or a
        name or a value is not in its form

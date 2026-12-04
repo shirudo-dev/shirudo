@@ -197,13 +197,14 @@ impl Service {
                 info!(tenant, operator, action, subject, "refused: in use");
                 Reply::plain(409, "in use")
             }
-            Failure::Held => {
-                // Which tenant holds the key is not the caller's to know.
+            Failure::NotEnrolled => {
+                // Whether the key enrolled, and where, is not the
+                // caller's to know: it is told what an unknown name is.
                 info!(
                     tenant,
-                    operator, action, subject, "refused: the key is bound in another tenant"
+                    operator, action, subject, "refused: the key did not enroll into the tenant"
                 );
-                Reply::plain(409, "bound in another tenant")
+                not_found()
             }
             // A put of the tree service replaces a tree.
             Failure::Elsewhere => {

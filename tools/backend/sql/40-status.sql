@@ -142,8 +142,9 @@ GROUP BY i.ak_name, i.key
 HAVING uniqExact(i.value) > 1;
 
 -- The tree each bound node is assigned, beside the tree its newest
--- record reports: one row per key bound in shirudo.node_groups, with its
--- tenant, its group and that group's tree. reported_at is null for a
+-- record reports: one row per key bound in shirudo.node_groups in the
+-- tenant it enrolled into, with its tenant, its group and that group's
+-- tree, as the tree service answers the node. reported_at is null for a
 -- node that has sent no record, and reported_tree_id for one that has
 -- sent none or follows no tree. Where reported_tree_id is not tree_id,
 -- the node does not follow the tree it is assigned.
@@ -163,6 +164,11 @@ FROM
     FROM shirudo.node_groups FINAL
     WHERE removed = 0
 ) AS n
+INNER JOIN
+(
+    SELECT ak_name, tenant
+    FROM shirudo.enrollments FINAL
+) AS e ON e.ak_name = n.ak_name AND e.tenant = n.tenant
 INNER JOIN
 (
     SELECT tenant, name, tree_id

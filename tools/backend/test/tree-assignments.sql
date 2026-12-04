@@ -5,8 +5,8 @@
 -- fleet-base, in a repository of their own. A newer put of a tree, a
 -- group or a node replaces the row, a row put again with removed set
 -- is gone, and a key has one row whichever tenant put it last.
--- shirudo.tree_assignments gives every bound node the tree of its group
--- in its own tenant, beside the tree its newest record reports: the one
+-- shirudo.tree_assignments gives every node bound in the tenant it
+-- enrolled into the tree of its group in that tenant, beside the tree its newest record reports: the one
 -- assigned, another one, none, or no record at all. The change log
 -- keeps every row, in the order of the changes.
 
@@ -37,7 +37,8 @@ INSERT INTO shirudo.node_groups (ak_name, tenant, deploy_group, put_by, put_at) 
 ('000b04', 'acme', 'prod', 'alice', '2026-11-01 12:00:00.000'),
 ('000b05', 'acme', 'prod', 'alice', '2026-11-01 12:00:00.000'),
 ('000b06', 'umbrella', 'prod', 'bob', '2026-11-01 12:00:00.000'),
-('000b07', 'acme', 'prod', 'alice', '2026-11-01 12:00:00.000');
+('000b07', 'acme', 'prod', 'alice', '2026-11-01 12:00:00.000'),
+('000b08', 'acme', 'prod', 'alice', '2026-11-01 12:00:00.000');
 -- 000b02 moves to canary, 000b05 is unbound, and 000b07, unbound in
 -- acme, is bound in umbrella.
 INSERT INTO shirudo.node_groups (ak_name, tenant, deploy_group, put_by, put_at) VALUES
@@ -47,6 +48,18 @@ INSERT INTO shirudo.node_groups (ak_name, tenant, deploy_group, removed, put_by,
 ('000b07', 'acme', 'prod', 1, 'carol', '2026-11-02 12:00:00.000');
 INSERT INTO shirudo.node_groups (ak_name, tenant, deploy_group, put_by, put_at) VALUES
 ('000b07', 'umbrella', 'prod', 'bob', '2026-11-03 12:00:00.000');
+
+-- 000b07 enrolled into umbrella and 000b08, which acme bound, too, so
+-- 000b08 is assigned nothing.
+INSERT INTO shirudo.enrollments (ak_name, ek_name, node_id, source, tenant) VALUES
+('000b01', '', 'n01', 'test', 'acme'),
+('000b02', '', 'n02', 'test', 'acme'),
+('000b03', '', 'n03', 'test', 'acme'),
+('000b04', '', 'n04', 'test', 'acme'),
+('000b05', '', 'n05', 'test', 'acme'),
+('000b06', '', 'n06', 'test', 'umbrella'),
+('000b07', '', 'n07', 'test', 'umbrella'),
+('000b08', '', 'n08', 'test', 'umbrella');
 
 -- The newest record of 000b01 names its tree, that of 000b02 the tree
 -- it had before, that of 000b03 none; 000b04 has sent nothing. 000b09

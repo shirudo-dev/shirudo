@@ -24,8 +24,10 @@ missing
 a group on a tree of another tenant: status 0
 put
 its group: status 0
-held
-a key another tenant holds: status 0
+not enrolled
+a key of another tenant: status 0
+not enrolled
+a key that enrolled nowhere: status 0
 missing
 unbinding it: status 0
 put
@@ -48,12 +50,11 @@ deleted
 the holder lets go: status 0
 unassigned
 unbound: status 0
-put
+not enrolled
 the other tenant binds it: status 0
-assigned fleet-base oci://registry.example.com/umbrella/fleet-base stable
-its new assignment: status 0
+unassigned
+still unbound: status 0
 the nodes of acme now: status 0
-000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa prod
 000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb prod
 the nodes of umbrella now: status 0
 deleted
@@ -120,10 +121,9 @@ groups
 acme	prod	fleet-base	1	alice
 umbrella	prod	fleet-base	0	bob
 nodes
-aaaa	umbrella	prod	0	bob
+aaaa	acme	prod	1	alice
 bbbb	umbrella	prod	0	bob
 assignments
-aaaa	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-base
 bbbb	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-old
 changes
 acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"v1"}	1
@@ -134,7 +134,6 @@ umbrella	bob	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/umbrell
 umbrella	bob	group.put	prod	{"tree_id":"fleet-base"}	1
 umbrella	bob	node.put	bbbb	{"group":"prod"}	1
 acme	alice	node.delete	aaaa		1
-umbrella	bob	node.put	aaaa	{"group":"prod"}	1
 acme	alice	group.delete	prod		1
 acme	alice	tree.delete	fleet-base		1
 acme	alice	tree.put	fleet-edge	{"endpoint":"oci://registry.example.com/acme/trees/fleet-edge","reference":"stable"}	1

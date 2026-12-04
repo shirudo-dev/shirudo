@@ -61,7 +61,8 @@ Views, functions and jobs
    Stores the trees, deployment groups and node bindings operators put
    through its API in trees, deploy_groups and node_groups, each change
    first in tree_changes, and answers a node's query for its tree from
-   the three. One change at a time: a key is bound in one tenant, and a
+   the three, reading enrollments for the tenant of a key. One change
+   at a time: a key is bound only in the tenant it enrolled into, and a
    tree or group in use is not deleted.
 
 shirudo.nodes
@@ -483,7 +484,8 @@ shirudo.node_groups
 
    - Read with FINAL and ``removed = 0``, as trees.
    - The key alone orders the table, so a key has one row across all
-     tenants: it is bound in one tenant at a time.
+     tenants. The tree service puts it only in the tenant enrollments
+     gives the key, and a row in another tenant assigns no tree.
    - A group is not deleted while a node is in it.
    - The row may come before the node's first record.
 
