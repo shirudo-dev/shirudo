@@ -30,3 +30,8 @@ instruction whose offset the loader adjusts.
 
 `shirudo build` selects BPF v4 and disables jump tables for Rust, so
 the whole v4 instruction set is there.
+
+For a standalone Rust crate, set `source = "guard.bpf.rs"` in an
+`[[upatches]]` table. Pass `--rust-sysroot` to
+`shirudo bpm build` as for `shirudo build`. The package members are
+`upatches/guard.upatch` and `upatches/guard.unload.upatch` by default.

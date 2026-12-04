@@ -94,6 +94,8 @@ struct bpm_build_spec {
 	char stage[PATH_MAX];
 	__u8 *build_file;
 	size_t build_file_len;
+	char *rustc_version;
+	char *llc_version;
 	struct bpm_build_file files[BPM_BUILD_MAX_ENTRIES];
 	size_t n_files;
 	struct bpm_build_upatch upatches[BPM_BUILD_MAX_ENTRIES];

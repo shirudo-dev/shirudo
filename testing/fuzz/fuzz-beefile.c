@@ -42,6 +42,17 @@ int build_compile(const char *source, const char *output,
 	return -ENOSYS;
 }
 
+int build_find_rust(struct build_rust_toolchain *toolchain, const char *sysroot)
+{
+	return -ENOSYS;
+}
+
+int build_compile_rust(const char *source, const char *output,
+		       const struct build_rust_toolchain *toolchain)
+{
+	return -ENOSYS;
+}
+
 const char *build_locate_vmlinux(const char *override)
 {
 	return NULL;

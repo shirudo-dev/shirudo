@@ -311,6 +311,9 @@ signed config image.
        with a supplied sysroot, or ``TEST_BPF_RELEASE_SYSROOT=1`` to test
        the installed release. CI checks the release checksum and rejects
        missing or mismatched compiler metadata in the installed copy.
+       Mixed Beefiles exercise signed load and unload pairs, Rust
+       toolchain metadata, and the ``--vmlinux`` checks for Rust-only and
+       prebuilt-only packages.
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports.

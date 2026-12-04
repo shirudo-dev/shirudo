@@ -184,6 +184,125 @@ test_expect_success 'an explicit Rust sysroot refuses another compiler commit' '
 	rm "$work/test sysroot/rustc-vV.txt"
 '
 
+repo=$(cd .. && pwd)
+mkdir -p "$work/pkg/src"
+ln -s "$repo/vendor" "$work/pkg/vendor"
+ln -s "$repo/bpf" "$work/pkg/bpf"
+touch "$work/pkg/src/guard.bpf.rs"
+cp fixtures/basic.bpf.c "$work/pkg/basic.bpf.c"
+"$llc" -march=bpfel -mcpu=v4 -filetype=obj "$work/fixture.bc" -o "$work/pkg/other.bpf.o"
+cat >"$work/pkg/Beefile" <<'TOML'
+[package]
+name = "rust-test"
+description = "Mixed-source package"
+license = "BSD-2-Clause"
+
+[[upatches]]
+source = "src/guard.bpf.rs"
+
+[[upatches]]
+source = "other.bpf.o"
+
+[[upatches]]
+source = "basic.bpf.c"
+TOML
+
+build_package() (
+	cd "$work" && "$repo/shirudo" bpm build pkg --keys-dir keys "$@"
+)
+
+check_members() {
+	member="rust-test-1.0.0/upatches/$1"
+	tar -xOf "$work/rust-test-1.0.0.bee" "$member.upatch" >"$work/load" &&
+	tar -xOf "$work/rust-test-1.0.0.bee" "$member.unload.upatch" >"$work/unload" &&
+	info "$work/load" "$1" &&
+	"$S" upatch info --json "$work/unload" >"$work/directive" &&
+	python3 - "$work/info" "$work/directive" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as load, open(sys.argv[2]) as unload:
+    assert json.load(load)["payload_sha256"] == json.load(unload)["unload_payload_sha256"]
+PYTHON
+}
+
+check_rust_metadata() {
+	tar -xOf "$work/rust-test-1.0.0.bee" \
+		rust-test-1.0.0/build-environment.json >"$work/environment" &&
+	"$llc" --version >"$work/llc-version" &&
+	python3 - "$work/environment" "$work/llc-version" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as metadata, open(sys.argv[2]) as llc:
+    toolchain = json.load(metadata)["rust_toolchain"]
+    assert toolchain["rustc_version"] == "commit-hash: stub\nLLVM version: 23.0.0\n"
+    assert toolchain["llc_version"] == llc.read()
+PYTHON
+}
+
+test_expect_success 'a Beefile packages Rust, C and object sources and their unloads' '
+	RUSTUP_HOME="$test_rustup" build_package --version 1.0.0 --rust-sysroot "test sysroot" &&
+	grep -Fqx -- "$work/test sysroot" "$RUSTC_TEST_ARGS" &&
+	check_members guard &&
+	check_members other &&
+	check_members basic &&
+	check_rust_metadata
+'
+
+test_expect_success 'bpm build diagnoses a missing Rust sysroot' '
+	! RUSTUP_HOME="$test_rustup" build_package --version 2.0.0 \
+		--rust-sysroot missing-dir >"$work/error" 2>&1 &&
+	grep -Fq -- "--rust-sysroot missing-dir:" "$work/error" &&
+	test ! -e "$work/rust-test-2.0.0.bee"
+'
+
+expect_package_usage() {
+	build_package "$@" && return 1
+	[ "$?" -eq 2 ]
+}
+
+test_expect_success 'a Rust-only Beefile accepts an existing --vmlinux and prints a note' '
+	sed "9,13d" "$work/pkg/Beefile" >"$work/pkg/OnlyRust" &&
+	RUSTUP_HOME="$test_rustup" build_package --version 1.2.0 --file pkg/OnlyRust \
+		--vmlinux "$repo/vendor/linux/vmlinux.h" 2>"$work/error" &&
+	grep -Fxq "bpm build: note: Rust members do not use --vmlinux yet" "$work/error" &&
+	test -s "$work/rust-test-1.2.0.bee"
+'
+
+test_expect_success 'a Rust-only Beefile refuses an unresolvable --vmlinux' '
+	! RUSTUP_HOME="$test_rustup" build_package --version 1.3.0 --file pkg/OnlyRust \
+		--vmlinux missing-header >"$work/error" 2>&1 &&
+	grep -Fq "bpm build: cannot resolve vmlinux.h missing-header:" "$work/error" &&
+	test ! -e "$work/rust-test-1.3.0.bee"
+'
+
+test_expect_success 'a prebuilt-only Beefile accepts an existing --vmlinux and prints a note' '
+	sed "6,8d;12,13d" "$work/pkg/Beefile" >"$work/pkg/OnlyObject" &&
+	build_package --version 1.4.0 --file pkg/OnlyObject \
+		--vmlinux "$repo/vendor/linux/vmlinux.h" 2>"$work/error" &&
+	grep -Fxq "bpm build: note: no member uses --vmlinux" "$work/error" &&
+	test -s "$work/rust-test-1.4.0.bee"
+'
+
+test_expect_success 'a prebuilt-only Beefile refuses an unresolvable --vmlinux' '
+	! build_package --version 1.5.0 --file pkg/OnlyObject \
+		--vmlinux missing-header >"$work/error" 2>&1 &&
+	grep -Fq "bpm build: cannot resolve vmlinux.h missing-header:" "$work/error" &&
+	test ! -e "$work/rust-test-1.5.0.bee"
+'
+
+test_expect_success 'a prebuilt-only Beefile refuses --rust-sysroot' '
+	expect_package_usage --version 2.0.0 --file pkg/OnlyObject \
+		--rust-sysroot missing-dir >"$work/error" 2>&1 &&
+	grep -Fq -- "--rust-sysroot requires a .bpf.rs input" "$work/error" &&
+	test ! -e "$work/rust-test-2.0.0.bee"
+'
+
+test_expect_success 'a failing Rust compiler prevents package creation' '
+	! RUSTUP_HOME="$test_rustup" RUSTC_TEST_EXIT=17 build_package --version 2.0.0 >"$work/error" 2>&1 &&
+	grep -Fq -- "$rustc exited with status 17" "$work/error" &&
+	test ! -e "$work/rust-test-2.0.0.bee"
+'
+
 with_test_sysroot() {
 	if [ -n "${TEST_BPF_RELEASE_SYSROOT:-}" ]; then
 		"$@"

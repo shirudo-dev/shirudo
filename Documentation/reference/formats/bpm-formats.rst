@@ -199,6 +199,9 @@ build-environment.json
      - ``uname`` system name and machine of the build host.
    * - ``bpm_version``
      - shirudo version of the builder.
+   * - ``rust_toolchain.rustc_version``, ``rust_toolchain.llc_version``
+     - The output of ``rustc -vV`` and ``llc --version`` when the package
+       was built from Rust source.
    * - ``shirudo.path``, ``shirudo.version``
      - Path and version of the building binary.
    * - ``shirudo.spki_sha256_fingerprint``

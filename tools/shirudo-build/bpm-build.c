@@ -427,6 +427,8 @@ static int build_default_targets(struct bpm_build_upatch *u)
 	} else if (strlen(base) > 6 &&
 		   !strcmp(base + strlen(base) - 6, ".bpf.o")) {
 		base[strlen(base) - 6] = '\0';
+	} else if (name_has_suffix(base, strlen(base), ".bpf.rs")) {
+		base[strlen(base) - 7] = '\0';
 	} else {
 		slash = strrchr(base, '.');
 		if (slash)
@@ -826,6 +828,8 @@ void bpm_build_spec_free(struct bpm_build_spec *spec)
 		      BPM_BUILD_MAX_POLICIES *
 		      sizeof(*spec->upatches[i].policies));
 	}
+	xstrfree(spec->rustc_version);
+	xstrfree(spec->llc_version);
 	xfree(spec->build_file, spec->build_file_len + 1);
 	xfree(spec, sizeof(*spec));
 }
@@ -1441,13 +1445,18 @@ static int build_policy_labels(const struct bpm_build_upatch *u,
 	return 0;
 }
 
+struct build_compilers {
+	const char *vmlinux;
+	struct build_rust_toolchain rust;
+};
+
 static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
-			  const char *cert, const char *vmlinux_override,
+			  const char *cert, const struct build_compilers *compilers,
 			  const struct bpm_build_input_override *overrides,
 			  size_t n_overrides, struct uprobe_source *usrc,
 			  bool update)
 {
-	const char *vmlinux_h = vmlinux_override;
+	const char *vmlinux_h = compilers->vmlinux ?: build_locate_vmlinux(NULL);
 
 	for (size_t i = 0; i < spec->n_upatches; i++) {
 		char source[PATH_MAX], load[PATH_MAX], unload[PATH_MAX];
@@ -1456,6 +1465,7 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 		struct bpm_build_upatch *u = &spec->upatches[i];
 		const char *bpf_o = source, *src_path = NULL;
 		__u32 nr_labels = 0;
+		bool rust_source;
 		int ret;
 
 		if (build_resolve_source(spec, u->source, source, sizeof(source),
@@ -1476,19 +1486,21 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 				return ret;
 			continue;
 		}
-		if (name_has_suffix(source, strlen(source), ".bpf.c")) {
-			if (!vmlinux_h) {
-				vmlinux_h = build_locate_vmlinux(NULL);
+		rust_source = name_has_suffix(source, strlen(source), ".bpf.rs");
+		if (rust_source || name_has_suffix(source, strlen(source), ".bpf.c")) {
+			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
+				return -ENAMETOOLONG;
+			if (rust_source) {
+				ret = build_compile_rust(source, object, &compilers->rust);
+			} else {
 				if (!vmlinux_h) {
 					pr_err("bpm build: vmlinux.h not found (tried "
 					       "./vmlinux.h, ./vendor/linux/vmlinux.h, %s)",
 					       VMLINUX_PATH);
 					return -ENOENT;
 				}
+				ret = build_compile(source, object, vmlinux_h, NULL);
 			}
-			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
-				return -ENAMETOOLONG;
-			ret = build_compile(source, object, vmlinux_h, NULL);
 			if (ret) {
 				pr_err("bpm build: %s does not compile", u->source);
 				/* -EINVAL: said, which the caller then leaves. */
@@ -1497,7 +1509,7 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			bpf_o = object;
 			src_path = source;
 		} else if (!name_has_suffix(source, strlen(source), ".o")) {
-			pr_err("bpm build: %s is neither .bpf.c nor .bpf.o", u->source);
+			pr_err("bpm build: %s must end in .bpf.c, .bpf.rs or .o", u->source);
 			return -EINVAL;
 		}
 		if (build_upatch_name(source, name, sizeof(name)))
@@ -1568,6 +1580,12 @@ static int build_environment(const struct bpm_build_spec *spec,
 	json_kv_string(&e, "version", shirudo_version);
 	json_kv_string(&e, "spki_sha256_fingerprint", fingerprint);
 	json_obj_close(&e);
+	if (spec->rustc_version) {
+		json_obj_open_key(&e, "rust_toolchain");
+		json_kv_string(&e, "rustc_version", spec->rustc_version);
+		json_kv_string(&e, "llc_version", spec->llc_version);
+		json_obj_close(&e);
+	}
 	json_arr_open(&e, "upatches");
 	for (size_t i = 0; i < spec->n_upatches; i++) {
 		const struct bpm_build_upatch *u = &spec->upatches[i];
@@ -1804,6 +1822,7 @@ enum bpm_build_opt {
 	BPM_BUILD_VERSION,
 	BPM_BUILD_KEYS_DIR,
 	BPM_BUILD_VMLINUX,
+	BPM_BUILD_RUST_SYSROOT,
 	BPM_BUILD_RODATA_INPUT,
 	BPM_BUILD_SYSROOT,
 	BPM_BUILD_UPROBE_FILE,
@@ -1817,7 +1836,9 @@ static const struct opt_spec bpm_build_opts[] = {
 	[BPM_BUILD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
 		"read signing_key.pem and cert.der from <dir>" },
 	[BPM_BUILD_VMLINUX] = { "--vmlinux", 0, 0, "<vmlinux.h>",
-		"compile against it" },
+		"kernel header for C sources, or a checked path when the package has no C source" },
+	[BPM_BUILD_RUST_SYSROOT] = { "--rust-sysroot", 0, 0, "<dir>",
+		"Rust sysroot containing core for bpfel-unknown-none" },
 	[BPM_BUILD_RODATA_INPUT] = { "--rodata-input", 0, OPT_REPEAT,
 		"<name>=<path>", "a file for a .rodata input (repeatable)" },
 	[BPM_BUILD_SYSROOT] = { "--sysroot", 0, 0, "<dir>",
@@ -1837,6 +1858,7 @@ static const struct help bpm_build_help = {
 		      "[--file <file.bee>]\n"
 		      "                         [--keys-dir <dir>] "
 		      "[--vmlinux <vmlinux.h>]\n"
+		      "                         [--rust-sysroot <dir>]\n"
 		      "                         [--rodata-input <name>=<path>]...\n"
 		      "                         [--sysroot <dir>] "
 		      "[--uprobe-file <path>=<file>]...",
@@ -1903,6 +1925,56 @@ static const struct help config_update_help = {
 		      "--keys-dir <keys-dir>",
 };
 
+static int build_select_compilers(struct bpm_build_spec *spec,
+				  struct build_compilers *compilers,
+				  struct opt_parser *opts,
+				  const char *vmlinux, char vmlinux_abs[PATH_MAX],
+				  const char *rust_sysroot)
+{
+	bool has_c = false, has_rust = false;
+	int ret;
+
+	for (size_t i = 0; i < spec->n_upatches; i++) {
+		const struct bpm_build_upatch *u = &spec->upatches[i];
+		char source[PATH_MAX];
+
+		if (!strcmp(u->type, "java"))
+			continue;
+		ret = build_resolve_source(spec, u->source, source, sizeof(source),
+					   &(struct stat){});
+		if (ret)
+			return ret;
+		has_c |= name_has_suffix(source, strlen(source), ".bpf.c");
+		has_rust |= name_has_suffix(source, strlen(source), ".bpf.rs");
+	}
+	if (rust_sysroot && !has_rust) {
+		opt_usage(opts, "--rust-sysroot requires a .bpf.rs input");
+		return EXIT_USAGE;
+	}
+	if (vmlinux && !realpath(vmlinux, vmlinux_abs)) {
+		ret = -errno;
+		pr_err("bpm build: cannot resolve vmlinux.h %s: %s", vmlinux,
+		       strerror(-ret));
+		return ret;
+	}
+	if (vmlinux && !has_c) {
+		if (has_rust)
+			pr_info("bpm build: note: Rust members do not use --vmlinux yet");
+		else
+			pr_info("bpm build: note: no member uses --vmlinux");
+	}
+	if (has_c && vmlinux)
+		compilers->vmlinux = vmlinux_abs;
+	else if (has_c)
+		compilers->vmlinux = build_vmlinux_from_cwd(vmlinux_abs, PATH_MAX);
+	if (!has_rust)
+		return 0;
+	ret = build_find_rust(&compilers->rust, rust_sysroot);
+	spec->rustc_version = compilers->rust.rustc_version;
+	spec->llc_version = compilers->rust.llc_version;
+	return ret;
+}
+
 static int __build_bpm_build(int argc, const char **argv,
 			     struct bpm_build_input_override *overrides,
 			     struct uprobe_source *usrc)
@@ -1910,7 +1982,8 @@ static int __build_bpm_build(int argc, const char **argv,
 	const char *context = ".", *file_arg = NULL, *version = NULL;
 	const char *keys_arg = NULL, *vmlinux_arg = NULL;
 	size_t n_overrides = 0;
-	const char *vmlinux_override = NULL;
+	struct build_compilers compilers = {};
+	const char *rust_sysroot = NULL;
 	char build_file[PATH_MAX], resolved_file[PATH_MAX];
 	char keys_dir[PATH_MAX], vmlinux_abs[PATH_MAX];
 	char keys_abs[PATH_MAX], pkey[PATH_MAX], cert_path[PATH_MAX];
@@ -1938,6 +2011,9 @@ static int __build_bpm_build(int argc, const char **argv,
 			break;
 		case BPM_BUILD_VMLINUX:
 			vmlinux_arg = p.value;
+			break;
+		case BPM_BUILD_RUST_SYSROOT:
+			rust_sysroot = p.value;
 			break;
 		case BPM_BUILD_RODATA_INPUT:
 			ret = parse_rodata_input(p.value, overrides,
@@ -2004,16 +2080,6 @@ static int __build_bpm_build(int argc, const char **argv,
 		return ret;
 	if (build_check_keys(pkey, cert_path))
 		return -EACCES;
-	if (vmlinux_arg && !realpath(vmlinux_arg, vmlinux_abs)) {
-		pr_err("bpm build: cannot resolve vmlinux.h %s: %s",
-		       vmlinux_arg, strerror(errno));
-		return -errno;
-	}
-	if (vmlinux_arg)
-		vmlinux_override = vmlinux_abs;
-	else
-		vmlinux_override = build_vmlinux_from_cwd(vmlinux_abs,
-							  sizeof(vmlinux_abs));
 	if (!getcwd(out_dir, sizeof(out_dir)))
 		return -errno;
 	if (file_arg) {
@@ -2051,6 +2117,10 @@ static int __build_bpm_build(int argc, const char **argv,
 		pr_err("bpm build: %s is not a valid Beefile", resolved_file);
 		goto out;
 	}
+	ret = build_select_compilers(spec, &compilers, &p, vmlinux_arg,
+				     vmlinux_abs, rust_sysroot);
+	if (ret)
+		goto out;
 	ret = build_rodata_overrides_known(spec, overrides, n_overrides);
 	if (ret)
 		goto out;
@@ -2073,8 +2143,8 @@ static int __build_bpm_build(int argc, const char **argv,
 	ret = build_stage_open(spec);
 	if (ret)
 		goto out_cert;
-	ret = build_upatches(spec, pkey, cert_path, vmlinux_override,
-			     overrides, n_overrides, usrc, false);
+	ret = build_upatches(spec, pkey, cert_path, &compilers, overrides,
+			     n_overrides, usrc, false);
 	if (!ret)
 		ret = uprobe_source_check_used(usrc, "bpm build");
 	if (!ret)
