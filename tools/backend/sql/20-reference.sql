@@ -256,6 +256,7 @@ CREATE TABLE IF NOT EXISTS shirudo.enrollment_records
     ek_certificate String,
     node_id String,
     source String,
+    tenant String,
     subject String,
     account String,
     region String,

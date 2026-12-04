@@ -10,15 +10,18 @@ rebound
 another node: status 0
 rebound
 another endorsement key: status 0
+rebound
+another tenant: status 0
 repeat
 again after a rename: status 0
-usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source>
+usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
 no argument: status 2
 aaaa	edge-01	enrolled	2026-11-01 10:00:00.000
 bbbb	core-01	enrolled	\N
-aaaa	eeee	edge-01	inventory:dc1
-bbbb	ffff	edge-02	inventory:dc1
-aaaa	refused	rebound	tpm	ffff	edge-01	inventory:dc1	ffff			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
-aaaa	refused	rebound	tpm	eeee	edge-09	inventory:dc1	eeee			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
-aaaa	enrolled		tpm	eeee	edge-01	inventory:dc1	eeee	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1
-bbbb	enrolled		tpm	ffff	edge-02	inventory:dc1	ffff	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	eeee	edge-01	inventory:dc1	acme
+bbbb	ffff	edge-02	inventory:dc1	acme
+aaaa	refused	rebound	tpm	eeee	edge-01	inventory:dc1	other	eeee			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	refused	rebound	tpm	ffff	edge-01	inventory:dc1	acme	ffff			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	refused	rebound	tpm	eeee	edge-09	inventory:dc1	acme	eeee			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	enrolled		tpm	eeee	edge-01	inventory:dc1	acme	eeee	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1
+bbbb	enrolled		tpm	ffff	edge-02	inventory:dc1	acme	ffff	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1

@@ -45,6 +45,16 @@ from. A policy configures one or both.
        the issuers in ``tpm.ek_ca``.
      - The key's name is in the policy's ``inventory``.
 
+Every node also names the tenant it enrolls into, with the tenant's
+token from its config image (``tenant.token_file``,
+:doc:`/reference/configuration`). The token is a secret every node of
+the tenant holds, so it only chooses the tenant: the instance's account
+or the endorsement key has to be one the policy gives that tenant too.
+A token that leaks lets nobody enroll a machine of another tenant's, or
+one that is not yours at all. The service records the tenant with the
+binding, and a key enrolled in one tenant is refused in another as
+``rebound``.
+
 On ``tpm`` the two checks do different jobs. The inventory says the
 machine is yours. The certificate guards against an inventory entry
 recorded from a key that is in no TPM, by an installer on a compromised
@@ -88,7 +98,10 @@ Write the policy
             "node_id": "instance-id"},
     "tpm": {"source": "inventory:dc1",
             "ek_ca": "/etc/enroll/ek-ca.pem",
-            "inventory": {"000b5df9...": "rack3-node07"}}}
+            "inventory": {"000b5df9...": "rack3-node07"}},
+    "tenants": {"acme": {"tokens": ["4e5d0d1c..."],
+                         "aws_accounts": ["123456789012"],
+                         "eks": ["000b5df9..."]}}}
 
 The service refuses a policy file with a key it does not know or a key
 given twice.
@@ -138,11 +151,48 @@ given twice.
      - Endorsement key name to node ID, for each machine that is yours.
        Take the names from your records of the machines, never from a
        node's request.
+   * - ``tenants``
+     - The tenants nodes enroll into, 1 to 1024, by name: a lowercase
+       letter or digit and up to 62 of ``a-z``, ``0-9``, ``.``, ``_``
+       and ``-``.
+   * - ``tenants.<name>.tokens``
+     - The SHA-256 of each token a node of the tenant may send, 64
+       lowercase hex digits. Two while you replace a token.
+   * - ``tenants.<name>.aws_accounts``
+     - The accounts of ``aws.accounts`` whose instances are the
+       tenant's.
+   * - ``tenants.<name>.eks``
+     - The endorsement keys of ``tpm.inventory`` that are the tenant's.
+
+A tenant names at least one account or key. No token, account or key is
+given to two tenants.
 
 On ``aws``, whoever can launch an instance in the account under an
 allowed AMI and give it the required tags can enroll it. Restrict
 ``ec2:RunInstances`` and ``ec2:CreateTags`` to match, and set ``expect``
 where the AMI alone does not say what the node booted.
+
+Make a tenant token
+~~~~~~~~~~~~~~~~~~~
+
+Draw a token, put it in the tenant's config image and its digest in the
+policy:
+
+.. code-block:: console
+
+   $ openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' >config/etc/shirudo/tenant-token
+   $ chmod 0600 config/etc/shirudo/tenant-token
+   $ sha256sum <config/etc/shirudo/tenant-token
+   4e5d0d1c...  -
+
+and name the file in the image's ``etc/shirudo/shirudo.conf``:
+
+.. code-block:: none
+
+   tenant.token_file = /etc/shirudo/tenant-token
+
+The file holds the token and at most one newline after it. Anyone who
+reads the image reads the token.
 
 Give it a certificate
 ---------------------

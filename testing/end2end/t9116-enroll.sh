@@ -6,14 +6,15 @@
 # service" of the attest page does it. The enrollment service of
 # tools/backend/enroll-server runs on the host with the tpm provider,
 # the CA of the node's vTPM as its issuer bundle and the name the vTPM's
-# builder recorded for its endorsement key as its inventory. The node
-# activates config-enroll, which names the service and its authority.
-# While the service is down the node's unit retries without holding up
-# its start; the service refuses a key outside its inventory and a
-# certificate from another authority; then the unit enrolls the node,
-# the backend trusts its key, and the record the service kept verifies
-# again offline. An enrolled node asks the service no more, and --force
-# enrolls it again without a second record.
+# builder recorded for its endorsement key as its inventory, a key the
+# tenant acme owns. The node activates config-enroll, which names the
+# service, its authority and acme's token. While the service is down the
+# node's unit retries without holding up its start; the service refuses
+# a key outside its inventory, a key of a tenant whose token the node
+# lacks and a certificate from another authority; then the unit enrolls
+# the node into acme, the backend trusts its key, and the record the
+# service kept verifies again offline. An enrolled node asks the
+# service no more, and --force enrolls it again without a second record.
 #
 # end2end/host.sh runs it on the host last, against a fresh edge node of
 # its own, whose key no earlier test enrolled.
@@ -54,6 +55,10 @@ EK_CA=$NODES_DIR/node-edge/ek-ca.pem
 # The names come from the builder of the node's vTPM, never from the node.
 AK=$(node_builder_name edge ak)
 EK=$(node_builder_name edge ek)
+OTHER_EK=000b$(printf "%064d" 7)
+TOKEN_SHA256=$(cat "$FIXTURES/tenant-token.sha256" 2>/dev/null) &&
+	[ -n "$TOKEN_SHA256" ] ||
+	test_skip_all "the bundle holds no tenant token"
 W=$(mktemp -d)
 
 cleanup() {
@@ -63,15 +68,47 @@ cleanup() {
 trap cleanup EXIT
 
 # Write the service's policy: the inventory names the endorsement key $1
-# and certificates chain to the bundle $2. Every guest reaches the host
-# from one address, so the limit for one address is out of the way.
+# and certificates chain to the bundle $2. The key is the tenant $3's,
+# acme unless given, and the token the node holds is the tenant $4's,
+# acme unless given. Every guest reaches the host from one address, so
+# the limit for one address is out of the way.
 policy() {
 	cat >"$W/policy.json" <<EOF
 {"expect": {"allow_runtime_events": true, "require_initrd": true},
  "limits": {"per_ip_burst": 100, "per_ip_per_minute": 600, "commands": 4},
  "tpm": {"source": "inventory:end2end", "ek_ca": "$2",
-         "inventory": {"$1": "$NODE_ID"}}}
+         "inventory": {"$1": "$NODE_ID", "$OTHER_EK": "other-node"}},
+ "tenants": {"acme": {"tokens": ["$(tenant_digest acme "${4:-acme}")"],
+                      "eks": ["$(tenant_key acme "${3:-acme}" "$1")"]},
+             "other": {"tokens": ["$(tenant_digest other "${4:-acme}")"],
+                       "eks": ["$(tenant_key other "${3:-acme}" "$1")"]}}}
 EOF
+}
+
+# What the marker holds of the node's token: the digest the node
+# compares at its next start, so that another token enrolls it again.
+token_tag() {
+	python3 -c '
+import hashlib, sys
+token = open(sys.argv[1], "rb").read().strip()
+print(hashlib.sha256(b"shirudo-enroll-tenant\0" + token).hexdigest())' \
+		"$FIXTURES/tenant-token"
+}
+
+# The digest of the tenant $1's token: the node's when $1 is $2, which
+# holds the node's token, and one of no token otherwise.
+tenant_digest() {
+	if [ "$1" = "$2" ]; then
+		printf %s "$TOKEN_SHA256"
+	else
+		printf "%064d" "$(printf %s "$1" | wc -c)"
+	fi
+}
+
+# The endorsement key of the tenant $1: the node's, $3, when $1 is $2,
+# which owns it, and the other node's otherwise.
+tenant_key() {
+	if [ "$1" = "$2" ]; then printf %s "$3"; else printf %s "$OTHER_EK"; fi
 }
 
 server_start() {
@@ -108,6 +145,7 @@ test_expect_success 'the node activates the config that names the service' '
 	grep -qx "enroll.provider = tpm" "$W/config" &&
 	grep -qx "enroll.ca_file = /etc/shirudo/enroll-ca.pem" \
 		"$W/config" &&
+	grep -qx "tenant.token_file = /etc/shirudo/tenant-token" "$W/config" &&
 	on edge "$RUNTIME status" >"$W/status" &&
 	printf "%-22s %s\n" Enrollment: "not enrolled" >"$W/line" &&
 	grep -qxFf "$W/line" "$W/status" &&
@@ -136,6 +174,18 @@ test_expect_success 'an endorsement key outside the inventory is refused' '
 	server_stop
 '
 
+test_expect_success 'a key of a tenant whose token the node lacks is refused' '
+	policy "$EK" "$EK_CA" other acme &&
+	server_start &&
+	! on edge "$RUNTIME attest enroll" 2>"$W/tenant.err" &&
+	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
+		"$W/tenant.err" &&
+	grep -q "the endorsement key is not the token.s tenant.s" "$W/server.log" &&
+	! grep -qF "$(cat "$FIXTURES/tenant-token")" "$W/server.log" &&
+	on edge "test ! -e $MARKER" &&
+	server_stop
+'
+
 test_expect_success 'a certificate from another authority is refused' '
 	policy "$EK" "$FIXTURES/enroll-ca.pem" &&
 	server_start &&
@@ -154,7 +204,8 @@ test_expect_success 'the unit enrolls the node once the service knows it' '
 	on edge "timeout 20 systemctl start $UNIT" &&
 	node_until 120 "test -s $MARKER" &&
 	on edge "cat $MARKER" >"$W/marker" &&
-	printf "%s\n%s\n%s\n" "$AK" "$NODE_ID" "$URL" | diff -u - "$W/marker" &&
+	printf "%s\n%s\n%s\n%s\n" "$AK" "$NODE_ID" "$URL" "$(token_tag)" |
+		diff -u - "$W/marker" &&
 	node_until 30 "test \$(systemctl show -p SubState --value $UNIT) = exited" &&
 	test "$(on edge "systemctl is-active $UNIT")" = active &&
 	on edge "$RUNTIME status" >"$W/status" &&
@@ -174,11 +225,11 @@ test_expect_success 'the backend trusts the key under the name of the inventory'
 	test "$(challenges)" = 1 &&
 	test "$(ch "SELECT max(trust), argMinMerge(node_id) FROM shirudo.nodes
 		WHERE ak_name = '\''$AK'\'' GROUP BY ak_name")" = "enrolled	$NODE_ID" &&
-	test "$(ch "SELECT ek_name, node_id, source FROM shirudo.enrollments FINAL
-		WHERE ak_name = '\''$AK'\''")" = "$EK	$NODE_ID	inventory:end2end" &&
-	test "$(ch "SELECT verdict, provider, ek_name, node_id, subject, count()
+	test "$(ch "SELECT ek_name, node_id, source, tenant FROM shirudo.enrollments FINAL
+		WHERE ak_name = '\''$AK'\''")" = "$EK	$NODE_ID	inventory:end2end	acme" &&
+	test "$(ch "SELECT verdict, provider, ek_name, node_id, subject, tenant, count()
 		FROM shirudo.enrollment_records WHERE ak_name = '\''$AK'\''
-		GROUP BY ALL")" = "enrolled	tpm	$EK	$NODE_ID	$EK	1"
+		GROUP BY ALL")" = "enrolled	tpm	$EK	$NODE_ID	$EK	acme	1"
 '
 
 test_expect_success 'the record the service kept verifies again offline' '
@@ -220,7 +271,7 @@ test_expect_success 'attest enroll --force enrolls again and adds no record' '
 
 test_expect_success 'the service logged neither a credential nor a refusal it did not give' '
 	! grep -qF "$(cat "$W/credential")" "$W/server.log" &&
-	test "$(grep -c "refused by policy" "$W/server.log")" = 2
+	test "$(grep -c "refused by policy" "$W/server.log")" = 3
 '
 
 test_done

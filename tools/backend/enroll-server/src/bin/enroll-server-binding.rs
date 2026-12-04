@@ -6,7 +6,7 @@
 //! which runs it against a real ClickHouse. It is a test program and is
 //! not installed.
 //!
-//!   enroll-server-binding <ak_name> <ek_name> <node_id> <source>
+//!   enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
@@ -22,11 +22,11 @@ use zeroize::Zeroizing;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (Some(url), [ak_name, ek_name, node_id, source]) =
+    let (Some(url), [ak_name, ek_name, node_id, source, tenant]) =
         (std::env::var("CLICKHOUSE_URL").ok(), args.as_slice())
     else {
         eprintln!(
-            "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source>"
+            "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>"
         );
         return ExitCode::from(2);
     };
@@ -42,6 +42,7 @@ async fn main() -> ExitCode {
         ek_name: ek_name.clone(),
         node_id: node_id.clone(),
         source: source.clone(),
+        tenant: tenant.clone(),
     };
     // Fixed values stand in for what a verified answer would give, with
     // the characters a row has to carry through JSON unharmed.
@@ -51,6 +52,7 @@ async fn main() -> ExitCode {
         ek_name: ek_name.clone(),
         node_id: node_id.clone(),
         source: source.clone(),
+        tenant: tenant.clone(),
         subject: ek_name.clone(),
         boot_id: "0f0e0d0c-0b0a-0908-0706-050403020100".into(),
         report: "  OK    quote: \"signed\"\nverdict: ok\n".into(),

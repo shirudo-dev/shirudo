@@ -5,13 +5,16 @@
 //! is an unauthenticated claim, so both parsers refuse what they do not
 //! know: an unknown key, a key given twice, a value in another spelling.
 
+use std::fmt;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use zeroize::Zeroizing;
 
-use crate::policy::is_instance_id;
+use crate::policy::{is_instance_id, is_tenant_token};
 use crate::{hex, tpm};
 
 pub const REQUEST_SCHEMA: &str = "shirudo.enroll.request/1";
@@ -79,6 +82,7 @@ struct RawRequest {
     schema: String,
     provider: Provider,
     ak_name: String,
+    tenant_token: TenantToken,
     #[serde(default, deserialize_with = "present")]
     instance: Option<InstanceRef>,
     #[serde(default, deserialize_with = "present")]
@@ -94,9 +98,23 @@ pub enum Claim {
     Tpm { ek: EkClaim, ek_certificate: String },
 }
 
+/// The token of the tenant a node enrolls into. It is a secret every
+/// node of the tenant holds, so it is wiped when dropped and never
+/// formatted.
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct TenantToken(pub Zeroizing<String>);
+
+impl fmt::Debug for TenantToken {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("TenantToken(..)")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub ak_name: String,
+    pub tenant_token: TenantToken,
     pub claim: Claim,
 }
 
@@ -127,6 +145,9 @@ pub fn parse_request(body: &[u8]) -> Result<Request, String> {
     }
     if !tpm::is_name(&raw.ak_name) {
         return Err("ak_name is not 000b and 64 lowercase hex digits".into());
+    }
+    if !is_tenant_token(&raw.tenant_token.0) {
+        return Err("tenant_token is not 22 to 256 characters of a bearer token".into());
     }
     let claim = match (raw.provider, raw.instance, raw.ek, raw.ek_certificate) {
         (Provider::Aws, Some(instance), None, None) => {
@@ -161,6 +182,7 @@ pub fn parse_request(body: &[u8]) -> Result<Request, String> {
     };
     Ok(Request {
         ak_name: raw.ak_name,
+        tenant_token: raw.tenant_token,
         claim,
     })
 }
@@ -313,20 +335,22 @@ pub struct EnrollResult<'a> {
 mod tests {
     use super::*;
 
+    const TOKEN: &str = "c2hpcnVkby10ZW5hbnQtdG9rZW4";
+
     fn ak() -> String {
         format!("000b{}", "a".repeat(64))
     }
 
     fn aws(extra: &str) -> String {
         format!(
-            r#"{{"schema":"shirudo.enroll.request/1","provider":"aws","ak_name":"{}","instance":{{"id":"i-0123456789abcdef0"}}{extra}}}"#,
+            r#"{{"schema":"shirudo.enroll.request/1","provider":"aws","ak_name":"{}","tenant_token":"{TOKEN}","instance":{{"id":"i-0123456789abcdef0"}}{extra}}}"#,
             ak()
         )
     }
 
     fn tpm_with(kind: &str, public: &str, name: &str, cert: &str) -> String {
         format!(
-            r#"{{"schema":"shirudo.enroll.request/1","provider":"tpm","ak_name":"{}","ek":{{"type":"{kind}","public":"{public}","name":"{name}"}},"ek_certificate":"{cert}"}}"#,
+            r#"{{"schema":"shirudo.enroll.request/1","provider":"tpm","ak_name":"{}","tenant_token":"{TOKEN}","ek":{{"type":"{kind}","public":"{public}","name":"{name}"}},"ek_certificate":"{cert}"}}"#,
             ak()
         )
     }
@@ -339,6 +363,8 @@ mod tests {
     fn an_aws_request_parses() {
         let request = parse_request(aws("").as_bytes()).unwrap();
         assert_eq!(request.ak_name, ak());
+        assert_eq!(*request.tenant_token.0, TOKEN);
+        assert!(!format!("{request:?}").contains(TOKEN));
         assert_eq!(request.provider(), Provider::Aws);
         assert_eq!(
             request.claim,
@@ -386,6 +412,16 @@ mod tests {
             good.replace("i-0123456789abcdef0", "i-123"),
             good.replace(r#""i-0123456789abcdef0""#, "7"),
             good.replace(r#""schema":"shirudo.enroll.request/1","#, ""),
+            good.replace(&format!(r#""tenant_token":"{TOKEN}","#), ""),
+            good.replace(&format!(r#""{TOKEN}""#), "null"),
+            good.replace(TOKEN, &TOKEN[..21]),
+            good.replace(TOKEN, &"A".repeat(257)),
+            good.replace(TOKEN, "c2hpcnVkby10ZW5hbnQtdG9r ZW4"),
+            good.replace(TOKEN, "c2hpcnVkby10ZW5hbnQtdG9r\\nZW4"),
+            good.replace(
+                &format!(r#""tenant_token":"{TOKEN}","#),
+                &format!(r#""tenant_token":"{TOKEN}","tenant_token":"{TOKEN}","#),
+            ),
             format!("{good}{good}"),
             format!("[{good}]"),
             String::new(),

@@ -412,9 +412,13 @@ has such a service (:doc:`/operate/backend/enroll-server`).
       enroll.url = https://enroll.example:8443
       enroll.provider = tpm
       enroll.ca_file = /etc/shirudo/enroll-ca.pem
+      tenant.token_file = /etc/shirudo/tenant-token
 
    ``enroll.provider`` is ``aws`` on an EC2 instance with a NitroTPM and
    ``tpm`` on a machine whose TPM holds an endorsement certificate.
+   ``etc/shirudo/tenant-token`` holds the token of the tenant the node
+   enrolls into (:doc:`/operate/backend/enroll-server`, "Make a tenant
+   token").
    Build, sign and activate the image
    (:doc:`/operate/run/deliver-packages`).
 
@@ -440,8 +444,9 @@ has such a service (:doc:`/operate/backend/enroll-server`).
    and in the backend, where the node reads ``enrolled`` in place of
    ``untrusted``.
 
-The target enrolls once for its attestation key and service, and later
-boots find ``/var/lib/shirudo/enrolled`` and send nothing. What the
+The target enrolls once for its attestation key, service and tenant
+token, and later boots find ``/var/lib/shirudo/enrolled`` and send
+nothing. What the
 target reports about its enrollment is what the service told it. The
 evidence that the key is in a TPM of yours is the service's row in
 ``shirudo.enrollment_records``, which you can verify again offline.

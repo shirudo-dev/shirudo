@@ -40,6 +40,8 @@ pub struct Session {
     pub ek_name: String,
     pub node_id: String,
     pub source: String,
+    /// The tenant the node enrolls into.
+    pub tenant: String,
     pub nonce: String,
     pub credential: Zeroizing<String>,
     /// Seconds since the epoch.
@@ -57,6 +59,7 @@ impl fmt::Debug for Session {
             .field("ek_name", &self.ek_name)
             .field("node_id", &self.node_id)
             .field("source", &self.source)
+            .field("tenant", &self.tenant)
             .field("nonce", &self.nonce)
             .field("expires", &self.expires)
             .finish_non_exhaustive()
@@ -152,6 +155,7 @@ impl TokenKey {
         put_text(&mut plain, "region", &session.region)?;
         put_text(&mut plain, "node_id", &session.node_id)?;
         put_text(&mut plain, "source", &session.source)?;
+        put_text(&mut plain, "tenant", &session.tenant)?;
 
         let sealed_len = NONCE_LEN + plain.len() + TAG_LEN;
         if sealed_len.div_ceil(3) * 4 > SESSION_MAX {
@@ -224,6 +228,7 @@ impl TokenKey {
         let region = r.text()?;
         let node_id = r.text()?;
         let source = r.text()?;
+        let tenant = r.text()?;
         if !r.0.is_empty() {
             return Err(TokenError::Unreadable);
         }
@@ -235,6 +240,7 @@ impl TokenKey {
             ek_name,
             node_id,
             source,
+            tenant,
             nonce,
             credential,
             expires,
@@ -256,6 +262,7 @@ mod tests {
             ek_name: format!("000b{}", "e".repeat(64)),
             node_id: "i-0123456789abcdef0".into(),
             source: "aws:123456789012".into(),
+            tenant: "acme".into(),
             nonce: "11".repeat(32),
             credential: Zeroizing::new("c7".repeat(32)),
             expires: 1000,
@@ -353,6 +360,7 @@ mod tests {
             region: "r".repeat(32),
             node_id: "n".repeat(NODE_ID_MAX),
             source: "s".repeat(SOURCE_MAX),
+            tenant: "t".repeat(crate::tree::names::NAME_MAX),
             ..session()
         };
         let token = key.seal(&longest).unwrap();

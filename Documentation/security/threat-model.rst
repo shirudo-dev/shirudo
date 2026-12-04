@@ -2179,6 +2179,14 @@ R26 An enrollment service is trusted with enrollment
    key, and whoever can launch an instance in the account under an
    allowed AMI with the required tags can enroll it.
 
+   A node names its tenant with the tenant's token, which every target
+   of the tenant holds in its config image, so whoever reads one image
+   holds it. The token only chooses: the service enrolls a key into a
+   tenant only when the instance's account or the endorsement key is
+   one the policy gives that tenant, so a token that leaks enrolls no
+   machine of another tenant's. A key stays in the tenant it enrolled
+   into; the service refuses it in another as ``rebound``.
+
    The service keeps no record of the challenges it issued. An answer
    can be sent again until its session token expires and is then
    verified again to the same binding. The token key lives in the

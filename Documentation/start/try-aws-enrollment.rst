@@ -68,20 +68,26 @@ Steps
                "regions": ["eu-central-1"],
                "image_ids": ["ami-0123456789abcdef0"],
                "require_tags": {"shirudo:enroll": "yes"},
-               "node_id": "instance-id"}}
+               "node_id": "instance-id"},
+       "tenants": {"trial": {"tokens": ["<token digest>"],
+                             "aws_accounts": ["123456789012"]}}}
 
-   ``image_ids`` holds the AMI you built. Start the service
-   (:doc:`/operate/backend/enroll-server`, "Run it").
+   ``image_ids`` holds the AMI you built. Draw the token of the tenant
+   ``trial`` and put its digest in place of ``<token digest>``
+   (:doc:`/operate/backend/enroll-server`, "Make a tenant token"). Start
+   the service (:doc:`/operate/backend/enroll-server`, "Run it").
 
 4. Build a config image whose ``etc/shirudo/shirudo.conf`` names the
    service, with the authority's certificate beside it as
-   ``etc/shirudo/enroll-ca.pem``:
+   ``etc/shirudo/enroll-ca.pem`` and the token as
+   ``etc/shirudo/tenant-token``:
 
    .. code-block:: none
 
       enroll.url = https://<service>:8443
       enroll.provider = aws
       enroll.ca_file = /etc/shirudo/enroll-ca.pem
+      tenant.token_file = /etc/shirudo/tenant-token
 
    Sign it with your config key (:doc:`/operate/run/deliver-packages`,
    "Change the signed config").

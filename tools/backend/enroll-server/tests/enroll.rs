@@ -150,7 +150,7 @@ async fn enrolled_case(p: P) {
     };
     assert_eq!(
         h.clickhouse.of_kind("binding")[0].row(),
-        json!({"ak_name": h.node.ak_name, "ek_name": h.node.ek_name, "node_id": p.node_id(), "source": source})
+        json!({"ak_name": h.node.ak_name, "ek_name": h.node.ek_name, "node_id": p.node_id(), "source": source, "tenant": TENANT})
     );
 
     // A new binding's record is whole: the check can be repeated
@@ -167,7 +167,7 @@ async fn enrolled_case(p: P) {
             "verdict": "enrolled", "reason": "", "provider": if p == P::Aws { "aws" } else { "tpm" },
             "ak_name": h.node.ak_name, "ek_name": h.node.ek_name, "ek_public": h.node.ek_public,
             "ek_certificate": h.node.ek_certificate, "node_id": p.node_id(), "source": source,
-            "subject": subject, "account": account, "region": region, "image_id": image,
+            "tenant": TENANT, "subject": subject, "account": account, "region": region, "image_id": image,
             "boot_id": "0f0e0d0c-0b0a-0908-0706-050403020100", "nonce": c.nonce, "credential": c.credential,
             "report": "  OK    nonce: the one requested\n  OK    attestation key: the pinned key\n  OK    endorsement key: the pinned key\n  OK    credential: the one the challenge carried\nverdict: ok\n",
             "answer": evidence, "answer_sha256": "",
@@ -407,7 +407,7 @@ async fn rebound_case(p: P) {
     let h = Harness::start().await;
     // The key is bound to another node already.
     h.clickhouse
-        .bind(&h.node.ak_name, &h.node.ek_name, "edge-09");
+        .bind(&h.node.ak_name, &h.node.ek_name, "edge-09", TENANT);
     let c = challenge(&h, p).await;
     let evidence = h.node.evidence(&c.nonce, &c.credential);
     let reply = answer(&h, &c.session, &evidence).await;
@@ -423,7 +423,19 @@ async fn rebound_case(p: P) {
 
     // Bound under another endorsement key is a rebinding too.
     h.clickhouse
-        .bind(&h.node.ak_name, &Node::new(9).ek_name, p.node_id());
+        .bind(&h.node.ak_name, &Node::new(9).ek_name, p.node_id(), TENANT);
+    assert_refused(
+        &answer(&h, &c.session, &evidence).await,
+        409,
+        "rebound",
+        &h.node.ak_name,
+        p.node_id(),
+    );
+
+    // So is the same key and node in another tenant: a key does not
+    // move between tenants by enrolling again.
+    h.clickhouse
+        .bind(&h.node.ak_name, &h.node.ek_name, p.node_id(), "other");
     assert_refused(
         &answer(&h, &c.session, &evidence).await,
         409,
@@ -741,6 +753,23 @@ async fn shutdown_case(p: P) {
     assert!(h.connect(h.hybrid()).await.is_err());
 }
 both!(stops_on_request, shutdown_case);
+
+/// A token no tenant has, and the token of a tenant the node is not
+/// in, are refused alike, before any command runs.
+async fn tenant_token_case(p: P) {
+    let h = Harness::start().await;
+    for token in [OTHER_TOKEN, "bm8tdGVuYW50LWhhcy10aGlzLXRva2Vu"] {
+        let request = p.request(&h.node).replace(TOKEN, token);
+        let reply = h.post("/v1/enroll", request).await;
+        assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+    }
+    assert_eq!(h.service.commands_run(), 0);
+    let log = log_text();
+    assert!(!log.contains(TOKEN) && !log.contains(OTHER_TOKEN));
+    // The node's own token still enrolls it.
+    challenge(&h, p).await;
+}
+both!(tenant_token, tenant_token_case);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_provider_the_policy_lacks_is_refused() {

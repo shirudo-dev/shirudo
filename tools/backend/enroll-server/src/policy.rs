@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The policy file: which instances and which endorsement keys may
-//! enroll, and under what name. It is strict JSON. A key the service
-//! does not know refuses the file, so a misspelled restriction is never
-//! read as no restriction.
+//! enroll, under what name and into which tenant. It is strict JSON. A
+//! key the service does not know refuses the file, so a misspelled
+//! restriction is never read as no restriction.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,6 +13,9 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
+use sha2::{Digest, Sha256};
+
+use crate::tree::names::is_name;
 use crate::{hex, tpm};
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
@@ -25,6 +28,9 @@ pub const SOURCE_MAX: usize = 128;
 
 /// As jobs/enroll-rows.py bounds a node ID, counted in bytes.
 pub const NODE_ID_MAX: usize = 255;
+
+/// As the upatch service bounds its tenants.
+pub const TENANTS_MAX: usize = 1024;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +48,10 @@ pub struct Policy {
     pub aws: Option<Aws>,
     #[serde(default)]
     pub tpm: Option<Tpm>,
+    /// The tenants a node may enroll into, by name. A node names its
+    /// tenant with the tenant's token.
+    #[serde(deserialize_with = "unique_map")]
+    pub tenants: BTreeMap<String, Tenant>,
 }
 
 fn default_ttl() -> u64 {
@@ -141,24 +151,43 @@ pub struct Tpm {
     pub inventory: BTreeMap<String, String>,
 }
 
+/// A tenant: the tokens its nodes present and the nodes it may enroll.
+/// A node is admitted into a tenant only when its token is one of the
+/// tenant's and its instance or endorsement key is too, so a token that
+/// leaks does not bring another tenant's machine in.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tenant {
+    /// The SHA-256 of each token, in lowercase hex. Two while a token
+    /// is replaced.
+    pub tokens: Vec<String>,
+    /// The accounts of aws.accounts whose instances are this tenant's.
+    #[serde(default)]
+    pub aws_accounts: Vec<String>,
+    /// The endorsement keys of tpm.inventory that are this tenant's.
+    #[serde(default)]
+    pub eks: Vec<String>,
+}
+
 /// A JSON object read as a map, refusing a key given twice. serde's own
 /// map would keep the last one in silence.
-fn unique_map<'de, D>(d: D) -> Result<BTreeMap<String, String>, D::Error>
+fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
+    V: Deserialize<'de>,
 {
-    struct Unique(PhantomData<()>);
+    struct Unique<V>(PhantomData<V>);
 
-    impl<'de> Visitor<'de> for Unique {
-        type Value = BTreeMap<String, String>;
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
 
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("an object of strings")
+            f.write_str("an object")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut out = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry::<String, String>()? {
+            while let Some((key, value)) = map.next_entry::<String, V>()? {
                 if out.contains_key(&key) {
                     return Err(serde::de::Error::custom(format!(
                         "the key {key:?} is given twice"
@@ -407,8 +436,100 @@ impl Policy {
         if let Some(tpm) = &self.tpm {
             tpm.check()?;
         }
+        self.check_tenants()
+    }
+
+    fn check_tenants(&self) -> Result<(), String> {
+        if !(1..=TENANTS_MAX).contains(&self.tenants.len()) {
+            return Err(format!("tenants does not name 1 to {TENANTS_MAX} tenants"));
+        }
+        // Whose each token, account and key is: no two tenants share one.
+        let mut owner = BTreeMap::new();
+        for (name, tenant) in &self.tenants {
+            if !is_name(name) {
+                return Err(format!(
+                    "tenants: {name:?} is not a lowercase letter or digit and up to 62 of [a-z0-9._-]"
+                ));
+            }
+            if tenant.tokens.is_empty() {
+                return Err(format!("tenants.{name}.tokens is empty"));
+            }
+            for token in &tenant.tokens {
+                if !hex::is_hex_of(token, 32) {
+                    return Err(format!(
+                        "tenants.{name}.tokens: {token:?} is not 64 lowercase hex digits"
+                    ));
+                }
+                claim(&mut owner, "tokens", token, name)?;
+            }
+            if tenant.aws_accounts.is_empty() && tenant.eks.is_empty() {
+                return Err(format!("tenants.{name} names neither aws_accounts nor eks"));
+            }
+            for account in &tenant.aws_accounts {
+                if !self
+                    .aws
+                    .as_ref()
+                    .is_some_and(|aws| aws.accounts.contains(account))
+                {
+                    return Err(format!(
+                        "tenants.{name}.aws_accounts: {account:?} is not in aws.accounts"
+                    ));
+                }
+                claim(&mut owner, "aws_accounts", account, name)?;
+            }
+            for ek in &tenant.eks {
+                if self.tpm.as_ref().and_then(|tpm| tpm.node_of(ek)).is_none() {
+                    return Err(format!(
+                        "tenants.{name}.eks: {ek:?} is not in tpm.inventory"
+                    ));
+                }
+                claim(&mut owner, "eks", ek, name)?;
+            }
+        }
         Ok(())
     }
+
+    /// The tenant a token names, by its SHA-256.
+    pub fn tenant_of(&self, token: &str) -> Option<(&str, &Tenant)> {
+        let digest = token_sha256(token);
+        self.tenants
+            .iter()
+            .find(|(_, tenant)| tenant.tokens.contains(&digest))
+            .map(|(name, tenant)| (name.as_str(), tenant))
+    }
+}
+
+/// Records that `item` is `name`'s, refusing one another tenant has or
+/// one named twice.
+fn claim<'a>(
+    owner: &mut BTreeMap<&'a str, &'a str>,
+    what: &str,
+    item: &'a str,
+    name: &'a str,
+) -> Result<(), String> {
+    match owner.insert(item, name) {
+        Some(other) if other != name => {
+            Err(format!("tenants.{name}.{what}: {item:?} is also {other}'s"))
+        }
+        Some(_) => Err(format!("tenants.{name}.{what} names {item:?} twice")),
+        None => Ok(()),
+    }
+}
+
+/// A tenant token as a node sends it: 22 to 256 characters of the
+/// token68 alphabet of RFC 9110, which an Authorization header carries
+/// as it is. 22 base64 characters hold 128 bits.
+pub fn is_tenant_token(s: &str) -> bool {
+    (22..=256).contains(&s.len())
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/' | b'=')
+        })
+}
+
+/// The SHA-256 of a tenant token, in lowercase hex, as the policy and
+/// shirudo.tenant_tokens hold it.
+pub fn token_sha256(token: &str) -> String {
+    hex::encode(&Sha256::digest(token.as_bytes()))
 }
 
 impl Tpm {
@@ -428,7 +549,10 @@ mod tests {
          "regions": ["eu-central-1"], "image_ids": null,
          "require_tags": {"shirudo:group": "prod-eu"}, "node_id": "instance-id"},
  "tpm": {"source": "inventory:dc1", "ek_ca": "/etc/enroll/ek-ca.pem",
-         "inventory": {"000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9": "rack3-node07"}}}"#;
+         "inventory": {"000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9": "rack3-node07"}},
+ "tenants": {"acme": {"tokens": ["0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"],
+                      "aws_accounts": ["123456789012"],
+                      "eks": ["000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9"]}}}"#;
 
     fn refused(doc: &str) -> String {
         Policy::parse(doc.as_bytes()).expect_err(doc)
@@ -454,12 +578,100 @@ mod tests {
 
     #[test]
     fn one_provider_is_enough_and_none_is_refused() {
-        let tpm_only = r#"{"tpm": {"source": "s", "ek_ca": "/ca.pem", "inventory": {}}}"#;
+        let ek = format!("000b{}", "5df9".repeat(16));
+        let tpm_only = format!(
+            r#"{{"tpm": {{"source": "s", "ek_ca": "/ca.pem", "inventory": {{"{ek}": "n"}}}},
+               "tenants": {{"t": {{"tokens": ["{}"], "eks": ["{ek}"]}}}}}}"#,
+            "0b".repeat(32)
+        );
         let policy = Policy::parse(tpm_only.as_bytes()).unwrap();
         assert!(policy.aws.is_none());
         assert_eq!(policy.challenge_ttl_s, 600);
-        assert!(refused("{}").contains("neither"));
-        assert!(refused(r#"{"aws": null, "tpm": null}"#).contains("neither"));
+        assert!(refused(r#"{"tenants": {}}"#).contains("neither"));
+        assert!(refused(r#"{"aws": null, "tpm": null, "tenants": {}}"#).contains("neither"));
+    }
+
+    #[test]
+    fn tenants_are_checked() {
+        let token = "0b".repeat(32);
+        let ek = format!("000b{}", "5df9".repeat(16));
+        // None, a bad name, no token, a token not a digest.
+        assert!(
+            refused(&with(r#""tenants": {"acme": "#, r#""tenants": {}, "x": {"#)).contains("x")
+        );
+        refused(&DOC.replace(r#""tenants": {"acme": "#, r#""tenants": {"Acme": "#));
+        refused(&DOC.replace(&format!(r#"["{token}"]"#), "[]"));
+        refused(&DOC.replace(&token, "0B0B"));
+        // A tenant that enrolls nothing, an account or key the provider
+        // does not know.
+        refused(
+            &with(
+                r#""aws_accounts": ["123456789012"]"#,
+                r#""aws_accounts": []"#,
+            )
+            .replace(&format!(r#""eks": ["{ek}"]"#), r#""eks": []"#),
+        );
+        assert!(
+            refused(&with(
+                r#""aws_accounts": ["123456789012""#,
+                r#""aws_accounts": ["210987654321""#
+            ))
+            .contains("not in aws.accounts")
+        );
+        assert!(
+            refused(&DOC.replace(
+                &format!(r#""eks": ["{ek}"]"#),
+                &format!(r#""eks": ["000b{}"]"#, "0".repeat(64))
+            ))
+            .contains("not in tpm.inventory")
+        );
+        // A tenant named twice.
+        let again = format!(
+            r#""tenants": {{"acme": {{"tokens": ["{}"], "eks": ["{ek}"]}}, "acme": "#,
+            "0c".repeat(32)
+        );
+        assert!(refused(&with(r#""tenants": {"acme": "#, &again)).contains("twice"));
+        // A token, an account or a key of two tenants.
+        let other = |body: &str| {
+            with(
+                r#""tenants": {"#,
+                &format!(r#""tenants": {{"other": {body}, "#),
+            )
+        };
+        for body in [
+            format!(r#"{{"tokens": ["{token}"], "eks": ["{ek}"]}}"#),
+            format!(
+                r#"{{"tokens": ["{}"], "aws_accounts": ["123456789012"]}}"#,
+                "0c".repeat(32)
+            ),
+            format!(r#"{{"tokens": ["{}"], "eks": ["{ek}"]}}"#, "0c".repeat(32)),
+        ] {
+            assert!(refused(&other(&body)).contains("also"), "{body}");
+        }
+        // A token given twice within a tenant.
+        assert!(
+            refused(&DOC.replace(
+                &format!(r#"["{token}"]"#),
+                &format!(r#"["{token}", "{token}"]"#)
+            ))
+            .contains("twice")
+        );
+    }
+
+    #[test]
+    fn a_token_names_its_tenant_by_digest() {
+        let token = "s3cret-token-of-acme-0123456789";
+        let doc = DOC.replace(&"0b".repeat(32), &token_sha256(token));
+        let policy = Policy::parse(doc.as_bytes()).unwrap();
+        let (name, tenant) = policy.tenant_of(token).unwrap();
+        assert_eq!(name, "acme");
+        assert_eq!(tenant.aws_accounts, ["123456789012"]);
+        assert!(policy.tenant_of("s3cret-token-of-acme-012345678").is_none());
+        assert!(policy.tenant_of(&token_sha256(token)).is_none());
+        assert_eq!(
+            token_sha256("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

@@ -12,8 +12,9 @@ Enroll this target's attestation key with the enrollment service of
 ``enroll.url``, once per key.
 
 Runs on: target, as root with the runtime binary. Requires: a TPM, a
-measurement register bound this boot by ``init``, and the ``enroll.*``
-settings (:doc:`/reference/configuration`). Changes measured state: no.
+measurement register bound this boot by ``init``, the ``enroll.*``
+settings and ``tenant.token_file`` (:doc:`/reference/configuration`).
+Changes measured state: no.
 
 Usage
 -----
@@ -40,11 +41,12 @@ its endorsement key and name the node, in two HTTPS exchanges
      instance metadata service.
    - ``tpm``: the endorsement certificate from the TPM's NV storage, and
      the endorsement key of the type the certificate describes.
-#. When ``/var/lib/shirudo/enrolled`` names this attestation key and
-   this ``enroll.url``, it exits 0 without a request. ``--force`` skips
-   this step.
-#. It sends the request and receives a credential challenge with a
-   nonce.
+#. It reads the tenant token from the file ``tenant.token_file`` names.
+#. When ``/var/lib/shirudo/enrolled`` names this attestation key, this
+   ``enroll.url`` and this tenant token, it exits 0 without a request.
+   ``--force`` skips this step.
+#. It sends the request with the token and receives a credential
+   challenge with a nonce.
 #. It collects evidence with that nonce as ``shirudo attest`` does, has
    the TPM activate the credential, and sends the evidence as its
    answer.
@@ -62,15 +64,17 @@ lock as :doc:`/reference/systemd-units` describes.
 
 The attestation key is a primary under the endorsement hierarchy, so
 ``TPM2_Clear`` does not change it and a cleared target stays enrolled.
-A replaced TPM, a new instance or a new ``enroll.url`` makes the target
-enroll again.
+A replaced TPM, a new instance, a new ``enroll.url`` or the token of
+another tenant makes the target enroll again.
 
 Everything the command sends is a claim the service checks with the
 challenge. TLS, under the authority of ``enroll.ca_file``, keeps the
 evidence private and keeps another party from answering ``enrolled``.
 With a config image active, ``enroll.ca_file`` names a file under the
 image root, which is signed, and an authority the image does not hold
-fails the command.
+fails the command. ``tenant.token_file`` is read the same way. The
+token names the tenant the service enrolls the target into, and is
+never logged.
 
 Options
 -------
@@ -132,11 +136,13 @@ Exit status
      - Meaning
    * - 0
      - The target is enrolled, was enrolled before, or ``enroll.url`` is
-       unset.
+       unset, whatever the ``tenant.*`` settings are.
    * - 1
-     - A failure of the table above; invalid ``enroll.*`` settings; an
-       ``enroll.ca_file`` that cannot be read; or the target was
-       enrolled and ``/var/lib/shirudo/enrolled`` could not be written.
+     - A failure of the table above; invalid ``enroll.*`` settings;
+       invalid ``tenant.*`` settings with ``enroll.url`` set; an ``enroll.ca_file`` that cannot be read;
+       a ``tenant.token_file`` that is unset, cannot be read or holds no
+       token; or the target was enrolled and
+       ``/var/lib/shirudo/enrolled`` could not be written.
    * - 2
      - A usage error: an unknown option or an argument.
 
