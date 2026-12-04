@@ -20,6 +20,7 @@ use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
+use super::uprobe_source::UprobeSource;
 use super::{KeyFiles, error, info, strerr};
 use crate::bpf::object::{self, GenOpts, Object};
 use crate::errno::{E2BIG, EBADMSG, EFBIG, EINVAL, ENAMETOOLONG, ENOENT, EOPNOTSUPP, EOVERFLOW};
@@ -560,6 +561,8 @@ struct Contents<'a> {
     unload_payload: &'a [u8; 32],
     src_path: Option<&'a CStr>,
     policy_labels: &'a [u8],
+    /// Which file to read for a uprobe section's binary.
+    uprobes: &'a UprobeSource,
 }
 
 /// The object as a signed package at `out`.
@@ -576,7 +579,10 @@ fn finalize(mut obj: Object, out: &CStr, c: &Contents, keys: (&CStr, &CStr)) -> 
     let (mut attach_meta, mut decoder_blob, mut nr_decoders) = (Vec::new(), Vec::new(), 0);
 
     if !unloading {
-        attach_meta = meta::prog_metadata(&obj, nr_maps, nr_progs)?;
+        attach_meta = meta::prog_metadata(&obj, nr_maps, nr_progs, c.uprobes)?;
+        if c.uprobes.one_upatch {
+            c.uprobes.check_used("build")?;
+        }
         (decoder_blob, nr_decoders) = decoders::blob(&obj, c.src_path.map(CStr::to_bytes), name)?;
     }
     let mut opts = GenOpts {
@@ -915,7 +921,9 @@ fn policy_labels(obj: &Object, policies: &[u8], nr: u32) -> Result<Vec<u8>, c_in
     Ok(blob)
 }
 
-/// Packages the object at `bpf_o` as upatch `name` at `out`.
+/// Packages the object at `bpf_o` as upatch `name` at `out`, reading a
+/// uprobe section's binary from the file `uprobes` gives for it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load(
     bpf_o: &CStr,
     src_path: Option<&CStr>,
@@ -923,6 +931,7 @@ pub(super) fn load(
     name: &CStr,
     policies: &[u8],
     nr: u32,
+    uprobes: &UprobeSource,
     keys: (&CStr, &CStr),
 ) -> Result<(), c_int> {
     check_name(name.to_bytes())?;
@@ -948,6 +957,7 @@ pub(super) fn load(
         unload_payload: &[0; 32],
         src_path,
         policy_labels: &labels,
+        uprobes,
     };
     finalize(obj, out, &contents, keys)
 }
@@ -1003,22 +1013,23 @@ pub(super) fn unload(
         unload_payload: payload,
         src_path: None,
         policy_labels: &[],
+        uprobes: &UprobeSource::default(),
     };
     finalize(obj, out, &contents, keys)
 }
 
 /// Packages the object at `bpf_o` as upatch `name` at `out`, with no
-/// policy labels, signed with the key and certificate at `pkey` and
-/// `cert`.
+/// policy labels, signed with the key and certificate of `keys`, reading
+/// a uprobe section's binary from the file `uprobes` gives for it.
 pub(super) fn load_object(
     bpf_o: &CStr,
     src_path: Option<&CStr>,
     out: &CStr,
     name: &CStr,
-    pkey: &CStr,
-    cert: &CStr,
+    keys: (&CStr, &CStr),
+    uprobes: &UprobeSource,
 ) -> Result<(), c_int> {
-    load(bpf_o, src_path, out, name, &[], 0, (pkey, cert))
+    load(bpf_o, src_path, out, name, &[], 0, uprobes, keys)
 }
 
 /// Signs the directive that unloads upatch `name` at `out`.

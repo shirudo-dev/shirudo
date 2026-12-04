@@ -41,6 +41,7 @@ const TRUSTED_REOPENS: usize = 3;
 
 const RESOLVE_NO_XDEV: u64 = 0x01;
 const RESOLVE_BENEATH: u64 = 0x08;
+const RESOLVE_IN_ROOT: u64 = 0x10;
 
 /// `struct open_how`.
 #[repr(C)]
@@ -312,6 +313,39 @@ pub(crate) fn create_beneath_same_mount(
     mode: u32,
 ) -> Result<OwnedFd, c_int> {
     open_resolved(dirfd, rel, flags | O_CREAT | O_EXCL, mode, RESOLVE_NO_XDEV)
+}
+
+/// Opens `path` to read inside the directory `root`, as though `root`
+/// were the root directory: an absolute path, and an absolute link or
+/// ".." on the way, resolve within it rather than to the caller's root.
+/// Magic links are refused. -EINVAL when it is no regular file.
+pub(crate) fn open_in_root(root: &OwnedFd, path: &CStr) -> Result<OwnedFd, c_int> {
+    let how = OpenHow {
+        flags: O_RDONLY as u64 | O_CLOEXEC as u64,
+        mode: 0,
+        resolve: RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS,
+    };
+    // SAFETY: the directory's descriptor, the caller's C string, and the
+    // open_how and its size.
+    let fd = unsafe {
+        syscall(
+            SYS_OPENAT2,
+            root.as_raw_fd(),
+            path.as_ptr(),
+            &raw const how,
+            size_of::<OpenHow>(),
+        )
+    };
+    if fd < 0 {
+        return Err(-errno());
+    }
+    // SAFETY: openat2() returned a new descriptor, which this owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as c_int) };
+    let file = std::fs::File::from(fd);
+    match file.metadata() {
+        Ok(meta) if meta.is_file() => Ok(file.into()),
+        _ => Err(-EINVAL),
+    }
 }
 
 fn open_resolved(

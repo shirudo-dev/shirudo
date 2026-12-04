@@ -14,6 +14,7 @@ mod jar;
 mod package;
 mod sign;
 mod skeleton;
+mod uprobe_source;
 mod vouch;
 
 use core::ffi::{CStr, c_int};
@@ -26,9 +27,12 @@ use crate::text::{cstr, name_has_suffix};
 use crate::util::harden::{harden_self, harden_stdio};
 use crate::util::help::{Help, HelpSection};
 use crate::util::hex::decode;
-use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
+use crate::util::options::{
+    EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OPT_REPEAT, OptParser, OptSpec,
+};
 use crate::util::paths::{key_file, key_files, keys_dir};
 use crate::util::upatch::{TYPE_JAVA, Upatch};
+use uprobe_source::UprobeSource;
 
 const SIGNING_KEY_PATH: &CStr = c"/var/lib/shirudo/keys/signing_key.pem";
 const CERT_PATH: &CStr = c"/var/lib/shirudo/keys/cert.der";
@@ -91,13 +95,15 @@ const BUILD_UNLOAD: c_int = 7;
 const BUILD_PAYLOAD_SHA256: c_int = 8;
 const BUILD_JAVA: c_int = 9;
 const BUILD_EMIT_ARTIFACTS: c_int = 10;
+const BUILD_SYSROOT: c_int = 11;
+const BUILD_UPROBE_FILE: c_int = 12;
 
 const VMLINUX_HELP: &CStr = ffi::c_splice!(
     "compile against it instead of ./vmlinux.h, ./vendor/linux/vmlinux.h or ",
     compile::VMLINUX_PATH
 );
 
-static BUILD_OPTS: [OptSpec; 11] = [
+static BUILD_OPTS: [OptSpec; 13] = [
     OptSpec::new(
         c"--output",
         b'o',
@@ -169,6 +175,20 @@ static BUILD_OPTS: [OptSpec; 11] = [
         None,
         c"keep the compiled .bpf.o beside the .upatch and print each path written",
     ),
+    OptSpec::new(
+        c"--sysroot",
+        0,
+        0,
+        Some(c"<dir>"),
+        c"read the binary of each uprobe section inside <dir>, a copy of the target's root",
+    ),
+    OptSpec::new(
+        c"--uprobe-file",
+        0,
+        OPT_REPEAT,
+        Some(c"<path>=<file>"),
+        c"read <file> for the uprobe binary <path>, over --sysroot (repeatable)",
+    ),
 ];
 
 static BUILD_SECTIONS: [HelpSection; 1] = [HelpSection::options(c"options:", &BUILD_OPTS)];
@@ -184,7 +204,12 @@ static BUILD_HELP: Help = Help::new(
     &BUILD_SECTIONS,
     Some(
         c"The helper also serves shirudo image build and verify, the operator\n\
-          bpm commands and keys vouch; each takes --help.",
+          bpm commands and keys vouch; each takes --help.\n\n\
+          Examples:\n  \
+          shirudo build basic.bpf.c --keys-dir <keys-dir> -o basic.upatch\n  \
+          shirudo build uprobe.bpf.c --keys-dir <keys-dir> --sysroot <target-root>\n  \
+          shirudo build --unload basic --payload-sha256 <payload-sha256> \\\n      \
+          --keys-dir <keys-dir>",
     ),
 );
 
@@ -390,6 +415,7 @@ struct Opts<'a> {
     payload_sha256: Option<&'a CStr>,
     emit_artifacts: bool,
     input: Option<&'a CStr>,
+    uprobes: UprobeSource,
 }
 
 /// The digest of the payload an unload directive names: the one given,
@@ -585,7 +611,7 @@ fn load(o: &Opts, input: &CStr, pkey: &CStr, cert: &CStr) -> c_int {
         error(b"input must be .bpf.c, .bpf.o or .jar");
         return 2;
     };
-    let ret = package::load_object(bpf_o, src, output, name, pkey, cert);
+    let ret = package::load_object(bpf_o, src, output, name, (pkey, cert), &o.uprobes);
     drop(temp);
     if ret.is_ok() && o.emit_artifacts {
         let obj: &[u8] = match emitted {
@@ -644,6 +670,27 @@ fn run(args: &[&CStr]) -> c_int {
             BUILD_PAYLOAD_SHA256 => o.payload_sha256 = value,
             BUILD_JAVA => o.java = true,
             BUILD_EMIT_ARTIFACTS => o.emit_artifacts = true,
+            BUILD_SYSROOT => {
+                let dir = value.map_or(&b""[..], CStr::to_bytes);
+                if let Err(err) = o.uprobes.set_sysroot(dir) {
+                    error(&[b"build: --sysroot ", dir, b": ", strerr(-err)].concat());
+                    return 1;
+                }
+            }
+            BUILD_UPROBE_FILE => {
+                let file = value.map_or(&b""[..], CStr::to_bytes);
+                match o.uprobes.add_file(file) {
+                    Ok(()) => {}
+                    Err(None) => {
+                        p.usage(b"--uprobe-file takes <path>=<file>, an absolute <path> once");
+                        return EXIT_USAGE;
+                    }
+                    Err(Some(err)) => {
+                        error(&[b"build: --uprobe-file ", file, b": ", strerr(-err)].concat());
+                        return 1;
+                    }
+                }
+            }
             OPT_ARG => {
                 if o.input.is_some() {
                     p.usage_arg(b"unexpected argument ");
@@ -667,6 +714,12 @@ fn run(args: &[&CStr]) -> c_int {
         p.usage(b"--java takes --unload and --payload-sha256");
         return EXIT_USAGE;
     }
+    if o.uprobes.is_set() && (o.unload.is_some() || o.input.is_some_and(|i| has_suffix(i, c".jar")))
+    {
+        p.usage(b"--sysroot and --uprobe-file go with a .bpf.c or .bpf.o input");
+        return EXIT_USAGE;
+    }
+    o.uprobes.one_upatch = true;
 
     let mut keys = KeyFiles::default();
     if let Some(p) = o.pkey {

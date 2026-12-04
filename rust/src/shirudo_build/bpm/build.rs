@@ -15,6 +15,7 @@ use std::process::Command;
 use super::beefile::{MAX_ENTRIES, PATH_MAX, Rodata, Spec, target_ok};
 use super::{archive, error, hex, last_err, name_has_suffix, path, strerr};
 use crate::errno::{E2BIG, EEXIST, EINVAL, EIO, ENAMETOOLONG, ENOENT};
+use crate::shirudo_build::uprobe_source::UprobeSource;
 use crate::shirudo_build::{Certificate, KeyFiles, compile, package};
 use crate::util::crypto_openssl::cert_pubkey_digest;
 use crate::util::help::{Help, HelpSection};
@@ -419,12 +420,14 @@ fn policy_labels(u: &super::beefile::Upatch) -> (Vec<u8>, u32) {
 
 /// Compiles, packages and signs every upatch, then binds each unload
 /// directive to the payload digest its load artifact ended up with.
+/// `uprobes` says which file to read for a uprobe section's binary.
 fn build_upatches(
     spec: &mut Spec,
     keys: &KeyFiles,
     vmlinux: Option<&CStr>,
     incdir: Option<&CStr>,
     overrides: &[Override],
+    uprobes: &UprobeSource,
 ) -> Result<(), c_int> {
     let mut vmlinux_h: Option<CString> = vmlinux.map(CStr::to_owned);
 
@@ -512,6 +515,7 @@ fn build_upatches(
             &cstring(&name),
             &labels,
             nr,
+            uprobes,
             (&keys.pkey, &keys.cert),
         );
         if bpf_o == object {
@@ -612,8 +616,10 @@ const BPM_BUILD_VERSION: c_int = 1;
 const BPM_BUILD_KEYS_DIR: c_int = 2;
 const BPM_BUILD_VMLINUX: c_int = 3;
 const BPM_BUILD_RODATA_INPUT: c_int = 4;
+const BPM_BUILD_SYSROOT: c_int = 5;
+const BPM_BUILD_UPROBE_FILE: c_int = 6;
 
-static BPM_BUILD_OPTS: [OptSpec; 5] = [
+static BPM_BUILD_OPTS: [OptSpec; 7] = [
     OptSpec::new(
         c"--file",
         0,
@@ -649,6 +655,20 @@ static BPM_BUILD_OPTS: [OptSpec; 5] = [
         Some(c"<name>=<path>"),
         c"a file for a .rodata input (repeatable)",
     ),
+    OptSpec::new(
+        c"--sysroot",
+        0,
+        0,
+        Some(c"<dir>"),
+        c"read the binary of each uprobe section inside <dir>, a copy of the target's root",
+    ),
+    OptSpec::new(
+        c"--uprobe-file",
+        0,
+        OPT_REPEAT,
+        Some(c"<path>=<file>"),
+        c"read <file> for the uprobe binary <path>, over --sysroot (repeatable)",
+    ),
 ];
 
 static BPM_BUILD_SECTIONS: [HelpSection; 1] = [HelpSection::options(c"options:", &BPM_BUILD_OPTS)];
@@ -656,13 +676,19 @@ static BPM_BUILD_SECTIONS: [HelpSection; 1] = [HelpSection::options(c"options:",
 static BPM_BUILD_HELP: Help = Help::new(
     c"shirudo bpm build [context] --version <version> [--file <name>.bee]\n                         \
       [--keys-dir <dir>] [--vmlinux <vmlinux.h>]\n                         \
-      [--rodata-input <name>=<path>]...",
+      [--rodata-input <name>=<path>]...\n                         \
+      [--sysroot <dir>] [--uprobe-file <path>=<file>]...",
     Some(
         c"Build a signed .bee package from a Beefile. Operator-only; needs the\n\
           signing keys.",
     ),
     &BPM_BUILD_SECTIONS,
-    None,
+    Some(
+        c"Examples:\n  \
+          shirudo bpm build upatches/kernel-obs --version 1.0.0 --keys-dir <keys-dir>\n  \
+          shirudo bpm build upatches/tls-pqc-kex --version 1.0.0 --keys-dir <keys-dir> \\\n      \
+          --uprobe-file /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>",
+    ),
 );
 
 /// `bpm build`, from `build` on: 0, EXIT_USAGE, or -errno.
@@ -678,6 +704,7 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
     let (mut file, mut version): (Option<&CStr>, Option<&CStr>) = (None, None);
     let (mut keys_arg, mut vmlinux_arg): (Option<&CStr>, Option<&CStr>) = (None, None);
     let mut overrides = Vec::new();
+    let mut uprobes = UprobeSource::default();
     let mut positional = 0;
 
     loop {
@@ -697,6 +724,27 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
                         return EXIT_USAGE;
                     }
                     Err(Some(err)) => return err,
+                }
+            }
+            BPM_BUILD_SYSROOT => {
+                let dir = value.map_or(&b""[..], CStr::to_bytes);
+                if let Err(err) = uprobes.set_sysroot(dir) {
+                    error(&[b"bpm build: --sysroot ", dir, b": ", strerr(-err)].concat());
+                    return err;
+                }
+            }
+            BPM_BUILD_UPROBE_FILE => {
+                let file = value.map_or(&b""[..], CStr::to_bytes);
+                match uprobes.add_file(file) {
+                    Ok(()) => {}
+                    Err(None) => {
+                        p.usage(b"--uprobe-file takes <path>=<file>, an absolute <path> once");
+                        return EXIT_USAGE;
+                    }
+                    Err(Some(err)) => {
+                        error(&[b"bpm build: --uprobe-file ", file, b": ", strerr(-err)].concat());
+                        return err;
+                    }
                 }
             }
             OPT_ARG => {
@@ -719,9 +767,17 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
         error(format!("bpm build: --version {} is not a SemVer 2.0.0 version such as 1.2.0, 1.2.0-rc.1 or 1.2.0+build.5", String::from_utf8_lossy(version.to_bytes())).as_bytes());
         return -EINVAL;
     }
-    build(context, file, version, keys_arg, vmlinux_arg, &overrides)
-        .err()
-        .unwrap_or(0)
+    build(
+        context,
+        file,
+        version,
+        keys_arg,
+        vmlinux_arg,
+        &overrides,
+        &uprobes,
+    )
+    .err()
+    .unwrap_or(0)
 }
 
 fn build(
@@ -731,6 +787,7 @@ fn build(
     keys_arg: Option<&CStr>,
     vmlinux_arg: Option<&CStr>,
     overrides: &[Override],
+    uprobes: &UprobeSource,
 ) -> Result<(), c_int> {
     let keys_dir = super::resolve_keys_dir(keys_arg);
     let Some(keys_abs) = keys_dir.as_deref().and_then(|d| realpath(d).ok()) else {
@@ -802,7 +859,9 @@ fn build(
         vmlinux.as_deref(),
         incdir.as_deref(),
         overrides,
+        uprobes,
     )?;
+    uprobes.check_used("bpm build")?;
     archive::write(
         "bpm build",
         &spec,

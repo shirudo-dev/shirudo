@@ -14,6 +14,7 @@ use super::{error, strerr};
 use crate::bpf::MAP_ARRAY;
 use crate::bpf::object::{Object, Prog};
 use crate::errno::{E2BIG, EEXIST, EINVAL, ENAMETOOLONG, ENOENT, EOPNOTSUPP, EOVERFLOW, ERANGE};
+use crate::shirudo_build::uprobe_source::{UprobeRead, UprobeSource};
 use crate::text::{parse_u64, parse_x64};
 use crate::util::elf_target::{self, Target};
 use crate::util::upatch::{
@@ -332,9 +333,27 @@ fn xdp_entry(shown_sec: &str, mask: &[u8], entry: &mut [u8], a: &mut Attach) -> 
     Ok(())
 }
 
+/// The file `uprobes` gives to read for the uprobe binary `path`, its
+/// error logged.
+fn open_uprobe_source(uprobes: &UprobeSource, path: &[u8]) -> Result<UprobeRead, c_int> {
+    uprobes.open(path).map_err(|(err, shown)| {
+        error(
+            format!(
+                "cannot open {} for uprobe target {}: {}",
+                lossy(shown.as_deref().unwrap_or(path)),
+                lossy(path),
+                lossy(strerr(-err))
+            )
+            .as_bytes(),
+        );
+        err
+    })
+}
+
 /// `<path>:<function>[+<offset>]` or `<path>:0x<file offset>` of a
 /// uprobe or uretprobe section into `entry`'s target and offset and one
-/// file offset of the target it records.
+/// file offset of the target it records, read from the file `uprobes`
+/// gives for `<path>`.
 fn single_uprobe_entry(
     shown_sec: &str,
     kind: u32,
@@ -342,6 +361,7 @@ fn single_uprobe_entry(
     i: usize,
     entry: &mut [u8],
     a: &mut Attach,
+    uprobes: &UprobeSource,
 ) -> Result<(), c_int> {
     let invalid = || {
         error(format!("invalid uprobe section '{shown_sec}'; expected uprobe[.s]//absolute/path:function[+offset], uretprobe[.s]//absolute/path:function or a 0x file offset in place of the function").as_bytes());
@@ -372,18 +392,20 @@ fn single_uprobe_entry(
     };
     put_str(&mut entry[16..16 + ATTACH_TARGET_MAX], target);
     let (shown_path, shown_target) = (lossy(path), lossy(target));
-    let elf = match elf_target::resolve_func(path, func, offset) {
+    let rd = open_uprobe_source(uprobes, path)?;
+    let shown_read = lossy(&rd.shown);
+    let elf = match elf_target::resolve_func(&rd.path, func, offset) {
         Ok(elf) => elf,
         Err(err) => {
             let msg = if err == -ENOENT {
                 format!(
-                    "uprobe function '{shown_target}' not found in {shown_path} (or the ELF has no GNU build ID)"
+                    "uprobe function '{shown_target}' not found in {shown_read} (or the ELF has no GNU build ID)"
                 )
             } else if err == -ERANGE {
-                format!("uprobe offset in section '{shown_sec}' lies outside {shown_path}")
+                format!("uprobe offset in section '{shown_sec}' lies outside {shown_read}")
             } else {
                 format!(
-                    "cannot resolve uprobe target {shown_path}:{shown_target}: {}",
+                    "cannot resolve uprobe target {shown_read}:{shown_target}: {}",
                     lossy(strerr(-err))
                 )
             };
@@ -391,6 +413,7 @@ fn single_uprobe_entry(
             return Err(err);
         }
     };
+    drop(rd);
     // The kernel reports a uprobe link's offset in 32 bits.
     if elf.offsets[0] > u64::from(u32::MAX) {
         error(
@@ -410,7 +433,13 @@ fn single_uprobe_entry(
 /// The entry of one attaching program: its kind, and its target and
 /// offset, its uprobe target, which it records, or its XDP device
 /// classes.
-fn attach_entry(sec: &[u8], i: usize, entry: &mut [u8], a: &mut Attach) -> Result<(), c_int> {
+fn attach_entry(
+    sec: &[u8],
+    i: usize,
+    entry: &mut [u8],
+    a: &mut Attach,
+    uprobes: &UprobeSource,
+) -> Result<(), c_int> {
     let s = bare(sec);
     let unsupported: [Rule; 6] = [
         (
@@ -457,7 +486,7 @@ fn attach_entry(sec: &[u8], i: usize, entry: &mut [u8], a: &mut Attach) -> Resul
     match kind {
         ATTACH_XDP => return xdp_entry(&shown_sec, target_of, entry, a),
         ATTACH_UPROBE | ATTACH_URETPROBE => {
-            return single_uprobe_entry(&shown_sec, kind, target_of, i, entry, a);
+            return single_uprobe_entry(&shown_sec, kind, target_of, i, entry, a, uprobes);
         }
         _ => {}
     }
@@ -480,7 +509,8 @@ fn attach_entry(sec: &[u8], i: usize, entry: &mut [u8], a: &mut Attach) -> Resul
             }
         };
         put_str(&mut entry[16..16 + ATTACH_TARGET_MAX], pattern);
-        let (elf, err) = match elf_target::resolve(path, pattern) {
+        let rd = open_uprobe_source(uprobes, path)?;
+        let (elf, err) = match elf_target::resolve(&rd.path, pattern) {
             Ok(t) => (t, 0),
             Err(err) => (Target::default(), err),
         };
@@ -492,7 +522,7 @@ fn attach_entry(sec: &[u8], i: usize, entry: &mut [u8], a: &mut Attach) -> Resul
         if err != 0 {
             let (pattern, path) = (
                 String::from_utf8_lossy(pattern),
-                String::from_utf8_lossy(path),
+                String::from_utf8_lossy(&rd.shown),
             );
             let msg = if err == -ENOENT {
                 format!(
@@ -630,7 +660,13 @@ fn append_kprobes(md: &mut Vec<u8>, kprobes: &[KprobeTarget]) -> Result<(), c_in
 
 /// The attach metadata of `obj`, of `nr_maps` maps and `nr_progs`
 /// programs.
-pub(super) fn prog_metadata(obj: &Object, nr_maps: u32, nr_progs: u32) -> Result<Vec<u8>, c_int> {
+/// `uprobes` says which file to read for a uprobe section's binary.
+pub(super) fn prog_metadata(
+    obj: &Object,
+    nr_maps: u32,
+    nr_progs: u32,
+    uprobes: &UprobeSource,
+) -> Result<Vec<u8>, c_int> {
     if obj.programs().any(|p| serializer_map(p).is_some()) {
         validate_serializer_output_map(obj)?;
     }
@@ -710,7 +746,7 @@ pub(super) fn prog_metadata(obj: &Object, nr_maps: u32, nr_progs: u32) -> Result
             put32(entry, 0, ROLE_TEST_RUN);
             continue;
         }
-        attach_entry(sec, i, entry, &mut attach)?;
+        attach_entry(sec, i, entry, &mut attach, uprobes)?;
     }
     if !attach.uprobes.is_empty() {
         append_uprobes(&mut md, &attach.uprobes)?;
