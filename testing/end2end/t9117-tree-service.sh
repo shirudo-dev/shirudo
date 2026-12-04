@@ -10,8 +10,9 @@
 # takes no call without a token of that issuer; a node the service knows
 # nothing of syncs nothing; no tenant binds a key that has not enrolled,
 # and once enroll-put has enrolled it into acme from its builder's
-# records, bound to a group there, it joins the group's tree; another
-# tenant can neither read nor take its binding. Told to follow a
+# records, bound to a group there and asking with acme's token, which
+# tenants-put loaded, it joins the group's tree; another tenant can
+# neither read nor take its binding. Told to follow a
 # second tree, the node stays while that tree's publication does not
 # accept the first, and once the operator has signed that it does, the
 # node leaves the first tree, measured, and joins the second. The backend
@@ -232,6 +233,9 @@ test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
 '
 
 test_expect_success 'enrolled into acme and bound to a group, the node joins the group'"'"'s tree' '
+	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
+		"$(cat "$FIXTURES/tenant-token.sha256")" |
+		"$BACKEND/jobs/tenants-put" - >&2 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(ch "SELECT tenant FROM shirudo.enrollments FINAL
 		WHERE ak_name = '"'"'$AK'"'"'")" = acme &&

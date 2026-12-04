@@ -3,8 +3,8 @@
 
 //! What the tree service keeps in ClickHouse: it reads and inserts
 //! into shirudo.trees, shirudo.deploy_groups and shirudo.node_groups,
-//! inserts into shirudo.tree_changes and reads shirudo.enrollments. It
-//! needs no other grant.
+//! inserts into shirudo.tree_changes and reads shirudo.enrollments and
+//! shirudo.tenant_tokens. It needs no other grant.
 //!
 //! A row is replaced by a newer one of its name and never updated. A
 //! delete puts the row again with `removed` set. Every statement is
@@ -17,18 +17,21 @@ use tokio::sync::Mutex;
 
 use super::jwt::Caller;
 use super::names;
-use super::proto::{Group, LIST_MAX, Node, Tree};
+use super::proto::{Group, LIST_MAX, Node, Query, Tree};
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::tpm;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
-/// bound in, which has to be the tenant it enrolled into.
+/// bound in, which has to be the tenant it enrolled into and the tenant
+/// of the token it sent.
 pub const ASSIGNMENT: &str = "SELECT g.tree_id AS tree_id, t.endpoint AS endpoint, \
      t.reference AS reference \
      FROM (SELECT tenant, deploy_group FROM shirudo.node_groups FINAL \
      WHERE ak_name = {name:String} AND removed = 0) AS n \
      INNER JOIN (SELECT tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {name:String}) AS e ON e.tenant = n.tenant \
+     INNER JOIN (SELECT tenant FROM shirudo.tenant_tokens FINAL \
+     WHERE token_sha256 = {token:String} AND removed = 0) AS k ON k.tenant = n.tenant \
      INNER JOIN (SELECT tenant, name, tree_id FROM shirudo.deploy_groups FINAL \
      WHERE removed = 0) AS g ON g.tenant = n.tenant AND g.name = n.deploy_group \
      INNER JOIN (SELECT tenant, tree_id, endpoint, reference FROM shirudo.trees FINAL \
@@ -415,9 +418,15 @@ impl Store {
     }
 
     /// The tree the node with this key follows, if it is bound.
-    pub async fn assignment(&self, ak_name: &str) -> Result<Option<Tree>, ChError> {
+    /// The tree of the node a query names, when the query's token is
+    /// one of the tenant the node enrolled into.
+    pub async fn assignment(&self, query: &Query) -> Result<Option<Tree>, ChError> {
+        let params = [
+            ("name", query.ak_name.as_str()),
+            ("token", query.token_sha256.as_str()),
+        ];
         let rows = self
-            .select::<TreeRow, Tree>("trees", ASSIGNMENT, &[("name", ak_name)])
+            .select::<TreeRow, Tree>("trees", ASSIGNMENT, &params)
             .await?;
         at_most_one("node_groups", rows)
     }

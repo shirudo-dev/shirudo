@@ -188,7 +188,8 @@ Query
 .. code-block:: json
 
    {"schema": "shirudo.tree.query/1",
-    "ak_name": "000b..."}
+    "ak_name": "000b...",
+    "tenant_token": "YWNtZS10ZW5hbnQtdG9rZW4tMDE"}
 
 .. list-table::
    :header-rows: 1
@@ -200,9 +201,16 @@ Query
      - ``shirudo.tree.query/1``
    * - ``ak_name``
      - The name of the target's attestation key.
+   * - ``tenant_token``
+     - The token of the target's tenant, from the file
+       ``tenant.token_file`` names: 22 to 256 characters of the token68
+       alphabet of RFC 9110.
 
-Nothing in a query is authenticated. The service answers whoever names
-a key with that key's assignment.
+The service answers with the key's assignment only when the token is
+one ``shirudo.tenant_tokens`` gives the tenant the key enrolled into.
+For any other token the answer is ``unassigned``, as for a key bound
+nowhere. The token is no proof of the key: whoever holds the tenant's
+token and names a key of the tenant gets that key's assignment.
 
 Assignment
 ----------

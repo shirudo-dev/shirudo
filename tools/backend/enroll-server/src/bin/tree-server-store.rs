@@ -6,7 +6,7 @@
 //! tools/backend/test/tree-server.sh, which runs it against a real
 //! ClickHouse. It is a test program and is not installed.
 //!
-//!   tree-server-store assignment <ak_name>
+//!   tree-server-store assignment <ak_name> <tenant_token>
 //!   tree-server-store <tenant> <operator> put-tree <tree_id> <endpoint> <reference>
 //!   tree-server-store <tenant> <operator> add-tree <tree_id> <endpoint> <reference>
 //!   tree-server-store <tenant> <operator> put-group <group> <tree_id>
@@ -28,11 +28,13 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse};
+use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::Caller;
-use enroll_server::tree::proto::{Group, Node, Tree};
+use enroll_server::tree::proto::{Group, Node, Query, Tree};
 use enroll_server::tree::store::{Failure, Page, Store};
 
-const USAGE: &str = "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name>
+const USAGE: &str =
+    "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
        CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...";
 
 /// What a run prints, or None for a command line that is not one.
@@ -64,8 +66,12 @@ fn listed<T>(page: Result<Page<T>, ChError>, line: fn(&T) -> String) -> Result<S
 
 async fn run(store: &Store, args: &[String]) -> Outcome {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["assignment", ak_name] = args[..] {
-        return Some(store.assignment(ak_name).await.map(|tree| match tree {
+    if let ["assignment", ak_name, token] = args[..] {
+        let query = Query {
+            ak_name: ak_name.to_string(),
+            token_sha256: token_sha256(token),
+        };
+        return Some(store.assignment(&query).await.map(|tree| match tree {
             Some(tree) => format!(
                 "assigned {} {} {}",
                 tree.tree_id, tree.endpoint, tree.reference

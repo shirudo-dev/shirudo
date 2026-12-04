@@ -49,6 +49,8 @@ pub struct FakeStore {
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
     /// into.
     pub enrolled: Mutex<BTreeMap<String, String>>,
+    /// shirudo.tenant_tokens, the live rows by digest: the tenant.
+    pub tokens: Mutex<BTreeMap<String, String>>,
     /// The rows of shirudo.tree_changes, in order.
     pub changes: Mutex<Vec<Value>>,
     pub queries: Mutex<Vec<Query>>,
@@ -140,11 +142,12 @@ impl FakeStore {
     }
 
     fn select(&self, q: &Query) -> Option<String> {
-        let (trees, groups, nodes, enrolled) = (
+        let (trees, groups, nodes, enrolled, tokens) = (
             self.trees.lock().unwrap(),
             self.groups.lock().unwrap(),
             self.nodes.lock().unwrap(),
             self.enrolled.lock().unwrap(),
+            self.tokens.lock().unwrap(),
         );
         let named = || (q.params["tenant"].clone(), q.params["name"].clone());
         let text = match q.query.as_str() {
@@ -153,7 +156,9 @@ impl FakeStore {
                 .filter(live)
                 .and_then(|node| {
                     let tenant = &node.values[0];
-                    if enrolled.get(&q.params["name"]) != Some(tenant) {
+                    if enrolled.get(&q.params["name"]) != Some(tenant)
+                        || tokens.get(&q.params["token"]) != Some(tenant)
+                    {
                         return None;
                     }
                     let group = groups
@@ -323,8 +328,14 @@ pub fn ak(seed: u8) -> String {
     enroll_server::tpm::name(&[b't', seed])
 }
 
-pub fn query_body(ak_name: &str) -> String {
-    json!({"schema": "shirudo.tree.query/1", "ak_name": ak_name}).to_string()
+/// The token of a tenant, which the harness loads into tenant_tokens
+/// for acme and umbrella.
+pub fn tenant_token(tenant: &str) -> String {
+    format!("token-of-{tenant}-0123456789abcdef")
+}
+
+pub fn query_body(ak_name: &str, token: &str) -> String {
+    json!({"schema": "shirudo.tree.query/1", "ak_name": ak_name, "tenant_token": token}).to_string()
 }
 
 pub fn tree_body(endpoint: &str, reference: &str) -> String {
@@ -359,6 +370,10 @@ impl TreeHarness {
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
 
         let store = Arc::new(FakeStore::default());
+        for tenant in ["acme", "umbrella"] {
+            let digest = enroll_server::policy::token_sha256(&tenant_token(tenant));
+            store.tokens.lock().unwrap().insert(digest, tenant.into());
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         tokio::spawn(serve_clickhouse(store.clone(), listener));
@@ -447,10 +462,23 @@ impl TreeHarness {
         self.ed.token("ed", &self.claims(tenant, operator))
     }
 
-    /// A node's query. Returns the status and the reply's bytes.
+    /// The token a node holds: that of the tenant its key enrolled
+    /// into, acme's for a key that did not enroll.
+    pub fn token_of(&self, ak_name: &str) -> String {
+        let enrolled = self.store.enrolled.lock().unwrap();
+        tenant_token(enrolled.get(ak_name).map_or("acme", String::as_str))
+    }
+
+    /// A node's query with the token it holds. Returns the status and
+    /// the reply's bytes.
     pub async fn query(&self, ak_name: &str) -> (u16, Vec<u8>) {
+        self.query_with(ak_name, &self.token_of(ak_name)).await
+    }
+
+    /// A node's query with a token of the caller's choosing.
+    pub async fn query_with(&self, ak_name: &str, token: &str) -> (u16, Vec<u8>) {
         self.nodes
-            .send("POST", "/v1/tree", query_body(ak_name))
+            .send("POST", "/v1/tree", query_body(ak_name, token))
             .await
     }
 

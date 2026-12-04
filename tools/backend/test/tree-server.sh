@@ -7,7 +7,8 @@
 # same put again changes nothing; a newer put replaces the row; a tree
 # with a group and a group with a node are not deleted; a key is bound
 # only in the tenant it enrolled into, and read or unbound by no other,
-# even once that tenant lets go of it; a tree is added where the tenant has none of its
+# even once that tenant lets go of it; a node is told its tree only
+# with the token of that tenant; a tree is added where the tenant has none of its
 # name and refused where it has one elsewhere, and a list is held to
 # the trees under one endpoint; a list is cut at 256 rows and goes on
 # after a name; a value keeps its characters on its way through a query
@@ -37,6 +38,8 @@ a=000b$(printf '%064d' 0 | tr 0 a)
 b=000b$(printf '%064d' 0 | tr 0 b)
 c=000b$(printf '%064d' 0 | tr 0 c)
 registry=oci://registry.example.com
+acme_token=token-of-acme-0123456789abcdef
+umbrella_token=token-of-umbrella-0123456789abcdef
 
 # run <what> <command>...: run a command, then name its status.
 run()
@@ -78,8 +81,10 @@ run 'a group' acme put-group prod fleet-base
 run 'a node without its group' acme put-node "$a" canary
 run 'a node' acme put-node "$a" prod
 run 'the node again' acme put-node "$a" prod
-run 'its assignment' "$store" assignment "$a"
-run 'the assignment of an unknown key' "$store" assignment "$c"
+run 'its assignment' "$store" assignment "$a" "$acme_token"
+run 'its assignment for the token of another tenant' "$store" assignment "$a" "$umbrella_token"
+run 'its assignment for a token of no tenant' "$store" assignment "$a" token-of-nobody-0123456789abcdef
+run 'the assignment of an unknown key' "$store" assignment "$c" "$acme_token"
 
 run 'a tree of the same name in another tenant' umbrella put-tree fleet-base "$registry/umbrella/fleet-base" stable
 run 'a group on a tree of another tenant' umbrella put-group prod fleet-canary
@@ -88,7 +93,7 @@ run 'a key of another tenant' umbrella put-node "$a" prod
 run 'a key that enrolled nowhere' acme put-node "$c" prod
 run 'unbinding it' umbrella delete-node "$a"
 run 'a key of its own' umbrella put-node "$b" prod
-run 'the first assignment still' "$store" assignment "$a"
+run 'the first assignment still' "$store" assignment "$a" "$acme_token"
 
 run 'a tree a group names' acme delete-tree fleet-base
 run 'a group a node is in' acme delete-group prod
@@ -98,9 +103,9 @@ run 'the nodes of acme' acme nodes
 run 'the nodes of umbrella' umbrella nodes
 
 run 'the holder lets go' acme delete-node "$a"
-run 'unbound' "$store" assignment "$a"
+run 'unbound' "$store" assignment "$a" "$acme_token"
 run 'the other tenant binds it' umbrella put-node "$a" prod
-run 'still unbound' "$store" assignment "$a"
+run 'still unbound' "$store" assignment "$a" "$acme_token"
 run 'the nodes of acme now' acme nodes
 run 'the nodes of umbrella now' umbrella nodes
 run 'the group, now empty' acme delete-group prod
@@ -137,7 +142,7 @@ run 'an operator with a quote' "$store" acme "o'brien \\ é" put-tree fleet-quot
 # shellcheck disable=SC2086 # a command with its options, to be split
 $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.trees (tenant, tree_id, endpoint, reference, put_by)
 	VALUES ('umbrella', 'fleet-base', 'https://registry.example.com/fleet-base', 'stable', 'by hand')"
-run 'a row the service did not write' "$store" assignment "$b"
+run 'a row the service did not write' "$store" assignment "$b" "$umbrella_token"
 run 'read by its tenant' umbrella trees
 
 run 'no argument' "$store"

@@ -151,27 +151,32 @@ impl Service {
         self.answers.clear();
     }
 
-    /// POST /v1/tree.
+    /// POST /v1/tree. A token that is not of the tenant the key
+    /// enrolled into gets the answer of a key bound nowhere, and the
+    /// answers are kept per key and token, so one token never reads what
+    /// another was told.
     pub async fn query(&self, body: &[u8]) -> Reply {
-        let ak_name = match proto::parse_query(body) {
-            Ok(ak_name) => ak_name,
+        let query = match proto::parse_query(body) {
+            Ok(query) => query,
             Err(why) => {
                 info!(why, "malformed query");
                 return malformed();
             }
         };
+        let ak_name = query.ak_name.as_str();
+        let key = format!("{ak_name} {}", query.token_sha256);
         let now = Instant::now();
-        if let Some(tree) = self.answers.get(&ak_name, now) {
+        if let Some(tree) = self.answers.get(&key, now) {
             return Reply::document(200, &Assignment::of(tree.as_ref()));
         }
         let before = self.changes();
-        match self.store.assignment(&ak_name).await {
+        match self.store.assignment(&query).await {
             Ok(tree) => {
                 // Under the lock a change takes to forget the answers,
                 // so that one looked up before it is not kept after.
                 let changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
                 if *changes == before {
-                    self.answers.insert(&ak_name, tree.clone(), now);
+                    self.answers.insert(&key, tree.clone(), now);
                 }
                 drop(changes);
                 Reply::document(200, &Assignment::of(tree.as_ref()))
@@ -180,7 +185,7 @@ impl Service {
                 warn!(ak_name, error = %e, "cannot look up an assignment");
                 // What the key was last told still stands for a node
                 // that asks while ClickHouse is away.
-                match self.answers.peek(&ak_name) {
+                match self.answers.peek(&key) {
                     Some(tree) => Reply::document(200, &Assignment::of(tree.as_ref())),
                     None => unavailable(),
                 }

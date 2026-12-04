@@ -47,7 +47,7 @@ async fn a_bound_node_is_told_its_tree() {
     );
     let answer = h
         .nodes
-        .request("POST", "/v1/tree", &[], query_body(&key))
+        .request("POST", "/v1/tree", &[], query_body(&key, &h.token_of(&key)))
         .await;
     assert_eq!(answer.headers["content-type"], "application/json");
 }
@@ -68,10 +68,31 @@ async fn an_unknown_and_an_unbound_key_get_one_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_token_of_the_enrolled_tenant_is_answered() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    // Asked first with acme's token, so that its answer is kept.
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    let unassigned = (200, UNASSIGNED.as_bytes().to_vec());
+    for token in [
+        tenant_token("umbrella"),
+        tenant_token("nobody"),
+        "s3cret-token-of-nobody-0123456789".into(),
+    ] {
+        assert_eq!(h.query_with(&key, &token).await, unassigned, "{token}");
+    }
+    // A token taken out of tenant_tokens no longer names acme.
+    let digest = enroll_server::policy::token_sha256(&tenant_token("acme"));
+    h.store.tokens.lock().unwrap().remove(&digest);
+    let other = h.bind("acme", "fleet-base", "prod", 2).await;
+    assert_eq!(h.query(&other).await, unassigned);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_query_is_refused() {
     let h = TreeHarness::start().await;
     let key = h.bind("acme", "fleet-base", "prod", 1).await;
-    let good = query_body(&key);
+    let good = query_body(&key, &h.token_of(&key));
     let before = h.store.lookups();
     for bad in [
         good.replace("query/1", "query/2"),
@@ -81,6 +102,8 @@ async fn a_malformed_query_is_refused() {
         good.replace(&key, &format!("{key}' OR '1'='1")),
         good.replace(r#"{"ak_name""#, r#"{"tenant":"acme","ak_name""#),
         good.replace(r#"{"ak_name""#, r#"{"ak_name":"000b","ak_name""#),
+        good.replace(&format!(r#","tenant_token":"{}""#, h.token_of(&key)), ""),
+        good.replace(&h.token_of(&key), "short"),
         format!(r#"["shirudo.tree.query/1","{key}"]"#),
         format!("{good}{good}"),
         "{".into(),
@@ -903,12 +926,17 @@ async fn each_listener_serves_its_own_routes() {
     // No node route on the operators' listener.
     assert!(not_found(
         h.operators
-            .request("POST", "/v1/tree", &auth, query_body(&key))
+            .request(
+                "POST",
+                "/v1/tree",
+                &auth,
+                query_body(&key, &h.token_of(&key))
+            )
             .await
     ));
     assert!(not_found(
         h.operators
-            .request("POST", "/v1/tree", &[], query_body(&key))
+            .request("POST", "/v1/tree", &[], query_body(&key, &h.token_of(&key)))
             .await
     ));
     // Nothing changed and nothing was looked up.
@@ -948,7 +976,11 @@ async fn a_body_over_its_cap_is_refused() {
     let key = h.bind("acme", "fleet-base", "prod", 1).await;
     let token = h.token("acme", "alice");
     // A query of 1 KiB passes and one byte more does not.
-    let fits = format!("{}{}", query_body(&key), " ".repeat(1024));
+    let fits = format!(
+        "{}{}",
+        query_body(&key, &h.token_of(&key)),
+        " ".repeat(1024)
+    );
     let (most, over) = (&fits[..1024], &fits[..1025]);
     assert_eq!(h.nodes.send("POST", "/v1/tree", most).await.0, 200);
     assert_eq!(h.nodes.send("POST", "/v1/tree", over).await.0, 413);
