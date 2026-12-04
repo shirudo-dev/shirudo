@@ -924,13 +924,13 @@ it:
 
    $ make vm-enroll
    $ cat build/test-vm/enroll.json
-   {"source": "test-vm", "nodes": [
+   {"source": "test-vm", "tenant": "acme", "nodes": [
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-Xa3k9q"},
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-pL2m7c"}
    ]}
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/enroll.json
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q): already enrolled
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c): enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q, tenant acme): already enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c, tenant acme): enrolled
    enroll-put: loaded bindings: 2
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e…
    put-shirudo-build: 6e52d48e…: allowed

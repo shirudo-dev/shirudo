@@ -217,16 +217,20 @@ SELECT 600, 3600, 512, 3600, 2592000, 172800
 WHERE (SELECT count() FROM shirudo.settings) = 0;
 
 -- The attestation keys a builder created in a TPM, as jobs/enroll-put
--- loads its records: the key's name, the endorsement key's name the
--- builder saw beside it, and the node_id it gave the node, empty when it
--- gave none. A key's binding is written once; the job raises the key's
--- trust in shirudo.nodes to enrolled and names its node there.
+-- loads its records, and the keys the enrollment service enrolled: the
+-- key's name, the endorsement key's name beside it, the node_id it was
+-- given, empty when it was given none, and the tenant the node belongs
+-- to. A key's binding is written once; the job raises the key's trust in
+-- shirudo.nodes to enrolled and names its node there. The tenant is the
+-- one place a node's tenant comes from: the tree service binds a key
+-- only for it, and ingest files a node's records under it.
 CREATE TABLE IF NOT EXISTS shirudo.enrollments
 (
     ak_name String,
     ek_name String,
     node_id String,
     source String,
+    tenant String,
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)
