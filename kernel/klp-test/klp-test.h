@@ -3,18 +3,29 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * A livepatch for the klp upatch tests: /proc/cmdline reads as the
- * module's mark while it patches. Each module defines KLP_TEST_MARK and
- * KLP_TEST_REPLACE before it includes this.
+ * module's mark while it patches. Each module defines KLP_TEST_MARK,
+ * KLP_TEST_REPLACE and KLP_TEST_SHOW before it includes this.
+ *
+ * KLP_TEST_SHOW names the function that writes the mark, a name no other
+ * module and no function of vmlinux has, so that a BPF upatch can attach
+ * to it by name and see each read the livepatch answers.
  */
 
 #include <linux/livepatch.h>
 #include <linux/module.h>
 #include <linux/seq_file.h>
 
-static int klp_test_cmdline_show(struct seq_file *m, void *v)
+noinline int KLP_TEST_SHOW(struct seq_file *m);
+
+noinline int KLP_TEST_SHOW(struct seq_file *m)
 {
 	seq_printf(m, "shirudo klp test %s\n", KLP_TEST_MARK);
 	return 0;
+}
+
+static int klp_test_cmdline_show(struct seq_file *m, void *v)
+{
+	return KLP_TEST_SHOW(m);
 }
 
 static struct klp_func klp_test_funcs[] = {

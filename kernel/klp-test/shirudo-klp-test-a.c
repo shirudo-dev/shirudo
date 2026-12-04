@@ -3,4 +3,5 @@
 
 #define KLP_TEST_MARK		"a"
 #define KLP_TEST_REPLACE	true
+#define KLP_TEST_SHOW		shirudo_klp_test_a_show
 #include "klp-test.h"
