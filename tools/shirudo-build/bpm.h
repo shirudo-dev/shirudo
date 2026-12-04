@@ -75,6 +75,7 @@ struct bpm_build_tree {
 struct bpm_build_upatch {
 	char source[PATH_MAX];
 	char type[16];
+	char attach_module[UPATCH_MODULE_NAME_MAX + 1];
 	char load_target[PATH_MAX];
 	char unload_target[PATH_MAX];
 	char load_path[PATH_MAX];

@@ -690,7 +690,9 @@ PY
 # carries them: a and b, which replace, b also built for another kernel;
 # noreplace, which does not replace; one for another kernel alone; one
 # whose module another klp key signed; and the unload directives of a
-# and b. The klp key is the test one the test kernel trusts.
+# and b. The klp key is the test one the test kernel trusts. Beside them,
+# a BPF upatch that watches a's livepatch in its module, and its unload
+# directive.
 build_klp_fixture()
 {
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
@@ -733,6 +735,21 @@ PY
 		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der" \
 		--klp-key "$FIXTURE_WORK/foreign/signing_key.pem" \
 		--klp-cert "$FIXTURE_WORK/foreign/cert.der" >/dev/null
+	(
+		cd "$REPO_ROOT"
+		"$builder" "$REPO_ROOT/testing/fixtures/klp-observer.bpf.c" \
+			-o "$out-a-observer.upatch" --name shirudo-test-klp-a-observer \
+			--attach-module shirudo_klp_test_a \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" \
+			--cert "$trusted/cert.der" >/dev/null
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out-a-observer.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload shirudo-test-klp-a-observer --payload-sha256 "$payload" \
+		-o "$out-a-observer.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der" >/dev/null
 	for m in a b other; do
 		payload="$("$REPO_ROOT/shirudo" upatch info "$out-$m.upatch" --json |
 			python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"

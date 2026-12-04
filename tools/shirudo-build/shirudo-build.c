@@ -51,6 +51,7 @@ enum build_opt {
 	BUILD_KLP,
 	BUILD_KLP_KEY,
 	BUILD_KLP_CERT,
+	BUILD_ATTACH_MODULE,
 	BUILD_EMIT_ARTIFACTS,
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
@@ -90,6 +91,9 @@ static const struct opt_spec build_opts[] = {
 		"the key that signs livepatch modules for the kernel" },
 	[BUILD_KLP_CERT] = { "--klp-cert", 0, 0, "<klp_cert>",
 		"its certificate, one the target kernel trusts for modules" },
+	[BUILD_ATTACH_MODULE] = { "--attach-module", 0, 0, "<module>",
+		"attach the fentry and fexit programs to functions of this "
+		"loaded module, a livepatch's say, and nowhere else" },
 	[BUILD_EMIT_ARTIFACTS] = { "--emit-artifacts", 0, 0, NULL,
 		"keep the compiled .bpf.o beside the .upatch and print each "
 		"path written" },
@@ -296,6 +300,7 @@ static int build_upatch_main(int argc, const char **args,
 	char output_buf[PATH_MAX];
 	char name_buf[256];
 	const char *bpf_o;
+	const char *attach_module = NULL;
 	int emit_artifacts = 0;
 	static struct klp_args klp_args;
 	bool java = false, klp = false;
@@ -347,6 +352,9 @@ static int build_upatch_main(int argc, const char **args,
 			break;
 		case BUILD_KLP_CERT:
 			klp_args.cert = p.value;
+			break;
+		case BUILD_ATTACH_MODULE:
+			attach_module = p.value;
 			break;
 		case BUILD_EMIT_ARTIFACTS:
 			emit_artifacts = 1;
@@ -419,6 +427,11 @@ static int build_upatch_main(int argc, const char **args,
 	    (unload_name || klp_args.n ||
 	     name_has_suffix(input, strlen(input), ".jar"))) {
 		opt_usage(&p, "--sysroot and --uprobe-file go with a .bpf.c or .bpf.o input");
+		return EXIT_USAGE;
+	}
+	if (attach_module && (unload_name || klp_args.n ||
+			      name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--attach-module takes a .bpf.c or a .bpf.o");
 		return EXIT_USAGE;
 	}
 
@@ -599,7 +612,7 @@ static int build_upatch_main(int argc, const char **args,
 
 	usrc->one_upatch = true;
 	ret = build_package_load(bpf_o, src_path, output, name,
-				 NULL, 0, usrc, pkey, cert);
+				 NULL, 0, usrc, attach_module, pkey, cert);
 
 	if (temp_bpf_o) {
 		unlink(temp_bpf_o);

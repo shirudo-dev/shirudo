@@ -1226,8 +1226,9 @@ Upatch format, metadata, and writers
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
        uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and device classes, set and within the known
-       mask, only on XDP
+       multi program, device classes, set and within the known mask,
+       only on XDP, and a module name of ``[A-Za-z0-9_]`` of at most 55
+       bytes on an ``fentry`` or ``fexit`` program in a module
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1366,6 +1367,15 @@ Upatch format, metadata, and writers
        refused. The writer's fixed structural fields are asserted and
        stored again as equal constants before the reader runs; target
        block parser loops are unreachable
+   * - ``upatch-writer-modules``
+     - The entries ``build_prog_metadata()`` writes with an attach module
+     - 6 objects from a table: ``fentry`` and ``fexit`` sections,
+       sleepable or not and optional or not, alone, beside an ``lsm``
+       program or behind a kprobe; and an ``lsm`` or a ``tp_btf`` program
+       alone, which the writer must refuse
+     - Each ``fentry`` and ``fexit`` program reads back in the module and
+       every other program as it would without one; an object with no
+       program to attach in the module is refused with nothing written
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
      - 22 objects from a table: each uprobe section form at the path

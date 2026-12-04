@@ -27,7 +27,7 @@ Usage
                  [--key <signing-key>] [--cert <certificate>]
                  [--vmlinux <vmlinux-h>] [--extra-cflags <flags>]
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
-                 [--emit-artifacts]
+                 [--attach-module <module>] [--emit-artifacts]
    shirudo build <module.ko>=<kernel>... --klp-key <key> --klp-cert <cert>
                  [-o <output> | --output <output>] [--name <name>]
                  [--keys-dir <dir> | --keys-dir=<dir>]
@@ -272,6 +272,14 @@ Options
      - The file to read for the uprobe binary ``<path>``, over
        ``--sysroot``. ``<path>`` is absolute and ends at the first ``=``.
        At most 64. Only with a ``.bpf.c`` or ``.bpf.o`` input.
+   * - ``--attach-module``
+     - ``<module>``
+     - none
+     - Attach every ``fentry`` and ``fexit`` program in this loaded
+       module, by its name in ``/sys/module``. The build fails when no
+       ``fentry`` or ``fexit`` program is there to attach. Not with
+       ``--unload``, livepatch modules or a ``.jar``. See
+       :doc:`/upatches/write/attach-kinds`.
    * - ``--emit-artifacts``
      - none
      - off
@@ -326,7 +334,8 @@ Exit status
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
        uprobe cannot be read, a livepatch module or its kernel is refused,
-       or packaging and signing failed.
+       ``--attach-module`` names no module or no program that attaches
+       there, or packaging and signing failed.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
@@ -337,10 +346,11 @@ Exit status
        ``--unload`` and ``--payload-sha256``, both of them, a
        ``--payload-sha256`` that is not 64 hexadecimal characters, a
        ``--uprobe-file`` that is not ``<path>=<file>`` with an absolute
-       ``<path>``, or names a ``<path>`` twice or a 65th one, or
+       ``<path>``, or names a ``<path>`` twice or a 65th one,
        ``--sysroot`` or ``--uprobe-file`` with ``--unload``, a ``.jar``
-       input or livepatch modules. Also a usage error of ``image
-       sign-root`` or ``upatch
+       input or livepatch modules, or ``--attach-module`` with
+       ``--unload``, livepatch modules or a ``.jar``. Also a usage error
+       of ``image sign-root`` or ``upatch
        rewrite-rodata``.
    * - 127
      - ``shirudo`` cannot execute the helper.

@@ -63,7 +63,8 @@ int klp_patch_remove(const char *module);
 
 /*
  * Remove the module of a livepatch that a replacing one took the place
- * of: 0, also when it is gone, or -errno, -EBUSY while it still patches.
+ * of: 0, also when it is gone, or -errno, -EBUSY while it still patches
+ * or something still holds it after a few seconds.
  */
 int klp_module_remove(const char *module);
 

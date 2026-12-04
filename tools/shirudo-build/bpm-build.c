@@ -384,14 +384,17 @@ static bool build_version_ok(const char *s)
 }
 
 /*
- * A BPF upatch, or a Java agent jar, which has no maps to rewrite or
- * label and no programs for the tree's device classes.
+ * A BPF upatch, which alone attaches in a module, or a Java agent jar,
+ * which has no maps to rewrite or label and no programs for the tree's
+ * device classes.
  */
 static bool build_upatch_type_ok(const struct bpm_build_upatch *u)
 {
 	if (!strcmp(u->type, "bpf"))
-		return true;
-	return !strcmp(u->type, "java") &&
+		return !u->attach_module[0] ||
+		       upatch_module_name_valid(u->attach_module,
+						strlen(u->attach_module));
+	return !u->attach_module[0] && !strcmp(u->type, "java") &&
 	       name_has_suffix(u->source, strlen(u->source), ".jar") &&
 	       !u->n_rodata && !u->n_policies;
 }
@@ -598,6 +601,9 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			} else if (!strcmp(key, "type")) {
 				dst = upatch->type;
 				cap = sizeof(upatch->type);
+			} else if (!strcmp(key, "attach_module")) {
+				dst = upatch->attach_module;
+				cap = sizeof(upatch->attach_module);
 			} else if (!strcmp(key, "load_target")) {
 				dst = upatch->load_target;
 				cap = sizeof(upatch->load_target);
@@ -1511,7 +1517,9 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			}
 		}
 		ret = build_package_load(bpf_o, src_path, load, name,
-					 labels, nr_labels, usrc, pkey, cert);
+					 labels, nr_labels, usrc,
+					 u->attach_module[0] ? u->attach_module : NULL,
+					 pkey, cert);
 		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
 		if (bpf_o == object)
 			unlink(object);

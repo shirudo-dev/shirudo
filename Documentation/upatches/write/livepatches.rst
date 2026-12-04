@@ -98,6 +98,29 @@ the fix it carries is not in effect.
 A BPF, a Java and a klp upatch share one name space: a load is refused as
 ``already_loaded`` when a upatch of any kind is loaded under its name.
 
+See that a livepatch runs
+-------------------------
+
+A BPF upatch can watch the code a livepatch carries, to count the calls
+the fix takes and what it decides. Put the fix's check in a ``noinline``
+function the patch adds, with a name vmlinux does not have, since
+``klp-build`` keeps the names of the functions it replaces and the
+signed loader finds a function by its name, in vmlinux first. Attach
+``fentry`` and ``fexit`` programs to it and build them in the
+livepatch's module:
+
+.. code-block:: console
+
+   operator$ shirudo build cve-fix-observer.bpf.c \
+                 --attach-module livepatch_cve_fix
+
+The module name is the one ``/sys/module`` gives the livepatch, with
+``_`` for a ``-`` of its file name. The target kernel needs
+``CONFIG_DEBUG_INFO_BTF_MODULES``, and loads the observer only after the
+klp upatch, while the livepatch's module is loaded
+(:doc:`attach-kinds`). Unload the observer first: while it is loaded the
+kernel holds the module.
+
 What the kernel holds
 ---------------------
 

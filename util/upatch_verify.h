@@ -56,6 +56,14 @@ int upatch_archive_verify(const char *name,
 int upatch_links_complete(const char *name, const char *path);
 
 /*
+ * 0 when every module an fentry or fexit program of specs attaches in is
+ * loaded with BTF, -ENOENT when one is not, where the signed loader
+ * would look its function up in vmlinux and every other module instead,
+ * or another negative errno.
+ */
+int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs);
+
+/*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.
  */

@@ -57,6 +57,54 @@ static void prog_specs_refuse_another_header_count(void)
 	EXPECT_FALSE(specs);
 }
 
+/* Metadata of one fentry or fexit program in the module named target. */
+static void one_module_tracing(__u8 *buf, const char *target, __u64 offset)
+{
+	struct upatch_prog_entry prog;
+
+	one_raw_tracepoint(buf, 0);
+	memcpy(&prog, buf + sizeof(struct upatch_prog_metadata), sizeof(prog));
+	prog.kind = cpu_to_le32(UPATCH_ATTACH_MODULE_TRACING);
+	prog.offset = cpu_to_le64(offset);
+	memcpy(prog.target, target, strlen(target));
+	memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+}
+
+static void module_tracing_names_its_module(void)
+{
+	struct prog_spec *specs = NULL;
+	__u8 buf[ONE_PROG_LEN];
+
+	one_module_tracing(buf, "shirudo_klp_test_a", 0);
+	ASSERT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), 0);
+	EXPECT_UEQ(specs[0].kind, UPATCH_ATTACH_MODULE_TRACING);
+	EXPECT_STREQ(specs[0].target, "shirudo_klp_test_a");
+	prog_specs_free(specs, 1);
+}
+
+static int parse_one(const __u8 *buf, __u32 len);
+
+static void module_tracing_refuses_what_names_no_module(void)
+{
+	char longest[UPATCH_MODULE_NAME_MAX + 2] = {};
+	__u8 buf[ONE_PROG_LEN];
+
+	one_module_tracing(buf, "", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "shirudo-klp-test-a", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "mod:func", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "shirudo_klp_test_a", 8);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	memset(longest, 'm', UPATCH_MODULE_NAME_MAX);
+	one_module_tracing(buf, longest, 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), 0);
+	longest[UPATCH_MODULE_NAME_MAX] = 'm';
+	one_module_tracing(buf, longest, 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+}
+
 #define KPROBE_BLOCK_LEN \
 	(sizeof(struct upatch_kprobe_targets) + \
 	 sizeof(struct upatch_kprobe_target))
@@ -826,6 +874,8 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
+	UNIT_CASE(module_tracing_names_its_module),
+	UNIT_CASE(module_tracing_refuses_what_names_no_module),
 	UNIT_CASE(kprobe_multi_names_are_parsed_in_order),
 	UNIT_CASE(kprobe_multi_refuses_a_malformed_list),
 	UNIT_CASE(kprobe_multi_block_is_exact),

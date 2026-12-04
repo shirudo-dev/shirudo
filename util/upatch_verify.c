@@ -257,6 +257,23 @@ out:
 	return ret;
 }
 
+int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs)
+{
+	char path[64 + UPATCH_MODULE_NAME_MAX];
+	__u32 i;
+
+	for (i = 0; i < nr_progs; i++) {
+		if (specs[i].kind != UPATCH_ATTACH_MODULE_TRACING)
+			continue;
+		if (strsprintf(path, sizeof(path), "/sys/kernel/btf/%s",
+			       specs[i].target) < 0)
+			return -ENAMETOOLONG;
+		if (access(path, F_OK))
+			return -errno;
+	}
+	return 0;
+}
+
 /* -ESTALE for metadata that does not parse, -ENOMEM; u stays open. */
 static int upatch_verified_specs(const struct upatch *u,
 				 struct prog_spec **specs)

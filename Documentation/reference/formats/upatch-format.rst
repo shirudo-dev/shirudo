@@ -527,8 +527,9 @@ Each program entry is 160 bytes:
      - NUL-terminated. The kernel symbol for ``kprobe`` and
        ``kretprobe``, the function or the ``0x`` file offset as written for
        ``uprobe`` and ``uretprobe``, the function glob for ``uprobe.multi``
-       and ``uretprobe.multi`` (no ``,`` or ``|``). Empty for every other
-       kind and role.
+       and ``uretprobe.multi`` (no ``,`` or ``|``), the module for kind
+       14, 1 to 55 of ``[A-Za-z0-9_]``. Empty for every other kind and
+       role.
    * - +144
      - 16
      - ``map``
@@ -602,6 +603,10 @@ Each program entry is 160 bytes:
      - ``uretprobe/<absolute-path>:<function>``,
        ``uretprobe/<absolute-path>:0x<file-offset>``, and their
        ``uretprobe.s`` forms
+   * - 14
+     - fentry or fexit in a module
+     - ``fentry/``, ``fentry.s/``, ``fexit/``, ``fexit.s/`` of a upatch
+       built with ``--attach-module``; ``offset`` is 0
 
 :doc:`/upatches/write/attach-kinds` describes how the target attaches each kind.
 XDP retains the 160-byte entry and UPGM version 1; readers that do not

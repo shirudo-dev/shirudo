@@ -236,6 +236,14 @@ const char *policy_path_pattern(const char *path);
 bool kprobe_sym_valid(const char *sym, size_t len);
 
 /*
+ * Whether the len bytes at name are a name the kernel loads a module
+ * under, as /sys/module and the module's BTF give it: 1 to
+ * UPATCH_MODULE_NAME_MAX of [A-Za-z0-9_], a '-' of the file name being
+ * '_' there.
+ */
+bool upatch_module_name_valid(const char *name, size_t len);
+
+/*
  * The attach metadata of a load upatch, parsed strictly into one spec
  * per program, target_fd -1. 0 or -errno; free with prog_specs_free().
  */

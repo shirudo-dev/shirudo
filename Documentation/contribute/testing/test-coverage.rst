@@ -285,6 +285,11 @@ signed config image.
        one kernel, a kernel without a build ID, a module name sysfs
        would not take, a module whose ``struct module`` names it
        otherwise and a build without the klp key are refused
+   * - ``t3016-module-tracing-metadata``
+     - ``--attach-module`` signs each ``fentry`` and ``fexit`` program,
+       sleepable or not, in the module it names; a module no such
+       program attaches in, a name with a ``-`` and the option on an
+       unload directive are refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -419,6 +424,15 @@ signed config image.
        replaced upatch reports ``already_unloaded``; an unload takes the
        livepatch out and measures a ``klp_unload``. Skipped when the
        staged kernel carries no ``klp-test`` modules
+   * - ``t3122-klp-observer``
+     - A BPF upatch built with ``--attach-module`` is refused as
+       ``attach_target_missing`` while the test livepatch's module is not
+       loaded; after the klp upatch, its ``fentry`` and ``fexit`` links
+       attach to the livepatch's function in the module, ``upatch get``
+       names it, and each read of ``/proc/cmdline`` the livepatch
+       answers counts at entry and at return; the observer unloads, then
+       the livepatch. Skipped when the staged kernel carries no
+       ``klp-test`` modules
 
 ``tpm`` (4)
 ~~~~~~~~~~~

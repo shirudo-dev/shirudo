@@ -186,7 +186,8 @@ Categories
    * - ``attach_target_missing``
      - ``target_verify``, ``link_create``
      - ``ENOENT`` or ``ENOTDIR``. The uprobe binary, the kprobe symbol or
-       its module is absent. ``upatch load`` exits 2. ``bpm tree sync``
+       its module, or the module an ``fentry`` or ``fexit`` program
+       attaches in, is absent. ``upatch load`` exits 2. ``bpm tree sync``
        records the operation as ``skipped: module not loaded`` and
        continues.
      - Load the module or install the binary, then load again.
@@ -263,7 +264,8 @@ Categories
          metadata names: a cgroup link not at the root cgroup, a
          netfilter link outside the initial network namespace or at
          another hook or priority, a kprobe at another function or
-         offset: ``EXDEV``.
+         offset, an ``fentry`` or ``fexit`` link outside the module the
+         metadata names: ``EXDEV``.
        - For XDP, a load outside the initial network namespace, where a
          device's name no longer gives its index: ``EXDEV``.
        - For XDP, a link the kernel made for another device:

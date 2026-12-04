@@ -33,6 +33,7 @@ a package may have:
    [[upatches]]                       up to 128
        source                         the BPF program, names the upatch
        type                           bpf or java
+       attach_module                  the module fentry and fexit attach in
        load_target, unload_target     where the artifacts go
      [[upatches.rodata]]              up to 16 per upatch
        symbol, input, generator,      generated .rodata
@@ -217,6 +218,12 @@ from the artifact's payload digest, so a package always ships both.
        signs its ``.jar`` source as a Java agent (see
        :doc:`/reference/cli/build`) and takes no ``[[upatches.rodata]]``
        or ``[[upatches.policy]]``.
+   * - ``attach_module``
+     - string
+     - no
+     - For a ``bpf`` upatch, the loaded module its ``fentry`` and
+       ``fexit`` programs attach in, as ``shirudo build
+       --attach-module`` takes it: 1 to 55 of ``[A-Za-z0-9_]``.
    * - ``load_target``
      - string
      - no

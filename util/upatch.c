@@ -823,6 +823,22 @@ bool kprobe_sym_valid(const char *sym, size_t len)
 	return true;
 }
 
+bool upatch_module_name_valid(const char *name, size_t len)
+{
+	size_t i;
+
+	if (!len || len > UPATCH_MODULE_NAME_MAX)
+		return false;
+	for (i = 0; i < len; i++) {
+		__u8 c = (__u8)name[i];
+
+		if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+		    !(c >= '0' && c <= '9') && c != '_')
+			return false;
+	}
+	return true;
+}
+
 static int parse_uprobe_targets(const __u8 **pos, const __u8 *end, struct prog_spec *specs,
 				__u32 nr_progs, __u32 nr_uprobes)
 {
@@ -1061,6 +1077,7 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 			continue;
 		case UPATCH_ATTACH_KPROBE:
 		case UPATCH_ATTACH_KRETPROBE:
+		case UPATCH_ATTACH_MODULE_TRACING:
 			break;
 		case UPATCH_ATTACH_UPROBE_MULTI:
 		case UPATCH_ATTACH_URETPROBE_MULTI:
@@ -1104,6 +1121,13 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		spec->target[sizeof(spec->target) - 1] = '\0';
 		if ((kind == UPATCH_ATTACH_KRETPROBE || kind == UPATCH_ATTACH_URETPROBE) &&
 		    spec->offset)
+			goto out;
+		if (kind == UPATCH_ATTACH_MODULE_TRACING &&
+		    (spec->offset ||
+		     !upatch_module_name_valid(spec->target,
+					       (size_t)((const char *)memchr(spec->target, '\0',
+									     sizeof(spec->target)) -
+							spec->target))))
 			goto out;
 		if (kind_is_uprobe_multi(kind) &&
 		    (strchr(spec->target, ',') || strchr(spec->target, '|')))

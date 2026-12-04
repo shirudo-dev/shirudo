@@ -176,6 +176,11 @@ an LSM hook sits on the operation itself. Prefer ``lsm``, ``tp_btf`` and
 ``fentry`` to ``kprobe``, and test that a detector fires on the kernel it
 ships to: a probe that never fires looks the same as no attack.
 
+An ``fentry`` or ``fexit`` program in a module sees only the calls that
+reach that module's copy of the function. On a livepatch, that is each
+call the patch redirects, and none before the patch's transition has
+reached the task that calls, nor any once the patch is disabled.
+
 Related
 -------
 

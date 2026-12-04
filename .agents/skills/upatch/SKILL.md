@@ -197,6 +197,10 @@ shirudo build --unload <name> --keys-dir <keys> -o <name>.unload.upatch \
   runtime image pins the klp certificate (`shirudo-gen-runtime
   --klp-cert`, `klp.module_signer`) and its kernel trusts it for modules
   (`upatches/write/livepatches.rst`).
+- `--attach-module <module>` (Beefile `attach_module`) puts every
+  `fentry` and `fexit` program in that loaded module, a livepatch's for
+  one: attach to a function no vmlinux function shares the name of, as
+  the signed loader looks in vmlinux first.
 
 ## Build a package
 

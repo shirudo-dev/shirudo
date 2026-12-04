@@ -207,6 +207,7 @@ struct upatch_decoder_blob {
 #define UPATCH_KPROBE_TARGET_VERSION	1u
 #define UPATCH_KPROBE_SYM_MAX		512u		/* KSYM_NAME_LEN */
 #define UPATCH_KPROBE_SYMS_MAX		(1u << 20)	/* MAX_KPROBE_MULTI_CNT */
+#define UPATCH_MODULE_NAME_MAX		55u		/* MODULE_NAME_LEN - 1 */
 
 enum upatch_attach_kind {
 	UPATCH_ATTACH_RAW_TRACEPOINT = 0,
@@ -223,6 +224,12 @@ enum upatch_attach_kind {
 	UPATCH_ATTACH_URETPROBE = 11,
 	UPATCH_ATTACH_KPROBE_MULTI = 12,
 	UPATCH_ATTACH_KRETPROBE_MULTI = 13,
+	/*
+	 * An fentry or fexit program whose target function is in the module
+	 * the entry's target names, which the target checks the link
+	 * against.
+	 */
+	UPATCH_ATTACH_MODULE_TRACING = 14,
 };
 
 /* Bit 4 is not a class: loopback has no native XDP, so nothing selects it. */
@@ -250,7 +257,7 @@ struct upatch_prog_entry {
 			__le32 reserved;
 		} xdp;
 	};
-	char		target[UPATCH_ATTACH_TARGET_MAX]; /* probe symbol or glob */
+	char		target[UPATCH_ATTACH_TARGET_MAX]; /* probe symbol, glob or module */
 	char		map[UPATCH_PROG_MAP_MAX];
 };
 

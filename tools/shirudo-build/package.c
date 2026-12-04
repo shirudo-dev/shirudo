@@ -732,6 +732,25 @@ static bool default_attach_section(const char *sec)
 	return false;
 }
 
+/* An fentry or fexit section, which --attach-module puts in a module. */
+static bool module_tracing_section(const char *sec)
+{
+	static const char * const prefixes[] = {
+		"fentry/", "fentry.s/", "fexit/", "fexit.s/",
+	};
+	const char *target;
+	size_t i;
+
+	if (sec[0] == '?')
+		sec++;
+	for (i = 0; i < ARRAY_SIZE(prefixes); i++) {
+		target = str_after_prefix(sec, prefixes[i]);
+		if (target && *target)
+			return true;
+	}
+	return false;
+}
+
 static __u32 attach_kind_from_section(const char *sec,
 				      const char **target)
 {
@@ -1550,8 +1569,13 @@ static int validate_serializer_output_map(struct bpf_object *obj)
 	return -EINVAL;
 }
 
+/*
+ * attach_module, when not NULL, is the module every fentry and fexit
+ * program of obj attaches in.
+ */
 static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			       __u32 nr_progs, struct uprobe_source *uprobe_src,
+			       const char *attach_module,
 			       void **out, __u32 *out_len)
 {
 	struct build_uprobe_target *uprobe_targets = NULL;
@@ -1561,13 +1585,19 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 	struct uprobe_read rd;
 	struct bpf_program *p;
 	__u32 i = 0, n_seen = 0, nr_uprobe_targets = 0, nr_kprobe_targets = 0;
-	__u32 xdp_classes = 0;
+	__u32 xdp_classes = 0, nr_module_progs = 0;
 	size_t len, base_len;
 	bool has_serializer = false, has_test_run = false;
 	int err;
 
 	*out = NULL;
 	*out_len = 0;
+	if (attach_module &&
+	    !upatch_module_name_valid(attach_module, strlen(attach_module))) {
+		pr_err("attach module '%s' is not 1 to %u characters of [A-Za-z0-9_]",
+		       attach_module, UPATCH_MODULE_NAME_MAX);
+		return -EINVAL;
+	}
 	bpf_object__for_each_program(p, obj) {
 		if (serializer_map_name(p)) {
 			has_serializer = true;
@@ -1729,6 +1759,16 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
+		if (attach_module && kind == UPATCH_ATTACH_RAW_TRACEPOINT &&
+		    module_tracing_section(sec)) {
+			kind = UPATCH_ATTACH_MODULE_TRACING;
+			if (strscpy(md->progs[i].target, attach_module,
+				    sizeof(md->progs[i].target)) < 0) {
+				err = -EINVAL;
+				goto err_free;
+			}
+			nr_module_progs++;
+		}
 		md->progs[i].role =
 			cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
 		md->progs[i].kind = cpu_to_le32(kind);
@@ -1844,6 +1884,12 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 		}
 		md->progs[i].offset = cpu_to_le64(offset);
 		i++;
+	}
+	if (attach_module && !nr_module_progs) {
+		pr_err("attach module '%s' given, but no fentry or fexit program attaches there",
+		       attach_module);
+		err = -EINVAL;
+		goto err_free;
 	}
 
 	len = base_len;
@@ -2017,6 +2063,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const __u8 *unload_payload, const char *src_path,
 			   const void *policy_labels, __u32 policy_labels_len,
 			   struct uprobe_source *uprobe_src,
+			   const char *attach_module,
 			   const char *pkey_path, const char *cert_path)
 {
 	LIBBPF_OPTS(gen_loader_opts, opts);
@@ -2062,6 +2109,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			goto out;
 
 		err = build_prog_metadata(obj, nr_maps, nr_progs, uprobe_src,
+					  attach_module,
 					  &attach_meta, &attach_meta_len);
 		if (!err && uprobe_src && uprobe_src->one_upatch)
 			err = uprobe_source_check_used(uprobe_src, "build");
@@ -2241,6 +2289,7 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       const char *attach_module,
 		       const char *pkey_path, const char *cert_path)
 {
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
@@ -2336,7 +2385,8 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       label_len - sizeof(*label_blob));
 	}
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
-			      label_blob, label_len, uprobe_src, pkey_path,
+			      label_blob, label_len, uprobe_src, attach_module,
+			      pkey_path,
 			      cert_path);
 	obj = NULL;
 out:
@@ -2415,7 +2465,7 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, 0, NULL, NULL, pkey_path, cert_path);
 }
 
 /*

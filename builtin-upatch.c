@@ -1348,6 +1348,8 @@ static const char *attach_kind_name(__u32 kind)
 		return "uprobe";
 	case UPATCH_ATTACH_URETPROBE:
 		return "uretprobe";
+	case UPATCH_ATTACH_MODULE_TRACING:
+		return "module";
 	default:
 		return "unknown";
 	}
@@ -1355,7 +1357,9 @@ static const char *attach_kind_name(__u32 kind)
 
 /*
  * UPATCH_ATTACH_RAW_TRACEPOINT is the kind of every program the builder
- * gave none of its own: fentry, fexit, lsm and tp_btf. The link says which.
+ * gave none of its own: fentry, fexit, lsm and tp_btf, and
+ * UPATCH_ATTACH_MODULE_TRACING that of an fentry or fexit program in a
+ * module. The link says which.
  */
 static const char *link_kind_name(const struct prog_spec *spec, int link_fd)
 {
@@ -1363,7 +1367,8 @@ static const char *link_kind_name(const struct prog_spec *spec, int link_fd)
 	__u32 len = sizeof(info);
 	const char *kind = NULL;
 
-	if (spec->kind == UPATCH_ATTACH_RAW_TRACEPOINT &&
+	if ((spec->kind == UPATCH_ATTACH_RAW_TRACEPOINT ||
+	     spec->kind == UPATCH_ATTACH_MODULE_TRACING) &&
 	    !bpf_link_get_info_by_fd(link_fd, &info, &len))
 		kind = upatch_tracing_link_kind(&info);
 	return kind ? kind : attach_kind_name(spec->kind);
@@ -1502,6 +1507,7 @@ static int prog_attach_for_spec(int prog_fd,
 
 	switch (spec->kind) {
 	case UPATCH_ATTACH_RAW_TRACEPOINT:
+	case UPATCH_ATTACH_MODULE_TRACING:
 		return prog_attach_default(prog_fd);
 	case UPATCH_ATTACH_CGROUP_SKB_INGRESS:
 		return prog_attach_cgroup_skb(prog_fd,
@@ -1554,6 +1560,32 @@ static int prog_attach_for_spec(int prog_fd,
  * the descriptor it was opened through fixes the inode, and the name the
  * kernel reports can differ from the signed path by a symlink.
  */
+/*
+ * 0 when the kernel BTF object id is the one of the loaded module named
+ * module, -EXDEV when it is vmlinux's or another module's.
+ */
+static int btf_is_module(__u32 id, const char *module)
+{
+	char name[UPATCH_MODULE_NAME_MAX + 2] = {};
+	struct bpf_btf_info info = {};
+	__u32 len = sizeof(info);
+	int fd, ret;
+
+	fd = bpf_btf_get_fd_by_id(id);
+	if (fd < 0)
+		return -errno;
+	info.name = ptr_to_u64(name);
+	info.name_len = sizeof(name);
+	ret = bpf_btf_get_info_by_fd(fd, &info, &len) ? -errno : 0;
+	close(fd);
+	if (ret)
+		return ret;
+	if (!info.kernel_btf || !memchr(name, '\0', sizeof(name)) ||
+	    strcmp(name, module))
+		return -EXDEV;
+	return 0;
+}
+
 static int link_matches_spec(int link_fd,
 			     const struct prog_spec *spec, __u32 ifindex)
 {
@@ -1632,6 +1664,12 @@ static int link_matches_spec(int link_fd,
 		    info.tracing.attach_type != BPF_MODIFY_RETURN)
 			return -EXDEV;
 		return 0;
+	case UPATCH_ATTACH_MODULE_TRACING:
+		if (info.type != BPF_LINK_TYPE_TRACING ||
+		    (info.tracing.attach_type != BPF_TRACE_FENTRY &&
+		     info.tracing.attach_type != BPF_TRACE_FEXIT))
+			return -EXDEV;
+		return btf_is_module(info.tracing.target_obj_id, spec->target);
 	default:
 		if (info.type != BPF_LINK_TYPE_RAW_TRACEPOINT &&
 		    info.type != BPF_LINK_TYPE_TRACING)
@@ -2546,6 +2584,16 @@ static int upatch_attach_prepare(struct signed_load *sl)
 		       strerror(-ret));
 		rep_fail(rep, "parse", "parser_rejected", -ret,
 			 "invalid program attach metadata");
+		return 1;
+	}
+	ret = prog_specs_modules_loaded(sl->prog_specs, u->hdr.nr_progs);
+	if (ret) {
+		const char *cat = cat_from_target_errno(-ret);
+
+		pr_err("module target verification failed (%s): %s",
+		       cat, strerror(-ret));
+		rep_fail(rep, "target_verify", cat, -ret,
+			 "attach module not loaded");
 		return 1;
 	}
 	ret = prepare_uprobe_targets(sl->prog_specs, u->hdr.nr_progs);

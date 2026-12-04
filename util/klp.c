@@ -31,6 +31,11 @@
 /* What a livepatch transition may take before the caller hears of it. */
 #define KLP_TRANSITION_MS	30000
 #define KLP_POLL_MS		50
+/*
+ * What the last user of a module may take to let it go: a BPF link that
+ * attaches in it, unpinned, drops its reference from a workqueue.
+ */
+#define KLP_RELEASE_MS		5000
 
 static bool build_is_running(const struct upatch_klp_view *b,
 			     const __u8 *id, size_t id_len)
@@ -183,6 +188,11 @@ int klp_module_remove(const char *module)
 {
 	int ret = delete_module(module);
 
+	for (long waited = 0; ret == -EWOULDBLOCK && waited < KLP_RELEASE_MS;
+	     waited += KLP_POLL_MS) {
+		sleep_ms(KLP_POLL_MS);
+		ret = delete_module(module);
+	}
 	if (ret == -ENOENT)
 		return 0;
 	return ret == -EWOULDBLOCK ? -EBUSY : ret;
