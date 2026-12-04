@@ -1433,9 +1433,10 @@ upatch format, metadata and writers
      - Sections kept only behind a valid trailer, the directory ending
        where the trailer begins, so that the signed trailer gives the
        length of the data, each section inside the data below the
-       directory, the library not empty; none of a directory with a
-       reserved word set or a tag unknown or repeated; nothing kept on
-       refusal
+       directory, the library not empty, the path and build ID of a
+       required binary within their limits and filling their section;
+       none of a directory with a reserved word set or a tag unknown or
+       repeated; nothing kept on refusal
    * - ``upatch-signed-name``
      - The ``NAME`` and ``DECODERS`` sections of
        ``parse_signed_sections()``
@@ -1519,6 +1520,14 @@ upatch format, metadata and writers
        alone, and a site whose spec is in the table. The decoded machine,
        counts, arguments, spec ID and semaphore offset equal the wire
        fields. Everything is freed.
+   * - ``upatch-binary-id``
+     - ``parse_binary_id()``
+     - ``UPBI`` sections of 7 to 11 and of 27 bytes: too short for the
+       header or for a path and a build ID behind it, and a path and a
+       build ID of up to 19 bytes together
+     - Reads only the section; an absolute path without a NUL and a
+       build ID of 1 to 64 bytes behind it that end the section; a
+       refusal leaves the binary unnamed
    * - ``upatch-prog-kprobes``
      - The kprobe multi target records of ``prog_specs_parse()``
      - Arbitrary tables of 206 to 210 bytes, one program, 2 to 6 bytes
