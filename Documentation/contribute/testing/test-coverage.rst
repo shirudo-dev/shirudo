@@ -309,7 +309,8 @@ signed config image.
        and error checks, including explicit sysroot compiler metadata.
        Set ``TEST_BPF_SYSROOT`` to compile and sign the AF_ALG example
        with a supplied sysroot, or ``TEST_BPF_RELEASE_SYSROOT=1`` to test
-       the installed release. CI checks the release checksum and rejects
+       the installed release. Both setups sign the Rust example on its
+       own and in a mixed Beefile. CI checks the release checksum and rejects
        missing or mismatched compiler metadata in the installed copy.
        Mixed Beefiles exercise signed load and unload pairs, Rust
        toolchain metadata, and the ``--vmlinux`` checks for Rust-only and
