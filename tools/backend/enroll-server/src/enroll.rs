@@ -9,6 +9,11 @@
 //! an enrollment is an endorsement key an authority vouches for, the
 //! EC2 API or a CA with the inventory, and a credential only that TPM
 //! can recover. A false claim gets a challenge nobody can answer.
+//!
+//! The node's tenant token names the tenant it enrolls into. The token
+//! is a secret every node of the tenant holds, so it only chooses: the
+//! instance's account or the endorsement key must be one the policy
+//! gives that tenant as well.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -28,7 +33,7 @@ use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
 use crate::ec2::{Ec2, Ec2Error, Instance};
-use crate::policy::{Aws, NodeIdFrom, Policy, Tpm};
+use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, Tpm};
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
@@ -99,6 +104,7 @@ struct Grant {
     ek_certificate: Option<String>,
     node_id: String,
     source: String,
+    tenant: String,
 }
 
 #[derive(Serialize)]
@@ -175,10 +181,14 @@ impl Service {
             }
         };
         let ak_name = request.ak_name;
+        // An unknown token is refused as a node of another tenant is,
+        // after the provider's own checks, so the reply tells neither
+        // apart.
+        let tenant = self.policy.tenant_of(&request.tenant_token.0);
         let grant = match request.claim {
             Claim::Aws { instance_id } => match (&self.policy.aws, &self.ec2) {
                 (Some(aws), Some(ec2)) => {
-                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name)
+                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name, tenant)
                         .await
                 }
                 _ => Err(self.refuse_policy(
@@ -188,7 +198,7 @@ impl Service {
                 )),
             },
             Claim::Tpm { ek, ek_certificate } => match &self.policy.tpm {
-                Some(tpm) => self.authorize_tpm(tpm, ek, ek_certificate, &ak_name),
+                Some(tpm) => self.authorize_tpm(tpm, ek, ek_certificate, &ak_name, tenant),
                 None => Err(self.refuse_policy(
                     &ak_name,
                     &ek.name,
@@ -238,6 +248,7 @@ impl Service {
         ec2: &dyn Ec2,
         instance_id: &str,
         ak_name: &str,
+        tenant: Option<(&str, &Tenant)>,
     ) -> Result<Grant, Reply> {
         let now = Instant::now();
         let verdict = match self.instances.get(instance_id, now) {
@@ -263,9 +274,24 @@ impl Service {
                 verdict
             }
         };
-        let region = match verdict {
-            AwsVerdict::Allowed { region, .. } => region,
+        let (region, account) = match verdict {
+            AwsVerdict::Allowed {
+                region, account, ..
+            } => (region, account),
             AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
+        };
+        let tenant = match tenant {
+            Some((name, t)) if t.aws_accounts.contains(&account) => name.to_string(),
+            Some(_) => {
+                return Err(self.refuse_policy(
+                    ak_name,
+                    instance_id,
+                    "the instance's account is not the token's tenant's",
+                ));
+            }
+            None => {
+                return Err(self.refuse_policy(ak_name, instance_id, "no tenant has the token"));
+            }
         };
 
         let ek = match self.eks.get(instance_id, now) {
@@ -316,6 +342,7 @@ impl Service {
             ek_certificate: None,
             node_id,
             source: aws.source.clone(),
+            tenant,
         })
     }
 
@@ -325,6 +352,7 @@ impl Service {
         ek: EkClaim,
         ek_certificate: String,
         ak_name: &str,
+        tenant: Option<(&str, &Tenant)>,
     ) -> Result<Grant, Reply> {
         if !tpm::name_matches(&ek.public, &ek.name) {
             return Err(self.refuse_policy(
@@ -341,6 +369,17 @@ impl Service {
                 "the endorsement key is not in the inventory",
             ));
         };
+        let tenant = match tenant {
+            Some((name, t)) if t.eks.contains(&ek.name) => name.to_string(),
+            Some(_) => {
+                return Err(self.refuse_policy(
+                    ak_name,
+                    &ek.name,
+                    "the endorsement key is not the token's tenant's",
+                ));
+            }
+            None => return Err(self.refuse_policy(ak_name, &ek.name, "no tenant has the token")),
+        };
         Ok(Grant {
             provider: Provider::Tpm,
             subject: ek.name.clone(),
@@ -351,6 +390,7 @@ impl Service {
             ek_certificate: Some(ek_certificate),
             node_id: node_id.to_string(),
             source: tpm.source.clone(),
+            tenant,
         })
     }
 
@@ -459,6 +499,7 @@ impl Service {
             ek_name: grant.ek_name,
             node_id: grant.node_id,
             source: grant.source,
+            tenant: grant.tenant,
             nonce: nonce.clone(),
             credential,
             expires: (self.clock)().saturating_add(self.policy.challenge_ttl_s),
@@ -590,6 +631,7 @@ impl Service {
             ek_name: session.ek_name.clone(),
             node_id: session.node_id.clone(),
             source: session.source.clone(),
+            tenant: session.tenant.clone(),
             subject: session.subject.clone(),
             account,
             region: session.region.clone(),
@@ -632,6 +674,7 @@ impl Service {
             ek_name: session.ek_name.clone(),
             node_id: session.node_id.clone(),
             source: session.source.clone(),
+            tenant: session.tenant.clone(),
         };
         // --ek-name pinned the evidence's endorsement key to the one
         // that was vouched for, so its public area and certificate are
@@ -656,6 +699,7 @@ impl Service {
                     subject = session.subject,
                     ak_name,
                     node_id,
+                    tenant = session.tenant,
                     "enrolled"
                 );
             }

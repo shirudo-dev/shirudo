@@ -5,9 +5,9 @@
 # enroll-server: the enrollment service enrolls a binding as
 # jobs/enroll-put does. A key the backend has seen is enrolled and
 # names its node, and so is one it has not; the same binding again
-# changes nothing; a binding of an enrolled key to another node or
-# another endorsement key is refused as rebound; a rename after the
-# enrollment wins over the name the service gave. A new binding leaves
+# changes nothing; a binding of an enrolled key to another node,
+# another endorsement key or another tenant is refused as rebound; a
+# rename after the enrollment wins over the name the service gave. A new binding leaves
 # its whole record and a rebound one a refused record. The crate's
 # test program enroll-server-binding does what the service does once it
 # has verified an answer, over ClickHouse's HTTP interface.
@@ -44,17 +44,18 @@ run()
 	printf '%s: status %d\n' "$what" "$status"
 }
 
-run 'seen key' "$bind" "$a" "$e" edge-01 inventory:dc1
-run 'unseen key' "$bind" "$b" "$f" edge-02 inventory:dc1
-run 'again' "$bind" "$a" "$e" edge-01 inventory:dc1
+run 'seen key' "$bind" "$a" "$e" edge-01 inventory:dc1 acme
+run 'unseen key' "$bind" "$b" "$f" edge-02 inventory:dc1 acme
+run 'again' "$bind" "$a" "$e" edge-01 inventory:dc1 acme
 # The source is not part of a binding, as in jobs/enroll-put.
-run 'again from another source' "$bind" "$a" "$e" edge-01 inventory:dc2
-run 'another node' "$bind" "$a" "$e" edge-09 inventory:dc1
-run 'another endorsement key' "$bind" "$a" "$f" edge-01 inventory:dc1
+run 'again from another source' "$bind" "$a" "$e" edge-01 inventory:dc2 acme
+run 'another node' "$bind" "$a" "$e" edge-09 inventory:dc1 acme
+run 'another endorsement key' "$bind" "$a" "$f" edge-01 inventory:dc1 acme
+run 'another tenant' "$bind" "$a" "$e" edge-01 inventory:dc1 other
 
 # shellcheck disable=SC2086 # a command with its options, to be split
 $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.nodes (ak_name, node_id)
 	SELECT '$b', argMinState('core-01', toDateTime64(0, 3))"
-run 'again after a rename' "$bind" "$b" "$f" edge-02 inventory:dc1
+run 'again after a rename' "$bind" "$b" "$f" edge-02 inventory:dc1 acme
 
 run 'no argument' "$bind"

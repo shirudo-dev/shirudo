@@ -351,7 +351,8 @@ shirudo.enrollments
 
    - Read with FINAL. A key's binding is written once; enroll-put and
      the enrollment service refuse another, in another tenant too.
-   - tenant is where a node's tenant comes from.
+   - tenant is where a node's tenant comes from: the tree service binds
+     a key only in it.
    - The row may come before the node's first record.
 
    :ak_name: The attestation key's name.
@@ -397,6 +398,7 @@ shirudo.enrollment_records
    :ek_certificate: Its certificate, in an enrolled row whose provider has one.
    :node_id: The name the node was authorized under.
    :source: What vouched for the endorsement key, as enrollments records it.
+   :tenant: The tenant the node enrolled into, as enrollments records it.
    :subject: What the key was authorized as: an instance or an endorsement key.
    :account, region, image_id: The instance's, empty where the provider has none.
    :boot_id: The boot the answer came from.

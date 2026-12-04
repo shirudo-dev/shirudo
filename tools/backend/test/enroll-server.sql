@@ -12,8 +12,8 @@
 
 SELECT right(ak_name, 4), argMinMerge(node_id), max(trust), min(first_seen) FROM shirudo.nodes
 GROUP BY ak_name ORDER BY ak_name;
-SELECT right(ak_name, 4), right(ek_name, 4), node_id, source FROM shirudo.enrollments FINAL ORDER BY ak_name;
-SELECT right(ak_name, 4), verdict, reason, provider, right(ek_name, 4), node_id, source, right(subject, 4),
+SELECT right(ak_name, 4), right(ek_name, 4), node_id, source, tenant FROM shirudo.enrollments FINAL ORDER BY ak_name;
+SELECT right(ak_name, 4), verdict, reason, provider, right(ek_name, 4), node_id, source, tenant, right(subject, 4),
        ek_public, ek_certificate, boot_id, right(nonce, 4), right(credential, 4),
        JSONExtractString(answer, 'note'), right(answer_sha256, 4), report, at > now() - INTERVAL 1 HOUR
-FROM shirudo.enrollment_records ORDER BY ak_name, verdict, node_id, ek_name;
+FROM shirudo.enrollment_records ORDER BY ak_name, verdict, node_id, ek_name, tenant;

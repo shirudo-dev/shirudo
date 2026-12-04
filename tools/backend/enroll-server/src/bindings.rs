@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::clickhouse::{ChError, ClickHouse};
 
-const LOOKUP: &str = "SELECT ak_name, ek_name, node_id FROM shirudo.enrollments FINAL \
+const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";
 
 /// As jobs/enroll-put raises a key's trust. The node ID sorts after
@@ -22,12 +22,11 @@ const INSERT_NODE: &str = "INSERT INTO shirudo.nodes (ak_name, node_id, trust) \
      SELECT ak_name, argMinStateIf(node_id, toDateTime64(0.001, 3), node_id != ''), 'enrolled' \
      FROM input('ak_name String, node_id String') GROUP BY ak_name FORMAT JSONEachRow";
 
-const INSERT_BINDING: &str =
-    "INSERT INTO shirudo.enrollments (ak_name, ek_name, node_id, source) FORMAT JSONEachRow";
+const INSERT_BINDING: &str = "INSERT INTO shirudo.enrollments (ak_name, ek_name, node_id, source, tenant) FORMAT JSONEachRow";
 
 const INSERT_RECORD: &str = "INSERT INTO shirudo.enrollment_records \
      (verdict, reason, provider, ak_name, ek_name, ek_public, ek_certificate, node_id, source, \
-     subject, account, region, image_id, boot_id, nonce, credential, report, answer, answer_sha256) \
+     tenant, subject, account, region, image_id, boot_id, nonce, credential, report, answer, answer_sha256) \
      FORMAT JSONEachRow";
 
 /// A key's binding, the row of shirudo.enrollments.
@@ -37,6 +36,7 @@ pub struct Binding {
     pub ek_name: String,
     pub node_id: String,
     pub source: String,
+    pub tenant: String,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +44,7 @@ struct BoundRow {
     ak_name: String,
     ek_name: String,
     node_id: String,
+    tenant: String,
 }
 
 #[derive(Serialize)]
@@ -66,6 +67,7 @@ pub struct Record {
     pub ek_certificate: String,
     pub node_id: String,
     pub source: String,
+    pub tenant: String,
     pub subject: String,
     pub account: String,
     pub region: String,
@@ -156,7 +158,13 @@ impl Bindings {
     ) -> Result<Outcome, ChError> {
         let _one_at_a_time = self.binding.lock().await;
         match self.lookup(&binding.ak_name).await? {
-            Some(row) if row.ek_name == binding.ek_name && row.node_id == binding.node_id => {
+            // A key stays in the tenant it enrolled into: enrolling it
+            // into another is a rebinding.
+            Some(row)
+                if row.ek_name == binding.ek_name
+                    && row.node_id == binding.node_id
+                    && row.tenant == binding.tenant =>
+            {
                 Ok(Outcome::Repeat)
             }
             Some(_) => {

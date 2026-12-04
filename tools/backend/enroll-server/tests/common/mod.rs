@@ -25,7 +25,7 @@ use base64::engine::general_purpose::STANDARD;
 use enroll_server::clickhouse::ClickHouse;
 use enroll_server::ec2::{Ec2, Ec2Error, Ec2Future, Instance};
 use enroll_server::enroll::Service;
-use enroll_server::policy::Policy;
+use enroll_server::policy::{Policy, token_sha256};
 use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::token::TokenKey;
 use enroll_server::{server, tpm};
@@ -44,6 +44,12 @@ pub const INSTANCE: &str = "i-0123456789abcdef0";
 pub const ACCOUNT: &str = "123456789012";
 pub const IMAGE: &str = "ami-0123456789abcdef0";
 pub const START: u64 = 1_800_000_000;
+/// The token of the tenant the harness's node enrolls into.
+pub const TOKEN: &str = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
+pub const TENANT: &str = "acme";
+/// A second tenant, whose own account and key the harness's node is not.
+pub const OTHER_TOKEN: &str = "b3RoZXItdGVuYW50LXRva2VuLTAy";
+pub const OTHER_ACCOUNT: &str = "210987654321";
 
 /// Everything the service logs in this test binary, at every level.
 static LOG: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
@@ -230,10 +236,10 @@ impl FakeClickHouse {
         self.of_kind("record").iter().map(Query::row).collect()
     }
 
-    pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str) {
+    pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str, tenant: &str) {
         self.bindings.lock().unwrap().insert(
             ak_name.to_string(),
-            json!({"ak_name": ak_name, "ek_name": ek_name, "node_id": node_id}),
+            json!({"ak_name": ak_name, "ek_name": ek_name, "node_id": node_id, "tenant": tenant}),
         );
     }
 }
@@ -373,13 +379,13 @@ impl Node {
 
     pub fn aws_request(&self, instance_id: &str) -> String {
         json!({"schema": "shirudo.enroll.request/1", "provider": "aws", "ak_name": self.ak_name,
-               "instance": {"id": instance_id}})
+               "tenant_token": TOKEN, "instance": {"id": instance_id}})
         .to_string()
     }
 
     pub fn tpm_request(&self) -> String {
         json!({"schema": "shirudo.enroll.request/1", "provider": "tpm", "ak_name": self.ak_name,
-               "ek": {"type": self.ek_kind, "public": self.ek_public, "name": self.ek_name},
+               "tenant_token": TOKEN, "ek": {"type": self.ek_kind, "public": self.ek_public, "name": self.ek_name},
                "ek_certificate": self.ek_certificate})
         .to_string()
     }
@@ -652,15 +658,27 @@ impl Harness {
         });
         if options.aws {
             policy["aws"] = json!({
-                "source": format!("aws:{ACCOUNT}"), "accounts": [ACCOUNT],
+                "source": format!("aws:{ACCOUNT}"), "accounts": [ACCOUNT, OTHER_ACCOUNT],
                 "regions": ["eu-central-1", "eu-west-1"], "image_ids": options.image_ids,
                 "require_tags": {"shirudo:group": "prod-eu"}, "node_id": "instance-id"});
         }
         if options.tpm {
             policy["tpm"] = json!({
                 "source": "inventory:dc1", "ek_ca": bundle,
-                "inventory": {node.ek_name.clone(): "rack3-node07"}});
+                "inventory": {node.ek_name.clone(): "rack3-node07",
+                              Node::new(9).ek_name: "rack9-node01"}});
         }
+        let mut acme = json!({"tokens": [token_sha256(TOKEN)]});
+        let mut other = json!({"tokens": [token_sha256(OTHER_TOKEN)]});
+        if options.aws {
+            acme["aws_accounts"] = json!([ACCOUNT]);
+            other["aws_accounts"] = json!([OTHER_ACCOUNT]);
+        }
+        if options.tpm {
+            acme["eks"] = json!([node.ek_name]);
+            other["eks"] = json!([Node::new(9).ek_name]);
+        }
+        policy["tenants"] = json!({TENANT: acme, "other": other});
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
 
         let ec2 = Arc::new(FakeEc2::default());
