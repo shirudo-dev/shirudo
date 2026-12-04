@@ -159,6 +159,10 @@ TEST_VM_BUNDLE_INPUTS := $(sort \
 COVERAGE ?= 0
 TEST_VM_BUNDLE_COVERAGE := $(if $(wildcard $(TEST_VM_BUNDLE_DIR)/coverage),1,0)
 TEST_VM_BUNDLE_REBUILD := $(if $(filter $(COVERAGE),$(TEST_VM_BUNDLE_COVERAGE)),,test-vm-bundle-rebuild)
+# The bundle builder checks the prepared Rust objects and decoder by digest.
+ifneq ($(strip $(TEST_VM_RUST_OBJECTS)$(wildcard $(TEST_VM_BUNDLE_DIR)/fixtures/rust)),)
+TEST_VM_BUNDLE_REBUILD := test-vm-bundle-rebuild
+endif
 .PHONY: test-vm-bundle-rebuild
 test-vm-bundle-rebuild:
 
@@ -181,6 +185,7 @@ $(TEST_VM_BUNDLE_STAMP): $(TEST_VM_BUNDLE_INPUTS) $(TEST_VM_BUNDLE_REBUILD)
 		TEST_VM_ROOTFS_URL="$(TEST_VM_ROOTFS_URL)" \
 		TEST_VM_ROOTFS_SHA256="$(TEST_VM_ROOTFS_SHA256)" \
 		TEST_VM_PACKAGE_CERT="$(TEST_VM_PACKAGE_CERT)" \
+		TEST_VM_RUST_OBJECTS="$(TEST_VM_RUST_OBJECTS)" \
 		TEST_VM_BUNDLE_STAMP="$(abspath $(TEST_VM_BUNDLE_STAMP))" \
 		TEST_VM_BUNDLE_INPUTS="$(abspath $(TEST_VM_BUNDLE_INPUTS))" \
 		BPF_VMLINUX_BTF="$(abspath $(VM_KERNEL_ARTIFACT_DIR)/vmlinux.btf)" \
@@ -380,15 +385,6 @@ vm-node-end2end:
 	$(Q)$(if $(filter-out b edge,$(END2END_NODE)),$(error END2END_NODE must be b or edge))
 	$(Q)TEST_VM_NODE_ROLE=$(if $(filter edge,$(END2END_NODE)),edge,core) \
 		$(call run-target-vm,end2end,$(if $(VM_NAME),$(VM_NAME)-end2end-$(END2END_NODE)),1,node)
-
-# Only the upatch VM uses the optional Rust toolchain on its operator.
-ifneq ($(strip $(TEST_VM_RUST_OBJECTS)),)
-vm-test-upatch: rust-upatch-fixtures
-.PHONY: rust-upatch-fixtures
-rust-upatch-fixtures: test-vm-bundle build-operator
-	$(Q)$(ROOT)/testing/vm/sign-rust-fixtures.sh "$(TEST_VM_RUST_OBJECTS)" \
-		"$(TEST_VM_HOST_PRIVATE_DIR)/operator-keys/keys" "$(TEST_VM_BUNDLE_DIR)/fixtures/rust"
-endif
 
 vm-test-tpm: vm-test-register
 vm-test-image: vm-test-signer-algorithm
