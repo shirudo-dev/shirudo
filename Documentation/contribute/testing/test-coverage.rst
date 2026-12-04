@@ -1213,8 +1213,8 @@ signed config image.
        seventh fresh edge node: the sync that fails while the service
        is down, the operator API refusing a call without a token of its
        issuer, a node no group holds syncing nothing, a key that has
-       not enrolled refused, the node enrolled into acme joining its
-       group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
+       not enrolled refused, the node enrolled into acme and asking
+       with acme's token joining its group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
        publication accepts the first, then the leave, measured, and the
        join, the evidence verified offline, the assignment and its
        changes in the backend, the delete of a group refused while the
@@ -1502,7 +1502,7 @@ two tenants, replaced and removed, with the tree each node bound in the
 tenant it enrolled into is assigned beside the one it reports
 (``test/tree-assignments``), the tree service's statements on those
 tables, a put again and replaced, a key bound only in the tenant it
-enrolled into, a delete of what is in use, a tree added where the
+enrolled into, an assignment told only for that tenant's token, a delete of what is in use, a tree added where the
 tenant has none of its name and refused where it has one elsewhere, the
 trees under one endpoint, a list cut and continued, and a row put past
 the service (``test/tree-server``), the

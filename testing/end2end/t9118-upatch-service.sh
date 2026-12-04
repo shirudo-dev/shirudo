@@ -13,8 +13,9 @@
 # catalog with a call of the service's API, from the reference and the
 # digest the push printed; put-shields puts a second one. The service
 # creates a tree without operations and tells the tree service where it
-# is; the node, enrolled into acme from its builder's records and bound
-# to a group on that tree, joins it and loads nothing. The upatch added through the service is loaded at the node's
+# is; the node, enrolled into acme from its builder's records, asking
+# with acme's token and bound to a group on that tree, joins it and
+# loads nothing. The upatch added through the service is loaded at the node's
 # next sync, and added again it publishes nothing. A second tree that
 # accepts the first gets the upatch too; moved to it with the tree
 # service, the node leaves the first tree, measured, and loads the
@@ -293,6 +294,9 @@ test_expect_success 'the service creates a tree without operations and records w
 '
 
 test_expect_success 'bound to a group on the empty tree, the node joins it and loads nothing' '
+	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
+		"$(cat "$FIXTURES/tenant-token.sha256")" |
+		"$BACKEND/jobs/tenants-put" - >&2 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(trees PUT /v1/groups/qa \
 		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"qa-observe\"}")" = 200 &&

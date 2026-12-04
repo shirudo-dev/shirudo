@@ -2241,9 +2241,11 @@ R28 A tree service is trusted with the choice of a tree
    registry the target fetches the tree from, so a target presents the
    registry credentials of ``/etc/shirudo/bpm/environment`` to a host of
    the service's choosing; credentials given for one host in an auth
-   file go to that host alone. A target's query is not authenticated,
-   so whoever reaches the service and knows the name of an attestation
-   key learns which tree that target follows. A key is bound only in
+   file go to that host alone. A target's query carries its tenant's
+   token and proves no key, so whoever reaches the service, holds the
+   token from any config image of the tenant and knows the name of an
+   attestation key of the tenant learns which tree that target follows;
+   another tenant's token learns nothing. A key is bound only in
    the tenant ``shirudo.enrollments`` gives it, so a tenant's token
    binds no key of another tenant's target; whoever writes that table,
    the enrollment service or ``enroll-put`` (R26), decides a key's

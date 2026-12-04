@@ -8,8 +8,10 @@
 
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::{names, strict};
+use crate::policy::{is_tenant_token, token_sha256};
 use crate::tpm;
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
@@ -21,7 +23,8 @@ pub const GROUPS_SCHEMA: &str = "shirudo.tree.groups/1";
 pub const NODE_SCHEMA: &str = "shirudo.tree.node/1";
 pub const NODES_SCHEMA: &str = "shirudo.tree.nodes/1";
 
-/// A query holds a schema and a name of 68 characters.
+/// A query holds a schema, a name of 68 characters and a token of at
+/// most 256.
 pub const QUERY_MAX: usize = 1024;
 /// The most an assignment takes, and what a target reads of a reply.
 pub const ASSIGNMENT_MAX: usize = 4096;
@@ -45,12 +48,20 @@ where
 struct RawQuery {
     schema: String,
     ak_name: String,
+    tenant_token: Zeroizing<String>,
 }
 
-/// Parses a node's query and returns the attestation key's name. The
-/// error says what is wrong, for the service's log, never for the
-/// reply.
-pub fn parse_query(body: &[u8]) -> Result<String, String> {
+/// A node's query: the name of its attestation key and the SHA-256 of
+/// its tenant's token, in lowercase hex. The token itself is not kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Query {
+    pub ak_name: String,
+    pub token_sha256: String,
+}
+
+/// Parses a node's query. The error says what is wrong, for the
+/// service's log, never for the reply.
+pub fn parse_query(body: &[u8]) -> Result<Query, String> {
     if body.len() > QUERY_MAX {
         return Err("larger than a query".into());
     }
@@ -61,7 +72,13 @@ pub fn parse_query(body: &[u8]) -> Result<String, String> {
     if !tpm::is_name(&raw.ak_name) {
         return Err("ak_name is not 000b and 64 lowercase hex digits".into());
     }
-    Ok(raw.ak_name)
+    if !is_tenant_token(&raw.tenant_token) {
+        return Err("tenant_token is not 22 to 256 characters of a bearer token".into());
+    }
+    Ok(Query {
+        token_sha256: token_sha256(&raw.tenant_token),
+        ak_name: raw.ak_name,
+    })
 }
 
 /// Where a tree is published. The values are checked ones.
@@ -313,22 +330,30 @@ mod tests {
         format!("000b{}", "a".repeat(64))
     }
 
+    const TOKEN: &str = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
+
     fn query() -> String {
         format!(
-            r#"{{"schema":"shirudo.tree.query/1","ak_name":"{}"}}"#,
+            r#"{{"schema":"shirudo.tree.query/1","ak_name":"{}","tenant_token":"{TOKEN}"}}"#,
             ak()
         )
     }
 
     #[test]
     fn a_query_parses() {
-        assert_eq!(parse_query(query().as_bytes()).unwrap(), ak());
+        let parsed = Query {
+            ak_name: ak(),
+            token_sha256: token_sha256(TOKEN),
+        };
+        assert_eq!(parse_query(query().as_bytes()).unwrap(), parsed);
         // White space is JSON's, and the order of the keys is free.
         let spaced = format!(
-            "{{ \"ak_name\" : \"{}\",\n \"schema\" : \"shirudo.tree.query/1\" }}\n",
+            "{{ \"tenant_token\" : \"{TOKEN}\", \"ak_name\" : \"{}\",\n \"schema\" : \"shirudo.tree.query/1\" }}\n",
             ak()
         );
-        assert_eq!(parse_query(spaced.as_bytes()).unwrap(), ak());
+        assert_eq!(parse_query(spaced.as_bytes()).unwrap(), parsed);
+        // The token is not kept, in the query or in its form for a log.
+        assert!(!format!("{parsed:?}").contains(TOKEN));
     }
 
     #[test]
@@ -350,6 +375,11 @@ mod tests {
             good.replace(&ak(), &format!("{}00", ak())),
             good.replace(&format!("\"{}\"", ak()), "null"),
             good.replace(&format!("\"{}\"", ak()), "7"),
+            good.replace(&format!(r#","tenant_token":"{TOKEN}""#), ""),
+            good.replace(&format!(r#""{TOKEN}""#), "null"),
+            good.replace(TOKEN, &TOKEN[..21]),
+            good.replace(TOKEN, &"A".repeat(257)),
+            good.replace(TOKEN, "YWNtZS10ZW5hbnQ dG9rZW4tMDE"),
             format!("{good}{good}"),
             format!("[{good}]"),
             // The members in their order, without their names.

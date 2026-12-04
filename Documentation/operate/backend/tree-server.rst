@@ -10,7 +10,8 @@ Run the tree service
 
 A node follows one upatch tree. The tree service of
 :src:`tools/backend/enroll-server` tells a node which one: the node asks
-with the name of its attestation key, and the service answers with the
+with the name of its attestation key and its tenant's token, and the
+service answers with the
 tree's ``tree_id``, the repository it is published in and the reference
 to fetch. You say which tree a node follows by putting the node in a
 deployment group and binding the group to a tree, through an API of the
@@ -245,7 +246,8 @@ Least privilege
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
   ``shirudo.deploy_groups`` and ``shirudo.node_groups``, ``INSERT`` on
-  ``shirudo.tree_changes`` and ``SELECT`` on ``shirudo.enrollments``.
+  ``shirudo.tree_changes`` and ``SELECT`` on ``shirudo.enrollments`` and
+  ``shirudo.tenant_tokens``.
 - Network: nodes reach ``--listen`` and nothing else of the service.
   Only operators reach ``--admin-listen``.
 - The service needs no registry credentials and no access to a signing
@@ -278,12 +280,13 @@ into the tenant of your token:
        https://127.0.0.1:8445/v1/nodes/<ak-name>
    {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod"}
 
-Check what the node is told, as the node asks it:
+Check what the node is told, as the node asks it, with the token of its
+tenant:
 
 .. code-block:: console
 
    $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -d '{"schema":"shirudo.tree.query/1","ak_name":"<ak-name>"}' \
+       -d '{"schema":"shirudo.tree.query/1","ak_name":"<ak-name>","tenant_token":"<token>"}' \
        https://10.0.0.5:8444/v1/tree
    {"schema":"shirudo.tree.assignment/1","status":"assigned","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
 
@@ -304,7 +307,11 @@ config image names it (:doc:`/reference/configuration`):
 
 Put the certificate authority of the service's certificate in the config
 source directory as ``etc/shirudo/tree-ca.pem``, so that it is part of
-the signed image. One image then serves every group: which tree a target
+the signed image, with the tenant's token, which ``tenant.token_file``
+names (:doc:`enroll-server`, "Make a tenant token"). The service answers
+a target only with the token of the tenant its key enrolled into, and
+finds a token's tenant in ``shirudo.tenant_tokens``, which
+:doc:`tenants-put` loads. Any other token is told ``unassigned``. One image then serves every group: which tree a target
 follows is the service's answer, asked at every run of
 ``shirudo-bpm-tree-sync.timer``. A target the service assigns no tree
 syncs nothing and reports that. A target that cannot reach the service
@@ -434,9 +441,11 @@ node's query that it answered, and it never logs a token.
 Limits
 ------
 
-- A node's query is not authenticated. Anyone who reaches ``--listen``
-  and knows the name of an attestation key learns the ``tree_id``, the
-  repository and the reference that node is assigned.
+- A node's query proves no key. Anyone who reaches ``--listen``, holds a
+  tenant's token, which every config image of the tenant carries, and
+  knows the name of an attestation key of that tenant learns the
+  ``tree_id``, the repository and the reference that node is assigned.
+  Another tenant's token learns nothing of it.
 - Whoever can call the operator API for a tenant decides which tree
   each of its nodes is told to follow, and can leave a node without
   one. The service cannot make a node accept a tree that is not signed

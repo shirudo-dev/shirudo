@@ -384,7 +384,8 @@ shirudo.tenant_tokens
 
    The digest of each tenant token and the tenant it names. A node
    sends its tenant's token; this table says which tenant that is,
-   without the token being stored.
+   without the token being stored. The tree service answers a node's
+   query only for the token of the tenant the node enrolled into.
 
    - Read with FINAL and ``removed = 0``.
    - A digest is one tenant's for good: tenants-put refuses to put it

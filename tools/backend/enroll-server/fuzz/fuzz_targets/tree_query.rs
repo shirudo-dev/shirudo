@@ -38,9 +38,13 @@ fn the_target_takes(endpoint: &str) -> bool {
 }
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(ak_name) = parse_query(data) {
+    if let Ok(query) = parse_query(data) {
         assert!(data.len() <= QUERY_MAX);
-        assert!(tpm::is_name(&ak_name));
+        assert!(tpm::is_name(&query.ak_name));
+        // The digest goes into a statement as a parameter and into the
+        // key of the kept answers after a space: hex alone.
+        assert_eq!(query.token_sha256.len(), 64);
+        assert!(query.token_sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     }
     if let Ok(tree) = parse_tree("fleet-base", data) {
         assert!(data.len() <= RECORD_MAX);

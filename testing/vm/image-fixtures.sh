@@ -122,9 +122,9 @@ openssl x509 -req -in "$output/private/enroll-server.csr" \
 	-CAcreateserial -out "$output/public/enroll-server.pem" -days 3650 \
 	-extfile "$output/private/enroll-server.ext" 2>/dev/null
 
-# The token of the tenant acme, which config-enroll carries, beside the
-# digest the services' policies name it by. It is the suite's own, as
-# the enrollment service's server key is.
+# The token of the tenant acme, which config-enroll and config-assign
+# carry, beside the digest the services' policies name it by. It is the
+# suite's own, as the enrollment service's server key is.
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' \
 	>"$output/public/tenant-token"
 sha256sum <"$output/public/tenant-token" | cut -d' ' -f1 \
@@ -265,15 +265,20 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-assign)
 		# t9117: the tree comes from the tree service the host runs,
 		# under the authority that signed the enrollment service's
-		# certificate, which is the tree service's too.
+		# certificate, which is the tree service's too, and the node
+		# asks with acme's token.
 		mkdir -p "$root/etc/shirudo/bpm"
 		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
 		printf '%s\n' 'endpoint = shirudo://10.0.2.2:15447' \
 			'ca_file = /etc/shirudo/enroll-ca.pem' \
 			>"$root/etc/shirudo/bpm/upatch-tree.conf"
 		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
+		printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+			>>"$root/etc/shirudo/shirudo.conf"
 		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
 		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
 		;;
 	esac
 	cp "$output/public/boot.der" "$root/keys/trusted/$boot_fp.der"

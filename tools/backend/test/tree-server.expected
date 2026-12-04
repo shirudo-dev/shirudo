@@ -17,6 +17,10 @@ the node again: status 0
 assigned fleet-base oci://registry.example.com/acme/fleet-base stable
 its assignment: status 0
 unassigned
+its assignment for the token of another tenant: status 0
+unassigned
+its assignment for a token of no tenant: status 0
+unassigned
 the assignment of an unknown key: status 0
 put
 a tree of the same name in another tenant: status 0
@@ -107,7 +111,7 @@ tree-server-store: shirudo.trees holds a row the service did not write
 a row the service did not write: status 1
 tree-server-store: shirudo.trees holds a row the service did not write
 read by its tenant: status 1
-usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name>
+usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
        CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
 no argument: status 2
 trees
