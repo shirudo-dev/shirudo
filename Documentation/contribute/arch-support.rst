@@ -132,8 +132,10 @@ riscv64
   upatch with an arena need it.
 - The riscv64 JIT keeps BPF programs to 512 bytes of stack, where x86-64
   and arm64 allow 2 KiB, and supports neither BPF exceptions nor private
-  stacks. Whether shirudo's own programs and ``kernel-obs`` stay within
-  512 bytes has not been checked.
+  stacks. shirudo's own programs and ``kernel-obs`` stay within 512
+  bytes, counting the functions each calls; ``obs_file_open`` of
+  ``kernel-obs`` uses all of them. :src:`.github/scripts/check-bpf-stack.py`
+  checks it on every CI run, in t0013.
 
 Open work
 ---------
@@ -147,8 +149,6 @@ shirudo
 - Build the target binary and the packages for arm64 and riscv64 in CI.
 - Check that every library the target links builds and runs on
   riscv64, LuaJIT included.
-- Check the BPF stack use of shirudo's programs and of ``kernel-obs``
-  against the 512 bytes of riscv64.
 - Let ``kprobe`` upatches build for more than one architecture.
   ``shirudo build`` passes no ``__TARGET_ARCH_*`` define, so the source
   picks one, as the ``kernel-cve`` detectors pick x86-64.
