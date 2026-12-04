@@ -76,7 +76,8 @@ Every map
 ``map_export.json_path`` turns on JSON output to that file and
 ``map_export.otel_endpoint`` turns on OTLP, together with the tenant,
 TLS, retry, size and S3 settings. Options on the command line take
-precedence.
+precedence. An OTLP export of ``--all`` also sends the tenant token of
+the file ``tenant.token_file`` names, as ``Authorization: Bearer``.
 
 With neither a JSON nor an OTLP destination, ``--all`` prints every map in
 full detail on standard output, draining every serializer-backed map
@@ -130,7 +131,8 @@ Options
      - none
      - ``map_export.otel_insecure`` with ``--all``
      - Allow cleartext OTLP to a remote host, or turn off HTTPS
-       certificate verification.
+       certificate verification. Refused at the send when
+       ``tenant.token_file`` names a token: the export fails.
    * - ``--otel-retries``
      - ``<retries>``, 0 to 10
      - 3
@@ -157,7 +159,8 @@ Exit status
    * - 1
      - A map could not be read, written as JSON or sent. With ``--all``
        the other maps are still handled. Also, with ``--all``, the
-       configuration cannot be loaded.
+       configuration cannot be loaded, or with ``--otel`` the tenant
+       settings are invalid or the tenant token cannot be read.
    * - 2
      - A usage error: an unknown or repeated option, a value missing,
        empty or invalid, positional arguments with

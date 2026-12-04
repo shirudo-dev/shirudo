@@ -1055,7 +1055,8 @@ signed config image.
        the refusal of ``secp256r1`` alone, and that the name's address is
        not covered
    * - ``t8006-otel-transport``
-     - OTLP environment variables, headers and limits
+     - OTLP environment variables, headers and limits, the tenant token
+       as a bearer token
    * - ``t8007-keepalive-fixtures``
      - Every digest, root, set hash, mask and tree key of the keepalive
        fixtures recomputes from their example tree
