@@ -43,6 +43,7 @@ shirudo	sbom_images	ReplacingMergeTree	image_id, image_version, image_root
 shirudo	sbom_vulns	MergeTree	sbom_sha256, vuln_id, package
 shirudo	settings	ReplacingMergeTree	id
 shirudo	shield_catalog	ReplacingMergeTree	tenant, reference, id
+shirudo	tenant_tokens	ReplacingMergeTree	token_sha256
 shirudo	tree_assignments	View	
 shirudo	tree_changes	MergeTree	tenant, at
 shirudo	tree_ops	ReplacingMergeTree	tree_id, seq

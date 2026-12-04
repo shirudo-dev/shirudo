@@ -1492,7 +1492,9 @@ SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, and what it refuses (``test/sbom-put``), the label put job
 and the labels each node reads from it (``test/labels-put``), the
 enroll put job, a key bound once and what it refuses
-(``test/enroll-put``), the enrollment records, kept when enrolled and
+(``test/enroll-put``), the digests of the tenant tokens, loaded,
+replaced, removed and never moved to another tenant, and what the job
+refuses (``test/tenants-put``), the enrollment records, kept when enrolled and
 for 30 days when refused (``test/enrollment-records``), the enrollment
 service's binding of a key, again, otherwise and under an operator's
 rename (``test/enroll-server``), the trees, groups and node bindings of

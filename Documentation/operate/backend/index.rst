@@ -93,6 +93,10 @@ Files
    * - :src:`tools/backend/jobs/enroll-put`
      - Enrolls the attestation keys a builder created in TPMs, from its
        records (:doc:`enroll-put`).
+   * - :src:`tools/backend/jobs/tenants-put`
+     - Loads the digests of the tenant tokens the enrollment service's
+       policy names, by which the backend knows a node's tenant
+       (:doc:`tenants-put`).
    * - :src:`tools/backend/enroll-server`
      - The service nodes enroll their attestation keys with
        (:doc:`enroll-server`), the service that tells a node which
@@ -131,6 +135,7 @@ Files
    sbom-put
    labels-put
    enroll-put
+   tenants-put
    enroll-server
    tree-server
    upatch-server
