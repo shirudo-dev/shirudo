@@ -331,11 +331,19 @@ Section tags
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``SLIB``
+     - ``0x42494c53``
+     - variable, non-zero
+     - The shared library a uprobe makes a process load, byte for byte.
+       Present in a BPF load artifact that ships one. On load the target
+       writes it sealed to ``/run/shirudo-so/<upatch>.so`` before a
+       uprobe attaches; unload and purge remove it.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
-directive, or ``UPGM`` and optional ``DCDB`` and ``SHPL`` sections for a
-load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
-``UNLD`` for an unload directive or ``JAVA`` for a load artifact.
+directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``SLIB``
+sections for a load artifact. For a Java payload it emits ``NAME`` and
+``PTYP``, then ``UNLD`` for an unload directive or ``JAVA`` for a load
+artifact.
 
 Java payloads
 ~~~~~~~~~~~~~
@@ -803,10 +811,11 @@ unload later refuses for the section it lacks, and
    ``dir_off`` and end where the trailer begins.
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
-#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``
-   or ``JAVA``, and appears at most once.
+#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
+   ``JAVA`` or ``SLIB``, and appears at most once.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
-   ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` is not empty.
+   ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` and ``SLIB`` are
+   not empty.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source

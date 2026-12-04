@@ -1145,8 +1145,9 @@ Upatch format, metadata, and writers
      - Sections kept only behind a valid trailer, the directory ending
        where the trailer begins, so that the signed trailer gives the
        length of the data, each section inside the data below the
-       directory; none of a directory with a reserved word set or a tag
-       unknown or repeated; nothing kept on refusal
+       directory, the library not empty; none of a directory with a
+       reserved word set or a tag unknown or repeated; nothing kept on
+       refusal
    * - ``upatch-signed-name``
      - The ``NAME`` and ``DECODERS`` sections of
        ``parse_signed_sections()``
@@ -1975,7 +1976,7 @@ a proof covers.
        :src:`util/preflight.c`, :src:`util/seal.c`,
        :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
        :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
-       :src:`util/upatch_verify.c`,
+       :src:`util/upatch_so.c`, :src:`util/upatch_verify.c`,
        :src:`tools/shirudo-build/uprobe-source.c`
      - Mostly calls into the kernel, which CBMC has no body for: files,
        extended attributes, mounts, the device mapper, keyrings,
