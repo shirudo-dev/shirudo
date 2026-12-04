@@ -1035,7 +1035,8 @@ signed config image.
      - TLS 1.3 with a hybrid ML-KEM group only, the key shares the
        client sends and the group a server selects
    * - ``t8006-otel-transport``
-     - OTLP environment variables, headers and limits
+     - OTLP environment variables, headers and limits, the tenant token
+       as a bearer token
    * - ``t8007-keepalive-fixtures``
      - Every digest, root, set hash, mask and tree key of the keepalive
        fixtures recomputes from their example tree

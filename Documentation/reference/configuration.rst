@@ -270,7 +270,9 @@ Settings
      - Sent as the ``X-Tenant-ID`` header.
    * - ``map_export.otel_insecure``
      - ``true`` allows ``http`` to any host and turns off certificate and
-       host name verification for ``https``.
+       host name verification for ``https``. An OTLP export that would
+       use either with ``tenant.token_file`` set fails instead of
+       sending the token.
    * - ``map_export.otel_retries``
      - Further attempts after a failed OTLP or S3 request.
    * - ``map_export.s3_uri``
@@ -301,7 +303,9 @@ Settings
      - File of the tenant token, the secret the backend's services know
        the target's tenant by. ``attest enroll`` sends it with its
        request, and ``bpm tree sync`` with its query of a tree service;
-       both refuse to run without it. The file holds 22 to 256 characters of ``A-Z``,
+       both refuse to run without it. ``status --otel`` and ``upatch map
+       --otel`` send it as ``Authorization: Bearer`` when it is set. The
+       file holds 22 to 256 characters of ``A-Z``,
        ``a-z``, ``0-9``, ``-``, ``.``, ``_``, ``~``, ``+``, ``/`` and
        ``=``, and one newline may end it. With a config image active the
        file is read from the image as ``enroll.ca_file`` is; without one
@@ -357,9 +361,10 @@ How each reader treats a bad value:
        with status 1.
    * - Unknown ``tenant.*`` key, or a ``tenant.token_file`` that is not
        an absolute path
-     - Warning. The config image is refused, ``attest enroll`` and a
-       ``bpm tree sync`` that asks a tree service refuse to run, and
-       ``shirudo config`` exits with status 1.
+     - Warning. The config image is refused, ``attest enroll``, a
+       ``bpm tree sync`` that asks a tree service and an OTLP export of
+       ``status`` or ``upatch map`` refuse to run, and ``shirudo
+       config`` exits with status 1.
    * - Unknown ``tls.*`` key, or an invalid ``tls.classical_hosts``
      - Warning. No host may use classical key exchange. ``shirudo
        config`` exits with status 1.

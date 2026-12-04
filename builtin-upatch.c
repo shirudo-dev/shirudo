@@ -4491,6 +4491,8 @@ static int export_one_map(const char *upatch, const char *map,
 static int cmd_upatch_map(int argc, const char **argv)
 {
 	struct config export_cfg __cleanup(config_clear) = {};
+	char tenant_token[TENANT_TOKEN_SIZE] __sensitive
+		__cleanup(otel_tenant_token_wipe) = {};
 	struct map_summary *list = NULL;
 	struct otel_opts otel_opts = {
 		.retries = 3,
@@ -4600,6 +4602,11 @@ static int cmd_upatch_map(int argc, const char **argv)
 				export_cfg.map_export_otlp_max_bytes;
 			if (!otel_opts.s3_uri && export_cfg.map_export_s3_uri[0])
 				otel_opts.s3_uri = export_cfg.map_export_s3_uri;
+			if (otel_tenant_token_load(&export_cfg, "upatch map",
+						   tenant_token))
+				return 1;
+			otel_opts.tenant_token =
+				tenant_token[0] ? tenant_token : NULL;
 		}
 	}
 
