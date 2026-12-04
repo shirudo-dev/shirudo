@@ -80,6 +80,9 @@ shirudo and shirudo-build
        ``shirudo-build`` on ``PATH``, and the scripts use
        ``shirudo-build`` on ``PATH``. ``shirudo`` fails with exit status
        127 when the value is empty.
+   * - ``RUSTUP_HOME``
+     - ``shirudo-build`` looking for the pinned Rust compiler
+     - Directory holding rustup toolchains. Uses ``$HOME/.rustup`` when unset or empty.
    * - ``PATH``
      - ``shirudo`` looking up ``shirudo-build``; ``shirudo-build``
        running ``veritysetup``; the generator scripts

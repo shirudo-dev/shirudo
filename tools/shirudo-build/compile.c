@@ -2,11 +2,12 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * Operator-side execv of clang -target bpf for .bpf.c -> .bpf.o.
- * The clang path is hardcoded at build time; PATH is never consulted.
+ * Operator-side BPF compilation with a fixed clang and llc, and a
+ * fixed rustc or the pinned rustup toolchain.
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <libgen.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <shirudo/string.h>
 
 #include "compile.h"
+#include "io.h"
 #include "package.h"
 #include "log.h"
 #include "malloc.h"
@@ -32,6 +34,77 @@
 #endif
 
 #define BUILD_MAX_ARGS	64
+#define COMPILER_OUTPUT_MAX	65536
+#define BPF_RUST_LIBDIR	"lib/rustlib/bpfel-unknown-none/lib"
+
+#if defined(__x86_64__)
+#define RUST_HOST	"x86_64-unknown-linux-gnu"
+#elif defined(__aarch64__)
+#define RUST_HOST	"aarch64-unknown-linux-gnu"
+#elif defined(__riscv) && __riscv_xlen == 64
+#define RUST_HOST	"riscv64gc-unknown-linux-gnu"
+#endif
+
+static int wait_compiler(pid_t pid, const char *path)
+{
+	int status;
+
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR)
+			return -errno;
+	}
+	if (WIFEXITED(status) && !WEXITSTATUS(status))
+		return 0;
+	if (WIFSIGNALED(status)) {
+		pr_err("%s killed by signal %d", path, WTERMSIG(status));
+		return -EINTR;
+	}
+	pr_err("%s exited with status %d", path, WEXITSTATUS(status));
+	return -EIO;
+}
+
+static int run_compiler(const char *path, const char *const *argv, char **output)
+{
+	int pipefd[2] = { -1, -1 };
+	int ret = 0, status;
+	size_t len;
+	pid_t pid;
+
+	if (output && pipe2(pipefd, O_CLOEXEC))
+		return -errno;
+	pid = fork();
+	if (!pid) {
+		/* The compiler inherits the pipe as its standard output. */
+		if (!output ||
+		    (dup3(pipefd[1], STDOUT_FILENO, O_CLOEXEC) >= 0 &&
+		     !fcntl(STDOUT_FILENO, F_SETFD, 0)))
+			execv(path, (char *const *)argv);
+		fprintf(stderr, "exec %s: %s\n", path, strerror(errno));
+		_exit(127);
+	}
+	if (pid < 0) {
+		int err = errno ?: EIO;
+
+		if (output) {
+			close(pipefd[0]);
+			close(pipefd[1]);
+		}
+		pr_err("fork: %s", strerror(err));
+		return -err;
+	}
+	if (output) {
+		close(pipefd[1]);
+		ret = read_stream(pipefd[0], COMPILER_OUTPUT_MAX, output, &len);
+		close(pipefd[0]);
+		if (!ret && memchr(*output, '\0', len)) {
+			xfree(*output, len + 1);
+			*output = NULL;
+			ret = -EINVAL;
+		}
+	}
+	status = wait_compiler(pid, path);
+	return ret ? ret : status;
+}
 
 static int push(const char **argv, int *n, const char *arg)
 {
@@ -114,9 +187,7 @@ int build_compile(const char *source, const char *output,
 	char vmlinux_dir[1024];
 	char *cf_copy = NULL;
 	int ret = 0;
-	int status;
 	int n = 0;
-	pid_t pid;
 
 	if (access(CLANG_PATH, X_OK) != 0) {
 		pr_err("%s: clang not at hardcoded path %s: %s",
@@ -208,40 +279,233 @@ int build_compile(const char *source, const char *output,
 	}
 	argv[n] = NULL;
 
-	pid = fork();
-	if (pid < 0) {
-		ret = -errno;
-		pr_err("%s: fork: %s", build_cmd, strerror(errno));
-		goto out;
-	}
-	if (pid == 0) {
-		execv(CLANG_PATH, (char *const *)argv);
-		pr_err("%s: run %s: %s", build_cmd, CLANG_PATH,
-		       strerror(errno));
-		_exit(127);
-	}
-	while (waitpid(pid, &status, 0) < 0) {
-		if (errno != EINTR) {
-			ret = -errno;
-			goto out;
-		}
-	}
-	if (WIFEXITED(status)) {
-		int es = WEXITSTATUS(status);
-
-		if (es == 0) {
-			ret = 0;
-		} else {
-			pr_err("%s: clang exited with status %d", build_cmd, es);
-			ret = -EIO;
-		}
-	} else if (WIFSIGNALED(status)) {
-		pr_err("%s: clang killed by signal %d", build_cmd, WTERMSIG(status));
-		ret = -EINTR;
-	} else {
-		ret = -EIO;
-	}
-out:
+	ret = run_compiler(CLANG_PATH, argv, NULL);
 	xstrfree(cf_copy);
+	return ret;
+}
+
+static int compiler_executable(const char *name, const char *path)
+{
+	int err;
+
+	if (!access(path, X_OK))
+		return 0;
+	err = errno;
+	pr_err("cannot execute %s at %s: %s", name, path, strerror(err));
+	return -err;
+}
+
+static int find_rustc(char path[PATH_MAX])
+{
+	const char *root = getenv("RUSTUP_HOME");
+	const char *suffix = "";
+	char absolute[PATH_MAX];
+	int ret = -ENOENT;
+
+	if (RUSTC_PATH[0]) {
+		if (RUSTC_PATH[0] != '/') {
+			pr_err("%s: configured rustc path must be absolute", build_cmd);
+			return -EINVAL;
+		}
+		if (strscpy(path, RUSTC_PATH, PATH_MAX) < 0)
+			return -ENAMETOOLONG;
+		return compiler_executable("rustc", path);
+	}
+	if (!root || !*root) {
+		root = getenv("HOME");
+		suffix = "/.rustup";
+	}
+	if (root && *root && realpath(root, absolute))
+		ret = strsprintf(path, PATH_MAX, "%s%s/toolchains/%s-%s/bin/rustc",
+				 absolute, suffix, RUST_VERSION, RUST_HOST);
+	if (ret >= 0 && !access(path, X_OK))
+		return 0;
+	pr_err("%s: rustc %s unavailable; run `rustup toolchain install %s --profile minimal`",
+	       build_cmd, RUST_VERSION, RUST_VERSION);
+	return ret < 0 ? ret : -ENOENT;
+}
+
+static const char *rust_version_field(const char *version, const char *key)
+{
+	while (*version) {
+		const char *value = str_after_prefix(version, key);
+		const char *end = strchr(version, '\n');
+
+		if (value)
+			return value;
+		if (!end)
+			break;
+		version = end + 1;
+	}
+	return NULL;
+}
+
+static int check_rust_llvm(const struct build_rust_toolchain *toolchain)
+{
+	const char *rust_llvm = rust_version_field(toolchain->rustc_version,
+						 "LLVM version: ");
+	const char *llc_llvm = span_find(toolchain->llc_version,
+					strlen(toolchain->llc_version), "LLVM version ");
+	__u64 rust_major, llc_major;
+
+	if (!rust_llvm ||
+	    parse_u64(rust_llvm, digits(rust_llvm, strlen(rust_llvm)),
+		      UINT_MAX, &rust_major)) {
+		pr_err("%s: rustc -vV did not report an LLVM major version", build_cmd);
+		return -EINVAL;
+	}
+	if (llc_llvm)
+		llc_llvm += sizeof("LLVM version ") - 1;
+	if (!llc_llvm ||
+	    parse_u64(llc_llvm, digits(llc_llvm, strlen(llc_llvm)),
+		      UINT_MAX, &llc_major)) {
+		pr_err("%s: %s --version did not report an LLVM major version", build_cmd,
+		       LLC_PATH);
+		return -EINVAL;
+	}
+	if (rust_major > llc_major) {
+		pr_err("%s: rustc uses LLVM %llu, newer than LLVM %llu in %s",
+		       build_cmd, rust_major, llc_major, LLC_PATH);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int check_rust_sysroot(const struct build_rust_toolchain *toolchain,
+			      bool required)
+{
+	const char *built, *current;
+	char path[PATH_MAX];
+	char *record;
+	size_t len, hash_len;
+	int ret;
+
+	if (strsprintf(path, sizeof(path), "%s/rustc-vV.txt",
+		       toolchain->sysroot) < 0)
+		return -ENAMETOOLONG;
+	ret = read_file(path, COMPILER_OUTPUT_MAX, &record, &len);
+	if (ret == -ENOENT && !required)
+		return 0;
+	if (ret) {
+		pr_err("%s: cannot read %s: %s", build_cmd, path, strerror(-ret));
+		return ret;
+	}
+	built = rust_version_field(record, "commit-hash: ");
+	current = rust_version_field(toolchain->rustc_version, "commit-hash: ");
+	hash_len = built ? span_until(built, strlen(built), "\n") : 0;
+	if (!hash_len || !current || hash_len != span_until(current, strlen(current), "\n") ||
+	    memcmp(built, current, hash_len)) {
+		pr_err("%s: rustc commit hash does not match %s", build_cmd, path);
+		ret = -EINVAL;
+	}
+	xfree(record, len + 1);
+	return ret;
+}
+
+static bool has_bpf_sysroot(const char *root)
+{
+	char path[PATH_MAX];
+	struct stat st;
+
+	return strsprintf(path, sizeof(path), "%s/" BPF_RUST_LIBDIR, root) >= 0 &&
+	       !stat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+static int find_rust_sysroot(struct build_rust_toolchain *toolchain,
+			     const char *override)
+{
+	const char *const args[] = { toolchain->rustc, "--print", "sysroot", NULL };
+	char *native = NULL;
+	size_t len;
+	int ret;
+
+	if (override) {
+		if (realpath(override, toolchain->sysroot))
+			return check_rust_sysroot(toolchain, false);
+		ret = -errno;
+		pr_err("%s: --rust-sysroot %s: %s", build_cmd, override, strerror(-ret));
+		return ret;
+	}
+	ret = run_compiler(toolchain->rustc, args, &native);
+	if (ret || !native) {
+		xstrfree(native);
+		return ret ?: -EIO;
+	}
+	len = strlen(native);
+	if (len && native[len - 1] == '\n')
+		native[len - 1] = '\0';
+	if (*native && has_bpf_sysroot(native)) {
+		ret = strscpy(toolchain->sysroot, native, PATH_MAX) < 0 ? -ENAMETOOLONG : 0;
+	} else if (has_bpf_sysroot(RUST_SYSROOT)) {
+		strscpy_literal(toolchain->sysroot, RUST_SYSROOT);
+		ret = check_rust_sysroot(toolchain, true);
+	} else {
+		pr_err("%s: no BPF sysroot. Unpack GitHub release rust-bpf-sysroot-%s-v4 in %s, install Debian's libstd-rust-dev-bpf, or pass --rust-sysroot",
+		       build_cmd, RUST_VERSION, RUST_SYSROOT);
+		ret = -ENOENT;
+	}
+	xfree(native, len + 1);
+	return ret;
+}
+
+int build_find_rust(struct build_rust_toolchain *toolchain, const char *sysroot)
+{
+	static const char *const llc_args[] = { LLC_PATH, "--version", NULL };
+	const char *const args[] = { toolchain->rustc, "-vV", NULL };
+	const char *hash;
+	int ret;
+
+	ret = find_rustc(toolchain->rustc);
+	if (ret)
+		return ret;
+	ret = compiler_executable("llc", LLC_PATH);
+	if (ret)
+		return ret;
+	ret = run_compiler(toolchain->rustc, args, &toolchain->rustc_version);
+	if (ret || !toolchain->rustc_version)
+		return ret ?: -EIO;
+	hash = rust_version_field(toolchain->rustc_version, "commit-hash: ");
+	if (!hash || !*hash || *hash == '\n') {
+		pr_err("%s: rustc -vV did not report a commit hash", build_cmd);
+		return -EINVAL;
+	}
+	ret = run_compiler(LLC_PATH, llc_args, &toolchain->llc_version);
+	if (ret || !toolchain->llc_version)
+		return ret ?: -EIO;
+	ret = check_rust_llvm(toolchain);
+	if (!ret)
+		ret = find_rust_sysroot(toolchain, sysroot);
+	return ret;
+}
+
+int build_compile_rust(const char *source, const char *output,
+		       const struct build_rust_toolchain *toolchain)
+{
+	char bitcode[] = "/tmp/shirudo-build-XXXXXX.bc";
+	const char *rust_args[BUILD_MAX_ARGS] = {
+		toolchain->rustc, "--edition=2024", "--crate-type=lib",
+		"--crate-name", "shirudo_upatch", "--target", "bpfel-unknown-none",
+		"-Ctarget-cpu=v4", "-Cjump-tables=no", "-Copt-level=2",
+		"-Cdebuginfo=2", "-Cpanic=abort", "--emit=llvm-bc", "-o", bitcode,
+		"--sysroot", toolchain->sysroot, "--", source,
+	};
+	const char *const llc_args[] = {
+		LLC_PATH, "-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj",
+		"-o", output, bitcode, NULL,
+	};
+	int fd, ret;
+
+	fd = mkstemps(bitcode, 3);
+	if (fd < 0) {
+		ret = -errno;
+		pr_err("cannot create temporary Rust bitcode %s: %s", bitcode,
+		       strerror(-ret));
+		return ret;
+	}
+	close(fd);
+	ret = run_compiler(toolchain->rustc, rust_args, NULL);
+	if (!ret)
+		ret = run_compiler(LLC_PATH, llc_args, NULL);
+	unlink(bitcode);
 	return ret;
 }

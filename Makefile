@@ -106,6 +106,10 @@ help:
 shirudo-build:
 	+$(Q)$(MAKE) -C tools/shirudo-build
 
+.PHONY: rust-version
+rust-version:
+	@printf '%s\n' '$(SHIRUDO_RUST_VERSION)'
+
 # The helper's sub-make builds files the binary's builds too, such as
 # vendor/linux/vmlinux.h, and would write one while the other's clang reads
 # it. Given with all, as packaging does, the helper waits for all.

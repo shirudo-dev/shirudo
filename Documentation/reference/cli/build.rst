@@ -13,17 +13,19 @@ Write a ``.upatch`` containing a SignedBPF loader, a signed Java agent
 
 Runs on: operator host, without the image gate. Requires: the
 ``shirudo-build`` helper, a key and certificate for signing, and clang
-23 and a ``vmlinux.h`` for a ``.bpf.c`` input. Changes measured state: no.
+23 and a ``vmlinux.h`` for a ``.bpf.c`` input. Rust input requires rustc,
+a matching BPF sysroot and LLVM 23. Changes measured state: no.
 
 Usage
 -----
 
 .. code-block:: none
 
-   shirudo build <input.bpf.c|.bpf.o|.jar> [-o <path>] [--name <upatch-name>]
+   shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] [--name <upatch-name>]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
                  [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
+                 [--rust-sysroot <dir>]
                  [--emit-artifacts] [--bpf]
    shirudo build --unload <upatch-name> [-o <path>]
                  [--payload-sha256 <hex> [--java]]
@@ -54,9 +56,10 @@ Building a upatch
    ``/var/lib/shirudo/keys``. The key must be a regular file with mode
    0600 and the certificate readable.
 #. It selects the output: ``-o``, else the input path with a trailing
-   ``.c``, ``.o`` or ``.jar`` replaced by ``.upatch``, beside the input
-   (``fix.bpf.c`` becomes ``fix.bpf.upatch``, ``agent.jar``
-   ``agent.upatch``).
+   ``.c``, ``.rs``, ``.o`` or ``.jar`` replaced by ``.upatch``, beside the input.
+   For example, ``foo.bpf.c`` and ``foo.bpf.rs`` each produce
+   ``foo.bpf.upatch``, and ``agent.jar`` produces ``agent.upatch``.
+   A plain ``foo.rs`` input is refused.
 #. For a ``.bpf.c`` input, it finds ``vmlinux.h``: ``--vmlinux``, else
    ``./vmlinux.h``, else ``./vendor/linux/vmlinux.h``, else the installed
    ``vmlinux.h`` (``/usr/share/shirudo/vmlinux.h`` in the operator
@@ -83,11 +86,47 @@ Building a upatch
    ``/usr/lib/llvm-23/bin/clang`` in the Debian package, and ``PATH`` is
    not searched. The object goes to a temporary file in
    ``/tmp``, or with ``--emit-artifacts`` beside the output.
+#. For a Rust crate root ending in ``.bpf.rs``, rustc compiles the source as a
+   2024-edition library for ``bpfel-unknown-none``. The helper asks for
+   optimized LLVM bitcode with debug information, BPF v4, abort on panic
+   and jump tables disabled. It runs LLVM 23's ``llc`` to emit the BPF
+   object. At build time the helper selects ``/usr/bin/llc-23`` if present,
+   otherwise ``llc`` beside the configured clang. Set ``SHIRUDO_LLC_PATH``
+   to override that choice when building the helper. The selected ``llc``
+   must support the LLVM major version reported by ``rustc -vV``. The
+   helper reads ``llc --version`` before compiling and refuses a rustc
+   that uses a newer LLVM major version.
+
+   The operator package uses the pinned stable rustup toolchain under
+   ``$RUSTUP_HOME/toolchains/``. When building the helper from source,
+   set ``SHIRUDO_RUSTC_PATH`` to select an absolute compiler path.
+   ``RUSTUP_HOME`` defaults
+   to ``$HOME/.rustup``. If the toolchain is missing, the error gives the
+   ``rustup toolchain install`` command. The helper uses neither a
+   rustup command nor a search of ``PATH``.
+
+   The helper looks for the BPF sysroot in this order.
+
+   #. The directory given by ``--rust-sysroot``. If it contains
+      ``rustc-vV.txt``, its commit hash must match the compiler's.
+   #. rustc's own sysroot, if it has ``lib/rustlib/bpfel-unknown-none/lib/``.
+      Debian's ``libstd-rust-dev-bpf`` installs there.
+   #. The Shirudo sysroot under ``<sharedir>/shirudo/rust-bpf/<version>-v4/``,
+      where ``<version>`` is the Rust version pinned by Shirudo. If this
+      sysroot is selected, it must contain ``rustc-vV.txt`` with the
+      compiler's commit hash.
+
+   See :doc:`/operate/plan/system-requirements` for sysroot setup.
+
+   The source can include sibling modules with ``mod``.
+   Use a ``#![no_std]`` crate with a BPF hook section and a license
+   section. For Cargo dependencies, build scripts or a linked C accessor,
+   build the object separately and pass it to this command.
 #. A ``.bpf.o`` or ``.o`` input is packaged as it is. A ``.jar`` input is
    a Java agent, see `Building a Java upatch`_. Any other input is
    refused.
 #. It names the upatch: ``--name``, else the input file name without
-   ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``.
+   ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``.
 #. For SignedBPF, it generates the loader for the object, signs it with
    the key and writes the artifact. The detached CMS signature covers the loader
    instructions and the loader's data, which hold the payload and the
@@ -226,12 +265,17 @@ Options
    * - ``--vmlinux``
      - ``<vmlinux-h>``
      - see above
-     - ``vmlinux.h`` of the kernel the upatch is for.
+     - ``vmlinux.h`` of the kernel the upatch is for. Refused for Rust input.
+   * - ``--rust-sysroot``
+     - ``<dir>``
+     - see above
+     - Root containing ``lib/rustlib/bpfel-unknown-none/lib/`` with
+       ``core`` and ``compiler_builtins`` for that compiler.
    * - ``--extra-cflags``
      - ``<flags>``, one argument
      - none
      - Further clang flags. They come after the built-in ones, so a
-       ``-mcpu`` among them replaces ``-mcpu=v4``.
+       ``-mcpu`` among them replaces ``-mcpu=v4``. Refused for Rust input.
    * - ``--sysroot``
      - ``<dir>``
      - the host's root
@@ -291,11 +335,12 @@ Exit status
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
        uprobe cannot be read, the ``--bpf`` input does not produce a
-       relocatable BPF ELF object, or packaging or signing failed.
+       relocatable BPF ELF object, or packaging or signing failed. Rust input
+       also fails if rustc or llc is missing or fails.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
-       ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
+       ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
        together with ``--unload``, ``--java`` without ``--unload`` and
        ``--payload-sha256``, a ``--payload-sha256`` that is not 64
        hexadecimal characters, a ``--uprobe-file`` that is not
@@ -305,7 +350,9 @@ Exit status
        ``--bpf`` option refuses ``.jar`` input, ``--unload``,
        ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot`` and
        ``--uprobe-file``. Also a usage error of
-       ``image sign-root``.
+       ``image sign-root``. ``--rust-sysroot`` requires a ``.bpf.rs`` input,
+       and ``--vmlinux`` and
+       ``--extra-cflags`` cannot be used with Rust input.
    * - 127
      - ``shirudo`` cannot execute the helper.
 
@@ -317,6 +364,9 @@ Files and environment
   ``--unload`` without a digest
   ``/var/lib/shirudo/upatches/<name>.upatch``
 - Writes the output, and ``/tmp/shirudo-build-*.bpf.o`` while it compiles
+- For Rust input, rustc writes bitcode to ``/tmp/shirudo-build-*.bc``.
+  The helper removes it after compilation succeeds or fails, including
+  when ``--emit-artifacts`` keeps the object.
 - ``SHIRUDO_KEYS_DIR``: the default keys directory
 - ``SHIRUDO_BUILD``: the helper ``shirudo`` executes
 

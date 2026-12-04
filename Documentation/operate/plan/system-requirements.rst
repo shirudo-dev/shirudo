@@ -594,6 +594,33 @@ build from source runs ``/usr/bin/clang``, so point that at clang 23.
 The operator and target packages conflict, so one host cannot install
 both.
 
+Rust BPF sysroot
+----------------
+
+For an experimental Rust upatch build, install the pinned toolchain
+and download the matching BPF sysroot release from GitHub. The
+sysroot release is experimental and for testing only. Use the version
+named in the helper's missing-compiler message, or query it from a
+checkout with ``make -s rust-version``.
+
+.. code-block:: sh
+
+   version=$(make -s rust-version)
+   rustup toolchain install "$version" --profile minimal
+   mkdir -p rust-bpf-assets
+   gh release download "rust-bpf-sysroot-$version-v4" \
+       --repo shirudo-dev/shirudo --dir rust-bpf-assets
+   (cd rust-bpf-assets && sha256sum --strict --check SHA256SUMS)
+
+After the checksums pass, unpack
+``rust-std-<version>-bpfel-unknown-none-v4.tar.zst`` with
+``tar --zstd -xf`` into ``<sharedir>/shirudo/rust-bpf/<version>-v4/``
+as root, or unpack it anywhere and pass that directory with
+``--rust-sysroot``. If using a helper built for Debian's
+``/usr/bin/rustc``, install the matching ``libstd-rust-dev-bpf`` package.
+Publish the matching sysroot release before changing
+``SHIRUDO_RUST_VERSION``.
+
 Build host for the target binary
 --------------------------------
 

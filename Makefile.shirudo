@@ -80,6 +80,9 @@ SHIRUDO_CLANG_PATH ?= /usr/bin/clang
 # <asm/*.h> that <linux/errno.h> includes; clang does not search it for
 # -target bpf. Empty on a distribution without one.
 SHIRUDO_BPF_SYS_INCDIR ?= $(patsubst %/asm,%,$(wildcard /usr/include/$(shell uname -m)-linux-gnu/asm))
+SHIRUDO_LLC_PATH ?= $(or $(wildcard /usr/bin/llc-23),$(dir $(SHIRUDO_CLANG_PATH))llc)
+SHIRUDO_RUSTC_PATH ?=
+SHIRUDO_RUST_SYSROOT := $(sharedir)/shirudo/rust-bpf/$(SHIRUDO_RUST_VERSION)-v4
 
 # A warning fails the build, ours and that of the vendored libbpf and
 # the BPF objects alike; WERROR=0 lets a compiler newer than the tree
@@ -153,7 +156,11 @@ CFLAGS_BASE := -O2 $(DEBUG_CFLAGS) -std=gnu11 $(WARNINGS) $(CC_WARNINGS) \
                -DLIBEXEC_DIR='"$(SHIRUDO_LIBEXEC_DIR)"' \
                -DBPF_INCDIR='"$(SHIRUDO_BPF_INCDIR)"' \
                -DVMLINUX_PATH='"$(SHIRUDO_VMLINUX_PATH)"' \
-               -DCLANG_PATH='"$(SHIRUDO_CLANG_PATH)"'
+               -DCLANG_PATH='"$(SHIRUDO_CLANG_PATH)"' \
+               -DLLC_PATH='"$(SHIRUDO_LLC_PATH)"' \
+               -DRUSTC_PATH='"$(SHIRUDO_RUSTC_PATH)"' \
+               -DRUST_VERSION='"$(SHIRUDO_RUST_VERSION)"' \
+               -DRUST_SYSROOT='"$(SHIRUDO_RUST_SYSROOT)"'
 
 # GCC coverage is collected from a build on a clean checkout: the host's
 # counters from the checkout, the target's from the test VMs.
@@ -470,6 +477,8 @@ endif
 FORCE_VMLINUX_BTF:
 
 # ----- phase 3: compile rules -------------------------------------
+
+tools/shirudo-build/compile.o: Makefile.shirudo Makefile.version
 
 ifneq ($(SHIRUDO_BPF_SYS_INCDIR),)
 tools/shirudo-build/compile.o: CFLAGS += -DBPF_SYS_INCDIR='"$(SHIRUDO_BPF_SYS_INCDIR)"'

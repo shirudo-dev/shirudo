@@ -70,14 +70,17 @@ those steps in the kernel, together with the data it loads. shirudo's LSM
 admits no other ``BPF_PROG_LOAD`` from userspace than such a signed
 loader.
 
-``shirudo build`` compiles the source with clang, then runs libbpf's loader
-generator over the object. The generator records every step that loading
+``shirudo build`` compiles C with clang. For Rust, shirudo runs rustc to emit
+LLVM bitcode and llc to turn it into a BPF object. In both cases the helper runs libbpf's
+loader generator over the object. The generator records every step that loading
 the object takes, map creation, the BTF load, each program load with its
 CO-RE relocation records and the lookup of its attach target, as the
 instructions of a loader program. The author's program instructions, the
 maps' initial values and the BTF become the loader's data. The build signs
 the loader instructions followed by that data with the operator's ML-DSA-87
 key and writes both, with the signature, into the ``.upatch`` file.
+For the pinned Rust compiler and the experimental BPF sysroot, follow
+:doc:`/reference/cli/build`.
 
 On the target, ``shirudo upatch load`` puts the data into a frozen array
 map that only this loader can use, and passes the loader to
@@ -218,7 +221,7 @@ file, the eventlog record and the target of its unload directive.
        builder refuses anything else,
        and the target refuses it again at load.
    * - name from ``shirudo build``
-     - The input's base name without ``.bpf.c``, ``.bpf.o`` or ``.o``.
+     - The input's base name without ``.bpf.c``, ``.bpf.rs``, ``.bpf.o`` or ``.o``.
        ``--name`` sets another.
    * - name in a package
      - The base name of the ``source`` in the Beefile, the same rule

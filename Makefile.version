@@ -5,3 +5,4 @@
 # the generated runtime version string in Makefile.shirudo.
 
 SHIRUDO_GIT_DESCRIBE ?= git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*'
+SHIRUDO_RUST_VERSION ?= 1.100.1

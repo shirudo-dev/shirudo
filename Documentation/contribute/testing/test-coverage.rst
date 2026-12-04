@@ -304,6 +304,13 @@ signed config image.
        the object's bytes as they were, and refuses ``--keys-dir``,
        ``--key`` and ``--cert``; ``upatch info`` says that the file is
        an unsigned BPF object.
+   * - ``t3015-rust-build``
+     - A stub rustc supplies bitcode for naming, object emission, signing
+       and error checks, including explicit sysroot compiler metadata.
+       Set ``TEST_BPF_SYSROOT`` to compile and sign the AF_ALG example
+       with a supplied sysroot, or ``TEST_BPF_RELEASE_SYSROOT=1`` to test
+       the installed release. CI checks the release checksum and rejects
+       missing or mismatched compiler metadata in the installed copy.
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports.
