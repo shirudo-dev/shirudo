@@ -8,8 +8,10 @@
 # stand-in issuer, and the node activates config-assign, whose tree
 # subscription names the service and its authority. The operator API
 # takes no call without a token of that issuer; a node the service knows
-# nothing of syncs nothing; bound to a group, it joins the group's tree;
-# another tenant can neither read nor take its binding. Told to follow a
+# nothing of syncs nothing; no tenant binds a key that has not enrolled,
+# and once enroll-put has enrolled it into acme from its builder's
+# records, bound to a group there, it joins the group's tree; another
+# tenant can neither read nor take its binding. Told to follow a
 # second tree, the node stays while that tree's publication does not
 # accept the first, and once the operator has signed that it does, the
 # node leaves the first tree, measured, and joins the second. The backend
@@ -220,10 +222,19 @@ test_expect_success 'a node the service knows nothing of syncs nothing' '
 	on edge "test ! -e $STATE/state.json && test ! -e $PIN"
 '
 
-test_expect_success 'bound to a group, the node joins the group'"'"'s tree' '
+test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
 	test "$(api acme PUT /v1/trees/fleet-a "$(tree_record "$TREE_A")")" = 200 &&
 	test "$(api acme PUT /v1/groups/prod \
 		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-a\"}")" = 200 &&
+	test "$(api acme PUT "/v1/nodes/$AK" \
+		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"prod\"}")" = 404 &&
+	grep -q "refused: the key did not enroll into the tenant" "$W/server.log"
+'
+
+test_expect_success 'enrolled into acme and bound to a group, the node joins the group'"'"'s tree' '
+	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
+	test "$(ch "SELECT tenant FROM shirudo.enrollments FINAL
+		WHERE ak_name = '"'"'$AK'"'"'")" = acme &&
 	test "$(api acme PUT "/v1/nodes/$AK" \
 		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"prod\"}")" = 200 &&
 	sync_ok &&
@@ -239,7 +250,7 @@ test_expect_success 'another tenant neither reads nor takes the node' '
 	test "$(api other PUT /v1/groups/theirs \
 		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-x\"}")" = 200 &&
 	test "$(api other PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"theirs\"}")" = 409 &&
+		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"theirs\"}")" = 404 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a
 '

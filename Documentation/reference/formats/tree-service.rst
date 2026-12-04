@@ -106,16 +106,16 @@ call takes a query string.
        does not say what was wrong.
    * - 404
      - The listener has no such path. On the operator API also: the
-       tenant has no such record, or a group names a tree, or a node a
-       group, that the tenant does not have.
+       tenant has no such record, a group names a tree, or a node a
+       group, that the tenant does not have, or a node's key did not
+       enroll into the tenant.
    * - 405
      - The path does not take the method.
    * - 408
      - The body did not arrive within 30 seconds.
    * - 409
      - A ``DELETE`` of a tree that a group names or of a group that a
-       node is in, or a ``PUT`` of a node whose key another tenant
-       holds.
+       node is in.
    * - 413
      - The body is larger than its limit. A ``GET`` or a ``DELETE`` takes
        no body.
@@ -457,9 +457,9 @@ Node
    * - ``group``
      - The group the node is in, a group of the same tenant.
 
-A key is bound in one tenant at a time. A ``PUT`` for a key another
-tenant holds is status 409, and a ``GET`` or a ``DELETE`` for it is
-status 404, as for a key nobody holds.
+A key is bound only in the tenant it enrolled into. A ``PUT``, a
+``GET`` or a ``DELETE`` for a key of another tenant, or one that has not
+enrolled, is status 404, as for a key nobody holds.
 
 Node list
 ---------

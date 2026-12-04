@@ -181,7 +181,7 @@ async fn every_operator_call_with_a_good_token() {
     );
 
     // Nodes.
-    let key = ak(1);
+    let key = h.enroll("acme", 1);
     let node = record(
         "shirudo.tree.node/1",
         json!({"ak_name": key, "group": "prod"}),
@@ -479,34 +479,51 @@ async fn a_tenant_sees_and_changes_only_its_own_rows() {
     let (_, mine) = h.as_tenant("umbrella", "GET", "/v1/nodes", "").await;
     assert_eq!(mine["nodes"], json!([{"ak_name": ak(2), "group": "prod"}]));
 
-    // A key acme holds is not umbrella's to bind, to read or to
-    // unbind, and the refusal does not say who holds it.
-    let held = h
-        .as_tenant("umbrella", "PUT", &node, node_body("prod"))
-        .await;
-    assert_eq!(held, (409, json!("bound in another tenant\n")));
+    // A key that enrolled into acme is not umbrella's to bind, to read
+    // or to unbind, and the refusal is the one an unknown name gets.
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &node, node_body("prod"))
+            .await,
+        gone
+    );
     assert_eq!(h.as_tenant("umbrella", "GET", &node, "").await, gone);
     assert_eq!(h.as_tenant("umbrella", "DELETE", &node, "").await, gone);
     assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
     assert_eq!(h.store.nodes.lock().unwrap()[&key].values, ["acme", "prod"]);
 
-    // Once acme lets go of it, umbrella binds it.
+    // Nor once acme lets go of it.
     assert_eq!(h.as_tenant("acme", "DELETE", &node, "").await.0, 200);
     assert_eq!(
         h.as_tenant("umbrella", "PUT", &node, node_body("prod"))
-            .await
-            .0,
-        200
+            .await,
+        gone
     );
-    assert_eq!(h.assigned(&key).await, tree_of("umbrella", "fleet-base"));
-    assert_eq!(h.as_tenant("acme", "GET", &node, "").await, gone);
-    // And now acme is the one refused.
+    assert_eq!(h.assigned(&key).await, None);
+    // A key that enrolled nowhere is no tenant's.
+    let stray = format!("/v1/nodes/{}", ak(5));
     assert_eq!(
-        h.as_tenant("acme", "PUT", &node, node_body("prod")).await.0,
-        409
+        h.as_tenant("acme", "PUT", &stray, node_body("prod")).await,
+        gone
     );
+
+    // A binding put past the service in a tenant the key did not
+    // enroll into assigns no tree.
+    h.store.nodes.lock().unwrap().insert(
+        key.clone(),
+        Row {
+            values: vec!["umbrella".into(), "prod".into()],
+            removed: false,
+            by: "by hand".into(),
+        },
+    );
+    assert_eq!(h.assigned(&key).await, None);
+    assert_eq!(h.assigned(&ak(2)).await, tree_of("umbrella", "fleet-base"));
     let log = log_text();
-    assert!(log.contains("the key is bound in another tenant"));
+    assert_eq!(
+        log.matches("the key did not enroll into the tenant")
+            .count(),
+        3
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -847,7 +864,7 @@ async fn a_malformed_operator_call_is_refused() {
         h.as_tenant(
             "acme",
             "PUT",
-            &format!("/v1/nodes/{}", ak(3)),
+            &format!("/v1/nodes/{}", h.enroll("acme", 3)),
             node_body(&"g".repeat(63))
         )
         .await

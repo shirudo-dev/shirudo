@@ -55,10 +55,11 @@ Views, functions and jobs
 ``shirudo.tree_assignments``
    view.
 
-   node_groups FINAL joined to deploy_groups, trees and keepalive_latest:
-   one row per bound key with its tenant, its group, that group's tree
-   with its endpoint and reference, and reported_tree_id and reported_at,
-   the tree_id and received of the node's newest record. reported_at is
+   node_groups FINAL joined to enrollments, deploy_groups, trees and
+   keepalive_latest: one row per key bound in the tenant it enrolled
+   into, with its tenant, its group, that group's tree with its endpoint
+   and reference, and reported_tree_id and reported_at, the tree_id and
+   received of the node's newest record. reported_at is
    null for a node that has sent no record, reported_tree_id also for one
    that follows no tree. A row whose reported_tree_id is not its tree_id
    is a node that does not follow the tree it is assigned.

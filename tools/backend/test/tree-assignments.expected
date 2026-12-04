@@ -14,6 +14,7 @@ nodes
 000b05	acme	prod	1	carol
 000b06	umbrella	prod	0	bob
 000b07	umbrella	prod	0	bob
+000b08	acme	prod	0	alice
 assignments
 000b01	acme	prod	fleet-base	oci://registry.example.com/acme/fleet-base	stable	fleet-base	2026-11-03 09:00:00.000
 000b02	acme	canary	fleet-canary	oci://registry.example.com/acme/fleet-canary	stable	fleet-base	2026-11-03 09:01:00.000
