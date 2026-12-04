@@ -299,6 +299,73 @@ out:
 	return ret;
 }
 
+/* 1 when name has its pin directory, 0 when not, or -errno. */
+static int pin_dir_present(const char *name)
+{
+	char dir[PATH_MAX];
+	struct stat st;
+
+	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
+		return -ENAMETOOLONG;
+	if (!stat(dir, &st))
+		return 1;
+	return errno == ENOENT ? 0 : -errno;
+}
+
+/* 1 when the BPF upatch archived at path attaches in module, else 0. */
+static int archive_attaches_in(const char *path, const char *module)
+{
+	struct prog_spec *specs = NULL;
+	const void *attach;
+	struct upatch u;
+	int ret = 0;
+	__u32 len, i;
+
+	if (!seal_owns(path) || upatch_open(path, &u))
+		return 0;
+	attach = upatch_signed_attach(&u, &len);
+	if (u.hdr.type == UPATCH_TYPE_BPF && attach &&
+	    !prog_specs_parse(attach, len, u.hdr.nr_maps, u.hdr.nr_progs,
+			      &specs)) {
+		for (i = 0; i < u.hdr.nr_progs && !ret; i++)
+			ret = specs[i].kind == UPATCH_ATTACH_MODULE_TRACING &&
+			      !strcmp(specs[i].target, module);
+		prog_specs_free(specs, u.hdr.nr_progs);
+	}
+	upatch_close(&u);
+	return ret;
+}
+
+int upatch_watching_module(const char *module,
+			   char name[UPATCH_NAME_MAX + 1])
+{
+	struct dirent **names = NULL;
+	int n, i, ret = 0;
+
+	n = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
+	if (n < 0)
+		return errno == ENOENT ? 0 : -errno;
+	for (i = 0; i < n; i++) {
+		size_t len = strlen(names[i]->d_name) - strlen(".upatch");
+		char path[PATH_MAX];
+
+		if (ret || len > UPATCH_NAME_MAX)
+			continue;
+		memcpy(name, names[i]->d_name, len);
+		name[len] = '\0';
+		if (!upatch_name_valid(name) ||
+		    strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
+			       names[i]->d_name) < 0 ||
+		    !archive_attaches_in(path, module))
+			continue;
+		ret = pin_dir_present(name);
+	}
+	for (i = 0; i < n; i++)
+		libc_free(names[i]);
+	libc_free(names);
+	return ret;
+}
+
 /* -ESTALE for metadata that does not parse, -ENOMEM; u stays open. */
 static int upatch_verified_specs(const struct upatch *u,
 				 struct prog_spec **specs)

@@ -70,6 +70,13 @@ int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs);
 int upatch_archive_modules_loaded(const char *path);
 
 /*
+ * 1 with its name in name when a loaded BPF upatch attaches in module,
+ * which the kernel then holds; 0 when none does, or -errno.
+ */
+int upatch_watching_module(const char *module,
+			   char name[UPATCH_NAME_MAX + 1]);
+
+/*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.
  */

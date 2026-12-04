@@ -6,7 +6,9 @@
 # its load is refused while the livepatch module is not loaded; once the
 # klp upatch is, its fentry and fexit programs attach to the livepatch's
 # function in that module, see each read of /proc/cmdline the livepatch
-# answers, and an unload of both takes the observer out first.
+# answers; while it is loaded, the livepatch is not unloaded and not
+# replaced, both refused as module_in_use before anything changes; an
+# unload of the observer and then of the livepatch takes both out.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -19,7 +21,7 @@ NAME=shirudo-test-klp-a-observer
 DIR="/run/shirudo/bpffs/upatches/$NAME"
 WORK=$(mktemp -d)
 
-for f in a a.unload a-observer a-observer.unload; do
+for f in a a.unload b a-observer a-observer.unload; do
 	[ -s "$F-$f.upatch" ] || test_skip_all "missing fixture $F-$f.upatch"
 done
 [ -d /sys/kernel/livepatch ] || test_skip_all "the kernel has no livepatch support"
@@ -71,6 +73,27 @@ test_expect_success 'it sees each read the livepatch answers' '
 	          for e in seen["entries"]}
 	assert values[0] >= 3 and values[1] == values[0], values
 	PY
+'
+
+unload_category() {
+	"$SHIRUDO_BIN" upatch unload "$1" --report=- 2>/dev/null |
+		report_field category
+}
+
+test_expect_success 'the livepatch stays while the observer watches it' '
+	before=$(wc -l </var/lib/shirudo/eventlog) &&
+	[ "$(unload_category "$F-a.unload.upatch")" = module_in_use ] &&
+	[ "$(wc -l </var/lib/shirudo/eventlog)" = "$before" ] &&
+	[ "$(cat /sys/kernel/livepatch/shirudo_klp_test_a/enabled)" = 1 ] &&
+	[ -e /var/lib/shirudo/upatches/shirudo-test-klp-a.upatch ]
+'
+
+test_expect_success 'a livepatch that would replace it is refused' '
+	before=$(wc -l </var/lib/shirudo/eventlog) &&
+	[ "$(load_category "$F-b.upatch")" = module_in_use ] &&
+	[ "$(wc -l </var/lib/shirudo/eventlog)" = "$before" ] &&
+	[ ! -e /sys/module/shirudo_klp_test_b ] &&
+	grep -qx "shirudo klp test a" /proc/cmdline
 '
 
 test_expect_success 'the observer and then the livepatch unload' '

@@ -183,6 +183,12 @@ Categories
        build ID. Nothing was loaded. Boot restore keeps such an upatch,
        dormant, instead.
      - Build the upatch with a module for this kernel.
+   * - ``module_in_use``
+     - ``klp_verify``, ``klp_load``
+     - ``EBUSY``. A loaded BPF upatch attaches in the module of the
+       livepatch an unload would take out, or a klp load would replace,
+       and the kernel holds that module. Nothing was measured or changed.
+     - Unload that upatch, which the message names, first.
    * - ``attach_target_missing``
      - ``target_verify``, ``link_create``
      - ``ENOENT`` or ``ENOTDIR``. The uprobe binary, the kprobe symbol or

@@ -230,6 +230,14 @@ static void an_archive_in_no_module_has_its_modules(void)
 		  -ESTALE);
 }
 
+static void no_upatch_attaches_in_a_module_never_loaded(void)
+{
+	char name[UPATCH_NAME_MAX + 1];
+
+	EXPECT_EQ(upatch_watching_module("shirudo_unit_no_such_module", name),
+		  0);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_payload_digest_hashes_the_loader_then_the_data),
 	UNIT_CASE(a_payload_without_data_hashes_the_loader_alone),
@@ -243,6 +251,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(nothing_pinned_checks_clean),
 	UNIT_CASE(a_module_not_loaded_is_missing),
 	UNIT_CASE(an_archive_in_no_module_has_its_modules),
+	UNIT_CASE(no_upatch_attaches_in_a_module_never_loaded),
 	{}
 };
 

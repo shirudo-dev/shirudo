@@ -3060,6 +3060,99 @@ static int klp_load_failed(const struct klp_module *m, int err,
 	return 1;
 }
 
+struct klp_replaced {
+	char	name[UPATCH_NAME_MAX + 1];
+	__u8	payload[UPATCH_PAYLOAD_HASH_LEN];
+};
+
+/* The other klp loads archived beside name, at most max of them. */
+static int klp_archived_others(const char *name, struct klp_replaced *out,
+			       size_t max, size_t *n)
+{
+	struct dirent **names = NULL;
+	int count, i, ret = 0;
+
+	*n = 0;
+	count = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
+	if (count < 0)
+		return errno == ENOENT ? 0 : -errno;
+	for (i = 0; i < count; i++) {
+		char path[PATH_MAX];
+		struct upatch u;
+
+		if (!ret &&
+		    strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
+			       names[i]->d_name) >= 0 &&
+		    seal_owns(path) && !upatch_open(path, &u)) {
+			if (u.hdr.type == UPATCH_TYPE_KLP &&
+			    !upatch_is_unload(&u) && upatch_name_signed(&u)) {
+				upatch_header_name(&u, out[*n].name);
+				memcpy(out[*n].payload, u.hdr.payload_sha256,
+				       UPATCH_PAYLOAD_HASH_LEN);
+				if (strcmp(out[*n].name, name) && ++*n == max)
+					ret = -E2BIG;
+			}
+			upatch_close(&u);
+		}
+		libc_free(names[i]);
+	}
+	libc_free(names);
+	return ret;
+}
+
+/*
+ * 1 when a loaded BPF upatch attaches in the livepatch module of the klp
+ * upatch name, which the kernel holds then: an unload or a replace would
+ * measure the livepatch gone and fail to remove its module. 0 when none
+ * does or name has no livepatch for this kernel.
+ */
+static int klp_module_watched(const char *name, const char *phase,
+			      struct op_report *rep)
+{
+	char module[KMOD_NAME_MAX + 1], watcher[UPATCH_NAME_MAX + 1];
+	int ret = klp_upatch_module(name, module);
+
+	if (ret == -ENOENT)
+		return 0;
+	if (!ret)
+		ret = upatch_watching_module(module, watcher);
+	if (!ret)
+		return 0;
+	if (ret > 0) {
+		pr_err("upatch: %s attaches in %s, the livepatch module of %s; unload it first",
+		       watcher, module, name);
+		rep_fail(rep, phase, "module_in_use", EBUSY,
+			 "a BPF upatch attaches in the livepatch module");
+	} else {
+		pr_err("upatch: cannot tell whether a BPF upatch attaches in the livepatch module of %s: %s",
+		       name, strerror(-ret));
+		rep_fail(rep, phase, "unknown", -ret,
+			 "cannot tell whether the livepatch module is in use");
+	}
+	return 1;
+}
+
+/* 1 when a livepatch a load of name would replace has a module in use. */
+static int klp_replaced_watched(const char *name, struct op_report *rep)
+{
+	struct klp_replaced others[16];
+	size_t n;
+	int err;
+
+	err = klp_archived_others(name, others, ARRAY_SIZE(others), &n);
+	if (err) {
+		pr_err("upatch load: cannot read the klp upatches %s replaces: %s",
+		       name, strerror(-err));
+		rep_fail(rep, "klp_load", "unknown", -err,
+			 "cannot read the replaced klp upatches");
+		return 1;
+	}
+	for (size_t i = 0; i < n; i++)
+		if (klp_module_watched(others[i].name, "klp_load", rep))
+			return 1;
+	return 0;
+}
+
 /*
  * A klp upatch's signature is checked here, as a Java upatch's is, and a
  * load hands the kernel the livepatch module built for it, which the
@@ -3093,7 +3186,8 @@ static int klp_apply(const struct upatch *u, const char *label,
 		return 1;
 	if (verify_only)
 		return 0;
-	if (klp_module_admit(u, label, &m, rep))
+	if (klp_module_admit(u, label, &m, rep) ||
+	    klp_replaced_watched(name, rep))
 		return 1;
 	ret = klp_patch_present(m.name);
 	if (ret) {
@@ -3821,46 +3915,6 @@ static int undo_unmeasured(struct op_report *rep, const char *op)
 	return ret;
 }
 
-struct klp_replaced {
-	char	name[UPATCH_NAME_MAX + 1];
-	__u8	payload[UPATCH_PAYLOAD_HASH_LEN];
-};
-
-/* The other klp loads archived beside name, at most max of them. */
-static int klp_archived_others(const char *name, struct klp_replaced *out,
-			       size_t max, size_t *n)
-{
-	struct dirent **names = NULL;
-	int count, i, ret = 0;
-
-	*n = 0;
-	count = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
-	if (count < 0)
-		return errno == ENOENT ? 0 : -errno;
-	for (i = 0; i < count; i++) {
-		char path[PATH_MAX];
-		struct upatch u;
-
-		if (!ret &&
-		    strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
-			       names[i]->d_name) >= 0 &&
-		    seal_owns(path) && !upatch_open(path, &u)) {
-			if (u.hdr.type == UPATCH_TYPE_KLP &&
-			    !upatch_is_unload(&u) && upatch_name_signed(&u)) {
-				upatch_header_name(&u, out[*n].name);
-				memcpy(out[*n].payload, u.hdr.payload_sha256,
-				       UPATCH_PAYLOAD_HASH_LEN);
-				if (strcmp(out[*n].name, name) && ++*n == max)
-					ret = -E2BIG;
-			}
-			upatch_close(&u);
-		}
-		libc_free(names[i]);
-	}
-	libc_free(names);
-	return ret;
-}
-
 /*
  * A klp load replaces every livepatch loaded before it, so the upatches
  * those came from are unloaded: as for an unload, the event first, then
@@ -4220,6 +4274,8 @@ static int klp_unload_locked(const char *name,
 			 "archived payload does not match directive");
 		return 1;
 	}
+	if (klp_module_watched(name, "klp_verify", rep))
+		return 1;
 	err = upatch_chain_event_locked(UPATCH_TYPE_KLP, false, "unload",
 					name, payload, NULL, rep->chain_after,
 					NULL);

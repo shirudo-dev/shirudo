@@ -430,9 +430,11 @@ signed config image.
        loaded; after the klp upatch, its ``fentry`` and ``fexit`` links
        attach to the livepatch's function in the module, ``upatch get``
        names it, and each read of ``/proc/cmdline`` the livepatch
-       answers counts at entry and at return; the observer unloads, then
-       the livepatch. Skipped when the staged kernel carries no
-       ``klp-test`` modules
+       answers counts at entry and at return; while it is loaded, an
+       unload of the livepatch and a klp load that would replace it are
+       refused as ``module_in_use`` with nothing measured; the observer
+       unloads, then the livepatch. Skipped when the staged kernel
+       carries no ``klp-test`` modules
 
 ``tpm`` (4)
 ~~~~~~~~~~~

@@ -93,8 +93,10 @@ in place of loading, running and attaching a loader. ``load`` checks
 its signature as for a Java upatch (``klp_verify`` phase). It refuses
 when the runtime's settings pin no ``klp.module_signer``
 (``klp_disabled``), when the upatch has no build for the running
-kernel's build ID (``kernel_mismatch``), and when no pinned signer
-signed that build's module (``signature_rejected``). It then hands the
+kernel's build ID (``kernel_mismatch``), when no pinned signer
+signed that build's module (``signature_rejected``), and when a loaded
+BPF upatch attaches in the module of a livepatch it would replace
+(``module_in_use``). It then hands the
 module to ``init_module()``, where the kernel checks the module's
 signature against its own trusted keys, refuses a livepatch that does
 not replace the ones before it, taking it out again, and waits up to 30

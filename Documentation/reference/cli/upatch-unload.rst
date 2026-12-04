@@ -83,7 +83,9 @@ register with the ``klp_unload`` event, disables the livepatch of the
 running kernel's build, waits up to 30 seconds for the kernel's
 transition back, removes its module and then the archive. A transition
 that does not end in time reports ``detach_failed``; repeat the
-unload. A dormant klp upatch, one with no build for the running kernel,
+unload. A BPF upatch that attaches in the livepatch's module, loaded,
+makes the unload refuse as ``module_in_use`` before the event. A
+dormant klp upatch, one with no build for the running kernel,
 has no livepatch to take out, and its archive goes alone. The directive
 of a klp upatch that a later klp load replaced finds no archive and
 reports ``already_unloaded``. A dormant BPF upatch, one ``init`` left
