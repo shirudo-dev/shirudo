@@ -125,8 +125,8 @@ test_expect_success 'the backend starts empty, with the window lowered to 7' '
 	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
 	ch "DROP DATABASE IF EXISTS otel SYNC" &&
 	stack_backend_schema "$BACKEND" &&
-	ch "INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window)
-		VALUES (600, 3600, $WINDOW)" &&
+	ch "INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window, tenant_check)
+		VALUES (600, 3600, $WINDOW, '\''loose'\'')" &&
 	version=$(on edge "$RUNTIME version --version-id") &&
 	test "$version" = "$(on b "$RUNTIME version --version-id")" &&
 	ch "INSERT INTO shirudo.expected_builds (version_id, note)

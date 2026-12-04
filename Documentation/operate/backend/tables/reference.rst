@@ -240,6 +240,9 @@ shirudo.settings
    :window: 512. Operations a keepalive's mask covers.
    :keepalive_retention_seconds: 3600. TTL of shirudo.keepalive.
    :boot_first_retention_seconds: 2592000 (30 days). TTL of shirudo.boot_first.
+   :tenant_check: strict. How ingest checks a keepalive's tenant token: strict refuses
+      a record whose token is not that of the tenant its key enrolled into,
+      loose refuses none for its token (shirudo.checked_mv).
    :sbom_stale_seconds: 172800 (2 days). Age after which a scan marks node_vulns rows
       sbom_stale.
    :updated: Version column: the newest row wins.

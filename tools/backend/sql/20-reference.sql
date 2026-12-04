@@ -205,8 +205,14 @@ CREATE TABLE IF NOT EXISTS shirudo.settings
     keepalive_retention_seconds UInt32 DEFAULT 3600,
     boot_first_retention_seconds UInt32 DEFAULT 2592000,
     sbom_stale_seconds UInt32 DEFAULT 172800,
+    -- strict: ingest takes a keepalive only with a token of
+    -- shirudo.tenant_tokens, from a key enrolled into the token's tenant.
+    -- loose: no keepalive is refused for its token, which lets a test
+    -- backend take made-up tokens; see shirudo.checked_mv.
+    tenant_check LowCardinality(String) DEFAULT 'strict',
     updated DateTime64(3) DEFAULT now64(3),
-    CONSTRAINT one_row CHECK id = 1
+    CONSTRAINT one_row CHECK id = 1,
+    CONSTRAINT tenant_check_value CHECK tenant_check IN ('strict', 'loose')
 )
 ENGINE = ReplacingMergeTree(updated)
 ORDER BY id;

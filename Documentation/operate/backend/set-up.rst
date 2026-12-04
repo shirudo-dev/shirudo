@@ -48,6 +48,12 @@ ClickHouse host. The package installs the backend files under
 
       $ sql/apply-retention.sh clickhouse-client --host ch.example.com --secure
 
+   Ingest takes a keepalive only with the token of the tenant its key
+   enrolled into: load the tokens' digests with :doc:`tenants-put` and
+   the enrollments with :doc:`enroll-put` or the enrollment service. A
+   test backend whose targets carry made-up tokens sets ``tenant_check``
+   to ``loose`` instead (:doc:`maintain`).
+
 3. Run the collector with ``otelcol.yaml``. It reads its TLS certificate
    and key from ``/certs/server.pem`` and ``/certs/server.key`` and
    writes to ``tcp://clickhouse:9000`` as ``default``, unless
@@ -59,7 +65,11 @@ ClickHouse host. The package installs the backend files under
    ``otel.otel_metrics_exponential_histogram`` and
    ``otel.otel_metrics_summary``. It needs no schema privileges.
    Targets require TLS 1.3 with a hybrid ML-KEM key exchange, which a
-   collector built with Go 1.24 or later offers.
+   collector built with Go 1.24 or later offers. The collector hands
+   each request's ``Authorization`` header, the target's tenant token,
+   to ClickHouse as the log attribute ``shirudo.tenant_token``, which no
+   table keeps, so put no authenticator in front of it that consumes
+   that header.
 
 4. Point the targets at the collector, as :doc:`/operate/run/telemetry`
    describes.

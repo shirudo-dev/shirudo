@@ -5,6 +5,8 @@
 -- through tpm_quote_check once and on to keepalive or rejected. The
 -- quotes are in the form test/stub-quote-check.sh reads, hence the name:
 -- test/run.sh skips a test named *-stub when it installs a real checker.
+-- Every record carries acme's token, and the key enrolled into acme, so
+-- only the quote decides (ingest-tenant-stub tries the tokens).
 
 INSERT INTO otel.otel_logs (Timestamp, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, LogAttributes, EventName)
 WITH
@@ -12,7 +14,9 @@ WITH
     lower(hex(SHA256(body))) AS digest
 SELECT '2026-11-11 10:00:00', 'INFO', 9, 'shirudo', record.3,
        map('service.name', 'shirudo', 'host.name', record.1), 'shirudo.keepalive',
-       if(record.4 = '', map(), map('shirudo.quote', record.4)), record.2
+       if(record.4 = '', map('shirudo.tenant_token', 'Bearer token-of-acme-0123456789abcdef'),
+          map('shirudo.quote', record.4, 'shirudo.tenant_token', 'Bearer token-of-acme-0123456789abcdef')),
+       record.2
 FROM
 (
     SELECT arrayJoin([
