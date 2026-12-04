@@ -160,6 +160,14 @@ Categories
        records the operation as ``skipped: module not loaded`` and
        continues.
      - Load the module or install the binary, then load again.
+   * - ``attach_hook_full``
+     - ``link_create``
+     - ``E2BIG``. The kernel attach point has no free slots left, such as
+       a BPF trampoline (``fentry``, ``fexit``, ``fmod_ret``, ``lsm``)
+       or a cgroup hook (``cgroup_skb``). ``message`` names the full hook.
+       The load was undone.
+     - Unload an upatch that shares the hook, or attach at another hook.
+       See :doc:`/operate/plan/scalability`.
    * - ``xdp_multibuf_unsupported``
      - ``link_create``
      - ``EMEDIUMTYPE``. A selected device has native XDP but does not

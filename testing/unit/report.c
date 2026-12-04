@@ -67,9 +67,47 @@ static void text_that_is_no_utf8_is_written(void)
 	report_free(&r);
 }
 
+static void attach_e2big_names_the_full_hook(void)
+{
+	struct op_report r = {
+		.op = "upatch_load",
+		.phase = "link_create",
+		.err = E2BIG,
+		.category = report_attach_category(-E2BIG, true),
+		.path = "a.upatch",
+		.name = "a",
+	};
+	char msg[64];
+	size_t cap;
+	char *doc;
+
+	EXPECT_STREQ(r.category, "attach_hook_full");
+	EXPECT_STREQ(report_attach_category(-E2BIG, false), "unknown");
+	EXPECT_STREQ(report_attach_category(-ENOENT, false),
+		     "attach_target_missing");
+
+	report_attach_message(true, "lsm/file_open", r.message,
+			      sizeof(r.message));
+	EXPECT_STREQ(r.message, "hook full: lsm/file_open has no free slots");
+
+	report_attach_message(true, NULL, msg, sizeof(msg));
+	EXPECT_STREQ(msg, "hook full: no free slots");
+
+	report_attach_message(false, "lsm/file_open", msg, sizeof(msg));
+	EXPECT_STREQ(msg, "attach or pin failed");
+
+	ASSERT_EQ(report_encode(&r, "7.4.0", &doc, &cap), 0);
+	EXPECT_TRUE(str_contains(doc, "\"errno_name\":\"E2BIG\""));
+	EXPECT_TRUE(str_contains(doc, "\"category\":\"attach_hook_full\""));
+	EXPECT_TRUE(str_contains(doc, "\"message\":\"hook full: "
+				 "lsm/file_open has no free slots\""));
+	xfree(doc, cap);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_refusal_is_one_document),
 	UNIT_CASE(text_that_is_no_utf8_is_written),
+	UNIT_CASE(attach_e2big_names_the_full_hook),
 	{}
 };
 
