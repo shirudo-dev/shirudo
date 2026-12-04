@@ -186,13 +186,16 @@ stack_backend()
 
 # Load the schema of the backend in directory $1, with the retention its
 # settings name, into the ClickHouse of container $2, by default the
-# backend's.
+# backend's. Ingest checks tenant tokens loosely: the test targets send
+# none, or one no tenant has.
 stack_backend_schema()
 {
 	into=${2:-$STACK_NAME-backend-clickhouse}
 	for file in "$1"/sql/*.sql; do
 		stack_clickhouse_client "$into" <"$file" || return 1
 	done
+	echo "INSERT INTO shirudo.settings SELECT * REPLACE ('loose' AS tenant_check, now64(3) AS updated) FROM shirudo.settings FINAL" |
+		stack_clickhouse_client "$into" || return 1
 	"$1/sql/apply-retention.sh" docker exec -i "$into" \
 		clickhouse-client >/dev/null
 }

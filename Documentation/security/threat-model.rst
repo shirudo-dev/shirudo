@@ -1993,6 +1993,16 @@ R17 Telemetry has no proof of origin
    turns certificate verification off. Root can withhold, drain or
    forge telemetry. Only ``attest verify`` is evidence.
 
+   The example backend files a keepalive under the tenant its key
+   enrolled into, never the one its token names. With ``tenant_check``
+   strict it takes the keepalive only with that tenant's token, so a
+   sender without the token, or a node of another tenant, writes no
+   record into the tenant. The token is a bearer secret every target of
+   the tenant holds: it separates tenants, not nodes, and within a
+   tenant only the quote ties a record to its key. ``loose`` takes
+   records with no token and files a key that has not enrolled under the
+   tenant of any token it holds; it is for test backends.
+
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
    ``kernel`` argument is set. That includes in-kernel light skeletons

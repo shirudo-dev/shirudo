@@ -92,10 +92,21 @@ read the table with ``FINAL``:
 .. code-block:: sql
 
    INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window, keepalive_retention_seconds,
-                                 boot_first_retention_seconds, sbom_stale_seconds)
-   VALUES (600, 3600, 512, 3600, 2592000, 172800);
+                                 boot_first_retention_seconds, sbom_stale_seconds, tenant_check)
+   VALUES (600, 3600, 512, 3600, 2592000, 172800, 'strict');
 
 A column the statement leaves out goes back to its default.
+
+``tenant_check`` says how ingest checks the tenant token of a keepalive.
+``strict``, the default, refuses a record whose token is missing or
+unknown, whose key has not enrolled, or whose token names another tenant
+than the key's enrollment; ``shirudo.rejected`` names which. ``loose``
+refuses no record for its token, so that a test backend takes tokens no
+tenant has. It still files a record under its key's enrollment, and a key
+that has not enrolled under the tenant its token names, or none. Run a
+backend that holds the nodes of more than one tenant strict: loose takes
+records with no token at all, and files a key that has not enrolled in
+the tenant of any token it holds.
 
 Reset a node after ``TPM2_Clear``
 ---------------------------------
@@ -142,8 +153,8 @@ about 200 bytes a record:
 .. code-block:: sql
 
    INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window, keepalive_retention_seconds,
-                                 boot_first_retention_seconds, sbom_stale_seconds)
-   VALUES (600, 3600, 512, 2592000, 2592000, 172800);
+                                 boot_first_retention_seconds, sbom_stale_seconds, tenant_check)
+   VALUES (600, 3600, 512, 2592000, 2592000, 172800, 'strict');
 
 .. code-block:: console
 

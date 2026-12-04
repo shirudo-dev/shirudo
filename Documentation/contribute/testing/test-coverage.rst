@@ -1483,7 +1483,9 @@ real ``shirudo``.
 
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
-check of every record and the reasons a record is refused, a key's
+check of every record and the reasons a record is refused, the tenant
+a record is filed under and the tokens ``tenant_check`` strict refuses
+and loose takes (``test/ingest-tenant-stub``), a key's
 trust from ``untrusted`` to ``enrolled``, each status check and the
 history it reads, ``node_vulns`` and its inputs, the
 retention script and the views that keep boot baselines, the tree
@@ -1503,8 +1505,9 @@ two tenants, replaced and removed, with the tree each node bound in the
 tenant it enrolled into is assigned beside the one it reports
 (``test/tree-assignments``), the tree service's statements on those
 tables, a put again and replaced, a key bound only in the tenant it
-enrolled into, an assignment told only for that tenant's token, a delete of what is in use, a tree added where the
-tenant has none of its name and refused where it has one elsewhere, the
+enrolled into, an assignment told only for that tenant's token, a
+delete of what is in use, a tree added where the tenant has none of its
+name and refused where it has one elsewhere, the
 trees under one endpoint, a list cut and continued, and a row put past
 the service (``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,

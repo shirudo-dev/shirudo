@@ -3,18 +3,30 @@
 #
 # Collector for shirudo's keepalives and metrics: OTLP over HTTPS
 # in, logs and metrics written to ClickHouse's otel database, which
-# sql/ creates. Run it with otelcol-contrib, which has the ClickHouse
-# exporter. The environment may name another certificate, key or
-# ClickHouse server.
+# sql/ creates, each log record with the request's tenant token beside
+# it. Run it with otelcol-contrib, which has the ClickHouse exporter.
+# The environment may name another certificate, key or ClickHouse
+# server.
 receivers:
   otlp:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+        include_metadata: true
         tls:
           cert_file: ${env:OTLP_TLS_CERT:-/certs/server.pem}
           key_file: ${env:OTLP_TLS_KEY:-/certs/server.key}
           min_version: "1.3"
+processors:
+  # The request's Authorization header, the tenant token, as the log
+  # attribute ingest hashes and checks; a record never brings its own.
+  attributes/tenant_token:
+    actions:
+      - key: shirudo.tenant_token
+        action: delete
+      - key: shirudo.tenant_token
+        from_context: metadata.authorization
+        action: insert
 exporters:
   clickhouse:
     endpoint: ${env:CLICKHOUSE_ENDPOINT:-tcp://clickhouse:9000}
@@ -38,6 +50,7 @@ service:
   pipelines:
     logs:
       receivers: [otlp]
+      processors: [attributes/tenant_token]
       exporters: [clickhouse]
     metrics:
       receivers: [otlp]
