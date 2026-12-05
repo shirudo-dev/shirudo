@@ -392,6 +392,7 @@ BUILD_SRCS := \
     tools/shirudo-build/package.c \
     tools/shirudo-build/uprobe-source.c \
     tools/shirudo-build/usdt-build.c \
+    tools/shirudo-build/replace.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
