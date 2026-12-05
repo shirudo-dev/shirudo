@@ -60,7 +60,7 @@ gets a CBMC harness.
 ```sh
 make proofs                                  # CBMC and Lean 4
 make proofs-cbmc PROOFS="string-number hex"  # some CBMC proofs
-make proofs-cbmc CHANGED=origin/main..HEAD   # those reading a changed file
+make proofs-cbmc CHANGED=origin/main...HEAD  # those reading a changed file
 testing/proofs/cbmc/run.sh -v <proof>        # whole output and traces
 testing/proofs/cbmc/run.sh -r <proof>        # is each assertion reached
 make proofs-lean4                            # the Lean 4 proofs

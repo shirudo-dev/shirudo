@@ -29,23 +29,33 @@ diff shows what changed, so leave that out.
    its own or anyone else's behalf: only a person can certify the
    Developer's Certificate of Origin, and that line is left to the
    human who reviews and submits the work.
-6. Check the commits, and reword until `check-style.sh` and the `awk`
-   line pass and `check-dco.sh` reports nothing but the missing
-   `Signed-off-by:`:
+6. Check the commits from the series head. Fetch the target branch. For
+   a pull request, set `base_ref` to the commit printed by
+   `gh pr view <number> --json baseRefOid --jq .baseRefOid`. For a local
+   series, use its target branch, as shown for `origin/main` below.
 
    ```sh
-   git log --reverse --format='--- %h%n%B' origin/main..HEAD |
+   base_ref=origin/main
+   base=$(git rev-parse --verify "$base_ref^{commit}")
+   head=$(git rev-parse --verify HEAD)
+   range="${base:?}..${head:?}"
+   git log --reverse --format='--- %h%n%B' "${range:?}" |
    	awk '/^--- /{c=$2; next} length > 75 && !/^  / && !/^[A-Z][a-z]+(-[a-z]+)*: / {print c": "$0}'
-   .github/scripts/check-style.sh origin/main..HEAD
-   .github/scripts/check-dco.sh origin/main..HEAD
+   .github/scripts/check-style.sh "${range:?}"
+   .github/scripts/check-dco.sh "${range:?}"
    ```
+
+   Before the author signs, `check-style.sh` reports `MISSING_SIGN_OFF`
+   and `check-dco.sh` reports the missing `Signed-off-by:`. Checkpatch
+   can also report `BAD_SIGN_OFF` when a `Co-developed-by:` lacks its
+   matching sign-off. Resolve the other diagnostics. Run the block
+   again after sign-off to check the signed commits.
 
    `check-style.sh` refuses a subject past 75 characters but not a long
    body line, so the `awk` line is the only check of the body's width;
    indented lines are quoted output and tags are never wrapped: both are
    exempt. After editing a message by script, rewrap the whole
-   paragraph, not the line that changed. `check-dco.sh` fails until the
-   person who submits the series signs it off.
+   paragraph, not the line that changed.
 
 ## The message
 
