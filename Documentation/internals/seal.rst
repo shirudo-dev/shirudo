@@ -166,6 +166,24 @@ what the runtime image allows that image. A file anywhere else gets
 none, whatever label it carries. A label of another size, or one that
 cannot be read, refuses the exec.
 
+The config's list can grant a program the same by its path inside the
+image, in place of a label or beside one. ``init`` writes each grant
+into ``shirudo_programs`` under the image's root and the path. The exec
+check builds the path of the file it is given from the file's own
+dentry: it walks the parents up to the root of the file system the
+image holds, at most 16 of them and 127 bytes, and looks the result up
+under the root of the device record. The candidate's permissions are
+the label's bits and the grant's together, cut to what the device
+record allows.
+
+The path is the one inside the image, not one a caller sees. A mount of
+the image anywhere, a bind mount of a part of it and an overlay over it
+change nothing of the walk, which never leaves the image's file
+system. A second name of the same inode, a hard link the image holds,
+is another path and has no grant of its own accord. No name changes
+under the walk: the file system of a recorded program image is
+read-only, and the block device below it refuses a changed block.
+
 A program image also reaches its users through an overlay. An extension
 image is merged into ``/usr`` that way, and its programs are then opened
 as files of the overlay, not of the image. The exec check takes such a

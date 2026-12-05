@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "image_list.h"
+#include "permission.h"
 #include "unit.h"
 
 #define ROOT_A "41d7c9a05e3b8f12c6a4097de1b25f83a07c6e9d54f1b2380ac7e65d9013bf4e"
@@ -63,6 +64,139 @@ static void external_takes_a_boolean_alone(void)
 			"\"external\":false,\"root_hash\":\"" ROOT_A "\"}]}",
 			&list), -EINVAL);
 	EXPECT_EQ(list.n, 0);
+}
+
+#define PROGRAMS(name, programs) \
+	"{\"name\":\"" name "\",\"root_hash\":\"" ROOT_A "\"," \
+	"\"programs\":" programs "}"
+
+static void a_path_is_granted_permissions(void)
+{
+	struct image_list list;
+
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/tool\":[\"bpf\"],"
+				      "\"/usr/libexec/helper\":"
+				      "[\"device-mapper\",\"bpf\"]}") ","
+			IMAGE("storage", ROOT_B) "]}", &list), 0);
+	ASSERT_EQ(list.n, 2);
+	ASSERT_EQ(list.images[0].n_programs, 2);
+	EXPECT_STREQ(list.images[0].programs[0].path, "/usr/bin/tool");
+	EXPECT_EQ(list.images[0].programs[0].permissions, PERMISSION_BPF);
+	EXPECT_STREQ(list.images[0].programs[1].path, "/usr/libexec/helper");
+	EXPECT_EQ(list.images[0].programs[1].permissions, PERMISSIONS_ALL);
+	EXPECT_EQ(list.images[1].n_programs, 0);
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged", "{}") "]}", &list), 0);
+	EXPECT_EQ(list.images[0].n_programs, 0);
+}
+
+static void a_grant_needs_a_path_inside_the_image_and_known_names(void)
+{
+	static const char *const programs[] = {
+		"{\"usr/bin/tool\":[\"bpf\"]}",
+		"{\"/\":[\"bpf\"]}",
+		"{\"\":[\"bpf\"]}",
+		"{\"/usr//tool\":[\"bpf\"]}",
+		"{\"/usr/bin/\":[\"bpf\"]}",
+		"{\"/usr/../tool\":[\"bpf\"]}",
+		"{\"/usr/./tool\":[\"bpf\"]}",
+		"{\"/usr/bin/tool\":[]}",
+		"{\"/usr/bin/tool\":[\"tracing\"]}",
+		"{\"/usr/bin/tool\":[\"bpf\",\"bpf\"]}",
+		"{\"/usr/bin/tool\":[\"bpf device-mapper\"]}",
+		"{\"/usr/bin/tool\":\"bpf\"}",
+		"{\"/usr/bin/tool\":[1]}",
+		"[\"/usr/bin/tool\"]",
+	};
+	char json[512];
+	struct image_list list;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(programs); i++) {
+		ASSERT_TRUE(snprintf(json, sizeof(json), HEAD
+				     "{\"name\":\"packaged\",\"root_hash\":\""
+				     ROOT_A "\",\"programs\":%s}]}",
+				     programs[i]) < (int)sizeof(json));
+		EXPECT_EQ(parse(json, &list), -EINVAL);
+	}
+	EXPECT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/tool\":[\"bpf\"],"
+				      "\"/usr/bin/tool\":[\"device-mapper\"]}")
+			"]}", &list), -EEXIST);
+	EXPECT_EQ(list.n, 0);
+}
+
+static void a_path_is_bounded_in_length_and_depth(void)
+{
+	char path[IMAGE_PROGRAM_PATH_MAX + 1];
+	size_t i;
+
+	memset(path, 'a', sizeof(path));
+	path[0] = '/';
+	EXPECT_TRUE(image_program_path_valid(path, IMAGE_PROGRAM_PATH_MAX - 1));
+	EXPECT_FALSE(image_program_path_valid(path, IMAGE_PROGRAM_PATH_MAX));
+	EXPECT_FALSE(image_program_path_valid(path, 1));
+	for (i = 0; i < 2 * IMAGE_PROGRAM_PATH_DEPTH + 2; i += 2)
+		path[i] = '/';
+	EXPECT_TRUE(image_program_path_valid(path,
+					     2 * IMAGE_PROGRAM_PATH_DEPTH));
+	EXPECT_FALSE(image_program_path_valid(path,
+					      2 * IMAGE_PROGRAM_PATH_DEPTH + 2));
+	EXPECT_TRUE(image_program_path_valid("/usr/bin/..tool", 15));
+	EXPECT_TRUE(image_program_path_valid("/.hidden", 8));
+}
+
+static void the_programs_of_an_image_are_bounded(void)
+{
+	static char json[IMAGE_LIST_MAX_BYTES];
+	struct image_list list;
+	size_t len, i;
+	int n;
+
+	n = snprintf(json, sizeof(json), HEAD
+		     "{\"name\":\"packaged\",\"root_hash\":\"" ROOT_A
+		     "\",\"programs\":{");
+	len = n;
+	for (i = 0; i <= IMAGE_ENTRY_PROGRAMS_MAX; i++) {
+		n = snprintf(json + len, sizeof(json) - len,
+			     "%s\"/usr/bin/tool-%zu\":[\"bpf\"]", i ? "," : "",
+			     i);
+		ASSERT_TRUE(n > 0 && (size_t)n < sizeof(json) - len - 8);
+		len += n;
+		if (i == IMAGE_ENTRY_PROGRAMS_MAX - 1) {
+			memcpy(json + len, "}}]}", 5);
+			ASSERT_EQ(parse(json, &list), 0);
+			EXPECT_EQ(list.images[0].n_programs,
+				  IMAGE_ENTRY_PROGRAMS_MAX);
+		}
+	}
+	memcpy(json + len, "}}]}", 5);
+	EXPECT_EQ(parse(json, &list), -E2BIG);
+}
+
+static void lists_differ_by_what_they_grant(void)
+{
+	static struct image_list a, b, c, d;
+
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/tool\":[\"bpf\"],"
+				      "\"/usr/bin/other\":[\"device-mapper\"]}")
+			"]}", &a), 0);
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/other\":[\"device-mapper\"],"
+				      "\"/usr/bin/tool\":[\"bpf\"]}")
+			"]}", &b), 0);
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/tool\":[\"device-mapper\"],"
+				      "\"/usr/bin/other\":[\"device-mapper\"]}")
+			"]}", &c), 0);
+	ASSERT_EQ(parse(HEAD PROGRAMS("packaged",
+				      "{\"/usr/bin/tool\":[\"bpf\"]}")
+			"]}", &d), 0);
+	EXPECT_TRUE(image_list_equal(&a, &b));
+	EXPECT_FALSE(image_list_equal(&a, &c));
+	EXPECT_FALSE(image_list_equal(&a, &d));
+	EXPECT_FALSE(image_list_equal(&d, &a));
 }
 
 static void an_empty_list_is_valid(void)
@@ -158,7 +292,7 @@ static void the_list_and_its_size_are_bounded(void)
 
 static void lists_are_equal_in_any_order(void)
 {
-	struct image_list a, b, c, d;
+	static struct image_list a, b, c, d;
 
 	ASSERT_EQ(parse(HEAD IMAGE("storage", ROOT_A) ","
 			IMAGE("other", ROOT_B) "]}", &a), 0);
@@ -176,7 +310,7 @@ static void lists_are_equal_in_any_order(void)
 
 static void lists_differ_by_who_maps_an_image(void)
 {
-	struct image_list a, b, c;
+	static struct image_list a, b, c;
 
 	ASSERT_EQ(parse(HEAD IMAGE("storage", ROOT_A) "]}", &a), 0);
 	ASSERT_EQ(parse(HEAD "{\"name\":\"storage\",\"external\":true,"
@@ -193,6 +327,11 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(images_keep_their_order_names_and_roots),
 	UNIT_CASE(an_image_may_be_marked_external),
 	UNIT_CASE(external_takes_a_boolean_alone),
+	UNIT_CASE(a_path_is_granted_permissions),
+	UNIT_CASE(a_grant_needs_a_path_inside_the_image_and_known_names),
+	UNIT_CASE(a_path_is_bounded_in_length_and_depth),
+	UNIT_CASE(the_programs_of_an_image_are_bounded),
+	UNIT_CASE(lists_differ_by_what_they_grant),
 	UNIT_CASE(an_empty_list_is_valid),
 	UNIT_CASE(the_format_may_follow_the_images),
 	UNIT_CASE(another_or_no_format_is_refused),

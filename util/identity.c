@@ -68,6 +68,12 @@ const struct guard_map shirudo_guard_maps[GUARD_MAP_COUNT] = {
 		BPF_MAP_TYPE_HASH, 32, sizeof(__u64),
 		IMAGE_PROGRAMS_MAX, BPF_F_RDONLY_PROG,
 	},
+	[GUARD_PROGRAMS] = {
+		"shirudo_programs", BPFFS_DIR "/programs",
+		BPF_MAP_TYPE_HASH, sizeof(struct program_path), sizeof(__u64),
+		IMAGE_PROGRAMS_MAX * IMAGE_ENTRY_PROGRAMS_MAX,
+		BPF_F_RDONLY_PROG,
+	},
 	[GUARD_TAMPER] = {
 		"shirudo_tamper", TAMPER_PIN,
 		BPF_MAP_TYPE_ARRAY, sizeof(__u32),

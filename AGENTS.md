@@ -276,8 +276,8 @@ one usually still compiles and passes tests.
 - **A map no BPF program writes is created with `BPF_F_RDONLY_PROG`.**
   `BPF_MAP_FREEZE` only blocks the syscall side; without the flag a BPF
   program could still write the map's value through a lookup's return
-  pointer, and the verifier would allow it. `shirudo_bpffs_sb` and
-  `shirudo_images` carry the flag for that reason. A map a BPF program
+  pointer, and the verifier would allow it. `shirudo_bpffs_sb`,
+  `shirudo_images` and `shirudo_programs` carry the flag for that reason. A map a BPF program
   writes, even once
   (`shirudo_mnt_rec`, the task, socket and inode storage maps,
   `shirudo_tamper`, `shirudo_integrity`, `shirudo_devices`, upatch
@@ -298,7 +298,10 @@ one usually still compiles and passes tests.
   the permissions the runtime image allows that image. It counts for a
   direct file and for a file that an overlay without an upper layer shows
   from one inode on that image, never for a copy in another layer or for
-  a label that another layer holds. Fork inherits
+  a label that another layer holds. A grant by path in the config's list
+  counts like a label and is matched against the file's path inside its
+  image, walked from its own dentry, never against a path a caller sees.
+  Fork inherits
   it, successful exec re-evaluates it and failed exec preserves it. Writable
   state retains its seal xattrs; runtime and config files use dm-verity. Only
   an authorized caller may set or remove the exact seal xattr. Both rename

@@ -232,7 +232,10 @@ The config image says which image carries a name.
        {
          "name": "container-runtime",
          "root_hash": "8c1f0b6e2a94d7735be0c41a9f62d3078e5ab94c1d20f6a7b3c85e11490dfa26",
-         "external": true
+         "external": true,
+         "programs": {
+           "/usr/bin/container-runtime": ["bpf"]
+         }
        }
      ]
    }
@@ -243,15 +246,28 @@ is 1 to 31 lowercase letters, digits and inner hyphens, a root hash 64
 lowercase hexadecimal digits. ``external`` is optional and takes
 ``true`` or ``false``: ``true`` says that another task maps the image,
 as the system does with an extension image, and that shirudo is not to
-look for it in its image cache. A list of another format, of more than
-16 images or 8192 bytes, one that names an image or a root twice, or
-one whose ``external`` is no boolean makes the config invalid, which
-every activation refuses. A config without the file lists no program
-image.
+look for it in its image cache. ``programs`` is optional too. It grants
+programs of the image permissions by their path, for an image whose
+programs carry no label: each key is the path of a file inside the
+image, from the root of the image's file system, and its value the
+names of the permissions. A path has 1 to 16 components, none of them
+empty, ``.`` or ``..``, and at most 127 bytes; an image takes at most
+16 of them. A list of another format, of more than 16 images or 8192
+bytes, one that names an image or a root twice, one whose ``external``
+is no boolean, or one whose ``programs`` hold an invalid path, a path
+twice, an unknown permission, one twice or none for a path makes the
+config invalid, which every activation refuses. A config without the
+file lists no program image.
 
-The image builder labels each program that asks for permissions with
-``security.bpf.shirudo.allow``. :doc:`seal` explains the label and what
-a task with permissions may do.
+A program asks for permissions in one of two ways. The image builder
+labels it with ``security.bpf.shirudo.allow``, which is how the images
+that ``shirudo-gen-image`` builds do it. Or the list grants it by path,
+which takes no change to the image: a package build that runs without
+privileges cannot write a ``security.`` attribute. A program with both
+gets the union. The allow line of the image's name is the ceiling of
+either: a permission the line does not name is not given, whatever the
+label or the list says. :doc:`seal` explains how the exec check finds
+the label and the path, and what a task with permissions may do.
 
 A program image is two files and its root, ``<prefix>.img``,
 ``<prefix>.verity`` and ``<prefix>.roothash``, as `Image files`_
@@ -502,7 +518,8 @@ What can change without a reboot
        ``EBUSY``, and ``image stage`` selects it for the next boot. The
        roots that count on another task's mapping are those of the
        booted list for the same reason. A list that says otherwise of
-       one image whether it is external differs too.
+       one image whether it is external, or grants its paths otherwise,
+       differs too.
    * - What a program image is allowed
      - Not live. The allow lines are on the runtime image.
    * - Adding a BPF certificate

@@ -89,45 +89,57 @@ for name in config-c config-d config-untrusted; do
 	cp "$output/private/$name/cert.der" "$output/public/$name.der"
 done
 
-# Four program images that hold the permission probe, labelled for both
-# permissions and not at all. Their names in a config's list are probe,
-# unallowed, added and extension; the runtime image of the bundle allows
-# the first and the last both permissions and added device-mapper alone.
-# Neither added nor extension is seeded into the image cache: a test adds
-# the one, and the other is listed as external, for another task to map.
+# Five program images that hold the permission probe. Four label it for
+# both permissions and leave a second copy unlabelled. Their names in a
+# config's list are probe, unallowed, added and extension; the runtime
+# image of the bundle allows the first and the last both permissions and
+# added device-mapper alone. The fifth, packaged, is built as a
+# distribution builds a package: no label, and a second name for the
+# probe. A config grants its probe both permissions by path, more than
+# the device-mapper its allow line names. Neither added, extension nor
+# packaged is seeded into the image cache: a test adds the first, and
+# the others are listed as external, for another task to map.
 probe="$source_dir/build/verity-tests/shirudo-permission-probe"
+packaged_programs='{"/usr/bin/probe":["device-mapper","bpf"]}'
 programs=no
 if [ -x "$probe" ]; then
 	for name in program-probe program-unallowed program-added \
-		program-extension; do
+		program-extension program-packaged; do
 		root="$output/source/$name"
 		mkdir -p "$root/usr/bin"
 		install -m 0755 "$probe" "$root/usr/bin/probe"
 		install -m 0755 "$probe" "$root/usr/bin/plain"
 		printf '%s\n' "$name" >"$root/name"
+		labels=(--label usr/bin/probe=device-mapper,bpf)
+		if [ "$name" = program-packaged ]; then
+			labels=()
+			ln "$root/usr/bin/probe" "$root/usr/bin/linked"
+		fi
 		"$source_dir/tools/gen-image/shirudo-gen-image" --source "$root" \
 			--output "$output/public/$name" --keys-dir "$keys_dir" \
-			--kind program --size 8 \
-			--label usr/bin/probe=device-mapper,bpf \
+			--kind program --size 8 "${labels[@]}" \
 			--builder "$builder" >"$output/$name-build.log" 2>&1
 	done
 	programs=yes
 fi
 
-# The image list of a config: a name and the root of its fixture each, and
-# external for a name given with a trailing +.
+# The image list of a config: a name and the root of its fixture each,
+# external for a name given with a trailing +, and for packaged what its
+# probe is granted by path.
 image_list()
 {
-	local separator= entry external
+	local separator= entry more
 
 	printf '{"format":"shirudo.images.v1","images":['
 	for entry in "$@"; do
-		external=
-		[ "$entry" = "${entry%+}" ] || external=',"external":true'
+		more=
+		[ "$entry" = "${entry%+}" ] || more=',"external":true'
 		entry=${entry%+}
+		[ "$entry" != packaged ] ||
+			more="$more,\"programs\":$packaged_programs"
 		printf '%s{"name":"%s","root_hash":"%s"%s}' "$separator" \
 			"$entry" "$(cat "$output/public/program-$entry.roothash")" \
-			"$external"
+			"$more"
 		separator=,
 	done
 	printf ']}\n'
@@ -198,18 +210,18 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"
 		;;
 	config-programs|config-programs-same)
-		image_list probe unallowed extension+ \
+		image_list probe unallowed extension+ packaged+ \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-other)
 		image_list probe >"$root/etc/shirudo/images.json"
 		;;
 	config-programs-added)
-		image_list probe unallowed added extension+ \
+		image_list probe unallowed added extension+ packaged+ \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-required)
-		image_list probe unallowed extension \
+		image_list probe unallowed extension packaged+ \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-jsonl|config-jsonl-bad)

@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "identity.h"
+
 #define SEAL_HOOK_COUNT 29
 #define IMAGE_SEAL_HOOK_COUNT 2
 #define MOUNT_HOOK_COUNT 6
@@ -70,6 +72,18 @@ struct program_root {
  * roots recorded before.
  */
 int program_roots_set(const struct program_root *roots, size_t n);
+
+/* What the config grants the program at a path inside a listed image. */
+struct program_grant {
+	struct program_path path;
+	__u64 permissions;
+};
+
+/*
+ * Make the n grants the ones a program gets by its path, in place of the
+ * grants recorded before.
+ */
+int program_grants_set(const struct program_grant *grants, size_t n);
 int image_guards_ready(void);
 
 #endif /* SHIRUDO_IMAGE_GUARDS_H */

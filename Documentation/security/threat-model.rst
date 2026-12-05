@@ -354,8 +354,9 @@ Assets
    * - Device records and expected roots
      - ``shirudo_devices`` (frozen), ``shirudo_roots`` (not frozen,
        written by authorized tasks for their own config mapping) and
-       ``shirudo_images`` (not frozen, written by ``init`` with the
-       roots the booted config lists)
+       ``shirudo_images`` and ``shirudo_programs`` (not frozen, written
+       by ``init`` with the roots and the path grants of the booted
+       config's list)
      - The descriptor checks (T13); ``lsm.s/bdev_setintegrity`` (T11).
    * - Tamper counters
      - ``shirudo_tamper``, pinned as ``tamper``
@@ -1518,6 +1519,15 @@ permissions that name may give, and ``init`` stages the root with those
 permissions before it creates the mapping. A labelled file directly on
 such a device gets the permissions that its label and the device record
 both name, and no authority.
+
+The list may also grant a program permissions by its path inside the
+image, for an image whose programs carry no label. The exec check
+builds that path from the file's own dentry, up to the root of the file
+system on the recorded device, and matches it under the device's root.
+What a caller sees the file under takes no part: a mount elsewhere, a
+bind mount and an overlay leave the path as it is, and another name of
+the same inode in the image is another path. The grant is cut to what
+the runtime image allows the image, as a label is.
 
 A listed root counts beyond the mapping ``init`` makes, and for an image
 the list marks as external, which ``init`` neither looks for nor maps,

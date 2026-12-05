@@ -123,8 +123,9 @@ Bootstrap keys
      - Permission names separated by spaces
      - Allowed
      - Allowed
-     - What the labelled programs of the program image ``<name>`` may
-       hold at most, see :doc:`/internals/config-images`. One line for
+     - What the programs of the program image ``<name>`` may hold at
+       most, whether they ask by label or the config's list grants
+       them by path, see :doc:`/internals/config-images`. One line for
        each image, at most 16. The permissions are ``device-mapper``,
        every device-mapper control command, and ``bpf``, loading and
        attaching BPF programs without a signature. ``bpf`` covers the

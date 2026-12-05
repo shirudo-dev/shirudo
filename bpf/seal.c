@@ -3,6 +3,7 @@
 
 /* shirudo retains the writable-state label seal and trusts runtime execs. */
 #include "verity.h"
+#include "misc.h"
 #include "xattr.h"
 
 /*
@@ -37,6 +38,24 @@ struct {
 	__type(key, int);
 	__type(value, struct seal_dir_mark);
 } seal_dir_marks SEC(".maps");
+
+/*
+ * Where the exec check writes the path of a program inside its image, from
+ * the end of the first half of buf backwards, and the key it then looks
+ * the path up under. Only a task that executes a file of a program image
+ * gets one.
+ */
+struct program_scratch {
+	char	buf[2 * PROGRAM_PATH_MAX];
+	struct program_path key;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct program_scratch);
+} program_scratch_map SEC(".maps");
 
 int bpf_get_dentry_xattr(struct dentry *dentry, const char *name__str,
 			 struct bpf_dynptr *value_p) __ksym;
@@ -779,12 +798,66 @@ static __always_inline struct dentry *program_dentry(struct linux_binprm *bprm,
 }
 
 /*
- * What the allow label of a program asks for, cut to what the runtime
- * image allows its program image, with that image's disk sequence. Nothing
- * for a file anywhere else, whatever label it carries. A label that cannot
- * be read is not taken for none. The label is read through the file as
- * exec opened it: the inode of program is the only one that file has an
- * attribute from.
+ * What the booted config grants the program at dentry by its path inside
+ * the image of device. The path is that of the dentry in its own file
+ * system, component by component up to that file system's root: no mount,
+ * bind or overlay a caller sees it through takes part, and another name
+ * of the same inode is another path. The image is read-only, so no name
+ * changes under the walk. A path too long or too deep for a grant has
+ * none.
+ */
+static __always_inline __u64 program_path_grant(struct dentry *dentry,
+						const struct verity_device *device)
+{
+	struct task_struct *task = bpf_get_current_task_btf();
+	__u32 pos = PROGRAM_PATH_MAX, len, size;
+	struct program_scratch *scratch;
+	const unsigned char *name;
+	struct dentry *root;
+	__u64 *grant;
+	int i;
+
+	scratch = bpf_task_storage_get(&program_scratch_map, task, NULL,
+				       BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!scratch)
+		return 0;
+	root = BPF_CORE_READ(dentry, d_sb, s_root);
+	bpf_for(i, 0, PROGRAM_PATH_DEPTH) {
+		if (dentry == root)
+			break;
+		len = BPF_CORE_READ(dentry, d_name.len);
+		name = BPF_CORE_READ(dentry, d_name.name);
+		/* The component, its slash and the path's terminator. */
+		if (!len || len + 2 > pos)
+			return 0;
+		/* The masks change no value; they tell the verifier the bounds. */
+		pos = (pos - len) & (PROGRAM_PATH_MAX - 1);
+		len &= PROGRAM_PATH_MAX - 1;
+		if (bpf_probe_read_kernel(scratch->buf + pos, len, name))
+			return 0;
+		pos = (pos - 1) & (PROGRAM_PATH_MAX - 1);
+		scratch->buf[pos] = '/';
+		dentry = BPF_CORE_READ(dentry, d_parent);
+	}
+	size = PROGRAM_PATH_MAX - pos;
+	if (dentry != root || !size || size >= PROGRAM_PATH_MAX)
+		return 0;
+	__builtin_memset(&scratch->key, 0, sizeof(scratch->key));
+	__builtin_memcpy(scratch->key.root, device->root,
+			 sizeof(scratch->key.root));
+	if (bpf_probe_read_kernel(scratch->key.path, size, scratch->buf + pos))
+		return 0;
+	grant = bpf_map_lookup_elem(&shirudo_programs, &scratch->key);
+	return grant ? READ_ONCE(*grant) : 0;
+}
+
+/*
+ * What the allow label of a program asks for and what the config grants
+ * its path, cut to what the runtime image allows its program image, with
+ * that image's disk sequence. Nothing for a file anywhere else, whatever
+ * label it carries. A label that cannot be read is not taken for none.
+ * The label is read through the file as exec opened it: the inode of
+ * program is the only one that file has an attribute from.
  */
 static __always_inline int program_permissions(struct linux_binprm *bprm,
 					       struct dentry *program,
@@ -805,10 +878,12 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 	bpf_dynptr_from_mem(scratch->target, sizeof(label), 0, &ldp);
 	len = bpf_get_file_xattr(bprm->file, XATTR_ALLOW, &ldp);
 	if (len == -ENODATA || len == -EOPNOTSUPP)
-		return 0;
-	if (len != sizeof(label))
+		label = 0;
+	else if (len != sizeof(label))
 		return -EACCES;
-	__builtin_memcpy(&label, scratch->target, sizeof(label));
+	else
+		__builtin_memcpy(&label, scratch->target, sizeof(label));
+	label |= program_path_grant(program, device);
 	*permissions = label & device->allow;
 	*diskseq = device->diskseq;
 	return 0;

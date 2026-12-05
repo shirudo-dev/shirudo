@@ -25,7 +25,8 @@ I=/var/lib/shirudo/images
 F=/run/shirudo/runtime/usr/bin/shirudo-image-fault
 T=/tmp/shirudo-permission-probe.table
 W=$(mktemp -d) || exit 1
-trap 'umount "$W/merged" 2>/dev/null || :
+trap 'umount "$W/bind" 2>/dev/null || :
+	umount "$W/merged" 2>/dev/null || :
 	umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T"' EXIT
 
 # The pid a probe told on its first line of $1, once it is there.
@@ -386,6 +387,51 @@ test_expect_success 'an external image is a program image once another task maps
 	unmap
 '
 
+test_expect_success 'a path the list grants gives an unlabelled program its permission, cut to what its image is allowed' '
+	root=$(cat "$I/program-packaged.roothash") &&
+	map_as_another_task "$I/program-packaged" "" &&
+	! python3 -c "
+import os, sys
+os.getxattr(sys.argv[1], \"security.bpf.shirudo.allow\")
+" "$W/mnt/usr/bin/probe" 2>/dev/null &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/probe" bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	merge ro, "" &&
+	merged probe 0 &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'the grant is for the path inside the image, whatever a caller sees it under' '
+	map_as_another_task "$I/program-packaged" "" &&
+	merge ro, "" &&
+	merged plain 1 &&
+	[ "$W/mnt/usr/bin/linked" -ef "$W/mnt/usr/bin/probe" ] &&
+	merged linked 1 &&
+	"$W/mnt/usr/bin/linked" dm >"$W/out" &&
+	said "dm=1" "$W/out" &&
+	mkdir -p "$W/bind" &&
+	mount --bind "$W/mnt/usr/bin" "$W/bind" &&
+	"$W/bind/probe" dm >"$W/out" &&
+	said "dm=0" "$W/out" &&
+	"$W/bind/plain" dm >"$W/out" &&
+	said "dm=1" "$W/out" &&
+	umount "$W/bind" &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'the granted path gives nothing in an image the config does not list' '
+	map_as_another_task "$I/program-added" "" &&
+	merge ro, "" &&
+	merged probe 1 &&
+	umount "$W/merged" &&
+	unmap
+'
+
 test_expect_success 'the same image listed without external has to be in the image cache' '
 	! "$SHIRUDO_BIN" image stage "$I/config-programs-required" 2>"$W/err" &&
 	grep -q "program image extension is not in the image cache" "$W/err" &&
@@ -414,7 +460,8 @@ test_expect_success 'a root that left the recorded list counts no more, and agai
 	mapped_probe 1 &&
 	unmap &&
 	"$F" program-roots "$root" 3 \
-		"$(cat "$I/program-extension.roothash")" 3 &&
+		"$(cat "$I/program-extension.roothash")" 3 \
+		"$(cat "$I/program-packaged.roothash")" 1 &&
 	map_as_another_task "$I/program-probe" "" &&
 	mapped_probe 0 &&
 	unmap

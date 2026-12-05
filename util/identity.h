@@ -68,6 +68,14 @@ struct expected_root {
 
 BUILD_BUG_ON(sizeof(struct expected_root) != 48);
 
+/* The key of a grant by path, as bpf/lib/verity.h has it. */
+struct program_path {
+	__u8	root[32];
+	char	path[128];
+};
+
+BUILD_BUG_ON(sizeof(struct program_path) != 160);
+
 struct task_authority {
 	__u8	trusted;
 	__u8	candidate_valid;
@@ -106,6 +114,7 @@ enum guard_map_index {
 	GUARD_DEVICES,
 	GUARD_ROOTS,
 	GUARD_IMAGES,
+	GUARD_PROGRAMS,
 	GUARD_TAMPER,
 	GUARD_POLICY,
 	GUARD_SOCKET_POLICY,

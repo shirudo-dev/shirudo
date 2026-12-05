@@ -63,6 +63,32 @@ struct {
 	__type(value, __u64);
 } shirudo_images SEC(".maps");
 
+/*
+ * IMAGE_PROGRAM_PATH_MAX, IMAGE_PROGRAM_PATH_DEPTH and the product of
+ * IMAGE_PROGRAMS_MAX and IMAGE_ENTRY_PROGRAMS_MAX of util/image_list.h.
+ */
+#define PROGRAM_PATH_MAX	128
+#define PROGRAM_PATH_DEPTH	16
+#define PROGRAM_PATHS_MAX	256
+
+/*
+ * What the booted config grants a program by its path inside the image of
+ * a listed root, from the root of that image's file system and ended by
+ * zeros. The image's allow mask cuts it like a label.
+ */
+struct program_path {
+	__u8	root[32];
+	char	path[PROGRAM_PATH_MAX];
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, PROGRAM_PATHS_MAX);
+	__uint(map_flags, BPF_F_RDONLY_PROG);
+	__type(key, struct program_path);
+	__type(value, __u64);
+} shirudo_programs SEC(".maps");
+
 struct inode *bpf_real_data_inode(struct file *file) __ksym;
 
 static __always_inline bool shirudo_bootstrap_task(void)

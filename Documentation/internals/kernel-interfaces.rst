@@ -397,7 +397,8 @@ Kfuncs and helpers
      - Tell an overlay copy from a direct inode at exec. Sleepable.
    * - ``bpf_iter_num_new()``, ``bpf_iter_num_next()``,
        ``bpf_iter_num_destroy()``
-     - Bounded loops (``bpf_for``) of the mount walk.
+     - Bounded loops (``bpf_for``) of the mount walk and of the walk
+       from a program's dentry to the root of its image.
 
 Helpers: ``bpf_map_lookup_elem()``, ``bpf_map_update_elem()``,
 ``bpf_map_delete_elem()``, ``bpf_task_storage_get()``,

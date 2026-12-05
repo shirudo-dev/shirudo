@@ -6,4 +6,5 @@ config.pcr = 14
 image.probe.allow = device-mapper bpf
 image.added.allow = device-mapper
 image.extension.allow = device-mapper bpf
+image.packaged.allow = device-mapper
 tpm.tcti = device:/dev/tpmrm0

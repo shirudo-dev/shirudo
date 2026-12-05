@@ -516,6 +516,13 @@ static int attach_seal(struct bpf_object *policy, struct bpf_object **obj_out,
 		scratch = bpf_object__find_map_by_name(obj, "seal_scratch_map");
 		err = scratch ? bpf_map_freeze(bpf_map__fd(scratch)) : -ENOENT;
 	}
+	if (!err) {
+		struct bpf_map *scratch;
+
+		scratch = bpf_object__find_map_by_name(obj,
+						       "program_scratch_map");
+		err = scratch ? bpf_map_freeze(bpf_map__fd(scratch)) : -ENOENT;
+	}
 	if (err) {
 		pr_err("seal: bpf_object__load: %d", err);
 		bpf_object__close(obj);
@@ -663,10 +670,10 @@ static int freeze_task_maps(struct bpf_object *obj)
 		}
 		/*
 		 * Expected roots change for each mapping, and the listed
-		 * program roots with the config.
+		 * program roots and paths with the config.
 		 */
 		if ((i != GUARD_ROOTS && i != GUARD_IMAGES &&
-		     bpf_map_freeze(fd)) ||
+		     i != GUARD_PROGRAMS && bpf_map_freeze(fd)) ||
 		    bpf_obj_pin(fd, expected->pin)) {
 			ret = -errno;
 			break;
@@ -901,6 +908,7 @@ static const enum guard_map_index map_release_order[] = {
 	GUARD_DEVICES,
 	GUARD_ROOTS,
 	GUARD_IMAGES,
+	GUARD_PROGRAMS,
 };
 
 static void release_link_group(struct bpf_link **links, size_t count,

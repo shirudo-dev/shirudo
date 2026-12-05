@@ -1227,6 +1227,43 @@ static int record_program_roots(const struct image_list *list)
 	return program_roots_set(roots, n);
 }
 
+/*
+ * The grants a list gives programs by their path inside an image, each cut
+ * to what the runtime image allows the image, as the exec check cuts it
+ * once more.
+ */
+static int record_program_grants(const struct image_list *list)
+{
+	const struct image_list_entry *entry;
+	struct program_grant *grants, *grant;
+	size_t i, j, n = 0;
+	__u64 allow;
+	int ret;
+
+	grants = xcalloc(IMAGE_PROGRAMS_MAX * IMAGE_ENTRY_PROGRAMS_MAX,
+			 sizeof(*grants));
+	if (!grants)
+		return -ENOMEM;
+	for (i = 0; i < list->n; i++) {
+		entry = &list->images[i];
+		allow = program_allowed(entry->name);
+		for (j = 0; j < entry->n_programs; j++) {
+			if (!(entry->programs[j].permissions & allow))
+				continue;
+			grant = &grants[n++];
+			memcpy(grant->path.root, entry->root_hash, 32);
+			memcpy(grant->path.path, entry->programs[j].path,
+			       sizeof(grant->path.path));
+			grant->permissions =
+				entry->programs[j].permissions & allow;
+		}
+	}
+	ret = program_grants_set(grants, n);
+	xfree(grants, IMAGE_PROGRAMS_MAX * IMAGE_ENTRY_PROGRAMS_MAX *
+		      sizeof(*grants));
+	return ret;
+}
+
 int image_boot_programs(void)
 {
 	struct image_list list;
@@ -1238,6 +1275,8 @@ int image_boot_programs(void)
 	if (ret)
 		return ret;
 	ret = record_program_roots(&list);
+	if (!ret)
+		ret = record_program_grants(&list);
 	if (ret) {
 		pr_err("image: cannot record the roots of the program images: %s",
 		       strerror(-ret));

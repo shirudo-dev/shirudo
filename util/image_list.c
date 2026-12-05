@@ -10,20 +10,27 @@
 #include "hex.h"
 #include "image_list.h"
 #include "json.h"
+#include "permission.h"
 
 enum {
 	ENTRY_NAME,
 	ENTRY_ROOT_HASH,
 	ENTRY_EXTERNAL,
+	ENTRY_PROGRAMS,
 	ENTRY_FIELDS,
 };
 
+/* The programs of the entry being read, and the grant of the one in turn. */
 struct list_parse {
 	struct image_list *list;
 	struct json_field *entry;
 	char name[IMAGE_NAME_MAX];
 	char root_hash[65];
 	int external;
+	char permission[IMAGE_NAME_MAX];
+	__u64 granted;
+	struct image_program programs[IMAGE_ENTRY_PROGRAMS_MAX];
+	size_t n_programs;
 };
 
 bool image_name_valid(const char *name, size_t len)
@@ -40,13 +47,70 @@ bool image_name_valid(const char *name, size_t len)
 	return true;
 }
 
+bool image_program_path_valid(const char *path, size_t len)
+{
+	size_t i, start = 1, depth = 0;
+
+	if (len < 2 || len >= IMAGE_PROGRAM_PATH_MAX || path[0] != '/')
+		return false;
+	for (i = 1; i <= len; i++) {
+		if (i < len && path[i] != '/')
+			continue;
+		if (i == start || span_equals(path + start, i - start, ".") ||
+		    span_equals(path + start, i - start, ".."))
+			return false;
+		start = i + 1;
+		depth++;
+	}
+	return depth <= IMAGE_PROGRAM_PATH_DEPTH;
+}
+
+/* One name of the array that a path maps to. */
+static int program_permission(void *ctx)
+{
+	struct list_parse *parse = ctx;
+	__u64 bit;
+
+	if (permissions_parse(parse->permission, strlen(parse->permission),
+			      &bit) ||
+	    (bit & (bit - 1)) || (parse->granted & bit))
+		return -EINVAL;
+	parse->granted |= bit;
+	return 0;
+}
+
+/* A path of the programs object, after its array of names. */
+static int program_add(void *ctx, const char *path)
+{
+	struct list_parse *parse = ctx;
+	struct image_program *program;
+	__u64 granted = parse->granted;
+	size_t i;
+
+	parse->granted = 0;
+	if (!granted || !image_program_path_valid(path, strlen(path)))
+		return -EINVAL;
+	for (i = 0; i < parse->n_programs; i++)
+		if (!strcmp(parse->programs[i].path, path))
+			return -EEXIST;
+	if (parse->n_programs == IMAGE_ENTRY_PROGRAMS_MAX)
+		return -E2BIG;
+	program = &parse->programs[parse->n_programs++];
+	memset(program, 0, sizeof(*program));
+	if (strscpy(program->path, path, sizeof(program->path)) < 0)
+		return -EINVAL;
+	program->permissions = granted;
+	return 0;
+}
+
 static int list_add(void *ctx)
 {
 	struct list_parse *parse = ctx;
 	struct image_list *list = parse->list;
 	struct image_list_entry *image;
-	size_t i;
+	size_t i, n_programs = parse->n_programs;
 
+	parse->n_programs = 0;
 	if (!parse->entry[ENTRY_NAME].seen ||
 	    !parse->entry[ENTRY_ROOT_HASH].seen ||
 	    !image_name_valid(parse->name, strlen(parse->name)) ||
@@ -66,6 +130,9 @@ static int list_add(void *ctx)
 		return -EINVAL;
 	/* The value of an entry that names none is that of the one before. */
 	image->external = parse->entry[ENTRY_EXTERNAL].seen && parse->external;
+	memcpy(image->programs, parse->programs,
+	       n_programs * sizeof(parse->programs[0]));
+	image->n_programs = n_programs;
 	list->n++;
 	return 0;
 }
@@ -75,6 +142,18 @@ int image_list_parse(const char *json, size_t len, struct image_list *list)
 	char format[sizeof(IMAGE_LIST_FORMAT)] = {};
 	struct list_parse parse = { .list = list };
 	struct json_array images = { .on_elem = list_add, .ctx = &parse };
+	struct json_array permissions = {
+		.on_elem = program_permission, .ctx = &parse,
+	};
+	struct json_map programs = { .on_member = program_add, .ctx = &parse };
+	struct json_field permission = {
+		.key = "", .type = JSON_T_STRING,
+		.dst = parse.permission, .dst_cap = sizeof(parse.permission),
+	};
+	struct json_field granted = {
+		.key = "", .type = JSON_T_ARRAY, .dst = &permissions,
+		.sub = &permission, .n_sub = 1,
+	};
 	struct json_field entry[ENTRY_FIELDS] = {
 		[ENTRY_NAME] = {
 			.key = "name", .type = JSON_T_STRING,
@@ -88,6 +167,10 @@ int image_list_parse(const char *json, size_t len, struct image_list *list)
 		[ENTRY_EXTERNAL] = {
 			.key = "external", .type = JSON_T_BOOL,
 			.dst = &parse.external,
+		},
+		[ENTRY_PROGRAMS] = {
+			.key = "programs", .type = JSON_T_MAP, .dst = &programs,
+			.sub = &granted, .n_sub = 1,
 		},
 	};
 	struct json_field fields[] = {
@@ -117,6 +200,32 @@ int image_list_parse(const char *json, size_t len, struct image_list *list)
 	return ret;
 }
 
+static bool programs_hold(const struct image_list_entry *image,
+			  const struct image_program *program)
+{
+	size_t i;
+
+	for (i = 0; i < image->n_programs; i++)
+		if (!strcmp(image->programs[i].path, program->path))
+			return image->programs[i].permissions ==
+			       program->permissions;
+	return false;
+}
+
+/* No path is named twice in an image, so equal counts make this both ways. */
+static bool programs_equal(const struct image_list_entry *a,
+			   const struct image_list_entry *b)
+{
+	size_t i;
+
+	if (a->n_programs != b->n_programs)
+		return false;
+	for (i = 0; i < a->n_programs; i++)
+		if (!programs_hold(b, &a->programs[i]))
+			return false;
+	return true;
+}
+
 static bool list_holds(const struct image_list *list,
 		       const struct image_list_entry *image)
 {
@@ -126,7 +235,8 @@ static bool list_holds(const struct image_list *list,
 		if (!strcmp(list->images[i].name, image->name))
 			return !memcmp(list->images[i].root_hash,
 				       image->root_hash, 32) &&
-			       list->images[i].external == image->external;
+			       list->images[i].external == image->external &&
+			       programs_equal(&list->images[i], image);
 	return false;
 }
 

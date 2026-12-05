@@ -516,6 +516,12 @@ signed config image.
        A mapping of the runtime root that another task makes is
        recorded as the runtime when it enforces the root and not with
        ``ignore_corruption`` or ``check_at_most_once``.
+       A program without a label holds what the list grants its path,
+       cut to what its image is allowed, direct, through an overlay
+       and through a bind mount of a part of the image; another file
+       of the image, a hard link to the program under another name and
+       the same path in an image the config does not list hold
+       nothing.
        An image the list marks as external is absent from the cache and
        unmapped after ``init``, and a program image once another task
        maps it; listed without the mark, its config is not staged, and

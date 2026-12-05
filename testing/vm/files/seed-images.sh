@@ -8,13 +8,14 @@ cp /shirudo-test-images/*.img /shirudo-test-images/*.verity \
 	/shirudo-test-images/*.roothash /shirudo-test-images/*.p7s \
 	/sysroot/var/lib/shirudo/images/
 # init looks a program image up in the cache under its root hash. The
-# one a test adds with image add is left out, and so is the one a config
-# lists as external.
+# one a test adds with image add is left out, and so are the ones a
+# config lists as external.
 for root in /shirudo-test-images/program-*.roothash; do
 	[ -e "$root" ] || continue
 	prefix=${root%.roothash}
 	[ "${prefix##*/}" != program-added ] || continue
 	[ "${prefix##*/}" != program-extension ] || continue
+	[ "${prefix##*/}" != program-packaged ] || continue
 	cache=/sysroot/var/lib/shirudo/images/$(cat "$root")
 	mkdir -p "$cache"
 	for suffix in img verity roothash; do

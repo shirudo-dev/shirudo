@@ -42,7 +42,7 @@ device records of :src:`bpf/lib/`.
 ``init`` loads both without a signature, from the binary the
 authenticated initrd carries.
 
-The objects share ten maps, which ``init`` hands from ``bpf2`` to
+The objects share eleven maps, which ``init`` hands from ``bpf2`` to
 ``seal`` with ``bpf_map__reuse_fd()`` and pins in the private bpffs:
 
 .. list-table::
@@ -93,6 +93,11 @@ The objects share ten maps, which ``init`` hands from ``bpf2`` to
      - The roots the booted config lists as program images and the
        runtime image allows something, up to 16, each with what its
        programs are allowed. Created with ``BPF_F_RDONLY_PROG``.
+   * - ``shirudo_programs``
+     - ``programs``
+     - What the booted config's list grants programs by path, under the
+       root of their image and the path inside it, up to 256. Created
+       with ``BPF_F_RDONLY_PROG``.
    * - ``shirudo_tamper``
      - ``tamper``
      - One counter per refusal point, see :doc:`/security/tamper-counters`.
@@ -103,9 +108,10 @@ The objects share ten maps, which ``init`` hands from ``bpf2`` to
 
 ``init`` freezes every one of them against userspace writes except
 ``shirudo_roots``, which an authorized task writes before each config
-or program mapping, and ``shirudo_images``, which it writes when it
-records the roots of the booted list. ``bpf2`` also keeps ``shirudo_mnt_rec`` for the bpffs
-mount it records, and ``seal`` keeps its scratch buffer and
+or program mapping, and ``shirudo_images`` and ``shirudo_programs``,
+which it writes when it records the roots and the path grants of the
+booted list. ``bpf2`` also keeps ``shirudo_mnt_rec`` for the bpffs
+mount it records, and ``seal`` keeps its two scratch buffers and
 ``seal_dir_marks``, the inode storage of its marks on files and
 directories.
 
@@ -289,8 +295,8 @@ order:
 #. Seed the bootstrap mark for its own process through a pidfd, freeze
    ``shirudo_tasks``, ``shirudo_devices``, ``shirudo_tamper``,
    ``shirudo_task_policy``, ``shirudo_sock_policy`` and
-   ``shirudo_integrity``, and pin them with ``shirudo_roots`` and
-   ``shirudo_images``. Pin the identity map.
+   ``shirudo_integrity``, and pin them with ``shirudo_roots``,
+   ``shirudo_images`` and ``shirudo_programs``. Pin the identity map.
 #. Attach ``task_prctl``, ``bprm_check_security``, ``inode_rmdir``,
    ``inode_rename``, ``inode_mkdir``, ``inode_symlink``, ``inode_link``,
    ``kernel_load_data``, ``kernel_read_file`` and ``locked_down``.
@@ -301,8 +307,9 @@ order:
 #. Attach the mount guards ``sb_umount``, ``move_mount``, ``sb_mount``,
    ``sb_remount`` and the ``file_open`` recorder, open the bpffs root so
    the recorder notes the mount, and freeze that record.
-#. Load ``seal`` on the shared maps, freeze its scratch map, and attach
-   its twenty-nine hooks, then ``mmap_file`` and ``file_mprotect``.
+#. Load ``seal`` on the shared maps, freeze its two scratch maps, and
+   attach its twenty-nine hooks, then ``mmap_file`` and
+   ``file_mprotect``.
 #. Attach ``lsm/bpf_map``, then ``lsm/bpf_prog``, then
    ``lsm/bpf_prog_load``, then ``lsm/bpf``.
 
@@ -586,8 +593,10 @@ Hooks in seal
        overlay, inode on a recorded runtime device. For a direct inode
        on a recorded program image, or the one inode behind a file of
        an overlay that has no upper layer, it stages the permissions
-       that the file's ``security.bpf.shirudo.allow`` label and the
-       device record both name, and makes the exec a secure exec. Refuses a candidate
+       that the file's ``security.bpf.shirudo.allow`` label names, or
+       that ``shirudo_programs`` grants the file's path inside its
+       image, and that the device record names as well, and makes the
+       exec a secure exec. Refuses a candidate
        with authority or permissions that is traced, shares its
        ``fs_struct`` with another process or has a seccomp filter, and
        an allow label that is not 8 bytes or cannot be read.
@@ -773,8 +782,9 @@ The hooks decide only what reaches them. These paths do not:
   ``/dev/tpmrm0``. A TPM reached around the kernel's TPM character
   devices is outside it. The hook is not in bpf-next;
   :doc:`kernel-patches` describes the patch the test kernel carries.
-- ``shirudo_roots``, ``shirudo_images`` and the inode marks are not
-  frozen, by design. Device records are limited to 128.
+- ``shirudo_roots``, ``shirudo_images``, ``shirudo_programs`` and the
+  inode marks are not frozen, by design. Device records are limited to
+  128.
 - ``lsm.s/bdev_setintegrity`` sees a mapping when it resumes. One made
   before ``init`` attached the hook has no record, whatever its root.
 - Several refusals are uncounted, as the table shows.
