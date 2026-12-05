@@ -1514,7 +1514,9 @@ permissions before it creates the mapping. A labelled file directly on
 such a device gets the permissions that its label and the device record
 both name, and no authority.
 
-A listed root counts beyond the mapping ``init`` makes. ``init`` records
+A listed root counts beyond the mapping ``init`` makes, and for an image
+the list marks as external, which ``init`` neither looks for nor maps,
+only there. ``init`` records
 each listed root whose name has an allow line in ``shirudo_images``, and
 the hook records every other mapping of such a root as a program image
 too, whoever made it, so that a program keeps its permissions on an

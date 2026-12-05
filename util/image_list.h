@@ -20,9 +20,15 @@
 #define IMAGE_PROGRAMS_MAX	16
 #define IMAGE_NAME_MAX		32
 
+/*
+ * external says that another task maps the image, an extension image the
+ * system merges for one: init neither looks for it in the image cache nor
+ * maps it.
+ */
 struct image_list_entry {
 	char name[IMAGE_NAME_MAX];
 	__u8 root_hash[32];
+	bool external;
 };
 
 struct image_list {
@@ -35,12 +41,16 @@ bool image_name_valid(const char *name, size_t len);
 
 /*
  * -EINVAL for a document that is malformed, of another format, or with an
- * image that lacks a valid name or a root hash of 64 lowercase digits,
- * -EEXIST for a name or a root hash listed twice, -E2BIG for more than
- * IMAGE_LIST_MAX_BYTES or IMAGE_PROGRAMS_MAX images.
+ * image that lacks a valid name or a root hash of 64 lowercase digits or
+ * whose external is no boolean, -EEXIST for a name or a root hash listed
+ * twice, -E2BIG for more than IMAGE_LIST_MAX_BYTES or IMAGE_PROGRAMS_MAX
+ * images.
  */
 int image_list_parse(const char *json, size_t len, struct image_list *list);
-/* Whether both lists give the same names the same roots, in any order. */
+/*
+ * Whether both lists give the same names the same roots, and say the same
+ * of each on who maps it, in any order.
+ */
 bool image_list_equal(const struct image_list *a, const struct image_list *b);
 
 #endif /* SHIRUDO_IMAGE_LIST_H */

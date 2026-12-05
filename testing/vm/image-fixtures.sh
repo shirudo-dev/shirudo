@@ -89,15 +89,17 @@ for name in config-c config-d config-untrusted; do
 	cp "$output/private/$name/cert.der" "$output/public/$name.der"
 done
 
-# Three program images that hold the permission probe, labelled for both
+# Four program images that hold the permission probe, labelled for both
 # permissions and not at all. Their names in a config's list are probe,
-# unallowed and added; the runtime image of the bundle allows the first
-# both permissions and the last device-mapper alone, and the last is not
-# seeded into the image cache.
+# unallowed, added and extension; the runtime image of the bundle allows
+# the first and the last both permissions and added device-mapper alone.
+# Neither added nor extension is seeded into the image cache: a test adds
+# the one, and the other is listed as external, for another task to map.
 probe="$source_dir/build/verity-tests/shirudo-permission-probe"
 programs=no
 if [ -x "$probe" ]; then
-	for name in program-probe program-unallowed program-added; do
+	for name in program-probe program-unallowed program-added \
+		program-extension; do
 		root="$output/source/$name"
 		mkdir -p "$root/usr/bin"
 		install -m 0755 "$probe" "$root/usr/bin/probe"
@@ -112,15 +114,20 @@ if [ -x "$probe" ]; then
 	programs=yes
 fi
 
-# The image list of a config: a name and the root of its fixture each.
+# The image list of a config: a name and the root of its fixture each, and
+# external for a name given with a trailing +.
 image_list()
 {
-	local separator= entry
+	local separator= entry external
 
 	printf '{"format":"shirudo.images.v1","images":['
 	for entry in "$@"; do
-		printf '%s{"name":"%s","root_hash":"%s"}' "$separator" "$entry" \
-			"$(cat "$output/public/program-$entry.roothash")"
+		external=
+		[ "$entry" = "${entry%+}" ] || external=',"external":true'
+		entry=${entry%+}
+		printf '%s{"name":"%s","root_hash":"%s"%s}' "$separator" \
+			"$entry" "$(cat "$output/public/program-$entry.roothash")" \
+			"$external"
 		separator=,
 	done
 	printf ']}\n'
@@ -149,7 +156,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
 	config-edge config-core config-local-stack config-builtin config-untrusted \
 	config-programs config-programs-same config-programs-other \
-	config-programs-added; do
+	config-programs-added config-programs-required; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
 	config-programs*) [ "$programs" = yes ] || continue ;;
@@ -191,13 +198,19 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"
 		;;
 	config-programs|config-programs-same)
-		image_list probe unallowed >"$root/etc/shirudo/images.json"
+		image_list probe unallowed extension+ \
+			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-other)
 		image_list probe >"$root/etc/shirudo/images.json"
 		;;
 	config-programs-added)
-		image_list probe unallowed added >"$root/etc/shirudo/images.json"
+		image_list probe unallowed added extension+ \
+			>"$root/etc/shirudo/images.json"
+		;;
+	config-programs-required)
+		image_list probe unallowed extension \
+			>"$root/etc/shirudo/images.json"
 		;;
 	config-jsonl|config-jsonl-bad)
 		cp "$templates/${name#config-}.conf" "$root/etc/shirudo/shirudo.conf"

@@ -187,7 +187,9 @@ its root hash and the runtime image allows its name something, at the
 next boot (:doc:`/internals/config-images`). The state directory is
 sealed, so this command is how a program image reaches a running target.
 ``stage`` refuses a config that lists an allowed program image the cache
-does not hold.
+does not hold. An image the config's list marks ``"external": true`` is
+not kept here: another task maps it, and neither ``stage`` nor ``init``
+looks for it.
 
 image status
 ------------

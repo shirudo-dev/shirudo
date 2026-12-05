@@ -701,7 +701,8 @@ static int program_prefix(const __u8 root[32], char *prefix, size_t size)
 
 /*
  * The next boot's init fails on a listed and allowed program image that
- * is not in the cache, so a config that lists one is not staged.
+ * is not in the cache, so a config that lists one is not staged. An
+ * external image is another task's to map and is not looked for there.
  */
 static int candidate_programs_cached(int fd)
 {
@@ -713,7 +714,8 @@ static int candidate_programs_cached(int fd)
 
 	ret = image_config_list(fd, &list);
 	for (i = 0; !ret && i < list.n; i++) {
-		if (!program_allowed(list.images[i].name))
+		if (!program_allowed(list.images[i].name) ||
+		    list.images[i].external)
 			continue;
 		ret = program_prefix(list.images[i].root_hash, prefix,
 				     sizeof(prefix));
@@ -1207,7 +1209,7 @@ static int map_program(const struct image_list_entry *entry, __u64 allow)
 /*
  * The kernel side counts an enforcing mapping of a listed and allowed root
  * as a program image whoever made it, so it learns the roots before any
- * is mapped.
+ * is mapped. For an external image this record is all init does.
  */
 static int record_program_roots(const struct image_list *list)
 {
@@ -1243,7 +1245,7 @@ int image_boot_programs(void)
 	}
 	for (i = 0; i < list.n; i++) {
 		allow = program_allowed(list.images[i].name);
-		if (!allow)
+		if (!allow || list.images[i].external)
 			continue;
 		ret = mkdir_owned(PROGRAM_IMAGES_DIR);
 		if (!ret)

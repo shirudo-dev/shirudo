@@ -112,9 +112,9 @@ the switch to the root file system. It needs
 #. Mark the config selection complete and remove its next-boot record,
    if one was staged.
 #. Record the roots of the program images the config lists and the
-   runtime image allows something, then map and mount each
-   (:doc:`config-images`). A failure here fails ``init`` with the
-   activation complete.
+   runtime image allows something, then map and mount each that the
+   list does not mark as external (:doc:`config-images`). A failure
+   here fails ``init`` with the activation complete.
 #. Detach the ``/var/lib/shirudo`` bind.
 
 Figure 1 groups the steps in their phases, marks where the keyrings

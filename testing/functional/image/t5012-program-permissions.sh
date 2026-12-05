@@ -5,13 +5,14 @@
 # t5012 -- a labelled program on a program image holds the permissions that
 # its label and the runtime image's allow line both name, and nothing else
 # on the target does. It runs in a VM of its own that the image family
-# boots with a config that lists two program images, of which the runtime
-# image allows one something. A listed and allowed root counts on a
+# boots with a config that lists three program images, of which the
+# runtime image allows two something and the list marks one as external,
+# for another task to map. A listed and allowed root counts on a
 # mapping another task made as well, while that mapping is an enforcing
 # one. With the bpf permission a program loads and attaches programs of
 # the types that filter what passes them, keeps maps of its own and
 # reaches nothing of the runtime's. The VM boots twice: the first boot
-# adds a third image and stages a config that lists it, and the second
+# adds another image and stages a config that lists it, and the second
 # finds it mapped.
 
 cd "$(dirname "$0")/../.."
@@ -144,6 +145,17 @@ test_expect_success 'the labelled program of the added image holds the device-ma
 	grep -qx "dm=0" "$W/out"
 '
 
+test_expect_success 'init fails on a listed image that left the cache, and not on an external one' '
+	added=$(cat "$I/program-added.roothash") &&
+	! [ -e "$I/$(cat "$I/program-extension.roothash")" ] &&
+	"$SHIRUDO_BIN" init >/dev/null 2>&1 &&
+	"$F" cache-hide "$added" &&
+	! "$SHIRUDO_BIN" init >"$W/init" 2>&1 &&
+	grep -q "cannot map program image added" "$W/init" &&
+	"$F" cache-restore "$added" &&
+	"$SHIRUDO_BIN" init >/dev/null 2>&1
+'
+
 test_expect_success 'a label asks for bpf in vain where the allow line of its image names device-mapper alone' '
 	/run/shirudo/images/added/usr/bin/probe bpf-load >"$W/out" &&
 	said "load=13" "$W/out" &&
@@ -165,6 +177,14 @@ test_expect_success 'a listed image without an allow line is not mapped' '
 	[ -s "$I/program-unallowed.roothash" ] &&
 	[ -s "$I/$(cat "$I/program-unallowed.roothash")/image.img" ] &&
 	! [ -e /run/shirudo/images/unallowed ]
+'
+
+test_expect_success 'init neither looks for an external image in the cache nor maps it' '
+	root=$(cat "$I/program-extension.roothash") &&
+	! [ -e "$I/$root" ] &&
+	! [ -e /run/shirudo/images/extension ] &&
+	"$F" device-records >"$W/records" &&
+	! grep -q "root=$root" "$W/records"
 '
 
 test_expect_success 'a labelled program of the image holds the device-mapper permission' '
@@ -318,13 +338,32 @@ os.getxattr(sys.argv[1], \"trusted.overlay.metacopy\")
 	unmap
 '
 
+test_expect_success 'an external image is a program image once another task maps it' '
+	root=$(cat "$I/program-extension.roothash") &&
+	map_as_another_task "$I/program-extension" "" &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/probe" bpf-load >"$W/out" &&
+	said "load=0" "$W/out" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=3 root=$root" "$W/records" &&
+	unmap
+'
+
+test_expect_success 'the same image listed without external has to be in the image cache' '
+	! "$SHIRUDO_BIN" image stage "$I/config-programs-required" 2>"$W/err" &&
+	grep -q "program image extension is not in the image cache" "$W/err" &&
+	! "$SHIRUDO_BIN" image update "$I/config-programs-required" 2>"$W/err" &&
+	grep -q "program image list differs from the active one" "$W/err"
+'
+
 test_expect_success 'a root that left the recorded list counts no more, and again once it is back' '
 	root=$(cat "$I/program-probe.roothash") &&
 	"$F" program-roots &&
 	map_as_another_task "$I/program-probe" "" &&
 	mapped_probe 1 &&
 	unmap &&
-	"$F" program-roots "$root" 3 &&
+	"$F" program-roots "$root" 3 \
+		"$(cat "$I/program-extension.roothash")" 3 &&
 	map_as_another_task "$I/program-probe" "" &&
 	mapped_probe 0 &&
 	unmap

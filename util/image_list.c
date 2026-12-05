@@ -14,6 +14,7 @@
 enum {
 	ENTRY_NAME,
 	ENTRY_ROOT_HASH,
+	ENTRY_EXTERNAL,
 	ENTRY_FIELDS,
 };
 
@@ -22,6 +23,7 @@ struct list_parse {
 	struct json_field *entry;
 	char name[IMAGE_NAME_MAX];
 	char root_hash[65];
+	int external;
 };
 
 bool image_name_valid(const char *name, size_t len)
@@ -62,6 +64,8 @@ static int list_add(void *ctx)
 			return -EEXIST;
 	if (strscpy(image->name, parse->name, sizeof(image->name)) < 0)
 		return -EINVAL;
+	/* The value of an entry that names none is that of the one before. */
+	image->external = parse->entry[ENTRY_EXTERNAL].seen && parse->external;
 	list->n++;
 	return 0;
 }
@@ -80,6 +84,10 @@ int image_list_parse(const char *json, size_t len, struct image_list *list)
 			.key = "root_hash", .type = JSON_T_STRING,
 			.dst = parse.root_hash,
 			.dst_cap = sizeof(parse.root_hash),
+		},
+		[ENTRY_EXTERNAL] = {
+			.key = "external", .type = JSON_T_BOOL,
+			.dst = &parse.external,
 		},
 	};
 	struct json_field fields[] = {
@@ -117,7 +125,8 @@ static bool list_holds(const struct image_list *list,
 	for (i = 0; i < list->n; i++)
 		if (!strcmp(list->images[i].name, image->name))
 			return !memcmp(list->images[i].root_hash,
-				       image->root_hash, 32);
+				       image->root_hash, 32) &&
+			       list->images[i].external == image->external;
 	return false;
 }
 

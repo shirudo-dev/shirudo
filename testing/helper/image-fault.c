@@ -277,6 +277,26 @@ static int program_roots(int n, const char **roots)
 	return ret ? 1 : 0;
 }
 
+/*
+ * Move the image cache's copy of the program image under root out of
+ * init's way, or back: the seal leaves that to a task of the runtime image.
+ */
+static int cache_hide(const char *root, bool hide)
+{
+	char kept[PATH_MAX], hidden[PATH_MAX];
+
+	if (strlen(root) != 64 || !hex_is_lower(root, 64))
+		return 2;
+	snprintf(kept, sizeof(kept), "%s/%s", IMAGE_CACHE_DIR, root);
+	snprintf(hidden, sizeof(hidden), "%s/%s.hidden", IMAGE_CACHE_DIR, root);
+	if (rename(hide ? kept : hidden, hide ? hidden : kept)) {
+		fprintf(stderr, "cache %s: %s\n", hide ? "hide" : "restore",
+			strerror(errno));
+		return 1;
+	}
+	return 0;
+}
+
 int __wrap_main(int argc, const char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "config-root"))
@@ -285,6 +305,10 @@ int __wrap_main(int argc, const char **argv)
 		return device_records();
 	if (argc >= 2 && !strcmp(argv[1], "program-roots"))
 		return program_roots(argc - 2, argv + 2);
+	if (argc == 3 && !strcmp(argv[1], "cache-hide"))
+		return cache_hide(argv[2], true);
+	if (argc == 3 && !strcmp(argv[1], "cache-restore"))
+		return cache_hide(argv[2], false);
 	if (argc == 3 && !strcmp(argv[1], "archive-truncate"))
 		return archive_truncate(argv[2]);
 	if (argc != 4 || strcmp(argv[1], "image") ||
@@ -295,7 +319,9 @@ int __wrap_main(int argc, const char **argv)
 			"archive-truncate <upatch>\n"
 			"       shirudo-image-fault device-records\n"
 			"       shirudo-image-fault "
-			"program-roots [<root> <mask>]...\n");
+			"program-roots [<root> <mask>]...\n"
+			"       shirudo-image-fault "
+			"cache-hide|cache-restore <root>\n");
 		return 2;
 	}
 	return __real_main(argc, argv);

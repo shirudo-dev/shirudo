@@ -269,7 +269,8 @@ carries ``/run`` from the initrd into the root file system.
      - dm-verity
      - A program image the config lists and the runtime image allows
        something, mounted read-only, ``nodev``, ``nosuid``. Its mapping
-       is ``shirudo-program-<root hash>``.
+       is ``shirudo-program-<root hash>``. An image the list marks as
+       external has no mount here.
    * - ``/run/shirudo/config-candidate/``
      - ``image update``
      - dm-verity

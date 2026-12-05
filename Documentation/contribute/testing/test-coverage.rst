@@ -498,8 +498,9 @@ signed config image.
        ``.bpf`` stays empty and the target runs without enforcement.
        Runs in the signer-algorithm VM
    * - ``t5012-program-permissions``
-     - With a boot config that lists two program images: the one the
-       runtime image allows something is mapped and the other is not, a
+     - With a boot config that lists three program images: the one the
+       runtime image allows something is mapped, the one it allows
+       nothing and the one the list marks as external are not, a
        labelled program holds ``device-mapper`` while an unlabelled one
        and a labelled copy outside the image do not, a fork keeps the
        permission and the next exec decides it again, executable memory
@@ -511,6 +512,11 @@ signed config image.
        ``ignore_corruption`` or ``check_at_most_once``; a root the
        config does not list, or lists without an allow line, gives
        nothing, and neither does a root once it left the recorded list.
+       An image the list marks as external is absent from the cache and
+       unmapped after ``init``, and a program image once another task
+       maps it; listed without the mark, its config is not staged, and
+       a second run of ``init`` fails on a listed image whose cache
+       copy is gone.
        Through an overlay without an upper layer the program keeps its
        permission; a labelled copy in a layer above the image or in an
        upper layer, a label that a metadata-only copy-up holds, in an

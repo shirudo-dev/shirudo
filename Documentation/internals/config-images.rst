@@ -228,6 +228,11 @@ The config image says which image carries a name.
        {
          "name": "storage",
          "root_hash": "41d7c9a05e3b8f12c6a4097de1b25f83a07c6e9d54f1b2380ac7e65d9013bf4e"
+       },
+       {
+         "name": "container-runtime",
+         "root_hash": "8c1f0b6e2a94d7735be0c41a9f62d3078e5ab94c1d20f6a7b3c85e11490dfa26",
+         "external": true
        }
      ]
    }
@@ -235,10 +240,14 @@ The config image says which image carries a name.
 The list has no signature of its own: it is a file of the config image,
 so the config signature covers it and the config PCR measures it. A name
 is 1 to 31 lowercase letters, digits and inner hyphens, a root hash 64
-lowercase hexadecimal digits. A list of another format, of more than 16
-images or 8192 bytes, or one that names an image or a root twice, makes
-the config invalid, which every activation refuses. A config without the
-file lists no program image.
+lowercase hexadecimal digits. ``external`` is optional and takes
+``true`` or ``false``: ``true`` says that another task maps the image,
+as the system does with an extension image, and that shirudo is not to
+look for it in its image cache. A list of another format, of more than
+16 images or 8192 bytes, one that names an image or a root twice, or
+one whose ``external`` is no boolean makes the config invalid, which
+every activation refuses. A config without the file lists no program
+image.
 
 The image builder labels each program that asks for permissions with
 ``security.bpf.shirudo.allow``. :doc:`seal` explains the label and what
@@ -254,7 +263,8 @@ three files in ``/var/lib/shirudo/images/<root hash>/`` under the name
 ``shirudo image add <prefix>`` puts them there: it copies the files,
 reads the copy whole through a mapping under the root they name, and
 gives the image no status by that. ``image stage`` refuses a config that
-lists an allowed program image the cache does not hold.
+lists an allowed program image the cache does not hold, unless the list
+says the image is external.
 
 After it completed the boot's config activation, ``init`` maps each
 listed image whose name has an allow line: it stages the root, with the
@@ -264,7 +274,9 @@ record and mounts it at ``/run/shirudo/images/<name>`` with
 ``ro,nodev,nosuid``. ``lsm.s/bdev_setintegrity`` records the device as
 a program image with those permissions. A listed image without an allow
 line is not mapped. A listed and allowed image that cannot be mapped
-fails ``init`` and leaves no activation pending.
+fails ``init`` and leaves no activation pending. An image the list
+marks as external is neither looked for nor mapped: ``init`` records
+its root, as the next paragraph says, and that is all it does for it.
 
 Before it maps them, ``init`` records the root of each listed image
 whose name has an allow line, with the permissions the line allows, in
@@ -274,7 +286,8 @@ serves, or the tools of the distribution that map one of its images. A
 labelled program on that mapping holds what the allow line and its
 label both name, as on the mapping ``init`` makes. The mapping itself
 stays its maker's to mount, unmount and remove, and its record goes
-with the device.
+with the device. That holds for every listed root with an allow line,
+and it is the only way an external image is ever recorded.
 
 A program is executed from a direct mount of such a mapping or through
 an overlay that has no upper layer, which is how an extension image is
@@ -485,7 +498,8 @@ What can change without a reboot
        a config whose image list differs from the active one, with
        ``EBUSY``, and ``image stage`` selects it for the next boot. The
        roots that count on another task's mapping are those of the
-       booted list for the same reason.
+       booted list for the same reason. A list that says otherwise of
+       one image whether it is external differs too.
    * - What a program image is allowed
      - Not live. The allow lines are on the runtime image.
    * - Adding a BPF certificate

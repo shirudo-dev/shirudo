@@ -10,6 +10,7 @@
 
 #define ROOT_A "41d7c9a05e3b8f12c6a4097de1b25f83a07c6e9d54f1b2380ac7e65d9013bf4e"
 #define ROOT_B "8c1f0b6e2a94d7735be0c41a9f62d3078e5ab94c1d20f6a7b3c85e11490dfa26"
+#define ROOT_C "f3a09b4d1e7c25860b9d4f61a2c8e57d30b6f18a4c9e2d75b1068f3ac47e59d2"
 #define ROOT_A_UPPER \
 	"41D7C9A05E3B8F12C6A4097DE1B25F83A07C6E9D54F1B2380AC7E65D9013BF4E"
 #define HEAD "{\"format\":\"shirudo.images.v1\",\"images\":["
@@ -33,6 +34,35 @@ static void images_keep_their_order_names_and_roots(void)
 	EXPECT_EQ(list.images[0].root_hash[31], 0x4e);
 	EXPECT_STREQ(list.images[1].name, "node-agent-2");
 	EXPECT_MEMEQ(list.images[1].root_hash, root_b, sizeof(root_b));
+}
+
+static void an_image_may_be_marked_external(void)
+{
+	struct image_list list;
+
+	ASSERT_EQ(parse(HEAD "{\"name\":\"extension\",\"external\":true,"
+			"\"root_hash\":\"" ROOT_A "\"},"
+			IMAGE("storage", ROOT_B) ","
+			"{\"name\":\"other\",\"root_hash\":\"" ROOT_C "\","
+			"\"external\":false}]}", &list), 0);
+	ASSERT_EQ(list.n, 3);
+	EXPECT_TRUE(list.images[0].external);
+	EXPECT_FALSE(list.images[1].external);
+	EXPECT_FALSE(list.images[2].external);
+}
+
+static void external_takes_a_boolean_alone(void)
+{
+	struct image_list list;
+
+	EXPECT_EQ(parse(HEAD "{\"name\":\"extension\",\"external\":\"true\","
+			"\"root_hash\":\"" ROOT_A "\"}]}", &list), -EINVAL);
+	EXPECT_EQ(parse(HEAD "{\"name\":\"extension\",\"external\":1,"
+			"\"root_hash\":\"" ROOT_A "\"}]}", &list), -EINVAL);
+	EXPECT_EQ(parse(HEAD "{\"name\":\"extension\",\"external\":true,"
+			"\"external\":false,\"root_hash\":\"" ROOT_A "\"}]}",
+			&list), -EINVAL);
+	EXPECT_EQ(list.n, 0);
 }
 
 static void an_empty_list_is_valid(void)
@@ -144,8 +174,25 @@ static void lists_are_equal_in_any_order(void)
 	EXPECT_FALSE(image_list_equal(&d, &a));
 }
 
+static void lists_differ_by_who_maps_an_image(void)
+{
+	struct image_list a, b, c;
+
+	ASSERT_EQ(parse(HEAD IMAGE("storage", ROOT_A) "]}", &a), 0);
+	ASSERT_EQ(parse(HEAD "{\"name\":\"storage\",\"external\":true,"
+			"\"root_hash\":\"" ROOT_A "\"}]}", &b), 0);
+	ASSERT_EQ(parse(HEAD "{\"name\":\"storage\",\"external\":false,"
+			"\"root_hash\":\"" ROOT_A "\"}]}", &c), 0);
+	EXPECT_FALSE(image_list_equal(&a, &b));
+	EXPECT_FALSE(image_list_equal(&b, &a));
+	EXPECT_TRUE(image_list_equal(&b, &b));
+	EXPECT_TRUE(image_list_equal(&a, &c));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(images_keep_their_order_names_and_roots),
+	UNIT_CASE(an_image_may_be_marked_external),
+	UNIT_CASE(external_takes_a_boolean_alone),
 	UNIT_CASE(an_empty_list_is_valid),
 	UNIT_CASE(the_format_may_follow_the_images),
 	UNIT_CASE(another_or_no_format_is_refused),
@@ -153,6 +200,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_name_or_root_listed_twice_is_refused),
 	UNIT_CASE(the_list_and_its_size_are_bounded),
 	UNIT_CASE(lists_are_equal_in_any_order),
+	UNIT_CASE(lists_differ_by_who_maps_an_image),
 	{}
 };
 
