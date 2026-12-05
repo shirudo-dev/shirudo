@@ -13,12 +13,13 @@
 # the types that filter what passes them, keeps maps of its own and
 # reaches nothing of the runtime's. The VM boots twice: the first boot
 # adds another image and stages a config that lists it, and the second
-# finds it mapped. A bundle that TEST_VM_RUNC gave a runc binary has an
-# image of it as well, which no config lists: the runtime image does, as
-# external and with bpf granted to its path. runc then runs a container
+# finds it mapped. One image no config lists: the runtime image does, as
+# external and with a grant for the path of its probe, which holds under
+# either config, and a config that lists the image again is refused. A
+# bundle that TEST_VM_RUNC gave a runc binary has an image of it listed
+# the same way, with bpf granted to its path. runc then runs a container
 # under the device rules of its spec, under either config, and is
-# refused the device filter where it holds no permission; a config that
-# lists the image again is refused.
+# refused the device filter where it holds no permission.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -290,9 +291,21 @@ test_expect_success 'a label asks for bpf in vain where the allow line of its im
 	said "load=0" "$W/out"
 '
 
+test_expect_success 'what the runtime image lists holds under another config as well' '
+	root=$(cat "$I/program-shipped.roothash") &&
+	! grep -q shipped /run/shirudo/config/etc/shirudo/images.json &&
+	map_as_another_task "$I/program-shipped" "" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/plain" dm >"$W/out" &&
+	said "dm=1" "$W/out" &&
+	unmap
+'
+
 if [ -s "$I/program-runc.roothash" ]; then
 
-test_expect_success 'what the runtime image lists holds under another config as well' '
+test_expect_success 'runc runs its container under another config as well' '
 	! grep -q runc /run/shirudo/config/etc/shirudo/images.json &&
 	container_bundle &&
 	"$F" device-records >"$W/records" &&
@@ -565,6 +578,52 @@ test_expect_success 'the granted path gives nothing in an image the config does 
 	unmap
 '
 
+test_expect_success 'an image that the runtime image lists alone gives its program what the list grants the path' '
+	root=$(cat "$I/program-shipped.roothash") &&
+	grep -q "\"name\":\"shipped\"" /run/shirudo/runtime/etc/shirudo/images.json &&
+	! grep -q shipped /run/shirudo/config/etc/shirudo/images.json &&
+	! [ -e "$I/$root" ] &&
+	"$SHIRUDO_BIN" image status --json >"$W/status" &&
+	python3 -c "
+import json, sys
+sys.exit(json.load(open(sys.argv[1]))[\"ignored_program_images\"] != 0)
+" "$W/status" &&
+	map_as_another_task "$I/program-shipped" "" &&
+	! python3 -c "
+import os, sys
+os.getxattr(sys.argv[1], \"security.bpf.shirudo.allow\")
+" "$W/mnt/usr/bin/probe" 2>/dev/null &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/probe" bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
+	merge ro, "" &&
+	merged probe 0 &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'another program of that image, and its probe in an image no list names, hold nothing' '
+	map_as_another_task "$I/program-shipped" "" &&
+	cmp "$W/mnt/usr/bin/plain" "$W/mnt/usr/bin/probe" &&
+	"$W/mnt/usr/bin/plain" dm >"$W/out" &&
+	said "dm=1" "$W/out" &&
+	unmap &&
+	map_as_another_task "$I/program-added" "" &&
+	merge ro, "" &&
+	merged plain 1 &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'a config that lists an image of the runtime image again is refused' '
+	! "$SHIRUDO_BIN" image stage "$I/config-programs-clash" 2>"$W/err" &&
+	grep -q "the config lists program image shipped, a name or a root that the runtime image lists" "$W/err" &&
+	! "$SHIRUDO_BIN" image update "$I/config-programs-clash" 2>"$W/err" &&
+	grep -q "the config lists program image shipped, a name or a root that the runtime image lists" "$W/err"
+'
+
 if [ -s "$I/program-runc.roothash" ]; then
 
 test_expect_success 'a stock runc that the runtime image lists with bpf for its path runs a container under its device rules' '
@@ -627,13 +686,6 @@ test_expect_success 'a copy inside the image at a path the list grants nothing i
 	grep -q "BPF_PROG_LOAD" "$W/err" &&
 	[ "$(counter LoadNotLoader)" -gt "$before" ] &&
 	container_done
-'
-
-test_expect_success 'a config that lists an image of the runtime image again is refused' '
-	! "$SHIRUDO_BIN" image stage "$I/config-programs-clash" 2>"$W/err" &&
-	grep -q "the config lists program image runc, a name or a root that the runtime image lists" "$W/err" &&
-	! "$SHIRUDO_BIN" image update "$I/config-programs-clash" 2>"$W/err" &&
-	grep -q "the config lists program image runc, a name or a root that the runtime image lists" "$W/err"
 '
 
 fi

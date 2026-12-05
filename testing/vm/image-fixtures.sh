@@ -89,28 +89,34 @@ for name in config-c config-d config-untrusted; do
 	cp "$output/private/$name/cert.der" "$output/public/$name.der"
 done
 
-# Five program images that hold the permission probe. Four label it for
+# Six program images that hold the permission probe. Four label it for
 # both permissions and leave a second copy unlabelled. Their names in a
 # config's list are probe, unallowed, added and extension; the runtime
 # image of the bundle allows the first and the last both permissions and
 # added device-mapper alone. The fifth, packaged, is built as a
 # distribution builds a package: no label, and a second name for the
 # probe. A config grants its probe both permissions by path, more than
-# the device-mapper its allow line names. Neither added, extension nor
-# packaged is seeded into the image cache: a test adds the first, and
-# the others are listed as external, for another task to map.
+# the device-mapper its allow line names. The sixth, shipped, has no
+# label either and no config lists it: the runtime image of the bundle
+# does, as a release lists what it ships, external and with both
+# permissions for the path of the probe, of which its allow line leaves
+# device-mapper. Neither added, extension, packaged nor shipped is
+# seeded into the image cache: a test adds the first, and the others are
+# listed as external, for another task to map.
 probe="$source_dir/build/verity-tests/shirudo-permission-probe"
 packaged_programs='{"/usr/bin/probe":["device-mapper","bpf"],"/usr/bin/paired":["device-mapper","bpf"]}'
+shipped_programs='{"/usr/bin/probe":["device-mapper","bpf"]}'
 programs=no
 if [ -x "$probe" ]; then
 	for name in program-probe program-unallowed program-added \
-		program-extension program-packaged; do
+		program-extension program-packaged program-shipped; do
 		root="$output/source/$name"
 		mkdir -p "$root/usr/bin"
 		install -m 0755 "$probe" "$root/usr/bin/probe"
 		install -m 0755 "$probe" "$root/usr/bin/plain"
 		printf '%s\n' "$name" >"$root/name"
 		labels=(--label usr/bin/probe=device-mapper,bpf)
+		[ "$name" != program-shipped ] || labels=()
 		if [ "$name" = program-packaged ]; then
 			labels=()
 			install -m 0755 "$probe" "$root/usr/bin/paired"
@@ -124,13 +130,12 @@ if [ -x "$probe" ]; then
 	programs=yes
 fi
 
-# A sixth, runc, holds a container runtime as its project released it:
+# A seventh, runc, holds a container runtime as its project released it:
 # the file TEST_VM_RUNC names, with no label, and a second copy of it.
-# The runtime image of the bundle lists it, as a release lists what it
-# ships: external, with bpf granted to the path of the first alone, for
-# the device filter of a container's cgroup. No config lists it but
-# config-programs-clash, which a target then refuses. Without the file
-# there is no such image and neither list names one.
+# The runtime image of the bundle lists it beside shipped: external, with
+# bpf granted to the path of the first alone, for the device filter of a
+# container's cgroup. No config lists it. Without the file there is no
+# such image and no list names one.
 runc=
 runc_programs='{"/usr/bin/runc":["bpf"]}'
 if [ "$programs" = yes ] && [ -n "${TEST_VM_RUNC:-}" ]; then
@@ -145,9 +150,9 @@ if [ "$programs" = yes ] && [ -n "${TEST_VM_RUNC:-}" ]; then
 	runc=runc+
 fi
 
-# The image list of a config: a name and the root of its fixture each,
-# external for a name given with a trailing +, and for packaged and runc
-# what their programs are granted by path.
+# An image list: a name and the root of its fixture each, external for
+# a name given with a trailing +, and for packaged, shipped and runc what
+# their programs are granted by path.
 image_list()
 {
 	local separator= entry more
@@ -159,6 +164,8 @@ image_list()
 		entry=${entry%+}
 		[ "$entry" != packaged ] ||
 			more="$more,\"programs\":$packaged_programs"
+		[ "$entry" != shipped ] ||
+			more="$more,\"programs\":$shipped_programs"
 		[ "$entry" != runc ] || [ -z "$runc_programs" ] ||
 			more="$more,\"programs\":$runc_programs"
 		printf '%s{"name":"%s","root_hash":"%s"%s}' "$separator" \
@@ -169,8 +176,11 @@ image_list()
 	printf ']}\n'
 }
 
-# The list the runtime image of the bundle carries.
-[ -z "$runc" ] || image_list runc+ >"$output/public/runtime-images.json"
+# The list the runtime image of the bundle carries. config-programs-clash
+# lists shipped again, which a target refuses to stage.
+# shellcheck disable=SC2086
+[ "$programs" != yes ] ||
+	image_list shipped+ $runc >"$output/public/runtime-images.json"
 
 # The image of $root signed with the key and certificate given, without
 # the generator and its checks of the source.
@@ -199,7 +209,6 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-programs-clash; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
-	config-programs-clash) [ -n "$runc" ] || continue ;;
 	config-programs*) [ "$programs" = yes ] || continue ;;
 	esac
 	case $name in
@@ -243,8 +252,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-clash)
-		# shellcheck disable=SC2086
-		image_list probe unallowed extension+ packaged+ $runc \
+		image_list probe unallowed extension+ packaged+ shipped+ \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-other)
