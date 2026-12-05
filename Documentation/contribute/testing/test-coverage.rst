@@ -509,7 +509,8 @@ signed config image.
        the image list. A listed and allowed root that another task maps
        gives its labelled program the permission while the device
        exists, also with ``restart_on_corruption``, and nothing with
-       ``ignore_corruption`` or ``check_at_most_once``; a root the
+       ``ignore_corruption`` or ``check_at_most_once``, and none
+       once the mapping is reloaded with such a table; a root the
        config does not list, or lists without an allow line, gives
        nothing, and neither does a root once it left the recorded list.
        A mapping of the runtime root that another task makes is

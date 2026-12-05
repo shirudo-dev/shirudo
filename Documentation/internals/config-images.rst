@@ -305,7 +305,10 @@ corrupted block with an error, a restart or a panic and checks every
 read. It does not look at what an I/O error does (``restart_on_error``,
 ``panic_on_error``): an error, a restart and a panic all keep a block
 the device could not read from the reader. A table it cannot read that
-from gets no record.
+from gets no record. A record does not outlive its table: the kernel
+clears it when the device suspends, as it does to load another table,
+and the hook reads the table that resumes afresh, so a mapping reloaded
+with a table that does not enforce the root has no record.
 
 Only a task that may issue the device-mapper control commands can make
 a mapping at all: one with runtime authority, or a labelled program

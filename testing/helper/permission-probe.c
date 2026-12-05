@@ -10,6 +10,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -94,11 +95,23 @@ static int verity_table_read(struct verity_table *table)
 	return 0;
 }
 
+/* Load the table and resume the device, which puts the table in place. */
+static int verity_table_swap(int fd, struct verity_table *table)
+{
+	verity_request(table, DM_READONLY_FLAG);
+	table->io.target_count = 1;
+	if (ioctl(fd, DM_TABLE_LOAD, table))
+		return -errno;
+	verity_request(table, DM_READONLY_FLAG);
+	return ioctl(fd, DM_DEV_SUSPEND, table) ? -errno : 0;
+}
+
 /*
  * A dm-verity mapping that this task makes, not the runtime: created,
  * loaded with the table of the test and resumed, as veritysetup does it.
+ * A reload gives the mapping that exists the table the test wrote since.
  */
-static int probe_verity_map(__u32 *device)
+static int probe_verity_map(bool reload, __u32 *device)
 {
 	static struct verity_table table;
 	int fd, ret;
@@ -110,16 +123,10 @@ static int probe_verity_map(__u32 *device)
 	if (fd < 0)
 		return -errno;
 	verity_request(&table, 0);
-	ret = ioctl(fd, DM_DEV_CREATE, &table) ? -errno : 0;
-	if (!ret) {
-		verity_request(&table, DM_READONLY_FLAG);
-		table.io.target_count = 1;
-		ret = ioctl(fd, DM_TABLE_LOAD, &table) ? -errno : 0;
-	}
-	if (!ret) {
-		verity_request(&table, DM_READONLY_FLAG);
-		ret = ioctl(fd, DM_DEV_SUSPEND, &table) ? -errno : 0;
-	}
+	if (!reload && ioctl(fd, DM_DEV_CREATE, &table))
+		ret = -errno;
+	if (!ret)
+		ret = verity_table_swap(fd, &table);
 	if (!ret)
 		*device = minor(table.io.dev);
 	close(fd);
@@ -649,8 +656,10 @@ int main(int argc, char **argv)
 	} else if (!strcmp(command, "bpf-runtime-objects")) {
 		probe_runtime_objects();
 	} else if (!strcmp(command, "verity-map")) {
-		printf("map=%d\n", -probe_verity_map(&device));
+		printf("map=%d\n", -probe_verity_map(false, &device));
 		printf("minor=%u\n", device);
+	} else if (!strcmp(command, "verity-reload")) {
+		printf("reload=%d\n", -probe_verity_map(true, &device));
 	} else if (!strcmp(command, "verity-unmap")) {
 		printf("unmap=%d\n", -probe_verity_unmap());
 	} else if (!strcmp(command, "wait")) {

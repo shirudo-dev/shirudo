@@ -301,6 +301,25 @@ test_expect_success 'a listed root counts only on a mapping that refuses every c
 	unmap
 '
 
+test_expect_success 'a listed mapping reloaded with a table that does not enforce keeps no record' '
+	root=$(cat "$I/program-probe.roothash") &&
+	map_as_another_task "$I/program-probe" "" &&
+	mapped_probe 0 &&
+	sed -i "s/\$/ 1 ignore_corruption/" "$T" &&
+	"$P/probe" verity-reload >"$W/out" &&
+	said "reload=0" "$W/out" &&
+	"$F" device-records >"$W/records" &&
+	! grep -q "^kind=4 " "$W/records" &&
+	mapped_probe 1 &&
+	sed -i "s/ 1 ignore_corruption\$//" "$T" &&
+	"$P/probe" verity-reload >"$W/out" &&
+	said "reload=0" "$W/out" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=3 root=$root" "$W/records" &&
+	mapped_probe 0 &&
+	unmap
+'
+
 test_expect_success 'a root the config does not list, or lists with no allow line, gives nothing' '
 	map_as_another_task "$I/program-added" "" &&
 	mapped_probe 1 &&
