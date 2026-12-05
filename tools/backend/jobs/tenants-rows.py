@@ -22,11 +22,9 @@ import json
 import re
 import sys
 
-from common import Refused, parse_json, printable
+from common import TENANT, TENANT_FORM, Refused, parse_json, printable
 
 PROG = "tenants-put"
-# As the enrollment service and the other services take a tenant.
-TENANT = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TENANTS_MAX = 1024
 # What a tenant of the policy holds; the job reads tokens alone.
@@ -61,9 +59,8 @@ def tenants_of(doc):
     owner = {}
     for name, tenant in tenants.items():
         if not TENANT.fullmatch(name):
-            raise Refused('tenants: "%s" is not a lowercase letter or digit'
-                          ' and up to 62 of a-z, 0-9, ., _ and -'
-                          % printable(name))
+            raise Refused('tenants: "%s" is not %s'
+                          % (printable(name), TENANT_FORM))
         for digest in digests_of(name, tenant):
             if digest in owner:
                 raise Refused("%s is named twice, by %s and %s"
