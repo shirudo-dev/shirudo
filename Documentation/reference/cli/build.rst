@@ -115,6 +115,10 @@ for a library the build host does not run needs one of the two options
 and a copy of that library. The helper refuses a ``--uprobe-file`` that
 no section of the upatch reads, before it writes the artifact.
 
+The helper refuses a separate debug file given as the binary: such a
+file has the binary's symbols and build ID, but keeps the binary's
+addresses and not its file offsets.
+
 Building a Java upatch
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -285,7 +289,8 @@ Exit status
        missing, compilation failed, a ``.jar`` input is no zip archive,
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
-       uprobe cannot be read, or packaging and signing failed.
+       uprobe cannot be read or is a debug file, or packaging and
+       signing failed.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
