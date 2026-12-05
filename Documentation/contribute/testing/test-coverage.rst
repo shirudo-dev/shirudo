@@ -550,15 +550,18 @@ signed config image.
        staged, and after a reboot into the staged config the added image
        is mapped and its program holds the permission.
        With ``TEST_VM_RUNC=<runc binary>`` the bundle has an image of
-       that runc, without a label, which the list marks as external
-       and grants ``bpf`` by its path: through an overlay without an
-       upper layer runc runs a container under the device rules of the
-       spec it writes, with the cgroup it makes and with one that
-       systemd makes, and no refusal is counted; the ``runc init`` it
-       starts from the copy it seals of itself holds no permission; and
-       a copy of runc outside the image, and the listed one under a
-       config that grants its path nothing, are refused the device
-       filter. Runs in the program-images VM, over two boots
+       that runc, without a label, which no config lists: the list of
+       the runtime image marks it as external and grants ``bpf`` to its
+       path. Through an overlay without an upper layer runc runs a
+       container under the device rules of the spec it writes, with the
+       cgroup it makes and with one that systemd makes, under the boot
+       config and under the one staged for the second boot, and no
+       refusal is counted; the ``runc init`` it starts from the copy it
+       seals of itself holds no permission; a copy of runc outside the
+       image, and a copy inside it at a path the list grants nothing,
+       are refused the device filter; and a config that lists the image
+       again is refused by ``image stage`` and ``image update``. Runs in
+       the program-images VM, over two boots
    * - ``t5100-verity-stage``
      - A new signer may be staged without live enrollment, activation or
        measurement; same-boot init leaves it staged and cancellation is

@@ -19,6 +19,9 @@ mkdir "$bundle/verity"
 cp -a "$work/verity/public/." "$bundle/verity/"
 sed 's/@config_image@/config-boot-keys/g' "$templates/runtime.conf.in" \
 	>"$work/runtime.conf"
+images=()
+[ ! -s "$work/verity/public/runtime-images.json" ] ||
+	images=(--images "$work/verity/public/runtime-images.json")
 "$source_dir/tools/gen-image/shirudo-gen-runtime" \
 	--binary "$bundle/root/usr/local/bin/shirudo" \
 	--bootstrap-conf "$work/runtime.conf" --cert "$keys/cert.der" \
@@ -28,7 +31,7 @@ sed 's/@config_image@/config-boot-keys/g' "$templates/runtime.conf.in" \
 	--size 64 \
 	--extra-binary "$source_dir/build/verity-tests/shirudo-policy-probe" \
 	--extra-binary "$source_dir/build/verity-tests/shirudo-image-fault" \
-	--unit-output "$bundle/verity/runtime-service.conf" \
+	--unit-output "$bundle/verity/runtime-service.conf" "${images[@]}" \
 	>"$bundle/verity/runtime.root"
 sed "s/@root_hash@/$(cat "$bundle/verity/runtime.root")/g" \
 	"$templates/bootstrap.conf.in" >"$bundle/verity/bootstrap.conf"
