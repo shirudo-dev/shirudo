@@ -1494,7 +1494,8 @@ ingest job on a single publication and on a walk over sealed segments,
 the SBOM scan job on a store that holds an image in every state, the
 SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, and what it refuses (``test/sbom-put``), the label put job
-and the labels each node reads from it (``test/labels-put``), the
+and the labels each node reads from it, within its tenant
+(``test/labels-put``), the
 enroll put job, a key bound once and what it refuses
 (``test/enroll-put``), the digests of the tenant tokens, loaded,
 replaced, removed and never moved to another tenant, and what the job
