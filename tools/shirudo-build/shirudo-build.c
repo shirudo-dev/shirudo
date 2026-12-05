@@ -26,6 +26,7 @@
 #include "image.h"
 #include "malloc.h"
 #include "package.h"
+#include "replace.h"
 #include "paths.h"
 #include "sign.h"
 #include "upatch.h"
@@ -51,6 +52,7 @@ enum build_opt {
 	BUILD_EMIT_ARTIFACTS,
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
+	BUILD_REPLACE_FUNC,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -91,6 +93,13 @@ static const struct opt_spec build_opts[] = {
 	[BUILD_UPROBE_FILE] = { "--uprobe-file", 0, OPT_REPEAT,
 		"<path>=<file>", "read <file> for the uprobe binary <path>, "
 		"over --sysroot (repeatable)" },
+	[BUILD_REPLACE_FUNC] = { "--replace-func", 0, OPT_REPEAT,
+		"<library.so>:<function>:<libc.so.6>",
+		"ship <library.so>, whose <function> a uprobe makes the "
+		"process run instead; <libc.so.6> is the target's libc, whose "
+		"dlopen() the uprobe calls, read like a uprobe binary, and the "
+		"target refuses a load where it differs (repeatable, once per "
+		"<function> of the one <library.so>)" },
 };
 
 static const struct help_section build_sections[] = {
@@ -119,6 +128,21 @@ static const struct help build_help = {
 		      "<hex> \\\n"
 		      "      --keys-dir <keys-dir>",
 };
+
+/* What is wrong with a value of --replace-func that replace_func_add() refused. */
+static const char *replace_func_usage(int err)
+{
+	switch (err) {
+	case -EXDEV:
+		return "--replace-func takes the same <library.so> and <libc.so.6> each time";
+	case -EEXIST:
+		return "--replace-func takes a <function> once";
+	case -E2BIG:
+		return "--replace-func takes at most " __stringify(REPLACE_FUNCS_MAX) " functions";
+	default:
+		return "--replace-func takes <library.so>:<function>:<libc.so.6>";
+	}
+}
 
 /* foo/bar.bpf.c lands at foo/bar.bpf.upatch beside its input. */
 static int derive_output(const char *input, char *buf, size_t buf_sz)
@@ -213,6 +237,8 @@ static int build_upatch_main(int argc, const char **args,
 	char output_buf[PATH_MAX];
 	char name_buf[256];
 	const char *bpf_o;
+	struct replace_func replace = {};
+	bool replace_func = false;
 	int emit_artifacts = 0;
 	bool java = false, bpf = false;
 	int pkey_explicit = 0;
@@ -281,6 +307,14 @@ static int build_upatch_main(int argc, const char **args,
 				return 1;
 			}
 			break;
+		case BUILD_REPLACE_FUNC:
+			ret = replace_func_add(p.value, &replace);
+			if (ret) {
+				opt_usage(&p, "%s", replace_func_usage(ret));
+				return EXIT_USAGE;
+			}
+			replace_func = true;
+			break;
 		case OPT_ARG:
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -303,15 +337,18 @@ static int build_upatch_main(int argc, const char **args,
 		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
+	if (replace_func && (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--replace-func goes with a .bpf.c or .bpf.o input");
+		return EXIT_USAGE;
+	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
 		opt_usage(&p, "--java takes --unload and --payload-sha256");
 		return EXIT_USAGE;
 	}
-	if (bpf && (unload_name ||
-		    name_has_suffix(input, strlen(input), ".jar") ||
-		    usrc->nr_files || usrc->sysroot ||
+	if (bpf && (unload_name || name_has_suffix(input, strlen(input), ".jar") ||
+		    usrc->nr_files || usrc->sysroot || replace_func ||
 		    keys_dir_arg || pkey_explicit || cert_explicit)) {
-		opt_usage(&p, "--bpf takes a BPF input without --sysroot, --uprobe-file, --keys-dir, --key or --cert");
+		opt_usage(&p, "--bpf takes a BPF input without --sysroot, --uprobe-file, --replace-func, --keys-dir, --key or --cert");
 		return EXIT_USAGE;
 	}
 	if ((usrc->nr_files || usrc->sysroot) &&
@@ -488,7 +525,9 @@ static int build_upatch_main(int argc, const char **args,
 	} else {
 		usrc->one_upatch = true;
 		ret = build_package_load(bpf_o, src_path, output, name,
-					 NULL, 0, usrc, pkey, cert);
+					 NULL, 0, usrc,
+					 replace_func ? &replace : NULL,
+					 pkey, cert);
 	}
 
 	if (temp_bpf_o) {

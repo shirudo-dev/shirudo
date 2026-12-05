@@ -25,6 +25,7 @@ Usage
                  [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--emit-artifacts] [--bpf]
+                 [--replace-func <library.so>:<function>:<libc.so.6>]...
    shirudo build --unload <upatch-name> [-o <path>]
                  [--payload-sha256 <hex> [--java]]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
@@ -254,8 +255,32 @@ Options
      - Embed the compiled ``.bpf.c`` or the supplied ``.bpf.o`` as an
        unsigned ELF object in a ``.upatch``. This mode writes no
        signature and takes none of ``--keys-dir``, ``--key``,
-       ``--cert``, ``--sysroot`` and ``--uprobe-file``. See
+       ``--cert``, ``--sysroot``, ``--uprobe-file`` and
+       ``--replace-func``. See
        :doc:`/reference/formats/upatch-format`.
+   * - ``--replace-func``
+     - ``<library.so>:<function>:<libc.so.6>``
+     - none
+     - Ship ``<library.so>`` in the ``SLIB`` section, for a uprobe that
+       redirects calls to ``<function>`` in it. The target installs the
+       library as ``/run/shirudo-so/<name of the upatch>.so``. That
+       path goes into the ``replace_so_path`` rodata variable, which
+       holds 127 bytes, so the name of the upatch has at most 108, and
+       the address of ``<function>`` into
+       ``replace_sym_off__<function>``, which the program declares with
+       ``REPLACE_FUNC(<function>)``. Repeatable, once for each function
+       of the library that a program of the upatch enters, up to 32,
+       each time with the same ``<library.so>`` and ``<libc.so.6>``.
+       The build fails for a ``<function>`` the program does not
+       declare, and for a declared one that no option names.
+       ``<libc.so.6>`` is the target's libc,
+       by its path on the target. The builder reads it as it reads the
+       binary of a uprobe, from a ``--uprobe-file`` or the
+       ``--sysroot``, writes the address of ``dlopen()`` in it to
+       ``replace_dlopen_off`` and records its path and build ID in the
+       ``UPBI`` section, which the target checks on load. The value is
+       split at its first two colons. Only with a ``.bpf.c`` or
+       ``.bpf.o`` input, and not with ``--bpf``.
    * - ``--unload``
      - ``<name>``
      - none
@@ -303,8 +328,8 @@ Exit status
        ``<path>`` twice or a 65th one, or ``--sysroot`` or
        ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. The
        ``--bpf`` option refuses ``.jar`` input, ``--unload``,
-       ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot`` and
-       ``--uprobe-file``. Also a usage error of
+       ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot``,
+       ``--uprobe-file`` and ``--replace-func``. Also a usage error of
        ``image sign-root``.
    * - 127
      - ``shirudo`` cannot execute the helper.
