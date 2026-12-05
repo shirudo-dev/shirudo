@@ -1402,11 +1402,7 @@ build_initrd()
 		"$seed/shirudo-test-images/"
 	# The runtime image names its boot config, and nothing but the
 	# signature binds the config's content to that name.
-	boot_config=
-	case "$VM_SUITE" in
-	signer-algorithm) boot_config=config-rsa-signer ;;
-	program-images) boot_config=config-programs ;;
-	esac
+	boot_config=$(suite_boot_config)
 	if [[ -n "$boot_config" ]]; then
 		for suffix in img verity roothash p7s; do
 			cp "$TEST_VM_HOST_BUNDLE/verity/$boot_config.$suffix" \
@@ -1444,6 +1440,17 @@ build_initrd()
 	INITRD="$work_dir/initrd.img"
 }
 
+# The config that a suite boots with in place of the bundle's own. The
+# initrd is seeded with it, so the key of a cached initrd holds the name:
+# a suite that changes its config here gets an initrd of its own.
+suite_boot_config()
+{
+	case "$VM_SUITE" in
+	signer-algorithm) printf 'config-rsa-signer\n' ;;
+	program-images) printf 'config-programs\n' ;;
+	esac
+}
+
 initrd_cache_key()
 {
 	local kver
@@ -1451,8 +1458,7 @@ initrd_cache_key()
 		die "cannot read the kernel release from $KERNEL"
 	{
 		printf '%s\n' "$kver" "$(dracut --version)"
-		[[ "$VM_SUITE" != signer-algorithm && "$VM_SUITE" != program-images ]] ||
-			printf '%s\n' "$VM_SUITE"
+		printf 'boot config: %s\n' "$(suite_boot_config)"
 		sha256sum "$KERNEL"
 		if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 			sha256sum "$KERNEL_ARTIFACT_DIR/${TEST_VM_ARCH_KIMAGE}.sha256sum"
