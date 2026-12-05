@@ -861,6 +861,7 @@ static __always_inline __u64 program_path_grant(struct dentry *dentry,
  */
 static __always_inline int program_permissions(struct linux_binprm *bprm,
 					       struct dentry *program,
+					       bool direct,
 					       struct seal_scratch *scratch,
 					       __u64 *permissions,
 					       __u64 *diskseq)
@@ -883,7 +884,13 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 		return -EACCES;
 	else
 		__builtin_memcpy(&label, scratch->target, sizeof(label));
-	label |= program_path_grant(program, device);
+	/*
+	 * An overlay keeps one inode for all the names of a file, and with
+	 * it the name below that it looked up first: behind one, a file of
+	 * several names has no path of its own to be granted by.
+	 */
+	if (direct || BPF_CORE_READ(program, d_inode, i_nlink) == 1)
+		label |= program_path_grant(program, device);
 	*permissions = label & device->allow;
 	*diskseq = device->diskseq;
 	return 0;
@@ -941,7 +948,8 @@ int BPF_PROG(shirudo_seal_bprm_check_security,
 		ret = program_permissions(bprm,
 					  program_dentry(bprm, inode,
 							 real_inode),
-					  scratch, &permissions, &diskseq);
+					  direct, scratch, &permissions,
+					  &diskseq);
 		if (ret)
 			return ret;
 	}

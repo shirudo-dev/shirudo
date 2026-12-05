@@ -521,7 +521,8 @@ signed config image.
        and through a bind mount of a part of the image; another file
        of the image, a hard link to the program under another name and
        the same path in an image the config does not list hold
-       nothing.
+       nothing, and through an overlay neither name of a file with two
+       holds a grant by path, whichever was opened first.
        An image the list marks as external is absent from the cache and
        unmapped after ``init``, and a program image once another task
        maps it; listed without the mark, its config is not staged, and

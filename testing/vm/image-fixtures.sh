@@ -100,7 +100,7 @@ done
 # packaged is seeded into the image cache: a test adds the first, and
 # the others are listed as external, for another task to map.
 probe="$source_dir/build/verity-tests/shirudo-permission-probe"
-packaged_programs='{"/usr/bin/probe":["device-mapper","bpf"]}'
+packaged_programs='{"/usr/bin/probe":["device-mapper","bpf"],"/usr/bin/paired":["device-mapper","bpf"]}'
 programs=no
 if [ -x "$probe" ]; then
 	for name in program-probe program-unallowed program-added \
@@ -113,7 +113,8 @@ if [ -x "$probe" ]; then
 		labels=(--label usr/bin/probe=device-mapper,bpf)
 		if [ "$name" = program-packaged ]; then
 			labels=()
-			ln "$root/usr/bin/probe" "$root/usr/bin/linked"
+			install -m 0755 "$probe" "$root/usr/bin/paired"
+			ln "$root/usr/bin/paired" "$root/usr/bin/linked"
 		fi
 		"$source_dir/tools/gen-image/shirudo-gen-image" --source "$root" \
 			--output "$output/public/$name" --keys-dir "$keys_dir" \

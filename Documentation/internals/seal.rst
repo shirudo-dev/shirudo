@@ -180,7 +180,11 @@ The path is the one inside the image, not one a caller sees. A mount of
 the image anywhere, a bind mount of a part of it and an overlay over it
 change nothing of the walk, which never leaves the image's file
 system. A second name of the same inode, a hard link the image holds,
-is another path and has no grant of its own accord. No name changes
+is another path and has no grant of its own accord. Through an overlay
+a file of several names has no grant by path at all, under any of them:
+an overlay keeps one inode for all the names of a file and, with it, the
+name below that it looked up first, so the name a program was opened
+under cannot be told there. No name changes
 under the walk: the file system of a recorded program image is
 read-only, and the block device below it refuses a changed block.
 

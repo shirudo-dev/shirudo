@@ -531,8 +531,9 @@ test_expect_success 'the grant is for the path inside the image, whatever a call
 	map_as_another_task "$I/program-packaged" "" &&
 	merge ro, "" &&
 	merged plain 1 &&
-	[ "$W/mnt/usr/bin/linked" -ef "$W/mnt/usr/bin/probe" ] &&
-	merged linked 1 &&
+	[ "$W/mnt/usr/bin/linked" -ef "$W/mnt/usr/bin/paired" ] &&
+	"$W/mnt/usr/bin/paired" dm >"$W/out" &&
+	said "dm=0" "$W/out" &&
 	"$W/mnt/usr/bin/linked" dm >"$W/out" &&
 	said "dm=1" "$W/out" &&
 	mkdir -p "$W/bind" &&
@@ -542,6 +543,16 @@ test_expect_success 'the grant is for the path inside the image, whatever a call
 	"$W/bind/plain" dm >"$W/out" &&
 	said "dm=1" "$W/out" &&
 	umount "$W/bind" &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'through an overlay a file of several names holds no grant by path, whichever name was opened first' '
+	map_as_another_task "$I/program-packaged" "" &&
+	merge ro, "" &&
+	merged paired 1 &&
+	merged linked 1 &&
+	merged probe 0 &&
 	umount "$W/merged" &&
 	unmap
 '
