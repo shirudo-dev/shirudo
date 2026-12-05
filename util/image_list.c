@@ -251,3 +251,25 @@ bool image_list_equal(const struct image_list *a, const struct image_list *b)
 			return false;
 	return true;
 }
+
+int image_list_merge(struct image_list *list, const struct image_list *more,
+		     const struct image_list_entry **clash)
+{
+	size_t i, j;
+
+	for (i = 0; i < more->n; i++) {
+		for (j = 0; j < list->n; j++) {
+			if (strcmp(list->images[j].name, more->images[i].name) &&
+			    memcmp(list->images[j].root_hash,
+				   more->images[i].root_hash, 32))
+				continue;
+			*clash = &more->images[i];
+			return -EEXIST;
+		}
+	}
+	if (more->n > IMAGE_PROGRAMS_MAX - list->n)
+		return -E2BIG;
+	for (i = 0; i < more->n; i++)
+		list->images[list->n++] = more->images[i];
+	return 0;
+}

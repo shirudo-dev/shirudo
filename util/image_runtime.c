@@ -700,6 +700,41 @@ static int program_prefix(const __u8 root[32], char *prefix, size_t size)
 }
 
 /*
+ * The program images of a boot are the ones the runtime image lists, at
+ * the path a config image lists its own, and the ones of the config. A
+ * release that ships program images lists them in its runtime image,
+ * which the boot measurement pins with what each is allowed. The
+ * runtime image's stand: a config that lists a name or a root of theirs
+ * again is refused, when it is staged or updated to and when init meets
+ * it, and so is one that takes the two past the bound of one list.
+ */
+static int listed_programs(const struct image_list *config,
+			   struct image_list *all)
+{
+	const struct image_list_entry *clash = NULL;
+	int fd, ret;
+
+	fd = open(RUNTIME_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return -errno;
+	ret = image_config_list(fd, all);
+	close(fd);
+	if (ret) {
+		pr_err("image: cannot read the runtime image's list of program images: %s",
+		       strerror(-ret));
+		return ret;
+	}
+	ret = image_list_merge(all, config, &clash);
+	if (ret == -EEXIST)
+		pr_err("image: the config lists program image %s, a name or a root that the runtime image lists",
+		       clash->name);
+	else if (ret == -E2BIG)
+		pr_err("image: the runtime image and the config list more than %d program images",
+		       IMAGE_PROGRAMS_MAX);
+	return ret;
+}
+
+/*
  * The next boot's init fails on a listed and allowed program image that
  * is not in the cache, so a config that lists one is not staged. An
  * external image is another task's to map and is not looked for there.
@@ -707,12 +742,14 @@ static int program_prefix(const __u8 root[32], char *prefix, size_t size)
 static int candidate_programs_cached(int fd)
 {
 	struct config_image_open opened;
-	struct image_list list;
+	struct image_list list, all;
 	char prefix[PATH_MAX];
 	size_t i;
 	int ret;
 
 	ret = image_config_list(fd, &list);
+	if (!ret)
+		ret = listed_programs(&list, &all);
 	for (i = 0; !ret && i < list.n; i++) {
 		if (!program_allowed(list.images[i].name) ||
 		    list.images[i].external)
@@ -738,12 +775,14 @@ static int candidate_programs_cached(int fd)
  */
 static int candidate_programs(int fd)
 {
-	struct image_list active, candidate;
+	struct image_list active, candidate, all;
 	int ret;
 
 	ret = image_config_list(image_config_root_fd(), &active);
 	if (!ret)
 		ret = image_config_list(fd, &candidate);
+	if (!ret)
+		ret = listed_programs(&candidate, &all);
 	if (ret)
 		return ret;
 	if (image_list_equal(&active, &candidate))
@@ -1266,12 +1305,14 @@ static int record_program_grants(const struct image_list *list)
 
 int image_boot_programs(void)
 {
-	struct image_list list;
+	struct image_list config, list;
 	__u64 allow;
 	size_t i;
 	int ret;
 
-	ret = image_config_list(image_config_root_fd(), &list);
+	ret = image_config_list(image_config_root_fd(), &config);
+	if (!ret)
+		ret = listed_programs(&config, &list);
 	if (ret)
 		return ret;
 	ret = record_program_roots(&list);

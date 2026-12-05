@@ -123,6 +123,7 @@ shirudo-gen-runtime
                        [--size <mib>] [--builder <helper>]
                        [--unit-output <file>] [--extra-binary <file>]...
                        [--config-cert <additional-certificate>]...
+                       [--images <images.json>]
 
 Builds the runtime image, the image whose root hash the bootstrap
 settings pin. It holds:
@@ -193,6 +194,13 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
    * - ``--extra-binary``
      - none
      - A further trusted executable for the image. Repeatable.
+   * - ``--images``
+     - none
+     - A list of program images, installed as
+       ``etc/shirudo/images.json``: the ones a release ships, in the
+       format of a config image's list
+       (:doc:`/internals/config-images`). The generator checks only
+       that the file is there; ``init`` reads it.
 
 shirudo-gen-verity
 ------------------

@@ -77,4 +77,13 @@ int image_list_parse(const char *json, size_t len, struct image_list *list);
  */
 bool image_list_equal(const struct image_list *a, const struct image_list *b);
 
+/*
+ * Add the images of more to list, which keeps its own: -EEXIST when one of
+ * more has a name or a root hash that list holds already, with *clash that
+ * image of more, and -E2BIG when the two hold more than IMAGE_PROGRAMS_MAX
+ * images. list is as it was after either.
+ */
+int image_list_merge(struct image_list *list, const struct image_list *more,
+		     const struct image_list_entry **clash);
+
 #endif /* SHIRUDO_IMAGE_LIST_H */

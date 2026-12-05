@@ -259,6 +259,20 @@ twice, an unknown permission, one twice or none for a path makes the
 config invalid, which every activation refuses. A config without the
 file lists no program image.
 
+The runtime image may carry a list as well, at the same path and in the
+same format: ``shirudo-gen-runtime --images`` installs it. It is for the
+program images that a release of the system ships. Such a list travels
+with the release, is pinned by the boot measurement that pins the
+runtime image and what each image is allowed, and changes with no config
+and no activation. ``init`` takes the images of both lists as one: they
+share the bound of 16 images, and an image of either still gets nothing
+without its allow line. The runtime image's entries stand. A config
+that lists a name or a root of theirs again, or that takes the two past
+16 images, is refused with a message that names the image: ``image
+stage`` and ``image update`` refuse it, and ``init`` fails on a booted
+config that does so. A list of the runtime image that is not valid
+fails ``init``, whatever the config lists.
+
 A program asks for permissions in one of two ways. The image builder
 labels it with ``security.bpf.shirudo.allow``, which is how the images
 that ``shirudo-gen-image`` builds do it. Or the list grants it by path,

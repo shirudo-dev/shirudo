@@ -439,9 +439,10 @@ libcurl, tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library),
 every other executable on the image (A14), the certificates
 and the bootstrap settings. The memory of every task with runtime
 authority is in the TCB too, the Lua decoders it runs included. So are
-the program images that the booted config lists and the runtime image
-allows something, their labelled programs and the memory of the tasks
-that run them, for what their permissions guard (A16).
+the program images that the booted config or the runtime image lists
+and the runtime image allows something, their labelled programs and the
+memory of the tasks that run them, for what their permissions guard
+(A16).
 
 Every other process on the target, root with every capability among
 them, is outside the TCB and constrained by it. Root is not trusted

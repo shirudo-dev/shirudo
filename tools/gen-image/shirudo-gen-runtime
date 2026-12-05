@@ -14,10 +14,13 @@ usage: shirudo-gen-runtime --binary <shirudo-target> --bootstrap-conf <file>
        --output <prefix> --keys-dir <operator-key-directory>
        [--size <MiB>] [--builder <shirudo-build>] [--unit-output <file>]
        [--extra-binary <trusted-ELF>] [--config-cert <additional-cert.der>]
+       [--images <images.json>]
 
 Package the trusted executable without its symbols, bootstrap settings and
 public certificates. Static targets run directly. Dynamic executables bring
 their loader and libraries. Repeat --config-cert to allow overlapping keys.
+--images installs a list of program images as etc/shirudo/images.json, in
+the format of a config image's list, for the ones a release ships.
 Use trusted inputs: ldd invokes dynamic loaders on the operator.
 EOF
 }
@@ -36,6 +39,7 @@ parse_args()
 		--builder) builder=${2:?}; shift 2 ;;
 		--unit-output) unit_output=${2:?}; shift 2 ;;
 		--extra-binary) extra_binaries+=("${2:?}"); shift 2 ;;
+		--images) images=${2:?}; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		*) usage >&2; die "unknown option: $1" ;;
 		esac
@@ -50,6 +54,8 @@ elf_interpreter()
 
 check_inputs()
 {
+	[ -z "$images" ] || [ -s "$images" ] ||
+		die "image list not found or empty: $images"
 	local file i j
 
 	for file in "$binary" "$conf" "$cert"; do
@@ -105,6 +111,8 @@ stage_files()
 	llvm-strip -o "$work/root/usr/bin/shirudo" "$binary"
 	chmod 0755 "$work/root/usr/bin/shirudo"
 	install -m 0644 "$cert" "$work/root/keys/cert.der"
+	[ -z "$images" ] ||
+		install -m 0644 "$images" "$work/root/etc/shirudo/images.json"
 	stage_config_certificates
 	: >"$work/ldd"
 	: >"$work/interpreters"
@@ -212,6 +220,7 @@ keys_dir=
 size=15
 builder=${SHIRUDO_BUILD:-shirudo-build}
 unit_output=
+images=
 library_path=
 extra_binaries=()
 main "$@"

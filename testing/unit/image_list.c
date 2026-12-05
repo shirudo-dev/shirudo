@@ -323,6 +323,71 @@ static void lists_differ_by_who_maps_an_image(void)
 	EXPECT_TRUE(image_list_equal(&a, &c));
 }
 
+#define ROOT_1 "1111111111111111111111111111111111111111111111111111111111111111"
+#define ROOT_2 "2222222222222222222222222222222222222222222222222222222222222222"
+#define ROOT_3 "3333333333333333333333333333333333333333333333333333333333333333"
+#define ONE(name, root) "{\"name\":\"" name "\",\"root_hash\":\"" root "\"}"
+#define LIST(images) "{\"format\":\"shirudo.images.v1\",\"images\":[" images "]}"
+
+static void a_merge_keeps_both_lists_images(void)
+{
+	static struct image_list first, second;
+	const struct image_list_entry *clash = NULL;
+
+	ASSERT_EQ(parse(LIST(ONE("release", ROOT_1)), &first), 0);
+	ASSERT_EQ(parse(LIST(ONE("deployment", ROOT_2) "," ONE("other", ROOT_3)),
+			&second), 0);
+	ASSERT_EQ(image_list_merge(&first, &second, &clash), 0);
+	ASSERT_EQ(first.n, 3);
+	EXPECT_STREQ(first.images[0].name, "release");
+	EXPECT_STREQ(first.images[1].name, "deployment");
+	EXPECT_STREQ(first.images[2].name, "other");
+	EXPECT_EQ(first.images[2].root_hash[0], 0x33);
+	EXPECT_TRUE(!clash);
+}
+
+static void a_merge_refuses_a_name_or_root_of_the_first_list(void)
+{
+	static struct image_list first, second;
+	const struct image_list_entry *clash = NULL;
+
+	ASSERT_EQ(parse(LIST(ONE("release", ROOT_1)), &first), 0);
+	ASSERT_EQ(parse(LIST(ONE("other", ROOT_3) "," ONE("release", ROOT_2)),
+			&second), 0);
+	EXPECT_EQ(image_list_merge(&first, &second, &clash), -EEXIST);
+	ASSERT_TRUE(clash);
+	EXPECT_STREQ(clash->name, "release");
+	EXPECT_EQ(first.n, 1);
+	clash = NULL;
+	ASSERT_EQ(parse(LIST(ONE("renamed", ROOT_1)), &second), 0);
+	EXPECT_EQ(image_list_merge(&first, &second, &clash), -EEXIST);
+	ASSERT_TRUE(clash);
+	EXPECT_STREQ(clash->name, "renamed");
+	EXPECT_EQ(first.n, 1);
+}
+
+static void a_merge_is_bounded_like_one_list(void)
+{
+	static struct image_list first, second;
+	const struct image_list_entry *clash = NULL;
+	size_t i;
+
+	ASSERT_EQ(parse(LIST(ONE("release", ROOT_1)), &first), 0);
+	ASSERT_EQ(parse(LIST(ONE("deployment", ROOT_2)), &second), 0);
+	/* Fifteen more of the first list's, which no document has to hold. */
+	for (i = 1; i < IMAGE_PROGRAMS_MAX; i++) {
+		first.images[i] = first.images[0];
+		first.images[i].name[0] = (char)('a' + i);
+		first.images[i].root_hash[0] = (__u8)(0x40 + i);
+	}
+	first.n = IMAGE_PROGRAMS_MAX;
+	EXPECT_EQ(image_list_merge(&first, &second, &clash), -E2BIG);
+	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
+	first.n = IMAGE_PROGRAMS_MAX - 1;
+	EXPECT_EQ(image_list_merge(&first, &second, &clash), 0);
+	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(images_keep_their_order_names_and_roots),
 	UNIT_CASE(an_image_may_be_marked_external),
@@ -340,6 +405,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_list_and_its_size_are_bounded),
 	UNIT_CASE(lists_are_equal_in_any_order),
 	UNIT_CASE(lists_differ_by_who_maps_an_image),
+	UNIT_CASE(a_merge_keeps_both_lists_images),
+	UNIT_CASE(a_merge_refuses_a_name_or_root_of_the_first_list),
+	UNIT_CASE(a_merge_is_bounded_like_one_list),
 	{}
 };
 
