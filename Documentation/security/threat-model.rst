@@ -608,7 +608,7 @@ references, or to take one of its own that outlives them.
 ``lsm/bpf`` refuses to every userspace caller, shirudo included, the
 commands that detach or replace a link or a program:
 ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``, ``BPF_PROG_ATTACH``,
-``BPF_PROG_DETACH``, ``BPF_BTF_LOAD``, the map deletions, and every
+``BPF_PROG_DETACH``, ``BPF_BTF_LOAD``, the batch map commands, and every
 command it does not classify, including commands a newer kernel adds
 (``BpfCommand``). It leaves ``BPF_LINK_CREATE``,
 ``BPF_RAW_TRACEPOINT_OPEN`` and ``BPF_OBJ_PIN`` to tasks with runtime
@@ -1572,9 +1572,9 @@ the operator relies on.
 authority: a writable one as ``MapFdWrite`` and a read-only one as
 ``ObjGet``. ``lsm/bpf`` refuses the routes to a descriptor,
 ``BPF_OBJ_GET`` and ``BPF_MAP_GET_FD_BY_ID`` (``ObjGet``), and
-``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``
-and ``BPF_MAP_FREEZE`` the writing and freezing of a map
-(``MapWrite``). ``lsm/file_open`` refuses opening a
+``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``,
+``BPF_MAP_DELETE_ELEM`` and ``BPF_MAP_FREEZE`` the writing, emptying
+and freezing of a map (``MapWrite``). ``lsm/file_open`` refuses opening a
 pin as a file, through which bpffs would print a map's contents
 (``ObjGet``). A writable memory mapping of an arena needs a writable
 descriptor. A process whose executable is not on the runtime image

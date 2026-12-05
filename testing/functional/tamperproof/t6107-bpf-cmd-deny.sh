@@ -38,13 +38,14 @@ test_expect_success 'opening a pin or a map or link by id is shirudo-only' '
 	denied OBJ_GET MAP_GET_FD_BY_ID LINK_GET_FD_BY_ID
 '
 
-test_expect_success 'map creation, update, freeze and test run are shirudo-only' '
-	denied MAP_CREATE MAP_UPDATE_ELEM MAP_FREEZE PROG_TEST_RUN
+test_expect_success 'map creation, update, delete, freeze and test run are shirudo-only' '
+	denied MAP_CREATE MAP_UPDATE_ELEM MAP_DELETE_ELEM MAP_FREEZE \
+	       PROG_TEST_RUN
 '
 
 test_expect_success 'detach, update and delete commands are denied' '
 	denied LINK_DETACH LINK_UPDATE PROG_ATTACH PROG_DETACH \
-	       MAP_DELETE_ELEM MAP_LOOKUP_AND_DELETE_ELEM \
+	       MAP_LOOKUP_AND_DELETE_ELEM \
 	       MAP_UPDATE_BATCH MAP_DELETE_BATCH BTF_LOAD
 '
 
