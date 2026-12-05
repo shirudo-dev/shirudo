@@ -120,16 +120,26 @@ Beefile with a ``type = "klp"`` upatch and the observer, whose
 ``attach_module`` names the livepatch module
 (:doc:`/reference/formats/beefile`). ``bpm install`` loads the klp
 upatch first and ``bpm uninstall`` unloads it last, whatever their
-names. The target kernel needs
+names. :src:`upatches/cve-2026-63984-livepatch/` is such a package: the
+fix of CVE-2026-63984 as a ``klp-build`` patch whose check sits in
+``ipv6_rpl_srh_segments_fit()``, and an ``fexit`` program that counts
+the headers it refuses. The target kernel needs
 ``CONFIG_DEBUG_INFO_BTF_MODULES``, and loads the observer only after the
 klp upatch, while the livepatch's module is loaded
 (:doc:`attach-kinds`). Unload the observer first: while it is loaded the
 kernel holds the module, and an unload of the klp upatch, or a klp load
-that would replace it, is refused as ``module_in_use``. At boot ``init`` restores the klp upatches
-before the BPF upatches, so the observer finds the module; on a kernel
-the klp upatch has no build for, the observer stays dormant with it,
-archived and in the ``init`` event's set but not loaded, until a boot
-that has the module.
+that would replace it, is refused as ``module_in_use``. At boot
+``init`` restores the klp upatches before the BPF upatches, so the
+observer finds the module; on a kernel the klp upatch has no build for,
+the observer stays dormant with it, archived and in the ``init`` event's
+set but not loaded, until a boot that has the module.
+
+The livepatch module needs BTF that names the function, and a module
+``klp-build`` writes has none: ``klp-build`` removes the module's
+``.BTF``, and the objects it diffs carry no debug information that one
+could be built from. The target refuses an observer of such a module as
+``attach_target_missing``. A module built with ``CONFIG_DEBUG_INFO_BTF_MODULES``
+by kbuild, as the test kernel's livepatches are, has it.
 
 What the kernel holds
 ---------------------
