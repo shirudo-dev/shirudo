@@ -758,20 +758,24 @@ int BPF_PROG(shirudo_seal_bprm_creds_for_exec, struct linux_binprm *bprm,
 #define LSM_UNSAFE_SHARE	1
 
 /*
- * The inode that holds the program an exec names, data and labels alike:
- * the file's own when the file is direct, or the one inode behind it when
- * an overlay shows it and has no other layer to take any of it from. The
- * kernel has to name that same inode as the one with the file's data.
+ * The dentry of the program an exec names, whose inode holds its data and
+ * its labels alike: the file's own when the file is direct, or the one
+ * behind it when an overlay shows it and has no other layer to take any
+ * of it from. The kernel has to name that same inode as the one with the
+ * file's data.
  */
-static __always_inline struct inode *program_inode(struct inode *inode,
-						   struct inode *real_inode)
+static __always_inline struct dentry *program_dentry(struct linux_binprm *bprm,
+						     struct inode *inode,
+						     struct inode *real_inode)
 {
-	struct inode *lower;
+	struct dentry *lower;
 
 	if (real_inode == inode)
-		return inode;
+		return BPF_CORE_READ(bprm, file, f_path.dentry);
 	lower = shirudo_overlay_lower(inode);
-	return lower && lower == real_inode ? lower : NULL;
+	if (!lower || BPF_CORE_READ(lower, d_inode) != real_inode)
+		return NULL;
+	return lower;
 }
 
 /*
@@ -779,10 +783,11 @@ static __always_inline struct inode *program_inode(struct inode *inode,
  * image allows its program image, with that image's disk sequence. Nothing
  * for a file anywhere else, whatever label it carries. A label that cannot
  * be read is not taken for none. The label is read through the file as
- * exec opened it: inode is the only inode that file has an attribute from.
+ * exec opened it: the inode of program is the only one that file has an
+ * attribute from.
  */
 static __always_inline int program_permissions(struct linux_binprm *bprm,
-					       struct inode *inode,
+					       struct dentry *program,
 					       struct seal_scratch *scratch,
 					       __u64 *permissions,
 					       __u64 *diskseq)
@@ -792,7 +797,9 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 	__u64 label;
 	int len;
 
-	device = shirudo_inode_device(inode);
+	if (!program)
+		return 0;
+	device = shirudo_inode_device(BPF_CORE_READ(program, d_inode));
 	if (!device || !shirudo_device_program(device))
 		return 0;
 	bpf_dynptr_from_mem(scratch->target, sizeof(label), 0, &ldp);
@@ -857,7 +864,8 @@ int BPF_PROG(shirudo_seal_bprm_check_security,
 	trusted = direct && shirudo_file_runtime(bprm->file);
 	if (!trusted) {
 		ret = program_permissions(bprm,
-					  program_inode(inode, real_inode),
+					  program_dentry(bprm, inode,
+							 real_inode),
 					  scratch, &permissions, &diskseq);
 		if (ret)
 			return ret;

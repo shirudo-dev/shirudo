@@ -220,7 +220,7 @@ struct ovl_inode___shirudo {
 	bpf_core_field_exists(struct type##___shirudo, field)
 
 /*
- * The inode behind the regular file that an overlay shows as inode, when
+ * The dentry behind the regular file that an overlay shows as inode, when
  * the overlay has no other to show for it: it has no upper layer, the
  * first of its layers, so that it never copies a file up, and the file
  * has one lower inode, which then holds its data, its attributes and its
@@ -228,7 +228,7 @@ struct ovl_inode___shirudo {
  * with an upper layer, and for a file whose attributes one layer holds
  * and whose data another.
  */
-static __always_inline struct inode *shirudo_overlay_lower(struct inode *inode)
+static __always_inline struct dentry *shirudo_overlay_lower(struct inode *inode)
 {
 	struct ovl_inode___shirudo *overlay;
 	struct ovl_layer___shirudo *layers;
@@ -238,7 +238,6 @@ static __always_inline struct inode *shirudo_overlay_lower(struct inode *inode)
 	struct super_block *sb;
 	unsigned int numlower;
 	struct vfsmount *mnt;
-	struct inode *real;
 
 	if (!inode || !OVL_FIELD_KNOWN(ovl_fs, layers) ||
 	    !OVL_FIELD_KNOWN(ovl_layer, mnt) ||
@@ -262,10 +261,9 @@ static __always_inline struct inode *shirudo_overlay_lower(struct inode *inode)
 	    BPF_CORE_READ_INTO(&entry, overlay, oe) || !entry ||
 	    BPF_CORE_READ_INTO(&numlower, entry, __numlower) ||
 	    numlower != 1 ||
-	    BPF_CORE_READ_INTO(&lower, entry, __lowerstack[0].dentry) ||
-	    !lower || BPF_CORE_READ_INTO(&real, lower, d_inode))
+	    BPF_CORE_READ_INTO(&lower, entry, __lowerstack[0].dentry))
 		return NULL;
-	return real;
+	return lower;
 }
 
 #undef OVL_FIELD_KNOWN
@@ -291,14 +289,19 @@ static __always_inline bool shirudo_file_program(struct file *file,
 						 __u64 diskseq)
 {
 	struct verity_device *device;
+	struct dentry *lower;
 	struct inode *inode;
 
 	if (!file)
 		return false;
 	inode = BPF_CORE_READ(file, f_inode);
 	device = shirudo_inode_device(inode);
-	if (!device)
-		device = shirudo_inode_device(shirudo_overlay_lower(inode));
+	if (!device) {
+		lower = shirudo_overlay_lower(inode);
+		if (lower)
+			device = shirudo_inode_device(BPF_CORE_READ(lower,
+								    d_inode));
+	}
 	return device && shirudo_device_program(device) &&
 	       device->diskseq == diskseq;
 }
