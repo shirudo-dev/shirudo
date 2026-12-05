@@ -26,6 +26,7 @@
 #include "image.h"
 #include "malloc.h"
 #include "package.h"
+#include "replace.h"
 #include "paths.h"
 #include "sign.h"
 #include "upatch.h"
@@ -50,6 +51,7 @@ enum build_opt {
 	BUILD_EMIT_ARTIFACTS,
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
+	BUILD_REPLACE_FUNC,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -88,6 +90,12 @@ static const struct opt_spec build_opts[] = {
 	[BUILD_UPROBE_FILE] = { "--uprobe-file", 0, OPT_REPEAT,
 		"<path>=<file>", "read <file> for the uprobe binary <path>, "
 		"over --sysroot (repeatable)" },
+	[BUILD_REPLACE_FUNC] = { "--replace-func", 0, 0,
+		"<library.so>:<function>:<libc.so.6>",
+		"ship <library.so>, whose <function> the uprobe makes the "
+		"process run instead; <libc.so.6> is the target's libc, whose "
+		"dlopen() the uprobe calls, read like a uprobe binary, and the "
+		"target refuses a load where it differs" },
 };
 
 static const struct help_section build_sections[] = {
@@ -215,6 +223,8 @@ static int build_upatch_main(int argc, const char **args,
 	char output_buf[PATH_MAX];
 	char name_buf[256];
 	const char *bpf_o;
+	struct replace_func replace = {};
+	bool replace_func = false;
 	int emit_artifacts = 0;
 	bool java = false;
 	int pkey_explicit = 0;
@@ -280,6 +290,13 @@ static int build_upatch_main(int argc, const char **args,
 				return 1;
 			}
 			break;
+		case BUILD_REPLACE_FUNC:
+			if (replace_func_parse(p.value, &replace)) {
+				opt_usage(&p, "--replace-func takes <library.so>:<function>:<libc.so.6>");
+				return EXIT_USAGE;
+			}
+			replace_func = true;
+			break;
 		case OPT_ARG:
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -300,6 +317,10 @@ static int build_upatch_main(int argc, const char **args,
 	}
 	if (!unload_name && !input) {
 		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar> or --unload <upatch-name>");
+		return EXIT_USAGE;
+	}
+	if (replace_func && (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--replace-func goes with a .bpf.c or .bpf.o input");
 		return EXIT_USAGE;
 	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
@@ -480,8 +501,8 @@ static int build_upatch_main(int argc, const char **args,
 	}
 
 	usrc->one_upatch = true;
-	ret = build_package_load(bpf_o, src_path, output, name,
-				 NULL, 0, usrc, pkey, cert);
+	ret = build_package_load(bpf_o, src_path, output, name, NULL, 0, usrc,
+				 replace_func ? &replace : NULL, pkey, cert);
 
 	if (temp_bpf_o) {
 		unlink(temp_bpf_o);

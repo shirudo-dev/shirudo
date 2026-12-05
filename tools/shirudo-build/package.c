@@ -38,6 +38,7 @@
 #include "options.h"
 #include "malloc.h"
 #include "package.h"
+#include "replace.h"
 #include "paths.h"
 #include "sign.h"
 #include "upatch.h"
@@ -2016,6 +2017,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const __u8 *unload_payload, const char *src_path,
 			   const void *policy_labels, __u32 policy_labels_len,
 			   struct uprobe_source *uprobe_src,
+			   const struct replace_out *shipped,
 			   const char *pkey_path, const char *cert_path)
 {
 	LIBBPF_OPTS(gen_loader_opts, opts);
@@ -2139,6 +2141,16 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 				UPATCH_SECTION_POLICY_LABELS,
 				policy_labels, policy_labels_len,
 			};
+		if (shipped && shipped->section_len)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_SO, shipped->section,
+				shipped->section_len,
+			};
+		if (shipped && shipped->binary_id_len)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_BINARY_ID, shipped->binary_id,
+				shipped->binary_id_len,
+			};
 	}
 	err = compose_signed_data(opts.data, (__u32)opts.data_sz, sections,
 				  nr_sections, &signed_data, &signed_data_len);
@@ -2240,9 +2252,11 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       const struct replace_func *replace,
 		       const char *pkey_path, const char *cert_path)
 {
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
+	struct replace_out shipped = {};
 	struct upatch_policy_label_header *label_blob = NULL;
 	struct bpf_map *map, *task_map, *sock_map;
 	int handler_ids[3] = { -1, -1, -1 };
@@ -2334,12 +2348,18 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		memcpy(label_blob + 1, policies,
 		       label_len - sizeof(*label_blob));
 	}
+	if (replace) {
+		err = replace_func_prepare(obj, upatch_name, replace, uprobe_src, &shipped);
+		if (err)
+			goto out;
+	}
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
-			      label_blob, label_len, uprobe_src, pkey_path,
-			      cert_path);
+			      label_blob, label_len, uprobe_src, &shipped,
+			      pkey_path, cert_path);
 	obj = NULL;
 out:
 	bpf_object__close(obj);
+	replace_out_free(&shipped);
 	xfree(label_blob, label_len);
 	unregister_target_attach_types(handler_ids);
 	return err;
@@ -2414,7 +2434,8 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, 0, NULL, NULL, pkey_path,
+			       cert_path);
 }
 
 /*

@@ -27,6 +27,7 @@ Usage
                  [--vmlinux <vmlinux-h>] [--extra-cflags <flags>]
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--emit-artifacts]
+                 [--replace-func <library.so>:<function>:<libc.so.6>]
    shirudo build --unload <name> [-o <output> | --output <output>]
                  [--payload-sha256 <digest> [--java]]
                  [--keys-dir <dir> | --keys-dir=<dir>]
@@ -233,6 +234,23 @@ Options
      - off
      - Keep the compiled object as ``<output without .upatch>.o`` and
        print the emitted paths on standard output.
+   * - ``--replace-func``
+     - ``<library.so>:<function>:<libc.so.6>``
+     - none
+     - Ship ``<library.so>`` in the ``SLIB`` section, for a uprobe that
+       redirects calls to ``<function>`` in it. The target installs the
+       library as ``/run/shirudo-so/<name of the upatch>.so``. That
+       path goes into the ``replace_so_path`` rodata variable, which
+       holds 127 bytes, so the name of the upatch has at most 108, and
+       the address of ``<function>`` into ``replace_sym_off``.
+       ``<libc.so.6>`` is the target's libc,
+       by its path on the target. The builder reads it as it reads the
+       binary of a uprobe, from a ``--uprobe-file`` or the
+       ``--sysroot``, writes the address of ``dlopen()`` in it to
+       ``replace_dlopen_off`` and records its path and build ID in the
+       ``UPBI`` section, which the target checks on load. The value is
+       split at its first two colons. Only with a ``.bpf.c`` or
+       ``.bpf.o`` input.
    * - ``--unload``
      - ``<name>``
      - none
