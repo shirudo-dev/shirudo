@@ -700,29 +700,64 @@ static int program_prefix(const __u8 root[32], char *prefix, size_t size)
 }
 
 /*
+ * How a list of the runtime image and a config's are put together: for
+ * a config that is staged or updated to, for init, and for a count.
+ */
+enum listing {
+	LISTING_CANDIDATE,
+	LISTING_BOOT,
+	LISTING_COUNT,
+};
+
+/*
  * The program images of a boot are the ones the runtime image lists, at
  * the path a config image lists its own, and the ones of the config. A
  * release that ships program images lists them in its runtime image,
- * which the boot measurement pins with what each is allowed. The
- * runtime image's stand: a config that lists a name or a root of theirs
- * again is refused, when it is staged or updated to and when init meets
- * it, and so is one that takes the two past the bound of one list.
+ * which the boot measurement pins with what each is allowed. Those are
+ * another task's to map, so an image that is not external has no place
+ * in that list and is left out.
+ *
+ * The runtime image's entries stand. A config that lists a name or a
+ * root of theirs again, or takes the two past the bound of one list, is
+ * refused when it is staged or updated to, so that its operator learns.
+ * init must not stop a machine over a release that came to list what its
+ * config lists: it leaves such an entry of the config out, which can
+ * only take a grant away, says so, and status counts it.
  */
 static int listed_programs(const struct image_list *config,
-			   struct image_list *all)
+			   struct image_list *all, enum listing how,
+			   size_t *ignored)
 {
+	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX];
 	const struct image_list_entry *clash = NULL;
+	struct image_list runtime;
+	size_t i, n;
 	int fd, ret;
 
+	*ignored = 0;
+	memset(all, 0, sizeof(*all));
 	fd = open(RUNTIME_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 	if (fd < 0)
 		return -errno;
-	ret = image_config_list(fd, all);
+	ret = image_config_list(fd, &runtime);
 	close(fd);
 	if (ret) {
 		pr_err("image: cannot read the runtime image's list of program images: %s",
 		       strerror(-ret));
 		return ret;
+	}
+	/* One list holds no name and no root twice, so these are the rest. */
+	*ignored = image_list_take(all, &runtime, true, left);
+	for (i = 0; i < *ignored && how == LISTING_BOOT; i++)
+		pr_warn("image: ignoring program image %s of the runtime image's list, which is not external",
+			left[i]->name);
+	if (how != LISTING_CANDIDATE) {
+		n = image_list_take(all, config, false, left);
+		for (i = 0; i < n && how == LISTING_BOOT; i++)
+			pr_warn("image: ignoring program image %s of the config: the runtime image lists its name or its root, or the two list more than %d images",
+				left[i]->name, IMAGE_PROGRAMS_MAX);
+		*ignored += n;
+		return 0;
 	}
 	ret = image_list_merge(all, config, &clash);
 	if (ret == -EEXIST)
@@ -749,7 +784,7 @@ static int candidate_programs_cached(int fd)
 
 	ret = image_config_list(fd, &list);
 	if (!ret)
-		ret = listed_programs(&list, &all);
+		ret = listed_programs(&list, &all, LISTING_CANDIDATE, &i);
 	for (i = 0; !ret && i < list.n; i++) {
 		if (!program_allowed(list.images[i].name) ||
 		    list.images[i].external)
@@ -776,13 +811,15 @@ static int candidate_programs_cached(int fd)
 static int candidate_programs(int fd)
 {
 	struct image_list active, candidate, all;
+	size_t ignored;
 	int ret;
 
 	ret = image_config_list(image_config_root_fd(), &active);
 	if (!ret)
 		ret = image_config_list(fd, &candidate);
 	if (!ret)
-		ret = listed_programs(&candidate, &all);
+		ret = listed_programs(&candidate, &all, LISTING_CANDIDATE,
+				      &ignored);
 	if (ret)
 		return ret;
 	if (image_list_equal(&active, &candidate))
@@ -1312,7 +1349,7 @@ int image_boot_programs(void)
 
 	ret = image_config_list(image_config_root_fd(), &config);
 	if (!ret)
-		ret = listed_programs(&config, &list);
+		ret = listed_programs(&config, &list, LISTING_BOOT, &i);
 	if (ret)
 		return ret;
 	ret = record_program_roots(&list);
@@ -1481,6 +1518,22 @@ int image_config_state(__u8 root[32])
 	return image.config_state;
 }
 
+/*
+ * How many images init left out of the lists of this boot: the ones of
+ * the runtime image's that are not external, and the ones of the config
+ * that the runtime image's leave no place for.
+ */
+static size_t programs_ignored(void)
+{
+	static struct image_list config, all;
+	size_t ignored = 0;
+
+	if (image_config_list(image_config_root_fd(), &config) ||
+	    listed_programs(&config, &all, LISTING_COUNT, &ignored))
+		return 0;
+	return ignored;
+}
+
 int image_status(bool json)
 {
 	struct config_update_record record;
@@ -1519,6 +1572,7 @@ int image_status(bool json)
 		printf("%-22s %s\n", "Pending:", record.pending ?
 		       "yes, until the next reboot" : "no");
 		printf("%-22s %s\n", "Consistent:", ret ? "no" : "yes");
+		printf("%-22s %zu\n", "Ignored images:", programs_ignored());
 		return ret;
 	}
 	json_obj_open(&emit);
@@ -1533,6 +1587,7 @@ int image_status(bool json)
 	json_kv_int(&emit, "restart_count", record.restart_count);
 	json_kv_bool(&emit, "pending", record.pending);
 	json_kv_bool(&emit, "consistent", !ret);
+	json_kv_int(&emit, "ignored_program_images", (__s64)programs_ignored());
 	json_obj_close(&emit);
 	if (emit.err)
 		return emit.err;

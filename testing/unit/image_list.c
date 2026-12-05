@@ -388,6 +388,58 @@ static void a_merge_is_bounded_like_one_list(void)
 	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
 }
 
+static void a_list_takes_what_it_can_and_leaves_the_rest(void)
+{
+	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX] = {};
+	static struct image_list first, second;
+	size_t i;
+
+	ASSERT_EQ(parse(LIST(ONE("release", ROOT_1)), &first), 0);
+	/* A name of the first list, a new image, a root of the first list. */
+	ASSERT_EQ(parse(LIST(ONE("release", ROOT_2) "," ONE("other", ROOT_3)),
+			&second), 0);
+	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
+	EXPECT_STREQ(left[0]->name, "release");
+	ASSERT_EQ(first.n, 2);
+	EXPECT_EQ(first.images[0].root_hash[0], 0x11);
+	EXPECT_STREQ(first.images[1].name, "other");
+	ASSERT_EQ(parse(LIST(ONE("renamed", ROOT_1)), &second), 0);
+	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
+	EXPECT_STREQ(left[0]->name, "renamed");
+	EXPECT_EQ(first.n, 2);
+	/* A full list takes nothing more. */
+	for (i = 2; i < IMAGE_PROGRAMS_MAX; i++) {
+		first.images[i] = first.images[0];
+		first.images[i].name[0] = (char)('a' + i);
+		first.images[i].root_hash[0] = (__u8)(0x40 + i);
+	}
+	first.n = IMAGE_PROGRAMS_MAX;
+	ASSERT_EQ(parse(LIST(ONE("late", ROOT_2)), &second), 0);
+	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
+	EXPECT_STREQ(left[0]->name, "late");
+	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
+}
+
+static void a_list_can_take_external_images_alone(void)
+{
+	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX] = {};
+	static struct image_list list, more;
+
+	memset(&list, 0, sizeof(list));
+	ASSERT_EQ(parse(LIST(ONE("cached", ROOT_1) ","
+			     "{\"name\":\"shipped\",\"root_hash\":\"" ROOT_2
+			     "\",\"external\":true}"), &more), 0);
+	ASSERT_EQ(image_list_take(&list, &more, true, left), 1);
+	EXPECT_STREQ(left[0]->name, "cached");
+	ASSERT_EQ(list.n, 1);
+	EXPECT_STREQ(list.images[0].name, "shipped");
+	EXPECT_TRUE(list.images[0].external);
+	ASSERT_EQ(image_list_take(&list, &more, false, left), 1);
+	EXPECT_STREQ(left[0]->name, "shipped");
+	ASSERT_EQ(list.n, 2);
+	EXPECT_STREQ(list.images[1].name, "cached");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(images_keep_their_order_names_and_roots),
 	UNIT_CASE(an_image_may_be_marked_external),
@@ -408,6 +460,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_merge_keeps_both_lists_images),
 	UNIT_CASE(a_merge_refuses_a_name_or_root_of_the_first_list),
 	UNIT_CASE(a_merge_is_bounded_like_one_list),
+	UNIT_CASE(a_list_takes_what_it_can_and_leaves_the_rest),
+	UNIT_CASE(a_list_can_take_external_images_alone),
 	{}
 };
 

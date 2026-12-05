@@ -86,4 +86,14 @@ bool image_list_equal(const struct image_list *a, const struct image_list *b);
 int image_list_merge(struct image_list *list, const struct image_list *more,
 		     const struct image_list_entry **clash);
 
+/*
+ * Add to list each image of more that it can take: one whose name and
+ * root hash it does not hold yet, while it has room, and with
+ * external_only one that is external alone. The images of more that it
+ * leaves are returned in left, and their number.
+ */
+size_t image_list_take(struct image_list *list, const struct image_list *more,
+		       bool external_only,
+		       const struct image_list_entry *left[IMAGE_PROGRAMS_MAX]);
+
 #endif /* SHIRUDO_IMAGE_LIST_H */

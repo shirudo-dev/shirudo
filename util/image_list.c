@@ -273,3 +273,24 @@ int image_list_merge(struct image_list *list, const struct image_list *more,
 		list->images[list->n++] = more->images[i];
 	return 0;
 }
+
+size_t image_list_take(struct image_list *list, const struct image_list *more,
+		       bool external_only,
+		       const struct image_list_entry *left[IMAGE_PROGRAMS_MAX])
+{
+	size_t i, j, n = 0;
+
+	for (i = 0; i < more->n; i++) {
+		for (j = 0; j < list->n; j++)
+			if (!strcmp(list->images[j].name, more->images[i].name) ||
+			    !memcmp(list->images[j].root_hash,
+				    more->images[i].root_hash, 32))
+				break;
+		if (j < list->n || list->n == IMAGE_PROGRAMS_MAX ||
+		    (external_only && !more->images[i].external))
+			left[n++] = &more->images[i];
+		else
+			list->images[list->n++] = more->images[i];
+	}
+	return n;
+}

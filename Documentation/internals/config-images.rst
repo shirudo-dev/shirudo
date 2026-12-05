@@ -264,14 +264,23 @@ same format: ``shirudo-gen-runtime --images`` installs it. It is for the
 program images that a release of the system ships. Such a list travels
 with the release, is pinned by the boot measurement that pins the
 runtime image and what each image is allowed, and changes with no config
-and no activation. ``init`` takes the images of both lists as one: they
-share the bound of 16 images, and an image of either still gets nothing
-without its allow line. The runtime image's entries stand. A config
-that lists a name or a root of theirs again, or that takes the two past
-16 images, is refused with a message that names the image: ``image
-stage`` and ``image update`` refuse it, and ``init`` fails on a booted
-config that does so. A list of the runtime image that is not valid
-fails ``init``, whatever the config lists.
+and no activation. Every image of it is ``external``: the system that
+ships the release maps them, and shirudo's image cache has no part in
+it. ``init`` takes the images of both lists as one: they share the bound
+of 16 images, and an image of either still gets nothing without its
+allow line.
+
+The runtime image's entries stand, and a config that lists a name or a
+root of theirs again, or that takes the two past 16 images, meets two
+rules. ``image stage`` and ``image update`` refuse it with a message
+that names the image, so that its operator learns before it is active.
+``init`` does not refuse it, as a release that comes to list what a
+deployed config lists must not stop the machine: it leaves that entry
+of the config out, which can only take a grant away, logs a line that
+names the image, and ``image status`` counts the entries left out. An
+entry of the runtime image's list that is not ``external`` is left out
+and counted the same way. Only a list of the runtime image that cannot
+be read as a list at all fails ``init``.
 
 A program asks for permissions in one of two ways. The image builder
 labels it with ``security.bpf.shirudo.allow``, which is how the images

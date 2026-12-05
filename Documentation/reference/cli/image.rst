@@ -202,6 +202,9 @@ whether it is consistent with its records (``yes`` or ``no``). With
 ``sequence``, ``reset_count``, ``restart_count``, ``pending`` and
 ``consistent`` instead. The text report also prints the next-boot config
 root, or ``none``. JSON adds ``next_boot_root_hash``, a string or ``null``.
+Both end with how many entries of the lists of program images ``init``
+left out this boot, ``ignored_program_images`` in JSON
+(:doc:`/internals/config-images`).
 
 Options
 -------
@@ -325,6 +328,7 @@ Show the active selection:
    Restart count:         0
    Pending:               no
    Consistent:            yes
+   Ignored images:        0
 
 Related
 -------
