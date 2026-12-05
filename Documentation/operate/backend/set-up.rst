@@ -39,7 +39,10 @@ ClickHouse host. The package installs the backend files under
       $ for file in sql/*.sql; do clickhouse-client <"$file"; done
       $ sql/apply-retention.sh
 
-   Loading it again changes nothing. ``sql/apply-retention.sh`` gives
+   Loading it again changes nothing. The user that loads it needs
+   access management, as ``default`` has, because
+   :src:`tools/backend/sql/60-access.sql` creates a role and row
+   policies. ``sql/apply-retention.sh`` gives
    ``shirudo.keepalive`` and ``shirudo.boot_first`` the retention that
    ``shirudo.settings`` names (:doc:`maintain`). It runs
    ``clickhouse-client``, or the command given as its arguments:
@@ -53,6 +56,24 @@ ClickHouse host. The package installs the backend files under
    the enrollments with :doc:`enroll-put` or the enrollment service. A
    test backend whose targets carry made-up tokens sets ``tenant_check``
    to ``loose`` instead (:doc:`maintain`).
+
+   A service that reads the backend for one tenant at a time reads as a
+   user with the role ``shirudo_tenant_reader``:
+
+   .. code-block:: console
+
+      $ clickhouse-client --query "CREATE USER tenant_reader IDENTIFIED BY '<password>'"
+      $ clickhouse-client --query 'GRANT shirudo_tenant_reader TO tenant_reader'
+
+   The role may read the tables and views the queries of
+   :src:`tools/xtop/sql/` read, and its row policies give it only the
+   rows of the tenant each query names in the setting ``SQL_tenant``,
+   whatever the query's ``WHERE`` says. A query without ``SQL_tenant``
+   fails with ``UNKNOWN_SETTING``, and the rows of no tenant are read by
+   no one with the role. The service sets ``SQL_tenant`` to its caller's
+   tenant on every query; the policies cannot check that it set the
+   right one. Every user without the role, the jobs, the collector and
+   the services that write, reads every tenant's rows.
 
 3. Run the collector with ``otelcol.yaml``. It reads its TLS certificate
    and key from ``/certs/server.pem`` and ``/certs/server.key`` and
