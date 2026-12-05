@@ -232,7 +232,7 @@ validate_mode()
 		[[ "$VM_MODE" == test && "$VM_INITRD" == 0 && "$SKIP_SEAL" == 0 ]] ||
 			die "register suite requires test mode without a production initrd"
 		;;
-	signer-algorithm|program-images)
+	signer-algorithm|program-images|program-clash)
 		[[ "$VM_MODE" == test ]] ||
 			die "$VM_SUITE suite requires test mode"
 		;;
@@ -240,7 +240,7 @@ validate_mode()
 	*)
 		[[ "$VM_SUITE" =~ ^[a-z0-9-]+$ &&
 		   -d "$REPO_ROOT/testing/functional/$VM_SUITE" ]] ||
-			die "TEST_VM_SUITE must be register, signer-algorithm, program-images, end2end or a directory of testing/functional: $VM_SUITE"
+			die "TEST_VM_SUITE must be register, signer-algorithm, program-images, program-clash, end2end or a directory of testing/functional: $VM_SUITE"
 		;;
 	esac
 	case "$SKIP_SEAL" in
@@ -1448,6 +1448,7 @@ suite_boot_config()
 	case "$VM_SUITE" in
 	signer-algorithm) printf 'config-rsa-signer\n' ;;
 	program-images) printf 'config-programs\n' ;;
+	program-clash) printf 'config-programs-clash\n' ;;
 	esac
 }
 

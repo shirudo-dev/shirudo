@@ -569,7 +569,13 @@ signed config image.
        ``runc init`` it starts from the copy it seals of itself holds
        no permission; and a copy of runc outside the image, and a copy
        inside it at a path the list grants nothing, are refused the
-       device filter. Runs in the program-images VM, over two boots
+       device filter. Runs in the program-images VM, over two boots.
+       In a third VM of the family, program-clash, the boot config
+       lists the image of the runtime image again and grants another
+       path of it: ``init`` completes and warns once, naming the image
+       and the reason, ``image status`` counts one image left out, and
+       the image holds what the runtime image grants and nothing the
+       config adds
    * - ``t5100-verity-stage``
      - A new signer may be staged without live enrollment, activation or
        measurement; same-boot init leaves it staged and cancellation is

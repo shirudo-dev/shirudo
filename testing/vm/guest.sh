@@ -382,17 +382,23 @@ prepare_operator()
 
 # The suite's target tests on its first or second boot. The program-images
 # suite has no family of its own: it runs one test of the image family in
-# a VM whose boot config lists program images.
+# a VM whose boot config lists program images. The program-clash suite
+# runs the cases of that test for a boot config that lists an image of the
+# runtime image again.
 target_tests()
 {
 	(
 		cd testing
 		. /etc/shirudo-test-vm.env
-		if [[ "$TEST_VM_SUITE" == program-images ]]; then
+		if [[ "$TEST_VM_SUITE" == program-images ||
+		      "$TEST_VM_SUITE" == program-clash ]]; then
+			clash=0
+			[[ "$TEST_VM_SUITE" != program-clash ]] || clash=1
 			. ./test-filter.sh
 			for t in functional/image/t5012-*.sh; do
 				test_matches "$t" || continue
 				SHIRUDO_TEST_PROGRAM_IMAGES_VM=1 \
+					SHIRUDO_TEST_PROGRAM_CLASH=$clash \
 					SHIRUDO_TEST_BOOT="$1" sh "$t"
 			done
 		else

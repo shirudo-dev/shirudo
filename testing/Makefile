@@ -302,7 +302,7 @@ vm-tests = $(if $(strip $(1)),$(if $(filter 0,$(VM)),:,\
 .PHONY: functional-ci-1 functional-ci-2 functional-ci-3 functional-ci-4
 .PHONY: $(addprefix unit/,$(UNIT_SUITES)) $(addprefix functional/,$(FAMILIES)) \
 	$(addprefix vm-test-,register signer-algorithm program-images \
-		$(VM_SUITES)) \
+		program-clash $(VM_SUITES)) \
 	vm-node-end2end
 
 all:
@@ -384,10 +384,11 @@ vm-node-end2end:
 		$(call run-target-vm,end2end,$(if $(VM_NAME),$(VM_NAME)-end2end-$(END2END_NODE)),1,node)
 
 vm-test-tpm: vm-test-register
-vm-test-image: vm-test-signer-algorithm vm-test-program-images
+vm-test-image: vm-test-signer-algorithm vm-test-program-images \
+	vm-test-program-clash
 
 $(addprefix vm-test-,register signer-algorithm program-images \
-		$(filter-out end2end,$(VM_SUITES))): \
+		program-clash $(filter-out end2end,$(VM_SUITES))): \
 		vm-test-%: require-vm-kernel test-vm-bundle
 	$(Q)$(call run-target-vm,$*,$(if $(VM_NAME),$(VM_NAME)-$*),$(if $(filter register,$*),0,1))
 

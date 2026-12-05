@@ -20,6 +20,13 @@
 # the same way, with bpf granted to its path. runc then runs a container
 # under the device rules of its spec, under either config, and is
 # refused the device filter where it holds no permission.
+#
+# The image family boots a third VM, program-clash, with the config that
+# lists the image of the runtime image again. No config comes to be
+# active that way by image stage, which refuses it: a release does it,
+# that comes to list what a deployed config lists. The cases of that VM
+# find the target up, warned once, the image counted, and the grant as
+# the runtime image gives it.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -255,6 +262,52 @@ contained()
 	said "/kmsg is refused" "$W/out" &&
 	said "4 bytes of /dev/urandom" "$W/out"
 }
+
+if [ "${SHIRUDO_TEST_PROGRAM_CLASH:-0}" = 1 ]; then
+
+test_expect_success 'a boot config that lists an image of the runtime image again does not stop init' '
+	grep -q "\"name\":\"shipped\"" /run/shirudo/config/etc/shirudo/images.json &&
+	grep -q "\"name\":\"shipped\"" /run/shirudo/runtime/etc/shirudo/images.json &&
+	mountpoint -q /run/shirudo/images/probe &&
+	"$P/probe" dm >"$W/out" &&
+	said "dm=0" "$W/out"
+'
+
+test_expect_success 'init warned once, of the image by its name and with the reason' '
+	journalctl -b -u shirudo-initrd.service --no-pager >"$W/journal" &&
+	grep "ignoring" "$W/journal" >"$W/warned" &&
+	[ "$(wc -l <"$W/warned")" = 1 ] &&
+	grep -q "image: ignoring program image shipped of the config: the runtime image lists an image of that name\$" "$W/warned" &&
+	"$SHIRUDO_BIN" init >"$W/init" 2>&1 &&
+	[ "$(grep -c "ignoring" "$W/init")" = 1 ] &&
+	grep -q "ignoring program image shipped of the config: the runtime image lists an image of that name\$" "$W/init"
+'
+
+test_expect_success 'image status counts the image that init left out' '
+	"$SHIRUDO_BIN" image status --json >"$W/status" &&
+	python3 -c "
+import json, sys
+sys.exit(json.load(open(sys.argv[1]))[\"ignored_program_images\"] != 1)
+" "$W/status" &&
+	"$SHIRUDO_BIN" image status >"$W/text" &&
+	grep -Eq "^Ignored images: +1\$" "$W/text"
+'
+
+test_expect_success 'the image holds what the runtime image grants it and nothing the config adds' '
+	root=$(cat "$I/program-shipped.roothash") &&
+	grep -q "/usr/bin/plain" /run/shirudo/config/etc/shirudo/images.json &&
+	! grep -q "/usr/bin/plain" /run/shirudo/runtime/etc/shirudo/images.json &&
+	map_as_another_task "$I/program-shipped" "" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/plain" dm >"$W/out" &&
+	said "dm=1" "$W/out" &&
+	unmap
+'
+
+test_done
+fi
 
 if [ "${SHIRUDO_TEST_BOOT:-1}" = 2 ]; then
 

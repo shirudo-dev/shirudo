@@ -177,7 +177,8 @@ image_list()
 }
 
 # The list the runtime image of the bundle carries. config-programs-clash
-# lists shipped again, which a target refuses to stage.
+# lists shipped again, which a target refuses to stage and the
+# program-clash VM boots with.
 # shellcheck disable=SC2086
 [ "$programs" != yes ] ||
 	image_list shipped+ $runc >"$output/public/runtime-images.json"
@@ -252,8 +253,12 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-clash)
-		image_list probe unallowed extension+ packaged+ shipped+ \
-			>"$root/etc/shirudo/images.json"
+		# Its entry for shipped grants the other copy of the probe:
+		# a target that boots with it gives that copy nothing.
+		(
+			shipped_programs='{"/usr/bin/plain":["device-mapper","bpf"]}'
+			image_list probe unallowed extension+ packaged+ shipped+
+		) >"$root/etc/shirudo/images.json"
 		;;
 	config-programs-other)
 		image_list probe >"$root/etc/shirudo/images.json"
