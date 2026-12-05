@@ -42,7 +42,7 @@ device records of :src:`bpf/lib/`.
 ``init`` loads both without a signature, from the binary the
 authenticated initrd carries.
 
-The objects share eight maps, which ``init`` hands from ``bpf2`` to
+The objects share ten maps, which ``init`` hands from ``bpf2`` to
 ``seal`` with ``bpf_map__reuse_fd()`` and pins in the private bpffs:
 
 .. list-table::
@@ -88,6 +88,11 @@ The objects share eight maps, which ``init`` hands from ``bpf2`` to
      - ``config_roots``
      - Task storage with the config or program root an authorized task
        expects to map next, and what a program image is allowed.
+   * - ``shirudo_images``
+     - ``images``
+     - The roots the booted config lists as program images and the
+       runtime image allows something, up to 16, each with what its
+       programs are allowed. Created with ``BPF_F_RDONLY_PROG``.
    * - ``shirudo_tamper``
      - ``tamper``
      - One counter per refusal point, see :doc:`/security/tamper-counters`.
@@ -98,7 +103,8 @@ The objects share eight maps, which ``init`` hands from ``bpf2`` to
 
 ``init`` freezes every one of them against userspace writes except
 ``shirudo_roots``, which an authorized task writes before each config
-mapping. ``bpf2`` also keeps ``shirudo_mnt_rec`` for the bpffs
+or program mapping, and ``shirudo_images``, which it writes when it
+records the roots of the booted list. ``bpf2`` also keeps ``shirudo_mnt_rec`` for the bpffs
 mount it records, and ``seal`` keeps its scratch buffer and
 ``seal_dir_marks``, the inode storage of its marks on files and
 directories.
@@ -193,7 +199,9 @@ Images and device mapper
     hooks refuse to unmount, move or cover the first two, and
     ``lsm/file_ioctl`` allows a task with neither runtime authority nor
     the ``device-mapper`` permission only the read-only device-mapper
-    control commands.
+    control commands. A root the booted config lists as a program image
+    is recorded on every mapping that enforces it, whoever made the
+    mapping, and no mount hook guards one another task made.
 
 Exec and processes
     ``seal`` grants and inherits the task mark, keeps ptrace and
@@ -239,8 +247,8 @@ order:
 #. Seed the bootstrap mark for its own process through a pidfd, freeze
    ``shirudo_tasks``, ``shirudo_devices``, ``shirudo_tamper``,
    ``shirudo_task_policy``, ``shirudo_sock_policy`` and
-   ``shirudo_integrity``, and pin them with ``shirudo_roots``. Pin the
-   identity map.
+   ``shirudo_integrity``, and pin them with ``shirudo_roots`` and
+   ``shirudo_images``. Pin the identity map.
 #. Attach ``task_prctl``, ``bprm_check_security``, ``inode_rmdir``,
    ``inode_rename``, ``inode_mkdir``, ``inode_symlink``, ``inode_link``,
    ``kernel_load_data``, ``kernel_read_file`` and ``locked_down``.
@@ -443,7 +451,8 @@ Hooks in bpf2
      - Closed.
    * - ``lsm/sb_remount``
      - Remounting the bpffs, ``/run/shirudo`` or a recorded image, to
-       every caller.
+       every caller. A listed root that another task mapped is not
+       guarded, here or in the three hooks above.
      - ``EPERM``: ``BpffsMount``; others uncounted
      - Closed.
    * - ``lsm.s/bdev_setintegrity``
@@ -451,11 +460,16 @@ Hooks in bpf2
        the frozen runtime root, or as config or program image when it
        equals the root an authorized task staged as that kind for this
        mapping, a program image with the permissions staged beside the
-       root; the staged root is used once. Refuses a second record for a
+       root; the staged root is used once. Records any other mapping of
+       a root in ``shirudo_images`` as a program image with that root's
+       permissions, when the table that resumes is one ``verity`` target
+       that is neither in logging mode nor checks a block at most once.
+       Refuses a second record for a
        recorded device, a root it
        cannot read, disk sequence 0 and a full record map.
      - ``EPERM``, ``EACCES``, ``ENOMEM``, uncounted
-     - Other mappings get no record and so no authority.
+     - Other mappings get no record and so no authority, and neither
+       does a mapping of a listed root whose table it cannot read.
    * - ``lsm/bdev_free_security``
      - Removes the device record.
      - None
@@ -684,8 +698,10 @@ The hooks decide only what reaches them. These paths do not:
   ``/dev/tpmrm0``. A TPM reached around the kernel's TPM character
   devices is outside it. The hook is not in bpf-next;
   :doc:`kernel-patches` describes the patch the test kernel carries.
-- ``shirudo_roots`` and the inode marks are not frozen, by design.
-  Device records are limited to 128.
+- ``shirudo_roots``, ``shirudo_images`` and the inode marks are not
+  frozen, by design. Device records are limited to 128.
+- ``lsm.s/bdev_setintegrity`` sees a mapping when it resumes. One made
+  before ``init`` attached the hook has no record, whatever its root.
 - Several refusals are uncounted, as the table shows.
 
 :doc:`seal` lists the gaps of the writable-state seal, and

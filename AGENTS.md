@@ -192,7 +192,10 @@ one usually still compiles and passes tests.
   parsing contents or extending the activation PCR. Config signatures cover
   exactly the 64 lowercase ASCII root bytes and give no executable authority:
   a config can only name the program images whose labelled programs get the
-  permissions the runtime image allows them.
+  permissions the runtime image allows them. A listed root counts on any
+  dm-verity mapping of it, whoever made it, but only on one that refuses
+  every corrupted block: never in logging mode or with blocks checked at
+  most once, and never when the kernel's table cannot be read.
   Do not add a target shell-out or a custom userspace verity hash-tree
   implementation.
 - **Operator code does not ship to targets.** Signing (`util/sign.c`)
@@ -263,8 +266,9 @@ one usually still compiles and passes tests.
 - **A map no BPF program writes is created with `BPF_F_RDONLY_PROG`.**
   `BPF_MAP_FREEZE` only blocks the syscall side; without the flag a BPF
   program could still write the map's value through a lookup's return
-  pointer, and the verifier would allow it. `shirudo_bpffs_sb` carries
-  the flag for that reason. A map a BPF program writes, even once
+  pointer, and the verifier would allow it. `shirudo_bpffs_sb` and
+  `shirudo_images` carry the flag for that reason. A map a BPF program
+  writes, even once
   (`shirudo_mnt_rec`, the task, socket and inode storage maps,
   `shirudo_tamper`, `shirudo_integrity`, `shirudo_devices`, upatch
   state), does not take it.

@@ -404,6 +404,10 @@ by ``BPF_OBJ_GET`` (``ObjGet``). Directories stay listable.
        :doc:`/security/integrity-counters`.
    * - ``task_authority``, ``config_roots``
      - Task storage maps of runtime authority and expected config roots.
+   * - ``images``
+     - Map ``shirudo_images``: the roots of the program images the
+       booted config lists and the runtime image allows something, each
+       with what its programs may hold.
    * - ``unlink_grant``
      - Per-task permission to remove pins in one open upatch directory.
    * - ``task_policy``, ``socket_policy``

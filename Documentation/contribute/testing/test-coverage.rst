@@ -505,7 +505,13 @@ signed config image.
        permission and the next exec decides it again, executable memory
        comes from the program's own image alone, memory reads from
        outside and a traced exec are refused, and a live update keeps
-       the image list. ``image add`` refuses a damaged image and keeps a
+       the image list. A listed and allowed root that another task maps
+       gives its labelled program the permission while the device
+       exists, also with ``restart_on_corruption``, and nothing with
+       ``ignore_corruption`` or ``check_at_most_once``; a root the
+       config does not list, or lists without an allow line, gives
+       nothing, and neither does a root once it left the recorded list.
+       ``image add`` refuses a damaged image and keeps a
        sound one, a config that lists an image the cache lacks is not
        staged, and after a reboot into the staged config the added image
        is mapped and its program holds the permission. Runs in the

@@ -774,7 +774,7 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 	int len;
 
 	device = shirudo_inode_device(BPF_CORE_READ(bprm, file, f_inode));
-	if (!device || device->kind != DEVICE_PROGRAM)
+	if (!device || !shirudo_device_program(device))
 		return 0;
 	bpf_dynptr_from_mem(scratch->target, sizeof(label), 0, &ldp);
 	len = bpf_get_file_xattr(bprm->file, XATTR_ALLOW, &ldp);

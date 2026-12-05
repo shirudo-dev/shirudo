@@ -467,6 +467,15 @@ Device mapper and loop
    * - ``BLKGETDISKSEQ``, ``BLKGETSIZE64``, ``BLKROGET``
      - Identify a mapping and check its size and read-only state.
 
+``lsm.s/bdev_setintegrity`` reads the table of a mapping that another
+task made from device mapper's own structures, through CO-RE:
+``mapped_device.map``, ``dm_table.num_targets`` and ``targets``,
+``dm_target.type`` and ``private``, ``target_type.name``, and
+``dm_verity.root_digest``, ``mode`` and ``validated_blocks``. None of
+them is a stable interface. Where the kernel's BTF lacks one, or the
+verity modes are not the ones the hook knows, such a mapping gets no
+record.
+
 Process setup and prctl
 -----------------------
 

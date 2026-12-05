@@ -9,6 +9,11 @@
 #define DEVICE_RUNTIME		1
 #define DEVICE_CONFIG		2
 #define DEVICE_PROGRAM		3
+/* A program image under a listed root that another task mapped. */
+#define DEVICE_LISTED		4
+
+/* IMAGE_PROGRAMS_MAX of util/image_list.h. */
+#define LISTED_ROOTS_MAX	16
 
 /* allow is the most a labelled program of a program image may hold. */
 struct verity_device {
@@ -40,6 +45,23 @@ struct {
 	__type(key, int);
 	__type(value, struct expected_root);
 } shirudo_roots SEC(".maps");
+
+/*
+ * The roots the booted config lists as program images, each with what the
+ * runtime image allows its name. An enforcing mapping of one is a program
+ * image whoever made it.
+ */
+struct listed_root {
+	__u8	root[32];
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, LISTED_ROOTS_MAX);
+	__uint(map_flags, BPF_F_RDONLY_PROG);
+	__type(key, struct listed_root);
+	__type(value, __u64);
+} shirudo_images SEC(".maps");
 
 struct inode *bpf_real_data_inode(struct file *file) __ksym;
 
@@ -178,6 +200,12 @@ static __always_inline bool shirudo_file_runtime(struct file *file)
 	return device && device->kind == DEVICE_RUNTIME;
 }
 
+static __always_inline bool
+shirudo_device_program(const struct verity_device *device)
+{
+	return device->kind == DEVICE_PROGRAM || device->kind == DEVICE_LISTED;
+}
+
 static __always_inline bool shirudo_file_program(struct file *file,
 						 __u64 diskseq)
 {
@@ -186,7 +214,7 @@ static __always_inline bool shirudo_file_program(struct file *file,
 	if (!file)
 		return false;
 	device = shirudo_inode_device(BPF_CORE_READ(file, f_inode));
-	return device && device->kind == DEVICE_PROGRAM &&
+	return device && shirudo_device_program(device) &&
 	       device->diskseq == diskseq;
 }
 

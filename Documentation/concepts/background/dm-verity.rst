@@ -131,7 +131,10 @@ shirudo's ``lsm.s/bdev_setintegrity`` program ties mappings to roots. A
 mapping counts as the runtime only if its root hash equals the one frozen
 from the bootstrap settings, and as a configuration only if its root
 matches the one a task with runtime authority staged for it. A mount of
-any other verity device gains neither status. ``shirudo init`` enrolls
+any other verity device gains neither status. A root the booted
+configuration lists as a program image counts on every mapping that
+enforces it, whoever made the mapping, and gives its labelled programs
+their permissions and nothing else. ``shirudo init`` enrolls
 the configuration verification certificate in ``.dm-verity`` and seals
 it. See :doc:`/internals/config-images`.
 

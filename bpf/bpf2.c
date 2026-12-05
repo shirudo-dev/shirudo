@@ -8,6 +8,7 @@
  * runtime/config mounts alongside the shared bpffs and BPF admission checks.
  */
 #include "verity.h"
+#include "misc.h"
 #include <bpf/bpf_endian.h>
 #include <shirudo/pin_grant.h>
 
@@ -1081,7 +1082,8 @@ static __always_inline int shirudo_image_mount(struct super_block *sb,
 	if (!bdev)
 		return 0;
 	device = shirudo_bdev_device(bdev);
-	if (!device)
+	/* Whoever mapped a listed root mounts and unmounts it as well. */
+	if (!device || device->kind == DEVICE_LISTED)
 		return 0;
 	if (replace && device->kind == DEVICE_CONFIG &&
 	    shirudo_task_is_self(id))
@@ -1293,6 +1295,145 @@ struct dm_verity_digest___shirudo {
 	size_t digest_len;
 } __attribute__((preserve_access_index));
 
+/* The mapped device, its table and its verity target, as far as read here. */
+struct target_type___shirudo {
+	const char *name;
+} __attribute__((preserve_access_index));
+
+struct dm_target___shirudo {
+	struct target_type___shirudo *type;
+	void *private;
+} __attribute__((preserve_access_index));
+
+struct dm_table___shirudo {
+	unsigned int num_targets;
+	struct dm_target___shirudo *targets;
+} __attribute__((preserve_access_index));
+
+struct mapped_device___shirudo {
+	void *map;
+} __attribute__((preserve_access_index));
+
+enum verity_mode___shirudo {
+	DM_VERITY_MODE_EIO___shirudo,
+	DM_VERITY_MODE_RESTART___shirudo = 2,
+	DM_VERITY_MODE_PANIC___shirudo,
+};
+
+struct dm_verity___shirudo {
+	__u8 *root_digest;
+	enum verity_mode___shirudo mode;
+	unsigned long *validated_blocks;
+} __attribute__((preserve_access_index));
+
+#define VERITY_MODE(name) \
+	bpf_core_enum_value(enum verity_mode___shirudo, name##___shirudo)
+#define VERITY_MODE_KNOWN(name) \
+	bpf_core_enum_value_exists(enum verity_mode___shirudo, name##___shirudo)
+
+/* The modes in which a block that fails its hash reaches no reader. */
+static __always_inline bool verity_mode_refuses(enum verity_mode___shirudo mode)
+{
+	if (!VERITY_MODE_KNOWN(DM_VERITY_MODE_EIO) ||
+	    !VERITY_MODE_KNOWN(DM_VERITY_MODE_RESTART) ||
+	    !VERITY_MODE_KNOWN(DM_VERITY_MODE_PANIC))
+		return false;
+	return mode == VERITY_MODE(DM_VERITY_MODE_EIO) ||
+	       mode == VERITY_MODE(DM_VERITY_MODE_RESTART) ||
+	       mode == VERITY_MODE(DM_VERITY_MODE_PANIC);
+}
+
+#undef VERITY_MODE_KNOWN
+#undef VERITY_MODE
+
+#define DM_FIELD_KNOWN(type, field) \
+	bpf_core_field_exists(struct type##___shirudo, field)
+
+/*
+ * The one target of the table that resumes on bdev, when it is the verity
+ * target whose root digest the kernel passed. verity_preresume() calls the
+ * hook with the new table in place and the device's suspend lock held.
+ */
+static __always_inline struct dm_verity___shirudo *
+resuming_verity(struct block_device *bdev, const unsigned char *root)
+{
+	struct mapped_device___shirudo *md;
+	struct dm_target___shirudo *target;
+	struct dm_verity___shirudo *verity;
+	struct dm_table___shirudo *table;
+	char name[sizeof("verity")];
+	unsigned int num_targets;
+	const char *type_name;
+	__u8 *digest;
+
+	if (!DM_FIELD_KNOWN(mapped_device, map) ||
+	    !DM_FIELD_KNOWN(dm_table, num_targets) ||
+	    !DM_FIELD_KNOWN(dm_table, targets) ||
+	    !DM_FIELD_KNOWN(dm_target, type) ||
+	    !DM_FIELD_KNOWN(dm_target, private) ||
+	    !DM_FIELD_KNOWN(target_type, name) ||
+	    !DM_FIELD_KNOWN(dm_verity, root_digest))
+		return NULL;
+	if (BPF_CORE_READ_INTO(&md, bdev, bd_disk, private_data) || !md ||
+	    BPF_CORE_READ_INTO(&table, md, map) || !table ||
+	    BPF_CORE_READ_INTO(&num_targets, table, num_targets) ||
+	    num_targets != 1 ||
+	    BPF_CORE_READ_INTO(&target, table, targets) || !target ||
+	    BPF_CORE_READ_INTO(&type_name, target, type, name) ||
+	    bpf_probe_read_kernel_str(name, sizeof(name), type_name) !=
+	    sizeof(name) || bpf_strncmp(name, sizeof(name), "verity") ||
+	    BPF_CORE_READ_INTO(&verity, target, private) || !verity ||
+	    BPF_CORE_READ_INTO(&digest, verity, root_digest) || digest != root)
+		return NULL;
+	return verity;
+}
+
+/*
+ * Whether the mapping that resumes on bdev refuses every block that fails
+ * its hash: not in logging mode (ignore_corruption), which hands a
+ * corrupted block to the reader, and not checking a block once only
+ * (check_at_most_once), which lets a later change of the data through.
+ * The mode for I/O errors is not read: an error, a restart and a panic all
+ * keep a block the device could not read from the reader. Whatever cannot
+ * be read here, or is not what is expected, is no enforcing mapping.
+ */
+static __always_inline bool verity_enforcing(struct block_device *bdev,
+					     const unsigned char *root)
+{
+	struct dm_verity___shirudo *verity = resuming_verity(bdev, root);
+	enum verity_mode___shirudo mode;
+	unsigned long *validated;
+
+	if (!verity || !DM_FIELD_KNOWN(dm_verity, mode) ||
+	    !DM_FIELD_KNOWN(dm_verity, validated_blocks))
+		return false;
+	if (BPF_CORE_READ_INTO(&validated, verity, validated_blocks) ||
+	    validated || BPF_CORE_READ_INTO(&mode, verity, mode))
+		return false;
+	return verity_mode_refuses(mode);
+}
+
+#undef DM_FIELD_KNOWN
+
+/*
+ * What a labelled program may hold on a mapping of device's root that a
+ * task other than the runtime made, or 0: the root has to be one the
+ * booted config lists and the runtime image allows something, and the
+ * mapping an enforcing one.
+ */
+static __always_inline __u64 listed_root_allows(struct block_device *bdev,
+						const unsigned char *root,
+						const struct verity_device *device)
+{
+	__u64 *listed, allow;
+
+	listed = bpf_map_lookup_elem(&shirudo_images, device->root);
+	if (!listed)
+		return 0;
+	allow = READ_ONCE(*listed);
+	return verity_enforcing(bdev, root) ? allow : 0;
+}
+
 /*
  * The kind the calling runtime task staged the root of device as, with
  * what a program image is allowed, or 0 when it staged another root or
@@ -1326,7 +1467,9 @@ static __always_inline __u32 staged_root(const struct sb_id *id,
 /*
  * Runtime roots match the frozen UKI value. Config and program roots must
  * match the current trusted task's one-use expectation, which also carries
- * what a program image is allowed; unrelated mappings gain no status.
+ * what a program image is allowed. A root the booted config lists counts
+ * as a program image whoever maps it, once the mapping is an enforcing
+ * one; unrelated mappings gain no status.
  */
 SEC("lsm.s/bdev_setintegrity")
 int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
@@ -1367,8 +1510,12 @@ int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
 	for (i = 0; i < sizeof(device.root); i++)
 		diff |= device.root[i] ^ id->runtime_root[i];
 	device.kind = diff ? staged_root(id, &device) : DEVICE_RUNTIME;
-	if (!device.kind)
-		return 0;
+	if (!device.kind) {
+		device.allow = listed_root_allows(bdev, root, &device);
+		if (!device.allow)
+			return 0;
+		device.kind = DEVICE_LISTED;
+	}
 	device.dev = BPF_CORE_READ(bdev, bd_dev);
 	device.diskseq = BPF_CORE_READ(bdev, bd_disk, diskseq);
 	if (!device.diskseq)

@@ -1204,6 +1204,27 @@ static int map_program(const struct image_list_entry *entry, __u64 allow)
 	return ret;
 }
 
+/*
+ * The kernel side counts an enforcing mapping of a listed and allowed root
+ * as a program image whoever made it, so it learns the roots before any
+ * is mapped.
+ */
+static int record_program_roots(const struct image_list *list)
+{
+	struct program_root roots[IMAGE_PROGRAMS_MAX] = {};
+	size_t i, n = 0;
+	__u64 allow;
+
+	for (i = 0; i < list->n; i++) {
+		allow = program_allowed(list->images[i].name);
+		if (!allow)
+			continue;
+		memcpy(roots[n].root, list->images[i].root_hash, 32);
+		roots[n++].allow = allow;
+	}
+	return program_roots_set(roots, n);
+}
+
 int image_boot_programs(void)
 {
 	struct image_list list;
@@ -1214,6 +1235,12 @@ int image_boot_programs(void)
 	ret = image_config_list(image_config_root_fd(), &list);
 	if (ret)
 		return ret;
+	ret = record_program_roots(&list);
+	if (ret) {
+		pr_err("image: cannot record the roots of the program images: %s",
+		       strerror(-ret));
+		return ret;
+	}
 	for (i = 0; i < list.n; i++) {
 		allow = program_allowed(list.images[i].name);
 		if (!allow)

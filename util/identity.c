@@ -21,6 +21,7 @@
 #include <shirudo/misc.h>
 
 #include "identity.h"
+#include "image_list.h"
 #include "integrity.h"
 #include "io.h"
 #include "paths.h"
@@ -61,6 +62,11 @@ const struct guard_map shirudo_guard_maps[GUARD_MAP_COUNT] = {
 		"shirudo_roots", BPFFS_DIR "/config_roots",
 		BPF_MAP_TYPE_TASK_STORAGE, sizeof(__u32),
 		sizeof(struct expected_root), 0, BPF_F_NO_PREALLOC,
+	},
+	[GUARD_IMAGES] = {
+		"shirudo_images", BPFFS_DIR "/images",
+		BPF_MAP_TYPE_HASH, 32, sizeof(__u64),
+		IMAGE_PROGRAMS_MAX, BPF_F_RDONLY_PROG,
 	},
 	[GUARD_TAMPER] = {
 		"shirudo_tamper", TAMPER_PIN,

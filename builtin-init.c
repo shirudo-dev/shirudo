@@ -661,8 +661,12 @@ static int freeze_task_maps(struct bpf_object *obj)
 			ret = -errno;
 			break;
 		}
-		/* Expected roots change for each mapping. */
-		if ((i != GUARD_ROOTS && bpf_map_freeze(fd)) ||
+		/*
+		 * Expected roots change for each mapping, and the listed
+		 * program roots with the config.
+		 */
+		if ((i != GUARD_ROOTS && i != GUARD_IMAGES &&
+		     bpf_map_freeze(fd)) ||
 		    bpf_obj_pin(fd, expected->pin)) {
 			ret = -errno;
 			break;
@@ -896,6 +900,7 @@ static const enum guard_map_index map_release_order[] = {
 	GUARD_SOCKET_POLICY,
 	GUARD_DEVICES,
 	GUARD_ROOTS,
+	GUARD_IMAGES,
 };
 
 static void release_link_group(struct bpf_link **links, size_t count,

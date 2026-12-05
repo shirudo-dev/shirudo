@@ -6,6 +6,7 @@
 
 #include <shirudo/misc.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define SEAL_HOOK_COUNT 29
@@ -56,6 +57,19 @@ int config_root_begin(const __u8 root[32],
 int program_root_begin(const __u8 root[32], __u64 allow,
 		       struct config_root_guard *guard);
 int config_root_end(struct config_root_guard *guard);
+
+/* A root the config lists as a program image, with what its name is allowed. */
+struct program_root {
+	__u8 root[32];
+	__u64 allow;
+};
+
+/*
+ * Make the n roots, at most IMAGE_PROGRAMS_MAX, the ones whose enforcing
+ * mapping counts as a program image whoever made it, in place of the
+ * roots recorded before.
+ */
+int program_roots_set(const struct program_root *roots, size_t n);
 int image_guards_ready(void);
 
 #endif /* SHIRUDO_IMAGE_GUARDS_H */

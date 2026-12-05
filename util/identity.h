@@ -47,6 +47,8 @@ struct identity {
 #define DEVICE_RUNTIME	1
 #define DEVICE_CONFIG	2
 #define DEVICE_PROGRAM	3
+/* A program image under a listed root that another task mapped. */
+#define DEVICE_LISTED	4
 
 struct device_authority {
 	__u32	dev;
@@ -103,6 +105,7 @@ enum guard_map_index {
 	GUARD_TASKS,
 	GUARD_DEVICES,
 	GUARD_ROOTS,
+	GUARD_IMAGES,
 	GUARD_TAMPER,
 	GUARD_POLICY,
 	GUARD_SOCKET_POLICY,

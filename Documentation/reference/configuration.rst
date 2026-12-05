@@ -126,6 +126,9 @@ Bootstrap keys
      - What the labelled programs of the program image ``<name>`` may
        hold at most, see :doc:`/internals/config-images`. One line for
        each image, at most 16. ``device-mapper`` is the one permission.
+       It holds on the mapping ``init`` makes of the root the config
+       lists for the name and on every other mapping that enforces that
+       root.
 
 The runtime bootstrap's ``config.*`` values are the ones in effect: the
 root file system's run of ``init`` and every later command read only the

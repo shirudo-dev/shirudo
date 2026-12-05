@@ -19,7 +19,9 @@
 #include "image-fault.h"
 #include "util/config_image.h"
 #include "util/dm_verity.h"
+#include "util/hex.h"
 #include "util/identity.h"
+#include "util/image_list.h"
 #include "util/io.h"
 #include "util/paths.h"
 
@@ -217,10 +219,72 @@ static int archive_truncate(const char *name)
 	return 0;
 }
 
+/* Which mappings the kernel side counts as what, for a test to compare. */
+static int device_records(void)
+{
+	struct device_authority entry;
+	void *cursor = NULL;
+	__u64 key, next;
+	char root[65];
+	int map;
+
+	map = bpf_obj_get(BPFFS_DIR "/devices");
+	if (map < 0) {
+		fprintf(stderr, "device records: %s\n", strerror(errno));
+		return 1;
+	}
+	while (!bpf_map_get_next_key(map, cursor, &next)) {
+		if (!bpf_map_lookup_elem(map, &next, &entry)) {
+			hex_encode(entry.root, sizeof(entry.root), root);
+			printf("kind=%u allow=%llu root=%s\n", entry.kind,
+			       (__u64)entry.allow, root);
+		}
+		key = next;
+		cursor = &key;
+	}
+	close(map);
+	return 0;
+}
+
+/*
+ * Record the roots given, each followed by its permission mask, in place
+ * of the ones init recorded from the booted config's list.
+ */
+static int program_roots(int n, const char **roots)
+{
+	struct program_root listed[IMAGE_PROGRAMS_MAX] = {};
+	const char *digit;
+	__u64 allow;
+	int i, ret;
+
+	if (n % 2 || n / 2 > IMAGE_PROGRAMS_MAX)
+		return 2;
+	n /= 2;
+	for (i = 0; i < n; i++) {
+		digit = roots[2 * i + 1];
+		if (hex_decode(roots[2 * i], listed[i].root, 32) || !*digit)
+			return 2;
+		for (allow = 0; *digit; digit++) {
+			if (*digit < '0' || *digit > '9')
+				return 2;
+			allow = allow * 10 + (*digit - '0');
+		}
+		listed[i].allow = allow;
+	}
+	ret = program_roots_set(listed, n);
+	if (ret)
+		fprintf(stderr, "program roots: %s\n", strerror(-ret));
+	return ret ? 1 : 0;
+}
+
 int __wrap_main(int argc, const char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "config-root"))
 		return config_root_test(argv[2], argv[3]);
+	if (argc == 2 && !strcmp(argv[1], "device-records"))
+		return device_records();
+	if (argc >= 2 && !strcmp(argv[1], "program-roots"))
+		return program_roots(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "archive-truncate"))
 		return archive_truncate(argv[2]);
 	if (argc != 4 || strcmp(argv[1], "image") ||
@@ -228,7 +292,10 @@ int __wrap_main(int argc, const char **argv)
 		fprintf(stderr, "usage: shirudo-image-fault "
 			"image update <prefix>\n"
 			"       shirudo-image-fault "
-			"archive-truncate <upatch>\n");
+			"archive-truncate <upatch>\n"
+			"       shirudo-image-fault device-records\n"
+			"       shirudo-image-fault "
+			"program-roots [<root> <mask>]...\n");
 		return 2;
 	}
 	return __real_main(argc, argv);

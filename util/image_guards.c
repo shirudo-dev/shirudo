@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -236,6 +237,60 @@ int config_root_end(struct config_root_guard *guard)
 	close(guard->map_fd);
 	guard->map_fd = -1;
 	guard->task_fd = -1;
+	return ret;
+}
+
+static bool program_root_listed(const struct program_root *roots, size_t n,
+				const __u8 root[32])
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (!memcmp(roots[i].root, root, 32))
+			return true;
+	return false;
+}
+
+/* A root that left the list must stop counting, so it leaves the map. */
+static int program_roots_drop_others(int fd, const struct program_root *roots,
+				     size_t n)
+{
+	__u8 root[32], next[32];
+	bool last;
+
+	if (bpf_map_get_next_key(fd, NULL, root))
+		return errno == ENOENT ? 0 : -errno;
+	do {
+		last = bpf_map_get_next_key(fd, root, next);
+		if (last && errno != ENOENT)
+			return -errno;
+		if (!program_root_listed(roots, n, root) &&
+		    bpf_map_delete_elem(fd, root))
+			return -errno;
+		memcpy(root, next, sizeof(root));
+	} while (!last);
+	return 0;
+}
+
+int program_roots_set(const struct program_root *roots, size_t n)
+{
+	const struct guard_map *map = &shirudo_guard_maps[GUARD_IMAGES];
+	int fd, ret;
+	size_t i;
+
+	if (n > map->max_entries)
+		return -E2BIG;
+	fd = bpf_obj_get(map->pin);
+	if (fd < 0)
+		return -errno;
+	ret = guard_map_check(fd, map, NULL);
+	if (!ret)
+		ret = program_roots_drop_others(fd, roots, n);
+	for (i = 0; !ret && i < n; i++)
+		if (bpf_map_update_elem(fd, roots[i].root, &roots[i].allow,
+					BPF_ANY))
+			ret = -errno;
+	close(fd);
 	return ret;
 }
 

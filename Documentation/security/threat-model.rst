@@ -350,8 +350,10 @@ Assets
      - Frozen against userspace writes; socket creation snapshots task
        bits and accepted sockets inherit the listener's value.
    * - Device records and expected roots
-     - ``shirudo_devices`` (frozen) and ``shirudo_roots`` (not frozen,
-       written by authorized tasks for their own config mapping)
+     - ``shirudo_devices`` (frozen), ``shirudo_roots`` (not frozen,
+       written by authorized tasks for their own config mapping) and
+       ``shirudo_images`` (not frozen, written by ``init`` with the
+       roots the booted config lists)
      - The descriptor checks (T13); ``lsm.s/bdev_setintegrity`` (T11).
    * - Tamper counters
      - ``shirudo_tamper``, pinned as ``tamper``
@@ -1486,6 +1488,20 @@ permissions before it creates the mapping. A labelled file directly on
 such a device gets the permissions that its label and the device record
 both name, and no authority.
 
+A listed root counts beyond the mapping ``init`` makes. ``init`` records
+each listed root whose name has an allow line in ``shirudo_images``, and
+the hook records every other mapping of such a root as a program image
+too, whoever made it, so that a program keeps its permissions on an
+image the system's own tools map. The root alone does not say that the
+device serves the image: a table with ``ignore_corruption`` hands a
+corrupted block to the reader, and one with ``check_at_most_once`` lets
+through a block that changed after its first read. The hook therefore
+reads the table the kernel is about to resume and records the device
+only when it is one verity target that refuses a corrupted block on
+every read; a table it cannot read gives no record. The mount hooks do
+not guard such a mapping. It is its maker's to unmount and remove, and
+the record goes with the device.
+
 ``lsm/file_ioctl`` and ``lsm/file_ioctl_compat`` refuse every
 device-mapper control ioctl other than the read-only ones to tasks
 without authority or the ``device-mapper`` permission, through old and
@@ -2108,8 +2124,10 @@ R25 A permission is as wide as its guard
    whoever holds a config key, and any config ever signed can be
    activated again, so an older program image comes back with an older
    config. Detection: the config PCR and the config log name the active
-   config, whose list names each program image by its root. Mitigation:
-   label only programs that are trusted this far.
+   config, whose list names each program image by its root. A listed
+   root counts on every enforcing mapping of it, so a task that may map
+   devices decides where the image appears, not what its programs hold.
+   Mitigation: label only programs that are trusted this far.
 
 Threats to resolve
 ------------------

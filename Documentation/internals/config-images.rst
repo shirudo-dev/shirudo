@@ -263,6 +263,35 @@ a program image with those permissions. A listed image without an allow
 line is not mapped. A listed and allowed image that cannot be mapped
 fails ``init`` and leaves no activation pending.
 
+Before it maps them, ``init`` records the root of each listed image
+whose name has an allow line, with the permissions the line allows, in
+``shirudo_images``. A dm-verity mapping of such a root is a program
+image whoever makes it: a storage service that maps the layers it
+serves, or the tools of the distribution that map one of its images. A
+labelled program on that mapping holds what the allow line and its
+label both name, as on the mapping ``init`` makes. The mapping itself
+stays its maker's to mount, unmount and remove, and its record goes
+with the device.
+
+Such a mapping counts only while it enforces the root. dm-verity
+reports the root of a table that says ``ignore_corruption``, which logs
+a corrupted block and hands it to the reader all the same, and of one
+that says ``check_at_most_once``, which lets a block through that
+changed after its first read. ``lsm.s/bdev_setintegrity`` therefore
+reads the table the kernel is about to resume, and records the device
+only when that table is one ``verity`` target which answers a
+corrupted block with an error, a restart or a panic and checks every
+read. It does not look at what an I/O error does (``restart_on_error``,
+``panic_on_error``): an error, a restart and a panic all keep a block
+the device could not read from the reader. A table it cannot read that
+from gets no record.
+
+Only a task that may issue the device-mapper control commands can make
+a mapping at all: one with runtime authority, or a labelled program
+that holds ``device-mapper``. The hook sees a mapping when the device
+resumes, so one made before ``init`` attached its guards has no record
+until it is suspended and resumed.
+
 A config signature thereby decides which image runs under a name the
 runtime image allows something. It gives no runtime authority, and no
 permission the runtime image does not allow.
@@ -446,7 +475,9 @@ What can change without a reboot
    * - The program images
      - Not live. They are mapped at boot alone: ``image update`` refuses
        a config whose image list differs from the active one, with
-       ``EBUSY``, and ``image stage`` selects it for the next boot.
+       ``EBUSY``, and ``image stage`` selects it for the next boot. The
+       roots that count on another task's mapping are those of the
+       booted list for the same reason.
    * - What a program image is allowed
      - Not live. The allow lines are on the runtime image.
    * - Adding a BPF certificate

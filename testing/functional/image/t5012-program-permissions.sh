@@ -6,9 +6,10 @@
 # its label and the runtime image's allow line both name, and nothing else
 # on the target does. It runs in a VM of its own that the image family
 # boots with a config that lists two program images, of which the runtime
-# image allows one something. The VM boots twice: the first boot adds a
-# third image and stages a config that lists it, and the second finds it
-# mapped.
+# image allows one something. A listed and allowed root counts on a
+# mapping another task made as well, while that mapping is an enforcing
+# one. The VM boots twice: the first boot adds a third image and stages a
+# config that lists it, and the second finds it mapped.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -17,8 +18,10 @@ cd "$(dirname "$0")/../.."
 	test_skip_all "run with make -C testing functional/image (a VM whose boot config lists program images)"
 P=/run/shirudo/images/probe/usr/bin
 I=/var/lib/shirudo/images
+F=/run/shirudo/runtime/usr/bin/shirudo-image-fault
+T=/tmp/shirudo-permission-probe.table
 W=$(mktemp -d) || exit 1
-trap 'rm -rf "$W"' EXIT
+trap 'umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T"' EXIT
 
 # The pid a probe told on its first line of $1, once it is there.
 probe_pid()
@@ -29,6 +32,69 @@ probe_pid()
 		sleep 0.1
 	done
 	return 1
+}
+
+# Whether a probe said the line $1 in $2; what it said instead is shown.
+said()
+{
+	grep -qx "$1" "$2" || {
+		cat "$2" >&2
+		return 1
+	}
+}
+
+# Map the image of prefix $1 as a task other than the runtime does, with
+# the verity arguments $2 after its table, and mount it at $W/mnt. The
+# labelled probe makes the mapping from the table in $T: it holds the
+# device-mapper permission, which veritysetup has not.
+map_as_another_task()
+{
+	data=$(losetup --read-only --find --show "$1.img") &&
+	hash=$(losetup --read-only --find --show "$1.verity") &&
+	python3 - "$1" "$data" "$hash" "$2" >"$T" <<"PYTABLE" &&
+import os, struct, sys
+
+prefix, data, tree, arguments = sys.argv[1:]
+with open(prefix + ".verity", "rb") as f:
+    superblock = f.read(512)
+assert superblock[:8] == b"verity\0\0", superblock[:8]
+hash_type, = struct.unpack_from("<I", superblock, 12)
+algorithm = superblock[32:64].rstrip(b"\0").decode()
+data_block, hash_block, blocks = struct.unpack_from("<IIQ", superblock, 64)
+salt_size, = struct.unpack_from("<H", superblock, 80)
+salt = superblock[88:88 + salt_size].hex() or "-"
+with open(prefix + ".roothash") as f:
+    root = f.read().strip()
+
+def device(path):
+    number = os.stat(path).st_rdev
+    return "%d:%d" % (os.major(number), os.minor(number))
+
+print("%d %d %s %s %d %d %d 1 %s %s %s%s" % (
+    blocks * data_block // 512, hash_type, device(data), device(tree),
+    data_block, hash_block, blocks, algorithm, root, salt, arguments))
+PYTABLE
+	"$P/probe" verity-map >"$W/map" &&
+	said "map=0" "$W/map" &&
+	mkdir -p "$W/mnt" &&
+	mount -o ro,nosuid,nodev \
+		"/dev/dm-$(sed -n "s/^minor=//p" "$W/map")" "$W/mnt"
+}
+
+unmap()
+{
+	umount "$W/mnt" &&
+	"$P/probe" verity-unmap >"$W/unmap" &&
+	said "unmap=0" "$W/unmap" &&
+	losetup --detach "$data" "$hash"
+}
+
+# What the labelled program of the image mounted at $W/mnt gets from the
+# device-mapper guard: 0, or the errno of the refusal.
+mapped_probe()
+{
+	"$W/mnt/usr/bin/probe" dm >"$W/out" &&
+	said "dm=$1" "$W/out"
 }
 
 if [ "${SHIRUDO_TEST_BOOT:-1}" = 2 ]; then
@@ -131,6 +197,54 @@ if pid == 0:
 _, status = os.waitpid(pid, 0)
 assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 13, status
 PYTEST
+'
+
+test_expect_success 'a listed root that another task maps is a program image while it is mapped' '
+	root=$(cat "$I/program-probe.roothash") &&
+	map_as_another_task "$I/program-probe" "" &&
+	mapped_probe 0 &&
+	"$W/mnt/usr/bin/plain" dm >"$W/out" &&
+	grep -qx "dm=1" "$W/out" &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=3 allow=1 root=$root" "$W/records" &&
+	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	unmap &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=3 allow=1 root=$root" "$W/records" &&
+	! grep -q "^kind=4 " "$W/records"
+'
+
+test_expect_success 'a listed root counts only on a mapping that refuses every corrupted block' '
+	map_as_another_task "$I/program-probe" " 1 restart_on_corruption" &&
+	mapped_probe 0 &&
+	unmap &&
+	map_as_another_task "$I/program-probe" " 1 ignore_corruption" &&
+	mapped_probe 1 &&
+	unmap &&
+	map_as_another_task "$I/program-probe" " 1 check_at_most_once" &&
+	mapped_probe 1 &&
+	unmap
+'
+
+test_expect_success 'a root the config does not list, or lists with no allow line, gives nothing' '
+	map_as_another_task "$I/program-added" "" &&
+	mapped_probe 1 &&
+	unmap &&
+	map_as_another_task "$I/program-unallowed" "" &&
+	mapped_probe 1 &&
+	unmap
+'
+
+test_expect_success 'a root that left the recorded list counts no more, and again once it is back' '
+	root=$(cat "$I/program-probe.roothash") &&
+	"$F" program-roots &&
+	map_as_another_task "$I/program-probe" "" &&
+	mapped_probe 1 &&
+	unmap &&
+	"$F" program-roots "$root" 1 &&
+	map_as_another_task "$I/program-probe" "" &&
+	mapped_probe 0 &&
+	unmap
 '
 
 test_expect_success 'a live update keeps the image list and another list waits for the next boot' '
