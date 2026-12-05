@@ -2001,7 +2001,9 @@ R17 Telemetry has no proof of origin
    the tenant holds: it separates tenants, not nodes, and within a
    tenant only the quote ties a record to its key. ``loose`` takes
    records with no token and files a key that has not enrolled under the
-   tenant of any token it holds; it is for test backends.
+   tenant of any token it holds; it is for test backends. Check 7 holds a
+   node only against the nodes of its own tenant, so the records of one
+   tenant's nodes do not make another tenant's node an outlier.
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
