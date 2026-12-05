@@ -2009,7 +2009,11 @@ R17 Telemetry has no proof of origin
    under the same ``tree_id`` moves neither. An image's SBOM is stored
    for one tenant, and ``node_vulns`` reads a node's packages only from
    its own tenant's SBOMs, so another tenant's SBOM under the same image
-   key says nothing of the node.
+   key says nothing of the node. A reader for one tenant, a user with the
+   role ``shirudo_tenant_reader``, gets from the row policies only the
+   rows of the tenant its query names in ``SQL_tenant``, so a query that
+   leaves out its ``WHERE tenant`` returns no other tenant's rows; the
+   policies trust the reader to name its caller's tenant.
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose

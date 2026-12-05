@@ -1490,7 +1490,10 @@ trust from ``untrusted`` to ``enrolled``, each status check and the
 history it reads, peers kept within a tenant (``test/status-peers``),
 a node held only against its own tenant's tree (``test/status-head``),
 ``node_vulns`` and its inputs, an image's SBOM read only by the nodes
-of its tenant (``test/vulns-cases``), the
+of its tenant (``test/vulns-cases``), the row policies of a reader for
+one tenant, its tables and the queries of :src:`tools/xtop/sql/` read
+without a ``WHERE tenant`` as two tenants, and what they refuse
+(``test/row-policies``), the
 retention script and the views that keep boot baselines, the tree
 ingest job on a single publication, for no tenant and for two tenants
 under one ``tree_id``, and on a walk over sealed segments,
