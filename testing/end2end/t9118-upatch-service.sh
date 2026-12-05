@@ -402,9 +402,11 @@ test_expect_success 'the backend holds each change with who made it, and loads t
 		WHERE tenant = '\''acme'\'' AND removed = 0 ORDER BY tree_id FORMAT TSV" |
 		tr "\t\n" " ;")" = "qa-enforce $ENFORCE ci;qa-observe $OBSERVE ci;" &&
 	TREE=$ENFORCE &&
+	TREE_TENANT=acme &&
 	tree_ingest &&
 	test "$(ch "SELECT seq, op, id FROM shirudo.tree_ops FINAL
-		WHERE tree_id = '\''qa-enforce'\'' ORDER BY seq FORMAT TSV" |
+		WHERE tenant = '\''acme'\'' AND tree_id = '\''qa-enforce'\''
+		ORDER BY seq FORMAT TSV" |
 		tr "\t\n" " ;")" = "1 add xfs-fix;2 delete xfs-fix;"
 '
 
