@@ -101,6 +101,38 @@ static int directive_compare_desc(const void *left, const void *right)
 	return strcmp(b->path, a->path);
 }
 
+static bool directive_is_klp(int fd)
+{
+	struct upatch u;
+	bool klp;
+
+	klp = !upatch_open_fd(fd, &u) && u.hdr.type == UPATCH_TYPE_KLP;
+	if (klp)
+		upatch_close(&u);
+	return klp;
+}
+
+/*
+ * The directives of klp upatches last, each kind in the order given: a
+ * BPF upatch that attaches in a livepatch's module holds it until its
+ * own directive runs. What cannot be read is left to the unload.
+ */
+static void klp_directives_last(struct package_directive *unloads,
+				size_t count)
+{
+	struct package_directive other;
+	size_t i, k = 0;
+
+	for (i = 0; i < count; i++) {
+		if (directive_is_klp(unloads[i].fd))
+			continue;
+		other = unloads[i];
+		memmove(unloads + k + 1, unloads + k,
+			(i - k) * sizeof(*unloads));
+		unloads[k++] = other;
+	}
+}
+
 /* A package ships each load member with the directive that undoes it. */
 static int check_load_directive(int dir, const char *name)
 {
@@ -186,6 +218,7 @@ static int unload_version(int version, const char *path)
 	closedir(dir);
 	if (!ret) {
 		qsort(unloads, count, sizeof(*unloads), directive_compare_desc);
+		klp_directives_last(unloads, count);
 		for (i = 0; i < count; i++) {
 			if (upatch_remove_fd(unloads[i].path, unloads[i].fd)) {
 				pr_err("bpm uninstall: unload %s failed", unloads[i].path);

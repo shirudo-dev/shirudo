@@ -244,4 +244,60 @@ test_expect_success 'livepatch modules take no --sysroot or --uprobe-file' '
 		$KEYS $KLP_KEYS >/dev/null 2>&1; test $? -eq 2)
 '
 
+command -v tar >/dev/null 2>&1 || test_done
+REPO=$(cd .. && pwd)
+mkdir -p "$WORK/pkg" "$WORK/keys"
+cp "$WORK/fix-a.ko" "$WORK/fix-b.ko" "$WORK/a.notes" "$WORK/b.notes" \
+	"$WORK/pkg/"
+cp "$WORK/op.pem" "$WORK/keys/signing_key.pem"
+cp "$WORK/op.der" "$WORK/keys/cert.der"
+cat >"$WORK/pkg/Beefile" <<-TOML
+	[package]
+	name = "livepatch-fix"
+
+	[[upatches]]
+	type = "klp"
+	source = "fix-a.ko"
+	kernel = "a.notes"
+
+	[[upatches.build]]
+	module = "fix-b.ko"
+	kernel = "b.notes"
+TOML
+
+bpm_build() {
+	( cd "$WORK" && SHIRUDO_BUILD="$SHB" "$REPO/shirudo" bpm build pkg \
+		--keys-dir "$WORK/keys" "$@" ) >"$WORK/bpm.out" 2>&1
+}
+
+test_expect_success 'bpm build packages a klp upatch of two builds and its unload' '
+	bpm_build --version 1.0.0 $KLP_KEYS &&
+	tar -xOf "$WORK/livepatch-fix-1.0.0.bee" \
+		livepatch-fix-1.0.0/upatches/fix-a.upatch >"$WORK/pkg.upatch" &&
+	tar -xOf "$WORK/livepatch-fix-1.0.0.bee" \
+		livepatch-fix-1.0.0/upatches/fix-a.unload.upatch \
+		>"$WORK/pkg.unload.upatch" &&
+	info "$WORK/pkg.upatch" >"$WORK/pkg.json" &&
+	python3 -I - "$WORK/pkg.json" <<-PY &&
+	import json, sys
+	d = json.load(open(sys.argv[1]))
+	assert d["payload_type"] == "klp" and d["name"] == "fix-a", d
+	assert [b["build_id"] for b in d["klp"]["builds"]] == \
+	    ["11" * 20, "22" * 20], d
+	PY
+	info "$WORK/pkg.unload.upatch" | grep -q "\"payload_type\":\"klp\""
+'
+
+test_expect_success 'a klp member needs the klp key' '
+	! bpm_build --version 1.0.1 &&
+	grep -q "takes --klp-key and --klp-cert" "$WORK/bpm.out" &&
+	test ! -e "$WORK/livepatch-fix-1.0.1.bee"
+'
+
+test_expect_success 'a klp member without its kernel is refused' '
+	sed -i "/^kernel = \"a.notes\"/d" "$WORK/pkg/Beefile" &&
+	! bpm_build --version 1.0.2 $KLP_KEYS &&
+	test ! -e "$WORK/livepatch-fix-1.0.2.bee"
+'
+
 test_done

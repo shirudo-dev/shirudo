@@ -22,6 +22,8 @@
 #define BPM_BUILD_MAX_RODATA 16
 #define BPM_BUILD_MAX_COMMAND_ARGS 16
 #define BPM_BUILD_MAX_POLICIES 64
+/* The builds of a klp upatch beyond the one its source and kernel give. */
+#define BPM_BUILD_MAX_KLP_BUILDS (UPATCH_KLP_BUILDS_MAX - 1)
 #define BPM_BUILD_MAX_FIXES 16
 #define BPM_FIX_ID_CHARS \
 	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
@@ -72,10 +74,20 @@ struct bpm_build_tree {
 	struct tree_selector *selector;
 };
 
+/* A [[upatches.build]]: the livepatch module of a klp upatch for a kernel. */
+struct bpm_build_klp {
+	char module[PATH_MAX];
+	char kernel[PATH_MAX];
+};
+
 struct bpm_build_upatch {
 	char source[PATH_MAX];
 	char type[16];
 	char attach_module[UPATCH_MODULE_NAME_MAX + 1];
+	/* For a klp upatch, the vmlinux or notes of the kernel source is for. */
+	char kernel[PATH_MAX];
+	struct bpm_build_klp *klp;
+	size_t n_klp;
 	char load_target[PATH_MAX];
 	char unload_target[PATH_MAX];
 	char load_path[PATH_MAX];
@@ -99,6 +111,9 @@ struct bpm_build_spec {
 	size_t n_files;
 	struct bpm_build_upatch upatches[BPM_BUILD_MAX_ENTRIES];
 	size_t n_upatches;
+	/* The key and certificate that sign livepatch modules, or NULL. */
+	const char *klp_key;
+	const char *klp_cert;
 };
 
 /*
@@ -158,7 +173,7 @@ int build_check_keys(const char *pkey, const char *cert);
 int build_download_package(const char *cmd, const char *reference,
 			   const char *want, char *path);
 
-/* The file name of source less .bpf.c, .bpf.o or .o. 0 or -E2BIG. */
+/* The file name of source less .bpf.c, .bpf.o, .o, .jar or .ko. 0 or -E2BIG. */
 int build_upatch_name(const char *source, char *out, size_t cap);
 
 int build_keys_vouch(int argc, const char **argv);

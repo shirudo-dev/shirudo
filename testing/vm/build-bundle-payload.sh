@@ -750,6 +750,7 @@ PY
 	"$builder" --unload shirudo-test-klp-a-observer --payload-sha256 "$payload" \
 		-o "$out-a-observer.unload.upatch" \
 		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der" >/dev/null
+	build_klp_package_fixture "$dir" "$klp_key" "$klp_cert"
 	for m in a b other; do
 		payload="$("$REPO_ROOT/shirudo" upatch info "$out-$m.upatch" --json |
 			python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
@@ -758,6 +759,45 @@ PY
 			--key "$trusted/signing_key.pem" \
 			--cert "$trusted/cert.der" >/dev/null
 	done
+}
+
+# A package of a's livepatch and the BPF upatch that watches it in its
+# module, whose name sorts first: bpm install loads the livepatch first
+# and uninstall unloads it last.
+build_klp_package_fixture()
+{
+	local dir="$1" klp_key="$2" klp_cert="$3"
+	local source_dir="$FIXTURE_WORK/klp-package"
+
+	mkdir -p "$source_dir"
+	cp "$dir/shirudo-klp-test-a.ko" "$dir/kernel.notes" "$source_dir/"
+	cp "$REPO_ROOT/testing/fixtures/klp-observer.bpf.c" \
+		"$source_dir/klp-a-observer.bpf.c"
+	ln -sfn "$REPO_ROOT/vendor" "$source_dir/vendor"
+	ln -sfn "$REPO_ROOT/bpf" "$source_dir/bpf"
+	cat >"$source_dir/Beefile" <<'EOF'
+[package]
+name = "shirudo-test-klp-package"
+
+[[upatches]]
+type = "klp"
+source = "shirudo-klp-test-a.ko"
+kernel = "kernel.notes"
+
+[[upatches]]
+source = "klp-a-observer.bpf.c"
+attach_module = "shirudo_klp_test_a"
+EOF
+	(
+		cd "$FIXTURE_WORK"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$source_dir" \
+			--version 1.0.0 --keys-dir "$FIXTURE_WORK/trusted" \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--klp-key "$klp_key" --klp-cert "$klp_cert" >/dev/null
+	)
+	cp "$FIXTURE_WORK/shirudo-test-klp-package-1.0.0.bee" \
+		"$TMP_DIR/fixtures/"
 }
 
 build_obs_fixture()

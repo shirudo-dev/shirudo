@@ -115,7 +115,12 @@ livepatch's module:
                  --attach-module livepatch_cve_fix
 
 The module name is the one ``/sys/module`` gives the livepatch, with
-``_`` for a ``-`` of its file name. The target kernel needs
+``_`` for a ``-`` of its file name. Ship the two as one package: a
+Beefile with a ``type = "klp"`` upatch and the observer, whose
+``attach_module`` names the livepatch module
+(:doc:`/reference/formats/beefile`). ``bpm install`` loads the klp
+upatch first and ``bpm uninstall`` unloads it last, whatever their
+names. The target kernel needs
 ``CONFIG_DEBUG_INFO_BTF_MODULES``, and loads the observer only after the
 klp upatch, while the livepatch's module is loaded
 (:doc:`attach-kinds`). Unload the observer first: while it is loaded the

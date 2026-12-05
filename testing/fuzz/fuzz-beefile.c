@@ -78,6 +78,22 @@ int build_package_java_unload(const char *name,
 	return -ENOSYS;
 }
 
+int build_package_klp_load(const struct klp_input *in, __u32 n,
+			   const char *out_upatch, const char *upatch_name,
+			   const char *pkey_path, const char *cert_path,
+			   const char *klp_key, const char *klp_cert)
+{
+	return -ENOSYS;
+}
+
+int build_package_klp_unload(const char *name,
+			     const __u8 payload_sha256[32],
+			     const char *out_upatch,
+			     const char *pkey_path, const char *cert_path)
+{
+	return -ENOSYS;
+}
+
 int build_package_patch_rodata(const char *input, const char *output,
 			       const char *symbol, const __u8 *value,
 			       size_t value_len, const char *pkey_path,

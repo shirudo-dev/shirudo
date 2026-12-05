@@ -126,7 +126,45 @@ static int member_compare(const void *left, const void *right)
 	return strcmp(a->name, b->name);
 }
 
-/* The members of kind in the directory open as updir, in name order. */
+/* Whether the member name of updir is a klp load or a klp directive. */
+static bool member_is_klp(int updir, const char *name)
+{
+	struct upatch u;
+	bool klp;
+	int fd;
+
+	fd = seal_open_child(updir, name, O_RDONLY | O_NONBLOCK);
+	if (fd < 0)
+		return false;
+	klp = !upatch_open_fd(fd, &u) && u.hdr.type == UPATCH_TYPE_KLP;
+	if (klp)
+		upatch_close(&u);
+	close(fd);
+	return klp;
+}
+
+/*
+ * The klp members first, each kind in name order: a package loads its
+ * livepatch before a BPF upatch that attaches in its module, and, as the
+ * directives run in reverse, unloads it after. What cannot be read is
+ * left to the load or unload to report.
+ */
+static void klp_members_first(int updir, struct member *names, int count)
+{
+	struct member klp;
+	int i, k = 0;
+
+	for (i = 0; i < count; i++) {
+		if (!member_is_klp(updir, names[i].name))
+			continue;
+		klp = names[i];
+		memmove(names + k + 1, names + k,
+			(size_t)(i - k) * sizeof(*names));
+		names[k++] = klp;
+	}
+}
+
+/* The members of kind in the directory open as updir, klp first, in name order. */
 static int list_members(int updir, enum bpm_upatch_member kind,
 			struct member *names, int *count)
 {
@@ -174,6 +212,7 @@ static int list_members(int updir, enum bpm_upatch_member kind,
 	if (ret)
 		return ret;
 	qsort(names, (size_t)n, sizeof(names[0]), member_compare);
+	klp_members_first(updir, names, n);
 	*count = n;
 	return 0;
 }

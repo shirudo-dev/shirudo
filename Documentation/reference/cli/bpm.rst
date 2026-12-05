@@ -46,6 +46,7 @@ Usage
                      [--keys-dir <dir>] [--vmlinux <vmlinux-h>]
                      [--rodata-input <name>=<path>]...
                      [--sysroot <dir>] [--uprobe-file <path>=<file>]...
+                     [--klp-key <key> --klp-cert <certificate>]
    shirudo bpm install <source>/<name>[@<version>]
    shirudo bpm install oci://<registry>/<repository>:<tag>
    shirudo bpm upgrade
@@ -536,6 +537,10 @@ build
   reads, and writes no package then.
 - ``--version`` is a SemVer 2.0.0 version, such as ``1.2.0`` or
   ``1.2.0-rc.1``.
+- ``--klp-key`` and ``--klp-cert``, which go together, sign the
+  livepatch modules of the Beefile's klp upatches for the kernel's
+  module loader, as for :doc:`build`. A Beefile with a klp upatch needs
+  them.
 - Every upatch is compiled in the Beefile's directory and signed.
 - The output is ``<name>-<version>.bee`` in the current directory, and
   ``build`` prints its path.
@@ -567,8 +572,10 @@ For each package ``install`` and ``upgrade``:
    ``/var/lib/shirudo/bpm/packages/<name>/<version>``.
 #. Require the package's ``cert.der`` to hold the same public key as
    ``/var/lib/shirudo/keys/cert.der``.
-#. Load each ``upatches/*.upatch`` in name order, as ``upatch load
-   --no-precheck`` does, each load measured.
+#. Load each ``upatches/*.upatch``, the klp upatches first and each kind
+   in name order, as ``upatch load --no-precheck`` does, each load
+   measured. A BPF upatch that attaches in a livepatch's module so finds
+   it loaded.
 #. Record the package in ``/var/lib/shirudo/bpm/state.json``.
 
 Both open the package's directory and ``/var/lib/shirudo/bpm/staging``
@@ -604,7 +611,7 @@ run, so a new version in a registered index reaches every target that
 runs the timer.
 
 ``uninstall <name>`` applies the package's shipped unload directives in
-reverse name order. BPM opens the directives from the installed version
+reverse name order, the directives of klp upatches last. BPM opens the directives from the installed version
 and reads each from the descriptor it checked. A load member without its
 directive stops uninstall. Cleanup removes load members before their
 directives, so an interrupted uninstall can finish on a retry. Successful

@@ -284,7 +284,10 @@ signed config image.
        is no livepatch or signed already, modules of two names or for
        one kernel, a kernel without a build ID, a module name sysfs
        would not take, a module whose ``struct module`` names it
-       otherwise and a build without the klp key are refused
+       otherwise and a build without the klp key are refused; ``bpm
+       build`` packages a ``klp`` upatch of two builds and its unload
+       directive, and refuses one without ``--klp-key`` or its
+       ``kernel``
    * - ``t3016-module-tracing-metadata``
      - ``--attach-module`` signs each ``fentry`` and ``fexit`` program,
        sleepable or not, in the module it names; a module no such
@@ -1006,6 +1009,13 @@ signed config image.
        install refuses: neither the archive nor the version lands in
        what the bind shows, nothing is loaded and no state is written.
        Without a bind it installs again.
+   * - ``t7117-bpm-klp-package``
+     - A package of the test livepatch and a BPF upatch that watches it
+       in its module, the observer's name sorting first: install
+       measures the ``klp_load`` and then the observer's load, the
+       observer sees each read the livepatch answers, and uninstall
+       measures the observer's unload and then the ``klp_unload``.
+       Skipped when the staged kernel carries no ``klp-test`` modules
 
 ``otel`` (8)
 ~~~~~~~~~~~~
