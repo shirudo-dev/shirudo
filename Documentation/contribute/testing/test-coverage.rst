@@ -512,6 +512,9 @@ signed config image.
        ``ignore_corruption`` or ``check_at_most_once``; a root the
        config does not list, or lists without an allow line, gives
        nothing, and neither does a root once it left the recorded list.
+       A mapping of the runtime root that another task makes is
+       recorded as the runtime when it enforces the root and not with
+       ``ignore_corruption`` or ``check_at_most_once``.
        An image the list marks as external is absent from the cache and
        unmapped after ``init``, and a program image once another task
        maps it; listed without the mark, its config is not staged, and

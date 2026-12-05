@@ -49,10 +49,10 @@ said()
 }
 
 # Map the image of prefix $1 as a task other than the runtime does, with
-# the verity arguments $2 after its table, and mount it at $W/mnt. The
-# labelled probe makes the mapping from the table in $T: it holds the
-# device-mapper permission, which veritysetup has not.
-map_as_another_task()
+# the verity arguments $2 after its table. The labelled probe makes the
+# mapping from the table in $T: it holds the device-mapper permission,
+# which veritysetup has not.
+map_device()
 {
 	data=$(losetup --read-only --find --show "$1.img") &&
 	hash=$(losetup --read-only --find --show "$1.verity") &&
@@ -80,7 +80,20 @@ print("%d %d %s %s %d %d %d 1 %s %s %s%s" % (
     data_block, hash_block, blocks, algorithm, root, salt, arguments))
 PYTABLE
 	"$P/probe" verity-map >"$W/map" &&
-	said "map=0" "$W/map" &&
+	said "map=0" "$W/map"
+}
+
+unmap_device()
+{
+	"$P/probe" verity-unmap >"$W/unmap" &&
+	said "unmap=0" "$W/unmap" &&
+	losetup --detach "$data" "$hash"
+}
+
+# The same, mounted at $W/mnt.
+map_as_another_task()
+{
+	map_device "$1" "$2" &&
 	mkdir -p "$W/mnt" &&
 	mount -o ro,nosuid,nodev \
 		"/dev/dm-$(sed -n "s/^minor=//p" "$W/map")" "$W/mnt"
@@ -89,9 +102,14 @@ PYTABLE
 unmap()
 {
 	umount "$W/mnt" &&
-	"$P/probe" verity-unmap >"$W/unmap" &&
-	said "unmap=0" "$W/unmap" &&
-	losetup --detach "$data" "$hash"
+	unmap_device
+}
+
+# How many devices are recorded as the runtime image.
+runtime_records()
+{
+	"$F" device-records |
+		grep -c "^kind=1 allow=0 root=$(cat "$I/runtime.roothash")\$"
 }
 
 # What the labelled program of the image mounted at $W/mnt gets from the
@@ -354,6 +372,20 @@ test_expect_success 'the same image listed without external has to be in the ima
 	grep -q "program image extension is not in the image cache" "$W/err" &&
 	! "$SHIRUDO_BIN" image update "$I/config-programs-required" 2>"$W/err" &&
 	grep -q "program image list differs from the active one" "$W/err"
+'
+
+test_expect_success 'the runtime root that another task maps is the runtime only on a mapping that enforces it' '
+	[ "$(runtime_records)" = 1 ] &&
+	map_device "$I/runtime" " 1 ignore_corruption" &&
+	[ "$(runtime_records)" = 1 ] &&
+	unmap_device &&
+	map_device "$I/runtime" " 1 check_at_most_once" &&
+	[ "$(runtime_records)" = 1 ] &&
+	unmap_device &&
+	map_device "$I/runtime" "" &&
+	[ "$(runtime_records)" = 2 ] &&
+	unmap_device &&
+	[ "$(runtime_records)" = 1 ]
 '
 
 test_expect_success 'a root that left the recorded list counts no more, and again once it is back' '

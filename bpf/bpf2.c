@@ -1725,11 +1725,14 @@ static __always_inline __u32 staged_root(const struct sb_id *id,
 }
 
 /*
- * Runtime roots match the frozen UKI value. Config and program roots must
- * match the current trusted task's one-use expectation, which also carries
- * what a program image is allowed. A root the booted config lists counts
- * as a program image whoever maps it, once the mapping is an enforcing
- * one; unrelated mappings gain no status.
+ * Runtime roots match the frozen UKI value, on a mapping the runtime made
+ * or on an enforcing one: the device-mapper permission maps devices too,
+ * and a table that names the runtime root without enforcing it would hand
+ * its holder runtime authority. Config and program roots must match the
+ * current trusted task's one-use expectation, which also carries what a
+ * program image is allowed. A root the booted config lists counts as a
+ * program image whoever maps it, once the mapping is an enforcing one;
+ * unrelated mappings gain no status.
  */
 SEC("lsm.s/bdev_setintegrity")
 int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
@@ -1769,7 +1772,10 @@ int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
 	diff = 0;
 	for (i = 0; i < sizeof(device.root); i++)
 		diff |= device.root[i] ^ id->runtime_root[i];
-	device.kind = diff ? staged_root(id, &device) : DEVICE_RUNTIME;
+	if (diff)
+		device.kind = staged_root(id, &device);
+	else if (shirudo_task_is_self(id) || verity_enforcing(bdev, root))
+		device.kind = DEVICE_RUNTIME;
 	if (!device.kind) {
 		device.allow = listed_root_allows(bdev, root, &device);
 		if (!device.allow)

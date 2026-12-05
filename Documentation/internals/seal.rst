@@ -143,7 +143,8 @@ calling ``accept()`` has since accumulated other bits.
 The device record that the exec check consults comes from
 ``lsm.s/bdev_setintegrity``: it records a dm-verity device as runtime
 when its root hash equals the runtime root the UKI authenticated, which
-``init`` froze in the identity map. :doc:`config-images` explains the
+``init`` froze in the identity map, and the mapping is a runtime task's
+own or enforces that root. :doc:`config-images` explains the
 images.
 
 Every executable on the runtime image is equally eligible. The image

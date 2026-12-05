@@ -511,7 +511,8 @@ Hooks in bpf2
      - Closed.
    * - ``lsm.s/bdev_setintegrity``
      - Records a dm-verity device as runtime when its SHA-256 root equals
-       the frozen runtime root, or as config or program image when it
+       the frozen runtime root and the mapping is a runtime task's own
+       or one that enforces the root, or as config or program image when it
        equals the root an authorized task staged as that kind for this
        mapping, a program image with the permissions staged beside the
        root; the staged root is used once. Records any other mapping of

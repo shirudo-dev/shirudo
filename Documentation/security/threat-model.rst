@@ -1502,7 +1502,12 @@ the kernel verifies it when shirudo creates the mapping.
 
 ``lsm.s/bdev_setintegrity`` classifies each dm-verity mapping when the
 kernel sets its root. A root equal to the frozen runtime root makes the
-device a runtime device. A config device needs an authorized task that
+device a runtime device, on a mapping that ``init`` or another runtime
+task made and, for any other mapper, only on one that refuses a
+corrupted block on every read: a table can name the runtime root and
+still serve other bytes, with ``ignore_corruption`` or
+``check_at_most_once``, and a file on such a device must not grant
+authority. A config device needs an authorized task that
 staged that exact root for itself first, and the stage is used once.
 Other mappings gain no status. Only a file directly on a runtime device,
 on a read-only superblock, grants authority at exec (T3).
@@ -2159,7 +2164,9 @@ R25 A permission is as wide as its guard
    command, since ``lsm/file_ioctl`` sees the command and not the table.
    A program that holds it can create, change and remove any
    device-mapper device, the mappings of the runtime and config images
-   included (A16). Which image carries an allowed name is the choice of
+   included (A16). It gains no runtime record by that: a mapping of the
+   runtime root that it makes counts only while it enforces the root,
+   and a reload of the runtime's own mapping drops the record. Which image carries an allowed name is the choice of
    whoever holds a config key, and any config ever signed can be
    activated again, so an older program image comes back with an older
    config. Detection: the config PCR and the config log name the active

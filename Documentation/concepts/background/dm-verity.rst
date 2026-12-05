@@ -129,7 +129,8 @@ fails.
 
 shirudo's ``lsm.s/bdev_setintegrity`` program ties mappings to roots. A
 mapping counts as the runtime only if its root hash equals the one frozen
-from the bootstrap settings, and as a configuration only if its root
+from the bootstrap settings and shirudo made it or it enforces that
+root, and as a configuration only if its root
 matches the one a task with runtime authority staged for it. A mount of
 any other verity device gains neither status. A root the booted
 configuration lists as a program image counts on every mapping that
