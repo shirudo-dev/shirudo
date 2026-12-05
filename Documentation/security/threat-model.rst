@@ -2188,10 +2188,13 @@ R26 The bpf permission runs its holder's code in the kernel
    the kernel, get no helper that reads kernel memory at any address
    and none that writes user memory. The kernel is not opaque to them
    for that. A program reads the kernel objects its type hands it, any
-   kernel address through the ``bpf_rdonly_cast()`` kfunc, which no
-   lockdown reason covers, and with ``bpf_probe_read_user()`` the
-   memory of the task it runs in, a shirudo command's included, past
-   the seal's guards on that memory. The holder also uses any
+   kernel address through the ``bpf_rdonly_cast()`` kfunc, and with
+   ``bpf_probe_read_user()`` the memory of the task it runs in, a
+   shirudo command's included, past the seal's guards on that memory.
+   Neither ``bpf_rdonly_cast()`` nor ``bpf_probe_read_user()`` is
+   covered by a lockdown reason or by an LSM hook, and shirudo does
+   not scan a holder's program for them: both remain available to it.
+   The holder also uses any
    descriptor it was handed over an exec or a socket, such as a signed
    program that a task without the permission took by id (A16).
    Detection: none from shirudo. ``bpftool prog show`` lists the
