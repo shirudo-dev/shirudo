@@ -1293,6 +1293,36 @@ struct dm_verity_digest___shirudo {
 } __attribute__((preserve_access_index));
 
 /*
+ * The kind the calling runtime task staged the root of device as, with
+ * what a program image is allowed, or 0 when it staged another root or
+ * none. A staged root is used once.
+ */
+static __always_inline __u32 staged_root(const struct sb_id *id,
+					 struct verity_device *device)
+{
+	struct expected_root *expected;
+	unsigned int i;
+	int diff = 0;
+
+	if (!shirudo_task_is_self(id))
+		return 0;
+	expected = bpf_task_storage_get(&shirudo_roots,
+					bpf_get_current_task_btf(), NULL, 0);
+	if (!expected || !expected->valid)
+		return 0;
+	for (i = 0; i < sizeof(device->root); i++)
+		diff |= device->root[i] ^ expected->root[i];
+	if (diff)
+		return 0;
+	expected->valid = 0;
+	if (expected->kind == DEVICE_PROGRAM)
+		device->allow = expected->allow;
+	else if (expected->kind != DEVICE_CONFIG)
+		return 0;
+	return expected->kind;
+}
+
+/*
  * Runtime roots match the frozen UKI value. Config and program roots must
  * match the current trusted task's one-use expectation, which also carries
  * what a program image is allowed; unrelated mappings gain no status.
@@ -1304,7 +1334,6 @@ int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
 {
 	const struct dm_verity_digest___shirudo *digest = value;
 	struct sb_id *id = shirudo_policy();
-	struct expected_root *expected;
 	struct verity_device device = {};
 	__u64 cookie = (__u64)bdev;
 	const unsigned char *root;
@@ -1336,28 +1365,9 @@ int BPF_PROG(shirudo_lsm_bdev_setintegrity, struct block_device *bdev,
 	diff = 0;
 	for (i = 0; i < sizeof(device.root); i++)
 		diff |= device.root[i] ^ id->runtime_root[i];
-	if (!diff) {
-		device.kind = DEVICE_RUNTIME;
-	} else {
-		if (!shirudo_task_is_self(id))
-			return 0;
-		expected = bpf_task_storage_get(&shirudo_roots,
-						bpf_get_current_task_btf(),
-						NULL, 0);
-		if (!expected || !expected->valid)
-			return 0;
-		diff = 0;
-		for (i = 0; i < sizeof(device.root); i++)
-			diff |= device.root[i] ^ expected->root[i];
-		if (diff)
-			return 0;
-		expected->valid = 0;
-		if (expected->kind == DEVICE_PROGRAM)
-			device.allow = expected->allow;
-		else if (expected->kind != DEVICE_CONFIG)
-			return 0;
-		device.kind = expected->kind;
-	}
+	device.kind = diff ? staged_root(id, &device) : DEVICE_RUNTIME;
+	if (!device.kind)
+		return 0;
 	device.dev = BPF_CORE_READ(bdev, bd_dev);
 	device.diskseq = BPF_CORE_READ(bdev, bd_disk, diskseq);
 	if (!device.diskseq)
