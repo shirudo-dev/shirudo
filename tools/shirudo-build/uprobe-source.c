@@ -12,15 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
-
-#include <linux/openat2.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "io.h"
 #include "log.h"
 #include "malloc.h"
 #include "uprobe-source.h"
@@ -100,29 +98,6 @@ int uprobe_source_set_sysroot(struct uprobe_source *src, const char *dir)
 	return 0;
 }
 
-/*
- * A link inside the sysroot resolves as it would on the target, so an
- * absolute one does not lead back into the build host's root.
- */
-static int open_in_sysroot(int rootfd, const char *target)
-{
-	struct open_how how = {
-		.flags = O_RDONLY | O_CLOEXEC,
-		.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS,
-	};
-	struct stat st;
-	long fd;
-
-	fd = syscall(SYS_openat2, rootfd, target, &how, sizeof(how));
-	if (fd < 0)
-		return -errno;
-	if (fstat((int)fd, &st) || !S_ISREG(st.st_mode)) {
-		close((int)fd);
-		return -EINVAL;
-	}
-	return (int)fd;
-}
-
 static int read_from_sysroot(const struct uprobe_source *src,
 			     const char *target, struct uprobe_read *rd)
 {
@@ -131,7 +106,7 @@ static int read_from_sysroot(const struct uprobe_source *src,
 	if (strsprintf(rd->shown, sizeof(rd->shown), "%s%s", src->sysroot,
 		       target) < 0)
 		return -ENAMETOOLONG;
-	fd = open_in_sysroot(src->sysroot_fd, target);
+	fd = open_in_root(src->sysroot_fd, target);
 	if (fd < 0)
 		return fd;
 	rd->fd = fd;

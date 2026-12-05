@@ -885,10 +885,30 @@ static void read_file_takes_a_file_renamed_over_or_refuses_it(void)
 	remove_etc();
 }
 
+static void open_in_root_keeps_an_absolute_link_inside(void)
+{
+	int fd;
+
+	make_etc();
+	make_dir("lib", 0755);
+	make_file("lib/file", 0644);
+	make_link("/lib/file", "link");
+	make_link("/lib", "dir");
+	fd = open_in_root(etc_fd, "/link");
+	EXPECT_TRUE(fd >= 0);
+	if (fd >= 0)
+		close(fd);
+	EXPECT_EQ(open_in_root(etc_fd, "/dir"), -EINVAL);
+	EXPECT_EQ(open_in_root(etc_fd, "/../../../../etc/hostname-of-no-host"), -ENOENT);
+	EXPECT_EQ(open_in_root(etc_fd, "/missing"), -ENOENT);
+	remove_etc();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(open_beneath_same_mount_stops_at_proc),
 	UNIT_CASE(open_beneath_same_mount_refuses_a_bind),
 	UNIT_CASE(create_beneath_same_mount_makes_one_new_file),
+	UNIT_CASE(open_in_root_keeps_an_absolute_link_inside),
 	UNIT_CASE(lines_len_ends_at_the_last_newline),
 	UNIT_CASE(append_line_adds_one_record),
 	UNIT_CASE(append_line_drops_what_did_not_finish),
