@@ -151,7 +151,8 @@ cannot be read. ``shirudo-gen-image`` and ``shirudo-gen-runtime`` call
 it for the certificates of an image. ``image check-list`` exits 0 when
 ``etc/shirudo/images.json`` below the directory is absent or is a list
 of program images that a target takes, and 1 otherwise: it reads the
-file with the code ``init`` reads it with. With ``--runtime`` every
+file with the code ``init`` reads it with, and names each image that has
+a key the format does not define. With ``--runtime`` every
 image of the list must be external as well, as in the list of a runtime
 image. ``shirudo-gen-image`` and ``shirudo-gen-runtime`` call it for the
 image they build. ``image sign-root`` signs the 64

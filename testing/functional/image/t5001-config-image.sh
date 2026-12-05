@@ -423,6 +423,19 @@ if command -v mkfs.ext4 >/dev/null 2>&1 && command -v debugfs >/dev/null 2>&1; t
 				"$W/listed.err" &&
 			! test -e "$W/listed-runtime.img" || return 1
 		done &&
+		image_list "{\"name\":\"agent\",\"root_hash\":\"$ROOT\",\"externl\":true}" \
+			>"$W/listed/etc/shirudo/images.json" &&
+		! ../tools/gen-image/shirudo-gen-image --source "$W/listed" \
+			--output "$W/listed-config" --keys-dir "$W/keys" \
+			--builder "$B" 2>"$W/listed.err" &&
+		grep -q "program image agent has a key that the format of the list does not define" \
+			"$W/listed.err" &&
+		! test -e "$W/listed-config.img" &&
+		printf "{\"format\":\"shirudo.images.v1\",\"images\":[],\"image\":[]}" \
+			>"$W/listed/etc/shirudo/images.json" &&
+		! "$B" image check-list "$W/listed" 2>"$W/listed.err" &&
+		grep -q "the list has a key that its format does not define" \
+			"$W/listed.err" &&
 		printf "{}" >"$W/listed/etc/shirudo/images.json" &&
 		rc=0 && { "$B" image check-list "$W/listed" 2>/dev/null || rc=$?; } &&
 		[ "$rc" -eq 1 ] &&

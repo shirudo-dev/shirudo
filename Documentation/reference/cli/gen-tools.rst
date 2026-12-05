@@ -70,8 +70,9 @@ an ``etc/shirudo/config-cert*.der``. A certificate under
 program images at ``etc/shirudo/images.json`` of a config or a runtime
 source is read by ``shirudo-build image check-list``, with the code
 ``init`` reads it with, and no image is built of a list that ``init``
-would refuse or, for ``--kind runtime``, of one that holds an image
-without ``"external": true``. Files that do
+would refuse, of one with a key the format does not define or, for
+``--kind runtime``, of one that holds an image without
+``"external": true``. Files that do
 not fit ``--size`` make it fail with ``<n> KiB of files do not fit an
 image of <size> MiB; raise --size``. Requires ``mkfs.ext4`` and
 ``veritysetup``.
@@ -206,8 +207,9 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
        format of a config image's list
        (:doc:`/internals/config-images`). The generator has
        ``shirudo-build`` read the list as ``init`` reads it and builds
-       no image of one that ``init`` would refuse, or of one that
-       holds an image without ``"external": true``.
+       no image of one that ``init`` would refuse, of one with a key
+       the format does not define, or of one that holds an image
+       without ``"external": true``.
 
 shirudo-gen-verity
 ------------------

@@ -209,24 +209,52 @@ static int validate_settings(int root_fd)
 	return ret;
 }
 
-int image_config_list(int root_fd, struct image_list *list)
+/* The text of the list below root_fd; *json stays NULL where there is none. */
+static int list_text(int root_fd, char **json, size_t *len)
 {
-	char *json = NULL;
-	size_t len = 0;
 	int fd, ret;
 
-	memset(list, 0, sizeof(*list));
+	*json = NULL;
 	fd = open_beneath(root_fd, "etc/shirudo/images.json", O_RDONLY);
 	if (fd == -ENOENT)
 		return 0;
 	if (fd < 0)
 		return fd;
 	ret = read_fd(fd, "config image images.json", IMAGE_LIST_MAX_BYTES,
-		      &json, &len);
+		      json, len);
 	close(fd);
-	if (ret)
+	return ret;
+}
+
+int image_config_list(int root_fd, struct image_list *list)
+{
+	char *json;
+	size_t len;
+	int ret;
+
+	memset(list, 0, sizeof(*list));
+	ret = list_text(root_fd, &json, &len);
+	if (ret || !json)
 		return ret;
 	ret = image_list_parse(json, len, list);
+	xfree(json, len + 1);
+	return ret;
+}
+
+int image_config_list_tolerant(int root_fd, struct image_list *list,
+			       struct image_list *left, bool *stray)
+{
+	char *json;
+	size_t len;
+	int ret;
+
+	memset(list, 0, sizeof(*list));
+	memset(left, 0, sizeof(*left));
+	*stray = false;
+	ret = list_text(root_fd, &json, &len);
+	if (ret || !json)
+		return ret;
+	ret = image_list_parse_tolerant(json, len, list, left, stray);
 	xfree(json, len + 1);
 	return ret;
 }
@@ -234,7 +262,8 @@ int image_config_list(int root_fd, struct image_list *list)
 int image_config_validate(int root_fd)
 {
 	struct config candidate __cleanup(config_clear);
-	struct image_list list;
+	struct image_list list, left;
+	bool stray;
 	__u32 entries = 0;
 	struct stat st;
 	int ret;
@@ -252,8 +281,14 @@ int image_config_validate(int root_fd)
 			     !candidate.tls_classical_hosts_valid))
 			ret = -EINVAL;
 	}
+	/*
+	 * A boot validates its config here as well, and may not refuse one
+	 * for a key that init took before: what is staged or updated to
+	 * has its list read again, and is refused there.
+	 */
 	if (!ret)
-		ret = image_config_list(root_fd, &list);
+		ret = image_config_list_tolerant(root_fd, &list, &left,
+						 &stray);
 	return ret;
 }
 

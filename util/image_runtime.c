@@ -710,6 +710,74 @@ enum listing {
 };
 
 /*
+ * The list of program images below fd: of the runtime image or of a
+ * config, as origin says. A key that the format of the list does not
+ * define is an error where a list is made, and in a config that is
+ * staged or updated to. A list that a boot runs under is taken as init
+ * took it before such a key was an error, less the images that have
+ * one: init says so and status counts them.
+ */
+static int read_programs(int fd, const char *origin, enum listing how,
+			 struct image_list *list, size_t *ignored)
+{
+	/* Too large for the frame of a caller that holds lists of its own. */
+	static struct image_list left;
+	bool stray;
+	size_t i;
+	int ret;
+
+	ret = image_config_list_tolerant(fd, list, &left, &stray);
+	if (ret)
+		return ret;
+	if (how == LISTING_CANDIDATE) {
+		for (i = 0; i < left.n; i++)
+			pr_err("image: program image %s of %s has a key that the format of the list does not define",
+			       left.images[i].name, origin);
+		if (stray)
+			pr_err("image: the list of program images of %s has a key that its format does not define",
+			       origin);
+		return left.n || stray ? -EINVAL : 0;
+	}
+	*ignored += left.n;
+	if (how != LISTING_BOOT)
+		return 0;
+	for (i = 0; i < left.n; i++)
+		pr_warn("image: ignoring program image %s of %s, which has a key that the format of the list does not define",
+			left.images[i].name, origin);
+	if (stray)
+		pr_warn("image: ignoring a key of the list of program images of %s that its format does not define",
+			origin);
+	return 0;
+}
+
+/* What init says of an image that it leaves out of the lists of a boot. */
+static void warn_left(const struct image_list_left *left)
+{
+	const char *name = left->image->name;
+
+	switch (left->why) {
+	case IMAGE_LIST_NAME:
+		pr_warn("image: ignoring program image %s of the config: the runtime image lists an image of that name",
+			name);
+		break;
+	case IMAGE_LIST_ROOT:
+		pr_warn("image: ignoring program image %s of the config: the runtime image lists its root hash, as %s",
+			name, left->held->name);
+		break;
+	case IMAGE_LIST_INTERNAL:
+		pr_warn("image: ignoring program image %s of the runtime image's list, which is not external",
+			name);
+		break;
+	case IMAGE_LIST_FULL:
+		pr_warn("image: ignoring program image %s of the config: the list is full, the runtime image and the config list more than %d images",
+			name, IMAGE_PROGRAMS_MAX);
+		break;
+	default:
+		break;
+	}
+}
+
+/*
  * The program images of a boot are the ones the runtime image lists, at
  * the path a config image lists its own, and the ones of the config. A
  * release that ships program images lists them in its runtime image,
@@ -728,18 +796,20 @@ static int listed_programs(const struct image_list *config,
 			   struct image_list *all, enum listing how,
 			   size_t *ignored)
 {
-	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX];
+	struct image_list_left left[IMAGE_PROGRAMS_MAX];
 	const struct image_list_entry *clash = NULL;
 	struct image_list runtime;
 	size_t i, n;
 	int fd, ret;
 
-	*ignored = 0;
 	memset(all, 0, sizeof(*all));
 	fd = open(RUNTIME_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 	if (fd < 0)
 		return -errno;
-	ret = image_config_list(fd, &runtime);
+	/* The runtime image is not what a config is refused for. */
+	ret = read_programs(fd, "the runtime image",
+			    how == LISTING_CANDIDATE ? LISTING_COUNT : how,
+			    &runtime, ignored);
 	close(fd);
 	if (ret) {
 		pr_err("image: cannot read the runtime image's list of program images: %s",
@@ -747,15 +817,14 @@ static int listed_programs(const struct image_list *config,
 		return ret;
 	}
 	/* One list holds no name and no root twice, so these are the rest. */
-	*ignored = image_list_take(all, &runtime, true, left);
-	for (i = 0; i < *ignored && how == LISTING_BOOT; i++)
-		pr_warn("image: ignoring program image %s of the runtime image's list, which is not external",
-			left[i]->name);
+	n = image_list_take(all, &runtime, true, left);
+	for (i = 0; i < n && how == LISTING_BOOT; i++)
+		warn_left(&left[i]);
+	*ignored += n;
 	if (how != LISTING_CANDIDATE) {
 		n = image_list_take(all, config, false, left);
 		for (i = 0; i < n && how == LISTING_BOOT; i++)
-			pr_warn("image: ignoring program image %s of the config: the runtime image lists its name or its root, or the two list more than %d images",
-				left[i]->name, IMAGE_PROGRAMS_MAX);
+			warn_left(&left[i]);
 		*ignored += n;
 		return 0;
 	}
@@ -782,7 +851,8 @@ static int candidate_programs_cached(int fd)
 	size_t i;
 	int ret;
 
-	ret = image_config_list(fd, &list);
+	i = 0;
+	ret = read_programs(fd, "the config", LISTING_CANDIDATE, &list, &i);
 	if (!ret)
 		ret = listed_programs(&list, &all, LISTING_CANDIDATE, &i);
 	for (i = 0; !ret && i < list.n; i++) {
@@ -811,12 +881,14 @@ static int candidate_programs_cached(int fd)
 static int candidate_programs(int fd)
 {
 	struct image_list active, candidate, all;
-	size_t ignored;
+	size_t ignored = 0;
 	int ret;
 
-	ret = image_config_list(image_config_root_fd(), &active);
+	ret = read_programs(image_config_root_fd(), "the config",
+			    LISTING_COUNT, &active, &ignored);
 	if (!ret)
-		ret = image_config_list(fd, &candidate);
+		ret = read_programs(fd, "the config", LISTING_CANDIDATE,
+				    &candidate, &ignored);
 	if (!ret)
 		ret = listed_programs(&candidate, &all, LISTING_CANDIDATE,
 				      &ignored);
@@ -1347,7 +1419,9 @@ int image_boot_programs(void)
 	size_t i;
 	int ret;
 
-	ret = image_config_list(image_config_root_fd(), &config);
+	i = 0;
+	ret = read_programs(image_config_root_fd(), "the config",
+			    LISTING_BOOT, &config, &i);
 	if (!ret)
 		ret = listed_programs(&config, &list, LISTING_BOOT, &i);
 	if (ret)
@@ -1528,7 +1602,8 @@ static size_t programs_ignored(void)
 	static struct image_list config, all;
 	size_t ignored = 0;
 
-	if (image_config_list(image_config_root_fd(), &config) ||
+	if (read_programs(image_config_root_fd(), "the config", LISTING_COUNT,
+			  &config, &ignored) ||
 	    listed_programs(&config, &all, LISTING_COUNT, &ignored))
 		return 0;
 	return ignored;

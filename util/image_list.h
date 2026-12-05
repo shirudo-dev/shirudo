@@ -67,9 +67,21 @@ bool image_program_path_valid(const char *path, size_t len);
  * unknown permission, one twice or none; -EEXIST for a name or a root
  * hash listed twice and for a path named twice in one image; -E2BIG for
  * more than IMAGE_LIST_MAX_BYTES, IMAGE_PROGRAMS_MAX images or
- * IMAGE_ENTRY_PROGRAMS_MAX programs of one image.
+ * IMAGE_ENTRY_PROGRAMS_MAX programs of one image. The format names every
+ * key of a list and of an image, and any other key of either is -EINVAL
+ * as well: a misspelt key would else say nothing.
  */
 int image_list_parse(const char *json, size_t len, struct image_list *list);
+/*
+ * The same for a list that a target runs under already, which init took
+ * with such a key before one was an error and must not stop a machine
+ * over now. An image that has a key the format does not define is left
+ * out of list and put into left, and *stray tells whether the list itself
+ * has one. Every other error is the one of image_list_parse().
+ */
+int image_list_parse_tolerant(const char *json, size_t len,
+			      struct image_list *list, struct image_list *left,
+			      bool *stray);
 /*
  * Whether both lists give the same names the same roots, say the same of
  * each on who maps it and grant the same paths of each the same, in any
@@ -86,14 +98,30 @@ bool image_list_equal(const struct image_list *a, const struct image_list *b);
 int image_list_merge(struct image_list *list, const struct image_list *more,
 		     const struct image_list_entry **clash);
 
+/* Why a list did not take an image of another one. */
+enum image_list_why {
+	IMAGE_LIST_NAME = 1,	/* it holds an image of that name */
+	IMAGE_LIST_ROOT,	/* it holds that root hash under another name */
+	IMAGE_LIST_INTERNAL,	/* the image is not external */
+	IMAGE_LIST_FULL,	/* it has no room */
+};
+
+struct image_list_left {
+	const struct image_list_entry *image;
+	/* The image of the list that holds the name or the root hash. */
+	const struct image_list_entry *held;
+	enum image_list_why why;
+};
+
 /*
  * Add to list each image of more that it can take: one whose name and
  * root hash it does not hold yet, while it has room, and with
  * external_only one that is external alone. The images of more that it
- * leaves are returned in left, and their number.
+ * leaves are returned in left with the first of those reasons that holds,
+ * and their number.
  */
 size_t image_list_take(struct image_list *list, const struct image_list *more,
 		       bool external_only,
-		       const struct image_list_entry *left[IMAGE_PROGRAMS_MAX]);
+		       struct image_list_left left[IMAGE_PROGRAMS_MAX]);
 
 #endif /* SHIRUDO_IMAGE_LIST_H */

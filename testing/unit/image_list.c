@@ -388,10 +388,10 @@ static void a_merge_is_bounded_like_one_list(void)
 	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
 }
 
-static void a_list_takes_what_it_can_and_leaves_the_rest(void)
+static void a_list_takes_what_it_can_and_says_why_it_left_the_rest(void)
 {
-	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX] = {};
 	static struct image_list first, second;
+	struct image_list_left left[IMAGE_PROGRAMS_MAX] = {};
 	size_t i;
 
 	ASSERT_EQ(parse(LIST(ONE("release", ROOT_1)), &first), 0);
@@ -399,45 +399,118 @@ static void a_list_takes_what_it_can_and_leaves_the_rest(void)
 	ASSERT_EQ(parse(LIST(ONE("release", ROOT_2) "," ONE("other", ROOT_3)),
 			&second), 0);
 	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
-	EXPECT_STREQ(left[0]->name, "release");
+	EXPECT_STREQ(left[0].image->name, "release");
+	EXPECT_EQ(left[0].why, IMAGE_LIST_NAME);
+	EXPECT_TRUE(left[0].held == &first.images[0]);
 	ASSERT_EQ(first.n, 2);
 	EXPECT_EQ(first.images[0].root_hash[0], 0x11);
 	EXPECT_STREQ(first.images[1].name, "other");
 	ASSERT_EQ(parse(LIST(ONE("renamed", ROOT_1)), &second), 0);
 	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
-	EXPECT_STREQ(left[0]->name, "renamed");
+	EXPECT_STREQ(left[0].image->name, "renamed");
+	EXPECT_EQ(left[0].why, IMAGE_LIST_ROOT);
+	EXPECT_STREQ(left[0].held->name, "release");
 	EXPECT_EQ(first.n, 2);
-	/* A full list takes nothing more. */
+	/* A full list takes nothing more, and a clash is still told as one. */
 	for (i = 2; i < IMAGE_PROGRAMS_MAX; i++) {
 		first.images[i] = first.images[0];
 		first.images[i].name[0] = (char)('a' + i);
 		first.images[i].root_hash[0] = (__u8)(0x40 + i);
 	}
 	first.n = IMAGE_PROGRAMS_MAX;
+	ASSERT_EQ(parse(LIST(ONE("late", ROOT_2) "," ONE("other", ROOT_2)),
+			&second), -EEXIST);
 	ASSERT_EQ(parse(LIST(ONE("late", ROOT_2)), &second), 0);
 	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
-	EXPECT_STREQ(left[0]->name, "late");
+	EXPECT_STREQ(left[0].image->name, "late");
+	EXPECT_EQ(left[0].why, IMAGE_LIST_FULL);
+	EXPECT_TRUE(!left[0].held);
+	ASSERT_EQ(parse(LIST(ONE("other", ROOT_2)), &second), 0);
+	ASSERT_EQ(image_list_take(&first, &second, false, left), 1);
+	EXPECT_EQ(left[0].why, IMAGE_LIST_NAME);
 	EXPECT_EQ(first.n, IMAGE_PROGRAMS_MAX);
 }
 
+#define SHIPPED(name, root) \
+	"{\"name\":\"" name "\",\"root_hash\":\"" root "\",\"external\":true}"
+
 static void a_list_can_take_external_images_alone(void)
 {
-	const struct image_list_entry *left[IMAGE_PROGRAMS_MAX] = {};
 	static struct image_list list, more;
+	struct image_list_left left[IMAGE_PROGRAMS_MAX] = {};
 
 	memset(&list, 0, sizeof(list));
-	ASSERT_EQ(parse(LIST(ONE("cached", ROOT_1) ","
-			     "{\"name\":\"shipped\",\"root_hash\":\"" ROOT_2
-			     "\",\"external\":true}"), &more), 0);
+	ASSERT_EQ(parse(LIST(ONE("cached", ROOT_1) "," SHIPPED("shipped", ROOT_2)),
+			&more), 0);
 	ASSERT_EQ(image_list_take(&list, &more, true, left), 1);
-	EXPECT_STREQ(left[0]->name, "cached");
+	EXPECT_STREQ(left[0].image->name, "cached");
+	EXPECT_EQ(left[0].why, IMAGE_LIST_INTERNAL);
 	ASSERT_EQ(list.n, 1);
 	EXPECT_STREQ(list.images[0].name, "shipped");
 	EXPECT_TRUE(list.images[0].external);
 	ASSERT_EQ(image_list_take(&list, &more, false, left), 1);
-	EXPECT_STREQ(left[0]->name, "shipped");
+	EXPECT_STREQ(left[0].image->name, "shipped");
+	EXPECT_EQ(left[0].why, IMAGE_LIST_NAME);
 	ASSERT_EQ(list.n, 2);
 	EXPECT_STREQ(list.images[1].name, "cached");
+}
+
+/*
+ * The format names every key. A misspelt one would else be read past in
+ * silence, and the image be taken as one that the cache has to hold.
+ */
+static void a_key_the_format_does_not_define_is_refused(void)
+{
+	static struct image_list list;
+
+	EXPECT_EQ(parse(LIST("{\"name\":\"agent\",\"root_hash\":\"" ROOT_1
+			     "\",\"externl\":true}"), &list), -EINVAL);
+	EXPECT_EQ(list.n, 0);
+	EXPECT_EQ(parse("{\"format\":\"shirudo.images.v1\",\"images\":["
+			ONE("agent", ROOT_1) "],\"image\":[]}", &list),
+		  -EINVAL);
+	EXPECT_EQ(list.n, 0);
+	EXPECT_EQ(parse("{\"comment\":{\"images\":[{\"name\":1}]},"
+			"\"format\":\"shirudo.images.v1\",\"images\":[]}",
+			&list), -EINVAL);
+	/* A path of the programs is no key of the format, and any text. */
+	EXPECT_EQ(parse(LIST("{\"name\":\"agent\",\"root_hash\":\"" ROOT_1
+			     "\",\"programs\":{\"/usr/bin/name\":[\"bpf\"]}}"),
+			&list), 0);
+	EXPECT_EQ(list.n, 1);
+}
+
+/* A list in use loses the image with such a key, and nothing else. */
+static void a_list_in_use_leaves_out_the_image_with_such_a_key(void)
+{
+	static struct image_list list, left;
+	const char *text = LIST(SHIPPED("first", ROOT_1) ","
+				"{\"name\":\"second\",\"root_hash\":\"" ROOT_2
+				"\",\"externl\":true},"
+				SHIPPED("third", ROOT_3));
+	bool stray = true;
+
+	ASSERT_EQ(image_list_parse_tolerant(text, strlen(text), &list, &left,
+					    &stray), 0);
+	EXPECT_TRUE(!stray);
+	ASSERT_EQ(list.n, 2);
+	EXPECT_STREQ(list.images[0].name, "first");
+	EXPECT_STREQ(list.images[1].name, "third");
+	ASSERT_EQ(left.n, 1);
+	EXPECT_STREQ(left.images[0].name, "second");
+	EXPECT_TRUE(!left.images[0].external);
+	text = "{\"format\":\"shirudo.images.v1\",\"image\":[],\"images\":["
+	       ONE("agent", ROOT_1) "]}";
+	ASSERT_EQ(image_list_parse_tolerant(text, strlen(text), &list, &left,
+					    &stray), 0);
+	EXPECT_TRUE(stray);
+	EXPECT_EQ(list.n, 1);
+	EXPECT_EQ(left.n, 0);
+	/* What is no list is none to either reader. */
+	text = LIST("{\"name\":\"agent\",\"root_hash\":\"11\",\"externl\":true}");
+	EXPECT_EQ(image_list_parse_tolerant(text, strlen(text), &list, &left,
+					    &stray), -EINVAL);
+	EXPECT_EQ(list.n, 0);
 }
 
 static const struct unit_case cases[] = {
@@ -460,8 +533,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_merge_keeps_both_lists_images),
 	UNIT_CASE(a_merge_refuses_a_name_or_root_of_the_first_list),
 	UNIT_CASE(a_merge_is_bounded_like_one_list),
-	UNIT_CASE(a_list_takes_what_it_can_and_leaves_the_rest),
+	UNIT_CASE(a_list_takes_what_it_can_and_says_why_it_left_the_rest),
 	UNIT_CASE(a_list_can_take_external_images_alone),
+	UNIT_CASE(a_key_the_format_does_not_define_is_refused),
+	UNIT_CASE(a_list_in_use_leaves_out_the_image_with_such_a_key),
 	{}
 };
 

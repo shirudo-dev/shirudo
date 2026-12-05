@@ -29,6 +29,9 @@ int image_config_set(const struct config *bootstrap,
 int image_config_validate(int root_fd);
 /* The program images the config image open on root_fd lists; none without the file. */
 int image_config_list(int root_fd, struct image_list *list);
+/* The same as image_list_parse_tolerant() reads a list. */
+int image_config_list_tolerant(int root_fd, struct image_list *list,
+			       struct image_list *left, bool *stray);
 void image_config_clear(void);
 /* An entry of the config image, opened from its verified root; -errno. */
 int image_open(enum image_path which, int flags);

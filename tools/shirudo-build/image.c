@@ -378,9 +378,9 @@ static int image_sign_root_cmd(int argc, const char **argv)
  */
 static int image_check_list_cmd(int argc, const char **argv)
 {
-	bool runtime = false, refused = false;
+	bool runtime = false, refused = false, stray;
 	const char *root = NULL;
-	struct image_list list;
+	struct image_list list, left;
 	struct opt_parser p;
 	int opt, fd, ret;
 	size_t i;
@@ -414,12 +414,22 @@ static int image_check_list_cmd(int argc, const char **argv)
 		pr_err("image check-list: %s: %s", root, strerror(errno));
 		return 1;
 	}
-	ret = image_config_list(fd, &list);
+	ret = image_config_list_tolerant(fd, &list, &left, &stray);
 	close(fd);
 	if (ret) {
 		pr_err("image check-list: etc/shirudo/images.json is not a list of program images that a target takes: %s",
 		       strerror(-ret));
 		return 1;
+	}
+	/* A target that runs under such a list leaves these out; none is made. */
+	for (i = 0; i < left.n; i++) {
+		pr_err("image check-list: program image %s has a key that the format of the list does not define",
+		       left.images[i].name);
+		refused = true;
+	}
+	if (stray) {
+		pr_err("image check-list: the list has a key that its format does not define");
+		refused = true;
 	}
 	for (i = 0; runtime && i < list.n; i++) {
 		if (list.images[i].external)

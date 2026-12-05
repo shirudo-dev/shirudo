@@ -259,6 +259,17 @@ twice, an unknown permission, one twice or none for a path makes the
 config invalid, which every activation refuses. A config without the
 file lists no program image.
 
+The format names every key: ``format`` and ``images`` of the list, and
+``name``, ``root_hash``, ``external`` and ``programs`` of an image. Any
+other key of the list or of an image is an error, so that a misspelt
+``external`` does not turn an image into one the cache has to hold. The
+generators build no image of such a list, and ``image stage`` and
+``image update`` refuse a config that has one, with a message that names
+the image. ``init`` alone does not refuse, as it took such a key before
+it was an error and must not stop a machine for it: it leaves an image
+with such a key out, logs a line that names it, ``image status`` counts
+it, and a key of the list itself is logged and has no effect.
+
 The runtime image may carry a list as well, at the same path and in the
 same format: ``shirudo-gen-runtime --images`` installs it. It is for the
 program images that a release of the system ships. Such a list travels
@@ -276,16 +287,22 @@ rules. ``image stage`` and ``image update`` refuse it with a message
 that names the image, so that its operator learns before it is active.
 ``init`` does not refuse it, as a release that comes to list what a
 deployed config lists must not stop the machine: it leaves that entry
-of the config out, which can only take a grant away, logs a line that
-names the image, and ``image status`` counts the entries left out. An
-entry of the runtime image's list that is not ``external`` is left out
-and counted the same way. Only a list of the runtime image that cannot
-be read as a list at all fails ``init``. The generators catch that
-where an image is built: ``shirudo-gen-runtime`` and
+of the config out, which can only take a grant away, and
+``image status`` counts the entries left out. The line it logs names
+the image and the reason: the runtime image lists an image of that
+name, it lists that root hash under another name, or the list is full.
+
+What ``init`` does with the runtime image's own list follows the same
+line. An entry that is not ``external``, and an entry with a key the
+format does not define, is left out, logged by name and counted, and
+the boot goes on. A list that is not one at all fails ``init``, as it
+did before: text that is no JSON object, another ``format``, an image
+without a valid name or root hash, a name or a root twice, an invalid
+``programs`` object, or more than 16 images or 8192 bytes. None of
+this reaches a target by the generators: ``shirudo-gen-runtime`` and
 ``shirudo-gen-image`` have ``shirudo-build`` read the list of the image
 with the code ``init`` reads it with, and build no image of a list that
-``init`` would refuse, or of a runtime image's list that holds an image
-which is not ``external``.
+``init`` would refuse or cut short.
 
 A program asks for permissions in one of two ways. The image builder
 labels it with ``security.bpf.shirudo.allow``, which is how the images
