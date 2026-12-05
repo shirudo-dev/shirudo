@@ -603,6 +603,13 @@ Each program entry is 160 bytes:
      - ``uretprobe/<absolute-path>:<function>``,
        ``uretprobe/<absolute-path>:0x<file-offset>``, and their
        ``uretprobe.s`` forms
+   * - 12
+     - kprobe.multi
+     - ``kprobe.multi/<symbol>[,<symbol>...]``; ``target`` is empty and
+       the names are in the ``UPKS`` block
+   * - 13
+     - kretprobe.multi
+     - ``kretprobe.multi/<symbol>[,<symbol>...]``, as kind 12
    * - 14
      - fentry or fexit in a module
      - ``fentry/``, ``fentry.s/``, ``fexit/``, ``fexit.s/`` of a upatch
@@ -616,8 +623,9 @@ and a table whose XDP entries share a class.
 :doc:`/upatches/write/attach-kinds` says how a device is classified.
 
 When any entry has kind 7, 9, 10 or 11, one ``UPUT`` block follows the
-program entries and ends the section. Without such an entry the section
-ends after the program entries.
+program entries. When any entry has kind 12 or 13, one ``UPKS`` block
+follows that, or the program entries when there is no ``UPUT`` block.
+The section ends after the last of these.
 
 .. list-table::
    :header-rows: 1
@@ -678,6 +686,61 @@ variable parts:
      - offsets
      - ``nr_offsets`` little-endian ``u64`` ELF file offsets, strictly
        increasing.
+
+The ``UPKS`` block has a 16-byte header:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x534b5055``, the bytes ``UPKS``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``nr_targets``
+     - Number of target records, equal to the number of kind 12 and 13
+       entries.
+   * - +12
+     - 4
+     - ``reserved``
+     - 0.
+
+Each target record is a 12-byte head followed, without padding, by its
+names:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 20 66
+
+   * - Offset
+     - Field
+     - Value
+   * - +0
+     - ``prog_idx``
+     - Index of a kind 12 or 13 program entry. Each such entry has
+       exactly one record.
+   * - +4
+     - ``nr_syms``
+     - Number of functions, 1 to 1048576.
+   * - +8
+     - ``syms_len``
+     - Length of the names, at least twice ``nr_syms``.
+   * - +12
+     - names
+     - ``syms_len`` bytes: ``nr_syms`` NUL-terminated function names of 1
+       to 511 bytes, in strictly ascending ``strcmp()`` order, of
+       printable ASCII without a blank, ``,``, ``*``, ``?`` or ``|``,
+       filling ``syms_len`` exactly.
 
 DCDB section
 ~~~~~~~~~~~~
@@ -956,9 +1019,10 @@ of checks 1 to 7 is reported as ``parser_rejected``, see
 #. ``payload_sha256`` equals SHA-256 of ``loader_insns || data``.
 #. A ``UPGM`` section is present and parses: version 1 (any other version
    is ``EOPNOTSUPP``), ``nr_maps`` and ``nr_progs`` equal to the header's,
-   every entry valid for its role and kind, and a ``UPUT`` block that is
-   present exactly when a kind 7, 9, 10 or 11 entry exists and ends the
-   section.
+   every entry valid for its role and kind, a ``UPUT`` block that is
+   present exactly when a kind 7, 9, 10 or 11 entry exists, and a
+   ``UPKS`` block that is present exactly when a kind 12 or 13 entry
+   exists, the last of them ending the section.
 #. Each ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
    ``uretprobe.multi`` target file is a regular file whose GNU build ID
    equals the recorded one.
@@ -1029,6 +1093,9 @@ Versioning
    * - ``UPUT``
      - 1
      - Load refused.
+   * - ``UPKS``
+     - 1
+     - Load refused.
    * - ``DCDB``
      - 1
      - Treats the directory as absent.
@@ -1043,7 +1110,7 @@ A section tag the reader does not know makes it treat the directory as
 absent. A new section therefore needs readers that know its tag before
 writers emit it. Reserved fields are 0 in every file a writer emits. The
 reader checks ``reserved1`` to ``reserved3``, the directory entries'
-``reserved`` and the ``UPUT`` ``reserved`` field. It does not check
+``reserved`` and the ``UPUT`` and ``UPKS`` ``reserved`` fields. It does not check
 ``flags`` bits 1 to 31 or the ``DCDB`` ``reserved`` field.
 
 Limits
