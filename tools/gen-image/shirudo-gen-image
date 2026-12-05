@@ -21,6 +21,9 @@ No existing output file is replaced. The private key never enters the image.
 A program image takes --label for each program that asks for permissions:
 the path below the source and the permissions, device-mapper or bpf. A
 target reads no signature of a program image; its config lists the root.
+A list of program images at etc/shirudo/images.json of a config or a
+runtime source is checked as a target reads it: no image is built of one
+a target would refuse.
 EOF
 }
 
@@ -170,6 +173,12 @@ check_source()
 	fi
 	mapfile -d '' certificates < <(source_certificates)
 	check_certificates "$builder" "${certificates[@]}"
+	if [ -e "$source_dir/etc/shirudo/images.json" ]; then
+		case "$kind" in
+		config) check_image_list "$builder" "$source_dir" ;;
+		runtime) check_image_list "$builder" "$source_dir" --runtime ;;
+		esac
+	fi
 	check_labels
 }
 

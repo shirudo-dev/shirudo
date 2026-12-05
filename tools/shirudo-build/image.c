@@ -20,6 +20,8 @@
 #include "crypto.h"
 #include "hex.h"
 #include "image.h"
+#include "image_config.h"
+#include "image_list.h"
 #include "io.h"
 #include "help.h"
 #include "log.h"
@@ -53,6 +55,15 @@ static const struct opt_spec image_sign_opts[] = {
 		"the signing key, over --keys-dir" },
 	[IMAGE_SIGN_CERT] = { "--cert", 0, 0, "<cert.der>",
 		"the certificate, over --keys-dir" },
+};
+
+enum image_list_opt {
+	IMAGE_LIST_RUNTIME,
+};
+
+static const struct opt_spec image_list_opts[] = {
+	[IMAGE_LIST_RUNTIME] = { "--runtime", 0, 0, NULL,
+		"the root of a runtime image, whose list takes external images alone" },
 };
 
 static const struct help_section image_sections[] = {
@@ -360,6 +371,66 @@ static int image_sign_root_cmd(int argc, const char **argv)
 	return ret ? 1 : 0;
 }
 
+/*
+ * What the image generators call with the root they are about to build:
+ * its list of program images, read from the path and with the parser and
+ * the bounds that init reads it with on a target.
+ */
+static int image_check_list_cmd(int argc, const char **argv)
+{
+	bool runtime = false, refused = false;
+	const char *root = NULL;
+	struct image_list list;
+	struct opt_parser p;
+	int opt, fd, ret;
+	size_t i;
+
+	OPT_INIT(&p, "image check-list", image_list_opts, NULL, argc, argv, 2);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case IMAGE_LIST_RUNTIME:
+			runtime = true;
+			break;
+		case OPT_ARG:
+			if (root) {
+				opt_usage(&p, "unexpected argument '%s'",
+					  p.value);
+				return EXIT_USAGE;
+			}
+			root = p.value;
+			break;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
+	}
+	if (!root) {
+		opt_usage(&p, "takes <image-root-directory>");
+		return EXIT_USAGE;
+	}
+	fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {
+		pr_err("image check-list: %s: %s", root, strerror(errno));
+		return 1;
+	}
+	ret = image_config_list(fd, &list);
+	close(fd);
+	if (ret) {
+		pr_err("image check-list: etc/shirudo/images.json is not a list of program images that a target takes: %s",
+		       strerror(-ret));
+		return 1;
+	}
+	for (i = 0; runtime && i < list.n; i++) {
+		if (list.images[i].external)
+			continue;
+		pr_err("image check-list: program image %s is not external; the list of a runtime image takes external images alone",
+		       list.images[i].name);
+		refused = true;
+	}
+	return refused ? 1 : 0;
+}
+
 int build_image(int argc, const char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "build"))
@@ -372,6 +443,8 @@ int build_image(int argc, const char **argv)
 		return image_verify_cmd(argc, argv);
 	if (!strcmp(argv[1], "sign-root"))
 		return image_sign_root_cmd(argc, argv);
+	if (!strcmp(argv[1], "check-list"))
+		return image_check_list_cmd(argc, argv);
 	pr_err("image: '%s' is not a subcommand", argv[1]);
 	return EXIT_USAGE;
 }

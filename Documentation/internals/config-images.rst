@@ -280,7 +280,12 @@ of the config out, which can only take a grant away, logs a line that
 names the image, and ``image status`` counts the entries left out. An
 entry of the runtime image's list that is not ``external`` is left out
 and counted the same way. Only a list of the runtime image that cannot
-be read as a list at all fails ``init``.
+be read as a list at all fails ``init``. The generators catch that
+where an image is built: ``shirudo-gen-runtime`` and
+``shirudo-gen-image`` have ``shirudo-build`` read the list of the image
+with the code ``init`` reads it with, and build no image of a list that
+``init`` would refuse, or of a runtime image's list that holds an image
+which is not ``external``.
 
 A program asks for permissions in one of two ways. The image builder
 labels it with ``security.bpf.shirudo.allow``, which is how the images

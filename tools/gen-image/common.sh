@@ -25,6 +25,19 @@ check_certificates()
 		die 'an image takes only ML-DSA-87 certificates'
 }
 
+# A target reads the list of program images in an image at boot, and a
+# list it cannot take is found there, too late. Have the helper read the
+# list of the root in $2 as a target does; with --runtime in $3, as the
+# list of a runtime image.
+check_image_list()
+{
+	local builder=$1 root=$2
+
+	shift 2
+	"$builder" image check-list "$@" "$root" ||
+		die 'the list of program images is not one a target takes'
+}
+
 require_new_output()
 {
 	[ ! -e "$1" ] && [ ! -L "$1" ] ||

@@ -26,6 +26,13 @@ with open(p, "r+b") as f:
 PYTEST
 }
 
+# A list of program images that holds the entries given.
+ROOT=1111111111111111111111111111111111111111111111111111111111111111
+image_list()
+{
+	printf '{"format":"shirudo.images.v1","images":[%s]}\n' "$1"
+}
+
 copy_bundle()
 {
 	for suffix in .img .verity .roothash .p7s; do
@@ -394,6 +401,63 @@ if command -v mkfs.ext4 >/dev/null 2>&1 && command -v debugfs >/dev/null 2>&1; t
 		cmp "$W/static-probe.stripped" "$W/extracted-static" &&
 		debugfs -R "ls /" "$W/static-runtime.img" >"$W/static-root" 2>/dev/null &&
 		! grep -Eq "(lib|lib64)" "$W/static-root"
+	'
+	test_expect_success 'the generators refuse a list of program images that a target would not take' '
+		rm -rf "$W/listed" && mkdir -p "$W/listed/etc/shirudo" &&
+		for images in "{\"name\":\"agent\",\"root_hash\":\"11\"}" \
+			"{\"name\":\"agent\",\"root_hash\":\"$ROOT\"},{\"name\":\"agent\",\"root_hash\":\"${ROOT%1}2\"}" \
+			"{\"name\":\"agent\",\"root_hash\":\"$ROOT\",\"programs\":{\"/usr/bin/agent\":[\"all\"]}}"; do
+			image_list "$images" >"$W/listed/etc/shirudo/images.json" &&
+			! ../tools/gen-image/shirudo-gen-image --source "$W/listed" \
+				--output "$W/listed-config" --keys-dir "$W/keys" \
+				--builder "$B" 2>"$W/listed.err" &&
+			grep -q "is not a list of program images that a target takes" \
+				"$W/listed.err" &&
+			! test -e "$W/listed-config.img" &&
+			! ../tools/gen-image/shirudo-gen-runtime --binary "$W/static-probe" \
+				--bootstrap-conf "$W/bootstrap.conf" --cert "$W/keys/cert.der" \
+				--config-cert "$W/other/cert.der" --keys-dir "$W/keys" \
+				--builder "$B" --images "$W/listed/etc/shirudo/images.json" \
+				--output "$W/listed-runtime" --size 8 2>"$W/listed.err" &&
+			grep -q "is not a list of program images that a target takes" \
+				"$W/listed.err" &&
+			! test -e "$W/listed-runtime.img" || return 1
+		done &&
+		printf "{}" >"$W/listed/etc/shirudo/images.json" &&
+		rc=0 && { "$B" image check-list "$W/listed" 2>/dev/null || rc=$?; } &&
+		[ "$rc" -eq 1 ] &&
+		rm "$W/listed/etc/shirudo/images.json" &&
+		"$B" image check-list --runtime "$W/listed" &&
+		rc=0 && { "$B" image check-list 2>/dev/null || rc=$?; } &&
+		[ "$rc" -eq 2 ]
+	'
+	test_expect_success 'a config may list an image of the cache, the runtime image external ones alone' '
+		image_list "{\"name\":\"agent\",\"root_hash\":\"$ROOT\"}" \
+			>"$W/listed/etc/shirudo/images.json" &&
+		../tools/gen-image/shirudo-gen-image --source "$W/listed" \
+			--output "$W/listed-config" --keys-dir "$W/keys" --builder "$B" &&
+		! ../tools/gen-image/shirudo-gen-runtime --binary "$W/static-probe" \
+			--bootstrap-conf "$W/bootstrap.conf" --cert "$W/keys/cert.der" \
+			--config-cert "$W/other/cert.der" --keys-dir "$W/keys" \
+			--builder "$B" --images "$W/listed/etc/shirudo/images.json" \
+			--output "$W/listed-runtime" --size 8 2>"$W/listed.err" &&
+		grep -q "program image agent is not external" "$W/listed.err" &&
+		! test -e "$W/listed-runtime.img" &&
+		! ../tools/gen-image/shirudo-gen-image --source "$W/listed" \
+			--output "$W/listed-runtime" --keys-dir "$W/keys" \
+			--kind runtime --builder "$B" 2>"$W/listed.err" &&
+		grep -q "program image agent is not external" "$W/listed.err" &&
+		! test -e "$W/listed-runtime.img" &&
+		image_list "{\"name\":\"agent\",\"root_hash\":\"$ROOT\",\"external\":true}" \
+			>"$W/shipped.json" &&
+		../tools/gen-image/shirudo-gen-runtime --binary "$W/static-probe" \
+			--bootstrap-conf "$W/bootstrap.conf" --cert "$W/keys/cert.der" \
+			--config-cert "$W/other/cert.der" --keys-dir "$W/keys" \
+			--builder "$B" --images "$W/shipped.json" \
+			--output "$W/listed-runtime" --size 8 &&
+		debugfs -R "cat /etc/shirudo/images.json" "$W/listed-runtime.img" \
+			>"$W/shipped.read" 2>/dev/null &&
+		cmp "$W/shipped.json" "$W/shipped.read"
 	'
 	test_expect_success 'program image builder labels the programs it is told to' '
 		mkdir -p "$W/program/usr/bin" &&

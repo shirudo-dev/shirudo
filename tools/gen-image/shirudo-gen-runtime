@@ -20,7 +20,8 @@ Package the trusted executable without its symbols, bootstrap settings and
 public certificates. Static targets run directly. Dynamic executables bring
 their loader and libraries. Repeat --config-cert to allow overlapping keys.
 --images installs a list of program images as etc/shirudo/images.json, in
-the format of a config image's list, for the ones a release ships.
+the format of a config image's list, for the ones a release ships. The
+list is checked as a target reads it, and each image of it is external.
 Use trusted inputs: ldd invokes dynamic loaders on the operator.
 EOF
 }
@@ -111,8 +112,10 @@ stage_files()
 	llvm-strip -o "$work/root/usr/bin/shirudo" "$binary"
 	chmod 0755 "$work/root/usr/bin/shirudo"
 	install -m 0644 "$cert" "$work/root/keys/cert.der"
-	[ -z "$images" ] ||
+	if [ -n "$images" ]; then
 		install -m 0644 "$images" "$work/root/etc/shirudo/images.json"
+		check_image_list "$builder" "$work/root" --runtime
+	fi
 	stage_config_certificates
 	: >"$work/ldd"
 	: >"$work/interpreters"

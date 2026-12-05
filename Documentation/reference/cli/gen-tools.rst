@@ -66,7 +66,12 @@ for ``--kind config`` a ``keys/trusted/*.der`` or a file of
 ``etc/shirudo/bpm/keys/``, for ``--kind runtime`` ``keys/cert.der`` or
 an ``etc/shirudo/config-cert*.der``. A certificate under
 ``keys/revoked/`` may hold any key. The message names the file:
-``keys: <file> is RSA; shirudo accepts only ML-DSA-87``. Files that do
+``keys: <file> is RSA; shirudo accepts only ML-DSA-87``. A list of
+program images at ``etc/shirudo/images.json`` of a config or a runtime
+source is read by ``shirudo-build image check-list``, with the code
+``init`` reads it with, and no image is built of a list that ``init``
+would refuse or, for ``--kind runtime``, of one that holds an image
+without ``"external": true``. Files that do
 not fit ``--size`` make it fail with ``<n> KiB of files do not fit an
 image of <size> MiB; raise --size``. Requires ``mkfs.ext4`` and
 ``veritysetup``.
@@ -199,8 +204,10 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
      - A list of program images, installed as
        ``etc/shirudo/images.json``: the ones a release ships, in the
        format of a config image's list
-       (:doc:`/internals/config-images`). The generator checks only
-       that the file is there; ``init`` reads it.
+       (:doc:`/internals/config-images`). The generator has
+       ``shirudo-build`` read the list as ``init`` reads it and builds
+       no image of one that ``init`` would refuse, or of one that
+       holds an image without ``"external": true``.
 
 shirudo-gen-verity
 ------------------

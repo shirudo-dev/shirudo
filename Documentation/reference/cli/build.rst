@@ -132,12 +132,13 @@ Other helper commands
 ~~~~~~~~~~~~~~~~~~~~~
 
 The helper also serves ``keys vouch``, ``image build``, ``image verify``
-and the operator ``bpm`` commands, and three commands that only scripts
+and the operator ``bpm`` commands, and four commands that only scripts
 and tooling call:
 
 .. code-block:: none
 
    shirudo-build keys check <cert.der>...
+   shirudo-build image check-list [--runtime] <image-root-directory>
    shirudo-build image sign-root <root-hash-file> -o <signature>
                  [--keys-dir <dir>] [--key <signing-key>] [--cert <certificate>]
    shirudo-build upatch rewrite-rodata <original> <modified> -o <output>
@@ -147,7 +148,13 @@ and tooling call:
 ``keys check`` exits 0 when every DER certificate named holds an
 ML-DSA-87 key and 1 otherwise, after a line for each that does not or
 cannot be read. ``shirudo-gen-image`` and ``shirudo-gen-runtime`` call
-it for the certificates of an image. ``image sign-root`` signs the 64
+it for the certificates of an image. ``image check-list`` exits 0 when
+``etc/shirudo/images.json`` below the directory is absent or is a list
+of program images that a target takes, and 1 otherwise: it reads the
+file with the code ``init`` reads it with. With ``--runtime`` every
+image of the list must be external as well, as in the list of a runtime
+image. ``shirudo-gen-image`` and ``shirudo-gen-runtime`` call it for the
+image they build. ``image sign-root`` signs the 64
 lowercase hexadecimal characters of a dm-verity root hash.
 ``shirudo-gen-verity`` calls it. ``upatch rewrite-rodata`` re-signs an
 artifact whose ``.rodata`` changed inside the given ranges.
@@ -236,8 +243,8 @@ Exit status
        ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
        together with ``--unload``, ``--java`` without ``--unload`` and
        ``--payload-sha256``, or a ``--payload-sha256`` that is not 64
-       hexadecimal characters. Also a usage error of ``image sign-root`` or ``upatch
-       rewrite-rodata``.
+       hexadecimal characters. Also a usage error of ``image check-list``,
+       ``image sign-root`` or ``upatch rewrite-rodata``.
    * - 127
      - ``shirudo`` cannot execute the helper.
 
