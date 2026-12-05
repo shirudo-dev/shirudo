@@ -54,6 +54,10 @@ TEST_VM_BPM_TREE_CONFIG ?=
 override TEST_VM_BPM_TREE_CONFIG := $(if $(strip $(TEST_VM_BPM_TREE_CONFIG)),$(call root-path,$(TEST_VM_BPM_TREE_CONFIG)),)
 TEST_VM_PACKAGE_CERT ?=
 override TEST_VM_PACKAGE_CERT := $(if $(strip $(TEST_VM_PACKAGE_CERT)),$(call root-path,$(TEST_VM_PACKAGE_CERT)),)
+# A runc binary as its project released it, for the cases of the
+# program-images VM that run a container with it; none leaves them out.
+TEST_VM_RUNC ?=
+override TEST_VM_RUNC := $(if $(strip $(TEST_VM_RUNC)),$(call root-path,$(TEST_VM_RUNC)),)
 TEST_VM_BPM_OCI_REPOSITORY ?=
 TEST_VM_BPM_OCI_INDEX_REPOSITORY ?=
 TEST_VM_BPM_OCI_INDEX_CERT ?=
@@ -145,13 +149,18 @@ TEST_VM_BUNDLE_INPUTS := $(sort \
 	$(ROOT)/testing/vm/arch.sh \
 	$(ROOT)/testing/vm/prepare-runtime.sh $(ROOT)/testing/vm/runtime-packages \
 	$(TEST_VM_BUNDLE_SOURCES) $(TEST_VM_BUNDLE_ARTIFACTS) \
-	$(if $(strip $(TEST_VM_PACKAGE_CERT)),$(TEST_VM_PACKAGE_CERT)))
+	$(if $(strip $(TEST_VM_PACKAGE_CERT)),$(TEST_VM_PACKAGE_CERT)) \
+	$(TEST_VM_RUNC))
 
 # A bundle carries coverage/ when its target was built with COVERAGE=1,
 # and one built the other way is built again.
 COVERAGE ?= 0
 TEST_VM_BUNDLE_COVERAGE := $(if $(wildcard $(TEST_VM_BUNDLE_DIR)/coverage),1,0)
 TEST_VM_BUNDLE_REBUILD := $(if $(filter $(COVERAGE),$(TEST_VM_BUNDLE_COVERAGE)),,test-vm-bundle-rebuild)
+# A bundle holds the image of a container runtime when TEST_VM_RUNC names
+# one, and one built the other way is built again.
+TEST_VM_BUNDLE_RUNC := $(if $(wildcard $(TEST_VM_BUNDLE_DIR)/verity/program-runc.img),1,0)
+TEST_VM_BUNDLE_REBUILD += $(if $(filter $(if $(TEST_VM_RUNC),1,0),$(TEST_VM_BUNDLE_RUNC)),,test-vm-bundle-rebuild)
 .PHONY: test-vm-bundle-rebuild
 test-vm-bundle-rebuild:
 
@@ -174,6 +183,7 @@ $(TEST_VM_BUNDLE_STAMP): $(TEST_VM_BUNDLE_INPUTS) $(TEST_VM_BUNDLE_REBUILD)
 		TEST_VM_ROOTFS_URL="$(TEST_VM_ROOTFS_URL)" \
 		TEST_VM_ROOTFS_SHA256="$(TEST_VM_ROOTFS_SHA256)" \
 		TEST_VM_PACKAGE_CERT="$(TEST_VM_PACKAGE_CERT)" \
+		TEST_VM_RUNC="$(TEST_VM_RUNC)" \
 		TEST_VM_BUNDLE_STAMP="$(abspath $(TEST_VM_BUNDLE_STAMP))" \
 		TEST_VM_BUNDLE_INPUTS="$(abspath $(TEST_VM_BUNDLE_INPUTS))" \
 		BPF_VMLINUX_BTF="$(abspath $(VM_KERNEL_ARTIFACT_DIR)/vmlinux.btf)" \
@@ -467,6 +477,7 @@ help:
 	  '  make -C testing fuzz [FUZZ_SECONDS=60] [FUZZ_CORPUS=<dir>] [FUZZERS=<target>...]' \
 	  '  make -C testing afl [AFL_SECONDS=600] [FUZZ_CORPUS=<dir>] [FUZZERS=<target>...]' \
 	  '  make -C testing vm, vm-console, vm-ssh, vm-enroll, vm-sbom, vm-stop, or vm-clean' \
+	  '  TEST_VM_RUNC=<runc binary> has the program-images VM run a container with it.' \
 	  '  VM_KERNEL=bpf-next (default) selects the pinned CI kernel artifact,' \
 	  '  fetched when artifacts/bpf-next-kernel-debs has none' \
 	  '  make -C testing bundle or test-helpers' \

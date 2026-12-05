@@ -431,7 +431,12 @@ Containers and Kubernetes
 :Device rules: On cgroup v2, container runtimes and systemd enforce
    device access with ``BPF_PROG_TYPE_CGROUP_DEVICE`` programs, and their
    loads are refused (``LoadNotLoader``). How a runtime reacts is up to
-   the runtime: test yours on an enforcing target.
+   the runtime: test yours on an enforcing target. runc fails to start
+   the container. With the ``bpf`` permission (above) it loads the
+   filter of each container and runs it, with either of its cgroup
+   drivers; systemd holds no permission, so of the device rules of a
+   scope that runc has it make, the filter that runc loads is the one
+   in force.
 :Networking: A network plugin built on BPF cannot run. Use one that does
    not need BPF.
 :Mounts: The ``/run/shirudo`` tmpfs, the private bpffs and the runtime

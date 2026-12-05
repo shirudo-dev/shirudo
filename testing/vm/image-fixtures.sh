@@ -123,9 +123,28 @@ if [ -x "$probe" ]; then
 	programs=yes
 fi
 
+# A sixth, runc, holds a container runtime as its project released it:
+# the file TEST_VM_RUNC names, with no label. A config lists it as
+# external and grants it bpf by its path, for the device filter of a
+# container's cgroup; the config a test stages for the second boot
+# lists it with no grant. Without the file there is no such image and
+# no config lists one.
+runc=
+runc_programs='{"/usr/bin/runc":["bpf"]}'
+if [ "$programs" = yes ] && [ -n "${TEST_VM_RUNC:-}" ]; then
+	root="$output/source/program-runc"
+	mkdir -p "$root/usr/bin"
+	install -m 0755 "$TEST_VM_RUNC" "$root/usr/bin/runc"
+	"$source_dir/tools/gen-image/shirudo-gen-image" --source "$root" \
+		--output "$output/public/program-runc" --keys-dir "$keys_dir" \
+		--kind program --size 16 --builder "$builder" \
+		>"$output/program-runc-build.log" 2>&1
+	runc=runc+
+fi
+
 # The image list of a config: a name and the root of its fixture each,
-# external for a name given with a trailing +, and for packaged what its
-# probe is granted by path.
+# external for a name given with a trailing +, and for packaged and runc
+# what their programs are granted by path.
 image_list()
 {
 	local separator= entry more
@@ -137,6 +156,8 @@ image_list()
 		entry=${entry%+}
 		[ "$entry" != packaged ] ||
 			more="$more,\"programs\":$packaged_programs"
+		[ "$entry" != runc ] || [ -z "$runc_programs" ] ||
+			more="$more,\"programs\":$runc_programs"
 		printf '%s{"name":"%s","root_hash":"%s"%s}' "$separator" \
 			"$entry" "$(cat "$output/public/program-$entry.roothash")" \
 			"$more"
@@ -210,18 +231,22 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"
 		;;
 	config-programs|config-programs-same)
-		image_list probe unallowed extension+ packaged+ \
+		# shellcheck disable=SC2086
+		image_list probe unallowed extension+ packaged+ $runc \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-programs-other)
 		image_list probe >"$root/etc/shirudo/images.json"
 		;;
 	config-programs-added)
-		image_list probe unallowed added extension+ packaged+ \
-			>"$root/etc/shirudo/images.json"
+		# The container runtime listed with no grant for its path.
+		# shellcheck disable=SC2086
+		runc_programs='' image_list probe unallowed added extension+ \
+			packaged+ $runc >"$root/etc/shirudo/images.json"
 		;;
 	config-programs-required)
-		image_list probe unallowed extension packaged+ \
+		# shellcheck disable=SC2086
+		image_list probe unallowed extension packaged+ $runc \
 			>"$root/etc/shirudo/images.json"
 		;;
 	config-jsonl|config-jsonl-bad)

@@ -382,6 +382,12 @@ bundle_is_current()
 	[[ -s "$RUNTIME_IMAGE" ]] || return 1
 	[[ -d "$BUNDLE_DIR/coverage" ]] && built=1
 	[[ "$built" == "${COVERAGE:-0}" ]] || return 1
+	# The image of a container runtime is there when one was given.
+	if [[ -n "${TEST_VM_RUNC:-}" ]]; then
+		[[ -s "$BUNDLE_DIR/verity/program-runc.img" ]] || return 1
+	else
+		[[ ! -e "$BUNDLE_DIR/verity/program-runc.img" ]] || return 1
+	fi
 	for input in $STAMP_INPUTS; do
 		[[ -e "$input" ]] || return 1
 		[[ "$input" -nt "$STAMP_FILE" ]] && return 1
@@ -406,7 +412,8 @@ build_payload_in_container()
 	install -d -m 0700 "$FIXTURE_WORK/inputs"
 	"$REPO_ROOT/testing/vm/list-source.sh" "$FIXTURE_WORK/inputs/source-files"
 	for name in BPF_VMLINUX_BTF TEST_VM_PACKAGE_CERT \
-		TEST_VM_BUILTIN_SIGNING_KEY TEST_VM_BUILTIN_SIGNING_CERT; do
+		TEST_VM_BUILTIN_SIGNING_KEY TEST_VM_BUILTIN_SIGNING_CERT \
+		TEST_VM_RUNC; do
 		[[ -n "${!name:-}" ]] || continue
 		install -m 0600 "${!name}" "$FIXTURE_WORK/inputs/$name"
 		export "$name=$FIXTURE_WORK/inputs/$name"

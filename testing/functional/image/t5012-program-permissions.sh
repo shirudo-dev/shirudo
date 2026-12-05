@@ -13,7 +13,10 @@
 # the types that filter what passes them, keeps maps of its own and
 # reaches nothing of the runtime's. The VM boots twice: the first boot
 # adds another image and stages a config that lists it, and the second
-# finds it mapped.
+# finds it mapped. A bundle that TEST_VM_RUNC gave a runc binary has an
+# image of it as well, listed as external with bpf granted to its path:
+# runc then runs a container under the device rules of its spec, and is
+# refused the device filter where it holds no permission.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -25,9 +28,11 @@ I=/var/lib/shirudo/images
 F=/run/shirudo/runtime/usr/bin/shirudo-image-fault
 T=/tmp/shirudo-permission-probe.table
 W=$(mktemp -d) || exit 1
+C=/var/tmp/shirudo-test-container
+RUNC=$W/merged/usr/bin/runc
 trap 'umount "$W/bind" 2>/dev/null || :
 	umount "$W/merged" 2>/dev/null || :
-	umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T"' EXIT
+	umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T" "$C"' EXIT
 
 # The pid a probe told on its first line of $1, once it is there.
 probe_pid()
@@ -147,6 +152,107 @@ os.setxattr(sys.argv[1], \"security.bpf.shirudo.allow\", (1).to_bytes(8, \"littl
 " "$1"
 }
 
+# The tamper counter $1, as status tells it.
+counter()
+{
+	"$SHIRUDO_BIN" status --json | python3 -c "
+import json, sys
+print(json.load(sys.stdin)[\"tamper_attempts\"][\"counters\"][sys.argv[1]])
+" "$1"
+}
+
+# How many refusals the guards counted in all.
+tampers()
+{
+	"$SHIRUDO_BIN" status --json | python3 -c "
+import json, sys
+print(json.load(sys.stdin)[\"tamper_attempts\"][\"total\"])
+"
+}
+
+# runc proxies the notification socket of the unit it runs in and waits
+# for a READY=1 that no container of this test sends.
+unset NOTIFY_SOCKET
+
+# Map and merge the image of the container runtime, and write a bundle
+# for it at $C: the guest's static busybox as the root file system, with
+# a node for a device that the standard device rules leave out, and the
+# spec that runc writes, but for the command, the terminal and what the
+# guest's kernel was built without, a namespace or the mqueue file
+# system.
+container_bundle()
+{
+	map_as_another_task "$I/program-runc" "" &&
+	merge ro, "" &&
+	rm -rf "$C" &&
+	mkdir -p "$C/rootfs/bin" "$C/rootfs/dev" "$C/rootfs/proc" \
+		"$C/rootfs/sys" &&
+	! ldd "$(command -v busybox)" >/dev/null 2>&1 &&
+	cp "$(command -v busybox)" "$C/rootfs/bin/busybox" &&
+	ln -s busybox "$C/rootfs/bin/sh" &&
+	mknod -m 666 "$C/rootfs/kmsg" c 1 11 &&
+	( exec 3<"$C/rootfs/kmsg" ) &&
+	cat >"$C/rootfs/devices" <<"DEVICES" &&
+for f in /dev/null /dev/urandom /kmsg; do
+	if ( exec 3<"$f" ) 2>/dev/null; then
+		echo "$f opens"
+	else
+		echo "$f is refused"
+	fi
+done
+echo "$(($(busybox head -c 4 /dev/urandom | busybox wc -c))) bytes of /dev/urandom"
+DEVICES
+	(cd "$C" && "$RUNC" spec) &&
+	python3 - "$C/config.json" <<"PYSPEC"
+import json, os, sys
+
+with open(sys.argv[1]) as f:
+    spec = json.load(f)
+with open("/proc/filesystems") as f:
+    mqueue = "mqueue" in f.read().split()
+names = {"network": "net", "mount": "mnt"}
+spec["process"]["terminal"] = False
+spec["process"]["args"] = ["/bin/sh", "/devices"]
+spec["linux"]["namespaces"] = [
+    n for n in spec["linux"]["namespaces"]
+    if os.path.exists("/proc/self/ns/" + names.get(n["type"], n["type"]))]
+spec["mounts"] = [m for m in spec["mounts"] if mqueue or m["type"] != "mqueue"]
+assert spec["linux"]["resources"]["devices"] == [
+    {"allow": False, "access": "rwm"}], spec["linux"]["resources"]
+with open(sys.argv[1], "w") as f:
+    json.dump(spec, f)
+PYSPEC
+}
+
+container_done()
+{
+	umount "$W/merged" &&
+	unmap
+}
+
+# The status and the pid that runc tells of the test's container.
+container_state()
+{
+	"$RUNC" state shirudo-test | python3 -c "
+import json, sys
+state = json.load(sys.stdin)
+print(state[\"status\"], state[\"pid\"])
+"
+}
+
+# What the device rules let the container open, run by the runc $1 with
+# the options after it.
+contained()
+{
+	runc=$1 &&
+	shift &&
+	"$runc" "$@" run --bundle "$C" shirudo-test >"$W/out" 2>"$W/err" &&
+	said "/dev/null opens" "$W/out" &&
+	said "/dev/urandom opens" "$W/out" &&
+	said "/kmsg is refused" "$W/out" &&
+	said "4 bytes of /dev/urandom" "$W/out"
+}
+
 if [ "${SHIRUDO_TEST_BOOT:-1}" = 2 ]; then
 
 test_expect_success 'the staged config booted and init mapped the image that was added' '
@@ -181,6 +287,22 @@ test_expect_success 'a label asks for bpf in vain where the allow line of its im
 	"$P/probe" bpf-load >"$W/out" &&
 	said "load=0" "$W/out"
 '
+
+if [ -s "$I/program-runc.roothash" ]; then
+
+test_expect_success 'a listed runc with no grant for its path is refused the device filter of its container' '
+	container_bundle &&
+	"$F" device-records >"$W/records" &&
+	grep -qx "kind=4 allow=2 root=$(cat "$I/program-runc.roothash")" \
+		"$W/records" &&
+	before=$(counter LoadNotLoader) &&
+	! "$RUNC" run --bundle "$C" shirudo-test >"$W/out" 2>"$W/err" &&
+	grep -q "BPF_PROG_LOAD" "$W/err" &&
+	[ "$(counter LoadNotLoader)" -gt "$before" ] &&
+	container_done
+'
+
+fi
 
 test_done
 fi
@@ -432,6 +554,58 @@ test_expect_success 'the granted path gives nothing in an image the config does 
 	unmap
 '
 
+if [ -s "$I/program-runc.roothash" ]; then
+
+test_expect_success 'a stock runc that the list grants bpf by its path runs a container under its device rules' '
+	container_bundle &&
+	! python3 -c "
+import os, sys
+os.getxattr(sys.argv[1], \"security.bpf.shirudo.allow\")
+" "$W/mnt/usr/bin/runc" 2>/dev/null &&
+	before=$(tampers) &&
+	contained "$RUNC" &&
+	[ "$(tampers)" = "$before" ] &&
+	container_done
+'
+
+test_expect_success 'runc does so in a cgroup that systemd makes for it' '
+	container_bundle &&
+	before=$(tampers) &&
+	contained "$RUNC" --systemd-cgroup &&
+	[ "$(tampers)" = "$before" ] &&
+	container_done
+'
+
+test_expect_success 'the runc init that runc starts from the copy it seals of itself holds no permission' '
+	container_bundle &&
+	"$RUNC" create --bundle "$C" shirudo-test >"$W/out" 2>"$W/err" &&
+	state=$(container_state) &&
+	[ "${state% *}" = created ] &&
+	"$F" task-record "${state#* }" >"$W/record" &&
+	said "trusted=0 permissions=0" "$W/record" &&
+	"$RUNC" start shirudo-test &&
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		[ "$(container_state)" != "stopped 0" ] || break
+		sleep 0.5
+	done &&
+	[ "$(container_state)" = "stopped 0" ] &&
+	said "/kmsg is refused" "$W/out" &&
+	"$RUNC" delete shirudo-test &&
+	container_done
+'
+
+test_expect_success 'a copy of runc outside the image is refused the device filter of its container' '
+	container_bundle &&
+	cp "$RUNC" "$C/runc" &&
+	before=$(counter LoadNotLoader) &&
+	! "$C/runc" run --bundle "$C" shirudo-test >"$W/out" 2>"$W/err" &&
+	grep -q "BPF_PROG_LOAD" "$W/err" &&
+	[ "$(counter LoadNotLoader)" -gt "$before" ] &&
+	container_done
+'
+
+fi
+
 test_expect_success 'the same image listed without external has to be in the image cache' '
 	! "$SHIRUDO_BIN" image stage "$I/config-programs-required" 2>"$W/err" &&
 	grep -q "program image extension is not in the image cache" "$W/err" &&
@@ -466,15 +640,6 @@ test_expect_success 'a root that left the recorded list counts no more, and agai
 	mapped_probe 0 &&
 	unmap
 '
-
-# The tamper counter $1, as status tells it.
-counter()
-{
-	"$SHIRUDO_BIN" status --json | python3 -c "
-import json, sys
-print(json.load(sys.stdin)[\"tamper_attempts\"][\"counters\"][sys.argv[1]])
-" "$1"
-}
 
 test_expect_success 'a program with the bpf permission loads a cgroup device program and attaches it' '
 	unsigned=$(counter LoadNotLoader) &&

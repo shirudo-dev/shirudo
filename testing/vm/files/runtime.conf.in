@@ -7,4 +7,5 @@ image.probe.allow = device-mapper bpf
 image.added.allow = device-mapper
 image.extension.allow = device-mapper bpf
 image.packaged.allow = device-mapper
+image.runc.allow = bpf
 tpm.tcti = device:/dev/tpmrm0

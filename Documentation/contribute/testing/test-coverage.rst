@@ -548,8 +548,17 @@ signed config image.
        ``image add`` refuses a damaged image and keeps a
        sound one, a config that lists an image the cache lacks is not
        staged, and after a reboot into the staged config the added image
-       is mapped and its program holds the permission. Runs in the
-       program-images VM, over two boots
+       is mapped and its program holds the permission.
+       With ``TEST_VM_RUNC=<runc binary>`` the bundle has an image of
+       that runc, without a label, which the list marks as external
+       and grants ``bpf`` by its path: through an overlay without an
+       upper layer runc runs a container under the device rules of the
+       spec it writes, with the cgroup it makes and with one that
+       systemd makes, and no refusal is counted; the ``runc init`` it
+       starts from the copy it seals of itself holds no permission; and
+       a copy of runc outside the image, and the listed one under a
+       config that grants its path nothing, are refused the device
+       filter. Runs in the program-images VM, over two boots
    * - ``t5100-verity-stage``
      - A new signer may be staged without live enrollment, activation or
        measurement; same-boot init leaves it staged and cancellation is

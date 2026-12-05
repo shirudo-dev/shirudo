@@ -16,6 +16,7 @@ for root in /shirudo-test-images/program-*.roothash; do
 	[ "${prefix##*/}" != program-added ] || continue
 	[ "${prefix##*/}" != program-extension ] || continue
 	[ "${prefix##*/}" != program-packaged ] || continue
+	[ "${prefix##*/}" != program-runc ] || continue
 	cache=/sysroot/var/lib/shirudo/images/$(cat "$root")
 	mkdir -p "$cache"
 	for suffix in img verity roothash; do

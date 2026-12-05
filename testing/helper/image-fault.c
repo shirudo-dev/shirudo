@@ -247,6 +247,36 @@ static int device_records(void)
 }
 
 /*
+ * What the guards hold of the task pid: whether an exec of the runtime
+ * image marked it, and the permissions an exec of a program image gave it.
+ * A task that never had either has no record, which reads as neither.
+ */
+static int task_record(const char *number)
+{
+	struct task_authority entry = {};
+	const char *digit;
+	int map, task, pid = 0;
+
+	for (digit = number; *digit; digit++) {
+		if (*digit < '0' || *digit > '9' || pid > 99999999)
+			return 2;
+		pid = pid * 10 + (*digit - '0');
+	}
+	map = bpf_obj_get(BPFFS_DIR "/task_authority");
+	task = (int)syscall(SYS_pidfd_open, pid, 0);
+	if (map < 0 || task < 0 ||
+	    (bpf_map_lookup_elem(map, &task, &entry) && errno != ENOENT)) {
+		fprintf(stderr, "task record: %s\n", strerror(errno));
+		return 1;
+	}
+	printf("trusted=%u permissions=%llu\n", entry.trusted,
+	       (__u64)entry.permissions);
+	close(task);
+	close(map);
+	return 0;
+}
+
+/*
  * Record the roots given, each followed by its permission mask, in place
  * of the ones init recorded from the booted config's list.
  */
@@ -303,6 +333,8 @@ int __wrap_main(int argc, const char **argv)
 		return config_root_test(argv[2], argv[3]);
 	if (argc == 2 && !strcmp(argv[1], "device-records"))
 		return device_records();
+	if (argc == 3 && !strcmp(argv[1], "task-record"))
+		return task_record(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "program-roots"))
 		return program_roots(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "cache-hide"))
@@ -318,6 +350,7 @@ int __wrap_main(int argc, const char **argv)
 			"       shirudo-image-fault "
 			"archive-truncate <upatch>\n"
 			"       shirudo-image-fault device-records\n"
+			"       shirudo-image-fault task-record <pid>\n"
 			"       shirudo-image-fault "
 			"program-roots [<root> <mask>]...\n"
 			"       shirudo-image-fault "
