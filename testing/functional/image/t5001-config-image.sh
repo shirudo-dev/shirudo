@@ -407,12 +407,23 @@ if command -v mkfs.ext4 >/dev/null 2>&1 && command -v debugfs >/dev/null 2>&1; t
 		grep -q "(8) = 01 00 00 00 00 00 00 00" "$W/label" &&
 		debugfs -R "ea_get -x /usr/bin/plain security.bpf.shirudo.allow" \
 			"$W/program-image.img" >"$W/no-label" 2>&1 &&
-		! grep -q "(8)" "$W/no-label"
+		! grep -q "(8)" "$W/no-label" &&
+		../tools/gen-image/shirudo-gen-image --source "$W/program" \
+			--output "$W/program-both" --keys-dir "$W/keys" --kind program \
+			--size 8 --label usr/bin/agent=bpf,device-mapper \
+			--label usr/bin/plain=bpf --builder "$B" &&
+		debugfs -R "ea_get -x /usr/bin/agent security.bpf.shirudo.allow" \
+			"$W/program-both.img" >"$W/label" 2>/dev/null &&
+		grep -q "(8) = 03 00 00 00 00 00 00 00" "$W/label" &&
+		debugfs -R "ea_get -x /usr/bin/plain security.bpf.shirudo.allow" \
+			"$W/program-both.img" >"$W/label" 2>/dev/null &&
+		grep -q "(8) = 02 00 00 00 00 00 00 00" "$W/label"
 	'
 
 	test_expect_success 'program image builder refuses a label it cannot give before any image' '
 		for label in usr/bin/agent=dm-verity \
 			usr/bin/agent=device-mapper,device-mapper \
+			usr/bin/agent=bpf,device-mapper,bpf "usr/bin/agent=bpf " \
 			usr/bin/missing=device-mapper ../agent=device-mapper \
 			usr/bin/agent; do
 			! ../tools/gen-image/shirudo-gen-image --source "$W/program" \

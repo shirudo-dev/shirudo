@@ -62,7 +62,9 @@ a file it matches, never one in another worktree; until then, read
 
 A BPF security platform that locks down the `bpf()` syscall so only signed in-kernel
 BPF loader programs can install BPF code, create maps or attach links,
-even for `CAP_SYS_ADMIN`. One plain-C binary serves two roles, chosen by
+even for `CAP_SYS_ADMIN`; the one other caller is a labelled program
+that the runtime image allows the `bpf` permission, for program types
+that do not look inside the kernel. One plain-C binary serves two roles, chosen by
 what is present on the machine, never by separate builds:
 
 - the *operator* holds the private ML-DSA-87 signing key and produces
@@ -210,7 +212,13 @@ one usually still compiles and passes tests.
   update and corruption of BPF objects from userspace are denied by the
   LSM. In the `lsm/bpf` hook the `bool kernel` argument is the
   discriminator: calls from inside a signed loader are allowed,
-  userspace calls are filtered.
+  userspace calls are filtered. A task with the `bpf` permission loads
+  and attaches programs of the types `holder_program_type()` in
+  `bpf/bpf2.c` lists, without a signature and outside the register;
+  they are not upatches. A type that looks inside the kernel or changes
+  what it does never goes on that list, the permission never lifts
+  lockdown, and its holder gets a descriptor only for a map or a
+  program its own call creates, never one of shirudo's.
 - **The operator never touches the kernel keyring or the TPM; the
   target never touches the private key.**
 - **The bpf keyring is the trust anchor.** Every target requires the kernel
@@ -220,7 +228,9 @@ one usually still compiles and passes tests.
   record and BPF admission checks enforce that ring. Live signed config can
   revoke an enrolled key and purge its upatches, but cannot enroll a new key.
   Target-local key changes are refused. BPF upatches always require signed
-  loaders; a signed config does not authorize unsigned BPF.
+  loaders; a signed config does not authorize unsigned BPF, and can only
+  name the program image whose labelled programs hold the `bpf`
+  permission where the runtime image allows that name the permission.
 - **The operator is stateless.** It writes only the keypair (`genkey`)
   and the artifacts or reports the caller names. No hidden caches,
   state files, logs or staging directories; `--expect-chain` comes

@@ -38,16 +38,22 @@
 #define TASK_TRUSTED	1
 #define TASK_BOOTSTRAP	2
 
+#define MAKING_NOTHING	0
+#define MAKING_MAP	1
+#define MAKING_PROGRAM	2
+
 /*
  * permissions are what a labelled program on a program image holds, and
  * image_diskseq names that image; a task with runtime authority has none.
+ * making is the BPF object that the bpf() call of a task with the bpf
+ * permission is about to make, until the call hands out its descriptor.
  */
 struct task_authority {
 	__u8	trusted;
 	__u8	candidate_valid;
 	__u8	candidate_trusted;
 	__u8	revoked;
-	__u32	pad2;
+	__u32	making;
 	__u64	permissions;
 	__u64	candidate_permissions;
 	__u64	image_diskseq;

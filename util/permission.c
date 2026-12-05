@@ -14,6 +14,7 @@ static const struct {
 	__u64 bit;
 } permission_names[] = {
 	{ "device-mapper", PERMISSION_DEVICE_MAPPER },
+	{ "bpf", PERMISSION_BPF },
 };
 
 static __u64 permission_bit(const char *name, size_t len)

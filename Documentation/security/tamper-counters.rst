@@ -275,7 +275,11 @@ counter.
      - ``EPERM``
 
 Unless the row says every caller, a task with runtime authority is
-not refused and moves nothing.
+not refused and moves nothing. Neither does a task with the ``bpf``
+permission for what that permission admits: a load of a listed program
+type, a map of a listed type and its writes, and an attach of a listed
+attach type (:doc:`/internals/enforcement`). What it is refused counts
+as for any other caller.
 
 .. note::
 
@@ -315,6 +319,12 @@ counter:
        ``lsm/sb_remount``
    * - Device-mapper control ioctls
      - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``
+   * - A program descriptor by id, of another type than XDP, for a task
+       with the ``bpf`` permission
+     - ``lsm/bpf_prog``
+   * - The helpers that read kernel memory at any address, for a
+       program that a task with the ``bpf`` permission loads
+     - ``lsm/locked_down``; the load then fails in the verifier
    * - A dm-verity mapping that is already recorded, or whose root
        cannot be read
      - ``lsm.s/bdev_setintegrity``

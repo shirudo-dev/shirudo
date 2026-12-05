@@ -1040,9 +1040,10 @@ Config activation and system inputs
        digits and hyphens with no hyphen at either end
    * - ``permissions``
      - ``permissions_parse()``
-     - Up to 15 bytes, the one permission name and two more
-     - Accepted exactly when the text is that name between blanks; its
-       bit is returned, and a refusal leaves the mask as it was
+     - Up to 17 bytes, the two permission names and a blank
+     - Accepted exactly when the text is permission names between
+       blanks, none of them twice; their bits are returned, and a
+       refusal leaves the mask as it was
    * - ``dm-names``
      - ``dm_name_ok()``, ``dm_device()``
      - Up to 7 bytes; names of 127 and 128 bytes, any 7 and then

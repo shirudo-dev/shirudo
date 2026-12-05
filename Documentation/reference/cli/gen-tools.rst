@@ -72,7 +72,8 @@ image of <size> MiB; raise --size``. Requires ``mkfs.ext4`` and
 ``veritysetup``.
 
 For ``--kind program`` each ``--label`` names a program below the source
-and the permissions it asks for, ``device-mapper`` for one. The script
+and the permissions it asks for, ``device-mapper``, ``bpf`` or both. The
+script
 writes them as the program's ``security.bpf.shirudo.allow`` label into
 the file system with ``debugfs``, which needs no privilege, and reads
 the label back before it builds the hash tree. It refuses an unknown

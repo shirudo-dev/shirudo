@@ -145,15 +145,20 @@ test_expect_success 'an allow line names a program image and what its programs m
 	cp "$WORK/runtime.conf" "$WORK/allow.conf" &&
 	printf "image.storage.allow = device-mapper\nimage.node-agent-2.allow =\tdevice-mapper \n" \
 		>>"$WORK/allow.conf" &&
+	printf "image.container-runtime.allow = bpf\nimage.network-agent.allow = bpf device-mapper\n" \
+		>>"$WORK/allow.conf" &&
 	"$H" bootstrap "$WORK/initrd.conf" "$WORK/allow.conf" >"$WORK/result" &&
 	sed -n "s/^allow=//p" "$WORK/result" >"$WORK/allow" &&
-	printf "%s\n" storage:1 node-agent-2:1 >"$WORK/expected" &&
+	printf "%s\n" storage:1 node-agent-2:1 container-runtime:2 \
+		network-agent:3 >"$WORK/expected" &&
 	cmp "$WORK/allow" "$WORK/expected"
 '
 
 test_expect_success 'an allow line with an unknown or no permission, or a malformed image name, is rejected' '
 	for setting in "image.storage.allow = dm-verity" "image.storage.allow =" \
 		"image.storage.allow = device-mapper device-mapper" \
+		"image.storage.allow = bpf device-mapper bpf" \
+		"image.storage.allow = bpf,device-mapper" \
 		"image.Storage.allow = device-mapper" "image.-a.allow = device-mapper" \
 		"image.a-.allow = device-mapper" "image..allow = device-mapper" \
 		"image.a/b.allow = device-mapper" "image.a.b.allow = device-mapper" \

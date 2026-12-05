@@ -12,7 +12,13 @@
 
 /* The device-mapper control calls that change a device. */
 #define PERMISSION_DEVICE_MAPPER	(1ULL << 0)
+/*
+ * Loading and attaching BPF programs without a signature, of the types
+ * that filter what passes them and under the kernel's lockdown.
+ */
+#define PERMISSION_BPF			(1ULL << 1)
 
-#define PERMISSIONS_ALL			PERMISSION_DEVICE_MAPPER
+#define PERMISSIONS_ALL \
+	(PERMISSION_DEVICE_MAPPER | PERMISSION_BPF)
 
 #endif /* SHIRUDO_PERMISSION_H */

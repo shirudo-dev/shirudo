@@ -8,8 +8,11 @@
 # boots with a config that lists two program images, of which the runtime
 # image allows one something. A listed and allowed root counts on a
 # mapping another task made as well, while that mapping is an enforcing
-# one. The VM boots twice: the first boot adds a third image and stages a
-# config that lists it, and the second finds it mapped.
+# one. With the bpf permission a program loads and attaches programs of
+# the types that filter what passes them, keeps maps of its own and
+# reaches nothing of the runtime's. The VM boots twice: the first boot
+# adds a third image and stages a config that lists it, and the second
+# finds it mapped.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -141,6 +144,13 @@ test_expect_success 'the labelled program of the added image holds the device-ma
 	grep -qx "dm=0" "$W/out"
 '
 
+test_expect_success 'a label asks for bpf in vain where the allow line of its image names device-mapper alone' '
+	/run/shirudo/images/added/usr/bin/probe bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
+	"$P/probe" bpf-load >"$W/out" &&
+	said "load=0" "$W/out"
+'
+
 test_done
 fi
 
@@ -233,11 +243,11 @@ test_expect_success 'a listed root that another task maps is a program image whi
 	"$W/mnt/usr/bin/plain" dm >"$W/out" &&
 	grep -qx "dm=1" "$W/out" &&
 	"$F" device-records >"$W/records" &&
-	grep -qx "kind=3 allow=1 root=$root" "$W/records" &&
-	grep -qx "kind=4 allow=1 root=$root" "$W/records" &&
+	grep -qx "kind=3 allow=3 root=$root" "$W/records" &&
+	grep -qx "kind=4 allow=3 root=$root" "$W/records" &&
 	unmap &&
 	"$F" device-records >"$W/records" &&
-	grep -qx "kind=3 allow=1 root=$root" "$W/records" &&
+	grep -qx "kind=3 allow=3 root=$root" "$W/records" &&
 	! grep -q "^kind=4 " "$W/records"
 '
 
@@ -267,6 +277,10 @@ test_expect_success 'a program keeps its permission where an overlay without an 
 	merge ro, "" &&
 	merged probe 0 &&
 	merged plain 1 &&
+	"$W/merged/usr/bin/probe" bpf-load >"$W/out" &&
+	said "load=0" "$W/out" &&
+	"$W/merged/usr/bin/plain" bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
 	umount "$W/merged" &&
 	unmap
 '
@@ -310,10 +324,74 @@ test_expect_success 'a root that left the recorded list counts no more, and agai
 	map_as_another_task "$I/program-probe" "" &&
 	mapped_probe 1 &&
 	unmap &&
-	"$F" program-roots "$root" 1 &&
+	"$F" program-roots "$root" 3 &&
 	map_as_another_task "$I/program-probe" "" &&
 	mapped_probe 0 &&
 	unmap
+'
+
+# The tamper counter $1, as status tells it.
+counter()
+{
+	"$SHIRUDO_BIN" status --json | python3 -c "
+import json, sys
+print(json.load(sys.stdin)[\"tamper_attempts\"][\"counters\"][sys.argv[1]])
+" "$1"
+}
+
+test_expect_success 'a program with the bpf permission loads a cgroup device program and attaches it' '
+	unsigned=$(counter LoadNotLoader) &&
+	unverified=$(counter LoadUnverified) &&
+	"$P/probe" bpf-device >"$W/out" &&
+	printf "%s\n" cgroup=0 load=0 attach=0 "full=1 null=0" detach=0 \
+		detached=0 link=0 linked=1 unlinked=0 >"$W/expected" &&
+	cmp "$W/out" "$W/expected" &&
+	[ "$(counter LoadNotLoader)" = "$unsigned" ] &&
+	[ "$(counter LoadUnverified)" = "$unverified" ]
+'
+
+test_expect_success 'a fork keeps the bpf permission and a program without it loads nothing' '
+	"$P/probe" bpf-fork-load >"$W/out" &&
+	said "load=0" "$W/out" &&
+	"$P/plain" bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
+	"$P/probe" bpf-exec-unlabelled >"$W/out" &&
+	said "load=13" "$W/out" &&
+	map_as_another_task "$I/program-unallowed" "" &&
+	"$W/mnt/usr/bin/probe" bpf-load >"$W/out" &&
+	said "load=13" "$W/out" &&
+	unmap
+'
+
+test_expect_success 'the bpf permission loads no program that looks inside the kernel and attaches none' '
+	"$P/probe" bpf-refused >"$W/out" &&
+	printf "%s=13\n" kprobe tracepoint raw-tracepoint perf-event fentry \
+		lsm struct-ops syscall extension raw-tracepoint-open \
+		test-run perf-link fentry-link lsm-attach >"$W/expected" &&
+	cmp "$W/out" "$W/expected"
+'
+
+test_expect_success 'its program gets no helper that reads kernel memory or writes user memory' '
+	"$P/probe" bpf-helpers >"$W/out" &&
+	printf "%s\n" comm=0 read-kernel=22 read-kernel-named=1 \
+		write-user=22 write-user-named=1 >"$W/expected" &&
+	cmp "$W/out" "$W/expected"
+'
+
+test_expect_success 'it keeps maps of its own, of the types listed for it' '
+	"$P/probe" bpf-map >"$W/out" &&
+	printf "%s\n" create=0 update=0 lookup=0 value=42 delete=0 bind=0 \
+		freeze=0 by-id=13 struct-ops=13 btf=0 >"$W/expected" &&
+	cmp "$W/out" "$W/expected"
+'
+
+test_expect_success 'it reaches none of the maps, links, programs and pins of the runtime' '
+	"$P/probe" bpf-runtime-objects >"$W/out" &&
+	printf "%s\n" "maps=some maps-opened=0" "links=some links-opened=0" \
+		"programs=some programs-opened=0" link-detach=13 \
+		link-update=13 pin-open=13 pin=13 >"$W/expected" &&
+	cmp "$W/out" "$W/expected" &&
+	! [ -e /run/shirudo/bpffs/shirudo-permission-probe ]
 '
 
 test_expect_success 'a live update keeps the image list and another list waits for the next boot' '

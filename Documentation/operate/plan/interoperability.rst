@@ -45,6 +45,17 @@ Other BPF users
    enforcing targets, or ship what they do as upatches
    (:doc:`/upatches/index`). Run one-off investigations with bcc or
    bpftrace on a host that does not enforce.
+:The bpf permission: A program that has to load BPF of its own on a
+   target, such as a container runtime that sets a cgroup device
+   program for each container, can be given the ``bpf`` permission: the
+   runtime image allows it to a program image by name, and the program
+   carries the label (:doc:`/internals/config-images`). It then loads
+   cgroup, socket, traffic control, XDP and netfilter programs without
+   a signature, creates maps and attaches what it loaded. It gets no
+   tracing, kprobe, LSM or struct_ops program, no helper that reads
+   kernel memory at any address, no pin, and no descriptor by id, so a
+   program that looks up by id what an earlier run attached does not
+   find it. The rows below do not apply to what the permission admits.
 
 Each refused call fails with ``EACCES`` (``Permission denied``). The
 program load rows apply to every task, the others to tasks without

@@ -19,7 +19,7 @@ Writes <prefix>.img, <prefix>.verity, <prefix>.roothash and <prefix>.p7s.
 The source directory is the filesystem root; it is not the host rootfs.
 No existing output file is replaced. The private key never enters the image.
 A program image takes --label for each program that asks for permissions:
-the path below the source and the permissions, device-mapper for one. A
+the path below the source and the permissions, device-mapper or bpf. A
 target reads no signature of a program image; its config lists the root.
 EOF
 }
@@ -96,6 +96,7 @@ permission_mask()
 	for name in "${names[@]}"; do
 		case "$name" in
 		device-mapper) bit=1 ;;
+		bpf) bit=2 ;;
 		*) return 1 ;;
 		esac
 		[ $((mask & bit)) -eq 0 ] || return 1

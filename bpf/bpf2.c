@@ -27,14 +27,205 @@ static __always_inline int shirudo_self_or_deny(enum tamper_point point)
 	return 0;
 }
 
+/*
+ * The program types a task with the bpf permission loads without a
+ * signature: those that filter or steer what passes them, a packet, a
+ * socket call, a device or a sysctl access. A type that exists to look
+ * inside the kernel or to change what it does (kprobe, tracepoint, raw
+ * tracepoint, perf event, tracing, LSM, struct_ops, syscall, extension)
+ * is not here. Whatever is not listed is refused, so a type that a later
+ * kernel adds stays refused until it is put here or left out for good.
+ */
+static __always_inline bool holder_program_type(__u32 type)
+{
+	switch (type) {
+	case BPF_PROG_TYPE_SOCKET_FILTER:
+	case BPF_PROG_TYPE_SCHED_CLS:
+	case BPF_PROG_TYPE_SCHED_ACT:
+	case BPF_PROG_TYPE_XDP:
+	case BPF_PROG_TYPE_CGROUP_SKB:
+	case BPF_PROG_TYPE_CGROUP_SOCK:
+	case BPF_PROG_TYPE_SOCK_OPS:
+	case BPF_PROG_TYPE_SK_SKB:
+	case BPF_PROG_TYPE_CGROUP_DEVICE:
+	case BPF_PROG_TYPE_SK_MSG:
+	case BPF_PROG_TYPE_CGROUP_SOCK_ADDR:
+	case BPF_PROG_TYPE_LIRC_MODE2:
+	case BPF_PROG_TYPE_FLOW_DISSECTOR:
+	case BPF_PROG_TYPE_CGROUP_SYSCTL:
+	case BPF_PROG_TYPE_CGROUP_SOCKOPT:
+	case BPF_PROG_TYPE_SK_LOOKUP:
+	case BPF_PROG_TYPE_NETFILTER:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * The program type an attach type takes, for the types above alone:
+ * every other attach type gives BPF_PROG_TYPE_UNSPEC, which no list holds.
+ */
+static __always_inline __u32 holder_attach_program_type(__u32 attach)
+{
+	switch (attach) {
+	case BPF_CGROUP_INET_INGRESS:
+	case BPF_CGROUP_INET_EGRESS:
+		return BPF_PROG_TYPE_CGROUP_SKB;
+	case BPF_CGROUP_INET_SOCK_CREATE:
+	case BPF_CGROUP_INET_SOCK_RELEASE:
+	case BPF_CGROUP_INET4_POST_BIND:
+	case BPF_CGROUP_INET6_POST_BIND:
+		return BPF_PROG_TYPE_CGROUP_SOCK;
+	case BPF_CGROUP_INET4_BIND:
+	case BPF_CGROUP_INET6_BIND:
+	case BPF_CGROUP_INET4_CONNECT:
+	case BPF_CGROUP_INET6_CONNECT:
+	case BPF_CGROUP_UNIX_CONNECT:
+	case BPF_CGROUP_UDP4_SENDMSG:
+	case BPF_CGROUP_UDP6_SENDMSG:
+	case BPF_CGROUP_UNIX_SENDMSG:
+	case BPF_CGROUP_UDP4_RECVMSG:
+	case BPF_CGROUP_UDP6_RECVMSG:
+	case BPF_CGROUP_UNIX_RECVMSG:
+	case BPF_CGROUP_INET4_GETPEERNAME:
+	case BPF_CGROUP_INET6_GETPEERNAME:
+	case BPF_CGROUP_UNIX_GETPEERNAME:
+	case BPF_CGROUP_INET4_GETSOCKNAME:
+	case BPF_CGROUP_INET6_GETSOCKNAME:
+	case BPF_CGROUP_UNIX_GETSOCKNAME:
+		return BPF_PROG_TYPE_CGROUP_SOCK_ADDR;
+	case BPF_CGROUP_SOCK_OPS:
+		return BPF_PROG_TYPE_SOCK_OPS;
+	case BPF_CGROUP_DEVICE:
+		return BPF_PROG_TYPE_CGROUP_DEVICE;
+	case BPF_CGROUP_SYSCTL:
+		return BPF_PROG_TYPE_CGROUP_SYSCTL;
+	case BPF_CGROUP_GETSOCKOPT:
+	case BPF_CGROUP_SETSOCKOPT:
+		return BPF_PROG_TYPE_CGROUP_SOCKOPT;
+	case BPF_SK_SKB_STREAM_PARSER:
+	case BPF_SK_SKB_STREAM_VERDICT:
+	case BPF_SK_SKB_VERDICT:
+		return BPF_PROG_TYPE_SK_SKB;
+	case BPF_SK_MSG_VERDICT:
+		return BPF_PROG_TYPE_SK_MSG;
+	case BPF_LIRC_MODE2:
+		return BPF_PROG_TYPE_LIRC_MODE2;
+	case BPF_FLOW_DISSECTOR:
+		return BPF_PROG_TYPE_FLOW_DISSECTOR;
+	case BPF_SK_LOOKUP:
+		return BPF_PROG_TYPE_SK_LOOKUP;
+	case BPF_XDP:
+		return BPF_PROG_TYPE_XDP;
+	case BPF_NETFILTER:
+		return BPF_PROG_TYPE_NETFILTER;
+	case BPF_TCX_INGRESS:
+	case BPF_TCX_EGRESS:
+	case BPF_NETKIT_PRIMARY:
+	case BPF_NETKIT_PEER:
+		return BPF_PROG_TYPE_SCHED_CLS;
+	default:
+		return BPF_PROG_TYPE_UNSPEC;
+	}
+}
+
+static __always_inline bool holder_attach_type(__u32 attach)
+{
+	return holder_program_type(holder_attach_program_type(attach));
+}
+
+/*
+ * The maps such a program keeps its state in. A struct_ops map installs
+ * kernel callbacks when it is updated, and the stack trace, task and inode
+ * storage maps serve the program types left out above. Whatever is not
+ * listed is refused here as well.
+ */
+static __always_inline bool holder_map_type(__u32 type)
+{
+	switch (type) {
+	case BPF_MAP_TYPE_HASH:
+	case BPF_MAP_TYPE_ARRAY:
+	case BPF_MAP_TYPE_PROG_ARRAY:
+	case BPF_MAP_TYPE_PERF_EVENT_ARRAY:
+	case BPF_MAP_TYPE_PERCPU_HASH:
+	case BPF_MAP_TYPE_PERCPU_ARRAY:
+	case BPF_MAP_TYPE_CGROUP_ARRAY:
+	case BPF_MAP_TYPE_LRU_HASH:
+	case BPF_MAP_TYPE_LRU_PERCPU_HASH:
+	case BPF_MAP_TYPE_LPM_TRIE:
+	case BPF_MAP_TYPE_ARRAY_OF_MAPS:
+	case BPF_MAP_TYPE_HASH_OF_MAPS:
+	case BPF_MAP_TYPE_DEVMAP:
+	case BPF_MAP_TYPE_SOCKMAP:
+	case BPF_MAP_TYPE_CPUMAP:
+	case BPF_MAP_TYPE_XSKMAP:
+	case BPF_MAP_TYPE_SOCKHASH:
+	case BPF_MAP_TYPE_QUEUE:
+	case BPF_MAP_TYPE_STACK:
+	case BPF_MAP_TYPE_SK_STORAGE:
+	case BPF_MAP_TYPE_DEVMAP_HASH:
+	case BPF_MAP_TYPE_RINGBUF:
+	case BPF_MAP_TYPE_BLOOM_FILTER:
+	case BPF_MAP_TYPE_CGRP_STORAGE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * The mark of the calling task when it holds the bpf permission, with
+ * what an earlier call of it was making forgotten: lsm/bpf opens every
+ * bpf() call, so the note never outlives the call that wrote it.
+ */
+static __always_inline struct task_authority *bpf_holder_enter(void)
+{
+	struct task_authority *holder = shirudo_task_permissions();
+
+	if (!holder || !(holder->permissions & PERMISSION_BPF))
+		return NULL;
+	holder->making = MAKING_NOTHING;
+	return holder;
+}
+
+static __always_inline int bpf_holder_makes(struct task_authority *holder,
+					    __u32 what)
+{
+	if (holder)
+		holder->making = what;
+	return 0;
+}
+
+/*
+ * Whether the descriptor the kernel is about to hand out is for the
+ * object that this call of a task with the bpf permission made. The hooks
+ * that guard descriptors see the object and not the command: a map or a
+ * program reached by id or by pin is not of the caller's making, and
+ * shirudo's own are among them.
+ */
+static __always_inline bool bpf_holder_made(__u32 what)
+{
+	struct task_authority *holder = shirudo_task_permissions();
+
+	if (!holder || !(holder->permissions & PERMISSION_BPF) ||
+	    holder->making != what)
+		return false;
+	holder->making = MAKING_NOTHING;
+	return true;
+}
+
 SEC("lsm/bpf")
 int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	     unsigned int size, bool kernel, int ret)
 {
+	struct task_authority *holder;
 	enum tamper_point point;
+	__u32 type;
 
 	if (ret)
 		return ret;
+	holder = bpf_holder_enter();
 	if (kernel)
 		return 0;
 
@@ -44,13 +235,18 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 		 * Signed-loader entry. Require SYSCALL prog_type AND a
 		 * non-zero signature; the kernel verifies the CMS blob
 		 * against attr->keyring_id immediately after this hook.
+		 * A task with the bpf permission also loads the types
+		 * listed for it, signed or not.
 		 */
-		if (BPF_CORE_READ(attr, prog_type) != BPF_PROG_TYPE_SYSCALL)
+		type = BPF_CORE_READ(attr, prog_type);
+		if (holder && holder_program_type(type))
+			return bpf_holder_makes(holder, MAKING_PROGRAM);
+		if (type != BPF_PROG_TYPE_SYSCALL)
 			point = TAMPER_LOAD_NOT_LOADER;
 		else if (BPF_CORE_READ(attr, signature_size) == 0)
 			point = TAMPER_LOAD_UNSIGNED;
 		else
-			return 0;
+			return bpf_holder_makes(holder, MAKING_PROGRAM);
 		return shirudo_tamper_deny(point, -EACCES);
 
 	/*
@@ -65,19 +261,35 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	 * program re-attached by root at a site of its choosing would run
 	 * signed code where its signer never meant it to, and a pin of
 	 * root's into the private bpffs is an entry shirudo did not make.
+	 *
+	 * A task with the bpf permission creates maps of the listed types
+	 * and writes the maps it holds, which are the ones it created:
+	 * lsm/bpf_map hands it no other. It attaches the programs it holds
+	 * where the listed types attach. This hook sees neither the path of
+	 * a pin nor the object behind a descriptor, so pins, test runs and
+	 * raw tracepoints stay with the runtime.
 	 */
 	case BPF_MAP_CREATE:
+		if (holder && holder_map_type(BPF_CORE_READ(attr, map_type)))
+			return bpf_holder_makes(holder, MAKING_MAP);
 		return shirudo_self_or_deny(TAMPER_MAP_CREATE);
 
 	case BPF_MAP_UPDATE_ELEM:
 	case BPF_MAP_DELETE_ELEM:
 	case BPF_MAP_FREEZE:
+		if (holder)
+			return 0;
 		return shirudo_self_or_deny(TAMPER_MAP_WRITE);
 
 	case BPF_PROG_TEST_RUN:
 		return shirudo_self_or_deny(TAMPER_PROG_RUN);
 
 	case BPF_LINK_CREATE:
+		type = BPF_CORE_READ(attr, link_create.attach_type);
+		if (holder && holder_attach_type(type))
+			return 0;
+		return shirudo_self_or_deny(TAMPER_ATTACH);
+
 	case BPF_RAW_TRACEPOINT_OPEN:
 		return shirudo_self_or_deny(TAMPER_ATTACH);
 
@@ -116,14 +328,33 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 		return 0;
 
 	/*
+	 * The commands of the cgroup, socket map and traffic control
+	 * attachments that take no link, and the type information and the
+	 * metadata map of a program: for a task with the bpf permission and
+	 * the attach types of the listed program types, refused to every
+	 * other caller like the commands below.
+	 */
+	case BPF_PROG_ATTACH:
+	case BPF_PROG_DETACH:
+		type = BPF_CORE_READ(attr, attach_type);
+		if (holder && holder_attach_type(type))
+			return 0;
+		return shirudo_tamper_deny(TAMPER_BPF_CMD, -EACCES);
+
+	case BPF_BTF_LOAD:
+	case BPF_PROG_BIND_MAP:
+		if (holder)
+			return 0;
+		return shirudo_tamper_deny(TAMPER_BPF_CMD, -EACCES);
+
+	/*
 	 * Default-DENY, fail closed. This covers the tear-down / replace /
 	 * corruption cmds an attacker would use to detach or swap out
 	 * shirudo's own LSM/upatch links or drain map state
-	 * (BPF_LINK_DETACH, BPF_LINK_UPDATE, BPF_PROG_ATTACH/DETACH,
-	 * BPF_BTF_LOAD and the *_BATCH / LOOKUP_AND_DELETE variants of
-	 * the map commands) and -- critically -- every cmd
-	 * shirudo has not explicitly vetted above, including ones a newer
-	 * kernel may add (BPF_TOKEN_CREATE, BPF_PROG_BIND_MAP,
+	 * (BPF_LINK_DETACH, BPF_LINK_UPDATE and the *_BATCH /
+	 * LOOKUP_AND_DELETE variants of the map commands) and --
+	 * critically -- every cmd shirudo has not explicitly vetted above,
+	 * including ones a newer kernel may add (BPF_TOKEN_CREATE,
 	 * BPF_ITER_CREATE, BPF_PROG_ASSOC_STRUCT_OPS, ...). A future
 	 * mutating cmd therefore cannot silently bypass policy: it stays
 	 * denied until explicitly classified. -EACCES matches the LSM
@@ -138,7 +369,8 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
  * Writable map fds let userspace alter array contents and writable
  * mmap lets it alter arena pages without another bpf() command; a
  * read-only one reads what the serializers own. Every route to a map
- * descriptor ends here, so every one is shirudo's.
+ * descriptor ends here, so every one is shirudo's, but the one a task
+ * with the bpf permission gets for the map its own call creates.
  */
 SEC("lsm/bpf_map")
 int BPF_PROG(shirudo_lsm_bpf_map, struct bpf_map *map, fmode_t fmode,
@@ -146,20 +378,31 @@ int BPF_PROG(shirudo_lsm_bpf_map, struct bpf_map *map, fmode_t fmode,
 {
 	if (ret)
 		return ret;
+	if (bpf_holder_made(MAKING_MAP))
+		return 0;
 	if (fmode & FMODE_WRITE)
 		return shirudo_self_or_deny(TAMPER_MAP_FD);
 	return shirudo_self_or_deny(TAMPER_OBJ_GET);
 }
 
-/* XDP descriptors also authorize netlink attachment, outside lsm/bpf. */
+/*
+ * XDP descriptors also authorize netlink attachment, outside lsm/bpf. A
+ * task with the bpf permission attaches the programs it holds, so it gets
+ * a descriptor for the program its own call loads and for no other,
+ * whatever its type: one taken by id could be a signed program, to run
+ * where its signer never attached it. Its refusal is not counted, as a
+ * program that looks for what it attached earlier is no tampering.
+ */
 SEC("lsm/bpf_prog")
 int BPF_PROG(shirudo_lsm_bpf_prog, struct bpf_prog *prog, int ret)
 {
 	if (ret)
 		return ret;
+	if (bpf_holder_made(MAKING_PROGRAM))
+		return 0;
 	if (BPF_CORE_READ(prog, type) == BPF_PROG_TYPE_XDP)
 		return shirudo_self_or_deny(TAMPER_OBJ_GET);
-	return 0;
+	return shirudo_task_permitted(PERMISSION_BPF) ? -EACCES : 0;
 }
 
 /*
@@ -167,8 +410,9 @@ int BPF_PROG(shirudo_lsm_bpf_prog, struct bpf_prog *prog, int ret)
  * (bpf_check), after the kernel has verified any PKCS#7 signature and
  * recorded the verdict on prog->aux->sig -- so the fields read here are
  * final. A userspace load is admitted only if the kernel verified it
- * against exactly shirudo's own sealed keyring; every other program is
- * denied, fail-closed.
+ * against exactly shirudo's own sealed keyring, or if a task with the
+ * bpf permission loads a program of a type listed for it; every other
+ * program is denied, fail-closed.
  *
  * kernel == true means the load originates from inside an already-vetted
  * signed loader running in kernel context; those are always allowed
@@ -196,6 +440,10 @@ int BPF_PROG(shirudo_lsm_bpf_prog_load, struct bpf_prog *prog,
 	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
 	if (!id || id->keyring_serial == 0)
 		return -EACCES;
+
+	if (holder_program_type(BPF_CORE_READ(prog, type)) &&
+	    shirudo_task_permitted(PERMISSION_BPF))
+		return 0;
 
 	verdict = BPF_CORE_READ(prog, aux, sig.verdict);
 	ktype   = BPF_CORE_READ(prog, aux, sig.keyring_type);
@@ -603,7 +851,8 @@ integrity_point_of(enum lockdown_reason what)
  * command line asks for lockdown: the kernel's own lockdown LSM decides
  * first where it runs. Each refusal counts on the integrity counter of
  * its reason. The hibernation check, which every read of
- * /sys/power/state makes, is refused without a count.
+ * /sys/power/state makes, is refused without a count, and so are the
+ * kernel-read helpers of a program that the bpf permission loads.
  */
 SEC("lsm/locked_down")
 int BPF_PROG(shirudo_lsm_locked_down, enum lockdown_reason what, int ret)
@@ -618,6 +867,17 @@ int BPF_PROG(shirudo_lsm_locked_down, enum lockdown_reason what, int ret)
 	     what < bpf_core_enum_value(enum lockdown_reason,
 					LOCKDOWN_INTEGRITY_MAX)))
 		return shirudo_integrity_deny(integrity_point_of(what), -EPERM);
+	/*
+	 * The verifier asks this for the task that loads a program, before
+	 * it gives the program a helper that reads kernel memory at any
+	 * address. A program that the bpf permission loads carries no
+	 * signature and gets none. A task with authority holds no
+	 * permission, so the signed programs it loads keep the helpers.
+	 */
+	if (what == bpf_core_enum_value(enum lockdown_reason,
+					LOCKDOWN_BPF_READ_KERNEL) &&
+	    shirudo_task_permitted(PERMISSION_BPF))
+		return -EPERM;
 	return 0;
 }
 

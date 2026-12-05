@@ -125,10 +125,16 @@ Bootstrap keys
      - Allowed
      - What the labelled programs of the program image ``<name>`` may
        hold at most, see :doc:`/internals/config-images`. One line for
-       each image, at most 16. ``device-mapper`` is the one permission.
-       It holds on the mapping ``init`` makes of the root the config
-       lists for the name and on every other mapping that enforces that
-       root.
+       each image, at most 16. The permissions are ``device-mapper``,
+       every device-mapper control command, and ``bpf``, loading and
+       attaching BPF programs without a signature. ``bpf`` covers the
+       program types that filter or steer what passes them, under the
+       kernel's lockdown: no tracing, kprobe, LSM or struct_ops program
+       and no helper that reads kernel memory at any address. A later
+       permission may lift that lockdown; ``bpf`` does not
+       (:doc:`/internals/seal`). A permission holds on the mapping
+       ``init`` makes of the root the config lists for the name and on
+       every other mapping that enforces that root.
 
 The runtime bootstrap's ``config.*`` values are the ones in effect: the
 root file system's run of ``init`` and every later command read only the

@@ -292,7 +292,9 @@ without the protection.
        more than they need.
      - A permission follows the exec, as authority does. With
        ``device-mapper`` a program can change every device-mapper
-       device, the mappings of shirudo's own images included.
+       device, the mappings of shirudo's own images included. With
+       ``bpf`` it runs programs of its own in the kernel, on the
+       packets, socket calls and device accesses of every task (R26).
      - No.
 
 Assets
@@ -579,6 +581,18 @@ the keyring does not hold fails in the kernel's signature check, before
 ``lsm/bpf_prog_load``, with the kernel's own error such as ``ENOKEY`` or
 ``EKEYREJECTED``. Those refusals move no counter.
 
+One caller loads without a signature: a labelled program on a program
+image that the runtime image allows the ``bpf`` permission (T11, A16).
+Both hooks admit its load when the program is of a type that filters or
+steers what passes it, a packet, a socket call, a device or a sysctl
+access, and of no other type: not a kprobe, tracepoint, perf event,
+tracing, LSM, struct_ops, syscall or extension program, and not a type
+a later kernel adds. ``lsm/locked_down`` refuses a program of its
+loading the helpers that read kernel memory at any address, on top of
+what it refuses every caller. Which image holds the permission is for
+the runtime image to say and for a signed config to place, so root
+gains nothing by it but to run the labelled program as it is (R26).
+
 The gates cover ``bpf()`` from userspace. In-kernel BPF users, classic
 BPF and programs loaded before ``init`` are outside them (R18, R7), and
 any loader the key ever signed passes (R16).
@@ -592,8 +606,9 @@ any loader the key ever signed passes (R16).
    keyring
 :Counters: ``LoadNotLoader``, ``LoadUnsigned``, ``LoadUnverified``,
    ``LoadKeyringKind``, ``LoadKeyring``, ``MapCreate``, ``MapWrite``
-:Tests: ``t6102``, ``t6103``, ``t6104``, ``t6107``, ``t6108``, ``t6138``
-:Residual: R7, R16, R18
+:Tests: ``t5012``, ``t6102``, ``t6103``, ``t6104``, ``t6107``,
+   ``t6108``, ``t6138``
+:Residual: R7, R16, R18, R26
 
 .. _tm-t2:
 
@@ -617,6 +632,17 @@ command it does not classify, including commands a newer kernel adds
 authority (``ProgAttach``, ``ObjPin``). Root therefore cannot attach a
 vetted program at a site of its choosing, or pin an object into the
 private bpffs.
+
+The one exception is a task with the ``bpf`` permission (T1). It
+creates links and issues ``BPF_PROG_ATTACH`` and ``BPF_PROG_DETACH``
+with the attach types of the program types it may load, and
+``BPF_BTF_LOAD``. It reaches nothing of shirudo's with them. shirudo attaches its programs through links,
+which the kernel does not let those two commands remove, and the task
+gets a descriptor only for a program its own call loads and a map its
+own call creates: by id and by pin it is refused as root is, and for
+programs more than root is, of every type. ``BPF_LINK_DETACH``,
+``BPF_LINK_UPDATE``, a test run, a raw tracepoint and a pin stay
+refused to it.
 
 A link descriptor keeps the link attached after shirudo removes the pin
 for an unload, a revocation or the undo of a refused load, and no LSM
@@ -1596,7 +1622,8 @@ the operator relies on.
 
 ``lsm/bpf_map`` refuses every map descriptor to tasks without runtime
 authority: a writable one as ``MapFdWrite`` and a read-only one as
-``ObjGet``. ``lsm/bpf`` refuses the routes to a descriptor,
+``ObjGet``. A task with the ``bpf`` permission gets the descriptor of a
+map it creates and of no other. ``lsm/bpf`` refuses the routes to a descriptor,
 ``BPF_OBJ_GET`` and ``BPF_MAP_GET_FD_BY_ID`` (``ObjGet``), and
 ``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``,
 ``BPF_MAP_DELETE_ELEM`` and ``BPF_MAP_FREEZE`` the writing, emptying
@@ -2138,6 +2165,30 @@ R25 A permission is as wide as its guard
    root counts on every enforcing mapping of it, so a task that may map
    devices decides where the image appears, not what its programs hold.
    Mitigation: label only programs that are trusted this far.
+
+R26 The bpf permission runs its holder's code in the kernel
+   A program that holds ``bpf`` loads programs of its own, without a
+   signature and outside the measurement register, and attaches them
+   where it likes: to every cgroup, network device, socket map and
+   netfilter hook of the target. Such a program refuses, redirects or
+   rewrites the packets, socket calls, device accesses and sysctl
+   writes of every task it runs for, shirudo's commands among them,
+   which then fail or reach another peer; TLS and the signatures on
+   what shirudo fetches still hold. The permission stays under
+   lockdown: its programs are of none of the types that look inside
+   the kernel, get no helper that reads kernel memory at any address
+   and none that writes user memory. The kernel is not opaque to them
+   for that. A program reads the kernel objects its type hands it, any
+   kernel address through the ``bpf_rdonly_cast()`` kfunc, which no
+   lockdown reason covers, and with ``bpf_probe_read_user()`` the
+   memory of the task it runs in, a shirudo command's included, past
+   the seal's guards on that memory. The holder also uses any
+   descriptor it was handed over an exec or a socket, such as a signed
+   program that a task without the permission took by id (A16).
+   Detection: none from shirudo. ``bpftool prog show`` lists the
+   programs; no tamper counter moves for what the permission admits.
+   Mitigation: allow ``bpf`` only to an image whose labelled programs
+   are trusted with the traffic and the devices of the whole target.
 
 Threats to resolve
 ------------------

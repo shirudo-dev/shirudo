@@ -73,7 +73,7 @@ struct task_authority {
 	__u8	candidate_valid;
 	__u8	candidate_trusted;
 	__u8	revoked;
-	__u32	pad2;
+	__u32	making;
 	__u64	permissions;
 	__u64	candidate_permissions;
 	__u64	image_diskseq;

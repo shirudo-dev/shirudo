@@ -515,7 +515,20 @@ signed config image.
        permission; a labelled copy in a layer above the image or in an
        upper layer, a label that a metadata-only copy-up holds, in an
        upper layer or in a layer above the image, and every program of
-       an overlay with an upper layer get none.
+       an overlay with an upper layer get none. With the ``bpf``
+       permission the labelled program loads a cgroup device program,
+       attaches it with ``BPF_PROG_ATTACH`` and with a link, and an
+       open the program refuses fails; a forked child loads too, and
+       the unlabelled program, a program the labelled one starts and a
+       labelled one whose image has no allow line or one for
+       ``device-mapper`` alone do not. Kprobe, tracepoint, perf event,
+       tracing, LSM, struct_ops, syscall and extension programs, a raw
+       tracepoint, a test run and the attach types of those are
+       refused, and so are ``bpf_probe_read_kernel()`` and
+       ``bpf_probe_write_user()`` in a cgroup program. The program keeps
+       maps of its own and gets none of the runtime's maps, links,
+       programs and pins by id or by path, detaches and updates no
+       link and pins nothing.
        ``image add`` refuses a damaged image and keeps a
        sound one, a config that lists an image the cache lacks is not
        staged, and after a reboot into the staged config the added image
@@ -1397,8 +1410,8 @@ The threats are those of :doc:`/security/threat-model`.
    * - Threat
      - Tests
    * - T1 Loading unsigned BPF
-     - ``t2002``, ``t3101``, ``t6102``, ``t6103``, ``t6104``,
-       ``t6107``, ``t6108``, ``t6138``
+     - ``t2002``, ``t3101``, ``t5012``, ``t6102``, ``t6103``,
+       ``t6104``, ``t6107``, ``t6108``, ``t6138``
    * - T2 Detaching or replacing enforcement
      - ``t6101``, ``t6105``, ``t6106``, ``t6107``, ``t6108``,
        ``t6109``, ``t6116``, ``t6119``, ``t6120``, ``t6121``,

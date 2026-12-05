@@ -180,9 +180,30 @@ data is on the image, which a metadata-only copy-up leaves behind, and
 no file of an overlay that has an upper layer, as that overlay may copy
 any file up at any time.
 
-``device-mapper``, bit 0, is the one permission. It opens the
-device-mapper control commands that ``lsm/file_ioctl`` refuses to a task
-without authority.
+``device-mapper``, bit 0, opens the device-mapper control commands
+that ``lsm/file_ioctl`` refuses to a task without authority.
+
+``bpf``, bit 1, opens a part of the ``bpf()`` system call. Its holder
+loads programs without a signature, of the types that filter or steer
+what passes them: the cgroup, socket, traffic control, XDP, flow
+dissector, infrared and netfilter types. It creates maps of the common
+data types and writes the maps it created, loads type information, and
+attaches the programs it loaded where those types attach, with
+``BPF_LINK_CREATE``, ``BPF_PROG_ATTACH`` and ``BPF_PROG_DETACH``.
+:doc:`enforcement` lists the types and the commands.
+
+The permission stays under the kernel's lockdown. The program types
+that exist to look inside the kernel or to change what it does are not
+among them: kprobe, tracepoint, perf event, tracing, LSM, struct_ops,
+syscall and extension programs stay refused, and so does a raw
+tracepoint. ``lsm/locked_down`` refuses a program that the holder loads
+the helpers that read kernel memory at any address, and the helper that
+writes user memory is refused to every program as before. A holder
+gets a descriptor only for a map or a program that its own call
+creates: none by id, none by pin, and so none of shirudo's. It pins
+nothing, runs no program with ``BPF_PROG_TEST_RUN`` and neither detaches
+nor updates a link. A later permission may lift the lockdown for a
+program that needs to look inside the kernel; ``bpf`` does not.
 
 A task with permissions has no authority: every guard that asks for the
 mark refuses it as before. What protects a marked task protects it too,

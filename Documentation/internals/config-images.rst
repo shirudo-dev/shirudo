@@ -173,7 +173,9 @@ exactly that set and freezes every serial in the identity map.
 
 The ``.bpf`` keyring is separate. A valid config signature does not
 authorize unsigned BPF: every loader still needs a signature under an
-enrolled BPF signing key.
+enrolled BPF signing key. Only a program image that the runtime image
+allows the ``bpf`` permission loads programs without one, see `Program
+images`_.
 
 Config contents
 ---------------
@@ -211,8 +213,9 @@ image, built like the other two, that a target maps beside them. Three
 things decide what a program on it may do.
 
 The runtime image's bootstrap file allows a program image, by name, a
-set of permissions with ``image.<name>.allow``. Like every setting that
-decides trust, it changes only with the runtime image.
+set of permissions with ``image.<name>.allow``: ``device-mapper``,
+``bpf`` or both. Like every setting that decides trust, it changes only
+with the runtime image.
 
 The config image says which image carries a name.
 ``etc/shirudo/images.json`` lists a name and a root hash for each:

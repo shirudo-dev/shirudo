@@ -89,10 +89,11 @@ for name in config-c config-d config-untrusted; do
 	cp "$output/private/$name/cert.der" "$output/public/$name.der"
 done
 
-# Three program images that hold the permission probe, labelled and not.
-# Their names in a config's list are probe, unallowed and added; the
-# runtime image of the bundle allows the first and the last something,
-# and the last is not seeded into the image cache.
+# Three program images that hold the permission probe, labelled for both
+# permissions and not at all. Their names in a config's list are probe,
+# unallowed and added; the runtime image of the bundle allows the first
+# both permissions and the last device-mapper alone, and the last is not
+# seeded into the image cache.
 probe="$source_dir/build/verity-tests/shirudo-permission-probe"
 programs=no
 if [ -x "$probe" ]; then
@@ -104,7 +105,8 @@ if [ -x "$probe" ]; then
 		printf '%s\n' "$name" >"$root/name"
 		"$source_dir/tools/gen-image/shirudo-gen-image" --source "$root" \
 			--output "$output/public/$name" --keys-dir "$keys_dir" \
-			--kind program --size 8 --label usr/bin/probe=device-mapper \
+			--kind program --size 8 \
+			--label usr/bin/probe=device-mapper,bpf \
 			--builder "$builder" >"$output/$name-build.log" 2>&1
 	done
 	programs=yes

@@ -475,7 +475,8 @@ Extended attributes
    * - ``security.bpf.shirudo.allow``
      - Executables of a program image that ask for permissions.
      - Exactly 8 bytes, a little-endian ``__u64`` bitset; bit 0 is
-       ``device-mapper``. ``shirudo-gen-image --label`` writes it into
+       ``device-mapper`` and bit 1 ``bpf``. ``shirudo-gen-image --label``
+       writes it into
        the image. It counts only on a recorded program image, where
        dm-verity keeps it; no guard covers the name anywhere else.
    * - ``security.bpf.shirudo.ancestor``
