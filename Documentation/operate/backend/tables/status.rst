@@ -136,6 +136,8 @@ shirudo.node_ops
      deduplicate_merge_projection_mode = 'rebuild' is required for a
      ReplacingMergeTree to keep it.
 
+   :tenant: The node's tenant, as in keepalive_latest; the tree is that
+      tenant's.
    :ak_name: Node.
    :tree_id: Tree.
    :seq: Operation.
@@ -158,6 +160,8 @@ shirudo.node_sets
    rows with code 1. This is what the node's history leaves loaded, used by
    check 6 when a window starts past seq 0.
 
+   :tenant: The node's tenant, as in keepalive_latest; the tree is that
+      tenant's.
    :ak_name: Node.
    :tree_id: Tree.
    :id: Upatch.
@@ -191,6 +195,7 @@ shirudo.history_contradictions
    - Clear it after looking at the node, for example with shirudo attest:
      DELETE FROM shirudo.history_contradictions WHERE ak_name = '<ak_name>'.
 
+   :tenant: The node's tenant, as in keepalive_latest.
    :ak_name: Node.
    :tree_id: Tree whose history it contradicted.
    :seq: First seq where it differed. Shown in check 4 as 'marked: contradicted

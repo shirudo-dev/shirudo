@@ -38,7 +38,7 @@ follows. The objects that do it are in :src:`tools/backend/sql/40-status.sql`, a
      - view
      - Per node, each key its sets give different values, and those values.
    * - ``shirudo.node_ops``
-     - ReplacingMergeTree, ``ORDER BY (ak_name, tree_id, seq)``, no TTL
+     - ReplacingMergeTree, ``ORDER BY (tenant, ak_name, tree_id, seq)``, no TTL
      - The history of every node: what it did at each operation of its tree the backend has seen it reach, see `History`_.
    * - ``shirudo.node_ops_mv``
      - refreshable materialized view, every minute, appending
@@ -47,13 +47,13 @@ follows. The objects that do it are in :src:`tools/backend/sql/40-status.sql`, a
      - view
      - Per node whose newest record contradicts its stored history, whether at ``base_seq`` (``base``) or inside the window (``window``), and the first ``seq`` where it does, see `History`_.
    * - ``shirudo.history_contradictions``
-     - MergeTree, ``ORDER BY (ak_name, tree_id)``, no TTL
+     - MergeTree, ``ORDER BY (tenant, ak_name, tree_id)``, no TTL
      - The marks: one row per node and tree whose record once contradicted its history, with ``seq``, ``reason`` and ``marked_at``. Only an operator removes one.
    * - ``shirudo.history_contradictions_mv``
      - refreshable materialized view, every minute, appending
      - Marks every node in ``history_conflicts`` that has no mark for that tree yet.
    * - ``shirudo.node_sets``
-     - ReplacingMergeTree by ``last_seq``, ``ORDER BY (ak_name, tree_id, id)``, no TTL
+     - ReplacingMergeTree by ``last_seq``, ``ORDER BY (tenant, ak_name, tree_id, id)``, no TTL
      - Per node, the newest operation of every upatch it applied, from ``node_ops``.
    * - ``shirudo.node_sets_mv``
      - materialized view

@@ -2003,7 +2003,10 @@ R17 Telemetry has no proof of origin
    records with no token and files a key that has not enrolled under the
    tenant of any token it holds; it is for test backends. Check 7 holds a
    node only against the nodes of its own tenant, so the records of one
-   tenant's nodes do not make another tenant's node an outlier.
+   tenant's nodes do not make another tenant's node an outlier. A tree is
+   loaded for one tenant, and the checks and ``node_vulns`` hold a node
+   only against its own tenant's tree, so another tenant's publication
+   under the same ``tree_id`` moves neither.
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
