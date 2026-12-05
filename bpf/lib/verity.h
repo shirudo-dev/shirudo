@@ -190,6 +190,86 @@ shirudo_inode_device(struct inode *inode)
 	return shirudo_bdev_device(bdev);
 }
 
+#define OVERLAYFS_SUPER_MAGIC	0x794c7630
+
+/* An overlay, its layers and one of its inodes, as far as read here. */
+struct ovl_layer___shirudo {
+	struct vfsmount *mnt;
+} __attribute__((preserve_access_index));
+
+struct ovl_fs___shirudo {
+	struct ovl_layer___shirudo *layers;
+} __attribute__((preserve_access_index));
+
+struct ovl_path___shirudo {
+	struct dentry *dentry;
+} __attribute__((preserve_access_index));
+
+struct ovl_entry___shirudo {
+	unsigned int __numlower;
+	struct ovl_path___shirudo __lowerstack[];
+} __attribute__((preserve_access_index));
+
+struct ovl_inode___shirudo {
+	struct inode vfs_inode;
+	struct dentry *__upperdentry;
+	struct ovl_entry___shirudo *oe;
+} __attribute__((preserve_access_index));
+
+#define OVL_FIELD_KNOWN(type, field) \
+	bpf_core_field_exists(struct type##___shirudo, field)
+
+/*
+ * The inode behind the regular file that an overlay shows as inode, when
+ * the overlay has no other to show for it: it has no upper layer, the
+ * first of its layers, so that it never copies a file up, and the file
+ * has one lower inode, which then holds its data, its attributes and its
+ * labels alike. NULL for an inode of another file system, of an overlay
+ * with an upper layer, and for a file whose attributes one layer holds
+ * and whose data another.
+ */
+static __always_inline struct inode *shirudo_overlay_lower(struct inode *inode)
+{
+	struct ovl_inode___shirudo *overlay;
+	struct ovl_layer___shirudo *layers;
+	struct ovl_entry___shirudo *entry;
+	struct dentry *upper, *lower;
+	struct ovl_fs___shirudo *fs;
+	struct super_block *sb;
+	unsigned int numlower;
+	struct vfsmount *mnt;
+	struct inode *real;
+
+	if (!inode || !OVL_FIELD_KNOWN(ovl_fs, layers) ||
+	    !OVL_FIELD_KNOWN(ovl_layer, mnt) ||
+	    !OVL_FIELD_KNOWN(ovl_inode, vfs_inode) ||
+	    !OVL_FIELD_KNOWN(ovl_inode, __upperdentry) ||
+	    !OVL_FIELD_KNOWN(ovl_inode, oe) ||
+	    !OVL_FIELD_KNOWN(ovl_entry, __numlower) ||
+	    !OVL_FIELD_KNOWN(ovl_entry, __lowerstack) ||
+	    !OVL_FIELD_KNOWN(ovl_path, dentry))
+		return NULL;
+	sb = BPF_CORE_READ(inode, i_sb);
+	if (!sb || BPF_CORE_READ(sb, s_magic) != OVERLAYFS_SUPER_MAGIC)
+		return NULL;
+	if (BPF_CORE_READ_INTO(&fs, sb, s_fs_info) || !fs ||
+	    BPF_CORE_READ_INTO(&layers, fs, layers) || !layers ||
+	    BPF_CORE_READ_INTO(&mnt, layers, mnt) || mnt)
+		return NULL;
+	overlay = (void *)inode -
+		  bpf_core_field_offset(struct ovl_inode___shirudo, vfs_inode);
+	if (BPF_CORE_READ_INTO(&upper, overlay, __upperdentry) || upper ||
+	    BPF_CORE_READ_INTO(&entry, overlay, oe) || !entry ||
+	    BPF_CORE_READ_INTO(&numlower, entry, __numlower) ||
+	    numlower != 1 ||
+	    BPF_CORE_READ_INTO(&lower, entry, __lowerstack[0].dentry) ||
+	    !lower || BPF_CORE_READ_INTO(&real, lower, d_inode))
+		return NULL;
+	return real;
+}
+
+#undef OVL_FIELD_KNOWN
+
 static __always_inline bool shirudo_file_runtime(struct file *file)
 {
 	struct verity_device *device;
@@ -206,14 +286,19 @@ shirudo_device_program(const struct verity_device *device)
 	return device->kind == DEVICE_PROGRAM || device->kind == DEVICE_LISTED;
 }
 
+/* A file of the program image diskseq names, direct or as an overlay shows it. */
 static __always_inline bool shirudo_file_program(struct file *file,
 						 __u64 diskseq)
 {
 	struct verity_device *device;
+	struct inode *inode;
 
 	if (!file)
 		return false;
-	device = shirudo_inode_device(BPF_CORE_READ(file, f_inode));
+	inode = BPF_CORE_READ(file, f_inode);
+	device = shirudo_inode_device(inode);
+	if (!device)
+		device = shirudo_inode_device(shirudo_overlay_lower(inode));
 	return device && shirudo_device_program(device) &&
 	       device->diskseq == diskseq;
 }

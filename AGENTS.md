@@ -285,7 +285,10 @@ one usually still compiles and passes tests.
 - **Seal labels mark targets, not caller authority.** Only successful exec
   from the authenticated runtime grants the committed task mark. The allow
   label of a program on a recorded program image gives no authority, only
-  the permissions the runtime image allows that image. Fork inherits
+  the permissions the runtime image allows that image. It counts for a
+  direct file and for a file that an overlay without an upper layer shows
+  from one inode on that image, never for a copy in another layer or for
+  a label that another layer holds. Fork inherits
   it, successful exec re-evaluates it and failed exec preserves it. Writable
   state retains its seal xattrs; runtime and config files use dm-verity. Only
   an authorized caller may set or remove the exact seal xattr. Both rename

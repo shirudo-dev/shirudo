@@ -165,6 +165,21 @@ what the runtime image allows that image. A file anywhere else gets
 none, whatever label it carries. A label of another size, or one that
 cannot be read, refuses the exec.
 
+A program image also reaches its users through an overlay. An extension
+image is merged into ``/usr`` that way, and its programs are then opened
+as files of the overlay, not of the image. The exec check takes such a
+file for the program when the overlay has no upper layer and the file
+has one inode behind it, on the program image, which the kernel also
+names as the inode with the file's data. An overlay without an upper
+layer never copies a file up, and a file with one inode behind it has
+its data, its attributes and its label from that inode, so the label the
+check reads through the file is the one on the image. Nothing else
+through an overlay gets a permission: not a copy of the program in
+another layer, not a program whose label another layer holds while its
+data is on the image, which a metadata-only copy-up leaves behind, and
+no file of an overlay that has an upper layer, as that overlay may copy
+any file up at any time.
+
 ``device-mapper``, bit 0, is the one permission. It opens the
 device-mapper control commands that ``lsm/file_ioctl`` refuses to a task
 without authority.
@@ -177,7 +192,8 @@ filter, and is a secure exec. A fork keeps the permissions and the next
 successful exec decides them again. Ptrace, the read-mode ``/proc``
 files and perf events are refused from outside. A core dump or a uprobe
 revokes the permissions. Executable memory must come from the task's
-own program image and must not be writable. Signals and resource limits
+own program image, direct or through such an overlay, and must not be
+writable. Signals and resource limits
 from outside are neither refused nor counted for it.
 
 Bootstrap seed

@@ -21,7 +21,8 @@ I=/var/lib/shirudo/images
 F=/run/shirudo/runtime/usr/bin/shirudo-image-fault
 T=/tmp/shirudo-permission-probe.table
 W=$(mktemp -d) || exit 1
-trap 'umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T"' EXIT
+trap 'umount "$W/merged" 2>/dev/null || :
+	umount "$W/mnt" 2>/dev/null || :; rm -rf "$W" "$T"' EXIT
 
 # The pid a probe told on its first line of $1, once it is there.
 probe_pid()
@@ -95,6 +96,32 @@ mapped_probe()
 {
 	"$W/mnt/usr/bin/probe" dm >"$W/out" &&
 	said "dm=$1" "$W/out"
+}
+
+# Merge the image at $W/mnt at $W/merged as an extension image is merged
+# into /usr: the lowest layer but one of an overlay, below the layers $2
+# and with the mount options $1, both empty or ending in their separator.
+merge()
+{
+	mkdir -p "$W/base" "$W/merged" &&
+	mount -t overlay overlay -o "$1lowerdir=$2$W/mnt:$W/base" "$W/merged"
+}
+
+# What the program $1 of the merged image gets from the device-mapper
+# guard: 0, or the errno of the refusal.
+merged()
+{
+	"$W/merged/usr/bin/$1" dm >"$W/out" &&
+	said "dm=$2" "$W/out"
+}
+
+# Label the file $1 as one that asks for the device-mapper permission.
+label()
+{
+	python3 -c "
+import os, sys
+os.setxattr(sys.argv[1], \"security.bpf.shirudo.allow\", (1).to_bytes(8, \"little\"))
+" "$1"
 }
 
 if [ "${SHIRUDO_TEST_BOOT:-1}" = 2 ]; then
@@ -232,6 +259,48 @@ test_expect_success 'a root the config does not list, or lists with no allow lin
 	unmap &&
 	map_as_another_task "$I/program-unallowed" "" &&
 	mapped_probe 1 &&
+	unmap
+'
+
+test_expect_success 'a program keeps its permission where an overlay without an upper layer shows the image' '
+	map_as_another_task "$I/program-probe" "" &&
+	merge ro, "" &&
+	merged probe 0 &&
+	merged plain 1 &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'a labelled copy in a layer above the image holds no permission' '
+	map_as_another_task "$I/program-probe" "" &&
+	mkdir -p "$W/shadow/usr/bin" "$W/work" &&
+	cp "$W/mnt/usr/bin/probe" "$W/shadow/usr/bin/probe" &&
+	label "$W/shadow/usr/bin/probe" &&
+	merge ro, "$W/shadow:" &&
+	merged probe 1 &&
+	umount "$W/merged" &&
+	merge "upperdir=$W/shadow,workdir=$W/work," "" &&
+	merged probe 1 &&
+	umount "$W/merged" &&
+	unmap
+'
+
+test_expect_success 'a label that another layer holds for a program of the image gives no permission' '
+	map_as_another_task "$I/program-probe" "" &&
+	mkdir -p "$W/upper" "$W/work-upper" &&
+	merge "metacopy=on,upperdir=$W/upper,workdir=$W/work-upper," "" &&
+	label "$W/merged/usr/bin/plain" &&
+	python3 -c "
+import os, sys
+os.getxattr(sys.argv[1], \"trusted.overlay.metacopy\")
+" "$W/upper/usr/bin/plain" &&
+	merged plain 1 &&
+	merged probe 1 &&
+	umount "$W/merged" &&
+	merge ro,metacopy=on, "$W/upper:" &&
+	merged plain 1 &&
+	merged probe 0 &&
+	umount "$W/merged" &&
 	unmap
 '
 

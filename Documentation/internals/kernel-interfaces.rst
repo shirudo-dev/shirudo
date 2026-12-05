@@ -407,6 +407,16 @@ Helpers: ``bpf_map_lookup_elem()``, ``bpf_map_update_elem()``,
 ``bpf_bprm_opts_set()`` with ``BPF_F_BPRM_SECUREEXEC``,
 ``bpf_dynptr_from_mem()``, ``bpf_strncmp()``.
 
+``lsm.s/bprm_check_security``, ``lsm/mmap_file`` and
+``lsm/file_mprotect`` of ``seal`` read where an overlay keeps a file,
+from overlayfs's own structures through CO-RE: ``ovl_fs.layers``,
+``ovl_layer.mnt``, ``ovl_inode.vfs_inode``, ``__upperdentry`` and
+``oe``, ``ovl_entry.__numlower`` and ``__lowerstack``, and
+``ovl_path.dentry``. None of them is a stable interface. Where the
+kernel's BTF lacks one when ``init`` loads ``seal``, as it does while
+overlayfs is a module that is not loaded yet, a program reached through
+an overlay gets no permission.
+
 Map types: ``BPF_MAP_TYPE_ARRAY``, ``BPF_MAP_TYPE_HASH``,
 ``BPF_MAP_TYPE_TASK_STORAGE``, ``BPF_MAP_TYPE_INODE_STORAGE``,
 ``BPF_MAP_TYPE_SK_STORAGE``.

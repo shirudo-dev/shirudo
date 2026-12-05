@@ -758,12 +758,31 @@ int BPF_PROG(shirudo_seal_bprm_creds_for_exec, struct linux_binprm *bprm,
 #define LSM_UNSAFE_SHARE	1
 
 /*
+ * The inode that holds the program an exec names, data and labels alike:
+ * the file's own when the file is direct, or the one inode behind it when
+ * an overlay shows it and has no other layer to take any of it from. The
+ * kernel has to name that same inode as the one with the file's data.
+ */
+static __always_inline struct inode *program_inode(struct inode *inode,
+						   struct inode *real_inode)
+{
+	struct inode *lower;
+
+	if (real_inode == inode)
+		return inode;
+	lower = shirudo_overlay_lower(inode);
+	return lower && lower == real_inode ? lower : NULL;
+}
+
+/*
  * What the allow label of a program asks for, cut to what the runtime
  * image allows its program image, with that image's disk sequence. Nothing
  * for a file anywhere else, whatever label it carries. A label that cannot
- * be read is not taken for none.
+ * be read is not taken for none. The label is read through the file as
+ * exec opened it: inode is the only inode that file has an attribute from.
  */
 static __always_inline int program_permissions(struct linux_binprm *bprm,
+					       struct inode *inode,
 					       struct seal_scratch *scratch,
 					       __u64 *permissions,
 					       __u64 *diskseq)
@@ -773,7 +792,7 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 	__u64 label;
 	int len;
 
-	device = shirudo_inode_device(BPF_CORE_READ(bprm, file, f_inode));
+	device = shirudo_inode_device(inode);
 	if (!device || !shirudo_device_program(device))
 		return 0;
 	bpf_dynptr_from_mem(scratch->target, sizeof(label), 0, &ldp);
@@ -790,11 +809,13 @@ static __always_inline int program_permissions(struct linux_binprm *bprm,
 
 /*
  * shirudo grants authority only to a direct file on the verified runtime,
- * and permissions only to a direct, labelled file on a program image.
- * Overlay copies cannot qualify. Ptrace or seccomp supplied before exec must
- * not control the new process, nor a process that shares its root and
- * working directory, which exec does not unshare. A failed exec retains
- * the old mark.
+ * and permissions only to a labelled file on a program image: a direct
+ * one, or one that an overlay without an upper layer shows as that image
+ * holds it, which is how an extension image reaches /usr. Overlay copies
+ * cannot qualify, nor can a file whose attributes another layer holds.
+ * Ptrace or seccomp supplied before exec must not control the new process,
+ * nor a process that shares its root and working directory, which exec
+ * does not unshare. A failed exec retains the old mark.
  */
 SEC("lsm.s/bprm_check_security")
 int BPF_PROG(shirudo_seal_bprm_check_security,
@@ -805,7 +826,7 @@ int BPF_PROG(shirudo_seal_bprm_check_security,
 	struct seal_scratch *scratch;
 	struct task_policy *policy;
 	__u64 permissions = 0, diskseq = 0;
-	struct inode *real_inode;
+	struct inode *inode, *real_inode;
 	struct bpf_dynptr tdp;
 	bool direct, trusted;
 	__u64 value;
@@ -830,12 +851,14 @@ int BPF_PROG(shirudo_seal_bprm_check_security,
 	if (!policy)
 		return -ENOMEM;
 	policy->candidate |= value;
+	inode = BPF_CORE_READ(bprm, file, f_inode);
 	real_inode = bpf_real_data_inode(bprm->file);
-	direct = real_inode == BPF_CORE_READ(bprm, file, f_inode);
+	direct = real_inode == inode;
 	trusted = direct && shirudo_file_runtime(bprm->file);
-	if (direct && !trusted) {
-		ret = program_permissions(bprm, scratch, &permissions,
-					  &diskseq);
+	if (!trusted) {
+		ret = program_permissions(bprm,
+					  program_inode(inode, real_inode),
+					  scratch, &permissions, &diskseq);
 		if (ret)
 			return ret;
 	}
@@ -871,8 +894,9 @@ enum code_source {
 
 /*
  * Where file stands as code for the calling task: a task with authority
- * runs its runtime image and one with permissions its program image, the
- * rest is foreign to them. Every other task runs what it likes.
+ * runs its runtime image and one with permissions its program image, also
+ * as an overlay without an upper layer shows that image; the rest is
+ * foreign to them. Every other task runs what it likes.
  */
 static __always_inline enum code_source seal_code_source(const struct sb_id *id,
 							 struct file *file)

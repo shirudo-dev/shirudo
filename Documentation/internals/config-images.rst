@@ -273,6 +273,11 @@ label both name, as on the mapping ``init`` makes. The mapping itself
 stays its maker's to mount, unmount and remove, and its record goes
 with the device.
 
+A program is executed from a direct mount of such a mapping or through
+an overlay that has no upper layer, which is how an extension image is
+merged into ``/usr``; :doc:`seal` says when a file of an overlay is the
+program.
+
 Such a mapping counts only while it enforces the root. dm-verity
 reports the root of a table that says ``ignore_corruption``, which logs
 a corrupted block and hands it to the reader all the same, and of one

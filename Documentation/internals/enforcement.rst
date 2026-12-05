@@ -527,9 +527,10 @@ Hooks in seal
    * - ``lsm.s/bprm_check_security``
      - Stages the mark candidate: trusted when the file is a direct, not
        overlay, inode on a recorded runtime device. For a direct inode
-       on a recorded program image it stages the permissions that the
-       file's ``security.bpf.shirudo.allow`` label and the device record
-       both name, and makes the exec a secure exec. Refuses a candidate
+       on a recorded program image, or the one inode behind a file of
+       an overlay that has no upper layer, it stages the permissions
+       that the file's ``security.bpf.shirudo.allow`` label and the
+       device record both name, and makes the exec a secure exec. Refuses a candidate
        with authority or permissions that is traced, shares its
        ``fs_struct`` with another process or has a seccomp filter, and
        an allow label that is not 8 bytes or cannot be read.
@@ -601,7 +602,8 @@ Hooks in seal
      - An executable mapping in a task with runtime authority, other
        than the bootstrap task, that is writable or does not come from a
        runtime file, and one in a task with permissions that is writable
-       or does not come from its own program image.
+       or does not come from its own program image, direct or through
+       an overlay that has no upper layer.
      - ``EACCES``, uncounted
      - Closed.
    * - ``lsm/file_mprotect``

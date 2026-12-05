@@ -511,6 +511,11 @@ signed config image.
        ``ignore_corruption`` or ``check_at_most_once``; a root the
        config does not list, or lists without an allow line, gives
        nothing, and neither does a root once it left the recorded list.
+       Through an overlay without an upper layer the program keeps its
+       permission; a labelled copy in a layer above the image or in an
+       upper layer, a label that a metadata-only copy-up holds, in an
+       upper layer or in a layer above the image, and every program of
+       an overlay with an upper layer get none.
        ``image add`` refuses a damaged image and keeps a
        sound one, a config that lists an image the cache lacks is not
        staged, and after a reboot into the staged config the added image

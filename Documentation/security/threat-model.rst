@@ -1502,6 +1502,16 @@ every read; a table it cannot read gives no record. The mount hooks do
 not guard such a mapping. It is its maker's to unmount and remove, and
 the record goes with the device.
 
+A program of such an image is executed from a direct mount of it or
+through an overlay, as an extension image is merged into ``/usr``. The
+exec check takes a file of an overlay for the program only when the
+overlay can show nothing else in its place: it has no upper layer, so
+that it never copies a file up, and the file has a single inode behind
+it, on the recorded device, which then holds its data and its label
+alike. A copy of the program in an upper layer or in a layer above the
+image, and a label that another layer holds for a program whose data is
+on the image, give nothing.
+
 ``lsm/file_ioctl`` and ``lsm/file_ioctl_compat`` refuse every
 device-mapper control ioctl other than the read-only ones to tasks
 without authority or the ``device-mapper`` permission, through old and
