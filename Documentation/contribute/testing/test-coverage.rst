@@ -406,6 +406,14 @@ signed config image.
        library's ``fooFunc`` in place of its own on the main thread and
        on a second one, and after the unload it runs its own again and
        the library is gone
+   * - ``t3122-lib-replace``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` installs its library sealed in
+       ``/run/shirudo-so``. A program then loads it in place of the
+       original for its ``DT_NEEDED`` entry and for ``dlopen()`` of the
+       soname and of an absolute path, with ``LD_LIBRARY_PATH`` or
+       ``LD_PRELOAD`` naming the original too, and after the unload it
+       loads the original again and the library is gone
 
 ``tpm`` (4)
 ~~~~~~~~~~~
