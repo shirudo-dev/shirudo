@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 //
-// A tree to create: its repository, the available shields to start it
-// with, and the commands that publish it, which xtop runs when it has the
-// operator's keys.
+// A tree to create: its repository, the available shields of one tenant
+// to start it with, and the commands that publish it, which xtop runs
+// when it has the operator's keys.
 
 import { useEffect, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { createTreeCommands, type AvailableShield } from "../lib/shields.ts";
 import { run, type Operator } from "../lib/operator.ts";
-import { SeverityText } from "./style.tsx";
+import { SeverityText, TenantText } from "./style.tsx";
 
 type Props = {
   shields: readonly AvailableShield[];
@@ -34,6 +34,7 @@ const STEP_COLOR = { running: "yellow", ok: "green", failed: "red" } as const;
 const FAILURE_LINES = 6;
 
 const stepKey = (argv: readonly string[]) => argv.join("\0");
+const shieldKey = (s: AvailableShield) => `${s.tenant}\0${s.id}`;
 
 // What ran without ending in a tree, kept past the form: closing it after
 // a failure and starting over must not append again what is published.
@@ -85,7 +86,10 @@ export function CreateTree({ shields, operator, onCreated, height, active, onEdi
     onClose();
   };
 
-  const chosen = picked.flatMap((id) => shields.find((s) => s.id === id) ?? []);
+  const chosen = picked.flatMap((k) => shields.find((s) => shieldKey(s) === k) ?? []);
+  // A tree is one tenant's: the first shield picked chooses whose.
+  const tenant = chosen[0]?.tenant;
+  const pickable = (s: AvailableShield) => tenant === undefined || s.tenant === tenant;
   const commands = createTreeCommands(repository, chosen, operator);
   const runnable = operator !== null && chosen.length > 0 && repository !== "";
 
@@ -103,10 +107,12 @@ export function CreateTree({ shields, operator, onCreated, height, active, onEdi
       if (input === "n" || (cursor === 0 && (input === "k" || key.upArrow))) return setEditing(true);
       if (input === "j" || key.downArrow) return setCursor((c) => Math.min(c + 1, shields.length - 1));
       if (input === "k" || key.upArrow) return setCursor((c) => Math.max(c - 1, 0));
-      const id = shields[cursor]?.id;
+      const s = shields[cursor];
       if (input === "x" && runnable) return void runAll(commands);
-      if (id && (input === " " || key.return))
-        setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+      if (s && pickable(s) && (input === " " || key.return)) {
+        const k = shieldKey(s);
+        setPicked((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+      }
     },
     { isActive: active },
   );
@@ -123,12 +129,21 @@ export function CreateTree({ shields, operator, onCreated, height, active, onEdi
         {!repository && <Text dimColor> a path under the shields' registry, such as shirudo/fleet-base</Text>}
       </Text>
       <Box marginTop={1} flexDirection="column">
-        <Text dimColor>shields, appended in the order picked</Text>
+        <Text dimColor>
+          shields, appended in the order picked
+          {tenant !== undefined && (tenant ? ` · of the tenant ${tenant}` : " · of no tenant")}
+        </Text>
         {shields.slice(first, first + listLines).map((s, i) => {
-          const order = picked.indexOf(s.id);
+          const order = picked.indexOf(shieldKey(s));
           return (
-            <Text key={s.id} inverse={!editing && first + i === cursor} wrap="truncate-end">
-              {order < 0 ? "[ ]" : `[${order + 1}]`} {s.id} <Text dimColor>{s.version}</Text> <SeverityText severity={s.severity} />
+            <Text
+              key={shieldKey(s)}
+              inverse={!editing && first + i === cursor}
+              dimColor={!pickable(s)}
+              wrap="truncate-end"
+            >
+              {order < 0 ? "[ ]" : `[${order + 1}]`} <TenantText tenant={s.tenant} /> {s.id} <Text dimColor>{s.version}</Text>{" "}
+              <SeverityText severity={s.severity} />
               {s.trees.length > 0 && <Text dimColor> · in {s.trees.join(", ")}</Text>}
             </Text>
           );

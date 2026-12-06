@@ -22,6 +22,11 @@ over ``shirudo.node_vulns``, and shows one row per finding, or, with
 per image. Every query is sent with ``readonly=1``, or without it to a user whose profile is read-only at another level and may not set it, and it changes nothing unless it is given the operator's keys to create a tree with. It is a `Bun <https://bun.sh>`_ program built on
 Ink and React, and runs on an operator's host, never on a target.
 
+Each view shows the rows of every tenant, each row one tenant's, in a
+``TENANT`` column, ``—`` for no tenant. Two tenants' nodes, trees,
+shields, findings and images never share a row, and a row counts only
+the nodes of its tenant.
+
 Build and run
 -------------
 
@@ -45,7 +50,9 @@ building. Against the local development stack, whose ClickHouse holds
 the backend once ``make quote-check`` has built the checker, the URL is
 ``http://127.0.0.1:18124/``, which ``make xtop`` from the checkout root
 sets (:ref:`local-dev-stack`). A user that can only ``SELECT`` from the ``shirudo`` database
-is enough.
+is enough. A user with the role ``shirudo_tenant_reader`` of
+:doc:`set-up` is not: xtop names no tenant in ``SQL_tenant``, so every
+query fails.
 
 .. list-table::
    :header-rows: 1
@@ -92,6 +99,9 @@ key the operator has recorded as a TPM's.
      - ``unhealthy``, ``stale`` or ``healthy``, worst first.
    * - ``TRUST``
      - ``untrusted`` or ``enrolled``.
+   * - ``TENANT``
+     - The tenant ``node_status`` files the node under: the one its key
+       enrolled into, else the one of its newest record.
    * - ``NODE``
      - ``node_id``.
    * - ``LABELS``
@@ -131,19 +141,20 @@ The summary line gives the health of the nodes shown: the percent of
 them ``healthy``, so 100% when every node is healthy and 0% when none
 is. A stale node counts against it like an unhealthy one.
 
-Enter on a node shows its host name, key, the builder that enrolled the
+Enter on a node shows its tenant, host name, key, the builder that enrolled the
 key, when, and the endorsement key's name it gave, from
 ``shirudo.enrollments`` (:doc:`enroll-put`), or ``by hand`` for a key
 enrolled without one, labels with the name each was
 put under, ``ak_name``, ``node_id`` or ``config_root``, a line per
 conflict with the values it overrode, what its record says it runs, and
 the seven lines of its ``log``, a failed one in red; Esc returns. ``/``
-searches the node, host and key names, status, trust, image, kernel,
-build, the line of the failed check and each label as ``key=value``, so
+searches the node, host and key names, status, trust, tenant, image,
+after the tenant's name for a node of one, kernel, build, the line of the failed check and each label as ``key=value``, so
 ``role=edge`` finds the nodes of that role, and ``label conflict`` finds
 the nodes with one.
 
-``t`` switches to one row per image id and version, with the ``role``
+``t`` switches to one row per image id and version of a tenant, two
+tenants' images of one id apart, with the ``role``
 labels of its members beside it, ``?`` for a member without one. A
 group's status is its worst member's, its health the percent of its
 members ``healthy``, its kernel ``mixed`` when its members differ, its
@@ -167,7 +178,9 @@ In trees
 
 ``in trees`` has one row per upatch of every tree the tree ingest job
 loaded (:doc:`tree-ingest`), from its newest operation in
-``shirudo.tree_ops``.
+``shirudo.tree_ops``. A tree is the tenant's it was loaded for: two
+tenants' trees of one ``tree_id`` are rows of their own, and a row
+counts only the nodes of its tenant.
 
 .. list-table::
    :header-rows: 1
@@ -178,13 +191,16 @@ loaded (:doc:`tree-ingest`), from its newest operation in
      - ``pending`` while a node following the tree has not reached the
        newest operation, ``deployed`` once every one has, ``withdrawn``
        when that operation is a ``delete``.
+   * - ``TENANT``
+     - The tenant of the tree.
    * - ``SHIELD``
      - The upatch id and the first eight digits of the manifest digest
        of its newest operation.
    * - ``SEVERITY``
      - The worst severity of the advisories in ``upatch_fixes`` for its
-       newest ``add``, as ``kernel_vulns`` or ``sbom_vulns`` give it;
-       ``—`` when neither knows them.
+       newest ``add``, as ``kernel_vulns``, which every tenant shares,
+       or the tenant's own ``sbom_vulns`` give it; ``—`` when neither
+       knows them.
    * - ``TARGET``
      - What those advisories are in: ``kernel``, or the packages of an
        image's SBOM.
@@ -200,11 +216,11 @@ loaded (:doc:`tree-ingest`), from its newest operation in
    * - ``TREE``
      - The ``seq`` of the newest operation.
 
-Enter on a shield shows its tree, its newest operation and how many it
+Enter on a shield shows its tenant, its tree, its newest operation and how many it
 has, when the backend loaded that operation's publication, the
 repository, manifest digest and selector, the rollout in full, the
 images, and per advisory its severity and how many affected nodes the
-upatch shields. ``/`` searches the id, tree, status, severity, digest,
+upatch shields. ``/`` searches the tenant, id, tree, status, severity, digest,
 repository, advisories, packages and images.
 
 The rollout counts the nodes whose newest record names the tree; a node
@@ -214,11 +230,13 @@ because the backend takes in no metrics.
 ``c`` creates a tree. Type the tree's repository, a path under the
 registry of the shields such as ``shirudo/fleet-base``, and Enter; then
 ``j`` and ``k`` move over the available shields and Space picks one, in
-the order the tree is to take them. ``n`` returns to the repository, Esc
-to the table. Below the shields are the commands that create it: one
+the order the tree is to take them. A tree is one tenant's: the first
+shield picked chooses the tenant, and the shields of the others are
+dimmed and cannot be picked. ``n`` returns to the repository, Esc to
+the table. Below the shields are the commands that create it: one
 ``bpm tree append`` per shield picked and the :doc:`tree-ingest` that
-loads the tree into the backend. The tree's id is the last name of the
-repository:
+loads the tree into the backend, with ``--tenant`` for a tenant's
+shields. The tree's id is the last name of the repository:
 
 .. code-block:: none
 
@@ -259,9 +277,9 @@ Available
 the version put last, which :src:`tools/put-shields` writes and
 :src:`tools/backend/jobs/shields-put` loads. It lists the shields
 before any tree takes them, so that you can choose which to append. A
-deleted shield, a row with ``removed`` set, is not listed. The tab knows
-no tenants: a shield two tenants have under one ``id`` is one row, at
-the version put last in either.
+deleted shield, a row with ``removed`` set, is not listed. A shield two
+tenants have under one ``id`` is two rows, each at the version its
+tenant put last, with that tenant's trees and nodes.
 
 .. list-table::
    :header-rows: 1
@@ -270,8 +288,10 @@ the version put last in either.
      - Value
    * - ``SEVERITY``
      - The worst severity of the advisories in the shield's ``fixes``,
-       as ``kernel_vulns`` or ``sbom_vulns`` give it; ``—`` when neither
-       knows them.
+       as ``kernel_vulns`` or the tenant's own ``sbom_vulns`` give it;
+       ``—`` when neither knows them.
+   * - ``TENANT``
+     - The tenant that holds the shield.
    * - ``SHIELD``
      - The id of its ``[upatches.tree]`` entry, which a tree operation
        takes.
@@ -281,19 +301,19 @@ the version put last in either.
      - What those advisories are in: ``kernel``, or the packages of an
        image's SBOM.
    * - ``EXPOSED``
-     - The most nodes one of those advisories leaves exposed in
-       ``node_vulns`` now, whatever shields them later. A node exposed
+     - The most of the tenant's nodes one of those advisories leaves
+       exposed in ``node_vulns`` now, whatever shields them later. A node exposed
        to two of them counts once.
    * - ``VERSION``
      - The version of its package put last.
    * - ``IN TREES``
-     - The trees whose newest operation of the shield is an ``add``;
+     - The tenant's trees whose newest operation of the shield is an ``add``;
        ``—`` when no tree carries it.
    * - ``PUT``
      - How long ago that version was put.
 
 The table sorts by severity, then by the nodes exposed and the id. Enter
-on a shield shows its description, its package and version, the
+on a shield shows its description, its tenant, its package and version, the
 reference and manifest digest ``bpm tree append`` takes it by, its
 selector, when it was put and how many versions were, the trees that
 carry it, each advisory with its severity and the nodes it exposes, and
@@ -303,7 +323,7 @@ the command that appends it, with the tree left to fill in:
 
    shirudo bpm tree append oci://<registry>/<namespace>/<package>:<version> --package-digest sha256:<digest> oci://<registry>/<tree> --tree-id <tree-id>
 
-``/`` searches the id, package, version, reference, selector,
+``/`` searches the tenant, id, package, version, reference, selector,
 description, advisories, severities, packages and trees. With no row in
 ``shirudo.shield_catalog`` the tab says to run ``make shields`` on the
 local stack (:ref:`local-dev-stack`), or :src:`tools/put-shields` with
@@ -312,8 +332,8 @@ local stack (:ref:`local-dev-stack`), or :src:`tools/put-shields` with
 Read the SBOM findings
 ----------------------
 
-SBOM has one row per finding, an advisory in a package, that
-``node_vulns`` has on any node: from the SBOM of a node's image, as
+SBOM has one row per finding of a tenant, an advisory in a package,
+that ``node_vulns`` has on any of the tenant's nodes: from the SBOM of a node's image, as
 :doc:`sbom-scan` matched it, or from ``kernel_vulns`` by the node's
 kernel release (:doc:`exposure`).
 
@@ -324,13 +344,15 @@ kernel release (:doc:`exposure`).
      - Value
    * - ``SEVERITY``, ``VULNERABILITY``
      - The advisory and its severity.
+   * - ``TENANT``
+     - The tenant of the nodes it affects.
    * - ``PACKAGE``
      - ``kernel``, or the package of the SBOM, and the versions the
        nodes have installed.
    * - ``FIXED IN``
      - The first version without it; ``none yet`` when there is none.
    * - ``NODES``
-     - The nodes it affects, of all the nodes in ``node_status``.
+     - The nodes it affects, of all the tenant's nodes in ``node_status``.
    * - ``SHIELD``
      - The upatch linked to the advisory, ``—`` when none is.
    * - ``STATUS``
@@ -341,14 +363,14 @@ kernel release (:doc:`exposure`).
        withdrawn. The nodes it shields of those affected follow.
 
 The summary line says when the findings come from a scan older than
-``sbom_stale_seconds``. Enter on a finding shows its package, source and
+``sbom_stale_seconds``. Enter on a finding shows its tenant, package, source and
 shield, and every node it affects with its exposure, image, installed
 version, the binding of its image to an SBOM and its status. ``/``
-searches the advisory, package, severity, source, shield, status, the
+searches the tenant, advisory, package, severity, source, shield, status, the
 installed versions, and the names and images of the nodes it affects.
 
 ``t`` switches to the images: every image of ``sbom_images`` at its
-newest scan, with its state (:doc:`sbom-scan`), ``stale`` when that scan
+newest scan, with its tenant, its state (:doc:`sbom-scan`), ``stale`` when that scan
 is older than ``sbom_stale_seconds``, the nodes that run it, its
 findings with how many are critical and high, how long ago it was
 scanned and the version of the matcher's database. An image a node runs
@@ -357,4 +379,4 @@ that has no SBOM in the store reads ``no_sbom``: store one with
 not have for that id and version, on a row of its own with that root:
 ``node_vulns`` binds such a node ``root_mismatch``. An image two tenants
 stored is two rows, each counting only the nodes of its tenant. Enter
-on an image shows its findings.
+on an image shows the findings of its tenant on it.

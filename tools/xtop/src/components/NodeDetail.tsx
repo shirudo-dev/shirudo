@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Box, Text, useInput } from "ink";
 import { ago } from "../lib/format.ts";
 import { imageLabel, type FleetNode } from "../lib/fleet.ts";
-import { STATUS_STYLE } from "./style.tsx";
+import { STATUS_STYLE, TenantText } from "./style.tsx";
 
 type Props = {
   /** null when the node left node_status since it was opened. */
@@ -60,6 +60,9 @@ export function NodeDetail({ node, height, active, onClose }: Props) {
           </Text>
           <Text color={node.trust === "enrolled" ? "green" : "yellow"}> · {node.trust}</Text>
         </Text>
+        <Field name="tenant">
+          <TenantText tenant={node.tenant} />
+        </Field>
         <Field name="host">{node.hostName}</Field>
         <Field name="key">{node.akName}</Field>
         <Field name="enrolled">

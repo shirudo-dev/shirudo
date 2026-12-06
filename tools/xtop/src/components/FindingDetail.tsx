@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import { Box, Text, useInput } from "ink";
 import { imageKey, type Exposure, type Finding } from "../lib/sbom.ts";
-import { FINDING_STATUS_STYLE, SeverityText } from "./style.tsx";
+import { FINDING_STATUS_STYLE, SeverityText, TenantText } from "./style.tsx";
 
 type Props = {
   /** null when the finding left node_vulns since it was opened. */
@@ -57,7 +57,7 @@ export function FindingDetail({ finding: f, height, active, onClose }: Props) {
 
   const style = FINDING_STATUS_STYLE[f.status];
   // Header, fields, the line before the nodes and the hint.
-  const room = Math.max(1, height - 9);
+  const room = Math.max(1, height - 10);
   const shown = f.nodes.slice(0, room);
   return (
     <Box flexDirection="column" height={height} overflow="hidden">
@@ -67,6 +67,9 @@ export function FindingDetail({ finding: f, height, active, onClose }: Props) {
           <Text bold>{f.vulnId}</Text> <SeverityText severity={f.severity} />
           <Text color={style.color}>  {style.label}</Text>
         </Text>
+        <Field name="tenant">
+          <TenantText tenant={f.tenant} />
+        </Field>
         <Field name="package">
           {f.source === "kernel" ? "the kernel" : f.package} {f.installed.join(", ")}
           {f.fixed ? `, fixed in ${f.fixed}` : ", no fixed version yet"}

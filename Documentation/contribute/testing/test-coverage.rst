@@ -1537,13 +1537,17 @@ of :src:`tools/xtop/sql/`, with the names and types of their columns,
 over nodes healthy, unhealthy, stale and without a tree or an image, a
 tree with one upatch deployed and one still rolling out, the shields
 available to append beside those trees, and the findings and images of
-their SBOMs (``test/xtop-nodes``, ``test/xtop-shields``,
-``test/shields-put``, ``test/xtop-sbom``).
+their SBOMs, each tenant's on rows of its own: a tree, a shield and a
+finding of another tenant under the same id, which read neither the
+severity nor the package of an advisory only the other tenant's SBOM
+has (``test/xtop-nodes``, ``test/xtop-shields``, ``test/shields-put``,
+``test/xtop-sbom``).
 
 The unit tests of :src:`tools/xtop/test/` cover how xtop turns the rows
 of those queries into nodes, shields, findings and images, the health
-percent, the roll-up by image, the status and severity of a shield, the
-status of a finding, the commands that create a tree, the search of its
+percent, the roll-up by tenant and image, the status and severity of a shield, the
+status of a finding, the commands that create a tree and load it for
+its tenant, the search of its
 tables and its ClickHouse client;
 ``make -C tools/xtop tests`` type-checks the
 program and runs them (:ref:`testing-xtop`).

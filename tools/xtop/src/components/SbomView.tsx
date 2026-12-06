@@ -26,7 +26,8 @@ import { severityRank } from "../lib/shields.ts";
 import { DataTable, Tabs, type Column } from "./DataTable.tsx";
 import { ViewMessage } from "./ViewMessage.tsx";
 import { FindingDetail } from "./FindingDetail.tsx";
-import { FINDING_STATUS_STYLE, IMAGE_STATE_COLOR, SeverityText } from "./style.tsx";
+import { FINDING_STATUS_STYLE, IMAGE_STATE_COLOR, SeverityText, tenantColumn } from "./style.tsx";
+import { tenantImage, tenantLabel } from "../lib/fleet.ts";
 
 export type SbomMode = "findings" | "images";
 
@@ -69,6 +70,7 @@ const FINDING_COLUMNS: readonly Column<Finding>[] = [
     sortKey: (f) => severityRank(f.severity),
     render: (f) => <SeverityText severity={f.severity} />,
   },
+  tenantColumn<Finding>(),
   {
     id: "id",
     title: "VULNERABILITY",
@@ -131,6 +133,7 @@ const FINDING_COLUMNS: readonly Column<Finding>[] = [
 
 const findingFields = (f: Finding) =>
   [
+    tenantLabel(f.tenant),
     f.vulnId,
     f.package,
     f.severity,
@@ -138,7 +141,7 @@ const findingFields = (f: Finding) =>
     f.upatchId,
     f.status,
     ...f.installed,
-    ...f.nodes.flatMap((n) => [n.name, imageKey(n)]),
+    ...f.nodes.flatMap((n) => [n.name, tenantImage(f.tenant, imageKey(n))]),
   ];
 
 const findingTiebreak = (a: Finding, b: Finding) =>
@@ -162,6 +165,7 @@ const IMAGE_COLUMNS: readonly Column<SbomImage>[] = [
       </>
     ),
   },
+  tenantColumn<SbomImage>(),
   {
     id: "image",
     title: "IMAGE",
@@ -221,7 +225,7 @@ const IMAGE_COLUMNS: readonly Column<SbomImage>[] = [
 ];
 
 const imageFields = (i: SbomImage) =>
-  [imageKey(i), i.imageRoot, i.state, i.sbomSha256, i.dbVersion, i.stale ? "stale" : ""];
+  [tenantLabel(i.tenant), tenantImage(i.tenant, imageKey(i)), i.imageRoot, i.state, i.sbomSha256, i.dbVersion, i.stale ? "stale" : ""];
 
 // ---- view ------------------------------------------------------------------
 
@@ -234,7 +238,7 @@ export function SbomView({ backend, mode, onModeChange, height, active, onClose,
   const [drill, setDrill] = useState("");
   const [onTabs, setOnTabs] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
-  const keyOf = (f: Finding) => `${f.vulnId}\0${f.package}`;
+  const keyOf = (f: Finding) => `${f.tenant}\0${f.vulnId}\0${f.package}`;
   const detailFinding = detail ? (findings.data?.findings.find((f) => keyOf(f) === detail) ?? null) : null;
 
   const showDetail = (key: string | null) => {
@@ -293,7 +297,7 @@ export function SbomView({ backend, mode, onModeChange, height, active, onClose,
         footerHint="t findings · r refresh"
         rows={report.images}
         columns={IMAGE_COLUMNS}
-        rowKey={(i) => `${imageKey(i)} ${i.imageRoot}`}
+        rowKey={(i) => `${i.tenant}\0${imageKey(i)} ${i.imageRoot}`}
         height={tableHeight}
         active={active}
         initialSort={{ col: "state", dir: "asc" }}
@@ -303,7 +307,7 @@ export function SbomView({ backend, mode, onModeChange, height, active, onClose,
         onClose={onClose}
         onOpen={(i) => {
           setOnTabs(false);
-          setDrill(literalSearch(imageKey(i)));
+          setDrill(literalSearch(tenantImage(i.tenant, imageKey(i))));
           onModeChange("findings");
         }}
         summary={(rows, sortedBy) => {

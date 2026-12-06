@@ -7,7 +7,9 @@
 -- their severity and package, the images that carry them, and how the
 -- nodes following the tree came out of the newest operation, from their
 -- history in node_ops. A node whose record has not reached that
--- operation is pending. Times are epoch milliseconds.
+-- operation is pending. An advisory takes its severity and package from
+-- kernel_vulns, which every tenant shares, else from the tenant's own
+-- sbom_vulns. Times are epoch milliseconds.
 
 WITH
 shields AS
@@ -41,22 +43,17 @@ fixes AS
     INNER JOIN shirudo.upatch_fixes AS f FINAL
         ON f.tenant = s.tenant AND f.tree_id = s.tree_id AND f.id = s.id AND f.seq = s.add_seq
 ),
-known AS
+kernel AS
 (
-    -- An advisory both tables know is the kernel's.
-    SELECT vuln_id, argMin(severity, rank) AS severity, argMin(package, rank) AS package,
-           argMin(source, rank) AS source
-    FROM
-    (
-        SELECT vuln_id, any(severity) AS severity, 'linux' AS package, 'kernel' AS source, 0 AS rank
-        FROM shirudo.kernel_vulns FINAL
-        GROUP BY vuln_id
-        UNION ALL
-        SELECT vuln_id, any(severity) AS severity, any(package) AS package, 'sbom' AS source, 1 AS rank
-        FROM shirudo.sbom_vulns
-        GROUP BY vuln_id
-    )
+    SELECT vuln_id, any(severity) AS severity
+    FROM shirudo.kernel_vulns FINAL
     GROUP BY vuln_id
+),
+sbom AS
+(
+    SELECT tenant, vuln_id, any(severity) AS severity, any(package) AS package
+    FROM shirudo.sbom_vulns
+    GROUP BY tenant, vuln_id
 ),
 exposure AS
 (
@@ -77,11 +74,17 @@ advisories AS
         fx.tenant AS tenant,
         fx.tree_id AS tree_id,
         fx.id AS id,
-        arraySort(groupArray(tuple(fx.advisory, ifNull(k.severity, ''), ifNull(k.package, ''),
-                                   ifNull(k.source, ''), e.shielded, e.exposed))) AS advisories,
+        -- An advisory both tables know is the kernel's.
+        arraySort(groupArray(tuple(
+            fx.advisory,
+            ifNull(if(k.vuln_id != '', k.severity, sb.severity), ''),
+            ifNull(if(k.vuln_id != '', 'linux', sb.package), ''),
+            ifNull(if(k.vuln_id != '', 'kernel', if(sb.vuln_id != '', 'sbom', '')), ''),
+            e.shielded, e.exposed))) AS advisories,
         arraySort(arrayDistinct(arrayFlatten(groupArray(e.images)))) AS images
     FROM fixes AS fx
-    LEFT JOIN known AS k ON k.vuln_id = fx.advisory
+    LEFT JOIN kernel AS k ON k.vuln_id = fx.advisory
+    LEFT JOIN sbom AS sb ON sb.tenant = fx.tenant AND sb.vuln_id = fx.advisory
     LEFT JOIN exposure AS e ON e.tenant = fx.tenant AND e.upatch_id = fx.id AND e.vuln_id = fx.advisory
     GROUP BY tenant, tree_id, id
 ),
