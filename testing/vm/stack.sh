@@ -196,8 +196,6 @@ vm)
 	export TEST_VM_MAP_EXPORT_CA="$W/ca.pem" TEST_VM_OCI_CA="$W/ca.pem"
 	export TEST_VM_MAP_EXPORT_ENDPOINT=https://10.0.2.2:14319
 	export TEST_VM_MAP_EXPORT_INSECURE=false
-	VM_TENANT=${VM_TENANT:-local}
-	export VM_TENANT
 	flock -u 9
 	exec 9>&-
 	exec "$@"
