@@ -53,6 +53,7 @@ enum build_opt {
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
 	BUILD_REPLACE_FUNC,
+	BUILD_REPLACE_LIB,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -100,6 +101,9 @@ static const struct opt_spec build_opts[] = {
 		"dlopen() the uprobe calls, read like a uprobe binary, and the "
 		"target refuses a load where it differs (repeatable, once per "
 		"<function> of the one <library.so>)" },
+	[BUILD_REPLACE_LIB] = { "--replace-lib", 0, 0, "<library.so>",
+		"ship <library.so>, which the uprobe on the dynamic linker "
+		"loads in place of the library its DT_SONAME names" },
 };
 
 static const struct help_section build_sections[] = {
@@ -238,6 +242,7 @@ static int build_upatch_main(int argc, const char **args,
 	char name_buf[256];
 	const char *bpf_o;
 	struct replace_func replace = {};
+	const char *replace_lib = NULL;
 	bool replace_func = false;
 	int emit_artifacts = 0;
 	bool java = false, bpf = false;
@@ -315,6 +320,9 @@ static int build_upatch_main(int argc, const char **args,
 			}
 			replace_func = true;
 			break;
+		case BUILD_REPLACE_LIB:
+			replace_lib = p.value;
+			break;
 		case OPT_ARG:
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -337,8 +345,13 @@ static int build_upatch_main(int argc, const char **args,
 		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
-	if (replace_func && (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
-		opt_usage(&p, "--replace-func goes with a .bpf.c or .bpf.o input");
+	if (replace_func && replace_lib) {
+		opt_usage(&p, "--replace-func and --replace-lib do not go together");
+		return EXIT_USAGE;
+	}
+	if ((replace_func || replace_lib) &&
+	    (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--replace-func and --replace-lib go with a .bpf.c or .bpf.o input");
 		return EXIT_USAGE;
 	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
@@ -346,9 +359,9 @@ static int build_upatch_main(int argc, const char **args,
 		return EXIT_USAGE;
 	}
 	if (bpf && (unload_name || name_has_suffix(input, strlen(input), ".jar") ||
-		    usrc->nr_files || usrc->sysroot || replace_func ||
+		    usrc->nr_files || usrc->sysroot || replace_func || replace_lib ||
 		    keys_dir_arg || pkey_explicit || cert_explicit)) {
-		opt_usage(&p, "--bpf takes a BPF input without --sysroot, --uprobe-file, --replace-func, --keys-dir, --key or --cert");
+		opt_usage(&p, "--bpf takes a BPF input without --sysroot, --uprobe-file, --replace-func, --replace-lib, --keys-dir, --key or --cert");
 		return EXIT_USAGE;
 	}
 	if ((usrc->nr_files || usrc->sysroot) &&
@@ -527,7 +540,7 @@ static int build_upatch_main(int argc, const char **args,
 		ret = build_package_load(bpf_o, src_path, output, name,
 					 NULL, 0, usrc,
 					 replace_func ? &replace : NULL,
-					 pkey, cert);
+					 replace_lib, pkey, cert);
 	}
 
 	if (temp_bpf_o) {
