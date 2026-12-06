@@ -46,18 +46,19 @@ import {
 export interface Backend {
   /** Every node of shirudo.node_status. */
   getFleet(): Promise<FleetReport>;
-  /** Every upatch of every tree in shirudo.tree_ops. */
+  /** Every upatch of every tenant's tree in shirudo.tree_ops. */
   getShields(): Promise<ShieldsReport>;
-  /** The shields of shirudo.shield_catalog, each at the version put last. */
+  /** The shields of every tenant in shirudo.shield_catalog, each at the version put last. */
   getAvailableShields(): Promise<AvailableReport>;
-  /** Every finding of shirudo.node_vulns, with the nodes it affects. */
+  /** Every finding of every tenant in shirudo.node_vulns, with the nodes it affects. */
   getSbom(): Promise<SbomReport>;
-  /** Every image of shirudo.sbom_images, and those nodes run without an SBOM. */
+  /** Every tenant's image of shirudo.sbom_images, and those nodes run without an SBOM. */
   getSbomImages(): Promise<ImagesReport>;
 }
 
 /** A row of sql/nodes.sql. */
 export type NodeRow = {
+  tenant: string;
   node_id: string;
   ak_name: string;
   host_name: string;
@@ -108,6 +109,7 @@ function oneOf<T extends string>(allowed: readonly T[], value: string, what: str
 
 export function toFleetNode(r: NodeRow): FleetNode {
   return {
+    tenant: r.tenant,
     name: r.node_id,
     akName: r.ak_name,
     hostName: r.host_name,
@@ -144,6 +146,7 @@ export function toFleetReport(rows: readonly NodeRow[]): FleetReport {
 
 /** A row of sql/shields.sql. */
 export type ShieldRow = {
+  tenant: string;
   tree_id: string;
   id: string;
   seq: number;
@@ -182,6 +185,7 @@ export function toShield(r: ShieldRow): Shield {
     pending: r.pending,
   };
   return {
+    tenant: r.tenant,
     treeId: r.tree_id,
     id: r.id,
     seq: r.seq,
@@ -203,6 +207,7 @@ export function toShield(r: ShieldRow): Shield {
 
 /** A row of sql/shields-available.sql. */
 export type AvailableRow = {
+  tenant: string;
   id: string;
   package: string;
   version: string;
@@ -226,6 +231,7 @@ export function toAvailableShield(r: AvailableRow): AvailableShield {
     exposed,
   }));
   return {
+    tenant: r.tenant,
     id: r.id,
     package: r.package,
     version: r.version,
@@ -244,6 +250,7 @@ export function toAvailableShield(r: AvailableRow): AvailableShield {
 
 /** A row of sql/sbom.sql. */
 export type FindingRow = {
+  tenant: string;
   vuln_id: string;
   package: string;
   severity: string;
@@ -265,6 +272,7 @@ export type FindingRow = {
 
 export function toFinding(r: FindingRow): Finding {
   const f = {
+    tenant: r.tenant,
     vulnId: r.vuln_id,
     package: r.package,
     severity: r.severity,
@@ -296,6 +304,7 @@ export function toFinding(r: FindingRow): Finding {
 
 /** A row of sql/sbom-images.sql. */
 export type ImageRow = {
+  tenant: string;
   image_id: string;
   image_version: string;
   image_root: string;
@@ -314,6 +323,7 @@ export type ImageRow = {
 
 export function toSbomImage(r: ImageRow): SbomImage {
   return {
+    tenant: r.tenant,
     imageId: r.image_id,
     imageVersion: r.image_version,
     imageRoot: r.image_root,

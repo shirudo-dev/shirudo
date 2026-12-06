@@ -14,6 +14,7 @@ const ROOT = "a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c";
 
 function finding(over: Partial<FindingRow>): FindingRow {
   return {
+    tenant: "",
     vuln_id: "EXAMPLE-0101",
     package: "linux",
     severity: "CRITICAL",
@@ -39,6 +40,7 @@ function finding(over: Partial<FindingRow>): FindingRow {
 
 function image(over: Partial<ImageRow>): ImageRow {
   return {
+    tenant: "",
     image_id: "fleet-os",
     image_version: "2026.11.1",
     image_root: ROOT,

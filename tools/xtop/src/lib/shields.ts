@@ -49,6 +49,8 @@ export type Rollout = {
 };
 
 export type Shield = {
+  /** The tenant the tree was loaded for, empty for none. */
+  tenant: string;
   treeId: string;
   id: string;
   /** The newest operation of the upatch. */
@@ -100,8 +102,10 @@ export const targeted = (r: Rollout) => r.nodes - r.notSelected;
 /** An advisory an available shield fixes, and the nodes it leaves exposed now. */
 export type AvailableAdvisory = Pick<Advisory, "id" | "severity" | "package" | "source"> & { exposed: number };
 
-/** A shield of shirudo.shield_catalog, at the version put last. */
+/** A shield of a tenant in shirudo.shield_catalog, at the version put last. */
 export type AvailableShield = {
+  /** Empty for none. */
+  tenant: string;
   id: string;
   package: string;
   version: string;
@@ -115,11 +119,11 @@ export type AvailableShield = {
   /** Versions put of it. */
   versions: number;
   advisories: AvailableAdvisory[];
-  /** Trees whose newest operation of it is an add. */
+  /** The tenant's trees whose newest operation of it is an add. */
   trees: string[];
   /** The worst severity of its advisories, "" when none is known. */
   severity: string;
-  /** The most nodes one of its advisories leaves exposed: a node exposed to two counts once. */
+  /** The most of the tenant's nodes one of its advisories leaves exposed: a node exposed to two counts once. */
   exposed: number;
 };
 
@@ -138,12 +142,13 @@ const registryOf = (reference: string) => reference.match(/^oci:\/\/[^/]+/)?.[0]
 /**
  * The commands, as argument lists, that start a tree at repository, a path
  * under the registry of the first shield, with the shields in the order
- * given, then load it into the backend. The tree's id is the last name of
- * the path. Without an operator the keys directory is left to fill in.
+ * given, then load it into the backend for the tenant of the shields, which
+ * are all one tenant's. The tree's id is the last name of the path.
+ * Without an operator the keys directory is left to fill in.
  */
 export function createTreeCommands(
   repository: string,
-  shields: readonly Pick<AvailableShield, "reference" | "manifestDigest">[],
+  shields: readonly Pick<AvailableShield, "tenant" | "reference" | "manifestDigest">[],
   operator: Operator | null,
 ): string[][] {
   const { keysDir, shirudo, treeIngest } = operator ?? {
@@ -154,11 +159,15 @@ export function createTreeCommands(
   const path = repository.replace(/^\/+|\/+$/g, "");
   const tree = `${shields[0] ? registryOf(shields[0].reference) : "oci://<registry>"}/${path || "<tree>"}`;
   const treeId = path.split("/").pop() || "<tree-id>";
+  const tenant = shields[0]?.tenant ?? "";
   return [
     ...shields.map((s) => [
       shirudo, "bpm", "tree", "append", s.reference, "--package-digest", `sha256:${s.manifestDigest}`,
       tree, "--tree-id", treeId, "--keys-dir", keysDir,
     ]),
-    [treeIngest, ...(shirudo === DEFAULT_SHIRUDO ? [] : ["--shirudo", shirudo]), "--cert", `${keysDir}/cert.der`, tree],
+    [
+      treeIngest, ...(tenant ? ["--tenant", tenant] : []), ...(shirudo === DEFAULT_SHIRUDO ? [] : ["--shirudo", shirudo]),
+      "--cert", `${keysDir}/cert.der`, tree,
+    ],
   ];
 }

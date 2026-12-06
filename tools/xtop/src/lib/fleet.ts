@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 //
 // The nodes as the backend's shirudo.node_status judges them, and their
-// roll-up by the image they booted.
+// roll-up by the tenant and the image they booted.
 
 /** node_status.status, worst first in STATUS_RANK. */
 export type NodeStatus = "unhealthy" | "stale" | "healthy";
@@ -42,6 +42,8 @@ export type Shields = {
 };
 
 export type FleetNode = {
+  /** The tenant of node_status, empty for none. */
+  tenant: string;
   name: string;
   akName: string;
   hostName: string;
@@ -82,8 +84,9 @@ export type FleetReport = {
 };
 
 export type ImageGroup = {
-  /** Image id and version, the drill-down query. */
+  /** The image of the tenant, as tenantImage gives it: the drill-down query. */
   key: string;
+  tenant: string;
   imageId: string | null;
   imageVersion: string | null;
   nodes: number;
@@ -105,6 +108,10 @@ export type ImageGroup = {
 };
 
 export const NO_IMAGE = "—";
+export const NO_TENANT = "—";
+
+/** How a tenant shows and is searched: its name, NO_TENANT for none. */
+export const tenantLabel = (tenant: string) => tenant || NO_TENANT;
 
 /** key=value, in key order: how the labels show and are searched. */
 export const labelPairs = (labels: Record<string, string>) =>
@@ -114,6 +121,12 @@ export const labelPairs = (labels: Record<string, string>) =>
 
 export const imageLabel = (id: string | null, version: string | null) =>
   id === null ? NO_IMAGE : version ? `${id} ${version}` : id;
+
+/**
+ * The image as a tenant's: two tenants' images of one id are two images,
+ * and a node of no tenant runs the image alone.
+ */
+export const tenantImage = (tenant: string, image: string) => (tenant ? `${tenant} ${image}` : image);
 
 /** The check a node failed, as its log line names it: "3 reported". */
 export function failedCheckName(n: Pick<FleetNode, "failedCheck" | "log">): string {
@@ -167,16 +180,18 @@ export const treeSortKey = (t: ImageGroup["tree"]) => (t.lastSeq === null ? -Inf
 export function groupByImage(nodes: readonly FleetNode[]): ImageGroup[] {
   const byImage = new Map<string, FleetNode[]>();
   for (const n of nodes) {
-    const key = imageLabel(n.imageId, n.imageVersion);
-    byImage.set(key, [...(byImage.get(key) ?? []), n]);
+    const at = `${n.tenant}\0${imageLabel(n.imageId, n.imageVersion)}`;
+    byImage.set(at, [...(byImage.get(at) ?? []), n]);
   }
-  return [...byImage].map(([key, members]) => {
+  return [...byImage.values()].map((members) => {
     const first = members[0]!;
+    const key = tenantImage(first.tenant, imageLabel(first.imageId, first.imageVersion));
     const statuses: Record<NodeStatus, number> = { unhealthy: 0, stale: 0, healthy: 0 };
     for (const m of members) statuses[m.status]++;
     const sum = (k: keyof Shields) => members.reduce((t, m) => t + m.shields[k], 0);
     return {
       key,
+      tenant: first.tenant,
       imageId: first.imageId,
       imageVersion: first.imageVersion,
       nodes: members.length,

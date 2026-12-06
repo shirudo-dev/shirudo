@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 //
 // The fleet from shirudo.node_status: one row per node, or one per image
-// with its members rolled up. Enter on a node shows its check lines.
+// of a tenant with its members rolled up. Enter on a node shows its check lines.
 
 import { useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
@@ -15,6 +15,8 @@ import {
   healthPercent,
   imageLabel,
   labelPairs,
+  tenantImage,
+  tenantLabel,
   treeSortKey,
   type FleetNode,
   type FleetReport,
@@ -29,7 +31,7 @@ import { HealthCell } from "./MiniBar.tsx";
 import { ago } from "../lib/format.ts";
 import { useRefreshing } from "../lib/useRefreshing.ts";
 import { literalSearch } from "../lib/search.ts";
-import { STATUS_STYLE } from "./style.tsx";
+import { STATUS_STYLE, tenantColumn } from "./style.tsx";
 
 export type NodesMode = "nodes" | "images";
 
@@ -96,6 +98,7 @@ const NODE_COLUMNS: readonly Column<FleetNode>[] = [
     sortKey: (n) => n.trust,
     render: (n) => <Text color={n.trust === "enrolled" ? "green" : "yellow"}>{n.trust}</Text>,
   },
+  tenantColumn<FleetNode>(),
   { id: "name", title: "NODE", width: 16, defaultDir: "asc", sortKey: (n) => n.name, render: (n) => <Text bold>{n.name}</Text> },
   {
     id: "labels",
@@ -159,7 +162,8 @@ const nodeFields = (n: FleetNode) =>
     n.akName,
     n.status,
     n.trust,
-    imageLabel(n.imageId, n.imageVersion),
+    tenantLabel(n.tenant),
+    tenantImage(n.tenant, imageLabel(n.imageId, n.imageVersion)),
     n.kernel,
     n.version,
     n.failedCheck ? (n.log[n.failedCheck - 1] ?? "") : "",
@@ -171,11 +175,12 @@ const nodeFields = (n: FleetNode) =>
 
 const IMAGE_COLUMNS: readonly Column<ImageGroup>[] = [
   { id: "status", title: "STATUS", width: 12, defaultDir: "asc", sortKey: (g) => STATUS_RANK[g.status], render: (g) => <StatusCell status={g.status} /> },
+  tenantColumn<ImageGroup>(),
   {
     id: "image",
     title: "IMAGE",
     defaultDir: "asc",
-    sortKey: (g) => g.key,
+    sortKey: (g) => imageLabel(g.imageId, g.imageVersion),
     render: (g) => (
       <>
         {imageCell(g.imageId, g.imageVersion)}
@@ -241,7 +246,7 @@ const IMAGE_COLUMNS: readonly Column<ImageGroup>[] = [
 ];
 
 const imageFields = (g: ImageGroup) =>
-  [g.key, g.status, g.kernel ?? "mixed", ...g.roles];
+  [tenantLabel(g.tenant), g.key, g.status, g.kernel ?? "mixed", ...g.roles];
 
 // ---- view ------------------------------------------------------------------
 
@@ -367,7 +372,7 @@ export function NodesView({ backend, mode, onModeChange, height, active, onClose
             footerHint="t nodes · r refresh"
             rows={images}
             columns={IMAGE_COLUMNS}
-            rowKey={(g) => g.key}
+            rowKey={(g) => `${g.tenant}\0${g.key}`}
             height={tableHeight}
             active={active && !detail}
             initialSort={{ col: "status", dir: "asc" }}
@@ -381,7 +386,9 @@ export function NodesView({ backend, mode, onModeChange, height, active, onClose
               onModeChange("nodes");
             }}
             summary={(rows, sortedBy) => {
-              const members = report.nodes.filter((n) => rows.some((g) => g.key === imageLabel(n.imageId, n.imageVersion)));
+              const members = report.nodes.filter((n) =>
+                rows.some((g) => g.tenant === n.tenant && g.key === tenantImage(n.tenant, imageLabel(n.imageId, n.imageVersion))),
+              );
               return (
                 <>
                   {failed}

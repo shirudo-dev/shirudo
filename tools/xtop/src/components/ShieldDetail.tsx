@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import { Box, Text, useInput } from "ink";
 import type { Shield } from "../lib/shields.ts";
-import { SHIELD_STATUS_COLOR, SeverityText } from "./style.tsx";
+import { SHIELD_STATUS_COLOR, SeverityText, TenantText } from "./style.tsx";
 
 type Props = {
   /** null when the upatch left tree_ops since it was opened. */
@@ -53,6 +53,9 @@ export function ShieldDetail({ shield: s, height, active, onClose }: Props) {
           <Text color={SHIELD_STATUS_COLOR[s.status]}>  {s.status}</Text>
           <Text dimColor> · tree {s.treeId}</Text>
         </Text>
+        <Field name="tenant">
+          <TenantText tenant={s.tenant} />
+        </Field>
         <Field name="newest op">
           {s.op} at #{s.seq}
           {s.ops > 1 ? `, ${s.ops} operations in all` : ""}

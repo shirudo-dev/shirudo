@@ -49,7 +49,10 @@ export type FindingStatus = "no_shield" | "partial" | "pending" | "shielded";
 
 export const FINDING_STATUS_RANK: Record<FindingStatus, number> = { no_shield: 0, partial: 1, pending: 2, shielded: 3 };
 
+/** A finding of one tenant: two tenants' findings of one advisory are two. */
 export type Finding = {
+  /** Empty for none. */
+  tenant: string;
   vulnId: string;
   package: string;
   severity: string;
@@ -58,7 +61,7 @@ export type Finding = {
   fixed: string;
   installed: string[];
   affected: number;
-  /** Nodes in node_status. */
+  /** The tenant's nodes in node_status. */
   total: number;
   upatchId: string;
   shielded: number;
@@ -87,6 +90,8 @@ export const IMAGE_STATES: readonly ImageState[] = [
 ];
 
 export type SbomImage = {
+  /** The tenant it was stored for, empty for none. */
+  tenant: string;
   imageId: string;
   imageVersion: string;
   /** Empty for an image built without verity. */
@@ -101,7 +106,7 @@ export type SbomImage = {
   vulns: number;
   critical: number;
   high: number;
-  /** Nodes whose newest record names the image. */
+  /** The tenant's nodes whose newest record names the image. */
   nodes: number;
 };
 

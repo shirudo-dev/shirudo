@@ -6,7 +6,8 @@
 # xtop-nodes.setup.sql, with the names and types of their columns, which
 # the view reads by name: the findings with the nodes they affect, and
 # the images. The time of the scan changes from run to run and is left
-# out.
+# out. Then a node on a build the store does not have, and a node of
+# another tenant.
 
 xtop=$(dirname "$0")/../../xtop/sql
 
@@ -35,3 +36,20 @@ $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.checked
 	FROM shirudo.keepalive FINAL WHERE ak_name = '000b23602ab98bfb'"
 query sbom-images.sql 'SELECT image_id, image_version, image_root, state, nodes' \
 	'ORDER BY image_root'
+
+# A node of the tenant acme on node A's record has the kernel advisory
+# too: the finding is a row of acme's of its own, counting acme's one
+# node of one, beside that of no tenant, and the image it runs is a
+# no_sbom row of acme's, as the SBOM stored for no tenant is not acme's.
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.checked
+	(host_name, body, ok, ak_name, ak_public, reset_count, clock, tenant)
+	SELECT 'acme-01', body, 1, '000b10', 'QUtH', 1, 1000, 'acme'
+	FROM shirudo.keepalive FINAL WHERE ak_name = '000b23602ab98bfb'" </dev/null
+for view in node_ops_mv node_status_mv node_vulns_mv; do
+	$CLICKHOUSE_CLIENT --query "SYSTEM REFRESH VIEW shirudo.$view" </dev/null
+	$CLICKHOUSE_CLIENT --query "SYSTEM WAIT VIEW shirudo.$view" </dev/null
+done
+query sbom.sql 'SELECT tenant, vuln_id, affected, total, arrayMap(n -> n.2, nodes) AS keys' \
+	"WHERE vuln_id = 'EXAMPLE-0101' ORDER BY tenant"
+query sbom-images.sql 'SELECT tenant, image_id, image_version, image_root, state, nodes' \
+	'ORDER BY tenant, image_root'
