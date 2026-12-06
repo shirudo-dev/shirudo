@@ -252,7 +252,13 @@ signed config image.
        ``--sysroot``, an absolute link resolved there, and refuse a
        ``--uprobe-file`` no section reads; the functions of a stripped
        binary come from its debug file, and a debug file of another
-       build or given as the binary is refused
+       build or given as the binary is refused; ``--replace-lib`` ships
+       a library in the ``SLIB`` section, without a ``UPBI`` section,
+       writes its ``DT_SONAME`` and installed path to rodata, and refuses
+       a library without a ``DT_SONAME`` or with one the rodata does not
+       hold and a upatch name the rodata does not hold; ``--replace-func``
+       without its three parts or with ``--replace-lib``, and either of
+       the two with ``--unload`` or a ``.jar`` input, is a usage error
    * - ``t3008-override-metadata``
      - kprobe override and ``fmod_ret`` attach metadata
    * - ``t3009-netfilter-metadata``
