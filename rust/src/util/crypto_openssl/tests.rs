@@ -225,6 +225,51 @@ fn ecdsa_p384_verifies_its_digest_under_its_key_alone() {
     assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EINVAL);
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to compute the digest")]
+fn sha384_matches_fips_180_vector() {
+    let d = sha384(b"abc").unwrap();
+
+    assert_eq!(
+        crate::util::hex::encode(&d),
+        [
+            &b"cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163"[..],
+            b"1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        ]
+        .concat()
+    );
+}
+
+/// RFC 4231, test case 1.
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to compute the HMAC")]
+fn hmac_sha384_matches_rfc_4231() {
+    let mac = hmac_sha384(&[0x0b; 20], b"Hi There").unwrap();
+
+    assert_eq!(
+        crate::util::hex::encode(&mac),
+        [
+            &b"afd03944d84895626b0825f4ab46907f15f9dadbe4101ec6"[..],
+            b"82aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"
+        ]
+        .concat()
+    );
+}
+
+/// As Python's cryptography encrypts it, with the zero IV.
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to encrypt")]
+fn aes256_cfb_encrypts_with_a_zero_iv() {
+    let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+    let mut data = *b"shirudo credential, 34 bytes long!";
+
+    aes256_cfb(&key, &mut data).unwrap();
+    assert_eq!(
+        crate::util::hex::encode(&data),
+        b"81f869c45f2df0f0ca81ff0eb84003e9fc12de7c11f94e0068f81027ad0826b07d83"
+    );
+}
+
 /// Verifies `leaf` against a bundle that holds only `issuer`.
 fn chain_verdict(leaf: &Signer, issuer: &Signer) -> c_int {
     let dir = TempDir::new();

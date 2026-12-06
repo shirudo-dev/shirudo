@@ -9,12 +9,13 @@ use core::ffi::{CStr, c_int};
 use super::{helper_main, out};
 use crate::util::hex::{decode, encode};
 use crate::util::tpm_wire::{
-    CREDENTIAL_LEN, DIGEST_LEN, EK_POLICY, HmacKey, ID_OBJECT_LEN, NAME_LEN, NV_RSA_BYTES,
-    NV_RSA_PUBLIC_AREA_LEN, P384_BYTES, RegisterPolicy, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic,
-    TpmPublic, attest_parse, credential_protect, ecc_public_parse, ecdsa_signature_parse, kdfa,
-    kdfe, nv_extend_cphash, nv_name, object_name, policy_command_code, policy_nv_written,
-    policy_or, policy_pcr, policy_signed, public_marshal, public_parse, register_policy,
-    register_policy_final, writer_auth_hash, writer_public,
+    CREDENTIAL_LEN, DIGEST_LEN, EK_POLICY, EK_POLICY_SHA384, HmacKey, ID_OBJECT_LEN,
+    ID_OBJECT_SHA384_LEN, NAME_LEN, NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, P384_BYTES,
+    RegisterPolicy, SHA384_LEN, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic, attest_parse,
+    credential_protect, credential_protect_sha384, ecc_public_parse, ecdsa_signature_parse, kdfa,
+    kdfa_sha384, kdfe, nv_extend_cphash, nv_name, object_name, policy_command_code,
+    policy_nv_written, policy_or, policy_pcr, policy_signed, public_marshal, public_parse,
+    register_policy, register_policy_final, writer_auth_hash, writer_public,
 };
 
 helper_main!(shirudo_helper_test_tpm_wire, run);
@@ -292,6 +293,24 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             puthex(&res[..len]);
             Ok(())
         }
+        (b"kdfa-sha384", 6) => {
+            let key = bytes(a(2), 64)?;
+            let ctx = if a(4).to_bytes() == b"-" {
+                Vec::new()
+            } else {
+                bytes(a(4), 64)?
+            };
+            let len = atoi(a(5)) as usize;
+            if len > 64 {
+                return Err(Fail::Input);
+            }
+            let mut res = [0u8; 64];
+            if kdfa_sha384(&key, a(3).to_bytes(), &ctx, &[], &mut res[..len]) != 0 {
+                return Err(Fail::Compute);
+            }
+            puthex(&res[..len]);
+            Ok(())
+        }
         (b"kdfe", 6) => {
             let z = bytes(a(2), 32)?;
             let z: Digest = z.try_into().map_err(|_| Fail::Input)?;
@@ -300,6 +319,10 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
         }
         (b"ek-policy", _) => {
             puthex(&EK_POLICY);
+            Ok(())
+        }
+        (b"ek-policy-sha384", _) => {
+            puthex(&EK_POLICY_SHA384);
             Ok(())
         }
         (b"credential", 5) => {
@@ -317,6 +340,27 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             let cred: [u8; CREDENTIAL_LEN] = exact(4, 32)?.try_into().map_err(|_| Fail::Input)?;
             let mut blob = [0u8; ID_OBJECT_LEN];
             if credential_protect(&seed, &name, &cred, &mut blob) != 0 {
+                return Err(Fail::Compute);
+            }
+            puthex(&blob);
+            Ok(())
+        }
+        (b"credential-sha384", 5) => {
+            let exact = |i, len| {
+                bytes(a(i), len).and_then(|b| {
+                    if b.len() == len {
+                        Ok(b)
+                    } else {
+                        Err(Fail::Input)
+                    }
+                })
+            };
+            let seed: [u8; SHA384_LEN] =
+                exact(2, SHA384_LEN)?.try_into().map_err(|_| Fail::Input)?;
+            let name: [u8; NAME_LEN] = exact(3, NAME_LEN)?.try_into().map_err(|_| Fail::Input)?;
+            let cred: [u8; CREDENTIAL_LEN] = exact(4, 32)?.try_into().map_err(|_| Fail::Input)?;
+            let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
+            if credential_protect_sha384(&seed, &name, &cred, &mut blob) != 0 {
                 return Err(Fail::Compute);
             }
             puthex(&blob);

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The crypto on libcrypto, linked into both profiles:
-//! SHA-256, HMAC and AES, base64, the P-256, P-384 and RSA-OAEP
+//! SHA-256 and SHA-384, HMAC and AES, base64, the P-256, P-384 and RSA-OAEP
 //! operations of the TPM's protocol, and the X.509 certificates and CMS signatures a
 //! target trusts. Every key algorithm the kernel verifies comes from one
 //! implementation.
@@ -19,7 +19,7 @@ use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::asn1::{Asn1Time, Asn1TimeRef};
 use openssl::base64;
 use openssl::bn::{BigNum, BigNumContext, BigNumRef};
-use openssl::cipher::Cipher;
+use openssl::cipher::{Cipher, CipherRef};
 use openssl::cipher_ctx::CipherCtx;
 use openssl::cms::{CMSOptions, CmsContentInfo};
 use openssl::derive::Deriver;
@@ -49,6 +49,10 @@ use crate::text::strscpy;
 use crate::util::io::{open_trusted, read_whole};
 
 pub(crate) const SHA256_LEN: usize = 32;
+/// The size of a SHA-384 digest, which the TCG high-range endorsement
+/// key names itself and derives with.
+#[cfg(any(test, feature = "test-helpers"))]
+pub(crate) const SHA384_LEN: usize = 48;
 /// The size of a P-384 coordinate, and of the r and s of its signature.
 pub(crate) const P384_LEN: usize = 48;
 
@@ -152,6 +156,14 @@ fn read_x509(path: &CStr) -> Result<X509, c_int> {
 /// SHA-256 of `data`: -EIO when libcrypto fails.
 pub(crate) fn sha256(data: &[u8]) -> Result<[u8; SHA256_LEN], c_int> {
     let digest = hash(MessageDigest::sha256(), data).map_err(|_| -EIO)?;
+
+    (*digest).try_into().map_err(|_| -EIO)
+}
+
+/// SHA-384 of `data`.
+#[cfg(test)]
+pub(crate) fn sha384(data: &[u8]) -> Result<[u8; SHA384_LEN], c_int> {
+    let digest = hash(MessageDigest::sha384(), data).map_err(|_| -EIO)?;
 
     (*digest).try_into().map_err(|_| -EIO)
 }
@@ -840,16 +852,31 @@ pub(crate) fn cms_signed_by(signature: &[u8], cert: &Cert) -> c_int {
     signer_matches(signature, x509)
 }
 
-/// HMAC-SHA-256 of `data` under `key`.
-pub(crate) fn hmac(key: &[u8], data: &[u8]) -> Result<[u8; SHA256_LEN], ErrorStack> {
+/// The HMAC with `digest`, of N bytes, of `data` under `key`.
+fn hmac_with<const N: usize>(
+    digest: MessageDigest,
+    key: &[u8],
+    data: &[u8],
+) -> Result<[u8; N], ErrorStack> {
     // libcrypto makes no HMAC key of no bytes. HMAC pads a key shorter
     // than the hash's block with zeros, so one zero byte is the same key.
     let key = PKey::hmac(if key.is_empty() { &[0] } else { key })?;
-    let mut signer = Signer::new(MessageDigest::sha256(), &key)?;
+    let mut signer = Signer::new(digest, &key)?;
 
     signer.update(data)?;
     let mac = signer.sign_to_vec()?;
     mac.try_into().map_err(|_| ErrorStack::get())
+}
+
+/// HMAC-SHA-256 of `data` under `key`.
+pub(crate) fn hmac(key: &[u8], data: &[u8]) -> Result<[u8; SHA256_LEN], ErrorStack> {
+    hmac_with(MessageDigest::sha256(), key, data)
+}
+
+/// HMAC-SHA-384 of `data` under `key`.
+#[cfg(any(test, feature = "test-helpers"))]
+pub(crate) fn hmac_sha384(key: &[u8], data: &[u8]) -> Result<[u8; SHA384_LEN], ErrorStack> {
+    hmac_with(MessageDigest::sha384(), key, data)
 }
 
 /// # Safety
@@ -878,14 +905,17 @@ pub(crate) unsafe fn hmac_sha256(
     }
 }
 
-/// AES-128 in CFB mode with a zero IV and no padding, of `data` in
-/// place.
-pub(crate) fn aes128_cfb(key: &[u8; 16], data: &mut [u8]) -> Result<(), ErrorStack> {
+/// AES in CFB mode under `cipher` with a zero IV and no padding, of
+/// `data` in place.
+fn aes_cfb(cipher: &CipherRef, key: &[u8], data: &mut [u8]) -> Result<(), ErrorStack> {
+    if data.len() > c_int::MAX as usize {
+        return Err(ErrorStack::get());
+    }
     let input = data.to_vec();
     let mut ctx = CipherCtx::new()?;
     let mut tail = [0u8; 16];
 
-    ctx.encrypt_init(Some(Cipher::aes_128_cfb128()), Some(key), Some(&[0u8; 16]))?;
+    ctx.encrypt_init(Some(cipher), Some(key), Some(&[0u8; 16]))?;
     ctx.set_padding(false);
     let n = ctx.cipher_update(&input, Some(data))?;
     let rest = ctx.cipher_final(&mut tail)?;
@@ -894,6 +924,19 @@ pub(crate) fn aes128_cfb(key: &[u8; 16], data: &mut [u8]) -> Result<(), ErrorSta
     }
     data[n..].copy_from_slice(&tail[..rest]);
     Ok(())
+}
+
+/// AES-128 in CFB mode with a zero IV and no padding, of `data` in
+/// place.
+pub(crate) fn aes128_cfb(key: &[u8; 16], data: &mut [u8]) -> Result<(), ErrorStack> {
+    aes_cfb(Cipher::aes_128_cfb128(), key, data)
+}
+
+/// AES-256 in CFB mode with a zero IV and no padding, of `data` in
+/// place, as a TCG high-range endorsement key protects with.
+#[cfg(any(test, feature = "test-helpers"))]
+pub(crate) fn aes256_cfb(key: &[u8; 32], data: &mut [u8]) -> Result<(), ErrorStack> {
+    aes_cfb(Cipher::aes_256_cfb128(), key, data)
 }
 
 /// AES-128 in CFB mode with a zero IV and no padding.

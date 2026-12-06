@@ -28,6 +28,13 @@ pub(crate) use {
     parse::ecdsa_signature_parse,
     policy::{policy_command_code, policy_pcr, policy_signed},
 };
+/// The SHA-384 derivations of the high-range endorsement key, which only
+/// test-tpm-wire drives yet.
+#[cfg(feature = "test-helpers")]
+pub(crate) use {
+    kdf::{credential_protect_sha384, kdfa_sha384},
+    policy::EK_POLICY_SHA384,
+};
 
 use core::ffi::c_int;
 
@@ -42,6 +49,11 @@ pub(crate) const NV_RSA_BYTES: usize = 384;
 pub(crate) const NV_RSA_PUBLIC_AREA_LEN: usize = 24 + NV_RSA_BYTES;
 pub(crate) const CREDENTIAL_LEN: usize = 32;
 pub(crate) const ID_OBJECT_LEN: usize = 2 + 32 + 2 + CREDENTIAL_LEN;
+#[cfg(feature = "test-helpers")]
+pub(crate) const SHA384_LEN: usize = crate::util::crypto_openssl::SHA384_LEN;
+/// The TPM2B_ID_OBJECT contents of a credential protected with SHA-384.
+#[cfg(feature = "test-helpers")]
+pub(crate) const ID_OBJECT_SHA384_LEN: usize = 2 + SHA384_LEN + 2 + CREDENTIAL_LEN;
 
 pub(crate) const ALG_RSA: u16 = 0x0001;
 const ALG_AES: u16 = 0x0006;
