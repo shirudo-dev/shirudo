@@ -654,7 +654,7 @@ fn put2b(out: &mut Vec<u8>, data: &[u8]) -> Result<(), c_int> {
     Ok(())
 }
 
-/// A P-256 ECDSA signature's r or s, of at most 64 bytes.
+/// An ECDSA signature's r or s, of at most 64 bytes.
 fn signature_half(p: &Tpm2bEccParameter) -> Option<&[u8]> {
     p.buffer
         .get(..usize::from(p.size))
@@ -1959,8 +1959,9 @@ impl Tpm {
         })
     }
 
-    /// The attestation key: a restricted ECDSA P-256 primary under the
-    /// endorsement hierarchy.
+    /// The attestation key: a restricted ECDSA P-384 primary over SHA-256
+    /// under the endorsement hierarchy with a fixed template, so the same
+    /// TPM always yields the same key and an operator can pin it by name.
     pub(crate) fn ak_create(&self) -> Result<Key<'_>, c_int> {
         let mut in_pub = Tpm2bPublic::zeroed();
         let p = &mut in_pub.publicArea;
@@ -1976,7 +1977,7 @@ impl Tpm {
         p.parameters.eccDetail = EccParms {
             symmetric: sym_def(ALG_NULL, 0, 0),
             scheme: ecc_scheme(ALG_ECDSA, ALG_SHA256),
-            curveID: ECC_NIST_P256,
+            curveID: ECC_NIST_P384,
             kdf: kdf_null(),
         };
         self.endorsement_primary(&in_pub, c"attestation key")

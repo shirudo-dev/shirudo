@@ -4,8 +4,9 @@
 use super::*;
 use crate::util::crypto_openssl::sha256;
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_ECDSA, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256, NAME_LEN, RH_ENDORSEMENT,
-    ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmPublic, object_name, public_marshal,
+    ALG_ECC, ALG_ECDSA, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256, ECC_NIST_P384,
+    ECDSA_SIGNATURE_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT, ST_ATTEST_NV, ST_ATTEST_QUOTE,
+    TpmPublic, object_name, public_marshal,
 };
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
@@ -15,25 +16,23 @@ use openssl::pkey::Private;
 use std::sync::OnceLock;
 
 const ALG_NULL: u16 = 0x0010;
-const ECC_NIST_P384: u16 = 0x0004;
 const AK_ATTRS: u32 = 0x0005_0072;
 const GENERATED: u32 = 0xFF54_4347;
 const PCR_SELECT_LEN: u8 = 3;
 const ATTEST_CLOCK_OFF: usize = 4 + 2 + 2 + NAME_LEN + 2 + DIGEST_LEN;
 const SIG_R_OFF: usize = 2 + 2 + 2;
-const SIG_S_OFF: usize = SIG_R_OFF + 32 + 2;
+const SIG_S_OFF: usize = SIG_R_OFF + P384_BYTES + 2;
 const QUOTE_CLOCK: u64 = 0xfedc_ba98_7654_3210;
 const QUOTE_RESET_COUNT: u32 = 0x89ab_cdef;
 const QUOTE_RESTART_COUNT: u32 = 3;
 const QUOTE_FIRMWARE: u64 = 0x2026_1111_0000_0001;
 const KEEPALIVE_BODY: &[u8] = br#"{"schema":"shirudo.keepalive/1"}"#;
 
-/// The attestation key of every quote here, made in software.
+/// The attestation key of every quote here, a P-384 key made in software
+/// in place of a TPM's.
 fn software_ak() -> &'static EcKey<Private> {
     static KEY: OnceLock<EcKey<Private>> = OnceLock::new();
-    KEY.get_or_init(|| {
-        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap()
-    })
+    KEY.get_or_init(|| EcKey::generate(&EcGroup::from_curve_name(Nid::SECP384R1).unwrap()).unwrap())
 }
 
 /// What a test sets before sign() makes the bytes of a row from it.
@@ -71,9 +70,9 @@ impl Quote {
         ak.sym_alg = ALG_NULL;
         ak.scheme = ALG_ECDSA;
         ak.scheme_hash = ALG_SHA256;
-        ak.curve = ECC_NIST_P256;
-        ak.x[..32].copy_from_slice(&x.to_vec_padded(32).unwrap());
-        ak.y[..32].copy_from_slice(&y.to_vec_padded(32).unwrap());
+        ak.curve = ECC_NIST_P384;
+        ak.x.copy_from_slice(&x.to_vec_padded(P384_BYTES as i32).unwrap());
+        ak.y.copy_from_slice(&y.to_vec_padded(P384_BYTES as i32).unwrap());
         let extra = sha256(KEEPALIVE_BODY).unwrap().to_vec();
         let body_sha256 = crate::util::hex::encode(&extra);
         Quote {
@@ -146,8 +145,15 @@ impl Quote {
         self.sig.clear();
         self.sig.extend_from_slice(&ALG_ECDSA.to_be_bytes());
         self.sig.extend_from_slice(&ALG_SHA256.to_be_bytes());
-        put2b(&mut self.sig, &sig.r().to_vec_padded(32).unwrap());
-        put2b(&mut self.sig, &sig.s().to_vec_padded(32).unwrap());
+        put2b(
+            &mut self.sig,
+            &sig.r().to_vec_padded(P384_BYTES as i32).unwrap(),
+        );
+        put2b(
+            &mut self.sig,
+            &sig.s().to_vec_padded(P384_BYTES as i32).unwrap(),
+        );
+        assert_eq!(self.sig.len(), ECDSA_SIGNATURE_LEN);
     }
 
     /// The row: attest, signature and key in base64, and the body's
@@ -247,11 +253,11 @@ fn changed_attest_or_signature_is_a_bad_signature() {
         QUOTE_BAD_SIGNATURE
     );
     assert_eq!(
-        verdict_after(|q| q.sig[SIG_R_OFF + 31] ^= 1),
+        verdict_after(|q| q.sig[SIG_R_OFF + P384_BYTES - 1] ^= 1),
         QUOTE_BAD_SIGNATURE
     );
     assert_eq!(
-        verdict_after(|q| q.sig[SIG_S_OFF + 31] ^= 1),
+        verdict_after(|q| q.sig[SIG_S_OFF + P384_BYTES - 1] ^= 1),
         QUOTE_BAD_SIGNATURE
     );
 }
@@ -304,8 +310,8 @@ fn nv_certification_is_malformed() {
 }
 
 #[test]
-fn key_that_is_not_p256_ecdsa_is_malformed() {
-    assert_eq!(verdict_of(|q| q.ak.curve = ECC_NIST_P384), QUOTE_MALFORMED);
+fn key_that_is_not_p384_ecdsa_is_malformed() {
+    assert_eq!(verdict_of(|q| q.ak.curve = ECC_NIST_P256), QUOTE_MALFORMED);
     assert_eq!(verdict_of(|q| q.ak.scheme = ALG_NULL), QUOTE_MALFORMED);
     assert_eq!(
         verdict_of(|q| {
@@ -321,7 +327,10 @@ fn key_that_is_not_p256_ecdsa_is_malformed() {
 
 #[test]
 fn key_off_the_curve_is_a_bad_signature() {
-    assert_eq!(verdict_of(|q| q.ak.x[31] ^= 1), QUOTE_BAD_SIGNATURE);
+    assert_eq!(
+        verdict_of(|q| q.ak.x[P384_BYTES - 1] ^= 1),
+        QUOTE_BAD_SIGNATURE
+    );
 }
 
 /// Where field `n` of `row` starts, by the tabs before it.
@@ -349,23 +358,24 @@ fn base64_that_is_not_standard_is_malformed() {
         row[at] = was;
     }
     assert_eq!(verdict(&row), QUOTE_OK);
-    // The signature is 72 bytes, so nothing pads it: cut one digit.
+    // The signature is 104 bytes, so one "=" pads it: cut that.
     let mut cut = q.row();
+    assert_eq!(cut[field(&cut, 2) - 2], b'=');
     cut.remove(field(&cut, 2) - 2);
     assert_eq!(verdict(&cut), QUOTE_MALFORMED);
     let mut newline = q.row();
     let at = field(&newline, 2) - 1;
     newline.insert(at, b'\n');
     assert_eq!(verdict(&newline), QUOTE_MALFORMED);
-    // The key is 88 bytes: its last digit holds two bits of it and four
-    // that a decoder drops, so the next digit decodes the same.
+    // The signature's last digit holds four bits of it and two that a
+    // decoder drops, so the next digit decodes the same.
     let mut row = q.row();
-    let pad = field(&row, 2)
-        + row[field(&row, 2)..]
+    let pad = field(&row, 1)
+        + row[field(&row, 1)..]
             .iter()
             .position(|&c| c == b'=')
             .unwrap();
-    assert_eq!(&row[pad..pad + 3], b"==\t");
+    assert_eq!(&row[pad..pad + 2], b"=\t");
     row[pad - 1] += 1;
     assert_eq!(verdict(&row), QUOTE_MALFORMED);
 }

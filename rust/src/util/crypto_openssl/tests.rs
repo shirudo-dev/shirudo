@@ -5,6 +5,7 @@ use core::ffi::CStr;
 use core::ptr;
 
 use openssl::hash::MessageDigest;
+use openssl::pkey::Private;
 
 use super::*;
 use crate::testutil::TempDir;
@@ -180,6 +181,48 @@ fn base64_decode_keeps_libcrypto_input_rules() {
     assert_eq!(&out[..1], b"a");
     assert_eq!(base64_decode(b"Y@==", &mut out), Err(-EINVAL));
     assert_eq!(base64_decode(b"YQ==", &mut out[..2]), Err(-EINVAL));
+}
+
+/// `n` as a P-384 coordinate, or the r or s of a P-384 signature.
+fn p384_bytes(n: &BigNumRef) -> [u8; P384_LEN] {
+    n.to_vec_padded(P384_LEN as i32)
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+
+/// A P-384 key made in software, and its point.
+fn p384_key() -> (EcKey<Private>, [u8; P384_LEN], [u8; P384_LEN]) {
+    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+    let key = EcKey::generate(&group).unwrap();
+    let (mut x, mut y) = (BigNum::new().unwrap(), BigNum::new().unwrap());
+    let mut ctx = BigNumContext::new().unwrap();
+
+    key.public_key()
+        .affine_coordinates(&group, &mut x, &mut y, &mut ctx)
+        .unwrap();
+    (key, p384_bytes(&x), p384_bytes(&y))
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to sign and verify")]
+fn ecdsa_p384_verifies_its_digest_under_its_key_alone() {
+    let (key, mut x, y) = p384_key();
+    let (_, ox, oy) = p384_key();
+    let mut digest = [0x5au8; SHA256_LEN];
+    let sig = EcdsaSig::sign(&digest, &key).unwrap();
+    let (mut r, s) = (p384_bytes(sig.r()), p384_bytes(sig.s()));
+
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), 0);
+    assert_eq!(ecdsa_p384_verify(&ox, &oy, &digest, &r, &s), -EKEYREJECTED);
+    digest[31] ^= 1;
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EKEYREJECTED);
+    digest[31] ^= 1;
+    r[0] ^= 1;
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EKEYREJECTED);
+    r[0] ^= 1;
+    x[P384_LEN - 1] ^= 1;
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EINVAL);
 }
 
 /// Verifies `leaf` against a bundle that holds only `issuer`.

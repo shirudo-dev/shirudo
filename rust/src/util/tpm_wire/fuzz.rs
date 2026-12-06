@@ -7,8 +7,8 @@
 
 use super::parse::{ecc_public_parse, ecdsa_signature_parse};
 use super::{
-    ALG_ECC, ALG_SHA256, NAME_LEN, ST_ATTEST_NV, TpmAttest, TpmEccPublic, TpmPublic, attest_parse,
-    object_name, public_marshal, public_parse,
+    ALG_ECC, ALG_SHA256, ECDSA_SIGNATURE_LEN, NAME_LEN, P384_BYTES, ST_ATTEST_NV, TpmAttest,
+    TpmEccPublic, TpmPublic, attest_parse, object_name, public_marshal, public_parse,
 };
 use crate::fuzzing::fuzz_target;
 
@@ -34,8 +34,8 @@ fuzz_target!(shirudo_fuzz_tpm_wire, shirudo_fuzz_tpm_wire_init, |data| {
     if ecc_public_parse(data, &mut ecc) == 0 && (!parsed || public.ty != ALG_ECC) {
         std::process::abort();
     }
-    let (mut r, mut s) = ([0u8; 32], [0u8; 32]);
-    if ecdsa_signature_parse(data, &mut r, &mut s) == 0 && data.len() != 72 {
+    let (mut r, mut s) = ([0u8; P384_BYTES], [0u8; P384_BYTES]);
+    if ecdsa_signature_parse(data, &mut r, &mut s) == 0 && data.len() != ECDSA_SIGNATURE_LEN {
         std::process::abort();
     }
     let mut at = TpmAttest::zeroed();

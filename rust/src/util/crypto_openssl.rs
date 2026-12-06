@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The crypto on libcrypto, linked into both profiles:
-//! SHA-256, HMAC and AES, base64, the P-256 and RSA-OAEP operations of
-//! the TPM's protocol, and the X.509 certificates and CMS signatures a
+//! SHA-256, HMAC and AES, base64, the P-256, P-384 and RSA-OAEP
+//! operations of the TPM's protocol, and the X.509 certificates and CMS signatures a
 //! target trusts. Every key algorithm the kernel verifies comes from one
 //! implementation.
 
@@ -49,6 +49,8 @@ use crate::text::strscpy;
 use crate::util::io::{open_trusted, read_whole};
 
 pub(crate) const SHA256_LEN: usize = 32;
+/// The size of a P-384 coordinate, and of the r and s of its signature.
+pub(crate) const P384_LEN: usize = 48;
 
 /// The largest certificate read.
 const KEYS_DER_MAX: usize = 1024 * 1024;
@@ -312,26 +314,27 @@ pub(crate) unsafe fn base64_encode(
     0
 }
 
-/// The P-256 public key at the point (x, y), or none for one not on the
-/// curve.
-fn p256_public_key(x: &[u8; 32], y: &[u8; 32]) -> Option<PKey<Public>> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).ok()?;
+/// The public key at the point (x, y) on `curve`, or none for one not on
+/// it.
+fn ec_public_key(curve: Nid, x: &[u8], y: &[u8]) -> Option<PKey<Public>> {
+    let group = EcGroup::from_curve_name(curve).ok()?;
     let (x, y) = (BigNum::from_slice(x).ok()?, BigNum::from_slice(y).ok()?);
     let key = EcKey::from_public_key_affine_coordinates(&group, &x, &y).ok()?;
 
     PKey::from_ec_key(key).ok()
 }
 
-/// 0 when (r, s) is the ECDSA P-256 signature of the digest by the key
-/// at (x, y), -EKEYREJECTED when not, -EINVAL for a key off the curve.
-pub(crate) fn ecdsa_p256_verify(
-    x: &[u8; 32],
-    y: &[u8; 32],
-    digest: &[u8; 32],
-    r: &[u8; 32],
-    s: &[u8; 32],
+/// 0 when (r, s) is the ECDSA signature over SHA-256 on P-384 of the
+/// digest by the key at (x, y), -EKEYREJECTED when not, -EINVAL for a
+/// key off the curve.
+pub(crate) fn ecdsa_p384_verify(
+    x: &[u8; P384_LEN],
+    y: &[u8; P384_LEN],
+    digest: &[u8; SHA256_LEN],
+    r: &[u8; P384_LEN],
+    s: &[u8; P384_LEN],
 ) -> c_int {
-    let Some(key) = p256_public_key(x, y) else {
+    let Some(key) = ec_public_key(Nid::SECP384R1, x, y) else {
         clear_errors();
         return -EINVAL;
     };
@@ -1015,7 +1018,7 @@ pub(crate) fn ecdh_p256_ephemeral(
     eph_y: &mut [u8; 32],
     z: &mut [u8; 32],
 ) -> c_int {
-    let Some(peer) = p256_public_key(x, y) else {
+    let Some(peer) = ec_public_key(Nid::X9_62_PRIME256V1, x, y) else {
         clear_errors();
         return -EINVAL;
     };

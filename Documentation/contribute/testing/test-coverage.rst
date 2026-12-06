@@ -1179,7 +1179,7 @@ stored and deflated Java agent manifests, missing or empty
 and byte flips of a jar. The quote checks
 cover rows of
 ``shirudo-quote-check`` in :src:`rust/src/quote_check.rs`, on quotes a
-software P-256 key signs: every reject reason, the signer's qualified
+software P-384 key signs: every reject reason, the signer's qualified
 name, the empty PCR selection and the base64 of each field. Other
 modules are reached through the test helpers, fuzz targets and binaries
 the functional tests run.

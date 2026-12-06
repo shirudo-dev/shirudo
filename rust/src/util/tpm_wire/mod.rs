@@ -33,7 +33,7 @@ use core::ffi::c_int;
 
 use crate::errno::{EBADMSG, EINVAL, EKEYREJECTED};
 use crate::util::chain::memneq_explicit;
-use crate::util::crypto_openssl::{ecdsa_p256_verify, sha256};
+use crate::util::crypto_openssl::{ecdsa_p384_verify, sha256};
 
 pub(crate) const DIGEST_LEN: usize = 32;
 /// nameAlg and a SHA-256.
@@ -55,6 +55,9 @@ pub(crate) const ECC_NIST_P256: u16 = 0x0003;
 pub(crate) const ECC_NIST_P384: u16 = 0x0004;
 pub(crate) const P256_BYTES: usize = 32;
 pub(crate) const P384_BYTES: usize = 48;
+/// A TPMT_SIGNATURE of ECDSA over SHA-256 on P-384.
+#[cfg(any(test, shirudo_fuzz))]
+pub(crate) const ECDSA_SIGNATURE_LEN: usize = 2 + 2 + 2 + P384_BYTES + 2 + P384_BYTES;
 pub(crate) const ST_ATTEST_NV: u16 = 0x8014;
 pub(crate) const ST_ATTEST_QUOTE: u16 = 0x8018;
 const GENERATED: u32 = 0xFF54_4347;
@@ -89,14 +92,15 @@ pub struct TpmPublic {
     pub(crate) n: [u8; 256],
 }
 
-/// `struct tpm_ecc_public`.
+/// `struct tpm_ecc_public`: an attestation key, ECDSA with SHA-256 on
+/// P-384.
 pub struct TpmEccPublic {
     pub(crate) attrs: u32,
     pub(crate) scheme: u16,
     pub(crate) hash: u16,
     pub(crate) curve: u16,
-    pub(crate) x: [u8; 32],
-    pub(crate) y: [u8; 32],
+    pub(crate) x: [u8; P384_BYTES],
+    pub(crate) y: [u8; P384_BYTES],
 }
 
 /// `struct tpm_attest`: a TPMS_ATTEST, its pointers into the buffer it
@@ -128,8 +132,8 @@ impl TpmEccPublic {
             scheme: 0,
             hash: 0,
             curve: 0,
-            x: [0; 32],
-            y: [0; 32],
+            x: [0; P384_BYTES],
+            y: [0; P384_BYTES],
         }
     }
 }
@@ -312,17 +316,22 @@ pub(crate) fn attest_signer(a: &TpmAttest, ak_name: &[u8; NAME_LEN]) -> Result<b
 }
 
 /// The ECDSA signature `sig`, a TPMT_SIGNATURE, over the SHA-256 of
-/// `attest` by the P-256 point `x`, `y`: 0 where it verifies,
+/// `attest` by the P-384 point `x`, `y`: 0 where it verifies,
 /// -EKEYREJECTED where it does not, a point off the curve among them,
 /// and -EBADMSG where `sig` does not parse.
-pub(crate) fn attest_verify(attest: &[u8], sig: &[u8], x: &[u8; 32], y: &[u8; 32]) -> c_int {
-    let (mut r, mut s) = ([0u8; 32], [0u8; 32]);
+pub(crate) fn attest_verify(
+    attest: &[u8],
+    sig: &[u8],
+    x: &[u8; P384_BYTES],
+    y: &[u8; P384_BYTES],
+) -> c_int {
+    let (mut r, mut s) = ([0u8; P384_BYTES], [0u8; P384_BYTES]);
 
     if parse::ecdsa_signature_parse(sig, &mut r, &mut s) != 0 {
         return -EBADMSG;
     }
     let ret = match sha256(attest) {
-        Ok(digest) => ecdsa_p256_verify(x, y, &digest, &r, &s),
+        Ok(digest) => ecdsa_p384_verify(x, y, &digest, &r, &s),
         Err(err) => err,
     };
     if ret == -EINVAL { -EKEYREJECTED } else { ret }

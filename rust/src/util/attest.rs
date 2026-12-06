@@ -1403,7 +1403,7 @@ fn parse_config(rep: &mut Report, evidence: &[u8]) -> Result<Evidence, c_int> {
 }
 
 /// The attestation key the evidence names, checked: its public area and
-/// its name, or -EKEYREJECTED for a key that is not a P-256 ECDSA key.
+/// its name, or -EKEYREJECTED for a key that is not a P-384 ECDSA key.
 fn check_ak(
     rep: &mut Report,
     p: &Parse,
@@ -1421,7 +1421,7 @@ fn check_ak(
     if ecc_public_parse(ak_public, &mut ak_pub) != 0 {
         rep.check(
             false,
-            b"attestation key: public area is not a P-256 ECDSA key",
+            b"attestation key: public area is not a P-384 ECDSA key",
         );
         return Err(-EKEYREJECTED);
     }

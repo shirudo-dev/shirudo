@@ -994,7 +994,7 @@ Attestation, event logs, and TPM
        ``0x000b`` followed by that digest; propagates hash failure
    * - ``tpm_attest_signature``
      - ``attest_verify()`` of :src:`rust/src/util/tpm_wire/mod.rs`
-     - Every attestation of 0 to 16 bytes and signature of 0 to 72
+     - Every attestation of 0 to 16 bytes and signature of 0 to 104
        bytes; SHA-256 returns any digest or ``-EIO``, and ECDSA
        verification returns any verdict
      - Rejects a malformed TPMT_SIGNATURE with ``-EBADMSG`` without
@@ -1200,8 +1200,8 @@ Attestation, event logs, and TPM
      - ``ecdsa_signature_parse()`` of :src:`rust/src/util/tpm_wire/parse.rs`
      - Every byte slice, including oversized ones. Both output
        coordinates start with arbitrary bytes
-     - Accepts exactly a 72-byte ECDSA signature over SHA-256 with
-       32-byte coordinates. Copies each coordinate it reads exactly
+     - Accepts exactly a 104-byte ECDSA signature over SHA-256 with
+       48-byte coordinates. Copies each coordinate it reads exactly
        and preserves the bytes of each unwritten coordinate
 
 .. _kani-coverage-upatch:

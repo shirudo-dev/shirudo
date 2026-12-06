@@ -379,10 +379,16 @@ fn genuine_snapshot_verifies_and_report_lines_end_cleanly() {
     let mut full = Report::new(64 * 1024);
     assert_eq!(verify(evidence, &expect, &mut full), Err(-EKEYREJECTED));
     assert_eq!(full.failed, 1, "{}", String::from_utf8_lossy(full.text()));
-    let len = full.text().len();
-    assert!(len > 0 && full.text().ends_with(b"\n"));
+    let whole = full.text();
+    let len = whole.len();
+    assert!(len > 0 && whole.ends_with(b"\n"));
 
-    for cap in 1..=len {
+    // Each call verifies the P-384 quote again, which is slow under a
+    // sanitizer. The lines that fit change only where one ends, so take
+    // the sizes either side of each line's end, and every 13th size
+    // between them.
+    let near_line_end = |cap: usize| (1..=3).any(|back| cap >= back && whole[cap - back] == b'\n');
+    for cap in (1..=len).filter(|&cap| cap % 13 == 1 || near_line_end(cap)) {
         let mut report = Report::new(cap);
         assert_eq!(verify(evidence, &expect, &mut report), Err(-EKEYREJECTED));
         assert!(report.text().len() < cap);

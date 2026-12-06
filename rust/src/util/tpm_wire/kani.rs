@@ -6,8 +6,8 @@
 use core::ffi::c_int;
 
 use super::{
-    ALG_ECDSA, ALG_SHA256, DIGEST_LEN, NAME_LEN, RH_ENDORSEMENT, TpmAttest, attest_signer,
-    attest_verify,
+    ALG_ECDSA, ALG_SHA256, DIGEST_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT, TpmAttest,
+    attest_signer, attest_verify,
 };
 use crate::errno::{EBADMSG, EINVAL, EIO, EKEYREJECTED};
 
@@ -108,7 +108,7 @@ fn tpm_attest_signer_name() {
     );
 }
 
-const SIGNATURE_LEN: usize = 2 + 2 + 2 + 32 + 2 + 32;
+const SIGNATURE_LEN: usize = 2 + 2 + 2 + P384_BYTES + 2 + P384_BYTES;
 const ATTEST_LEN: usize = 16;
 
 #[derive(Clone, Copy)]
@@ -147,31 +147,31 @@ fn record_attest_sha256(data: &[u8]) -> Result<[u8; DIGEST_LEN], c_int> {
 
 #[derive(Clone, Copy)]
 struct SignatureCheckCall {
-    x: [u8; 32],
-    y: [u8; 32],
+    x: [u8; P384_BYTES],
+    y: [u8; P384_BYTES],
     digest: [u8; DIGEST_LEN],
-    r: [u8; 32],
-    s: [u8; 32],
+    r: [u8; P384_BYTES],
+    s: [u8; P384_BYTES],
     verdict: c_int,
     called: bool,
 }
 
 static mut SIGNATURE_CHECK_CALL: SignatureCheckCall = SignatureCheckCall {
-    x: [0; 32],
-    y: [0; 32],
+    x: [0; P384_BYTES],
+    y: [0; P384_BYTES],
     digest: [0; DIGEST_LEN],
-    r: [0; 32],
-    s: [0; 32],
+    r: [0; P384_BYTES],
+    s: [0; P384_BYTES],
     verdict: 0,
     called: false,
 };
 
 fn record_signature_check(
-    x: &[u8; 32],
-    y: &[u8; 32],
+    x: &[u8; P384_BYTES],
+    y: &[u8; P384_BYTES],
     digest: &[u8; DIGEST_LEN],
-    r: &[u8; 32],
-    s: &[u8; 32],
+    r: &[u8; P384_BYTES],
+    s: &[u8; P384_BYTES],
 ) -> c_int {
     let verdict: c_int = kani::any();
 
@@ -191,12 +191,12 @@ fn record_signature_check(
 }
 
 // Main's tpm-signer harness checks attestations up to 16 bytes and
-// signatures up to 72 bytes. Rust port acc136843 verifies the parsed
+// signatures up to TPM_ECDSA_SIGNATURE_LEN, 104 bytes of a P-384 key. Rust port acc136843 verifies the parsed
 // signature over exactly the attestation slice.
 #[kani::proof]
 #[kani::stub(crate::util::crypto_openssl::sha256, record_attest_sha256)]
-#[kani::stub(crate::util::crypto_openssl::ecdsa_p256_verify, record_signature_check)]
-#[kani::unwind(80)]
+#[kani::stub(crate::util::crypto_openssl::ecdsa_p384_verify, record_signature_check)]
+#[kani::unwind(112)]
 fn tpm_attest_signature() {
     let attest: [u8; ATTEST_LEN] = kani::any();
     let attest_len: u8 = kani::any();
@@ -204,8 +204,8 @@ fn tpm_attest_signature() {
     let sig: [u8; SIGNATURE_LEN] = kani::any();
     let sig_len: u8 = kani::any();
     kani::assume(usize::from(sig_len) <= SIGNATURE_LEN);
-    let x: [u8; 32] = kani::any();
-    let y: [u8; 32] = kani::any();
+    let x: [u8; P384_BYTES] = kani::any();
+    let y: [u8; P384_BYTES] = kani::any();
     let message = &attest[..usize::from(attest_len)];
     let signature = &sig[..usize::from(sig_len)];
 
@@ -226,8 +226,8 @@ fn tpm_attest_signature() {
     let well_formed = signature.len() == SIGNATURE_LEN
         && sig[..2] == ALG_ECDSA.to_be_bytes()
         && sig[2..4] == ALG_SHA256.to_be_bytes()
-        && sig[4..6] == 32u16.to_be_bytes()
-        && sig[38..40] == 32u16.to_be_bytes();
+        && sig[4..6] == (P384_BYTES as u16).to_be_bytes()
+        && sig[6 + P384_BYTES..8 + P384_BYTES] == (P384_BYTES as u16).to_be_bytes();
     if !well_formed {
         assert_eq!(actual, -EBADMSG);
         assert!(!hash.called);
@@ -244,8 +244,8 @@ fn tpm_attest_signature() {
             assert_eq!(check.x, x);
             assert_eq!(check.y, y);
             assert_eq!(check.digest, hash.digest);
-            assert_eq!(check.r, sig[6..38]);
-            assert_eq!(check.s, sig[40..72]);
+            assert_eq!(check.r, sig[6..6 + P384_BYTES]);
+            assert_eq!(check.s, sig[8 + P384_BYTES..SIGNATURE_LEN]);
             assert_eq!(
                 actual,
                 if check.verdict == -EINVAL {

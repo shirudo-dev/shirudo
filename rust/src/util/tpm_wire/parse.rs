@@ -13,8 +13,8 @@ mod proofs;
 use core::ffi::c_int;
 
 use super::{
-    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256,
-    GENERATED, NAME_LEN, P256_BYTES, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE,
+    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P384,
+    GENERATED, NAME_LEN, P384_BYTES, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE,
     TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno,
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
@@ -146,7 +146,7 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
     0
 }
 
-/// An ECDSA P-256 signing key with SHA-256 and no symmetric protector.
+/// An ECDSA P-384 signing key with SHA-256 and no symmetric protector.
 pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     let mut public = TpmPublic::zeroed();
     let ret = public_parse(buf, &mut public);
@@ -155,7 +155,7 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
         return ret;
     }
     if public.ty != ALG_ECC
-        || public.curve != ECC_NIST_P256
+        || public.curve != ECC_NIST_P384
         || public.sym_alg != ALG_NULL
         || public.scheme != ALG_ECDSA
     {
@@ -165,25 +165,25 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     out.scheme = public.scheme;
     out.hash = public.scheme_hash;
     out.curve = public.curve;
-    out.x.copy_from_slice(&public.x[..P256_BYTES]);
-    out.y.copy_from_slice(&public.y[..P256_BYTES]);
+    out.x = public.x;
+    out.y = public.y;
     0
 }
 
-/// A TPMT_SIGNATURE of ECDSA with SHA-256: its r into `r_out`, then its
-/// s into `s_out`.
+/// A TPMT_SIGNATURE of ECDSA with SHA-256 on P-384: its r into `r_out`,
+/// then its s into `s_out`.
 pub(crate) fn ecdsa_signature_parse(
     buf: &[u8],
-    r_out: &mut [u8; 32],
-    s_out: &mut [u8; 32],
+    r_out: &mut [u8; P384_BYTES],
+    s_out: &mut [u8; P384_BYTES],
 ) -> c_int {
     errno(signature_fields(&mut Reader::new(buf), r_out, s_out))
 }
 
 fn signature_fields(
     r: &mut Reader<'_>,
-    r_out: &mut [u8; 32],
-    s_out: &mut [u8; 32],
+    r_out: &mut [u8; P384_BYTES],
+    s_out: &mut [u8; P384_BYTES],
 ) -> Result<(), c_int> {
     if r.u16()? != ALG_ECDSA || r.u16()? != ALG_SHA256 {
         return Err(-EINVAL);
