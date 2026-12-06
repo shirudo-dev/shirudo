@@ -27,7 +27,8 @@ Usage
                  [--vmlinux <vmlinux-h>] [--extra-cflags <flags>]
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--emit-artifacts]
-                 [--replace-func <library.so>:<function>:<libc.so.6>]
+                 [--replace-func <library.so>:<function>:<libc.so.6> |
+                  --replace-lib <library.so>]
    shirudo build --unload <name> [-o <output> | --output <output>]
                  [--payload-sha256 <digest> [--java]]
                  [--keys-dir <dir> | --keys-dir=<dir>]
@@ -262,7 +263,21 @@ Options
        ``replace_dlopen_off`` and records its path and build ID in the
        ``UPBI`` section, which the target checks on load. The value is
        split at its first two colons. Only with a ``.bpf.c`` or
-       ``.bpf.o`` input.
+       ``.bpf.o`` input, and not with ``--replace-lib``.
+   * - ``--replace-lib``
+     - ``<library.so>``
+     - none
+     - Ship ``<library.so>`` in the ``SLIB`` section, for a uprobe on
+       the dynamic linker that makes a process load it wherever it asks
+       for the library's ``DT_SONAME``. The builder refuses a library
+       without one or with one of 64 bytes or more, and writes the
+       ``DT_SONAME`` to the ``replace_lib_soname`` rodata variable and
+       the path the target installs the library at,
+       ``/run/shirudo-so/<name of the upatch>.so``, to
+       ``replace_lib_path``. The name of the upatch has at most 108
+       bytes, as with ``--replace-func``. The upatch requires no build
+       of libc. Only with a ``.bpf.c`` or ``.bpf.o`` input, and not
+       with ``--replace-func``.
    * - ``--unload``
      - ``<name>``
      - none
@@ -309,7 +324,10 @@ Exit status
        hexadecimal characters, a ``--uprobe-file`` that is not
        ``<path>=<file>`` with an absolute ``<path>``, or names a
        ``<path>`` twice or a 65th one, or ``--sysroot`` or
-       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. Also a usage error of ``image sign-root`` or ``upatch
+       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input, a
+       ``--replace-func`` without its three parts, ``--replace-func``
+       with ``--replace-lib``, or either with ``--unload`` or a ``.jar``
+       input. Also a usage error of ``image sign-root`` or ``upatch
        rewrite-rodata``.
    * - 127
      - ``shirudo`` cannot execute the helper.

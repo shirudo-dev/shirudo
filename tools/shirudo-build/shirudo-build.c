@@ -52,6 +52,7 @@ enum build_opt {
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
 	BUILD_REPLACE_FUNC,
+	BUILD_REPLACE_LIB,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -96,6 +97,9 @@ static const struct opt_spec build_opts[] = {
 		"process run instead; <libc.so.6> is the target's libc, whose "
 		"dlopen() the uprobe calls, read like a uprobe binary, and the "
 		"target refuses a load where it differs" },
+	[BUILD_REPLACE_LIB] = { "--replace-lib", 0, 0, "<library.so>",
+		"ship <library.so>, which the uprobe on the dynamic linker "
+		"loads in place of the library its DT_SONAME names" },
 };
 
 static const struct help_section build_sections[] = {
@@ -224,6 +228,7 @@ static int build_upatch_main(int argc, const char **args,
 	char name_buf[256];
 	const char *bpf_o;
 	struct replace_func replace = {};
+	const char *replace_lib = NULL;
 	bool replace_func = false;
 	int emit_artifacts = 0;
 	bool java = false;
@@ -297,6 +302,9 @@ static int build_upatch_main(int argc, const char **args,
 			}
 			replace_func = true;
 			break;
+		case BUILD_REPLACE_LIB:
+			replace_lib = p.value;
+			break;
 		case OPT_ARG:
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -319,8 +327,13 @@ static int build_upatch_main(int argc, const char **args,
 		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
-	if (replace_func && (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
-		opt_usage(&p, "--replace-func goes with a .bpf.c or .bpf.o input");
+	if (replace_func && replace_lib) {
+		opt_usage(&p, "--replace-func and --replace-lib do not go together");
+		return EXIT_USAGE;
+	}
+	if ((replace_func || replace_lib) &&
+	    (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--replace-func and --replace-lib go with a .bpf.c or .bpf.o input");
 		return EXIT_USAGE;
 	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
@@ -502,7 +515,7 @@ static int build_upatch_main(int argc, const char **args,
 
 	usrc->one_upatch = true;
 	ret = build_package_load(bpf_o, src_path, output, name, NULL, 0, usrc,
-				 replace_func ? &replace : NULL, pkey, cert);
+				 replace_func ? &replace : NULL, replace_lib, pkey, cert);
 
 	if (temp_bpf_o) {
 		unlink(temp_bpf_o);
