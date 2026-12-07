@@ -19,7 +19,7 @@ fn sized(attest: usize, signature: usize, public: usize) -> (Attestation, KeyPub
     };
     let ak = KeyPublic {
         area: vec![0; public],
-        name: [0; 34],
+        name: vec![0; 34],
     };
 
     (att, ak)

@@ -2,21 +2,22 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The key derivations of TPM 2.0 Part 1, KDFa with SHA-256 or SHA-384
-//! and KDFe with SHA-256, and the credential protection of Part 1, 24.4,
+//! and KDFe with SHA-384, and the credential protection of Part 1, 24.4,
 //! built on them: with SHA-256 and AES-128-CFB, or with SHA-384 and
 //! AES-256-CFB. A label comes without its terminating NUL, which a
 //! derivation adds.
 
 use core::ffi::c_int;
 
-use super::{CREDENTIAL_LEN, DIGEST_LEN, ID_OBJECT_LEN, NAME_LEN};
-#[cfg(feature = "test-helpers")]
-use super::{ID_OBJECT_SHA384_LEN, SHA384_LEN};
+use super::{
+    CREDENTIAL_LEN, DIGEST_LEN, ID_OBJECT_LEN, ID_OBJECT_SHA384_LEN, NAME_LEN, P384_BYTES,
+    SHA384_LEN,
+};
 use crate::errno::{EINVAL, EIO};
 use crate::sys::libc::scrub;
-use crate::util::crypto_openssl::{aes128_cfb_encrypt, hmac_sha256, sha256_buffer};
-#[cfg(feature = "test-helpers")]
-use crate::util::crypto_openssl::{aes256_cfb, hmac_sha384};
+use crate::util::crypto_openssl::{
+    aes128_cfb_encrypt, aes256_cfb, hmac_sha256, hmac_sha384, sha384,
+};
 
 /// The most bytes one KDFa derivation gives.
 const KDFA_MAX: usize = 4096;
@@ -82,31 +83,40 @@ pub(crate) fn kdfa(key: &HmacKey, label: &[u8], u: &[u8], v: &[u8], out: &mut [u
 
 /// KDFa with HMAC-SHA-384, `out.len()` bytes of it, as a TCG high-range
 /// endorsement key derives.
-#[cfg(feature = "test-helpers")]
 pub(crate) fn kdfa_sha384(key: &[u8], label: &[u8], u: &[u8], v: &[u8], out: &mut [u8]) -> c_int {
     counter_mode(label, u, v, out, |input| hmac_sha384(key, input).ok())
 }
 
-/// KDFe: SP800-56A one-step with SHA-256, one block.
+/// KDFe: SP800-56A one-step with SHA-384, one block, from the x
+/// coordinate `z` of a P-384 ECDH; parties of at most a coordinate each.
+/// Where hashing fails, `out` is zeros.
 pub(crate) fn kdfe(
-    z: &[u8; DIGEST_LEN],
+    z: &[u8; P384_BYTES],
     label: &[u8],
     u: &[u8],
     v: &[u8],
-    out: &mut [u8; DIGEST_LEN],
+    out: &mut [u8; SHA384_LEN],
 ) -> c_int {
-    let mut buf = [0u8; 4 + 32 + 64 + 1 + 2 * 64];
+    let mut buf = [0u8; 4 + P384_BYTES + 64 + 1 + 2 * P384_BYTES];
     let mut off = 0;
 
-    if label.len() > 64 || u.len() > 64 || v.len() > 64 {
+    if label.len() > 64 || u.len() > P384_BYTES || v.len() > P384_BYTES {
         return -EINVAL;
     }
     for part in [&1u32.to_be_bytes()[..], z, label, &[0], u, v] {
         buf[off..off + part.len()].copy_from_slice(part);
         off += part.len();
     }
-    // SAFETY: off bytes of buf, and room for the digest.
-    let ret = unsafe { sha256_buffer(buf.as_ptr().cast(), off, out.as_mut_ptr()) };
+    let ret = match sha384(&buf[..off]) {
+        Ok(digest) => {
+            *out = digest;
+            0
+        }
+        Err(err) => {
+            *out = [0; SHA384_LEN];
+            err
+        }
+    };
     scrub(&mut buf);
     ret
 }
@@ -201,7 +211,6 @@ fn protect(
 /// endorsement key: the HMAC-SHA-384 for integrity, then the credential
 /// encrypted with AES-256-CFB, under keys both derived with KDFa over
 /// SHA-384 from the seed and the name.
-#[cfg(feature = "test-helpers")]
 pub(crate) fn credential_protect_sha384(
     seed: &[u8; SHA384_LEN],
     name: &[u8; NAME_LEN],
@@ -227,7 +236,6 @@ pub(crate) fn credential_protect_sha384(
     ret.err().unwrap_or(0)
 }
 
-#[cfg(feature = "test-helpers")]
 fn protect_sha384(
     seed: &[u8; SHA384_LEN],
     name: &[u8; NAME_LEN],

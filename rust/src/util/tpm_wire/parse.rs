@@ -19,8 +19,8 @@ use super::{
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 
-/// A TPMT_PUBLIC of a P-256, P-384 or RSA-2048 key named with SHA-256
-/// or SHA-384, its policy absent or a digest of the name algorithm, its
+/// A TPMT_PUBLIC of a P-384 or RSA-2048 key named with SHA-256 or
+/// SHA-384, its policy absent or a digest of the name algorithm, its
 /// symmetric protector absent, AES-128-CFB or AES-256-CFB, its scheme
 /// absent or ECDSA with SHA-256.
 pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {

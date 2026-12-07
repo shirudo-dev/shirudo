@@ -6,18 +6,14 @@
 
 use core::ffi::c_int;
 
-#[cfg(feature = "test-helpers")]
-use super::SHA384_LEN;
 use super::{
-    ALG_NULL, ALG_RSA, ALG_RSASSA, ALG_SHA256, CC_NV_EXTEND, DIGEST_LEN, NAME_LEN, NV_POLICY_REF,
-    NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, PCR_SELECT_LEN, PCR_SELECTION_LEN, Reader, WRITER_ATTRS,
-    put_sized,
+    ALG_NULL, ALG_RSA, ALG_RSASSA, ALG_SHA256, ALG_SHA384, CC_NV_EXTEND, DIGEST_LEN, EK_NAME_LEN,
+    NAME_LEN, NV_POLICY_REF, NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, PCR_SELECT_LEN,
+    PCR_SELECTION_LEN, Reader, SHA384_LEN, WRITER_ATTRS, put_sized,
 };
-#[cfg(shirudo_fuzz)]
-use super::{ALG_SHA384, EK_NAME_LEN};
 use crate::errno::{EINVAL, EIO};
 use crate::util::crypto_openssl::{
-    Sha256Ctx, sha256_buffer, sha256_final, sha256_free, sha256_init, sha256_update,
+    Sha256Ctx, sha256_buffer, sha256_final, sha256_free, sha256_init, sha256_update, sha384,
 };
 
 const CC_POLICY_OR: u32 = 0x0000_0171;
@@ -37,7 +33,6 @@ pub(crate) const EK_POLICY: Digest = [
 
 /// The TCG high-range endorsement key templates' policy: a SHA-384
 /// PolicyOR whose first branch is PolicySecret(TPM_RH_ENDORSEMENT).
-#[cfg(feature = "test-helpers")]
 pub(crate) const EK_POLICY_SHA384: [u8; SHA384_LEN] = [
     0xb2, 0x6e, 0x7d, 0x28, 0xd1, 0x1a, 0x50, 0xbc, 0x53, 0xd8, 0x82, 0xbc, 0xf5, 0xfd, 0x3a, 0x1a,
     0x07, 0x41, 0x48, 0xbb, 0x35, 0xd3, 0xb4, 0xe4, 0xcb, 0x1c, 0x0a, 0xd9, 0xbd, 0xe4, 0x19, 0xca,
@@ -270,7 +265,6 @@ pub(crate) fn object_name(public: &[u8], name: &mut [u8; NAME_LEN]) -> c_int {
 /// The name of an object whose public area names itself with SHA-384:
 /// nameAlg || SHA-384(public area), its digest zeros where hashing fails;
 /// -EINVAL for a public area named with another algorithm.
-#[cfg(shirudo_fuzz)]
 pub(crate) fn object_name_sha384(public: &[u8], name: &mut [u8; EK_NAME_LEN]) -> c_int {
     let mut r = Reader::new(public);
 
@@ -279,7 +273,7 @@ pub(crate) fn object_name_sha384(public: &[u8], name: &mut [u8; EK_NAME_LEN]) ->
         return -EINVAL;
     }
     name[..2].copy_from_slice(&ALG_SHA384.to_be_bytes());
-    match crate::util::crypto_openssl::sha384(public) {
+    match sha384(public) {
         Ok(digest) => {
             name[2..].copy_from_slice(&digest);
             0
@@ -289,6 +283,23 @@ pub(crate) fn object_name_sha384(public: &[u8], name: &mut [u8; EK_NAME_LEN]) ->
             err
         }
     }
+}
+
+/// The name of the public area `public` in its own name algorithm,
+/// SHA-256 or SHA-384: -EINVAL for another.
+pub(crate) fn key_name(public: &[u8]) -> Result<Vec<u8>, c_int> {
+    let (ret, name) = if public.get(2..4) == Some(&ALG_SHA384.to_be_bytes()[..]) {
+        let mut name = [0u8; EK_NAME_LEN];
+        (object_name_sha384(public, &mut name), name.to_vec())
+    } else {
+        let mut name = [0u8; NAME_LEN];
+        (object_name(public, &mut name), name.to_vec())
+    };
+
+    if ret != 0 {
+        return Err(ret);
+    }
+    Ok(name)
 }
 
 /// The qualified name of a primary: nameAlg || SHA-256(hierarchy ||

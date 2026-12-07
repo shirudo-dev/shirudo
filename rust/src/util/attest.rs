@@ -30,21 +30,23 @@ use crate::util::config_measure::nvpcr;
 use crate::util::config_update::ConfigUpdate;
 use crate::util::crypto_openssl::{
     Cert, CertPubkey, base64, base64_decode, cert_pubkey, cert_read_der, cert_verify_chain,
-    ecdh_p256_ephemeral, rsa_oaep_encrypt, sha256, sha256_into,
+    ecdh_p384_ephemeral, rsa_oaep_encrypt, sha256, sha256_into,
 };
 use crate::util::eventlog::{self, NV_INDEX};
 use crate::util::hex::{decode, decode_max, encode};
 use crate::util::io;
 use crate::util::json::{JsonEmit, JsonField, MAX_BYTES as JSON_MAX_BYTES, parse_schema};
 use crate::util::tpm::{
-    ATTEST_MAX, Attestation, EK_ATTRS, Key, KeyPublic, NvInfo, PUBLIC_MAX, REGISTER_ATTRS,
-    SIGNATURE_MAX, Tpm,
+    ATTEST_MAX, Attestation, EK_ATTRS, EK_HIGH_ATTRS, Key, KeyPublic, NvInfo, PUBLIC_MAX,
+    REGISTER_ATTRS, SIGNATURE_MAX, Tpm,
 };
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_RSA, CREDENTIAL_LEN, EK_POLICY, ID_OBJECT_LEN, NAME_LEN, NV_RSA_BYTES, P256_BYTES,
-    RegisterPolicy, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic,
-    attest_parse, attest_signer, attest_verify as signature_verify, credential_protect,
-    ecc_public_parse, kdfe, nv_name, object_name, public_parse, register_policy,
+    ALG_AES, ALG_ECC, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, CREDENTIAL_LEN, ECC_NIST_P384,
+    EK_NAME_LEN, EK_POLICY, EK_POLICY_SHA384, ID_OBJECT_LEN, ID_OBJECT_SHA384_LEN, NAME_LEN,
+    NV_RSA_BYTES, P384_BYTES, RegisterPolicy, SHA384_LEN, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest,
+    TpmEccPublic, TpmPublic, attest_parse, attest_signer, attest_verify as signature_verify,
+    credential_protect, credential_protect_sha384, ecc_public_parse, kdfe, key_name, nv_name,
+    object_name, public_parse, register_policy,
 };
 use crate::util::upatch::{self, NAME_MAX as UPATCH_NAME_MAX};
 
@@ -55,6 +57,8 @@ const EK_CERT_MAX: usize = 4096;
 const QUOTE_ATTEMPTS: u32 = 3;
 const RECORDS_MAX: usize = 4096;
 const EK_CERT_B64_MAX: usize = 4 * EK_CERT_MAX.div_ceil(3) + 1;
+/// The "type" of the endorsement key in evidence and in a challenge.
+const EK_TYPE: &[u8] = b"ecc-p384";
 /// restricted | sign | fixedTPM | fixedParent | sensitiveDataOrigin
 const AK_ATTRS_REQUIRED: u32 = 0x0005_0032;
 /// The longest nonce.
@@ -73,11 +77,11 @@ const IDENTITY: &CStr = c"IDENTITY";
 
 /// A credential challenge: the blob and the encrypted seed
 /// TPM2_ActivateCredential takes, for the attestation key of a name under
-/// the endorsement key of a type.
+/// the P-384 endorsement key or, with `ek_rsa`, the RSA one.
 pub(crate) struct AttestChallenge {
     ek_rsa: bool,
     ak_name: [u8; NAME_LEN],
-    blob: [u8; ID_OBJECT_LEN],
+    blob: Vec<u8>,
     secret: Vec<u8>,
 }
 
@@ -87,7 +91,9 @@ pub(crate) struct AttestChallengePolicy<'a> {
     /// The issuer bundle the EK certificate must chain to.
     pub(crate) ek_ca: Option<&'a CStr>,
     pub(crate) ak_name: Option<[u8; NAME_LEN]>,
-    pub(crate) ek_name: Option<[u8; NAME_LEN]>,
+    /// The pinned endorsement key: SHA-384 for a P-384 key, SHA-256 for
+    /// RSA.
+    pub(crate) ek_name: Option<Vec<u8>>,
     /// Accept an unvouched endorsement key.
     pub(crate) trust_presented: bool,
 }
@@ -108,7 +114,8 @@ pub(crate) struct AttestExpect {
     pub(crate) pcr_expect_mask: u32,
     pub(crate) pcrs: [[u8; 32]; 24],
     pub(crate) credential: Option<[u8; CREDENTIAL_LEN]>,
-    pub(crate) ek_name: Option<[u8; NAME_LEN]>,
+    /// The pinned endorsement key, named as AttestChallengePolicy's.
+    pub(crate) ek_name: Option<Vec<u8>>,
     /// The binding must be the initrd's.
     pub(crate) require_initrd: bool,
     /// The PCRs whose values at binding time are pinned, and the values.
@@ -171,9 +178,9 @@ struct Parse {
     ak_name_hex: [u8; 2 * NAME_LEN + 1],
     quote_attest_hex: [u8; 2 * ATTEST_MAX + 1],
     quote_sig_hex: [u8; 2 * SIGNATURE_MAX + 1],
-    ek_type: [u8; 8],
+    ek_type: [u8; 16],
     ek_public_hex: [u8; 2 * PUBLIC_MAX + 1],
-    ek_name_hex: [u8; 2 * NAME_LEN + 1],
+    ek_name_hex: [u8; 2 * EK_NAME_LEN + 1],
     cred_hex: [u8; 2 * CREDENTIAL_LEN + 1],
     reg_index: [u8; 16],
     reg_pcr: i64,
@@ -232,9 +239,9 @@ impl Parse {
             ak_name_hex: [0; 2 * NAME_LEN + 1],
             quote_attest_hex: [0; 2 * ATTEST_MAX + 1],
             quote_sig_hex: [0; 2 * SIGNATURE_MAX + 1],
-            ek_type: [0; 8],
+            ek_type: [0; 16],
             ek_public_hex: [0; 2 * PUBLIC_MAX + 1],
-            ek_name_hex: [0; 2 * NAME_LEN + 1],
+            ek_name_hex: [0; 2 * EK_NAME_LEN + 1],
             cred_hex: [0; 2 * CREDENTIAL_LEN + 1],
             reg_index: [0; 16],
             reg_pcr: 0,
@@ -444,7 +451,7 @@ fn ek_certificate_base64(tpm: &Tpm) -> (Option<Vec<u8>>, bool) {
 /// -EKEYREJECTED for a challenge of another attestation key, or the
 /// TPM's refusal.
 fn activate(tpm: &Tpm, ak: &Key<'_>, ek: &Key<'_>, c: &AttestChallenge) -> Result<Vec<u8>, c_int> {
-    if c.ak_name != ak.public().name {
+    if c.ak_name[..] != ak.public().name[..] {
         crate::log::err(b"attest: the challenge was made for another attestation key");
         return Err(-EKEYREJECTED);
     }
@@ -555,7 +562,7 @@ fn measure(
     let register_after = certify_after_quote(&tpm, &ak, NV_INDEX, &after_nonce, &certify)?;
     let (ek_certificate, ek_cert_rsa) = ek_certificate_base64(&tpm);
     // The endorsement key the certificate describes, or the one the
-    // challenge was made for; a TPM without a certificate yields its ECC
+    // challenge was made for; a TPM without a certificate yields its P-384
     // key, which the operator pins by name.
     let ek_rsa = challenge.map_or(ek_cert_rsa, |c| c.ek_rsa);
     let ek = tpm.ek_create(ek_rsa)?;
@@ -688,7 +695,7 @@ fn emit_evidence(
     emit_hex(e, b"name", &ak.name);
     e.obj_close();
     e.obj_open_key(b"ek");
-    e.kv_string(b"type", if m.ek_rsa { b"rsa" } else { b"ecc" });
+    e.kv_string(b"type", if m.ek_rsa { b"rsa" } else { EK_TYPE });
     emit_hex(e, b"public", &ek.area);
     emit_hex(e, b"name", &ek.name);
     e.obj_close();
@@ -1118,11 +1125,54 @@ fn check_attest(
     true
 }
 
-/// Whether `public` is an endorsement key of the TCG default template.
-fn endorsement_template(public: &TpmPublic) -> bool {
-    public.attrs == EK_ATTRS
-        && public.policy_len == 32
-        && !memneq_explicit(&public.policy[..32], &EK_POLICY)
+/// Whether `public` is the TCG high-range P-384 template under its
+/// endorsement policy.
+fn ek_template_p384(public: &TpmPublic) -> bool {
+    public.ty == ALG_ECC
+        && public.curve == ECC_NIST_P384
+        && public.name_alg == ALG_SHA384
+        && public.attrs == EK_HIGH_ATTRS
+        && public.sym_alg == ALG_AES
+        && public.sym_bits == 256
+        && public.scheme == ALG_NULL
+        && public.policy_len == SHA384_LEN
+        && !memneq_explicit(&public.policy, &EK_POLICY_SHA384)
+}
+
+/// Whether `public` is the TCG low-range RSA-2048 template under the
+/// endorsement policy.
+fn ek_template_rsa2048(public: &TpmPublic) -> bool {
+    public.ty == ALG_RSA
+        && public.rsa_bits == 2048
+        && public.name_alg == ALG_SHA256
+        && public.attrs == EK_ATTRS
+        && public.policy_len == EK_POLICY.len()
+        && !memneq_explicit(&public.policy[..EK_POLICY.len()], &EK_POLICY)
+}
+
+/// Whether `public` is the endorsement key template of its kind: the
+/// P-384 one, or with `rsa` the RSA one.
+fn ek_template_matches(public: &TpmPublic, rsa: bool) -> bool {
+    if rsa {
+        ek_template_rsa2048(public)
+    } else {
+        ek_template_p384(public)
+    }
+}
+
+/// The report's line of a template check: the P-384 one, or with `rsa`
+/// the RSA one.
+fn ek_template_line(rsa: bool) -> &'static [u8] {
+    if rsa {
+        b"endorsement key: TCG default template under the endorsement policy"
+    } else {
+        b"endorsement key: TCG high-range P-384 template under the endorsement policy"
+    }
+}
+
+/// Whether the key name `name` is `want`, either of any length.
+fn ek_name_is(name: &[u8], want: &[u8]) -> bool {
+    name.len() == want.len() && !memneq_explicit(name, want)
 }
 
 /// parse_schema() of the evidence into the parse: whether it carries an
@@ -1452,34 +1502,31 @@ fn check_ek(
     expect: &AttestExpect,
     have_ek: bool,
 ) -> Result<(), c_int> {
+    let mut name_room = [0u8; EK_NAME_LEN];
+    let mut ek_name: &[u8] = &[];
+
     if have_ek {
         let mut ek_public = [0u8; PUBLIC_MAX];
-        let mut ek_name = [0u8; NAME_LEN];
-        let mut computed = [0u8; NAME_LEN];
         let mut ek_pub = TpmPublic::zeroed();
 
         let ek_public = hex_text(&p.ek_public_hex, &mut ek_public)?;
-        if !hex_into(&p.ek_name_hex, &mut ek_name) {
-            return Err(-EINVAL);
-        }
+        ek_name = hex_text(&p.ek_name_hex, &mut name_room)?;
+        let rsa = cstr(&p.ek_type) == b"rsa";
         let parsed = public_parse(ek_public, &mut ek_pub) == 0;
-        let named = parsed
-            && object_name(ek_public, &mut computed) == 0
-            && !memneq_explicit(&computed, &ek_name);
+        let named = parsed && key_name(ek_public).is_ok_and(|n| ek_name_is(&n, ek_name));
         rep.check(named, b"endorsement key: name matches its public area");
         rep.check(
-            parsed && endorsement_template(&ek_pub),
-            b"endorsement key: TCG default template under the endorsement policy",
+            parsed && ek_template_matches(&ek_pub, rsa),
+            ek_template_line(rsa),
         );
     } else {
         rep.note(b"no endorsement key in the evidence");
     }
     if let Some(pinned) = &expect.ek_name {
-        let mut ek_name = [0u8; NAME_LEN];
-        let ok =
-            have_ek && hex_into(&p.ek_name_hex, &mut ek_name) && !memneq_explicit(&ek_name, pinned);
-
-        rep.check(ok, b"endorsement key: the pinned key");
+        rep.check(
+            have_ek && ek_name_is(ek_name, pinned),
+            b"endorsement key: the pinned key",
+        );
     }
     Ok(())
 }
@@ -1942,22 +1989,22 @@ fn check_state(rep: &mut Report, p: &Parse, expect: &AttestExpect, value: &[u8; 
 
 /// What a challenge's document gives, in hex.
 struct ChallengeJson {
-    blob_hex: [u8; 2 * ID_OBJECT_LEN + 1],
+    blob_hex: [u8; 2 * ID_OBJECT_SHA384_LEN + 1],
     secret_hex: [u8; 2 * SECRET_MAX + 1],
     ak_hex: [u8; 2 * NAME_LEN + 1],
     kind: [u8; 32],
-    ty: [u8; 8],
+    ty: [u8; 16],
 }
 
 /// The challenge an operator made, from the file at `path`: -EINVAL for
 /// a document that is not one, or the error of reading it.
 pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
     let mut json = ChallengeJson {
-        blob_hex: [0; 2 * ID_OBJECT_LEN + 1],
+        blob_hex: [0; 2 * ID_OBJECT_SHA384_LEN + 1],
         secret_hex: [0; 2 * SECRET_MAX + 1],
         ak_hex: [0; 2 * NAME_LEN + 1],
         kind: [0; 32],
-        ty: [0; 8],
+        ty: [0; 16],
     };
     let ek_sub = [JsonField::string(c"type", |c: &mut ChallengeJson| {
         &mut c.ty
@@ -1970,6 +2017,7 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
         JsonField::string(c"secret", |c| &mut c.secret_hex),
     ];
     let mut secret = [0u8; SECRET_MAX];
+    let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
 
     let doc = io::read(path, CHALLENGE_MAX)?;
     let parsed = parse_schema(&doc, &top, &mut json);
@@ -1985,26 +2033,29 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
     }
     let ek_rsa = match cstr(&json.ty) {
         b"rsa" => true,
-        b"ecc" => false,
+        ty if ty == EK_TYPE => false,
         _ => return Err(-EINVAL),
     };
-    let mut challenge = AttestChallenge {
-        ek_rsa,
-        ak_name: [0; NAME_LEN],
-        blob: [0; ID_OBJECT_LEN],
-        secret: Vec::new(),
+    let mut ak_name = [0u8; NAME_LEN];
+    if !hex_into(&json.ak_hex, &mut ak_name) {
+        return Err(-EINVAL);
+    }
+    let blob = hex_text(&json.blob_hex, &mut blob)?;
+    let blob_len = if ek_rsa {
+        ID_OBJECT_LEN
+    } else {
+        ID_OBJECT_SHA384_LEN
     };
-    if !hex_into(&json.ak_hex, &mut challenge.ak_name)
-        || !hex_into(&json.blob_hex, &mut challenge.blob)
-    {
-        return Err(-EINVAL);
-    }
     let secret = hex_text(&json.secret_hex, &mut secret)?;
-    if secret.is_empty() {
+    if blob.len() != blob_len || secret.is_empty() {
         return Err(-EINVAL);
     }
-    challenge.secret = secret.to_vec();
-    Ok(challenge)
+    Ok(AttestChallenge {
+        ek_rsa,
+        ak_name,
+        blob: blob.to_vec(),
+        secret: secret.to_vec(),
+    })
 }
 
 /// Whether the certificate's key is the endorsement key of the evidence.
@@ -2027,8 +2078,7 @@ fn cert_describes(key: &CertPubkey, public: &TpmPublic) -> bool {
         };
         return key.n_len == public.n_len && !memneq_explicit(key_n, public_n) && key.e == e;
     }
-    !memneq_explicit(&key.x, &public.x[..P256_BYTES])
-        && !memneq_explicit(&key.y, &public.y[..P256_BYTES])
+    !memneq_explicit(&key.x, &public.x) && !memneq_explicit(&key.y, &public.y)
 }
 
 /// A challenge made: the document that carries it, and the credential
@@ -2039,11 +2089,12 @@ pub(crate) struct MadeChallenge {
     pub(crate) credential: Box<[u8; CREDENTIAL_LEN]>,
 }
 
-/// The seed a credential is protected under, and the ECDH secret it is
-/// derived from, on the heap so that they are scrubbed when they go.
+/// The seed a credential is protected under, 32 bytes of it for the RSA
+/// endorsement key, and the ECDH secret it is derived from for the P-384
+/// one, on the heap so that they are scrubbed when they go.
 struct Seed {
-    seed: [u8; 32],
-    z: [u8; 32],
+    seed: [u8; SHA384_LEN],
+    z: [u8; P384_BYTES],
 }
 
 /// What the evidence gives of its keys, in hex, and of its EK certificate
@@ -2051,8 +2102,8 @@ struct Seed {
 struct KeysJson {
     ek_public_hex: [u8; 2 * PUBLIC_MAX + 1],
     ak_hex: [u8; 2 * NAME_LEN + 1],
-    ek_type: [u8; 8],
-    ek_name_hex: [u8; 2 * NAME_LEN + 1],
+    ek_type: [u8; 16],
+    ek_name_hex: [u8; 2 * EK_NAME_LEN + 1],
     cert_b64: Vec<u8>,
 }
 
@@ -2061,7 +2112,7 @@ struct ChallengeKeys {
     json: Box<KeysJson>,
     rsa: bool,
     ak_name: [u8; NAME_LEN],
-    ek_name: [u8; NAME_LEN],
+    ek_name: Vec<u8>,
     ek_public: Vec<u8>,
     public: TpmPublic,
     /// The evidence carries an EK certificate.
@@ -2074,8 +2125,8 @@ fn challenge_keys(evidence: &[u8]) -> Result<ChallengeKeys, c_int> {
     let mut json = Box::new(KeysJson {
         ek_public_hex: [0; 2 * PUBLIC_MAX + 1],
         ak_hex: [0; 2 * NAME_LEN + 1],
-        ek_type: [0; 8],
-        ek_name_hex: [0; 2 * NAME_LEN + 1],
+        ek_type: [0; 16],
+        ek_name_hex: [0; 2 * EK_NAME_LEN + 1],
         cert_b64: vec![0; EK_CERT_B64_MAX],
     });
     let ak_sub = [JsonField::string(c"name", |k: &mut KeysJson| &mut k.ak_hex)];
@@ -2092,7 +2143,7 @@ fn challenge_keys(evidence: &[u8]) -> Result<ChallengeKeys, c_int> {
         }),
     ];
     let mut ak_name = [0u8; NAME_LEN];
-    let mut ek_name = [0u8; NAME_LEN];
+    let mut ek_name = [0u8; EK_NAME_LEN];
     let mut ek_public = [0u8; PUBLIC_MAX];
     let mut public = TpmPublic::zeroed();
 
@@ -2107,12 +2158,10 @@ fn challenge_keys(evidence: &[u8]) -> Result<ChallengeKeys, c_int> {
         return Err(-EINVAL);
     }
     let ek_public = hex_text(&json.ek_public_hex, &mut ek_public)?;
-    if !hex_into(&json.ek_name_hex, &mut ek_name) {
-        return Err(-EINVAL);
-    }
+    let ek_name = hex_text(&json.ek_name_hex, &mut ek_name)?.to_vec();
     let rsa = match cstr(&json.ek_type) {
         b"rsa" => true,
-        b"ecc" => false,
+        ty if ty == EK_TYPE => false,
         _ => return Err(-EINVAL),
     };
     if public_parse(ek_public, &mut public) != 0 || public.ty != if rsa { ALG_RSA } else { ALG_ECC }
@@ -2136,14 +2185,7 @@ fn challenge_keys(evidence: &[u8]) -> Result<ChallengeKeys, c_int> {
 fn ek_certificate(b64: &[u8]) -> Option<(Cert, CertPubkey)> {
     let mut der = vec![0u8; EK_CERT_MAX];
     let mut cert = Cert::new();
-    let mut key = CertPubkey {
-        rsa: false,
-        n: [0; 512],
-        n_len: 0,
-        e: 0,
-        x: [0; 32],
-        y: [0; 32],
-    };
+    let mut key = CertPubkey::empty();
 
     let der_len = base64_decode(b64, &mut der).ok()?;
     let der = der.get(..der_len)?;
@@ -2190,7 +2232,7 @@ fn check_ek_certificate(rep: &mut Report, pol: &AttestChallengePolicy, keys: &Ch
     let Some((cert, key)) = ek_certificate(cstr(&keys.json.cert_b64)) else {
         rep.check(
             false,
-            b"endorsement certificate: parseable with a P-256 or RSA-2048 key",
+            b"endorsement certificate: parseable with a P-384 or RSA key",
         );
         return;
     };
@@ -2250,33 +2292,60 @@ fn random(buf: &mut [u8]) -> Result<(), c_int> {
     Ok(())
 }
 
-/// The secret that carries the seed to the endorsement key `public`,
-/// the seed into `seed`: RSA-OAEP of a random seed, or the ephemeral
-/// point of an ECDH whose secret the seed derives from.
-fn seal_seed(rsa: bool, public: &TpmPublic, seed: &mut Seed) -> Result<Vec<u8>, c_int> {
+/// The seed a P-384 endorsement key `ek` recovers in
+/// TPM2_ActivateCredential (Part 1, 24.4 and C.6.1), into `seed`: KDFe
+/// over one ephemeral ECDH with the key. The secret that carries it is
+/// the ephemeral point, a TPMS_ECC_POINT.
+fn credential_seed(ek: &TpmPublic, seed: &mut Seed) -> Result<Vec<u8>, c_int> {
+    let (mut eph_x, mut eph_y) = ([0u8; P384_BYTES], [0u8; P384_BYTES]);
+
+    if ecdh_p384_ephemeral(&ek.x, &ek.y, &mut eph_x, &mut eph_y, &mut seed.z) != 0
+        || kdfe(&seed.z, IDENTITY.to_bytes(), &eph_x, &ek.x, &mut seed.seed) != 0
+    {
+        return Err(-EIO);
+    }
+    let len = (P384_BYTES as u16).to_be_bytes();
+    Ok([&len[..], &eph_x, &len, &eph_y].concat())
+}
+
+/// A seed sealed to the endorsement key `public` and the credential
+/// protected under it for the attestation key `ak_name`: the secret and
+/// the blob TPM2_ActivateCredential takes. The RSA key takes RSA-OAEP of
+/// a random 32-byte seed and SHA-256 with AES-128-CFB, the P-384 one an
+/// ECDH seed and SHA-384 with AES-256-CFB.
+fn seal_credential(
+    rsa: bool,
+    public: &TpmPublic,
+    ak_name: &[u8; NAME_LEN],
+    credential: &[u8; CREDENTIAL_LEN],
+    seed: &mut Seed,
+) -> Result<(Vec<u8>, Vec<u8>), c_int> {
     if rsa {
-        random(&mut seed.seed)?;
+        let seed = seed.seed.first_chunk_mut::<32>().ok_or(-EIO)?;
+        random(seed)?;
         let n = public.n.get(..public.n_len).ok_or(-EIO)?;
-        let mut secret = [0u8; 256];
+        let mut secret = [0u8; SECRET_MAX];
         let secret_len = rsa_oaep_encrypt(
             n,
             public.rsa_exponent,
             IDENTITY.to_bytes_with_nul(),
-            &seed.seed,
+            seed,
             &mut secret,
         )
         .map_err(|_| -EIO)?;
-        return secret.get(..secret_len).map(<[u8]>::to_vec).ok_or(-EIO);
+        let mut blob = [0u8; ID_OBJECT_LEN];
+        if credential_protect(seed, ak_name, credential, &mut blob) != 0 {
+            return Err(-EIO);
+        }
+        let secret = secret.get(..secret_len).ok_or(-EIO)?;
+        return Ok((secret.to_vec(), blob.to_vec()));
     }
-    let (mut eph_x, mut eph_y) = ([0u8; 32], [0u8; 32]);
-    let x = public.x.first_chunk::<P256_BYTES>().ok_or(-EIO)?;
-    let y = public.y.first_chunk::<P256_BYTES>().ok_or(-EIO)?;
-    if ecdh_p256_ephemeral(x, y, &mut eph_x, &mut eph_y, &mut seed.z) != 0
-        || kdfe(&seed.z, IDENTITY.to_bytes(), &eph_x, x, &mut seed.seed) != 0
-    {
+    let secret = credential_seed(public, seed)?;
+    let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
+    if credential_protect_sha384(&seed.seed, ak_name, credential, &mut blob) != 0 {
         return Err(-EIO);
     }
-    Ok([&[0, 32][..], &eph_x, &[0, 32], &eph_y].concat())
+    Ok((secret, blob.to_vec()))
 }
 
 /// attest challenge: after the checks the policy asks for, into the
@@ -2289,12 +2358,10 @@ pub(crate) fn challenge_make(
     pol: &AttestChallengePolicy,
     rep: &mut Report,
 ) -> Result<MadeChallenge, c_int> {
-    let mut computed = [0u8; NAME_LEN];
-    let mut blob = [0u8; ID_OBJECT_LEN];
     let mut credential = Box::new([0u8; CREDENTIAL_LEN]);
     let mut seed = Box::new(Seed {
-        seed: [0; 32],
-        z: [0; 32],
+        seed: [0; SHA384_LEN],
+        z: [0; P384_BYTES],
     });
 
     let keys = challenge_keys(evidence)?;
@@ -2308,20 +2375,19 @@ pub(crate) fn challenge_make(
     }
     if let Some(pinned) = &pol.ek_name {
         rep.check(
-            !memneq_explicit(&keys.ek_name, pinned),
+            ek_name_is(&keys.ek_name, pinned),
             b"endorsement key: the pinned key",
         );
     }
 
     // The key must be an endorsement key, not any decryption key.
-    let named = object_name(&keys.ek_public, &mut computed) == 0;
     rep.check(
-        named && !memneq_explicit(&computed, &keys.ek_name),
+        key_name(&keys.ek_public).is_ok_and(|n| ek_name_is(&n, &keys.ek_name)),
         b"endorsement key: name matches its public area",
     );
     rep.check(
-        endorsement_template(&keys.public),
-        b"endorsement key: TCG default template under the endorsement policy",
+        ek_template_matches(&keys.public, keys.rsa),
+        ek_template_line(keys.rsa),
     );
     check_ek_certificate(rep, pol, &keys);
     if rep.failed != 0 {
@@ -2329,10 +2395,13 @@ pub(crate) fn challenge_make(
     }
 
     random(&mut credential[..])?;
-    let secret = seal_seed(keys.rsa, &keys.public, &mut seed)?;
-    if credential_protect(&seed.seed, &keys.ak_name, &credential, &mut blob) != 0 {
-        return Err(-EIO);
-    }
+    let (secret, blob) = seal_credential(
+        keys.rsa,
+        &keys.public,
+        &keys.ak_name,
+        &credential,
+        &mut seed,
+    )?;
     let document = challenge_document(&keys, &blob, &secret)?;
     Ok(MadeChallenge {
         document,
@@ -2342,11 +2411,7 @@ pub(crate) fn challenge_make(
 
 /// The challenge's document: the keys as the evidence named them, the
 /// credential's blob and the secret.
-fn challenge_document(
-    keys: &ChallengeKeys,
-    blob: &[u8; ID_OBJECT_LEN],
-    secret: &[u8],
-) -> Result<Vec<u8>, c_int> {
+fn challenge_document(keys: &ChallengeKeys, blob: &[u8], secret: &[u8]) -> Result<Vec<u8>, c_int> {
     let mut room = [0u8; CHALLENGE_DOC_MAX];
     let mut e = JsonEmit::fixed(&mut room);
 
@@ -2354,7 +2419,7 @@ fn challenge_document(
     e.kv_int(b"schema", 1);
     e.kv_string(b"kind", b"shirudo-credential");
     e.obj_open_key(b"ek");
-    e.kv_string(b"type", if keys.rsa { b"rsa" } else { b"ecc" });
+    e.kv_string(b"type", if keys.rsa { b"rsa" } else { EK_TYPE });
     e.kv_string(b"name", cstr(&keys.json.ek_name_hex));
     e.obj_close();
     e.kv_string(b"ak_name", cstr(&keys.json.ak_hex));

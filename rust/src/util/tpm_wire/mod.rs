@@ -15,27 +15,19 @@ mod policy;
 #[path = "kani.rs"]
 mod proofs;
 
-pub(crate) use kdf::{credential_protect, kdfe};
+pub(crate) use kdf::{credential_protect, credential_protect_sha384, kdfe};
 pub(crate) use parse::{attest_parse, ecc_public_parse, public_marshal, public_parse};
-#[cfg(shirudo_fuzz)]
-pub(crate) use policy::object_name_sha384;
 pub(crate) use policy::{
-    EK_POLICY, RegisterPolicy, nv_extend_cphash, nv_name, object_name, policy_nv_written,
-    policy_or, register_policy, register_policy_final, writer_auth_hash, writer_public,
+    EK_POLICY, EK_POLICY_SHA384, RegisterPolicy, key_name, nv_extend_cphash, nv_name, object_name,
+    policy_nv_written, policy_or, register_policy, register_policy_final, writer_auth_hash,
+    writer_public,
 };
 /// The rest of what test-tpm-wire drives.
 #[cfg(feature = "test-helpers")]
 pub(crate) use {
-    kdf::{HmacKey, kdfa},
+    kdf::{HmacKey, kdfa, kdfa_sha384},
     parse::ecdsa_signature_parse,
     policy::{policy_command_code, policy_pcr, policy_signed},
-};
-/// The SHA-384 derivations of the high-range endorsement key, which only
-/// test-tpm-wire drives yet.
-#[cfg(feature = "test-helpers")]
-pub(crate) use {
-    kdf::{credential_protect_sha384, kdfa_sha384},
-    policy::EK_POLICY_SHA384,
 };
 
 use core::ffi::c_int;
@@ -53,24 +45,20 @@ pub(crate) const CREDENTIAL_LEN: usize = 32;
 pub(crate) const ID_OBJECT_LEN: usize = 2 + 32 + 2 + CREDENTIAL_LEN;
 pub(crate) const SHA384_LEN: usize = crate::util::crypto_openssl::SHA384_LEN;
 /// The endorsement key's name: SHA-384 and its digest.
-#[cfg(shirudo_fuzz)]
 pub(crate) const EK_NAME_LEN: usize = 2 + SHA384_LEN;
 /// The TPM2B_ID_OBJECT contents of a credential protected with SHA-384.
-#[cfg(feature = "test-helpers")]
 pub(crate) const ID_OBJECT_SHA384_LEN: usize = 2 + SHA384_LEN + 2 + CREDENTIAL_LEN;
 
 pub(crate) const ALG_RSA: u16 = 0x0001;
-const ALG_AES: u16 = 0x0006;
+pub(crate) const ALG_AES: u16 = 0x0006;
 pub(crate) const ALG_SHA256: u16 = 0x000B;
 pub(crate) const ALG_SHA384: u16 = 0x000C;
 pub(crate) const ALG_ECC: u16 = 0x0023;
 pub(crate) const ALG_ECDSA: u16 = 0x0018;
 const ALG_RSASSA: u16 = 0x0014;
-const ALG_NULL: u16 = 0x0010;
+pub(crate) const ALG_NULL: u16 = 0x0010;
 const ALG_CFB: u16 = 0x0043;
-pub(crate) const ECC_NIST_P256: u16 = 0x0003;
 pub(crate) const ECC_NIST_P384: u16 = 0x0004;
-pub(crate) const P256_BYTES: usize = 32;
 pub(crate) const P384_BYTES: usize = 48;
 /// A TPMT_SIGNATURE of ECDSA over SHA-256 on P-384.
 #[cfg(any(test, shirudo_fuzz))]
@@ -87,9 +75,8 @@ const CC_NV_EXTEND: u32 = 0x0000_0136;
 pub(crate) const RH_ENDORSEMENT: u32 = 0x4000_000B;
 
 /// `struct tpm_public`: a TPMT_PUBLIC of the shapes shirudo makes or
-/// checks. Its policy is absent or a digest of the name algorithm, at
-/// the front of `policy`, and an ECC point's coordinates take
-/// ecc_point_len() of its curve, at the front of `x` and `y`.
+/// checks, a P-384 or RSA-2048 key. Its policy is absent or a digest of
+/// the name algorithm, at the front of `policy`.
 #[derive(Clone, Copy)]
 pub struct TpmPublic {
     pub(crate) ty: u16,
@@ -229,7 +216,6 @@ impl TpmPublic {
 /// refuses.
 pub(crate) const fn ecc_point_len(curve: u16) -> Option<usize> {
     match curve {
-        ECC_NIST_P256 => Some(P256_BYTES),
         ECC_NIST_P384 => Some(P384_BYTES),
         _ => None,
     }

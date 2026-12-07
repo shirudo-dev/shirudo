@@ -395,3 +395,23 @@ fn genuine_snapshot_verifies_and_report_lines_end_cleanly() {
         assert!(report.text().is_empty() || report.text().ends_with(b"\n"));
     }
 }
+
+/// What attest challenge writes, attest --challenge on the target reads.
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL key agreement is foreign code")]
+fn a_challenge_reads_back_as_the_target_takes_it() {
+    let pol = AttestChallengePolicy {
+        trust_presented: true,
+        ..AttestChallengePolicy::default()
+    };
+    let mut report = Report::new(64 * 1024);
+    let made = challenge_make(snapshot(), &pol, &mut report)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(report.text())));
+    let dir = crate::testutil::TempDir::new();
+
+    std::fs::write(dir.join("challenge.json"), &made.document).unwrap();
+    let challenge = challenge_read(&dir.cpath("challenge.json")).unwrap();
+    assert!(!challenge.ek_rsa);
+    assert_eq!(challenge.blob.len(), ID_OBJECT_SHA384_LEN);
+    assert_eq!(challenge.secret.len(), 4 + 2 * P384_BYTES);
+}

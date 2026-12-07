@@ -16,7 +16,7 @@
 //!   test-register tree <seq> <op> <id> sha256:<hex>
 //!   test-register extend-raw <event hex>
 //!   test-register pcr <pcr> | pcr-extend <pcr> <digest hex>
-//!   test-register ek-public rsa|ecc | recreate | first-write <event hex>
+//!   test-register ek-public [rsa] | recreate | first-write <event hex>
 //!   test-register forge <index hex> <pcr> <phase pcr> <event hex> <nonce hex>
 //!   test-register evidence <nonce hex> [<challenge>]
 
@@ -308,8 +308,9 @@ fn zero_or(ret: c_int) -> Result<(), c_int> {
     if ret != 0 { Err(ret) } else { Ok(()) }
 }
 
-fn ek_public(kind: &CStr) -> c_int {
-    let Some(ret) = with_tpm(|t| match t.ek_create(kind.to_bytes() == b"rsa") {
+fn ek_public(kind: Option<&CStr>) -> c_int {
+    let rsa = kind.is_some_and(|k| k.to_bytes() == b"rsa");
+    let Some(ret) = with_tpm(|t| match t.ek_create(rsa) {
         Ok(ek) => {
             out("public=");
             puthex(&ek.public().area);
@@ -558,7 +559,7 @@ fn forge(args: &[&CStr]) -> c_int {
     e.kv_string(b"name", &encode(&f.ak.name));
     e.obj_close();
     e.obj_open_key(b"ek");
-    e.kv_string(b"type", b"ecc");
+    e.kv_string(b"type", b"ecc-p384");
     e.kv_string(b"public", &encode(&f.ek.area));
     e.kv_string(b"name", &encode(&f.ek.name));
     e.obj_close();
@@ -710,9 +711,9 @@ fn run(args: &[&CStr]) -> c_int {
             }
             _ => 1,
         },
-        // The endorsement key of a type, as a target without a certificate
-        // presents it.
-        (b"ek-public", 3) => ek_public(args[2]),
+        // The P-384 endorsement key, as a target without a certificate
+        // presents it, or with "rsa" the RSA one.
+        (b"ek-public", 2 | 3) => ek_public(args.get(2).copied()),
         (b"recreate", _) => recreate(),
         (b"first-write", 3) => first_write(args[2]),
         (b"forge", 7) => forge(args),

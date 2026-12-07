@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The crypto on libcrypto, linked into both profiles:
-//! SHA-256 and SHA-384, HMAC and AES, base64, the P-256, P-384 and RSA-OAEP
+//! SHA-256 and SHA-384, HMAC and AES, base64, the P-384 and RSA-OAEP
 //! operations of the TPM's protocol, and the X.509 certificates and CMS signatures a
 //! target trusts. Every key algorithm the kernel verifies comes from one
 //! implementation.
@@ -43,7 +43,7 @@ use crate::errno::{
     EBADMSG, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOMEM, ENOPKG, EPROTONOSUPPORT,
 };
 use crate::ffi::slice;
-use crate::sys::libc::O_RDONLY;
+use crate::sys::libc::{O_RDONLY, scrub};
 use crate::sys::openssl as more;
 use crate::text::strscpy;
 use crate::util::io::{open_trusted, read_whole};
@@ -102,20 +102,19 @@ pub struct CertPubkey {
     pub(crate) n: [u8; 512],
     pub(crate) n_len: usize,
     pub(crate) e: u32,
-    pub(crate) x: [u8; 32],
-    pub(crate) y: [u8; 32],
+    pub(crate) x: [u8; P384_LEN],
+    pub(crate) y: [u8; P384_LEN],
 }
 
 impl CertPubkey {
-    #[cfg(shirudo_fuzz)]
-    const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self {
             rsa: false,
             n: [0; 512],
             n_len: 0,
             e: 0,
-            x: [0; 32],
-            y: [0; 32],
+            x: [0; P384_LEN],
+            y: [0; P384_LEN],
         }
     }
 }
@@ -160,7 +159,6 @@ pub(crate) fn sha256(data: &[u8]) -> Result<[u8; SHA256_LEN], c_int> {
 }
 
 /// SHA-384 of `data`.
-#[cfg(any(test, shirudo_fuzz))]
 pub(crate) fn sha384(data: &[u8]) -> Result<[u8; SHA384_LEN], c_int> {
     let digest = hash(MessageDigest::sha384(), data).map_err(|_| -EIO)?;
 
@@ -873,7 +871,6 @@ pub(crate) fn hmac(key: &[u8], data: &[u8]) -> Result<[u8; SHA256_LEN], ErrorSta
 }
 
 /// HMAC-SHA-384 of `data` under `key`.
-#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn hmac_sha384(key: &[u8], data: &[u8]) -> Result<[u8; SHA384_LEN], ErrorStack> {
     hmac_with(MessageDigest::sha384(), key, data)
 }
@@ -933,7 +930,6 @@ pub(crate) fn aes128_cfb(key: &[u8; 16], data: &mut [u8]) -> Result<(), ErrorSta
 
 /// AES-256 in CFB mode with a zero IV and no padding, of `data` in
 /// place, as a TCG high-range endorsement key protects with.
-#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) fn aes256_cfb(key: &[u8; 32], data: &mut [u8]) -> Result<(), ErrorStack> {
     aes_cfb(Cipher::aes_256_cfb128(), key, data)
 }
@@ -1046,26 +1042,26 @@ pub(crate) fn rsa_oaep_encrypt(
     .map_err(|_| -EIO)
 }
 
-/// `n` as the 32 bytes of a P-256 coordinate.
-fn coordinate(n: &BigNumRef) -> Option<[u8; 32]> {
-    n.to_vec_padded(32).ok()?.try_into().ok()
+/// `n` as the 48 bytes of a P-384 coordinate.
+fn coordinate(n: &BigNumRef) -> Option<[u8; P384_LEN]> {
+    n.to_vec_padded(P384_LEN as i32).ok()?.try_into().ok()
 }
 
-/// One ephemeral P-256 ECDH against the point (x, y): the ephemeral
-/// public point and the shared secret's x coordinate.
-pub(crate) fn ecdh_p256_ephemeral(
-    x: &[u8; 32],
-    y: &[u8; 32],
-    eph_x: &mut [u8; 32],
-    eph_y: &mut [u8; 32],
-    z: &mut [u8; 32],
+/// One ephemeral P-384 ECDH against the point (x, y): the ephemeral
+/// public point and the shared secret's x coordinate, -EINVAL for a
+/// point off the curve. Where it fails, `z` is zeros.
+pub(crate) fn ecdh_p384_ephemeral(
+    x: &[u8; P384_LEN],
+    y: &[u8; P384_LEN],
+    eph_x: &mut [u8; P384_LEN],
+    eph_y: &mut [u8; P384_LEN],
+    z: &mut [u8; P384_LEN],
 ) -> c_int {
-    let Some(peer) = ec_public_key(Nid::X9_62_PRIME256V1, x, y) else {
-        clear_errors();
-        return -EINVAL;
-    };
-    let agreed = (|| -> Result<Option<()>, ErrorStack> {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+    let agreed = (|| -> Result<c_int, ErrorStack> {
+        let Some(peer) = ec_public_key(Nid::SECP384R1, x, y) else {
+            return Ok(-EINVAL);
+        };
+        let group = EcGroup::from_curve_name(Nid::SECP384R1)?;
         let eph = EcKey::generate(&group)?;
         let (mut bx, mut by) = (BigNum::new()?, BigNum::new()?);
         let mut bn = BigNumContext::new()?;
@@ -1073,23 +1069,25 @@ pub(crate) fn ecdh_p256_ephemeral(
         eph.public_key()
             .affine_coordinates(&group, &mut bx, &mut by, &mut bn)?;
         let (Some(ex), Some(ey)) = (coordinate(&bx), coordinate(&by)) else {
-            return Ok(None);
+            return Ok(-EIO);
         };
         let eph = PKey::from_ec_key(eph)?;
         let mut deriver = Deriver::new(&eph)?;
         deriver.set_peer(&peer)?;
-        if deriver.derive(z)? != 32 {
-            return Ok(None);
+        if deriver.derive(z)? != P384_LEN {
+            return Ok(-EIO);
         }
         *eph_x = ex;
         *eph_y = ey;
-        Ok(Some(()))
+        Ok(0)
     })();
+    let ret = agreed.unwrap_or(-EIO);
 
-    match agreed {
-        Ok(Some(())) => 0,
-        _ => -EIO,
+    if ret != 0 {
+        scrub(z);
     }
+    clear_errors();
+    ret
 }
 
 /// Owns the libcrypto base64 decoder until this value drops.
@@ -1147,7 +1145,7 @@ pub(crate) fn base64_decode(inp: &[u8], out: &mut [u8]) -> Result<usize, c_int> 
         .ok_or(-EINVAL)
 }
 
-/// The cert's RSA modulus and exponent, or its P-256 point:
+/// The cert's RSA modulus and exponent, or its P-384 point:
 /// -EPROTONOSUPPORT for another key.
 ///
 /// # Safety
@@ -1179,24 +1177,24 @@ pub(crate) unsafe fn cert_pubkey(cert: *const Cert, out: *mut CertPubkey) -> c_i
             0
         })
     } else if id == ffi::EVP_PKEY_EC {
-        let point = (|| -> Option<([u8; 32], [u8; 32])> {
-            let ec = key.ec_key().ok()?;
-            let group = ec.group();
-            if group.curve_name() != Some(Nid::X9_62_PRIME256V1) {
-                return None;
+        match key.ec_key() {
+            Ok(ec) if ec.group().curve_name() == Some(Nid::SECP384R1) => {
+                let point = (|| -> Option<([u8; P384_LEN], [u8; P384_LEN])> {
+                    let (mut bx, mut by) = (BigNum::new().ok()?, BigNum::new().ok()?);
+                    let mut bn = BigNumContext::new().ok()?;
+                    ec.public_key()
+                        .affine_coordinates(ec.group(), &mut bx, &mut by, &mut bn)
+                        .ok()?;
+                    Some((coordinate(&bx)?, coordinate(&by)?))
+                })();
+                point.map_or(-EINVAL, |(x, y)| {
+                    out.x = x;
+                    out.y = y;
+                    0
+                })
             }
-            let (mut bx, mut by) = (BigNum::new().ok()?, BigNum::new().ok()?);
-            let mut bn = BigNumContext::new().ok()?;
-            ec.public_key()
-                .affine_coordinates(group, &mut bx, &mut by, &mut bn)
-                .ok()?;
-            Some((coordinate(&bx)?, coordinate(&by)?))
-        })();
-        point.map_or(-EINVAL, |(x, y)| {
-            out.x = x;
-            out.y = y;
-            0
-        })
+            _ => -EPROTONOSUPPORT,
+        }
     } else {
         -EPROTONOSUPPORT
     };
@@ -1207,7 +1205,7 @@ pub(crate) unsafe fn cert_pubkey(cert: *const Cert, out: *mut CertPubkey) -> c_i
 /// Without an auth level, libcrypto does not check key sizes or signature
 /// digests in a chain. Level 2 requires 112 bits of security. RSA-2048
 /// keys pass, RSA-1024 keys and SHA-1 or MD5 signatures do not. Level 3
-/// would refuse every RSA-2048 endorsement key.
+/// would refuse an issuer with an RSA-2048 key.
 const CHAIN_AUTH_LEVEL: c_int = 2;
 
 /// Chains the cert to the PEM bundle of trusted issuers at the path, an

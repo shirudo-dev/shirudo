@@ -4,9 +4,9 @@
 use super::*;
 use crate::util::crypto_openssl::sha256;
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_ECDSA, ALG_RSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, ECC_NIST_P256, ECC_NIST_P384,
-    ECDSA_SIGNATURE_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT, ST_ATTEST_NV, ST_ATTEST_QUOTE,
-    TpmPublic, object_name, public_marshal,
+    ALG_ECC, ALG_ECDSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, ECC_NIST_P384, ECDSA_SIGNATURE_LEN,
+    NAME_LEN, P384_BYTES, RH_ENDORSEMENT, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmPublic, object_name,
+    public_marshal,
 };
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
@@ -310,9 +310,39 @@ fn nv_certification_is_malformed() {
     assert_eq!(verdict_of(|q| q.certifies_nv = true), QUOTE_MALFORMED);
 }
 
+/// A TPMT_PUBLIC of a P-256 ECDSA signing key with the attestation
+/// attributes: x and y of 32 bytes, the first 0x6b and 0x4f, the rest
+/// zeros.
+fn p256_ecdsa_public() -> Vec<u8> {
+    let mut public = vec![0u8; 2 + 2 + 4 + 2 + 2 + 4 + 2 + 2 + 34 + 34];
+
+    public[..23].copy_from_slice(&[
+        0x00, 0x23, 0x00, 0x0b, 0x00, 0x05, 0x00, 0x72, 0x00, 0x00, 0x00, 0x10, 0x00, 0x18, 0x00,
+        0x0b, 0x00, 0x03, 0x00, 0x10, 0x00, 0x20, 0x6b,
+    ]);
+    public[54..57].copy_from_slice(&[0x00, 0x20, 0x4f]);
+    public
+}
+
+/// A TPMT_PUBLIC of an RSA-2048 signing key with the attestation
+/// attributes: a modulus of 0x80, zeros and 0x01.
+fn rsa2048_public() -> Vec<u8> {
+    let mut public = vec![0u8; 2 + 2 + 4 + 2 + 2 + 2 + 2 + 4 + 2 + 256];
+
+    public[..23].copy_from_slice(&[
+        0x00, 0x01, 0x00, 0x0b, 0x00, 0x05, 0x00, 0x72, 0x00, 0x00, 0x00, 0x10, 0x00, 0x10, 0x08,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x80,
+    ]);
+    public[277] = 0x01;
+    public
+}
+
 #[test]
 fn key_that_is_not_p384_ecdsa_is_malformed() {
-    assert_eq!(verdict_of(|q| q.ak.curve = ECC_NIST_P256), QUOTE_MALFORMED);
+    assert_eq!(
+        verdict_after(|q| q.ak_public = p256_ecdsa_public()),
+        QUOTE_MALFORMED
+    );
     assert_eq!(verdict_of(|q| q.ak.scheme = ALG_NULL), QUOTE_MALFORMED);
     // The same key naming itself with SHA-384.
     assert_eq!(
@@ -320,13 +350,7 @@ fn key_that_is_not_p384_ecdsa_is_malformed() {
         QUOTE_MALFORMED
     );
     assert_eq!(
-        verdict_of(|q| {
-            q.ak.ty = ALG_RSA;
-            q.ak.scheme = ALG_NULL;
-            q.ak.rsa_bits = 2048;
-            q.ak.n_len = 256;
-            q.ak.n[0] = 0x80;
-        }),
+        verdict_after(|q| q.ak_public = rsa2048_public()),
         QUOTE_MALFORMED
     );
 }

@@ -36,7 +36,9 @@ use crate::util::options::{
 };
 use crate::util::seal;
 use crate::util::tpm::REGISTER_ATTRS;
-use crate::util::tpm_wire::{NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy};
+use crate::util::tpm_wire::{
+    EK_NAME_LEN, NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy,
+};
 use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch};
 
 const MEMBERS_MAX: usize = 256;
@@ -455,6 +457,27 @@ fn name_of(p: &OptParser<'_>, what: &str, v: &[u8]) -> Result<[u8; NAME_LEN], c_
     Err(usage(
         p,
         format!("{what} must be {} hex characters", 2 * NAME_LEN),
+    ))
+}
+
+/// An endorsement key name of `v`, of --ek-name: SHA-384 for a P-384
+/// key, SHA-256 for RSA.
+fn ek_name_of(p: &OptParser<'_>, v: &[u8]) -> Result<Vec<u8>, c_int> {
+    let len = v.len() / 2;
+
+    if matches!(len, EK_NAME_LEN | NAME_LEN) {
+        let mut name = vec![0u8; len];
+        if hex::decode(v, &mut name).is_ok() {
+            return Ok(name);
+        }
+    }
+    Err(usage(
+        p,
+        format!(
+            "--ek-name must be {} or {} hex characters",
+            2 * EK_NAME_LEN,
+            2 * NAME_LEN
+        ),
     ))
 }
 
@@ -905,7 +928,7 @@ fn verify_against(args: &[&CStr], x: &mut AttestExpect) -> Result<c_int, c_int> 
             VERIFY_EXPECT_CREDENTIAL => {
                 x.credential = Some(parse_hex32(b"--expect-credential", v)?);
             }
-            VERIFY_EK_NAME => x.ek_name = Some(name_of(&p, "--ek-name", v)?),
+            VERIFY_EK_NAME => x.ek_name = Some(ek_name_of(&p, v)?),
             VERIFY_EXPECT_BIND_PCR => {
                 pcr_expect(
                     &p,
@@ -1011,7 +1034,7 @@ fn challenge(args: &[&CStr]) -> c_int {
                 Ok(name) => pol.ak_name = Some(name),
                 Err(code) => return code,
             },
-            CHALLENGE_EK_NAME => match name_of(&p, "--ek-name", v) {
+            CHALLENGE_EK_NAME => match ek_name_of(&p, v) {
                 Ok(name) => pol.ek_name = Some(name),
                 Err(code) => return code,
             },

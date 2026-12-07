@@ -313,10 +313,14 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             Ok(())
         }
         (b"kdfe", 6) => {
-            let z = bytes(a(2), 32)?;
-            let z: Digest = z.try_into().map_err(|_| Fail::Input)?;
-            let (u, v) = (bytes(a(4), 64)?, bytes(a(5), 64)?);
-            digest(|d| kdfe(&z, a(3).to_bytes(), &u, &v, d))
+            let z = fixed::<P384_BYTES>(a(2))?;
+            let (u, v) = (bytes(a(4), P384_BYTES)?, bytes(a(5), P384_BYTES)?);
+            let mut res = [0u8; SHA384_LEN];
+            if kdfe(&z, a(3).to_bytes(), &u, &v, &mut res) != 0 {
+                return Err(Fail::Compute);
+            }
+            puthex(&res);
+            Ok(())
         }
         (b"ek-policy", _) => {
             puthex(&EK_POLICY);

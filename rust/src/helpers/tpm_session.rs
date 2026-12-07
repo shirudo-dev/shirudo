@@ -421,16 +421,16 @@ fn hit() -> bool {
     proxy().hit
 }
 
-/// A credential made for `ak` under an EK of the kind asked for comes
-/// back through ActivateCredential, and a blob altered by a bit does not.
-fn activate(t: &Tpm, ak: &Key<'_>, rsa: bool) -> Result<(), ()> {
+/// A credential made for `ak` under the P-384 EK comes back through
+/// ActivateCredential, and a blob altered by a bit does not.
+fn activate(t: &Tpm, ak: &Key<'_>) -> Result<(), ()> {
     let mut credential = Tpm2bDigest::zeroed();
     credential.size = 32;
     credential.buffer[0] = 7;
     let mut secret: *mut tss::TPM2B_ENCRYPTED_SECRET = core::ptr::null_mut();
     let mut blob: *mut tss::TPM2B_ID_OBJECT = core::ptr::null_mut();
     let ret = (|| {
-        let ek = take!(t.ek_create(rsa));
+        let ek = take!(t.ek_create(false));
         let mut name = Tpm2bName::zeroed();
         let ak_name = &ak.public().name;
         name.size = ak_name.len() as u16;
@@ -528,8 +528,7 @@ fn setup(t: &mut Option<Tpm>, keys: &mut Keys, defined: &mut bool) -> Result<(),
     values[32..].copy_from_slice(&take!(t.pcr_read(11)));
     let ak = take!(t.ak_create());
     take!(t.quote(&ak, &keys.event, 1 << 9));
-    activate(t, &ak, false)?;
-    activate(t, &ak, true)?;
+    activate(t, &ak)?;
     drop(ak);
     let public = take!(t.writer_create(&seed));
     take!(t.set_writer(&seed, &public));

@@ -8,10 +8,11 @@
 //! attestation, whose parts stay within the input.
 
 use super::parse::{ecc_public_parse, ecdsa_signature_parse};
+use super::policy::object_name_sha384;
 use super::{
     ALG_ECC, ALG_SHA256, ALG_SHA384, ECDSA_SIGNATURE_LEN, EK_NAME_LEN, NAME_LEN, P384_BYTES,
-    ST_ATTEST_NV, TpmAttest, TpmEccPublic, TpmPublic, attest_parse, object_name,
-    object_name_sha384, public_marshal, public_parse,
+    ST_ATTEST_NV, TpmAttest, TpmEccPublic, TpmPublic, attest_parse, object_name, public_marshal,
+    public_parse,
 };
 use crate::fuzzing::fuzz_target;
 

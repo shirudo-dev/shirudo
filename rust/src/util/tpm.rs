@@ -13,8 +13,7 @@ use core::ptr;
 use std::ffi::CString;
 
 use crate::errno::{
-    E2BIG, EACCES, EINVAL, EIO, EKEYREJECTED, ENODATA, ENODEV, ENOENT, EPROTO, EPROTONOSUPPORT,
-    text,
+    E2BIG, EACCES, EINVAL, EIO, EKEYREJECTED, ENODATA, ENODEV, ENOENT, EPROTO, text,
 };
 use crate::sys::identity::Identity;
 use crate::sys::libc::{env, errno, scrub, setenv, unsetenv};
@@ -24,12 +23,13 @@ use crate::util::config::{self, Scrubbed};
 use crate::util::identity;
 use crate::util::image_config;
 use crate::util::tpm_wire::{
-    EK_POLICY, TpmPublic, ecc_point_len, nv_extend_cphash, object_name, policy_nv_written,
-    policy_or, public_marshal, register_policy_final, writer_auth_hash, writer_public,
+    EK_POLICY, EK_POLICY_SHA384, P384_BYTES, TpmPublic, ecc_point_len, key_name, nv_extend_cphash,
+    object_name, policy_nv_written, policy_or, public_marshal, register_policy_final,
+    writer_auth_hash, writer_public,
 };
 
 const EK_CERT_NV_RSA: u32 = 0x01C0_0002;
-const EK_CERT_NV_ECC: u32 = 0x01C0_000A;
+const EK_CERT_NV_P384: u32 = 0x01C0_0016;
 const NV_READ_CHUNK: usize = 512;
 const NVPCR_WRITE_AUTH: u32 = 0x7;
 const NVPCR_POLICY_WRITE: u32 = 0x8;
@@ -49,10 +49,15 @@ const PCR_SELECT_LEN: u8 = 3;
 const TCTI_MAX: usize = 256;
 
 /// The measurement register's NV attributes, the NV writer's object
-/// attributes and the TCG endorsement key's.
+/// attributes, and the TCG EK Credential Profile's low-range attributes,
+/// which the RSA endorsement key and the session key take: fixedTPM |
+/// fixedParent | sensitiveDataOrigin | adminWithPolicy | restricted |
+/// decrypt.
 pub(crate) const REGISTER_ATTRS: u32 = 0x0e06_0048;
 const WRITER_ATTRS: u32 = 0x0004_0072;
 pub(crate) const EK_ATTRS: u32 = 0x0003_00b2;
+/// The high-range templates' attributes: userWithAuth as well.
+pub(crate) const EK_HIGH_ATTRS: u32 = 0x0003_00f2;
 /// TPM_NV_POLICY_REF, without the NUL sizeof() counts.
 const NV_POLICY_REF: &[u8] = b"shirudo-nv-writer-v1";
 /// CONF_PATH of util/paths.h, which a message names.
@@ -207,7 +212,8 @@ fn nvpcr_policy_valid(info: &NvInfo, policy: &[u8; DIGEST_LEN]) -> bool {
 #[derive(Clone)]
 pub(crate) struct KeyPublic {
     pub(crate) area: Vec<u8>,
-    pub(crate) name: [u8; NAME_LEN],
+    /// Named with SHA-256, or with SHA-384 for the P-384 endorsement key.
+    pub(crate) name: Vec<u8>,
 }
 
 /// A primary key under the endorsement hierarchy, flushed when it goes,
@@ -556,7 +562,9 @@ fn public_from_tss(p: &Public) -> Result<Vec<u8>, c_int> {
     let mut out = [0u8; PUBLIC_MAX];
     let mut len = 0;
 
-    if p.nameAlg != ALG_SHA256 || p.authPolicy.size > 32 {
+    if (p.type_ != ALG_ECC && p.type_ != ALG_RSA)
+        || usize::from(p.authPolicy.size) > public.policy.len()
+    {
         return Err(-EINVAL);
     }
     public.ty = p.type_;
@@ -566,10 +574,8 @@ fn public_from_tss(p: &Public) -> Result<Vec<u8>, c_int> {
     public.policy[..public.policy_len].copy_from_slice(&p.authPolicy.buffer[..public.policy_len]);
     if p.type_ == ALG_ECC {
         ecc_public_from_tss(p, &mut public)?;
-    } else if p.type_ == ALG_RSA {
-        rsa_public_from_tss(p, &mut public)?;
     } else {
-        return Err(-EPROTONOSUPPORT);
+        rsa_public_from_tss(p, &mut public)?;
     }
     let e = public_marshal(&public, &mut out, &mut len);
 
@@ -577,6 +583,66 @@ fn public_from_tss(p: &Public) -> Result<Vec<u8>, c_int> {
         return Err(e);
     }
     out.get(..len).map(<[u8]>::to_vec).ok_or(-EINVAL)
+}
+
+/// The TCG EK Credential Profile's low-range template, under EK_ATTRS
+/// and PolicySecret(TPM_RH_ENDORSEMENT) and protecting with AES-128-CFB:
+/// the RSA-2048 one, L-1, for `rsa`, else its ECC one on P-384, which is
+/// the session key.
+fn low_range_template(rsa: bool) -> Result<Tpm2bPublic, c_int> {
+    let mut in_pub = Tpm2bPublic::zeroed();
+    let p = &mut in_pub.publicArea;
+    let symmetric = sym_def(ALG_AES, 128, ALG_CFB);
+
+    p.type_ = if rsa { ALG_RSA } else { ALG_ECC };
+    p.nameAlg = ALG_SHA256;
+    p.objectAttributes = EK_ATTRS;
+    p.authPolicy = digest2b(&EK_POLICY)?;
+    if rsa {
+        let mut unique = Tpm2bPublicKeyRsa::zeroed();
+
+        unique.size = 256;
+        p.parameters.rsaDetail = RsaParms {
+            symmetric,
+            scheme: rsa_scheme(ALG_NULL, 0),
+            keyBits: 2048,
+            exponent: 0,
+        };
+        p.unique.rsa = unique;
+    } else {
+        let mut empty = Tpm2bEccParameter::zeroed();
+
+        empty.size = P384_BYTES as u16;
+        p.parameters.eccDetail = EccParms {
+            symmetric,
+            scheme: ecc_scheme(ALG_NULL, 0),
+            curveID: ECC_NIST_P384,
+            kdf: kdf_null(),
+        };
+        p.unique.ecc = EccPoint { x: empty, y: empty };
+    }
+    Ok(in_pub)
+}
+
+/// The TCG EK Credential Profile's high-range P-384 template: named with
+/// SHA-384, under EK_HIGH_ATTRS and the SHA-384 endorsement policy, and
+/// protecting with AES-256-CFB. Unlike the low-range templates, it
+/// leaves the unique field empty.
+fn high_range_p384_template() -> Result<Tpm2bPublic, c_int> {
+    let mut in_pub = Tpm2bPublic::zeroed();
+    let p = &mut in_pub.publicArea;
+
+    p.type_ = ALG_ECC;
+    p.nameAlg = ALG_SHA384;
+    p.objectAttributes = EK_HIGH_ATTRS;
+    p.authPolicy = digest2b(&EK_POLICY_SHA384)?;
+    p.parameters.eccDetail = EccParms {
+        symmetric: sym_def(ALG_AES, 256, ALG_CFB),
+        scheme: ecc_scheme(ALG_NULL, 0),
+        curveID: ECC_NIST_P384,
+        kdf: kdf_null(),
+    };
+    Ok(in_pub)
 }
 
 /// An ECC key's parameters and point into `public`.
@@ -829,10 +895,12 @@ impl Tpm {
         let (key, public) = self.session_key_create()?.into_raw();
 
         self.session_key = key;
-        self.ek_name = public.name;
-        if active && self.ek_name != id.ek_name {
-            crate::log::err(b"tpm: not the TPM init bound (session key name differs)");
-            return Err(-EACCES);
+        match <[u8; NAME_LEN]>::try_from(public.name.as_slice()) {
+            Ok(name) if !active || name == id.ek_name => self.ek_name = name,
+            _ => {
+                crate::log::err(b"tpm: not the TPM init bound (session key name differs)");
+                return Err(-EACCES);
+            }
         }
         self.session = self.start_session(SE_HMAC)?;
         Ok(())
@@ -1396,21 +1464,23 @@ impl Tpm {
         if e != 0 {
             return Err(e);
         }
-        if self.object_name(key.handle) != Some(computed) {
+        if self.object_name(key.handle).as_deref() != Some(&computed[..]) {
             return Err(-EPROTO);
         }
         Ok(public)
     }
 
-    /// The name ESYS holds for the object `handle`, if it is a SHA-256
-    /// name.
-    fn object_name(&self, handle: EsysTr) -> Option<[u8; NAME_LEN]> {
+    /// The name ESYS holds for the object `handle`.
+    fn object_name(&self, handle: EsysTr) -> Option<Vec<u8>> {
         let mut name = EsysOut::<Tpm2bName>::new();
         // SAFETY: the context, the object and room for its name.
         let ret = unsafe { Esys_TR_GetName(self.context(), handle, name.room()) };
         let given = name.get().filter(|_| ret == RC_SUCCESS)?;
 
-        given.name.get(..usize::from(given.size))?.try_into().ok()
+        given
+            .name
+            .get(..usize::from(given.size))
+            .map(<[u8]>::to_vec)
     }
 
     /// Creates the NV writer of salt `seed` and flushes it: its modulus.
@@ -1886,7 +1956,6 @@ impl Tpm {
         let creation_pcr = PcrSelectionList::zeroed();
         let mut out_pub = EsysOut::<Tpm2bPublic>::new();
         let outside = Tpm2bData::zeroed();
-        let mut computed = [0u8; NAME_LEN];
         let mut handle = ESYS_TR_NONE;
         let auth = if self.session == ESYS_TR_NONE {
             ESYS_TR_PASSWORD
@@ -1935,12 +2004,9 @@ impl Tpm {
         let area = public_from_tss(&out_pub.get().ok_or(-EPROTO)?.publicArea)?;
 
         drop(out_pub);
-        let e = object_name(&area, &mut computed);
+        let computed = key_name(&area)?;
 
-        if e != 0 {
-            return Err(e);
-        }
-        if self.object_name(handle.handle) != Some(computed) {
+        if self.object_name(handle.handle).as_ref() != Some(&computed) {
             crate::log::err(
                 &[
                     &b"tpm: "[..],
@@ -1989,49 +2055,22 @@ impl Tpm {
     /// refuses a restricted key, and credential activation and import use
     /// other KDFe labels.
     fn session_key_create(&self) -> Result<Key<'_>, c_int> {
-        self.ek_template_create(false, ECC_NIST_P384, c"session key")
+        self.endorsement_primary(&low_range_template(false)?, c"session key")
     }
 
-    /// The TCG endorsement key, RSA 2048 or ECC P-256.
+    /// The P-384 endorsement key from the TCG EK Credential Profile's
+    /// high-range template, the one tpm2_createek -G ecc384 makes, named
+    /// with SHA-384, or with `rsa` the RSA-2048 one from the low-range
+    /// template: the key the TPM's endorsement certificate describes and
+    /// the one a cloud provider reports.
     pub(crate) fn ek_create(&self, rsa: bool) -> Result<Key<'_>, c_int> {
-        self.ek_template_create(rsa, ECC_NIST_P256, c"endorsement key")
-    }
-
-    /// A primary of the TCG endorsement key template, RSA 2048 or ECC on
-    /// `curve`.
-    fn ek_template_create(&self, rsa: bool, curve: u16, what: &CStr) -> Result<Key<'_>, c_int> {
-        let mut in_pub = Tpm2bPublic::zeroed();
-        let p = &mut in_pub.publicArea;
-        let symmetric = sym_def(ALG_AES, 128, ALG_CFB);
-
-        p.type_ = if rsa { ALG_RSA } else { ALG_ECC };
-        p.nameAlg = ALG_SHA256;
-        p.objectAttributes = EK_ATTRS;
-        p.authPolicy = digest2b(&EK_POLICY)?;
-        if rsa {
-            let mut unique = Tpm2bPublicKeyRsa::zeroed();
-
-            unique.size = 256;
-            p.parameters.rsaDetail = RsaParms {
-                symmetric,
-                scheme: rsa_scheme(ALG_NULL, 0),
-                keyBits: 2048,
-                exponent: 0,
-            };
-            p.unique.rsa = unique;
+        let in_pub = if rsa {
+            low_range_template(true)?
         } else {
-            let mut empty = Tpm2bEccParameter::zeroed();
+            high_range_p384_template()?
+        };
 
-            empty.size = ecc_point_len(curve).unwrap_or(0) as u16;
-            p.parameters.eccDetail = EccParms {
-                symmetric,
-                scheme: ecc_scheme(ALG_NULL, 0),
-                curveID: curve,
-                kdf: kdf_null(),
-            };
-            p.unique.ecc = EccPoint { x: empty, y: empty };
-        }
-        self.endorsement_primary(&in_pub, what)
+        self.endorsement_primary(&in_pub, c"endorsement key")
     }
 
     pub(crate) fn quote(
@@ -2110,9 +2149,38 @@ impl Tpm {
         attestation(&info, &sig)
     }
 
-    /// TPM2_ActivateCredential through the endorsement key's policy: the
-    /// credential an operator made for `ak` under `ek` with `blob` and
-    /// `secret`, or -EKEYREJECTED for one the TPM refuses.
+    /// The RSA endorsement key's policy session: the hierarchy's own
+    /// authorization.
+    fn ek_policy_session(&self) -> Result<Handle<'_>, c_int> {
+        let session = self.start_policy_session()?;
+        // SAFETY: the context and handles, the rest NULL.
+        let ret = unsafe {
+            Esys_PolicySecret(
+                self.context(),
+                ESYS_TR_RH_ENDORSEMENT,
+                session.handle,
+                self.session,
+                ESYS_TR_NONE,
+                ESYS_TR_NONE,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        if ret != RC_SUCCESS {
+            crate::log::err(format!("tpm: PolicySecret(endorsement): rc=0x{ret:08x}").as_bytes());
+            return Err(-EACCES);
+        }
+        Ok(session)
+    }
+
+    /// TPM2_ActivateCredential, through the policy of the RSA endorsement
+    /// key or the empty password of the P-384 one: the credential an
+    /// operator made for `ak` under `ek` with `blob` and `secret`, or
+    /// -EKEYREJECTED for one the TPM refuses.
     pub(crate) fn activate_credential(
         &self,
         ak: &Key<'_>,
@@ -2136,29 +2204,16 @@ impl Tpm {
         id.size = id_size;
         sec_room.copy_from_slice(secret);
         sec.size = sec_size;
-        let session = self.start_policy_session()?;
-        // The endorsement key's policy: the hierarchy's own authorisation.
-        // SAFETY: the context and handles, the rest NULL.
-        let ret = unsafe {
-            Esys_PolicySecret(
-                self.context(),
-                ESYS_TR_RH_ENDORSEMENT,
-                session.handle,
-                self.session,
-                ESYS_TR_NONE,
-                ESYS_TR_NONE,
-                ptr::null(),
-                ptr::null(),
-                ptr::null(),
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
+        // The P-384 endorsement key has userWithAuth and an empty
+        // authorization, so the user role takes the empty password. The
+        // RSA one has no userWithAuth and takes its policy instead. The
+        // HMAC session on the attestation key authenticates the reply.
+        let session = if ek.public.area.get(..2) == Some(&ALG_RSA.to_be_bytes()[..]) {
+            Some(self.ek_policy_session()?)
+        } else {
+            None
         };
-        if ret != RC_SUCCESS {
-            crate::log::err(format!("tpm: PolicySecret(endorsement): rc=0x{ret:08x}").as_bytes());
-            return Err(-EACCES);
-        }
+        let ek_auth = session.as_ref().map_or(ESYS_TR_PASSWORD, |s| s.handle);
         // SAFETY: the context, handles, the credential and secret, and room
         // for what it protects.
         let ret = unsafe {
@@ -2167,7 +2222,7 @@ impl Tpm {
                 ak.handle.handle,
                 ek.handle.handle,
                 self.session,
-                session.handle,
+                ek_auth,
                 ESYS_TR_NONE,
                 &id,
                 &sec,
@@ -2268,13 +2323,13 @@ impl Tpm {
         Ok(())
     }
 
-    /// The endorsement key's certificate from its TCG NV index, the ECC
-    /// one first, and whether it is the RSA one: -ENOENT for none, -E2BIG
-    /// for one of more than `max` bytes.
+    /// The endorsement key's certificate from its TCG NV index, the P-384
+    /// one at 0x01C00016 first, else the RSA one, and whether it is the
+    /// RSA one: -ENOENT for none, -E2BIG for one of more than `max` bytes.
     pub(crate) fn ek_certificate(&self, max: usize) -> Result<(Vec<u8>, bool), c_int> {
-        match self.nv_read_all(EK_CERT_NV_ECC, max) {
+        match self.nv_read_all(EK_CERT_NV_P384, max) {
             Err(e) if e == -ENOENT => self.nv_read_all(EK_CERT_NV_RSA, max).map(|c| (c, true)),
-            ecc => ecc.map(|c| (c, false)),
+            p384 => p384.map(|c| (c, false)),
         }
     }
 }

@@ -3,14 +3,17 @@
 
 //! fuzz-cms: a certificate, its digests and public key, a detached CMS
 //! signature over it, and base64: a signature that verifies is one the
-//! certificate made, and base64 never decodes to more than it spans.
+//! certificate made, a public key it takes is a modulus it holds or a
+//! point on P-384, and base64 never decodes to more than it spans.
 //!
 //! The input is the certificate's length, two bytes little-endian, the
 //! certificate, then the signature.
 
 use super::{
-    Cert, CertPubkey, base64_decode, cert_pubkey, cert_read_der, cms_signed_by, verify_detached,
+    Cert, CertPubkey, P384_LEN, base64_decode, cert_pubkey, cert_read_der, cms_signed_by,
+    ecdh_p384_ephemeral, verify_detached,
 };
+use crate::errno::EINVAL;
 use crate::fuzzing::fuzz_target;
 use crate::util::keys::digest_der;
 
@@ -33,8 +36,16 @@ fuzz_target!(shirudo_fuzz_cms, shirudo_fuzz_cms_init, |data| {
         }
         let mut public = CertPubkey::empty();
         // SAFETY: cert and public remain live for the call.
-        if unsafe { cert_pubkey(&cert, &mut public) } == 0 && public.n_len > public.n.len() {
-            std::process::abort();
+        if unsafe { cert_pubkey(&cert, &mut public) } == 0 {
+            let (mut ex, mut ey, mut z) = ([0u8; P384_LEN], [0u8; P384_LEN], [0u8; P384_LEN]);
+            let held = if public.rsa {
+                public.n_len <= public.n.len()
+            } else {
+                ecdh_p384_ephemeral(&public.x, &public.y, &mut ex, &mut ey, &mut z) != -EINVAL
+            };
+            if !held {
+                std::process::abort();
+            }
         }
     }
     let mut raw = vec![0u8; sig.len() + 1];

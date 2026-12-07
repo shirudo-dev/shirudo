@@ -270,6 +270,61 @@ fn aes256_cfb_encrypts_with_a_zero_iv() {
     );
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to agree on a secret")]
+fn ecdh_p384_agrees_with_the_peer_alone() {
+    let (key, mut x, y) = p384_key();
+    let (mut ex, mut ey, mut z) = ([0u8; P384_LEN], [0u8; P384_LEN], [0u8; P384_LEN]);
+
+    assert_eq!(ecdh_p384_ephemeral(&x, &y, &mut ex, &mut ey, &mut z), 0);
+    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+    let (ex_bn, ey_bn) = (
+        BigNum::from_slice(&ex).unwrap(),
+        BigNum::from_slice(&ey).unwrap(),
+    );
+    let eph = EcKey::from_public_key_affine_coordinates(&group, &ex_bn, &ey_bn).unwrap();
+    let eph = PKey::from_ec_key(eph).unwrap();
+    let key = PKey::from_ec_key(key).unwrap();
+    let mut deriver = Deriver::new(&key).unwrap();
+    deriver.set_peer(&eph).unwrap();
+    assert_eq!(deriver.derive_to_vec().unwrap(), z);
+
+    x[P384_LEN - 1] ^= 1;
+    assert_eq!(
+        ecdh_p384_ephemeral(&x, &y, &mut ex, &mut ey, &mut z),
+        -EINVAL
+    );
+    assert_eq!(z, [0; P384_LEN]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to make and read certificates")]
+fn cert_pubkey_takes_an_rsa_or_a_p384_key() {
+    let ec = signer_with_algorithm("ec", "EC");
+    let rsa = signer_with_algorithm("rsa", "RSA");
+    let mut pub_key = CertPubkey::empty();
+    let mut cert = Cert::new();
+    let point = ec.key.ec_key().unwrap();
+    let (mut x, mut y) = (BigNum::new().unwrap(), BigNum::new().unwrap());
+    let mut ctx = BigNumContext::new().unwrap();
+
+    point
+        .public_key()
+        .affine_coordinates(point.group(), &mut x, &mut y, &mut ctx)
+        .unwrap();
+    assert_eq!(cert_read_memory(&ec.der, &mut cert), 0);
+    // SAFETY: a read certificate and room for its key.
+    assert_eq!(unsafe { cert_pubkey(&cert, &mut pub_key) }, 0);
+    assert!(!pub_key.rsa);
+    assert_eq!(pub_key.x, p384_bytes(&x));
+    assert_eq!(pub_key.y, p384_bytes(&y));
+    assert_eq!(cert_read_memory(&rsa.der, &mut cert), 0);
+    // SAFETY: a read certificate and room for its key.
+    assert_eq!(unsafe { cert_pubkey(&cert, &mut pub_key) }, 0);
+    assert!(pub_key.rsa);
+    assert_eq!(pub_key.n_len, 256);
+}
+
 /// Verifies `leaf` against a bundle that holds only `issuer`.
 fn chain_verdict(leaf: &Signer, issuer: &Signer) -> c_int {
     let dir = TempDir::new();
