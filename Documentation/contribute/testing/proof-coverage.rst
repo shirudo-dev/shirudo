@@ -920,6 +920,22 @@ Attestation, event logs, and TPM
        without a query, a fragment or a ``..``, the reference without a
        slash; a refusal, and an unassigned answer, leave nothing of the
        answer in the result
+   * - ``oidc-replies``
+     - ``oidc_parse_discovery()``, ``oidc_parse_grant()`` and
+       ``oidc_parse_tokens()`` of
+       :src:`tools/shirudo-backend/oidc_reply.c`
+     - Every length of reply, every HTTP status and every outcome of
+       ``json_parse()``, each string member any string that fits its
+       room and each integer any value, with room for a token of 16
+       characters in place of 4096
+     - An endpoint and an address for the user are taken only as
+       ``https`` URLs of bytes a terminal prints, the user's code only
+       of such bytes, the life of the code only from 1 to 1800 seconds
+       and the wait between two polls from 1 to 60; an access token
+       only from a reply of status 200, of at least one character and
+       only characters an ``Authorization`` header carries; a refusal by the provider only
+       as one of its four errors; a refusal leaves nothing of the reply
+       in the result
    * - ``tpm-reader``
      - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
        to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
@@ -2153,7 +2169,6 @@ a proof covers.
        :src:`tools/shirudo-backend/issuer.c`,
        :src:`tools/shirudo-backend/login.c`,
        :src:`tools/shirudo-backend/oidc.c`,
-       :src:`tools/shirudo-backend/oidc_reply.c`,
        :src:`tools/shirudo-backend/session.c`,
        :src:`tools/shirudo-backend/shirudo-backend.c`,
        :src:`tools/shirudo-backend/tree.c`,
