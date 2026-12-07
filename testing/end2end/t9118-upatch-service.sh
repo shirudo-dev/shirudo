@@ -100,6 +100,11 @@ trees() {
 	backend_call "$ADMIN" trees "$@"
 }
 
+# The same at the upatch service as an operator of the tenant globex.
+globex() {
+	backend_call "$UPATCH_PORT" globex "$@"
+}
+
 test_expect_success 'the backend starts empty and the registry holds no tree' '
 	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
 	ch "DROP DATABASE IF EXISTS otel SYNC" &&
@@ -129,7 +134,8 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	 "tokens": {"issuer": "end2end-issuer", "audience": "upatch-server",
 	            "keys_file": "$W/keys.json"},
 	 "registry": "$REGISTRY",
-	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"}}}
+	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"},
+	             "globex": {"namespace": "globex", "keys_dir": "$KEYS"}}}
 	EOF
 	trees_start && upatch_start &&
 	service_token trees tree-server && service_token upatch upatch-server &&
@@ -249,6 +255,67 @@ test_expect_success 'the upatch added again, and the tree created again, publish
 	test "$(reply generation) $(reply head_seq)" = "2 1" &&
 	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
 	test "$(upatches publication put qa-observe --accept-from qa-enforce)" = 409
+'
+
+test_expect_success 'another tenant reads and changes nothing of the catalog and the tree' '
+	service_token globex upatch-server globex &&
+	service_token globex-trees tree-server globex &&
+	read -r reference digest <"$W/pushed" &&
+	test "$(globex session)" = 200 &&
+	test "$(reply tenant)" = globex &&
+	test "$(globex upatch list)" = 200 &&
+	test "$(reply upatches)" = "[]" &&
+	test "$(globex upatch get xfs-fix)" = 404 &&
+	test "$(globex upatch delete xfs-fix --version 1.0.0)" = 404 &&
+	test "$(globex upatch put xfs-fix --reference "$reference" \
+		--manifest-digest "$digest")" = 403 &&
+	grep -qx "outside the tenant'"'"'s namespace" "$W/reply" &&
+	test "$(globex publication list)" = 200 &&
+	test "$(reply publications)" = "[]" &&
+	test "$(globex publication get qa-observe)" = 404 &&
+	test "$(globex publication add qa-observe xfs-fix)" = 404 &&
+	test "$(globex publication remove qa-observe xfs-fix)" = 404 &&
+	test "$(globex publication delete qa-observe)" = 404 &&
+	test "$(backend_call "$ADMIN" globex-trees tree get qa-observe)" = 404 &&
+	test "$(upatches upatch list)" = 200 &&
+	python3 -c "
+import json, sys
+upatches = [(u[\"id\"], u[\"version\"]) for u in json.load(open(sys.argv[1]))[\"upatches\"]]
+assert upatches == [(\"net-guard\", \"1.0.0\"), (\"xfs-fix\", \"1.0.0\")], upatches" "$W/reply" &&
+	test "$(upatches publication get qa-observe)" = 200 &&
+	test "$(reply generation) $(reply head_seq)" = "2 1" &&
+	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
+	sync_ok &&
+	test "$(state_field tree_id) $(state_field last_seq)" = "qa-observe 1" &&
+	test "$(loaded)" = xfs-fix
+'
+
+test_expect_success 'a tree of the same name is another tenant'"'"'s own, in its namespace' '
+	test "$(globex publication put qa-observe)" = 200 &&
+	test "$(reply endpoint)" = "oci://$REGISTRY/globex/trees/qa-observe" &&
+	test "$(reply generation) $(reply head_seq) $(reply upatches)" = "1 0 []" &&
+	test "$(globex publication add qa-observe xfs-fix)" = 404 &&
+	test "$(backend_call "$ADMIN" globex-trees tree get qa-observe)" = 200 &&
+	test "$(reply endpoint)" = "oci://$REGISTRY/globex/trees/qa-observe" &&
+	test "$(trees tree get qa-observe)" = 200 &&
+	test "$(reply endpoint)" = "$OBSERVE" &&
+	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
+	test "$(globex publication delete qa-observe)" = 200 &&
+	test "$(globex publication list)" = 200 &&
+	test "$(reply publications)" = "[]" &&
+	test "$(upatches publication get qa-observe)" = 200 &&
+	test "$(reply generation) $(reply head_seq)" = "2 1"
+'
+
+test_expect_success 'a tenant the policy does not name has a session and nothing else' '
+	service_token initech upatch-server initech &&
+	test "$(backend_call "$UPATCH_PORT" initech session)" = 200 &&
+	test "$(reply tenant)" = initech &&
+	test "$(backend_call "$UPATCH_PORT" initech upatch list)" = 404 &&
+	test "$(backend_call "$UPATCH_PORT" initech upatch get xfs-fix)" = 404 &&
+	test "$(backend_call "$UPATCH_PORT" initech publication list)" = 404 &&
+	test "$(backend_call "$UPATCH_PORT" initech publication put qa-observe)" = 404 &&
+	grep -q "refused: the policy does not name the tenant" "$W/upatch.log"
 '
 
 test_expect_success 'a second tree accepts the first and carries the upatch' '
@@ -474,7 +541,7 @@ test_expect_success 'a list of 17 trees comes in three answers from both service
 '
 
 test_expect_success 'neither service logged a token, and no command of the service failed' '
-	for t in trees upatch; do
+	for t in trees upatch globex globex-trees initech; do
 		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" "$W/upatch.log" ||
 			exit 1
 	done &&
