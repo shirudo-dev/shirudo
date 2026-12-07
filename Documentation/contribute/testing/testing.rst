@@ -1800,7 +1800,9 @@ reads what each run logged from the unit's journal. The test:
 #. stores ``fleet-a``, binds the group ``prod`` to it and the node to
    the group: the node joins ``fleet-a`` and loads release 1.0.0;
 #. as the second tenant, reads the node and the tree, status 404, and
-   binds the node, status 409;
+   binds the node, status 404 too;
+#. lists the nodes and the groups: the tenant's list names the node
+   with its group, the second tenant's list is empty;
 #. binds the node to a group on ``fleet-b``, whose publication does not
    accept ``fleet-a``: the sync fails under ``leave_check`` with
    ``EPERM`` and the node keeps its tree and its upatch;
@@ -1818,11 +1820,22 @@ reads what each run logged from the unit's journal. The test:
 #. deletes the group, which no node is in now: the tenant has no group
    left, ``shirudo.tree_changes`` holds the three deletes and
    ``shirudo.tree_assignments`` no row of the node;
+#. is refused the delete of ``fleet-a`` while a group is on it, status
+   409, and as the second tenant, status 404; deletes the group and
+   then the tree, which a second delete and a get no longer find,
+   status 404: the list holds ``fleet-b`` alone, the registry still
+   holds the publication, and ``shirudo.tree_changes`` the delete;
+#. stores 257 groups, one more than a list holds: the list is the
+   first 256 in byte order with the last as ``next``, the list after
+   that name is the one group left without a ``next``, the list after
+   the last is empty, a query string that is not ``after=<name>`` is
+   status 400, and the second tenant's list holds its own group alone;
+   then deletes the 257 groups;
 #. stops the service: the sync fails and the node keeps what it loaded;
 #. checks that the service's log holds no token.
 
-It does not cover a token outside its lifetime, the delete of a tree,
-a list longer than one answer or a ClickHouse that is down, which the
+It does not cover a token outside its lifetime, a list of trees or of
+nodes longer than one answer or a ClickHouse that is down, which the
 crate's tests run without a node, a leave that stops midway, which
 ``bpm-tree-leave-model`` proves, or a service behind a path prefix.
 

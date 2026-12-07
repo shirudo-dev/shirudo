@@ -1235,8 +1235,11 @@ signed config image.
        publication accepts the first, then the leave, measured, and the
        join, the evidence verified offline, the assignment and its
        changes in the backend, the delete of a group refused while the
-       node is in it, and the node taken out of its group syncing
-       nothing and keeping its tree
+       node is in it, the node taken out of its group syncing
+       nothing and keeping its tree, the node list of each tenant, a
+       tree deleted only once no group is on it and only by its
+       tenant, and a list of 257 groups cut at 256 with the name to go
+       on after
    * - ``t9118-upatch-service``
      - A upatch rolled through two trees the upatch service publishes,
        run by ``host.sh`` before ``t9119``, on a node of its own: each service
