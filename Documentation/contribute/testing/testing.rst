@@ -1987,8 +1987,8 @@ again, with the same backend. Its output is
 ``build/test-vm/end2end/t9119.log``.
 
 The test starts the upatch service and the tree service as ``t9118``
-does, with the same policies and tokens, and the node activates
-``config-assign``. It loads the backend's schema again and sets
+does, with the same policies and tokens, calls them with ``shirudo
+backend`` alone, and the node activates ``config-assign``. It loads the backend's schema again and sets
 ``tenant_check`` to ``strict``, so that the backend files the node's
 records only under the tenant its key enrolled into. The test:
 

@@ -3,24 +3,24 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t9119 -- a node follows a merged tree and gets what two other trees
-# publish, as "Give a group the upatches of several trees" of the
-# backend pages has it. The upatch service and the tree service of
-# tools/backend/enroll-server run on the host as in t9118, and the
-# backend holds a record only against the tenant its key enrolled into
-# (tenant_check strict). The service publishes fleet-base, fleet-net
-# and fleet-all, which merges the two; the node, enrolled into acme and
-# bound to a group on fleet-all, joins it and loads nothing. A upatch
-# added to fleet-base, then one added to fleet-net, each reach
-# fleet-all as a copy that names its source, and the node loads both.
-# The merged tree takes no upatch from an operator. A upatch of a name
-# fleet-base holds, added to fleet-net, is published there and fails
-# the merge, which publishes nothing; once fleet-base deletes it, the
-# merge copies the delete and then the add, and the node unloads the
+# publish, as "Give a group the upatches of several trees" of the backend
+# pages has it. The upatch service and the tree service of
+# tools/backend/enroll-server run on the host as in t9118, called with
+# `shirudo backend`, and the backend holds a record only against the
+# tenant its key enrolled into (tenant_check strict). The service
+# publishes fleet-base, fleet-net and fleet-all, which merges the two; the
+# node, enrolled into acme and bound to a group on fleet-all, joins it and
+# loads nothing. A upatch added to fleet-base, then one added to fleet-
+# net, each reach fleet-all as a copy that names its source, and the node
+# loads both. The merged tree takes no upatch from an operator. A upatch
+# of a name fleet-base holds, added to fleet-net, is published there and
+# fails the merge, which publishes nothing; once fleet-base deletes it,
+# the merge copies the delete and then the add, and the node unloads the
 # upatch and loads it again. The node's evidence then verifies offline,
-# the backend loads the three trees for acme and finds the merged tree
-# to hold what its sources published, with check 8 passing for the
-# node, and it has each merge with who ran it. Last, a source is not
-# forgotten before the tree that merges it.
+# the backend loads the three trees for acme and finds the merged tree to
+# hold what its sources published, with check 8 passing for the node, and
+# it has each merge with who ran it. Last, a source is not forgotten
+# before the tree that merges it.
 #
 # end2end/host.sh runs it on the host last, against a fresh edge node of
 # its own and an empty registry.
@@ -64,7 +64,8 @@ KEYS=$END2END_KEYS
 	test_skip_all "the bundle holds no TLS identity for the services"
 command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
-command -v curl >/dev/null 2>&1 || test_skip_all "no curl"
+[ -x "${SHIRUDO_BACKEND-}" ] ||
+	test_skip_all "no shirudo-backend: SHIRUDO_BACKEND names none"
 [ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
 . ./vm/stack-lib.sh
 . ./end2end/node-lib.sh
@@ -81,20 +82,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A call of the upatch service, and one of the tree service, each
-# under its own token.
-upatch() {
-	service_call "$UPATCH_PORT" upatch "$@"
+# `shirudo backend` at the upatch service, and at the tree service, each
+# under its own token, with the words that follow.
+upatches() {
+	backend_call "$UPATCH_PORT" upatch "$@"
 }
 
 trees() {
-	service_call "$ADMIN" trees "$@"
+	backend_call "$ADMIN" trees "$@"
 }
 
 # Where the service says the merged tree stands: its generation, its
 # head and whether its last merge failed.
 merged_at() {
-	test "$(upatch GET /v1/publications/fleet-all)" = 200 &&
+	test "$(upatches publication get fleet-all)" = 200 &&
 	python3 -c '
 import json, sys
 tree = json.load(open(sys.argv[1]))
@@ -117,12 +118,11 @@ print(" ".join(out))'
 
 # Add the upatch $2 of the catalog to the tree $1, or delete it there.
 entry_add() {
-	upatch PUT "/v1/publications/$1/upatches/$2" \
-		"{\"schema\":\"shirudo.upatch.append/1\"}"
+	upatches publication add "$1" "$2"
 }
 
 entry_delete() {
-	upatch DELETE "/v1/publications/$1/upatches/$2"
+	upatches publication remove "$1" "$2"
 }
 
 test_expect_success 'the backend starts empty, takes no record without its tenant, and the registry holds no tree' '
@@ -159,7 +159,7 @@ test_expect_success 'the services start, each with the tokens made for it' '
 	EOF
 	trees_start && upatch_start &&
 	service_token trees tree-server && service_token upatch upatch-server &&
-	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(upatches publication list)" = 200 &&
 	test "$(reply publications)" = "[]"
 '
 
@@ -175,7 +175,7 @@ test_expect_success 'two upatches are pushed and put into the catalog' '
 		"$W/pkg/xfs-fix/Beefile" "$W/pkg/net-guard/Beefile" \
 		>"$W/put.out" 2>"$W/put.err" ||
 		{ cat "$W/put.err" >&2; false; } &&
-	test "$(upatch GET /v1/upatches)" = 200 &&
+	test "$(upatches upatch list)" = 200 &&
 	python3 -c "
 import json, sys
 upatches = [(u[\"id\"], u[\"version\"]) for u in json.load(open(sys.argv[1]))[\"upatches\"]]
@@ -183,22 +183,21 @@ assert upatches == [(\"net-guard\", \"1.0.0\"), (\"xfs-fix\", \"1.0.0\")], upatc
 '
 
 test_expect_success 'a merged tree takes only trees the service publishes for the tenant' '
-	merged="{\"schema\":\"shirudo.upatch.publication/1\",\"merge_from\":[\"fleet-base\",\"fleet-net\"]}" &&
-	test "$(upatch PUT /v1/publications/fleet-all "$merged")" = 404 &&
+	set -- fleet-all --merge-from fleet-base --merge-from fleet-net &&
+	test "$(upatches publication put "$@")" = 404 &&
 	test "$(manifest_status upatches/trees/fleet-all/manifests/stable)" = 404 &&
 	for tree in fleet-base fleet-net; do
-		test "$(upatch PUT "/v1/publications/$tree" \
-			"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 ||
+		test "$(upatches publication put "$tree")" = 200 ||
 			exit 1
 	done &&
-	test "$(upatch PUT /v1/publications/fleet-all "$merged")" = 200 &&
+	test "$(upatches publication put "$@")" = 200 &&
 	test "$(reply endpoint)" = "$ALL" &&
 	test "$(reply merge_from)" = "[\"fleet-base\",\"fleet-net\"]" &&
 	test "$(reply generation) $(reply head_seq)" = "1 0" &&
 	held "$ALL" >"$W/all-1" &&
 	test "$(reply manifest_digest)" = "$(cat "$W/all-1")" &&
 	test "$(copies)" = "fleet-base=0 fleet-net=0" &&
-	test "$(trees GET /v1/trees/fleet-all)" = 200 &&
+	test "$(trees tree get fleet-all)" = 200 &&
 	test "$(reply endpoint) $(reply reference)" = "$ALL stable"
 '
 
@@ -207,10 +206,8 @@ test_expect_success 'bound to a group on the merged tree, the node joins it and 
 		"$(cat "$FIXTURES/tenant-token.sha256")" |
 		"$BACKEND/jobs/tenants-put" - >&2 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
-	test "$(trees PUT /v1/groups/fleet \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-all\"}")" = 200 &&
-	test "$(trees PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"fleet\"}")" = 200 &&
+	test "$(trees group put fleet --tree fleet-all)" = 200 &&
+	test "$(trees node put "$AK" --group fleet)" = 200 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-all &&
 	test "$(state_field generation) $(state_field last_seq)" = "1 0" &&
@@ -275,12 +272,11 @@ print(\" \".join(json.loads(line)[\"type\"] for line in sys.stdin))" >"$W/kinds"
 
 test_expect_success 'the merged tree put again merges nothing new' '
 	held "$ALL" >"$W/all-4" &&
-	test "$(upatch PUT /v1/publications/fleet-all \
-		"{\"schema\":\"shirudo.upatch.publication/1\",\"merge_from\":[\"fleet-net\",\"fleet-base\"]}")" = 200 &&
+	test "$(upatches publication put fleet-all --merge-from fleet-net \
+		--merge-from fleet-base)" = 200 &&
 	test "$(reply generation) $(reply head_seq)" = "4 4" &&
 	test "$(held "$ALL")" = "$(cat "$W/all-4")" &&
-	test "$(upatch PUT /v1/publications/fleet-all \
-		"{\"schema\":\"shirudo.upatch.publication/1\",\"merge_from\":[\"fleet-base\"]}")" = 409 &&
+	test "$(upatches publication put fleet-all --merge-from fleet-base)" = 409 &&
 	grep -qx "the publication merges other trees" "$W/reply"
 '
 
@@ -331,16 +327,16 @@ test_expect_success 'the backend holds each merge with who ran it' '
 '
 
 test_expect_success 'a source is forgotten only after the tree that merges it' '
-	test "$(upatch DELETE /v1/publications/fleet-base)" = 409 &&
+	test "$(upatches publication delete fleet-base)" = 409 &&
 	grep -qx "a merged tree takes its operations from it" "$W/reply" &&
-	test "$(upatch DELETE /v1/publications/fleet-all)" = 409 &&
+	test "$(upatches publication delete fleet-all)" = 409 &&
 	grep -qx "in use" "$W/reply" &&
-	test "$(trees DELETE "/v1/nodes/$AK")" = 200 &&
-	test "$(trees DELETE /v1/groups/fleet)" = 200 &&
+	test "$(trees node delete "$AK")" = 200 &&
+	test "$(trees group delete fleet)" = 200 &&
 	for tree in fleet-all fleet-base fleet-net; do
-		test "$(upatch DELETE "/v1/publications/$tree")" = 200 || exit 1
+		test "$(upatches publication delete "$tree")" = 200 || exit 1
 	done &&
-	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(upatches publication list)" = 200 &&
 	test "$(reply publications)" = "[]" &&
 	test "$(held "$ALL")" = "$(cat "$W/all-4")"
 '

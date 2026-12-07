@@ -1279,7 +1279,7 @@ signed config image.
    * - ``t9119-merged-tree``
      - A node on a tree the upatch service merges from two others, run
        by ``host.sh`` last, on a node of its own, with ``tenant_check``
-       strict: a merged tree of trees the service does not publish is
+       strict and every call made with ``shirudo backend``: a merged tree of trees the service does not publish is
        refused, the node joins the merged tree at sequence number 0,
        loads the upatch added to one source and then the one added to
        the other, the merged tree takes no upatch itself, a name both
