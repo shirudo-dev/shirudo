@@ -345,32 +345,6 @@ print(value if isinstance(value, (str, int)) else json.dumps(value, separators=(
 		"$W/reply" "$1"
 }
 
-# Read the list at the path $2 answer after answer, each from the "next" of
-# the one before, with the call the further arguments make: api acme for
-# "api acme GET <path>". Writes the entries of the member $1 to $W/list,
-# one a line with its keys in byte order, and prints the size of each
-# answer.
-list_pages() {
-	list_member=$1 list_path=$2 list_after= &&
-	shift 2 &&
-	: >"$W/list" &&
-	while :; do
-		test "$("$@" GET "$list_path${list_after:+?after=$list_after}")" = 200 ||
-			return 1
-		list_page=$(python3 -c '
-import json, sys
-page = json.load(open(sys.argv[1]))
-with open(sys.argv[3], "a", encoding="utf-8") as out:
-    for entry in page[sys.argv[2]]:
-        out.write(json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n")
-print(len(page[sys.argv[2]]), page.get("next", ""))' \
-			"$W/reply" "$list_member" "$W/list") || return 1
-		printf "%s " "${list_page%% *}"
-		list_after=${list_page#* }
-		[ -n "$list_after" ] || break
-	done
-}
-
 # Read a list answer after answer with `shirudo backend`, each from the
 # "next" of the one before and the first from after $2, or from the
 # start: the further arguments and "list" make the call, api acme group

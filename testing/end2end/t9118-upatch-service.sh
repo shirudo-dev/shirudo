@@ -5,29 +5,29 @@
 # t9118 -- a upatch goes from the catalog of the upatch service through
 # two trees the service publishes, as "Run the upatch service" of the
 # backend pages has it. The upatch service and the tree service of
-# tools/backend/enroll-server run on the host, with the keys of a
-# stand-in issuer, the upatch service with the operator key for its
-# tenant, and the node activates config-assign, whose tree subscription
-# names the tree service. Neither service takes a token made for the
-# other. The operator builds a upatch, pushes it and puts it into the
-# catalog with a call of the service's API, from the reference and the
-# digest the push printed; put-shields puts a second one. The service
-# creates a tree without operations and tells the tree service where it
-# is; the node, enrolled into acme from its builder's records, asking
-# with acme's token and bound to a group on that tree, joins it and
-# loads nothing. The upatch added through the service is loaded at the node's
-# next sync, and added again it publishes nothing. A second tree that
-# accepts the first gets the upatch too; moved to it with the tree
-# service, the node leaves the first tree, measured, and loads the
-# upatch from the second, and unloads it once the service deletes it
-# there. The node's evidence then verifies offline, the backend holds
-# each change of the service with who made it and loads the service's
-# tree, a version a tree holds stays in the catalog, a tree appended to
-# by hand takes no further change, and a tree forgotten and created
-# again is the tree it was. Last the setup is taken apart in the order
-# the services allow: the node out of its group, which is then assigned
-# nothing, the group, and the records of both trees, which the registry
-# keeps.
+# tools/backend/enroll-server run on the host, with the keys of a stand-in
+# issuer, the upatch service with the operator key for its tenant, and the
+# node activates config-assign, whose tree subscription names the tree
+# service. The operator calls both services with `shirudo backend`, and
+# curl makes only the calls the command refuses to send. Neither service
+# takes a token made for the other. The operator builds a upatch, pushes
+# it and puts it into the catalog with a call of the service's API, from
+# the reference and the digest the push printed; put-shields puts a second
+# one. The service creates a tree without operations and tells the tree
+# service where it is; the node, enrolled into acme from its builder's
+# records, asking with acme's token and bound to a group on that tree,
+# joins it and loads nothing. The upatch added through the service is
+# loaded at the node's next sync, and added again it publishes nothing. A
+# second tree that accepts the first gets the upatch too; moved to it with
+# the tree service, the node leaves the first tree, measured, and loads
+# the upatch from the second, and unloads it once the service deletes it
+# there. The node's evidence then verifies offline, the backend holds each
+# change of the service with who made it and loads the service's tree, a
+# version a tree holds stays in the catalog, a tree appended to by hand
+# takes no further change, and a tree forgotten and created again is the
+# tree it was. Last the setup is taken apart in the order the services
+# allow: the node out of its group, which is then assigned nothing, the
+# group, and the records of both trees, which the registry keeps.
 #
 # end2end/host.sh runs it on the host before t9119, against a fresh edge node of
 # its own and an empty registry.
@@ -72,6 +72,8 @@ KEYS=$END2END_KEYS
 command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 command -v curl >/dev/null 2>&1 || test_skip_all "no curl"
+[ -x "${SHIRUDO_BACKEND-}" ] ||
+	test_skip_all "no shirudo-backend: SHIRUDO_BACKEND names none"
 [ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
 . ./vm/stack-lib.sh
 . ./end2end/node-lib.sh
@@ -88,14 +90,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A call of the upatch service, and one of the tree service, each
-# under its own token.
-upatch() {
-	service_call "$UPATCH_PORT" upatch "$@"
+# `shirudo backend` at the upatch service, and at the tree service, each
+# under its own token, with the words that follow.
+upatches() {
+	backend_call "$UPATCH_PORT" upatch "$@"
 }
 
 trees() {
-	service_call "$ADMIN" trees "$@"
+	backend_call "$ADMIN" trees "$@"
 }
 
 test_expect_success 'the backend starts empty and the registry holds no tree' '
@@ -133,13 +135,13 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	trees_start && upatch_start &&
 	service_token trees tree-server && service_token upatch upatch-server &&
 	test "$(service_call "$UPATCH_PORT" "" GET /v1/upatches)" = 401 &&
-	test "$(service_call "$UPATCH_PORT" trees GET /v1/upatches)" = 401 &&
-	test "$(service_call "$ADMIN" upatch GET /v1/trees)" = 401 &&
-	test "$(upatch GET /v1/upatches)" = 200 &&
+	test "$(backend_call "$UPATCH_PORT" trees upatch list)" = 401 &&
+	test "$(backend_call "$ADMIN" upatch tree list)" = 401 &&
+	test "$(upatches upatch list)" = 200 &&
 	test "$(reply upatches)" = "[]" &&
-	test "$(service_call "$UPATCH_PORT" "" GET /healthz)" = 200 &&
+	test "$(backend_call "$UPATCH_PORT" "" health)" = 200 &&
 	grep -qx ok "$W/reply" &&
-	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(upatches publication list)" = 200 &&
 	test "$(reply publications)" = "[]"
 '
 
@@ -161,22 +163,24 @@ test_expect_success 'the operator builds a upatch and pushes it to the registry'
 # the digest the push printed, and what the catalog is to say of it.
 test_expect_success 'the upatch goes into the catalog with a call of the API' '
 	read -r reference digest <"$W/pushed" &&
-	record="{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\",\"manifest_digest\":\"$digest\",\"fixes\":[\"EXAMPLE-0101\"],\"selector\":{\"labels\":{\"role\":[\"edge\"]}},\"description\":\"Bounds the extent count\"}" &&
-	test "$(upatch PUT /v1/upatches/xfs-fix "$record")" = 200 &&
+	set -- --reference "$reference" --manifest-digest "$digest" \
+		--fixes EXAMPLE-0101 --description "Bounds the extent count" \
+		--selector "{\"labels\": {\"role\": [\"edge\"]}}" &&
+	test "$(upatches upatch put xfs-fix "$@")" = 200 &&
 	test "$(reply id) $(reply package) $(reply version)" = "xfs-fix xfs-fix 1.0.0" &&
-	test "$(upatch GET /v1/upatches/xfs-fix)" = 200 &&
+	test "$(upatches upatch get xfs-fix)" = 200 &&
 	test "$(reply reference)" = "$reference" &&
 	test "$(reply manifest_digest)" = "$digest" &&
 	test "$(reply fixes)" = "[\"EXAMPLE-0101\"]" &&
 	test "$(reply selector)" = "{\"labels\":{\"role\":[\"edge\"]}}" &&
 	test "$(reply description)" = "Bounds the extent count" &&
-	test "$(upatch GET "/v1/upatches/xfs-fix?version=1.0.0")" = 200 &&
-	test "$(upatch GET "/v1/upatches/xfs-fix?version=1.0.1")" = 404 &&
-	test "$(upatch PUT /v1/upatches/xfs-fix "$record")" = 200 &&
-	test "$(upatch PUT /v1/upatches/xfs-fix \
-		"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"oci://$REGISTRY/other/xfs-fix:1.0.0\",\"manifest_digest\":\"$digest\"}")" = 403 &&
+	test "$(upatches upatch get xfs-fix --version 1.0.0)" = 200 &&
+	test "$(upatches upatch get xfs-fix --version 1.0.1)" = 404 &&
+	test "$(upatches upatch put xfs-fix "$@")" = 200 &&
+	test "$(upatches upatch put xfs-fix --manifest-digest "$digest" \
+		--reference "oci://$REGISTRY/other/xfs-fix:1.0.0")" = 403 &&
 	grep -qx "outside the tenant'"'"'s namespace" "$W/reply" &&
-	test "$(upatch PUT /v1/upatches/xfs-fix \
+	test "$(service_call "$UPATCH_PORT" upatch PUT /v1/upatches/xfs-fix \
 		"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\"}")" = 400
 '
 
@@ -190,9 +194,9 @@ test_expect_success 'put-shields puts a second upatch into the catalog' '
 		{ cat "$W/put.err" >&2; false; } &&
 	grep -qx "put-shields: put net-guard in the catalog of https://127.0.0.1:$UPATCH_PORT" \
 		"$W/put.err" &&
-	test "$(upatch GET /v1/upatches/net-guard)" = 200 &&
+	test "$(upatches upatch get net-guard)" = 200 &&
 	test "$(reply reference)" = "$NAMESPACE/net-guard:1.0.0" &&
-	test "$(upatch GET /v1/upatches)" = 200 &&
+	test "$(upatches upatch list)" = 200 &&
 	python3 -c "
 import json, sys
 upatches = [(u[\"id\"], u[\"version\"]) for u in json.load(open(sys.argv[1]))[\"upatches\"]]
@@ -200,13 +204,12 @@ assert upatches == [(\"net-guard\", \"1.0.0\"), (\"xfs-fix\", \"1.0.0\")], upatc
 '
 
 test_expect_success 'the service creates a tree without operations and records where it is' '
-	test "$(upatch PUT /v1/publications/qa-observe \
-		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(upatches publication put qa-observe)" = 200 &&
 	test "$(reply endpoint)" = "$OBSERVE" &&
 	test "$(reply generation) $(reply head_seq) $(reply upatches)" = "1 0 []" &&
 	held "$OBSERVE" >"$W/observe-1" &&
 	test "$(reply manifest_digest)" = "$(cat "$W/observe-1")" &&
-	test "$(trees GET /v1/trees/qa-observe)" = 200 &&
+	test "$(trees tree get qa-observe)" = 200 &&
 	test "$(reply endpoint) $(reply reference)" = "$OBSERVE stable"
 '
 
@@ -215,10 +218,8 @@ test_expect_success 'bound to a group on the empty tree, the node joins it and l
 		"$(cat "$FIXTURES/tenant-token.sha256")" |
 		"$BACKEND/jobs/tenants-put" - >&2 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
-	test "$(trees PUT /v1/groups/qa \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"qa-observe\"}")" = 200 &&
-	test "$(trees PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"qa\"}")" = 200 &&
+	test "$(trees group put qa --tree qa-observe)" = 200 &&
+	test "$(trees node put "$AK" --group qa)" = 200 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = qa-observe &&
 	test "$(state_field generation) $(state_field last_seq)" = "1 0" &&
@@ -227,8 +228,7 @@ test_expect_success 'bound to a group on the empty tree, the node joins it and l
 '
 
 test_expect_success 'the upatch the service adds is loaded at the next sync' '
-	test "$(upatch PUT /v1/publications/qa-observe/upatches/xfs-fix \
-		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 200 &&
+	test "$(upatches publication add qa-observe xfs-fix)" = 200 &&
 	test "$(reply op) $(reply seq) $(reply generation) $(reply version)" = \
 		"add 1 2 1.0.0" &&
 	held "$OBSERVE" >"$W/observe-2" &&
@@ -241,25 +241,20 @@ test_expect_success 'the upatch the service adds is loaded at the next sync' '
 '
 
 test_expect_success 'the upatch added again, and the tree created again, publish nothing' '
-	test "$(upatch PUT /v1/publications/qa-observe/upatches/xfs-fix \
-		"{\"schema\":\"shirudo.upatch.append/1\",\"version\":\"1.0.0\"}")" = 200 &&
+	test "$(upatches publication add qa-observe xfs-fix --version 1.0.0)" = 200 &&
 	test "$(reply op) $(reply seq) $(reply generation)" = "add 1 2" &&
-	test "$(upatch PUT /v1/publications/qa-observe \
-		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(upatches publication put qa-observe)" = 200 &&
 	test "$(reply generation) $(reply head_seq)" = "2 1" &&
 	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
-	test "$(upatch PUT /v1/publications/qa-observe \
-		"{\"schema\":\"shirudo.upatch.publication/1\",\"accepts\":[\"qa-enforce\"]}")" = 409
+	test "$(upatches publication put qa-observe --accept-from qa-enforce)" = 409
 '
 
 test_expect_success 'a second tree accepts the first and carries the upatch' '
-	test "$(upatch PUT /v1/publications/qa-enforce \
-		"{\"schema\":\"shirudo.upatch.publication/1\",\"accepts\":[\"qa-observe\"]}")" = 200 &&
+	test "$(upatches publication put qa-enforce --accept-from qa-observe)" = 200 &&
 	test "$(reply endpoint) $(reply accepts)" = "$ENFORCE [\"qa-observe\"]" &&
-	test "$(upatch PUT /v1/publications/qa-enforce/upatches/xfs-fix \
-		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 200 &&
+	test "$(upatches publication add qa-enforce xfs-fix)" = 200 &&
 	test "$(reply seq) $(reply generation)" = "1 2" &&
-	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(upatches publication list)" = 200 &&
 	python3 -c "
 import json, sys
 trees = [t[\"tree_id\"] for t in json.load(open(sys.argv[1]))[\"publications\"]]
@@ -267,8 +262,7 @@ assert trees == [\"qa-enforce\", \"qa-observe\"], trees" "$W/reply"
 '
 
 test_expect_success 'moved to the second tree, the node leaves the first and loads from the second' '
-	test "$(trees PUT /v1/groups/qa \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"qa-enforce\"}")" = 200 &&
+	test "$(trees group put qa --tree qa-enforce)" = 200 &&
 	on edge "wc -l </var/lib/shirudo/eventlog" >"$W/before" &&
 	sync_ok &&
 	test "$(state_field tree_id)" = qa-enforce &&
@@ -288,15 +282,15 @@ print(\" \".join(kinds))" >"$W/kinds" &&
 '
 
 test_expect_success 'the upatch the service deletes is unloaded at the next sync' '
-	test "$(upatch DELETE /v1/publications/qa-enforce/upatches/xfs-fix)" = 200 &&
+	test "$(upatches publication remove qa-enforce xfs-fix)" = 200 &&
 	test "$(reply op) $(reply seq) $(reply generation) $(reply version)" = \
 		"delete 2 3 1.0.0" &&
-	test "$(upatch DELETE /v1/publications/qa-enforce/upatches/xfs-fix)" = 404 &&
+	test "$(upatches publication remove qa-enforce xfs-fix)" = 404 &&
 	sync_ok &&
 	test "$(state_field last_seq)" = 2 &&
 	test -z "$(loaded)" &&
 	on edge "test ! -e $PIN" &&
-	test "$(upatch GET /v1/publications/qa-enforce)" = 200 &&
+	test "$(upatches publication get qa-enforce)" = 200 &&
 	test "$(reply generation) $(reply head_seq) $(reply upatches)" = "3 2 []"
 '
 
@@ -328,9 +322,9 @@ test_expect_success 'the backend holds each change with who made it, and loads t
 '
 
 test_expect_success 'a version a tree holds stays in the catalog' '
-	test "$(upatch DELETE "/v1/upatches/xfs-fix?version=1.0.0")" = 409 &&
+	test "$(upatches upatch delete xfs-fix --version 1.0.0)" = 409 &&
 	grep -qx "in a tree" "$W/reply" &&
-	test "$(upatch GET /v1/upatches/xfs-fix)" = 200
+	test "$(upatches upatch get xfs-fix)" = 200
 '
 
 test_expect_success 'a tree appended to by hand takes no further change' '
@@ -340,31 +334,29 @@ test_expect_success 'a tree appended to by hand takes no further change' '
 		"$ENFORCE" --keys-dir "$KEYS" --tree-id qa-enforce >&2 &&
 	held "$ENFORCE" >"$W/enforce-4" &&
 	! cmp -s "$W/enforce-3" "$W/enforce-4" &&
-	test "$(upatch PUT /v1/publications/qa-enforce/upatches/xfs-fix \
-		"{\"schema\":\"shirudo.upatch.append/1\"}")" = 409 &&
+	test "$(upatches publication add qa-enforce xfs-fix)" = 409 &&
 	grep -qx "the tree was changed outside the service" "$W/reply" &&
 	test "$(held "$ENFORCE")" = "$(cat "$W/enforce-4")" &&
-	test "$(upatch GET /v1/publications/qa-enforce)" = 200 &&
+	test "$(upatches publication get qa-enforce)" = 200 &&
 	test "$(reply manifest_digest)" = "$(cat "$W/enforce-3")"
 '
 
 test_expect_success 'a tree forgotten and created again is the tree it was' '
-	test "$(upatch DELETE /v1/publications/qa-enforce)" = 409 &&
+	test "$(upatches publication delete qa-enforce)" = 409 &&
 	grep -qx "in use" "$W/reply" &&
-	test "$(upatch DELETE /v1/publications/qa-observe)" = 200 &&
-	test "$(trees GET /v1/trees/qa-observe)" = 404 &&
-	test "$(upatch GET /v1/publications/qa-observe)" = 404 &&
-	test "$(upatch PUT /v1/publications/qa-observe \
-		"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 &&
+	test "$(upatches publication delete qa-observe)" = 200 &&
+	test "$(trees tree get qa-observe)" = 404 &&
+	test "$(upatches publication get qa-observe)" = 404 &&
+	test "$(upatches publication put qa-observe)" = 200 &&
 	test "$(reply generation) $(reply head_seq)" = "2 1" &&
 	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
-	test "$(trees GET /v1/trees/qa-observe)" = 200
+	test "$(trees tree get qa-observe)" = 200
 '
 
 test_expect_success 'a group with a node in it stays, and the node taken out of it is assigned nothing' '
-	test "$(trees DELETE /v1/groups/qa)" = 409 &&
-	test "$(trees DELETE "/v1/nodes/$AK")" = 200 &&
-	test "$(trees GET "/v1/nodes/$AK")" = 404 &&
+	test "$(trees group delete qa)" = 409 &&
+	test "$(trees node delete "$AK")" = 200 &&
+	test "$(trees node get "$AK")" = 404 &&
 	sync_ok &&
 	grep -q "the tree service assigns this node no tree" "$W/sync.log" &&
 	test "$(state_field tree_id)" = qa-enforce &&
@@ -373,20 +365,20 @@ test_expect_success 'a group with a node in it stays, and the node taken out of 
 '
 
 test_expect_success 'the group goes once no node is in it' '
-	test "$(trees DELETE /v1/groups/qa)" = 200 &&
-	test "$(trees GET /v1/groups/qa)" = 404 &&
-	test "$(trees GET /v1/groups)" = 200 &&
+	test "$(trees group delete qa)" = 200 &&
+	test "$(trees group get qa)" = 404 &&
+	test "$(trees group list)" = 200 &&
 	test "$(reply groups)" = "[]"
 '
 
 test_expect_success 'with no group on them, the trees are forgotten and the registry keeps them' '
-	test "$(upatch DELETE /v1/publications/qa-enforce)" = 200 &&
+	test "$(upatches publication delete qa-enforce)" = 200 &&
 	test "$(reply tree_id) $(reply endpoint)" = "qa-enforce $ENFORCE" &&
-	test "$(upatch DELETE /v1/publications/qa-observe)" = 200 &&
-	test "$(upatch DELETE /v1/publications/qa-observe)" = 404 &&
-	test "$(upatch GET /v1/publications)" = 200 &&
+	test "$(upatches publication delete qa-observe)" = 200 &&
+	test "$(upatches publication delete qa-observe)" = 404 &&
+	test "$(upatches publication list)" = 200 &&
 	test "$(reply publications)" = "[]" &&
-	test "$(trees GET /v1/trees)" = 200 &&
+	test "$(trees tree list)" = 200 &&
 	test "$(reply trees)" = "[]" &&
 	test "$(held "$ENFORCE")" = "$(cat "$W/enforce-4")" &&
 	test "$(held "$OBSERVE")" = "$(cat "$W/observe-2")" &&
@@ -401,48 +393,48 @@ test_expect_success 'with no group on them, the trees are forgotten and the regi
 # The policies cut a list at 8 entries. 15 names for the one package come
 # beside what the catalog holds.
 test_expect_success 'a catalog longer than one answer comes in several, and each upatch is read and deleted' '
-	list_pages upatches /v1/upatches upatch >/dev/null &&
+	backend_pages upatches "" upatches upatch >/dev/null &&
 	cp "$W/list" "$W/catalog" &&
 	had=$(wc -l <"$W/catalog") &&
 	test "$had" -ge 2 && test "$had" -le 8 &&
 	read -r reference digest <"$W/pushed" &&
 	seq -f "list-%02g" 0 14 >"$W/names" &&
 	while read -r name; do
-		test "$(upatch PUT "/v1/upatches/$name" \
-			"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\",\"manifest_digest\":\"$digest\"}")" = 200 ||
+		test "$(upatches upatch put "$name" --reference "$reference" \
+			--manifest-digest "$digest")" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages upatches /v1/upatches upatch)" = "8 8 $((had - 1)) " &&
-	test "$(upatch GET "/v1/upatches?limit=3")" = 200 &&
+	test "$(backend_pages upatches "" upatches upatch)" = "8 8 $((had - 1)) " &&
+	test "$(upatches upatch list --limit 3)" = 200 &&
 	test "$(reply_keys upatches id)" = "$(sed -n 1,3p "$W/list" |
 		python3 -c "
 import json, sys
 print(*(json.loads(line)[\"id\"] for line in sys.stdin))")" &&
 	next=$(reply next) &&
-	test "$(upatch GET "/v1/upatches?after=$next&limit=500")" = 200 &&
+	test "$(upatches upatch list --after "$next" --limit 500)" = 200 &&
 	test "$(reply_keys upatches id | wc -w)" = 8 &&
-	test "$(upatch GET "/v1/upatches?limit=0")" = 400 &&
+	test "$(service_call "$UPATCH_PORT" upatch GET "/v1/upatches?limit=0")" = 400 &&
 	{ cat "$W/names"; list_keys "$W/catalog" id; } | sort >"$W/expect" &&
 	list_keys "$W/list" id >"$W/got" &&
 	cmp "$W/expect" "$W/got" &&
 	i=0 &&
 	while read -r name; do
-		test "$(upatch GET "/v1/upatches/$name")" = 200 &&
+		test "$(upatches upatch get "$name")" = 200 &&
 		grep -qF "\"id\":\"$name\"" "$W/reply" &&
 		grep -qF "\"manifest_digest\":\"$digest\"" "$W/reply" &&
-		test "$(upatch GET "/v1/upatches/$name?version=1.0.0")" = 200 &&
-		test "$(upatch GET "/v1/upatches/$name?version=1.0.1")" = 404 &&
+		test "$(upatches upatch get "$name" --version 1.0.0)" = 200 &&
+		test "$(upatches upatch get "$name" --version 1.0.1)" = 404 &&
 		if [ $((i % 2)) = 0 ]; then
-			test "$(upatch DELETE "/v1/upatches/$name")" = 200
+			test "$(upatches upatch delete "$name")" = 200
 		else
-			test "$(upatch DELETE "/v1/upatches/$name?version=1.0.0")" = 200
+			test "$(upatches upatch delete "$name" --version 1.0.0)" = 200
 		fi &&
 		grep -qF "\"id\":\"$name\"" "$W/reply" &&
-		test "$(upatch GET "/v1/upatches/$name")" = 404 &&
-		test "$(upatch DELETE "/v1/upatches/$name")" = 404 || exit 1
+		test "$(upatches upatch get "$name")" = 404 &&
+		test "$(upatches upatch delete "$name")" = 404 || exit 1
 		i=$((i + 1))
 	done <"$W/names" &&
-	test "$(list_pages upatches /v1/upatches upatch)" = "$had " &&
+	test "$(backend_pages upatches "" upatches upatch)" = "$had " &&
 	cmp "$W/catalog" "$W/list"
 '
 
@@ -450,34 +442,33 @@ print(*(json.loads(line)[\"id\"] for line in sys.stdin))")" &&
 test_expect_success 'a list of 17 trees comes in three answers from both services, and each is read and forgotten' '
 	seq -f "list-%02g" 0 16 >"$W/names" &&
 	while read -r name; do
-		test "$(upatch PUT "/v1/publications/$name" \
-			"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 ||
+		test "$(upatches publication put "$name")" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages publications /v1/publications upatch)" = "8 8 1 " &&
+	test "$(backend_pages publications "" upatches publication)" = "8 8 1 " &&
 	list_keys "$W/list" tree_id >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" endpoint | sed -n 9p)" = \
 		"oci://$REGISTRY/upatches/trees/list-08" &&
-	test "$(upatch GET "/v1/publications?limit=3")" = 200 &&
+	test "$(upatches publication list --limit 3)" = 200 &&
 	test "$(reply_keys publications tree_id) $(reply next)" = \
 		"list-00 list-01 list-02 list-02" &&
-	test "$(upatch GET "/v1/publications?after=list-02&limit=500")" = 200 &&
+	test "$(upatches publication list --after list-02 --limit 500)" = 200 &&
 	test "$(reply_keys publications tree_id | wc -w) $(reply next)" = \
 		"8 list-10" &&
-	test "$(upatch GET "/v1/publications?limit=0")" = 400 &&
-	test "$(list_pages trees /v1/trees trees)" = "8 8 1 " &&
+	test "$(service_call "$UPATCH_PORT" upatch GET "/v1/publications?limit=0")" = 400 &&
+	test "$(backend_pages trees "" trees tree)" = "8 8 1 " &&
 	list_keys "$W/list" tree_id >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(manifest_status upatches/trees/list-16/manifests/stable)" = 200 &&
 	while read -r name; do
-		test "$(upatch GET "/v1/publications/$name")" = 200 &&
+		test "$(upatches publication get "$name")" = 200 &&
 		grep -qF "\"tree_id\":\"$name\"" "$W/reply" &&
-		test "$(upatch DELETE "/v1/publications/$name")" = 200 &&
-		test "$(upatch GET "/v1/publications/$name")" = 404 || exit 1
+		test "$(upatches publication delete "$name")" = 200 &&
+		test "$(upatches publication get "$name")" = 404 || exit 1
 	done <"$W/names" &&
-	test "$(list_pages publications /v1/publications upatch)" = "0 " &&
-	test "$(list_pages trees /v1/trees trees)" = "0 "
+	test "$(backend_pages publications "" upatches publication)" = "0 " &&
+	test "$(backend_pages trees "" trees tree)" = "0 "
 '
 
 test_expect_success 'neither service logged a token, and no command of the service failed' '
