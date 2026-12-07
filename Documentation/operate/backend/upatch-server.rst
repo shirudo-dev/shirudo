@@ -19,7 +19,9 @@ things with them, through an API that takes a token for every call:
 - It publishes trees. It creates a tree, and adds a upatch of the
   catalog to a tree or deletes one from it, by running ``shirudo bpm
   tree create`` and ``shirudo bpm tree append`` with a signing key it
-  holds. It tells the tree service where each tree is
+  holds. It also publishes merged trees, which take their operations
+  from other trees of the tenant, by running ``shirudo bpm tree merge``
+  after each change to one of those. It tells the tree service where each tree is
   (:doc:`tree-server`), so that you go on to bind groups and nodes
   there.
 
@@ -405,6 +407,53 @@ To take the upatch out again:
 last and the upatches the tree holds, from its own records, and ``GET
 /v1/publications`` lists the tenant's trees.
 
+Give a group the upatches of several trees
+------------------------------------------
+
+A node follows one tree. To give a group what two trees carry, create a
+merged tree that takes its operations from both
+(:doc:`/reference/formats/upatch-tree`), and bind the group to it:
+
+.. code-block:: console
+
+   $ curl ... -X PUT \
+       -d '{"schema":"shirudo.upatch.publication/1","merge_from":["fleet-base","fleet-net"]}' \
+       https://127.0.0.1:8446/v1/publications/fleet-all
+   {"schema":"shirudo.upatch.publication/1","tree_id":"fleet-all","endpoint":"oci://registry.example.com/acme/trees/fleet-all","reference":"stable","accepts":[],"merge_from":["fleet-base","fleet-net"],"generation":2,"head_seq":3,"manifest_digest":"sha256:77a0..."}
+
+Each source is a tree the service publishes for your tenant, named as
+you created it; any other name gets status 404. The call copies what
+the sources hold by then, and from then on every upatch you add to a
+source or delete from one is copied into ``fleet-all`` right after it,
+and into the trees that merge ``fleet-all`` in turn. The reply to the
+change to the source does not wait on how the copy went. You add
+nothing to a merged tree itself: a ``PUT`` or a ``DELETE`` of a upatch
+in it gets status 409.
+
+One source holds an upatch name at a time. When ``fleet-net`` adds an
+upatch that ``fleet-base`` holds, the add is published in ``fleet-net``
+and the merge fails, with nothing published in ``fleet-all``:
+
+.. code-block:: console
+
+   $ curl ... https://127.0.0.1:8446/v1/publications/fleet-all
+   {"schema":"shirudo.upatch.publication/1","tree_id":"fleet-all",...,"merge_from":["fleet-base","fleet-net"],"merge_failed":true,"generation":2,"head_seq":3,"manifest_digest":"sha256:77a0..."}
+
+The log has what ``shirudo bpm tree merge`` said, and
+``shirudo.upatch_changes`` a ``tree.merge.failed`` row. Delete the
+upatch from the tree that holds it: the merge that follows copies the
+delete and then the other tree's add. After a merge that failed for
+another reason, such as a registry that could not be reached, put the
+merged tree again with the same body, which runs the merge again.
+While a source is ahead of the merged tree for longer than
+``stuck_seconds``, check 8 fails for the tree's nodes
+(:doc:`status`): load the sources and the merged tree with
+``tree-ingest`` for that check to have something to read.
+
+What a merged tree merges is set when it is created, as what it
+accepts is. A source cannot be forgotten while a merged tree the
+service publishes names it.
+
 Move a group to another tree
 ----------------------------
 
@@ -468,6 +517,14 @@ it from what the reference holds:
   kind on its upatch. The service records the change as published and
   goes on.
 - Anything else is a tree changed outside the service, as above.
+
+A merge is written the same way, as ``tree.merge`` and then
+``tree.merge.done`` or ``tree.merge.failed``, and one whose end the
+service did not see is settled before the tree's next merge: from the
+publication the tree had, as failed, or from a later generation of the
+merged tree right after it, as done. A merged tree changed outside the
+service gets no further merge from it, and the log says so at each
+change to a source.
 
 A change ``shirudo`` refuses, because the registry lacks the package,
 the package's manifest is not the one the catalog names or the package

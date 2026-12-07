@@ -5,29 +5,38 @@
 # test/stub-shirudo.sh -- stand in for `shirudo bpm tree show` in the
 # tests of jobs/tree-ingest, for `shirudo attest challenge` and
 # `shirudo attest verify` in the tests of the enrollment service, and
-# for `shirudo bpm tree create`, `append` and `show` in those of the
-# upatch service.
+# for `shirudo bpm tree create`, `append`, `merge` and `show` in those
+# of the upatch service.
 #
 # For bpm tree show it fetches and verifies nothing: it names its
 # arguments on standard error, prints the file STUB_SHOW_OUTPUT names
 # and exits with STUB_SHOW_STATUS, 0 by default.
 #
-# With STUB_REGISTRY set, the three bpm tree commands publish to that
+# With STUB_REGISTRY set, the four bpm tree commands publish to that
 # directory and read from it, with the options the upatch service
 # passes, each value after `=`. They sign and verify nothing. A
 # publication is a directory of its endpoint's name that holds the
-# tree's ID, generation, accepted trees and operations, the digest of
-# those for a manifest digest, and the certificate of the keys
-# directory it was made with, which stands for its signature.
+# tree's ID, generation, accepted trees, operations and, for a merged
+# tree, its sources with their cursors, the digest of those for a
+# manifest digest, and the certificate of the keys directory it was
+# made with, which stands for its signature.
 #
 #   bpm tree create <endpoint> --tree-id=<id> --keys-dir=<dir>
-#       [--accept-from=<id>]...
+#       [--accept-from=<id>]... [--merge-from=<endpoint>#<id>]...
 #   bpm tree append <reference> --package-digest=<digest> <endpoint>
 #       --tree-id=<id> --entry=<id> --parent-digest=<digest>
 #       --keys-dir=<dir> [--op=delete]
+#   bpm tree merge <endpoint> --tree-id=<id> --parent-digest=<digest>
+#       --keys-dir=<dir>
 #   bpm tree show <endpoint> --cert=<cert.der>
 #
-# create refuses an endpoint that holds a publication. append refuses
+# create refuses an endpoint that holds a publication, and a source
+# that holds none, another tree or a publication made with another
+# certificate. merge refuses what append refuses of the endpoint, a
+# tree without sources, a source made with another certificate, and an
+# operation on an upatch another source added and has not deleted,
+# with nothing published; with nothing to copy it prints nothing and
+# exits with status 0. append refuses
 # one that holds none, another tree, a publication made with another
 # certificate or another manifest digest than --parent-digest names, a
 # package that is not a line of <STUB_REGISTRY>/packages, each
@@ -40,12 +49,12 @@
 #
 #   STUB_TREE_LOG    a file that gets one line per run: the subcommand
 #                    and its arguments.
-#   STUB_TREE_FAIL   `create`, `append` or `show`: that subcommand does
-#                    nothing and exits with status 1.
+#   STUB_TREE_FAIL   `create`, `append`, `merge` or `show`: that
+#                    subcommand does nothing and exits with status 1.
 #   STUB_TREE_SPARE  how many runs of the subcommand STUB_TREE_FAIL
 #                    names pass before it fails, counted in the file
 #                    <STUB_REGISTRY>/spared. Default: 0.
-#   STUB_TREE_AFTER  `create` or `append`: that subcommand publishes,
+#   STUB_TREE_AFTER  `create`, `append` or `merge`: that subcommand publishes,
 #                    prints nothing and exits with status 1, as a
 #                    command that is killed after its push.
 #   STUB_TREE_SLEEP  sleep this many seconds first.
@@ -225,7 +234,7 @@ tree_dir()
 tree_digest()
 {
 	printf 'sha256:%s' "$(cat "$1/tree_id" "$1/generation" "$1/parent" \
-		"$1/accepts" "$1/ops" | sha256sum | cut -d ' ' -f 1)"
+		"$1/accepts" "$1/ops" "$1/sources" | sha256sum | cut -d ' ' -f 1)"
 }
 
 # tree_refuse <text>: say why and exit as shirudo does.
@@ -268,6 +277,7 @@ tree_run()
 	package=
 	op=add
 	accepts=
+	sources=
 	for arg; do
 		case "$arg" in
 		--tree-id=*) tree_id=${arg#*=} ;;
@@ -277,6 +287,7 @@ tree_run()
 		--parent-digest=*) parent=${arg#*=} ;;
 		--package-digest=*) package=${arg#*=} ;;
 		--accept-from=*) accepts="$accepts ${arg#*=}" ;;
+		--merge-from=*) sources="$sources ${arg#*=}" ;;
 		--op=add | --op=delete) op=${arg#*=} ;;
 		-*) exit 2 ;;
 		*)
@@ -296,7 +307,21 @@ tree_run()
 			tree_refuse "bpm tree create: $place already holds tree $(cat "$dir/tree_id")"
 		[ -s "$keys/signing_key.pem" ] ||
 			tree_refuse "bpm tree create: cannot read $keys/signing_key.pem"
+		for source in $sources; do
+			from=$(tree_dir "${source%#*}")
+			at=${source%#*}
+			at=${at#oci://*/}:stable
+			[ -d "$from" ] && cmp -s "$keys/cert.der" "$from/signer" ||
+				tree_refuse "bpm tree create: cannot read tree ${source##*#} at $at with the certificate of tree $tree_id"
+			[ "$(cat "$from/tree_id")" = "${source##*#}" ] ||
+				tree_refuse "bpm tree create: $at holds tree $(cat "$from/tree_id"), not ${source##*#}"
+		done
 		mkdir -p "$dir"
+		: >"$dir/sources"
+		: >"$dir/owners"
+		for source in $sources; do
+			printf '%s %s 0\n' "${source%#*}" "${source##*#}" >>"$dir/sources"
+		done
 		cp "$keys/cert.der" "$dir/signer"
 		printf '%s\n' "$tree_id" >"$dir/tree_id"
 		echo 1 >"$dir/generation"
@@ -328,6 +353,56 @@ tree_run()
 		echo "$(($(cat "$dir/generation") + 1))" >"$dir/generation"
 		cp "$dir/digest" "$dir/parent"
 		tree_published append "$dir" "$endpoint" ;;
+	merge)
+		[ -n "$tree_id" ] && [ -n "$keys" ] && [ -n "$parent" ] &&
+			[ -z "$reference" ] || exit 2
+		[ -d "$dir" ] ||
+			tree_refuse "bpm tree merge: $place holds no publication, not $parent"
+		cmp -s "$keys/cert.der" "$dir/signer" ||
+			tree_refuse "bpm tree merge: cannot read the publication at $place: Key was rejected by service"
+		[ "$(cat "$dir/tree_id")" = "$tree_id" ] ||
+			tree_refuse "bpm tree merge: $place holds tree $(cat "$dir/tree_id"), not $tree_id"
+		[ -s "$dir/sources" ] ||
+			tree_refuse "bpm tree merge: tree $tree_id merges no tree"
+		[ "$(cat "$dir/digest")" = "$parent" ] ||
+			tree_refuse "bpm tree merge: $place holds publication $(cat "$dir/digest"), not $parent; refusing to extend another generation"
+		# Nothing of the publication changes before every copy passed.
+		work=$dir/merge.$$
+		rm -rf "$work"
+		mkdir "$work"
+		cp "$dir/ops" "$dir/owners" "$work"
+		: >"$work/sources"
+		copied=0
+		while read -r from source cursor; do
+			cmp -s "$keys/cert.der" "$(tree_dir "$from")/signer" || {
+				rm -rf "$work"
+				tree_refuse "bpm tree merge: cannot read tree $source with the certificate of tree $tree_id"
+			}
+			while read -r at kind name; do
+				[ "$at" -gt "$cursor" ] || continue
+				holder=$(awk -v n="$name" '$1 == n { print $2 }' "$work/owners")
+				if [ -n "$holder" ] && [ "$holder" != "$source" ]; then
+					rm -rf "$work"
+					tree_refuse "bpm tree merge: tree $source publishes $kind of $name at seq $at, and tree $holder holds $name live; one source holds an upatch name at a time"
+				fi
+				awk -v n="$name" '$1 != n' "$work/owners" >"$work/owners.next"
+				mv "$work/owners.next" "$work/owners"
+				[ "$kind" = delete ] || printf '%s %s\n' "$name" "$source" >>"$work/owners"
+				printf '%d %s %s\n' "$(($(wc -l <"$work/ops") + 1))" "$kind" "$name" >>"$work/ops"
+				cursor=$at
+				copied=1
+			done <"$(tree_dir "$from")/ops"
+			printf '%s %s %s\n' "$from" "$source" "$cursor" >>"$work/sources"
+		done <"$dir/sources"
+		if [ "$copied" -eq 0 ]; then
+			rm -rf "$work"
+			return 0
+		fi
+		mv "$work/ops" "$work/owners" "$work/sources" "$dir"
+		rm -rf "$work"
+		echo "$(($(cat "$dir/generation") + 1))" >"$dir/generation"
+		cp "$dir/digest" "$dir/parent"
+		tree_published merge "$dir" "$endpoint" ;;
 	show)
 		[ -n "$cert" ] && [ -z "$reference" ] || exit 2
 		[ -d "$dir" ] || tree_refuse 'bpm tree show: No such file or directory'
@@ -339,6 +414,10 @@ tree_run()
 			printf ',"parent_manifest_digest":"%s"' "$(cat "$dir/parent")"
 		[ ! -s "$dir/accepts" ] ||
 			printf ',"accepts":[%s]' "$(sed 's/.*/"&"/' "$dir/accepts" | paste -s -d , -)"
+		[ ! -s "$dir/sources" ] ||
+			printf ',"merge":{"sources":[%s]}' "$(awk '{
+				printf "%s{\"tree_id\":\"%s\",\"endpoint\":\"%s\",\"seq\":%d}", sep, $2, $1, $3
+				sep = "," }' "$dir/sources")"
 		printf ',"base":{"seq":0},"operations":['
 		sep=
 		while read -r seq op id; do

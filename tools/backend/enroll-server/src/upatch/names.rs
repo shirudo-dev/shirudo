@@ -28,6 +28,8 @@ pub const NAMESPACE_MAX: usize = 255;
 pub const PUBLICATION_ID_MAX: usize = 63;
 /// TREE_MAX_ACCEPTS of util/bpm_tree.h.
 pub const ACCEPTS_MAX: usize = 16;
+/// TREE_MERGE_MAX_SOURCES of tools/shirudo-build/tree-merge.h.
+pub const MERGE_MAX: usize = 16;
 /// The tag the service publishes every tree at, which is the one bpm
 /// tree create and bpm tree append write without --reference.
 pub const TREE_REFERENCE: &str = "stable";

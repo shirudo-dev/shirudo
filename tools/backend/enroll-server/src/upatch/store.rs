@@ -94,6 +94,14 @@ pub const TREE_UPATCHES: &str = "SELECT upatch, argMax(action, at) AS last_actio
      GROUP BY upatch HAVING last_action = 'upatch.add.done' \
      ORDER BY upatch LIMIT {limit:UInt32} FORMAT JSONEachRow";
 
+/// The trees of the tenant the service created to merge this one, by
+/// the row each was created with.
+pub const MERGED_FROM: &str = "SELECT tree_id FROM (SELECT tree_id, \
+     argMax(value, at) AS last_value FROM shirudo.upatch_changes \
+     WHERE tenant = {tenant:String} AND action = 'tree.create.done' GROUP BY tree_id) \
+     WHERE has(JSONExtract(last_value, 'merge_from', 'Array(String)'), {source:String}) \
+     ORDER BY tree_id LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
 /// A tree of the tenant that holds this version of a upatch, if any.
 pub const IN_A_TREE: &str = "SELECT tree_id FROM (SELECT tree_id, \
      argMax(action, at) AS last_action, argMax(value, at) AS last_value \
@@ -102,6 +110,9 @@ pub const IN_A_TREE: &str = "SELECT tree_id FROM (SELECT tree_id, \
      WHERE last_action = 'upatch.add.done' \
      AND JSONExtractString(last_value, 'version') = {version:String} \
      LIMIT 1 FORMAT JSONEachRow";
+
+/// How many trees that merge one tree a change to it reaches.
+pub const MERGED_MAX: usize = 64;
 
 /// Why a change was not made.
 #[derive(Debug)]
@@ -173,6 +184,24 @@ pub struct Creation {
     pub endpoint: String,
     /// The trees the publication accepts nodes from, in byte order.
     pub accepts: Vec<String>,
+    /// The trees of the tenant a merged tree takes its operations
+    /// from, in byte order. Empty, and absent from the row, for a tree
+    /// that merges none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<Published>,
+}
+
+/// The value of a `tree.merge` row, and with `published` of the row
+/// that follows it: the publication of the merged tree the merge
+/// extends. A merge that found nothing new is done with that
+/// publication.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Merge {
+    /// The manifest digest of the publication the merge extends.
+    pub parent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<Published>,
 }
@@ -200,6 +229,7 @@ pub enum Open {
     Create(Creation),
     Add(String, Entry),
     Delete(String, Entry),
+    Merge(Merge),
 }
 
 /// What the service knows of a tree.
@@ -210,9 +240,19 @@ pub struct TreeState {
     /// The publication the service made last.
     pub head: Option<Published>,
     pub open: Option<Open>,
+    /// The newest row about the tree is a merge that failed: its
+    /// sources hold operations it has no copy of.
+    pub merge_failed: bool,
     /// The upatches the tree holds, in the order of their ids, each
-    /// with the operation that added it.
+    /// with the operation that added it. Empty for a merged tree, whose
+    /// operations the service did not make.
     pub upatches: Vec<(String, Entry)>,
+}
+
+/// A tree that merges another, as MERGED_FROM names it.
+#[derive(Deserialize)]
+struct MergedRow {
+    tree_id: String,
 }
 
 #[derive(Deserialize)]
@@ -251,8 +291,21 @@ impl Creation {
         let ok = is_endpoint(&creation.endpoint)
             && creation.accepts.len() <= names::ACCEPTS_MAX
             && creation.accepts.iter().all(|tree| is_tree_id(tree))
+            && creation.merge_from.len() <= names::MERGE_MAX
+            && creation
+                .merge_from
+                .iter()
+                .all(|tree| names::is_publication_id(tree))
             && ended(done, &creation.published);
         ok.then_some(creation)
+    }
+}
+
+impl Merge {
+    fn read(value: &str, done: bool) -> Option<Merge> {
+        let merge: Merge = strict::from_slice(value.as_bytes()).ok()?;
+        let ok = names::is_digest(&merge.parent) && ended(done, &merge.published);
+        ok.then_some(merge)
     }
 }
 
@@ -372,6 +425,39 @@ impl Store {
             .await
     }
 
+    /// Appends a row about a merge into a merged tree: `tree.merge`
+    /// before the service signs, and the same with `.done` or `.failed`.
+    pub async fn log_merge(
+        &self,
+        caller: &Caller,
+        action: &str,
+        tree_id: &str,
+        merge: &Merge,
+    ) -> Result<(), ChError> {
+        self.log(caller, action, tree_id, "", &json_of(merge)?)
+            .await
+    }
+
+    /// The trees of a tenant the service created to merge `source`, in
+    /// the order of their names. A tenant's rows name its own trees
+    /// only, so no tree of another tenant is among them.
+    pub async fn merged_from(&self, tenant: &str, source: &str) -> Result<Vec<String>, ChError> {
+        let limit = MERGED_MAX.to_string();
+        let params = [("tenant", tenant), ("source", source), ("limit", &limit)];
+        let text = self
+            .clickhouse
+            .post(MERGED_FROM, &params, Vec::new())
+            .await?;
+        parse_rows::<MergedRow>("upatch_changes", &text)?
+            .into_iter()
+            .map(|row| {
+                names::is_publication_id(&row.tree_id)
+                    .then_some(row.tree_id)
+                    .ok_or_else(|| not_ours("upatch_changes"))
+            })
+            .collect()
+    }
+
     /// Appends a row about a upatch in a tree: `upatch.add` or
     /// `upatch.delete`, and the same with `.done` or `.failed`.
     pub async fn log_entry(
@@ -423,8 +509,12 @@ impl Store {
                     _ => Open::Delete(newest.upatch, entry),
                 })
             }
+            "tree.merge" => Some(Open::Merge(
+                Merge::read(&newest.value, false).ok_or_else(lost)?,
+            )),
             _ => None,
         };
+        state.merge_failed = newest.action == "tree.merge.failed";
         if let Some(row) = self.step(TREE_CREATED, tenant, tree_id).await? {
             state.created = Some(Creation::read(&row.value, true).ok_or_else(lost)?);
         }
@@ -434,6 +524,7 @@ impl Store {
                 "upatch.add.done" | "upatch.delete.done" => {
                     Entry::read(&row.value, true).and_then(|e| e.published)
                 }
+                "tree.merge.done" => Merge::read(&row.value, true).and_then(|m| m.published),
                 _ => None,
             };
             state.head = Some(published.ok_or_else(lost)?);

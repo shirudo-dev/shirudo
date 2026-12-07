@@ -25,11 +25,18 @@
 //! versions follow.
 //!
 //! `step` appends a row about a tree as a change to it does: `<action>`
-//! is `tree.create`, `upatch.add` or `upatch.delete`, alone or with
-//! `.done` or `.failed`, `<upatch>` is empty for `tree.create`, and
-//! `<value.json>` is the row's value. `tree` prints what the service
-//! then knows of the tree: `created`, `head`, `open` and one `holds`
-//! line per upatch, each with what the row says, or `unknown`.
+//! is `tree.create`, `tree.merge`, `upatch.add` or `upatch.delete`,
+//! alone or with `.done` or `.failed`, `<upatch>` is empty for
+//! `tree.create` and `tree.merge`, and `<value.json>` is the row's
+//! value. `tree` prints what the service then knows of the tree:
+//! `created`, with `merges` and its sources for a merged tree, `head`,
+//! `open`, `merge failed` and one `holds` line per upatch, each with
+//! what the row says, or `unknown`.
+//!
+//!   upatch-server-store <tenant> <operator> merged <tree-id>
+//!
+//! `merged` prints the trees of the tenant that merge the tree, one a
+//! line.
 //!
 //! Exit status: 0; 1 when ClickHouse fails or holds a row the service
 //! did not write; 2 for wrong usage or a record or value that is not
@@ -40,7 +47,7 @@ use std::process::ExitCode;
 use enroll_server::clickhouse::{ChError, ClickHouse};
 use enroll_server::tree::jwt::Caller;
 use enroll_server::upatch::proto::{self, After, UPATCH_SCHEMA};
-use enroll_server::upatch::store::{Creation, Entry, Failure, Open, Published, Store};
+use enroll_server::upatch::store::{Creation, Entry, Failure, Merge, Open, Published, Store};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...";
@@ -110,6 +117,9 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             store
                 .log_creation(&caller, action, tree_id, &creation)
                 .await
+        } else if action.starts_with("tree.merge") {
+            let merge: Merge = serde_json::from_str(value).ok()?;
+            store.log_merge(&caller, action, tree_id, &merge).await
         } else {
             let entry: Entry = serde_json::from_str(value).ok()?;
             store
@@ -129,11 +139,15 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             };
             let mut lines = Vec::new();
             if let Some(created) = &state.created {
-                lines.push(format!(
+                let mut line = format!(
                     "created {} accepts [{}]",
                     created.endpoint,
                     created.accepts.join(" ")
-                ));
+                );
+                if !created.merge_from.is_empty() {
+                    line.push_str(&format!(" merges [{}]", created.merge_from.join(" ")));
+                }
+                lines.push(line);
             }
             if state.head.is_some() {
                 lines.push(format!("head {}", at(&state.head)));
@@ -146,7 +160,11 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
                 Some(Open::Delete(upatch, entry)) => {
                     lines.push(format!("open delete {upatch} {}", entry.version));
                 }
+                Some(Open::Merge(_)) => lines.push("open merge".into()),
                 None => {}
+            }
+            if state.merge_failed {
+                lines.push("merge failed".into());
             }
             for (upatch, entry) in &state.upatches {
                 lines.push(format!(
@@ -160,6 +178,10 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             }
             lines.join("\n")
         }),
+        ["merged", tree_id] => store
+            .merged_from(tenant, tree_id)
+            .await
+            .map(|trees| trees.join("\n")),
         _ => return None,
     })
 }

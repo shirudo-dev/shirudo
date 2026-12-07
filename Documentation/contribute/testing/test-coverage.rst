@@ -1479,7 +1479,7 @@ method the listener does not have; an oversized body and the largest
 record the form allows; the per-address limit; a client that offers
 classical key exchange only; tokens kept out of the log; and the
 listener stopping on request. For the trees it publishes they run the
-stub's ``bpm tree create``, ``append`` and ``show`` against a directory
+stub's ``bpm tree create``, ``append``, ``merge`` and ``show`` against a directory
 that stands for the registry, and cover a tree created, read, listed,
 forgotten while no group follows it and found again; upatches added and
 deleted, each as two rows and one command with the publication it
@@ -1497,9 +1497,19 @@ with a tree of the same name, each under its key; a second change
 while one publishes; a command that runs out of time; malformed names,
 bodies and query strings; and ClickHouse down, failing before a
 change's first row, and holding a row about a tree that the service
-did not write. Its unit tests cover the name rules, the policy, record
+did not write. For a merged tree they cover one created from two
+sources and merged at once, a change to a source copied right after
+it, into the tree and into a tree that merges that one, the same put
+again and a put with other sources, a upatch put into or deleted from
+the merged tree, a source that cannot be forgotten, a merge two sources
+fail with one upatch name and the delete that lets it pass, a merge
+the command does not make and the put that runs it again, a merge
+killed after its push, and two tenants: a source only another tenant
+has, each tenant's merged tree of one name, and a change that runs the
+merge of its own tenant alone. Its unit tests cover the name rules, the policy, record
 and request parsers, the one form a selector is kept in, a row held to
-its form, what ``bpm tree show`` and a publish print, and the server's
+its form, what ``bpm tree show``, a publish and a merge print, what
+became of a change and of a merge, and the server's
 options, and its fuzz targets the record parser, with the record read
 back from its own reply, the policy, and the reading of a command's
 output. No test of the crate runs the service against a registry or a
@@ -1556,7 +1566,9 @@ the shield put job, a list cut and continued, values with the
 characters a query parameter escapes, a row put past the service, and
 what the service reads back of a tree after each row of creating it,
 adding, failing to add and deleting a upatch and leaving a change
-open, with a version a tree holds kept in the catalog
+open, with a version a tree holds kept in the catalog, and of a merged
+tree after a merge begun, made and failed, with the trees of a tenant
+that merge a tree
 (``test/upatch-server``), the
 helper that
 allows builds

@@ -400,10 +400,10 @@ shirudo.upatch_changes
    :at: When the row was appended, later than the tree's row before.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``catalog.put`` or ``catalog.delete``; ``tree.create``, ``upatch.add`` or ``upatch.delete``, and each of those three again with ``.done`` or ``.failed``.
+   :action: ``catalog.put`` or ``catalog.delete``; ``tree.create``, ``tree.merge``, ``upatch.add`` or ``upatch.delete``, and each of those four again with ``.done`` or ``.failed``.
    :tree_id: The tree the change is to; empty for a change to the catalog.
-   :upatch: The upatch's id; empty for ``tree.create``.
-   :value: JSON text. For the catalog, the version and what a put set. For a tree, what was to be published and the manifest digest of the publication it extends; a ``.done`` row adds the manifest digest, generation and head sequence number of the result.
+   :upatch: The upatch's id; empty for ``tree.create`` and ``tree.merge``.
+   :value: JSON text. For the catalog, the version and what a put set. For a tree, what was to be published and the manifest digest of the publication it extends; a ``.done`` row adds the manifest digest, generation and head sequence number of the result. A ``tree.create`` row of a merged tree names its sources in ``merge_from``, and a ``tree.merge`` row is under the merged tree's tree_id, by the operator whose change to a source ran the merge.
 
 shirudo.enrollments
 -------------------

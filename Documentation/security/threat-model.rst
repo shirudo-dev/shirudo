@@ -2337,6 +2337,23 @@ R30 A upatch service signs with a BPF signing key
    tree's targets to it. The tokens are signed with Ed25519 or ECDSA,
    not ML-DSA.
 
+   A merged tree stays inside its tenant. A merge across tenants would
+   hand one tenant's upatches, and the names of its trees, to the
+   targets of another, so three places refuse it. The service takes a
+   source by name and looks it up among the caller's tenant's trees
+   only, at that tenant's place in the registry, and answers a name
+   another tenant has as it answers one nobody has. ``bpm tree create``
+   and ``bpm tree merge`` read each source with the certificate of the
+   merged tree, and each tenant has a key of its own, so a source
+   another tenant's key signed does not verify. The backend's status
+   joins a copy to its source on the tenant and the tree ID, never on
+   the tree ID alone. After a change to a tree the service runs the
+   merges of that tenant's trees only. A merge runs under the token of
+   whoever changed the source, with no check of its own: the token that
+   may add an upatch to a source thereby adds it to every tree of the
+   tenant that merges the source, which is what creating the merged
+   tree asked for.
+
    The service reads a tree's reference before each change and
    extends the publication it made last and no other
    (``--parent-digest``, R8), so a registry that replays an older

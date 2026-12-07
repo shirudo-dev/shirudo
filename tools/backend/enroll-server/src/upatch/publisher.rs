@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The three commands the upatch service publishes with: bpm tree
+//! The four commands the upatch service publishes with: bpm tree
 //! create for a tree's first generation, bpm tree append for one upatch
-//! added or deleted, and bpm tree show to read back what a tree's
+//! added or deleted, bpm tree merge for what the sources of a merged
+//! tree published since, and bpm tree show to read back what a tree's
 //! reference holds. The service signs nothing and fetches nothing
 //! itself: shirudo does, as an operator's own run of it would.
 //!
@@ -27,6 +28,9 @@ const LINE_MAX: u64 = 1024;
 /// segment holds before bpm tree append seals it is some hundred KiB
 /// with long selectors.
 pub const SHOW_MAX: u64 = 4 * 1024 * 1024;
+/// bpm tree merge prints a line per generation it publishes, and a run
+/// publishes more than one only past the 512 operations of a segment.
+const MERGE_LINES_MAX: u64 = 64 * LINE_MAX;
 
 /// How a publish ended, as far as its command says.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,6 +40,19 @@ pub enum Ran {
     Published(String),
     /// The command failed, or the service does not know: it may have
     /// written the reference before it ended.
+    Unsure,
+}
+
+/// How a merge ended, as far as its command says.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Merged {
+    /// The command succeeded and printed the manifest digest of what
+    /// the reference now holds.
+    Published(String),
+    /// The command succeeded and printed nothing: the sources hold
+    /// nothing the tree has no copy of.
+    Nothing,
+    /// The command failed, or the service does not know.
     Unsure,
 }
 
@@ -50,6 +67,9 @@ pub struct Shown {
     pub parent: Option<String>,
     /// In byte order.
     pub accepts: Vec<String>,
+    /// The sources of a merged tree, in byte order. Empty for a tree
+    /// that merges none.
+    pub merge_from: Vec<String>,
     pub base_seq: u64,
     pub head_seq: u64,
     /// The newest operation of the document: its `seq`, `op` and `id`.
@@ -72,9 +92,21 @@ struct RawDocument {
     parent_manifest_digest: Option<String>,
     #[serde(default)]
     accepts: Vec<String>,
+    #[serde(default)]
+    merge: Option<RawMerge>,
     base: RawSeq,
     operations: Vec<RawOperation>,
     head: RawSeq,
+}
+
+#[derive(Deserialize)]
+struct RawMerge {
+    sources: Vec<RawSource>,
+}
+
+#[derive(Deserialize)]
+struct RawSource {
+    tree_id: String,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +142,12 @@ pub fn parse_show(stdout: &[u8]) -> Result<Shown, String> {
         return Err("accepts is not at most 16 tree IDs".into());
     }
     accepts.sort_unstable();
+    let sources = document.merge.map_or_else(Vec::new, |merge| merge.sources);
+    let mut merge_from: Vec<String> = sources.into_iter().map(|s| s.tree_id).collect();
+    if merge_from.len() > names::MERGE_MAX || !merge_from.iter().all(|tree| is_tree_id(tree)) {
+        return Err("merge.sources is not at most 16 tree IDs".into());
+    }
+    merge_from.sort_unstable();
     let (base_seq, head_seq) = (document.base.seq, document.head.seq);
     let count = document.operations.len() as u64;
     if base_seq.checked_add(count) != Some(head_seq) {
@@ -131,6 +169,7 @@ pub fn parse_show(stdout: &[u8]) -> Result<Shown, String> {
         generation: document.generation,
         parent,
         accepts,
+        merge_from,
         base_seq,
         head_seq,
         last,
@@ -144,6 +183,21 @@ pub fn parse_published(stdout: &[u8], endpoint: &str) -> Option<String> {
     let (place, digest) = line.split_once(' ')?;
     let named = place.strip_prefix(endpoint)?.strip_prefix(':')?;
     (named == names::TREE_REFERENCE && names::is_digest(digest)).then(|| digest.to_string())
+}
+
+/// What bpm tree merge printed: nothing, or such a line for each
+/// generation it published, of which the last names what the reference
+/// holds. None for anything else.
+pub fn parse_merged(stdout: &[u8], endpoint: &str) -> Option<Merged> {
+    if stdout.is_empty() {
+        return Some(Merged::Nothing);
+    }
+    let text = std::str::from_utf8(stdout).ok()?.strip_suffix('\n')?;
+    let mut last = None;
+    for line in text.split('\n') {
+        last = Some(parse_published(format!("{line}\n").as_bytes(), endpoint)?);
+    }
+    last.map(Merged::Published)
 }
 
 /// One tree a command is about, and the key it is signed with.
@@ -250,8 +304,17 @@ impl Publisher {
     }
 
     /// Publishes a first generation without operations. bpm tree create
-    /// writes nothing where the reference holds a publication.
-    pub async fn create(&self, slot: &Slot, target: &Target<'_>, accepts: &[String]) -> Ran {
+    /// writes nothing where the reference holds a publication. With
+    /// sources, each the endpoint and the ID of a tree, the tree is a
+    /// merged tree: the command reads each source under the key the
+    /// tree is signed with, and refuses one that key did not sign.
+    pub async fn create(
+        &self,
+        slot: &Slot,
+        target: &Target<'_>,
+        accepts: &[String],
+        sources: &[(String, String)],
+    ) -> Ran {
         let mut args = vec![
             "bpm".to_string(),
             "tree".into(),
@@ -261,7 +324,42 @@ impl Publisher {
             format!("--keys-dir={}", target.keys_dir),
         ];
         args.extend(accepts.iter().map(|tree| format!("--accept-from={tree}")));
+        let named = |(endpoint, tree): &(String, String)| format!("--merge-from={endpoint}#{tree}");
+        args.extend(sources.iter().map(named));
         self.publish(slot, target, "bpm tree create", &args).await
+    }
+
+    /// Copies into a merged tree what its sources published since its
+    /// last generation. bpm tree merge reads the sources from the
+    /// tree's own signed publication and writes nothing unless the
+    /// reference holds `parent`.
+    pub async fn merge(&self, slot: &Slot, target: &Target<'_>, parent: &str) -> Merged {
+        let args = [
+            "bpm".to_string(),
+            "tree".into(),
+            "merge".into(),
+            target.endpoint.into(),
+            format!("--tree-id={}", target.tree_id),
+            format!("--parent-digest={parent}"),
+            format!("--keys-dir={}", target.keys_dir),
+        ];
+        let what = "bpm tree merge";
+        let merged = match self.run(slot, target, what, &args, MERGE_LINES_MAX).await {
+            Some(output) if output.status == Some(0) => {
+                parse_merged(&output.stdout, target.endpoint)
+            }
+            _ => return Merged::Unsure,
+        };
+        merged.unwrap_or_else(|| {
+            let (tenant, tree_id) = (target.tenant, target.tree_id);
+            warn!(
+                tenant,
+                tree_id,
+                command = what,
+                "the command printed no digest"
+            );
+            Merged::Unsure
+        })
     }
 
     /// Publishes the next generation with one operation. bpm tree
@@ -354,6 +452,7 @@ mod tests {
                 generation: 3,
                 parent: Some(digest(1)),
                 accepts: vec!["Fleet_1".into(), "qa-base".into()],
+                merge_from: Vec::new(),
                 base_seq: 0,
                 head_seq: 2,
                 last: Some((2, "delete".into(), "ssl-fix".into())),
@@ -368,6 +467,16 @@ mod tests {
         let first = parse(&first).unwrap();
         assert_eq!((first.parent, first.last, first.head_seq), (None, None, 0));
         assert!(first.accepts.is_empty());
+        // A merged tree names its sources.
+        let mut merged = shown();
+        merged["document"]["merge"] = json!({"sources": [
+            {"tree_id": "qa-net", "endpoint": "oci://r/acme/trees/qa-net", "seq": 0},
+            {"tree_id": "qa-base", "endpoint": "oci://r/acme/trees/qa-base", "seq": 2,
+             "history_root": "00", "manifest_digest": digest(4)}]});
+        assert_eq!(
+            parse(&merged).unwrap().merge_from,
+            vec!["qa-base".to_string(), "qa-net".to_string()]
+        );
         // A segment after a sealed one starts above 0.
         let mut later = shown();
         later["document"]["base"] = json!({"seq": 64, "segment_manifest_digest": digest(3),
@@ -402,6 +511,17 @@ mod tests {
             with(
                 &["document", "accepts"],
                 json!((0..17).map(|n| format!("t{n}")).collect::<Vec<_>>()),
+            ),
+            with(&["document", "merge"], json!({})),
+            with(
+                &["document", "merge"],
+                json!({"sources": [{"tree_id": "a b"}]}),
+            ),
+            with(&["document", "merge"], json!({"sources": ["qa-base"]})),
+            with(
+                &["document", "merge"],
+                json!({"sources": (0..17).map(|n| json!({"tree_id": format!("t{n}")}))
+                                         .collect::<Vec<_>>()}),
             ),
             with(&["document", "base"], json!({})),
             with(&["document", "head", "seq"], json!(3)),
@@ -449,5 +569,36 @@ mod tests {
             assert_eq!(line(&bad), None, "{bad:?}");
         }
         assert_eq!(parse_published(b"\xff\xfe\n", endpoint), None);
+    }
+
+    #[test]
+    fn what_a_merge_prints() {
+        let endpoint = "oci://registry.example.com/acme/trees/qa-all";
+        let merged = |text: &str| parse_merged(text.as_bytes(), endpoint);
+        assert_eq!(merged(""), Some(Merged::Nothing));
+        assert_eq!(
+            merged(&format!("{endpoint}:stable {}\n", digest(1))),
+            Some(Merged::Published(digest(1)))
+        );
+        // A run past a full segment: the last generation is the one
+        // the reference holds.
+        assert_eq!(
+            merged(&format!(
+                "{endpoint}:stable {}\n{endpoint}:stable {}\n",
+                digest(1),
+                digest(2)
+            )),
+            Some(Merged::Published(digest(2)))
+        );
+        for bad in [
+            "\n".to_string(),
+            format!("{endpoint}:stable {}", digest(1)),
+            format!("{endpoint}:stable {}\n\n", digest(1)),
+            format!("warning\n{endpoint}:stable {}\n", digest(1)),
+            format!("{endpoint}:stable {}\nmore\n", digest(1)),
+            format!("oci://other/qa-all:stable {}\n", digest(1)),
+        ] {
+            assert_eq!(merged(&bad), None, "{bad:?}");
+        }
     }
 }

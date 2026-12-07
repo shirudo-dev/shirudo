@@ -2063,3 +2063,290 @@ async fn a_tree_without_clickhouse_or_with_rows_of_another_hand() {
     );
     assert_eq!(h.add("qa-observe", "xfs-fix").await, unavailable);
 }
+
+/// What the service says of a tree of a tenant.
+async fn tree_of(h: &UpatchHarness, tenant: &str, tree_id: &str) -> Value {
+    let path = format!("/v1/publications/{tree_id}");
+    let (status, reply) = h.as_tenant(tenant, "GET", &path, "").await;
+    assert_eq!(status, 200, "{tree_id}: {reply}");
+    reply
+}
+
+/// Where a merged tree of acme stands: its generation, its head and
+/// whether its last merge failed.
+async fn merged_at(h: &UpatchHarness, tree_id: &str) -> (u64, u64, bool) {
+    let tree = tree_of(h, "acme", tree_id).await;
+    assert_eq!(tree.get("upatches"), None, "{tree}");
+    (
+        tree["generation"].as_u64().unwrap(),
+        tree["head_seq"].as_u64().unwrap(),
+        tree.get("merge_failed") == Some(&json!(true)),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merged_tree_takes_what_its_sources_publish() {
+    let h = UpatchHarness::start().await;
+    h.publish("xfs-fix", "1.0.0", 1).await;
+    h.publish("ssl-fix", "2.0.0", 2).await;
+    h.publish("net-fix", "3.0.0", 3).await;
+    h.create("fleet-base", &[]).await;
+    h.create("fleet-net", &[]).await;
+    assert_eq!(h.add("fleet-base", "xfs-fix").await.0, 200);
+    let keys = h.keys_dir("acme");
+    let (keys, tree) = (keys.display(), endpoint("fleet-all"));
+    let before = h.commands().len();
+
+    // Created with its sources at the tenant's own places, in byte
+    // order, and merged at once: fleet-base holds an operation.
+    let created = h
+        .create_merged("fleet-all", &["fleet-net", "fleet-base"])
+        .await;
+    let held = h.held("fleet-all");
+    assert_eq!(
+        created,
+        json!({
+            "schema": "shirudo.upatch.publication/1", "tree_id": "fleet-all",
+            "endpoint": tree, "reference": "stable", "accepts": [],
+            "merge_from": ["fleet-base", "fleet-net"],
+            "generation": 2, "head_seq": 1, "manifest_digest": held,
+        })
+    );
+    let commands = h.commands();
+    assert_eq!(
+        commands[before],
+        format!(
+            "create {tree} --tree-id=fleet-all --keys-dir={keys} --merge-from={}#fleet-base \
+             --merge-from={}#fleet-net",
+            endpoint("fleet-base"),
+            endpoint("fleet-net")
+        )
+    );
+    let merge = &commands[before + 1];
+    assert!(
+        merge.starts_with(&format!(
+            "merge {tree} --tree-id=fleet-all --parent-digest=sha256:"
+        )) && merge.ends_with(&format!(" --keys-dir={keys}")),
+        "{merge}"
+    );
+    assert_eq!(
+        actions(&h, "fleet-all"),
+        steps(&[
+            ("tree.create", ""),
+            ("tree.create.done", ""),
+            ("tree.merge", ""),
+            ("tree.merge.done", ""),
+        ])
+    );
+    let rows = h.steps("fleet-all");
+    assert_eq!(rows[1].3["merge_from"], json!(["fleet-base", "fleet-net"]));
+    assert_eq!(
+        rows[3].3["published"],
+        json!({"manifest_digest": held, "generation": 2, "head_seq": 1})
+    );
+    assert_eq!(rows[3].0, "acme-operator");
+
+    // A change to a source is copied right after it, an add and a
+    // delete alike, and the reply is the change's own.
+    let (status, added) = h.add("fleet-net", "ssl-fix").await;
+    assert_eq!(
+        (status, &added),
+        (
+            200,
+            &change(
+                "fleet-net",
+                "ssl-fix",
+                "2.0.0",
+                "add",
+                1,
+                &h.held("fleet-net")
+            )
+        )
+    );
+    assert_eq!(merged_at(&h, "fleet-all").await, (3, 2, false));
+    assert_eq!(h.remove("fleet-base", "xfs-fix").await.0, 200);
+    assert_eq!(merged_at(&h, "fleet-all").await, (4, 3, false));
+
+    // The same put again changes nothing and merges nothing new;
+    // other sources are another tree.
+    let again = h
+        .create_merged("fleet-all", &["fleet-base", "fleet-net"])
+        .await;
+    assert_eq!(again["manifest_digest"], json!(h.held("fleet-all")));
+    assert_eq!(again["head_seq"], 3);
+    let path = "/v1/publications/fleet-all";
+    for other in [merged_body(&["fleet-base"]), publication_body(&[])] {
+        assert_eq!(
+            h.as_tenant("acme", "PUT", path, other).await,
+            (409, json!("the publication merges other trees\n"))
+        );
+    }
+
+    // It takes no upatch from an operator.
+    let refused = (
+        409,
+        json!("a merged tree takes its upatches from the trees it merges\n"),
+    );
+    let publishes = h.publishes().len();
+    assert_eq!(h.add("fleet-all", "net-fix").await, refused);
+    assert_eq!(h.remove("fleet-all", "ssl-fix").await, refused);
+    assert_eq!(h.publishes().len(), publishes);
+
+    // A tree that merges a merged tree gets what reaches that one.
+    let top = h.create_merged("fleet-top", &["fleet-all"]).await;
+    assert_eq!(
+        (&top["generation"], &top["head_seq"]),
+        (&json!(2), &json!(3))
+    );
+    assert_eq!(h.add("fleet-base", "net-fix").await.0, 200);
+    assert_eq!(merged_at(&h, "fleet-all").await, (5, 4, false));
+    assert_eq!(merged_at(&h, "fleet-top").await, (3, 4, false));
+
+    // A source stays where the service finds it.
+    for source in ["fleet-base", "fleet-all"] {
+        let path = format!("/v1/publications/{source}");
+        assert_eq!(
+            h.as_tenant("acme", "DELETE", &path, "").await,
+            (409, json!("a merged tree takes its operations from it\n"))
+        );
+    }
+    // A tree nothing merges goes, and a source goes after it.
+    let gone = h.as_tenant("acme", "DELETE", "/v1/publications/fleet-top", "");
+    assert_eq!(gone.await.0, 200);
+    let gone = h.as_tenant("acme", "DELETE", "/v1/publications/fleet-all", "");
+    assert_eq!(gone.await.0, 200);
+    let gone = h.as_tenant("acme", "DELETE", "/v1/publications/fleet-base", "");
+    assert_eq!(gone.await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_that_fails_leaves_the_change_published() {
+    let h = UpatchHarness::start().await;
+    h.publish("xfs-fix", "1.0.0", 1).await;
+    h.publish("ssl-fix", "2.0.0", 2).await;
+    h.publish("net-fix", "3.0.0", 3).await;
+    h.create("fleet-base", &[]).await;
+    h.create("fleet-net", &[]).await;
+    h.create_merged("fleet-all", &["fleet-base", "fleet-net"])
+        .await;
+    assert_eq!(h.add("fleet-base", "xfs-fix").await.0, 200);
+    assert_eq!(merged_at(&h, "fleet-all").await, (2, 1, false));
+
+    // Two sources cannot both hold an upatch name. The second add is
+    // the operator's to make in its own tree, and is made; the merged
+    // tree keeps what it held and says its merge failed.
+    let (status, added) = h.add("fleet-net", "xfs-fix").await;
+    assert_eq!((status, &added["seq"]), (200, &json!(1)));
+    let held = h.held("fleet-all");
+    assert_eq!(merged_at(&h, "fleet-all").await, (2, 1, true));
+    let rows = h.steps("fleet-all");
+    let last = &rows[rows.len() - 1];
+    assert_eq!(last.1, "tree.merge.failed");
+    assert_eq!(last.3, json!({ "parent": held }));
+    assert!(
+        log_text().contains("bpm tree merge: tree fleet-net publishes add of xfs-fix at seq 1")
+    );
+
+    // The tree that holds the name deletes it, and the merge copies
+    // the delete and then the other tree's add.
+    assert_eq!(h.remove("fleet-base", "xfs-fix").await.0, 200);
+    assert_eq!(merged_at(&h, "fleet-all").await, (3, 3, false));
+
+    // A merge the command does not make: the change is made, and a
+    // put of the merged tree runs the merge again.
+    h.stub("STUB_TREE_FAIL=merge");
+    assert_eq!(h.add("fleet-base", "ssl-fix").await.0, 200);
+    assert_eq!(merged_at(&h, "fleet-all").await, (3, 3, true));
+    h.stub("");
+    let put = h
+        .create_merged("fleet-all", &["fleet-base", "fleet-net"])
+        .await;
+    assert_eq!(
+        (&put["generation"], &put["head_seq"]),
+        (&json!(4), &json!(4))
+    );
+    assert_eq!(put.get("merge_failed"), None);
+
+    // A merge that published and was ended before it said so is found
+    // in the registry.
+    h.stub("STUB_TREE_AFTER=merge");
+    assert_eq!(h.add("fleet-net", "net-fix").await.0, 200);
+    h.stub("");
+    assert_eq!(merged_at(&h, "fleet-all").await, (5, 5, false));
+    let rows = h.steps("fleet-all");
+    assert_eq!(rows[rows.len() - 1].1, "tree.merge.done");
+    assert_eq!(
+        rows[rows.len() - 1].3["published"]["manifest_digest"],
+        json!(h.held("fleet-all"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merged_tree_is_of_one_tenant() {
+    let h = UpatchHarness::start().await;
+    h.publish("xfs-fix", "1.0.0", 1).await;
+    h.create("fleet-base", &[]).await;
+    let globex = |method: &'static str, path: &'static str, body: String| {
+        h.as_tenant("globex", method, path, body)
+    };
+    let missing = (404, json!("not found\n"));
+    let all = "/v1/publications/fleet-all";
+
+    // A tree only another tenant has is no tree to merge, and neither
+    // is one nobody has: nothing is signed and nothing is written.
+    let commands = h.commands().len();
+    for sources in [
+        &["fleet-base"][..],
+        &["fleet-none"],
+        &["fleet-base", "fleet-none"],
+    ] {
+        assert_eq!(globex("PUT", all, merged_body(sources)).await, missing);
+    }
+    assert_eq!(h.commands().len(), commands);
+    assert!(!h.store.log().iter().any(|row| row.0 == "globex"));
+    assert!(log_text().contains("refused: the tenant has no such tree to merge"));
+
+    // Each tenant merges its own tree of that name, at its own place
+    // and under its own key.
+    let (status, _) = globex("PUT", "/v1/publications/fleet-base", publication_body(&[])).await;
+    assert_eq!(status, 200);
+    let (status, theirs) = globex("PUT", all, merged_body(&["fleet-base"])).await;
+    assert_eq!((status, &theirs["head_seq"]), (200, &json!(0)));
+    let place = format!("oci://{REGISTRY}/customers/globex/trees");
+    let create = h
+        .commands()
+        .into_iter()
+        .rfind(|command| command.starts_with("create "))
+        .unwrap();
+    assert_eq!(
+        create,
+        format!(
+            "create {place}/fleet-all --tree-id=fleet-all --keys-dir={} \
+             --merge-from={place}/fleet-base#fleet-base",
+            h.keys_dir("globex").display()
+        )
+    );
+    h.create_merged("fleet-all", &["fleet-base"]).await;
+
+    // A change to acme's tree runs the merge of acme's merged tree and
+    // of no other tenant's.
+    let commands = h.commands().len();
+    assert_eq!(h.add("fleet-base", "xfs-fix").await.0, 200);
+    let merges: Vec<String> = h.commands()[commands..]
+        .iter()
+        .filter(|command| command.starts_with("merge "))
+        .cloned()
+        .collect();
+    assert_eq!(merges.len(), 1, "{merges:?}");
+    assert!(merges[0].starts_with(&format!("merge {} ", endpoint("fleet-all"))));
+    assert_eq!(merged_at(&h, "fleet-all").await, (2, 1, false));
+    assert_eq!(tree_of(&h, "globex", "fleet-all").await["head_seq"], 0);
+    let rows = h.store.log();
+    let merged = |tenant: &str| {
+        rows.iter()
+            .filter(|row| row.0 == tenant && row.2 == "tree.merge.done")
+            .count()
+    };
+    // Each tenant's create ran one merge, and the change one more for acme.
+    assert_eq!((merged("acme"), merged("globex")), (2, 1));
+}
