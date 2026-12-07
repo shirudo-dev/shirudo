@@ -27,11 +27,11 @@
 
 use std::process::ExitCode;
 
-use enroll_server::clickhouse::{ChError, ClickHouse};
+use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::Caller;
 use enroll_server::tree::proto::{Group, Node, Query, Tree};
-use enroll_server::tree::store::{Failure, Page, Store};
+use enroll_server::tree::store::{Failure, Store};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>

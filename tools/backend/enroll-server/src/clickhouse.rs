@@ -18,6 +18,7 @@ use hyper::{Request, Uri};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use zeroize::Zeroizing;
@@ -274,6 +275,55 @@ impl ClickHouse {
         body.push(b'\n');
         self.post(query, &[], body).await.map(|_| ())
     }
+}
+
+/// One reply's worth of a list. `more` says that the tenant has rows
+/// after the last of `items`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub more: bool,
+}
+
+pub fn parse_rows<T: DeserializeOwned>(table: &str, text: &str) -> Result<Vec<T>, ChError> {
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            serde_json::from_str(line)
+                .map_err(|e| ChError(format!("unreadable row of shirudo.{table}: {e}")))
+        })
+        .collect()
+}
+
+/// A stored value is held to its form again when it is read. A row
+/// someone wrote past the service is an error, never an answer.
+pub fn not_ours(table: &str) -> ChError {
+    ChError(format!(
+        "shirudo.{table} holds a row the service did not write"
+    ))
+}
+
+/// The one row a name has, if any. The tables are ordered by the names
+/// the statements ask for, so FINAL leaves at most one.
+pub fn at_most_one<T>(table: &str, mut rows: Vec<T>) -> Result<Option<T>, ChError> {
+    if rows.len() > 1 {
+        return Err(ChError(format!(
+            "shirudo.{table} holds two rows for one name"
+        )));
+    }
+    Ok(rows.pop())
+}
+
+/// The first `max` of the rows a list statement returned, which asks
+/// for one more than that to learn whether the list goes on.
+pub fn page<T>(mut items: Vec<T>, max: usize) -> Page<T> {
+    let more = items.len() > max;
+    items.truncate(max);
+    Page { items, more }
+}
+
+pub fn json_of<T: Serialize>(value: &T) -> Result<String, ChError> {
+    serde_json::to_string(value).map_err(|e| ChError(format!("cannot write a value: {e}")))
 }
 
 #[cfg(test)]
