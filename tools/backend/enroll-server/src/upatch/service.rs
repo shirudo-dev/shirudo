@@ -1141,27 +1141,37 @@ fn judge(
     entry: &Entry,
     head: &Published,
 ) -> Settled {
+    let op = if add { "add" } else { "delete" };
+    judged(shown, tree_id, &entry.parent, || {
+        shown.parent.as_deref() == Some(entry.parent.as_str())
+            && Some(shown.generation) == head.generation.checked_add(1)
+            && Some(shown.head_seq) == head.head_seq.checked_add(1)
+            && shown
+                .last
+                .as_ref()
+                .is_some_and(|(seq, kind, id)| *seq == shown.head_seq && kind == op && id == upatch)
+    })
+}
+
+/// What the reference holds after a command that extends the
+/// publication `parent` of the tree: another tree or a publication
+/// that is not `ours` is one made outside the service, `parent` itself
+/// a command that published nothing.
+fn judged(shown: &Shown, tree_id: &str, parent: &str, ours: impl FnOnce() -> bool) -> Settled {
     if shown.tree_id != tree_id {
         return Settled::Moved;
     }
-    if shown.manifest_digest == entry.parent {
+    if shown.manifest_digest == parent {
         return Settled::Failed;
     }
-    let op = if add { "add" } else { "delete" };
-    let last = shown.last.as_ref();
-    let ours = shown.parent.as_deref() == Some(entry.parent.as_str())
-        && Some(shown.generation) == head.generation.checked_add(1)
-        && Some(shown.head_seq) == head.head_seq.checked_add(1)
-        && last.is_some_and(|(seq, kind, id)| *seq == shown.head_seq && kind == op && id == upatch);
-    if ours {
-        Settled::Done(Published {
-            manifest_digest: shown.manifest_digest.clone(),
-            generation: shown.generation,
-            head_seq: shown.head_seq,
-        })
-    } else {
-        Settled::Moved
+    if !ours() {
+        return Settled::Moved;
     }
+    Settled::Done(Published {
+        manifest_digest: shown.manifest_digest.clone(),
+        generation: shown.generation,
+        head_seq: shown.head_seq,
+    })
 }
 
 /// What became of a merge that extends `head`, as the publication the
@@ -1177,27 +1187,14 @@ fn judge_merge(
     head: &Published,
     printed: Option<&str>,
 ) -> Settled {
-    if shown.tree_id != tree_id {
-        return Settled::Moved;
-    }
-    if shown.manifest_digest == merge.parent {
-        return Settled::Failed;
-    }
-    let next = shown.parent.as_deref() == Some(merge.parent.as_str())
-        && Some(shown.generation) == head.generation.checked_add(1);
-    let ours = (next || printed == Some(shown.manifest_digest.as_str()))
-        && !shown.merge_from.is_empty()
-        && shown.generation > head.generation
-        && shown.head_seq > head.head_seq;
-    if ours {
-        Settled::Done(Published {
-            manifest_digest: shown.manifest_digest.clone(),
-            generation: shown.generation,
-            head_seq: shown.head_seq,
-        })
-    } else {
-        Settled::Moved
-    }
+    judged(shown, tree_id, &merge.parent, || {
+        let next = shown.parent.as_deref() == Some(merge.parent.as_str())
+            && Some(shown.generation) == head.generation.checked_add(1);
+        (next || printed == Some(shown.manifest_digest.as_str()))
+            && !shown.merge_from.is_empty()
+            && shown.generation > head.generation
+            && shown.head_seq > head.head_seq
+    })
 }
 
 /// A tree as a list names it, and as the reply to a delete does: where
