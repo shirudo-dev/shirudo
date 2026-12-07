@@ -14,6 +14,11 @@ the target's request, the service's challenge, the target's answer and
 the service's result. :doc:`/operate/backend/enroll-server` describes
 the service and :doc:`/reference/cli/attest-enroll` the command.
 
+:src:`tools/backend/openapi/enroll-service.yaml` gives the same calls as an OpenAPI 3.1
+description, for a client generator or an API browser. This page and
+the service are the reference: where the description differs from
+either, the description is wrong.
+
 Transport
 ---------
 
