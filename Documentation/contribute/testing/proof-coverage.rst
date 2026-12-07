@@ -1334,7 +1334,8 @@ Upatch format, metadata, and writers
        ``/x``, alone, before and behind another program, with any build
        ID of 1, 2, 3, 20 or 64 bytes and any one offset, or two rising
        ones for a glob; sections the writer must refuse; a resolver that
-       fails
+       fails. Here and in the mixed kprobe case, CBMC tracks individual
+       bytes in the two ``PATH_MAX`` buffers of ``struct uprobe_read``
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
        below 4 GiB; a refusal leaves nothing written and nothing allocated
