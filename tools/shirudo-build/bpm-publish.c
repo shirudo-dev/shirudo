@@ -1278,6 +1278,7 @@ struct tree_append {
 	struct tree_operation	*op;
 	struct tree_xdp_classes	*seen;
 	struct tree_upload	*uploads;
+	int			n_uploads;
 	int			appended;
 	char			*payload;
 	size_t			payload_len;
@@ -1685,10 +1686,15 @@ static int tree_append_head(struct tree_append *ta)
 	return tree_append_accepts(ta);
 }
 
-static int tree_append_carry_fixes(struct tree_append *ta)
+/*
+ * The fixes of the operations the segment holds, with room for incoming
+ * more.
+ */
+static int tree_append_carry_fixes(struct tree_append *ta, size_t incoming)
 {
-	ta->n_fixes = min_t(size_t, ta->pub.n_operations + ta->spec->n_upatches,
-			    TREE_MAX_OPS);
+	size_t room = TREE_MAX_OPS;
+
+	ta->n_fixes = min(ta->pub.n_operations + incoming, room);
 	ta->n_fixes = max(ta->n_fixes, 1U);
 	ta->fixes = xcalloc(ta->n_fixes, sizeof(*ta->fixes));
 	if (!ta->fixes)
@@ -1722,31 +1728,47 @@ static int tree_operation_start(struct tree_append *ta,
 	return 0;
 }
 
-static int tree_refuse_xdp_classes(struct tree_append *ta, const char *id,
-				   const __u8 *body, size_t body_len,
-				   __u32 *classes)
+/*
+ * Refuse ta->op, an add of an upatch with these classes, where an add
+ * the tree holds shares one on a node both reach.
+ */
+static int tree_refuse_xdp_classes(struct tree_append *ta, __u32 classes)
 {
 	int ret;
 
-	ret = upatch_xdp_classes(body, body_len, classes);
-	if (ret)
-		pr_err("bpm tree append: %s is not a valid upatch", id);
-	else
-		ret = tree_refuse_shared_xdp_class(&ta->c, ta->repository,
-						   ta->repo_ref, &ta->pub,
-						   NULL, ta->seen, ta->op,
-						   *classes);
-	if (!ret && *classes)
+	ret = tree_refuse_shared_xdp_class(&ta->c, ta->repository,
+					   ta->repo_ref, &ta->pub, NULL,
+					   ta->seen, ta->op, classes);
+	if (!ret && classes)
 		ret = tree_refuse_sealed_xdp_class(&ta->c, ta->repository,
 						   ta->repo_ref,
 						   ta->previous_cert,
 						   &ta->pub, ta->sealed,
-						   ta->op, *classes);
+						   ta->op, classes);
 	return ret;
 }
 
-static int tree_append_commit(struct tree_append *ta,
-			      const struct bpm_build_upatch *u, __u32 classes)
+static int tree_refuse_body_xdp_classes(struct tree_append *ta,
+					const char *id, const __u8 *body,
+					size_t body_len, __u32 *classes)
+{
+	int ret;
+
+	ret = upatch_xdp_classes(body, body_len, classes);
+	if (ret) {
+		pr_err("bpm tree append: %s is not a valid upatch", id);
+		return ret;
+	}
+	return tree_refuse_xdp_classes(ta, *classes);
+}
+
+/*
+ * Append ta->op, which origin filled, "the tree entry" of a package or
+ * "the copy" of another tree's operation, with its digest: an add of an
+ * upatch with these classes that fixes these advisories, NULL for none.
+ */
+static int tree_append_commit(struct tree_append *ta, const char *origin,
+			      const struct bpm_fixes *fixes, __u32 classes)
 {
 	struct tree_publication *pub = &ta->pub;
 	struct tree_operation *op = ta->op;
@@ -1756,8 +1778,8 @@ static int tree_append_commit(struct tree_append *ta,
 	if (!ret)
 		ret = tree_operation_validate(op);
 	if (ret) {
-		pr_err("bpm tree append: the tree entry of %s makes an operation no target takes",
-		       u->tree.id);
+		pr_err("%s: %s of %s makes an operation no target takes",
+		       ta->cmd, origin, op->id);
 		return ret;
 	}
 	ret = tree_publication_append(pub, op);
@@ -1765,17 +1787,28 @@ static int tree_append_commit(struct tree_append *ta,
 		return ret;
 	ta->seen->classes[pub->n_operations - 1] = classes;
 	ta->seen->known[pub->n_operations - 1] = true;
-	if (!ta->unload)
-		ta->fixes[pub->n_operations - 1] = u->tree.fixes;
+	if (fixes)
+		ta->fixes[pub->n_operations - 1] = *fixes;
 	pub->head_seq = op->seq;
 	ta->appended++;
+	return 0;
+}
+
+/* The seq of the operation after the tree's last. */
+static int tree_append_next_seq(const struct tree_append *ta, __s64 *seq)
+{
+	if (check_add_overflow(ta->pub.head_seq, 1, seq) ||
+	    *seq == INT64_MAX) {
+		pr_err("%s: the tree's sequence is exhausted", ta->cmd);
+		return -EOVERFLOW;
+	}
 	return 0;
 }
 
 static int tree_append_entry(struct tree_append *ta,
 			     const struct bpm_build_upatch *u)
 {
-	struct tree_upload *up = &ta->uploads[ta->appended];
+	struct tree_upload *up = &ta->uploads[ta->n_uploads];
 	const char *member;
 	__u8 *body = NULL;
 	__u32 classes = 0;
@@ -1783,11 +1816,9 @@ static int tree_append_entry(struct tree_append *ta,
 	__s64 seq;
 	int ret;
 
-	if (check_add_overflow(ta->pub.head_seq, 1, &seq) ||
-	    seq == INT64_MAX) {
-		pr_err("bpm tree append: the tree's sequence is exhausted");
-		return -EOVERFLOW;
-	}
+	ret = tree_append_next_seq(ta, &seq);
+	if (ret)
+		return ret;
 	member = ta->unload ? u->tree.unload_artifact : u->tree.load_artifact;
 	ret = bpm_pkg_read_member_in(ta->package_file, member, ta->package_dir,
 				     NULL, 0, &body, &body_len,
@@ -1798,8 +1829,8 @@ static int tree_append_entry(struct tree_append *ta,
 	}
 	ret = tree_operation_start(ta, u, seq);
 	if (!ret && !ta->unload)
-		ret = tree_refuse_xdp_classes(ta, u->tree.id, body, body_len,
-					      &classes);
+		ret = tree_refuse_body_xdp_classes(ta, u->tree.id, body,
+						   body_len, &classes);
 	if (!ret)
 		ret = tree_describe_artifact(ta->repo_ref, body, body_len,
 					     u->tree.id, ta->unload,
@@ -1810,18 +1841,27 @@ static int tree_append_entry(struct tree_append *ta,
 	}
 	up->body = body;
 	up->body_len = body_len;
-	return tree_append_commit(ta, u, classes);
+	ta->n_uploads++;
+	return tree_append_commit(ta, "the tree entry",
+				  ta->unload ? NULL : &u->tree.fixes, classes);
+}
+
+/* What the operations about to be appended are built in. */
+static int tree_append_scratch(struct tree_append *ta)
+{
+	ta->op = xmalloc(sizeof(*ta->op));
+	ta->seen = xcalloc(1, sizeof(*ta->seen));
+	ta->uploads = xcalloc(BPM_BUILD_MAX_ENTRIES, sizeof(*ta->uploads));
+	return ta->op && ta->seen && ta->uploads ? 0 : -ENOMEM;
 }
 
 static int tree_append_operations(struct tree_append *ta)
 {
 	int ret;
 
-	ta->op = xmalloc(sizeof(*ta->op));
-	ta->seen = xcalloc(1, sizeof(*ta->seen));
-	ta->uploads = xcalloc(BPM_BUILD_MAX_ENTRIES, sizeof(*ta->uploads));
-	if (!ta->op || !ta->seen || !ta->uploads)
-		return -ENOMEM;
+	ret = tree_append_scratch(ta);
+	if (ret)
+		return ret;
 	for (size_t i = 0; i < ta->spec->n_upatches; i++) {
 		if (!tree_append_takes(ta, &ta->spec->upatches[i]))
 			continue;
@@ -1861,8 +1901,9 @@ static int tree_upload_artifacts(struct tree_append *ta)
 {
 	int ret;
 
-	for (int i = 0; i < ta->appended; i++) {
-		ret = tree_upload_artifact(&ta->c, ta->repository, &ta->uploads[i]);
+	for (int i = 0; i < ta->n_uploads; i++) {
+		ret = tree_upload_artifact(&ta->c, ta->repository,
+					   &ta->uploads[i]);
 		if (ret)
 			return ret;
 	}
@@ -1938,7 +1979,7 @@ static int tree_append_run(struct tree_append *ta)
 	if (!ret)
 		ret = tree_append_head(ta);
 	if (!ret)
-		ret = tree_append_carry_fixes(ta);
+		ret = tree_append_carry_fixes(ta, ta->spec->n_upatches);
 	if (!ret)
 		ret = tree_append_operations(ta);
 	if (!ret)
