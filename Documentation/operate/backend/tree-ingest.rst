@@ -78,6 +78,10 @@ What it writes
      - One per operation: ``seq``, ``op``, ``id``, the ``selector``, and the artifact's ``repository``, ``manifest_digest``, ``layer_digest`` and ``payload_sha256`` with the ``operation_digest``.
    * - ``shirudo.upatch_fixes``
      - One per advisory ID in an operation's ``fixes``, with ``source`` ``fixes``.
+   * - ``shirudo.tree_op_sources``
+     - For a merged tree, one per operation: ``seq`` and the ``src_tree_id``, ``src_seq`` and ``src_operation_digest`` of its ``from``, the operation of a source it is a copy of.
+   * - ``shirudo.tree_merge_cursors``
+     - For a merged tree, one per segment and source of its ``merge``: ``generation``, ``src_tree_id``, ``src_seq``, the cursor, and ``src_history_root``, 64 zeros while the cursor is 0.
 
 Digests are stored as 64 hex digits, without ``sha256:``. A selector is
 stored as compact JSON text with its keys in the document's order, and
@@ -86,6 +90,16 @@ when the job loaded the publication, not when the operator published it,
 because the document carries no time: run the job soon after a
 publication, since the time a node is given to catch up counts from
 there.
+
+A merged tree (:doc:`/reference/formats/upatch-tree`) is loaded like any
+other tree, for the tenant given: its sources are the trees of those
+tree IDs in the same tenant, and the rows of the two tables name no
+other. Load its sources too, each with its own run, or the status of the
+merged tree has nothing to hold its copies against. Unlike ``fixes``,
+the two keys are checked: a ``from`` in a tree without a ``merge``, one
+that names no source of it, a ``merge`` without sources and a source
+named twice or with the tree's own ID are refused with exit status 1
+and nothing is inserted.
 
 ``fixes`` is a convention between the operator and this backend, which
 shirudo's nodes ignore. An operation whose ``fixes`` is not an array of
@@ -100,7 +114,8 @@ tenant's tree in ``tree_pubs`` and skips every segment that is there with the
 same manifest digest, so a sealed segment is loaded by the first run
 that sees it, a later run adds only the segments that are new, and
 ``published_at`` of a loaded one stays. It inserts the operations and
-fixes of the new segments before their own rows: a run that stops
+fixes of the new segments, and a merged tree's sources and cursors,
+before their own rows: a run that stops
 halfway leaves those segments out of ``tree_pubs``, and the next run
 inserts them again, which ReplacingMergeTree collapses into the same
 rows. A segment whose generation is loaded under another manifest digest

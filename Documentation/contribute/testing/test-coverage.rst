@@ -1520,7 +1520,10 @@ without a ``WHERE tenant`` as two tenants, and what they refuse
 (``test/row-policies``), the
 retention script and the views that keep boot baselines, the tree
 ingest job on a single publication, for no tenant and for two tenants
-under one ``tree_id``, and on a walk over sealed segments,
+under one ``tree_id``, on a walk over sealed segments, and on a
+merged tree, with the rows of its sources and cursors, read by one
+tenant, and what it refuses of the two keys
+(``test/tree-ingest-merge``),
 the SBOM scan job on a store that holds an image in every state, the
 SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, for no tenant and for two tenants each scanned alone, and

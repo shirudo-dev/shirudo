@@ -3,7 +3,9 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # jobs/tree-ingest -- load every segment of an upatch tree into
-# shirudo.tree_pubs, shirudo.tree_ops and shirudo.upatch_fixes.
+# shirudo.tree_pubs, shirudo.tree_ops and shirudo.upatch_fixes, and of a
+# merged tree into shirudo.tree_op_sources and shirudo.tree_merge_cursors
+# as well.
 #
 #   jobs/tree-ingest [--tenant <tenant>] [--shirudo <path>] [--reference <ref>]
 #                    [--cert <file>] [oci://<repository>]
@@ -108,6 +110,8 @@ client --param_tenant="$tenant" --param_tree_id="$tree_id" \
 : >"$work/new.pub.jsonl"
 : >"$work/new.ops.jsonl"
 : >"$work/new.fixes.jsonl"
+: >"$work/new.sources.jsonl"
+: >"$work/new.cursors.jsonl"
 : >"$work/new"
 already=0
 newest=
@@ -127,6 +131,8 @@ while IFS='	' read -r k generation digest ops fixes loaded; do
 	cat "$work/$k.pub.jsonl" >>"$work/new.pub.jsonl"
 	cat "$work/$k.ops.jsonl" >>"$work/new.ops.jsonl"
 	cat "$work/$k.fixes.jsonl" >>"$work/new.fixes.jsonl"
+	cat "$work/$k.sources.jsonl" >>"$work/new.sources.jsonl"
+	cat "$work/$k.cursors.jsonl" >>"$work/new.cursors.jsonl"
 	printf '%s\t%s\t%s\n' "$generation" "$ops" "$fixes" >>"$work/new"
 done <"$work/segments"
 
@@ -143,6 +149,8 @@ fi
 # and no reader finds a publication without its operations.
 insert tree_ops "$work/new.ops.jsonl"
 insert upatch_fixes "$work/new.fixes.jsonl"
+insert tree_op_sources "$work/new.sources.jsonl"
+insert tree_merge_cursors "$work/new.cursors.jsonl"
 insert tree_pubs "$work/new.pub.jsonl"
 while IFS='	' read -r generation ops fixes; do
 	printf 'tree-ingest: loaded %s generation %s (operations: %d, fixes: %d)\n' \

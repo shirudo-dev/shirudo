@@ -32,8 +32,9 @@ Views, functions and jobs
    external job.
 
    Runs shirudo bpm tree show --walk and loads every verified segment not
-   yet loaded into tree_pubs, tree_ops and upatch_fixes (source fixes). All
-   or nothing on a conflict.
+   yet loaded into tree_pubs, tree_ops and upatch_fixes (source fixes), and
+   of a merged tree into tree_op_sources and tree_merge_cursors. All or
+   nothing on a conflict.
 
 ``jobs/labels-put``
    external job.
@@ -220,6 +221,53 @@ shirudo.upatch_fixes
    :id: Upatch id.
    :advisory: Vulnerability id, matching sbom_vulns / kernel_vulns vuln_id.
    :source: Where the link came from.
+
+shirudo.tree_op_sources
+-----------------------
+
+.. clickhouse-table:: shirudo.tree_op_sources
+   :kind: ref
+   :written-by: :src:`tools/backend/jobs/tree-ingest`, from the ``from`` key of an operation
+   :row-size: ~120 B (estimate).
+   :scale: One row per operation of a merged tree.
+   :reference: negligible
+   :bytes: 100000
+
+   The operation of a source tree that an operation of a merged tree is a
+   copy of. A tree that merges none has no rows here.
+
+   - A merged tree and its sources belong to one tenant: src_tree_id is
+     the tree of that ID in the row's tenant, never another tenant's tree
+     of the same name.
+
+   :tenant: As in tree_pubs.
+   :tree_id: The merged tree.
+   :seq: The operation of the merged tree.
+   :src_tree_id: The source tree the operation was copied from.
+   :src_seq: The operation's seq in the source.
+   :src_operation_digest: Its operation digest in the source.
+
+shirudo.tree_merge_cursors
+--------------------------
+
+.. clickhouse-table:: shirudo.tree_merge_cursors
+   :kind: ref
+   :written-by: :src:`tools/backend/jobs/tree-ingest`, from the ``merge`` key of a publication
+   :row-size: ~120 B (estimate).
+   :scale: One row per loaded segment of a merged tree and source.
+   :reference: negligible
+   :bytes: 100000
+
+   How far a publication of a merged tree has copied each of its sources.
+   The rows of the newest generation say where the tree stands.
+
+   :tenant: As in tree_pubs.
+   :tree_id: The merged tree.
+   :generation: The publication the cursor was read from.
+   :src_tree_id: A source of the merged tree, in the same tenant.
+   :src_seq: The seq of the last operation of the source the tree holds a
+      copy of, 0 before the first.
+   :src_history_root: The source's history root at src_seq, 64 zeros at 0.
 
 shirudo.settings
 ----------------

@@ -107,6 +107,40 @@ CREATE TABLE IF NOT EXISTS shirudo.upatch_fixes
 ENGINE = ReplacingMergeTree
 ORDER BY (tenant, tree_id, seq, advisory, source);
 
+-- The operation of a source tree that an operation of a merged tree is a
+-- copy of, from the operation's from key: one row per operation of a
+-- merged tree, none for any other tree. src_tree_id names the tree of
+-- that tree_id in the same tenant: a merged tree and its sources belong
+-- to one tenant, and the rows carry no second one.
+CREATE TABLE IF NOT EXISTS shirudo.tree_op_sources
+(
+    tenant String,
+    tree_id String,
+    seq UInt64,
+    src_tree_id String,
+    src_seq UInt64,
+    src_operation_digest String
+)
+ENGINE = ReplacingMergeTree
+ORDER BY (tenant, tree_id, seq);
+
+-- How far a publication of a merged tree has copied each of its sources,
+-- from its merge key: the seq of the last operation of the source it
+-- holds a copy of, 0 before the first, and the source's history root
+-- there, 64 zeros at 0. One row per segment loaded and source; the
+-- newest generation holds where the tree stands.
+CREATE TABLE IF NOT EXISTS shirudo.tree_merge_cursors
+(
+    tenant String,
+    tree_id String,
+    generation UInt64,
+    src_tree_id String,
+    src_seq UInt64,
+    src_history_root String
+)
+ENGINE = ReplacingMergeTree
+ORDER BY (tenant, tree_id, generation, src_tree_id);
+
 -- The labels the operator gives a node, out of band: what jobs/labels-put
 -- loads, not what the node's own node.labels holds, which only its tree
 -- sync reads. One row per tenant and set, by node_id, by ak_name, or by

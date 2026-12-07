@@ -1,0 +1,30 @@
+tree-ingest: loaded fleet-all of tenant acme generation 3 (operations: 3, fixes: 1)
+3	3
+tree-ingest: fleet-all of tenant acme generation 3 is loaded already
+tree-ingest: loaded fleet-all of tenant globex generation 3 (operations: 3, fixes: 1)
+6	6
+tree-ingest: input refused: the operation with seq 1 has a from, and the document no merge
+tree-ingest: input refused: from of the operation with seq 2 names no source of merge
+tree-ingest: input refused: merge of the document names no source
+tree-ingest: input refused: tree_id of source 3 of merge is not the ID of another tree, named once
+rows after the refusals:
+6	6
+as acme:
+tree_op_sources	3	['acme']
+tree_merge_cursors	3	['acme']
+tree_op_sources
+acme	fleet-all	1	fleet-base	1	11111111
+acme	fleet-all	2	fleet-net	1	99999999
+acme	fleet-all	3	fleet-base	2	22222222
+globex	fleet-all	1	fleet-base	1	11111111
+globex	fleet-all	2	fleet-net	1	99999999
+globex	fleet-all	3	fleet-base	2	22222222
+tree_merge_cursors
+acme	fleet-all	3	fleet-base	2	11111111
+acme	fleet-all	3	fleet-edge	0	00000000
+acme	fleet-all	3	fleet-net	1	22222222
+globex	fleet-all	3	fleet-base	2	11111111
+globex	fleet-all	3	fleet-edge	0	00000000
+globex	fleet-all	3	fleet-net	1	22222222
+tree_pubs, tree_ops, upatch_fixes
+2	6	2

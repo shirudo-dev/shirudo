@@ -35,6 +35,8 @@ GRANT SELECT ON shirudo.node_vulns TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.tree_pubs TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.tree_ops TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.upatch_fixes TO shirudo_tenant_reader;
+GRANT SELECT ON shirudo.tree_op_sources TO shirudo_tenant_reader;
+GRANT SELECT ON shirudo.tree_merge_cursors TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.sbom_images TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.sbom_vulns TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.shield_catalog TO shirudo_tenant_reader;
@@ -47,7 +49,8 @@ CREATE ROW POLICY OR REPLACE shirudo_tenant ON
     shirudo.keepalive, shirudo.keepalive_latest, shirudo.rejected,
     shirudo.enrollments, shirudo.enrollment_records, shirudo.tenant_tokens,
     shirudo.label_sets, shirudo.tree_pubs, shirudo.tree_ops,
-    shirudo.upatch_fixes, shirudo.shield_catalog, shirudo.trees,
+    shirudo.upatch_fixes, shirudo.tree_op_sources,
+    shirudo.tree_merge_cursors, shirudo.shield_catalog, shirudo.trees,
     shirudo.deploy_groups, shirudo.node_groups, shirudo.tree_changes,
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
@@ -69,7 +72,8 @@ CREATE ROW POLICY OR REPLACE shirudo_unscoped ON
     shirudo.keepalive, shirudo.keepalive_latest, shirudo.rejected,
     shirudo.enrollments, shirudo.enrollment_records, shirudo.tenant_tokens,
     shirudo.label_sets, shirudo.tree_pubs, shirudo.tree_ops,
-    shirudo.upatch_fixes, shirudo.shield_catalog, shirudo.trees,
+    shirudo.upatch_fixes, shirudo.tree_op_sources,
+    shirudo.tree_merge_cursors, shirudo.shield_catalog, shirudo.trees,
     shirudo.deploy_groups, shirudo.node_groups, shirudo.tree_changes,
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
