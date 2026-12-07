@@ -18,6 +18,9 @@ command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 command -v openssl >/dev/null 2>&1 || test_skip_all "no openssl"
 
 W=$(mktemp -d)
+# No session of the user who runs the test reaches a call here.
+SHIRUDO_BACKEND_SESSION=$W/session.json
+export SHIRUDO_BACKEND_SESSION
 cleanup() {
 	[ ! -s "$W/pid" ] || kill "$(cat "$W/pid")" 2>/dev/null || true
 	rm -rf "$W"

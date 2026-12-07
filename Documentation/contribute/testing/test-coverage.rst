@@ -208,8 +208,11 @@ signed config image.
        key signed for each service with its audience and lifetime, the
        session file only the user reads, logging in again from it, a
        service that refuses its token or answers for another leaving
-       the session as it was, and a session file of another mode or
-       content refused
+       the session as it was, a session file of another mode or
+       content refused, the other commands taking their service, token
+       and CA from the session, a token of the session going to no URL
+       an option names, and a session without the service, with an
+       expired token or without a file
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~

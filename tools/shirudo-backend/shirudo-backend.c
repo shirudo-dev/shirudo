@@ -39,10 +39,13 @@ static const struct help backend_help = {
 	.summary    = "Call the services of the example backend as an operator. "
 		      "Every\nsubcommand makes one call of a service's API over "
 		      "TLS 1.3 and\nprints the document the service answers "
-		      "with. Operator-only:\ndispatched to the separate "
-		      "shirudo-backend binary, which is resolved\nin this "
-		      "order: SHIRUDO_BACKEND, the libexec directory of the "
-		      "package,\nthen shirudo-backend on PATH.",
+		      "with. After `shirudo backend\nlogin` a subcommand takes "
+		      "its service and its token from the session.\n"
+		      "Operator-only: "
+		      "dispatched to the separate "
+		      "shirudo-backend binary, which\nis resolved in this "
+		      "order: SHIRUDO_BACKEND, the libexec directory of\nthe "
+		      "package, then shirudo-backend on PATH.",
 	.sections   = backend_sections,
 	.n_sections = ARRAY_SIZE(backend_sections),
 	.footer	    = "Examples:\n"
