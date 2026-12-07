@@ -317,6 +317,15 @@ Assets
      - The operator host, ``signing_key.pem`` beside ``cert.der``
      - Operator custody (A12). The signing code refuses a key file whose
        mode is not ``0600``. It never reaches a target.
+   * - Issuer key and session of a backend operator
+     - The host of whoever runs ``shirudo backend``: the key file of
+       ``backend issuer init``, and ``backend-session.json`` under the
+       user's configuration directory
+     - Both are files of that user with mode ``0600``, and ``shirudo
+       backend`` refuses either when anyone else can read it. Whoever
+       reads the key signs tokens for any tenant of the services whose
+       key file names it; whoever reads the session acts as its
+       operator until the tokens expire (R28). Neither signs BPF.
    * - Enrolled BPF certificates
      - ``.bpf`` keyring
      - Sealed by ``init`` with a reject-all restriction;
@@ -2287,7 +2296,11 @@ R28 A tree service is trusted with the choice of a tree
    the enrollment service or ``enroll-put`` (R26), decides a key's
    tenant. The tokens are signed with Ed25519 or ECDSA, not
    ML-DSA, and are valid for at most the lifetime the service's policy
-   allows. Detection: ``shirudo.tree_assignments`` holds each target's
+   allows. An operator who is their own issuer keeps that key in a file
+   on their host (``shirudo backend issuer``), and ``shirudo backend
+   login`` keeps the tokens it signs in a session file there: the
+   services cannot tell a token that host signed from one signed with a
+   copy of the key, and they revoke neither. Detection: ``shirudo.tree_assignments`` holds each target's
    assigned tree beside the one its keepalive reports,
    ``shirudo.tree_changes`` who changed what, and a target's evidence
    carries a ``tree_leave`` event for every tree it left. Mitigation:

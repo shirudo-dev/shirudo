@@ -21,6 +21,7 @@
 
 enum cmd_group {
 	GROUP_OPERATOR,
+	GROUP_BACKEND,
 	GROUP_TARGET,
 	GROUP_LOCAL,
 	GROUP_GENERAL,
@@ -42,7 +43,7 @@ static int cmd_help(int argc, const char **argv);
 static const struct cmd commands[] = {
 	{ "genkey",	cmd_genkey,	GROUP_OPERATOR,	"create the signing key and certificate" },
 	{ "build",	cmd_build,	GROUP_OPERATOR,	"compile and sign a .upatch" },
-	{ "backend",	cmd_backend,	GROUP_OPERATOR,
+	{ "backend",	cmd_backend,	GROUP_BACKEND,
 	  "call the services of the example backend" },
 
 	{ "image", cmd_image, GROUP_LOCAL,
@@ -96,6 +97,8 @@ static int cmd_help(int argc, const char **argv)
 	fprintf(stderr, "usage: shirudo <command> [<args>]\n\n");
 	print_group(GROUP_OPERATOR,
 		    "operator commands (hold the signing key; drive targets):");
+	print_group(GROUP_BACKEND,
+		    "backend commands (hold a token of the example backend's services):");
 	print_group(GROUP_TARGET,
 		    "target commands (run locally on the target):");
 	print_group(GROUP_LOCAL, "local commands (operator or target):");
