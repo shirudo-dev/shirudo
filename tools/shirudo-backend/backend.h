@@ -20,6 +20,9 @@ int backend_node(int argc, const char **argv);
 int backend_upatch(int argc, const char **argv);
 int backend_publication(int argc, const char **argv);
 
+/* The SBOM service: the SBOM of each image and what a scan found in it. */
+int backend_sbom(int argc, const char **argv);
+
 /* The key of an operator who signs their own tokens. */
 int backend_issuer(int argc, const char **argv);
 

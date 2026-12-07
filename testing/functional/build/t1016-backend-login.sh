@@ -178,17 +178,19 @@ test_expect_success 'issuer takes a key and nothing else' '
 '
 
 test_expect_success 'login signs a token for each service and keeps what they take' '
-	login --tree "$URL" --upatch "$URL" >out &&
+	login --tree "$URL" --upatch "$URL" --sbom "$URL" >out &&
 	test "$(stat -c %a session.json)" = 600 &&
 	signed tree shirudo-tree 3600 &&
 	signed upatch shirudo-upatch 3600 &&
+	signed sbom shirudo-sbom 3600 &&
 	test "$(kept tree url) $(kept tree ca)" = "$URL $W/ca.pem" &&
 	test "$(kept login key) $(kept login ttl)" = "$W/issuer.pem 3600" &&
 	grep -q "^Session file:  *$W/session.json$" out &&
 	grep -q "^Tenant:  *acme$" out &&
-	grep -q "^Services (2):$" out &&
+	grep -q "^Services (3):$" out &&
 	grep -Eq "^  tree  *20[0-9-]{8}T[0-9:]{8}Z  $URL$" out &&
-	test "$(grep -c "\"path\": \"/v1/session\"" log)" = 2 &&
+	grep -Eq "^  sbom  *20[0-9-]{8}T[0-9:]{8}Z  $URL$" out &&
+	test "$(grep -c "\"path\": \"/v1/session\"" log)" = 3 &&
 	! grep -q "$(kept tree token)" out
 '
 
@@ -207,6 +209,7 @@ assert request["authorization"] == "Bearer " + token, request' "$1" "$2" "$3"
 
 test_expect_success 'a command takes its service and its token from the session' '
 	kept tree token >tree.token && kept upatch token >upatch.token &&
+	kept sbom token >sbom.token &&
 	"$S" backend tree list --limit 2 >out &&
 	sent GET "/v1/trees?limit=2" tree.token &&
 	"$S" backend node get 000b >out &&
@@ -219,6 +222,13 @@ test_expect_success 'a command takes its service and its token from the session'
 	"$S" backend session --service upatch >out &&
 	sent GET /v1/session upatch.token &&
 	grep -q "\"audience\": \"shirudo-upatch\"" out &&
+	"$S" backend sbom list --limit 2 >out &&
+	sent GET "/v1/sboms?limit=2" sbom.token &&
+	"$S" backend sbom findings edge-os 2026.11.2 >out &&
+	sent GET /v1/sboms/edge-os/2026.11.2/findings sbom.token &&
+	"$S" backend session --service sbom >out &&
+	sent GET /v1/session sbom.token &&
+	grep -q "\"audience\": \"shirudo-sbom\"" out &&
 	"$S" backend health --service tree >out &&
 	test "$(cat out)" = ok &&
 	tail -n 1 log | grep -q "\"authorization\": null"
@@ -237,10 +247,14 @@ test_expect_success 'the options of a call win over the session, whose token goe
 '
 
 test_expect_success 'login takes the audiences and the life of the tokens' '
+	login --sbom "$URL" --sbom-audience sbom-server --ttl 900 >out &&
+	signed sbom sbom-server 900 &&
+	grep -q "^Services (1):$" out &&
 	login --upatch "$URL" --upatch-audience upatch-server --ttl 900 >out &&
 	signed upatch upatch-server 900 &&
 	grep -q "^Services (1):$" out &&
-	exits 1 kept tree url 2>/dev/null
+	exits 1 kept tree url 2>/dev/null &&
+	exits 1 kept sbom url 2>/dev/null
 '
 
 test_expect_success 'login without options logs in again as the session says' '
@@ -401,7 +415,7 @@ test_expect_success 'a login the provider or the user refuses keeps nothing' '
 
 test_expect_success 'login says which options it lacks' '
 	exits 2 login 2>err &&
-	grep -q "backend login: takes --tree <url>, --upatch <url> or both" err &&
+	grep -q "backend login: takes --tree <url>, --upatch <url>, --sbom <url> or several of them" err &&
 	exits 2 "$S" backend login --key issuer.pem --tree "$URL" 2>err &&
 	grep -q "takes --issuer <name>, --tenant <tenant> and --operator <name> with --key" err &&
 	exits 2 "$S" backend login --ttl 60 2>err &&

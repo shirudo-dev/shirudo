@@ -35,7 +35,7 @@ enum call_opt {
 /* The options of a call without a token, and of one with. */
 #define CALL_ANONYMOUS_OPTS						\
 	[CALL_SERVICE] = { "--service", 0, 0, "<url>",			\
-		"the service to call, https://<host>[:<port>], or tree or upatch for that service of the session" }, \
+		"the service to call, https://<host>[:<port>], or tree, upatch or sbom for that service of the session" }, \
 	[CALL_CA] = { "--ca", 0, 0, "<path>",				\
 		"a PEM certificate to trust besides the system's" }
 #define CALL_OPTS							\

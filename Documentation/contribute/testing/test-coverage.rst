@@ -194,8 +194,8 @@ signed config image.
    * - ``t1015-backend-calls``
      - ``shirudo backend`` against a stand-in for a service: the
        method, path, token and body of each call of ``tree``,
-       ``group``, ``node``, ``upatch``, ``publication`` and
-       ``session``, a selector
+       ``group``, ``node``, ``upatch``, ``publication``, ``sbom`` and
+       ``session``, an SBOM sent as the file holds it, a selector
        that is not one JSON object, the answer printed for a status 200, a refusal
        reported with its status, an answer that is not text or too
        large, a certificate nothing vouches for, and names and limits
@@ -205,7 +205,8 @@ signed config image.
        replace, the JWK set ``jwks`` prints of it, and a key file that
        others read or that holds no Ed25519 key refused. ``shirudo
        backend login`` against a stand-in for a service: a token the
-       key signed for each service with its audience and lifetime, the
+       key signed for each of the three services with its audience and
+       lifetime, the
        session file only the user reads, logging in again from it, a
        service that refuses its token or answers for another leaving
        the session as it was, a session file of another mode or

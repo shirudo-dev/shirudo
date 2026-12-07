@@ -228,6 +228,7 @@ static int service_of_path(const char *path)
 		{ "/v1/nodes", SESSION_TREE },
 		{ "/v1/upatches", SESSION_UPATCH },
 		{ "/v1/publications", SESSION_UPATCH },
+		{ "/v1/sboms", SESSION_SBOM },
 	};
 	size_t i;
 

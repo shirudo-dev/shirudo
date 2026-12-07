@@ -20,6 +20,7 @@
 enum session_service {
 	SESSION_TREE,
 	SESSION_UPATCH,
+	SESSION_SBOM,
 	SESSION_SERVICES,
 };
 

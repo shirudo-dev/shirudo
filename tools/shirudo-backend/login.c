@@ -188,8 +188,10 @@ enum login_opt {
 	LOGIN_OPERATOR,
 	LOGIN_TREE,
 	LOGIN_UPATCH,
+	LOGIN_SBOM,
 	LOGIN_TREE_AUDIENCE,
 	LOGIN_UPATCH_AUDIENCE,
+	LOGIN_SBOM_AUDIENCE,
 	LOGIN_TTL,
 	LOGIN_SCOPE,
 	LOGIN_CA,
@@ -218,10 +220,14 @@ static const struct opt_spec login_opts[] = {
 		"the operator API of the tree service" },
 	[LOGIN_UPATCH] = { "--upatch", 0, 0, "<url>",
 		"the upatch service" },
+	[LOGIN_SBOM] = { "--sbom", 0, 0, "<url>",
+		"the SBOM service" },
 	[LOGIN_TREE_AUDIENCE] = { "--tree-audience", 0, 0, "<name>",
 		"with --key: the tree service's tokens.audience, shirudo-tree unless given" },
 	[LOGIN_UPATCH_AUDIENCE] = { "--upatch-audience", 0, 0, "<name>",
 		"with --key: the upatch service's tokens.audience, shirudo-upatch unless given" },
+	[LOGIN_SBOM_AUDIENCE] = { "--sbom-audience", 0, 0, "<name>",
+		"with --key: the SBOM service's tokens.audience, shirudo-sbom unless given" },
 	[LOGIN_TTL] = { "--ttl", 0, 0, "<seconds>",
 		"with --key: how long the tokens last, 1 to 86400, 3600 unless given" },
 	[LOGIN_SCOPE] = { "--scope", 0, 0, "<scopes>",
@@ -239,20 +245,21 @@ static const struct help_section login_sections[] = {
 static const struct help login_help = {
 	.usage	    = "shirudo backend login --client-id <id> --issuer <url> "
 		      "[--scope <scopes>]\n"
-		      "           [--tree <url>] [--upatch <url>] [--ca <path>]\n"
-		      "           [--issuer-ca <path>]\n"
+		      "           [--tree <url>] [--upatch <url>] [--sbom <url>]\n"
+		      "           [--ca <path>] [--issuer-ca <path>]\n"
 		      "       shirudo backend login --key <issuer.pem> "
 		      "--issuer <name> --tenant <tenant>\n"
 		      "           --operator <name> [--tree <url>] "
 		      "[--upatch <url>]\n"
-		      "           [--tree-audience <name>] "
-		      "[--upatch-audience <name>]\n"
+		      "           [--sbom <url>] [--tree-audience <name>]\n"
+		      "           [--upatch-audience <name>] "
+		      "[--sbom-audience <name>]\n"
 		      "           [--ttl <seconds>] [--ca <path>]\n"
 		      "       shirudo backend login",
-	.summary    = "Log in to the tree service, the upatch service or both, "
-		      "and keep the\ntokens in the session file, which only "
-		      "you can read. Nothing is kept\nunless every service "
-		      "named takes its token.\n\n"
+	.summary    = "Log in to the tree service, the upatch service, the SBOM "
+		      "service or\nseveral of them, and keep the tokens in the "
+		      "session file, which only\nyou can read. Nothing is kept "
+		      "unless every service named takes its\ntoken.\n\n"
 		      "With --client-id, an OpenID Connect provider issues the "
 		      "token: login\nprints an address and a code, you approve "
 		      "in a browser on any device,\nand the provider's token "
@@ -318,15 +325,19 @@ static int login_services(const struct opt_parser *p,
 {
 	static const int url_of[SESSION_SERVICES] = {
 		[SESSION_TREE] = LOGIN_TREE, [SESSION_UPATCH] = LOGIN_UPATCH,
+		[SESSION_SBOM] = LOGIN_SBOM,
 	};
+	bool named = false;
 	size_t i;
 
 	if (!value[LOGIN_ISSUER]) {
 		opt_usage(p, "takes --issuer <name>");
 		return EXIT_USAGE;
 	}
-	if (!value[LOGIN_TREE] && !value[LOGIN_UPATCH]) {
-		opt_usage(p, "takes --tree <url>, --upatch <url> or both");
+	for (i = 0; i < SESSION_SERVICES; i++)
+		named = named || value[url_of[i]];
+	if (!named) {
+		opt_usage(p, "takes --tree <url>, --upatch <url>, --sbom <url> or several of them");
 		return EXIT_USAGE;
 	}
 	if (!login_text(p, LOGIN_ISSUER, value[LOGIN_ISSUER], session->issuer,
@@ -362,10 +373,12 @@ static int login_with_key(const struct opt_parser *p,
 	static const int audience_of[SESSION_SERVICES] = {
 		[SESSION_TREE] = LOGIN_TREE_AUDIENCE,
 		[SESSION_UPATCH] = LOGIN_UPATCH_AUDIENCE,
+		[SESSION_SBOM] = LOGIN_SBOM_AUDIENCE,
 	};
 	static const char *const audience_default[SESSION_SERVICES] = {
 		[SESSION_TREE] = "shirudo-tree",
 		[SESSION_UPATCH] = "shirudo-upatch",
+		[SESSION_SBOM] = "shirudo-sbom",
 	};
 	size_t i;
 	int ret;
@@ -407,7 +420,7 @@ static int login_with_provider(const struct opt_parser *p,
 {
 	static const int others[] = {
 		LOGIN_TENANT, LOGIN_OPERATOR, LOGIN_TREE_AUDIENCE,
-		LOGIN_UPATCH_AUDIENCE, LOGIN_TTL,
+		LOGIN_UPATCH_AUDIENCE, LOGIN_SBOM_AUDIENCE, LOGIN_TTL,
 	};
 	int ret;
 

@@ -219,8 +219,18 @@ Store an SBOM
 
 Build the image and its CycloneDX JSON SBOM, get a token from your
 issuer into a file, and put the SBOM under the image's id and version.
-Any HTTPS client that offers a hybrid ML-KEM key exchange will do, here
-curl built with OpenSSL 3.5:
+``shirudo backend sbom`` makes every call of the service
+(:doc:`/reference/cli/backend`), from a session of ``shirudo backend
+login --sbom`` or with a token file:
+
+.. code-block:: console
+
+   operator$ shirudo backend sbom put fleet-os 2026.11.1 --sbom sbom.cdx.json \
+       --root a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c \
+       --built-at 2026-11-02T08:00:00Z
+
+Any other HTTPS client that offers a hybrid ML-KEM key exchange will do
+as well, here curl built with OpenSSL 3.5:
 
 .. code-block:: console
 

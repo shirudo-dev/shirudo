@@ -8,8 +8,9 @@
 Log in with an identity provider
 ================================
 
-The tree service and the upatch service take a token from an issuer
-their policies name (:doc:`tree-server`, :doc:`upatch-server`). Where
+The tree service, the upatch service and the SBOM service take a token
+from an issuer their policies name (:doc:`tree-server`,
+:doc:`upatch-server`, :doc:`sbom-server`). Where
 several operators use the backend, that issuer is the site's OpenID
 Connect provider, and ``shirudo backend login --client-id`` gets each
 operator's token from it by the OAuth 2.0 device authorization grant
@@ -31,9 +32,9 @@ must be JWTs the services accept:
 - ``iss`` is the provider's issuer URL, the value ``login`` takes as
   ``--issuer``.
 - ``aud`` holds the ``tokens.audience`` of every service the operator
-  logs in to. ``login`` sends one access token to both services, so
-  either give both policies the same audience or have the provider put
-  both audiences in the token.
+  logs in to. ``login`` sends one access token to every service it
+  names, so either give their policies the same audience or have the
+  provider put each audience in the token.
 - ``sub`` is the operator's name, as the services record it with every
   change. Some providers put an opaque identifier there: map the name
   you want to read in ``shirudo.tree_changes`` to ``sub``, or accept

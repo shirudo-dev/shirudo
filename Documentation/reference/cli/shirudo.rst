@@ -61,8 +61,8 @@ Commands
    * - :doc:`backend`
      - a host in the backend role, through the ``shirudo-backend``
        helper
-     - Call the example backend's tree service and upatch service, and
-       log in to them.
+     - Call the example backend's tree service, upatch service and
+       SBOM service, and log in to them.
    * - :doc:`status`
      - any host
      - Readiness and state report.

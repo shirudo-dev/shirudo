@@ -93,10 +93,11 @@ than in a local file.
 Backend role
 ------------
 
-The example backend (:doc:`/operate/backend/index`) has two services an
-operator gives orders to: the tree service, which tells each target
-which tree to follow, and the upatch service, which publishes trees
-with a signing key of its own. ``shirudo backend`` is their client
+The example backend (:doc:`/operate/backend/index`) has three services
+an operator gives orders to: the tree service, which tells each target
+which tree to follow, the upatch service, which publishes trees with a
+signing key of its own, and the SBOM service, which keeps the SBOM of
+each image for the backend's scan. ``shirudo backend`` is their client
 (:doc:`/reference/cli/backend`), and whoever runs it is in the backend
 role.
 

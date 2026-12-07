@@ -28,9 +28,15 @@
 #define SESSION_FILE		"backend-session.json"
 #define ENTRY_MEMBERS		5u
 
+static const char *const service_names[SESSION_SERVICES] = {
+	[SESSION_TREE] = "tree",
+	[SESSION_UPATCH] = "upatch",
+	[SESSION_SBOM] = "sbom",
+};
+
 const char *session_service_name(enum session_service service)
 {
-	return service == SESSION_TREE ? "tree" : "upatch";
+	return service_names[service];
 }
 
 struct session *session_new(void)
@@ -148,6 +154,8 @@ static int session_parse(const char *text, size_t len, struct session *session)
 		  .sub = entry[SESSION_TREE], .n_sub = ENTRY_MEMBERS },
 		{ .key = "upatch", .type = JSON_T_OBJECT,
 		  .sub = entry[SESSION_UPATCH], .n_sub = ENTRY_MEMBERS },
+		{ .key = "sbom", .type = JSON_T_OBJECT,
+		  .sub = entry[SESSION_SBOM], .n_sub = ENTRY_MEMBERS },
 	};
 	size_t i;
 	int ret;
@@ -170,7 +178,7 @@ static int session_parse(const char *text, size_t len, struct session *session)
 		return -EINVAL;
 	session->ttl = (__u64)ttl;
 	for (i = 0; i < SESSION_SERVICES; i++) {
-		/* top[0] is the schema and top[1] the login. */
+		/* top[0] is the schema, top[1] the login, then the services. */
 		if (!top[i + 2].seen)
 			continue;
 		if (!all_seen(entry[i], ENTRY_MEMBERS) || expires[i] < 0 ||
