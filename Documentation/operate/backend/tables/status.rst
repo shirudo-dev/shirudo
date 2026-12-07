@@ -9,7 +9,7 @@ Status
 ======
 
 Once a minute: extend each node's operation history, mark nodes whose
-records contradict it, then run checks 1–7 for every node and replace
+records contradict it, then run checks 1–8 for every node and replace
 node_status in one step. Nothing here reads shirudo.keepalive.
 
 Schema: :src:`tools/backend/sql/40-status.sql`
@@ -23,6 +23,17 @@ Views, functions and jobs
    Outcome pair of the i-th operation of a mask's window: 1, 2, 3, or 0 for
    not reached. Bad base64 or a short mask reads as 0, so one forged record
    can't break the refresh.
+
+``shirudo.merge_conformance``
+   view.
+
+   One row per merged tree and source, from the tree's newest publication
+   in tree_merge_cursors: tenant, tree_id, src_tree_id, cursor, src_head (0
+   while the source is not loaded), copies, unknown (copies of operations
+   the source is not loaded up to), differs_at (the seq of the first copy
+   that is not its source operation, 0 for none), conforms and
+   behind_since (when the first publication of the source beyond the cursor
+   was loaded, else NULL). Every join carries the tenant. Check 8 reads it.
 
 ``shirudo.latest``
    view.
@@ -210,16 +221,20 @@ shirudo.node_status
 .. clickhouse-table:: shirudo.node_status
    :kind: ui
    :queried-by: the UI
-   :row-size: ~0.7 KB (estimate: seven log lines dominate).
+   :row-size: ~0.7 KB (estimate: the log lines dominate).
    :scale: Nodes. The whole table is rewritten every minute.
    :reference: 10,000 rows ≈ 7 MB, rewritten every minute
    :bytes: 7e+06
 
-   One row per node with the outcome of all seven checks. This is what a UI
+   One row per node with the outcome of all its checks. This is what a UI
    reads, as often as it likes.
 
-   - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers.
-     Each only means something if the ones before it passed.
+   - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers,
+     and 8 merge for a node of a merged tree. Each only means something if
+     the ones before it passed.
+   - Check 8 is read from merge_conformance, within the node's tenant: the
+     merged tree's copies conform, and no source has been ahead of its
+     cursor for longer than stuck_seconds.
    - Check 7 compares an enrolled node with enrolled nodes only: untrusted
      keys cost nothing to make. It compares a node with the nodes of its
      own tenant only.

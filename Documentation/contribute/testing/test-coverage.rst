@@ -1513,6 +1513,9 @@ and loose takes (``test/ingest-tenant-stub``), a key's
 trust from ``untrusted`` to ``enrolled``, each status check and the
 history it reads, peers kept within a tenant (``test/status-peers``),
 a node held only against its own tenant's tree (``test/status-head``),
+a merged tree held against its sources of its own tenant, where it
+conforms, differs, leaves an operation out, copies a tree not loaded,
+is behind a source and lags (``test/status-merge``),
 ``node_vulns`` and its inputs, an image's SBOM read only by the nodes
 of its tenant (``test/vulns-cases``), the row policies of a reader for
 one tenant, its tables and the queries of :src:`tools/xtop/sql/` read

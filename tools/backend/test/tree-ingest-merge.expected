@@ -12,6 +12,7 @@ rows after the refusals:
 as acme:
 tree_op_sources	3	['acme']
 tree_merge_cursors	3	['acme']
+merge_conformance	3	['acme']
 tree_op_sources
 acme	fleet-all	1	fleet-base	1	11111111
 acme	fleet-all	2	fleet-net	1	99999999

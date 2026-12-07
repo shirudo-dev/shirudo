@@ -179,6 +179,13 @@ describe("toFleetNode", () => {
     expect(failedCheckName(toFleetNode(ROWS[4]!))).toBe("2 fresh");
     expect(failedCheckName(toFleetNode(ROWS[0]!))).toBe("");
   });
+
+  test("names the eighth check of a node of a merged tree", () => {
+    const log = [...LOG, "8 merge: FAIL lagging, fleet-net copied to seq 0 of 1, 2 sources"];
+    const node = toFleetNode({ ...ROWS[0]!, status: "unhealthy", failed_check: 8, log });
+    expect(failedCheckName(node)).toBe("8 merge");
+    expect(node.log).toHaveLength(8);
+  });
 });
 
 describe("health", () => {

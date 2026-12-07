@@ -25,6 +25,7 @@ GRANT SELECT ON shirudo.node_tenants TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.node_label_items TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.node_labels TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.label_conflicts TO shirudo_tenant_reader;
+GRANT SELECT ON shirudo.merge_conformance TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.keepalive_latest TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.nodes TO shirudo_tenant_reader;
 GRANT SELECT ON shirudo.enrollments TO shirudo_tenant_reader;
