@@ -1,0 +1,17 @@
+merge_conformance
+acme	fleet-all	fleet-base	3	3	3	0	0	1	0
+acme	fleet-all	fleet-net	0	0	0	0	0	1	0
+globex	fleet-all	fleet-base	3	4	3	0	3	0	1
+globex	fleet-all	fleet-net	0	0	0	0	0	1	0
+initech	fleet-all	fleet-base	3	3	2	0	0	0	0
+initech	fleet-early	fleet-gone	1	0	1	1	0	1	0
+the three nodes
+acme	acme-all	healthy	0	8	5 head: pass, seq 3 of 3, generation 3	8 merge: pass, 2 sources
+acme	acme-base	healthy	0	7	5 head: pass, seq 3 of 3, generation 3	
+globex	globex-all	unhealthy	8	8	5 head: pass, seq 3 of 3, generation 3	8 merge: FAIL differs from fleet-base at seq 3, 2 sources
+a source ahead of its cursor for 10 minutes, an hour allowed
+acme-all	healthy	0	8 merge: behind, 2 sources
+acme-base	healthy	0	
+five minutes allowed
+acme-all	unhealthy	8	8 merge: FAIL lagging, fleet-net copied to seq 0 of 1, 2 sources
+acme-base	healthy	0	

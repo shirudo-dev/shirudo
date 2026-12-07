@@ -112,7 +112,8 @@ key the operator has recorded as a TPM's.
        ``shirudo.label_conflicts``.
    * - ``CHECK``
      - The first check that failed, as its line names it, for example
-       ``3 reported``; ``—`` when all passed.
+       ``3 reported``, or ``8 merge`` for a node of a merged tree that
+       does not conform or lags behind a source; ``—`` when all passed.
    * - ``IMAGE``, ``KERNEL``, ``BUILD``
      - ``image_id`` and ``image_version``, ``kernel_release`` and the
        first eight digits of ``version_id`` from the node's newest
@@ -147,7 +148,7 @@ key, when, and the endorsement key's name it gave, from
 enrolled without one, labels with the name each was
 put under, ``ak_name``, ``node_id`` or ``config_root``, a line per
 conflict with the values it overrode, what its record says it runs, and
-the seven lines of its ``log``, a failed one in red; Esc returns. ``/``
+the lines of its ``log``, a failed one in red; Esc returns. ``/``
 searches the node, host and key names, status, trust, tenant, image,
 after the tenant's name for a node of one, kernel, build, the line of the failed check and each label as ``key=value``, so
 ``role=edge`` finds the nodes of that role, and ``label conflict`` finds

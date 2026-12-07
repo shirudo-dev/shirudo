@@ -6,7 +6,8 @@
 # test/tree-show-merge.json, loads the operation each of its operations
 # copies and how far it has copied each source, for tenant acme and
 # again for tenant globex, and a second run adds nothing. A reader of
-# tenant acme sees its own rows of the two tables alone. A from in a
+# tenant acme sees its own rows of the two tables and of
+# shirudo.merge_conformance alone. A from in a
 # tree without a merge, one that names no source of the merge, and a
 # merge without sources are refused with nothing loaded.
 
@@ -56,11 +57,11 @@ $CLICKHOUSE_CLIENT --multiquery <<-SQL
 	GRANT shirudo_tenant_reader TO shirudo_merge_test;
 SQL
 echo 'as acme:'
-for table in tree_op_sources tree_merge_cursors; do
+for table in tree_op_sources tree_merge_cursors merge_conformance; do
 	# shellcheck disable=SC2086
 	$CLICKHOUSE_CLIENT --user shirudo_merge_test --password test \
 		--param_t=acme --query "SELECT '$table', count(),
 			arraySort(groupUniqArray(tenant))
-			FROM shirudo.$table FINAL
+			FROM shirudo.$table
 			SETTINGS SQL_tenant = {t:String}" </dev/null
 done

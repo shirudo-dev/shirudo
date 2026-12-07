@@ -85,9 +85,9 @@ A UI reads ``node_status`` as often as it likes, as :doc:`xtop` does:
    * - ``trust``
      - The node's ``trust`` from ``shirudo.nodes``: ``untrusted``, or ``enrolled`` once the operator has recorded its key as a TPM's (:doc:`maintain`). A node's own ``trust`` never decides its ``status``: a healthy node is one whose records are consistent and match the tree, an enrolled one is one whose key is known to live in a TPM. Show both. Check 7 reads it only to choose whom a node is compared with.
    * - ``failed_check``
-     - The first check that failed: 2 for ``stale``, 3 to 7 for ``unhealthy``, 0 for ``healthy``.
+     - The first check that failed: 2 for ``stale``, 3 to 8 for ``unhealthy``, 0 for ``healthy``.
    * - ``log``
-     - Seven lines, one per check in order.
+     - One line per check in order: seven, and an eighth for a node whose tree is a merged tree.
    * - ``last_seen``
      - When the newest record was first received.
    * - ``generation``, ``last_seq``
@@ -125,7 +125,7 @@ Checks
   sends nothing, so a sync that runs for minutes leaves a gap of that
   length. The default allows for syncs of a few minutes; it is a first
   guess, to be tuned against the sync durations seen on real clusters.
-- ``unhealthy`` when the record is fresh and one of checks 3 to 7 fails.
+- ``unhealthy`` when the record is fresh and one of checks 3 to 8 fails.
 - ``healthy`` otherwise. A node behind the head of its tree is healthy
   until ``stuck_seconds`` have passed since the oldest publication it has
   not finished was loaded: that is a rollout, and line 5 says ``behind``.
@@ -168,6 +168,10 @@ passed. Checks 3 to 6 have a section each below.
      - ``7 peers:``
      - The node's ``base_root`` and its mask up to ``last_seq`` are the most common pair among the nodes with the same ``tree_id``, ``base_seq``, ``last_seq``, ``config_root`` and ``kernel_release`` in its tenant, or one of several equally common ones. An enrolled node is compared with the enrolled nodes of that group only, an untrusted one with all of them. Alone in its group it has ``no peers``.
      - ``FAIL outlier``
+   * - 8
+     - ``8 merge:``
+     - Only for a node whose tree is a merged tree: the tree's copies are the operations of its sources, and no source has been ahead of its cursor for longer than ``stuck_seconds``, see `Check 8`_.
+     - ``FAIL differs``, ``FAIL copies``, ``FAIL lagging``
 
 An outlier is a reason to attest a node, not an alarm by itself: a node
 whose labels changed partway through a tree differs from its peers for
@@ -359,6 +363,45 @@ rows of the window are read through ``history_conflicts``, which
 ``node_ops_mv`` and ``history_contradictions_mv`` read too, so each refresh
 reads them once per node. :src:`tools/backend/test/status-cost.sql` asserts what the
 refresh reads.
+
+Check 8
+-------
+
+A merged tree (:doc:`/reference/formats/upatch-tree`) holds copies of
+the operations of its sources, so checks 4 to 6 say that a node is in
+step with the merged tree, and not that the merged tree holds what its
+sources published. Check 8 says that. It is a check of the tree: every
+node of the tree has the same line, and a node of a tree that merges
+none has no eighth line.
+
+``shirudo.merge_conformance`` has one row per merged tree and source,
+from the tree's newest publication. A source is the tree of that
+``tree_id`` in the merged tree's tenant: another tenant's tree of the
+same name is never read. The line reads, first match first:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Line reads
+     - When
+   * - ``FAIL differs from <source> at seq <N>``
+     - The copy at seq N of the merged tree is not the operation of the source its ``from`` names: its ``op``, ``id``, selector or artifact differs, or the digest it gives for that operation does.
+   * - ``FAIL copies of <source> out of order``
+     - The copies of the source are not its operations 1 to the cursor, each once and in order.
+   * - ``FAIL lagging, <source> copied to seq <N> of <M>``
+     - A publication of the source beyond the cursor was loaded more than ``stuck_seconds`` ago, and the merged tree has not copied it: nothing runs ``bpm tree merge``, or it fails.
+   * - ``source not loaded``
+     - A copy names an operation of a source that ``tree_ops`` does not hold: load the source with :doc:`tree-ingest`. The copy is held against nothing and the check passes.
+   * - ``behind``
+     - A source is ahead of its cursor, for less than ``stuck_seconds``.
+   * - ``pass``
+     - Every copy conforms and every cursor is at its source's head.
+
+The line ends with the number of sources. A merged tree that fails
+fails for every node on it, enrolled or not, since what it says is
+that the tree is not what its sources published; look at the tree with
+``bpm tree show`` and at the run of ``bpm tree merge`` before looking at
+a node. :src:`tools/backend/test/status-merge.sql` shows each line.
 
 History
 -------

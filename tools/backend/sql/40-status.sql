@@ -200,6 +200,86 @@ LEFT JOIN
     FROM shirudo.keepalive_latest FINAL
 ) AS k ON k.ak_name = n.ak_name;
 
+-- Whether a merged tree holds what its sources published: one row per
+-- merged tree and source, of the tree's newest publication. A source is
+-- the tree of that tree_id in the merged tree's tenant, and every join
+-- carries the tenant: another tenant's tree of the same name is another
+-- tree, and neither satisfies nor fails a copy.
+--
+-- conforms is 1 when every copy of the source equals the operation it
+-- names, in op, id, selector and artifact, with that operation's digest,
+-- and the copies are the source's operations 1 to cursor, in order and
+-- without a gap. differs_at is the seq, in the merged tree, of the first
+-- copy that differs, 0 for none. unknown counts the copies of operations
+-- the source has not been loaded up to, which are held against nothing.
+-- src_head is the source's head, 0 while the source is not loaded, and
+-- behind_since when the first publication of the source beyond the
+-- cursor was loaded, NULL when the tree holds all the source has.
+CREATE VIEW IF NOT EXISTS shirudo.merge_conformance AS
+WITH
+    newest AS
+    (
+        SELECT tenant, tree_id, max(generation) AS generation
+        FROM shirudo.tree_merge_cursors FINAL
+        GROUP BY tenant, tree_id
+    ),
+    cursors AS
+    (
+        SELECT m.tenant AS tenant, m.tree_id AS tree_id, m.src_tree_id AS src_tree_id,
+               m.src_seq AS cursor
+        FROM shirudo.tree_merge_cursors AS m FINAL
+        INNER JOIN newest AS n ON n.tenant = m.tenant AND n.tree_id = m.tree_id
+                                  AND n.generation = m.generation
+    ),
+    copies AS
+    (
+        SELECT s.tenant AS tenant, s.tree_id AS tree_id, s.src_tree_id AS src_tree_id,
+               count() AS copies,
+               arrayMap(x -> x.2, arraySort(groupArray((s.seq, s.src_seq)))) = range(1, count() + 1) AS gapless,
+               countIf(a.operation_digest = '') AS unknown,
+               minIf(s.seq, a.operation_digest != ''
+                     AND NOT (a.operation_digest = s.src_operation_digest AND a.op = c.op AND a.id = c.id
+                              AND a.selector = c.selector AND a.repository = c.repository
+                              AND a.manifest_digest = c.manifest_digest AND a.layer_digest = c.layer_digest
+                              AND a.payload_sha256 = c.payload_sha256)) AS differs_at
+        FROM shirudo.tree_op_sources AS s FINAL
+        INNER JOIN shirudo.tree_ops AS c FINAL
+            ON c.tenant = s.tenant AND c.tree_id = s.tree_id AND c.seq = s.seq
+        LEFT JOIN shirudo.tree_ops AS a FINAL
+            ON a.tenant = s.tenant AND a.tree_id = s.src_tree_id AND a.seq = s.src_seq
+        GROUP BY s.tenant, s.tree_id, s.src_tree_id
+    ),
+    heads AS
+    (
+        SELECT tenant, tree_id, argMax(head_seq, generation) AS head_seq
+        FROM shirudo.tree_pubs FINAL
+        GROUP BY tenant, tree_id
+    ),
+    behind AS
+    (
+        SELECT k.tenant AS tenant, k.tree_id AS tree_id, k.src_tree_id AS src_tree_id,
+               min(p.published_at) AS since
+        FROM cursors AS k
+        INNER JOIN shirudo.tree_pubs AS p FINAL ON p.tenant = k.tenant AND p.tree_id = k.src_tree_id
+        WHERE p.head_seq > k.cursor
+        GROUP BY k.tenant, k.tree_id, k.src_tree_id
+    )
+SELECT
+    k.tenant AS tenant,
+    k.tree_id AS tree_id,
+    k.src_tree_id AS src_tree_id,
+    k.cursor AS cursor,
+    h.head_seq AS src_head,
+    c.copies AS copies,
+    c.unknown AS unknown,
+    c.differs_at AS differs_at,
+    differs_at = 0 AND copies = cursor AND (copies = 0 OR c.gapless) AS conforms,
+    if(b.src_tree_id = '', NULL, b.since) AS behind_since
+FROM cursors AS k
+LEFT JOIN copies AS c ON c.tenant = k.tenant AND c.tree_id = k.tree_id AND c.src_tree_id = k.src_tree_id
+LEFT JOIN heads AS h ON h.tenant = k.tenant AND h.tree_id = k.src_tree_id
+LEFT JOIN behind AS b ON b.tenant = k.tenant AND b.tree_id = k.tree_id AND b.src_tree_id = k.src_tree_id;
+
 -- History: what each node did at every operation of its tree that the
 -- backend has seen it reach, so that checks 4 and 6 and node_vulns can
 -- look below the window of the last 512 operations a keepalive covers.
@@ -438,9 +518,9 @@ WHERE (ak_name, tree_id) NOT IN (SELECT ak_name, tree_id FROM shirudo.history_co
 
 -- One row per node. status is stale when the newest record is older than
 -- stale_seconds, whatever it says, else unhealthy when one of checks 3
--- to 7 fails and healthy otherwise. failed_check is the first check that
+-- to 8 fails and healthy otherwise. failed_check is the first check that
 -- fails, 2 for stale and 0 for none, and log has one line per check, 1
--- to 7. A node's trust does not decide its status; check 7 reads it to
+-- to 7, and an eighth for a node that follows a merged tree. A node's trust does not decide its status; check 7 reads it to
 -- choose the node's peers. head_seq is the head of the newest publication
 -- known for the node's tree, NULL where the node names a later one, whose
 -- head is not known yet. tenant is the tenant of the newest record.
@@ -488,6 +568,12 @@ ORDER BY (tenant, node_id, ak_name);
 -- seq 0 or not, is also held against the rows its window overlaps
 -- (history_conflicts), and a node that has a mark fails check 4 whether
 -- its record can be held against the tree or not.
+--
+-- Check 8 is the tree's, not the record's: a node in step with a merged
+-- tree has what the tree's sources published only when the tree's copies
+-- conform and no source has been ahead of its cursor for longer than
+-- stuck_seconds (merge_conformance). A node of any other tree has no
+-- such line.
 CREATE MATERIALIZED VIEW IF NOT EXISTS shirudo.node_status_mv
 REFRESH EVERY 1 MINUTE TO shirudo.node_status AS
 WITH
@@ -693,6 +779,20 @@ WITH
         FROM shirudo.history_contradictions
         GROUP BY ak_name
     ),
+    merged AS
+    (
+        SELECT tenant, tree_id,
+               count() AS sources,
+               minIf(src_tree_id, NOT conforms) AS bad_source,
+               argMinIf(differs_at, src_tree_id, NOT conforms) AS bad_at,
+               countIf(unknown > 0 OR (cursor > 0 AND src_head = 0)) AS unloaded,
+               countIf(behind_since IS NOT NULL) AS behind,
+               minIf(src_tree_id, dateDiff('second', behind_since, now64(3)) > stuck_after) AS lag_source,
+               argMinIf(tuple(cursor, src_head), src_tree_id,
+                        dateDiff('second', behind_since, now64(3)) > stuck_after) AS lag_at
+        FROM shirudo.merge_conformance
+        GROUP BY tenant, tree_id
+    ),
     refused AS
     (
         SELECT ak_name, count() AS rejected
@@ -759,7 +859,19 @@ WITH
                        if(expected_set = '', lower(hex(SHA256(''))), expected_set) = k.set_sha256, 'pass',
                        'FAIL drift') AS set_state,
                NOT startsWith(set_state, 'FAIL') AS ok6,
-               k.skip != '' OR p.n = 1 OR p.same = p.most AS ok7
+               k.skip != '' OR p.n = 1 OR p.same = p.most AS ok7,
+               mg.sources AS sources,
+               multiIf(mg.sources = 0, '',
+                       mg.bad_source != '' AND mg.bad_at > 0,
+                       concat('FAIL differs from ', mg.bad_source, ' at seq ', toString(mg.bad_at)),
+                       mg.bad_source != '', concat('FAIL copies of ', mg.bad_source, ' out of order'),
+                       mg.lag_source != '',
+                       concat('FAIL lagging, ', mg.lag_source, ' copied to seq ', toString(mg.lag_at.1),
+                              ' of ', toString(mg.lag_at.2)),
+                       mg.unloaded > 0, 'source not loaded',
+                       mg.behind > 0, 'behind',
+                       'pass') AS merge_state,
+               NOT startsWith(merge_state, 'FAIL') AS ok8
         FROM node AS k
         LEFT JOIN boot AS b ON b.ak_name = k.ak_name AND b.boot_id = k.boot_id
         LEFT JOIN refused AS r ON r.ak_name = k.ak_name
@@ -774,16 +886,17 @@ WITH
         LEFT JOIN long_sets AS ls ON ls.ak_name = k.ak_name
         LEFT JOIN conflicts AS cf ON cf.ak_name = k.ak_name AND cf.tree_id = k.p_tree
         LEFT JOIN marks AS mk ON mk.ak_name = k.ak_name
+        LEFT JOIN merged AS mg ON mg.tenant = k.tenant AND mg.tree_id = k.p_tree
     )
 SELECT
     tenant,
     node_id,
     ak_name,
     host_name,
-    multiIf(stale, 'stale', ok3 AND ok4 AND ok5 AND ok6 AND ok7, 'healthy', 'unhealthy') AS status,
+    multiIf(stale, 'stale', ok3 AND ok4 AND ok5 AND ok6 AND ok7 AND ok8, 'healthy', 'unhealthy') AS status,
     trust,
-    multiIf(stale, 2, NOT ok3, 3, NOT ok4, 4, NOT ok5, 5, NOT ok6, 6, NOT ok7, 7, 0) AS failed_check,
-    [
+    multiIf(stale, 2, NOT ok3, 3, NOT ok4, 4, NOT ok5, 5, NOT ok6, 6, NOT ok7, 7, NOT ok8, 8, 0) AS failed_check,
+    arrayConcat([
         concat('1 signed: pass, ', toString(trust), ', ', toString(rejected), ' rejected in the last hour'),
         concat('2 fresh: ', if(stale, 'FAIL', 'pass'), ', last record ', toString(age_s), ' s ago'),
         concat('3 reported: ', if(ok3, 'pass', 'FAIL'), ', verdict ', verdict, ', cond 0x', hex(cond),
@@ -800,7 +913,8 @@ SELECT
         concat('6 set: ', if(skip != '', skip, concat(set_state, ', ', toString(count), ' loaded'))),
         concat('7 peers: ', if(skip != '', skip,
                concat(multiIf(n = 1, 'no peers', ok7, 'pass', 'FAIL outlier'), ', ', toString(n), ' in group')))
-    ] AS log,
+    ], if(merge_state = '', [],
+          [concat('8 merge: ', merge_state, ', ', toString(sources), ' sources')])) AS log,
     received AS last_seen,
     generation,
     last_seq,

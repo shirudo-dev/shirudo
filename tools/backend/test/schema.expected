@@ -24,6 +24,7 @@ shirudo	kernel_vulns	ReplacingMergeTree	vuln_id, introduced
 shirudo	label_conflicts	View	
 shirudo	label_sets	ReplacingMergeTree	tenant, by, node
 shirudo	latest	View	
+shirudo	merge_conformance	View	
 shirudo	node_groups	ReplacingMergeTree	ak_name
 shirudo	node_label_items	View	
 shirudo	node_labels	View	
