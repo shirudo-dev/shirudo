@@ -130,8 +130,13 @@ impl Shirudo {
 
     /// A scratch directory for one run, mode 0700, removed when dropped.
     pub fn scratch(&self) -> std::io::Result<TempDir> {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Named: left to itself, tempfile makes a directory with what
+        // the umask leaves of 0777.
         tempfile::Builder::new()
             .prefix(self.setup.scratch)
+            .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()
     }
 
@@ -323,6 +328,12 @@ mod tests {
         let dir = shirudo.scratch().unwrap();
         let name = dir.path().file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("shirudo-test-"), "{name}");
+        // Closed to every other user, whatever the umask.
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions();
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+            0o700
+        );
         let out = shirudo
             .run(
                 &slot,
