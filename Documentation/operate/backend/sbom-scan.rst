@@ -27,7 +27,8 @@ What it reads
 -------------
 
 One directory per image, which the image pipeline writes once and never
-changes, itself or through :doc:`sbom-put`; this job never writes it:
+changes, itself or through :doc:`sbom-put`, and removes with
+:doc:`sbom-delete`; this job never writes it:
 
 .. code-block:: none
 

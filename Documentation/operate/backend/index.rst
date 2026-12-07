@@ -118,6 +118,8 @@ Files
    * - :src:`tools/backend/jobs/sbom-put`
      - Stores the CycloneDX SBOM of an image in the SBOM store, for an
        image pipeline to call (:doc:`sbom-put`).
+   * - :src:`tools/backend/jobs/sbom-delete`
+     - Removes one image from the SBOM store (:doc:`sbom-delete`).
    * - :src:`tools/backend/jobs/sbom-scan`
      - Scans the SBOM of every image in the SBOM store and loads the
        outcome into ``sbom_images`` and ``sbom_vulns``.
@@ -142,6 +144,7 @@ Files
    tree-ingest
    sbom-scan
    sbom-put
+   sbom-delete
    labels-put
    enroll-put
    tenants-put
