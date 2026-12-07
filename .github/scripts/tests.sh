@@ -66,8 +66,10 @@ setup() {
 	testing/vm/kernel-artifact.sh stage "$KERNEL_CI_ARTIFACT_DIR" || exit 1
 
 	# spatch opens libpython3.X.so by that name for the Python of its
-	# rules, and only the -dev package installs it.
-	set -- rpm coccinelle libpython3-dev
+	# rules, and only the -dev package installs it. t8008 holds what
+	# the code sends to the JSON Schemas of tools/backend/schema/otlp
+	# with jsonschema, and skips without it.
+	set -- rpm coccinelle libpython3-dev python3-jsonschema
 	if [ "${COVERAGE:-0}" = 1 ]; then
 		set -- "$@" lcov
 	fi
