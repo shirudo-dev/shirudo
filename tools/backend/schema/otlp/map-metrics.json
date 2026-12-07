@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Map metrics document",
+  "description": "The OTLP metrics document `shirudo upatch map --otel` and `--all` post to v1/metrics for a map whose decoder declares the metric signal. The metrics are the decoder's, sent as it returns them. Documentation/reference/formats/map-export.rst is the reference.",
+  "type": "object",
+  "properties": {
+    "resourceMetrics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "$ref": "common.json#/$defs/resource"
+          },
+          "scopeMetrics": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "const": "shirudo.upatch.maps"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                },
+                "metrics": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "An OTLP Metric object.",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "scope",
+                "metrics"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "resource",
+          "scopeMetrics"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "resourceMetrics"
+  ],
+  "additionalProperties": false
+}

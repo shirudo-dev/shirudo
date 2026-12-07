@@ -86,6 +86,11 @@ Files
      - OpenAPI 3.1 descriptions of the calls of the enrollment service,
        the tree service and the upatch service, for a client generator
        or an API browser.
+   * - :src:`tools/backend/schema/otlp/`
+     - JSON Schemas of what a target sends the collector: the keepalive
+       document and its body, the map snapshot, the reference to a
+       snapshot in S3 and the map metrics, for a collector or a
+       consumer that checks a document before it reads it.
    * - :src:`tools/backend/jobs/tree-ingest`
      - Loads every segment of a upatch tree into the reference tables.
    * - :src:`tools/backend/jobs/labels-put`

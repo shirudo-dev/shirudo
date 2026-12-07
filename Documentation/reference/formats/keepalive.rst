@@ -13,6 +13,13 @@ its collector: one OTLP log record that ``shirudo status --otel`` sends
 when ``shirudo-keepalive.timer`` runs it. The transport, the endpoint
 and the resource it shares with the map documents are in :doc:`otlp`.
 
+The JSON Schemas :src:`tools/backend/schema/otlp/keepalive.json` and
+:src:`tools/backend/schema/otlp/keepalive-body.json` give the document and the
+body for a program to check one against. They hold neither the order of
+the body's keys nor its bytes, which the quote covers. This page and
+the code are the reference: where a schema differs from either, the
+schema is wrong.
+
 .. _keepalive-format:
 
 Log record
