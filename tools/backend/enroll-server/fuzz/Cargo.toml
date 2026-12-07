@@ -81,3 +81,17 @@ path = "fuzz_targets/upatch_show.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sbom_policy"
+path = "fuzz_targets/sbom_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sbom_query"
+path = "fuzz_targets/sbom_query.rs"
+test = false
+doc = false
+bench = false

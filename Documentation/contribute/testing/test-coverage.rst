@@ -127,7 +127,7 @@ signed config image.
        Coverity workflow match ``Makefile.target-deps``
    * - ``t0013-check-enroll-server``
      - ``check-enroll-server.sh``: its steps in order with the lock file
-       held, the step that fails named, the fuzz runs of the nine
+       held, the step that fails named, the fuzz runs of the eleven
        targets and their scratch corpus, and what a missing cargo or
        cargo-deny does
 
@@ -1631,8 +1631,11 @@ written back, the percent-encoding of a place, the policy parser, the
 query string of each call, the documents as they are written, a row
 held to its form, the arguments and the exit statuses of the jobs, the
 paths and methods, and the server's options with what a job finds in
-its environment. No test of the crate runs the service against a
-store in S3 or a scan.
+its environment, and its fuzz targets the policy, with the store and
+the jobs directory as a job is handed them, and the query string and
+the two places a list goes on after, each read back from what the
+service writes as ``next``. No test of the crate runs the service
+against a store in S3 or a scan.
 
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
