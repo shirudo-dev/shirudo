@@ -1786,7 +1786,11 @@ calls, with the TLS identity of the enrollment service, whose authority
 issuer: the test makes an Ed25519 key, gives the service its public half
 and mints tokens for two tenants. The node syncs through
 ``shirudo-bpm-tree-sync.service``, as its timer has it, and the test
-reads what each run logged from the unit's journal. The test:
+reads what each run logged from the unit's journal. It calls the
+operator API with ``shirudo backend`` (:doc:`/reference/cli/backend`),
+through the helper ``SHIRUDO_BACKEND`` names, and with ``curl`` only
+for what the command refuses to send: a call without a token and a
+query string it does not write. The test:
 
 #. publishes two trees with the operator key, ``fleet-a`` with release
    1.0.0 of ``xfs-fix`` and ``fleet-b`` with 1.1.0;

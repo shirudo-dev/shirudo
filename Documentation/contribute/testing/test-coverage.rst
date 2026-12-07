@@ -1240,8 +1240,8 @@ signed config image.
    * - ``t9117-tree-service``
      - A node whose tree a tree service names, run by ``host.sh`` on a
        seventh fresh edge node: the sync that fails while the service
-       is down, the operator API refusing a call without a token of its
-       issuer, a node no group holds syncing nothing, a key that has
+       is down, the operator API, called with ``shirudo backend``,
+       refusing a call without a token of its issuer, a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
        with acme's token joining its group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
        publication accepts the first, then the leave, measured, and the
