@@ -379,6 +379,8 @@ BUILD_SRCS := \
 BACKEND_SRCS := \
     tools/shirudo-backend/shirudo-backend.c \
     tools/shirudo-backend/call.c \
+    tools/shirudo-backend/issuer.c \
+    tools/shirudo-backend/login.c \
     tools/shirudo-backend/tree.c \
     tools/shirudo-backend/upatch.c
 

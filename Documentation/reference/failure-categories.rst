@@ -409,8 +409,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
      - 0; 1 on failure; 2 for a usage error; 127 when the helper is
        missing.
    * - ``backend`` and its subcommands
-     - 0; 1 when the service refuses the call or gives no reply; 2 for
-       a usage error; 127 when the helper is missing.
+     - 0; 1 when the service refuses the call or gives no reply, or
+       ``issuer`` cannot write or read its key; 2 for a usage error;
+       127 when the helper is missing.
    * - ``image`` without a subcommand
      - 2.
    * - ``image update``, ``image stage``

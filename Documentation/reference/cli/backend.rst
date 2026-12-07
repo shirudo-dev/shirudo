@@ -40,6 +40,7 @@ Usage
    shirudo backend publication list [--after <name>] [--limit <n>] <call>
    shirudo backend publication add <tree-id> <id> [--version <version>] <call>
    shirudo backend publication remove <tree-id> <id> <call>
+   shirudo backend issuer (init | jwks) --key <issuer.pem>
    shirudo backend session <call>
    shirudo backend health --service <url> [--ca <path>]
 
@@ -89,6 +90,27 @@ tenant and operator, the service's audience and when the token expires
 at a service before a call that changes a record. Each service takes
 the tokens of its own audience, so a token good at one is status 401 at
 the other.
+
+Your own issuer
+~~~~~~~~~~~~~~~
+
+The services make no tokens: an issuer signs them, and each service
+holds the issuer's public keys in the file its policy names in
+``tokens.keys_file``. Where one operator runs the backend and has no
+identity provider, ``issuer`` makes that operator the issuer.
+
+``issuer init`` makes an Ed25519 key and writes it in PEM to the new
+file ``--key`` names, which only its owner can read and write. It
+leaves a file of that name as it is. ``issuer jwks`` prints the JWK set
+of the key's public half, the content of a service's key file. The
+``kid`` of the key is the first 16 hex digits of the SHA-256 of the
+public key, so a key has the same name wherever it is read.
+
+Whoever reads the key file can sign a token for any tenant and any
+operator name, for as long as its public key is in a service's key
+file. Keep it on the host of the one operator who uses it, away from
+the user the services run as. A site with several operators uses an
+identity provider instead, so that nobody holds the signing key.
 
 Tree service
 ~~~~~~~~~~~~
@@ -202,6 +224,10 @@ Options
    * - ``--token-file <path>``
      - required, but for ``health``
      - The file that holds the operator's token.
+   * - ``--key <issuer.pem>``
+     - required
+     - ``issuer``: the file of the issuer's private key. ``issuer
+       jwks`` refuses a file anyone but its owner can read or write.
    * - ``--endpoint <oci-url>``
      - required
      - ``tree put``: the repository the tree is published in,
@@ -267,9 +293,12 @@ Exit status
      - Meaning
    * - 0
      - The service answered with status 200 and the answer was written.
+       ``issuer``: the key or the key set was written.
    * - 1
      - The service refused the call, gave no reply or a reply that is
-       too large, or the answer could not be written.
+       too large, or the answer could not be written. ``issuer``: the
+       key file exists already, cannot be written, or is not an Ed25519
+       key that its owner alone reads.
    * - 2
      - A usage error: ``--service``, ``--token-file`` or an option a
        ``put`` requires missing, an unknown subcommand or option, an
@@ -303,6 +332,14 @@ Ask it who a token speaks for, and until when:
    operator$ shirudo backend session --service https://127.0.0.1:8445 \
                  --ca backend-ca.pem --token-file operator.token
    {"schema":"shirudo.session/1","tenant":"acme","operator":"alice@example.com","audience":"shirudo-tree","expires":1796688000}
+
+Make an issuer's key and the key file of the services:
+
+.. code-block:: console
+
+   operator$ shirudo backend issuer init --key issuer.pem
+   operator$ shirudo backend issuer jwks --key issuer.pem
+   {"keys":[{"kty":"OKP","crv":"Ed25519","kid":"695021fe3db6c041","x":"PcJoFkTavTXS6VD49n45x23vt04T1AHunaQPZUNoWsc"}]}
 
 Store a tree, a group on it and a node in the group:
 

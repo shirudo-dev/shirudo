@@ -200,6 +200,10 @@ signed config image.
        reported with its status, an answer that is not text or too
        large, a certificate nothing vouches for, and names and limits
        that never reach the service
+   * - ``t1016-backend-login``
+     - ``shirudo backend issuer``: the key ``init`` makes and does not
+       replace, the JWK set ``jwks`` prints of it, and a key file that
+       others read or that holds no Ed25519 key refused
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~
@@ -1740,6 +1744,7 @@ Coverage by area
        ``t6137``
    * - CLI
      - ``t1001``, ``t1002``, ``t1011``, ``t1012``, ``t1014``, ``t1015``,
+       ``t1016``,
        ``t2001``,
        ``t3005``, ``t3106``, ``t3108``, ``t5004``, ``t5103``, ``t6007``, ``t6114``,
        ``t7001``, ``t8001``. Unit: ``log``
