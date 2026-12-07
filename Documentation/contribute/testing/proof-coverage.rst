@@ -2137,7 +2137,8 @@ a proof covers.
        unit cases run it on every truncation and every byte flip of a
        jar, and the ``jar`` fuzz target covers it; no proof harness is
        written for it yet
-   * - :src:`builtin-attest.c`, :src:`builtin-build.c`,
+   * - :src:`builtin-attest.c`, :src:`builtin-backend.c`,
+       :src:`builtin-build.c`,
        :src:`builtin-config.c`, :src:`builtin-genkey.c`,
        :src:`builtin-image.c`, :src:`builtin-init.c`,
        :src:`builtin-keys.c`, :src:`builtin-status.c`,
@@ -2147,7 +2148,9 @@ a proof covers.
        :src:`tools/shirudo-build/image.c`,
        :src:`tools/shirudo-build/shirudo-build.c`,
        :src:`tools/shirudo-build/vmlinux.c`,
-       :src:`tools/shirudo-build/vouch.c`
+       :src:`tools/shirudo-build/vouch.c`,
+       :src:`tools/shirudo-backend/call.c`,
+       :src:`tools/shirudo-backend/shirudo-backend.c`
      - Commands: options, the order of calls into :src:`util/` and
        output. ``Shirudo.UpatchLoad`` models the protocols of ``init``,
        ``upatch load`` and ``upatch unload``, by review, and the tree

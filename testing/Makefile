@@ -391,6 +391,7 @@ BUILD_LOCK := $(ROOT)/build/.testing-build.lock
 
 build-operator: build-host
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) shirudo-build
+	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) shirudo-backend
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) quote-check
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) -f Makefile.shirudo test-helpers
 

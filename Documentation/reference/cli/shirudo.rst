@@ -211,8 +211,10 @@ state of the target:
 
 A refusal prints ``shirudo: image state: <error>`` and exits with 1.
 
-Operator helper
-~~~~~~~~~~~~~~~
+.. _cli-operator-helper:
+
+Operator helpers
+~~~~~~~~~~~~~~~~
 
 ``build``, ``keys vouch``, ``image build``, ``image verify``, ``bpm
 build``, ``bpm push``, ``bpm tree create``, ``bpm tree append``, ``bpm
@@ -227,7 +229,13 @@ installs. ``shirudo`` executes the first of:
    ``shirudo build --help`` prints the path this binary uses.
 #. ``shirudo-build`` on ``PATH``.
 
-When the helper cannot be executed, ``shirudo`` prints why and exits with
+``backend`` runs in a second helper, ``shirudo-backend``, which
+``shirudo`` finds the same way: ``$SHIRUDO_BACKEND``, then
+``shirudo-backend`` in the same libexec directory, then
+``shirudo-backend`` on ``PATH``. Neither helper is installed on a
+target.
+
+When a helper cannot be executed, ``shirudo`` prints why and exits with
 127. ``shirudo bpm --help`` lists ``build`` and ``push`` only when the
 helper resolves.
 
@@ -260,8 +268,9 @@ from its output, not from the exit status. The failure categories that
 Files and environment
 ---------------------
 
-- ``SHIRUDO_BUILD``: the helper to execute
-- ``PATH``: searched for ``shirudo-build`` last
+- ``SHIRUDO_BUILD``: the helper to execute for the build commands
+- ``SHIRUDO_BACKEND``: the helper to execute for ``backend``
+- ``PATH``: searched for ``shirudo-build`` and ``shirudo-backend`` last
 - ``/run/shirudo/bpffs/identity``: the identity pin the image gate reads
 
 :doc:`/reference/environment` and :doc:`/reference/files` list every

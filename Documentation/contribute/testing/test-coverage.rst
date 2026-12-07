@@ -141,8 +141,8 @@ signed config image.
    * - Test
      - Covers
    * - ``t1001-build-dispatch``
-     - Helper resolution: ``SHIRUDO_BUILD``, ``PATH`` and a missing
-       helper
+     - Helper resolution: ``SHIRUDO_BUILD`` and ``SHIRUDO_BACKEND``,
+       ``PATH`` and a missing helper
    * - ``t1002-command-surface``
      - Removed fleet-management commands are absent and rejected
    * - ``t1003-static-target``
@@ -187,6 +187,10 @@ signed config image.
    * - ``t1013-target-deps-pins``
      - ``make target-deps`` refuses a tarball that does not match the
        recorded SHA-256 and a tpm2-tss checkout at another commit
+   * - ``t1014-backend-cli``
+     - ``shirudo backend`` without a service: its help and subcommand
+       list, the usage errors of each subcommand, and a service that
+       gives no reply or is not named by an ``https`` URL
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~
@@ -1723,8 +1727,8 @@ Coverage by area
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
        ``t6137``
    * - CLI
-     - ``t1001``, ``t1002``, ``t1011``, ``t1012``, ``t2001``, ``t3005``,
-       ``t3106``, ``t3108``, ``t5004``, ``t5103``, ``t6007``, ``t6114``,
+     - ``t1001``, ``t1002``, ``t1011``, ``t1012``, ``t1014``, ``t2001``,
+       ``t3005``, ``t3106``, ``t3108``, ``t5004``, ``t5103``, ``t6007``, ``t6114``,
        ``t7001``, ``t8001``. Unit: ``log``
    * - Build and packaging
      - ``t0005``, ``t0007``, ``t1003``, ``t1004``, ``t1005``,

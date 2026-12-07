@@ -37,6 +37,7 @@ prepare)
 build)
 	make -j"$(nproc)"
 	make shirudo-build
+	make shirudo-backend
 	make quote-check
 	make -C testing test-helpers build-unit
 	;;

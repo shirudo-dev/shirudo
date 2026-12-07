@@ -208,7 +208,9 @@ one usually still compiles and passes tests.
   implementation.
 - **Operator code does not ship to targets.** Signing (`util/sign.c`)
   and the package builder and publisher (`tools/shirudo-build/`) are
-  linked only into `shirudo-build`. The core binary only dispatches.
+  linked only into `shirudo-build`, and the client of the example
+  backend's services (`tools/shirudo-backend/`, `shirudo backend`) only
+  into `shirudo-backend`. The core binary only dispatches.
 - **The signature-gated `BPF_PROG_LOAD` is the upatch trust boundary.**
   Every signed load and unload directive goes through the same load path.
   The embedded LSM bootstrap loads during `init`, before its admission
@@ -377,6 +379,7 @@ one usually still compiles and passes tests.
 ## Building, testing, packaging
 
 - `make` builds the operator binary, `make shirudo-build` the helper,
+  `make shirudo-backend` the client of the backend's services,
   `make quote-check` the backend's quote checker `shirudo-quote-check`,
   a static PIE in either profile,
   and `make target` the fully static PIE target profile (`make target-deps`

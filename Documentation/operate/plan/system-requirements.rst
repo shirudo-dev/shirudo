@@ -505,8 +505,8 @@ keyrings. Any Linux kernel on which the tools below run serves.
        runtime image and resolves the libraries of a dynamic one.
    * - ``CAP_IPC_LOCK`` or an ``RLIMIT_MEMLOCK`` large enough for the
        process
-     - ``shirudo`` and ``shirudo-build`` lock all their memory before
-       they dispatch a command.
+     - ``shirudo``, ``shirudo-build`` and ``shirudo-backend`` lock all
+       their memory before they dispatch a command.
 
 The operator package depends on clang 23, as ``clang-23`` in the Debian
 package and ``clang >= 23`` in the RPM, and on ``llvm`` and the

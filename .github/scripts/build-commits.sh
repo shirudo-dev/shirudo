@@ -57,8 +57,11 @@ for c in $commits; do
 		printf '==== [%d/%d] %s\n' "$i" "$n" "$(describe "$c")"
 	fi
 	git checkout -q "$c"
-	# A commit from before the quote checker has no target for it.
+	# A commit from before the quote checker or the backend client has
+	# no target for it.
 	if ! { make -j"$(nproc)" && make shirudo-build &&
+	       { ! grep -q '^shirudo-backend:' Makefile ||
+		 make shirudo-backend; } &&
 	       { ! grep -q '^quote-check:' Makefile || make quote-check; } &&
 	       make -C testing test-helpers; }; then
 		if [ -n "${GITHUB_ACTIONS:-}" ]; then

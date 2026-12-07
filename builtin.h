@@ -20,6 +20,7 @@
 /* Operator-side. */
 int cmd_genkey(int argc, const char **argv);
 int cmd_build(int argc, const char **argv);
+int cmd_backend(int argc, const char **argv);
 
 /*
  * A helper of the operator package: the name PATH is searched for, the
