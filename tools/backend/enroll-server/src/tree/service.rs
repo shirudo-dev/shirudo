@@ -32,6 +32,9 @@ use super::store::{Failure, Store};
 use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
+use crate::operator::{
+    Verb, after_name, authenticate, malformed, malformed_call, not_found, unavailable,
+};
 use crate::server::{Reply, Route, Routes};
 use crate::tpm;
 
@@ -45,14 +48,6 @@ pub enum Kind {
     Tree,
     Group,
     Node,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verb {
-    Put,
-    Get,
-    Delete,
-    List,
 }
 
 impl Kind {
@@ -97,27 +92,6 @@ pub struct Service {
     /// Counts the changes operators made. An answer looked up before a
     /// change is not remembered after it.
     changes: Mutex<u64>,
-}
-
-fn unavailable() -> Reply {
-    Reply::plain(503, "try again later")
-}
-
-fn malformed() -> Reply {
-    Reply::plain(400, "malformed request")
-}
-
-fn not_found() -> Reply {
-    Reply::plain(404, "not found")
-}
-
-/// The name a list goes on after: none, or the `after` of the query
-/// string, which is a name of the kind listed.
-fn after_of(query: Option<&str>, is_name: fn(&str) -> bool) -> Option<&str> {
-    match query {
-        None => Some(""),
-        Some(query) => query.strip_prefix("after=").filter(|name| is_name(name)),
-    }
 }
 
 impl Service {
@@ -226,20 +200,6 @@ impl Service {
         }
     }
 
-    /// Refuses a call whose name, query string or body is not what
-    /// the call takes. The reason is for the log, never for the reply.
-    fn malformed(&self, caller: &Caller, action: &str, subject: &str, why: &str) -> Reply {
-        info!(
-            tenant = caller.tenant,
-            operator = caller.operator,
-            action,
-            subject,
-            why,
-            "malformed call"
-        );
-        malformed()
-    }
-
     /// Notes a change that was made and forgets the answers it may
     /// have changed. A put that changed nothing is not one.
     fn done(&self, call: &Call, changed: bool) {
@@ -262,7 +222,7 @@ impl Service {
             Verb::Put => {
                 let tree = match proto::parse_tree(name, body) {
                     Ok(tree) => tree,
-                    Err(why) => return Ok(self.malformed(caller, call.action, name, &why)),
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
                 };
                 let changed = self.store.put_tree(caller, &tree).await?;
                 self.done(call, changed);
@@ -299,7 +259,7 @@ impl Service {
             Verb::Put => {
                 let group = match proto::parse_group(name, body) {
                     Ok(group) => group,
-                    Err(why) => return Ok(self.malformed(caller, call.action, name, &why)),
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
                 };
                 let changed = self.store.put_group(caller, &group).await?;
                 self.done(call, changed);
@@ -336,7 +296,7 @@ impl Service {
             Verb::Put => {
                 let node = match proto::parse_node(name, body) {
                     Ok(node) => node,
-                    Err(why) => return Ok(self.malformed(caller, call.action, name, &why)),
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
                 };
                 let changed = self.store.put_node(caller, &node).await?;
                 self.done(call, changed);
@@ -369,14 +329,9 @@ impl Service {
     /// An operator's call: the token first, then the names, then the
     /// store.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
-        let token = op.token.as_deref().map_err(|why| *why);
-        let caller = match token.and_then(|token| self.verifier.verify(token, (self.clock)())) {
+        let caller = match authenticate(&self.verifier, (self.clock)(), peer, &op.token) {
             Ok(caller) => caller,
-            Err(why) => {
-                // Never the token.
-                info!(%peer, why = why.as_str(), "operator call refused");
-                return Reply::unauthorized();
-            }
+            Err(reply) => return reply,
         };
         let action = op.kind.action(op.verb);
         let is_name: fn(&str) -> bool = match op.kind {
@@ -387,12 +342,12 @@ impl Service {
         // A list goes on after the name its query gives. Any other
         // call names one record and has no query.
         let name = match op.verb {
-            Verb::List => after_of(op.query.as_deref(), is_name),
+            Verb::List => after_name(op.query.as_deref(), is_name),
             _ => Some(op.name.as_str()).filter(|name| op.query.is_none() && is_name(name)),
         };
         let Some(name) = name else {
             let why = "the name or the query string is not in its form";
-            return self.malformed(&caller, action, &op.name, why);
+            return malformed_call(&caller, action, &op.name, why);
         };
         let call = Call {
             caller: &caller,
@@ -602,8 +557,8 @@ mod tests {
 
     #[test]
     fn where_a_list_goes_on() {
-        assert_eq!(after_of(None, names::is_name), Some(""));
-        assert_eq!(after_of(Some("after=prod"), names::is_name), Some("prod"));
+        assert_eq!(after_name(None, names::is_name), Some(""));
+        assert_eq!(after_name(Some("after=prod"), names::is_name), Some("prod"));
         for bad in [
             "",
             "after=",
@@ -613,7 +568,7 @@ mod tests {
             "after=prod&after=x",
             "AFTER=prod",
         ] {
-            assert_eq!(after_of(Some(bad), names::is_name), None, "{bad}");
+            assert_eq!(after_name(Some(bad), names::is_name), None, "{bad}");
         }
     }
 }

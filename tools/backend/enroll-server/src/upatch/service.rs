@@ -43,6 +43,7 @@ use super::store::{
 };
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
+use crate::operator::{Verb, after_name, authenticate, malformed_call, not_found, unavailable};
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
@@ -59,14 +60,6 @@ pub enum Kind {
     Publication,
     /// A upatch in such a tree.
     Entry,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verb {
-    Put,
-    Get,
-    Delete,
-    List,
 }
 
 impl Kind {
@@ -117,18 +110,6 @@ pub struct Service {
     clock: Clock,
 }
 
-fn unavailable() -> Reply {
-    Reply::plain(503, "try again later")
-}
-
-fn malformed() -> Reply {
-    Reply::plain(400, "malformed request")
-}
-
-fn not_found() -> Reply {
-    Reply::plain(404, "not found")
-}
-
 fn busy() -> Reply {
     Reply::plain(429, "a publish is running")
 }
@@ -139,15 +120,6 @@ fn after_of(query: Option<&str>) -> Option<After> {
     match query {
         None => Some(After::default()),
         Some(query) => query.strip_prefix("after=").and_then(After::parse),
-    }
-}
-
-/// The tree a list of publications goes on after. A tree record under
-/// the tenant's trees may have any tree ID.
-fn after_tree(query: Option<&str>) -> Option<&str> {
-    match query {
-        None => Some(""),
-        Some(query) => query.strip_prefix("after=").filter(|name| is_tree_id(name)),
     }
 }
 
@@ -295,20 +267,6 @@ impl Service {
         }
     }
 
-    /// Refuses a call whose name, query string or body is not what the
-    /// call takes. The reason is for the log, never for the reply.
-    fn malformed(&self, caller: &Caller, action: &str, subject: &str, why: &str) -> Reply {
-        info!(
-            tenant = caller.tenant,
-            operator = caller.operator,
-            action,
-            subject,
-            why,
-            "malformed call"
-        );
-        malformed()
-    }
-
     fn changed(&self, call: &Call, version: &str) {
         info!(
             tenant = call.caller.tenant,
@@ -324,7 +282,7 @@ impl Service {
     async fn put(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
         let upatch = match proto::parse_upatch(call.name, body) {
             Ok(upatch) => upatch,
-            Err(why) => return Ok(self.malformed(call.caller, call.action, call.name, &why)),
+            Err(why) => return Ok(malformed_call(call.caller, call.action, call.name, &why)),
         };
         // parse_upatch() read the reference once already.
         let inside = Reference::parse(&upatch.reference)
@@ -521,7 +479,7 @@ impl Service {
     async fn publication_put(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
         let asked = match proto::parse_publication(call.name, body) {
             Ok(asked) => asked,
-            Err(why) => return Ok(self.malformed(call.caller, call.action, call.name, &why)),
+            Err(why) => return Ok(malformed_call(call.caller, call.action, call.name, &why)),
         };
         let change = match self.change(call) {
             Ok(change) => change,
@@ -1025,7 +983,7 @@ impl Service {
     async fn entry_put(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
         let version = match proto::parse_append(body) {
             Ok(version) => version,
-            Err(why) => return Ok(self.malformed(call.caller, call.action, call.name, &why)),
+            Err(why) => return Ok(malformed_call(call.caller, call.action, call.name, &why)),
         };
         let change = match self.change(call) {
             Ok(change) => change,
@@ -1102,14 +1060,9 @@ impl Service {
     /// An operator's call: the token first, then the tenant, then the
     /// names, then the stores.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
-        let token = op.token.as_deref().map_err(|why| *why);
-        let caller = match token.and_then(|token| self.verifier.verify(token, (self.clock)())) {
+        let caller = match authenticate(&self.verifier, (self.clock)(), peer, &op.token) {
             Ok(caller) => caller,
-            Err(why) => {
-                // Never the token.
-                info!(%peer, why = why.as_str(), "operator call refused");
-                return Reply::unauthorized();
-            }
+            Err(reply) => return reply,
         };
         let action = op.kind.action(op.verb);
         let Some(tenant) = self.policy.tenants.get(&caller.tenant) else {
@@ -1140,7 +1093,7 @@ impl Service {
                 Some(after) => self.list(&call, &after).await,
                 None => return self.malformed_call(&call),
             },
-            (Kind::Publication, Verb::List, _) => match after_tree(query) {
+            (Kind::Publication, Verb::List, _) => match after_name(query, is_tree_id) {
                 Some(after) => self.publication_list(&call, after).await,
                 None => return self.malformed_call(&call),
             },
@@ -1171,7 +1124,7 @@ impl Service {
 
     fn malformed_call(&self, call: &Call) -> Reply {
         let why = "a name or the query string is not in its form";
-        self.malformed(call.caller, call.action, call.name, why)
+        malformed_call(call.caller, call.action, call.name, why)
     }
 }
 
@@ -1517,9 +1470,15 @@ mod tests {
         ] {
             assert_eq!(version_of(Some(bad)), None, "{bad}");
         }
-        assert_eq!(after_tree(None), Some(""));
-        assert_eq!(after_tree(Some("after=qa-observe")), Some("qa-observe"));
-        assert_eq!(after_tree(Some("after=Fleet_1")), Some("Fleet_1"));
+        assert_eq!(after_name(None, is_tree_id), Some(""));
+        assert_eq!(
+            after_name(Some("after=qa-observe"), is_tree_id),
+            Some("qa-observe")
+        );
+        assert_eq!(
+            after_name(Some("after=Fleet_1"), is_tree_id),
+            Some("Fleet_1")
+        );
         for bad in [
             "",
             "after=",
@@ -1527,7 +1486,7 @@ mod tests {
             "after=qa&limit=5",
             "limit=5",
         ] {
-            assert_eq!(after_tree(Some(bad)), None, "{bad}");
+            assert_eq!(after_name(Some(bad), is_tree_id), None, "{bad}");
         }
     }
 
