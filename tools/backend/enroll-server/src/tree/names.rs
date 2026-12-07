@@ -80,7 +80,12 @@ pub fn is_name(s: &str) -> bool {
 /// An operator's name, the `sub` of a token: 1 to 128 bytes with no
 /// control character.
 pub fn is_operator(s: &str) -> bool {
-    (1..=OPERATOR_MAX).contains(&s.len()) && !s.chars().any(char::is_control)
+    is_text(s, OPERATOR_MAX)
+}
+
+/// 1 to `max` bytes with no control character.
+pub fn is_text(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 
 #[cfg(test)]

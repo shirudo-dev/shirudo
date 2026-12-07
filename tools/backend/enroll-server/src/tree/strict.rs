@@ -14,6 +14,16 @@ use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
+/// Reads a key that may be left out but, when given, is not null:
+/// `#[serde(default, deserialize_with = "strict::present")]`.
+pub fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
 /// Reads a `T` from an object. For a member that is a struct:
 /// `#[serde(deserialize_with = "strict::object")]`.
 pub fn object<'de, D, T>(d: D) -> Result<T, D::Error>

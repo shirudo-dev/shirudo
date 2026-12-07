@@ -16,7 +16,6 @@ use serde_json::{Map, Number, Value};
 
 use super::names::{self, Reference};
 use crate::tree::names::is_tree_id;
-use crate::tree::proto::present;
 use crate::tree::strict;
 
 pub const UPATCH_SCHEMA: &str = "shirudo.upatch.record/1";
@@ -186,19 +185,19 @@ pub struct Upatch {
 #[serde(deny_unknown_fields)]
 struct RawUpatch {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     id: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     package: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     version: Option<String>,
     reference: String,
     manifest_digest: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     fixes: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     selector: Option<Selector>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     description: Option<String>,
 }
 
@@ -344,11 +343,11 @@ impl Upatch {
 #[serde(deny_unknown_fields)]
 struct RawPublication {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     tree_id: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     accepts: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     merge_from: Option<Vec<String>>,
 }
 
@@ -429,7 +428,7 @@ pub fn parse_publication(tree_id: &str, body: &[u8]) -> Result<Asked, String> {
 #[serde(deny_unknown_fields)]
 struct RawAppend {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     version: Option<String>,
 }
 

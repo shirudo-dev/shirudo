@@ -6,7 +6,6 @@
 //! parser refuses what it does not know: an unknown key, a key given
 //! twice, a value in another form.
 
-use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -33,15 +32,6 @@ pub const ASSIGNMENT_MAX: usize = 4096;
 pub const RECORD_MAX: usize = 4096;
 /// The entries of one list reply. The rest follows `next`.
 pub const LIST_MAX: usize = 256;
-
-/// Reads a key that may be left out but, when given, is not null.
-pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(d).map(Some)
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,7 +97,7 @@ pub struct Node {
 #[serde(deny_unknown_fields)]
 struct RawTree {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     tree_id: Option<String>,
     endpoint: String,
     reference: String,
@@ -117,7 +107,7 @@ struct RawTree {
 #[serde(deny_unknown_fields)]
 struct RawGroup {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     group: Option<String>,
     tree_id: String,
 }
@@ -126,7 +116,7 @@ struct RawGroup {
 #[serde(deny_unknown_fields)]
 struct RawNode {
     schema: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     ak_name: Option<String>,
     group: String,
 }

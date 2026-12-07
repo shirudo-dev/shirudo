@@ -8,6 +8,7 @@
 
 use serde::Deserialize;
 
+use super::names::is_text;
 use super::strict;
 
 /// A policy file is a few hundred bytes.
@@ -82,11 +83,6 @@ fn default_lifetime() -> u64 {
 
 fn default_leeway() -> u64 {
     60
-}
-
-/// 1 to `max` bytes with no control character.
-fn is_text(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 
 impl Policy {
