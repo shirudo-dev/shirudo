@@ -57,6 +57,54 @@ struct call_request {
 };
 
 /*
+ * Whether name can stand in a path as it is: letters, digits and the
+ * marks no URL escapes. The service checks the form of each kind.
+ */
+bool call_name_valid(const char *name);
+
+/* The options of a list call, after those of every call. */
+enum call_list_opt {
+	CALL_AFTER = CALL_OPTS_END,
+	CALL_LIMIT,
+	CALL_LIST_OPTS_END,
+};
+
+#define CALL_LIST_OPTS							\
+	CALL_OPTS,							\
+	[CALL_AFTER] = { "--after", 0, 0, "<name>",			\
+		"answer with the entries after this one" },		\
+	[CALL_LIMIT] = { "--limit", 0, 0, "<n>",			\
+		"answer with at most this many entries, 1 to 9999" }
+
+/* The largest body a command sends. */
+#define CALL_BODY_MAX	(20u * 1024u)
+
+/* What a command with one name for an argument is called with. */
+struct call_words {
+	const char		*command;	/* "backend tree get" */
+	const struct help	*help;
+	const char		*method;
+	const char		*collection;	/* "/v1/trees" */
+	const char		*what;		/* "<tree-id>" */
+};
+
+/*
+ * A GET or a DELETE of collection/<name>: the options of every call and
+ * one name. argv starts at the first word after the command's own.
+ */
+int call_named(const struct call_words *words, int argc, const char **argv);
+
+/* A GET of collection, with --after and --limit in its query string. */
+int call_list(const struct call_words *words, int argc, const char **argv);
+
+/*
+ * The path collection/<name> into path, of CALL_PATH_MAX bytes. False,
+ * reported, for a name that cannot stand in a path.
+ */
+bool call_path(const struct opt_parser *p, char *path, const char *collection,
+	       const char *what, const char *name);
+
+/*
  * Make the call and print the reply of a status 200 on standard output.
  * The command's exit status: 0, 1 with a message for a refusal or a
  * service that did not answer, EXIT_USAGE for a --service or a

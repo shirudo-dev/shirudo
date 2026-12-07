@@ -54,6 +54,17 @@ static bool is_unreserved(char c)
 	       c == '~' || c == '+';
 }
 
+bool call_name_valid(const char *name)
+{
+	size_t i;
+
+	for (i = 0; name[i]; i++) {
+		if (!is_unreserved(name[i]))
+			return false;
+	}
+	return i > 0;
+}
+
 /* The bytes of a JWT or of another token68. */
 static bool is_token_byte(char c)
 {
@@ -216,4 +227,116 @@ out:
 	tls_ca_cleanup(&ca);
 	xfree(token, token_size);
 	return status;
+}
+
+bool call_path(const struct opt_parser *p, char *path, const char *collection,
+	       const char *what, const char *name)
+{
+	if (!call_name_valid(name)) {
+		opt_usage(p, "'%s' is not a %s", name, what);
+		return false;
+	}
+	if (strsprintf(path, CALL_PATH_MAX, "%s/%s", collection, name) < 0) {
+		opt_usage(p, "the %s is too long", what);
+		return false;
+	}
+	return true;
+}
+
+int call_named(const struct call_words *words, int argc, const char **argv)
+{
+	static const struct opt_spec opts[] = { CALL_OPTS };
+	struct call_request request = { .method = words->method };
+	struct call_service service = {};
+	char path[CALL_PATH_MAX];
+	const char *name = NULL;
+	struct opt_parser p;
+	int opt;
+
+	OPT_INIT(&p, words->command, opts, words->help, argc, argv, 0);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		if (opt == OPT_DONE)
+			return 0;
+		if (opt == OPT_ARG && !name) {
+			name = p.value;
+			continue;
+		}
+		if (opt == OPT_ARG)
+			opt_usage(&p, "takes one %s", words->what);
+		if (opt < 0 || !call_option(&service, &p, opt))
+			return EXIT_USAGE;
+	}
+	if (!name) {
+		opt_usage(&p, "takes a %s", words->what);
+		return EXIT_USAGE;
+	}
+	if (!call_path(&p, path, words->collection, words->what, name))
+		return EXIT_USAGE;
+	request.path = path;
+	return call_run(&p, &service, &request);
+}
+
+/* The query string of a list call into path, after the collection. */
+static bool list_path(const struct opt_parser *p, char *path,
+		      const char *collection, const char *after,
+		      const char *limit)
+{
+	__u64 n = 0;
+	int len;
+
+	if (after && !call_name_valid(after)) {
+		opt_usage(p, "--after takes a name of the list, not '%s'",
+			  after);
+		return false;
+	}
+	if (limit && (limit[0] == '0' ||
+		      parse_u64(limit, strlen(limit), 9999, &n) || !n)) {
+		opt_usage(p, "--limit takes 1 to 9999, not '%s'", limit);
+		return false;
+	}
+	if (after && limit)
+		len = strsprintf(path, CALL_PATH_MAX, "%s?after=%s&limit=%s",
+				 collection, after, limit);
+	else if (after)
+		len = strsprintf(path, CALL_PATH_MAX, "%s?after=%s", collection,
+				 after);
+	else if (limit)
+		len = strsprintf(path, CALL_PATH_MAX, "%s?limit=%s", collection,
+				 limit);
+	else
+		len = strsprintf(path, CALL_PATH_MAX, "%s", collection);
+	if (len < 0)
+		opt_usage(p, "--after takes a shorter name");
+	return len >= 0;
+}
+
+int call_list(const struct call_words *words, int argc, const char **argv)
+{
+	static const struct opt_spec opts[] = { CALL_LIST_OPTS };
+	struct call_request request = { .method = "GET" };
+	const char *after = NULL, *limit = NULL;
+	struct call_service service = {};
+	char path[CALL_PATH_MAX];
+	struct opt_parser p;
+	int opt;
+
+	OPT_INIT(&p, words->command, opts, words->help, argc, argv, 0);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		if (opt == OPT_DONE)
+			return 0;
+		if (opt == OPT_ARG)
+			opt_usage(&p, "unexpected argument '%s'", p.value);
+		if (opt < 0)
+			return EXIT_USAGE;
+		if (opt == CALL_AFTER)
+			after = p.value;
+		else if (opt == CALL_LIMIT)
+			limit = p.value;
+		else
+			call_option(&service, &p, opt);
+	}
+	if (!list_path(&p, path, words->collection, after, limit))
+		return EXIT_USAGE;
+	request.path = path;
+	return call_run(&p, &service, &request);
 }

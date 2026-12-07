@@ -378,7 +378,8 @@ BUILD_SRCS := \
 # services, which `shirudo backend` executes. Never linked into shirudo.
 BACKEND_SRCS := \
     tools/shirudo-backend/shirudo-backend.c \
-    tools/shirudo-backend/call.c
+    tools/shirudo-backend/call.c \
+    tools/shirudo-backend/tree.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
 # with the TPM parsers of util/ and is never linked into shirudo.
