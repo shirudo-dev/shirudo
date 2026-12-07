@@ -839,7 +839,7 @@ async fn a_malformed_operator_call_is_refused() {
             "/v1/trees/fleet-base?force=1".into(),
             String::new(),
         ),
-        ("GET", "/v1/trees?limit=5".into(), String::new()),
+        ("GET", "/v1/trees?limit=0".into(), String::new()),
         ("GET", "/v1/trees?after=".into(), String::new()),
         ("GET", "/v1/groups?after=Prod".into(), String::new()),
         (
@@ -1108,6 +1108,71 @@ async fn the_policy_sets_where_a_list_is_cut() {
     let (_, trees) = h.as_tenant("acme", "GET", "/v1/trees", "").await;
     assert_eq!(trees["trees"].as_array().unwrap().len(), 1);
     assert!(trees.get("next").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_caller_asks_for_fewer_entries_and_never_gets_more() {
+    let h = TreeHarness::start_with(TreeOptions {
+        list: 3,
+        ..TreeOptions::default()
+    })
+    .await;
+    for (group, seed) in [("ga", 1), ("gb", 2), ("gc", 3), ("gd", 4)] {
+        h.bind("acme", "fleet-base", group, seed).await;
+    }
+    let names = |reply: &serde_json::Value| -> Vec<String> {
+        reply["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| group["group"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (status, one) = h.as_tenant("acme", "GET", "/v1/groups?limit=1", "").await;
+    assert_eq!(status, 200, "{one}");
+    assert_eq!(
+        (names(&one), &one["next"]),
+        (vec!["ga".into()], &json!("ga"))
+    );
+    let (_, two) = h
+        .as_tenant("acme", "GET", "/v1/groups?after=ga&limit=2", "")
+        .await;
+    assert_eq!(names(&two), ["gb", "gc"]);
+    assert_eq!(two["next"], "gc");
+    // The order of the two does not matter, and the last answer has
+    // no next.
+    let (_, last) = h
+        .as_tenant("acme", "GET", "/v1/groups?limit=2&after=gc", "")
+        .await;
+    assert_eq!(names(&last), ["gd"]);
+    assert!(last.get("next").is_none());
+    // More than the policy lets an answer hold is what the policy lets.
+    let (status, capped) = h
+        .as_tenant("acme", "GET", "/v1/groups?limit=9999", "")
+        .await;
+    assert_eq!(status, 200, "{capped}");
+    assert_eq!(names(&capped), ["ga", "gb", "gc"]);
+    assert_eq!(capped["next"], "gc");
+    for path in ["/v1/nodes?limit=1", "/v1/trees?limit=1"] {
+        let (status, reply) = h.as_tenant("acme", "GET", path, "").await;
+        assert_eq!(status, 200, "{path}: {reply}");
+    }
+    for bad in [
+        "limit=0",
+        "limit=10000",
+        "limit=1&limit=1",
+        "limit=one",
+        "first=1",
+    ] {
+        let path = format!("/v1/groups?{bad}");
+        let (status, _) = h.as_tenant("acme", "GET", &path, "").await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    // Only a list takes a limit.
+    let (status, _) = h
+        .as_tenant("acme", "GET", "/v1/groups/ga?limit=1", "")
+        .await;
+    assert_eq!(status, 400);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

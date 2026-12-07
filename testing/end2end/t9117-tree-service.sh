@@ -381,7 +381,20 @@ test_expect_success 'a list is cut at the entries the policy sets and goes on af
 	test "$(list_keys "$W/list" group | head -n 1)" = page-09 &&
 	test "$(list_pages groups "/v1/groups?after=page-16" api acme)" = "0 " &&
 	test "$(api acme GET "/v1/groups?after=")" = 400 &&
-	test "$(api acme GET "/v1/groups?limit=1")" = 400 &&
+	test "$(api acme GET "/v1/groups?limit=3")" = 200 &&
+	test "$(reply_keys groups group) $(reply next)" = \
+		"page-00 page-01 page-02 page-02" &&
+	test "$(api acme GET "/v1/groups?after=page-02&limit=3")" = 200 &&
+	test "$(reply_keys groups group) $(reply next)" = \
+		"page-03 page-04 page-05 page-05" &&
+	test "$(api acme GET "/v1/groups?limit=2&after=page-14")" = 200 &&
+	test "$(reply_keys groups group)" = "page-15 page-16" &&
+	! grep -q "\"next\"" "$W/reply" &&
+	test "$(api acme GET "/v1/groups?limit=500")" = 200 &&
+	test "$(reply_keys groups group | wc -w) $(reply next)" = "8 page-07" &&
+	test "$(api acme GET "/v1/groups?limit=0")" = 400 &&
+	test "$(api acme GET "/v1/groups?limit=3&limit=3")" = 400 &&
+	test "$(api acme GET "/v1/groups?first=3")" = 400 &&
 	test "$(api acme GET "/v1/groups?after=no%20name")" = 400 &&
 	test "$(list_pages groups /v1/groups api other)" = "1 " &&
 	test "$(list_keys "$W/list" group)" = theirs &&
@@ -405,6 +418,11 @@ test_expect_success 'a list of 18 trees comes in three answers, and each tree is
 	cmp "$W/expect" "$W/got" &&
 	test "$(list_keys "$W/list" endpoint | sed -n 10p)" = \
 		"oci://$REGISTRY/shirudo/list-08" &&
+	test "$(api acme GET "/v1/trees?limit=2")" = 200 &&
+	test "$(reply_keys trees tree_id) $(reply next)" = \
+		"fleet-b list-00 list-00" &&
+	test "$(api acme GET "/v1/trees?after=list-00&limit=500")" = 200 &&
+	test "$(reply_keys trees tree_id | wc -w) $(reply next)" = "8 list-08" &&
 	test "$(list_pages trees /v1/trees api other)" = "1 " &&
 	test "$(list_keys "$W/list" tree_id)" = fleet-x &&
 	while read -r name; do
@@ -438,6 +456,10 @@ for i in range(17):
 	list_keys "$W/list" ak_name >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" group | sort -u)" = listed &&
+	test "$(api acme GET "/v1/nodes?limit=2")" = 200 &&
+	test "$(reply_keys nodes ak_name | tr " " "\n")" = \
+		"$(head -n 2 "$W/names")" &&
+	test "$(reply next)" = "$(sed -n 2p "$W/names")" &&
 	test "$(list_pages nodes /v1/nodes api other)" = "0 " &&
 	test "$(api acme DELETE /v1/groups/listed)" = 409 &&
 	while read -r name; do

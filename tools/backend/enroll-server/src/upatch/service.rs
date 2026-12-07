@@ -43,7 +43,9 @@ use super::store::{
 };
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
-use crate::operator::{Verb, after_name, authenticate, malformed_call, not_found, unavailable};
+use crate::operator::{
+    Verb, after_name, authenticate, listing, malformed_call, not_found, unavailable,
+};
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
@@ -114,13 +116,15 @@ fn busy() -> Reply {
     Reply::plain(429, "a publish is running")
 }
 
-/// Where a list of upatches goes on: at the start, or after the `after`
-/// of the query string.
-fn after_of(query: Option<&str>) -> Option<After> {
-    match query {
-        None => Some(After::default()),
-        Some(query) => query.strip_prefix("after=").and_then(After::parse),
-    }
+/// Where a list of upatches goes on, at the start or after the `after`
+/// of the query string, and the `limit` of the query string.
+fn after_of(query: Option<&str>) -> Option<(After, Option<usize>)> {
+    let asked = listing(query)?;
+    let after = match asked.after {
+        None => After::default(),
+        Some(place) => After::parse(place)?,
+    };
+    Some((after, asked.limit))
 }
 
 /// The version a get or a delete names: none, or the `version` of the
@@ -303,8 +307,16 @@ impl Service {
         Ok(Reply::document(200, &upatch.doc(Some(UPATCH_SCHEMA))))
     }
 
-    async fn list(&self, call: &Call<'_>, after: &After) -> Result<Reply, Failure> {
-        let page = self.store.upatches(&call.caller.tenant, after).await?;
+    async fn list(
+        &self,
+        call: &Call<'_>,
+        after: &After,
+        limit: Option<usize>,
+    ) -> Result<Reply, Failure> {
+        let page = self
+            .store
+            .upatches(&call.caller.tenant, after, limit)
+            .await?;
         let next = page.items.last().filter(|_| page.more);
         Ok(Reply::document(
             200,
@@ -796,12 +808,17 @@ impl Service {
     }
 
     /// GET /v1/publications.
-    async fn publication_list(&self, call: &Call<'_>, after: &str) -> Result<Reply, Failure> {
+    async fn publication_list(
+        &self,
+        call: &Call<'_>,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Reply, Failure> {
         let (registry, namespace) = (&self.policy.registry, &call.tenant.namespace);
         let under = names::trees_under(registry, namespace);
         let page = self
             .trees
-            .trees_under(&call.caller.tenant, &under, after)
+            .trees_under(&call.caller.tenant, &under, after, limit)
             .await?;
         let next = page.items.last().filter(|_| page.more);
         // A record under the tenant's trees that is not at the place
@@ -1090,11 +1107,11 @@ impl Service {
         let one = |upatch: &Upatch| Reply::document(200, &upatch.doc(Some(UPATCH_SCHEMA)));
         let reply = match (op.kind, op.verb, query) {
             (Kind::Upatch, Verb::List, _) => match after_of(query) {
-                Some(after) => self.list(&call, &after).await,
+                Some((after, limit)) => self.list(&call, &after, limit).await,
                 None => return self.malformed_call(&call),
             },
             (Kind::Publication, Verb::List, _) => match after_name(query, is_tree_id) {
-                Some(after) => self.publication_list(&call, after).await,
+                Some((after, limit)) => self.publication_list(&call, after, limit).await,
                 None => return self.malformed_call(&call),
             },
             _ if !named => return self.malformed_call(&call),
@@ -1439,17 +1456,23 @@ mod tests {
 
     #[test]
     fn what_a_query_string_may_hold() {
-        assert_eq!(after_of(None), Some(After::default()));
+        assert_eq!(after_of(None), Some((After::default(), None)));
         assert_eq!(
             after_of(Some("after=xfs-fix/1.0.0")),
-            After::parse("xfs-fix/1.0.0")
+            After::parse("xfs-fix/1.0.0").map(|after| (after, None))
+        );
+        assert_eq!(after_of(Some("limit=5")), Some((After::default(), Some(5))));
+        assert_eq!(
+            after_of(Some("limit=5&after=xfs-fix/1.0.0")),
+            After::parse("xfs-fix/1.0.0").map(|after| (after, Some(5)))
         );
         for bad in [
             "",
             "after=",
             "after=xfs-fix",
-            "after=xfs-fix/1.0.0&limit=5",
-            "limit=5",
+            "after=xfs-fix/1.0.0&limit=0",
+            "limit=5&limit=5",
+            "limit=five",
             "AFTER=xfs-fix/1.0.0",
             "version=1.0.0",
         ] {
@@ -1467,21 +1490,21 @@ mod tests {
         ] {
             assert_eq!(version_of(Some(bad)), None, "{bad}");
         }
-        assert_eq!(after_name(None, is_tree_id), Some(""));
+        assert_eq!(after_name(None, is_tree_id), Some(("", None)));
         assert_eq!(
             after_name(Some("after=qa-observe"), is_tree_id),
-            Some("qa-observe")
+            Some(("qa-observe", None))
         );
         assert_eq!(
-            after_name(Some("after=Fleet_1"), is_tree_id),
-            Some("Fleet_1")
+            after_name(Some("after=Fleet_1&limit=5"), is_tree_id),
+            Some(("Fleet_1", Some(5)))
         );
         for bad in [
             "",
             "after=",
             "after=qa/observe",
-            "after=qa&limit=5",
-            "limit=5",
+            "after=qa&limit=0",
+            "limit=",
         ] {
             assert_eq!(after_name(Some(bad), is_tree_id), None, "{bad}");
         }

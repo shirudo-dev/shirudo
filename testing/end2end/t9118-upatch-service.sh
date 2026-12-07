@@ -413,6 +413,15 @@ test_expect_success 'a catalog longer than one answer comes in several, and each
 			exit 1
 	done <"$W/names" &&
 	test "$(list_pages upatches /v1/upatches upatch)" = "8 8 $((had - 1)) " &&
+	test "$(upatch GET "/v1/upatches?limit=3")" = 200 &&
+	test "$(reply_keys upatches id)" = "$(sed -n 1,3p "$W/list" |
+		python3 -c "
+import json, sys
+print(*(json.loads(line)[\"id\"] for line in sys.stdin))")" &&
+	next=$(reply next) &&
+	test "$(upatch GET "/v1/upatches?after=$next&limit=500")" = 200 &&
+	test "$(reply_keys upatches id | wc -w)" = 8 &&
+	test "$(upatch GET "/v1/upatches?limit=0")" = 400 &&
 	{ cat "$W/names"; list_keys "$W/catalog" id; } | sort >"$W/expect" &&
 	list_keys "$W/list" id >"$W/got" &&
 	cmp "$W/expect" "$W/got" &&
@@ -450,6 +459,13 @@ test_expect_success 'a list of 17 trees comes in three answers from both service
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" endpoint | sed -n 9p)" = \
 		"oci://$REGISTRY/upatches/trees/list-08" &&
+	test "$(upatch GET "/v1/publications?limit=3")" = 200 &&
+	test "$(reply_keys publications tree_id) $(reply next)" = \
+		"list-00 list-01 list-02 list-02" &&
+	test "$(upatch GET "/v1/publications?after=list-02&limit=500")" = 200 &&
+	test "$(reply_keys publications tree_id | wc -w) $(reply next)" = \
+		"8 list-10" &&
+	test "$(upatch GET "/v1/publications?limit=0")" = 400 &&
 	test "$(list_pages trees /v1/trees trees)" = "8 8 1 " &&
 	list_keys "$W/list" tree_id >"$W/got" &&
 	cmp "$W/names" "$W/got" &&

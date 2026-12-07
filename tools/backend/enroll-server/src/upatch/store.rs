@@ -599,19 +599,23 @@ impl Store {
 
     /// The tenant's upatches after `after`, each version an entry, in
     /// the order of the ids and then of the versions as bytes.
-    pub async fn upatches(&self, tenant: &str, after: &After) -> Result<Page<Upatch>, ChError> {
-        // One more than a reply holds, to know whether more follow.
-        let limit = (self.list_max + 1).to_string();
+    pub async fn upatches(
+        &self,
+        tenant: &str,
+        after: &After,
+        limit: Option<usize>,
+    ) -> Result<Page<Upatch>, ChError> {
+        // What the caller asks for, at most what the policy lets an
+        // answer hold, and one more to know whether more follow.
+        let cut = limit.map_or(self.list_max, |limit| limit.min(self.list_max));
+        let limit = (cut + 1).to_string();
         let params = [
             ("tenant", tenant),
             ("id", &after.id),
             ("version", &after.version),
             ("limit", &limit),
         ];
-        Ok(page(
-            self.select(LIST_UPATCHES, &params).await?,
-            self.list_max,
-        ))
+        Ok(page(self.select(LIST_UPATCHES, &params).await?, cut))
     }
 
     /// Puts a version of a upatch. False when the catalog already holds
