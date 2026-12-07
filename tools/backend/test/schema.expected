@@ -47,6 +47,8 @@ shirudo	shield_catalog	ReplacingMergeTree	tenant, reference, id
 shirudo	tenant_tokens	ReplacingMergeTree	token_sha256
 shirudo	tree_assignments	View	
 shirudo	tree_changes	MergeTree	tenant, at
+shirudo	tree_merge_cursors	ReplacingMergeTree	tenant, tree_id, generation, src_tree_id
+shirudo	tree_op_sources	ReplacingMergeTree	tenant, tree_id, seq
 shirudo	tree_ops	ReplacingMergeTree	tenant, tree_id, seq
 shirudo	tree_pubs	ReplacingMergeTree	tenant, tree_id, generation
 shirudo	trees	ReplacingMergeTree	tenant, tree_id
