@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/*
+ * Copyright (c) 2026 Authors of shirudo
+ *
+ * The subcommands of shirudo-backend, each called with its own name
+ * first in argv.
+ */
+
+#ifndef SHIRUDO_BACKEND_H
+#define SHIRUDO_BACKEND_H
+
+/* The tree service: trees, groups of nodes and the nodes in them. */
+int backend_tree(int argc, const char **argv);
+int backend_group(int argc, const char **argv);
+int backend_node(int argc, const char **argv);
+
+#endif /* SHIRUDO_BACKEND_H */

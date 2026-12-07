@@ -280,6 +280,15 @@ Preview a tree sync with :doc:`bpm tree sync <cli/bpm>`:
 
    target# shirudo bpm tree sync --dry-run --report=/tmp/tree.json
 
+Tell a node which tree it follows through the tree service of the
+example backend, with :doc:`cli/backend`:
+
+.. code-block:: console
+
+   operator$ shirudo backend tree put fleet-base --endpoint oci://registry.example.com/shirudo/fleet-base --reference stable --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend group put prod --tree fleet-base --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+
 Attestation
 -----------
 

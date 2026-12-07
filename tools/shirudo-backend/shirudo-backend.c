@@ -11,6 +11,7 @@
 
 #include <shirudo/misc.h>
 
+#include "backend.h"
 #include "call.h"
 #include "util/harden.h"
 #include "util/help.h"
@@ -18,6 +19,9 @@
 #include "util/options.h"
 
 static const struct help_item backend_subcmds[] = {
+	{ "tree", "the trees of the tree service: where each is published" },
+	{ "group", "the groups of the tree service: the tree each follows" },
+	{ "node", "the nodes of the tree service: the group each is in" },
 	{ "health", "ask a service whether it runs" },
 };
 
@@ -37,7 +41,10 @@ static const struct help backend_help = {
 	.sections   = backend_sections,
 	.n_sections = ARRAY_SIZE(backend_sections),
 	.footer	    = "Examples:\n"
-		      "  shirudo backend health --service https://trees.example.com:8443\n",
+		      "  shirudo backend health --service https://trees.example.com:8444\n"
+		      "  shirudo backend group put prod --tree fleet-base \\\n"
+		      "      --service https://trees.example.com:8445 \\\n"
+		      "      --token-file operator.token\n",
 };
 
 static const struct opt_spec health_opts[] = {
@@ -56,7 +63,7 @@ static const struct help health_help = {
 	.sections   = health_sections,
 	.n_sections = ARRAY_SIZE(health_sections),
 	.footer	    = "Examples:\n"
-		      "  shirudo backend health --service https://trees.example.com:8443\n"
+		      "  shirudo backend health --service https://trees.example.com:8444\n"
 		      "  shirudo backend health --service https://127.0.0.1:8444 \\\n"
 		      "      --ca /etc/shirudo/backend-ca.pem\n",
 };
@@ -111,7 +118,13 @@ int main(int argc, char **argv)
 				 ARRAY_SIZE(backend_subcmds));
 	if (!sub)
 		return EXIT_USAGE;
-	if (!strcmp(sub, "health"))
-		return backend_health(argc - 1, args + 1);
-	return EXIT_USAGE;
+	argc--;
+	args++;
+	if (!strcmp(sub, "tree"))
+		return backend_tree(argc, args);
+	if (!strcmp(sub, "group"))
+		return backend_group(argc, args);
+	if (!strcmp(sub, "node"))
+		return backend_node(argc, args);
+	return backend_health(argc, args);
 }

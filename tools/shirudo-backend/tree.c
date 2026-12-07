@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: BSD-2-Clause
+/*
+ * Copyright (c) 2026 Authors of shirudo
+ *
+ * `shirudo backend tree`, `group` and `node`: the operator API of the
+ * tree service, which says which upatch tree a node follows.
+ */
+
+#include <string.h>
+
+#include <shirudo/misc.h>
+
+#include "backend.h"
+#include "call.h"
+#include "util/help.h"
+#include "util/json.h"
+#include "util/log.h"
+#include "util/options.h"
+
+/* A record's members a put takes, each from the option of its index. */
+#define RECORD_MEMBERS	2
+
+enum record_verb {
+	RECORD_PUT,
+	RECORD_GET,
+	RECORD_DELETE,
+	RECORD_LIST,
+	RECORD_VERBS,
+};
+
+/* One kind of record of the tree service and the commands on it. */
+struct record_kind {
+	const char		*command;	/* "backend tree" */
+	const char		*collection;
+	const char		*schema;
+	const char		*what;
+	const struct opt_spec	*put_opts;
+	size_t			n_put_opts;
+	const char		*members[RECORD_MEMBERS];
+	const struct help	*help;
+	const struct help	*verb_help[RECORD_VERBS];
+	const char		*verb_command[RECORD_VERBS];
+};
+
+static const struct help_item record_verbs[] = {
+	{ "put", "store a record, in place of the one of that name" },
+	{ "get", "print a record" },
+	{ "delete", "delete a record and print it" },
+	{ "list", "print the tenant's records in the order of their names" },
+};
+
+static const struct help_section record_sections[] = {
+	HELP_ITEMS("subcommands:", record_verbs),
+};
+
+static const struct opt_spec named_opts[] = { CALL_OPTS };
+static const struct opt_spec list_opts[] = { CALL_LIST_OPTS };
+
+static const struct help_section named_sections[] = {
+	HELP_OPTIONS("options:", named_opts),
+};
+
+static const struct help_section list_sections[] = {
+	HELP_OPTIONS("options:", list_opts),
+};
+
+#define TREE_SERVICE	"--service https://trees.example.com:8445 \\\n" \
+			"      --token-file operator.token"
+
+/* ----- tree ------------------------------------------------------ */
+
+static const struct opt_spec tree_put_opts[] = {
+	CALL_OPTS,
+	[CALL_OPTS_END] = { "--endpoint", 0, 0, "<oci-url>",
+		"the repository the tree is published in, oci://<host>/<repository>" },
+	[CALL_OPTS_END + 1] = { "--reference", 0, 0, "<ref>",
+		"the tag or sha256:<digest> a node fetches" },
+};
+
+static const struct help_section tree_put_sections[] = {
+	HELP_OPTIONS("options:", tree_put_opts),
+};
+
+static const struct help tree_help = {
+	.usage	    = "shirudo backend tree <put|get|delete|list> [options]",
+	.summary    = "The trees the tree service knows for the tenant of the "
+		      "token: where\neach is published and which tag or "
+		      "digest a node fetches.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend tree list " TREE_SERVICE "\n",
+};
+
+static const struct help tree_put_help = {
+	.usage	    = "shirudo backend tree put <tree-id> --endpoint <oci-url> "
+		      "--reference <ref>\n"
+		      "                            --service <url> "
+		      "--token-file <path> [--ca <path>]",
+	.summary    = "Store where a tree is published: PUT /v1/trees/<tree-id>. "
+		      "Prints the\nrecord as the service stored it.",
+	.sections   = tree_put_sections,
+	.n_sections = ARRAY_SIZE(tree_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend tree put fleet-base \\\n"
+		      "      --endpoint oci://registry.example.com/shirudo/fleet-base \\\n"
+		      "      --reference stable " TREE_SERVICE "\n",
+};
+
+static const struct help tree_get_help = {
+	.usage	    = "shirudo backend tree get <tree-id> --service <url> "
+		      "--token-file <path>\n"
+		      "                            [--ca <path>]",
+	.summary    = "Print the record of a tree: GET /v1/trees/<tree-id>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend tree get fleet-base " TREE_SERVICE "\n",
+};
+
+static const struct help tree_delete_help = {
+	.usage	    = "shirudo backend tree delete <tree-id> --service <url> "
+		      "--token-file <path>\n"
+		      "                               [--ca <path>]",
+	.summary    = "Delete the record of a tree and print it: DELETE "
+		      "/v1/trees/<tree-id>.\nThe service refuses a tree a "
+		      "group names, with status 409.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend tree delete fleet-base " TREE_SERVICE "\n",
+};
+
+static const struct help tree_list_help = {
+	.usage	    = "shirudo backend tree list --service <url> "
+		      "--token-file <path> [--ca <path>]\n"
+		      "                          [--after <name>] [--limit <n>]",
+	.summary    = "Print the tenant's trees: GET /v1/trees. An answer "
+		      "that does not hold\nthem all has a \"next\" member, "
+		      "the name to pass to --after for the rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend tree list " TREE_SERVICE "\n"
+		      "  shirudo backend tree list --after fleet-base --limit 20 \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct record_kind tree_kind = {
+	.command      = "backend tree",
+	.collection   = "/v1/trees",
+	.schema	      = "shirudo.tree.record/1",
+	.what	      = "<tree-id>",
+	.put_opts     = tree_put_opts,
+	.n_put_opts   = ARRAY_SIZE(tree_put_opts),
+	.members      = { "endpoint", "reference" },
+	.help	      = &tree_help,
+	.verb_help    = { &tree_put_help, &tree_get_help, &tree_delete_help,
+			  &tree_list_help },
+	.verb_command = { "backend tree put", "backend tree get",
+			  "backend tree delete", "backend tree list" },
+};
+
+/* ----- group ----------------------------------------------------- */
+
+static const struct opt_spec group_put_opts[] = {
+	CALL_OPTS,
+	[CALL_OPTS_END] = { "--tree", 0, 0, "<tree-id>",
+		"the tree the nodes of the group follow" },
+};
+
+static const struct help_section group_put_sections[] = {
+	HELP_OPTIONS("options:", group_put_opts),
+};
+
+static const struct help group_help = {
+	.usage	    = "shirudo backend group <put|get|delete|list> [options]",
+	.summary    = "The groups of nodes the tree service knows for the "
+		      "tenant of the\ntoken, each with the tree its nodes "
+		      "follow.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend group list " TREE_SERVICE "\n",
+};
+
+static const struct help group_put_help = {
+	.usage	    = "shirudo backend group put <group> --tree <tree-id> "
+		      "--service <url>\n"
+		      "                          --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Name the tree the nodes of a group follow: PUT "
+		      "/v1/groups/<group>.\nPrints the group as the service "
+		      "stored it. The tree is one the tenant\nhas a record "
+		      "of; for another the service answers status 404.",
+	.sections   = group_put_sections,
+	.n_sections = ARRAY_SIZE(group_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend group put prod --tree fleet-base \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help group_get_help = {
+	.usage	    = "shirudo backend group get <group> --service <url> "
+		      "--token-file <path>\n"
+		      "                          [--ca <path>]",
+	.summary    = "Print a group: GET /v1/groups/<group>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend group get prod " TREE_SERVICE "\n",
+};
+
+static const struct help group_delete_help = {
+	.usage	    = "shirudo backend group delete <group> --service <url> "
+		      "--token-file <path>\n"
+		      "                             [--ca <path>]",
+	.summary    = "Delete a group and print it: DELETE /v1/groups/<group>. "
+		      "The service\nrefuses a group a node is in, with "
+		      "status 409.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend group delete prod " TREE_SERVICE "\n",
+};
+
+static const struct help group_list_help = {
+	.usage	    = "shirudo backend group list --service <url> "
+		      "--token-file <path> [--ca <path>]\n"
+		      "                           [--after <name>] [--limit <n>]",
+	.summary    = "Print the tenant's groups: GET /v1/groups. An answer "
+		      "that does not\nhold them all has a \"next\" member, "
+		      "the name to pass to --after for\nthe rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend group list " TREE_SERVICE "\n",
+};
+
+static const struct record_kind group_kind = {
+	.command      = "backend group",
+	.collection   = "/v1/groups",
+	.schema	      = "shirudo.tree.group/1",
+	.what	      = "<group>",
+	.put_opts     = group_put_opts,
+	.n_put_opts   = ARRAY_SIZE(group_put_opts),
+	.members      = { "tree_id" },
+	.help	      = &group_help,
+	.verb_help    = { &group_put_help, &group_get_help, &group_delete_help,
+			  &group_list_help },
+	.verb_command = { "backend group put", "backend group get",
+			  "backend group delete", "backend group list" },
+};
+
+/* ----- node ------------------------------------------------------ */
+
+static const struct opt_spec node_put_opts[] = {
+	CALL_OPTS,
+	[CALL_OPTS_END] = { "--group", 0, 0, "<group>",
+		"the group the node is in" },
+};
+
+static const struct help_section node_put_sections[] = {
+	HELP_OPTIONS("options:", node_put_opts),
+};
+
+static const struct help node_help = {
+	.usage	    = "shirudo backend node <put|get|delete|list> [options]",
+	.summary    = "The nodes the tree service has bound to a group for "
+		      "the tenant of\nthe token. A node is named by its "
+		      "attestation key, 000b and 64 hex\ndigits, as "
+		      "`shirudo attest enroll` prints it.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend node list " TREE_SERVICE "\n",
+};
+
+static const struct help node_put_help = {
+	.usage	    = "shirudo backend node put <ak-name> --group <group> "
+		      "--service <url>\n"
+		      "                         --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Put a node in a group, whose tree it then follows: PUT\n"
+		      "/v1/nodes/<ak-name>. Prints the node as the service "
+		      "stored it. The\nservice binds only a key that "
+		      "enrolled into the tenant, to a group\nthe tenant "
+		      "has; otherwise it answers status 404.",
+	.sections   = node_put_sections,
+	.n_sections = ARRAY_SIZE(node_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend node put <ak-name> --group prod \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help node_get_help = {
+	.usage	    = "shirudo backend node get <ak-name> --service <url> "
+		      "--token-file <path>\n"
+		      "                         [--ca <path>]",
+	.summary    = "Print the group a node is in: GET /v1/nodes/<ak-name>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend node get <ak-name> " TREE_SERVICE "\n",
+};
+
+static const struct help node_delete_help = {
+	.usage	    = "shirudo backend node delete <ak-name> --service <url> "
+		      "--token-file <path>\n"
+		      "                            [--ca <path>]",
+	.summary    = "Take a node out of its group and print what it was "
+		      "bound to: DELETE\n/v1/nodes/<ak-name>. The node then "
+		      "follows no tree.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend node delete <ak-name> " TREE_SERVICE "\n",
+};
+
+static const struct help node_list_help = {
+	.usage	    = "shirudo backend node list --service <url> "
+		      "--token-file <path> [--ca <path>]\n"
+		      "                          [--after <name>] [--limit <n>]",
+	.summary    = "Print the tenant's nodes: GET /v1/nodes. An answer "
+		      "that does not hold\nthem all has a \"next\" member, "
+		      "the name to pass to --after for the rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend node list --limit 100 " TREE_SERVICE "\n",
+};
+
+static const struct record_kind node_kind = {
+	.command      = "backend node",
+	.collection   = "/v1/nodes",
+	.schema	      = "shirudo.tree.node/1",
+	.what	      = "<ak-name>",
+	.put_opts     = node_put_opts,
+	.n_put_opts   = ARRAY_SIZE(node_put_opts),
+	.members      = { "group" },
+	.help	      = &node_help,
+	.verb_help    = { &node_put_help, &node_get_help, &node_delete_help,
+			  &node_list_help },
+	.verb_command = { "backend node put", "backend node get",
+			  "backend node delete", "backend node list" },
+};
+
+/* ----- the commands ---------------------------------------------- */
+
+/* The record a put sends: the schema and one member for each option. */
+static int record_body(const struct record_kind *kind, const char **values,
+		       char *body, size_t size, size_t *len)
+{
+	struct json_emit e = { .buf = body, .cap = size };
+	size_t i;
+
+	json_obj_open(&e);
+	json_kv_string(&e, "schema", kind->schema);
+	for (i = 0; i < RECORD_MEMBERS && kind->members[i]; i++)
+		json_kv_string(&e, kind->members[i], values[i]);
+	json_obj_close(&e);
+	*len = e.len;
+	return e.err;
+}
+
+static int record_put(const struct record_kind *kind, int argc,
+		      const char **argv)
+{
+	const char *values[RECORD_MEMBERS] = {};
+	struct call_request request = { .method = "PUT" };
+	struct call_service service = {};
+	char path[CALL_PATH_MAX];
+	char body[CALL_BODY_MAX];
+	const char *name = NULL;
+	struct opt_parser p;
+	size_t i;
+	int opt;
+
+	opt_init(&p, kind->verb_command[RECORD_PUT], kind->put_opts,
+		 kind->n_put_opts, kind->verb_help[RECORD_PUT], argc, argv, 0);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		if (opt == OPT_DONE)
+			return 0;
+		if (opt == OPT_ARG && !name) {
+			name = p.value;
+			continue;
+		}
+		if (opt == OPT_ARG)
+			opt_usage(&p, "takes one %s", kind->what);
+		if (opt < 0)
+			return EXIT_USAGE;
+		if (!call_option(&service, &p, opt))
+			values[opt - CALL_OPTS_END] = p.value;
+	}
+	if (!name) {
+		opt_usage(&p, "takes a %s", kind->what);
+		return EXIT_USAGE;
+	}
+	for (i = 0; i < RECORD_MEMBERS && kind->members[i]; i++) {
+		if (values[i])
+			continue;
+		opt_usage(&p, "takes %s %s",
+			  kind->put_opts[CALL_OPTS_END + i].name,
+			  kind->put_opts[CALL_OPTS_END + i].metavar);
+		return EXIT_USAGE;
+	}
+	if (!call_path(&p, path, kind->collection, kind->what, name))
+		return EXIT_USAGE;
+	if (record_body(kind, values, body, sizeof(body), &request.len)) {
+		opt_usage(&p, "the values do not fit a record of the service");
+		return EXIT_USAGE;
+	}
+	request.path = path;
+	request.body = body;
+	return call_run(&p, &service, &request);
+}
+
+/* argv[0] is the kind's own name and argv[1] the verb. */
+static int record_command(const struct record_kind *kind, int argc,
+			  const char **argv)
+{
+	struct call_words words = {
+		.collection = kind->collection,
+		.what = kind->what,
+	};
+	enum record_verb verb;
+	const char *sub;
+
+	if (argc < 2) {
+		print_help(kind->help);
+		return EXIT_USAGE;
+	}
+	if (is_help(argv[1])) {
+		print_help(kind->help);
+		return 0;
+	}
+	if (is_list_cmds(argv[1])) {
+		print_subcmd_list(record_verbs, ARRAY_SIZE(record_verbs));
+		return 0;
+	}
+	sub = resolve_subcommand(kind->command, argv[1], record_verbs,
+				 ARRAY_SIZE(record_verbs));
+	if (!sub)
+		return EXIT_USAGE;
+	for (verb = RECORD_PUT; strcmp(sub, record_verbs[verb].name); verb++)
+		;
+	argc -= 2;
+	argv += 2;
+	words.command = kind->verb_command[verb];
+	words.help = kind->verb_help[verb];
+	switch (verb) {
+	case RECORD_PUT:
+		return record_put(kind, argc, argv);
+	case RECORD_LIST:
+		return call_list(&words, argc, argv);
+	case RECORD_DELETE:
+		words.method = "DELETE";
+		return call_named(&words, argc, argv);
+	default:
+		words.method = "GET";
+		return call_named(&words, argc, argv);
+	}
+}
+
+int backend_tree(int argc, const char **argv)
+{
+	return record_command(&tree_kind, argc, argv);
+}
+
+int backend_group(int argc, const char **argv)
+{
+	return record_command(&group_kind, argc, argv);
+}
+
+int backend_node(int argc, const char **argv)
+{
+	return record_command(&node_kind, argc, argv);
+}

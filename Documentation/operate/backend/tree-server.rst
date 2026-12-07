@@ -180,7 +180,8 @@ authority touches no node.
 The service speaks TLS 1.3 only and offers the key exchange groups
 ``X25519MLKEM768`` and ``SecP256r1MLKEM768`` only, which is what a
 target accepts. A client of the operator API has to offer one of them
-too. With curl on OpenSSL 3.5 that is ``--curves X25519MLKEM768``.
+too: ``shirudo backend`` does (:doc:`/reference/cli/backend`), and with
+curl on OpenSSL 3.5 that is ``--curves X25519MLKEM768``.
 
 Run it
 ------
@@ -260,28 +261,20 @@ Least privilege
 Assign a tree
 -------------
 
-Get a token from your issuer and store a tree, a group on it and a node
-in the group. ``<ak-name>`` is the name of the node's attestation key,
+Get a token from your issuer into a file and store a tree, a group on
+it and a node in the group, with ``shirudo backend``
+(:doc:`/reference/cli/backend`). ``<ak-name>`` is the name of the node's attestation key,
 the ``ak_name`` that ``shirudo.nodes`` and ``shirudo.enrollments`` have
 for the node (:doc:`tables/reference`). The node has to have enrolled
 into the tenant of your token:
 
 .. code-block:: console
 
-   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -H "Authorization: Bearer $TOKEN" -X PUT \
-       -d '{"schema":"shirudo.tree.record/1","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}' \
-       https://127.0.0.1:8445/v1/trees/fleet-base
+   $ shirudo backend tree put fleet-base --endpoint oci://registry.example.com/shirudo/fleet-base --reference stable --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
    {"schema":"shirudo.tree.record/1","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
-   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -H "Authorization: Bearer $TOKEN" -X PUT \
-       -d '{"schema":"shirudo.tree.group/1","tree_id":"fleet-base"}' \
-       https://127.0.0.1:8445/v1/groups/prod
+   $ shirudo backend group put prod --tree fleet-base --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
    {"schema":"shirudo.tree.group/1","group":"prod","tree_id":"fleet-base"}
-   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -H "Authorization: Bearer $TOKEN" -X PUT \
-       -d '{"schema":"shirudo.tree.node/1","group":"prod"}' \
-       https://127.0.0.1:8445/v1/nodes/<ak-name>
+   $ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
    {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod"}
 
 Check what the node is told, as the node asks it, with the token of its
@@ -295,8 +288,9 @@ tenant:
    {"schema":"shirudo.tree.assignment/1","status":"assigned","tree_id":"fleet-base","endpoint":"oci://registry.example.com/shirudo/fleet-base","reference":"stable"}
 
 To point a tree at another tag or digest, put the tree
-again. ``GET`` reads a record back, ``GET`` without a name lists
-the tenant's records 256 at a time, and ``DELETE`` removes one.
+again. ``get`` reads a record back, ``list`` lists the tenant's
+records, 256 at a time unless the policy says fewer, and ``delete``
+removes one.
 
 Point a target at the service
 -----------------------------
