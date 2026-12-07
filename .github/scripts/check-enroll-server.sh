@@ -8,7 +8,7 @@
 # clippy with
 # every warning an error, its unit and integration tests, and the
 # licences, sources and advisories of its dependencies with cargo deny.
-# Then it runs each fuzz target of the three services for a short time,
+# Then it runs each fuzz target of the four services for a short time,
 # as the C fuzz targets get a short run, when cargo fuzz and a nightly
 # toolchain are there. The build is --locked: a dependency moves only
 # with Cargo.lock.
@@ -67,7 +67,7 @@ if [ "$fuzz_seconds" -eq 0 ]; then
 	:
 elif cargo +nightly fuzz --version >/dev/null 2>&1; then
 	for target in request answer policy tree_query tree_token tree_policy \
-		upatch_record upatch_policy upatch_show; do
+		upatch_record upatch_policy upatch_show sbom_policy sbom_query; do
 		# New inputs go to the scratch corpus, never into the tree.
 		mkdir "$work/$target"
 		cargo +nightly fuzz run "$target" "$work/$target" \

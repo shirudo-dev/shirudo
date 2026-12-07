@@ -1,0 +1,7 @@
+{"limits": {"per_ip_burst": 600, "per_ip_per_minute": 600,
+            "command_timeout_s": 120, "jobs": 4, "sbom_bytes": 16777216,
+            "list_images": 256, "list_findings": 1024},
+ "tokens": {"issuer": "https://issuer.example", "audience": "shirudo-sbom",
+            "keys_file": "/etc/sbom/keys.json", "max_lifetime_s": 3600, "leeway_s": 60},
+ "store": "s3://fleet-sboms/prod",
+ "jobs_dir": "/usr/lib/shirudo/backend/jobs"}
