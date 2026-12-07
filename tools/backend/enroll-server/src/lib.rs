@@ -17,6 +17,7 @@ pub mod ec2;
 pub mod enroll;
 pub mod hex;
 pub mod limit;
+pub mod operator;
 pub mod options;
 pub mod policy;
 pub mod proto;
