@@ -24,6 +24,7 @@ static const struct help_item backend_subcmds[] = {
 	{ "node", "the nodes of the tree service: the group each is in" },
 	{ "upatch", "the catalog of the upatch service: the upatches to add" },
 	{ "publication", "the trees the upatch service publishes" },
+	{ "session", "ask a service who a token speaks for, and until when" },
 	{ "health", "ask a service whether it runs" },
 };
 
@@ -70,17 +71,41 @@ static const struct help health_help = {
 		      "      --ca /etc/shirudo/backend-ca.pem\n",
 };
 
-static int backend_health(int argc, const char **argv)
+static const struct opt_spec session_opts[] = {
+	CALL_OPTS,
+};
+
+static const struct help_section session_sections[] = {
+	HELP_OPTIONS("options:", session_opts),
+};
+
+static const struct help session_help = {
+	.usage	    = "shirudo backend session --service <url> "
+		      "--token-file <path>\n"
+		      "           [--ca <path>]",
+	.summary    = "Ask the tree service or the upatch service who a token "
+		      "speaks for:\nGET /v1/session, which answers with the "
+		      "token's tenant and operator,\nthe service's audience "
+		      "and when the token expires, in seconds since\nthe "
+		      "epoch. A token the service does not take is status "
+		      "401.",
+	.sections   = session_sections,
+	.n_sections = ARRAY_SIZE(session_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend session --service https://trees.example.com:8445 \\\n"
+		      "      --token-file operator.token\n",
+};
+
+/* A call that takes the options of every call and no argument. */
+static int call_plain(const char *command, const struct opt_spec *opts,
+		      size_t n_opts, const struct help *help, int argc,
+		      const char **argv, const struct call_request *request)
 {
-	struct call_request request = {
-		.method = "GET", .path = "/healthz", .anonymous = true,
-	};
 	struct call_service service = {};
 	struct opt_parser p;
 	int opt;
 
-	OPT_INIT(&p, "backend health", health_opts, &health_help, argc, argv,
-		 1);
+	opt_init(&p, command, opts, n_opts, help, argc, argv, 1);
 	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
 		if (opt == OPT_DONE)
 			return 0;
@@ -91,7 +116,29 @@ static int backend_health(int argc, const char **argv)
 		if (opt < 0 || !call_option(&service, &p, opt))
 			return EXIT_USAGE;
 	}
-	return call_run(&p, &service, &request);
+	return call_run(&p, &service, request);
+}
+
+static int backend_health(int argc, const char **argv)
+{
+	struct call_request request = {
+		.method = "GET", .path = "/healthz", .anonymous = true,
+	};
+
+	return call_plain("backend health", health_opts,
+			  ARRAY_SIZE(health_opts), &health_help, argc, argv,
+			  &request);
+}
+
+static int backend_session(int argc, const char **argv)
+{
+	struct call_request request = {
+		.method = "GET", .path = "/v1/session",
+	};
+
+	return call_plain("backend session", session_opts,
+			  ARRAY_SIZE(session_opts), &session_help, argc, argv,
+			  &request);
 }
 
 int main(int argc, char **argv)
@@ -132,5 +179,7 @@ int main(int argc, char **argv)
 		return backend_upatch(argc, args);
 	if (!strcmp(sub, "publication"))
 		return backend_publication(argc, args);
+	if (!strcmp(sub, "session"))
+		return backend_session(argc, args);
 	return backend_health(argc, args);
 }

@@ -204,6 +204,10 @@ test_expect_success 'the service takes no operator call without a token of its i
 	test "$(api foreign tree list)" = 401 &&
 	test "$(api acme tree list)" = 200 &&
 	grep -q "\"trees\":\[\]" "$W/reply" &&
+	test "$(api forged session)" = 401 &&
+	test "$(api other session)" = 200 &&
+	test "$(reply tenant) $(reply operator) $(reply audience)" = \
+		"other ci tree-server" &&
 	for port in "$PORT" "$ADMIN"; do
 		test "$(backend_call "$port" "" health)" = 200 &&
 		grep -qx ok "$W/reply" || exit 1
