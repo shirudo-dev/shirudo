@@ -119,11 +119,13 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
 	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
 	cat >"$W/trees-policy.json" <<-EOF &&
-	{"tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
+	{"limits": {"per_ip_burst": 100000, "per_ip_per_minute": 100000},
+	 "tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
 	            "keys_file": "$W/keys.json"}}
 	EOF
 	cat >"$W/upatch-policy.json" <<-EOF &&
-	{"tokens": {"issuer": "end2end-issuer", "audience": "upatch-server",
+	{"limits": {"per_ip_burst": 100000, "per_ip_per_minute": 100000},
+	 "tokens": {"issuer": "end2end-issuer", "audience": "upatch-server",
 	            "keys_file": "$W/keys.json"},
 	 "registry": "$REGISTRY",
 	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"}}}
@@ -135,6 +137,8 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	test "$(service_call "$ADMIN" upatch GET /v1/trees)" = 401 &&
 	test "$(upatch GET /v1/upatches)" = 200 &&
 	test "$(reply upatches)" = "[]" &&
+	test "$(service_call "$UPATCH_PORT" "" GET /healthz)" = 200 &&
+	grep -qx ok "$W/reply" &&
 	test "$(upatch GET /v1/publications)" = 200 &&
 	test "$(reply publications)" = "[]"
 '
@@ -392,6 +396,72 @@ test_expect_success 'with no group on them, the trees are forgotten and the regi
 "tree.put group.put node.put tree.put group.put tree.delete tree.put node.delete group.delete tree.delete tree.delete " &&
 	test "$(ch "SELECT count() FROM shirudo.trees FINAL
 		WHERE tenant = '\''acme'\'' AND removed = 0")" = 0
+'
+
+# 70 names for the one package, beside what the catalog holds: a list of
+# upatches is cut at 64.
+test_expect_success 'a catalog of more than 64 upatches comes in two answers, and each is read and deleted' '
+	list_pages upatches /v1/upatches upatch >/dev/null &&
+	cp "$W/list" "$W/catalog" &&
+	held=$(wc -l <"$W/catalog") &&
+	test "$held" -ge 1 && test "$held" -le 58 &&
+	read -r reference digest <"$W/pushed" &&
+	seq -f "list-%02g" 0 69 >"$W/names" &&
+	while read -r name; do
+		test "$(upatch PUT "/v1/upatches/$name" \
+			"{\"schema\":\"shirudo.upatch.record/1\",\"reference\":\"$reference\",\"manifest_digest\":\"$digest\"}")" = 200 ||
+			exit 1
+	done <"$W/names" &&
+	test "$(list_pages upatches /v1/upatches upatch)" = "64 $((held + 6)) " &&
+	{ cat "$W/names"; list_keys "$W/catalog" id; } | sort >"$W/expect" &&
+	list_keys "$W/list" id >"$W/got" &&
+	cmp "$W/expect" "$W/got" &&
+	i=0 &&
+	while read -r name; do
+		test "$(upatch GET "/v1/upatches/$name")" = 200 &&
+		grep -qF "\"id\":\"$name\"" "$W/reply" &&
+		grep -qF "\"manifest_digest\":\"$digest\"" "$W/reply" &&
+		test "$(upatch GET "/v1/upatches/$name?version=1.0.0")" = 200 &&
+		test "$(upatch GET "/v1/upatches/$name?version=1.0.1")" = 404 &&
+		if [ $((i % 2)) = 0 ]; then
+			test "$(upatch DELETE "/v1/upatches/$name")" = 200
+		else
+			test "$(upatch DELETE "/v1/upatches/$name?version=1.0.0")" = 200
+		fi &&
+		grep -qF "\"id\":\"$name\"" "$W/reply" &&
+		test "$(upatch GET "/v1/upatches/$name")" = 404 &&
+		test "$(upatch DELETE "/v1/upatches/$name")" = 404 || exit 1
+		i=$((i + 1))
+	done <"$W/names" &&
+	test "$(list_pages upatches /v1/upatches upatch)" = "$held " &&
+	cmp "$W/catalog" "$W/list"
+'
+
+# Each create signs and publishes a first generation.
+test_expect_success 'a list of 257 trees comes in two answers from both services, and each is read and forgotten' '
+	seq -f "list-%03g" 0 256 >"$W/names" &&
+	while read -r name; do
+		test "$(upatch PUT "/v1/publications/$name" \
+			"{\"schema\":\"shirudo.upatch.publication/1\"}")" = 200 ||
+			exit 1
+	done <"$W/names" &&
+	test "$(list_pages publications /v1/publications upatch)" = "256 1 " &&
+	list_keys "$W/list" tree_id >"$W/got" &&
+	cmp "$W/names" "$W/got" &&
+	test "$(list_keys "$W/list" endpoint | sed -n 129p)" = \
+		"oci://$REGISTRY/upatches/trees/list-128" &&
+	test "$(list_pages trees /v1/trees trees)" = "256 1 " &&
+	list_keys "$W/list" tree_id >"$W/got" &&
+	cmp "$W/names" "$W/got" &&
+	test "$(manifest_status upatches/trees/list-256/manifests/stable)" = 200 &&
+	while read -r name; do
+		test "$(upatch GET "/v1/publications/$name")" = 200 &&
+		grep -qF "\"tree_id\":\"$name\"" "$W/reply" &&
+		test "$(upatch DELETE "/v1/publications/$name")" = 200 &&
+		test "$(upatch GET "/v1/publications/$name")" = 404 || exit 1
+	done <"$W/names" &&
+	test "$(list_pages publications /v1/publications upatch)" = "0 " &&
+	test "$(list_pages trees /v1/trees trees)" = "0 "
 '
 
 test_expect_success 'neither service logged a token, and no command of the service failed' '

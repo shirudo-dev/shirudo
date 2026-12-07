@@ -319,6 +319,40 @@ print(value if isinstance(value, (str, int)) else json.dumps(value, separators=(
 		"$W/reply" "$1"
 }
 
+# Read the list at the path $2 answer after answer, each from the "next" of
+# the one before, with the call the further arguments make: api acme for
+# "api acme GET <path>". Writes the entries of the member $1 to $W/list,
+# one a line with its keys in byte order, and prints the size of each
+# answer.
+list_pages() {
+	list_member=$1 list_path=$2 list_after= &&
+	shift 2 &&
+	: >"$W/list" &&
+	while :; do
+		test "$("$@" GET "$list_path${list_after:+?after=$list_after}")" = 200 ||
+			return 1
+		list_page=$(python3 -c '
+import json, sys
+page = json.load(open(sys.argv[1]))
+with open(sys.argv[3], "a", encoding="utf-8") as out:
+    for entry in page[sys.argv[2]]:
+        out.write(json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n")
+print(len(page[sys.argv[2]]), page.get("next", ""))' \
+			"$W/reply" "$list_member" "$W/list") || return 1
+		printf "%s " "${list_page%% *}"
+		list_after=${list_page#* }
+		[ -n "$list_after" ] || break
+	done
+}
+
+# Print the member $2 of each line of the list file $1.
+list_keys() {
+	python3 -c '
+import json, sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    print(json.loads(line)[sys.argv[2]])' "$1" "$2"
+}
+
 # Sync the edge node as its timer does, with what the run logged in
 # $W/sync.log. The start limit of the unit is for a timer, not for a
 # test that starts it every second.

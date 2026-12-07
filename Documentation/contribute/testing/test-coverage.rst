@@ -1238,8 +1238,8 @@ signed config image.
        node is in it, the node taken out of its group syncing
        nothing and keeping its tree, the node list of each tenant, a
        tree deleted only once no group is on it and only by its
-       tenant, a list of 257 groups cut at 256 with the name to go
-       on after, and a tree merged by hand from the two, refused while
+       tenant, lists of 257 groups, trees and nodes cut at 256 with
+       the name to go on after and each record read and deleted, and a tree merged by hand from the two, refused while
        both hold the upatch, that the node leaves its tree for, with
        the digests and roots of the three trees and of the node on
        each recomputed
@@ -1258,7 +1258,9 @@ signed config image.
        to by hand takes no change, a tree forgotten and created again
        is the tree it was, and the setup is taken apart in order: the
        node out of its group, the group, then the records of both
-       trees, which the registry keeps
+       trees, which the registry keeps; then a catalog of 70 more
+       upatches cut at 64 and 257 trees cut at 256 in the lists of
+       both services, each read and deleted
    * - ``t9119-merged-tree``
      - A node on a tree the upatch service merges from two others, run
        by ``host.sh`` last, on a node of its own, with ``tenant_check``

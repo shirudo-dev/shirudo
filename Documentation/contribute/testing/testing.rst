@@ -1794,7 +1794,7 @@ reads what each run logged from the unit's journal. The test:
    down: the sync fails under ``assignment_fetch``;
 #. starts the service and calls its operator API without a token, with
    a token another key signed and with one of another issuer: each is
-   status 401;
+   status 401, and ``GET /healthz`` is status 200 on both listeners;
 #. syncs the node, which the service knows nothing of: the sync says
    that no tree is assigned and records nothing;
 #. stores ``fleet-a``, binds the group ``prod`` to it and the node to
@@ -1831,6 +1831,13 @@ reads what each run logged from the unit's journal. The test:
    the last is empty, a query string that is not ``after=<name>`` is
    status 400, and the second tenant's list holds its own group alone;
    then deletes the 257 groups;
+#. stores 257 trees beside ``fleet-b``: the list comes in two answers,
+   256 and 2, in byte order, the second tenant's holds its own tree
+   alone, and each tree is read, is status 404 to the second tenant,
+   and is deleted;
+#. binds 257 keys, enrolled into ``acme`` by rows the test inserts, to
+   a group: the node list comes in two answers, 256 and 1, the group
+   is refused its delete, and each node is read and deleted;
 #. creates ``fleet-all`` with ``bpm tree create --merge-from`` of both
    trees, accepting ``fleet-b``: ``bpm tree merge`` fails while both
    hold ``xfs-fix`` and publishes nothing; once ``fleet-a`` deletes the
@@ -1853,9 +1860,8 @@ reads what each run logged from the unit's journal. The test:
 #. stops the service: the sync fails and the node keeps what it loaded;
 #. checks that the service's log holds no token.
 
-It does not cover a token outside its lifetime, a list of trees or of
-nodes longer than one answer or a ClickHouse that is down, which the
-crate's tests run without a node, a leave that stops midway, which
+It does not cover a token outside its lifetime or a ClickHouse that is
+down, which the crate's tests run without a node, a leave that stops midway, which
 ``bpm-tree-leave-model`` proves, or a service behind a path prefix.
 
 .. _testing-upatch-service:
@@ -1884,7 +1890,8 @@ activates ``config-assign`` and syncs through
 ``shirudo-bpm-tree-sync.service``. The test:
 
 #. calls each service without a token and with the token of the other:
-   each is status 401;
+   each is status 401, and ``GET /healthz`` of the upatch service is
+   status 200;
 #. builds ``xfs-fix`` with ``bpm build`` and pushes it with ``bpm
    push``, as an operator does by hand;
 #. puts the upatch into the catalog with a call of the API, ``PUT
@@ -1935,6 +1942,14 @@ activates ``config-assign`` and syncs through
    neither service lists a tree, the registry holds both publications
    as they were, and ``shirudo.tree_changes`` has each put and each
    delete in order, with the operator;
+#. puts 70 names for the package into the catalog: the list is cut at
+   64 and goes on after the ``next`` of the first answer, each upatch
+   is read with and without its version and deleted, by its name or
+   by its version, after which a get and a delete are status 404, and
+   the catalog is what it was;
+#. creates 257 trees: the list of publications and the tree service's
+   list each come in two answers, 256 and 1, the registry holds the
+   last one, and each tree is read and forgotten;
 #. checks that neither service logged a token and that no command of
    the upatch service failed.
 
