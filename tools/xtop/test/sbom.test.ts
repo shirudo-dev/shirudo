@@ -134,6 +134,13 @@ describe("toSbomImage", () => {
     expect(i.scannedAt).toBeNull();
   });
 
+  test("an image no scan has read yet is pending and never scanned", () => {
+    const i = toSbomImage(image({ state: "pending", scanned_ms: 0, db_version: "", vulns: 0, high: 0 }));
+    expect(i.state).toBe("pending");
+    expect(i.scannedAt).toBeNull();
+    expect(i.sbomSha256).not.toBe("");
+  });
+
   test("refuses a state it does not know", () => {
     expect(() => toSbomImage(image({ state: "scanning" }))).toThrow(/unknown image state/);
   });

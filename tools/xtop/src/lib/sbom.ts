@@ -78,7 +78,7 @@ export type Finding = {
 
 export type SbomReport = { generatedAt: Date; findings: Finding[] };
 
-export type ImageState = "ok" | "missing" | "hash_mismatch" | "parse_error" | "unsupported_format" | "no_sbom";
+export type ImageState = "ok" | "missing" | "hash_mismatch" | "parse_error" | "unsupported_format" | "pending" | "no_sbom";
 
 export const IMAGE_STATES: readonly ImageState[] = [
   "parse_error",
@@ -86,6 +86,7 @@ export const IMAGE_STATES: readonly ImageState[] = [
   "missing",
   "unsupported_format",
   "no_sbom",
+  "pending",
   "ok",
 ];
 

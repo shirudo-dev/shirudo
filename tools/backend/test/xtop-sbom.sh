@@ -6,8 +6,9 @@
 # xtop-nodes.setup.sql, with the names and types of their columns, which
 # the view reads by name: the findings with the nodes they affect, and
 # the images. The time of the scan changes from run to run and is left
-# out. Then a node on a build the store does not have, and a node of
-# another tenant.
+# out. Then a node on a build the store does not have, a node of
+# another tenant, and an image the SBOM service stored that no scan has
+# read: pending, never scanned and not stale.
 
 xtop=$(dirname "$0")/../../xtop/sql
 
@@ -53,3 +54,11 @@ query sbom.sql 'SELECT tenant, vuln_id, affected, total, arrayMap(n -> n.2, node
 	"WHERE vuln_id = 'EXAMPLE-0101' ORDER BY tenant"
 query sbom-images.sql 'SELECT tenant, image_id, image_version, image_root, state, nodes' \
 	'ORDER BY tenant, image_root'
+
+# A pending image has the SBOM's hash and no scan: scanned_ms is 0, and
+# it is not stale, however old sbom_stale_seconds makes a scan.
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.sbom_images
+	(tenant, image_id, image_version, image_root, sbom_sha256, state, built_at, scanned_at)
+	VALUES ('acme', 'fleet-os', '2026.12.1', '', repeat('c', 64), 'pending', '2026-12-01 08:00:00', 0)" </dev/null
+query sbom-images.sql 'SELECT tenant, image_version, state, scanned_ms, stale, vulns, nodes' \
+	"WHERE state = 'pending'"

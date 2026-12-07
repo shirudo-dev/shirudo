@@ -5,7 +5,9 @@
 --
 -- binding: a root other than the SBOM's is root_mismatch and keeps its
 -- rows; an image whose state is not ok, or that has no row, is no_sbom,
--- which keeps the kernel rows and is unknown without any. Of two builds
+-- which keeps the kernel rows and is unknown without any. An image that
+-- is pending is no_sbom too, though its SBOM is one whose findings
+-- another image's scan loaded. Of two builds
 -- of one version a node gets its own root's, else the newest one's that
 -- has an SBOM: a newer build whose scan failed is no_sbom only for the
 -- node that booted it.
@@ -114,7 +116,8 @@ SELECT 'fleet-os', '2026.11.5', 'a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3
 SELECT 'fleet-os', '2026.11.6', '6666666666666666666666666666666666666666666666666666666666666666', 'cyclonedx-json', '6666666666666666666666666666666666666666666666666666666666666666', 'ok', '2026-11-07 08:00:00', '2', at FROM scan UNION ALL
 SELECT 'fleet-os', '2026.11.7', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'cyclonedx-json', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'ok', '2026-11-08 08:00:00', '2', at FROM scan UNION ALL
 SELECT 'fleet-os', '2026.11.7', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cyclonedx-json', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'ok', '2026-11-09 08:00:00', '2', at FROM scan UNION ALL
-SELECT 'fleet-os', '2026.11.7', 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', 'cyclonedx-json', '', 'missing', '2026-11-10 08:00:00', '2', at FROM scan;
+SELECT 'fleet-os', '2026.11.7', 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd', 'cyclonedx-json', '', 'missing', '2026-11-10 08:00:00', '2', at FROM scan UNION ALL
+SELECT 'fleet-os', '2026.11.8', 'a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c', 'cyclonedx-json', '5b0e2c8a4f6d1e3b7a9c0d2e4f6a8b1c3d5e7f9a0b2c4d6e8f1a3b5c7d9e91d4', 'pending', '2026-11-11 08:00:00', '', 0 FROM scan;
 INSERT INTO shirudo.sbom_images (tenant, image_id, image_version, image_root, sbom_format, sbom_sha256, state, built_at, db_version, scanned_at)
 SELECT 'globex', 'fleet-os', '2026.11.6', '6666666666666666666666666666666666666666666666666666666666666666', 'cyclonedx-json', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'ok', '2026-11-07 08:00:00', '2', at FROM scan;
 INSERT INTO shirudo.sbom_vulns (tenant, sbom_sha256, vuln_id, package, installed, fixed, severity, scanned_at)
@@ -138,6 +141,7 @@ FROM
         ('binding-no-sbom-hash', [('"image_version":"2026.11.1"', '"image_version":"2026.11.3"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
         ('binding-no-sbom-parse', [('"image_version":"2026.11.1"', '"image_version":"2026.11.4"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
         ('binding-no-sbom-format', [('"image_version":"2026.11.1"', '"image_version":"2026.11.5"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
+        ('binding-no-sbom-pending', [('"image_version":"2026.11.1"', '"image_version":"2026.11.8"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
         ('binding-no-sbom-no-row', [('"image_version":"2026.11.1"', '"image_version":"2026.12.0"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
         ('binding-clean', [('"image_version":"2026.11.1"', '"image_version":"2026.11.6"'), ('"image_root":"a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c"', '"image_root":"6666666666666666666666666666666666666666666666666666666666666666"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),
         ('build-own-root', [('"image_version":"2026.11.1"', '"image_version":"2026.11.7"'), ('"image_root":"a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c"', '"image_root":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'), ('"kernel_release":"7.4.2"', '"kernel_release":"6.18.9"')]),

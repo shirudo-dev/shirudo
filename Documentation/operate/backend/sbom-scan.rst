@@ -87,7 +87,11 @@ The first row that applies:
      - The reader turned the file into its components, and the matcher scanned it.
 
 Only an image whose state is ``ok`` has ``sbom_sha256``, ``db_version``
-and findings. The matcher reads a copy of the bytes that were hashed,
+and findings. The job writes no row with the seventh state,
+``pending``. The SBOM service writes that row, with ``scanned_at`` 0 and
+the SHA-256 of the SBOM, for an image it stored, and the row of the next
+scan replaces it. Until then a pending image counts as one without an
+SBOM. The matcher reads a copy of the bytes that were hashed,
 not the store again. Each reader is one function in
 :src:`tools/backend/jobs/sbom-rows.py` that turns a file into component
 rows, beside the name of the format's file: a second format is one more
