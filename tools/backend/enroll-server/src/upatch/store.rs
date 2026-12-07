@@ -16,11 +16,12 @@ use tokio::sync::Mutex;
 
 use super::names::{self, Reference};
 use super::proto::{After, LIST_MAX, Selector, TREE_UPATCHES_MAX, Upatch};
-use crate::clickhouse::{ChError, ClickHouse};
+use crate::clickhouse::{
+    ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
+};
 use crate::hex;
 use crate::tree::jwt::Caller;
 use crate::tree::names::{is_endpoint, is_tree_id};
-use crate::tree::store::{Page, at_most_one, json_of, not_ours, parse_rows};
 use crate::tree::strict;
 
 /// The version of a upatch the tenant put last.
@@ -602,10 +603,7 @@ impl Store {
             ("version", &after.version),
             ("limit", &limit),
         ];
-        let mut items = self.select(LIST_UPATCHES, &params).await?;
-        let more = items.len() > LIST_MAX;
-        items.truncate(LIST_MAX);
-        Ok(Page { items, more })
+        Ok(page(self.select(LIST_UPATCHES, &params).await?, LIST_MAX))
     }
 
     /// Puts a version of a upatch. False when the catalog already holds

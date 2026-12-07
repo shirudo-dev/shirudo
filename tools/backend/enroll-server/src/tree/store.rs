@@ -18,7 +18,9 @@ use tokio::sync::Mutex;
 use super::jwt::Caller;
 use super::names;
 use super::proto::{Group, LIST_MAX, Node, Query, Tree};
-use crate::clickhouse::{ChError, ClickHouse};
+use crate::clickhouse::{
+    ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
+};
 use crate::tpm;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
@@ -128,14 +130,6 @@ impl From<ChError> for Failure {
     }
 }
 
-/// One reply's worth of a list. `more` says that the tenant has rows
-/// after the last of `items`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub more: bool,
-}
-
 #[derive(Deserialize)]
 struct TreeRow {
     tree_id: String,
@@ -179,24 +173,6 @@ struct GroupValue<'a> {
 #[derive(Serialize)]
 struct NodeValue<'a> {
     group: &'a str,
-}
-
-pub(crate) fn parse_rows<T: DeserializeOwned>(table: &str, text: &str) -> Result<Vec<T>, ChError> {
-    text.lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            serde_json::from_str(line)
-                .map_err(|e| ChError(format!("unreadable row of shirudo.{table}: {e}")))
-        })
-        .collect()
-}
-
-/// A stored value is held to its form again when it is read. A row
-/// someone wrote past the service is an error, never an answer.
-pub(crate) fn not_ours(table: &str) -> ChError {
-    ChError(format!(
-        "shirudo.{table} holds a row the service did not write"
-    ))
 }
 
 impl TryFrom<TreeRow> for Tree {
@@ -273,23 +249,6 @@ impl TryFrom<EnrolledRow> for String {
     }
 }
 
-/// The one row a name has, if any. The tables are ordered by the names
-/// the statements ask for, so FINAL leaves at most one.
-pub(crate) fn at_most_one<T>(table: &str, mut rows: Vec<T>) -> Result<Option<T>, ChError> {
-    if rows.len() > 1 {
-        return Err(ChError(format!(
-            "shirudo.{table} holds two rows for one name"
-        )));
-    }
-    Ok(rows.pop())
-}
-
-fn page<T>(mut items: Vec<T>) -> Page<T> {
-    let more = items.len() > LIST_MAX;
-    items.truncate(LIST_MAX);
-    Page { items, more }
-}
-
 pub struct Store {
     clickhouse: ClickHouse,
     /// One change checks and writes at a time, so that two calls cannot
@@ -338,7 +297,10 @@ impl Store {
         // One more than a reply holds, to know whether more follow.
         let limit = (LIST_MAX + 1).to_string();
         let params = [("tenant", tenant), ("after", after), ("limit", &limit)];
-        Ok(page(self.select::<R, T>(table, query, &params).await?))
+        Ok(page(
+            self.select::<R, T>(table, query, &params).await?,
+            LIST_MAX,
+        ))
     }
 
     /// True when the query returns a row.
@@ -462,7 +424,7 @@ impl Store {
             ("limit", &limit),
         ];
         let rows = self.select::<TreeRow, Tree>("trees", LIST_TREES_UNDER, &params);
-        Ok(page(rows.await?))
+        Ok(page(rows.await?, LIST_MAX))
     }
 
     /// Writes a tree in place of the one the tenant has under that
@@ -628,10 +590,6 @@ impl Store {
     }
 }
 
-pub(crate) fn json_of<T: Serialize>(value: &T) -> Result<String, ChError> {
-    serde_json::to_string(value).map_err(|e| ChError(format!("cannot write a value: {e}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,12 +632,12 @@ mod tests {
 
     #[test]
     fn a_page_is_cut_at_its_cap() {
-        let whole = page((0..LIST_MAX).collect::<Vec<_>>());
+        let whole = page((0..LIST_MAX).collect::<Vec<_>>(), LIST_MAX);
         assert_eq!((whole.items.len(), whole.more), (LIST_MAX, false));
-        let cut = page((0..=LIST_MAX).collect::<Vec<_>>());
+        let cut = page((0..=LIST_MAX).collect::<Vec<_>>(), LIST_MAX);
         assert_eq!((cut.items.len(), cut.more), (LIST_MAX, true));
         assert_eq!(cut.items.last(), Some(&(LIST_MAX - 1)));
-        assert_eq!(page(Vec::<u8>::new()).items.len(), 0);
+        assert_eq!(page(Vec::<u8>::new(), LIST_MAX).items.len(), 0);
     }
 
     #[test]
