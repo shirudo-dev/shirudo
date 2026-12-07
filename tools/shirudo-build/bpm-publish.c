@@ -22,6 +22,7 @@
 #include <shirudo/string.h>
 
 #include "bpm.h"
+#include "tree-merge.h"
 #include "bpm_oci.h"
 #include "bpm_package.h"
 #include "bpm_tree.h"
@@ -728,17 +729,14 @@ static int tree_read_fixes(const struct bpm_buffer *document,
 	return ret;
 }
 
-static int tree_emit_fixes(struct json_emit *e, int index, void *ctx)
+static void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes)
 {
-	const struct bpm_fixes *fixes = (const struct bpm_fixes *)ctx + index;
-
 	if (!fixes->n)
-		return 0;
+		return;
 	json_arr_open(e, "fixes");
 	for (int i = 0; i < fixes->n; i++)
 		json_str(e, fixes->ids[i]);
 	json_arr_close(e);
-	return 0;
 }
 
 /*
@@ -1254,6 +1252,9 @@ struct tree_append {
 	const char		*reference;
 	const char		*accept_from[TREE_MAX_ACCEPTS];
 	int			n_accept_from;
+	/* Each <endpoint>#<tree-id> of --merge-from. */
+	const char		*merge_from[TREE_MERGE_MAX_SOURCES];
+	int			n_merge_from;
 	bool			accept_none;
 	int			segment_ops;
 	bool			unload;
@@ -1275,6 +1276,9 @@ struct tree_append {
 	struct tree_publication	*sealed;
 	struct bpm_fixes	*fixes;
 	size_t			n_fixes;
+	/* The trees pub merges, and the copy each of its operations is. */
+	struct tree_merge	*merge;
+	struct tree_merge_from	*from;
 	struct tree_operation	*op;
 	struct tree_xdp_classes	*seen;
 	struct tree_upload	*uploads;
@@ -1554,6 +1558,27 @@ static int tree_append_read_package(struct tree_append *ta)
 	return 0;
 }
 
+/*
+ * The merge keys of the publication the reference holds, into ta->merge
+ * and ta->from, which has room for a whole segment.
+ */
+static int tree_append_read_merge(struct tree_append *ta)
+{
+	int ret;
+
+	ta->merge = xcalloc(1, sizeof(*ta->merge));
+	ta->from = xcalloc(TREE_MAX_OPS, sizeof(*ta->from));
+	if (!ta->merge || !ta->from)
+		return -ENOMEM;
+	ret = tree_merge_parse((const char *)ta->previous.data,
+			       ta->previous.len, &ta->pub, ta->merge,
+			       ta->from);
+	if (ret)
+		pr_err("%s: the publication at %s:%s has malformed merge or from keys",
+		       ta->cmd, ta->repo_ref, ta->reference);
+	return ret;
+}
+
 static int tree_append_seal_if_full(struct tree_append *ta)
 {
 	if (ta->pub.n_operations >= ta->segment_ops ||
@@ -1592,6 +1617,14 @@ static int tree_append_extend(struct tree_append *ta)
 		pr_err("bpm tree append: the publication at %s:%s does not verify",
 		       ta->repo_ref, ta->reference);
 		return ret;
+	}
+	ret = tree_append_read_merge(ta);
+	if (ret)
+		return ret;
+	if (ta->merge->n_sources) {
+		pr_err("bpm tree append: %s is a merged tree, which takes its operations from the trees it merges; append to one of them",
+		       ta->pub.tree_id);
+		return -EINVAL;
 	}
 	ret = tree_append_seal_if_full(ta);
 	if (ret)
@@ -1882,13 +1915,42 @@ static int tree_append_operations(struct tree_append *ta)
 	return 0;
 }
 
+/* The keys of an operation that its digest does not cover. */
+static int tree_emit_operation_extra(struct json_emit *e, int index,
+				     void *ctx)
+{
+	const struct tree_append *ta = ctx;
+
+	if (ta->fixes)
+		tree_emit_fixes(e, &ta->fixes[index]);
+	if (ta->from)
+		tree_merge_emit_from(e, &ta->from[index]);
+	return 0;
+}
+
+static int tree_emit_publication_extra(struct json_emit *e, void *ctx)
+{
+	const struct tree_append *ta = ctx;
+
+	if (ta->merge)
+		tree_merge_emit(e, ta->merge);
+	return 0;
+}
+
 static int tree_append_sign(struct tree_append *ta)
 {
 	struct tree_emit_extra extra = {
-		.operation = tree_emit_fixes, .ctx = ta->fixes,
+		.operation = tree_emit_operation_extra, .ctx = ta,
+		.publication = tree_emit_publication_extra,
 	};
 	int ret;
 
+	/* What is signed reads back. */
+	if (ta->merge && tree_merge_check(&ta->pub, ta->merge, ta->from)) {
+		pr_err("%s: the sources and copies of tree %s do not agree",
+		       ta->cmd, ta->pub.tree_id);
+		return -EINVAL;
+	}
 	ret = tree_emit_publication(&ta->pub, &extra, &ta->payload,
 				    &ta->payload_len);
 	if (ret)
@@ -2001,6 +2063,8 @@ static void tree_append_free(struct tree_append *ta)
 	}
 	xfree(ta->uploads, BPM_BUILD_MAX_ENTRIES * sizeof(*ta->uploads));
 	xfree(ta->fixes, ta->n_fixes * sizeof(*ta->fixes));
+	xfree(ta->merge, sizeof(*ta->merge));
+	xfree(ta->from, TREE_MAX_OPS * sizeof(*ta->from));
 	bpm_buffer_free(&ta->previous);
 	tree_publication_free(&ta->pub);
 	tree_publication_free(ta->sealed);
@@ -2038,6 +2102,7 @@ enum tree_create_opt {
 	TREE_CREATE_TREE_ID,
 	TREE_CREATE_REFERENCE,
 	TREE_CREATE_ACCEPT_FROM,
+	TREE_CREATE_MERGE_FROM,
 };
 
 static const struct opt_spec tree_create_opts[] = {
@@ -2054,6 +2119,9 @@ static const struct opt_spec tree_create_opts[] = {
 	[TREE_CREATE_ACCEPT_FROM] = { "--accept-from", 0, OPT_REPEAT,
 		"<tree-id>",
 		"a tree whose nodes may leave it for this one (repeatable)" },
+	[TREE_CREATE_MERGE_FROM] = { "--merge-from", 0, OPT_REPEAT,
+		"<repository>#<tree-id>",
+		"a tree whose operations this one takes (repeatable)" },
 };
 
 static const struct help_section tree_create_sections[] = {
@@ -2068,7 +2136,10 @@ static const struct help tree_create_help = {
 		      "that follows it loads nothing until bpm tree\nappend "
 		      "adds one. A reference that holds a publication is "
 		      "refused. The key\ndefaults to --keys-dir, "
-		      KEYS_DIR_ENV " or " KEYS_DIR ".",
+		      KEYS_DIR_ENV " or " KEYS_DIR ". With --merge-from the "
+		      "tree is a merged tree:\nit takes its operations from "
+		      "the trees named, each read at <ref> and signed\nby "
+		      "the same key, and bpm tree append refuses it.",
 	.sections   = tree_create_sections,
 	.n_sections = ARRAY_SIZE(tree_create_sections),
 	.footer	    = "Examples:\n"
@@ -2077,8 +2148,34 @@ static const struct help tree_create_help = {
 		      "      --tree-id fleet-base\n"
 		      "  shirudo bpm tree create "
 		      "oci://quay.io/namespace/fleet-canary \\\n"
-		      "      --tree-id fleet-canary --accept-from fleet-base",
+		      "      --tree-id fleet-canary --accept-from fleet-base\n"
+		      "  shirudo bpm tree create "
+		      "oci://quay.io/namespace/fleet-all \\\n"
+		      "      --tree-id fleet-all \\\n"
+		      "      --merge-from oci://quay.io/namespace/fleet-base"
+		      "#fleet-base \\\n"
+		      "      --merge-from oci://quay.io/namespace/fleet-net"
+		      "#fleet-net",
 };
+
+/* --merge-from <repository>#<tree-id>: 0, or EXIT_USAGE, reported. */
+static int tree_opt_merge_from(struct opt_parser *p, struct tree_append *ta)
+{
+	const char *id = strrchr(p->value, '#');
+
+	if (!id || id == p->value || !bpm_package_name_ok(id + 1)) {
+		opt_usage(p, "--merge-from %s is not <repository>#<tree-id>",
+			  p->value);
+		return EXIT_USAGE;
+	}
+	if (ta->n_merge_from == TREE_MERGE_MAX_SOURCES) {
+		opt_usage(p, "more than %d --merge-from",
+			  TREE_MERGE_MAX_SOURCES);
+		return EXIT_USAGE;
+	}
+	ta->merge_from[ta->n_merge_from++] = p->value;
+	return 0;
+}
 
 /*
  * 0, or EXIT_USAGE for a usage error, reported, or OPT_DONE where help
@@ -2114,6 +2211,10 @@ static int tree_create_parse(struct tree_append *ta, int argc,
 			if (tree_opt_accept_from(&p, ta))
 				return EXIT_USAGE;
 			break;
+		case TREE_CREATE_MERGE_FROM:
+			if (tree_opt_merge_from(&p, ta))
+				return EXIT_USAGE;
+			break;
 		case OPT_ARG:
 			if (ta->raw_repository) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -2135,6 +2236,146 @@ static int tree_create_parse(struct tree_append *ta, int argc,
 	return 0;
 }
 
+/* How deep a merged tree may merge merged trees. */
+#define TREE_MERGE_MAX_DEPTH	8
+
+/*
+ * The publication tree tree_id holds at endpoint and the tree's
+ * reference, checked with the tree's certificate as a node of the merged
+ * tree checks what is copied from it, with its document: 0 or -errno,
+ * reported.
+ */
+static int tree_merge_fetch_head(const struct tree_append *ta,
+				 const char *endpoint, const char *tree_id,
+				 struct bpm_buffer *document,
+				 struct tree_publication *pub, char *digest)
+{
+	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
+	char repository[BPM_MAX_ENDPOINT];
+	int ret;
+
+	ret = bpm_oci_parse_tree_repo(endpoint, &c, repository,
+				      sizeof(repository));
+	if (!ret)
+		ret = build_tree_fetch_checked(&c, repository, ta->reference,
+					       ta->previous_cert, NULL,
+					       document, pub, digest,
+					       BPM_MAX_DIGEST);
+	if (ret) {
+		pr_err("%s: cannot read tree %s at %s:%s with the certificate of tree %s",
+		       ta->cmd, tree_id, endpoint, ta->reference, ta->tree_id);
+		return ret;
+	}
+	if (!strcmp(pub->tree_id, tree_id))
+		return 0;
+	pr_err("%s: %s:%s holds tree %s, not %s", ta->cmd, endpoint,
+	       ta->reference, pub->tree_id, tree_id);
+	tree_publication_free(pub);
+	bpm_buffer_free(document);
+	return -EINVAL;
+}
+
+/*
+ * Refuse a source that merges the tree itself, at any depth: its
+ * operations would come back to it as copies of copies without end.
+ */
+static int tree_merge_refuse_cycle(const struct tree_append *ta,
+				   const char *endpoint, const char *tree_id,
+				   int depth)
+{
+	struct tree_merge_from *from = NULL;
+	struct tree_publication pub = {};
+	struct bpm_buffer document = {};
+	char digest[BPM_MAX_DIGEST];
+	struct tree_merge *merge;
+	size_t n;
+	int ret;
+
+	if (depth > TREE_MERGE_MAX_DEPTH) {
+		pr_err("%s: tree %s merges trees more than %d deep", ta->cmd,
+		       ta->tree_id, TREE_MERGE_MAX_DEPTH);
+		return -ELOOP;
+	}
+	ret = tree_merge_fetch_head(ta, endpoint, tree_id, &document, &pub,
+				    digest);
+	if (ret)
+		return ret;
+	n = (size_t)pub.n_operations + 1;
+	merge = xcalloc(1, sizeof(*merge));
+	from = xcalloc(n, sizeof(*from));
+	ret = merge && from ? tree_merge_parse((const char *)document.data,
+					       document.len, &pub, merge,
+					       from) : -ENOMEM;
+	if (ret == -EINVAL)
+		pr_err("%s: tree %s at %s has malformed merge or from keys",
+		       ta->cmd, tree_id, endpoint);
+	for (int i = 0; !ret && i < merge->n_sources; i++) {
+		const struct tree_merge_source *s = &merge->sources[i];
+
+		if (strcmp(s->tree_id, ta->tree_id)) {
+			ret = tree_merge_refuse_cycle(ta, s->endpoint,
+						      s->tree_id, depth + 1);
+			continue;
+		}
+		pr_err("%s: tree %s merges tree %s, which would merge it in turn",
+		       ta->cmd, tree_id, ta->tree_id);
+		ret = -ELOOP;
+	}
+	xfree(from, n * sizeof(*from));
+	xfree(merge, sizeof(*merge));
+	tree_publication_free(&pub);
+	bpm_buffer_free(&document);
+	return ret;
+}
+
+static int tree_create_add_source(struct tree_append *ta, const char *spec)
+{
+	const char *id = strrchr(spec, '#') + 1;
+	char endpoint[TREE_MERGE_ENDPOINT_MAX];
+	size_t len = (size_t)(id - 1 - spec);
+	int ret;
+
+	if (len >= sizeof(endpoint)) {
+		pr_err("bpm tree create: the repository of --merge-from %s is longer than %zu bytes",
+		       spec, sizeof(endpoint) - 1);
+		return -ENAMETOOLONG;
+	}
+	memcpy(endpoint, spec, len);
+	endpoint[len] = '\0';
+	if (!strcmp(id, ta->tree_id)) {
+		pr_err("bpm tree create: tree %s cannot merge itself", id);
+		return -EINVAL;
+	}
+	ret = tree_merge_add_source(ta->merge, endpoint, id);
+	if (ret == -EEXIST)
+		pr_err("bpm tree create: --merge-from names tree %s twice",
+		       id);
+	else if (ret)
+		pr_err("bpm tree create: the repository of --merge-from %s must be oci://registry/repository",
+		       spec);
+	if (ret)
+		return ret;
+	return tree_merge_refuse_cycle(ta, endpoint, id, 1);
+}
+
+/* The trees --merge-from names, each one that exists and merges no cycle. */
+static int tree_create_sources(struct tree_append *ta)
+{
+	int ret;
+
+	if (!ta->n_merge_from)
+		return 0;
+	ta->merge = xcalloc(1, sizeof(*ta->merge));
+	if (!ta->merge)
+		return -ENOMEM;
+	for (int i = 0; i < ta->n_merge_from; i++) {
+		ret = tree_create_add_source(ta, ta->merge_from[i]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 /* A first generation without operations, where the reference holds none. */
 static int tree_create_head(struct tree_append *ta)
 {
@@ -2151,7 +2392,10 @@ static int tree_create_head(struct tree_append *ta)
 	ta->pub = (struct tree_publication){ .schema = 1, .generation = 1 };
 	if (strscpy(ta->pub.tree_id, ta->tree_id, sizeof(ta->pub.tree_id)) < 0)
 		return -E2BIG;
-	return tree_append_accepts(ta);
+	ret = tree_append_accepts(ta);
+	if (ret)
+		return ret;
+	return tree_create_sources(ta);
 }
 
 static int tree_create_run(struct tree_append *ta)
