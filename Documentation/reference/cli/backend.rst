@@ -49,7 +49,9 @@ Usage
    shirudo backend session <call>
    shirudo backend health --service <url> [--ca <path>]
 
-``<call>`` is ``--service <url> --token-file <path> [--ca <path>]``.
+``<call>`` is ``--service <url> --token-file <path> [--ca <path>]``,
+and may be left out once ``shirudo backend login`` has written a
+session.
 Every option takes its value after ``=`` or as the next argument.
 
 Description
@@ -151,6 +153,26 @@ of each service, and the path of the key with the other options of
 ``login``, never the key. Whoever reads the file acts as the operator
 until the tokens expire. It is the one file the operator's commands
 keep without being told where: remove it to end the session.
+
+Calls from the session
+~~~~~~~~~~~~~~~~~~~~~~
+
+A command without ``--service`` goes to the service of the session
+that has its records: ``tree``, ``group`` and ``node`` to the tree
+service, ``upatch`` and ``publication`` to the upatch service. It sends
+the session's token for that service and trusts the ``--ca`` given to
+``login``. ``session`` and ``health`` are calls of either service, so
+they take the name of one: ``--service tree`` or ``--service upatch``.
+
+``--token-file`` and ``--ca`` take the place of the session's. A
+``--service`` with a URL is a call outside the session: it needs its
+own ``--token-file``, and no token of the session goes to an address
+``login`` did not check it with.
+
+A command does not sign a token. When the session's token for its
+service has expired, it says so and makes no call: run ``shirudo
+backend login``. With no session file, a command takes ``--service``
+and ``--token-file`` as before.
 
 Tree service
 ~~~~~~~~~~~~
@@ -255,15 +277,18 @@ Options
      - Default
      - Meaning
    * - ``--service <url>``
-     - required
+     - the service of the session that has the command's records
      - The service to call, as ``https://<host>[:<port>]`` without a
-       path.
+       path, or ``tree`` or ``upatch`` for that service of the
+       session. Required without a session, and for ``session`` and
+       ``health``.
    * - ``--ca <path>``
-     - none
+     - the session's, or none
      - A PEM certificate to trust besides the system's authorities.
    * - ``--token-file <path>``
-     - required, but for ``health``
-     - The file that holds the operator's token.
+     - the session's token
+     - The file that holds the operator's token. Required with a
+       ``--service`` that is a URL, but for ``health``.
    * - ``--key <issuer.pem>``
      - required
      - ``issuer`` and ``login``: the file of the issuer's private key.
@@ -361,7 +386,8 @@ Exit status
        every service took its token and the session file was written.
    * - 1
      - The service refused the call, gave no reply or a reply that is
-       too large, or the answer could not be written. ``issuer``: the
+       too large, or the answer could not be written. The session has
+       no such service, its token expired, or its file cannot be read. ``issuer``: the
        key file exists already, cannot be written, or is not an Ed25519
        key that its owner alone reads. ``login``: a service did not
        take its token or gave no reply, the key or the session file
@@ -418,6 +444,14 @@ again an hour later:
                  --tenant acme --operator alice --ca backend-ca.pem \
                  --tree https://127.0.0.1:8445 --upatch https://127.0.0.1:8446
    operator$ shirudo backend login
+
+List the tenant's trees from the session, and ask the upatch service
+whose session it is:
+
+.. code-block:: console
+
+   operator$ shirudo backend tree list
+   operator$ shirudo backend session --service upatch
 
 Store a tree, a group on it and a node in the group:
 

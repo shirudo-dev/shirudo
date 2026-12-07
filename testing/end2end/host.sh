@@ -48,6 +48,7 @@ S=$REPO/shirudo
 BACKEND=$REPO/tools/backend
 export SHIRUDO_BUILD="$REPO/tools/shirudo-build/shirudo-build"
 export SHIRUDO_BACKEND="$REPO/tools/shirudo-backend/shirudo-backend"
+export SHIRUDO_BACKEND_SESSION="$W/backend-session.json"
 export BPM_OCI_CA_FILE="$W/ca.pem"
 MAKE=${MAKE:-make}
 E2E_VM=${E2E_VM:-${VM_NAME:-end2end-$$}}

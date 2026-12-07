@@ -83,13 +83,15 @@ shirudo and shirudo-build
        ``shirudo-backend`` on ``PATH``. ``shirudo`` fails with exit
        status 127 when the value is empty.
    * - ``SHIRUDO_BACKEND_SESSION``
-     - ``shirudo backend login``
+     - ``shirudo backend login`` and every ``backend`` command that
+       reads the session
      - Path of the session file, in place of
        ``backend-session.json`` in the directory ``shirudo`` under
        ``XDG_CONFIG_HOME`` or ``$HOME/.config``. ``login`` makes no
        directory for a file named this way.
    * - ``XDG_CONFIG_HOME``, ``HOME``
-     - ``shirudo backend login``
+     - ``shirudo backend login`` and every ``backend`` command that
+       reads the session
      - Where the session file goes when ``SHIRUDO_BACKEND_SESSION`` is
        not set: ``$XDG_CONFIG_HOME/shirudo`` when the first is an
        absolute path, otherwise ``$HOME/.config/shirudo``.

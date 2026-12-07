@@ -4,7 +4,8 @@
 #
 # `shirudo backend issuer` and `login`: the key an operator signs their
 # own tokens with, its JWK set, and the tokens login signs, checks with
-# a stand-in for a service and keeps in the session file. Needs python3
+# a stand-in for a service and keeps in the session file, from which
+# the other commands then take their service and token. Needs python3
 # and openssl.
 
 cd "$(dirname "$0")/../.."
@@ -169,6 +170,50 @@ test_expect_success 'login signs a token for each service and keeps what they ta
 	! grep -q "$(kept tree token)" out
 '
 
+# Whether the last request the stand-in logged is a $1 of the path $2
+# under the token in the file $3.
+sent()
+{
+	tail -n 1 log | python3 -c '
+import json, sys
+request = json.load(sys.stdin)
+assert request["method"] == sys.argv[1], request
+assert request["path"] == sys.argv[2], request
+token = open(sys.argv[3]).read().strip()
+assert request["authorization"] == "Bearer " + token, request' "$1" "$2" "$3"
+}
+
+test_expect_success 'a command takes its service and its token from the session' '
+	kept tree token >tree.token && kept upatch token >upatch.token &&
+	"$S" backend tree list --limit 2 >out &&
+	sent GET "/v1/trees?limit=2" tree.token &&
+	"$S" backend node get 000b >out &&
+	sent GET /v1/nodes/000b tree.token &&
+	"$S" backend publication list >out &&
+	sent GET /v1/publications upatch.token &&
+	"$S" backend upatch put xfs-fix --reference oci://r.example.com/a/xfs-fix:1 \
+		--manifest-digest "sha256:$(printf %064d 1)" >out &&
+	sent PUT /v1/upatches/xfs-fix upatch.token &&
+	"$S" backend session --service upatch >out &&
+	sent GET /v1/session upatch.token &&
+	grep -q "\"audience\": \"shirudo-upatch\"" out &&
+	"$S" backend health --service tree >out &&
+	test "$(cat out)" = ok &&
+	tail -n 1 log | grep -q "\"authorization\": null"
+'
+
+test_expect_success 'the options of a call win over the session, whose token goes nowhere else' '
+	(umask 077 && echo other.token.value >other.token) &&
+	"$S" backend tree list --token-file other.token >out &&
+	sent GET /v1/trees other.token &&
+	: >log &&
+	exits 2 "$S" backend tree list --service "$URL" --ca ca.pem 2>err &&
+	grep -q "backend tree list: takes --token-file <path>" err &&
+	exits 2 "$S" backend session 2>err &&
+	grep -q "backend session: takes --service <url>" err &&
+	test ! -s log
+'
+
 test_expect_success 'login takes the audiences and the life of the tokens' '
 	login --upatch "$URL" --upatch-audience upatch-server --ttl 900 >out &&
 	signed upatch upatch-server 900 &&
@@ -214,6 +259,26 @@ test_expect_success 'login refuses a session file that is not the user'\''s alon
 	exits 1 "$S" backend login 2>err &&
 	grep -q "is not one .shirudo backend login. wrote" err &&
 	mv before.json session.json
+'
+
+test_expect_success 'a session that cannot serve a call says how to get one that can' '
+	: >log &&
+	exits 1 "$S" backend tree list 2>err &&
+	grep -q "backend tree list: the session has no tree service: log in to it with .shirudo backend login." err &&
+	login --tree "$URL" --ttl 1 >out &&
+	sleep 2 &&
+	: >log &&
+	exits 1 "$S" backend group list 2>err &&
+	grep -q "backend group list: the session.s token for the tree service expired: run .shirudo backend login." err &&
+	"$S" backend health --service tree >out &&
+	: >log &&
+	mv session.json aside.json &&
+	exits 2 "$S" backend tree list 2>err &&
+	grep -q "backend tree list: takes --service <url>" err &&
+	exits 1 "$S" backend session --service tree 2>err &&
+	grep -q "backend session: no session to take the tree service from: run .shirudo backend login." err &&
+	mv aside.json session.json &&
+	test ! -s log
 '
 
 test_expect_success 'login says which options it lacks' '

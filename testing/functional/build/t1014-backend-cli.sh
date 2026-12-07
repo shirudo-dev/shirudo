@@ -13,6 +13,9 @@ SHIRUDO_BACKEND=$(realpath ../tools/shirudo-backend/shirudo-backend)
 export SHIRUDO_BACKEND
 [ -x "$SHIRUDO_BACKEND" ] || test_skip_all "shirudo-backend is not built"
 W=$(mktemp -d)
+# No session of the user who runs the test reaches a call here.
+SHIRUDO_BACKEND_SESSION=$W/session.json
+export SHIRUDO_BACKEND_SESSION
 trap 'rm -rf "$W"' EXIT
 
 # Whether the command after the status exits with it.

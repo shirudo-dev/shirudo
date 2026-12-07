@@ -35,13 +35,13 @@ enum call_opt {
 /* The options of a call without a token, and of one with. */
 #define CALL_ANONYMOUS_OPTS						\
 	[CALL_SERVICE] = { "--service", 0, 0, "<url>",			\
-		"the service to call, https://<host>[:<port>]" },	\
+		"the service to call, https://<host>[:<port>], or tree or upatch for that service of the session" }, \
 	[CALL_CA] = { "--ca", 0, 0, "<path>",				\
 		"a PEM certificate to trust besides the system's" }
 #define CALL_OPTS							\
 	CALL_ANONYMOUS_OPTS,						\
 	[CALL_TOKEN_FILE] = { "--token-file", 0, 0, "<path>",		\
-		"the file that holds the operator's token" }
+		"the file that holds the operator's token, in place of the session's" }
 
 /* Takes the value of one of the options above; false for another option. */
 bool call_option(struct call_service *service, const struct opt_parser *p,
@@ -131,9 +131,13 @@ void call_refused(const char *command, const struct http_reply *reply);
 
 /*
  * Make the call and print the reply of a status 200 on standard output.
- * The command's exit status: 0, 1 with a message for a refusal or a
- * service that did not answer, EXIT_USAGE for a --service or a
- * --token-file that is missing.
+ * Without --service, or with the name of a service for it, the call
+ * goes to that service of the session of `shirudo backend login`,
+ * under the session's token and CA unless the options give others; a
+ * token of the session goes nowhere else. The command's exit status:
+ * 0, 1 with a message for a refusal, a service that did not answer or
+ * a session that cannot serve the call, EXIT_USAGE for a --service or
+ * a --token-file that is missing.
  */
 int call_run(const struct opt_parser *p, const struct call_service *service,
 	     const struct call_request *request);

@@ -10,12 +10,14 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 
 #include "call.h"
+#include "session.h"
 #include "util/crypto.h"
 #include "util/format.h"
 #include "util/http.h"
@@ -213,30 +215,139 @@ int call_exchange(const char *command, const struct call_service *service,
 	return ret;
 }
 
-int call_run(const struct opt_parser *p, const struct call_service *service,
-	     const struct call_request *request)
+/* The service of the session that has the records under path, or -1. */
+static int service_of_path(const char *path)
+{
+	static const struct {
+		const char		*collection;
+		enum session_service	service;
+	} served[] = {
+		{ "/v1/trees", SESSION_TREE },
+		{ "/v1/groups", SESSION_TREE },
+		{ "/v1/nodes", SESSION_TREE },
+		{ "/v1/upatches", SESSION_UPATCH },
+		{ "/v1/publications", SESSION_UPATCH },
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(served); i++) {
+		const char *rest = str_after_prefix(path, served[i].collection);
+
+		if (rest && (!rest[0] || rest[0] == '/' || rest[0] == '?'))
+			return served[i].service;
+	}
+	return -1;
+}
+
+/*
+ * The service of the session a call without the URL of one is for: the
+ * one --service names, or the one that has the records of the path.
+ */
+static int service_asked(const struct call_service *service,
+			 const struct call_request *request)
+{
+	int i;
+
+	if (!service->url)
+		return service_of_path(request->path);
+	for (i = 0; i < SESSION_SERVICES; i++) {
+		if (!strcmp(service->url, session_service_name(i)))
+			return i;
+	}
+	return -1;
+}
+
+/*
+ * Fill what the options left out of service from the entry of the
+ * session, and *token with the session's where the call takes one and
+ * no --token-file names another. False, reported, for a session that
+ * cannot serve the call.
+ */
+static bool session_serve(const struct opt_parser *p, int asked,
+			  const struct session *session,
+			  const struct call_request *request,
+			  struct call_service *service, const char **token)
+{
+	const struct session_entry *entry = &session->service[asked];
+	const char *name = session_service_name(asked);
+
+	if (!entry->url[0]) {
+		pr_err("%s: the session has no %s service: log in to it with `shirudo backend login`",
+		       p->command, name);
+		return false;
+	}
+	service->url = entry->url;
+	if (!service->ca_file && entry->ca[0])
+		service->ca_file = entry->ca;
+	if (request->anonymous || service->token_file)
+		return true;
+	if (entry->expires <= (__u64)time(NULL)) {
+		pr_err("%s: the session's token for the %s service expired: run `shirudo backend login`",
+		       p->command, name);
+		return false;
+	}
+	*token = entry->token;
+	return true;
+}
+
+/* The call under token, or the one of the token file, or none. */
+static int call_make(const struct opt_parser *p,
+		     const struct call_service *service, const char *token,
+		     const struct call_request *request)
 {
 	struct http_reply reply = {};
-	size_t token_size = 0;
-	char *token = NULL;
+	size_t held_size = 0;
+	char *held = NULL;
 	int status = 1;
 
-	if (!service->url) {
-		opt_usage(p, "takes --service <url>");
-		return EXIT_USAGE;
+	if (!request->anonymous && !token) {
+		if (token_read(p, service->token_file, &held, &held_size))
+			goto out;
+		token = held;
 	}
-	if (!request->anonymous && !service->token_file) {
-		opt_usage(p, "takes --token-file <path>");
-		return EXIT_USAGE;
-	}
-	if (!request->anonymous &&
-	    token_read(p, service->token_file, &token, &token_size))
-		goto out;
 	if (!call_exchange(p->command, service, token, request, &reply))
 		status = reply_print(p, &reply);
 out:
 	http_reply_free(&reply);
-	xfree(token, token_size);
+	xfree(held, held_size);
+	return status;
+}
+
+int call_run(const struct opt_parser *p, const struct call_service *given,
+	     const struct call_request *request)
+{
+	int asked = service_asked(given, request);
+	struct call_service service = *given;
+	struct session *session = NULL;
+	const char *token = NULL;
+	int status = 1;
+	int ret;
+
+	if (asked >= 0) {
+		session = session_new();
+		if (!session)
+			return 1;
+		ret = session_read(p->command, session);
+		if (ret == -ENOENT && given->url)
+			pr_err("%s: no session to take the %s service from: run `shirudo backend login`",
+			       p->command, given->url);
+		if (ret == -ENOENT && !given->url)
+			service.url = NULL;
+		else if (ret || !session_serve(p, asked, session, request,
+					       &service, &token))
+			goto out;
+	}
+	if (!service.url) {
+		opt_usage(p, "takes --service <url>");
+		status = EXIT_USAGE;
+	} else if (!request->anonymous && !token && !service.token_file) {
+		opt_usage(p, "takes --token-file <path>");
+		status = EXIT_USAGE;
+	} else {
+		status = call_make(p, &service, token, request);
+	}
+out:
+	session_free(session);
 	return status;
 }
 
