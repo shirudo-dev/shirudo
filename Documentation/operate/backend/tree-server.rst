@@ -106,6 +106,10 @@ given twice.
        minute, so the default serves 1000 nodes behind one address.
        Raise both for a larger site behind one address. Each listener
        counts on its own, and an IPv6 address counts by its /64.
+   * - ``limits.list_entries``
+     - How many trees, groups or nodes one answer to a list holds, 1 to
+       256. Default 256. A caller reads a longer list answer after
+       answer, each from the ``next`` of the one before.
    * - ``assignment_ttl_s``
      - How long the service reuses the answer to a node's query before
        it asks ClickHouse again, 1 to 3600 seconds. Default 30. A change

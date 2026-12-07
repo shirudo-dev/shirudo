@@ -9,6 +9,7 @@
 use serde::Deserialize;
 
 use super::names::is_text;
+use super::proto::LIST_MAX;
 use super::strict;
 
 /// A policy file is a few hundred bytes.
@@ -42,6 +43,13 @@ pub struct Limits {
     /// Requests one source address regains each minute.
     #[serde(default = "default_budget")]
     pub per_ip_per_minute: u32,
+    /// The entries one answer to a list holds, at most LIST_MAX.
+    #[serde(default = "default_list")]
+    pub list_entries: usize,
+}
+
+fn default_list() -> usize {
+    LIST_MAX
 }
 
 /// A node asks once a minute, and the nodes of a site may share one
@@ -55,6 +63,7 @@ impl Default for Limits {
         Limits {
             per_ip_burst: default_budget(),
             per_ip_per_minute: default_budget(),
+            list_entries: default_list(),
         }
     }
 }
@@ -100,6 +109,9 @@ impl Policy {
         let limits = &self.limits;
         if limits.per_ip_burst == 0 || limits.per_ip_per_minute == 0 {
             return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
+        }
+        if !(1..=LIST_MAX).contains(&limits.list_entries) {
+            return Err(format!("limits.list_entries is not from 1 to {LIST_MAX}"));
         }
         if !(1..=3600).contains(&self.assignment_ttl_s) {
             return Err("assignment_ttl_s is not from 1 to 3600".into());
@@ -223,6 +235,8 @@ mod tests {
             (r#""per_ip_per_minute": 1000"#, r#""per_ip_per_minute": 0"#),
             (r#""per_ip_burst": 1000"#, r#""per_ip_burst": -1"#),
             (r#""per_ip_burst": 1000"#, r#""per_ip_burst": "1000""#),
+            (r#""per_ip_burst": 1000"#, r#""list_entries": 0"#),
+            (r#""per_ip_burst": 1000"#, r#""list_entries": 257"#),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 0"#),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 3601"#),
             (r#""https://issuer.example""#, r#""""#),

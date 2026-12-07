@@ -1079,6 +1079,38 @@ async fn a_list_is_cut_and_goes_on_after_its_last_name() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_policy_sets_where_a_list_is_cut() {
+    let h = TreeHarness::start_with(TreeOptions {
+        list: 2,
+        ..TreeOptions::default()
+    })
+    .await;
+    for (group, seed) in [("ga", 1), ("gb", 2), ("gc", 3)] {
+        h.bind("acme", "fleet-base", group, seed).await;
+    }
+    let (status, head) = h.as_tenant("acme", "GET", "/v1/groups", "").await;
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(
+        head["groups"],
+        json!([{"group": "ga", "tree_id": "fleet-base"},
+               {"group": "gb", "tree_id": "fleet-base"}])
+    );
+    assert_eq!(head["next"], "gb");
+    let (_, rest) = h.as_tenant("acme", "GET", "/v1/groups?after=gb", "").await;
+    assert_eq!(
+        rest["groups"],
+        json!([{"group": "gc", "tree_id": "fleet-base"}])
+    );
+    assert!(rest.get("next").is_none());
+    let (_, nodes) = h.as_tenant("acme", "GET", "/v1/nodes", "").await;
+    assert_eq!(nodes["nodes"].as_array().unwrap().len(), 2);
+    assert!(nodes["next"].is_string());
+    let (_, trees) = h.as_tenant("acme", "GET", "/v1/trees", "").await;
+    assert_eq!(trees["trees"].as_array().unwrap().len(), 1);
+    assert!(trees.get("next").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_per_address_limit_holds_on_each_listener() {
     let h = TreeHarness::start_with(TreeOptions {
         burst: 3,

@@ -102,8 +102,8 @@ impl Service {
                 Some(Duration::from_secs(policy.assignment_ttl_s)),
                 ANSWERS_MAX,
             ),
+            store: Store::new(clickhouse, policy.limits.list_entries),
             policy,
-            store: Store::new(clickhouse),
             clock,
             changes: Mutex::new(0),
         }

@@ -179,7 +179,8 @@ test_expect_success 'the service takes no operator call without a token of its i
 	openssl genpkey -algorithm ed25519 -out "$W/other.pem" 2>/dev/null &&
 	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
 	cat >"$W/trees-policy.json" <<-EOF &&
-	{"limits": {"per_ip_burst": 100000, "per_ip_per_minute": 100000},
+	{"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000,
+	            "list_entries": 8},
 	 "assignment_ttl_s": 30,
 	 "tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
 	            "keys_file": "$W/keys.json", "max_lifetime_s": 3600,
@@ -362,69 +363,48 @@ test_expect_success 'a tree is deleted once no group is on it, and the registry 
 		ORDER BY at FORMAT TSV" | tr "\n" " ")" = "tree.put tree.delete "
 '
 
-# One more group than a list holds, so that the list is cut.
-test_expect_success 'a list is cut at 256 names and goes on after the last' '
-	i=0 &&
-	while [ "$i" -le 256 ]; do
-		name=$(printf "page-%03d" "$i") &&
+# The policy cuts a list at 8 entries: 17 groups come in three answers.
+test_expect_success 'a list is cut at the entries the policy sets and goes on after the last' '
+	seq -f "page-%02g" 0 16 >"$W/names" &&
+	while read -r name; do
 		test "$(api acme PUT "/v1/groups/$name" \
 			"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 ||
 			exit 1
-		i=$((i + 1))
-	done &&
+	done <"$W/names" &&
 	test "$(api acme GET /v1/groups)" = 200 &&
-	cp "$W/reply" "$W/page-1" &&
-	test "$(reply next)" = page-255 &&
-	test "$(api acme GET "/v1/groups?after=page-255")" = 200 &&
-	cp "$W/reply" "$W/page-2" &&
-	python3 - "$W/page-1" "$W/page-2" <<-\PY &&
-	import json, sys
-	first, second = (json.load(open(path)) for path in sys.argv[1:3])
-	names = [g["group"] for g in first["groups"]]
-	assert names == ["page-%03d" % i for i in range(256)], names[:3]
-	assert all(g["tree_id"] == "fleet-b" for g in first["groups"])
-	assert second["groups"] == [{"group": "page-256", "tree_id": "fleet-b"}], second
-	assert "next" not in second, second
-	PY
-	test "$(api acme GET "/v1/groups?after=page-256")" = 200 &&
-	test "$(reply groups)" = "[]" &&
-	test "$(api acme GET "/v1/groups?after=page-100")" = 200 &&
-	python3 -c "
-import json, sys
-page = json.load(open(sys.argv[1]))
-assert len(page[\"groups\"]) == 156 and \"next\" not in page, page.keys()" "$W/reply" &&
+	test "$(reply next)" = page-07 &&
+	test "$(list_pages groups /v1/groups api acme)" = "8 8 1 " &&
+	list_keys "$W/list" group >"$W/got" &&
+	cmp "$W/names" "$W/got" &&
+	test "$(list_keys "$W/list" tree_id | sort -u)" = fleet-b &&
+	test "$(list_pages groups "/v1/groups?after=page-08" api acme)" = "8 " &&
+	test "$(list_keys "$W/list" group | head -n 1)" = page-09 &&
+	test "$(list_pages groups "/v1/groups?after=page-16" api acme)" = "0 " &&
 	test "$(api acme GET "/v1/groups?after=")" = 400 &&
 	test "$(api acme GET "/v1/groups?limit=1")" = 400 &&
 	test "$(api acme GET "/v1/groups?after=no%20name")" = 400 &&
-	test "$(api other GET /v1/groups)" = 200 &&
-	test "$(reply groups)" = "[{\"group\":\"theirs\",\"tree_id\":\"fleet-x\"}]"
+	test "$(list_pages groups /v1/groups api other)" = "1 " &&
+	test "$(list_keys "$W/list" group)" = theirs &&
+	while read -r name; do
+		test "$(api acme DELETE "/v1/groups/$name")" = 200 || exit 1
+	done <"$W/names" &&
+	test "$(list_pages groups /v1/groups api acme)" = "0 "
 '
 
-test_expect_success 'the groups of the list are deleted again' '
-	i=0 &&
-	while [ "$i" -le 256 ]; do
-		test "$(api acme DELETE "$(printf "/v1/groups/page-%03d" "$i")")" = 200 ||
-			exit 1
-		i=$((i + 1))
-	done &&
-	test "$(api acme GET /v1/groups)" = 200 &&
-	test "$(reply groups)" = "[]"
-'
-
-# 257 records beside fleet-b, which sorts before them.
-test_expect_success 'a list of 258 trees comes in two answers, and each tree is read and deleted' '
-	seq -f "list-%03g" 0 256 >"$W/names" &&
+# 17 records beside fleet-b, which sorts before them.
+test_expect_success 'a list of 18 trees comes in three answers, and each tree is read and deleted' '
+	seq -f "list-%02g" 0 16 >"$W/names" &&
 	while read -r name; do
 		test "$(api acme PUT "/v1/trees/$name" \
 			"$(tree_record "oci://$REGISTRY/shirudo/$name")")" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages trees /v1/trees api acme)" = "256 2 " &&
+	test "$(list_pages trees /v1/trees api acme)" = "8 8 2 " &&
 	{ echo fleet-b; cat "$W/names"; } >"$W/expect" &&
 	list_keys "$W/list" tree_id >"$W/got" &&
 	cmp "$W/expect" "$W/got" &&
-	test "$(list_keys "$W/list" endpoint | sed -n 130p)" = \
-		"oci://$REGISTRY/shirudo/list-128" &&
+	test "$(list_keys "$W/list" endpoint | sed -n 10p)" = \
+		"oci://$REGISTRY/shirudo/list-08" &&
 	test "$(list_pages trees /v1/trees api other)" = "1 " &&
 	test "$(list_keys "$W/list" tree_id)" = fleet-x &&
 	while read -r name; do
@@ -438,14 +418,14 @@ test_expect_success 'a list of 258 trees comes in two answers, and each tree is 
 	test "$(list_keys "$W/list" tree_id)" = fleet-b
 '
 
-# 257 keys enrolled into acme by their rows alone, which no node holds.
-test_expect_success 'a list of 257 nodes comes in two answers, and each node is read and deleted' '
+# 17 keys enrolled into acme by their rows alone, which no node holds.
+test_expect_success 'a list of 17 nodes comes in three answers, and each node is read and deleted' '
 	ch "INSERT INTO shirudo.enrollments (ak_name, node_id, source, tenant)
 		SELECT concat('\''000b'\'', leftPad(lower(hex(number)), 64, '\''0'\'')),
 			concat('\''list-'\'', toString(number)),
-			'\''end2end-list'\'', '\''acme'\'' FROM numbers(257)" &&
+			'\''end2end-list'\'', '\''acme'\'' FROM numbers(17)" &&
 	python3 -c "
-for i in range(257):
+for i in range(17):
     print(\"000b%064x\" % i)" >"$W/names" &&
 	test "$(api acme PUT /v1/groups/listed \
 		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 &&
@@ -454,7 +434,7 @@ for i in range(257):
 			"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"listed\"}")" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages nodes /v1/nodes api acme)" = "256 1 " &&
+	test "$(list_pages nodes /v1/nodes api acme)" = "8 8 1 " &&
 	list_keys "$W/list" ak_name >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" group | sort -u)" = listed &&

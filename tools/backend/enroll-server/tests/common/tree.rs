@@ -294,6 +294,8 @@ impl Answers for FakeStore {
 pub struct TreeOptions {
     pub burst: u32,
     pub ttl: u64,
+    /// The entries an answer to a list holds.
+    pub list: usize,
     pub timeouts: server::Timeouts,
 }
 
@@ -302,6 +304,7 @@ impl Default for TreeOptions {
         TreeOptions {
             burst: 1000,
             ttl: 30,
+            list: 256,
             timeouts: server::Timeouts::default(),
         }
     }
@@ -362,7 +365,8 @@ impl TreeHarness {
         let ec = SigningKey::generate_p256().unwrap();
         let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
         let policy = json!({
-            "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1},
+            "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
+                       "list_entries": options.list},
             "assignment_ttl_s": options.ttl,
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60},
