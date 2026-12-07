@@ -56,6 +56,9 @@ with an MMU and a BPF JIT that supports arenas: x86-64, arm64, and
 riscv64 on CPUs with the Zacas extension. :doc:`/contribute/arch-support`
 lists the conditions.
 
+Allocate arena pages from the BPF program. The signed loader cannot
+initialize global ``__arena`` variables, so the builder rejects them.
+
 obs_table.h template
 --------------------
 

@@ -7,7 +7,9 @@
 //! relocated program by program. What libbpf would ask the running
 //! kernel or the host, and what the generated loader cannot carry, is
 //! refused: kconfig and typeless externs, struct_ops, pinned, inner and
-//! per-CPU maps, arena globals, pointers in data and jump tables.
+//! per-CPU maps, arena globals, pointers in data and jump tables. Arena
+//! globals are refused as libbpf refuses them: without an ARENA map when
+//! the object declares maps, else as what gen_loader does not support.
 
 use core::ffi::c_int;
 
@@ -29,6 +31,8 @@ struct SecDef {
     flags: u32,
 }
 
+/// libbpf's `ARENA_SEC`: the section of global `__arena` variables.
+const ARENA_SEC: &[u8] = b".addr_space.1";
 const SEC_NONE: u32 = 0;
 const SEC_ATTACHABLE_OPT: u32 = 3;
 const SEC_ATTACH_BTF: u32 = 4;
@@ -435,6 +439,8 @@ struct ElfCtx<'a> {
     strtabidx: usize,
     secs: Vec<SecType>,
     btf_maps_shndx: Option<usize>,
+    /// `.addr_space.1`, the global `__arena` variables, where it has data.
+    arena_shndx: Option<usize>,
 }
 
 impl<'a> ElfCtx<'a> {
@@ -603,6 +609,16 @@ impl Object {
         obj.collect_externs(&cx)?;
         obj.fixup_btf(&cx)?;
         obj.init_maps(&cx)?;
+        // bpf_object_check_gen_loader() of the load: the generated loader
+        // has no operation to copy the globals' initial values into the
+        // arena, which only the target maps. Refused before the relocations,
+        // which would otherwise have to take the arena's.
+        if cx.arena_shndx.is_some() {
+            return fail(
+                -EOPNOTSUPP,
+                "gen_loader does not support global __arena variables",
+            );
+        }
         obj.init_progs();
         obj.collect_relos(&cx)?;
         Ok(obj)
@@ -626,6 +642,7 @@ impl Object {
             symbols_shndx,
             secs: vec![SecType::None; n],
             btf_maps_shndx: None,
+            arena_shndx: None,
         };
         let (mut btf_data, mut btf_ext_data) = (None, None);
         let (mut license, mut progs, mut text_shndx) = (Vec::new(), Vec::new(), 0);
@@ -671,6 +688,8 @@ impl Object {
                     cx.secs[idx] = SecType::Data;
                 } else if has_pfx_sec(name, b".rodata") {
                     cx.secs[idx] = SecType::Rodata;
+                } else if name == ARENA_SEC {
+                    cx.arena_shndx = Some(idx);
                 } else if has_pfx_sec(name, b".data.rel.ro")
                     || has_pfx_sec(name, b".percpu")
                     || matches!(
@@ -680,7 +699,6 @@ impl Object {
                             | b"?.struct_ops"
                             | b"?.struct_ops.link"
                     )
-                    || name == b".addr_space.1"
                     || name == b".jumptables"
                 {
                     return fail(
@@ -970,7 +988,14 @@ impl Object {
             if self.maps.iter().filter(|m| m.map_type == MAP_ARENA).count() > 1 {
                 return fail(-EINVAL, "only single ARENA map is supported");
             }
+            if cx.arena_shndx.is_some() && !self.maps.iter().any(|m| m.map_type == MAP_ARENA) {
+                return fail(
+                    -ENOENT,
+                    "elf: sec '.addr_space.1': to use global __arena variables the ARENA map should be explicitly declared in SEC(\".maps\")",
+                );
+            }
         }
+
         for idx in 1..cx.secs.len() {
             let size = cx.sec_size(idx);
             let kind = match cx.secs[idx] {
