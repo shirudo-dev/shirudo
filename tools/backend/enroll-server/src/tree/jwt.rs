@@ -16,7 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hyper::header::{AUTHORIZATION, HeaderMap};
 use serde::Deserialize;
-use serde::de::{Deserializer, IgnoredAny};
+use serde::de::IgnoredAny;
 
 use super::names;
 use super::policy::Tokens;
@@ -110,15 +110,6 @@ struct Key {
 /// The issuer's public keys, by `kid`.
 pub struct Keys(Vec<Key>);
 
-/// Reads a key that may be left out but, when given, is not null.
-fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(d).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawKeys {
@@ -135,11 +126,11 @@ struct RawKey {
     crv: String,
     kid: String,
     x: String,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     y: Option<String>,
-    #[serde(default, rename = "use", deserialize_with = "present")]
+    #[serde(default, rename = "use", deserialize_with = "strict::present")]
     usage: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     alg: Option<String>,
 }
 
@@ -225,10 +216,10 @@ struct Header {
     alg: String,
     kid: String,
     /// Read only to hold it to a string.
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     #[allow(dead_code)]
     typ: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     crit: Option<IgnoredAny>,
 }
 
@@ -245,7 +236,7 @@ struct Claims {
     aud: Audience,
     exp: u64,
     iat: u64,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     nbf: Option<u64>,
     sub: String,
     tenant: String,

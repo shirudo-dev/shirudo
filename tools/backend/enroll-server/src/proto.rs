@@ -9,9 +9,10 @@ use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+
+use crate::tree::strict;
 use zeroize::Zeroizing;
 
 use crate::policy::{is_instance_id, is_tenant_token};
@@ -50,15 +51,6 @@ impl Provider {
     }
 }
 
-/// Reads a key that may be left out but, when given, is not null.
-fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(d).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InstanceRef {
@@ -83,11 +75,11 @@ struct RawRequest {
     provider: Provider,
     ak_name: String,
     tenant_token: TenantToken,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     instance: Option<InstanceRef>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     ek: Option<EkClaim>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "strict::present")]
     ek_certificate: Option<String>,
 }
 

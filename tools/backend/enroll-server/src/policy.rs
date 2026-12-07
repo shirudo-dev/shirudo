@@ -15,7 +15,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 
 use sha2::{Digest, Sha256};
 
-use crate::tree::names::is_name;
+use crate::tree::names::{is_name, is_text};
 use crate::{hex, tpm};
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
@@ -200,11 +200,6 @@ where
     }
 
     d.deserialize_map(Unique(PhantomData))
-}
-
-/// 1 to `max` bytes with no control character.
-fn is_text(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 
 pub fn is_node_id(s: &str) -> bool {
