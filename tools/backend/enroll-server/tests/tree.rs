@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::tree::*;
-use common::{Replied, log_text};
+use common::{Replied, log_text, refusal, text};
 use enroll_server::tree::issuer::SigningKey;
 use enroll_server::tree::store;
 use serde_json::{Value, json};
@@ -24,10 +24,6 @@ fn tree_of(tenant: &str, tree_id: &str) -> Option<(String, String, String)> {
         format!("oci://registry.test/{tenant}/{tree_id}"),
         "stable".to_string(),
     ))
-}
-
-fn text(body: &[u8]) -> String {
-    String::from_utf8_lossy(body).into_owned()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -302,16 +298,6 @@ async fn a_put_that_changes_nothing_writes_nothing() {
     // And the answers the service remembers stand.
     assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
     assert_eq!(h.store.lookups(), lookups);
-}
-
-/// A call's status, its WWW-Authenticate header and its body.
-fn refusal(answer: &Replied) -> (u16, String, String) {
-    let scheme = answer
-        .headers
-        .get("www-authenticate")
-        .map(|value| value.to_str().unwrap().to_string())
-        .unwrap_or_default();
-    (answer.status, scheme, text(&answer.body))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
