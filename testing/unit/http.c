@@ -83,11 +83,28 @@ static void each_method_reaches_for_the_service(void)
 	}
 }
 
+static void a_form_body_reaches_for_the_service(void)
+{
+	static const char body[] = "client_id=shirudo&scope=openid";
+	struct http_request request = {
+		.method = "POST",
+		.url = "https://127.0.0.1:1/device",
+		.body = body,
+		.len = sizeof(body) - 1,
+		.form = true,
+	};
+	struct http_reply reply;
+
+	EXPECT_EQ(http_request(&request, REPLY_MAX, &reply), -EHOSTUNREACH);
+	http_reply_free(&reply);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(only_https_is_requested),
 	UNIT_CASE(closed_port_is_unreachable),
 	UNIT_CASE(reply_needs_room),
 	UNIT_CASE(a_request_names_a_method_it_takes),
+	UNIT_CASE(a_form_body_reaches_for_the_service),
 	UNIT_CASE(each_method_reaches_for_the_service),
 	{}
 };

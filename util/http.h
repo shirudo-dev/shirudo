@@ -8,6 +8,7 @@
 #ifndef SHIRUDO_HTTP_H
 #define SHIRUDO_HTTP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "crypto.h"
@@ -22,7 +23,9 @@ struct http_reply {
 
 /*
  * One request: method is GET, POST, PUT or DELETE; a body of len bytes
- * goes as application/json and may be NULL for none; bearer, when set,
+ * goes as application/json, or with form set as
+ * application/x-www-form-urlencoded, which an OAuth 2.0 endpoint takes,
+ * and may be NULL for none; bearer, when set,
  * goes as the Authorization header and is scrubbed from what libcurl
  * holds of it. ca is the extra trust anchor, or NULL for none.
  * timeout_s is how long the whole exchange may take, 30 seconds when 0.
@@ -34,6 +37,7 @@ struct http_request {
 	const char	*bearer;
 	const char	*body;
 	size_t		len;
+	bool		form;
 	__u32		timeout_s;
 };
 

@@ -125,7 +125,9 @@ static struct curl_slist *request_headers(const struct http_request *request)
 	struct curl_slist *headers, *with_bearer;
 	char *bearer;
 
-	headers = curl_slist_append(NULL, "Content-Type: application/json");
+	headers = curl_slist_append(NULL, request->form ?
+			"Content-Type: application/x-www-form-urlencoded" :
+			"Content-Type: application/json");
 	if (!headers || !request->bearer)
 		return headers;
 	bearer = xasprintf("Authorization: Bearer %s", request->bearer);
