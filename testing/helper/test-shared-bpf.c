@@ -10,9 +10,11 @@
  * bpf_override_return(); "pin <path>" pins a new map there; "token"
  * creates a BPF token in a user namespace from a bpffs root delegates
  * everything to, then a map and an LSM program with it, one line each;
- * "kernel-get own|<map-id>" has a syscall program open a map by id from
- * inside the kernel; "link-get own|<link-id>" opens a link by id, "own"
- * one of a raw tracepoint it attaches; "objects" prints "map|prog <id>
+ * "cgroup-device <cgroup>" loads a cgroup_device program and attaches
+ * and detaches it on that cgroup directory; "kernel-get own|<map-id>"
+ * has a syscall program open a map by id from inside the kernel;
+ * "link-get own|<link-id>" opens a link by id, "own" one of a raw
+ * tracepoint it attaches; "objects" prints "map|prog <id>
  * <name|errno=<n>>" for every id, then "link <id> <prog-id|errno=<n>>".
  * No libbpf.
  */
@@ -60,6 +62,12 @@ static int report(int fd)
 
 static const struct bpf_insn return_zero[] = {
 	{ .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = BPF_REG_0 },
+	{ .code = BPF_JMP | BPF_EXIT },
+};
+
+/* Return 1 (allow), the minimal cgroup_device filter a container runtime loads. */
+static const struct bpf_insn return_one[] = {
+	{ .code = BPF_ALU64 | BPF_MOV | BPF_K, .dst_reg = BPF_REG_0, .imm = 1 },
 	{ .code = BPF_JMP | BPF_EXIT },
 };
 
@@ -324,6 +332,41 @@ static int token(void)
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
+static int cgroup_device(const char *path)
+{
+	union bpf_attr attr = {};
+	int cg, prog, ret = 0;
+
+	cg = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (cg < 0)
+		return fail("open_cgroup");
+	prog = load_insns(BPF_PROG_TYPE_CGROUP_DEVICE, BPF_CGROUP_DEVICE, 0, 0,
+			  return_one, ARRAY_SIZE(return_one));
+	if (prog < 0) {
+		ret = fail("prog_load");
+		close(cg);
+		return ret;
+	}
+	attr.target_fd = cg;
+	attr.attach_bpf_fd = prog;
+	attr.attach_type = BPF_CGROUP_DEVICE;
+	attr.attach_flags = BPF_F_ALLOW_MULTI;
+	if (sys_bpf(BPF_PROG_ATTACH, &attr)) {
+		ret = fail("prog_attach");
+		goto out;
+	}
+	attr.attach_flags = 0;
+	if (sys_bpf(BPF_PROG_DETACH, &attr)) {
+		ret = fail("prog_detach");
+		goto out;
+	}
+	printf("ok\n");
+out:
+	close(prog);
+	close(cg);
+	return ret;
+}
+
 static int pin_new(const char *path)
 {
 	int map = map_create();
@@ -541,6 +584,8 @@ int main(int argc, char **argv)
 		return link_get(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "token"))
 		return token();
+	if (argc == 3 && !strcmp(argv[1], "cgroup-device"))
+		return cgroup_device(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "objects")) {
 		walk(true);
 		walk(false);
@@ -548,7 +593,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	fprintf(stderr,
-		"usage: %s own <pin> | load lsm|fmodret|fentry|override | pin <path> | token | kernel-get own|<map-id> | link-get own|<link-id> | objects\n",
+		"usage: %s own <pin> | load lsm|fmodret|fentry|override | pin <path> | token | cgroup-device <cgroup> | kernel-get own|<map-id> | link-get own|<link-id> | objects\n",
 		argv[0]);
 	return 2;
 }

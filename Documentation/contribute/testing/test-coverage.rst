@@ -741,6 +741,11 @@ signed config image.
        renamed or opened, and the second mount is not unmounted,
        remounted or mounted over; each refusal is counted, and nothing
        reaches the namespace of ``init``
+   * - ``t6161-cgroup-device``
+     - A root task loading and attaching a ``cgroup_device`` program to
+       a cgroup, as container runtimes do on cgroup v2, is refused at
+       ``BPF_PROG_LOAD`` with ``EACCES`` and moves ``LoadNotLoader`` in
+       strict enforcement
 
 ``shared`` (6)
 ~~~~~~~~~~~~~~
@@ -752,9 +757,10 @@ signed config image.
    * - Test
      - Covers
    * - ``t6160-shared-enforcement``
-     - In shared enforcement root creates, loads and pins objects of its
-       own but no LSM program, and opens none of shirudo's maps,
-       programs, links or pins, a upatch's included
+     - In shared enforcement root creates, loads, attaches (including a
+       ``cgroup_device`` program) and pins objects of its own but no LSM
+       program, and opens none of shirudo's maps, programs, links or
+       pins, a upatch's included
 
 ``bpm`` (7)
 ~~~~~~~~~~~
