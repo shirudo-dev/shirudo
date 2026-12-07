@@ -42,8 +42,9 @@
 # another SBOM or cannot be read.
 #
 # Exit status: 0; 3 when an object or a matcher's output was left out and
-# named on standard error, the rest written; 1 when nothing could be done
-# or put refused the image; 2 for wrong usage.
+# named on standard error, the rest written; 4 when put refused the
+# image for its tenant, key, build time or SBOM; 1 when nothing could be
+# done; 2 for wrong usage.
 
 import calendar
 import hashlib
@@ -62,6 +63,7 @@ BUILT_AT = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):(
 DEFAULT_FORMAT = "cyclonedx-json"
 UINT32_MAX = 2**32 - 1
 LEFT_OUT = 3
+REFUSED = 4
 
 
 def text_of(obj, key, where, required=False):
@@ -418,7 +420,7 @@ def put_main(directory, owner, image_id, image_version, root, built_at,
         components = reader(data)
     except Refused as reason:
         print("%s: %s" % (PROG, reason), file=sys.stderr)
-        return 1
+        return REFUSED
     except OSError as error:
         print("%s: cannot read %s" % (PROG, printable(error.filename or sbom)),
               file=sys.stderr)
