@@ -247,6 +247,30 @@ impl FakeCatalog {
                     })
                     .collect()
             }
+            store::MERGED_FROM => {
+                let changes = self.changes.lock().unwrap();
+                let mut created = BTreeMap::new();
+                for row in changes.iter() {
+                    if row["tenant"] == q.params["tenant"].as_str()
+                        && row["action"] == "tree.create.done"
+                    {
+                        let value: Value =
+                            serde_json::from_str(row["value"].as_str().unwrap()).unwrap();
+                        created.insert(row["tree_id"].as_str().unwrap().to_string(), value);
+                    }
+                }
+                let limit: usize = q.params["limit"].parse().unwrap();
+                let source = q.params["source"].as_str();
+                created
+                    .iter()
+                    .filter(|(_, value)| {
+                        let sources = value["merge_from"].as_array();
+                        sources.is_some_and(|sources| sources.iter().any(|s| s == source))
+                    })
+                    .take(limit)
+                    .map(|(tree_id, _)| line(json!({ "tree_id": tree_id })))
+                    .collect()
+            }
             store::IN_A_TREE => {
                 let changes = self.changes.lock().unwrap();
                 let of_upatch: Vec<Value> = changes
@@ -363,6 +387,11 @@ pub fn endpoint(tree_id: &str) -> String {
 
 pub fn publication_body(accepts: &[&str]) -> String {
     json!({"schema": "shirudo.upatch.publication/1", "accepts": accepts}).to_string()
+}
+
+/// The body that asks for a merged tree of these sources.
+pub fn merged_body(sources: &[&str]) -> String {
+    json!({"schema": "shirudo.upatch.publication/1", "merge_from": sources}).to_string()
 }
 
 pub fn append_body(version: Option<&str>) -> String {
@@ -557,8 +586,9 @@ impl UpatchHarness {
             .collect()
     }
 
-    /// The commands that publish, `create` and `append`, among those
-    /// the stub ran: the service also reads a tree with `show`.
+    /// The commands that publish, `create`, `append` and `merge`,
+    /// among those the stub ran: the service also reads a tree with
+    /// `show`.
     pub fn publishes(&self) -> Vec<String> {
         let mut commands = self.commands();
         commands.retain(|command| !command.starts_with("show "));
@@ -671,6 +701,16 @@ impl UpatchHarness {
         let path = format!("/v1/publications/{tree_id}");
         let (status, reply) = self
             .as_tenant("acme", "PUT", &path, publication_body(accepts))
+            .await;
+        assert_eq!(status, 200, "{tree_id}: {reply}");
+        reply
+    }
+
+    /// Has the service publish a merged tree of acme, which must pass.
+    pub async fn create_merged(&self, tree_id: &str, sources: &[&str]) -> Value {
+        let path = format!("/v1/publications/{tree_id}");
+        let (status, reply) = self
+            .as_tenant("acme", "PUT", &path, merged_body(sources))
             .await;
         assert_eq!(status, 200, "{tree_id}: {reply}");
         reply

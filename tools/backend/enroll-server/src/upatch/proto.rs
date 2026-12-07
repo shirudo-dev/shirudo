@@ -348,11 +348,51 @@ struct RawPublication {
     tree_id: Option<String>,
     #[serde(default, deserialize_with = "present")]
     accepts: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
+    merge_from: Option<Vec<String>>,
 }
 
-/// Parses the body of `PUT /v1/publications/<tree-id>` and returns the
-/// trees the publication accepts nodes from, each once, in byte order.
-pub fn parse_publication(tree_id: &str, body: &[u8]) -> Result<Vec<String>, String> {
+/// What `PUT /v1/publications/<tree-id>` asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The trees the publication accepts nodes from, each once, in
+    /// byte order.
+    pub accepts: Vec<String>,
+    /// The trees the publication takes its operations from, each once,
+    /// in byte order, which is the order it copies them in. Empty for
+    /// a tree that merges none.
+    pub merge_from: Vec<String>,
+}
+
+/// Holds a list of tree names to its form: each once, none the tree
+/// itself, sorted.
+fn tree_names(
+    what: &str,
+    tree_id: &str,
+    mut trees: Vec<String>,
+    max: usize,
+    named: fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    if trees.len() > max {
+        return Err(format!("{what} names more than {max} trees"));
+    }
+    if !trees.iter().all(|tree| named(tree)) {
+        return Err(format!("{what} holds what is not a tree's name"));
+    }
+    trees.sort_unstable();
+    if trees.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(format!("{what} names a tree twice"));
+    }
+    if trees.iter().any(|tree| tree == tree_id) {
+        return Err(format!("{what} names the tree itself"));
+    }
+    Ok(trees)
+}
+
+/// Parses the body of `PUT /v1/publications/<tree-id>`. A source of a
+/// merged tree is a tree the service publishes, so it has the name of
+/// one; a tree nodes are accepted from may have any tree ID.
+pub fn parse_publication(tree_id: &str, body: &[u8]) -> Result<Asked, String> {
     if body.len() > REQUEST_MAX {
         return Err("larger than a request".into());
     }
@@ -364,24 +404,25 @@ pub fn parse_publication(tree_id: &str, body: &[u8]) -> Result<Vec<String>, Stri
         return Err("the tree_id is not the name of a publication".into());
     }
     same("tree_id", "path", tree_id, raw.tree_id)?;
-    let mut accepts = raw.accepts.unwrap_or_default();
-    if accepts.len() > names::ACCEPTS_MAX {
-        return Err(format!(
-            "accepts names more than {} trees",
-            names::ACCEPTS_MAX
-        ));
+    if raw.merge_from.as_ref().is_some_and(Vec::is_empty) {
+        return Err("merge_from names no tree".into());
     }
-    if !accepts.iter().all(|tree| is_tree_id(tree)) {
-        return Err("accepts holds what is not a tree ID".into());
-    }
-    accepts.sort_unstable();
-    if accepts.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("accepts names a tree twice".into());
-    }
-    if accepts.iter().any(|tree| tree == tree_id) {
-        return Err("accepts names the tree itself".into());
-    }
-    Ok(accepts)
+    Ok(Asked {
+        accepts: tree_names(
+            "accepts",
+            tree_id,
+            raw.accepts.unwrap_or_default(),
+            names::ACCEPTS_MAX,
+            is_tree_id,
+        )?,
+        merge_from: tree_names(
+            "merge_from",
+            tree_id,
+            raw.merge_from.unwrap_or_default(),
+            names::MERGE_MAX,
+            names::is_publication_id,
+        )?,
+    })
 }
 
 #[derive(Deserialize)]
@@ -425,7 +466,9 @@ pub struct HeldDoc<'a> {
 /// A tree the service publishes. In a list it has no schema of its own
 /// and names only where the tree is. The reply to a call about one
 /// tree also says what the service published last and which upatches the
-/// tree holds, when the service published the tree.
+/// tree holds, when the service published the tree. A merged tree
+/// names its sources, holds no upatches of its own, and says so when
+/// the merge the service ran last for it failed.
 #[derive(Serialize)]
 pub struct PublicationDoc<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -435,6 +478,10 @@ pub struct PublicationDoc<'a> {
     pub reference: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accepts: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_from: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub merge_failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -697,6 +744,7 @@ mod tests {
     #[test]
     fn a_publication_parses() {
         let parse = |body: Value| parse_publication("qa-observe", body.to_string().as_bytes());
+        let parse = |body: Value| parse(body).map(|asked| asked.accepts);
         assert_eq!(parse(json!({"schema": PUBLICATION_SCHEMA})), Ok(Vec::new()));
         assert_eq!(
             parse(
@@ -737,6 +785,37 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_publication_parses() {
+        let parse = |body: Value| parse_publication("qa-all", body.to_string().as_bytes());
+        assert_eq!(
+            parse(json!({"schema": PUBLICATION_SCHEMA, "accepts": ["Fleet_1"],
+                         "merge_from": ["qa-net", "qa-base"]})),
+            Ok(Asked {
+                accepts: vec!["Fleet_1".to_string()],
+                merge_from: vec!["qa-base".to_string(), "qa-net".to_string()],
+            })
+        );
+        let sixteen: Vec<String> = (0..16).map(|n| format!("tree-{n:02}")).collect();
+        let asked = parse(json!({"schema": PUBLICATION_SCHEMA, "merge_from": sixteen}));
+        assert_eq!(asked.unwrap().merge_from, sixteen);
+        let mut seventeen = sixteen;
+        seventeen.push("tree-16".into());
+        for bad in [
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": null}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": []}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": "qa-base"}),
+            // A tree ID, but not the name of a tree the service publishes.
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": ["Fleet_1"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": ["qa-base", "qa-base"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": ["qa-all"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": ["oci://r/qa-base"]}),
+            json!({"schema": PUBLICATION_SCHEMA, "merge_from": seventeen}),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn an_append_parses() {
         let parse = |body: Value| parse_append(body.to_string().as_bytes());
         assert_eq!(parse(json!({"schema": APPEND_SCHEMA})), Ok(None));
@@ -767,6 +846,8 @@ mod tests {
             endpoint: "oci://registry.example.com/acme/trees/qa-observe",
             reference: "stable",
             accepts: Some(&accepts),
+            merge_from: None,
+            merge_failed: false,
             generation: Some(2),
             head_seq: Some(1),
             manifest_digest: Some(&digest),
@@ -808,6 +889,21 @@ mod tests {
                 r#""endpoint":"oci://registry.example.com/acme/trees/qa-observe","#,
                 r#""reference":"stable"}"#
             )
+        );
+        // A merged tree names its sources, and a merge that failed.
+        let sources = vec!["qa-base".to_string(), "qa-net".to_string()];
+        let merged = PublicationDoc {
+            merge_from: Some(&sources),
+            merge_failed: true,
+            upatches: None,
+            ..doc
+        };
+        let merged = serde_json::to_string(&merged).unwrap();
+        assert!(
+            merged.contains(
+                r#""accepts":["qa-base"],"merge_from":["qa-base","qa-net"],"merge_failed":true,"generation":2"#
+            ),
+            "{merged}"
         );
         let change = ChangeDoc {
             schema: CHANGE_SCHEMA,

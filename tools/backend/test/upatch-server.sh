@@ -16,9 +16,10 @@
 # answer. Then the rows about a tree: what the service knows of one
 # after each step of creating it, adding two upatches, deleting one and
 # starting a change it does not end, a change that failed, a tree of
-# another tenant under the same name, a version a tree holds kept in
-# the catalog until the tree lets go of it, and a row about a tree put
-# past the service. The crate's test program upatch-server-store does
+# another tenant under the same name, a merged tree with a merge made
+# and one that failed and the trees that merge a tree, a version a tree
+# holds kept in the catalog until the tree lets go of it, and a row
+# about a tree put past the service. The crate's test program upatch-server-store does
 # what the service does once it has checked a call, over ClickHouse's
 # HTTP interface.
 #
@@ -180,6 +181,21 @@ run 'the version, now in no tree' acme delete xfs-fix 1.0.0
 run 'added again, and not ended' acme step qa-observe upatch.add xfs-fix "$(entry 1.1.0 13)"
 run 'the tree with a change open' acme tree qa-observe
 run 'the tree of that name in another tenant' umbrella tree qa-observe
+
+# A merged tree: the row it was created with names its sources, a merge
+# is a pair of rows of its own, and the trees that merge a tree are read
+# from the rows of the tenant alone.
+merged='{"endpoint": "'$registry/acme/trees/qa-all'", "accepts": [], "merge_from": ["qa-net", "qa-observe"]'
+run 'a merged tree created' acme step qa-all tree.create.done '' "$merged$(published 1 0 20)}"
+run 'a merge begun' acme step qa-all tree.merge '' "{\"parent\": \"$(digest 20)\"}"
+run 'while it is' acme tree qa-all
+run 'merged' acme step qa-all tree.merge.done '' "{\"parent\": \"$(digest 20)\"$(published 2 3 21)}"
+run 'the merged tree' acme tree qa-all
+run 'a merge that fails' acme step qa-all tree.merge.failed '' "{\"parent\": \"$(digest 21)\"}"
+run 'the merged tree after it' acme tree qa-all
+run 'the trees that merge a tree' acme merged qa-observe
+run 'those of another tenant' umbrella merged qa-observe
+run 'those that merge the merged tree' acme merged qa-all
 
 # A row about a tree put past the service, with a value that is none.
 # shellcheck disable=SC2086 # a command with its options, to be split

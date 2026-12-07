@@ -200,9 +200,13 @@ ORDER BY (tenant, reference, id);
 --
 -- A change to a tree the service publishes is two rows under the
 -- tree's tree_id. The first is appended before the service signs:
--- action is tree.create, upatch.add or upatch.delete, upatch the id of
--- the upatch, empty for tree.create, and value what is to be published
--- as JSON text, with the manifest digest of the publication it extends.
+-- action is tree.create, tree.merge, upatch.add or upatch.delete,
+-- upatch the id of the upatch, empty for tree.create and tree.merge,
+-- and value what is to be published as JSON text, with the manifest
+-- digest of the publication it extends. A tree.create of a merged tree
+-- names its sources in merge_from, and a tree.merge is under the
+-- merged tree's tree_id, by the operator whose change to a source ran
+-- the merge.
 -- The second follows the publish with the same action and .done, and
 -- its value adds the manifest digest, generation and head sequence
 -- number of the publication the registry then holds; or with .failed,

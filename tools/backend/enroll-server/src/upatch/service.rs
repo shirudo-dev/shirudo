@@ -15,6 +15,11 @@
 //! signs what an operator of the tenant asks for: a tree at the
 //! tenant's place in the registry, and operations made from packages
 //! the tenant's catalog names.
+//!
+//! A merged tree takes its operations from other trees the service
+//! publishes for the same tenant. The service copies into it what a
+//! source published right after it changed the source, and takes no
+//! upatch for it from an operator.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -28,12 +33,14 @@ use tracing::{info, warn};
 use super::names::{self, Reference, TREE_REFERENCE};
 use super::policy::{Policy, Tenant};
 use super::proto::{
-    self, After, CHANGE_SCHEMA, ChangeDoc, HeldDoc, PUBLICATION_SCHEMA, PUBLICATIONS_SCHEMA,
+    self, After, Asked, CHANGE_SCHEMA, ChangeDoc, HeldDoc, PUBLICATION_SCHEMA, PUBLICATIONS_SCHEMA,
     PublicationDoc, PublicationsDoc, RECORD_MAX, REQUEST_MAX, TREE_UPATCHES_MAX, UPATCH_SCHEMA,
     UPATCHES_SCHEMA, Upatch, UpatchesDoc,
 };
-use super::publisher::{self, Publisher, Ran, Shown};
-use super::store::{Creation, Entry, Failure, Open, Published, Store, TreeState};
+use super::publisher::{self, Merged, Publisher, Ran, Shown};
+use super::store::{
+    Creation, Entry, Failure, MERGED_MAX, Merge, Open, Published, Store, TreeState,
+};
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::server::{Reply, Route, Routes};
@@ -209,10 +216,16 @@ fn publication(tree: &Tree, state: &TreeState) -> Reply {
         endpoint: &tree.endpoint,
         reference: &tree.reference,
         accepts: published.map(|(created, _)| created.accepts.as_slice()),
+        merge_from: published
+            .map(|(created, _)| created.merge_from.as_slice())
+            .filter(|sources| !sources.is_empty()),
+        merge_failed: state.merge_failed,
         generation: published.map(|(_, head)| head.generation),
         head_seq: published.map(|(_, head)| head.head_seq),
         manifest_digest: published.map(|(_, head)| head.manifest_digest.as_str()),
-        upatches: published.map(|_| held_docs(&state.upatches)),
+        upatches: published
+            .filter(|(created, _)| created.merge_from.is_empty())
+            .map(|_| held_docs(&state.upatches)),
     };
     Reply::document(200, &doc)
 }
@@ -429,12 +442,26 @@ impl Service {
         &self,
         call: &Call<'_>,
         change: &Change<'_>,
-        accepts: Vec<String>,
+        asked: Asked,
     ) -> Result<Result<TreeState, Reply>, Failure> {
         let target = self.target(call, change);
+        let (registry, namespace) = (&self.policy.registry, &call.tenant.namespace);
+        // Each source at the tenant's own place for a tree of that
+        // name: no name reaches another tenant's tree.
+        let sources: Vec<(String, String)> = asked
+            .merge_from
+            .iter()
+            .map(|tree| {
+                (
+                    names::tree_endpoint(registry, namespace, tree),
+                    tree.clone(),
+                )
+            })
+            .collect();
         let mut creation = Creation {
             endpoint: change.endpoint.clone(),
-            accepts,
+            accepts: asked.accepts,
+            merge_from: asked.merge_from,
             published: None,
         };
         let (store, caller) = (&self.store, call.caller);
@@ -443,7 +470,7 @@ impl Service {
             .await?;
         let ran = self
             .publisher
-            .create(&change.slot, &target, &creation.accepts)
+            .create(&change.slot, &target, &creation.accepts, &sources)
             .await;
         let first = |manifest_digest: String| Published {
             manifest_digest,
@@ -463,7 +490,8 @@ impl Service {
                         && shown.parent.is_none()
                         && shown.base_seq == 0
                         && shown.head_seq == 0
-                        && shown.accepts == creation.accepts;
+                        && shown.accepts == creation.accepts
+                        && shown.merge_from == creation.merge_from;
                     if !ours {
                         store
                             .log_creation(caller, "tree.create.failed", call.name, &creation)
@@ -484,14 +512,15 @@ impl Service {
             created: Some(creation),
             head: Some(published),
             open: None,
+            merge_failed: false,
             upatches: Vec::new(),
         }))
     }
 
     /// PUT /v1/publications/<tree-id>.
     async fn publication_put(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
-        let accepts = match proto::parse_publication(call.name, body) {
-            Ok(accepts) => accepts,
+        let asked = match proto::parse_publication(call.name, body) {
+            Ok(asked) => asked,
             Err(why) => return Ok(self.malformed(call.caller, call.action, call.name, &why)),
         };
         let change = match self.change(call) {
@@ -510,21 +539,263 @@ impl Service {
             return Ok(self.conflict(call, "a tree record of that name is elsewhere"));
         }
         let state = self.state(call).await?;
-        let state = match &state.created {
-            Some(created) if created.accepts != accepts => {
+        let merged = !asked.merge_from.is_empty();
+        let mut state = match &state.created {
+            Some(created) if created.accepts != asked.accepts => {
                 return Ok(self.conflict(call, "the publication accepts other trees"));
             }
+            Some(created) if created.merge_from != asked.merge_from => {
+                return Ok(self.conflict(call, "the publication merges other trees"));
+            }
             Some(_) => state,
-            None => match self.create(call, &change, accepts).await? {
-                Ok(state) => state,
-                Err(reply) => return Ok(reply),
-            },
+            None => {
+                for source in &asked.merge_from {
+                    if !self.publishes(call, source).await? {
+                        info!(
+                            tenant = call.caller.tenant,
+                            operator = call.caller.operator,
+                            action = call.action,
+                            subject = call.name,
+                            source,
+                            "refused: the tenant has no such tree to merge"
+                        );
+                        return Ok(not_found());
+                    }
+                }
+                match self.create(call, &change, asked).await? {
+                    Ok(state) => state,
+                    Err(reply) => return Ok(reply),
+                }
+            }
         };
         match self.trees.add_tree(call.caller, &tree).await {
-            Ok(_) => Ok(publication(&tree, &state)),
-            Err(tree::store::Failure::Unavailable(e)) => Err(e.into()),
+            Ok(_) => {}
+            Err(tree::store::Failure::Unavailable(e)) => return Err(e.into()),
             // Put by another caller since this one looked.
-            Err(_) => Ok(self.conflict(call, "a tree record of that name is elsewhere")),
+            Err(_) => return Ok(self.conflict(call, "a tree record of that name is elsewhere")),
+        }
+        if merged {
+            // What its sources hold by now, and again on every put: a
+            // merge that failed is run again by putting the tree again.
+            if self.merge(call, &change, call.name).await? {
+                self.propagate(call, &change, call.name).await;
+            }
+            state = self.state(call).await?;
+        }
+        Ok(publication(&tree, &state))
+    }
+
+    /// Whether the service publishes a tree of that name for the
+    /// caller's tenant: the tenant's record of it is at the tenant's
+    /// place for it, and the service made its first generation.
+    async fn publishes(&self, call: &Call<'_>, tree_id: &str) -> Result<bool, Failure> {
+        let (registry, namespace) = (&self.policy.registry, &call.tenant.namespace);
+        let endpoint = names::tree_endpoint(registry, namespace, tree_id);
+        let tenant = &call.caller.tenant;
+        let recorded = self
+            .trees
+            .tree(tenant, tree_id)
+            .await?
+            .is_some_and(|tree| tree.endpoint == endpoint && tree.reference == TREE_REFERENCE);
+        if !recorded {
+            return Ok(false);
+        }
+        let state = self.store.tree_state(tenant, tree_id).await?;
+        let ours = state
+            .created
+            .is_some_and(|created| created.endpoint == endpoint);
+        Ok(ours && state.head.is_some())
+    }
+
+    /// Writes how a merge ended.
+    async fn merge_settled(
+        &self,
+        call: &Call<'_>,
+        tree_id: &str,
+        mut merge: Merge,
+        outcome: Settled,
+        head: &Published,
+    ) -> Result<Option<Published>, Failure> {
+        let (tenant, operator) = (&call.caller.tenant, &call.caller.operator);
+        match outcome {
+            Settled::Done(published) => {
+                merge.published = Some(published.clone());
+                self.store
+                    .log_merge(call.caller, "tree.merge.done", tree_id, &merge)
+                    .await?;
+                if published != *head {
+                    info!(
+                        tenant,
+                        operator,
+                        action = "tree.merge",
+                        subject = tree_id,
+                        seq = published.head_seq,
+                        "changed"
+                    );
+                }
+                Ok(Some(published))
+            }
+            Settled::Failed => {
+                self.store
+                    .log_merge(call.caller, "tree.merge.failed", tree_id, &merge)
+                    .await?;
+                warn!(
+                    tenant,
+                    operator,
+                    action = "tree.merge",
+                    subject = tree_id,
+                    "the merge published nothing"
+                );
+                Ok(None)
+            }
+            Settled::Moved => {
+                let why = "the merged tree was changed outside the service";
+                warn!(
+                    tenant,
+                    operator,
+                    action = "tree.merge",
+                    subject = tree_id,
+                    "{why}"
+                );
+                Ok(None)
+            }
+            Settled::Unknown => {
+                let why = "the registry could not be asked how the merge ended";
+                warn!(
+                    tenant,
+                    operator,
+                    action = "tree.merge",
+                    subject = tree_id,
+                    "{why}"
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// Copies into the caller's tenant's merged tree of that name what
+    /// its sources published since its last generation, and says
+    /// whether the tree has a new publication. A tree the service does
+    /// not publish, or one that merges none, is left alone. The rows
+    /// are the caller's, who changed a source or put the tree.
+    async fn merge(
+        &self,
+        call: &Call<'_>,
+        change: &Change<'_>,
+        tree_id: &str,
+    ) -> Result<bool, Failure> {
+        if !self.publishes(call, tree_id).await? {
+            return Ok(false);
+        }
+        let tenant = &call.caller.tenant;
+        let mut state = self.store.tree_state(tenant, tree_id).await?;
+        let (Some(created), Some(mut head)) = (state.created.take(), state.head.take()) else {
+            return Ok(false);
+        };
+        if created.merge_from.is_empty() {
+            return Ok(false);
+        }
+        let target = publisher::Target {
+            tenant,
+            tree_id,
+            endpoint: &created.endpoint,
+            keys_dir: &call.tenant.keys_dir,
+        };
+        let before = head.clone();
+        match state.open.take() {
+            // A merge whose end the service did not see.
+            Some(Open::Merge(open)) => {
+                let outcome = match self.publisher.show(&change.slot, &target).await {
+                    Some(shown) => judge_merge(&shown, tree_id, &open, &head, None),
+                    None => Settled::Unknown,
+                };
+                let ended = matches!(outcome, Settled::Done(_) | Settled::Failed);
+                let settled = self.merge_settled(call, tree_id, open, outcome, &head);
+                if let Some(published) = settled.await? {
+                    head = published;
+                }
+                if !ended {
+                    return Ok(false);
+                }
+            }
+            // A create a put of the tree has yet to settle.
+            Some(_) => return Ok(false),
+            None => {}
+        }
+        let merge = Merge {
+            parent: head.manifest_digest.clone(),
+            published: None,
+        };
+        self.store
+            .log_merge(call.caller, "tree.merge", tree_id, &merge)
+            .await?;
+        let ran = self
+            .publisher
+            .merge(&change.slot, &target, &merge.parent)
+            .await;
+        let outcome = match &ran {
+            Merged::Nothing => Settled::Done(head.clone()),
+            Merged::Published(_) | Merged::Unsure => {
+                let printed = match &ran {
+                    Merged::Published(digest) => Some(digest.as_str()),
+                    _ => None,
+                };
+                match self.publisher.show(&change.slot, &target).await {
+                    Some(shown) => judge_merge(&shown, tree_id, &merge, &head, printed),
+                    None => Settled::Unknown,
+                }
+            }
+        };
+        let settled = self.merge_settled(call, tree_id, merge, outcome, &head);
+        if let Some(published) = settled.await? {
+            head = published;
+        }
+        Ok(head != before)
+    }
+
+    /// Runs the merge of every tree of the caller's tenant that takes
+    /// its operations from `source`, and of the trees that merge those,
+    /// after `source` got a new publication. A tree may be reached
+    /// again through another of its sources, so the runs are counted,
+    /// not the trees. A merge that fails changes nothing about the
+    /// change to `source`, which the registry holds: its rows say so,
+    /// and the next change to a source, or a put of the merged tree,
+    /// runs it again.
+    async fn propagate(&self, call: &Call<'_>, change: &Change<'_>, source: &str) {
+        let tenant = &call.caller.tenant;
+        let mut queue = std::collections::VecDeque::from([source.to_string()]);
+        let mut runs = 0;
+        while let Some(source) = queue.pop_front() {
+            let merged = match self.store.merged_from(tenant, &source).await {
+                Ok(merged) => merged,
+                Err(e) => {
+                    warn!(tenant, source, error = %e, "cannot read the trees that merge a tree");
+                    return;
+                }
+            };
+            for tree_id in merged {
+                if runs == MERGED_MAX {
+                    warn!(
+                        tenant,
+                        source, "more merges than a change runs; the rest wait"
+                    );
+                    return;
+                }
+                runs += 1;
+                match self.merge(call, change, &tree_id).await {
+                    Ok(true) => queue.push_back(tree_id),
+                    Ok(false) => {}
+                    Err(failure) => {
+                        warn!(
+                            tenant,
+                            tree_id,
+                            ?failure,
+                            "the merge was not run to its end"
+                        );
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -547,6 +818,14 @@ impl Service {
         let Some(tree) = self.record(call).await? else {
             return Ok(not_found());
         };
+        // A merged tree the service publishes would no longer get what
+        // an operator publishes to this one by hand.
+        let tenant = &call.caller.tenant;
+        for merged in self.store.merged_from(tenant, call.name).await? {
+            if self.publishes(call, &merged).await? {
+                return Ok(self.conflict(call, "a merged tree takes its operations from it"));
+            }
+        }
         match self.trees.delete_tree(call.caller, call.name).await {
             Ok(_) => {
                 self.changed(call, "");
@@ -586,10 +865,13 @@ impl Service {
         Ok(Reply::document(200, &doc))
     }
 
-    /// Writes how a change to a tree ended and answers it.
+    /// Writes how a change to a tree ended and answers it. A change
+    /// the registry holds is then copied into the trees that merge the
+    /// tree, whatever becomes of those merges.
     async fn settled(
         &self,
         call: &Call<'_>,
+        change: &Change<'_>,
         add: bool,
         upatch: &str,
         mut entry: Entry,
@@ -618,6 +900,7 @@ impl Service {
                     seq = published.head_seq,
                     "changed"
                 );
+                self.propagate(call, change, call.name).await;
                 Ok(Reply::document(
                     200,
                     &ChangeDoc {
@@ -660,9 +943,13 @@ impl Service {
         }
         let mut state = self.state(call).await?;
         let unpublished = "the service did not publish the tree";
-        let (Some(_), Some(mut head)) = (&state.created, state.head.clone()) else {
+        let (Some(created), Some(mut head)) = (&state.created, state.head.clone()) else {
             return Ok(Err(self.conflict(call, unpublished)));
         };
+        if !created.merge_from.is_empty() {
+            let why = "a merged tree takes its upatches from the trees it merges";
+            return Ok(Err(self.conflict(call, why)));
+        }
         let target = self.target(call, change);
         let Some(shown) = self.publisher.show(&change.slot, &target).await else {
             return Ok(Err(unavailable()));
@@ -675,7 +962,8 @@ impl Service {
         if let Some((add, upatch, entry)) = open {
             let outcome = judge(&shown, call.name, add, &upatch, &entry, &head);
             let ended = matches!(outcome, Settled::Done(_) | Settled::Failed);
-            let reply = self.settled(call, add, &upatch, entry, outcome).await?;
+            let settled = self.settled(call, change, add, &upatch, entry, outcome);
+            let reply = settled.await?;
             if !ended {
                 return Ok(Err(reply));
             }
@@ -729,7 +1017,8 @@ impl Service {
                 None => Settled::Unknown,
             },
         };
-        self.settled(call, add, call.upatch, entry, outcome).await
+        self.settled(call, change, add, call.upatch, entry, outcome)
+            .await
     }
 
     /// PUT /v1/publications/<tree-id>/upatches/<id>.
@@ -922,6 +1211,42 @@ fn judge(
     }
 }
 
+/// What became of a merge that extends `head`, as the publication the
+/// merged tree's reference holds says. A merge copies as many
+/// operations as its sources published, so the publication is taken
+/// for the merge when it is a later generation of the merged tree with
+/// a higher head, and either the one the command printed or the one
+/// right after `head`.
+fn judge_merge(
+    shown: &Shown,
+    tree_id: &str,
+    merge: &Merge,
+    head: &Published,
+    printed: Option<&str>,
+) -> Settled {
+    if shown.tree_id != tree_id {
+        return Settled::Moved;
+    }
+    if shown.manifest_digest == merge.parent {
+        return Settled::Failed;
+    }
+    let next = shown.parent.as_deref() == Some(merge.parent.as_str())
+        && Some(shown.generation) == head.generation.checked_add(1);
+    let ours = (next || printed == Some(shown.manifest_digest.as_str()))
+        && !shown.merge_from.is_empty()
+        && shown.generation > head.generation
+        && shown.head_seq > head.head_seq;
+    if ours {
+        Settled::Done(Published {
+            manifest_digest: shown.manifest_digest.clone(),
+            generation: shown.generation,
+            head_seq: shown.head_seq,
+        })
+    } else {
+        Settled::Moved
+    }
+}
+
 /// A tree as a list names it, and as the reply to a delete does: where
 /// it is.
 fn tree_doc(tree: &Tree, schema: bool) -> PublicationDoc<'_> {
@@ -931,6 +1256,8 @@ fn tree_doc(tree: &Tree, schema: bool) -> PublicationDoc<'_> {
         endpoint: &tree.endpoint,
         reference: &tree.reference,
         accepts: None,
+        merge_from: None,
+        merge_failed: false,
         generation: None,
         head_seq: None,
         manifest_digest: None,
@@ -1217,9 +1544,92 @@ mod tests {
             generation: 4,
             parent: Some(digest(1)),
             accepts: Vec::new(),
+            merge_from: Vec::new(),
             base_seq: 0,
             head_seq: 3,
             last: Some((3, op.into(), id.into())),
+        }
+    }
+
+    #[test]
+    fn what_became_of_a_merge() {
+        let head = Published {
+            manifest_digest: digest(1),
+            generation: 3,
+            head_seq: 2,
+        };
+        let merge = Merge {
+            parent: digest(1),
+            published: None,
+        };
+        let judged = |shown: &Shown, printed: Option<&str>| {
+            judge_merge(shown, "qa-observe", &merge, &head, printed)
+        };
+        // The merged tree two copies on, in the next generation.
+        let merged = Shown {
+            merge_from: vec!["qa-base".into()],
+            head_seq: 4,
+            last: Some((4, "add".into(), "xfs-fix".into())),
+            ..shown("add", "xfs-fix")
+        };
+        match judged(&merged, None) {
+            Settled::Done(published) => assert_eq!(
+                published,
+                Published {
+                    manifest_digest: digest(2),
+                    generation: 4,
+                    head_seq: 4
+                }
+            ),
+            _ => panic!("not taken for the merge"),
+        }
+        // What the merge extends: nothing was published.
+        let before = Shown {
+            manifest_digest: digest(1),
+            generation: 3,
+            parent: Some(digest(0)),
+            head_seq: 2,
+            ..merged.clone()
+        };
+        assert!(matches!(judged(&before, None), Settled::Failed));
+        // A run past a full segment ends generations further on, with
+        // a parent the service never saw: the digest it printed says
+        // the publication is its own.
+        let far = Shown {
+            generation: 6,
+            parent: Some(digest(7)),
+            head_seq: 600,
+            ..merged.clone()
+        };
+        assert!(matches!(judged(&far, None), Settled::Moved));
+        assert!(matches!(judged(&far, Some(&digest(2))), Settled::Done(_)));
+        assert!(matches!(judged(&far, Some(&digest(3))), Settled::Moved));
+        // Another tree, a tree that merges none, a head that did not
+        // move, a generation that did not.
+        let others = [
+            Shown {
+                tree_id: "qa-enforce".into(),
+                ..merged.clone()
+            },
+            Shown {
+                merge_from: Vec::new(),
+                ..merged.clone()
+            },
+            Shown {
+                head_seq: 2,
+                ..merged.clone()
+            },
+            Shown {
+                generation: 3,
+                ..merged.clone()
+            },
+        ];
+        for other in &others {
+            let printed = other.manifest_digest.clone();
+            assert!(
+                matches!(judged(other, Some(&printed)), Settled::Moved),
+                "{other:?}"
+            );
         }
     }
 

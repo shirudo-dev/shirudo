@@ -130,6 +130,29 @@ holds ssl-fix 2.0.0 generation 3 seq 2 0012
 the tree with a change open: status 0
 unknown
 the tree of that name in another tenant: status 0
+logged
+a merged tree created: status 0
+logged
+a merge begun: status 0
+created oci://registry.example.com/acme/trees/qa-all accepts [] merges [qa-net qa-observe]
+head generation 1 seq 0 0020
+open merge
+while it is: status 0
+logged
+merged: status 0
+created oci://registry.example.com/acme/trees/qa-all accepts [] merges [qa-net qa-observe]
+head generation 2 seq 3 0021
+the merged tree: status 0
+logged
+a merge that fails: status 0
+created oci://registry.example.com/acme/trees/qa-all accepts [] merges [qa-net qa-observe]
+head generation 2 seq 3 0021
+merge failed
+the merged tree after it: status 0
+qa-all
+the trees that merge a tree: status 0
+those of another tenant: status 0
+those that merge the merged tree: status 0
 upatch-server-store: shirudo.upatch_changes holds a row the service did not write
 a tree with a row the service did not write: status 1
 usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...
@@ -157,6 +180,10 @@ acme	o\'brien \\ é	catalog.put		quote	{"version":"1.0.0","reference":"oci://reg
 acme	alice	catalog.delete		xfs-extents	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0"}	1
 acme	alice	catalog.delete		xfs-fix	{"version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0"}	1
 steps
+acme	tree.create.done				20	1
+acme	tree.merge			20		1
+acme	tree.merge.done			20	21	1
+acme	tree.merge.failed			21		1
 acme	tree.create					1
 acme	tree.create.done				10	1
 acme	upatch.add	xfs-fix	1.0.0	10		1

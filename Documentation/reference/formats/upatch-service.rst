@@ -197,6 +197,8 @@ Names and values
        last component of the repository the tree is published in.
    * - A tree in ``accepts``
      - A tree ID: a package name, 1 to 127 bytes.
+   * - A tree in ``merge_from``
+     - The ``<tree-id>`` of a publication.
 
 The service checks every value when an operator puts a record and
 again when it reads one.
@@ -330,6 +332,12 @@ The body of ``PUT /v1/publications/<tree-id>``.
      - The IDs of the trees whose nodes may leave them for this one, at
        most 16, each once and none of them the tree itself. Default:
        none.
+   * - ``merge_from``
+     - Optional
+     - The names of the trees this one takes its operations from, 1 to
+       16, each once and none of them the tree itself, which makes it a
+       merged tree (:doc:`upatch-tree`). Each is a tree the service
+       publishes for the caller's tenant. Default: the tree merges none.
 
 The call publishes the first generation of the tree, without
 operations, at ``oci://<registry>/<namespace>/trees/<tree-id>`` under
@@ -338,6 +346,39 @@ of that name with the tree service (:doc:`tree-service`). Where the
 service already published the tree with that list, or finds an empty
 first generation of the tree with that list at that place, it
 publishes nothing and stores the record where it is missing.
+
+With ``merge_from`` the first generation names each source at
+``oci://<registry>/<namespace>/trees/<source>``, the caller's tenant's
+place for a tree of that name, and the call then copies into the tree
+what its sources hold, as `Merges`_ says. A name the tenant has no
+tree of that the service publishes is answered with status 404,
+whether another tenant has such a tree or nobody has, and nothing is
+published. A ``PUT`` of a merged tree the service published with the
+same sources runs the merge again and answers with where the tree
+then stands.
+
+Merges
+------
+
+A merged tree holds copies of the operations of its sources and takes
+none from an operator: a ``PUT`` or a ``DELETE`` of a upatch in it is
+refused with status 409. Right after the service publishes an
+operation in a tree, it runs ``shirudo bpm tree merge`` for every tree
+of the same tenant that names that tree in ``merge_from``, in the byte
+order of their names, and then for the trees that merge those, at most
+64 runs a change. Only trees of the caller's tenant are looked for: a
+change to one tenant's tree runs no merge of another tenant's tree,
+whatever the two are called.
+
+The reply to the change is the change's own, whatever became of the
+merges: the operation is in the source's publication either way. A
+merge that fails publishes nothing, for instance where two sources add
+an upatch of the same name (:doc:`/reference/cli/bpm`). The merged
+tree then has ``merge_failed`` in its publication until a merge of it
+passes. The next change to one of its sources runs the merge again,
+and so does a ``PUT`` of the merged tree; until then the status of its
+nodes says ``FAIL lagging`` once ``stuck_seconds`` have passed
+(:doc:`/operate/backend/status`).
 
 Publication
 -----------
@@ -372,13 +413,21 @@ Publication
        it. The reference is ``stable``.
    * - ``accepts``
      - The trees the tree accepts nodes from, in byte order.
+   * - ``merge_from``
+     - Only for a merged tree: its sources, in byte order, which is the
+       order a merge copies them in.
+   * - ``merge_failed``
+     - ``true``, and only when the merge the service ran last for the
+       tree published nothing.
    * - ``generation``, ``head_seq``, ``manifest_digest``
      - The generation, the newest sequence number and the manifest
        digest of the publication the service made last.
    * - ``upatches``
      - The upatches the tree holds, in the byte order of ``id``: each
        with its ``version``, the ``reference`` of the package it was
-       added from and the ``seq`` of the operation that added it.
+       added from and the ``seq`` of the operation that added it. A
+       merged tree has no such member: read what it holds from its
+       sources.
 
 Every member after ``reference`` is the service's own record of what it
 published, not read from the registry for the call. A reply lacks them
@@ -497,9 +546,18 @@ Refusals with status 409
    * - ``the publication accepts other trees``
      - ``PUT`` of a publication: the service published the tree with
        another ``accepts``.
+   * - ``the publication merges other trees``
+     - ``PUT`` of a publication: the service published the tree with
+       another ``merge_from``, or with none.
    * - ``the repository holds another publication``
      - ``PUT`` of a publication: the tree's place holds a publication
-       of another tree, with operations, or with another ``accepts``.
+       of another tree, with operations, with another ``accepts`` or
+       with other sources.
+   * - ``a merged tree takes its operations from it``
+     - ``DELETE`` of a publication: a merged tree the service publishes
+       names the tree in ``merge_from``.
+   * - ``a merged tree takes its upatches from the trees it merges``
+     - ``PUT`` or ``DELETE`` of a upatch in a merged tree.
    * - ``in use``
      - ``DELETE`` of a publication: a group is bound to the tree.
    * - ``the service did not publish the tree``
