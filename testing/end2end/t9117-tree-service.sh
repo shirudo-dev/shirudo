@@ -19,8 +19,13 @@
 # then holds the assignment beside the tree the node reports, and each
 # change with who made it. The group the node left is deleted; the one it
 # is in is not, until the node is taken out of it, and a node that no
-# group holds is assigned nothing and keeps what its tree loaded. With the
-# service down the node keeps what it has loaded.
+# group holds is assigned nothing and keeps what its tree loaded. A tree
+# is deleted once no group is on it, and a list longer than one answer is
+# cut and goes on. Last the operator merges the two trees into a third:
+# the merge is refused while both hold the upatch, copies both in order
+# once the first has deleted it, and the node, bound to a group on the
+# merged tree, leaves its tree for it. With the service down the node
+# keeps what it has loaded.
 #
 # end2end/host.sh runs it on the host after t9116, against a fresh edge
 # node of its own and an empty registry.
@@ -46,6 +51,7 @@ UNIT=shirudo-bpm-tree-sync.service
 PIN=/run/shirudo/bpffs/upatches/xfs-fix
 TREE_A=oci://$REGISTRY/shirudo/fleet-a
 TREE_B=oci://$REGISTRY/shirudo/fleet-b
+TREE_ALL=oci://$REGISTRY/shirudo/fleet-all
 CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
 export CLICKHOUSE_CLIENT
 
@@ -378,11 +384,84 @@ test_expect_success 'the groups of the list are deleted again' '
 	test "$(reply groups)" = "[]"
 '
 
+# Both trees hold xfs-fix, and a merged tree takes a name from one source
+# at a time.
+test_expect_success 'a tree merged from the two is refused while both hold the upatch' '
+	"$S" bpm tree create "$TREE_ALL" --tree-id fleet-all \
+		--merge-from "$TREE_A#fleet-a" --merge-from "$TREE_B#fleet-b" \
+		--accept-from fleet-b --keys-dir "$KEYS" >&2 &&
+	held "$TREE_ALL" >"$W/all-1" &&
+	! "$S" bpm tree merge "$TREE_ALL" --tree-id fleet-all \
+		--keys-dir "$KEYS" >"$W/merge.out" 2>"$W/merge.err" &&
+	grep -q "tree fleet-b publishes an add of xfs-fix at seq 1, and tree fleet-a holds xfs-fix live" \
+		"$W/merge.err" &&
+	test ! -s "$W/merge.out" &&
+	test "$(held "$TREE_ALL")" = "$(cat "$W/all-1")"
+'
+
+test_expect_success 'once the first tree deletes it, the merge copies both trees in order' '
+	"$S" bpm tree append "$W/pkg/1.0.0/xfs-fix-1.0.0.bee" "$TREE_A" \
+		--keys-dir "$KEYS" --tree-id fleet-a --op delete >&2 &&
+	"$S" bpm tree merge "$TREE_ALL" --tree-id fleet-all \
+		--keys-dir "$KEYS" >"$W/merge.out" 2>"$W/merge.err" ||
+		{ cat "$W/merge.err" >&2; false; } &&
+	read -r reference digest <"$W/merge.out" &&
+	test "$reference" = "$TREE_ALL:stable" &&
+	test "$digest" = "$(held "$TREE_ALL")" &&
+	"$S" bpm tree show "$TREE_ALL" --cert "$KEYS/cert.der" | python3 -c "
+import json, sys
+doc = json.load(sys.stdin)[\"document\"]
+copies = [(op[\"seq\"], op[\"op\"], op[\"from\"][\"tree_id\"], op[\"from\"][\"seq\"])
+          for op in doc[\"operations\"]]
+assert copies == [(1, \"add\", \"fleet-a\", 1), (2, \"delete\", \"fleet-a\", 2),
+                  (3, \"add\", \"fleet-b\", 1), (4, \"delete\", \"fleet-b\", 2),
+                  (5, \"add\", \"fleet-b\", 3)], copies
+assert [(s[\"tree_id\"], s[\"seq\"]) for s in doc[\"merge\"][\"sources\"]] == \
+    [(\"fleet-a\", 2), (\"fleet-b\", 3)], doc[\"merge\"]
+assert doc[\"accepts\"] == [\"fleet-b\"] and doc[\"generation\"] == 2, doc" &&
+	"$S" bpm tree merge "$TREE_ALL" --tree-id fleet-all \
+		--keys-dir "$KEYS" >"$W/merge.out" &&
+	test ! -s "$W/merge.out" &&
+	test "$(held "$TREE_ALL")" = "$digest"
+'
+
+test_expect_success 'bound to a group on the merged tree, the node leaves its tree and follows the copies' '
+	test "$(api acme PUT /v1/trees/fleet-all "$(tree_record "$TREE_ALL")")" = 200 &&
+	test "$(api acme PUT /v1/groups/merged \
+		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-all\"}")" = 200 &&
+	test "$(api acme PUT "/v1/nodes/$AK" \
+		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"merged\"}")" = 200 &&
+	on edge "wc -l </var/lib/shirudo/eventlog" >"$W/before" &&
+	sync_ok &&
+	test "$(state_field tree_id)" = fleet-all &&
+	test "$(state_field last_seq)" = 5 &&
+	test "$(loaded_payload)" = "$(cat "$W/payload-1.1.0")" &&
+	on edge "tail -n +$(($(cat "$W/before") + 1)) /var/lib/shirudo/eventlog" |
+		python3 -c "
+import json, sys
+kinds = []
+for line in sys.stdin:
+    r = json.loads(line)
+    kinds.append(r[\"type\"] + \":\" + r.get(\"reason\", r.get(\"leave\", {}).get(\"tree_id\", \"\")))
+print(\" \".join(kinds))" >"$W/kinds" &&
+	grep -q "^upatch_unload:tree_leave tree_leave:fleet-b " "$W/kinds" ||
+		{ cat "$W/kinds" >&2; false; } &&
+	nonce=$(openssl rand -hex 16) &&
+	on edge "$RUNTIME attest --nonce=$nonce" >"$W/evidence.json" &&
+	"$S" attest verify --evidence="$W/evidence.json" --nonce="$nonce" \
+		--ak-name="$AK" --allow-runtime-events >"$W/verify.out" ||
+		{ cat "$W/verify.out" >&2; false; } &&
+	grep -qx "verdict: ok" "$W/verify.out" &&
+	grep -q "tree fleet-b at seq 3" "$W/verify.out" &&
+	test "$(api acme DELETE "/v1/nodes/$AK")" = 200 &&
+	test "$(api acme DELETE /v1/groups/merged)" = 200
+'
+
 test_expect_success 'with the service down the node keeps what it has loaded' '
 	service_stop "$W/trees.pid" &&
 	! sync_run &&
 	grep -q "phase=assignment_fetch rc=-" "$W/sync.log" &&
-	test "$(state_field tree_id)" = fleet-b &&
+	test "$(state_field tree_id)" = fleet-all &&
 	test "$(loaded_payload)" = "$(cat "$W/payload-1.1.0")"
 '
 
