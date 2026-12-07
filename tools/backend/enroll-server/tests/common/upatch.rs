@@ -27,9 +27,9 @@ use tokio::sync::watch;
 use super::tree::{FakeStore, line};
 use super::{Answers, Client, Query, Replied, capture_log, manifest_dir, serve_clickhouse};
 
-pub const ISSUER: &str = "https://issuer.test";
+pub use super::ISSUER;
 pub const AUDIENCE: &str = "shirudo-upatch";
-pub const START: u64 = 1_800_000_000;
+pub use super::START;
 pub const REGISTRY: &str = "registry.test";
 
 /// A row of shirudo.shield_catalog without the three names it is kept
@@ -665,12 +665,7 @@ impl UpatchHarness {
         path: &str,
         body: impl Into<Vec<u8>>,
     ) -> Replied {
-        let bearer = token.map(|token| format!("Bearer {token}"));
-        let headers: Vec<(&str, &str)> = bearer
-            .iter()
-            .map(|value| ("Authorization", value.as_str()))
-            .collect();
-        self.operators.request(method, path, &headers, body).await
+        self.operators.call(token, method, path, body).await
     }
 
     /// An operator's call under a good token of a tenant. Returns the
@@ -683,10 +678,9 @@ impl UpatchHarness {
         body: impl Into<Vec<u8>>,
     ) -> (u16, Value) {
         let token = self.token(tenant, &format!("{tenant}-operator"));
-        let answer = self.call(Some(&token), method, path, body).await;
-        let text = String::from_utf8(answer.body).unwrap();
-        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (answer.status, value)
+        self.call(Some(&token), method, path, body)
+            .await
+            .json_or_text()
     }
 
     /// Puts a version of a upatch for the tenant acme and has the

@@ -474,6 +474,53 @@ pub struct Replied {
     pub body: Vec<u8>,
 }
 
+/// A reply's body as text.
+pub fn text(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).into_owned()
+}
+
+/// A call's status, its WWW-Authenticate header and its body.
+pub fn refusal(answer: &Replied) -> (u16, String, String) {
+    let scheme = answer
+        .headers
+        .get("www-authenticate")
+        .map(|value| value.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    (answer.status, scheme, text(&answer.body))
+}
+
+impl Replied {
+    /// The status and the reply as JSON, or as a string when it is
+    /// text.
+    pub fn json_or_text(self) -> (u16, Value) {
+        let text = String::from_utf8(self.body).unwrap();
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (self.status, value)
+    }
+}
+
+/// The issuer of the operators' tokens, for the tree service and the
+/// upatch service alike.
+pub const ISSUER: &str = "https://issuer.test";
+
+impl Client {
+    /// An operator's call under a token, or under none.
+    pub async fn call(
+        &self,
+        token: Option<&str>,
+        method: &str,
+        path: &str,
+        body: impl Into<Vec<u8>>,
+    ) -> Replied {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let headers: Vec<(&str, &str)> = bearer
+            .iter()
+            .map(|value| ("Authorization", value.as_str()))
+            .collect();
+        self.request(method, path, &headers, body).await
+    }
+}
+
 /// A TLS client of one listener, which trusts the listener's
 /// certificate under its name.
 #[derive(Clone)]

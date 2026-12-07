@@ -13,13 +13,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::upatch::*;
-use common::{Replied, log_text};
+use common::{log_text, refusal, text};
 use enroll_server::upatch::store;
 use serde_json::{Value, json};
-
-fn text(body: &[u8]) -> String {
-    String::from_utf8_lossy(body).into_owned()
-}
 
 /// A record as a reply holds it, for a put of upatch_body().
 fn record(id: &str, version: &str, seed: u8) -> Value {
@@ -385,16 +381,6 @@ async fn a_tenant_sees_and_changes_only_its_own_upatches() {
     let (_, list) = h.as_tenant("acme", "GET", "/v1/upatches", "").await;
     assert_eq!(listed(&list).0, pairs(&[("xfs-fix", "1.0.0")]));
     assert_eq!(h.store.rows.lock().unwrap().len(), 2);
-}
-
-/// A call's status, its WWW-Authenticate header and its body.
-fn refusal(answer: &Replied) -> (u16, String, String) {
-    let scheme = answer
-        .headers
-        .get("www-authenticate")
-        .map(|value| value.to_str().unwrap().to_string())
-        .unwrap_or_default();
-    (answer.status, scheme, text(&answer.body))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
