@@ -381,6 +381,8 @@ BACKEND_SRCS := \
     tools/shirudo-backend/call.c \
     tools/shirudo-backend/issuer.c \
     tools/shirudo-backend/login.c \
+    tools/shirudo-backend/oidc.c \
+    tools/shirudo-backend/oidc_reply.c \
     tools/shirudo-backend/session.c \
     tools/shirudo-backend/tree.c \
     tools/shirudo-backend/upatch.c
@@ -1360,6 +1362,8 @@ $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
+$(FUZZ_OUT)/fuzz-oidc: testing/fuzz/fuzz-oidc.c $(FUZZ_BASE) \
+                        tools/shirudo-backend/oidc_reply.c
 $(FUZZ_OUT)/fuzz-enroll: testing/fuzz/fuzz-enroll.c $(FUZZ_BASE) \
                           util/enroll.c \
                           util/attest.c util/chain.c util/chain_history.c \

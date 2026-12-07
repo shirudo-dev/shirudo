@@ -88,7 +88,8 @@ Operator host
      - ``0600``, in directories it makes with ``0700``
      - The session of the user with the example backend's services:
        a token for each, their addresses, and what ``login`` needs to
-       sign the next tokens. The one file an operator's command keeps
+       get the next tokens, which with an identity provider is a
+       refresh token. The one file an operator's command keeps
        without being told where. See :doc:`/reference/cli/backend`.
    * - ``/etc/shirudo/shirudo.conf``
      - administrator

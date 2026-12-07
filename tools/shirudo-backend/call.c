@@ -16,6 +16,7 @@
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 
+#include "backend.h"
 #include "call.h"
 #include "session.h"
 #include "util/crypto.h"
@@ -264,12 +265,13 @@ static int service_asked(const struct call_service *service,
  * cannot serve the call.
  */
 static bool session_serve(const struct opt_parser *p, int asked,
-			  const struct session *session,
+			  struct session *session,
 			  const struct call_request *request,
 			  struct call_service *service, const char **token)
 {
 	const struct session_entry *entry = &session->service[asked];
 	const char *name = session_service_name(asked);
+	int ret = -ENOKEY;
 
 	if (!entry->url[0]) {
 		pr_err("%s: the session has no %s service: log in to it with `shirudo backend login`",
@@ -281,6 +283,11 @@ static bool session_serve(const struct opt_parser *p, int asked,
 		service->ca_file = entry->ca;
 	if (request->anonymous || service->token_file)
 		return true;
+	/* A session of an identity provider signs in again by itself. */
+	if (backend_session_stale(entry))
+		ret = backend_session_refresh(p->command, session);
+	if (ret && ret != -ENOKEY)
+		return false;
 	if (entry->expires <= (__u64)time(NULL)) {
 		pr_err("%s: the session's token for the %s service expired: run `shirudo backend login`",
 		       p->command, name);
