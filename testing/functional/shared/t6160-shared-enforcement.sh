@@ -25,7 +25,8 @@ C=helper/test-bpf-cmd
 [ -x "$H" ] && [ -x "$C" ] || test_skip_all "test-shared-bpf helpers not built"
 UPATCH_PINS=/run/shirudo/bpffs/upatches/shirudo-test-basic
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+CG=/sys/fs/cgroup/t6160-device.$$
+trap 'rmdir "$CG" 2>/dev/null || :; rm -rf "$WORK"' EXIT
 
 counter() {
 	"$SHIRUDO_BIN" status --json | python3 -c '
@@ -42,6 +43,12 @@ test_expect_success 'status reports shared enforcement' '
 
 test_expect_success 'root creates, loads and pins objects of its own, named shirudo_' '
 	[ "$(./$H own /sys/fs/bpf/t6160-map)" = ok ]
+'
+
+test_expect_success 'root loads and attaches a cgroup_device program, as container runtimes do' '
+	mkdir -p "$CG" &&
+	[ "$(./$H cgroup-device "$CG")" = ok ] &&
+	rmdir "$CG"
 '
 
 test_expect_success 'root loads no LSM or modify-return program' '
