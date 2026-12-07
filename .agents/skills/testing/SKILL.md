@@ -54,7 +54,7 @@ make -C tools/xtop tests                    # xtop: tsc and bun test, needs bun
 ```
 
 The end2end tier runs node A's tests, t9101 to t9107, over SSH, then
-the host tests t9109 to t9119 in rounds on fresh nodes, against the
+the host tests t9109 to t9120 in rounds on fresh nodes, against the
 keepalive backend `host.sh` starts. The `end2end-tests` skill says what
 each round boots, what the host needs and where each log goes;
 "Run the end-to-end tests" in `testing.rst` has the whole run.

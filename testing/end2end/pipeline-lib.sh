@@ -261,9 +261,10 @@ service_stop() {
 }
 
 # What follows is for a test whose node follows the tree a tree service
-# assigns it, t9117 to t9119. It sets TREES, TOKEN, PORT, ADMIN,
-# FIXTURES, CLICKHOUSE_URL and UNIT, and for the upatch service
-# UPATCH_SERVER, UPATCH_PORT and REPO.
+# assigns it, t9117 to t9119, and for t9120, which calls the SBOM
+# service. It sets TREES, TOKEN, PORT, ADMIN, FIXTURES, CLICKHOUSE_URL
+# and UNIT, for the upatch service UPATCH_SERVER, UPATCH_PORT and REPO,
+# and for the SBOM service SBOM_SERVER and SBOM_PORT.
 
 # Start the tree service with the policy $W/trees-policy.json. It logs
 # to $W/trees.log, and service_stop "$W/trees.pid" stops it.
@@ -289,6 +290,18 @@ upatch_start() {
 	service_started "$W/upatch.pid" "$UPATCH_PORT"
 }
 
+# Start the SBOM service with the policy $W/sbom-policy.json, which
+# names the store and the backend's jobs. Those reach ClickHouse with
+# CLICKHOUSE_CLIENT, which the test exports. It logs to $W/sbom.log,
+# and service_stop "$W/sbom.pid" stops it.
+sbom_start() {
+	"$SBOM_SERVER" --listen="127.0.0.1:$SBOM_PORT" \
+		--cert="$FIXTURES/enroll-server.pem" \
+		--key="$FIXTURES/enroll-server.key" --policy="$W/sbom-policy.json" \
+		--clickhouse="$CLICKHOUSE_URL" >>"$W/sbom.log" 2>&1 &
+	service_started "$W/sbom.pid" "$SBOM_PORT"
+}
+
 # Make the key $W/issuer.pem of the issuer whose tokens the services
 # take, with `shirudo backend issuer`, and their key file $W/keys.json.
 service_issuer() {
@@ -309,7 +322,7 @@ backend_session() {
 }
 
 # Log in as the operator ci of acme with `shirudo backend login`, to the
-# services named: tree, upatch or both. A backend_call under the token
+# services named: tree, upatch, sbom or several. A backend_call under the token
 # "session" then takes its service and its token from the session file,
 # $W/backend-session.json.
 backend_login() {
@@ -319,6 +332,8 @@ backend_login() {
 			--tree-audience tree-server ;;
 		upatch) echo --upatch "https://127.0.0.1:$UPATCH_PORT" \
 			--upatch-audience upatch-server ;;
+		sbom) echo --sbom "https://127.0.0.1:$SBOM_PORT" \
+			--sbom-audience sbom-server ;;
 		esac
 	done) &&
 	backend_session login --key "$W/issuer.pem" --issuer end2end-issuer \
@@ -326,7 +341,7 @@ backend_login() {
 		--ca "$FIXTURES/enroll-ca.pem" "$@" >"$W/login.out"
 }
 
-# The token the session holds for the service $1, tree or upatch, for a
+# The token the session holds for the service $1, tree, upatch or sbom, for a
 # program that takes a token file and for the check that no log has it.
 session_token() {
 	python3 -c '
