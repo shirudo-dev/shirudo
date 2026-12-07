@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The one external command: the operator's shirudo binary. The
-//! enrollment service runs attest challenge and attest verify with it.
-//! A service does none of that cryptography itself, so there is one
-//! implementation to audit.
+//! The external commands. The first is the operator's shirudo binary:
+//! the enrollment service runs attest challenge and attest verify with
+//! it, and the upatch service bpm tree. A service does none of that
+//! cryptography itself, so there is one implementation to audit. A
+//! service that runs other programs, as the jobs of tools/backend/jobs,
+//! names each to `run_program` and has them share the limits of one
+//! setup.
 //!
 //! A run gets an explicit argument vector, never a shell, an
 //! environment of PATH and what the service names, a scratch directory
@@ -136,14 +139,28 @@ impl Shirudo {
     /// than `stdout_max` bytes fails the run.
     pub async fn run<S: AsRef<OsStr>>(
         &self,
+        slot: &Slot,
+        dir: &Path,
+        args: &[S],
+        stdout_max: u64,
+    ) -> Result<Output, RunError> {
+        self.run_program(slot, &self.setup.program, dir, args, stdout_max)
+            .await
+    }
+
+    /// Runs `program` in place of the setup's, under the same slots,
+    /// time limit and environment.
+    pub async fn run_program<S: AsRef<OsStr>>(
+        &self,
         _slot: &Slot,
+        program: &Path,
         dir: &Path,
         args: &[S],
         stdout_max: u64,
     ) -> Result<Output, RunError> {
         self.runs.fetch_add(1, Ordering::Relaxed);
         let stderr_max = self.setup.stderr_max;
-        let mut command = Command::new(&self.setup.program);
+        let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(dir)
@@ -367,6 +384,21 @@ mod tests {
             missing.run(&slot, dir.path(), &["x"], 1024).await,
             Err(RunError::Io(_))
         ));
+        // Another program runs under the slot and the limits of the
+        // setup, whose own program is not started.
+        let other = missing
+            .run_program(
+                &slot,
+                Path::new("/bin/sh"),
+                dir.path(),
+                &["-c", "echo \"$SHIRUDO_BUILD\"; exit 5"],
+                1024,
+            )
+            .await
+            .unwrap();
+        assert_eq!(other.status, Some(5));
+        assert_eq!(other.stdout.as_slice(), b"/opt/shirudo-build\n");
+        assert_eq!(missing.runs(), 2);
     }
 
     #[tokio::test]
