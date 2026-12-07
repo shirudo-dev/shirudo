@@ -969,6 +969,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9117-tree-service.sh &&
 	test -e end2end/t9118-upatch-service.sh &&
 	test -e end2end/t9119-merged-tree.sh &&
+	test -e end2end/t9120-sbom-service.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -990,7 +991,9 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	end2end/t9118-upatch-service.sh) continue ;;" run-target-tests.sh &&
 	grep -Fqx "host_test t9118-upatch-service" end2end/host.sh &&
 	grep -Fqx "	end2end/t9119-merged-tree.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "host_test t9119-merged-tree" end2end/host.sh
+	grep -Fqx "host_test t9119-merged-tree" end2end/host.sh &&
+	grep -Fqx "	end2end/t9120-sbom-service.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9120-sbom-service" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

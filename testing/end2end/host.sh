@@ -21,7 +21,8 @@
 # empty registry for t9118, which follows the trees the upatch service
 # of tools/backend publishes there, and a last one with an empty
 # registry for t9119, which follows a tree that service merges from two
-# others.
+# others, and for t9120 after it, which stores the SBOM of that node's
+# image through the SBOM service of tools/backend.
 
 set -eu
 
@@ -492,6 +493,7 @@ node_clean edge
 
 lone_node -9 ninth
 host_test t9119-merged-tree
+host_test t9120-sbom-service
 node_down edge ""
 node_clean edge
 

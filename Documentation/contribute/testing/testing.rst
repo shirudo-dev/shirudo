@@ -54,7 +54,8 @@ Before you begin
   ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
   C compiler, with which ``host.sh`` builds the enrollment service that
   ``t9116`` starts, the tree service that ``t9117`` starts and the
-  upatch service that ``t9118`` and ``t9119`` start beside it;
+  upatch service that ``t9118`` and ``t9119`` start beside it and the
+  SBOM service that ``t9120`` starts;
   ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
   built in their place, with ``tree-server``, ``tree-server-token``,
   ``upatch-server`` and ``sbom-server`` beside it, or
@@ -340,11 +341,12 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9119`` carry target numbers but run on the host:
+``t9109`` to ``t9120`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
 ``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115``,
-``t9116``, ``t9117``, ``t9118`` and then ``t9119``, against other nodes
-(see :ref:`testing-two-nodes`), and node A's runner leaves them out.
+``t9116``, ``t9117``, ``t9118``, ``t9119`` and then ``t9120``, against
+other nodes (see :ref:`testing-two-nodes`), and node A's runner leaves
+them out.
 
 Run the tests
 -------------
@@ -1093,8 +1095,8 @@ shows the run in order.
          runs on the host, the registry starts again empty, a seventh
          boots and t9117 runs on the host, the registry starts again
          empty, an eighth boots and t9118 runs on the host, the registry
-         starts again empty, a ninth boots and t9119 runs on the host,
-         then teardown.
+         starts again empty, a ninth boots and t9119 and t9120 run on the
+         host, then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1154,7 +1156,9 @@ shows the run in order.
 #. The registry starts again without a volume and a ninth fresh edge
    node boots alone; ``t9119`` runs on the host against it, with the
    same two services started on the host
-   (:ref:`testing-merged-tree`). Then the nodes and the containers
+   (:ref:`testing-merged-tree`), and then ``t9120`` against the same
+   node, with the SBOM service started on the host
+   (:ref:`testing-sbom-service`). Then the nodes and the containers
    stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
@@ -1170,7 +1174,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9119``, which
+keepalive backend's example tree and for ``t9109`` to ``t9120``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1215,12 +1219,13 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9119`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9120`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
 :ref:`testing-sandbox`, :ref:`testing-tls`, :ref:`testing-enroll`,
-:ref:`testing-tree-service`, :ref:`testing-upatch-service` and
-:ref:`testing-merged-tree`. ``host.sh`` writes
+:ref:`testing-tree-service`, :ref:`testing-upatch-service`,
+:ref:`testing-merged-tree` and :ref:`testing-sbom-service`. ``host.sh``
+writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -2045,6 +2050,49 @@ It does not cover a merged tree that lags or differs from a source,
 which the SQL test ``status-merge`` runs, a merge killed midway or a
 merged tree of another tenant's trees, which the crate's tests run, or
 a merged tree that is itself merged.
+
+.. _testing-sbom-service:
+
+An SBOM stored through the service and mapped to a node
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9120`` has an operator store the SBOM of the image a node runs
+through the SBOM service (:doc:`/operate/backend/sbom-server`) and the
+backend map what the scan finds in it to that node. It needs a node
+that sends its keepalives as a node of a tenant, so ``host.sh`` runs it
+after ``t9119`` against the same eighth edge node, which keeps the
+config that names its tenant token. Its output is
+``build/test-vm/end2end/t9120.log``.
+
+The test loads the backend's schema again, with the tenant ``acme`` and
+the node's enrollment, starts the SBOM service on the host with a store
+of its own and the backend's jobs, and logs in to it with ``shirudo
+backend login --sbom``. Every call is a ``shirudo backend sbom``
+command from that session. The test:
+
+#. has the node send a keepalive, which names its image under ``acme``;
+#. is refused without a token and with a token for the tree service,
+   status 401;
+#. puts the SBOM of the node's image: the store holds it as the file
+   has it, the record is ``pending`` and has no finding, and neither
+   has the node;
+#. runs :src:`tools/backend/jobs/sbom-scan` on the store with the Trivy
+   stand-in of ``t9109``: the record is ``ok``, the service answers
+   with the one finding, and ``node_vulns`` holds it against the node;
+#. puts the same SBOM again, which changes nothing, another for the
+   same image, status 409, and one that is not CycloneDX, status 400;
+#. stores two more images and reads the list in two answers, the
+   second from the ``next`` of the first;
+#. as an operator of ``globex``, a tenant the backend has no token of,
+   lists nothing, gets status 404 for the image, its findings, its
+   deletion and a put, and leaves the store as it was;
+#. deletes the image: it leaves the store and ``sbom_images``, and the
+   node has no finding after the next refresh;
+#. checks that the service logged each change with the tenant and the
+   operator, and no token.
+
+It does not cover a store in S3, a put beside a scan that runs, an
+image with a dm-verity root that a node reports, or a real Trivy.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

@@ -1,6 +1,6 @@
 ---
 name: end2end-tests
-description: Writes shirudo's end-to-end tests in testing/end2end/, the t90?? self-tests that run first on the host, the t91?? tests node A runs, and the host tests t9109 to t9119 that end2end/host.sh runs against fresh nodes. Covers host.sh and its rounds, node-lib.sh (node_wait, node_sh b and edge), pipeline-lib.sh, the operator VM and operator.sh, the node roles and their config images, the registry and the keepalive backend, wiring a test into the run and into t1007, what the host needs, and the logs to read. Use when adding or changing an end-to-end test, a step of host.sh or operator.sh, or what the nodes are prepared with.
+description: Writes shirudo's end-to-end tests in testing/end2end/, the t90?? self-tests that run first on the host, the t91?? tests node A runs, and the host tests t9109 to t9120 that end2end/host.sh runs against fresh nodes. Covers host.sh and its rounds, node-lib.sh (node_wait, node_sh b and edge), pipeline-lib.sh, the operator VM and operator.sh, the node roles and their config images, the registry and the keepalive backend, wiring a test into the run and into t1007, what the host needs, and the logs to read. Use when adding or changing an end-to-end test, a step of host.sh or operator.sh, or what the nodes are prepared with.
 paths:
   - "testing/end2end/**"
 ---
@@ -34,7 +34,7 @@ nodes. `<name>` below is `end2end-<pid>`, or `VM_NAME` when set.
 |---|---|---|---|
 | `t90??`, as `t9001` | on the host, before any VM | `test-lib.sh` | `run-tests.sh end2end` |
 | `t9101` to `t9107` | as root in node A, in number order, over SSH from the host | `integration-lib.sh`, `target_guard` | `run-target-tests.sh end2end` |
-| `t9109` to `t9119` | on the host, as the user who runs make, root in CI | `test-lib.sh`, `vm/stack-lib.sh`, `end2end/node-lib.sh`, `end2end/pipeline-lib.sh` | `host_test` in `host.sh`, in the order it names them |
+| `t9109` to `t9120` | on the host, as the user who runs make, root in CI | `test-lib.sh`, `vm/stack-lib.sh`, `end2end/node-lib.sh`, `end2end/pipeline-lib.sh` | `host_test` in `host.sh`, in the order it names them |
 
 | Node | VM | Role | When |
 |---|---|---|---|
@@ -49,7 +49,7 @@ nodes. `<name>` below is `end2end-<pid>`, or `VM_NAME` when set.
 | sixth edge node | `<name>-6-end2end-edge` | `role=edge`, then `config-enroll`, which `t9116` activates | round 6: `t9116` |
 | seventh edge node | `<name>-7-end2end-edge` | `role=edge`, then `config-assign`, which `t9117` activates | round 7: `t9117` |
 | eighth edge node | `<name>-8-end2end-edge` | `role=edge`, then `config-assign`, which `t9118` activates | round 8: `t9118` |
-| ninth edge node | `<name>-9-end2end-edge` | `role=edge`, then `config-assign`, which `t9119` activates | round 9: `t9119` |
+| ninth edge node | `<name>-9-end2end-edge` | `role=edge`, then `config-assign`, which `t9119` activates | round 9: `t9119`, `t9120` |
 
 The nodes beside node A boot in node mode (`make -C testing
 vm-node-end2end END2END_NODE=b|edge`): prepared like node A, with their
@@ -68,6 +68,7 @@ What runs on the host:
 | Keepalive backend: collector and ClickHouse | `https://127.0.0.1:14320`, `http://127.0.0.1:18125` |
 | Enrollment service, a process `t9116` starts and stops, TLS from the bundle's `verity/enroll-server.pem` | `127.0.0.1:15446`; the node names it `https://10.0.2.2:15446` |
 | Tree service, a process `t9117`, `t9118` and `t9119` start and stop, with the same TLS identity | `127.0.0.1:15447` for the node, which names it `shirudo://10.0.2.2:15447`, and `127.0.0.1:15448` for operator calls |
+| SBOM service, a process `t9120` starts and stops, with the same TLS identity and a store in its own directory | `127.0.0.1:15450`, for operator calls only |
 | upatch service, a process `t9118` and `t9119` start and stop, with the same TLS identity and the host's operator key | `127.0.0.1:15449`, for operator calls only |
 
 The containers are named `shirudo-end2end-*` (`STACK_NAME`). The guests
@@ -121,7 +122,7 @@ the registry and the backend, and reaches every node.
      `service_token`, `backend_call`, which calls a service with
      `shirudo backend`, `backend_pages`, `service_call` for a call the
      command refuses to send, `reply`, `reply_keys` and `list_keys` for the tree service and the upatch service, and `sync_run`, `sync_ok`, `state_field`,
-     `loaded` and `held` for a node that follows the tree they assign. A case runs in a subshell, so
+     `loaded` and `held` for a node that follows the tree they assign, and `sbom_start` for the SBOM service, which `backend_login sbom` logs in to. A case runs in a subshell, so
      a PID or a token kept in a variable is lost with it: keep it in a
      file under `$W`.
    - `testing/vm/stack-lib.sh`: `stack_backend_schema`,

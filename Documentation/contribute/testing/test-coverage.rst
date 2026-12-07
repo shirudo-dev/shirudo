@@ -1330,6 +1330,21 @@ signed config image.
        passes check 8 for the node, holds each merge with its
        operator, and a source is forgotten only after the tree that
        merges it
+   * - ``t9120-sbom-service``
+     - An SBOM stored through the SBOM service and mapped to a node,
+       run by ``host.sh`` last, on the node of ``t9119``, with every
+       call made with ``shirudo backend sbom`` from the session of
+       ``shirudo backend login --sbom``: a call without a token or
+       with another service's refused, the SBOM of the node's image
+       stored as the file has it and ``pending`` until
+       ``jobs/sbom-scan`` reads the store, then ``ok`` with its
+       finding, which ``node_vulns`` holds against the node of the
+       tenant, the same SBOM put again, another refused with status
+       409 and one that is not CycloneDX with 400, a list read in two
+       answers, another tenant that reads, changes and removes nothing
+       and stores nothing without a token of its own in the backend,
+       and an image deleted from the store and the tables, which
+       leaves the node without the finding
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
