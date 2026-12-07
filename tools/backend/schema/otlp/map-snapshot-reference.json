@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Map snapshot reference document",
+  "description": "The OTLP logs document sent in place of a map snapshot too large for one, once the snapshot is stored in S3. Documentation/reference/formats/map-export.rst is the reference.",
+  "type": "object",
+  "properties": {
+    "resourceLogs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "$ref": "common.json#/$defs/resource"
+          },
+          "scopeLogs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "const": "shirudo.upatch.maps"
+                    },
+                    "version": {
+                      "type": "string",
+                      "description": "The same as the resource's service.version."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                },
+                "logRecords": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "timeUnixNano": {
+                        "$ref": "common.json#/$defs/nanoseconds"
+                      },
+                      "observedTimeUnixNano": {
+                        "$ref": "common.json#/$defs/nanoseconds"
+                      },
+                      "severityNumber": {
+                        "const": 9
+                      },
+                      "severityText": {
+                        "const": "INFO"
+                      },
+                      "eventName": {
+                        "const": "shirudo.bpf.map.snapshot.reference"
+                      },
+                      "body": {
+                        "type": "object",
+                        "properties": {
+                          "stringValue": {
+                            "type": "string",
+                            "pattern": "^BPF map snapshot stored in S3: s3://"
+                          }
+                        },
+                        "required": [
+                          "stringValue"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "attributes": {
+                        "allOf": [
+                          {
+                            "$ref": "common.json#/$defs/mapAttributes"
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.uri"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stringValue": {
+                                      "type": "string",
+                                      "pattern": "^s3://"
+                                    }
+                                  },
+                                  "required": [
+                                    "stringValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.format"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stringValue": {
+                                      "type": "string",
+                                      "const": "shirudo.map.v1+json"
+                                    }
+                                  },
+                                  "required": [
+                                    "stringValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.content_type"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stringValue": {
+                                      "type": "string",
+                                      "const": "application/json"
+                                    }
+                                  },
+                                  "required": [
+                                    "stringValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.content_encoding"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stringValue": {
+                                      "type": "string",
+                                      "const": "gzip"
+                                    }
+                                  },
+                                  "required": [
+                                    "stringValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.size_bytes"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "intValue": {
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+$"
+                                    }
+                                  },
+                                  "required": [
+                                    "intValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.uncompressed_size_bytes"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "intValue": {
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+$"
+                                    }
+                                  },
+                                  "required": [
+                                    "intValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          {
+                            "contains": {
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "const": "shirudo.map.snapshot.sha256"
+                                },
+                                "value": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stringValue": {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "stringValue"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "timeUnixNano",
+                      "observedTimeUnixNano",
+                      "severityNumber",
+                      "severityText",
+                      "eventName",
+                      "body",
+                      "attributes"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "scope",
+                "logRecords"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "resource",
+          "scopeLogs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "resourceLogs"
+  ],
+  "additionalProperties": false
+}

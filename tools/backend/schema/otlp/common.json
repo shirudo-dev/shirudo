@@ -1,0 +1,438 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What every OTLP document of shirudo shares",
+  "description": "The resource, the scope and the values of the OTLP/HTTP JSON documents a target sends. Documentation/reference/formats/otlp.rst is the reference.",
+  "$defs": {
+    "nanoseconds": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Nanoseconds since the epoch, a decimal string."
+    },
+    "anyValue": {
+      "description": "A value in the OTLP JSON encoding.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "stringValue": {
+          "type": "string"
+        },
+        "boolValue": {
+          "type": "boolean"
+        },
+        "intValue": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "shirudo writes a decimal string."
+        },
+        "doubleValue": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "bytesValue": {
+          "type": "string"
+        },
+        "arrayValue": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/anyValue"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "kvlistValue": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/keyValue"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "keyValue": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/anyValue"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "resource": {
+      "description": "The one resource of a document. host.name is for display only: the quote's attestation key identifies a node.",
+      "type": "object",
+      "properties": {
+        "attributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/keyValue"
+          },
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "const": "service.name"
+                  },
+                  "value": {
+                    "type": "object",
+                    "properties": {
+                      "stringValue": {
+                        "type": "string",
+                        "const": "shirudo"
+                      }
+                    },
+                    "required": [
+                      "stringValue"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "const": "service.version"
+                  },
+                  "value": {
+                    "type": "object",
+                    "properties": {
+                      "stringValue": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "stringValue"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "const": "host.name"
+                  },
+                  "value": {
+                    "type": "object",
+                    "properties": {
+                      "stringValue": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "stringValue"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "attributes"
+      ],
+      "additionalProperties": false
+    },
+    "mapAttributes": {
+      "description": "The attributes of a map snapshot's log record and of the reference to one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/keyValue"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.upatch.name"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "stringValue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stringValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.upatch.location"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "stringValue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stringValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.name"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "stringValue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stringValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.type"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "stringValue": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "stringValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.max_entries"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "intValue": {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+$"
+                  }
+                },
+                "required": [
+                  "intValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.n_entries"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "intValue": {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+$"
+                  }
+                },
+                "required": [
+                  "intValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.n_cpus"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "intValue": {
+                    "type": "string",
+                    "pattern": "^-?[0-9]+$"
+                  }
+                },
+                "required": [
+                  "intValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.serialized"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "boolValue": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "boolValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "const": "shirudo.map.truncated"
+              },
+              "value": {
+                "type": "object",
+                "properties": {
+                  "boolValue": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "boolValue"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  }
+}

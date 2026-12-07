@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Keepalive document",
+  "description": "The OTLP logs document `shirudo status --otel` posts to v1/logs: one log record with the keepalive body and its TPM quote. Documentation/reference/formats/keepalive.rst is the reference.",
+  "type": "object",
+  "properties": {
+    "resourceLogs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "$ref": "common.json#/$defs/resource"
+          },
+          "scopeLogs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "const": "shirudo.keepalive"
+                    },
+                    "version": {
+                      "type": "string",
+                      "description": "The same as the resource's service.version."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                },
+                "logRecords": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "timeUnixNano": {
+                        "$ref": "common.json#/$defs/nanoseconds"
+                      },
+                      "observedTimeUnixNano": {
+                        "$ref": "common.json#/$defs/nanoseconds"
+                      },
+                      "severityNumber": {
+                        "enum": [
+                          9,
+                          13,
+                          17
+                        ]
+                      },
+                      "severityText": {
+                        "enum": [
+                          "INFO",
+                          "WARN",
+                          "ERROR"
+                        ]
+                      },
+                      "eventName": {
+                        "const": "shirudo.keepalive"
+                      },
+                      "body": {
+                        "description": "The keepalive body as one string, never a kvlistValue: the quote covers these exact bytes. Parsed, the string holds to keepalive-body.json.",
+                        "type": "object",
+                        "properties": {
+                          "stringValue": {
+                            "type": "string",
+                            "maxLength": 4095,
+                            "contentMediaType": "application/json",
+                            "contentSchema": {
+                              "$ref": "keepalive-body.json"
+                            }
+                          }
+                        },
+                        "required": [
+                          "stringValue"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "attributes": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 1,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "const": "shirudo.quote"
+                            },
+                            "value": {
+                              "type": "object",
+                              "properties": {
+                                "stringValue": {
+                                  "type": "string",
+                                  "description": "The TPM quote of the body: the TPMS_ATTEST, the TPMT_SIGNATURE over it and the TPMT_PUBLIC of the attestation key, each in standard base64 with padding.",
+                                  "pattern": "^attest=[A-Za-z0-9+/]+={0,2};sig=[A-Za-z0-9+/]+={0,2};ak=[A-Za-z0-9+/]+={0,2}$"
+                                }
+                              },
+                              "required": [
+                                "stringValue"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "timeUnixNano",
+                      "observedTimeUnixNano",
+                      "severityNumber",
+                      "severityText",
+                      "eventName",
+                      "body",
+                      "attributes"
+                    ],
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "severityNumber": {
+                              "const": 9
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "severityText": {
+                              "const": "INFO"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "severityNumber": {
+                              "const": 13
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "severityText": {
+                              "const": "WARN"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "severityNumber": {
+                              "const": 17
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "severityText": {
+                              "const": "ERROR"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "description": "INFO for the verdict ok, WARN for degraded, init-pending and reboot-pending, ERROR for every other."
+                  }
+                }
+              },
+              "required": [
+                "scope",
+                "logRecords"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "resource",
+          "scopeLogs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "resourceLogs"
+  ],
+  "additionalProperties": false
+}

@@ -195,6 +195,10 @@ Every document has one resource and one scope.
 Attribute values follow the OTLP JSON encoding: ``stringValue``,
 ``intValue`` as a decimal string, ``boolValue``.
 
+The JSON Schema :src:`tools/backend/schema/otlp/common.json` gives the
+resource and the values, and the schemas of the documents beside it
+refer to it by its file name.
+
 This page gives what every document shares: the transport, the endpoint,
 the environment and the resource. :doc:`keepalive` and :doc:`map-export`
 give the documents.
