@@ -82,7 +82,7 @@ Files
      - The schema, loaded in the order of the file names, and
        ``apply-retention.sh``, which sets how long ``shirudo.keepalive``
        keeps a record and ``shirudo.boot_first`` a boot.
-   * - :src:`tools/backend/openapi/`
+   * - :src:`tools/backend/schema/openapi/`
      - OpenAPI 3.1 descriptions of the calls of the enrollment service,
        the tree service and the upatch service, for a client generator
        or an API browser.

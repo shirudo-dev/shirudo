@@ -14,7 +14,7 @@ service publishes for a tenant, and the upatches it adds to a tree and
 deletes from one. :doc:`/operate/backend/upatch-server` describes the
 service and :doc:`upatch-tree` the tree a publication is.
 
-:src:`tools/backend/openapi/upatch-service.yaml` gives the same calls as an OpenAPI 3.1
+:src:`tools/backend/schema/openapi/upatch-service.yaml` gives the same calls as an OpenAPI 3.1
 description, for a client generator or an API browser. This page and
 the service are the reference: where the description differs from
 either, the description is wrong.

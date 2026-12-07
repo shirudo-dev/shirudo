@@ -14,7 +14,7 @@ records operators store and read, and the token every operator call
 carries. :doc:`/operate/backend/tree-server` describes the service and
 :doc:`upatch-tree` the tree an assignment points at.
 
-:src:`tools/backend/openapi/tree-service.yaml` gives the same calls as an OpenAPI 3.1
+:src:`tools/backend/schema/openapi/tree-service.yaml` gives the same calls as an OpenAPI 3.1
 description, for a client generator or an API browser. This page and
 the service are the reference: where the description differs from
 either, the description is wrong.
