@@ -144,9 +144,10 @@ document.
    * - Publication request, append request
      - 4 KiB
    * - upatch list
-     - 64 entries
+     - 64 entries, or the fewer that ``limits.list_upatches`` of the
+       policy sets
    * - Publication list
-     - 256 entries
+     - 256 entries, or the fewer that ``limits.list_publications`` sets
    * - upatches of one publication
      - 256
 
@@ -297,7 +298,7 @@ upatch list
        for one upatch, of ``version``, so ``1.10.0`` comes before
        ``1.9.0``.
    * - ``next``
-     - Only when the tenant has more than the 64 entries of the reply:
+     - Only when the tenant has more entries than the reply holds:
        the ``<id>/<version>`` of the last one.
 
 The call takes the query string ``after=<id>/<version>`` and answers

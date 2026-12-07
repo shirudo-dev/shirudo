@@ -144,7 +144,8 @@ line of text for a body and no document.
    * - Tree record, group or node in a ``PUT``
      - 4 KiB
    * - List
-     - 256 entries
+     - 256 entries, or the fewer that ``limits.list_entries`` of the
+       policy sets
 
 A parser of the service refuses a member it does not know and a member
 given twice.

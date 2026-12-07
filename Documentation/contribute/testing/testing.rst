@@ -1825,19 +1825,20 @@ reads what each run logged from the unit's journal. The test:
    then the tree, which a second delete and a get no longer find,
    status 404: the list holds ``fleet-b`` alone, the registry still
    holds the publication, and ``shirudo.tree_changes`` the delete;
-#. stores 257 groups, one more than a list holds: the list is the
-   first 256 in byte order with the last as ``next``, the list after
-   that name is the one group left without a ``next``, the list after
-   the last is empty, a query string that is not ``after=<name>`` is
-   status 400, and the second tenant's list holds its own group alone;
-   then deletes the 257 groups;
-#. stores 257 trees beside ``fleet-b``: the list comes in two answers,
-   256 and 2, in byte order, the second tenant's holds its own tree
-   alone, and each tree is read, is status 404 to the second tenant,
-   and is deleted;
-#. binds 257 keys, enrolled into ``acme`` by rows the test inserts, to
-   a group: the node list comes in two answers, 256 and 1, the group
-   is refused its delete, and each node is read and deleted;
+#. stores 17 groups under a policy that cuts a list at 8 entries,
+   ``limits.list_entries``: the list comes in three answers, 8, 8 and
+   1, in byte order, each from the ``next`` of the one before; the
+   list after the eighth name is the 8 that are left, without a
+   ``next``, the list after the last is empty, a query string that is
+   not ``after=<name>`` is status 400, and the second tenant's list
+   holds its own group alone; then deletes the 17 groups;
+#. stores 17 trees beside ``fleet-b``: the list comes in three
+   answers, 8, 8 and 2, the second tenant's holds its own tree alone,
+   and each tree is read, is status 404 to the second tenant, and is
+   deleted;
+#. binds 17 keys, enrolled into ``acme`` by rows the test inserts, to
+   a group: the node list comes in three answers, the group is refused
+   its delete, and each node is read and deleted;
 #. creates ``fleet-all`` with ``bpm tree create --merge-from`` of both
    trees, accepting ``fleet-b``: ``bpm tree merge`` fails while both
    hold ``xfs-fix`` and publishes nothing; once ``fleet-a`` deletes the
@@ -1860,8 +1861,9 @@ reads what each run logged from the unit's journal. The test:
 #. stops the service: the sync fails and the node keeps what it loaded;
 #. checks that the service's log holds no token.
 
-It does not cover a token outside its lifetime or a ClickHouse that is
-down, which the crate's tests run without a node, a leave that stops midway, which
+It does not cover a token outside its lifetime, a list cut at the 256
+entries of the default or a ClickHouse that is down, which the crate's
+tests run without a node, a leave that stops midway, which
 ``bpm-tree-leave-model`` proves, or a service behind a path prefix.
 
 .. _testing-upatch-service:
@@ -1942,14 +1944,15 @@ activates ``config-assign`` and syncs through
    neither service lists a tree, the registry holds both publications
    as they were, and ``shirudo.tree_changes`` has each put and each
    delete in order, with the operator;
-#. puts 70 names for the package into the catalog: the list is cut at
-   64 and goes on after the ``next`` of the first answer, each upatch
-   is read with and without its version and deleted, by its name or
-   by its version, after which a get and a delete are status 404, and
-   the catalog is what it was;
-#. creates 257 trees: the list of publications and the tree service's
-   list each come in two answers, 256 and 1, the registry holds the
-   last one, and each tree is read and forgotten;
+#. puts 15 names for the package into the catalog, under policies
+   that cut each list at 8 entries: the list comes in three answers,
+   each from the ``next`` of the one before, each upatch is read with
+   and without its version and deleted, by its name or by its
+   version, after which a get and a delete are status 404, and the
+   catalog is what it was;
+#. creates 17 trees: the list of publications and the tree service's
+   list each come in three answers, 8, 8 and 1, the registry holds
+   the last one, and each tree is read and forgotten;
 #. checks that neither service logged a token and that no command of
    the upatch service failed.
 

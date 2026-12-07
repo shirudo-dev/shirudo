@@ -350,6 +350,8 @@ impl Answers for FakeCatalog {
 pub struct UpatchOptions {
     pub burst: u32,
     pub command_timeout: Duration,
+    /// The upatches and the publications an answer to a list holds.
+    pub lists: (usize, usize),
     pub timeouts: server::Timeouts,
 }
 
@@ -358,6 +360,7 @@ impl Default for UpatchOptions {
         UpatchOptions {
             burst: 1000,
             command_timeout: Duration::from_secs(20),
+            lists: (64, 256),
             timeouts: server::Timeouts::default(),
         }
     }
@@ -458,7 +461,9 @@ impl UpatchHarness {
             keys
         };
         let policy = json!({
-            "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1},
+            "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
+                       "list_upatches": options.lists.0,
+                       "list_publications": options.lists.1},
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60},
             "registry": REGISTRY,

@@ -13,8 +13,10 @@ use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
 use super::names;
+use super::proto::LIST_MAX;
 use crate::tree::names::{is_endpoint, is_name};
 use crate::tree::policy::Tokens;
+use crate::tree::proto::LIST_MAX as PUBLICATIONS_MAX;
 use crate::tree::strict::{self, Strict};
 
 /// A policy file with a hundred tenants is under 16 KiB.
@@ -48,6 +50,21 @@ pub struct Limits {
     /// package and pushes a publication.
     #[serde(default = "default_timeout")]
     pub command_timeout_s: u64,
+    /// The upatches one answer to a list holds, at most LIST_MAX.
+    #[serde(default = "default_upatches")]
+    pub list_upatches: usize,
+    /// The publications one answer to a list holds, at most the
+    /// tree service's LIST_MAX.
+    #[serde(default = "default_publications")]
+    pub list_publications: usize,
+}
+
+fn default_upatches() -> usize {
+    LIST_MAX
+}
+
+fn default_publications() -> usize {
+    PUBLICATIONS_MAX
 }
 
 fn default_timeout() -> u64 {
@@ -66,6 +83,8 @@ impl Default for Limits {
             per_ip_burst: default_budget(),
             per_ip_per_minute: default_budget(),
             command_timeout_s: default_timeout(),
+            list_upatches: default_upatches(),
+            list_publications: default_publications(),
         }
     }
 }
@@ -132,6 +151,14 @@ impl Policy {
         }
         if !(1..=900).contains(&limits.command_timeout_s) {
             return Err("limits.command_timeout_s is not from 1 to 900".into());
+        }
+        if !(1..=LIST_MAX).contains(&limits.list_upatches) {
+            return Err(format!("limits.list_upatches is not from 1 to {LIST_MAX}"));
+        }
+        if !(1..=PUBLICATIONS_MAX).contains(&limits.list_publications) {
+            return Err(format!(
+                "limits.list_publications is not from 1 to {PUBLICATIONS_MAX}"
+            ));
         }
         self.tokens.check()?;
         if !names::is_registry(&self.registry) {
@@ -288,6 +315,10 @@ mod tests {
             (r#""per_ip_per_minute": 600"#, r#""per_ip_per_minute": 0"#),
             (r#""command_timeout_s": 120"#, r#""command_timeout_s": 0"#),
             (r#""command_timeout_s": 120"#, r#""command_timeout_s": 901"#),
+            (r#""command_timeout_s": 120"#, r#""list_upatches": 0"#),
+            (r#""command_timeout_s": 120"#, r#""list_upatches": 65"#),
+            (r#""command_timeout_s": 120"#, r#""list_publications": 0"#),
+            (r#""command_timeout_s": 120"#, r#""list_publications": 257"#),
             (r#""https://issuer.example""#, r#""""#),
             (r#""shirudo-upatch""#, r#""""#),
             (r#""/etc/upatch/keys.json""#, r#""keys.json""#),

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::names::{self, Reference};
-use super::proto::{After, LIST_MAX, Selector, TREE_UPATCHES_MAX, Upatch};
+use super::proto::{After, Selector, TREE_UPATCHES_MAX, Upatch};
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
@@ -368,11 +368,16 @@ pub struct Store {
     /// both read "not under another reference" and then write. This
     /// holds for one instance of the service, which is what v1 runs.
     changing: Mutex<()>,
+    /// The upatches one answer to a list holds.
+    list_max: usize,
 }
 
 impl Store {
-    pub fn new(clickhouse: ClickHouse) -> Store {
+    /// A store whose list is cut at `list_max` upatches, which the
+    /// policy keeps from 1 to LIST_MAX.
+    pub fn new(clickhouse: ClickHouse, list_max: usize) -> Store {
         Store {
+            list_max,
             clickhouse,
             changing: Mutex::new(()),
         }
@@ -596,14 +601,17 @@ impl Store {
     /// the order of the ids and then of the versions as bytes.
     pub async fn upatches(&self, tenant: &str, after: &After) -> Result<Page<Upatch>, ChError> {
         // One more than a reply holds, to know whether more follow.
-        let limit = (LIST_MAX + 1).to_string();
+        let limit = (self.list_max + 1).to_string();
         let params = [
             ("tenant", tenant),
             ("id", &after.id),
             ("version", &after.version),
             ("limit", &limit),
         ];
-        Ok(page(self.select(LIST_UPATCHES, &params).await?, LIST_MAX))
+        Ok(page(
+            self.select(LIST_UPATCHES, &params).await?,
+            self.list_max,
+        ))
     }
 
     /// Puts a version of a upatch. False when the catalog already holds

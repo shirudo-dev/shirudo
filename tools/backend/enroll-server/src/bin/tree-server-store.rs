@@ -30,7 +30,7 @@ use std::process::ExitCode;
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::Caller;
-use enroll_server::tree::proto::{Group, Node, Query, Tree};
+use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, Tree};
 use enroll_server::tree::store::{Failure, Store};
 
 const USAGE: &str =
@@ -165,7 +165,7 @@ async fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let store = match ClickHouse::new(&url, None, None, None) {
-        Ok(clickhouse) => Store::new(clickhouse),
+        Ok(clickhouse) => Store::new(clickhouse, LIST_MAX),
         Err(why) => {
             eprintln!("tree-server-store: {why}");
             return ExitCode::from(2);

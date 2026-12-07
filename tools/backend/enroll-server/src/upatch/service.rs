@@ -212,9 +212,9 @@ impl Service {
     ) -> Service {
         Service {
             verifier: Verifier::new(&policy.tokens, keys),
+            store: Store::new(clickhouse.clone(), policy.limits.list_upatches),
+            trees: tree::store::Store::new(clickhouse, policy.limits.list_publications),
             policy,
-            store: Store::new(clickhouse.clone()),
-            trees: tree::store::Store::new(clickhouse),
             publisher: Publisher::new(shirudo),
             publishing: Mutex::new(()),
             clock,

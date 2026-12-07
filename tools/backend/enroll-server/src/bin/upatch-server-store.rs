@@ -46,7 +46,7 @@ use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse};
 use enroll_server::tree::jwt::Caller;
-use enroll_server::upatch::proto::{self, After, UPATCH_SCHEMA};
+use enroll_server::upatch::proto::{self, After, LIST_MAX, UPATCH_SCHEMA};
 use enroll_server::upatch::store::{Creation, Entry, Failure, Merge, Open, Published, Store};
 
 const USAGE: &str =
@@ -194,7 +194,7 @@ async fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let store = match ClickHouse::new(&url, None, None, None) {
-        Ok(clickhouse) => Store::new(clickhouse),
+        Ok(clickhouse) => Store::new(clickhouse, LIST_MAX),
         Err(why) => {
             eprintln!("upatch-server-store: {why}");
             return ExitCode::from(2);

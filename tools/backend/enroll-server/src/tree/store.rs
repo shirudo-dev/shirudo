@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 
 use super::jwt::Caller;
 use super::names;
-use super::proto::{Group, LIST_MAX, Node, Query, Tree};
+use super::proto::{Group, Node, Query, Tree};
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
@@ -256,11 +256,16 @@ pub struct Store {
     /// This holds for one instance of the service, which is what v1
     /// runs.
     changing: Mutex<()>,
+    /// The entries one answer to a list holds.
+    list_max: usize,
 }
 
 impl Store {
-    pub fn new(clickhouse: ClickHouse) -> Store {
+    /// A store whose lists are cut at `list_max` entries, which the
+    /// policy keeps from 1 to LIST_MAX.
+    pub fn new(clickhouse: ClickHouse, list_max: usize) -> Store {
         Store {
+            list_max,
             clickhouse,
             changing: Mutex::new(()),
         }
@@ -295,11 +300,11 @@ impl Store {
         T: TryFrom<R, Error = ChError>,
     {
         // One more than a reply holds, to know whether more follow.
-        let limit = (LIST_MAX + 1).to_string();
+        let limit = (self.list_max + 1).to_string();
         let params = [("tenant", tenant), ("after", after), ("limit", &limit)];
         Ok(page(
             self.select::<R, T>(table, query, &params).await?,
-            LIST_MAX,
+            self.list_max,
         ))
     }
 
@@ -416,7 +421,7 @@ impl Store {
         under: &str,
         after: &str,
     ) -> Result<Page<Tree>, ChError> {
-        let limit = (LIST_MAX + 1).to_string();
+        let limit = (self.list_max + 1).to_string();
         let params = [
             ("tenant", tenant),
             ("after", after),
@@ -424,7 +429,7 @@ impl Store {
             ("limit", &limit),
         ];
         let rows = self.select::<TreeRow, Tree>("trees", LIST_TREES_UNDER, &params);
-        Ok(page(rows.await?, LIST_MAX))
+        Ok(page(rows.await?, self.list_max))
     }
 
     /// Writes a tree in place of the one the tenant has under that
@@ -592,6 +597,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::super::proto::LIST_MAX;
     use super::*;
 
     #[test]

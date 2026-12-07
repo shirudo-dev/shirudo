@@ -775,6 +775,40 @@ async fn a_body_over_its_cap_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_policy_sets_where_each_list_is_cut() {
+    let h = UpatchHarness::start_with(UpatchOptions {
+        lists: (2, 1),
+        ..UpatchOptions::default()
+    })
+    .await;
+    for n in 0..3u8 {
+        h.put("xfs-fix", &format!("1.0.{n}"), n).await;
+    }
+    let (_, head) = h.as_tenant("acme", "GET", "/v1/upatches", "").await;
+    let (first, next) = listed(&head);
+    assert_eq!(first.len(), 2);
+    assert_eq!(next.as_deref(), Some("xfs-fix/1.0.1"));
+    let (_, rest) = h
+        .as_tenant("acme", "GET", "/v1/upatches?after=xfs-fix/1.0.1", "")
+        .await;
+    let (rest, next) = listed(&rest);
+    assert_eq!(rest, pairs(&[("xfs-fix", "1.0.2")]));
+    assert_eq!(next, None);
+
+    h.create("qa-enforce", &[]).await;
+    h.create("qa-observe", &[]).await;
+    let (_, head) = h.as_tenant("acme", "GET", "/v1/publications", "").await;
+    assert_eq!(head["publications"].as_array().unwrap().len(), 1);
+    assert_eq!(head["publications"][0]["tree_id"], "qa-enforce");
+    assert_eq!(head["next"], "qa-enforce");
+    let (_, rest) = h
+        .as_tenant("acme", "GET", "/v1/publications?after=qa-enforce", "")
+        .await;
+    assert_eq!(rest["publications"][0]["tree_id"], "qa-observe");
+    assert!(rest.get("next").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_is_cut_and_goes_on_after_its_last_version() {
     let h = UpatchHarness::start().await;
     // 70 versions of one upatch and one of another: 71 entries.

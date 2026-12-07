@@ -186,6 +186,11 @@ given twice.
      - How long one run of ``shirudo`` may take, 1 to 900 seconds.
        Default 120. An append fetches a package and pushes a
        publication within it.
+   * - ``limits.list_upatches``, ``limits.list_publications``
+     - How many upatches, 1 to 64, and how many publications, 1 to 256,
+       one answer to a list holds. Default 64 and 256. A caller reads a
+       longer list answer after answer, each from the ``next`` of the
+       one before.
    * - ``tokens``
      - Whose tokens the service takes, with the keys of the tree
        service's policy (:doc:`tree-server`). Give this service an
