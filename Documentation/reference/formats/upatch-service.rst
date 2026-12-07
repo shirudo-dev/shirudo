@@ -65,6 +65,10 @@ The service has one listener, for operators. It speaks HTTPS under TLS
    * - ``DELETE /v1/publications/<tree-id>/upatches/<id>``
      - None
      - Change
+   * - ``GET /v1/session``
+     - None
+     - Session, as the tree service answers it
+       (:ref:`tree-service-session`), with this service's audience
 
 Every call carries a token in its ``Authorization`` header, ``Bearer
 <token>``, in the form the tree service takes
@@ -79,6 +83,9 @@ lists, take a query string.
 
 ``GET /healthz`` answers status 200 and the text ``ok``, without a
 token.
+It says that the service runs. Whether a token is one the service
+takes is what ``GET /v1/session`` answers, for a tenant the policy does
+not name too: it reads the token and no record.
 
 .. list-table::
    :header-rows: 1
@@ -87,8 +94,9 @@ token.
    * - Status
      - Meaning
    * - 200
-     - The record, publication, change or list the call asked for. A
-       ``PUT`` that finds what it asks for in place answers 200 too.
+     - The record, publication, change, list or session the call asked
+       for. A ``PUT`` that finds what it asks for in place answers 200
+       too.
    * - 400
      - The body is not the message the call takes, a name in the path
        is not in its form, or the query string is not one the call
@@ -103,7 +111,8 @@ token.
        tenant.
    * - 404
      - The listener has no such path, the policy does not name the
-       token's tenant, or the tenant has no such upatch or version in
+       token's tenant on a call other than ``GET /v1/session``, or the
+       tenant has no such upatch or version in
        its catalog, no publication of that name, or no such upatch in
        the tree.
    * - 405

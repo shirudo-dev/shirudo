@@ -85,6 +85,7 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
     let caller = Caller {
         tenant: tenant.to_string(),
         operator: operator.to_string(),
+        expires: 0,
     };
     Some(match *rest {
         [

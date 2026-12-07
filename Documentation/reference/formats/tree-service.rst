@@ -76,6 +76,9 @@ one listener is status 404 on the other.
    * - ``GET /v1/nodes``
      - None
      - Node list
+   * - ``GET /v1/session``
+     - None
+     - Session
 
 Every call of the operator API carries a token in its ``Authorization``
 header, ``Bearer <token>``. The token names the caller's tenant, which
@@ -93,6 +96,8 @@ after ``prod``. No other call takes a query string.
 
 ``GET /healthz`` on either listener answers status 200 and the text
 ``ok``, without a token.
+It says that the service runs. Whether a token is one the service
+takes is what ``GET /v1/session`` answers.
 
 .. list-table::
    :header-rows: 1
@@ -101,7 +106,8 @@ after ``prod``. No other call takes a query string.
    * - Status
      - Meaning
    * - 200
-     - The assignment, or the record or list the call asked for.
+     - The assignment, or the record, list or session the call asked
+       for.
    * - 400
      - The body is not the message the call takes, a name in the path
        is not in its form, or the query string is not one a list
@@ -345,6 +351,46 @@ The key file is a JWK set of the issuer's public keys, 1 to 64:
 
 The service refuses a key file with a key of another type, a ``kid``
 given twice or any other member, the ``d`` of a private key among them.
+
+.. _tree-service-session:
+
+Session
+-------
+
+``GET /v1/session`` answers with what the token of the call says, once
+the service has checked it as it checks the token of every call. A
+caller learns from it whether a token is good at this service, and for
+how long, before it makes a call that changes a record.
+
+.. code-block:: json
+
+   {"schema": "shirudo.session/1", "tenant": "acme",
+    "operator": "alice@example.com", "audience": "shirudo-tree",
+    "expires": 1796688000}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.session/1``
+   * - ``tenant``
+     - The token's ``tenant``: whose records its calls read and change.
+   * - ``operator``
+     - The token's ``sub``, the name the service records with every
+       change.
+   * - ``audience``
+     - The policy's ``tokens.audience``, which says which service
+       answered.
+   * - ``expires``
+     - The token's ``exp``, an integer of seconds since the epoch. The
+       service takes the token for ``tokens.leeway_s`` longer.
+
+The service reads no record for the answer: a tenant without any gets
+one too. A token the service does not take is status 401, as for every
+call, and a query string is status 400.
 
 Tree record
 -----------

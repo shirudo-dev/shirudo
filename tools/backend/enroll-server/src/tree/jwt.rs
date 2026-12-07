@@ -84,6 +84,8 @@ impl Refusal {
 pub struct Caller {
     pub tenant: String,
     pub operator: String,
+    /// The token's `exp`, seconds since the epoch.
+    pub expires: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +282,11 @@ impl Verifier {
         }
     }
 
+    /// The audience a token must name, which says which service this is.
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
     /// Checks a token at `now`, seconds since the epoch, and says who
     /// it speaks for. The claims are read only once the signature
     /// holds.
@@ -360,6 +367,7 @@ impl Verifier {
         Ok(Caller {
             tenant: claims.tenant,
             operator: claims.sub,
+            expires: claims.exp,
         })
     }
 }
@@ -416,6 +424,7 @@ mod tests {
         Caller {
             tenant: "acme".into(),
             operator: "alice@example.com".into(),
+            expires: NOW + 600,
         }
     }
 
@@ -524,7 +533,11 @@ mod tests {
         assert_eq!(at(&later, NOW + 240), Ok(caller()));
 
         let longest = with(|c| c["exp"] = json!(NOW + 3600));
-        assert_eq!(at(&longest, NOW), Ok(caller()));
+        let caller = Caller {
+            expires: NOW + 3600,
+            ..caller()
+        };
+        assert_eq!(at(&longest, NOW), Ok(caller));
         let too_long = with(|c| c["exp"] = json!(NOW + 3601));
         assert_eq!(at(&too_long, NOW), Err(Refusal::Lifetime));
         // Issued for later, so that it would outlive the bound from now.

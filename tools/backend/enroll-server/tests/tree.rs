@@ -301,6 +301,37 @@ async fn a_put_that_changes_nothing_writes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_says_who_a_token_speaks_for() {
+    let h = TreeHarness::start().await;
+    let token = h.token("acme", "alice");
+    let (status, session) = h
+        .call(Some(&token), "GET", "/v1/session", "")
+        .await
+        .json_or_text();
+    assert_eq!(status, 200);
+    assert_eq!(
+        session,
+        json!({"schema": "shirudo.session/1", "tenant": "acme", "operator": "alice",
+               "audience": "shirudo-tree", "expires": START + 600})
+    );
+    // It takes no query string and no other method, and no token is
+    // no session.
+    let query = h.call(Some(&token), "GET", "/v1/session?tenant=acme", "");
+    assert_eq!(query.await.status, 400);
+    for method in ["PUT", "POST", "DELETE"] {
+        let answer = h.call(Some(&token), method, "/v1/session", "").await;
+        assert_eq!(answer.status, 405, "{method}");
+    }
+    let unauthorized = (401, "Bearer".to_string(), "unauthorized\n".to_string());
+    assert_eq!(
+        refusal(&h.call(None, "GET", "/v1/session", "").await),
+        unauthorized
+    );
+    // The answer is in the token: ClickHouse is not asked.
+    assert!(h.store.queries.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_without_a_good_token_is_refused() {
     let h = TreeHarness::start().await;
     let good = h.claims("acme", "alice");
@@ -382,6 +413,8 @@ async fn a_call_without_a_good_token_is_refused() {
         assert_eq!(refusal(&put), unauthorized, "{what}");
         let get = h.call(Some(token), "GET", "/v1/trees", "").await;
         assert_eq!(refusal(&get), unauthorized, "{what}");
+        let session = h.call(Some(token), "GET", "/v1/session", "").await;
+        assert_eq!(refusal(&session), unauthorized, "{what}");
     }
     // No token, and a header that is not a bearer token.
     assert_eq!(
@@ -937,6 +970,9 @@ async fn each_listener_serves_its_own_routes() {
         (&h.nodes, "POST", "/v1/enroll", 404),
         (&h.nodes, "GET", "/", 404),
         (&h.nodes, "POST", "/healthz", 405),
+        (&h.nodes, "GET", "/v1/session", 404),
+        (&h.operators, "GET", "/v1/session/", 404),
+        (&h.operators, "GET", "/v1/sessions", 404),
         (&h.operators, "POST", "/v1/trees", 405),
         (&h.operators, "POST", "/v1/trees/fleet-base", 405),
         (&h.operators, "PATCH", "/v1/groups/prod", 405),

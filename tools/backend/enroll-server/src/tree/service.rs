@@ -33,7 +33,8 @@ use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
 use crate::operator::{
-    Verb, after_name, authenticate, malformed, malformed_call, not_found, unavailable,
+    self, OperatorCall, Verb, after_name, authenticate, malformed, malformed_call, not_found,
+    unavailable,
 };
 use crate::server::{Reply, Route, Routes};
 use crate::tpm;
@@ -438,19 +439,24 @@ impl Routes for NodeApi {
 pub struct OperatorApi(pub Arc<Service>);
 
 impl Routes for OperatorApi {
-    type Call = Operation;
+    type Call = OperatorCall<Operation>;
 
     fn budget(&self) -> (u32, u32) {
         let limits = &self.0.policy.limits;
         (limits.per_ip_burst, limits.per_ip_per_minute)
     }
 
-    fn route(&self, head: &Parts) -> Route<Operation> {
-        operation(head)
+    fn route(&self, head: &Parts) -> Route<Self::Call> {
+        operator::route(head, operation)
     }
 
-    async fn call(&self, peer: IpAddr, call: Operation, body: Bytes) -> Reply {
-        self.0.operate(peer, call, &body).await
+    async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {
+        match call {
+            OperatorCall::Session(call) => {
+                operator::session(&self.0.verifier, (self.0.clock)(), peer, &call)
+            }
+            OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
+        }
     }
 }
 
