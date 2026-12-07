@@ -2,8 +2,8 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * Sole exec site in the core shirudo binary: dispatch to the
- * operator-only shirudo-build helper.
+ * Sole exec site in the core shirudo binary: dispatch to an
+ * operator-only helper, shirudo-build for one.
  */
 
 #include <errno.h>
@@ -36,22 +36,27 @@ static const struct help build_help = {
 		   "Run the selected helper with --help for the full option list.",
 };
 
+static const struct helper build_helper = {
+	.name	   = "shirudo-build",
+	.env	   = "SHIRUDO_BUILD",
+	.installed = LIBEXEC_DIR "/shirudo-build",
+};
+
 /*
- * SHIRUDO_BUILD (possibly empty, which the callers reject), the
+ * The helper's variable (possibly empty, which the callers reject), the
  * compiled-in libexec path, then a bare name for PATH lookup.
  */
-static const char *resolve_helper(bool *use_path)
+static const char *resolve_helper(const struct helper *h, bool *use_path)
 {
-	const char *override = getenv("SHIRUDO_BUILD");
-	const char *installed = LIBEXEC_DIR "/shirudo-build";
+	const char *override = getenv(h->env);
 
 	*use_path = false;
 	if (override)
 		return override;
-	if (access(installed, X_OK) == 0)
-		return installed;
+	if (access(h->installed, X_OK) == 0)
+		return h->installed;
 	*use_path = true;
-	return "shirudo-build";
+	return h->name;
 }
 
 static bool on_path(const char *name)
@@ -79,30 +84,28 @@ static bool on_path(const char *name)
 	return false;
 }
 
-bool build_available(void)
+bool helper_available(const struct helper *h)
 {
 	bool use_path;
-	const char *helper = resolve_helper(&use_path);
+	const char *helper = resolve_helper(h, &use_path);
 
 	if (!*helper)
 		return false;
 	return use_path ? on_path(helper) : access(helper, X_OK) == 0;
 }
 
-int build_exec(const char *label, const char **argv)
+int helper_exec(const struct helper *h, const char *label, const char **argv)
 {
 	bool use_path;
-	const char *path = resolve_helper(&use_path);
+	const char *path = resolve_helper(h, &use_path);
 
 	if (!*path) {
-		pr_err("'%s' cannot use empty SHIRUDO_BUILD", label);
+		pr_err("'%s' cannot use empty %s", label, h->env);
 		return 127;
 	}
 	if (!use_path && access(path, X_OK) != 0) {
-		pr_err("'%s' is an operator-only subcommand; "
-		       "shirudo-build helper '%s' is not executable. Set "
-		       "SHIRUDO_BUILD to a helper path or put shirudo-build on "
-		       "PATH.", label, path);
+		pr_err("'%s' is an operator-only subcommand; %s helper '%s' is not executable. Set %s to a helper path or put %s on PATH.",
+		       label, h->name, path, h->env, h->name);
 		return 127;
 	}
 	argv[0] = path;
@@ -114,8 +117,8 @@ int build_exec(const char *label, const char **argv)
 	return 127;
 }
 
-int build_forward(const char *label, const char *const words[], int argc,
-		  const char **argv)
+int helper_forward(const struct helper *h, const char *label,
+		   const char *const words[], int argc, const char **argv)
 {
 	const char **helper;
 	size_t n = 0, count, i;
@@ -133,9 +136,25 @@ int build_forward(const char *label, const char *const words[], int argc,
 		helper[1 + i] = words[i];
 	for (i = 0; i < (size_t)argc; i++)
 		helper[1 + n + i] = argv[i];
-	ret = build_exec(label, helper);
+	ret = helper_exec(h, label, helper);
 	xfree(helper, count * sizeof(*helper));
 	return ret;
+}
+
+bool build_available(void)
+{
+	return helper_available(&build_helper);
+}
+
+int build_exec(const char *label, const char **argv)
+{
+	return helper_exec(&build_helper, label, argv);
+}
+
+int build_forward(const char *label, const char *const words[], int argc,
+		  const char **argv)
+{
+	return helper_forward(&build_helper, label, words, argc, argv);
 }
 
 int cmd_build(int argc, const char **argv)
