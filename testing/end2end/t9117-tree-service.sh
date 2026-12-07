@@ -179,7 +179,7 @@ test_expect_success 'the service takes no operator call without a token of its i
 	openssl genpkey -algorithm ed25519 -out "$W/other.pem" 2>/dev/null &&
 	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
 	cat >"$W/trees-policy.json" <<-EOF &&
-	{"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000},
+	{"limits": {"per_ip_burst": 100000, "per_ip_per_minute": 100000},
 	 "assignment_ttl_s": 30,
 	 "tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
 	            "keys_file": "$W/keys.json", "max_lifetime_s": 3600,
@@ -193,7 +193,11 @@ test_expect_success 'the service takes no operator call without a token of its i
 	test "$(api forged GET /v1/trees)" = 401 &&
 	test "$(api foreign GET /v1/trees)" = 401 &&
 	test "$(api acme GET /v1/trees)" = 200 &&
-	grep -q "\"trees\":\[\]" "$W/reply"
+	grep -q "\"trees\":\[\]" "$W/reply" &&
+	for port in "$PORT" "$ADMIN"; do
+		test "$(service_call "$port" "" GET /healthz)" = 200 &&
+		grep -qx ok "$W/reply" || exit 1
+	done
 '
 
 test_expect_success 'a node the service knows nothing of syncs nothing' '
@@ -405,6 +409,70 @@ test_expect_success 'the groups of the list are deleted again' '
 	done &&
 	test "$(api acme GET /v1/groups)" = 200 &&
 	test "$(reply groups)" = "[]"
+'
+
+# 257 records beside fleet-b, which sorts before them.
+test_expect_success 'a list of 258 trees comes in two answers, and each tree is read and deleted' '
+	seq -f "list-%03g" 0 256 >"$W/names" &&
+	while read -r name; do
+		test "$(api acme PUT "/v1/trees/$name" \
+			"$(tree_record "oci://$REGISTRY/shirudo/$name")")" = 200 ||
+			exit 1
+	done <"$W/names" &&
+	test "$(list_pages trees /v1/trees api acme)" = "256 2 " &&
+	{ echo fleet-b; cat "$W/names"; } >"$W/expect" &&
+	list_keys "$W/list" tree_id >"$W/got" &&
+	cmp "$W/expect" "$W/got" &&
+	test "$(list_keys "$W/list" endpoint | sed -n 130p)" = \
+		"oci://$REGISTRY/shirudo/list-128" &&
+	test "$(list_pages trees /v1/trees api other)" = "1 " &&
+	test "$(list_keys "$W/list" tree_id)" = fleet-x &&
+	while read -r name; do
+		test "$(api acme GET "/v1/trees/$name")" = 200 &&
+		grep -qF "\"endpoint\":\"oci://$REGISTRY/shirudo/$name\"" "$W/reply" &&
+		test "$(api other GET "/v1/trees/$name")" = 404 &&
+		test "$(api acme DELETE "/v1/trees/$name")" = 200 &&
+		test "$(api acme GET "/v1/trees/$name")" = 404 || exit 1
+	done <"$W/names" &&
+	test "$(list_pages trees /v1/trees api acme)" = "1 " &&
+	test "$(list_keys "$W/list" tree_id)" = fleet-b
+'
+
+# 257 keys enrolled into acme by their rows alone, which no node holds.
+test_expect_success 'a list of 257 nodes comes in two answers, and each node is read and deleted' '
+	ch "INSERT INTO shirudo.enrollments (ak_name, node_id, source, tenant)
+		SELECT concat('\''000b'\'', leftPad(lower(hex(number)), 64, '\''0'\'')),
+			concat('\''list-'\'', toString(number)),
+			'\''end2end-list'\'', '\''acme'\'' FROM numbers(257)" &&
+	python3 -c "
+for i in range(257):
+    print(\"000b%064x\" % i)" >"$W/names" &&
+	test "$(api acme PUT /v1/groups/listed \
+		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 &&
+	while read -r name; do
+		test "$(api acme PUT "/v1/nodes/$name" \
+			"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"listed\"}")" = 200 ||
+			exit 1
+	done <"$W/names" &&
+	test "$(list_pages nodes /v1/nodes api acme)" = "256 1 " &&
+	list_keys "$W/list" ak_name >"$W/got" &&
+	cmp "$W/names" "$W/got" &&
+	test "$(list_keys "$W/list" group | sort -u)" = listed &&
+	test "$(list_pages nodes /v1/nodes api other)" = "0 " &&
+	test "$(api acme DELETE /v1/groups/listed)" = 409 &&
+	while read -r name; do
+		test "$(api acme GET "/v1/nodes/$name")" = 200 &&
+		grep -qF "\"ak_name\":\"$name\",\"group\":\"listed\"" "$W/reply" &&
+		test "$(api other GET "/v1/nodes/$name")" = 404 &&
+		test "$(api acme DELETE "/v1/nodes/$name")" = 200 &&
+		test "$(api acme GET "/v1/nodes/$name")" = 404 || exit 1
+	done <"$W/names" &&
+	test "$(list_pages nodes /v1/nodes api acme)" = "0 " &&
+	test "$(api acme DELETE /v1/groups/listed)" = 200 &&
+	ch "ALTER TABLE shirudo.enrollments DELETE
+		WHERE source = '\''end2end-list'\'' SETTINGS mutations_sync = 1" &&
+	test "$(ch "SELECT count() FROM shirudo.enrollments FINAL
+		WHERE tenant = '\''acme'\''")" = 1
 '
 
 # Both trees hold xfs-fix, and a merged tree takes a name from one source
