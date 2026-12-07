@@ -54,7 +54,7 @@ Before you begin
   ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
   C compiler, with which ``host.sh`` builds the enrollment service that
   ``t9116`` starts, the tree service that ``t9117`` starts and the
-  upatch service that ``t9118`` starts beside it;
+  upatch service that ``t9118`` and ``t9119`` start beside it;
   ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
   built in their place, with ``tree-server``, ``tree-server-token`` and
   ``upatch-server`` beside it, or ``END2END_TREE_SERVER=<binary>`` and
@@ -337,11 +337,11 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9118`` carry target numbers but run on the host:
+``t9109`` to ``t9119`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
 ``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115``,
-``t9116``, ``t9117`` and then ``t9118``, against other nodes (see
-:ref:`testing-two-nodes`), and node A's runner leaves them out.
+``t9116``, ``t9117``, ``t9118`` and then ``t9119``, against other nodes
+(see :ref:`testing-two-nodes`), and node A's runner leaves them out.
 
 Run the tests
 -------------
@@ -1089,8 +1089,9 @@ shows the run in order.
          node boots and t9115 runs on the host; a sixth boots and t9116
          runs on the host, the registry starts again empty, a seventh
          boots and t9117 runs on the host, the registry starts again
-         empty, an eighth boots and t9118 runs on the host, then
-         teardown.
+         empty, an eighth boots and t9118 runs on the host, the registry
+         starts again empty, a ninth boots and t9119 runs on the host,
+         then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1146,7 +1147,11 @@ shows the run in order.
 #. The registry starts again without a volume and an eighth fresh edge
    node boots alone; ``t9118`` runs on the host against it, with the
    upatch service and the tree service started on the host
-   (:ref:`testing-upatch-service`). Then the nodes and the containers
+   (:ref:`testing-upatch-service`).
+#. The registry starts again without a volume and a ninth fresh edge
+   node boots alone; ``t9119`` runs on the host against it, with the
+   same two services started on the host
+   (:ref:`testing-merged-tree`). Then the nodes and the containers
    stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
@@ -1162,7 +1167,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9118``, which
+keepalive backend's example tree and for ``t9109`` to ``t9119``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1207,12 +1212,12 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9118`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9119`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
 :ref:`testing-sandbox`, :ref:`testing-tls`, :ref:`testing-enroll`,
-:ref:`testing-tree-service` and :ref:`testing-upatch-service`.
-``host.sh`` writes
+:ref:`testing-tree-service`, :ref:`testing-upatch-service` and
+:ref:`testing-merged-tree`. ``host.sh`` writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -1285,7 +1290,8 @@ config image, as ``t9105`` configures node A:
        names the tree service ``t9117`` starts on the host,
        ``shirudo://10.0.2.2:15447``, with the authority of that
        service's certificate inside the image. The seventh fresh edge
-       node activates it in ``t9117`` and the eighth in ``t9118``.
+       node activates it in ``t9117``, the eighth in ``t9118`` and
+       the ninth in ``t9119``.
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1904,6 +1910,71 @@ It does not cover a publish that is killed or times out, a registry
 that is away, two tenants or a second change while one publishes, which
 the crate's tests run with a stand-in for ``shirudo``, or registry
 credentials.
+
+.. _testing-merged-tree:
+
+A node on a tree merged from two others
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9119`` has a node follow a merged tree and get what two other trees
+publish, as "Give a group the upatches of several trees" of
+:doc:`/operate/backend/upatch-server` describes. Like ``t9118`` it
+needs a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it a ninth fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9119.log``.
+
+The test starts the upatch service and the tree service as ``t9118``
+does, with the same policies and tokens, and the node activates
+``config-assign``. It loads the backend's schema again and sets
+``tenant_check`` to ``strict``, so that the backend files the node's
+records only under the tenant its key enrolled into. The test:
+
+#. puts ``xfs-fix`` and ``net-guard`` into the catalog with
+   ``tools/put-shields --service``;
+#. is refused the merged tree ``fleet-all`` while the service publishes
+   neither of the trees it names, status 404, creates ``fleet-base``
+   and ``fleet-net`` and then ``fleet-all`` with both in ``merge_from``:
+   the registry holds a first generation without operations and a
+   cursor at 0 for each source, and the tree service the tree's record;
+#. enrolls the node into ``acme``, binds a group to ``fleet-all`` and
+   the node to the group: the node joins at sequence number 0 and loads
+   nothing;
+#. adds ``xfs-fix`` to ``fleet-base``: ``fleet-all`` gets a second
+   generation with a copy that names ``fleet-base`` and its sequence
+   number, and the node's next sync loads the upatch;
+#. adds ``net-guard`` to ``fleet-net``: ``fleet-all`` holds both copies
+   and the node both upatches;
+#. is refused an add to and a delete from ``fleet-all`` itself, status
+   409;
+#. adds ``xfs-fix`` to ``fleet-net`` while ``fleet-base`` holds that
+   name: ``fleet-net`` publishes it, the merge fails and publishes
+   nothing, the service reports ``merge_failed`` and the node's sync
+   changes nothing;
+#. deletes ``xfs-fix`` from ``fleet-base``: the merge copies the delete
+   and then the add of ``fleet-net`` into one generation, and the node
+   unloads the upatch and loads it again;
+#. puts ``fleet-all`` again, which publishes nothing, and with another
+   list of sources, which is status 409;
+#. verifies the node's evidence on the host;
+#. loads the three trees for ``acme`` with ``tree-ingest``:
+   ``shirudo.merge_conformance`` has both sources at their heads with
+   two copies each and none that differs, and after a keepalive
+   ``node_status`` has the node at sequence number 4 with two upatches
+   loaded and ``8 merge: pass, 2 sources``;
+#. reads ``shirudo.upatch_changes``: each merge has its two rows, the
+   failed one among them, with the operator;
+#. is refused the forgetting of ``fleet-base`` while ``fleet-all``
+   merges it and of ``fleet-all`` while the group is on it, takes the
+   node and the group away and forgets the merged tree, then its
+   sources;
+#. checks that neither service logged a token and that one command of
+   the upatch service failed, the merge of the name two sources held.
+
+It does not cover a merged tree that lags or differs from a source,
+which the SQL test ``status-merge`` runs, a merge killed midway or a
+merged tree of another tenant's trees, which the crate's tests run, or
+a merged tree that is itself merged.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

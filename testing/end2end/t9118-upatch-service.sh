@@ -29,7 +29,7 @@
 # nothing, the group, and the records of both trees, which the registry
 # keeps.
 #
-# end2end/host.sh runs it on the host last, against a fresh edge node of
+# end2end/host.sh runs it on the host before t9119, against a fresh edge node of
 # its own and an empty registry.
 
 cd "$(dirname "$0")/.."
@@ -60,7 +60,7 @@ CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-clie
 export CLICKHOUSE_CLIENT
 
 [ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
-	test_skip_all "end2end/host.sh runs it last, with a keepalive backend"
+	test_skip_all "end2end/host.sh runs it before t9119, with a keepalive backend"
 BACKEND=$END2END_BACKEND
 KEYS=$END2END_KEYS
 [ -n "$TREES" ] && [ -x "$TREES" ] && [ -x "$TOKEN" ] ||

@@ -17,9 +17,11 @@
 # a fifth one for t9115, a sixth fresh edge node for t9116, which
 # enrolls it through the enrollment service of tools/backend, run on the
 # host, a seventh with an empty registry for t9117, which the tree service
-# of tools/backend, run on the host, assigns its tree, and a last one
-# with an empty registry for t9118, which follows the trees the upatch
-# service of tools/backend publishes there.
+# of tools/backend, run on the host, assigns its tree, an eighth with an
+# empty registry for t9118, which follows the trees the upatch service
+# of tools/backend publishes there, and a last one with an empty
+# registry for t9119, which follows a tree that service merges from two
+# others.
 
 set -eu
 
@@ -334,8 +336,8 @@ fi
 [ -x "$END2END_TREE_SERVER" ] &&
 	[ -x "${END2END_TREE_SERVER%/*}/tree-server-token" ] ||
 	die "no tree service with its tree-server-token: $END2END_TREE_SERVER"
-# t9118 runs the upatch service, a third program of that crate, beside
-# the tree service.
+# t9118 and t9119 run the upatch service, a third program of that
+# crate, beside the tree service.
 : "${END2END_UPATCH_SERVER:=${END2END_ENROLL_SERVER%/*}/upatch-server}"
 [ -x "$END2END_UPATCH_SERVER" ] ||
 	die "no upatch service: $END2END_UPATCH_SERVER"
@@ -477,6 +479,11 @@ node_clean edge
 
 lone_node -8 eighth
 host_test t9118-upatch-service
+node_down edge ""
+node_clean edge
+
+lone_node -9 ninth
+host_test t9119-merged-tree
 node_down edge ""
 node_clean edge
 

@@ -1239,7 +1239,7 @@ signed config image.
        nothing and keeping its tree
    * - ``t9118-upatch-service``
      - A upatch rolled through two trees the upatch service publishes,
-       run by ``host.sh`` last, on a node of its own: each service
+       run by ``host.sh`` before ``t9119``, on a node of its own: each service
        refuses the token of the other, a upatch built and pushed by
        hand goes into the catalog with a call of the API and a second
        with ``put-shields --service``, a tree is created without
@@ -1253,6 +1253,20 @@ signed config image.
        is the tree it was, and the setup is taken apart in order: the
        node out of its group, the group, then the records of both
        trees, which the registry keeps
+   * - ``t9119-merged-tree``
+     - A node on a tree the upatch service merges from two others, run
+       by ``host.sh`` last, on a node of its own, with ``tenant_check``
+       strict: a merged tree of trees the service does not publish is
+       refused, the node joins the merged tree at sequence number 0,
+       loads the upatch added to one source and then the one added to
+       the other, the merged tree takes no upatch itself, a name both
+       sources add fails the merge and publishes nothing until the
+       tree that holds it deletes it, after which the node unloads and
+       loads the upatch, the evidence verifies offline, the backend
+       ingests the three trees, finds the merged tree to conform and
+       passes check 8 for the node, holds each merge with its
+       operator, and a source is forgotten only after the tree that
+       merges it
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
