@@ -1,0 +1,1373 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+openapi: 3.1.0
+info:
+  title: shirudo upatch service
+  version: "1"
+  license:
+    name: BSD-2-Clause
+    identifier: BSD-2-Clause
+  description: |
+    The HTTP API of `upatch-server`, the upatch service of the example
+    backend (`tools/backend/enroll-server`). Operators put, read, list and
+    delete the upatches of their tenant's catalog, have the service publish
+    upatch trees, and add upatches of the catalog to a tree or delete them
+    from one. The service has one listener, for operators. No target calls
+    it.
+
+    Transport: HTTPS under TLS 1.3 with a hybrid ML-KEM key exchange
+    (X25519MLKEM768 or SecP256r1MLKEM768), HTTP/1.1. The service does not
+    read the `Content-Type` of a request.
+
+    Authentication: every `/v1/` call carries
+    `Authorization: Bearer <token>`, a JWT (see the `bearerAuth` scheme).
+    The tenant of a call is the token's `tenant` claim. No path and no body
+    names a tenant. A call reads and changes the records of that tenant
+    only, and a record of another tenant is answered as status 404, as a
+    record nobody has. A tenant the service's policy does not name gets
+    status 404 for every call but `GET /v1/session`.
+
+    Replies: a status 200 reply to a `/v1/` call is a JSON document
+    (`application/json`) whose `schema` member names its type. Every other
+    reply, and the reply of `/healthz`, is one line of text
+    (`text/plain; charset=utf-8`), never JSON. The line of a 409 names the
+    reason. The line of any other status says no more than the status
+    does.
+
+    The service checks a call in this order: path and method (404, 405),
+    the limit of the source address (429), the size of the body (413, 408,
+    400), the token (401), the tenant (404), the names, the query string
+    and the body (400), then the records and the registry (403, 404, 409,
+    429, 503).
+
+    Statuses that do not belong to one operation:
+
+    - 404 `not found`: the listener has no such path.
+    - 405 `method not allowed`: the path exists and does not take the
+      method. `/healthz` and `/v1/session` take `GET`, a collection takes
+      `GET`, a upatch and a publication take `PUT`, `GET` and `DELETE`, a
+      upatch in a publication takes `PUT` and `DELETE`.
+
+    A parser of the service refuses a member it does not know and a member
+    given twice, in a selector too. A path and a query string are read as
+    they are sent, without percent-decoding: no value they may hold needs
+    any, and an encoded `/` or `+` is not the character.
+
+    One change to a tree runs at a time in the whole service. A call that
+    would publish, or delete from the catalog, while another call
+    publishes is status 429 with `a publish is running`. It is not queued.
+servers:
+  - url: https://127.0.0.1:8446
+    description: The listener of `--listen`, for operators (example address).
+tags:
+  - name: session
+    description: Who a token speaks for.
+  - name: upatches
+    description: The tenant's catalog, one record for each version of a upatch.
+  - name: publications
+    description: The trees the service publishes for the tenant.
+  - name: publication upatches
+    description: The upatches a published tree holds.
+  - name: health
+    description: Whether the service runs.
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Say that the service runs
+      description: >-
+        Answered without a token and without counting against the limit of
+        the source address. Any other method is status 405.
+      security: []
+      responses:
+        "200":
+          description: The service runs.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: "ok\n"
+              example: "ok\n"
+  /v1/session:
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Say who the token speaks for
+      description: >-
+        Answers with what the token of the call says, once the service has
+        checked it as it checks the token of every call. The service reads
+        the token and no record, so a tenant the policy does not name gets
+        an answer too. The call takes no query string: one is status 400.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+              example:
+                schema: shirudo.session/1
+                tenant: acme
+                operator: alice@example.com
+                audience: shirudo-upatch
+                expires: 1796688000
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /v1/upatches:
+    get:
+      tags: [upatches]
+      operationId: listUpatches
+      summary: List the tenant's upatches
+      description: >-
+        Each version of each upatch is an entry. The entries are in the
+        byte order of `id` and, for one upatch, of `version`, so `1.10.0`
+        comes before `1.9.0`. The query string is `after=<id>/<version>`,
+        `limit=<n>`, or both joined by `&` in either order, each once.
+        Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          allowReserved: true
+          description: >-
+            `<id>/<version>`, the place the list goes on after, which need
+            not be an entry. Pass the `next` of a reply. The `/` is sent
+            as it is.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._+-]{0,126}$"
+          example: xfs-fix/1.0.0
+        - name: limit
+          in: query
+          description: >-
+            The most entries the answer holds: 1 to 9999 in decimal digits
+            without a leading zero. The answer never holds more than
+            `limits.list_upatches` of the policy (1 to 64, default 64). A
+            larger `limit` is not refused.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9999
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpatchList"
+              example:
+                schema: shirudo.upatch.records/1
+                upatches:
+                  - id: ssl-fix
+                    package: ssl-fix
+                    version: 2.0.0
+                    reference: oci://registry.example.com/acme/ssl-fix:2.0.0
+                    manifest_digest: sha256:0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
+                    fixes: []
+                    selector: {}
+                    description: ""
+                  - id: xfs-fix
+                    package: xfs-fix
+                    version: 1.0.0
+                    reference: oci://registry.example.com/acme/xfs-fix:1.0.0
+                    manifest_digest: sha256:65fc5d3d8fe2b0e1a8d3b1f0c1e5a7b9d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1
+                    fixes: [CVE-2026-63984]
+                    selector:
+                      architecture: [x86_64]
+                    description: Bounds the extent count
+                next: xfs-fix/1.0.0
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/UnknownTenant"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/upatches/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The upatch's name. One that is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/UpatchId"
+    put:
+      tags: [upatches]
+      operationId: putUpatch
+      summary: Store a version of a upatch
+      description: >-
+        Stores the record as a version of the upatch in the path. The
+        version is the tag of `reference`. A version the tenant has at the
+        same `reference` is replaced. A record that equals the one stored
+        changes nothing and is status 200 too. The service checks the form
+        of the record and that `reference` is on the service's registry
+        under the namespace the policy gives the tenant. It does not ask
+        the registry. The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 16384 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpatchRecordPut"
+            example:
+              schema: shirudo.upatch.record/1
+              reference: oci://registry.example.com/acme/xfs-fix:1.0.0
+              manifest_digest: sha256:65fc5d3d8fe2b0e1a8d3b1f0c1e5a7b9d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1
+              fixes: [CVE-2026-63984]
+              selector:
+                architecture: [x86_64]
+              description: Bounds the extent count
+      responses:
+        "200":
+          description: The upatch record as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpatchRecord"
+              example: &upatch_example
+                schema: shirudo.upatch.record/1
+                id: xfs-fix
+                package: xfs-fix
+                version: 1.0.0
+                reference: oci://registry.example.com/acme/xfs-fix:1.0.0
+                manifest_digest: sha256:65fc5d3d8fe2b0e1a8d3b1f0c1e5a7b9d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1
+                fixes: [CVE-2026-63984]
+                selector:
+                  architecture: [x86_64]
+                description: Bounds the extent count
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            The `reference` is on another registry than the service's, or
+            not under the namespace the policy gives the tenant. The body
+            is the line `outside the tenant's namespace`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "outside the tenant's namespace\n"
+        "404":
+          $ref: "#/components/responses/UnknownTenant"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: >-
+            The catalog has that version at another `reference`. The body
+            is the line `the version has another reference`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "the version has another reference\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [upatches]
+      operationId: getUpatch
+      summary: Read a version of a upatch
+      description: >-
+        Without `version`, the version put last. The query string is
+        `version=<version>` and nothing else. The call takes no body.
+      parameters:
+        - $ref: "#/components/parameters/Version"
+      responses:
+        "200":
+          description: The upatch record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpatchRecord"
+              example: *upatch_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [upatches]
+      operationId: deleteUpatch
+      summary: Delete a version of a upatch from the catalog
+      description: >-
+        Without `version`, the one version the upatch has. The query string
+        is `version=<version>` and nothing else. A version that a tree the
+        service publishes holds is refused. The call takes no body.
+      parameters:
+        - $ref: "#/components/parameters/Version"
+      responses:
+        "200":
+          description: The upatch record that was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpatchRecord"
+              example: *upatch_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: |
+            The body is one of these lines:
+
+            - `several versions`: the call has no `version` and the upatch
+              has more than one.
+            - `in a tree`: a tree the service publishes holds the version.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum:
+                  - "several versions\n"
+                  - "in a tree\n"
+              example: "several versions\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/publications:
+    get:
+      tags: [publications]
+      operationId: listPublications
+      summary: List the trees the service publishes for the tenant
+      description: >-
+        The tenant's tree records at the place the service publishes a tree
+        of that name at, in the byte order of `tree_id`. The query string
+        is `after=<tree-id>`, `limit=<n>`, or both joined by `&` in either
+        order, each once. Anything else in it is status 400. A reply may
+        hold fewer entries than `limit` and still have a `next`.
+      parameters:
+        - name: after
+          in: query
+          description: >-
+            The tree ID the list goes on after, which need not be a
+            record. Pass the `next` of a reply.
+          schema:
+            $ref: "#/components/schemas/TreeId"
+        - name: limit
+          in: query
+          description: >-
+            The most tree records the call reads: 1 to 9999 in decimal
+            digits without a leading zero. The call never reads more than
+            `limits.list_publications` of the policy (1 to 256, default
+            256). A larger `limit` is not refused.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9999
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicationList"
+              example:
+                schema: shirudo.upatch.publications/1
+                publications:
+                  - tree_id: qa-enforce
+                    endpoint: oci://registry.example.com/acme/trees/qa-enforce
+                    reference: stable
+                next: qa-enforce
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/UnknownTenant"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/publications/{tree_id}:
+    parameters:
+      - $ref: "#/components/parameters/PublicationId"
+    put:
+      tags: [publications]
+      operationId: putPublication
+      summary: Publish a tree, or run the merge of a merged tree again
+      description: |
+        Publishes the first generation of the tree, without operations, at
+        `oci://<registry>/<namespace>/trees/<tree-id>` under the tag
+        `stable`, and stores that place as the tenant's tree record of
+        that name with the tree service. Where the service already
+        published the tree with the same `accepts` and `merge_from`, or
+        finds an empty first generation of the tree with those lists at
+        that place, it publishes nothing and stores the record where it is
+        missing.
+
+        With `merge_from` the tree is a merged tree. Each source is a tree
+        the service publishes for the caller's tenant: a name the tenant
+        has no such tree of is status 404 and nothing is published. The
+        call then copies into the tree what its sources hold, and does so
+        again on every later `PUT` of the tree with the same sources.
+
+        The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicationRequest"
+            example:
+              schema: shirudo.upatch.publication/1
+              accepts: [qa-observe]
+      responses:
+        "200":
+          description: The publication.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Publication"
+              example:
+                schema: shirudo.upatch.publication/1
+                tree_id: qa-enforce
+                endpoint: oci://registry.example.com/acme/trees/qa-enforce
+                reference: stable
+                accepts: [qa-observe]
+                generation: 1
+                head_seq: 0
+                manifest_digest: sha256:4141414141414141414141414141414141414141414141414141414141414141
+                upatches: []
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            The policy does not name the token's tenant, or `merge_from`
+            names a tree the service does not publish for the tenant,
+            whether another tenant has such a tree or nobody has. The body
+            is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: |
+            The body is one of these lines:
+
+            - `a tree record of that name is elsewhere`: the tenant's tree
+              record of that name has another endpoint or another
+              reference.
+            - `the publication accepts other trees`: the service published
+              the tree with another `accepts`.
+            - `the publication merges other trees`: the service published
+              the tree with another `merge_from`, or with none.
+            - `the repository holds another publication`: the tree's place
+              holds a publication of another tree, with operations, with
+              another `accepts` or with other sources.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum:
+                  - "a tree record of that name is elsewhere\n"
+                  - "the publication accepts other trees\n"
+                  - "the publication merges other trees\n"
+                  - "the repository holds another publication\n"
+              example: "the publication accepts other trees\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [publications]
+      operationId: getPublication
+      summary: Read what the service published of a tree
+      description: >-
+        The answer is from the service's own records, not read from the
+        registry for the call. The tree is one whose record is at the place
+        the service publishes a tree of that name at: any other name is
+        status 404. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The publication.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Publication"
+              example:
+                schema: shirudo.upatch.publication/1
+                tree_id: qa-enforce
+                endpoint: oci://registry.example.com/acme/trees/qa-enforce
+                reference: stable
+                accepts: [qa-observe]
+                generation: 3
+                head_seq: 2
+                manifest_digest: sha256:4343434343434343434343434343434343434343434343434343434343434343
+                upatches:
+                  - id: xfs-fix
+                    version: 1.0.0
+                    reference: oci://registry.example.com/acme/xfs-fix:1.0.0
+                    seq: 2
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [publications]
+      operationId: deletePublication
+      summary: Remove the tree record of a published tree
+      description: >-
+        Removes the tenant's tree record of that name from the tree
+        service. What the registry holds stays, and so does what the
+        service knows of the tree. The call takes no query string and no
+        body.
+      responses:
+        "200":
+          description: >-
+            The publication whose record was removed, with where it is and
+            no more.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicationPlace"
+              example:
+                schema: shirudo.upatch.publication/1
+                tree_id: qa-enforce
+                endpoint: oci://registry.example.com/acme/trees/qa-enforce
+                reference: stable
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: |
+            The body is one of these lines:
+
+            - `a merged tree takes its operations from it`: a merged tree
+              the service publishes names the tree in `merge_from`.
+            - `in use`: a group of the tenant is bound to the tree.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum:
+                  - "a merged tree takes its operations from it\n"
+                  - "in use\n"
+              example: "in use\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/publications/{tree_id}/upatches/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PublicationId"
+      - name: id
+        in: path
+        required: true
+        description: The upatch's name. One that is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/UpatchId"
+    put:
+      tags: [publication upatches]
+      operationId: addPublicationUpatch
+      summary: Add a upatch of the catalog to a tree
+      description: >-
+        Publishes the tree's next generation with one `add` operation, made
+        from the package the catalog names for that version of the upatch,
+        once the tree's reference is found to hold the publication the
+        service made last. A `PUT` of the version the tree holds publishes
+        nothing and answers with the change that added it. After the
+        change the service runs the merge of every tree of the tenant that
+        names this tree in `merge_from`. The reply is the change's own,
+        whatever became of those merges. The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppendRequest"
+            example:
+              schema: shirudo.upatch.append/1
+              version: 1.0.0
+      responses:
+        "200":
+          description: The change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Change"
+              example:
+                schema: shirudo.upatch.change/1
+                tree_id: qa-enforce
+                upatch: xfs-fix
+                version: 1.0.0
+                op: add
+                seq: 2
+                generation: 3
+                manifest_digest: sha256:4343434343434343434343434343434343434343434343434343434343434343
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            The policy does not name the token's tenant, the tenant has no
+            publication of that name, or its catalog has no such upatch or
+            version. The body is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: |
+            The body is one of these lines:
+
+            - `the service did not publish the tree`: the tree's record is
+              at the service's place and the service has no record of
+              publishing it.
+            - `a merged tree takes its upatches from the trees it merges`:
+              the tree is a merged tree.
+            - `in the tree at another version`: the tree holds another
+              version of the upatch, or the same version from another
+              package.
+            - `the tree holds as many upatches as it may`: the tree holds
+              256.
+            - `not published`: `shirudo bpm tree append` refused, and the
+              registry holds the publication the tree had.
+            - `the tree was changed outside the service`: the tree's
+              reference holds another publication than the one the service
+              made last, read before the change, or after it neither that
+              one nor one that extends it by the change.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum:
+                  - "the service did not publish the tree\n"
+                  - "a merged tree takes its upatches from the trees it merges\n"
+                  - "in the tree at another version\n"
+                  - "the tree holds as many upatches as it may\n"
+                  - "not published\n"
+                  - "the tree was changed outside the service\n"
+              example: "in the tree at another version\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [publication upatches]
+      operationId: deletePublicationUpatch
+      summary: Delete a upatch from a tree
+      description: >-
+        Publishes the tree's next generation with one `delete` operation,
+        made from the package the upatch was added from, whatever the
+        catalog says of the upatch by now. The call takes no query string
+        and no body.
+      responses:
+        "200":
+          description: The change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Change"
+              example:
+                schema: shirudo.upatch.change/1
+                tree_id: qa-observe
+                upatch: xfs-fix
+                version: 1.0.0
+                op: delete
+                seq: 2
+                generation: 3
+                manifest_digest: sha256:d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8d8
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            The policy does not name the token's tenant, the tenant has no
+            publication of that name, or the tree holds no such upatch.
+            The body is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: |
+            The body is one of these lines:
+
+            - `the service did not publish the tree`: the tree's record is
+              at the service's place and the service has no record of
+              publishing it.
+            - `a merged tree takes its upatches from the trees it merges`:
+              the tree is a merged tree.
+            - `not published`: `shirudo bpm tree append` refused, and the
+              registry holds the publication the tree had.
+            - `the tree was changed outside the service`: the tree's
+              reference holds another publication than the one the service
+              made last, read before the change, or after it neither that
+              one nor one that extends it by the change.
+          content:
+            text/plain:
+              schema:
+                type: string
+                enum:
+                  - "the service did not publish the tree\n"
+                  - "a merged tree takes its upatches from the trees it merges\n"
+                  - "not published\n"
+                  - "the tree was changed outside the service\n"
+              example: "not published\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        A JWT in the compact serialization of JWS, at most 4096 bytes,
+        that an issuer outside the service signed, in the form the tree
+        service takes. The call gives it once, as
+        `Authorization: Bearer <token>`.
+
+        Header: `alg` is `EdDSA` (Ed25519) or `ES256` (ECDSA with P-256
+        and SHA-256) and is the algorithm of the key `kid` names in the
+        service's key file. `kid` is required. `typ` is optional. A
+        `crit` member is refused.
+
+        Claims: `iss` is the `tokens.issuer` of the upatch service's
+        policy. `aud` is a string or an array of strings that holds its
+        `tokens.audience`. `iat` and `exp` are integers of seconds since
+        the epoch, with `exp` at most `tokens.max_lifetime_s` after `iat`.
+        `nbf` is optional. `sub` is the operator's name, 1 to 128 bytes
+        without a control character. `tenant` is the tenant's name, 1 to
+        63 bytes, and decides whose records the call reads and changes.
+        The service compares its clock with `iat`, `exp` and `nbf` with
+        `tokens.leeway_s` seconds to spare.
+
+        A call without a token, or with one the service does not take,
+        is status 401 with `WWW-Authenticate: Bearer`. The reply does
+        not say what was wrong.
+  parameters:
+    PublicationId:
+      name: tree_id
+      in: path
+      required: true
+      description: >-
+        The name of a tree the service publishes, which is the tree's ID
+        and the last component of its repository. One that is not in its
+        form is status 400.
+      schema:
+        $ref: "#/components/schemas/PublicationId"
+    Version:
+      name: version
+      in: query
+      allowReserved: true
+      description: >-
+        The version of the upatch. A `+` in it is sent as it is. No other
+        query parameter may accompany it.
+      schema:
+        $ref: "#/components/schemas/Version"
+      example: 1.0.0
+  responses:
+    Malformed:
+      description: >-
+        The body is not the message the call takes, a name in the path is
+        not in its form, the query string is not one the call takes, or
+        the `Content-Length` is not a number. The body is the line
+        `malformed request`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "malformed request\n"
+    Unauthorized:
+      description: >-
+        The call has no token, or one the service does not accept. The
+        body is the line `unauthorized`.
+      headers:
+        WWW-Authenticate:
+          description: The scheme the service asks for.
+          schema:
+            type: string
+            const: Bearer
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "unauthorized\n"
+    UnknownTenant:
+      description: >-
+        The policy does not name the token's tenant. The body is the line
+        `not found`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "not found\n"
+    NotFound:
+      description: >-
+        The policy does not name the token's tenant, or the tenant has no
+        such record. A record of another tenant is answered the same way.
+        The body is the line `not found`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "not found\n"
+    MethodNotAllowed:
+      description: >-
+        The path does not take the method. No operation of this document
+        answers it: it is the reply to a method a path does not list. The
+        body is the line `method not allowed`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "method not allowed\n"
+    BodyTooSlow:
+      description: >-
+        The body did not arrive within 30 seconds. The body of the reply
+        is the line `body too slow`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too slow\n"
+    BodyTooLarge:
+      description: >-
+        The body is larger than the call's limit. A `GET` or a `DELETE`
+        takes no body, so any body is too large. The body of the reply is
+        the line `body too large`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too large\n"
+    TooManyRequests:
+      description: >-
+        The source address is over its limit (`limits.per_ip_burst`,
+        `limits.per_ip_per_minute`). The body is the line
+        `too many requests`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many requests\n"
+    TooManyOrPublishing:
+      description: |
+        The body is one of these lines:
+
+        - `too many requests`: the source address is over its limit
+          (`limits.per_ip_burst`, `limits.per_ip_per_minute`).
+        - `a publish is running`: another call publishes, or the service
+          runs as many commands as it may. The call was not queued.
+      content:
+        text/plain:
+          schema:
+            type: string
+            enum:
+              - "too many requests\n"
+              - "a publish is running\n"
+          example: "a publish is running\n"
+    Unavailable:
+      description: >-
+        The service could not ask ClickHouse, ClickHouse holds a row the
+        service did not write, or the registry could not be asked what a
+        tree's reference holds, before a change or after one. The body is
+        the line `try again later`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "try again later\n"
+  schemas:
+    UpatchId:
+      type: string
+      description: >-
+        A upatch name: letters, digits, `.`, `_` and `-`, not starting
+        with `.`, at most 255 bytes with each `.` counted twice.
+      minLength: 1
+      maxLength: 255
+      pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+    PackageName:
+      type: string
+      description: >-
+        A package name: a letter or a digit, then letters, digits, `.`,
+        `_` and `-`, 1 to 127 bytes.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$"
+    TreeId:
+      type: string
+      description: >-
+        A tree ID: a package name, 1 to 127 bytes.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$"
+    PublicationId:
+      type: string
+      description: >-
+        1 to 63 bytes of lowercase letters and digits, with single `.`,
+        `_` or `-` between them.
+      minLength: 1
+      maxLength: 63
+      pattern: "^[a-z0-9]+([._-][a-z0-9]+)*$"
+    Version:
+      type: string
+      description: >-
+        A letter or a digit, then letters, digits, `.`, `_`, `+` and `-`,
+        without `..`, 1 to 127 bytes.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,126}$"
+    PackageReference:
+      type: string
+      description: >-
+        `oci://<registry>/<repository>:<version>`. The registry is a host
+        name or an IPv4 address, with a port when it has one. The
+        repository is one or more components, each a letter or a digit
+        and then letters, digits, `.`, `_` and `-` without `..`, joined by
+        `/`. What comes before `:<version>` is at most 511 bytes.
+      pattern: "^oci://[^/]+/.+:[^:/]+$"
+    Digest:
+      type: string
+      description: "`sha256:` and 64 lowercase hex digits."
+      pattern: "^sha256:[0-9a-f]{64}$"
+    Advisory:
+      type: string
+      description: 1 to 255 bytes of letters, digits, `.`, `_`, `:` and `-`.
+      pattern: "^[A-Za-z0-9._:-]{1,255}$"
+    Selector:
+      type: object
+      description: >-
+        A JSON object, at most 1024 bytes once written without white
+        space. The service keeps it with the keys of every object in byte
+        order and does not evaluate it. No object in it gives a key
+        twice.
+      additionalProperties: true
+    Session:
+      type: object
+      required: [schema, tenant, operator, audience, expires]
+      properties:
+        schema:
+          const: shirudo.session/1
+        tenant:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9._-]{0,62}$"
+          description: The token's `tenant`, whose records its calls read and change.
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The token's `sub`, the name the service records with every change.
+        audience:
+          type: string
+          description: The policy's `tokens.audience`, which says which service answered.
+        expires:
+          type: integer
+          minimum: 0
+          description: >-
+            The token's `exp`, seconds since the epoch. The service takes
+            the token for `tokens.leeway_s` longer.
+    UpatchRecordPut:
+      type: object
+      description: The body of `PUT /v1/upatches/{id}`.
+      additionalProperties: false
+      required: [schema, reference, manifest_digest]
+      properties:
+        schema:
+          const: shirudo.upatch.record/1
+        id:
+          $ref: "#/components/schemas/UpatchId"
+          description: Optional. When the body has it, it is the `id` in the path.
+        package:
+          $ref: "#/components/schemas/PackageName"
+          description: >-
+            Optional. When the body has it, it is the last component of the
+            reference's repository.
+        version:
+          $ref: "#/components/schemas/Version"
+          description: Optional. When the body has it, it is the tag of the reference.
+        reference:
+          $ref: "#/components/schemas/PackageReference"
+          description: >-
+            Where the package is published, on the service's registry under
+            the tenant's namespace.
+        manifest_digest:
+          $ref: "#/components/schemas/Digest"
+          description: The digest of the package's manifest.
+        fixes:
+          type: array
+          description: The advisories the upatch fixes, each once. Default none.
+          maxItems: 16
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Advisory"
+        selector:
+          $ref: "#/components/schemas/Selector"
+          description: "Default `{}`."
+        description:
+          type: string
+          maxLength: 1024
+          description: >-
+            At most 1024 bytes of text without a control character. Default
+            empty.
+    UpatchRecord:
+      type: object
+      description: A reply has every member, in this order.
+      required:
+        - schema
+        - id
+        - package
+        - version
+        - reference
+        - manifest_digest
+        - fixes
+        - selector
+        - description
+      properties:
+        schema:
+          const: shirudo.upatch.record/1
+        id:
+          $ref: "#/components/schemas/UpatchId"
+          description: The upatch, the `id` of the package's `[upatches.tree]` entry.
+        package:
+          $ref: "#/components/schemas/PackageName"
+          description: The package, the last component of the reference's repository.
+        version:
+          $ref: "#/components/schemas/Version"
+          description: The package's version, the tag of the reference.
+        reference:
+          $ref: "#/components/schemas/PackageReference"
+        manifest_digest:
+          $ref: "#/components/schemas/Digest"
+        fixes:
+          type: array
+          description: The advisories the upatch fixes, in byte order.
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/Advisory"
+        selector:
+          $ref: "#/components/schemas/Selector"
+        description:
+          type: string
+          maxLength: 1024
+    UpatchEntry:
+      type: object
+      description: A upatch record without `schema`, as a list holds it.
+      required:
+        - id
+        - package
+        - version
+        - reference
+        - manifest_digest
+        - fixes
+        - selector
+        - description
+      properties:
+        id:
+          $ref: "#/components/schemas/UpatchId"
+        package:
+          $ref: "#/components/schemas/PackageName"
+        version:
+          $ref: "#/components/schemas/Version"
+        reference:
+          $ref: "#/components/schemas/PackageReference"
+        manifest_digest:
+          $ref: "#/components/schemas/Digest"
+        fixes:
+          type: array
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/Advisory"
+        selector:
+          $ref: "#/components/schemas/Selector"
+        description:
+          type: string
+          maxLength: 1024
+    UpatchList:
+      type: object
+      required: [schema, upatches]
+      properties:
+        schema:
+          const: shirudo.upatch.records/1
+        upatches:
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/UpatchEntry"
+        next:
+          type: string
+          description: >-
+            Only when the tenant has more entries than the reply holds: the
+            `<id>/<version>` of the last one, to pass as `after`.
+    PublicationRequest:
+      type: object
+      description: The body of `PUT /v1/publications/{tree_id}`.
+      additionalProperties: false
+      required: [schema]
+      properties:
+        schema:
+          const: shirudo.upatch.publication/1
+        tree_id:
+          $ref: "#/components/schemas/PublicationId"
+          description: Optional. When the body has it, it is the name in the path.
+        accepts:
+          type: array
+          description: >-
+            The IDs of the trees whose nodes may leave them for this one,
+            each once and none of them the tree itself. Default none.
+          maxItems: 16
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/TreeId"
+        merge_from:
+          type: array
+          description: >-
+            The names of the trees this one takes its operations from, each
+            once and none of them the tree itself, which makes it a merged
+            tree. Each is a tree the service publishes for the caller's
+            tenant. Default: the tree merges none. An empty array is
+            refused.
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/PublicationId"
+    HeldUpatch:
+      type: object
+      description: A upatch a tree holds.
+      required: [id, version, reference, seq]
+      properties:
+        id:
+          $ref: "#/components/schemas/UpatchId"
+        version:
+          $ref: "#/components/schemas/Version"
+        reference:
+          $ref: "#/components/schemas/PackageReference"
+          description: The package the upatch was added from.
+        seq:
+          type: integer
+          minimum: 0
+          description: The sequence number of the operation that added it.
+    PublicationPlace:
+      type: object
+      description: >-
+        Where a tree is published and no more, as the reply to a `DELETE`
+        gives it.
+      required: [schema, tree_id, endpoint, reference]
+      properties:
+        schema:
+          const: shirudo.upatch.publication/1
+        tree_id:
+          $ref: "#/components/schemas/PublicationId"
+        endpoint:
+          type: string
+          description: "`oci://<registry>/<namespace>/trees/<tree-id>`."
+        reference:
+          type: string
+          const: stable
+    PublicationEntry:
+      type: object
+      description: A publication with its first three members and no `schema`, as a list holds it.
+      required: [tree_id, endpoint, reference]
+      properties:
+        tree_id:
+          $ref: "#/components/schemas/PublicationId"
+        endpoint:
+          type: string
+          description: "`oci://<registry>/<namespace>/trees/<tree-id>`."
+        reference:
+          type: string
+          const: stable
+    Publication:
+      type: object
+      description: >-
+        Every member after `reference` is the service's own record of what
+        it published. A reply lacks them all for a tree whose record is at
+        the service's place and which the service did not publish.
+      required: [schema, tree_id, endpoint, reference]
+      properties:
+        schema:
+          const: shirudo.upatch.publication/1
+        tree_id:
+          $ref: "#/components/schemas/PublicationId"
+        endpoint:
+          type: string
+          description: >-
+            Where the tree is published, as the tenant's tree record has
+            it: `oci://<registry>/<namespace>/trees/<tree-id>`.
+        reference:
+          type: string
+          const: stable
+        accepts:
+          type: array
+          description: The trees the tree accepts nodes from, in byte order.
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/TreeId"
+        merge_from:
+          type: array
+          description: >-
+            Only for a merged tree: its sources, in byte order, which is
+            the order a merge copies them in.
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/PublicationId"
+        merge_failed:
+          type: boolean
+          const: true
+          description: >-
+            Only when the merge the service ran last for the tree published
+            nothing.
+        generation:
+          type: integer
+          minimum: 1
+          description: The generation of the publication the service made last.
+        head_seq:
+          type: integer
+          minimum: 0
+          description: The newest sequence number of that publication.
+        manifest_digest:
+          $ref: "#/components/schemas/Digest"
+          description: The manifest digest of that publication.
+        upatches:
+          type: array
+          description: >-
+            The upatches the tree holds, in the byte order of `id`. A
+            merged tree has no such member.
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/HeldUpatch"
+    PublicationList:
+      type: object
+      required: [schema, publications]
+      properties:
+        schema:
+          const: shirudo.upatch.publications/1
+        publications:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/PublicationEntry"
+        next:
+          $ref: "#/components/schemas/TreeId"
+          description: >-
+            Only when the tenant has more tree records than the call read:
+            the tree ID to pass as `after` for the rest.
+    AppendRequest:
+      type: object
+      description: The body of `PUT /v1/publications/{tree_id}/upatches/{id}`.
+      additionalProperties: false
+      required: [schema]
+      properties:
+        schema:
+          const: shirudo.upatch.append/1
+        version:
+          $ref: "#/components/schemas/Version"
+          description: >-
+            The version of the upatch in the tenant's catalog to add.
+            Default: the version put last.
+    Change:
+      type: object
+      description: >-
+        The operation that added or deleted a upatch and the publication
+        that holds it as its newest.
+      required:
+        - schema
+        - tree_id
+        - upatch
+        - version
+        - op
+        - seq
+        - generation
+        - manifest_digest
+      properties:
+        schema:
+          const: shirudo.upatch.change/1
+        tree_id:
+          $ref: "#/components/schemas/PublicationId"
+        upatch:
+          $ref: "#/components/schemas/UpatchId"
+        version:
+          $ref: "#/components/schemas/Version"
+        op:
+          type: string
+          enum: [add, delete]
+        seq:
+          type: integer
+          minimum: 0
+          description: The sequence number of the operation in the tree.
+        generation:
+          type: integer
+          minimum: 1
+        manifest_digest:
+          $ref: "#/components/schemas/Digest"

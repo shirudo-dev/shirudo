@@ -1,0 +1,1063 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+openapi: 3.1.0
+info:
+  title: shirudo tree service
+  version: "1"
+  license:
+    name: BSD-2-Clause
+    identifier: BSD-2-Clause
+  description: |
+    The HTTP API of `tree-server`, the tree service of the example backend
+    (`tools/backend/enroll-server`). A target asks it which upatch tree it
+    follows. Operators store where trees are published, bind deployment
+    groups to trees and nodes to groups.
+
+    The service has two listeners that present the same certificate. The
+    listener of `--listen` serves the node API, `POST /v1/tree`. The
+    listener of `--admin-listen` serves the operator API. A path of one
+    listener is status 404 on the other. `GET /healthz` is on both.
+
+    Transport: HTTPS under TLS 1.3 with a hybrid ML-KEM key exchange
+    (X25519MLKEM768 or SecP256r1MLKEM768), HTTP/1.1. The service does not
+    read the `Content-Type` of a request.
+
+    Authentication of the operator API: every call carries
+    `Authorization: Bearer <token>`, a JWT (see the `bearerAuth` scheme).
+    The tenant of a call is the token's `tenant` claim. No path and no body
+    names a tenant. A call reads and changes the records of that tenant
+    only, and a record of another tenant is answered as status 404, as a
+    record nobody has.
+
+    Authentication of the node API: no operator token. The query carries
+    the tenant token of the target in its body, see `POST /v1/tree`.
+
+    Replies: a status 200 reply to a `/v1/` call is a JSON document
+    (`application/json`) whose `schema` member names its type. Every other
+    reply, and the reply of `/healthz`, is one line of text
+    (`text/plain; charset=utf-8`), never JSON. The line says no more than
+    the status does.
+
+    The service checks a call in this order: path and method (404, 405),
+    the limit of the source address (429), the size of the body (413, 408,
+    400), the token (401), the names, the query string and the body (400),
+    then the records (404, 409, 503).
+
+    Statuses that do not belong to one operation:
+
+    - 404 `not found`: the listener has no such path.
+    - 405 `method not allowed`: the path exists and does not take the
+      method. `/healthz` takes `GET`, `/v1/tree` takes `POST`,
+      `/v1/session` takes `GET`, a collection takes `GET`, a record takes
+      `PUT`, `GET` and `DELETE`.
+
+    A parser of the service refuses a member it does not know and a member
+    given twice. A path is read as it is sent, without percent-decoding.
+servers:
+  - url: https://10.0.0.5:8444
+    description: The listener of `--listen`, for nodes (example address).
+  - url: https://127.0.0.1:8445
+    description: The listener of `--admin-listen`, for operators (example address).
+tags:
+  - name: node
+    description: >-
+      What a target calls at `shirudo bpm tree sync`, on the listener of
+      `--listen`. No operator token.
+  - name: session
+    description: Who a token speaks for.
+  - name: trees
+    description: Where the tenant's trees are published.
+  - name: groups
+    description: The tenant's deployment groups and the tree each follows.
+  - name: nodes
+    description: The tenant's nodes, by attestation key name, and the group of each.
+  - name: health
+    description: Whether the service runs.
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Say that the service runs
+      description: >-
+        Served on both listeners, without a token and without counting
+        against the limit of the source address. Any other method is
+        status 405.
+      security: []
+      responses:
+        "200":
+          description: The service runs.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: "ok\n"
+              example: "ok\n"
+  /v1/tree:
+    servers:
+      - url: https://10.0.0.5:8444
+        description: The listener of `--listen`, for nodes (example address).
+    post:
+      tags: [node]
+      operationId: queryTree
+      summary: Ask which tree a node follows
+      description: |
+        The call a target makes at tree sync. It is on the listener of
+        `--listen` only.
+
+        A node does not authenticate with the operator JWT, and the
+        service reads no `Authorization` header here. The body carries
+        `tenant_token`, the token of the target's tenant. The service
+        answers with the key's assignment only when the SHA-256 of that
+        token is one `shirudo.tenant_tokens` gives the tenant the key
+        enrolled into and the key is bound in that tenant. For any other
+        token the answer is `unassigned`, as for a key bound nowhere or
+        one the service has never heard of. The token is no proof of the
+        key.
+
+        The service reuses an answer for `assignment_ttl_s` of its policy
+        (default 30 seconds). While ClickHouse is away it answers with
+        what it last told the same key and token, when it still holds
+        that, and with status 503 otherwise.
+      security: []
+      requestBody:
+        required: true
+        description: At most 1024 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Query"
+            example:
+              schema: shirudo.tree.query/1
+              ak_name: 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              tenant_token: YWNtZS10ZW5hbnQtdG9rZW4tMDE
+      responses:
+        "200":
+          description: The assignment of the key, at most 4096 bytes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assignment"
+              examples:
+                assigned:
+                  value:
+                    schema: shirudo.tree.assignment/1
+                    status: assigned
+                    tree_id: fleet-base
+                    endpoint: oci://registry.example.com/shirudo/fleet-base
+                    reference: stable
+                unassigned:
+                  value:
+                    schema: shirudo.tree.assignment/1
+                    status: unassigned
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/session:
+    servers: &admin
+      - url: https://127.0.0.1:8445
+        description: The listener of `--admin-listen`, for operators (example address).
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Say who the token speaks for
+      description: >-
+        Answers with what the token of the call says, once the service has
+        checked it as it checks the token of every call. The service reads
+        no record for the answer, so a tenant without any gets one too.
+        The call takes no query string: one is status 400.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+              example:
+                schema: shirudo.session/1
+                tenant: acme
+                operator: alice@example.com
+                audience: shirudo-tree
+                expires: 1796688000
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /v1/trees:
+    servers: *admin
+    get:
+      tags: [trees]
+      operationId: listTrees
+      summary: List the tenant's trees
+      description: >-
+        The tenant's trees in the byte order of `tree_id`. The query string
+        is `after=<tree-id>`, `limit=<n>`, or both joined by `&` in either
+        order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The `tree_id` the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/TreeId"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TreeList"
+              example:
+                schema: shirudo.tree.records/1
+                trees:
+                  - tree_id: fleet-base
+                    endpoint: oci://registry.example.com/shirudo/fleet-base
+                    reference: stable
+                next: fleet-base
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/trees/{tree_id}:
+    servers: *admin
+    parameters:
+      - name: tree_id
+        in: path
+        required: true
+        description: The tree's name. One that is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/TreeId"
+    put:
+      tags: [trees]
+      operationId: putTree
+      summary: Store where a tree is published
+      description: >-
+        Stores the record under the name in the path, in place of one the
+        tenant has under that name. A record that equals the one stored
+        changes nothing and is status 200 too. The call takes no query
+        string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TreeRecordPut"
+            example:
+              schema: shirudo.tree.record/1
+              endpoint: oci://registry.example.com/shirudo/fleet-base
+              reference: stable
+      responses:
+        "200":
+          description: The tree record as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TreeRecord"
+              example: &tree_example
+                schema: shirudo.tree.record/1
+                tree_id: fleet-base
+                endpoint: oci://registry.example.com/shirudo/fleet-base
+                reference: stable
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [trees]
+      operationId: getTree
+      summary: Read a tree record
+      description: The call takes no query string and no body.
+      responses:
+        "200":
+          description: The tree record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TreeRecord"
+              example: *tree_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [trees]
+      operationId: deleteTree
+      summary: Delete a tree record
+      description: >-
+        Refused with status 409 while a group of the tenant names the
+        tree. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The tree record that was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TreeRecord"
+              example: *tree_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          $ref: "#/components/responses/InUse"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/groups:
+    servers: *admin
+    get:
+      tags: [groups]
+      operationId: listGroups
+      summary: List the tenant's groups
+      description: >-
+        The tenant's groups in the byte order of `group`. The query string
+        is `after=<group>`, `limit=<n>`, or both joined by `&` in either
+        order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The group name the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/GroupName"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupList"
+              example:
+                schema: shirudo.tree.groups/1
+                groups:
+                  - group: prod
+                    tree_id: fleet-base
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/groups/{group}:
+    servers: *admin
+    parameters:
+      - name: group
+        in: path
+        required: true
+        description: The group's name. One that is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/GroupName"
+    put:
+      tags: [groups]
+      operationId: putGroup
+      summary: Bind a group to a tree
+      description: >-
+        Stores the group under the name in the path, in place of one the
+        tenant has under that name. The tree is one of the same tenant: a
+        `tree_id` the tenant has no record of is status 404. The call
+        takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupPut"
+            example:
+              schema: shirudo.tree.group/1
+              tree_id: fleet-base
+      responses:
+        "200":
+          description: The group as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+              example: &group_example
+                schema: shirudo.tree.group/1
+                group: prod
+                tree_id: fleet-base
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            The tenant has no tree of the `tree_id` the body names. The
+            body is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [groups]
+      operationId: getGroup
+      summary: Read a group
+      description: The call takes no query string and no body.
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+              example: *group_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [groups]
+      operationId: deleteGroup
+      summary: Delete a group
+      description: >-
+        Refused with status 409 while a node of the tenant is in the
+        group. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The group that was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Group"
+              example: *group_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          $ref: "#/components/responses/InUse"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/nodes:
+    servers: *admin
+    get:
+      tags: [nodes]
+      operationId: listNodes
+      summary: List the tenant's nodes
+      description: >-
+        The tenant's nodes in the byte order of `ak_name`. The query string
+        is `after=<ak-name>`, `limit=<n>`, or both joined by `&` in either
+        order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The `ak_name` the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/AkName"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeList"
+              example:
+                schema: shirudo.tree.nodes/1
+                nodes:
+                  - ak_name: 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    group: prod
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/nodes/{ak_name}:
+    servers: *admin
+    parameters:
+      - name: ak_name
+        in: path
+        required: true
+        description: >-
+          The name of the node's attestation key. One that is not in its
+          form is status 400.
+        schema:
+          $ref: "#/components/schemas/AkName"
+    put:
+      tags: [nodes]
+      operationId: putNode
+      summary: Bind a node to a group
+      description: >-
+        Stores the binding under the key name in the path, in place of
+        one the tenant has for that key. A key is bound only in the tenant
+        it enrolled into (`shirudo.enrollments`). A key of another tenant,
+        a key that has not enrolled and a `group` the tenant does not have
+        are each status 404. The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NodePut"
+            example:
+              schema: shirudo.tree.node/1
+              group: prod
+      responses:
+        "200":
+          description: The node as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example: &node_example
+                schema: shirudo.tree.node/1
+                ak_name: 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                group: prod
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            The tenant has no group of the name the body gives, or the key
+            did not enroll into the tenant. The reply does not say which.
+            The body is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [nodes]
+      operationId: getNode
+      summary: Read the group a node is in
+      description: The call takes no query string and no body.
+      responses:
+        "200":
+          description: The node.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example: *node_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [nodes]
+      operationId: deleteNode
+      summary: Unbind a node
+      description: >-
+        The node is then assigned no tree. The call takes no query string
+        and no body.
+      responses:
+        "200":
+          description: The node that was unbound.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example: *node_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        A JWT in the compact serialization of JWS, at most 4096 bytes,
+        that an issuer outside the service signed. The call gives it
+        once, as `Authorization: Bearer <token>`.
+
+        Header: `alg` is `EdDSA` (Ed25519) or `ES256` (ECDSA with P-256
+        and SHA-256) and is the algorithm of the key `kid` names in the
+        service's key file. `kid` is required. `typ` is optional. A
+        `crit` member is refused.
+
+        Claims: `iss` is the policy's `tokens.issuer`. `aud` is a string
+        or an array of strings that holds the policy's `tokens.audience`.
+        `iat` and `exp` are integers of seconds since the epoch, with
+        `exp` at most `tokens.max_lifetime_s` after `iat`. `nbf` is
+        optional. `sub` is the operator's name, 1 to 128 bytes without a
+        control character. `tenant` is the tenant's name, in the form of
+        a group name, and decides whose records the call reads and
+        changes. The service compares its clock with `iat`, `exp` and
+        `nbf` with `tokens.leeway_s` seconds to spare.
+
+        A call without a token, or with one the service does not take,
+        is status 401 with `WWW-Authenticate: Bearer`. The reply does
+        not say what was wrong.
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: >-
+        The most records the answer holds: 1 to 9999 in decimal digits
+        without a leading zero. The answer never holds more than
+        `limits.list_entries` of the policy (1 to 256, default 256). A
+        larger `limit` is not refused.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 9999
+  responses:
+    Malformed:
+      description: >-
+        The body is not the message the call takes, a name in the path is
+        not in its form, the query string is not one the call takes, or
+        the `Content-Length` is not a number. The body is the line
+        `malformed request`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "malformed request\n"
+    Unauthorized:
+      description: >-
+        The call has no token, or one the service does not accept. The
+        body is the line `unauthorized`.
+      headers:
+        WWW-Authenticate:
+          description: The scheme the service asks for.
+          schema:
+            type: string
+            const: Bearer
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "unauthorized\n"
+    NotFound:
+      description: >-
+        The tenant has no such record. A record of another tenant is
+        answered the same way. The body is the line `not found`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "not found\n"
+    MethodNotAllowed:
+      description: >-
+        The path does not take the method. No operation of this document
+        answers it: it is the reply to a method a path does not list. The
+        body is the line `method not allowed`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "method not allowed\n"
+    BodyTooSlow:
+      description: >-
+        The body did not arrive within 30 seconds. The body of the reply
+        is the line `body too slow`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too slow\n"
+    InUse:
+      description: >-
+        A group names the tree, or a node is in the group. The body is
+        the line `in use`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "in use\n"
+    BodyTooLarge:
+      description: >-
+        The body is larger than the call's limit. A `GET` or a `DELETE`
+        takes no body, so any body is too large. The body of the reply is
+        the line `body too large`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too large\n"
+    TooManyRequests:
+      description: >-
+        The source address is over its limit (`limits.per_ip_burst`,
+        `limits.per_ip_per_minute`). Each listener counts on its own.
+        The body is the line `too many requests`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many requests\n"
+    Unavailable:
+      description: >-
+        The service could not ask ClickHouse, or ClickHouse holds a record
+        the service did not write. For a node's query the service first
+        looks for an earlier answer to the same key and token. The body
+        is the line `try again later`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "try again later\n"
+  schemas:
+    TreeId:
+      type: string
+      description: >-
+        A package name: a letter or a digit, then letters, digits, `.`,
+        `_` and `-`, 1 to 127 bytes.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$"
+    GroupName:
+      type: string
+      description: >-
+        A lowercase letter or a digit, then lowercase letters, digits,
+        `.`, `_` and `-`, 1 to 63 bytes. A tenant's name has the same
+        form.
+      pattern: "^[a-z0-9][a-z0-9._-]{0,62}$"
+    AkName:
+      type: string
+      description: >-
+        The name of a target's attestation key: `000b` and 64 lowercase
+        hex digits.
+      pattern: "^000b[0-9a-f]{64}$"
+    Endpoint:
+      type: string
+      description: >-
+        `oci://<host>[:<port>]/<repository>`, at most 511 bytes of
+        printable ASCII without a space. No `?`, `#`, `@`, `\` or `..`
+        after `oci://`. The repository has no `//` or `:` and neither
+        starts nor ends with `/`.
+      maxLength: 511
+      pattern: "^oci://[^/]+/.+$"
+    Reference:
+      type: string
+      description: >-
+        A tag or `sha256:<digest>`, 1 to 127 bytes of printable ASCII
+        without a space, `/`, `?`, `#`, `\` or `..`.
+      minLength: 1
+      maxLength: 127
+    TenantToken:
+      type: string
+      description: >-
+        The token of the target's tenant, from the file that
+        `tenant.token_file` of the target's config names: 22 to 256
+        characters of the token68 alphabet of RFC 9110.
+      pattern: "^[A-Za-z0-9._~+/=-]{22,256}$"
+    Query:
+      type: object
+      additionalProperties: false
+      required: [schema, ak_name, tenant_token]
+      properties:
+        schema:
+          const: shirudo.tree.query/1
+        ak_name:
+          $ref: "#/components/schemas/AkName"
+        tenant_token:
+          $ref: "#/components/schemas/TenantToken"
+    Assignment:
+      type: object
+      description: >-
+        The members are written in this order. `tree_id`, `endpoint` and
+        `reference` are there with `assigned` only.
+      required: [schema, status]
+      properties:
+        schema:
+          const: shirudo.tree.assignment/1
+        status:
+          type: string
+          enum: [assigned, unassigned]
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+          description: The tree the node follows.
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+          description: The repository the tree is published in.
+        reference:
+          $ref: "#/components/schemas/Reference"
+          description: The tag or digest to fetch.
+    Session:
+      type: object
+      required: [schema, tenant, operator, audience, expires]
+      properties:
+        schema:
+          const: shirudo.session/1
+        tenant:
+          $ref: "#/components/schemas/GroupName"
+          description: The token's `tenant`, whose records its calls read and change.
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The token's `sub`, the name the service records with every change.
+        audience:
+          type: string
+          description: The policy's `tokens.audience`, which says which service answered.
+        expires:
+          type: integer
+          minimum: 0
+          description: >-
+            The token's `exp`, seconds since the epoch. The service takes
+            the token for `tokens.leeway_s` longer.
+    TreeRecordPut:
+      type: object
+      description: The body of `PUT /v1/trees/{tree_id}`.
+      additionalProperties: false
+      required: [schema, endpoint, reference]
+      properties:
+        schema:
+          const: shirudo.tree.record/1
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+          description: Optional. When the body has it, it is the name in the path.
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+        reference:
+          $ref: "#/components/schemas/Reference"
+    TreeRecord:
+      type: object
+      required: [schema, tree_id, endpoint, reference]
+      properties:
+        schema:
+          const: shirudo.tree.record/1
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+          description: The repository the tree is published in.
+        reference:
+          $ref: "#/components/schemas/Reference"
+          description: The tag or digest a node fetches.
+    TreeEntry:
+      type: object
+      description: A tree record without `schema`, as a list holds it.
+      required: [tree_id, endpoint, reference]
+      properties:
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+        endpoint:
+          $ref: "#/components/schemas/Endpoint"
+        reference:
+          $ref: "#/components/schemas/Reference"
+    TreeList:
+      type: object
+      required: [schema, trees]
+      properties:
+        schema:
+          const: shirudo.tree.records/1
+        trees:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/TreeEntry"
+        next:
+          $ref: "#/components/schemas/TreeId"
+          description: >-
+            Only when the tenant has more trees than the list holds: the
+            `tree_id` to pass as `after` for the ones that follow.
+    GroupPut:
+      type: object
+      description: The body of `PUT /v1/groups/{group}`.
+      additionalProperties: false
+      required: [schema, tree_id]
+      properties:
+        schema:
+          const: shirudo.tree.group/1
+        group:
+          $ref: "#/components/schemas/GroupName"
+          description: Optional. When the body has it, it is the name in the path.
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+          description: The tree the nodes of the group follow, a tree of the same tenant.
+    Group:
+      type: object
+      required: [schema, group, tree_id]
+      properties:
+        schema:
+          const: shirudo.tree.group/1
+        group:
+          $ref: "#/components/schemas/GroupName"
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+    GroupEntry:
+      type: object
+      description: A group without `schema`, as a list holds it.
+      required: [group, tree_id]
+      properties:
+        group:
+          $ref: "#/components/schemas/GroupName"
+        tree_id:
+          $ref: "#/components/schemas/TreeId"
+    GroupList:
+      type: object
+      required: [schema, groups]
+      properties:
+        schema:
+          const: shirudo.tree.groups/1
+        groups:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/GroupEntry"
+        next:
+          $ref: "#/components/schemas/GroupName"
+          description: >-
+            Only when the tenant has more groups than the list holds: the
+            `group` to pass as `after` for the ones that follow.
+    NodePut:
+      type: object
+      description: The body of `PUT /v1/nodes/{ak_name}`.
+      additionalProperties: false
+      required: [schema, group]
+      properties:
+        schema:
+          const: shirudo.tree.node/1
+        ak_name:
+          $ref: "#/components/schemas/AkName"
+          description: Optional. When the body has it, it is the name in the path.
+        group:
+          $ref: "#/components/schemas/GroupName"
+          description: The group the node is in, a group of the same tenant.
+    Node:
+      type: object
+      required: [schema, ak_name, group]
+      properties:
+        schema:
+          const: shirudo.tree.node/1
+        ak_name:
+          $ref: "#/components/schemas/AkName"
+        group:
+          $ref: "#/components/schemas/GroupName"
+    NodeEntry:
+      type: object
+      description: A node without `schema`, as a list holds it.
+      required: [ak_name, group]
+      properties:
+        ak_name:
+          $ref: "#/components/schemas/AkName"
+        group:
+          $ref: "#/components/schemas/GroupName"
+    NodeList:
+      type: object
+      required: [schema, nodes]
+      properties:
+        schema:
+          const: shirudo.tree.nodes/1
+        nodes:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/NodeEntry"
+        next:
+          $ref: "#/components/schemas/AkName"
+          description: >-
+            Only when the tenant has more nodes than the list holds: the
+            `ak_name` to pass as `after` for the ones that follow.
