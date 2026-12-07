@@ -82,11 +82,22 @@ Operator host
      - ``0700``
      - Staging directory of a package build (``/tmp`` when ``TMPDIR``
        is unset), removed when the build ends.
+   * - ``$XDG_CONFIG_HOME/shirudo/backend-session.json``,
+       ``$HOME/.config/shirudo/backend-session.json``
+     - ``backend login``
+     - ``0600``, in directories it makes with ``0700``
+     - The session of the user with the example backend's services:
+       a token for each, their addresses, and what ``login`` needs to
+       sign the next tokens. The one file an operator's command keeps
+       without being told where. See :doc:`/reference/cli/backend`.
    * - ``/etc/shirudo/shirudo.conf``
      - administrator
      - none
      - Operator settings, such as ``tls.classical_hosts``. See
        :doc:`/reference/configuration`.
+
+``backend issuer init`` writes the key file the caller names with mode
+``0600``.
 
 Output files the caller names: ``.upatch`` artifacts and ``.vouch``
 files with mode ``0644``, ``.bee`` packages with mode ``0600``.

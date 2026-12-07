@@ -236,7 +236,11 @@ one usually still compiles and passes tests.
 - **The operator is stateless.** It writes only the keypair (`genkey`)
   and the artifacts or reports the caller names. No hidden caches,
   state files, logs or staging directories; `--expect-chain` comes
-  from the caller or from `shirudo attest predict`.
+  from the caller or from `shirudo attest predict`. The one exception
+  is the client of the example backend: `shirudo backend login` keeps
+  a session file for the user who ran it, with tokens for the backend's
+  services and never a signing key. Nothing that builds, signs,
+  publishes or verifies reads it.
 - **upatch state changes extend the TPM measurement register**
   with a domain-separated tag, in deterministic order. Commands refuse
   on drift (`tampered`) rather than retrying. Boot restore is exactly one

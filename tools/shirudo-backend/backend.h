@@ -21,4 +21,7 @@ int backend_publication(int argc, const char **argv);
 /* The key of an operator who signs their own tokens. */
 int backend_issuer(int argc, const char **argv);
 
+/* Tokens of that key, checked with the services and kept in the session. */
+int backend_login(int argc, const char **argv);
+
 #endif /* SHIRUDO_BACKEND_H */

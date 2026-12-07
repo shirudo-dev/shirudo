@@ -41,6 +41,11 @@ Usage
    shirudo backend publication add <tree-id> <id> [--version <version>] <call>
    shirudo backend publication remove <tree-id> <id> <call>
    shirudo backend issuer (init | jwks) --key <issuer.pem>
+   shirudo backend login --key <issuer.pem> --issuer <name> --tenant <tenant>
+                         --operator <name> [--tree <url>] [--upatch <url>]
+                         [--tree-audience <name>] [--upatch-audience <name>]
+                         [--ttl <seconds>] [--ca <path>]
+   shirudo backend login
    shirudo backend session <call>
    shirudo backend health --service <url> [--ca <path>]
 
@@ -50,9 +55,10 @@ Every option takes its value after ``=`` or as the next argument.
 Description
 -----------
 
-``shirudo backend`` is a client and nothing more. It keeps no state and
-holds no key: what a call may do is decided by the service from the
-token the call shows it. It runs in
+``shirudo backend`` is a client and nothing more: what a call may do is
+decided by the service from the token the call shows it. It keeps no
+state but the session file of ``login``, and reads no key but the one
+``issuer`` and ``login`` are given. It runs in
 ``shirudo-backend``, which ``shirudo`` executes as it executes
 ``shirudo-build`` (:ref:`the operator helpers <cli-operator-helper>`):
 ``$SHIRUDO_BACKEND``, then ``shirudo-backend`` in the package's libexec
@@ -111,6 +117,40 @@ operator name, for as long as its public key is in a service's key
 file. Keep it on the host of the one operator who uses it, away from
 the user the services run as. A site with several operators uses an
 identity provider instead, so that nobody holds the signing key.
+
+Logging in
+~~~~~~~~~~
+
+``login`` signs a token with the issuer's key for each service that
+``--tree`` and ``--upatch`` name, for the tenant, the operator name and
+the issuer of the options. It then asks each service for the session of
+its token, with ``GET /v1/session``, and writes the session file once
+every service has taken its token. A service that refuses leaves the
+session file as it was. ``login`` prints where the session file is, who
+the session speaks for and when each token expires, never a token.
+
+A token lasts ``--ttl`` seconds, an hour unless given, and no longer
+than the service's ``tokens.max_lifetime_s``. ``login`` without options
+logs in again as the session file says: with the same key, for the
+same services, for tokens that last as long from now. Run it when the
+tokens have expired. No other command signs a token, so the key is read
+only when you run ``login``.
+
+The issuer of ``--issuer`` and the audiences are the ``tokens.issuer``
+and ``tokens.audience`` of each service's policy. A service answers a
+token for another issuer or audience, a token of a key its key file
+lacks, and a token from a host whose clock is more than
+``tokens.leeway_s`` ahead of its own, with status 401 alike.
+
+The session file is ``backend-session.json`` in the directory
+``shirudo`` under ``$XDG_CONFIG_HOME``, or under ``$HOME/.config``
+where that is not set; ``SHIRUDO_BACKEND_SESSION`` names another file.
+``login`` makes it with mode ``0600`` and refuses one that somebody
+else owns or can read. It holds the tokens, the address and the ``--ca``
+of each service, and the path of the key with the other options of
+``login``, never the key. Whoever reads the file acts as the operator
+until the tokens expire. It is the one file the operator's commands
+keep without being told where: remove it to end the session.
 
 Tree service
 ~~~~~~~~~~~~
@@ -226,8 +266,32 @@ Options
      - The file that holds the operator's token.
    * - ``--key <issuer.pem>``
      - required
-     - ``issuer``: the file of the issuer's private key. ``issuer
-       jwks`` refuses a file anyone but its owner can read or write.
+     - ``issuer`` and ``login``: the file of the issuer's private key.
+       ``issuer jwks`` and ``login`` refuse a file anyone but its owner
+       can read or write. ``login`` without options takes the key the
+       session file names.
+   * - ``--issuer <name>``
+     - required with ``--key``
+     - ``login``: the ``iss`` of the tokens, the ``tokens.issuer`` of
+       the services' policies.
+   * - ``--tenant <tenant>``
+     - required with ``--key``
+     - ``login``: the tenant the tokens name.
+   * - ``--operator <name>``
+     - required with ``--key``
+     - ``login``: the ``sub`` of the tokens, the name the services
+       record with every change.
+   * - ``--tree <url>``, ``--upatch <url>``
+     - one of them required with ``--key``
+     - ``login``: the operator API of the tree service, and the upatch
+       service, each as ``https://<host>[:<port>]`` without a path.
+   * - ``--tree-audience <name>``, ``--upatch-audience <name>``
+     - ``shirudo-tree``, ``shirudo-upatch``
+     - ``login``: the ``aud`` of the token for each service, the
+       ``tokens.audience`` of its policy.
+   * - ``--ttl <seconds>``
+     - 3600
+     - ``login``: how long the tokens last, 1 to 86400.
    * - ``--endpoint <oci-url>``
      - required
      - ``tree put``: the repository the tree is published in,
@@ -293,12 +357,16 @@ Exit status
      - Meaning
    * - 0
      - The service answered with status 200 and the answer was written.
-       ``issuer``: the key or the key set was written.
+       ``issuer``: the key or the key set was written. ``login``:
+       every service took its token and the session file was written.
    * - 1
      - The service refused the call, gave no reply or a reply that is
        too large, or the answer could not be written. ``issuer``: the
        key file exists already, cannot be written, or is not an Ed25519
-       key that its owner alone reads.
+       key that its owner alone reads. ``login``: a service did not
+       take its token or gave no reply, the key or the session file
+       could not be read or written, or there is no session to log in
+       again from.
    * - 2
      - A usage error: ``--service``, ``--token-file`` or an option a
        ``put`` requires missing, an unknown subcommand or option, an
@@ -340,6 +408,16 @@ Make an issuer's key and the key file of the services:
    operator$ shirudo backend issuer init --key issuer.pem
    operator$ shirudo backend issuer jwks --key issuer.pem
    {"keys":[{"kty":"OKP","crv":"Ed25519","kid":"695021fe3db6c041","x":"PcJoFkTavTXS6VD49n45x23vt04T1AHunaQPZUNoWsc"}]}
+
+Log in to both services of a local stack as their one operator, then
+again an hour later:
+
+.. code-block:: console
+
+   operator$ shirudo backend login --key issuer.pem --issuer backend.example.com \
+                 --tenant acme --operator alice --ca backend-ca.pem \
+                 --tree https://127.0.0.1:8445 --upatch https://127.0.0.1:8446
+   operator$ shirudo backend login
 
 Store a tree, a group on it and a node in the group:
 

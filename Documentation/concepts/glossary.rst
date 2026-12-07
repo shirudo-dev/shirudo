@@ -245,7 +245,9 @@ it.
       The role that holds the private ML-DSA-87 signing key, builds and
       signs upatches, publishes packages and verifies evidence. The
       operator is stateless: it writes only the key pair and the files
-      the caller names, and it never opens a TPM or a kernel keyring. See
+      the caller names, and it never opens a TPM or a kernel keyring.
+      The one exception is the session file of ``shirudo backend
+      login``, which is the user's and no part of signing. See
       :doc:`/concepts/operator-and-target`.
 
    operator host
