@@ -35,8 +35,8 @@ S=$REPO/shirudo
 STACK_NAME=${STACK_NAME:-shirudo-end2end}
 REGISTRY=${REGISTRY:-127.0.0.1:15443}
 RUNTIME=/usr/local/bin/shirudo-runtime
-SERVER=${END2END_TREE_SERVER-}
-TOKEN=${SERVER%/*}/tree-server-token
+TREES=${END2END_TREE_SERVER-}
+TOKEN=${TREES%/*}/tree-server-token
 FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
 PORT=15447
 ADMIN=15448
@@ -53,7 +53,7 @@ export CLICKHOUSE_CLIENT
 	test_skip_all "end2end/host.sh runs it after t9116, with a keepalive backend"
 BACKEND=$END2END_BACKEND
 KEYS=$END2END_KEYS
-[ -n "$SERVER" ] && [ -x "$SERVER" ] && [ -x "$TOKEN" ] ||
+[ -n "$TREES" ] && [ -x "$TREES" ] && [ -x "$TOKEN" ] ||
 	test_skip_all "no tree service: END2END_TREE_SERVER names none"
 [ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
 	test_skip_all "the bundle holds no TLS identity for the tree service"
@@ -70,71 +70,23 @@ AK=$(node_builder_name edge ak)
 W=$(mktemp -d)
 
 cleanup() {
-	server_stop
+	service_stop "$W/trees.pid"
 	rm -rf "$W"
 }
 trap cleanup EXIT
 
-server_start() {
-	"$SERVER" --listen="127.0.0.1:$PORT" --admin-listen="127.0.0.1:$ADMIN" \
-		--cert="$FIXTURES/enroll-server.pem" \
-		--key="$FIXTURES/enroll-server.key" --policy="$W/policy.json" \
-		--clickhouse="$CLICKHOUSE_URL" >>"$W/server.log" 2>&1 &
-	service_started "$W/server.pid" "$PORT" "$ADMIN"
-}
-
-server_stop() {
-	service_stop "$W/server.pid"
-}
-
-# Mint the token $W/$1.token of the stand-in issuer for the tenant $2,
-# signed with the key $3 or the issuer's and naming the issuer $4 or the
-# one the policy has. A later case reads it from the file.
+# A token of the tree service for the tenant $2, as service_token
+# makes it, and a call of the operator API under the token $1.
 token() {
-	"$TOKEN" mint --key="${3:-$W/issuer.pem}" --kid=end2end \
-		--issuer="${4:-end2end-issuer}" --audience=tree-server \
-		--tenant="$2" --operator=ci --ttl=900 >"$W/$1.token"
+	service_token "$1" tree-server "$2" "${3-}" "${4-}"
 }
 
-# One call of the operator API: with the token $1, or none, the method
-# $2, the path $3 and the body $4, or none. Prints the status; the reply
-# is in $W/reply.
 api() {
-	curl -s -o "$W/reply" -w "%{http_code}" \
-		--cacert "$FIXTURES/enroll-ca.pem" --tlsv1.3 \
-		--curves X25519MLKEM768 -X "$2" \
-		${1:+-H "Authorization: Bearer $(cat "$W/$1.token")"} \
-		${4:+-d "$4"} "https://127.0.0.1:$ADMIN$3"
+	service_call "$ADMIN" "$@"
 }
 
 tree_record() {
 	printf '{"schema":"shirudo.tree.record/1","endpoint":"%s","reference":"stable"}' "$1"
-}
-
-# Sync the node as its timer does, with what the run logged in
-# $W/sync.log. The start limit of the unit is for a timer, not for a
-# test that starts it every second.
-sync_run() {
-	on edge "systemctl reset-failed $UNIT 2>/dev/null
-		systemctl start $UNIT; status=\$?
-		journalctl --sync
-		journalctl -b -u $UNIT --cursor-file=/run/t9117.cursor \
-			-o cat --no-pager
-		exit \$status" >"$W/sync.log" 2>&1
-}
-
-# A sync that has to pass says why it did not.
-sync_ok() {
-	sync_run || {
-		cat "$W/sync.log" >&2
-		return 1
-	}
-}
-
-state_field() {
-	on edge "cat $STATE/state.json" | python3 -c '
-import json, sys
-print(json.load(sys.stdin)[sys.argv[1]])' "$1"
 }
 
 loaded_payload() {
@@ -199,14 +151,14 @@ test_expect_success 'the service takes no operator call without a token of its i
 	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
 	openssl genpkey -algorithm ed25519 -out "$W/other.pem" 2>/dev/null &&
 	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
-	cat >"$W/policy.json" <<-EOF &&
+	cat >"$W/trees-policy.json" <<-EOF &&
 	{"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000},
 	 "assignment_ttl_s": 30,
 	 "tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
 	            "keys_file": "$W/keys.json", "max_lifetime_s": 3600,
 	            "leeway_s": 60}}
 	EOF
-	server_start &&
+	trees_start &&
 	token acme acme && token other other &&
 	token forged acme "$W/other.pem" &&
 	token foreign acme "" another-issuer &&
@@ -229,7 +181,7 @@ test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
 		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-a\"}")" = 200 &&
 	test "$(api acme PUT "/v1/nodes/$AK" \
 		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"prod\"}")" = 404 &&
-	grep -q "refused: the key did not enroll into the tenant" "$W/server.log"
+	grep -q "refused: the key did not enroll into the tenant" "$W/trees.log"
 '
 
 test_expect_success 'enrolled into acme and bound to a group, the node joins the group'"'"'s tree' '
@@ -348,7 +300,7 @@ test_expect_success 'the group goes once no node is in it, and the backend has e
 '
 
 test_expect_success 'with the service down the node keeps what it has loaded' '
-	server_stop &&
+	service_stop "$W/trees.pid" &&
 	! sync_run &&
 	grep -q "phase=assignment_fetch rc=-" "$W/sync.log" &&
 	test "$(state_field tree_id)" = fleet-b &&
@@ -357,7 +309,7 @@ test_expect_success 'with the service down the node keeps what it has loaded' '
 
 test_expect_success 'the service logged no token' '
 	for t in acme other forged foreign; do
-		! grep -qF "$(cat "$W/$t.token")" "$W/server.log" || exit 1
+		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" || exit 1
 	done
 '
 

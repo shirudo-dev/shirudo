@@ -117,7 +117,10 @@ the registry and the backend, and reaches every node.
      `manifest_status`, `tree_append_pushed`, `tree_ingest`, `sync_to`
      and `head_report` for a package rolled out to the edge node;
      `service_started` and `service_stop` for a service the test runs
-     on the host and a later case stops. A case runs in a subshell, so
+     on the host and a later case stops; `trees_start`, `upatch_start`,
+     `service_token`, `service_call` and `reply` for the tree service
+     and the upatch service, and `sync_run`, `sync_ok`, `state_field`,
+     `loaded` and `held` for a node that follows the tree they assign. A case runs in a subshell, so
      a PID or a token kept in a variable is lost with it: keep it in a
      file under `$W`.
    - `testing/vm/stack-lib.sh`: `stack_backend_schema`,
