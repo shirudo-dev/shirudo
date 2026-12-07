@@ -84,7 +84,7 @@ static void verify_names_its_failure(const struct tree_publication *pub)
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct tree_publication pub;
-	struct tree_emit_extra extra = { emit_fixes, &pub };
+	struct tree_emit_extra extra = { .operation = emit_fixes, .ctx = &pub };
 
 	if (tree_parse((const char *)data, size, &pub))
 		return 0;

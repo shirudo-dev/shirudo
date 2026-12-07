@@ -1272,7 +1272,13 @@ and ``xdp``, and
 ``shirudo-build`` checks of a Java agent's jar in
 :src:`tools/shirudo-build/jar.c`: stored and deflated manifests, a
 missing or empty ``Premain-Class``, one outside the main section, and
-every truncation and byte flip of a jar. ``quote_check`` covers the rows of
+every truncation and byte flip of a jar. ``tree_merge`` covers the
+``merge`` and ``from`` keys of a merged tree in
+:src:`tools/shirudo-build/tree-merge.c`: a publication that reads back
+with both, which a node's parser reads past, a tree that merges none,
+sources that are other trees named once, copies that run to their
+source's cursor without a gap, and keys that are not whole.
+``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
 name, the empty PCR selection and the base64 of each field. The other
@@ -1369,6 +1375,8 @@ output.
      - TPM structures in evidence
    * - ``tree``
      - A upatch tree publication
+   * - ``tree-merge``
+     - The ``merge`` and ``from`` keys of a merged tree's publication
    * - ``tree-service``
      - The assignment of a tree service as a target reads it, and the
        ``shirudo://`` endpoint that names one
@@ -1632,9 +1640,10 @@ Coverage by area
        ``t7101``, ``t7102``, ``t7103``, ``t7104``, ``t7105``, ``t7106``,
        ``t7107``, ``t7108``, ``t7109``, ``t7110``, ``t7113``,
        ``t9105``, ``t9109``, ``t9110``, ``t9111``.
-       Fuzz: ``tree``, ``tree-service``,
+       Fuzz: ``tree``, ``tree-merge``, ``tree-service``,
        ``tree-state``, ``kconfig``. Unit: ``bpm_tree``,
-       ``bpm_tree_overlap``, ``bpm_tree_state``, ``tree_service``,
+       ``bpm_tree_overlap``, ``bpm_tree_state``, ``tree_merge``,
+       ``tree_service``,
        ``chain_history``,
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
