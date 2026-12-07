@@ -1619,7 +1619,11 @@ tenant, and what it refuses of the two keys
 the SBOM scan job on a store that holds an image in every state, the
 SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, for no tenant and for two tenants each scanned alone, and
-what it refuses (``test/sbom-put``), the label put job
+what it refuses, each with its exit status (``test/sbom-put``), the SBOM
+delete job on a ``file://`` and an ``s3://`` store, one build removed
+beside another and beside a second tenant's, an image that is not
+there, and the keys it refuses because they would name another
+directory (``test/sbom-delete``), the label put job
 and the labels each node reads from it, within its tenant
 (``test/labels-put``), the
 enroll put job, a key bound once and what it refuses

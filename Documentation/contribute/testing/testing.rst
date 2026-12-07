@@ -2163,7 +2163,10 @@ prints the report in ``test/trivy/`` named by the SHA-256 of the SBOM it
 is given. ``test/sbom-put`` stores two of those SBOMs with
 ``jobs/sbom-put`` into a ``file://`` store and through the same AWS stub
 into an ``s3://`` one, runs ``--scan`` on the first, and checks what it
-refuses. ``test/labels-put`` loads label sets with ``jobs/labels-put``
+refuses. ``test/sbom-delete`` stores three images with ``jobs/sbom-put``
+and removes them one by one with ``jobs/sbom-delete``, from a
+``file://`` store and through the AWS stub from an ``s3://`` one, and
+checks that a key out of form removes nothing. ``test/labels-put`` loads label sets with ``jobs/labels-put``
 by ``node_id``, by ``ak_name`` and by ``config_root``, replaces and
 clears some, checks the union each node reads and the conflicts the job
 reports, puts sets of a second tenant under the same names and checks

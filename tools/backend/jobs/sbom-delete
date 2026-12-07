@@ -1,0 +1,107 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# jobs/sbom-delete -- remove one image from the SBOM store that
+# jobs/sbom-scan reads and jobs/sbom-put writes.
+#
+#   jobs/sbom-delete [--store <url>] [--tenant <tenant>] --image-id <id>
+#                    --image-version <version> [--image-root <root>]
+#
+# It checks the tenant and the image's key as jobs/sbom-put does and
+# removes <tenant or ->/<image_id>/<image_version>/<image_root or ->/
+# from the store: image.json first, which is what makes a scan read the
+# image, then the SBOM and the directory, so that a scan in between sees
+# no image and never an image.json without its SBOM. Without --tenant
+# the image is the one stored for no tenant, "-". No other image is
+# touched, of that tenant, id and version or of any other.
+#
+# The job reads and writes no table. A row the image has in
+# shirudo.sbom_images stays until someone removes it, and its findings in
+# shirudo.sbom_vulns leave with their TTL: the SBOM service removes the
+# row after it ran this job.
+#
+#   SBOM_STORE  the store, in place of --store.
+#   S3_CLIENT   the AWS command line and its options, split at spaces,
+#               for an s3:// store. Default: aws.
+#
+# Exit status: 0 when the store does not hold the image, removed now or
+# never there; 1 when it could not be removed; 2 for wrong usage; 4 when
+# the tenant or the image's key is not in its form.
+
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+prog=sbom-delete
+# shellcheck source=tools/backend/jobs/job.sh
+. "$here/job.sh"
+store=${SBOM_STORE:-}
+owner=-
+image_id=
+image_version=
+image_root=-
+
+usage()
+{
+	printf '%s\n' \
+		'usage: sbom-delete [--store <url>] [--tenant <tenant>] --image-id <id>' \
+		'                   --image-version <version> [--image-root <root>]' >&2
+	exit 2
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--store|--tenant|--image-id|--image-version|--image-root)
+		[ $# -ge 2 ] || usage
+		case "$1" in
+		--store) store=$2 ;;
+		--tenant) owner=$2 ;;
+		--image-id) image_id=$2 ;;
+		--image-version) image_version=$2 ;;
+		--image-root) image_root=$2 ;;
+		esac
+		shift 2 ;;
+	*)
+		usage ;;
+	esac
+done
+[ -n "$store" ] && [ -n "$image_id" ] && [ -n "$image_version" ] || usage
+# An empty root is an image built without verity, as in image.json.
+[ -n "$image_root" ] || image_root=-
+
+# The path is removed with everything under it, so it is one the checks
+# of sbom-put would have written: four names without a slash or a
+# leading dot.
+status=0
+path=$(python3 "$here/sbom-rows.py" path "$owner" "$image_id" \
+	"$image_version" "$image_root") || status=$?
+case "$status" in
+0) ;;
+4) exit 4 ;;
+*) exit 1 ;;
+esac
+
+case "$store" in
+file://?*)
+	directory=${store#file://}
+	[ -d "$directory" ] || die "no store directory $directory"
+	target=$directory/$path
+	if [ -d "$target" ]; then
+		rm -f "$target/image.json" || die "cannot remove $target/image.json"
+		rm -rf "$target" || die "cannot remove $target"
+		printf 'sbom-delete: %s: removed\n' "$path"
+	else
+		printf 'sbom-delete: %s: not in the store\n' "$path"
+	fi ;;
+s3://?*)
+	target=${store%/}/$path
+	# Removing an object that is not there succeeds, so the job cannot
+	# say whether the store held the image.
+	s3 s3 rm --only-show-errors "$target/image.json" </dev/null ||
+		die "cannot remove $target/image.json"
+	s3 s3 rm --recursive --only-show-errors "$target/" </dev/null ||
+		die "cannot remove $target"
+	printf 'sbom-delete: %s: removed, if the store held it\n' "$path" ;;
+*)
+	die "the store $store is neither file://<directory> nor s3://<bucket>" ;;
+esac

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# jobs/sbom-rows.py -- the parts of jobs/sbom-scan and jobs/sbom-put that
-# shell does not reach: reading image.json and the SBOMs, and the
-# matcher's JSON.
+# jobs/sbom-rows.py -- the parts of jobs/sbom-scan, jobs/sbom-put and
+# jobs/sbom-delete that shell does not reach: reading image.json and the
+# SBOMs, the matcher's JSON, and the form of an image's key.
 #
 #   sbom-rows.py files
 #   sbom-rows.py images <store directory> <work directory> <tenant, - or *>
@@ -12,6 +12,8 @@
 #   sbom-rows.py put <directory> <tenant or -> <image_id> <image_version>
 #                    <image_root or -> <built_at> <sbom>
 #   sbom-rows.py stored <image.json> <sbom_sha256>
+#   sbom-rows.py path <tenant or -> <image_id> <image_version>
+#                     <image_root or ->
 #
 # files prints the names of the objects an image directory may hold that
 # the job reads, one per line.
@@ -41,10 +43,14 @@
 # names that SHA-256 and format: status 0 when it does, 1 when it names
 # another SBOM or cannot be read.
 #
+# path checks a tenant and an image's key as put does and prints the
+# image's path in the store, for jobs/sbom-delete, which removes that
+# directory and so must not take a key that names another.
+#
 # Exit status: 0; 3 when an object or a matcher's output was left out and
 # named on standard error, the rest written; 4 when put refused the
-# image for its tenant, key, build time or SBOM; 1 when nothing could be
-# done; 2 for wrong usage.
+# image for its tenant, key, build time or SBOM, or path the tenant or
+# the key; 1 when nothing could be done; 2 for wrong usage.
 
 import calendar
 import hashlib
@@ -396,20 +402,35 @@ def rows_main(work, scanned_at):
     return LEFT_OUT if left_out else 0
 
 
+def image_path(owner, image_id, image_version, root):
+    """An image's directory in the store, from a tenant and a key in form."""
+    if owner != "-" and not TENANT.fullmatch(owner):
+        raise Refused("the tenant is not " + TENANT_FORM)
+    if not SEGMENT.fullmatch(image_id):
+        raise Refused("the image id is not 1 to 255 of [A-Za-z0-9._~+-]"
+                      " that do not start with a dot")
+    if not SEGMENT.fullmatch(image_version):
+        raise Refused("the image version is not 1 to 255 of"
+                      " [A-Za-z0-9._~+-] that do not start with a dot")
+    if root != "-" and not HEX64.fullmatch(root):
+        raise Refused("the image root is not 64 lowercase hex digits")
+    return "%s/%s/%s/%s" % (owner, image_id, image_version, root)
+
+
+def path_main(owner, image_id, image_version, root):
+    try:
+        print(image_path(owner, image_id, image_version, root))
+    except Refused as reason:
+        print("%s: %s" % (PROG, reason), file=sys.stderr)
+        return REFUSED
+    return 0
+
+
 def put_main(directory, owner, image_id, image_version, root, built_at,
              sbom):
     """Stage the image.json and SBOM of one image for the store."""
     try:
-        if owner != "-" and not TENANT.fullmatch(owner):
-            raise Refused("the tenant is not " + TENANT_FORM)
-        if not SEGMENT.fullmatch(image_id):
-            raise Refused("the image id is not 1 to 255 of [A-Za-z0-9._~+-]"
-                          " that do not start with a dot")
-        if not SEGMENT.fullmatch(image_version):
-            raise Refused("the image version is not 1 to 255 of"
-                          " [A-Za-z0-9._~+-] that do not start with a dot")
-        if root != "-" and not HEX64.fullmatch(root):
-            raise Refused("the image root is not 64 lowercase hex digits")
+        path = image_path(owner, image_id, image_version, root)
         try:
             epoch(built_at)
         except Refused:
@@ -441,8 +462,7 @@ def put_main(directory, owner, image_id, image_version, root, built_at,
               encoding="ascii") as f:
         json.dump(meta, f, separators=(",", ":"))
         f.write("\n")
-    print("%s/%s/%s/%s\t%s\t%d" % (owner, image_id, image_version, root,
-                                   sbom_sha256, len(components)))
+    print("%s\t%s\t%d" % (path, sbom_sha256, len(components)))
     return 0
 
 
@@ -477,10 +497,14 @@ def main():
         return put_main(*args[1:])
     if len(args) == 3 and args[0] == "stored":
         return stored_main(args[1], args[2])
+    if len(args) == 5 and args[0] == "path":
+        PROG = "sbom-delete"
+        return path_main(*args[1:])
     print("usage: sbom-rows.py files | images <store> <work> <tenant> | "
           "rows <work> <scanned_at> | put <directory> <tenant or -> "
           "<image_id> <image_version> <image_root or -> <built_at> <sbom> | "
-          "stored <image.json> <sbom_sha256>", file=sys.stderr)
+          "stored <image.json> <sbom_sha256> | path <tenant or -> "
+          "<image_id> <image_version> <image_root or ->", file=sys.stderr)
     return 2
 
 
