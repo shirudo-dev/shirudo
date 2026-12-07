@@ -1844,7 +1844,9 @@ static int tree_append_operations(struct tree_append *ta)
 
 static int tree_append_sign(struct tree_append *ta)
 {
-	struct tree_emit_extra extra = { tree_emit_fixes, ta->fixes };
+	struct tree_emit_extra extra = {
+		.operation = tree_emit_fixes, .ctx = ta->fixes,
+	};
 	int ret;
 
 	ret = tree_emit_publication(&ta->pub, &extra, &ta->payload,
