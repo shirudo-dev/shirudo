@@ -1122,7 +1122,7 @@ fn check_attest(
 fn endorsement_template(public: &TpmPublic) -> bool {
     public.attrs == EK_ATTRS
         && public.policy_len == 32
-        && !memneq_explicit(&public.policy, &EK_POLICY)
+        && !memneq_explicit(&public.policy[..32], &EK_POLICY)
 }
 
 /// parse_schema() of the evidence into the parse: whether it carries an

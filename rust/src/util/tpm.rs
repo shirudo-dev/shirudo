@@ -560,6 +560,7 @@ fn public_from_tss(p: &Public) -> Result<Vec<u8>, c_int> {
         return Err(-EINVAL);
     }
     public.ty = p.type_;
+    public.name_alg = p.nameAlg;
     public.attrs = p.objectAttributes;
     public.policy_len = usize::from(p.authPolicy.size);
     public.policy[..public.policy_len].copy_from_slice(&p.authPolicy.buffer[..public.policy_len]);

@@ -107,9 +107,10 @@ fn public(args: &[&CStr]) -> Result<(), Fail> {
         return Ok(());
     }
     out(&format!(
-        "type=0x{:04x} attrs=0x{:08x} policy_len={} sym=0x{:04x}/{}/0x{:04x} scheme=0x{:04x}/0x{:04x} \
-         curve=0x{:04x} rsa_bits={} exponent={} n_len={}\n",
+        "type=0x{:04x} name_alg=0x{:04x} attrs=0x{:08x} policy_len={} sym=0x{:04x}/{}/0x{:04x} \
+         scheme=0x{:04x}/0x{:04x} curve=0x{:04x} rsa_bits={} exponent={} n_len={}\n",
         p.ty,
+        p.name_alg,
         p.attrs,
         p.policy_len,
         p.sym_alg,

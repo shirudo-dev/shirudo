@@ -4,7 +4,7 @@
 use super::*;
 use crate::util::crypto_openssl::sha256;
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_ECDSA, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P256, ECC_NIST_P384,
+    ALG_ECC, ALG_ECDSA, ALG_RSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, ECC_NIST_P256, ECC_NIST_P384,
     ECDSA_SIGNATURE_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT, ST_ATTEST_NV, ST_ATTEST_QUOTE,
     TpmPublic, object_name, public_marshal,
 };
@@ -66,6 +66,7 @@ impl Quote {
             .affine_coordinates(key.group(), &mut x, &mut y, &mut ctx)
             .unwrap();
         ak.ty = ALG_ECC;
+        ak.name_alg = ALG_SHA256;
         ak.attrs = AK_ATTRS;
         ak.sym_alg = ALG_NULL;
         ak.scheme = ALG_ECDSA;
@@ -313,6 +314,11 @@ fn nv_certification_is_malformed() {
 fn key_that_is_not_p384_ecdsa_is_malformed() {
     assert_eq!(verdict_of(|q| q.ak.curve = ECC_NIST_P256), QUOTE_MALFORMED);
     assert_eq!(verdict_of(|q| q.ak.scheme = ALG_NULL), QUOTE_MALFORMED);
+    // The same key naming itself with SHA-384.
+    assert_eq!(
+        verdict_after(|q| q.ak_public[2..4].copy_from_slice(&ALG_SHA384.to_be_bytes())),
+        QUOTE_MALFORMED
+    );
     assert_eq!(
         verdict_of(|q| {
             q.ak.ty = ALG_RSA;

@@ -51,7 +51,6 @@ use crate::util::io::{open_trusted, read_whole};
 pub(crate) const SHA256_LEN: usize = 32;
 /// The size of a SHA-384 digest, which the TCG high-range endorsement
 /// key names itself and derives with.
-#[cfg(any(test, feature = "test-helpers"))]
 pub(crate) const SHA384_LEN: usize = 48;
 /// The size of a P-384 coordinate, and of the r and s of its signature.
 pub(crate) const P384_LEN: usize = 48;
@@ -161,7 +160,7 @@ pub(crate) fn sha256(data: &[u8]) -> Result<[u8; SHA256_LEN], c_int> {
 }
 
 /// SHA-384 of `data`.
-#[cfg(test)]
+#[cfg(any(test, shirudo_fuzz))]
 pub(crate) fn sha384(data: &[u8]) -> Result<[u8; SHA384_LEN], c_int> {
     let digest = hash(MessageDigest::sha384(), data).map_err(|_| -EIO)?;
 

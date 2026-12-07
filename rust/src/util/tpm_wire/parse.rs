@@ -13,28 +13,38 @@ mod proofs;
 use core::ffi::c_int;
 
 use super::{
-    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P384,
-    GENERATED, NAME_LEN, P384_BYTES, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE,
-    TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno,
+    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN,
+    ECC_NIST_P384, GENERATED, NAME_LEN, P384_BYTES, PCR_SELECT_LEN, Reader, SHA384_LEN,
+    ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno,
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 
-/// A TPMT_PUBLIC of a SHA-256-named P-256, P-384 or RSA-2048 key, its
-/// symmetric protector absent or AES-128-CFB, its scheme absent or ECDSA
-/// with SHA-256.
+/// A TPMT_PUBLIC of a P-256, P-384 or RSA-2048 key named with SHA-256
+/// or SHA-384, its policy absent or a digest of the name algorithm, its
+/// symmetric protector absent, AES-128-CFB or AES-256-CFB, its scheme
+/// absent or ECDSA with SHA-256.
 pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
     errno(public_fields(&mut Reader::new(buf), out))
 }
 
+/// The size of a digest of the name algorithm `alg`, or none for one
+/// shirudo refuses.
+const fn name_alg_digest_len(alg: u16) -> Option<usize> {
+    match alg {
+        ALG_SHA256 => Some(DIGEST_LEN),
+        ALG_SHA384 => Some(SHA384_LEN),
+        _ => None,
+    }
+}
+
 fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
     out.ty = r.u16()?;
-    if r.u16()? != ALG_SHA256 {
-        return Err(-EINVAL);
-    }
+    out.name_alg = r.u16()?;
     out.attrs = r.u32()?;
-    let policy = r.sized(DIGEST_LEN)?;
+    let policy = r.sized(out.policy.len())?;
     out.policy_len = policy.len();
-    if !policy.is_empty() && policy.len() != DIGEST_LEN {
+    let digest_len = name_alg_digest_len(out.name_alg).ok_or(-EINVAL)?;
+    if !policy.is_empty() && policy.len() != digest_len {
         return Err(-EINVAL);
     }
     out.policy[..policy.len()].copy_from_slice(policy);
@@ -70,7 +80,7 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
         return Err(-EINVAL);
     }
     let sym_ok = out.sym_alg == ALG_NULL
-        || (out.sym_alg == ALG_AES && out.sym_bits == 128 && out.sym_mode == ALG_CFB);
+        || (out.sym_alg == ALG_AES && out.sym_mode == ALG_CFB && matches!(out.sym_bits, 128 | 256));
     let scheme_ok =
         out.scheme == ALG_NULL || (out.scheme == ALG_ECDSA && out.scheme_hash == ALG_SHA256);
     let key_ok = out.ty == ALG_ECC
@@ -85,7 +95,7 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
 
 /// `public` as a TPMT_PUBLIC into `out`, and how many bytes it took.
 pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize) -> c_int {
-    if public.policy_len != 0 && public.policy_len != DIGEST_LEN {
+    if public.policy_len > public.policy.len() {
         return -EINVAL;
     }
     let mut need = 2 + 2 + 4 + 2 + public.policy_len + 2 + 2;
@@ -116,7 +126,7 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
         off += bytes.len();
     };
     put(&public.ty.to_be_bytes());
-    put(&ALG_SHA256.to_be_bytes());
+    put(&public.name_alg.to_be_bytes());
     put(&public.attrs.to_be_bytes());
     put(&(public.policy_len as u16).to_be_bytes());
     put(&public.policy[..public.policy_len]);
@@ -146,7 +156,8 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
     0
 }
 
-/// An ECDSA P-384 signing key with SHA-256 and no symmetric protector.
+/// An ECDSA P-384 signing key with SHA-256 and no symmetric protector,
+/// named with SHA-256.
 pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     let mut public = TpmPublic::zeroed();
     let ret = public_parse(buf, &mut public);
@@ -156,6 +167,7 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     }
     if public.ty != ALG_ECC
         || public.curve != ECC_NIST_P384
+        || public.name_alg != ALG_SHA256
         || public.sym_alg != ALG_NULL
         || public.scheme != ALG_ECDSA
     {

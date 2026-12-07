@@ -153,6 +153,7 @@ fn body_sha256_field(text: &[u8]) -> Option<[u8; DIGEST_LEN]> {
 fn ak_is_p384_ecdsa(ak: &TpmPublic) -> bool {
     ak.ty == ALG_ECC
         && ak.curve == ECC_NIST_P384
+        && ak.name_alg == ALG_SHA256
         && ak.scheme == ALG_ECDSA
         && ak.scheme_hash == ALG_SHA256
 }

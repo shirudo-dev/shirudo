@@ -13,6 +13,8 @@ use super::{
     NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, PCR_SELECT_LEN, PCR_SELECTION_LEN, Reader, WRITER_ATTRS,
     put_sized,
 };
+#[cfg(shirudo_fuzz)]
+use super::{ALG_SHA384, EK_NAME_LEN};
 use crate::errno::{EINVAL, EIO};
 use crate::util::crypto_openssl::{
     Sha256Ctx, sha256_buffer, sha256_final, sha256_free, sha256_init, sha256_update,
@@ -263,6 +265,30 @@ pub(crate) fn object_name(public: &[u8], name: &mut [u8; NAME_LEN]) -> c_int {
     }
     name[..2].copy_from_slice(&ALG_SHA256.to_be_bytes());
     sha256(public, &mut name[2..])
+}
+
+/// The name of an object whose public area names itself with SHA-384:
+/// nameAlg || SHA-384(public area), its digest zeros where hashing fails;
+/// -EINVAL for a public area named with another algorithm.
+#[cfg(shirudo_fuzz)]
+pub(crate) fn object_name_sha384(public: &[u8], name: &mut [u8; EK_NAME_LEN]) -> c_int {
+    let mut r = Reader::new(public);
+
+    // The type, then the nameAlg.
+    if !matches!((r.u16(), r.u16()), (Ok(_), Ok(ALG_SHA384))) {
+        return -EINVAL;
+    }
+    name[..2].copy_from_slice(&ALG_SHA384.to_be_bytes());
+    match crate::util::crypto_openssl::sha384(public) {
+        Ok(digest) => {
+            name[2..].copy_from_slice(&digest);
+            0
+        }
+        Err(err) => {
+            name[2..].fill(0);
+            err
+        }
+    }
 }
 
 /// The qualified name of a primary: nameAlg || SHA-256(hierarchy ||

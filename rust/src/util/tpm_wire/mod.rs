@@ -17,6 +17,8 @@ mod proofs;
 
 pub(crate) use kdf::{credential_protect, kdfe};
 pub(crate) use parse::{attest_parse, ecc_public_parse, public_marshal, public_parse};
+#[cfg(shirudo_fuzz)]
+pub(crate) use policy::object_name_sha384;
 pub(crate) use policy::{
     EK_POLICY, RegisterPolicy, nv_extend_cphash, nv_name, object_name, policy_nv_written,
     policy_or, register_policy, register_policy_final, writer_auth_hash, writer_public,
@@ -49,8 +51,10 @@ pub(crate) const NV_RSA_BYTES: usize = 384;
 pub(crate) const NV_RSA_PUBLIC_AREA_LEN: usize = 24 + NV_RSA_BYTES;
 pub(crate) const CREDENTIAL_LEN: usize = 32;
 pub(crate) const ID_OBJECT_LEN: usize = 2 + 32 + 2 + CREDENTIAL_LEN;
-#[cfg(feature = "test-helpers")]
 pub(crate) const SHA384_LEN: usize = crate::util::crypto_openssl::SHA384_LEN;
+/// The endorsement key's name: SHA-384 and its digest.
+#[cfg(shirudo_fuzz)]
+pub(crate) const EK_NAME_LEN: usize = 2 + SHA384_LEN;
 /// The TPM2B_ID_OBJECT contents of a credential protected with SHA-384.
 #[cfg(feature = "test-helpers")]
 pub(crate) const ID_OBJECT_SHA384_LEN: usize = 2 + SHA384_LEN + 2 + CREDENTIAL_LEN;
@@ -58,6 +62,7 @@ pub(crate) const ID_OBJECT_SHA384_LEN: usize = 2 + SHA384_LEN + 2 + CREDENTIAL_L
 pub(crate) const ALG_RSA: u16 = 0x0001;
 const ALG_AES: u16 = 0x0006;
 pub(crate) const ALG_SHA256: u16 = 0x000B;
+pub(crate) const ALG_SHA384: u16 = 0x000C;
 pub(crate) const ALG_ECC: u16 = 0x0023;
 pub(crate) const ALG_ECDSA: u16 = 0x0018;
 const ALG_RSASSA: u16 = 0x0014;
@@ -82,14 +87,16 @@ const CC_NV_EXTEND: u32 = 0x0000_0136;
 pub(crate) const RH_ENDORSEMENT: u32 = 0x4000_000B;
 
 /// `struct tpm_public`: a TPMT_PUBLIC of the shapes shirudo makes or
-/// checks. An ECC point's coordinates take ecc_point_len() of its
-/// curve, at the front of `x` and `y`.
+/// checks. Its policy is absent or a digest of the name algorithm, at
+/// the front of `policy`, and an ECC point's coordinates take
+/// ecc_point_len() of its curve, at the front of `x` and `y`.
 #[derive(Clone, Copy)]
 pub struct TpmPublic {
     pub(crate) ty: u16,
+    pub(crate) name_alg: u16,
     pub(crate) attrs: u32,
     pub(crate) policy_len: usize,
-    pub(crate) policy: [u8; DIGEST_LEN],
+    pub(crate) policy: [u8; SHA384_LEN],
     pub(crate) sym_alg: u16,
     pub(crate) sym_bits: u16,
     pub(crate) sym_mode: u16,
@@ -198,9 +205,10 @@ impl TpmPublic {
     pub(crate) const fn zeroed() -> Self {
         TpmPublic {
             ty: 0,
+            name_alg: 0,
             attrs: 0,
             policy_len: 0,
-            policy: [0; DIGEST_LEN],
+            policy: [0; SHA384_LEN],
             sym_alg: 0,
             sym_bits: 0,
             sym_mode: 0,
