@@ -118,8 +118,7 @@ test_expect_success 'the node activates the config that names the tree service' 
 '
 
 test_expect_success 'each service takes the tokens made for it and no other' '
-	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
-	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
+	service_issuer &&
 	cat >"$W/trees-policy.json" <<-EOF &&
 	{"limits": {"list_entries": 8},
 	 "tokens": {"issuer": "end2end-issuer", "audience": "tree-server",

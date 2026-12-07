@@ -289,12 +289,58 @@ upatch_start() {
 	service_started "$W/upatch.pid" "$UPATCH_PORT"
 }
 
+# Make the key $W/issuer.pem of the issuer whose tokens the services
+# take, with `shirudo backend issuer`, and their key file $W/keys.json.
+service_issuer() {
+	rm -f "$W/issuer.pem" &&
+	"$S" backend issuer init --key "$W/issuer.pem" &&
+	"$S" backend issuer jwks --key "$W/issuer.pem" >"$W/keys.json"
+}
+
+# The kid the key file gives the issuer's key.
+issuer_kid() {
+	sed -n 's/.*"kid":"\([0-9a-f]*\)".*/\1/p' "$W/keys.json"
+}
+
+# `shirudo backend` with the session file of the test, which each case
+# names anew: a case runs in a shell of its own.
+backend_session() {
+	SHIRUDO_BACKEND_SESSION="$W/backend-session.json" "$S" backend "$@"
+}
+
+# Log in as the operator ci of acme with `shirudo backend login`, to the
+# services named: tree, upatch or both. A backend_call under the token
+# "session" then takes its service and its token from the session file,
+# $W/backend-session.json.
+backend_login() {
+	set -- $(for login_service in "$@"; do
+		case $login_service in
+		tree) echo --tree "https://127.0.0.1:$ADMIN" \
+			--tree-audience tree-server ;;
+		upatch) echo --upatch "https://127.0.0.1:$UPATCH_PORT" \
+			--upatch-audience upatch-server ;;
+		esac
+	done) &&
+	backend_session login --key "$W/issuer.pem" --issuer end2end-issuer \
+		--tenant acme --operator ci --ttl 3600 \
+		--ca "$FIXTURES/enroll-ca.pem" "$@" >"$W/login.out"
+}
+
+# The token the session holds for the service $1, tree or upatch, for a
+# program that takes a token file and for the check that no log has it.
+session_token() {
+	python3 -c '
+import json, sys
+print(json.load(open(sys.argv[1]))[sys.argv[2]]["token"])' \
+		"$W/backend-session.json" "$1"
+}
+
 # Mint the token $W/$1.token of the stand-in issuer for the audience $2
 # and the tenant $3, or acme, signed with the key $4 or the issuer's and
 # naming the issuer $5 or the one the policies have. A later case reads
 # it from the file.
 service_token() {
-	"$TOKEN" mint --key="${4:-$W/issuer.pem}" --kid=end2end \
+	"$TOKEN" mint --key="${4:-$W/issuer.pem}" --kid="$(issuer_kid)" \
 		--issuer="${5:-end2end-issuer}" --audience="$2" \
 		--tenant="${3:-acme}" --operator=ci --ttl=900 >"$W/$1.token"
 }
@@ -314,7 +360,8 @@ service_call() {
 
 # One call with `shirudo backend`: of the service on the port $1, under
 # the token $2, or none, with the words that follow, tree put fleet-a
-# --endpoint ... for one. Prints the status, 200 when the command
+# --endpoint ... for one. The token "session" is the session's, for the
+# service the session has for the command, whatever the port. Prints the status, 200 when the command
 # succeeds and otherwise the one its message names, or exit-<status>
 # when it names none. $W/reply has the answer, or the line of text the
 # message says the service refused the call with.
@@ -322,10 +369,16 @@ backend_call() {
 	backend_port=$1 backend_token=$2 &&
 	shift 2 &&
 	backend_status=0 &&
-	{ "$S" backend "$@" --service "https://127.0.0.1:$backend_port" \
-		--ca "$FIXTURES/enroll-ca.pem" \
-		${backend_token:+--token-file "$W/$backend_token.token"} \
-		>"$W/reply" 2>"$W/refusal" || backend_status=$?; } &&
+	if [ "$backend_token" = session ]; then
+		backend_session "$@" >"$W/reply" 2>"$W/refusal" ||
+			backend_status=$?
+	else
+		"$S" backend "$@" \
+			--service "https://127.0.0.1:$backend_port" \
+			--ca "$FIXTURES/enroll-ca.pem" \
+			${backend_token:+--token-file "$W/$backend_token.token"} \
+			>"$W/reply" 2>"$W/refusal" || backend_status=$?
+	fi &&
 	if [ "$backend_status" -eq 0 ]; then
 		echo 200
 		return

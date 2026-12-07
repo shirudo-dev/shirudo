@@ -184,9 +184,8 @@ test_expect_success 'with the service down the sync fails and names the step' '
 '
 
 test_expect_success 'the service takes no operator call without a token of its issuer' '
-	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
+	service_issuer &&
 	openssl genpkey -algorithm ed25519 -out "$W/other.pem" 2>/dev/null &&
-	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
 	cat >"$W/trees-policy.json" <<-EOF &&
 	{"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000,
 	            "list_entries": 8},
@@ -212,6 +211,23 @@ test_expect_success 'the service takes no operator call without a token of its i
 		test "$(backend_call "$port" "" health)" = 200 &&
 		grep -qx ok "$W/reply" || exit 1
 	done
+'
+
+test_expect_success 'an operator logs in and works from the session' '
+	backend_login tree &&
+	grep -q "^Tenant:  *acme$" "$W/login.out" &&
+	test "$(api session tree list)" = 200 &&
+	grep -q "\"trees\":\[\]" "$W/reply" &&
+	test "$(api session session --service tree)" = 200 &&
+	test "$(reply tenant) $(reply operator) $(reply audience)" = \
+		"acme ci tree-server" &&
+	test "$(api session upatch list)" = exit-1 &&
+	grep -q "the session has no upatch service" "$W/refusal" &&
+	backend_session status | grep -q "^  tree  .*https://127.0.0.1:$ADMIN$" &&
+	session_token tree >"$W/session.token" &&
+	backend_session logout &&
+	test ! -e "$W/backend-session.json" &&
+	test "$(api session tree list)" = exit-2
 '
 
 test_expect_success 'a node the service knows nothing of syncs nothing' '
@@ -566,7 +582,7 @@ test_expect_success 'with the service down the node keeps what it has loaded' '
 '
 
 test_expect_success 'the service logged no token' '
-	for t in acme other forged foreign; do
+	for t in acme other forged foreign session; do
 		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" || exit 1
 	done
 '
