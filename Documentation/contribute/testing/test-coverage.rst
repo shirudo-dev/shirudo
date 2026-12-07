@@ -1292,7 +1292,13 @@ signed config image.
        with ``put-shields --service``, a tree is created without
        operations and recorded with the tree service, a node enrolled
        and bound to it joins at sequence number 0, loads the upatch once the service
-       adds it, leaves for a second tree that accepts the first and
+       adds it, a second tenant of the policy with a token of its own
+       reads an empty catalog and no tree, gets status 404 for acme's
+       upatch and tree and status 403 for a reference in acme's
+       namespace, and creates a tree of the same name in its own
+       namespace without touching acme's, a tenant the policy does not
+       name gets its session and status 404 for the rest, the node
+       leaves for a second tree that accepts the first and
        unloads the upatch the service deletes there, its evidence
        verifies offline, the backend holds each change and ingests the
        tree, a version in a tree stays in the catalog, a tree appended
