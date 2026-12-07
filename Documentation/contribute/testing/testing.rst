@@ -1836,11 +1836,20 @@ reads what each run logged from the unit's journal. The test:
    hold ``xfs-fix`` and publishes nothing; once ``fleet-a`` deletes the
    upatch the merge copies the two operations of ``fleet-a`` and the
    three of ``fleet-b`` into one generation, each naming its source,
-   and a second merge publishes nothing;
+   and a second merge publishes nothing. Every operation of the three
+   trees carries the digest of its canonical form, recomputed here;
+   each copy has the artifact and the selector of the operation it
+   names and that operation's digest, and each cursor the history root
+   of its source there and the manifest it was read from;
 #. stores ``fleet-all`` and binds a group on it and the node to the
    group: the node leaves ``fleet-b``, measured, follows the merged
    tree to sequence number 5 with release 1.1.0 loaded, and its
-   evidence verifies on the host;
+   evidence verifies on the host. On ``fleet-a``, on ``fleet-b`` and
+   here, the node's records are held against the publication: the
+   manifest digest of its state is the registry's, its
+   ``projection_root`` the fold of the digests it applied, which its
+   tree eventlog holds, and each line of its ``outcomes`` has the
+   ``history_root`` of the operations up to it;
 #. stops the service: the sync fails and the node keeps what it loaded;
 #. checks that the service's log holds no token.
 

@@ -1240,7 +1240,9 @@ signed config image.
        tree deleted only once no group is on it and only by its
        tenant, a list of 257 groups cut at 256 with the name to go
        on after, and a tree merged by hand from the two, refused while
-       both hold the upatch, that the node leaves its tree for
+       both hold the upatch, that the node leaves its tree for, with
+       the digests and roots of the three trees and of the node on
+       each recomputed
    * - ``t9118-upatch-service``
      - A upatch rolled through two trees the upatch service publishes,
        run by ``host.sh`` before ``t9119``, on a node of its own: each service

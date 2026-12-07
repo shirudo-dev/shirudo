@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
-"""What t9109 to t9111 recompute from a node's records, the publications
-and the backend's rows, each from the format's own definition, so that
+"""What the end-to-end tests recompute from a node's records, the
+publications and the backend's rows, each from the format's own definition, so that
 neither side is taken on trust."""
 
 import base64
@@ -153,6 +153,57 @@ def segments(path):
     return out
 
 
+def digest(op):
+    """The operation digest, from the canonical form of the operation."""
+    canonical = {key: op[key]
+                 for key in ("seq", "op", "id", "selector", "artifact")}
+    text = json.dumps(canonical, separators=(",", ":")).encode()
+    return "sha256:" + hashlib.sha256(text).hexdigest()
+
+
+def published(path):
+    """Check a walk against itself: its segments continue each other and
+    every operation carries the digest of its canonical form. Returns the
+    operations."""
+    segments(path)
+    ops = [op for segment in walk(path)
+           for op in segment["document"]["operations"]]
+    assert [op["seq"] for op in ops] == list(range(1, len(ops) + 1)), ops
+    for op in ops:
+        assert op["operation_digest"] == digest(op), op
+    return ops
+
+
+def merged(path, *sources):
+    """Hold the walk of a merged tree against the walks of its sources,
+    <tree_id>=<path> each. Every operation is a copy of the one its from
+    names, with that operation's digest, and each cursor past 0 records
+    the source's history root there and the manifest it was read from.
+    Prints each source with its cursor."""
+    walks = dict(source.split("=", 1) for source in sources)
+    heads = {tree: walk(source)[-1]["manifest_digest"]
+             for tree, source in walks.items()}
+    ops = {tree: published(source) for tree, source in walks.items()}
+    for op in published(path):
+        origin = op["from"]
+        source = ops[origin["tree_id"]][origin["seq"] - 1]
+        assert origin["operation_digest"] == source["operation_digest"], op
+        for key in ("op", "id", "selector", "artifact"):
+            assert op[key] == source[key], (op, source)
+        assert op.get("fixes") == source.get("fixes"), (op, source)
+    cursors = walk(path)[-1]["document"]["merge"]["sources"]
+    assert [cursor["tree_id"] for cursor in cursors] == list(walks), cursors
+    for cursor in cursors:
+        tree, seq = cursor["tree_id"], cursor["seq"]
+        if not seq:
+            assert set(cursor) == {"tree_id", "endpoint", "seq"}, cursor
+            continue
+        digests = [op["operation_digest"] for op in ops[tree][:seq]]
+        assert cursor["history_root"] == roots(digests)[1], cursor
+        assert cursor["manifest_digest"] == heads[tree], cursor
+    return [f"{cursor['tree_id']} {cursor['seq']}" for cursor in cursors]
+
+
 def operations(path):
     """Every operation of a walk: seq, op, id and digest."""
     return [f"{op['seq']}\t{op['op']}\t{op['id']}\t"
@@ -265,6 +316,10 @@ def main():
         print(*history(args[0], int(args[1])), sep="\n")
     elif command == "segments":
         print(*segments(args[0]), sep="\n")
+    elif command == "published":
+        print(len(published(args[0])))
+    elif command == "merged":
+        print(*merged(args[0], *args[1:]), sep="\n")
     elif command == "operations":
         print(*operations(args[0]), sep="\n")
     elif command == "artifacts":
