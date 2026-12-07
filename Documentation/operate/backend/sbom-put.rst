@@ -78,21 +78,39 @@ so a scan running meanwhile sees the image whole or not at all.
 The SBOM is checked as the scan would check it before anything is
 written: it must be JSON with ``"bomFormat": "CycloneDX"`` and components
 that have names. A key out of form, a time out of form, a tenant that is
-not a tenant's name or has no token in ``shirudo.tenant_tokens``, or an
-SBOM the scan would refuse leaves the store as it was, with status 1.
+not a tenant's name or an SBOM the scan would refuse leaves the store as
+it was, with status 4, and so does a tenant that has no token in
+``shirudo.tenant_tokens``, with status 5.
 
 The store is written once. An image already in it with the same SBOM, by
 SHA-256, is left as it is, and the job says so and exits with status 0,
 so a pipeline can run it again. One with another SBOM is refused with
-status 1: a rebuild that changes the SBOM is a new version, or a new
+status 3: a rebuild that changes the SBOM is a new version, or a new
 root.
 
 Exit status
 -----------
 
-0 when the image is in the store, and was scanned with ``--scan``; 1
-when the image was refused, could not be read or written, or the scan
-failed; 2 for wrong usage.
+.. list-table::
+   :header-rows: 1
+   :widths: 12 88
+
+   * - Status
+     - Meaning
+   * - 0
+     - The image is in the store, and was scanned with ``--scan``.
+   * - 1
+     - The SBOM could not be read, the store could not be read or
+       written, ClickHouse could not be asked, or the scan failed.
+   * - 2
+     - Wrong usage.
+   * - 3
+     - The store holds the image with another SBOM.
+   * - 4
+     - The tenant, the image's key, the build time or the SBOM is not in
+       its form.
+   * - 5
+     - ``shirudo.tenant_tokens`` has no token of the tenant.
 
 Connection
 ----------

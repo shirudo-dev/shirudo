@@ -9,7 +9,7 @@ the SBOM is the bytes given
 sbom-put: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: already stored with this SBOM
 same again: status 0
 sbom-put: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c is already in the store with another SBOM; the store is written once
-another sbom: status 1
+another sbom: status 3
 sbom-put: -/fleet-os/2026.11.6/-: stored, sha256 d89d4d8966a7264023fb306de62ee1b5a40e6376dfffec4b59d0774fb988f333, components: 2
 no root, default time: status 0
 {"tenant":"","image_id":"fleet-os","image_version":"2026.11.6","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"d89d4d8966a7264023fb306de62ee1b5a40e6376dfffec4b59d0774fb988f333","built_at":"<now>"}
@@ -34,20 +34,20 @@ sbom-put: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5
 s3 same again: status 0
 stub-aws: s3 cp --recursive --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/ <directory> --exclude * --include image.json
 sbom-put: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c is already in the store with another SBOM; the store is written once
-s3 another sbom: status 1
+s3 another sbom: status 3
 stub-aws: s3 cp --recursive --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.2/-/ <directory> --exclude * --include image.json
 sbom-put: cannot read s3://fleet-images/sboms/-/fleet-os/2026.11.2/-
 s3 fails: status 1
 sbom-put: the image id is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
-dot id: status 1
+dot id: status 4
 sbom-put: the image version is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
-slash version: status 1
+slash version: status 4
 sbom-put: the image root is not 64 lowercase hex digits
-short root: status 1
+short root: status 4
 sbom-put: the build time is not a UTC "YYYY-MM-DDThh:mm:ssZ"
-bad time: status 1
+bad time: status 4
 sbom-put: bomFormat of sbom.cdx.json is not "CycloneDX"
-not cyclonedx: status 1
+not cyclonedx: status 4
 sbom-put: cannot read none.json
 no sbom: status 1
 sbom-put: the store https://example.com/sboms is neither file://<directory> nor s3://<bucket>
@@ -63,9 +63,9 @@ usage: sbom-put [--store <url>] [--tenant <tenant>] --image-id <id>
                 [--built-at <YYYY-MM-DDThh:mm:ssZ>] [--scan] <sbom.cdx.json>
 two sboms: status 2
 sbom-put: the tenant is not a lowercase letter or digit and up to 62 of a-z, 0-9, ., _ and -
-tenant not a name: status 1
+tenant not a name: status 4
 sbom-put: the tenant initech has no token in shirudo.tenant_tokens; load it with tenants-put
-unknown tenant: status 1
+unknown tenant: status 5
 ./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
 ./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
 ./-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json

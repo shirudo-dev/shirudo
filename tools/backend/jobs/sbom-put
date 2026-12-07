@@ -34,8 +34,11 @@
 # jobs/sbom-scan reads its own variables for --scan.
 #
 # Exit status: 0 when the image is in the store, and was scanned with
-# --scan; 1 when the image was refused, could not be stored, or the scan
-# failed; 2 for wrong usage.
+# --scan; 1 when the image could not be stored or the scan failed; 2 for
+# wrong usage; 3 when the store holds the image with another SBOM; 4 when
+# the tenant, the image's key, the build time or the SBOM is not in its
+# form; 5 when shirudo.tenant_tokens does not name the tenant. A caller
+# such as the SBOM service tells the refusals apart by the status.
 
 set -eu
 
@@ -50,6 +53,13 @@ image_version=
 image_root=-
 built_at=
 scan=0
+
+# refuse <status> <reason>: end with a status that names the refusal.
+refuse()
+{
+	printf '%s: %s\n' "$prog" "$2" >&2
+	exit "$1"
+}
 
 usage()
 {
@@ -92,8 +102,14 @@ sbom=$1
 make_work
 mkdir "$work/new" "$work/old"
 
+status=0
 python3 "$here/sbom-rows.py" put "$work/new" "$owner" "$image_id" \
-	"$image_version" "$image_root" "$built_at" "$sbom" >"$work/put" || exit 1
+	"$image_version" "$image_root" "$built_at" "$sbom" >"$work/put" || status=$?
+case "$status" in
+0) ;;
+4) exit 4 ;;
+*) exit 1 ;;
+esac
 IFS='	' read -r path sha components <"$work/put"
 
 # An image stored for a tenant the backend does not know would be read by
@@ -104,7 +120,7 @@ if [ "$owner" != - ]; then
 		WHERE tenant = {tenant:String} AND removed = 0' </dev/null) ||
 		die 'cannot read shirudo.tenant_tokens'
 	[ "$known" -gt 0 ] ||
-		die "the tenant $owner has no token in shirudo.tenant_tokens; load it with tenants-put"
+		refuse 5 "the tenant $owner has no token in shirudo.tenant_tokens; load it with tenants-put"
 fi
 
 # stored <image.json>: whether the store already holds this image with
@@ -113,7 +129,7 @@ stored()
 {
 	[ -f "$1" ] || return 1
 	python3 "$here/sbom-rows.py" stored "$1" "$sha" ||
-		die "$path is already in the store with another SBOM; the store is written once"
+		refuse 3 "$path is already in the store with another SBOM; the store is written once"
 }
 
 case "$store" in
