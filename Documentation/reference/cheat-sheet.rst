@@ -289,6 +289,14 @@ example backend, with :doc:`cli/backend`:
    operator$ shirudo backend group put prod --tree fleet-base --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
    operator$ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
 
+Have the upatch service publish a tree and add a upatch of its catalog:
+
+.. code-block:: console
+
+   operator$ shirudo backend upatch put xfs-fix --reference oci://registry.example.com/acme/xfs-fix:1.0.0 --manifest-digest sha256:<64-hex> --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend publication put qa-observe --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend publication add qa-observe xfs-fix --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
+
 Attestation
 -----------
 

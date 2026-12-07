@@ -47,14 +47,21 @@ enum call_opt {
 bool call_option(struct call_service *service, const struct opt_parser *p,
 		 int opt);
 
-/* body is NULL for a call without one; anonymous sends no token. */
+/*
+ * body is NULL for a call without one; anonymous sends no token; slow
+ * is a call the service publishes for before it answers, which gets
+ * CALL_SLOW_SECONDS in place of the 30 seconds of any other.
+ */
 struct call_request {
 	const char	*method;
 	const char	*path;
 	const char	*body;
 	size_t		len;
 	bool		anonymous;
+	bool		slow;
 };
+
+#define CALL_SLOW_SECONDS	300u
 
 /*
  * Whether name can stand in a path as it is: letters, digits and the
@@ -86,6 +93,9 @@ struct call_words {
 	const char		*method;
 	const char		*collection;	/* "/v1/trees" */
 	const char		*what;		/* "<tree-id>" */
+	bool			slow;
+	/* A list's --after is <name>/<version>, as its "next" is. */
+	bool			after_version;
 };
 
 /*

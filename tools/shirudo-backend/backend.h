@@ -14,4 +14,8 @@ int backend_tree(int argc, const char **argv);
 int backend_group(int argc, const char **argv);
 int backend_node(int argc, const char **argv);
 
+/* The upatch service: the catalog of upatches and the trees it publishes. */
+int backend_upatch(int argc, const char **argv);
+int backend_publication(int argc, const char **argv);
+
 #endif /* SHIRUDO_BACKEND_H */

@@ -134,6 +134,97 @@ test_expect_success 'group and node commands make the calls of their paths' '
 	sent GET "/v1/nodes?after=$ak" ""
 '
 
+test_expect_success 'upatch commands make the calls of /v1/upatches' '
+	digest=sha256:$(printf "%064d" 1) &&
+	ref=oci://registry.example.com/acme/xfs-fix:1.0.0 &&
+	call upatch put xfs-fix --reference "$ref" --manifest-digest "$digest" \
+		>out &&
+	sent PUT /v1/upatches/xfs-fix "{\"schema\": \"shirudo.upatch.record/1\",
+		\"reference\": \"$ref\", \"manifest_digest\": \"$digest\"}" &&
+	call upatch put xfs-fix --reference "$ref" --manifest-digest "$digest" \
+		--fixes CVE-2026-63984 --fixes EXAMPLE-0101 --description "" \
+		--selector "{ \"labels\": {\"role\": [\"edge\", 1, true, null]} }" \
+		>out &&
+	sent PUT /v1/upatches/xfs-fix "{\"schema\": \"shirudo.upatch.record/1\",
+		\"reference\": \"$ref\", \"manifest_digest\": \"$digest\",
+		\"fixes\": [\"CVE-2026-63984\", \"EXAMPLE-0101\"],
+		\"selector\": {\"labels\": {\"role\": [\"edge\", 1, true, null]}},
+		\"description\": \"\"}" &&
+	tail -n 1 log | grep -q "{.\"labels.\":{.\"role.\":\[.\"edge.\",1,true,null\]}}" &&
+	call upatch get xfs-fix >out && sent GET /v1/upatches/xfs-fix "" &&
+	call upatch get xfs-fix --version 1.0.0 >out &&
+	sent GET "/v1/upatches/xfs-fix?version=1.0.0" "" &&
+	call upatch delete xfs-fix >out && sent DELETE /v1/upatches/xfs-fix "" &&
+	call upatch delete xfs-fix --version 1.0.0+b1 >out &&
+	sent DELETE "/v1/upatches/xfs-fix?version=1.0.0+b1" "" &&
+	call upatch list >out && sent GET /v1/upatches "" &&
+	call upatch list --after xfs-fix/1.0.0 --limit 8 >out &&
+	sent GET "/v1/upatches?after=xfs-fix/1.0.0&limit=8" ""
+'
+
+test_expect_success 'publication commands make the calls of /v1/publications' '
+	call publication put qa-enforce >out &&
+	sent PUT /v1/publications/qa-enforce \
+		"{\"schema\": \"shirudo.upatch.publication/1\"}" &&
+	call publication put fleet-all --accept-from qa-observe \
+		--merge-from fleet-a --merge-from fleet-b >out &&
+	sent PUT /v1/publications/fleet-all "{
+		\"schema\": \"shirudo.upatch.publication/1\",
+		\"accepts\": [\"qa-observe\"],
+		\"merge_from\": [\"fleet-a\", \"fleet-b\"]}" &&
+	call publication get qa-enforce >out &&
+	sent GET /v1/publications/qa-enforce "" &&
+	call publication delete qa-enforce >out &&
+	sent DELETE /v1/publications/qa-enforce "" &&
+	call publication list --limit 8 --after qa-enforce >out &&
+	sent GET "/v1/publications?after=qa-enforce&limit=8" "" &&
+	call publication add qa-enforce xfs-fix >out &&
+	sent PUT /v1/publications/qa-enforce/upatches/xfs-fix \
+		"{\"schema\": \"shirudo.upatch.append/1\"}" &&
+	call publication add qa-enforce xfs-fix --version 1.0.0 >out &&
+	sent PUT /v1/publications/qa-enforce/upatches/xfs-fix \
+		"{\"schema\": \"shirudo.upatch.append/1\", \"version\": \"1.0.0\"}" &&
+	call publication remove qa-enforce xfs-fix >out &&
+	sent DELETE /v1/publications/qa-enforce/upatches/xfs-fix ""
+'
+
+test_expect_success 'a upatch or publication command refuses what the service cannot take' '
+	: >log &&
+	digest=sha256:$(printf "%064d" 1) &&
+	ref=oci://registry.example.com/acme/xfs-fix:1.0.0 &&
+	exits 2 call upatch put xfs-fix --manifest-digest "$digest" 2>err &&
+	grep -q "backend upatch put: takes --reference <ref>" err &&
+	exits 2 call upatch put xfs-fix --reference "$ref" 2>err &&
+	grep -q "backend upatch put: takes --manifest-digest <digest>" err &&
+	for selector in "[1]" "7" "\"labels\"" "{} {}" "{\"a\":}" "{}, \"x\": 1"; do
+		exits 2 call upatch put xfs-fix --reference "$ref" \
+			--manifest-digest "$digest" --selector "$selector" \
+			2>err &&
+		grep -q "backend upatch put: --selector takes one JSON object" err ||
+			return 1
+	done &&
+	set -- && for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+		set -- "$@" --fixes "EXAMPLE-$i"
+	done &&
+	exits 2 call upatch put xfs-fix --reference "$ref" \
+		--manifest-digest "$digest" "$@" 2>err &&
+	grep -q "backend upatch put: --fixes is given more than 16 times" err &&
+	exits 2 call upatch get xfs-fix --version "1.0&x=y" 2>err &&
+	grep -q "is not a <version>" err &&
+	exits 2 call upatch list --after xfs-fix 2>err &&
+	grep -q "backend upatch list: --after takes <id>/<version>" err &&
+	exits 2 call upatch list --after "xfs-fix/1.0/2" 2>/dev/null &&
+	exits 2 call publication add qa-enforce 2>err &&
+	grep -q "backend publication add: takes a <tree-id> and an <id>" err &&
+	exits 2 call publication add qa-enforce xfs-fix extra 2>/dev/null &&
+	exits 2 call publication remove qa-enforce "a/b" 2>err &&
+	grep -q "is not an <id>" err &&
+	exits 2 call publication remove qa-enforce xfs-fix --version 1 \
+		2>/dev/null &&
+	exits 2 call publication put 2>/dev/null &&
+	test ! -s log
+'
+
 test_expect_success 'a refusal is reported with its status and exits with 1' '
 	exits 1 call tree get missing >out 2>err &&
 	test ! -s out &&
@@ -181,7 +272,15 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
-	test "$(tr "\n" " " <out)" = "tree group node health " &&
+	test "$(tr "\n" " " <out)" = \
+		"tree group node upatch publication health " &&
+	test "$("$S" backend upatch --list-cmds | tr "\n" " ")" = \
+		"put get delete list " &&
+	test "$("$S" backend publication --list-cmds | tr "\n" " ")" = \
+		"put get delete list add remove " &&
+	"$S" backend publication add --list-opts | grep -q "^--version" &&
+	"$S" backend upatch put --help 2>&1 |
+		grep -q "^usage: shirudo backend upatch put <id>" &&
 	for kind in tree group node; do
 		test "$("$S" backend $kind --list-cmds | tr "\n" " ")" = \
 			"put get delete list " &&

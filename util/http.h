@@ -25,6 +25,7 @@ struct http_reply {
  * goes as application/json and may be NULL for none; bearer, when set,
  * goes as the Authorization header and is scrubbed from what libcurl
  * holds of it. ca is the extra trust anchor, or NULL for none.
+ * timeout_s is how long the whole exchange may take, 30 seconds when 0.
  */
 struct http_request {
 	const char	*method;
@@ -33,6 +34,7 @@ struct http_request {
 	const char	*bearer;
 	const char	*body;
 	size_t		len;
+	__u32		timeout_s;
 };
 
 /*

@@ -22,6 +22,8 @@ static const struct help_item backend_subcmds[] = {
 	{ "tree", "the trees of the tree service: where each is published" },
 	{ "group", "the groups of the tree service: the tree each follows" },
 	{ "node", "the nodes of the tree service: the group each is in" },
+	{ "upatch", "the catalog of the upatch service: the upatches to add" },
+	{ "publication", "the trees the upatch service publishes" },
 	{ "health", "ask a service whether it runs" },
 };
 
@@ -126,5 +128,9 @@ int main(int argc, char **argv)
 		return backend_group(argc, args);
 	if (!strcmp(sub, "node"))
 		return backend_node(argc, args);
+	if (!strcmp(sub, "upatch"))
+		return backend_upatch(argc, args);
+	if (!strcmp(sub, "publication"))
+		return backend_publication(argc, args);
 	return backend_health(argc, args);
 }
