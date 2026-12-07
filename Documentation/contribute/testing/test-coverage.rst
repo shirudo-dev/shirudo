@@ -888,7 +888,15 @@ signed config image.
        source the reference does not hold, one that holds another tree
        or that another key signed, and one that merges the new tree in
        turn, at any depth, each without writing to the registry; ``bpm
-       tree append`` refuses a merged tree and still extends its sources
+       tree append`` refuses a merged tree and still extends its sources.
+       ``bpm tree merge`` copies what the sources published since the
+       last run in the order of the sources, each copy with its
+       ``from``, ``fixes`` and artifact, and moves the cursors; publishes
+       nothing when nothing is new; copies a merged tree into another,
+       through a sealed segment too; refuses an ``add`` and a ``delete``
+       of a name another source holds live until that source deletes
+       it, a tree that merges none, a source replaced by a shorter tree
+       and one whose history was rewritten, each with nothing written
    * - ``t7014-put-shields-service``
      - ``tools/put-shields --service`` puts each tree entry of a package
        it pushed into the catalog of a upatch service, with a stand-in
