@@ -32,6 +32,9 @@ of `bpf-deps` fails on the missing symbol; extend the shim.
 commit: `MAX_USED_PROGS` is 64 instead of 32, as required by the
 kernel-obs package. In addition `gen_loader.c` also supports reusing a
 signer-selected map FD supplied through the loader context.
+In `bpf/libbpf.c`, loader generation skips the userspace arena mapping:
+only the target has the arena FD. It rejects global arena variables
+because the generated loader cannot copy their initial values.
 `bpf/btf_dump.c` preserves complete native GNU attribute spellings without
 wrapping them twice, and reads an enum value at an address its size does
 not divide by copying it to an aligned buffer, as it reads such an int,

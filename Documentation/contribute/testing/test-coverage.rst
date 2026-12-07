@@ -237,7 +237,8 @@ signed config image.
    * - ``t3003-upatch-map-types``
      - Map type labels, arena maps only through a serializer
    * - ``t3004-upatch-serializer-metadata``
-     - Serializer metadata and the builder's refusals
+     - Serializer metadata and the builder's refusals, including global
+       arena variables
    * - ``t3005-upatch-serializer-pages``
      - Paged serializer JSON and ``upatch map`` output
    * - ``t3006-cgroup-skb-metadata``

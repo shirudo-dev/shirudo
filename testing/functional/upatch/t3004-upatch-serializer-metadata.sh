@@ -102,6 +102,11 @@ expect_build_error() {
 		>"$WORK/build.log" 2>&1; then return 1; fi
 	grep -Fq "$message" "$WORK/build.log"
 }
+test_expect_success 'builder rejects arena globals it cannot initialize' '
+	cp fixtures/arena-tree-serializer.bpf.c "$WORK/arena-global.bpf.c" &&
+	printf "%s\n" "int initial_value SEC(\".addr_space.1\") = 7;" >>"$WORK/arena-global.bpf.c" &&
+	expect_build_error arena-global.bpf.c "gen_loader does not support global __arena variables"
+'
 test_expect_success 'builder rejects serializers without output map' '
 	expect_build_error no-output.bpf.c "requires shirudo_ser output map"
 '
