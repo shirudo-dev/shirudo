@@ -211,6 +211,16 @@ test_expect_success 'another tenant neither reads nor takes the node' '
 	test "$(state_field tree_id)" = fleet-a
 '
 
+test_expect_success 'the node list names the node for its tenant alone' '
+	test "$(api acme GET /v1/nodes)" = 200 &&
+	test "$(reply schema)" = shirudo.tree.nodes/1 &&
+	test "$(reply nodes)" = "[{\"ak_name\":\"$AK\",\"group\":\"prod\"}]" &&
+	test "$(api other GET /v1/nodes)" = 200 &&
+	test "$(reply nodes)" = "[]" &&
+	test "$(api acme GET /v1/groups)" = 200 &&
+	test "$(reply groups)" = "[{\"group\":\"prod\",\"tree_id\":\"fleet-a\"}]"
+'
+
 test_expect_success 'told to follow a tree that does not accept its own, the node stays' '
 	test "$(api acme PUT /v1/trees/fleet-b "$(tree_record "$TREE_B")")" = 200 &&
 	test "$(api acme PUT /v1/groups/canary \
@@ -297,6 +307,75 @@ test_expect_success 'the group goes once no node is in it, and the backend has e
 		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 9 &&
 	test "$(ch "SELECT count() FROM shirudo.tree_assignments
 		WHERE ak_name = '\''$AK'\''")" = 0
+'
+
+test_expect_success 'a tree is deleted once no group is on it, and the registry keeps it' '
+	test "$(api acme PUT /v1/groups/spare \
+		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-a\"}")" = 200 &&
+	test "$(api acme DELETE /v1/trees/fleet-a)" = 409 &&
+	test "$(api acme GET /v1/trees/fleet-a)" = 200 &&
+	test "$(api other DELETE /v1/trees/fleet-a)" = 404 &&
+	test "$(api acme DELETE /v1/groups/spare)" = 200 &&
+	test "$(api acme DELETE /v1/trees/fleet-a)" = 200 &&
+	test "$(reply tree_id) $(reply endpoint)" = "fleet-a $TREE_A" &&
+	test "$(api acme GET /v1/trees/fleet-a)" = 404 &&
+	test "$(api acme DELETE /v1/trees/fleet-a)" = 404 &&
+	test "$(api acme GET /v1/trees)" = 200 &&
+	test "$(reply trees)" = \
+		"[{\"tree_id\":\"fleet-b\",\"endpoint\":\"$TREE_B\",\"reference\":\"stable\"}]" &&
+	test "$(manifest_status shirudo/fleet-a/manifests/stable)" = 200 &&
+	test "$(ch "SELECT action FROM shirudo.tree_changes
+		WHERE tenant = '\''acme'\'' AND subject = '\''fleet-a'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = "tree.put tree.delete "
+'
+
+# One more group than a list holds, so that the list is cut.
+test_expect_success 'a list is cut at 256 names and goes on after the last' '
+	i=0 &&
+	while [ "$i" -le 256 ]; do
+		name=$(printf "page-%03d" "$i") &&
+		test "$(api acme PUT "/v1/groups/$name" \
+			"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 ||
+			exit 1
+		i=$((i + 1))
+	done &&
+	test "$(api acme GET /v1/groups)" = 200 &&
+	cp "$W/reply" "$W/page-1" &&
+	test "$(reply next)" = page-255 &&
+	test "$(api acme GET "/v1/groups?after=page-255")" = 200 &&
+	cp "$W/reply" "$W/page-2" &&
+	python3 - "$W/page-1" "$W/page-2" <<-\PY &&
+	import json, sys
+	first, second = (json.load(open(path)) for path in sys.argv[1:3])
+	names = [g["group"] for g in first["groups"]]
+	assert names == ["page-%03d" % i for i in range(256)], names[:3]
+	assert all(g["tree_id"] == "fleet-b" for g in first["groups"])
+	assert second["groups"] == [{"group": "page-256", "tree_id": "fleet-b"}], second
+	assert "next" not in second, second
+	PY
+	test "$(api acme GET "/v1/groups?after=page-256")" = 200 &&
+	test "$(reply groups)" = "[]" &&
+	test "$(api acme GET "/v1/groups?after=page-100")" = 200 &&
+	python3 -c "
+import json, sys
+page = json.load(open(sys.argv[1]))
+assert len(page[\"groups\"]) == 156 and \"next\" not in page, page.keys()" "$W/reply" &&
+	test "$(api acme GET "/v1/groups?after=")" = 400 &&
+	test "$(api acme GET "/v1/groups?limit=1")" = 400 &&
+	test "$(api acme GET "/v1/groups?after=no%20name")" = 400 &&
+	test "$(api other GET /v1/groups)" = 200 &&
+	test "$(reply groups)" = "[{\"group\":\"theirs\",\"tree_id\":\"fleet-x\"}]"
+'
+
+test_expect_success 'the groups of the list are deleted again' '
+	i=0 &&
+	while [ "$i" -le 256 ]; do
+		test "$(api acme DELETE "$(printf "/v1/groups/page-%03d" "$i")")" = 200 ||
+			exit 1
+		i=$((i + 1))
+	done &&
+	test "$(api acme GET /v1/groups)" = 200 &&
+	test "$(reply groups)" = "[]"
 '
 
 test_expect_success 'with the service down the node keeps what it has loaded' '
