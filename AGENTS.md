@@ -64,8 +64,8 @@ a file it matches, never one in another worktree; until then, read
 
 A BPF security platform that locks down the `bpf()` syscall so only signed in-kernel
 BPF loader programs can install BPF code, create maps or attach links,
-even for `CAP_SYS_ADMIN`. One plain-C binary serves two roles, chosen by
-what is present on the machine, never by separate builds:
+even for `CAP_SYS_ADMIN`. One plain-C binary serves three roles, chosen
+by what is present on the machine, never by separate builds:
 
 - the *operator* holds the private ML-DSA-87 signing key and produces
   signed `.upatch` artifacts (`shirudo build`, `shirudo bpm build`), and
@@ -84,6 +84,14 @@ what is present on the machine, never by separate builds:
   or by the unit that enrolls the attestation key at boot
   (`attest enroll`). The operator verifies that
   evidence offline (`shirudo attest verify`, `shirudo attest predict`).
+- the *backend* role calls the example backend's tree service and
+  upatch service as an operator of one tenant (`shirudo backend`). It
+  holds a token of those services, or the key of the issuer that signs
+  its tokens (`shirudo backend issuer`, `shirudo backend login`), and
+  neither the signing key nor a TPM: what a call may do is the
+  service's to decide, and what a target loads is still decided by the
+  operator's signature. It runs wherever the operator package is
+  installed, never on a target.
 
 Delivery is pull-based: the operator publishes to an OCI registry, the
 target fetches and verifies. shirudo has no push transport, no SSH

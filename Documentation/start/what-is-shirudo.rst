@@ -84,16 +84,19 @@ What shirudo does not do
 The :doc:`/security/threat-model` states each of these limits with the
 mechanism behind it.
 
-Two roles
----------
+Three roles
+-----------
 
-One binary serves two roles. The operator holds the private ML-DSA-87
+One binary serves three roles. The operator holds the private ML-DSA-87
 signing key, builds and signs upatches, publishes packages and verifies
 evidence. The operator-only commands run in a separate helper,
 ``shirudo-build``, which is not installed on targets. A target holds only
 public certificates, enforces the signatures and keeps the measurement in
-its TPM. :doc:`/concepts/operator-and-target` explains what each side holds
-and why.
+its TPM. The backend role calls the services of the example backend with
+``shirudo backend``, in a second helper that targets do not have either:
+it holds a token of those services and no signing key.
+:doc:`/concepts/operator-and-target` explains what each side holds and
+why.
 
 A target needs a bpf-next development kernel with the signed BPF loader
 interface and the BPF LSM, the kernel patches listed in

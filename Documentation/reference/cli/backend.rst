@@ -13,8 +13,10 @@ service, the upatch service and the enrollment service of
 :src:`tools/backend/enroll-server`. Every subcommand makes one call of a
 service's API and prints the document the service answers with.
 
-Runs on: operator host. Requires: the operator package, a service to
-call and, for every call but ``health``, a token the service accepts.
+Runs on: a host in the backend role
+(:doc:`/concepts/operator-and-target`). Requires: the operator package,
+a service to call and, for every call but ``health``, a token the
+service accepts or a session of ``login``.
 Changes measured state: no. A target does not ship the command:
 ``shirudo`` hands it to the separate ``shirudo-backend`` binary, which
 only the operator package installs.

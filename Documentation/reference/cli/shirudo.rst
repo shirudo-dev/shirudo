@@ -58,6 +58,11 @@ Commands
      - the operator host for ``build`` and ``verify``, the target for
        ``update`` and ``status``
      - Build, verify and activate signed config images.
+   * - :doc:`backend`
+     - a host in the backend role, through the ``shirudo-backend``
+       helper
+     - Call the example backend's tree service and upatch service, and
+       log in to them.
    * - :doc:`status`
      - any host
      - Readiness and state report.
