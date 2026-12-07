@@ -10,9 +10,13 @@
 
 -- One row per image the SBOM store holds, written by jobs/sbom-scan.
 -- image_root is empty for an image built without verity and sbom_sha256
--- is empty unless state is ok. sbom_format is the value of image.json,
--- cyclonedx-json when it names none. Only an image whose state is ok has
--- findings in sbom_vulns. tenant is the tenant the image was stored for,
+-- is empty unless state is ok or pending. sbom_format is the value of
+-- image.json, cyclonedx-json when it names none. Only an image whose
+-- state is ok has findings in sbom_vulns. pending is the row the SBOM
+-- service writes for an image it stored that no scan has read yet, with
+-- scanned_at 0 and the SHA-256 of the SBOM it stored: the row of any
+-- scan is newer and replaces it, and until then the image reads as one
+-- without an SBOM. tenant is the tenant the image was stored for,
 -- empty for none: an image is a tenant's, the same image_id of two
 -- tenants is two images, and a node reads only those of its own tenant.
 CREATE TABLE IF NOT EXISTS shirudo.sbom_images
@@ -24,7 +28,7 @@ CREATE TABLE IF NOT EXISTS shirudo.sbom_images
     sbom_format LowCardinality(String) DEFAULT 'cyclonedx-json',
     sbom_sha256 String,
     state Enum8('ok' = 1, 'missing' = 2, 'hash_mismatch' = 3, 'parse_error' = 4,
-                'unsupported_format' = 5),
+                'unsupported_format' = 5, 'pending' = 6),
     built_at DateTime,
     db_version String,
     scanned_at DateTime

@@ -67,9 +67,9 @@ pipeline fills itself or with :doc:`sbom-put`. Nothing in the backend fills
    * - ``sbom_format``
      - The format the image's ``image.json`` names, ``cyclonedx-json`` when it names none.
    * - ``sbom_sha256``
-     - The SHA-256 of the SBOM, which ``sbom_vulns`` is keyed by; empty unless ``state`` is ``ok``.
+     - The SHA-256 of the SBOM, which ``sbom_vulns`` is keyed by; empty unless ``state`` is ``ok`` or ``pending``.
    * - ``state``
-     - ``ok``, or why there are no findings: ``missing``, ``hash_mismatch``, ``parse_error``, ``unsupported_format``.
+     - ``ok``, or why there are no findings: ``missing``, ``hash_mismatch``, ``parse_error``, ``unsupported_format``, or ``pending`` for an image the SBOM service stored that no scan has read yet.
    * - ``built_at``, ``db_version``, ``scanned_at``
      - When the image was built, and the advisory database and time of the last scan. ``db_version`` is empty unless ``state`` is ``ok``.
 

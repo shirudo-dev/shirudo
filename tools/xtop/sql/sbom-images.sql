@@ -9,7 +9,8 @@
 -- version, as node_vulns reads it; one that reports a root sbom_images
 -- has not for that id and version runs a build of its own, a no_sbom row
 -- with that root, so that every node is counted on a row. Times are
--- epoch milliseconds; a no_sbom row has 0 for them.
+-- epoch milliseconds; a no_sbom row has 0 for them. A pending image,
+-- which no scan has read yet, has scanned_ms 0 and is not stale.
 
 WITH
 running AS
@@ -65,7 +66,8 @@ SELECT
     toInt64(toUnixTimestamp(i.built_at)) * 1000 AS built_ms,
     toInt64(toUnixTimestamp(i.scanned_at)) * 1000 AS scanned_ms,
     i.db_version AS db_version,
-    ifNull(i.scanned_at < now() - toIntervalSecond((SELECT any(sbom_stale_seconds) FROM shirudo.settings FINAL)), false)
+    i.state != 'pending'
+        AND ifNull(i.scanned_at < now() - toIntervalSecond((SELECT any(sbom_stale_seconds) FROM shirudo.settings FINAL)), false)
         AS stale,
     f.vulns AS vulns,
     f.critical AS critical,

@@ -374,7 +374,8 @@ installed versions, and the names and images of the nodes it affects.
 newest scan, with its tenant, its state (:doc:`sbom-scan`), ``stale`` when that scan
 is older than ``sbom_stale_seconds``, the nodes that run it, its
 findings with how many are critical and high, how long ago it was
-scanned and the version of the matcher's database. An image a node runs
+scanned and the version of the matcher's database. An image the SBOM service stored
+that no scan has read yet reads ``pending``, never ``stale``. An image a node runs
 that has no SBOM in the store reads ``no_sbom``: store one with
 :doc:`sbom-put`. So does a build a node runs whose root the store does
 not have for that id and version, on a row of its own with that root:

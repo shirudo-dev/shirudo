@@ -44,7 +44,7 @@ shirudo.sbom_images
 .. clickhouse-table:: shirudo.sbom_images
    :kind: ref
    :written-by: :src:`tools/backend/jobs/sbom-scan` (``file://`` or ``s3://`` store, Trivy as
-      matcher)
+      matcher); the SBOM service for an image it stored, until a scan reads it
    :row-size: ~300 B (estimate).
    :scale: Images × versions × builds in the SBOM store.
    :reference: negligible
@@ -53,6 +53,9 @@ shirudo.sbom_images
    One row per image in the SBOM store, with the outcome of its newest scan.
 
    - Only an image with state ok has findings in sbom_vulns.
+   - An image with state pending was stored through the SBOM service and
+     no scan has read it yet: scanned_at is 0, the row of the next scan
+     replaces it, and a node on it reads as one without an SBOM.
    - An image is its tenant's: the same key under two tenants is two rows,
      and a node reads only the images of its own tenant.
    - A node's SBOM is the one with the node's own image_root if present,
@@ -64,11 +67,12 @@ shirudo.sbom_images
    :image_version: e.g. 2026.11.1.
    :image_root: Verity root. Empty for an image built without verity.
    :sbom_format: From image.json; cyclonedx-json when it names none.
-   :sbom_sha256: Hash of the SBOM file. Empty unless state is ok. Joins to sbom_vulns.
-   :state: Outcome of reading the SBOM.
+   :sbom_sha256: Hash of the SBOM file. Empty unless state is ok or pending. Joins to sbom_vulns.
+   :state: Outcome of reading the SBOM: ok, missing, hash_mismatch, parse_error,
+      unsupported_format, or pending while no scan has read it.
    :built_at: Image build time. Breaks ties between builds.
    :db_version: Trivy advisory database version used.
-   :scanned_at: When this scan ran.
+   :scanned_at: When this scan ran. 0 for a pending image.
 
 shirudo.sbom_vulns
 ------------------

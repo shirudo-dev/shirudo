@@ -312,12 +312,13 @@ export function SbomView({ backend, mode, onModeChange, height, active, onClose,
         }}
         summary={(rows, sortedBy) => {
           const count = (s: ImageState) => rows.filter((i) => i.state === s).length;
-          const bad = rows.filter((i) => i.state !== "ok" && i.state !== "no_sbom").length;
+          const bad = rows.filter((i) => i.state !== "ok" && i.state !== "no_sbom" && i.state !== "pending").length;
           return (
             <>
               {failed}
               <Text bold>{rows.length}</Text> images · <Text color="green">{count("ok")} scanned</Text> ·{" "}
               <Text color="red">{rows.filter((i) => i.stale).length} stale</Text> · <Text color="red">{bad} refused</Text> ·{" "}
+              <Text color="yellow">{count("pending")} not scanned yet</Text> ·{" "}
               <Text color="yellow">{count("no_sbom")} without an SBOM</Text>
               <Text dimColor> · sorted by {sortedBy}</Text>
               {status(report.generatedAt)}

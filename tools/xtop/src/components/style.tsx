@@ -48,6 +48,7 @@ export const IMAGE_STATE_COLOR: Record<ImageState, string> = {
   hash_mismatch: "red",
   parse_error: "red",
   unsupported_format: "red",
+  pending: "yellow",
   no_sbom: "yellow",
 };
 
