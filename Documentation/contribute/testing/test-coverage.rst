@@ -194,7 +194,8 @@ signed config image.
    * - ``t1015-backend-calls``
      - ``shirudo backend`` against a stand-in for a service: the
        method, path, token and body of each call of ``tree``,
-       ``group``, ``node``, ``upatch`` and ``publication``, a selector
+       ``group``, ``node``, ``upatch``, ``publication`` and
+       ``session``, a selector
        that is not one JSON object, the answer printed for a status 200, a refusal
        reported with its status, an answer that is not text or too
        large, a certificate nothing vouches for, and names and limits
@@ -1241,7 +1242,8 @@ signed config image.
      - A node whose tree a tree service names, run by ``host.sh`` on a
        seventh fresh edge node: the sync that fails while the service
        is down, the operator API, called with ``shirudo backend``,
-       refusing a call without a token of its issuer, a node no group holds syncing nothing, a key that has
+       refusing a call without a token of its issuer and saying who a
+       good one speaks for, a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
        with acme's token joining its group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
        publication accepts the first, then the leave, measured, and the
@@ -1259,7 +1261,8 @@ signed config image.
    * - ``t9118-upatch-service``
      - A upatch rolled through two trees the upatch service publishes,
        run by ``host.sh`` before ``t9119``, on a node of its own: each service
-       refuses the token of the other, a upatch built and pushed by
+       refuses the token of the other and says who its own speaks for,
+       a upatch built and pushed by
        hand goes into the catalog with ``shirudo backend upatch put``
        and a second
        with ``put-shields --service``, a tree is created without

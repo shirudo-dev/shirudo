@@ -89,6 +89,18 @@ test_expect_success 'health asks without a token and prints the answer' '
 	tail -n 1 log | grep -q "\"path\": \"/healthz\""
 '
 
+test_expect_success 'session asks with the token and prints the answer' '
+	call session >out &&
+	sent GET /v1/session "" &&
+	grep -q "\"path\":\"/v1/session\"" out &&
+	: >log &&
+	exits 2 "$S" backend session --service "$URL" --ca ca.pem 2>err &&
+	grep -q "backend session: takes --token-file <path>" err &&
+	exits 2 call session extra 2>err &&
+	grep -q "unexpected argument" err &&
+	test ! -s log
+'
+
 test_expect_success 'a service whose certificate nothing vouches for gets no call' '
 	: >log &&
 	exits 1 "$S" backend health --service "$URL" >out 2>err &&
@@ -273,7 +285,7 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node upatch publication health " &&
+		"tree group node upatch publication session health " &&
 	test "$("$S" backend upatch --list-cmds | tr "\n" " ")" = \
 		"put get delete list " &&
 	test "$("$S" backend publication --list-cmds | tr "\n" " ")" = \

@@ -40,6 +40,7 @@ Usage
    shirudo backend publication list [--after <name>] [--limit <n>] <call>
    shirudo backend publication add <tree-id> <id> [--version <version>] <call>
    shirudo backend publication remove <tree-id> <id> <call>
+   shirudo backend session <call>
    shirudo backend health --service <url> [--ca <path>]
 
 ``<call>`` is ``--service <url> --token-file <path> [--ca <path>]``.
@@ -80,6 +81,14 @@ root or to the user who runs the command, and nobody else may read it.
 
 ``health`` asks a service whether it runs, with ``GET /healthz``, which
 each of the three services answers with ``ok`` and without a token.
+
+``session`` asks the tree service or the upatch service who a token
+speaks for, with ``GET /v1/session``: the answer names the token's
+tenant and operator, the service's audience and when the token expires
+(:ref:`tree-service-session`). Run it to learn whether a token is good
+at a service before a call that changes a record. Each service takes
+the tokens of its own audience, so a token good at one is status 401 at
+the other.
 
 Tree service
 ~~~~~~~~~~~~
@@ -286,6 +295,14 @@ Ask the tree service of a local stack whether it runs:
 
    operator$ shirudo backend health --service https://127.0.0.1:8444 --ca backend-ca.pem
    ok
+
+Ask it who a token speaks for, and until when:
+
+.. code-block:: console
+
+   operator$ shirudo backend session --service https://127.0.0.1:8445 \
+                 --ca backend-ca.pem --token-file operator.token
+   {"schema":"shirudo.session/1","tenant":"acme","operator":"alice@example.com","audience":"shirudo-tree","expires":1796688000}
 
 Store a tree, a group on it and a node in the group:
 

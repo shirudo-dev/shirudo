@@ -139,6 +139,9 @@ test_expect_success 'each service takes the tokens made for it and no other' '
 	test "$(backend_call "$ADMIN" upatch tree list)" = 401 &&
 	test "$(upatches upatch list)" = 200 &&
 	test "$(reply upatches)" = "[]" &&
+	test "$(backend_call "$UPATCH_PORT" trees session)" = 401 &&
+	test "$(upatches session)" = 200 &&
+	test "$(reply tenant) $(reply audience)" = "acme upatch-server" &&
 	test "$(backend_call "$UPATCH_PORT" "" health)" = 200 &&
 	grep -qx ok "$W/reply" &&
 	test "$(upatches publication list)" = 200 &&
