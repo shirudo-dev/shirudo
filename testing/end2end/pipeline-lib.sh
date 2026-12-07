@@ -8,8 +8,8 @@
 # STACK_NAME, and TREE_ID and WINDOW where it uses them, and sources
 # node-lib.sh and stack-lib.sh first. t9113 to t9115, which roll one
 # package out to the edge node and take it back, also set S, KEYS,
-# BACKEND, REGISTRY and TREE for the functions after them. t9116, t9117
-# and t9118, which start services of tools/backend on the host, use the
+# BACKEND, REGISTRY and TREE for the functions after them. t9116 to
+# t9119, which start services of tools/backend on the host, use the
 # last two.
 
 # Run the query $1 on the backend's ClickHouse and print its result.
