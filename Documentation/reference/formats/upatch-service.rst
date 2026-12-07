@@ -303,7 +303,11 @@ upatch list
 
 The call takes the query string ``after=<id>/<version>`` and answers
 with the entries after that place, which need not be an entry. Pass a
-reply's ``next`` to get the rest.
+reply's ``next`` to get the rest. It takes ``limit=<n>`` as well, alone
+or joined to ``after`` by ``&`` in either order: 1 to 9999 in decimal
+digits without a leading zero. The answer then holds at most ``<n>``
+entries, and never more than the policy's ``limits.list_upatches``: a
+larger ``limit`` is not refused.
 
 Publication request
 -------------------
@@ -453,7 +457,9 @@ each a publication with its first three members and no ``schema``.
 ``next`` is there only when the tenant has more tree records than the
 call read: pass it as the query string ``after=<tree-id>`` to get the
 rest. A reply may hold fewer entries than a full one and still have a
-``next``.
+``next``. The call takes ``limit=<n>`` as the list of upatches does,
+with the policy's ``limits.list_publications`` as the most an answer
+holds.
 
 Append request
 --------------

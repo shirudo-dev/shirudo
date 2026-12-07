@@ -1829,11 +1829,15 @@ reads what each run logged from the unit's journal. The test:
    ``limits.list_entries``: the list comes in three answers, 8, 8 and
    1, in byte order, each from the ``next`` of the one before; the
    list after the eighth name is the 8 that are left, without a
-   ``next``, the list after the last is empty, a query string that is
-   not ``after=<name>`` is status 400, and the second tenant's list
+   ``next``, the list after the last is empty; with ``limit=3`` an
+   answer holds three groups and the ``next`` to go on from, with
+   ``after`` beside it the three after that name, with ``limit=500``
+   the 8 of the policy; a ``limit`` of 0, one given twice and a query
+   string of another key are status 400, and the second tenant's list
    holds its own group alone; then deletes the 17 groups;
 #. stores 17 trees beside ``fleet-b``: the list comes in three
-   answers, 8, 8 and 2, the second tenant's holds its own tree alone,
+   answers, 8, 8 and 2, a ``limit`` of 2 gives the first two, the
+   second tenant's holds its own tree alone,
    and each tree is read, is status 404 to the second tenant, and is
    deleted;
 #. binds 17 keys, enrolled into ``acme`` by rows the test inserts, to
@@ -1946,13 +1950,14 @@ activates ``config-assign`` and syncs through
    delete in order, with the operator;
 #. puts 15 names for the package into the catalog, under policies
    that cut each list at 8 entries: the list comes in three answers,
-   each from the ``next`` of the one before, each upatch is read with
+   each from the ``next`` of the one before, a ``limit`` of 3 gives
+   the first three and one of 500 the 8 of the policy, each upatch is read with
    and without its version and deleted, by its name or by its
    version, after which a get and a delete are status 404, and the
    catalog is what it was;
 #. creates 17 trees: the list of publications and the tree service's
-   list each come in three answers, 8, 8 and 1, the registry holds
-   the last one, and each tree is read and forgotten;
+   list each come in three answers, 8, 8 and 1, a ``limit`` of 3 gives
+   the first three publications, the registry holds the last one, and each tree is read and forgotten;
 #. checks that neither service logged a token and that no command of
    the upatch service failed.
 

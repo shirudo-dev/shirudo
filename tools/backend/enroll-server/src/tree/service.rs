@@ -238,7 +238,7 @@ impl Service {
                 one(&tree)
             }
             Verb::List => {
-                let page = self.store.trees(&caller.tenant, name).await?;
+                let page = self.store.trees(&caller.tenant, name, call.limit).await?;
                 let next = page.items.last().filter(|_| page.more);
                 Reply::document(
                     200,
@@ -275,7 +275,7 @@ impl Service {
                 one(&group)
             }
             Verb::List => {
-                let page = self.store.groups(&caller.tenant, name).await?;
+                let page = self.store.groups(&caller.tenant, name, call.limit).await?;
                 let next = page.items.last().filter(|_| page.more);
                 Reply::document(
                     200,
@@ -312,7 +312,7 @@ impl Service {
                 one(&node)
             }
             Verb::List => {
-                let page = self.store.nodes(&caller.tenant, name).await?;
+                let page = self.store.nodes(&caller.tenant, name, call.limit).await?;
                 let next = page.items.last().filter(|_| page.more);
                 Reply::document(
                     200,
@@ -343,9 +343,10 @@ impl Service {
         // call names one record and has no query.
         let name = match op.verb {
             Verb::List => after_name(op.query.as_deref(), is_name),
-            _ => Some(op.name.as_str()).filter(|name| op.query.is_none() && is_name(name)),
+            _ => Some((op.name.as_str(), None))
+                .filter(|(name, _)| op.query.is_none() && is_name(name)),
         };
-        let Some(name) = name else {
+        let Some((name, limit)) = name else {
             let why = "the name or the query string is not in its form";
             return malformed_call(&caller, action, &op.name, why);
         };
@@ -354,6 +355,7 @@ impl Service {
             verb: op.verb,
             action,
             name,
+            limit,
         };
         let reply = match op.kind {
             Kind::Tree => self.trees(&call, body).await,
@@ -371,6 +373,8 @@ struct Call<'a> {
     action: &'static str,
     /// The record's name. For a list, the name it goes on after.
     name: &'a str,
+    /// For a list, how many entries the caller asks for.
+    limit: Option<usize>,
 }
 
 /// Reads an operator's call from a request's head.
@@ -557,16 +561,28 @@ mod tests {
 
     #[test]
     fn where_a_list_goes_on() {
-        assert_eq!(after_name(None, names::is_name), Some(""));
-        assert_eq!(after_name(Some("after=prod"), names::is_name), Some("prod"));
+        let asked = |query| after_name(Some(query), names::is_name);
+        assert_eq!(after_name(None, names::is_name), Some(("", None)));
+        assert_eq!(asked("after=prod"), Some(("prod", None)));
+        assert_eq!(asked("limit=5"), Some(("", Some(5))));
+        assert_eq!(asked("after=prod&limit=5"), Some(("prod", Some(5))));
+        assert_eq!(asked("limit=9999&after=prod"), Some(("prod", Some(9999))));
         for bad in [
             "",
             "after=",
             "after=Prod",
-            "after=prod&limit=5",
-            "limit=5",
+            "after=prod&",
+            "after=prod&limit=",
+            "limit=0",
+            "limit=05",
+            "limit=10000",
+            "limit=-1",
+            "limit=5x",
+            "limit=5&limit=5",
             "after=prod&after=x",
+            "after=prod&first=5",
             "AFTER=prod",
+            "LIMIT=5",
         ] {
             assert_eq!(after_name(Some(bad), names::is_name), None, "{bad}");
         }

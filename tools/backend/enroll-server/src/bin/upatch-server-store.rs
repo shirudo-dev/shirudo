@@ -100,7 +100,7 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
                 Some(after) => After::parse(after)?,
                 None => After::default(),
             };
-            store.upatches(tenant, &after).await.map(|page| {
+            store.upatches(tenant, &after, None).await.map(|page| {
                 let mut lines: Vec<String> = page
                     .items
                     .iter()

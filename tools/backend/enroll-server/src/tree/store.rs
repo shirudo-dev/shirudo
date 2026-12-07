@@ -288,24 +288,28 @@ impl Store {
             .collect()
     }
 
+    /// The entries an answer holds: what the caller asks for, and at
+    /// most what the policy lets an answer hold.
+    fn cut(&self, limit: Option<usize>) -> usize {
+        limit.map_or(self.list_max, |limit| limit.min(self.list_max))
+    }
+
     async fn list<R, T>(
         &self,
         table: &str,
         query: &str,
         tenant: &str,
-        after: &str,
+        (after, limit): (&str, Option<usize>),
     ) -> Result<Page<T>, ChError>
     where
         R: DeserializeOwned,
         T: TryFrom<R, Error = ChError>,
     {
         // One more than a reply holds, to know whether more follow.
-        let limit = (self.list_max + 1).to_string();
+        let cut = self.cut(limit);
+        let limit = (cut + 1).to_string();
         let params = [("tenant", tenant), ("after", after), ("limit", &limit)];
-        Ok(page(
-            self.select::<R, T>(table, query, &params).await?,
-            self.list_max,
-        ))
+        Ok(page(self.select::<R, T>(table, query, &params).await?, cut))
     }
 
     /// True when the query returns a row.
@@ -408,8 +412,13 @@ impl Store {
 
     /// The tenant's trees after the name `after`, in the order of
     /// their names.
-    pub async fn trees(&self, tenant: &str, after: &str) -> Result<Page<Tree>, ChError> {
-        self.list::<TreeRow, Tree>("trees", LIST_TREES, tenant, after)
+    pub async fn trees(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<Tree>, ChError> {
+        self.list::<TreeRow, Tree>("trees", LIST_TREES, tenant, (after, limit))
             .await
     }
 
@@ -420,8 +429,10 @@ impl Store {
         tenant: &str,
         under: &str,
         after: &str,
+        limit: Option<usize>,
     ) -> Result<Page<Tree>, ChError> {
-        let limit = (self.list_max + 1).to_string();
+        let cut = self.cut(limit);
+        let limit = (cut + 1).to_string();
         let params = [
             ("tenant", tenant),
             ("after", after),
@@ -429,7 +440,7 @@ impl Store {
             ("limit", &limit),
         ];
         let rows = self.select::<TreeRow, Tree>("trees", LIST_TREES_UNDER, &params);
-        Ok(page(rows.await?, self.list_max))
+        Ok(page(rows.await?, cut))
     }
 
     /// Writes a tree in place of the one the tenant has under that
@@ -487,8 +498,13 @@ impl Store {
         at_most_one("deploy_groups", rows)
     }
 
-    pub async fn groups(&self, tenant: &str, after: &str) -> Result<Page<Group>, ChError> {
-        self.list::<GroupRow, Group>("deploy_groups", LIST_GROUPS, tenant, after)
+    pub async fn groups(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<Group>, ChError> {
+        self.list::<GroupRow, Group>("deploy_groups", LIST_GROUPS, tenant, (after, limit))
             .await
     }
 
@@ -543,9 +559,14 @@ impl Store {
             .map(|bound| bound.node))
     }
 
-    pub async fn nodes(&self, tenant: &str, after: &str) -> Result<Page<Node>, ChError> {
+    pub async fn nodes(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<Node>, ChError> {
         let page = self
-            .list::<NodeRow, Bound>("node_groups", LIST_NODES, tenant, after)
+            .list::<NodeRow, Bound>("node_groups", LIST_NODES, tenant, (after, limit))
             .await?;
         Ok(Page {
             items: page.items.into_iter().map(|bound| bound.node).collect(),

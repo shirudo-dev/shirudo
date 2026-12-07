@@ -345,6 +345,15 @@ print(len(page[sys.argv[2]]), page.get("next", ""))' \
 	done
 }
 
+# Print the member $2 of each entry of the member $1 of the reply, on one
+# line.
+reply_keys() {
+	python3 -c '
+import json, sys
+print(*(entry[sys.argv[3]] for entry in json.load(open(sys.argv[1]))[sys.argv[2]]))' \
+		"$W/reply" "$1" "$2"
+}
+
 # Print the member $2 of each line of the list file $1.
 list_keys() {
 	python3 -c '

@@ -131,25 +131,26 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
         }
         ["trees", ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();
-            listed(store.trees(tenant, after).await, |tree| {
+            listed(store.trees(tenant, after, None).await, |tree| {
                 format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference)
             })
         }
         ["trees-under", under, ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();
-            listed(store.trees_under(tenant, under, after).await, |tree| {
-                format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference)
-            })
+            listed(
+                store.trees_under(tenant, under, after, None).await,
+                |tree| format!("{} {} {}", tree.tree_id, tree.endpoint, tree.reference),
+            )
         }
         ["groups", ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();
-            listed(store.groups(tenant, after).await, |group| {
+            listed(store.groups(tenant, after, None).await, |group| {
                 format!("{} {}", group.name, group.tree_id)
             })
         }
         ["nodes", ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();
-            listed(store.nodes(tenant, after).await, |node| {
+            listed(store.nodes(tenant, after, None).await, |node| {
                 format!("{} {}", node.ak_name, node.group)
             })
         }

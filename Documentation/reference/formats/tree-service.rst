@@ -82,9 +82,14 @@ header, ``Bearer <token>``. The token names the caller's tenant, which
 no path and no body does. A call reads and changes the records of that
 tenant only.
 
-A list call takes the query string ``after=<name>`` and answers with
-the records whose name sorts after ``<name>``, in byte order. No other
-call takes a query string.
+A list call takes the query string ``after=<name>``, ``limit=<n>``, or
+both joined by ``&`` in either order, each once. With ``after`` it
+answers with the records whose name sorts after ``<name>``, in byte
+order. With ``limit``, 1 to 9999 in decimal digits without a leading
+zero, the answer holds at most ``<n>`` records, and never more than
+the policy's ``limits.list_entries``: a larger ``limit`` is not
+refused. ``GET /v1/groups?after=prod&limit=20`` asks for the 20 groups
+after ``prod``. No other call takes a query string.
 
 ``GET /healthz`` on either listener answers status 200 and the text
 ``ok``, without a token.
@@ -99,7 +104,8 @@ call takes a query string.
      - The assignment, or the record or list the call asked for.
    * - 400
      - The body is not the message the call takes, a name in the path
-       is not in its form, or the query string is not ``after=<name>``.
+       is not in its form, or the query string is not one a list
+       takes.
    * - 401
      - Operator API. The call has no token, or one the service does not
        accept. The reply has the header ``WWW-Authenticate: Bearer`` and

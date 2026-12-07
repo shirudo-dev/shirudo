@@ -330,7 +330,7 @@ async fn a_tenant_the_policy_does_not_name_has_nothing() {
         ("PUT", "/v1/upatches/xfs-fix", body),
         ("DELETE", "/v1/upatches/xfs-fix", String::new()),
         // Before the form of the call, which says nothing either.
-        ("GET", "/v1/upatches?limit=5", String::new()),
+        ("GET", "/v1/upatches?limit=0", String::new()),
         ("PUT", "/v1/upatches/xfs-fix", "{".to_string()),
     ] {
         assert_eq!(
@@ -611,7 +611,7 @@ async fn a_malformed_call_is_refused() {
         ("GET", "/v1/upatches?after=xfs-fix".into(), String::new()),
         (
             "GET",
-            "/v1/upatches?after=xfs-fix/1.0.0&limit=5".into(),
+            "/v1/upatches?after=xfs-fix/1.0.0&limit=0".into(),
             String::new(),
         ),
         ("GET", "/v1/upatches?version=1.0.0".into(), String::new()),
@@ -806,6 +806,64 @@ async fn the_policy_sets_where_each_list_is_cut() {
         .await;
     assert_eq!(rest["publications"][0]["tree_id"], "qa-observe");
     assert!(rest.get("next").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_caller_asks_for_fewer_entries_and_never_gets_more() {
+    let h = UpatchHarness::start_with(UpatchOptions {
+        lists: (3, 2),
+        ..UpatchOptions::default()
+    })
+    .await;
+    for n in 0..4u8 {
+        h.put("xfs-fix", &format!("1.0.{n}"), n).await;
+    }
+    let list = |path: &'static str| {
+        let h = &h;
+        async move {
+            let (status, reply) = h.as_tenant("acme", "GET", path, "").await;
+            assert_eq!(status, 200, "{path}: {reply}");
+            listed(&reply)
+        }
+    };
+    let (one, next) = list("/v1/upatches?limit=1").await;
+    assert_eq!(one, pairs(&[("xfs-fix", "1.0.0")]));
+    assert_eq!(next.as_deref(), Some("xfs-fix/1.0.0"));
+    let (two, next) = list("/v1/upatches?limit=2&after=xfs-fix/1.0.0").await;
+    assert_eq!(two, pairs(&[("xfs-fix", "1.0.1"), ("xfs-fix", "1.0.2")]));
+    assert_eq!(next.as_deref(), Some("xfs-fix/1.0.2"));
+    let (last, next) = list("/v1/upatches?after=xfs-fix/1.0.2&limit=2").await;
+    assert_eq!((last.len(), next), (1, None));
+    // More than the policy lets an answer hold is what the policy lets.
+    let (capped, next) = list("/v1/upatches?limit=9999").await;
+    assert_eq!(capped.len(), 3);
+    assert_eq!(next.as_deref(), Some("xfs-fix/1.0.2"));
+
+    for tree in ["qa-a", "qa-b", "qa-c"] {
+        h.create(tree, &[]).await;
+    }
+    let (_, one) = h
+        .as_tenant("acme", "GET", "/v1/publications?limit=1", "")
+        .await;
+    assert_eq!(one["publications"].as_array().unwrap().len(), 1);
+    assert_eq!(one["next"], "qa-a");
+    let (_, capped) = h
+        .as_tenant("acme", "GET", "/v1/publications?limit=50&after=qa-a", "")
+        .await;
+    assert_eq!(capped["publications"].as_array().unwrap().len(), 2);
+    assert!(capped.get("next").is_none());
+    for bad in [
+        "limit=0",
+        "limit=1&limit=1",
+        "limit=one",
+        "version=1.0.0&limit=1",
+    ] {
+        for list in ["upatches", "publications"] {
+            let path = format!("/v1/{list}?{bad}");
+            let (status, _) = h.as_tenant("acme", "GET", &path, "").await;
+            assert_eq!(status, 400, "{path}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1913,7 +1971,7 @@ async fn a_malformed_call_about_a_tree_is_refused() {
         ("DELETE", format!("{entry}?version=1.0.0"), String::new()),
         ("GET", "/v1/publications?after=".into(), String::new()),
         ("GET", "/v1/publications?after=a/b".into(), String::new()),
-        ("GET", "/v1/publications?limit=5".into(), String::new()),
+        ("GET", "/v1/publications?limit=0".into(), String::new()),
         // A body that is not the call's.
         ("PUT", "/v1/publications/qa-observe".into(), String::new()),
         (

@@ -64,11 +64,45 @@ pub fn malformed_call(caller: &Caller, action: &str, subject: &str, why: &str) -
     malformed()
 }
 
-/// The name a list goes on after: none, or the `after` of the query
-/// string, which is a name of the kind listed.
-pub fn after_name(query: Option<&str>, is_name: fn(&str) -> bool) -> Option<&str> {
-    match query {
-        None => Some(""),
-        Some(query) => query.strip_prefix("after=").filter(|name| is_name(name)),
+/// What the query string of a list asks for: the place to go on after
+/// and how many entries the answer may hold, each if it is given.
+#[derive(Debug, Default, PartialEq)]
+pub struct Listing<'a> {
+    pub after: Option<&'a str>,
+    pub limit: Option<usize>,
+}
+
+/// Reads the query string of a list: `after=<place>`, `limit=<n>`, or
+/// both joined by `&`, each once. The place is the caller's to check.
+pub fn listing(query: Option<&str>) -> Option<Listing<'_>> {
+    let mut asked = Listing::default();
+    for pair in query.into_iter().flat_map(|query| query.split('&')) {
+        match pair.split_once('=')? {
+            ("after", place) if asked.after.is_none() => asked.after = Some(place),
+            ("limit", count) if asked.limit.is_none() => asked.limit = Some(limit_of(count)?),
+            _ => return None,
+        }
+    }
+    Some(asked)
+}
+
+/// A `limit`: 1 to 9999 in decimal digits, without a leading zero. The
+/// store caps it at what the policy lets an answer hold.
+fn limit_of(count: &str) -> Option<usize> {
+    let plain = (1..=4).contains(&count.len())
+        && count.bytes().all(|b| b.is_ascii_digit())
+        && !count.starts_with('0');
+    plain.then(|| count.parse().ok()).flatten()
+}
+
+/// The name a list goes on after, none or the `after` of the query
+/// string, which is a name of the kind listed, and the `limit` of the
+/// query string.
+pub fn after_name(query: Option<&str>, is_name: fn(&str) -> bool) -> Option<(&str, Option<usize>)> {
+    let asked = listing(query)?;
+    match asked.after {
+        None => Some(("", asked.limit)),
+        Some(name) if is_name(name) => Some((name, asked.limit)),
+        Some(_) => None,
     }
 }
