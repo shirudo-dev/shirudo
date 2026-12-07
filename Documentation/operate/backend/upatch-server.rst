@@ -318,18 +318,16 @@ prints (:doc:`/upatches/publish/publishing`):
        --keys-dir <keys-dir>
    oci://registry.example.com/acme/xfs-fix:1.0.0 sha256:65fc...
 
-Get a token from your issuer and put the record under the upatch's
-``id``:
+Get a token from your issuer into a file and put the record under the
+upatch's ``id``, with ``shirudo backend``
+(:doc:`/reference/cli/backend`):
 
 .. code-block:: console
 
-   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -H "Authorization: Bearer $TOKEN" -X PUT \
-       -d '{"schema":"shirudo.upatch.record/1","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:65fc...","fixes":["CVE-2026-63984"],"description":"Bounds the extent count"}' \
-       https://127.0.0.1:8446/v1/upatches/xfs-fix
+   operator$ shirudo backend upatch put xfs-fix --reference oci://registry.example.com/acme/xfs-fix:1.0.0 --manifest-digest sha256:65fc... --fixes CVE-2026-63984 --description "Bounds the extent count" --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
    {"schema":"shirudo.upatch.record/1","id":"xfs-fix","package":"xfs-fix","version":"1.0.0","reference":"oci://registry.example.com/acme/xfs-fix:1.0.0","manifest_digest":"sha256:65fc...","fixes":["CVE-2026-63984"],"selector":{},"description":"Bounds the extent count"}
 
-``fixes``, ``selector`` and ``description`` may be left out.
+``--fixes``, ``--selector`` and ``--description`` may be left out.
 
 :src:`tools/put-shields` does both steps for every upatch of a
 checkout: with ``--service`` it puts each upatch it pushes, with the
@@ -349,31 +347,29 @@ Read the catalog back:
 
 .. code-block:: console
 
-   $ curl --cacert ca.pem --tlsv1.3 --curves X25519MLKEM768 \
-       -H "Authorization: Bearer $TOKEN" \
-       https://127.0.0.1:8446/v1/upatches
+   operator$ shirudo backend upatch list --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
 
-The list has every version of every upatch, 64 to a reply. ``GET
-/v1/upatches/xfs-fix`` answers the version of the upatch put last, which
-need not be the highest, and ``GET /v1/upatches/xfs-fix?version=1.0.0``
-that version.
+The list has every version of every upatch, 64 to a reply. ``upatch
+get xfs-fix`` answers the version of the upatch put last, which need
+not be the highest, and ``upatch get xfs-fix --version 1.0.0`` that
+version.
 
-``DELETE /v1/upatches/xfs-fix?version=1.0.0`` deletes a version. Without
-``version`` the call deletes the one version a upatch has, and is
+``upatch delete xfs-fix --version 1.0.0`` deletes a version. Without
+``--version`` the call deletes the one version a upatch has, and is
 refused with status 409 when it has several. A version a tree holds is
 refused with status 409 until you delete the upatch from the tree.
 
 Publish a tree and roll a upatch out
 ------------------------------------
 
-The examples leave out the options every ``curl`` call above has.
+The examples leave out ``--service``, ``--ca`` and ``--token-file``,
+which every call above has.
 
 #. Create the tree:
 
    .. code-block:: console
 
-      $ curl ... -X PUT -d '{"schema":"shirudo.upatch.publication/1"}' \
-          https://127.0.0.1:8446/v1/publications/qa-observe
+      operator$ shirudo backend publication put qa-observe ...
       {"schema":"shirudo.upatch.publication/1","tree_id":"qa-observe","endpoint":"oci://registry.example.com/acme/trees/qa-observe","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:9b1d...","upatches":[]}
 
    The tree service now has the tree's record. Creating a tree that
@@ -387,12 +383,10 @@ The examples leave out the options every ``curl`` call above has.
 
    .. code-block:: console
 
-      $ curl ... -X PUT -d '{"schema":"shirudo.upatch.append/1"}' \
-          https://127.0.0.1:8446/v1/publications/qa-observe/upatches/xfs-fix
+      operator$ shirudo backend publication add qa-observe xfs-fix ...
       {"schema":"shirudo.upatch.change/1","tree_id":"qa-observe","upatch":"xfs-fix","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:41c7..."}
 
-   Without ``version`` in the body the service takes the version put
-   last. The nodes whose labels and kernel the package's selector
+   Without ``--version`` the service takes the version put last. The nodes whose labels and kernel the package's selector
    matches load the upatch at their next sync. Adding the version a
    tree holds changes nothing and answers with the operation that
    added it.
@@ -404,13 +398,12 @@ To take the upatch out again:
 
 .. code-block:: console
 
-   $ curl ... -X DELETE \
-       https://127.0.0.1:8446/v1/publications/qa-observe/upatches/xfs-fix
+   operator$ shirudo backend publication remove qa-observe xfs-fix ...
    {"schema":"shirudo.upatch.change/1","tree_id":"qa-observe","upatch":"xfs-fix","version":"1.0.0","op":"delete","seq":2,"generation":3,"manifest_digest":"sha256:d802..."}
 
-``GET /v1/publications/qa-observe`` answers what the service published
-last and the upatches the tree holds, from its own records, and ``GET
-/v1/publications`` lists the tenant's trees.
+``publication get qa-observe`` answers what the service published
+last and the upatches the tree holds, from its own records, and
+``publication list`` lists the tenant's trees.
 
 Give a group the upatches of several trees
 ------------------------------------------
@@ -421,9 +414,7 @@ merged tree that takes its operations from both
 
 .. code-block:: console
 
-   $ curl ... -X PUT \
-       -d '{"schema":"shirudo.upatch.publication/1","merge_from":["fleet-base","fleet-net"]}' \
-       https://127.0.0.1:8446/v1/publications/fleet-all
+   operator$ shirudo backend publication put fleet-all --merge-from fleet-base --merge-from fleet-net ...
    {"schema":"shirudo.upatch.publication/1","tree_id":"fleet-all","endpoint":"oci://registry.example.com/acme/trees/fleet-all","reference":"stable","accepts":[],"merge_from":["fleet-base","fleet-net"],"generation":2,"head_seq":3,"manifest_digest":"sha256:77a0..."}
 
 Each source is a tree the service publishes for your tenant, named as
@@ -432,8 +423,8 @@ the sources hold by then, and from then on every upatch you add to a
 source or delete from one is copied into ``fleet-all`` right after it,
 and into the trees that merge ``fleet-all`` in turn. The reply to the
 change to the source does not wait on how the copy went. You add
-nothing to a merged tree itself: a ``PUT`` or a ``DELETE`` of a upatch
-in it gets status 409.
+nothing to a merged tree itself: ``publication add`` and ``publication
+remove`` on it get status 409.
 
 One source holds an upatch name at a time. When ``fleet-net`` adds an
 upatch that ``fleet-base`` holds, the add is published in ``fleet-net``
@@ -441,7 +432,7 @@ and the merge fails, with nothing published in ``fleet-all``:
 
 .. code-block:: console
 
-   $ curl ... https://127.0.0.1:8446/v1/publications/fleet-all
+   operator$ shirudo backend publication get fleet-all ...
    {"schema":"shirudo.upatch.publication/1","tree_id":"fleet-all",...,"merge_from":["fleet-base","fleet-net"],"merge_failed":true,"generation":2,"head_seq":3,"manifest_digest":"sha256:77a0..."}
 
 The log has what ``shirudo bpm tree merge`` said, and
@@ -449,7 +440,7 @@ The log has what ``shirudo bpm tree merge`` said, and
 upatch from the tree that holds it: the merge that follows copies the
 delete and then the other tree's add. After a merge that failed for
 another reason, such as a registry that could not be reached, put the
-merged tree again with the same body, which runs the merge again.
+merged tree again with the same sources, which runs the merge again.
 While a source is ahead of the merged tree for longer than
 ``stuck_seconds``, check 8 fails for the tree's nodes
 (:doc:`status`): load the sources and the merged tree with
@@ -467,9 +458,7 @@ accepts that tree. Say so when you create the other tree:
 
 .. code-block:: console
 
-   $ curl ... -X PUT \
-       -d '{"schema":"shirudo.upatch.publication/1","accepts":["qa-observe"]}' \
-       https://127.0.0.1:8446/v1/publications/qa-enforce
+   operator$ shirudo backend publication put qa-enforce --accept-from qa-observe ...
 
 Add its upatches, then put the group on ``qa-enforce`` with the tree
 service. Each node of the group unloads what ``qa-observe`` loaded and

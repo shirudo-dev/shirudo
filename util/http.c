@@ -101,7 +101,8 @@ static int perform(CURL *curl, struct curl_slist *headers,
 	    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
 	    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT,
 			     HTTP_CONNECT_SECONDS) != CURLE_OK ||
-	    curl_easy_setopt(curl, CURLOPT_TIMEOUT,
+	    curl_easy_setopt(curl, CURLOPT_TIMEOUT, request->timeout_s ?
+			     (long)request->timeout_s :
 			     HTTP_TOTAL_SECONDS) != CURLE_OK ||
 	    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
 			     reply_write) != CURLE_OK ||

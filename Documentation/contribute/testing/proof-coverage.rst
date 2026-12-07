@@ -2151,7 +2151,8 @@ a proof covers.
        :src:`tools/shirudo-build/vouch.c`,
        :src:`tools/shirudo-backend/call.c`,
        :src:`tools/shirudo-backend/shirudo-backend.c`,
-       :src:`tools/shirudo-backend/tree.c`
+       :src:`tools/shirudo-backend/tree.c`,
+       :src:`tools/shirudo-backend/upatch.c`
      - Commands: options, the order of calls into :src:`util/` and
        output. ``Shirudo.UpatchLoad`` models the protocols of ``init``,
        ``upatch load`` and ``upatch unload``, by review, and the tree

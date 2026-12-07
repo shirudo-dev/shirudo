@@ -188,6 +188,7 @@ int call_run(const struct opt_parser *p, const struct call_service *service,
 		.ca = service->ca_file ? &ca : NULL,
 		.body = request->body,
 		.len = request->len,
+		.timeout_s = request->slow ? CALL_SLOW_SECONDS : 0,
 	};
 	struct http_reply reply = {};
 	size_t token_size = 0;
@@ -246,7 +247,9 @@ bool call_path(const struct opt_parser *p, char *path, const char *collection,
 int call_named(const struct call_words *words, int argc, const char **argv)
 {
 	static const struct opt_spec opts[] = { CALL_OPTS };
-	struct call_request request = { .method = words->method };
+	struct call_request request = {
+		.method = words->method, .slow = words->slow,
+	};
 	struct call_service service = {};
 	char path[CALL_PATH_MAX];
 	const char *name = NULL;
@@ -276,17 +279,33 @@ int call_named(const struct call_words *words, int argc, const char **argv)
 	return call_run(&p, &service, &request);
 }
 
+/* A name, or with version a name, a "/" and a version. */
+static bool after_valid(const char *after, bool version)
+{
+	const char *slash = version ? strchr(after, '/') : NULL;
+	char name[CALL_PATH_MAX];
+
+	if (!version)
+		return call_name_valid(after);
+	if (!slash || strscpy(name, after, sizeof(name)) < 0)
+		return false;
+	name[slash - after] = '\0';
+	return call_name_valid(name) && call_name_valid(slash + 1);
+}
+
 /* The query string of a list call into path, after the collection. */
 static bool list_path(const struct opt_parser *p, char *path,
-		      const char *collection, const char *after,
+		      const struct call_words *words, const char *after,
 		      const char *limit)
 {
+	const char *collection = words->collection;
 	__u64 n = 0;
 	int len;
 
-	if (after && !call_name_valid(after)) {
-		opt_usage(p, "--after takes a name of the list, not '%s'",
-			  after);
+	if (after && !after_valid(after, words->after_version)) {
+		opt_usage(p, "--after takes %s, not '%s'",
+			  words->after_version ? "<id>/<version>" :
+			  "a name of the list", after);
 		return false;
 	}
 	if (limit && (limit[0] == '0' ||
@@ -335,7 +354,7 @@ int call_list(const struct call_words *words, int argc, const char **argv)
 		else
 			call_option(&service, &p, opt);
 	}
-	if (!list_path(&p, path, words->collection, after, limit))
+	if (!list_path(&p, path, words, after, limit))
 		return EXIT_USAGE;
 	request.path = path;
 	return call_run(&p, &service, &request);

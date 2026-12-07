@@ -29,6 +29,17 @@ Usage
    shirudo backend node put <ak-name> --group <group> <call>
    shirudo backend (tree | group | node) (get | delete) <name> <call>
    shirudo backend (tree | group | node) list [--after <name>] [--limit <n>] <call>
+   shirudo backend upatch put <id> --reference <ref> --manifest-digest <digest>
+                              [--fixes <advisory>]... [--selector <json>]
+                              [--description <text>] <call>
+   shirudo backend upatch (get | delete) <id> [--version <version>] <call>
+   shirudo backend upatch list [--after <id>/<version>] [--limit <n>] <call>
+   shirudo backend publication put <tree-id> [--accept-from <tree-id>]...
+                                   [--merge-from <tree-id>]... <call>
+   shirudo backend publication (get | delete) <tree-id> <call>
+   shirudo backend publication list [--after <name>] [--limit <n>] <call>
+   shirudo backend publication add <tree-id> <id> [--version <version>] <call>
+   shirudo backend publication remove <tree-id> <id> <call>
    shirudo backend health --service <url> [--ca <path>]
 
 ``<call>`` is ``--service <url> --token-file <path> [--ca <path>]``.
@@ -51,7 +62,9 @@ A host that ``tls.classical_hosts`` of ``shirudo.conf`` names may
 answer with a classical group (:doc:`/reference/configuration`).
 ``--ca`` names a certificate to trust besides the system's, for a
 service whose certificate a private authority issued. The command waits
-at most 10 seconds for the connection and 30 seconds for the reply.
+at most 10 seconds for the connection and 30 seconds for the reply, and
+5 minutes for the reply of ``publication put``, ``delete``, ``add`` and
+``remove``, which the service publishes for before it answers.
 
 When the service answers with status 200, the command writes the
 answer to standard output, with a newline after it when it ends in
@@ -104,6 +117,58 @@ has more, the answer has a ``next`` member: pass it to ``--after`` for
 the entries that follow. ``--limit`` asks for fewer entries; the
 service answers a larger number with as many as its policy allows.
 
+Upatch service
+~~~~~~~~~~~~~~
+
+``upatch`` and ``publication`` are the API of the upatch service
+(:doc:`/reference/formats/upatch-service`). ``upatch`` keeps the
+tenant's catalog, the upatches it has pushed to a registry, and
+``publication`` has the service publish a tree and add upatches of the
+catalog to it.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - Call
+   * - ``upatch put <id>``
+     - ``PUT /v1/upatches/<id>`` with a upatch record of the options.
+       The version is the tag of ``--reference``.
+   * - ``upatch get <id>``
+     - ``GET /v1/upatches/<id>``, with ``?version=<version>`` for
+       ``--version``. Without it, the version put last.
+   * - ``upatch delete <id>``
+     - ``DELETE /v1/upatches/<id>``, with ``?version=<version>`` for
+       ``--version``. Without it, the one version the upatch has.
+   * - ``upatch list``
+     - ``GET /v1/upatches``. Each version is an entry, and ``--after``
+       takes the ``<id>/<version>`` of an answer's ``next``.
+   * - ``publication put <tree-id>``
+     - ``PUT /v1/publications/<tree-id>`` with the ``accepts`` of
+       ``--accept-from`` and the ``merge_from`` of ``--merge-from``.
+       Publishes the tree's first generation, or runs the merge of a
+       merged tree again.
+   * - ``publication get <tree-id>``
+     - ``GET /v1/publications/<tree-id>``
+   * - ``publication delete <tree-id>``
+     - ``DELETE /v1/publications/<tree-id>``. The service forgets the
+       tree; what the registry holds stays.
+   * - ``publication list``
+     - ``GET /v1/publications``
+   * - ``publication add <tree-id> <id>``
+     - ``PUT /v1/publications/<tree-id>/upatches/<id>``, with the
+       ``version`` of ``--version``. Prints the change.
+   * - ``publication remove <tree-id> <id>``
+     - ``DELETE /v1/publications/<tree-id>/upatches/<id>``. Prints the
+       change.
+
+``--selector`` takes the selector as one JSON object, which the command
+checks and sends without white space. ``upatch put`` covers one upatch
+whose reference and digest you have; :src:`tools/put-shields` pushes
+every package of a checkout and puts each of its upatches with the
+selector of its Beefile.
+
 A name is a letter, a digit or one of ``-``, ``.``, ``_``, ``~`` and
 ``+`` throughout, so that it stands in the path as it is. The service
 checks the form of each kind of name and of every value.
@@ -141,10 +206,43 @@ Options
    * - ``--group <group>``
      - required
      - ``node put``: the group the node is in.
+   * - ``--reference <ref>``
+     - required
+     - ``upatch put``: where the package is published,
+       ``oci://<registry>/<repository>:<version>``, as ``shirudo bpm
+       push`` printed it.
+   * - ``--manifest-digest <digest>``
+     - required
+     - ``upatch put``: the digest of the package's manifest,
+       ``sha256:`` and 64 hex digits.
+   * - ``--fixes <advisory>``
+     - none
+     - ``upatch put``: an advisory the upatch fixes. Give it once for
+       each, at most 16 times.
+   * - ``--selector <json>``
+     - ``{}``
+     - ``upatch put``: the nodes the upatch is for, a JSON object.
+   * - ``--description <text>``
+     - empty
+     - ``upatch put``: what the upatch does, at most 1024 bytes.
+   * - ``--version <version>``
+     - the version put last
+     - ``upatch get``, ``upatch delete`` and ``publication add``: the
+       version of the upatch. ``upatch delete`` without it deletes the
+       one version a upatch has.
+   * - ``--accept-from <tree-id>``
+     - none
+     - ``publication put``: a tree whose nodes may leave it for this
+       one. Give it once for each, at most 16 times.
+   * - ``--merge-from <tree-id>``
+     - none
+     - ``publication put``: a tree of the tenant this one takes its
+       operations from, which makes it a merged tree. Give it once for
+       each, at most 16 times.
    * - ``--after <name>``
      - none
      - ``list``: answer with the entries whose name sorts after this
-       one.
+       one. ``upatch list`` takes ``<id>/<version>``.
    * - ``--limit <n>``
      - the policy's
      - ``list``: answer with at most ``<n>`` entries, 1 to 9999.
@@ -167,7 +265,9 @@ Exit status
      - A usage error: ``--service``, ``--token-file`` or an option a
        ``put`` requires missing, an unknown subcommand or option, an
        option given twice, a value missing, a name that cannot stand in
-       a path, a ``--limit`` out of range, or an argument too many.
+       a path, a ``--limit`` out of range, a ``--selector`` that is not
+       one JSON object, an option given more than 16 times, or an
+       argument too many.
    * - 127
      - The ``shirudo-backend`` helper is missing or cannot be executed.
 
@@ -206,6 +306,15 @@ Read the groups 20 at a time:
    {"schema":"shirudo.tree.groups/1","groups":[...],"next":"prod"}
    operator$ shirudo backend group list --limit 20 --after prod --service https://127.0.0.1:8445 --ca backend-ca.pem --token-file operator.token
 
+Put a upatch in the catalog, publish a tree and add the upatch to it:
+
+.. code-block:: console
+
+   operator$ shirudo backend upatch put xfs-fix --reference oci://registry.example.com/acme/xfs-fix:1.0.0 --manifest-digest sha256:65fc... --fixes CVE-2026-63984 --service https://127.0.0.1:8446 --ca backend-ca.pem --token-file operator.token
+   operator$ shirudo backend publication put qa-observe --service https://127.0.0.1:8446 --ca backend-ca.pem --token-file operator.token
+   operator$ shirudo backend publication add qa-observe xfs-fix --service https://127.0.0.1:8446 --ca backend-ca.pem --token-file operator.token
+   {"schema":"shirudo.upatch.change/1","tree_id":"qa-observe","upatch":"xfs-fix","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:41c7..."}
+
 A refusal names the status the service answered with:
 
 .. code-block:: console
@@ -218,6 +327,7 @@ Related
 
 - :doc:`shirudo`
 - :doc:`/reference/formats/tree-service`
+- :doc:`/reference/formats/upatch-service`
 - :doc:`/operate/backend/tree-server`
 - :doc:`/operate/backend/upatch-server`
 - :doc:`/operate/backend/enroll-server`

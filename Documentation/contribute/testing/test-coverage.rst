@@ -193,8 +193,9 @@ signed config image.
        gives no reply or is not named by an ``https`` URL
    * - ``t1015-backend-calls``
      - ``shirudo backend`` against a stand-in for a service: the
-       method, path, token and body of each call of ``tree``, ``group``
-       and ``node``, the answer printed for a status 200, a refusal
+       method, path, token and body of each call of ``tree``,
+       ``group``, ``node``, ``upatch`` and ``publication``, a selector
+       that is not one JSON object, the answer printed for a status 200, a refusal
        reported with its status, an answer that is not text or too
        large, a certificate nothing vouches for, and names and limits
        that never reach the service

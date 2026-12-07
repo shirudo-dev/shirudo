@@ -379,7 +379,8 @@ BUILD_SRCS := \
 BACKEND_SRCS := \
     tools/shirudo-backend/shirudo-backend.c \
     tools/shirudo-backend/call.c \
-    tools/shirudo-backend/tree.c
+    tools/shirudo-backend/tree.c \
+    tools/shirudo-backend/upatch.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
 # with the TPM parsers of util/ and is never linked into shirudo.
