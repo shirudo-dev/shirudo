@@ -203,7 +203,13 @@ signed config image.
    * - ``t1016-backend-login``
      - ``shirudo backend issuer``: the key ``init`` makes and does not
        replace, the JWK set ``jwks`` prints of it, and a key file that
-       others read or that holds no Ed25519 key refused
+       others read or that holds no Ed25519 key refused. ``shirudo
+       backend login`` against a stand-in for a service: a token the
+       key signed for each service with its audience and lifetime, the
+       session file only the user reads, logging in again from it, a
+       service that refuses its token or answers for another leaving
+       the session as it was, and a session file of another mode or
+       content refused
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~

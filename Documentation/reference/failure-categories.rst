@@ -410,7 +410,8 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        missing.
    * - ``backend`` and its subcommands
      - 0; 1 when the service refuses the call or gives no reply, or
-       ``issuer`` cannot write or read its key; 2 for a usage error;
+       ``issuer`` or ``login`` cannot write or read its key or the
+       session file; 2 for a usage error;
        127 when the helper is missing.
    * - ``image`` without a subcommand
      - 2.

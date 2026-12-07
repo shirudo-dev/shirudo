@@ -11,6 +11,9 @@ as one JSON line with its method, its path with the query string, its
 Authorization header and its body. The answer follows from the path:
 
   /healthz        status 200 and the text ok
+  /v1/session     under a token that is a JWT, the session of its
+                  claims, unchecked: status 401 for the audience
+                  "refused", another tenant's for the audience "another"
   .../missing     status 404 and two lines of text
   .../in-use      status 409 and a line of text
   .../binary      status 200 and a body with a control character
@@ -21,6 +24,7 @@ Authorization header and its body. The answer follows from the path:
 A call other than /healthz without a bearer token is status 401.
 """
 
+import base64
 import http.server
 import json
 import pathlib
@@ -28,6 +32,15 @@ import ssl
 import sys
 
 port_file, log_file, cert, key = sys.argv[1:5]
+
+
+def claims_of(header):
+    """The claims of the JWT in an Authorization header, unchecked."""
+    try:
+        part = header.split()[1].split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -58,6 +71,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, b"ok\n")
         elif not (token or "").startswith("Bearer "):
             self.reply(401, b"no token\n")
+        elif self.path == "/v1/session" and claims_of(token):
+            claims = claims_of(token)
+            if claims["aud"] == "refused":
+                self.reply(401, b"unauthorized\n")
+                return
+            session = {"schema": "shirudo.session/1",
+                       "tenant": claims["tenant"], "operator": claims["sub"],
+                       "audience": claims["aud"], "expires": claims["exp"]}
+            if claims["aud"] == "another":
+                session["tenant"] = "another"
+            self.reply(200, json.dumps(session).encode(), "application/json")
         elif name == "missing":
             self.reply(404, b"the tenant has no such record\nsecond line\n")
         elif name == "in-use":

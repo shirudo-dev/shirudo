@@ -2152,6 +2152,7 @@ a proof covers.
        :src:`tools/shirudo-backend/call.c`,
        :src:`tools/shirudo-backend/issuer.c`,
        :src:`tools/shirudo-backend/login.c`,
+       :src:`tools/shirudo-backend/session.c`,
        :src:`tools/shirudo-backend/shirudo-backend.c`,
        :src:`tools/shirudo-backend/tree.c`,
        :src:`tools/shirudo-backend/upatch.c`

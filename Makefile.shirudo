@@ -381,6 +381,7 @@ BACKEND_SRCS := \
     tools/shirudo-backend/call.c \
     tools/shirudo-backend/issuer.c \
     tools/shirudo-backend/login.c \
+    tools/shirudo-backend/session.c \
     tools/shirudo-backend/tree.c \
     tools/shirudo-backend/upatch.c
 
@@ -623,7 +624,8 @@ tools/shirudo-backend/shirudo-backend: $(BACKEND_OBJS) util/http.o \
                                        util/string.o util/format.o \
                                        util/harden.o util/options.o \
                                        util/help.o util/similar.o \
-                                       util/hex.o util/image_config.o
+                                       util/hex.o util/image_config.o \
+                                       util/timefmt.o
 	@printf '  LD      $@\n'
 	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \
 	    $(STATIC_LIBS) $(DYNAMIC_LIBS)

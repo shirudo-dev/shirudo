@@ -28,6 +28,10 @@
 #include "util/malloc.h"
 
 #define ED25519_KEY_LEN	32u
+#define ED25519_SIG_LEN	64u
+/* The header and the claims of a token before they are encoded. */
+#define HEADER_MAX	128u
+#define CLAIMS_MAX	2048u
 /* A PKCS #8 Ed25519 key in PEM is 119 bytes. */
 #define KEY_FILE_MAX	4096u
 
@@ -200,4 +204,76 @@ void issuer_jwks(const struct issuer_key *key, struct json_emit *e)
 	json_obj_close(e);
 	json_arr_close(e);
 	json_obj_close(e);
+}
+
+static void token_header(const struct issuer_key *key, struct json_emit *e)
+{
+	json_obj_open(e);
+	json_kv_string(e, "alg", "EdDSA");
+	json_kv_string(e, "kid", key->kid);
+	json_kv_string(e, "typ", "JWT");
+	json_obj_close(e);
+}
+
+static void token_claims(const struct issuer_claims *claims,
+			 struct json_emit *e)
+{
+	json_obj_open(e);
+	json_kv_string(e, "iss", claims->issuer);
+	json_kv_string(e, "aud", claims->audience);
+	json_kv_u64(e, "iat", claims->issued);
+	json_kv_u64(e, "exp", claims->expires);
+	json_kv_string(e, "sub", claims->operator);
+	json_kv_string(e, "tenant", claims->tenant);
+	json_obj_close(e);
+}
+
+static int sign(const struct issuer_key *key, const char *text, size_t len,
+		__u8 sig[ED25519_SIG_LEN])
+{
+	EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+	size_t sig_len = ED25519_SIG_LEN;
+	int ret = -EIO;
+
+	if (ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, key->pkey) == 1 &&
+	    EVP_DigestSign(ctx, sig, &sig_len, (const __u8 *)text, len) == 1 &&
+	    sig_len == ED25519_SIG_LEN)
+		ret = 0;
+	EVP_MD_CTX_free(ctx);
+	return ret;
+}
+
+int issuer_token(const struct issuer_key *key,
+		 const struct issuer_claims *claims, char *token)
+{
+	char header[HEADER_MAX], body[CLAIMS_MAX];
+	struct json_emit h = { .buf = header, .cap = sizeof(header) };
+	struct json_emit c = { .buf = body, .cap = sizeof(body) };
+	__u8 sig[ED25519_SIG_LEN];
+	size_t len;
+	int ret;
+
+	token[0] = '\0';
+	token_header(key, &h);
+	token_claims(claims, &c);
+	if (h.err || c.err)
+		return -E2BIG;
+	/* The three parts and the two dots between them. */
+	if (BASE64_LEN(h.len) + BASE64_LEN(c.len) + BASE64_LEN(sizeof(sig)) +
+	    2 > ISSUER_TOKEN_MAX)
+		return -E2BIG;
+	ret = base64url_encode((const __u8 *)header, h.len, token);
+	if (ret)
+		return ret;
+	len = strlen(token);
+	token[len++] = '.';
+	ret = base64url_encode((const __u8 *)body, c.len, token + len);
+	if (ret)
+		return ret;
+	len += strlen(token + len);
+	ret = sign(key, token, len, sig);
+	if (ret)
+		return ret;
+	token[len++] = '.';
+	return base64url_encode(sig, sizeof(sig), token + len);
 }

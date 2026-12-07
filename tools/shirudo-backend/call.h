@@ -114,6 +114,21 @@ int call_list(const struct call_words *words, int argc, const char **argv);
 bool call_path(const struct opt_parser *p, char *path, const char *collection,
 	       const char *what, const char *name);
 
+struct http_reply;
+
+/*
+ * Make the call under token, or without one for NULL, and leave the
+ * service's reply, whatever its status, for the caller to free with
+ * http_reply_free(). 0, or a negative errno once reported under
+ * command for a service that gave no reply.
+ */
+int call_exchange(const char *command, const struct call_service *service,
+		  const char *token, const struct call_request *request,
+		  struct http_reply *reply);
+
+/* Report a reply of another status than 200 under command. */
+void call_refused(const char *command, const struct http_reply *reply);
+
 /*
  * Make the call and print the reply of a status 200 on standard output.
  * The command's exit status: 0, 1 with a message for a refusal or a

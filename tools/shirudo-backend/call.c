@@ -149,13 +149,23 @@ static bool reply_printable(const char *body, size_t len)
 	return true;
 }
 
-/* The reply's exit status, once it is on standard output or reported. */
-static int reply_print(const struct opt_parser *p,
-		       const struct http_reply *reply)
+void call_refused(const char *command, const struct http_reply *reply)
 {
 	char line[256];
 	size_t len = min(reply->len, sizeof(line) - 1);
 
+	memcpy(line, reply->body, len);
+	line[len] = '\0';
+	line[span_until(line, len, "\r\n")] = '\0';
+	text_sanitize(line, strlen(line), false);
+	pr_err("%s: the service refused the call with status %d: %s", command,
+	       reply->status, line);
+}
+
+/* The reply's exit status, once it is on standard output or reported. */
+static int reply_print(const struct opt_parser *p,
+		       const struct http_reply *reply)
+{
 	if (reply->status == 200 && reply_printable(reply->body, reply->len)) {
 		if (fwrite(reply->body, 1, reply->len, stdout) != reply->len ||
 		    (reply->len && reply->body[reply->len - 1] != '\n' &&
@@ -166,36 +176,50 @@ static int reply_print(const struct opt_parser *p,
 		}
 		return 0;
 	}
-	if (reply->status == 200) {
+	if (reply->status == 200)
 		pr_err("%s: the service's reply is not text", p->command);
-		return 1;
-	}
-	memcpy(line, reply->body, len);
-	line[len] = '\0';
-	line[span_until(line, len, "\r\n")] = '\0';
-	text_sanitize(line, strlen(line), false);
-	pr_err("%s: the service refused the call with status %d: %s",
-	       p->command, reply->status, line);
+	else
+		call_refused(p->command, reply);
 	return 1;
 }
 
-int call_run(const struct opt_parser *p, const struct call_service *service,
-	     const struct call_request *request)
+int call_exchange(const char *command, const struct call_service *service,
+		  const char *token, const struct call_request *request,
+		  struct http_reply *reply)
 {
 	struct tls_ca ca = { .path = service->ca_file };
 	struct http_request http = {
 		.method = request->method,
 		.ca = service->ca_file ? &ca : NULL,
+		.bearer = token,
 		.body = request->body,
 		.len = request->len,
 		.timeout_s = request->slow ? CALL_SLOW_SECONDS : 0,
 	};
+	char url[URL_MAX];
+	int ret;
+
+	if (strsprintf(url, sizeof(url), "%s%s", service->url,
+		       request->path) < 0) {
+		pr_err("%s: the URL of the call is too long", command);
+		return -ENAMETOOLONG;
+	}
+	http.url = url;
+	ret = http_request(&http, REPLY_MAX, reply);
+	tls_ca_cleanup(&ca);
+	if (ret)
+		pr_err("%s: the service at %s gave no reply: %s", command,
+		       service->url, unanswered(ret));
+	return ret;
+}
+
+int call_run(const struct opt_parser *p, const struct call_service *service,
+	     const struct call_request *request)
+{
 	struct http_reply reply = {};
 	size_t token_size = 0;
 	char *token = NULL;
-	char url[URL_MAX];
 	int status = 1;
-	int ret;
 
 	if (!service->url) {
 		opt_usage(p, "takes --service <url>");
@@ -205,27 +229,13 @@ int call_run(const struct opt_parser *p, const struct call_service *service,
 		opt_usage(p, "takes --token-file <path>");
 		return EXIT_USAGE;
 	}
-	if (strsprintf(url, sizeof(url), "%s%s", service->url,
-		       request->path) < 0) {
-		pr_err("%s: the URL of the call is too long", p->command);
-		return 1;
-	}
-	http.url = url;
-	if (!request->anonymous) {
-		if (token_read(p, service->token_file, &token, &token_size))
-			goto out;
-		http.bearer = token;
-	}
-	ret = http_request(&http, REPLY_MAX, &reply);
-	if (ret) {
-		pr_err("%s: the service at %s gave no reply: %s", p->command,
-		       service->url, unanswered(ret));
+	if (!request->anonymous &&
+	    token_read(p, service->token_file, &token, &token_size))
 		goto out;
-	}
-	status = reply_print(p, &reply);
+	if (!call_exchange(p->command, service, token, request, &reply))
+		status = reply_print(p, &reply);
 out:
 	http_reply_free(&reply);
-	tls_ca_cleanup(&ca);
 	xfree(token, token_size);
 	return status;
 }

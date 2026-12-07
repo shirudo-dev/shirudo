@@ -11,6 +11,7 @@ to that command brings in line.
 - [Measurement](#measurement)
 - [Packages](#packages)
 - [Results](#results)
+- [Backend session](#backend-session)
 
 ## Upatches
 
@@ -78,3 +79,15 @@ to that command brings in line.
 | State of a condition | | STATUS | `status`, `OK`, `WARN` or `ALERT` | `status` | |
 | Outcome of an operation | | | `result`, `ok` or `failed` | `--report` of `upatch load`, `unload`, `reconcile` | none in the `bpm tree sync` report |
 | Format version | | | `schema` | every JSON document | missing in `image status` |
+
+## Backend session
+
+| Field | Label | Column | JSON key | Shown by | Also spelled |
+|---|---|---|---|---|---|
+| File of the session | `Session file:` | | | `backend login` | |
+| Issuer of the tokens | `Issuer:` | | | `backend login` | |
+| Tenant the tokens name | `Tenant:` | | `tenant` in the service's session | `backend login`, `backend session` | |
+| Operator the tokens name | `Operator:` | | `operator` in the service's session | `backend login`, `backend session` | |
+| Service of the session | | NAME | | `backend login` | |
+| When a token expires | | EXPIRES | `expires` in the service's session, in seconds | `backend login`, `backend session` | |
+| Address of a service | | URL | | `backend login` | |
