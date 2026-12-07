@@ -46,6 +46,8 @@ Usage
                          [--tree-audience <name>] [--upatch-audience <name>]
                          [--ttl <seconds>] [--ca <path>]
    shirudo backend login
+   shirudo backend status
+   shirudo backend logout
    shirudo backend session <call>
    shirudo backend health --service <url> [--ca <path>]
 
@@ -153,6 +155,14 @@ of each service, and the path of the key with the other options of
 ``login``, never the key. Whoever reads the file acts as the operator
 until the tokens expire. It is the one file the operator's commands
 keep without being told where: remove it to end the session.
+
+``status`` prints what ``login`` printed, from the session file: the
+file, the issuer, the tenant and the operator of its tokens, and each
+service with its address and the time its token expires, in UTC. It
+asks no service, so it does not say whether a service still takes a
+token: ``session`` does. ``logout`` removes the session file, and is
+done when there is none. The services keep no session, so a copy of a
+token that was in the file is good until it expires.
 
 Calls from the session
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -384,15 +394,19 @@ Exit status
      - The service answered with status 200 and the answer was written.
        ``issuer``: the key or the key set was written. ``login``:
        every service took its token and the session file was written.
+       ``status``: the session was printed. ``logout``: no session file
+       is left.
    * - 1
      - The service refused the call, gave no reply or a reply that is
        too large, or the answer could not be written. The session has
-       no such service, its token expired, or its file cannot be read. ``issuer``: the
-       key file exists already, cannot be written, or is not an Ed25519
-       key that its owner alone reads. ``login``: a service did not
-       take its token or gave no reply, the key or the session file
-       could not be read or written, or there is no session to log in
-       again from.
+       no such service, its token expired, or its file cannot be read.
+       ``issuer``: the key file exists already, cannot be written, or
+       is not an Ed25519 key that its owner alone reads. ``login``: a
+       service did not take its token or gave no reply, the key or the
+       session file could not be read or written, or there is no
+       session to log in again from. ``status``: there is no session,
+       or its file cannot be read. ``logout``: the session file cannot
+       be removed.
    * - 2
      - A usage error: ``--service``, ``--token-file`` or an option a
        ``put`` requires missing, an unknown subcommand or option, an

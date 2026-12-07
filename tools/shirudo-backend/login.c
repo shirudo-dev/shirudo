@@ -5,7 +5,8 @@
  * `shirudo backend issuer`: the key of an operator who is their own
  * issuer, and its public half in the form the services read.
  * `shirudo backend login`: tokens of that key, checked with the
- * services and kept in the session.
+ * services and kept in the session, which `status` shows and `logout`
+ * removes.
  */
 
 #include <errno.h>
@@ -403,12 +404,12 @@ out:
 	return ret;
 }
 
-static int session_report(const struct session *session)
+static int session_report(const char *command, const struct session *session)
 {
 	char path[PATH_MAX], expires[32];
 	size_t i, n = 0;
 
-	if (session_path("backend login", path))
+	if (session_path(command, path))
 		return 1;
 	for (i = 0; i < SESSION_SERVICES; i++)
 		n += session->service[i].url[0] ? 1 : 0;
@@ -452,7 +453,7 @@ static int login_run(const char *command, struct session *session)
 	issuer_key_free(key);
 	if (ret || session_write(command, session))
 		return 1;
-	return session_report(session);
+	return session_report(command, session);
 }
 
 int backend_login(int argc, const char **argv)
@@ -497,4 +498,72 @@ int backend_login(int argc, const char **argv)
 		status = login_run(p.command, session);
 	session_free(session);
 	return status;
+}
+
+static const struct help status_help = {
+	.usage	    = "shirudo backend status",
+	.summary    = "Print the session of `shirudo backend login`: its file, "
+		      "who its tokens\nspeak for, and each service with the "
+		      "time its token expires, in UTC.\nNever a token. Asks "
+		      "no service: `shirudo backend session` does.",
+	.footer	    = "Examples:\n"
+		      "  shirudo backend status\n",
+};
+
+static const struct help logout_help = {
+	.usage	    = "shirudo backend logout",
+	.summary    = "Remove the session file of `shirudo backend login`. The "
+		      "services keep\nno session, so a token that was in the "
+		      "file is good until it expires\nfor whoever holds a "
+		      "copy.",
+	.footer	    = "Examples:\n"
+		      "  shirudo backend logout\n",
+};
+
+/* A command that takes nothing; whether to go on, or *status to return. */
+static bool no_arguments(struct opt_parser *p, int *status)
+{
+	int opt;
+
+	*status = EXIT_USAGE;
+	for (opt = opt_next(p); opt != OPT_END; opt = opt_next(p)) {
+		if (opt == OPT_DONE)
+			*status = 0;
+		else if (opt == OPT_ARG)
+			opt_usage(p, "unexpected argument '%s'", p->value);
+		return false;
+	}
+	return true;
+}
+
+int backend_status(int argc, const char **argv)
+{
+	struct session *session;
+	struct opt_parser p;
+	int status, ret;
+
+	opt_init(&p, "backend status", NULL, 0, &status_help, argc, argv, 1);
+	if (!no_arguments(&p, &status))
+		return status;
+	session = session_new();
+	if (!session)
+		return 1;
+	ret = session_read(p.command, session);
+	if (ret == -ENOENT)
+		pr_err("%s: no session: run `shirudo backend login`",
+		       p.command);
+	status = ret ? 1 : session_report(p.command, session);
+	session_free(session);
+	return status;
+}
+
+int backend_logout(int argc, const char **argv)
+{
+	struct opt_parser p;
+	int status;
+
+	opt_init(&p, "backend logout", NULL, 0, &logout_help, argc, argv, 1);
+	if (!no_arguments(&p, &status))
+		return status;
+	return session_remove(p.command) ? 1 : 0;
 }

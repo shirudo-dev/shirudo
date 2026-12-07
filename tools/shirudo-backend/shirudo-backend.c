@@ -26,6 +26,8 @@ static const struct help_item backend_subcmds[] = {
 	{ "publication", "the trees the upatch service publishes" },
 	{ "issuer", "be your own issuer: make its key and print its key set" },
 	{ "login", "sign tokens with your issuer's key and keep them in the session" },
+	{ "status", "print the session: its services and when their tokens expire" },
+	{ "logout", "remove the session file" },
 	{ "session", "ask a service who a token speaks for, and until when" },
 	{ "health", "ask a service whether it runs" },
 };
@@ -188,6 +190,10 @@ int main(int argc, char **argv)
 		return backend_issuer(argc, args);
 	if (!strcmp(sub, "login"))
 		return backend_login(argc, args);
+	if (!strcmp(sub, "status"))
+		return backend_status(argc, args);
+	if (!strcmp(sub, "logout"))
+		return backend_logout(argc, args);
 	if (!strcmp(sub, "session"))
 		return backend_session(argc, args);
 	return backend_health(argc, args);

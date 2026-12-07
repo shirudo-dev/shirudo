@@ -84,10 +84,10 @@ to that command brings in line.
 
 | Field | Label | Column | JSON key | Shown by | Also spelled |
 |---|---|---|---|---|---|
-| File of the session | `Session file:` | | | `backend login` | |
-| Issuer of the tokens | `Issuer:` | | | `backend login` | |
-| Tenant the tokens name | `Tenant:` | | `tenant` in the service's session | `backend login`, `backend session` | |
-| Operator the tokens name | `Operator:` | | `operator` in the service's session | `backend login`, `backend session` | |
-| Service of the session | | NAME | | `backend login` | |
-| When a token expires | | EXPIRES | `expires` in the service's session, in seconds | `backend login`, `backend session` | |
-| Address of a service | | URL | | `backend login` | |
+| File of the session | `Session file:` | | | `backend login`, `backend status` | |
+| Issuer of the tokens | `Issuer:` | | | `backend login`, `backend status` | |
+| Tenant the tokens name | `Tenant:` | | `tenant` in the service's session | `backend login`, `backend status`, `backend session` | |
+| Operator the tokens name | `Operator:` | | `operator` in the service's session | `backend login`, `backend status`, `backend session` | |
+| Service of the session | | NAME | | `backend login`, `backend status` | |
+| When a token expires | | EXPIRES | `expires` in the service's session, in seconds | `backend login`, `backend status`, `backend session` | |
+| Address of a service | | URL | | `backend login`, `backend status` | |

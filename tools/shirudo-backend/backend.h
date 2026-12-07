@@ -23,5 +23,7 @@ int backend_issuer(int argc, const char **argv);
 
 /* Tokens of that key, checked with the services and kept in the session. */
 int backend_login(int argc, const char **argv);
+int backend_status(int argc, const char **argv);
+int backend_logout(int argc, const char **argv);
 
 #endif /* SHIRUDO_BACKEND_H */

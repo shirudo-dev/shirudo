@@ -211,8 +211,8 @@ signed config image.
        the session as it was, a session file of another mode or
        content refused, the other commands taking their service, token
        and CA from the session, a token of the session going to no URL
-       an option names, and a session without the service, with an
-       expired token or without a file
+       an option names, a session without the service, with an
+       expired token or without a file, and ``status`` and ``logout``
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~

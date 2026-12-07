@@ -5,8 +5,8 @@
 # `shirudo backend issuer` and `login`: the key an operator signs their
 # own tokens with, its JWK set, and the tokens login signs, checks with
 # a stand-in for a service and keeps in the session file, from which
-# the other commands then take their service and token. Needs python3
-# and openssl.
+# the other commands then take their service and token, `status` shows
+# it and `logout` removes it. Needs python3 and openssl.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -279,6 +279,27 @@ test_expect_success 'a session that cannot serve a call says how to get one that
 	grep -q "backend session: no session to take the tree service from: run .shirudo backend login." err &&
 	mv aside.json session.json &&
 	test ! -s log
+'
+
+test_expect_success 'status shows the session without its tokens and logout removes it' '
+	login --tree "$URL" --upatch "$URL" >login.out &&
+	: >log &&
+	"$S" backend status >out &&
+	cmp out login.out &&
+	! grep -q "$(kept upatch token)" out &&
+	test ! -s log &&
+	exits 2 "$S" backend status extra 2>err &&
+	grep -q "backend status: unexpected argument" err &&
+	exits 2 "$S" backend logout --all 2>/dev/null &&
+	test -f session.json &&
+	"$S" backend logout >out 2>err &&
+	test ! -s out && test ! -s err && test ! -e session.json &&
+	"$S" backend logout &&
+	exits 1 "$S" backend status >out 2>err &&
+	test ! -s out &&
+	grep -q "backend status: no session: run .shirudo backend login." err &&
+	exits 2 "$S" backend upatch list 2>err &&
+	grep -q "takes --service <url>" err
 '
 
 test_expect_success 'login says which options it lacks' '

@@ -69,4 +69,7 @@ int session_read(const char *command, struct session *session);
 /* Write the session in place of the one there. 0, or reported. */
 int session_write(const char *command, const struct session *session);
 
+/* Remove the session file, if there is one. 0, or reported. */
+int session_remove(const char *command);
+
 #endif /* SHIRUDO_BACKEND_SESSION_H */
