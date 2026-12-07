@@ -334,6 +334,7 @@ BUILTIN_SRCS := \
     builtin-bpm.c \
     builtin-attest.c \
     builtin-build.c \
+    builtin-backend.c \
     builtin-version.c
 
 # BPF-side libbpf headers, used straight from vendor/libbpf (the BPF
@@ -373,6 +374,12 @@ BUILD_SRCS := \
     tools/shirudo-build/vouch.c \
     tools/shirudo-build/image.c
 
+# shirudo-backend is operator-only: the client of the example backend's
+# services, which `shirudo backend` executes. Never linked into shirudo.
+BACKEND_SRCS := \
+    tools/shirudo-backend/shirudo-backend.c \
+    tools/shirudo-backend/call.c
+
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
 # with the TPM parsers of util/ and is never linked into shirudo.
 QUOTE_CHECK_SRCS := \
@@ -385,6 +392,7 @@ UTIL_OBJS    := $(foreach s,$(UTIL_SRCS),$(call obj,$(s:.c=.o)))
 BUILTIN_OBJS := $(foreach s,$(BUILTIN_SRCS),$(call obj,$(s:.c=.o)))
 BPF_OBJS     := $(BPF_SRCS:.c=.bpf.o)
 BUILD_OBJS   := $(foreach s,$(BUILD_SRCS),$(call obj,$(s:.c=.o)))
+BACKEND_OBJS := $(foreach s,$(BACKEND_SRCS),$(call obj,$(s:.c=.o)))
 QUOTE_CHECK_OBJS := $(foreach s,$(QUOTE_CHECK_SRCS),$(call obj,$(s:.c=.o)))
 
 MAIN_OBJ     := $(call obj,shirudo.o)
@@ -396,7 +404,7 @@ SIGN_OBJ     := $(call obj,util/sign.o)
 # whose size grew in a header but whose .c was not re-touched, producing
 # an ABI mismatch and memory corruption at runtime.
 DEP_OBJS := $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) \
-            $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS)
+            $(BUILD_OBJS) $(BACKEND_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS)
 DEPS     := $(DEP_OBJS:.o=.d)
 
 # ----- top-level goals --------------------------------------------
@@ -410,6 +418,8 @@ all: shirudo
 # shirudo-build is built only when explicitly requested or on the
 # operator install target.
 shirudo-build: tools/shirudo-build/shirudo-build
+
+shirudo-backend: tools/shirudo-backend/shirudo-backend
 
 quote-check: tools/quote-check/shirudo-quote-check
 
@@ -598,6 +608,22 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
 	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \
 	    $(STATIC_LIBS) $(DYNAMIC_LIBS)
 
+# shirudo-backend links the HTTP client and the TLS policy of util/ and
+# what its options, help and messages need. Not linked into the core
+# shirudo binary.
+tools/shirudo-backend/shirudo-backend: $(BACKEND_OBJS) util/http.o \
+                                       util/curl.o util/tls_openssl.o \
+                                       util/crypto_openssl.o util/config.o \
+                                       util/json.o util/io.o util/seal.o \
+                                       util/log.o util/malloc.o \
+                                       util/string.o util/format.o \
+                                       util/harden.o util/options.o \
+                                       util/help.o util/similar.o \
+                                       util/hex.o util/image_config.o
+	@printf '  LD      $@\n'
+	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \
+	    $(STATIC_LIBS) $(DYNAMIC_LIBS)
+
 # A backend runs the checker where it does not choose the libraries, as
 # a function inside a database container for one, so it is a static PIE
 # whatever the profile. The sanitizer runtimes do not link statically.
@@ -748,11 +774,14 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build shirudo-backend quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
 	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-build
+	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-backend\n'
+	$(Q)install -m 0755 tools/shirudo-backend/shirudo-backend \
+	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-backend
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-quote-check\n'
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
@@ -1235,6 +1264,7 @@ unit-tests: $(UNIT_TESTS)
 # glibc's <math.h> tests, so -Wundef is the compiler's to check.
 SPARSE_TYPES_H ?= /usr/include/linux/types.h
 SPARSE_SRCS    := shirudo.c $(BUILTIN_SRCS) $(UTIL_SRCS) $(BUILD_SRCS) \
+                  $(BACKEND_SRCS) \
                   $(QUOTE_CHECK_SRCS)
 
 .PHONY: sparse
@@ -1485,7 +1515,8 @@ $(FUZZ_OUT)/fuzz-jar: FUZZ_INCLUDED := tools/shirudo-build/jar.c
 # built with: a binary built against an older header or by another
 # compiler looks current otherwise.
 FUZZ_HEADERS := testing/fuzz/fuzz.h $(wildcard include/shirudo/*.h util/*.h \
-                tools/shirudo-build/*.h tools/quote-check/*.h)
+                tools/shirudo-build/*.h tools/shirudo-backend/*.h \
+                tools/quote-check/*.h)
 FUZZ_STAMP := $(FUZZ_OUT)/.fuzz-flags
 FUZZ_SIGNATURE := $(FUZZ_CC) $(FUZZ_CFLAGS) $(LDFLAGS) $(FUZZ_LIBS) \
                   $(AFL_LLVM_CMPLOG)
@@ -1511,6 +1542,7 @@ fuzz-targets: $(FUZZ_TARGETS)
 clean:
 	$(Q)rm -f shirudo shirudo-target shirudo-runtime tools/shirudo-build/shirudo-build $(TEST_HELPERS)
 	$(Q)rm -f tools/quote-check/shirudo-quote-check
+	$(Q)rm -f tools/shirudo-backend/shirudo-backend $(BACKEND_OBJS)
 	$(Q)rm -f $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) \
 	          $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS) $(VERSION_OBJ) \
 	          util/version_id.c

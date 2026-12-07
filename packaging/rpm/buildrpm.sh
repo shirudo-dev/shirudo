@@ -106,6 +106,7 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 "compiles and CMS-signs .upatch artifacts. It is for the machine that holds" \
 "the private signing key and produces artifacts for direct target loading;" \
 "it does not install the target systemd units. It also installs" \
+"shirudo-backend, the client of the example backend's services," \
 "shirudo-quote-check, which checks keepalive quotes for a telemetry backend," \
 "and the ClickHouse function declaration and schema under" \
 "/usr/share/shirudo/backend."

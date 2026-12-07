@@ -440,13 +440,15 @@ Build the operator binary, the helper and the static target binary
 
    $ make
    $ make shirudo-build
+   $ make shirudo-backend
    $ make target
 
-Run ``shirudo`` from the checkout with the checkout's helper:
+Run ``shirudo`` from the checkout with the checkout's helpers:
 
 .. code-block:: console
 
    $ export SHIRUDO_BUILD=$PWD/tools/shirudo-build/shirudo-build
+   $ export SHIRUDO_BACKEND=$PWD/tools/shirudo-backend/shirudo-backend
 
 Run every test (:doc:`/contribute/testing/testing`):
 

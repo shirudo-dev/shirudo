@@ -57,4 +57,49 @@ test_expect_success 'shirudo build reports an unavailable helper' '
 	grep -q "exec shirudo-build" "$WORK/missing.out"
 '
 
+# Whether the command after the status exits with it.
+exits()
+{
+	want=$1
+	shift
+	rc=0
+	"$@" || rc=$?
+	[ "$rc" -eq "$want" ]
+}
+
+write_helper "$WORK/explicit-backend"
+write_helper "$WORK/path-bin/shirudo-backend"
+
+test_expect_success 'shirudo backend honors SHIRUDO_BACKEND' '
+	BUILD_DISPATCH_LOG="$WORK/backend.log" \
+		SHIRUDO_BACKEND="$WORK/explicit-backend" \
+		PATH="$WORK/path-bin:$PATH" \
+		$SHIRUDO backend health --service https://127.0.0.1:1 &&
+	grep -Fqx "$WORK/explicit-backend" "$WORK/backend.log" &&
+	grep -Fqx "health --service https://127.0.0.1:1" "$WORK/backend.log"
+'
+
+test_expect_success 'shirudo backend falls back to shirudo-backend on PATH' '
+	if [ -x /usr/local/libexec/shirudo/shirudo-backend ]; then
+		:
+	else
+		BUILD_DISPATCH_LOG="$WORK/backend-path.log" \
+			env -u SHIRUDO_BACKEND PATH="$WORK/path-bin" \
+			$SHIRUDO backend health &&
+			grep -Fqx "$WORK/path-bin/shirudo-backend" \
+				"$WORK/backend-path.log" &&
+			grep -Fqx health "$WORK/backend-path.log"
+	fi
+'
+
+test_expect_success 'shirudo backend reports a helper it cannot run' '
+	exits 127 env SHIRUDO_BACKEND= $SHIRUDO backend health \
+		2>"$WORK/backend-empty.err" &&
+	grep -Fq "cannot use empty SHIRUDO_BACKEND" "$WORK/backend-empty.err" &&
+	exits 127 env SHIRUDO_BACKEND="$WORK/none" \
+		$SHIRUDO backend health 2>"$WORK/backend-none.err" &&
+	grep -Fq "shirudo-backend helper" "$WORK/backend-none.err" &&
+	grep -Fq "Set SHIRUDO_BACKEND to a helper path" "$WORK/backend-none.err"
+'
+
 test_done

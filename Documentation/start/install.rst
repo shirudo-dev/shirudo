@@ -42,6 +42,8 @@ Packages
      - Operator host
      - - ``/usr/bin/shirudo``, linked against the host's shared libraries
        - the helper ``/usr/libexec/shirudo/shirudo-build``
+       - the helper ``/usr/libexec/shirudo/shirudo-backend``, the client
+         of the example backend's services
        - ``/usr/bin/shirudo-quote-check``, a static PIE that checks
          keepalive quotes for a telemetry backend
        - the image generators ``shirudo-gen-image``,

@@ -49,6 +49,7 @@ stage_operator() {
 		"$s/usr/share/bash-completion/completions"
 	install -m 0755 "$WORK/stub" "$s/usr/bin/shirudo"
 	install -m 0755 "$WORK/stub" "$s/usr/libexec/shirudo/shirudo-build"
+	install -m 0755 "$WORK/stub" "$s/usr/libexec/shirudo/shirudo-backend"
 	printf '/* stub */\n' >"$s/usr/share/shirudo/vmlinux.h"
 	printf '/* stub */\n' >"$s/usr/share/shirudo/bpf/include/bpf/bpf_helpers.h"
 	install -m 0644 "$REPO/completion/shirudo.bash" \
@@ -123,6 +124,7 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo/shirudo-build "$WORK/operator.files" &&
+	grep -qx /usr/libexec/shirudo/shirudo-backend "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/vmlinux.h "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/bpf/include/bpf/bpf_helpers.h "$WORK/operator.files" &&
 	! grep -q "systemd" "$WORK/operator.files" &&

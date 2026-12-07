@@ -82,7 +82,8 @@ navigate. A new file goes where the tree already keeps its kind:
 - A program of its own is `tools/<tool>/`, or a single script
   `tools/<tool>`. Operator-only code stays out of the core binary: the
   package builder in `tools/shirudo-build/`, signing in `util/sign.c`,
-  which only `shirudo-build` links.
+  which only `shirudo-build` links, and the client of the example
+  backend's services in `tools/shirudo-backend/`.
 - A test goes in its tier and family under `testing/`, CI shell in
   `.github/scripts/`, a page in its section of `Documentation/`.
 - Nothing goes at the top level unless it concerns the project as a

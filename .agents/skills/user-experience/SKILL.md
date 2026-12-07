@@ -12,6 +12,7 @@ paths:
   - "util/help.c"
   - "util/help.h"
   - "tools/shirudo-build/*.c"
+  - "tools/shirudo-backend/*.c"
   - "tools/gen-image/*"
   - "completion/**"
   - "Documentation/reference/cli/**"
@@ -234,12 +235,14 @@ the usage lines, the summary, the sections, then the footer.
   Break the summary and the footer with `\n` yourself, under 80 columns.
 - A subcommand the core binary hands to `shirudo-build` prints the
   helper's help, so `--help` and `--list-opts` describe the same
-  options.
+  options. `shirudo backend` is `shirudo-backend` whole: its
+  subcommands print the service's own document and take the options of
+  `CALL_OPTS` (`tools/shirudo-backend/call.h`) first in their table.
 
 ## Exit statuses and failure categories
 
 0 is success, 1 a refusal or failure, `EXIT_USAGE` (2) a usage error,
-127 a `shirudo-build` helper that cannot run. `upatch load`, `unload`
+127 a `shirudo-build` or `shirudo-backend` helper that cannot run. `upatch load`, `unload`
 and `reconcile` also name a phase and a category in their report.
 `Documentation/reference/failure-categories.rst` is the home of the
 categories and of the exit statuses of every command; each page under

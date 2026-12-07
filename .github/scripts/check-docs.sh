@@ -148,7 +148,8 @@ while IFS= read -r page; do
 		sed "s|^|$page |"
 done <"$work/pages" >"$work/options"
 
-cat shirudo.c builtin-*.c tools/shirudo-build/*.c tools/gen-image/* \
+cat shirudo.c builtin-*.c tools/shirudo-build/*.c \
+	tools/shirudo-backend/*.c tools/shirudo-backend/*.h tools/gen-image/* \
 	tools/gen-initrd/* >"$work/parsers"
 while read -r page option; do
 	grep -qF -- "\"$option" "$work/parsers" ||
@@ -288,7 +289,8 @@ done | sort -u >"$work/read"
 sed -n '/^Files without a proof$/,/^Not covered yet$/p' "$coverage" |
 	grep -oE ':src:`[^`]+\.c`' | sed -E 's/:src:`(.*)`/\1/' |
 	sort -u >"$work/unread"
-git ls-files 'util/*.c' 'builtin-*.c' shirudo.c 'tools/shirudo-build/*.c' |
+git ls-files 'util/*.c' 'builtin-*.c' shirudo.c 'tools/shirudo-build/*.c' \
+	'tools/shirudo-backend/*.c' |
 	sort >"$work/sources"
 while IFS= read -r source; do
 	grep -qxF "$source" "$work/read" || grep -qxF "$source" "$work/unread" ||

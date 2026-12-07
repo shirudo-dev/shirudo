@@ -146,8 +146,9 @@ bintar-pkg: config $(ROOT)/packaging/tar/install.sh
 #       shirudo + the systemd reboot, map-export, and keepalive units
 #       (target node)
 #   shirudo-operator_<version>_<arch>.deb
-#       shirudo + shirudo-build + shirudo-quote-check + backend files
-#       + BPF headers, no unit
+#       shirudo + shirudo-build + shirudo-backend +
+#       shirudo-quote-check + backend files + BPF headers,
+#       no unit
 # Rebuilds from clean with prefix=$(PKG_PREFIX) because the libexec path is
 # compiled into the binary and make cannot see the changed -D otherwise.
 bindeb-pkg:
@@ -156,7 +157,7 @@ bindeb-pkg:
 	    exit 1; }
 	@printf '  CLEAN   (rebuild with prefix=$(PKG_PREFIX) for packaging)\n'
 	+$(Q)$(MAKE) -C $(ROOT) clean
-	+$(Q)$(MAKE) -C $(ROOT) $(PKG_PATHS) $(DEB_CLANG) all $(if $(filter operator,$(PKG_ROLES)),shirudo-build)
+	+$(Q)$(MAKE) -C $(ROOT) $(PKG_PATHS) $(DEB_CLANG) all $(if $(filter operator,$(PKG_ROLES)),shirudo-build shirudo-backend)
 	$(Q)rm -rf $(DEB_STAGE_PATH) \
 	    $(if $(filter target,$(PKG_ROLES)),$(DEB_TARGET_PKG_PATH)) \
 	    $(if $(filter operator,$(PKG_ROLES)),$(DEB_OPERATOR_PKG_PATH))
@@ -181,7 +182,7 @@ binrpm-pkg:
 	    exit 1; }
 	@printf '  CLEAN   (rebuild with prefix=$(PKG_PREFIX) for packaging)\n'
 	+$(Q)$(MAKE) -C $(ROOT) clean
-	+$(Q)$(MAKE) -C $(ROOT) $(PKG_PATHS) all $(if $(filter operator,$(PKG_ROLES)),shirudo-build)
+	+$(Q)$(MAKE) -C $(ROOT) $(PKG_PATHS) all $(if $(filter operator,$(PKG_ROLES)),shirudo-build shirudo-backend)
 	$(Q)rm -rf $(RPM_STAGE_PATH) \
 	    $(if $(filter target,$(PKG_ROLES)),$(RPM_TARGET_PKG_PATH)) \
 	    $(if $(filter operator,$(PKG_ROLES)),$(RPM_OPERATOR_PKG_PATH))
