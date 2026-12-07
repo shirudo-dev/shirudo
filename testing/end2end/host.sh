@@ -172,6 +172,7 @@ host_test() {
 		END2END_ENROLL_SERVER=$END2END_ENROLL_SERVER \
 		END2END_TREE_SERVER=$END2END_TREE_SERVER \
 		END2END_UPATCH_SERVER=$END2END_UPATCH_SERVER \
+		END2END_SBOM_SERVER=$END2END_SBOM_SERVER \
 		BACKEND_CLICKHOUSE=$BACKEND_CLICKHOUSE \
 		NODES_DIR=$NODES_DIR NODES_HOST=$NODES_HOST \
 		sh "end2end/$1.sh") >"$log" 2>&1 || rc=$?
@@ -343,6 +344,11 @@ fi
 : "${END2END_UPATCH_SERVER:=${END2END_ENROLL_SERVER%/*}/upatch-server}"
 [ -x "$END2END_UPATCH_SERVER" ] ||
 	die "no upatch service: $END2END_UPATCH_SERVER"
+# The SBOM service is a fourth program of that crate, for a test that
+# stores an image's SBOM through it.
+: "${END2END_SBOM_SERVER:=${END2END_ENROLL_SERVER%/*}/sbom-server}"
+[ -x "$END2END_SBOM_SERVER" ] ||
+	die "no SBOM service: $END2END_SBOM_SERVER"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
 repo_dir="$(realpath -m "$REPO")"
 [ "$private_dir" != "$repo_dir" ] &&
