@@ -22,8 +22,9 @@ Before you begin
 - For the unit and operator tests: ``python3``, ``clang``, OpenSSL 3.5
   or newer and the ``openssl`` command. ``veritysetup`` from
   ``cryptsetup-bin`` and ``mkfs.ext4`` from ``e2fsprogs`` for the image
-  tests, ``libtpms-dev`` for the TPM simulator helper and ``rpmbuild``
-  for the rpm packaging test.
+  tests, ``libtpms-dev`` for the TPM simulator helper, ``rpmbuild``
+  for the rpm packaging test and the Python module ``jsonschema``, from
+  ``python3-jsonschema``, for ``t8008``, which skips without it.
 - For the ``ci-checks`` tests: ``git``, ``jq``, ``pkg-config``,
   ``readelf``, ``spatch`` from Coccinelle with ``libpython3-dev``,
   which its Python rules load, and the kernel's

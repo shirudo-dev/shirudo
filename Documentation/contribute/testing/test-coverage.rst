@@ -1112,6 +1112,13 @@ signed config image.
    * - ``t8007-keepalive-fixtures``
      - Every digest, root, set hash, mask and tree key of the keepalive
        fixtures recomputes from their example tree
+   * - ``t8008-otlp-schemas``
+     - The JSON Schemas of :src:`tools/backend/schema/otlp` against
+       what the code sends: the body ``status --keepalive`` prints and
+       the fixture bodies, the keepalive document of each verdict, the
+       map snapshot, the map metrics and the reference to a snapshot in
+       S3 hold, and a document with a key, an attribute, a severity, a
+       scope or a body out of form is refused
    * - ``t8101-map-export-all``
      - ``upatch map --all`` and JSON lines
    * - ``t8102-otel-backend``
@@ -1835,7 +1842,7 @@ Coverage by area
        inheritance: ``t6141``, ``t6142``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
-       ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,
+       ``t8008``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,
        ``t9107``, ``t9109``, ``t9110``, ``t9111``. Fuzz: ``otel``,
        ``quote-check``,
        ``serializer``.

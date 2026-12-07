@@ -18,7 +18,7 @@ The JSON Schemas :src:`tools/backend/schema/otlp/keepalive.json` and
 body for a program to check one against. They hold neither the order of
 the body's keys nor its bytes, which the quote covers. This page and
 the code are the reference: where a schema differs from either, the
-schema is wrong.
+schema is wrong, and ``t8008`` holds what the code sends to them.
 
 .. _keepalive-format:
 
