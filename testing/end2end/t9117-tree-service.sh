@@ -47,6 +47,7 @@ PORT=15447
 ADMIN=15448
 CLICKHOUSE_URL=http://${BACKEND_CLICKHOUSE:-127.0.0.1:18125}
 STATE=/var/lib/shirudo/bpm/upatch-tree
+CHECKS=$PWD/end2end/pipeline_checks.py
 UNIT=shirudo-bpm-tree-sync.service
 PIN=/run/shirudo/bpffs/upatches/xfs-fix
 TREE_A=oci://$REGISTRY/shirudo/fleet-a
@@ -107,6 +108,26 @@ payload() {
 	tar -xzf "$W/pkg/$1/xfs-fix-$1.bee" -C "$W/pkg/$1" &&
 	"$S" upatch info --json "$W/pkg/$1/xfs-fix-$1/upatches/xfs-fix.upatch" |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["payload_sha256"])'
+}
+
+# Write the walk of tree $1, published at $2, to $W/walk-$1, and print the
+# number of its operations once each carries the digest of its canonical
+# form.
+tree_walk() {
+	"$S" bpm tree show "$2" --cert "$KEYS/cert.der" --walk >"$W/walk-$1" &&
+	python3 "$CHECKS" published "$W/walk-$1"
+}
+
+# Check that the node holds tree $1, published at $2, up to seq $3: the
+# manifest it read is the registry's, it applied every operation, and its
+# roots are the folds of the published digests.
+node_holds() {
+	test "$(tree_walk "$1" "$2")" -ge "$3" &&
+	node_view edge &&
+	test "$(view edge last_seq) $(view edge head_seq)" = "$3 $3" &&
+	python3 "$CHECKS" expect "$W/view-edge" "$W/walk-$1" role=edge \
+		>/dev/null &&
+	test "$(state_field manifest_digest)" = "$(held "$2")"
 }
 
 test_expect_success 'the backend starts empty and the registry holds no tree' '
@@ -202,7 +223,8 @@ test_expect_success 'enrolled into acme and bound to a group, the node joins the
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a &&
 	test "$(state_field last_seq)" = 1 &&
-	test "$(loaded_payload)" = "$(cat "$W/payload-1.0.0")"
+	test "$(loaded_payload)" = "$(cat "$W/payload-1.0.0")" &&
+	node_holds fleet-a "$TREE_A" 1
 '
 
 test_expect_success 'another tenant neither reads nor takes the node' '
@@ -263,7 +285,8 @@ for line in sys.stdin:
 print(\" \".join(kinds))" >"$W/kinds" &&
 	grep -q "^upatch_unload:tree_leave tree_leave:fleet-a upatch_load: tree_op: " \
 		"$W/kinds" &&
-	on edge "test ! -e /var/lib/shirudo/bpm/tree-leaving.json"
+	on edge "test ! -e /var/lib/shirudo/bpm/tree-leaving.json" &&
+	node_holds fleet-b "$TREE_B" 3
 '
 
 test_expect_success 'the evidence after the move verifies offline' '
@@ -419,6 +442,12 @@ assert copies == [(1, \"add\", \"fleet-a\", 1), (2, \"delete\", \"fleet-a\", 2),
 assert [(s[\"tree_id\"], s[\"seq\"]) for s in doc[\"merge\"][\"sources\"]] == \
     [(\"fleet-a\", 2), (\"fleet-b\", 3)], doc[\"merge\"]
 assert doc[\"accepts\"] == [\"fleet-b\"] and doc[\"generation\"] == 2, doc" &&
+	test "$(tree_walk fleet-a "$TREE_A")" = 2 &&
+	test "$(tree_walk fleet-b "$TREE_B")" = 3 &&
+	test "$(tree_walk fleet-all "$TREE_ALL")" = 5 &&
+	test "$(python3 "$CHECKS" merged "$W/walk-fleet-all" \
+		fleet-a="$W/walk-fleet-a" fleet-b="$W/walk-fleet-b" |
+		tr "\n" " ")" = "fleet-a 2 fleet-b 3 " &&
 	"$S" bpm tree merge "$TREE_ALL" --tree-id fleet-all \
 		--keys-dir "$KEYS" >"$W/merge.out" &&
 	test ! -s "$W/merge.out" &&
@@ -436,6 +465,7 @@ test_expect_success 'bound to a group on the merged tree, the node leaves its tr
 	test "$(state_field tree_id)" = fleet-all &&
 	test "$(state_field last_seq)" = 5 &&
 	test "$(loaded_payload)" = "$(cat "$W/payload-1.1.0")" &&
+	node_holds fleet-all "$TREE_ALL" 5 &&
 	on edge "tail -n +$(($(cat "$W/before") + 1)) /var/lib/shirudo/eventlog" |
 		python3 -c "
 import json, sys
