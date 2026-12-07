@@ -1782,9 +1782,12 @@ beside the enrollment service, with ``tree-server-token`` next to it.
 The test starts it on ``127.0.0.1:15447`` for the node, which names it
 ``shirudo://10.0.2.2:15447``, and on ``127.0.0.1:15448`` for operator
 calls, with the TLS identity of the enrollment service, whose authority
-``config-assign`` holds. ``tree-server-token`` stands in for a token
-issuer: the test makes an Ed25519 key, gives the service its public half
-and mints tokens for two tenants. The node syncs through
+``config-assign`` holds. The test is its own issuer: it makes an
+Ed25519 key with ``shirudo backend issuer init``, gives the service the
+key file ``issuer jwks`` prints, and mints tokens for two tenants with
+``tree-server-token``, which also signs the ones the service must
+refuse. It then logs in with ``shirudo backend login``, works from the
+session and logs out. The node syncs through
 ``shirudo-bpm-tree-sync.service``, as its timer has it, and the test
 reads what each run logged from the unit's journal. It calls the
 operator API with ``shirudo backend`` (:doc:`/reference/cli/backend`),
@@ -1895,7 +1898,9 @@ the TLS identity of the enrollment service. Its policy names the
 registry of the run, the namespace ``upatches`` and the host's operator
 key for the tenant ``acme``, and the service runs the checkout's
 ``shirudo`` with the registry's authority. ``tree-server-token`` mints
-a token for each service, of one issuer and two audiences. The node
+a token for each service, of one issuer and two audiences, in ``t9118``;
+``t9119`` logs in to both with ``shirudo backend login`` and makes every
+call from the session. The node
 activates ``config-assign`` and syncs through
 ``shirudo-bpm-tree-sync.service``. The test calls both services with
 ``shirudo backend``, as ``t9117`` does, and with ``curl`` only for a

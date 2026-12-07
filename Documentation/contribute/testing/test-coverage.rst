@@ -1256,7 +1256,9 @@ signed config image.
        seventh fresh edge node: the sync that fails while the service
        is down, the operator API, called with ``shirudo backend``,
        refusing a call without a token of its issuer and saying who a
-       good one speaks for, a node no group holds syncing nothing, a key that has
+       good one speaks for, an operator who logs in with the key of
+       ``shirudo backend issuer``, works from the session and logs out,
+       a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
        with acme's token joining its group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
        publication accepts the first, then the leave, measured, and the
@@ -1295,7 +1297,8 @@ signed config image.
    * - ``t9119-merged-tree``
      - A node on a tree the upatch service merges from two others, run
        by ``host.sh`` last, on a node of its own, with ``tenant_check``
-       strict and every call made with ``shirudo backend``: a merged tree of trees the service does not publish is
+       strict and every call made with ``shirudo backend`` from the
+       session of ``shirudo backend login``: a merged tree of trees the service does not publish is
        refused, the node joins the merged tree at sequence number 0,
        loads the upatch added to one source and then the one added to
        the other, the merged tree takes no upatch itself, a name both

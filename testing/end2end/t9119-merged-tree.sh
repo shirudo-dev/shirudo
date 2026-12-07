@@ -83,13 +83,14 @@ cleanup() {
 trap cleanup EXIT
 
 # `shirudo backend` at the upatch service, and at the tree service, each
-# under its own token, with the words that follow.
+# from the session of `shirudo backend login`, with the words that
+# follow.
 upatches() {
-	backend_call "$UPATCH_PORT" upatch "$@"
+	backend_call "$UPATCH_PORT" session "$@"
 }
 
 trees() {
-	backend_call "$ADMIN" trees "$@"
+	backend_call "$ADMIN" session "$@"
 }
 
 # Where the service says the merged tree stands: its generation, its
@@ -144,9 +145,8 @@ test_expect_success 'the node activates the config that names the tree service' 
 	on edge "test ! -e $STATE/state.json"
 '
 
-test_expect_success 'the services start, each with the tokens made for it' '
-	openssl genpkey -algorithm ed25519 -out "$W/issuer.pem" 2>/dev/null &&
-	"$TOKEN" jwks --key="$W/issuer.pem" --kid=end2end >"$W/keys.json" &&
+test_expect_success 'the services start and an operator logs in to both' '
+	service_issuer &&
 	cat >"$W/trees-policy.json" <<-EOF &&
 	{"tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
 	            "keys_file": "$W/keys.json"}}
@@ -158,7 +158,10 @@ test_expect_success 'the services start, each with the tokens made for it' '
 	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"}}}
 	EOF
 	trees_start && upatch_start &&
-	service_token trees tree-server && service_token upatch upatch-server &&
+	backend_login tree upatch &&
+	grep -q "^Services (2):$" "$W/login.out" &&
+	session_token tree >"$W/trees.token" &&
+	(umask 077 && session_token upatch >"$W/upatch.token") &&
 	test "$(upatches publication list)" = 200 &&
 	test "$(reply publications)" = "[]"
 '
