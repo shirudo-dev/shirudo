@@ -285,7 +285,7 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node upatch publication session health " &&
+		"tree group node upatch publication issuer session health " &&
 	test "$("$S" backend upatch --list-cmds | tr "\n" " ")" = \
 		"put get delete list " &&
 	test "$("$S" backend publication --list-cmds | tr "\n" " ")" = \
