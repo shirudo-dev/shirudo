@@ -1113,6 +1113,16 @@ signed config image.
        the ``kex`` counters by server and key exchange, then ``--op
        delete`` and every handshake completing at seq 2, with ``5 head``
        and ``6 set`` of the node's status at each step
+   * - ``t9116-k3s-cilium``
+     - Kubernetes (k3s with containerd and runc) and Cilium running on a
+       sixth fresh edge node booted in shared enforcement, run by
+       ``host.sh`` last: a ``hostNetwork`` pod starting under runc,
+       Cilium installing with kube-proxy replacement and VXLAN,
+       pod-to-pod and ClusterIP service connectivity, ``bpftool``
+       listing Cilium's programs, maps and links without error or moving
+       ``ObjGet``, a signed upatch loading, measuring and unloading
+       beside Cilium, and a Cilium agent restart keeping connectivity
+       and ``Status: ok``
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

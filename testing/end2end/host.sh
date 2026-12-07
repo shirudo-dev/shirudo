@@ -13,8 +13,8 @@
 # t9111 runs against them. On x86-64, which the java-base64 shield
 # selects, a third fresh edge node takes theirs, the registry empty again,
 # and t9113 runs against it. A fourth fresh edge node and an empty
-# registry are for t9114, and on x86-64, which tls-pqc-kex is written
-# for, a last one for t9115.
+# registry are for t9114, on x86-64, which tls-pqc-kex is written
+# for, a fifth for t9115, and a sixth in shared enforcement for t9116.
 
 set -eu
 
@@ -57,6 +57,8 @@ NODE_EDGE_PID=
 # The second pair of nodes adds NODE_ROUND to the VM name of the nodes
 # beside node A and to their boot logs.
 NODE_ROUND=
+NODE_ENFORCEMENT=
+NODE_MEMORY=
 . "$REPO/testing/end2end/node-lib.sh"
 
 say() { printf 'end2end: %s\n' "$*"; }
@@ -92,7 +94,9 @@ node_boot() {
 	mkdir -p "$NODES_DIR/node-$1"
 	if "${MAKE:-make}" -C "$REPO/testing" vm-node-end2end END2END_NODE="$1" \
 		VM_NAME="$E2E_VM$NODE_ROUND" \
-		TEST_VM_CPUS=2 TEST_VM_MEMORY="${TEST_VM_NODE_MEMORY:-2G}" \
+		TEST_VM_ENFORCEMENT="$NODE_ENFORCEMENT" \
+		TEST_VM_CPUS=2 \
+		TEST_VM_MEMORY="${NODE_MEMORY:-${TEST_VM_NODE_MEMORY:-2G}}" \
 		>"$W/node-$1$NODE_ROUND.log" 2>&1 &&
 	   cp "$run/ssh.port" "$NODES_DIR/node-$1/port" &&
 	   cp "$run/tpm-names" "$NODES_DIR/node-$1/tpm-names" &&
@@ -196,11 +200,14 @@ second_pair() {
 }
 
 # Boot a fresh edge node alone, in round $1 and called the $2 one, once
-# the nodes before it have stopped. It follows the same tree as the
-# others, so the registry starts again and holds neither that tree nor a
-# package.
+# the nodes before it have stopped. Optional $3 selects enforcement mode
+# (default strict) and $4 memory size (default 2G). It follows the same
+# tree as the others, so the registry starts again and holds neither
+# that tree nor a package.
 lone_node() {
 	NODE_ROUND=$1
+	NODE_ENFORCEMENT=${3-}
+	NODE_MEMORY=${4-}
 	rm -rf -- "$NODES_DIR/node-edge" "$NODES_DIR/node-b"
 	docker rm -fv "$STACK_NAME-registry" >/dev/null 2>&1 || :
 	stack_oci || die "the registry did not come up for the $2 edge node"
@@ -429,5 +436,10 @@ if [ "$(uname -m)" = x86_64 ]; then
 	node_down edge ""
 	node_clean edge
 fi
+
+lone_node -6 sixth shared 4G
+host_test t9116-k3s-cilium
+node_down edge ""
+node_clean edge
 
 say "ok"
