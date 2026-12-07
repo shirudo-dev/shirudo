@@ -414,6 +414,13 @@ signed config image.
        soname and of an absolute path, with ``LD_LIBRARY_PATH`` or
        ``LD_PRELOAD`` naming the original too, and after the unload it
        loads the original again and the library is gone
+   * - ``t3123-func-replace-openssl``
+     - A ``uprobe.multi.s`` upatch built with ``--replace-func`` on
+       ``OpenSSL_version`` of the runtime image's ``libcrypto.so.3``
+       installs its library sealed in ``/run/shirudo-so``. ``ssh -V``,
+       ``openssl version`` and ``ssl.OPENSSL_VERSION`` of ``python3``
+       then print the string of the library's function, and after the
+       unload the version of libcrypto again and the library is gone
 
 ``tpm`` (4)
 ~~~~~~~~~~~

@@ -1744,7 +1744,7 @@ the load with ``binary_mismatch`` on another (R27).
    ``binary_mismatch`` for another libc; ``EACCES`` on the library
 :Counters: ``BpfWriteUser``; ``SealWrite``, ``SealUnlink``,
    ``SealRename``, ``SealSetattr``, ``SealXattr`` for the library
-:Tests: ``t3121``, ``t3122``
+:Tests: ``t3121``, ``t3122``, ``t3123``
 :Proofs: ``upatch-signed-sections``, ``upatch-binary-id``
 :Residual: R26, R27
 
