@@ -43,6 +43,9 @@ Usage
    shirudo backend publication add <tree-id> <id> [--version <version>] <call>
    shirudo backend publication remove <tree-id> <id> <call>
    shirudo backend issuer (init | jwks) --key <issuer.pem>
+   shirudo backend login --client-id <id> --issuer <url> [--scope <scopes>]
+                         [--tree <url>] [--upatch <url>] [--ca <path>]
+                         [--issuer-ca <path>]
    shirudo backend login --key <issuer.pem> --issuer <name> --tenant <tenant>
                          --operator <name> [--tree <url>] [--upatch <url>]
                          [--tree-audience <name>] [--upatch-audience <name>]
@@ -64,7 +67,7 @@ Description
 ``shirudo backend`` is a client and nothing more: what a call may do is
 decided by the service from the token the call shows it. It keeps no
 state but the session file of ``login``, and reads no key but the one
-``issuer`` and ``login`` are given. It runs in
+``issuer`` and ``login --key`` are given. It runs in
 ``shirudo-backend``, which ``shirudo`` executes as it executes
 ``shirudo-build`` (:ref:`the operator helpers <cli-operator-helper>`):
 ``$SHIRUDO_BACKEND``, then ``shirudo-backend`` in the package's libexec
@@ -109,7 +112,9 @@ Your own issuer
 The services make no tokens: an issuer signs them, and each service
 holds the issuer's public keys in the file its policy names in
 ``tokens.keys_file``. Where one operator runs the backend and has no
-identity provider, ``issuer`` makes that operator the issuer.
+identity provider, ``issuer`` makes that operator the issuer. A site
+with a provider needs none of this section: see
+:ref:`cli-backend-login-provider`.
 
 ``issuer init`` makes an Ed25519 key and writes it in PEM to the new
 file ``--key`` names, which only its owner can read and write. It
@@ -127,13 +132,67 @@ identity provider instead, so that nobody holds the signing key.
 Logging in
 ~~~~~~~~~~
 
-``login`` signs a token with the issuer's key for each service that
-``--tree`` and ``--upatch`` name, for the tenant, the operator name and
-the issuer of the options. It then asks each service for the session of
-its token, with ``GET /v1/session``, and writes the session file once
-every service has taken its token. A service that refuses leaves the
-session file as it was. ``login`` prints where the session file is, who
-the session speaks for and when each token expires, never a token.
+``login`` gets a token for each service that ``--tree`` and
+``--upatch`` name, in one of two ways: ``--client-id`` asks an identity
+provider for it, and ``--key`` signs it with the key of your own
+issuer. Either way it then asks each service for the session of its
+token, with ``GET /v1/session``, and writes the session file once every
+service has taken its token. A service that refuses leaves the session
+file as it was. ``login`` prints where the session file is, who the
+session speaks for and when each token expires, never a token.
+
+.. _cli-backend-login-provider:
+
+With an identity provider
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``login --client-id <id> --issuer <url>`` runs the OAuth 2.0 device
+authorization grant (RFC 8628) with the OpenID Connect provider at
+``<url>``. It reads the provider's configuration from
+``<url>/.well-known/openid-configuration``, asks for a device code as
+the client ``<id>``, and prints an address and a code on standard
+error:
+
+.. code-block:: none
+
+   backend login: to log in, open https://id.example.com/device?user_code=WDJB-MJHT in a browser, or open https://id.example.com/device and enter the code WDJB-MJHT
+
+Open the address in a browser on any device and approve. ``login``
+asks the provider every few seconds, as often as the provider allows,
+until you have approved, refused, or let the code expire, and for half
+an hour at most. No password and no client secret passes through
+``shirudo``: the client is a public one.
+
+The provider's access token goes to every service named, so each
+service's ``tokens.audience`` must be among the audiences of that one
+token. ``login`` does not read the token: the tenant, the operator and
+the expiry it prints and keeps are what the services answer, and it
+refuses a token from which two services read different ones.
+:doc:`/operate/backend/login-provider` says what the provider and the
+services need for this.
+
+Where the provider gives a refresh token, the session keeps it, and a
+command that finds the session's token expired, or within a minute of
+it, asks the provider for the next one before its call, checks it with
+the services and rewrites the session file. You log in again only when
+the provider takes the refresh token no longer: ``login`` without
+options then prints a new address and code. ``--scope`` names the
+scopes to ask for; many providers give a refresh token only for
+``offline_access``.
+
+The provider's configuration, its two endpoints and the addresses it
+gives for the browser must be ``https`` URLs, and the configuration
+must name ``--issuer`` as its issuer, byte for byte. ``--issuer-ca``
+names a certificate to trust for the provider besides the system's. The
+connection is TLS 1.3 with the hybrid key exchange, as every connection
+of ``shirudo``: a provider that offers only a classical group has to be
+named in ``tls.classical_hosts``.
+
+With your own issuer
+^^^^^^^^^^^^^^^^^^^^
+
+``login --key`` signs a token with the issuer's key for each service,
+for the tenant, the operator name and the issuer of the options.
 
 A token lasts ``--ttl`` seconds, an hour unless given, and no longer
 than the service's ``tokens.max_lifetime_s``. ``login`` without options
@@ -153,9 +212,11 @@ The session file is ``backend-session.json`` in the directory
 where that is not set; ``SHIRUDO_BACKEND_SESSION`` names another file.
 ``login`` makes it with mode ``0600`` and refuses one that somebody
 else owns or can read. It holds the tokens, the address and the ``--ca``
-of each service, and the path of the key with the other options of
-``login``, never the key. Whoever reads the file acts as the operator
-until the tokens expire. It is the one file the operator's commands
+of each service, and what ``login`` needs to get the next tokens: the
+path of the key with the other options of ``login --key``, never the
+key, or the provider, the client and the refresh token of ``login
+--client-id``. Whoever reads the file acts as the operator until the
+tokens expire, and with a refresh token until the provider ends it. It is the one file the operator's commands
 keep without being told where: remove it to end the session.
 
 ``status`` prints what ``login`` printed, from the session file: the
@@ -164,7 +225,9 @@ service with its address and the time its token expires, in UTC. It
 asks no service, so it does not say whether a service still takes a
 token: ``session`` does. ``logout`` removes the session file, and is
 done when there is none. The services keep no session, so a copy of a
-token that was in the file is good until it expires.
+token that was in the file is good until it expires, and ``logout``
+tells the provider nothing: end a refresh token that may have been
+copied at the provider.
 
 Calls from the session
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -181,9 +244,9 @@ they take the name of one: ``--service tree`` or ``--service upatch``.
 own ``--token-file``, and no token of the session goes to an address
 ``login`` did not check it with.
 
-A command does not sign a token. When the session's token for its
-service has expired, it says so and makes no call: run ``shirudo
-backend login``. With no session file, a command takes ``--service``
+A command does not sign a token. With a session of ``login --key``,
+or once the provider refuses the refresh token, a command whose token
+has expired says so and makes no call: run ``shirudo backend login``. With no session file, a command takes ``--service``
 and ``--token-file`` as before.
 
 Tree service
@@ -303,32 +366,46 @@ Options
        ``--service`` that is a URL, but for ``health``.
    * - ``--key <issuer.pem>``
      - required
-     - ``issuer`` and ``login``: the file of the issuer's private key.
+     - ``issuer`` and ``login``: the file of the issuer's private key,
+       with which ``login`` signs the tokens itself.
        ``issuer jwks`` and ``login`` refuse a file anyone but its owner
        can read or write. ``login`` without options takes the key the
        session file names.
+   * - ``--client-id <id>``
+     - none
+     - ``login``: ask the identity provider of ``--issuer`` for the
+       token, as this public client. Not with ``--key``.
    * - ``--issuer <name>``
-     - required with ``--key``
+     - required with ``--key`` and ``--client-id``
      - ``login``: the ``iss`` of the tokens, the ``tokens.issuer`` of
-       the services' policies.
+       the services' policies. With ``--client-id`` the provider's
+       ``https`` URL, of at most 511 bytes.
+   * - ``--scope <scopes>``
+     - none
+     - ``login --client-id``: the scopes to ask the provider for,
+       separated by spaces.
+   * - ``--issuer-ca <path>``
+     - none
+     - ``login --client-id``: a PEM certificate to trust for the
+       provider besides the system's authorities.
    * - ``--tenant <tenant>``
      - required with ``--key``
-     - ``login``: the tenant the tokens name.
+     - ``login --key``: the tenant the tokens name.
    * - ``--operator <name>``
      - required with ``--key``
-     - ``login``: the ``sub`` of the tokens, the name the services
-       record with every change.
+     - ``login --key``: the ``sub`` of the tokens, the name the
+       services record with every change.
    * - ``--tree <url>``, ``--upatch <url>``
-     - one of them required with ``--key``
+     - one of them required with ``--key`` and ``--client-id``
      - ``login``: the operator API of the tree service, and the upatch
        service, each as ``https://<host>[:<port>]`` without a path.
    * - ``--tree-audience <name>``, ``--upatch-audience <name>``
      - ``shirudo-tree``, ``shirudo-upatch``
-     - ``login``: the ``aud`` of the token for each service, the
+     - ``login --key``: the ``aud`` of the token for each service, the
        ``tokens.audience`` of its policy.
    * - ``--ttl <seconds>``
      - 3600
-     - ``login``: how long the tokens last, 1 to 86400.
+     - ``login --key``: how long the tokens last, 1 to 86400.
    * - ``--endpoint <oci-url>``
      - required
      - ``tree put``: the repository the tree is published in,
@@ -460,6 +537,16 @@ again an hour later:
                  --tenant acme --operator alice --ca backend-ca.pem \
                  --tree https://127.0.0.1:8445 --upatch https://127.0.0.1:8446
    operator$ shirudo backend login
+
+Log in to both services with the site's identity provider, approving
+in a browser:
+
+.. code-block:: console
+
+   operator$ shirudo backend login --client-id shirudo-cli \
+                 --issuer https://id.example.com/realms/ops --scope offline_access \
+                 --tree https://trees.example.com:8445 \
+                 --upatch https://upatches.example.com:8446
 
 List the tenant's trees from the session, and ask the upatch service
 whose session it is:

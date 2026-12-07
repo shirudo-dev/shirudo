@@ -66,6 +66,28 @@ print(json.load(open(sys.argv[1]))[sys.argv[2]][sys.argv[3]])' \
 		session.json "$1" "$2"
 }
 
+# `shirudo backend login` at the stand-in provider as the client $1.
+provider_login()
+{
+	client=$1
+	shift
+	"$S" backend login --client-id "$client" --issuer "$URL/idp" \
+		--issuer-ca ca.pem --ca ca.pem "$@"
+}
+
+# Set the member $2 of the service $1 in the session file, or of the
+# login, to the JSON value $3.
+keep()
+{
+	python3 -c '
+import json, os, sys
+path, part, member, value = sys.argv[1:5]
+session = json.load(open(path))
+session[part][member] = json.loads(value)
+with open(os.open(path, os.O_WRONLY | os.O_TRUNC), "w") as file:
+    json.dump(session, file)' session.json "$1" "$2" "$3"
+}
+
 # Whether the token of the service $1 in the session is a JWT that
 # issuer.pem signed, with the audience $2 and a life of $3 seconds.
 signed()
@@ -240,7 +262,7 @@ test_expect_success 'a service that refuses its token leaves the session as it w
 	exits 1 login --tree "$URL" --tree-audience refused \
 		--upatch "$URL" >out 2>err &&
 	test ! -s out &&
-	grep -q "backend login: the service at $URL does not take a token of this key for the issuer backend.test and the audience refused" err &&
+	grep -q "backend login: the service at $URL does not take the token: its policy names another issuer or audience, its key file lacks the key" err &&
 	test "$(grep -c /v1/session log)" = 1 &&
 	exits 1 login --tree "$URL" --tree-audience another 2>err &&
 	grep -q "did not answer with the session of the token it was sent" err &&
@@ -302,20 +324,99 @@ test_expect_success 'status shows the session without its tokens and logout remo
 	grep -q "takes --service <url>" err
 '
 
+test_expect_success 'login asks an identity provider and keeps what the services read from its token' '
+	: >log &&
+	provider_login cli --scope "openid offline_access" --tree "$URL" \
+		--upatch "$URL" >out 2>err &&
+	grep -q "backend login: to log in, open $URL/idp/activate?user_code=WDJB-MJHT in a browser, or open $URL/idp/activate and enter the code WDJB-MJHT" err &&
+	grep -q "\"path\": \"/idp/device\"" log &&
+	grep -q "\"body\": \"client_id=cli&scope=openid%20offline_access\"" log &&
+	grep -q "device_code=device-cli&client_id=cli" log &&
+	test "$(grep -c "\"path\": \"/idp/token\"" log)" = 2 &&
+	test "$(kept login method)" = device &&
+	test "$(kept login issuer)" = "$URL/idp" &&
+	test "$(kept login tenant)" = acme &&
+	test "$(kept login operator)" = alice@example.com &&
+	test "$(kept login refresh_token)" = refresh-cli &&
+	test "$(kept tree audience)" = shirudo &&
+	test "$(kept tree token)" = "$(kept upatch token)" &&
+	test "$(stat -c %a session.json)" = 600 &&
+	grep -q "^Operator: *alice@example.com$" out &&
+	! grep -q "$(kept tree token)" out err &&
+	: >log &&
+	"$S" backend tree list >/dev/null &&
+	grep -q "\"authorization\": \"Bearer $(kept tree token)\"" log &&
+	! grep -q /idp/ log
+'
+
+test_expect_success 'a command signs in again by itself before a token of the provider expires' '
+	provider_login short --tree "$URL" >/dev/null 2>&1 &&
+	kept tree token >before &&
+	test "$(kept tree expires)" -lt "$(($(date +%s) + 60))" &&
+	: >log &&
+	"$S" backend tree list >/dev/null 2>err &&
+	test ! -s err &&
+	grep -q "grant_type=refresh_token&refresh_token=refresh-short&client_id=short" log &&
+	test "$(kept login refresh_token)" = refresh-short+ &&
+	test "$(kept tree expires)" -gt "$(($(date +%s) + 3000))" &&
+	! grep -q "Bearer $(cat before)\"" log &&
+	grep -q "\"authorization\": \"Bearer $(kept tree token)\", \"body\": \"\", \"method\": \"GET\", \"path\": \"/v1/trees\"" log &&
+	: >log &&
+	"$S" backend tree list >/dev/null &&
+	! grep -q /idp/ log
+'
+
+test_expect_success 'once the provider takes the refresh token no longer, login asks the user again' '
+	keep login refresh_token "\"gone\"" &&
+	keep tree expires 1 &&
+	test "$(stat -c %a session.json)" = 600 &&
+	exits 1 "$S" backend tree list >out 2>err &&
+	test ! -s out &&
+	grep -q "the session.s token for the tree service expired: run .shirudo backend login." err &&
+	test "$(kept login refresh_token)" = gone &&
+	"$S" backend login >out 2>err &&
+	grep -q "to log in, open $URL/idp/activate" err &&
+	test "$(kept login refresh_token)" = refresh-short &&
+	test "$(kept login client_id)" = short
+'
+
+test_expect_success 'a login the provider or the user refuses keeps nothing' '
+	cp session.json before.json &&
+	exits 1 provider_login denied --tree "$URL" >out 2>err &&
+	grep -q "backend login: the provider refused the login" err &&
+	exits 1 provider_login unknown --tree "$URL" 2>err &&
+	grep -q "the provider refused the client unknown a device code with status 400" err &&
+	exits 1 "$S" backend login --client-id cli --issuer "$URL/none" \
+		--issuer-ca ca.pem --tree "$URL" 2>err &&
+	grep -q "the provider has no configuration at $URL/none/.well-known/openid-configuration: status 401" err &&
+	exits 1 "$S" backend login --client-id cli --issuer http://id.test \
+		--tree "$URL" 2>err &&
+	grep -q "the provider http://id.test is not an https URL" err &&
+	exits 1 "$S" backend login --client-id cli --issuer "$URL/idp" \
+		--tree "$URL" 2>err &&
+	grep -q "its certificate is not trusted" err &&
+	test ! -s out &&
+	cmp session.json before.json
+'
+
 test_expect_success 'login says which options it lacks' '
 	exits 2 login 2>err &&
 	grep -q "backend login: takes --tree <url>, --upatch <url> or both" err &&
 	exits 2 "$S" backend login --key issuer.pem --tree "$URL" 2>err &&
 	grep -q "takes --issuer <name>, --tenant <tenant> and --operator <name> with --key" err &&
 	exits 2 "$S" backend login --ttl 60 2>err &&
-	grep -q "takes --key <issuer.pem> with its other options" err &&
+	grep -q "takes --client-id <id> or --key <issuer.pem> with its other options" err &&
+	exits 2 login --tree "$URL" --client-id cli 2>err &&
+	grep -q "takes --client-id <id> or --key <issuer.pem>" err &&
+	exits 2 login --tree "$URL" --scope openid 2>err &&
+	grep -q "backend login: --scope does not go with --key" err &&
 	exits 2 login --tree "$URL" --ttl 86401 2>/dev/null &&
 	exits 2 login --tree "$URL" extra 2>/dev/null &&
 	exits 1 "$S" backend login --key issuer.pem --issuer backend.test \
 		--tenant acme --operator alice --tree "$URL" \
 		--ca none.pem 2>err &&
 	grep -q "cannot find the file none.pem of --ca" err &&
-	"$S" backend login --help 2>&1 | grep -q "^usage: shirudo backend login --key"
+	"$S" backend login --help 2>&1 | grep -q "^usage: shirudo backend login --client-id"
 '
 
 test_done

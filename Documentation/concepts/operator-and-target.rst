@@ -104,8 +104,9 @@ That role holds a token and nothing shirudo signs with. A token names
 one tenant and one operator, lasts a day at most, and is signed by an
 issuer the services' policies name: an identity provider, or, where one
 person runs the backend, a key that ``shirudo backend issuer init``
-makes on that person's host. ``shirudo backend login`` signs tokens
-with that key and keeps them in a session file of the user, the one
+makes on that person's host. ``shirudo backend login`` gets tokens
+from the provider, where the user approves in a browser, or signs them
+with that key, and keeps them in a session file of the user, the one
 file a command on this side keeps without being told where.
 
 The backend role decides less than the operator. It cannot make a

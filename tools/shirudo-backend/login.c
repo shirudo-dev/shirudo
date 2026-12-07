@@ -22,6 +22,7 @@
 #include "backend.h"
 #include "call.h"
 #include "issuer.h"
+#include "oidc.h"
 #include "session.h"
 #include "util/format.h"
 #include "util/help.h"
@@ -181,6 +182,7 @@ int backend_issuer(int argc, const char **argv)
 
 enum login_opt {
 	LOGIN_KEY,
+	LOGIN_CLIENT_ID,
 	LOGIN_ISSUER,
 	LOGIN_TENANT,
 	LOGIN_OPERATOR,
@@ -189,35 +191,45 @@ enum login_opt {
 	LOGIN_TREE_AUDIENCE,
 	LOGIN_UPATCH_AUDIENCE,
 	LOGIN_TTL,
+	LOGIN_SCOPE,
 	LOGIN_CA,
+	LOGIN_ISSUER_CA,
 	LOGIN_OPTS,
 };
 
 #define LOGIN_TTL_DEFAULT	3600u
 /* The longest a policy's tokens.max_lifetime_s lets a token live. */
 #define LOGIN_TTL_MAX		86400u
+/* A command signs in again this long before its token expires. */
+#define LOGIN_REFRESH_AHEAD	60u
 
 static const struct opt_spec login_opts[] = {
 	[LOGIN_KEY] = { "--key", 0, 0, "<issuer.pem>",
-		"the file of the issuer's private key" },
+		"sign the tokens yourself, with this private key of your issuer" },
+	[LOGIN_CLIENT_ID] = { "--client-id", 0, 0, "<id>",
+		"ask the identity provider of --issuer for the token, as this client" },
 	[LOGIN_ISSUER] = { "--issuer", 0, 0, "<name>",
-		"the tokens.issuer of the services' policies" },
+		"the tokens.issuer of the services' policies, or the provider's https URL" },
 	[LOGIN_TENANT] = { "--tenant", 0, 0, "<tenant>",
-		"the tenant whose records the session reads and changes" },
+		"with --key: the tenant whose records the session reads and changes" },
 	[LOGIN_OPERATOR] = { "--operator", 0, 0, "<name>",
-		"the name the services record with every change" },
+		"with --key: the name the services record with every change" },
 	[LOGIN_TREE] = { "--tree", 0, 0, "<url>",
 		"the operator API of the tree service" },
 	[LOGIN_UPATCH] = { "--upatch", 0, 0, "<url>",
 		"the upatch service" },
 	[LOGIN_TREE_AUDIENCE] = { "--tree-audience", 0, 0, "<name>",
-		"the tokens.audience of the tree service, shirudo-tree unless given" },
+		"with --key: the tree service's tokens.audience, shirudo-tree unless given" },
 	[LOGIN_UPATCH_AUDIENCE] = { "--upatch-audience", 0, 0, "<name>",
-		"the tokens.audience of the upatch service, shirudo-upatch unless given" },
+		"with --key: the upatch service's tokens.audience, shirudo-upatch unless given" },
 	[LOGIN_TTL] = { "--ttl", 0, 0, "<seconds>",
-		"how long the tokens last, 1 to 86400, 3600 unless given" },
+		"with --key: how long the tokens last, 1 to 86400, 3600 unless given" },
+	[LOGIN_SCOPE] = { "--scope", 0, 0, "<scopes>",
+		"with --client-id: the scopes to ask the provider for, separated by spaces" },
 	[LOGIN_CA] = { "--ca", 0, 0, "<path>",
-		"a PEM certificate to trust besides the system's" },
+		"a PEM certificate to trust for the services besides the system's" },
+	[LOGIN_ISSUER_CA] = { "--issuer-ca", 0, 0, "<path>",
+		"with --client-id: a PEM certificate to trust for the provider too" },
 };
 
 static const struct help_section login_sections[] = {
@@ -225,29 +237,39 @@ static const struct help_section login_sections[] = {
 };
 
 static const struct help login_help = {
-	.usage	    = "shirudo backend login --key <issuer.pem> --issuer <name> "
-		      "--tenant <tenant>\n"
+	.usage	    = "shirudo backend login --client-id <id> --issuer <url> "
+		      "[--scope <scopes>]\n"
+		      "           [--tree <url>] [--upatch <url>] [--ca <path>]\n"
+		      "           [--issuer-ca <path>]\n"
+		      "       shirudo backend login --key <issuer.pem> "
+		      "--issuer <name> --tenant <tenant>\n"
 		      "           --operator <name> [--tree <url>] "
 		      "[--upatch <url>]\n"
 		      "           [--tree-audience <name>] "
 		      "[--upatch-audience <name>]\n"
 		      "           [--ttl <seconds>] [--ca <path>]\n"
 		      "       shirudo backend login",
-	.summary    = "Log in to the tree service, the upatch service or both "
-		      "as your own\nissuer: sign a token for each with the "
-		      "key of `shirudo backend issuer\ninit`, ask the service "
-		      "whether it takes the token, and keep the tokens\nin "
-		      "the session file, which only you can read. Nothing is "
-		      "kept unless\nevery service named takes its token. "
-		      "Without options, log in again\nas the session says, "
-		      "for the tokens that follow the ones that expired.",
+	.summary    = "Log in to the tree service, the upatch service or both, "
+		      "and keep the\ntokens in the session file, which only "
+		      "you can read. Nothing is kept\nunless every service "
+		      "named takes its token.\n\n"
+		      "With --client-id, an OpenID Connect provider issues the "
+		      "token: login\nprints an address and a code, you approve "
+		      "in a browser on any device,\nand the provider's token "
+		      "says who you are. With --key, you are your\nown issuer "
+		      "and login signs the tokens, as on a host where one "
+		      "person\nruns the backend. Without options, log in again "
+		      "as the session says.",
 	.sections   = login_sections,
 	.n_sections = ARRAY_SIZE(login_sections),
 	.footer	    = "Examples:\n"
-		      "  shirudo backend login --key issuer.pem --issuer backend.example.com \\\n"
-		      "      --tenant acme --operator alice \\\n"
+		      "  shirudo backend login --client-id shirudo-cli \\\n"
+		      "      --issuer https://id.example.com/realms/ops \\\n"
 		      "      --tree https://trees.example.com:8445 \\\n"
 		      "      --upatch https://upatches.example.com:8446\n"
+		      "  shirudo backend login --key issuer.pem --issuer backend.example.com \\\n"
+		      "      --tenant acme --operator alice \\\n"
+		      "      --tree https://trees.example.com:8445\n"
 		      "  shirudo backend login\n",
 };
 
@@ -262,25 +284,80 @@ static bool login_path(const struct opt_parser *p, const char *option,
 	return false;
 }
 
-static bool login_text(const struct opt_parser *p, const char *option,
-		       const char *given, char *text, size_t size)
+static bool login_text(const struct opt_parser *p, int opt, const char *given,
+		       char *text, size_t size)
 {
 	if (strscpy(text, given, size) >= 0)
 		return true;
-	opt_usage(p, "%s takes at most %zu bytes", option, size - 1);
+	opt_usage(p, "%s takes at most %zu bytes", login_opts[opt].name,
+		  size - 1);
 	return false;
 }
 
-/*
- * The session the options ask for. The command's exit status when they
- * do not say one: EXIT_USAGE once the usage error is said, or 1.
- */
-static int login_session(const struct opt_parser *p,
-			 const char *value[LOGIN_OPTS], __u64 ttl,
-			 struct session *session)
+/* Whether none of the options a way of logging in has no use for is given. */
+static bool login_none_of(const struct opt_parser *p,
+			  const char *value[LOGIN_OPTS], const int *others,
+			  size_t n, int way)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		if (!value[others[i]])
+			continue;
+		opt_usage(p, "%s does not go with %s",
+			  login_opts[others[i]].name, login_opts[way].name);
+		return false;
+	}
+	return true;
+}
+
+/* What login asks every service for, however it gets the token. */
+static int login_services(const struct opt_parser *p,
+			  const char *value[LOGIN_OPTS],
+			  struct session *session)
 {
 	static const int url_of[SESSION_SERVICES] = {
 		[SESSION_TREE] = LOGIN_TREE, [SESSION_UPATCH] = LOGIN_UPATCH,
+	};
+	size_t i;
+
+	if (!value[LOGIN_ISSUER]) {
+		opt_usage(p, "takes --issuer <name>");
+		return EXIT_USAGE;
+	}
+	if (!value[LOGIN_TREE] && !value[LOGIN_UPATCH]) {
+		opt_usage(p, "takes --tree <url>, --upatch <url> or both");
+		return EXIT_USAGE;
+	}
+	if (!login_text(p, LOGIN_ISSUER, value[LOGIN_ISSUER], session->issuer,
+			sizeof(session->issuer)))
+		return EXIT_USAGE;
+	for (i = 0; i < SESSION_SERVICES; i++) {
+		struct session_entry *entry = &session->service[i];
+
+		if (!value[url_of[i]])
+			continue;
+		if (!login_text(p, url_of[i], value[url_of[i]], entry->url,
+				sizeof(entry->url)))
+			return EXIT_USAGE;
+		if (value[LOGIN_CA] &&
+		    !login_path(p, "--ca", value[LOGIN_CA], entry->ca))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * The session of an operator who signs their own tokens. The command's
+ * exit status when the options do not say one: EXIT_USAGE once the
+ * usage error is said, or 1.
+ */
+static int login_with_key(const struct opt_parser *p,
+			  const char *value[LOGIN_OPTS], __u64 ttl,
+			  struct session *session)
+{
+	static const int others[] = {
+		LOGIN_CLIENT_ID, LOGIN_SCOPE, LOGIN_ISSUER_CA,
 	};
 	static const int audience_of[SESSION_SERVICES] = {
 		[SESSION_TREE] = LOGIN_TREE_AUDIENCE,
@@ -291,78 +368,115 @@ static int login_session(const struct opt_parser *p,
 		[SESSION_UPATCH] = "shirudo-upatch",
 	};
 	size_t i;
+	int ret;
 
+	if (!login_none_of(p, value, others, ARRAY_SIZE(others), LOGIN_KEY))
+		return EXIT_USAGE;
 	if (!value[LOGIN_ISSUER] || !value[LOGIN_TENANT] ||
 	    !value[LOGIN_OPERATOR]) {
 		opt_usage(p, "takes --issuer <name>, --tenant <tenant> and --operator <name> with --key");
 		return EXIT_USAGE;
 	}
-	if (!value[LOGIN_TREE] && !value[LOGIN_UPATCH]) {
-		opt_usage(p, "takes --tree <url>, --upatch <url> or both");
-		return EXIT_USAGE;
-	}
-	if (!login_text(p, "--issuer", value[LOGIN_ISSUER], session->issuer,
-			sizeof(session->issuer)) ||
-	    !login_text(p, "--tenant", value[LOGIN_TENANT], session->tenant,
+	ret = login_services(p, value, session);
+	if (ret)
+		return ret;
+	if (!login_text(p, LOGIN_TENANT, value[LOGIN_TENANT], session->tenant,
 			sizeof(session->tenant)) ||
-	    !login_text(p, "--operator", value[LOGIN_OPERATOR],
+	    !login_text(p, LOGIN_OPERATOR, value[LOGIN_OPERATOR],
 			session->operator, sizeof(session->operator)))
 		return EXIT_USAGE;
+	session->method = SESSION_KEY;
 	session->ttl = ttl;
 	for (i = 0; i < SESSION_SERVICES; i++) {
 		struct session_entry *entry = &session->service[i];
 		const char *audience = value[audience_of[i]];
 
-		if (!value[url_of[i]])
-			continue;
-		if (!login_text(p, login_opts[url_of[i]].name,
-				value[url_of[i]], entry->url,
-				sizeof(entry->url)) ||
-		    !login_text(p, login_opts[audience_of[i]].name,
+		if (entry->url[0] &&
+		    !login_text(p, audience_of[i],
 				audience ? audience : audience_default[i],
 				entry->audience, sizeof(entry->audience)))
 			return EXIT_USAGE;
-		if (value[LOGIN_CA] &&
-		    !login_path(p, "--ca", value[LOGIN_CA], entry->ca))
-			return 1;
 	}
 	return login_path(p, "--key", value[LOGIN_KEY], session->key) ? 0 : 1;
 }
 
-/* Whether the service's answer is the session of the token with claims. */
-static bool session_answered(const struct http_reply *reply,
-			     const struct issuer_claims *claims)
+/* The session of an operator an identity provider vouches for. */
+static int login_with_provider(const struct opt_parser *p,
+			       const char *value[LOGIN_OPTS],
+			       struct session *session)
 {
-	char tenant[SESSION_TEXT_SIZE], operator[SESSION_TEXT_SIZE];
-	char audience[SESSION_TEXT_SIZE];
+	static const int others[] = {
+		LOGIN_TENANT, LOGIN_OPERATOR, LOGIN_TREE_AUDIENCE,
+		LOGIN_UPATCH_AUDIENCE, LOGIN_TTL,
+	};
+	int ret;
+
+	if (!login_none_of(p, value, others, ARRAY_SIZE(others),
+			   LOGIN_CLIENT_ID))
+		return EXIT_USAGE;
+	ret = login_services(p, value, session);
+	if (ret)
+		return ret;
+	if (!login_text(p, LOGIN_CLIENT_ID, value[LOGIN_CLIENT_ID],
+			session->client_id, sizeof(session->client_id)) ||
+	    (value[LOGIN_SCOPE] &&
+	     !login_text(p, LOGIN_SCOPE, value[LOGIN_SCOPE], session->scope,
+			 sizeof(session->scope))))
+		return EXIT_USAGE;
+	session->method = SESSION_DEVICE;
+	if (value[LOGIN_ISSUER_CA] &&
+	    !login_path(p, "--issuer-ca", value[LOGIN_ISSUER_CA],
+			session->issuer_ca))
+		return 1;
+	return 0;
+}
+
+/* What a service says of the token of a call. */
+struct session_answer {
+	char	tenant[SESSION_TEXT_SIZE];
+	char	operator[SESSION_TEXT_SIZE];
+	char	audience[SESSION_TEXT_SIZE];
+	__u64	expires;
+};
+
+static int answer_parse(const struct http_reply *reply,
+			struct session_answer *answer)
+{
 	__s64 expires = -1;
 	struct json_field fields[] = {
-		{ .key = "tenant", .type = JSON_T_STRING, .dst = tenant,
-		  .dst_cap = sizeof(tenant) },
-		{ .key = "operator", .type = JSON_T_STRING, .dst = operator,
-		  .dst_cap = sizeof(operator) },
-		{ .key = "audience", .type = JSON_T_STRING, .dst = audience,
-		  .dst_cap = sizeof(audience) },
+		{ .key = "tenant", .type = JSON_T_STRING,
+		  .dst = answer->tenant, .dst_cap = sizeof(answer->tenant) },
+		{ .key = "operator", .type = JSON_T_STRING,
+		  .dst = answer->operator,
+		  .dst_cap = sizeof(answer->operator) },
+		{ .key = "audience", .type = JSON_T_STRING,
+		  .dst = answer->audience,
+		  .dst_cap = sizeof(answer->audience) },
 		{ .key = "expires", .type = JSON_T_INT, .dst = &expires },
 	};
 	size_t i;
 
+	*answer = (struct session_answer){};
 	if (json_parse(reply->body, reply->len, fields, ARRAY_SIZE(fields)))
-		return false;
+		return -EINVAL;
 	for (i = 0; i < ARRAY_SIZE(fields); i++) {
 		if (!fields[i].seen)
-			return false;
+			return -EINVAL;
 	}
-	return !strcmp(tenant, claims->tenant) &&
-	       !strcmp(operator, claims->operator) &&
-	       !strcmp(audience, claims->audience) &&
-	       expires >= 0 && (__u64)expires == claims->expires;
+	if (expires < 0)
+		return -EINVAL;
+	answer->expires = (__u64)expires;
+	return 0;
 }
 
-/* A token of key for one service of the session, once the service takes it. */
-static int login_service(const char *command, const struct issuer_key *key,
-			 const struct session *session,
-			 struct session_entry *entry, __u64 now)
+/*
+ * Ask the service of entry for the session of the token entry holds.
+ * 0 with its answer, or a negative errno once reported: refused is
+ * what to say of a status 401, which the service explains to nobody.
+ */
+static int service_session(const char *command,
+			   const struct session_entry *entry,
+			   const char *refused, struct session_answer *answer)
 {
 	struct call_request request = {
 		.method = "GET", .path = "/v1/session",
@@ -370,12 +484,39 @@ static int login_service(const char *command, const struct issuer_key *key,
 	struct call_service service = {
 		.url = entry->url, .ca_file = entry->ca[0] ? entry->ca : NULL,
 	};
+	struct http_reply reply = {};
+	int ret;
+
+	ret = call_exchange(command, &service, entry->token, &request, &reply);
+	if (ret)
+		goto out;
+	ret = -EACCES;
+	if (reply.status == 401)
+		pr_err("%s: the service at %s does not take the token: %s",
+		       command, entry->url, refused);
+	else if (reply.status != 200)
+		call_refused(command, &reply);
+	else if (answer_parse(&reply, answer))
+		pr_err("%s: the service at %s did not answer with a session",
+		       command, entry->url);
+	else
+		ret = 0;
+out:
+	http_reply_free(&reply);
+	return ret;
+}
+
+/* A token of key for one service of the session, once the service takes it. */
+static int sign_for_service(const char *command, const struct issuer_key *key,
+			    const struct session *session,
+			    struct session_entry *entry, __u64 now)
+{
 	struct issuer_claims claims = {
 		.issuer = session->issuer, .audience = entry->audience,
 		.tenant = session->tenant, .operator = session->operator,
 		.issued = now, .expires = now + session->ttl,
 	};
-	struct http_reply reply = {};
+	struct session_answer answer;
 	int ret;
 
 	ret = issuer_token(key, &claims, entry->token);
@@ -384,24 +525,126 @@ static int login_service(const char *command, const struct issuer_key *key,
 		       command, entry->url, strerror(-ret));
 		return ret;
 	}
-	ret = call_exchange(command, &service, entry->token, &request, &reply);
+	ret = service_session(command, entry,
+			      "its policy names another issuer or audience, its key file lacks the key of `shirudo backend issuer jwks`, or its clock is not this host's",
+			      &answer);
 	if (ret)
-		goto out;
-	ret = -EACCES;
-	if (reply.status == 401)
-		pr_err("%s: the service at %s does not take a token of this key for the issuer %s and the audience %s: its policy names another, its key file lacks the key of `shirudo backend issuer jwks`, or its clock is not this host's",
-		       command, entry->url, claims.issuer, claims.audience);
-	else if (reply.status != 200)
-		call_refused(command, &reply);
-	else if (!session_answered(&reply, &claims))
+		return ret;
+	if (strcmp(answer.tenant, claims.tenant) ||
+	    strcmp(answer.operator, claims.operator) ||
+	    strcmp(answer.audience, claims.audience) ||
+	    answer.expires != claims.expires) {
 		pr_err("%s: the service at %s did not answer with the session of the token it was sent",
 		       command, entry->url);
-	else
-		ret = 0;
+		return -EACCES;
+	}
 	entry->expires = claims.expires;
-out:
-	http_reply_free(&reply);
+	return 0;
+}
+
+static int sign_tokens(const char *command, struct session *session)
+{
+	__u64 now = (__u64)time(NULL);
+	struct issuer_key *key;
+	int ret;
+	size_t i;
+
+	ret = issuer_key_open(command, session->key, &key);
+	for (i = 0; i < SESSION_SERVICES && !ret; i++) {
+		if (session->service[i].url[0])
+			ret = sign_for_service(command, key, session,
+					       &session->service[i], now);
+	}
+	issuer_key_free(key);
 	return ret;
+}
+
+/*
+ * Keep the provider's tokens once every service of the session takes
+ * the access token, with the tenant and the operator the services read
+ * from it, which have to be the same at each.
+ */
+static int take_tokens(const char *command, struct session *session,
+		       const struct oidc_tokens *tokens)
+{
+	struct session_answer answer;
+	bool first = true;
+	size_t i;
+	int ret;
+
+	for (i = 0; i < SESSION_SERVICES; i++) {
+		struct session_entry *entry = &session->service[i];
+
+		if (!entry->url[0])
+			continue;
+		memcpy(entry->token, tokens->access, sizeof(entry->token));
+		ret = service_session(command, entry,
+				      "its policy names another issuer or audience than the token has, its key file lacks the provider's key, or the token has no tenant",
+				      &answer);
+		if (ret)
+			return ret;
+		if (!first && (strcmp(answer.tenant, session->tenant) ||
+			       strcmp(answer.operator, session->operator))) {
+			pr_err("%s: the services do not read the same tenant and operator from the token",
+			       command);
+			return -EACCES;
+		}
+		first = false;
+		memcpy(session->tenant, answer.tenant, sizeof(session->tenant));
+		memcpy(session->operator, answer.operator,
+		       sizeof(session->operator));
+		memcpy(entry->audience, answer.audience,
+		       sizeof(entry->audience));
+		entry->expires = answer.expires;
+	}
+	memcpy(session->refresh, tokens->refresh, sizeof(session->refresh));
+	return 0;
+}
+
+/*
+ * Tokens of the provider: for the refresh token where the session has
+ * one the provider still takes, and with ask set from the user anew
+ * where it has none.
+ */
+static int provider_tokens(const char *command, struct session *session,
+			   bool ask)
+{
+	struct oidc_provider provider = {
+		.issuer = session->issuer, .client_id = session->client_id,
+		.scope = session->scope,
+		.ca_file = session->issuer_ca[0] ? session->issuer_ca : NULL,
+	};
+	struct oidc_tokens tokens;
+	int ret = -ETIMEDOUT;
+
+	if (session->refresh[0])
+		ret = oidc_refresh(command, &provider, session->refresh,
+				   &tokens);
+	if ((ret == -ETIMEDOUT || ret == -EACCES) && ask)
+		ret = oidc_login(command, &provider, &tokens);
+	if (!ret)
+		ret = take_tokens(command, session, &tokens);
+	memzero_explicit(&tokens, sizeof(tokens));
+	return ret;
+}
+
+int backend_session_refresh(const char *command, struct session *session)
+{
+	int ret;
+
+	if (session->method != SESSION_DEVICE || !session->refresh[0])
+		return -ENOKEY;
+	ret = provider_tokens(command, session, false);
+	if (ret == -ETIMEDOUT || ret == -EACCES)
+		return -ENOKEY;
+	if (!ret)
+		ret = session_write(command, session);
+	return ret;
+}
+
+bool backend_session_stale(const struct session_entry *entry)
+{
+	return entry->expires <= (__u64)time(NULL) + LOGIN_REFRESH_AHEAD;
 }
 
 static int session_report(const char *command, const struct session *session)
@@ -434,23 +677,15 @@ static int session_report(const char *command, const struct session *session)
 	return fflush(stdout) ? 1 : 0;
 }
 
-/* Sign in to every service of the session and keep it. */
+/* Get a token for every service of the session and keep it. */
 static int login_run(const char *command, struct session *session)
 {
-	__u64 now = (__u64)time(NULL);
-	struct issuer_key *key;
 	int ret;
-	size_t i;
 
-	ret = issuer_key_open(command, session->key, &key);
-	if (ret)
-		return 1;
-	for (i = 0; i < SESSION_SERVICES && !ret; i++) {
-		if (session->service[i].url[0])
-			ret = login_service(command, key, session,
-					    &session->service[i], now);
-	}
-	issuer_key_free(key);
+	if (session->method == SESSION_KEY)
+		ret = sign_tokens(command, session);
+	else
+		ret = provider_tokens(command, session, true);
 	if (ret || session_write(command, session))
 		return 1;
 	return session_report(command, session);
@@ -478,19 +713,21 @@ int backend_login(int argc, const char **argv)
 		value[opt] = p.value;
 		given = true;
 	}
-	if (given && !value[LOGIN_KEY]) {
-		opt_usage(&p, "takes --key <issuer.pem> with its other options, or none of them to log in again");
+	if (given && !value[LOGIN_KEY] == !value[LOGIN_CLIENT_ID]) {
+		opt_usage(&p, "takes --client-id <id> or --key <issuer.pem> with its other options, or none of them to log in again");
 		return EXIT_USAGE;
 	}
 	session = session_new();
 	if (!session)
 		return 1;
-	if (given) {
-		status = login_session(&p, value, ttl, session);
+	if (value[LOGIN_KEY]) {
+		status = login_with_key(&p, value, ttl, session);
+	} else if (value[LOGIN_CLIENT_ID]) {
+		status = login_with_provider(&p, value, session);
 	} else {
 		ret = session_read(p.command, session);
 		if (ret == -ENOENT)
-			pr_err("%s: no session to log in again from: give --key <issuer.pem> and the options that go with it",
+			pr_err("%s: no session to log in again from: give --client-id <id> or --key <issuer.pem> and the options that go with it",
 			       p.command);
 		status = ret ? 1 : 0;
 	}

@@ -22,6 +22,24 @@ Authorization header and its body. The answer follows from the path:
                   method, the path and the body
 
 A call other than /healthz without a bearer token is status 401.
+
+Under /idp it also stands in for an OpenID Connect provider with the
+device authorization grant of RFC 8628, whose issuer is the service's
+URL and /idp, and which takes no token:
+
+  /idp/.well-known/openid-configuration
+                  the configuration, with both endpoints
+  /idp/device     a device code for the client of the form's client_id,
+                  to be polled every second: status 400 for "unknown"
+  /idp/token      for a device code, authorization_pending once and
+                  then tokens, or access_denied for the client
+                  "denied"; for the refresh token the device code got,
+                  tokens with the next refresh token, once, and
+                  invalid_grant for any other
+
+Its access token is a JWT nobody signed, of the tenant acme, the
+subject alice@example.com and the audience shirudo, that lasts an hour,
+or 30 seconds when the client is "short" and no refresh got it.
 """
 
 import base64
@@ -30,6 +48,8 @@ import json
 import pathlib
 import ssl
 import sys
+import time
+import urllib.parse
 
 port_file, log_file, cert, key = sys.argv[1:5]
 
@@ -41,6 +61,28 @@ def claims_of(header):
         return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
     except (IndexError, ValueError):
         return None
+
+
+def encoded(document):
+    text = json.dumps(document, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(text).rstrip(b"=").decode()
+
+
+def provider_tokens(client, refresh, seconds):
+    """What the token endpoint answers a grant it takes with."""
+    claims = {"iss": "idp", "aud": "shirudo", "sub": "alice@example.com",
+              "tenant": "acme", "client": client,
+              "iat": int(time.time()), "exp": int(time.time()) + seconds}
+    access = ".".join([encoded({"alg": "none"}), encoded(claims), "c2ln"])
+    refreshes[refresh] = client
+    return {"access_token": access, "token_type": "Bearer",
+            "expires_in": seconds, "refresh_token": refresh}
+
+
+# The polls each device code has seen, and the client of each refresh
+# token still good.
+polls = {}
+refreshes = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -58,6 +100,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
         self.close_connection = True
 
+    def document(self, status, document):
+        self.reply(status, json.dumps(document).encode(), "application/json")
+
+    def provide(self, body):
+        """Answer as the identity provider."""
+        issuer = f"https://127.0.0.1:{self.server.server_address[1]}/idp"
+        form = dict(urllib.parse.parse_qsl(body))
+        client = form.get("client_id", "")
+        if self.path == "/idp/.well-known/openid-configuration":
+            self.document(200, {
+                "issuer": issuer,
+                "device_authorization_endpoint": issuer + "/device",
+                "token_endpoint": issuer + "/token",
+                "grant_types_supported": ["refresh_token", {"more": [1]}],
+                "jwks_uri": issuer + "/keys"})
+        elif self.path == "/idp/device" and client != "unknown":
+            self.document(200, {
+                "device_code": "device-" + client, "user_code": "WDJB-MJHT",
+                "verification_uri": issuer + "/activate",
+                "verification_uri_complete":
+                    issuer + "/activate?user_code=WDJB-MJHT",
+                "expires_in": 600, "interval": 1})
+        elif self.path == "/idp/device":
+            self.document(400, {"error": "invalid_client"})
+        elif self.path != "/idp/token":
+            self.reply(404, b"not found\n")
+        elif form.get("grant_type") == "refresh_token":
+            client = refreshes.pop(form.get("refresh_token"), None)
+            if client is None:
+                self.document(400, {"error": "invalid_grant"})
+            else:
+                self.document(200, provider_tokens(
+                    client, form["refresh_token"] + "+", 3600))
+        elif client == "denied":
+            self.document(400, {"error": "access_denied"})
+        elif polls.setdefault(form.get("device_code"), 0) == 0:
+            polls[form.get("device_code")] = 1
+            self.document(400, {"error": "authorization_pending"})
+        else:
+            del polls[form.get("device_code")]
+            self.document(200, provider_tokens(
+                client, "refresh-" + client,
+                30 if client == "short" else 3600))
+
     def answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode()
@@ -67,7 +153,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                   "authorization": token, "body": body},
                                  sort_keys=True) + "\n")
         name = self.path.split("?")[0].rsplit("/", 1)[-1]
-        if self.path == "/healthz":
+        if self.path.startswith("/idp/"):
+            self.provide(body)
+        elif self.path == "/healthz":
             self.reply(200, b"ok\n")
         elif not (token or "").startswith("Bearer "):
             self.reply(401, b"no token\n")

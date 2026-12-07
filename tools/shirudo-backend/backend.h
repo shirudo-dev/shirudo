@@ -9,6 +9,8 @@
 #ifndef SHIRUDO_BACKEND_H
 #define SHIRUDO_BACKEND_H
 
+#include <stdbool.h>
+
 /* The tree service: trees, groups of nodes and the nodes in them. */
 int backend_tree(int argc, const char **argv);
 int backend_group(int argc, const char **argv);
@@ -23,6 +25,21 @@ int backend_issuer(int argc, const char **argv);
 
 /* Tokens of that key, checked with the services and kept in the session. */
 int backend_login(int argc, const char **argv);
+
+struct session;
+struct session_entry;
+
+/* Whether the token of entry has expired or is about to. */
+bool backend_session_stale(const struct session_entry *entry);
+
+/*
+ * Get the tokens that follow those of the session from its identity
+ * provider, without asking the user, and write the session. 0;
+ * -ENOKEY, unreported, for a session that has nothing to ask with or a
+ * provider that takes it no longer; any other negative errno once
+ * reported under command.
+ */
+int backend_session_refresh(const char *command, struct session *session);
 int backend_status(int argc, const char **argv);
 int backend_logout(int argc, const char **argv);
 

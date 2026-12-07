@@ -114,22 +114,31 @@ static bool all_seen(const struct json_field *fields, size_t n)
 	return true;
 }
 
+static const char *const method_names[] = {
+	[SESSION_KEY] = "key", [SESSION_DEVICE] = "device",
+};
+
+#define FIELD_STRING(name, array)					\
+	{ .key = name, .type = JSON_T_STRING, .dst = array,		\
+	  .dst_cap = sizeof(array) }
+
 static int session_parse(const char *text, size_t len, struct session *session)
 {
 	struct json_field entry[SESSION_SERVICES][ENTRY_MEMBERS];
 	__s64 expires[SESSION_SERVICES] = {};
 	__s64 schema = 0, ttl = 0;
+	char method[16] = "";
 	struct json_field login[] = {
-		{ .key = "key", .type = JSON_T_STRING, .dst = session->key,
-		  .dst_cap = sizeof(session->key) },
-		{ .key = "issuer", .type = JSON_T_STRING,
-		  .dst = session->issuer, .dst_cap = sizeof(session->issuer) },
-		{ .key = "tenant", .type = JSON_T_STRING,
-		  .dst = session->tenant, .dst_cap = sizeof(session->tenant) },
-		{ .key = "operator", .type = JSON_T_STRING,
-		  .dst = session->operator,
-		  .dst_cap = sizeof(session->operator) },
+		FIELD_STRING("method", method),
+		FIELD_STRING("issuer", session->issuer),
+		FIELD_STRING("tenant", session->tenant),
+		FIELD_STRING("operator", session->operator),
+		FIELD_STRING("key", session->key),
 		{ .key = "ttl", .type = JSON_T_INT, .dst = &ttl },
+		FIELD_STRING("client_id", session->client_id),
+		FIELD_STRING("scope", session->scope),
+		FIELD_STRING("issuer_ca", session->issuer_ca),
+		FIELD_STRING("refresh_token", session->refresh),
 	};
 	struct json_field top[] = {
 		{ .key = "schema", .type = JSON_T_INT, .dst = &schema },
@@ -148,8 +157,16 @@ static int session_parse(const char *text, size_t len, struct session *session)
 	ret = json_parse(text, len, top, ARRAY_SIZE(top));
 	if (ret)
 		return ret;
-	if (schema != SESSION_SCHEMA || !all_seen(login, ARRAY_SIZE(login)) ||
-	    ttl <= 0)
+	if (schema != SESSION_SCHEMA || !session->issuer[0] ||
+	    !session->tenant[0] || !session->operator[0])
+		return -EINVAL;
+	if (!strcmp(method, method_names[SESSION_KEY]) && session->key[0] &&
+	    ttl > 0)
+		session->method = SESSION_KEY;
+	else if (!strcmp(method, method_names[SESSION_DEVICE]) &&
+		 session->client_id[0])
+		session->method = SESSION_DEVICE;
+	else
 		return -EINVAL;
 	session->ttl = (__u64)ttl;
 	for (i = 0; i < SESSION_SERVICES; i++) {
@@ -217,11 +234,19 @@ static void session_emit(const struct session *session, struct json_emit *e)
 	json_obj_open(e);
 	json_kv_int(e, "schema", SESSION_SCHEMA);
 	json_obj_open_key(e, "login");
-	json_kv_string(e, "key", session->key);
+	json_kv_string(e, "method", method_names[session->method]);
 	json_kv_string(e, "issuer", session->issuer);
 	json_kv_string(e, "tenant", session->tenant);
 	json_kv_string(e, "operator", session->operator);
-	json_kv_u64(e, "ttl", session->ttl);
+	if (session->method == SESSION_KEY) {
+		json_kv_string(e, "key", session->key);
+		json_kv_u64(e, "ttl", session->ttl);
+	} else {
+		json_kv_string(e, "client_id", session->client_id);
+		json_kv_string(e, "scope", session->scope);
+		json_kv_string(e, "issuer_ca", session->issuer_ca);
+		json_kv_string(e, "refresh_token", session->refresh);
+	}
 	json_obj_close(e);
 	for (i = 0; i < SESSION_SERVICES; i++) {
 		const struct session_entry *entry = &session->service[i];

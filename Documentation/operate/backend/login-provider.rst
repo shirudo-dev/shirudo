@@ -1,0 +1,134 @@
+..
+   SPDX-License-Identifier: BSD-2-Clause
+   Copyright (c) 2026 Authors of shirudo
+
+:page-type: How-to
+:audience: Operators
+
+Log in with an identity provider
+================================
+
+The tree service and the upatch service take a token from an issuer
+their policies name (:doc:`tree-server`, :doc:`upatch-server`). Where
+several operators use the backend, that issuer is the site's OpenID
+Connect provider, and ``shirudo backend login --client-id`` gets each
+operator's token from it by the OAuth 2.0 device authorization grant
+(RFC 8628): the operator approves in a browser, and nobody holds a key
+that signs tokens. This page says what the provider and the services
+need for that. An operator who runs the backend alone can be their own
+issuer instead (:doc:`/reference/cli/backend`).
+
+What the provider must issue
+----------------------------
+
+Register ``shirudo`` at the provider as a public client, one without a
+secret, with the device authorization grant allowed. Its access tokens
+must be JWTs the services accept:
+
+- Signed with Ed25519 (``EdDSA``) or ECDSA over P-256 (``ES256``). The
+  services take no ``RS256`` token, which is what many providers sign
+  with until told otherwise.
+- ``iss`` is the provider's issuer URL, the value ``login`` takes as
+  ``--issuer``.
+- ``aud`` holds the ``tokens.audience`` of every service the operator
+  logs in to. ``login`` sends one access token to both services, so
+  either give both policies the same audience or have the provider put
+  both audiences in the token.
+- ``sub`` is the operator's name, as the services record it with every
+  change. Some providers put an opaque identifier there: map the name
+  you want to read in ``shirudo.tree_changes`` to ``sub``, or accept
+  the identifier.
+- ``tenant`` is the tenant the operator works in. No standard claim
+  carries it: add it with a claim mapper from a group or an attribute of
+  the user. Whoever the provider gives a tenant's name can change that
+  tenant's records.
+- ``iat`` and ``exp`` are there, and ``exp`` is at most the services'
+  ``tokens.max_lifetime_s`` after ``iat``. A token is at most 4096
+  bytes.
+
+For a session that outlasts one access token, allow the client refresh
+tokens, which many providers give only for the scope ``offline_access``
+(``login --scope offline_access``). The lifetime of the refresh token
+is then how long an operator works without approving again, and ending
+it at the provider is how you end a session: the services have no list
+of revoked tokens, so an access token already issued is good until it
+expires.
+
+What the services need
+----------------------
+
+In each service's policy, ``tokens.issuer`` is the provider's issuer
+URL and ``tokens.audience`` an audience of its tokens. Keep
+``tokens.max_lifetime_s`` no shorter than the lifetime of the
+provider's access tokens, or the services answer every token with
+status 401.
+
+The services read the provider's public keys from ``tokens.keys_file``
+and fetch none. Copy the JWK set the provider publishes at the
+``jwks_uri`` of its configuration into that file, leave out any key
+that is neither Ed25519 nor P-256, and restart the service:
+
+.. code-block:: console
+
+   operator$ curl -s https://id.example.com/realms/ops/.well-known/openid-configuration
+   operator$ curl -s https://id.example.com/realms/ops/protocol/openid-connect/certs \
+                 >keys.json
+
+Do it again whenever the provider rotates its keys, before the old key
+signs its last token: a token under a key the file lacks is status 401.
+A provider that rotates often is a reason to give it a signing key of a
+long life for this client.
+
+Log in
+------
+
+.. code-block:: console
+
+   operator$ shirudo backend login --client-id shirudo-cli \
+                 --issuer https://id.example.com/realms/ops --scope offline_access \
+                 --tree https://trees.example.com:8445 \
+                 --upatch https://upatches.example.com:8446
+   backend login: to log in, open https://id.example.com/realms/ops/device?user_code=WDJB-MJHT in a browser, or open https://id.example.com/realms/ops/device and enter the code WDJB-MJHT
+
+Open the address, sign in to the provider and approve. ``login`` then
+asks each service whose session the token is, prints the tenant and the
+operator the services read from it, and keeps the session. From there
+the commands need no option for the service or the token:
+
+.. code-block:: console
+
+   operator$ shirudo backend tree list
+   operator$ shirudo backend status
+
+When it fails
+-------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - ``login`` says
+     - Look at
+   * - ``the provider at <url> gave no reply: it did not answer, or its
+       certificate is not trusted``
+     - The URL, ``--issuer-ca`` for a provider behind a private
+       authority, and TLS: ``shirudo`` connects with TLS 1.3 and a
+       hybrid ML-KEM group only, so a provider that offers neither is
+       named in ``tls.classical_hosts`` of ``shirudo.conf``
+       (:doc:`/reference/configuration`).
+   * - ``the configuration at <url> does not name <issuer> as its
+       issuer with a device authorization endpoint and a token
+       endpoint``
+     - ``--issuer`` must be the provider's issuer byte for byte, with
+       or without a trailing slash as the provider has it, and the
+       provider must offer the device authorization grant.
+   * - ``the provider refused the client <id> a device code``
+     - The client's name, and whether the grant is allowed for it.
+   * - ``the service at <url> does not take the token``
+     - The list above: the signature algorithm, ``iss``, ``aud``, the
+       ``tenant`` claim, the key file and the token's lifetime. The
+       service's log names the reason (:doc:`tree-server`).
+   * - ``the services do not read the same tenant and operator from
+       the token``
+     - The two addresses: one of them is not a service of this
+       backend, as both read the same token.

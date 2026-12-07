@@ -139,6 +139,7 @@ Files
    enroll-server
    tree-server
    upatch-server
+   login-provider
    shields-put
    maintain
    boot-baselines

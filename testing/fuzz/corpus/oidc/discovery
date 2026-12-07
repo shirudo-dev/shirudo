@@ -1,0 +1,1 @@
+{"issuer":"https://id.example.com/realms/ops","device_authorization_endpoint":"https://id.example.com/realms/ops/device","token_endpoint":"https://id.example.com/realms/ops/token","grant_types_supported":["refresh_token"]}

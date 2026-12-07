@@ -35,12 +35,25 @@ struct session_entry {
 	__u64	expires;		/* seconds since the epoch */
 };
 
+/* How login got the tokens, and gets the next ones. */
+enum session_method {
+	SESSION_KEY,	/* signs them with the key of the user's own issuer */
+	SESSION_DEVICE,	/* asks an identity provider, which asks the user */
+};
+
 struct session {
-	char			key[PATH_MAX];
-	char			issuer[SESSION_TEXT_SIZE];
+	enum session_method	method;
+	char			issuer[SESSION_URL_SIZE];
 	char			tenant[SESSION_TEXT_SIZE];
 	char			operator[SESSION_TEXT_SIZE];
+	/* SESSION_KEY */
+	char			key[PATH_MAX];
 	__u64			ttl;
+	/* SESSION_DEVICE; the last three may be empty */
+	char			client_id[SESSION_TEXT_SIZE];
+	char			scope[SESSION_TEXT_SIZE];
+	char			issuer_ca[PATH_MAX];
+	char			refresh[ISSUER_TOKEN_SIZE] __sensitive;
 	struct session_entry	service[SESSION_SERVICES];
 };
 

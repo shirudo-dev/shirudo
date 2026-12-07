@@ -212,7 +212,16 @@ signed config image.
        content refused, the other commands taking their service, token
        and CA from the session, a token of the session going to no URL
        an option names, a session without the service, with an
-       expired token or without a file, and ``status`` and ``logout``
+       expired token or without a file, and ``status`` and ``logout``.
+       ``login --client-id`` against a stand-in for an identity
+       provider: the device code asked for with the client and the
+       scopes, the address and the code printed, the token endpoint
+       asked again while the login is pending, the tenant, operator and
+       audience kept as the services read them, a command getting the
+       next token with the refresh token before its own expires, a
+       refresh token the provider takes no longer sending the user to
+       ``login``, and a login the provider refuses, a provider that is
+       not there, not ``https`` or not trusted keeping nothing
 
 ``signing`` (2)
 ~~~~~~~~~~~~~~~
@@ -1431,6 +1440,9 @@ output.
      - An OCI manifest
    * - ``oci-ref``
      - ``oci://`` references
+   * - ``oidc``
+     - The configuration, the device code and the tokens of an identity
+       provider as ``shirudo backend login`` reads them
    * - ``otel``
      - OTLP collector responses and ``OTEL_EXPORTER_OTLP_HEADERS``
    * - ``prog-metadata``
