@@ -421,6 +421,15 @@ signed config image.
        ``openssl version`` and ``ssl.OPENSSL_VERSION`` of ``python3``
        then print the string of the library's function, and after the
        unload the version of libcrypto again and the library is gone
+   * - ``t3124-lib-replace-zlib``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` ships a zlib linked from the distribution's
+       ``libz.a`` whose ``zlibVersion()`` returns its own string.
+       ``python3`` then maps ``/run/shirudo-so`` in place of the runtime
+       image's ``libz.so.1``, reports that string and compresses and
+       decompresses with the library, ``git`` commits and checks a
+       repository and ``ssh`` starts, and after the unload ``python3``
+       loads the zlib of the distribution again
 
 ``tpm`` (4)
 ~~~~~~~~~~~
