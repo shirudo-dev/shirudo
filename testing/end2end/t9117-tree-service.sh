@@ -105,6 +105,27 @@ raw() {
 	service_call "$ADMIN" "$@"
 }
 
+# `shirudo backend` with the session file $W/$1-session.json and the
+# words that follow.
+with_session() {
+	session_name=$1 &&
+	shift &&
+	SHIRUDO_BACKEND_SESSION="$W/$session_name-session.json" \
+		"$S" backend "$@"
+}
+
+# Log in to the tree service into the session file of $1, with the key
+# $2, as the operator eve of the tenant $3 and with the options that
+# follow, which name the issuer and the audience.
+login_as() {
+	login_name=$1 login_key=$2 login_tenant=$3 &&
+	shift 3 &&
+	with_session "$login_name" login --key "$login_key" \
+		--tenant "$login_tenant" --operator eve \
+		--tree "https://127.0.0.1:$ADMIN" \
+		--ca "$FIXTURES/enroll-ca.pem" "$@"
+}
+
 loaded_payload() {
 	on edge "$RUNTIME status --json" | python3 -c '
 import json, sys
@@ -276,6 +297,61 @@ test_expect_success 'the node list names the node for its tenant alone' '
 	test "$(reply nodes)" = "[]" &&
 	test "$(api acme group list)" = 200 &&
 	test "$(reply groups)" = "[{\"group\":\"prod\",\"tree_id\":\"fleet-a\"}]"
+'
+
+test_expect_success 'a session of one tenant reaches nothing of another'"'"'s' '
+	set -- --issuer end2end-issuer --tree-audience tree-server &&
+	login_as other "$W/issuer.pem" other "$@" >"$W/other-login.out" &&
+	grep -q "^Tenant:  *other$" "$W/other-login.out" &&
+	python3 -c "
+import json, sys
+print(json.load(open(sys.argv[1]))[\"tree\"][\"token\"])" \
+		"$W/other-session.json" >"$W/other-session.token" &&
+	with_session other session --service tree >"$W/reply" &&
+	test "$(reply tenant) $(reply operator)" = "other eve" &&
+	with_session other tree list >"$W/reply" &&
+	grep -q "\"tree_id\":\"fleet-x\"" "$W/reply" &&
+	! grep -q fleet-a "$W/reply" &&
+	with_session other node list >"$W/reply" &&
+	test "$(reply nodes)" = "[]" &&
+	! with_session other tree get fleet-a 2>"$W/refusal" &&
+	grep -q "refused the call with status 404" "$W/refusal" &&
+	! with_session other node get "$AK" 2>"$W/refusal" &&
+	grep -q "refused the call with status 404" "$W/refusal" &&
+	! with_session other node put "$AK" --group theirs 2>"$W/refusal" &&
+	grep -q "refused the call with status 404" "$W/refusal" &&
+	{ with_session other node delete "$AK" 2>/dev/null || :; } &&
+	{ with_session other group delete prod 2>/dev/null || :; } &&
+	{ with_session other tree delete fleet-a 2>/dev/null || :; } &&
+	backend_login tree &&
+	test "$(api session node list)" = 200 &&
+	test "$(reply nodes)" = "[{\"ak_name\":\"$AK\",\"group\":\"prod\"}]" &&
+	test "$(api session group list)" = 200 &&
+	test "$(reply groups)" = "[{\"group\":\"prod\",\"tree_id\":\"fleet-a\"}]" &&
+	test "$(api session tree get fleet-a)" = 200 &&
+	session_token tree >"$W/session-again.token" &&
+	backend_session logout &&
+	with_session other logout &&
+	sync_ok &&
+	test "$(state_field tree_id)" = fleet-a
+'
+
+test_expect_success 'login keeps no session for a key, an issuer or an audience the service does not take' '
+	"$S" backend issuer init --key "$W/rogue.pem" &&
+	set -- --issuer end2end-issuer --tree-audience tree-server &&
+	! login_as rogue "$W/rogue.pem" acme "$@" >"$W/reply" 2>"$W/refusal" &&
+	grep -q "backend login: the service at https://127.0.0.1:$ADMIN does not take the token" \
+		"$W/refusal" &&
+	test ! -s "$W/reply" && test ! -e "$W/rogue-session.json" &&
+	! login_as rogue "$W/issuer.pem" acme --issuer another-issuer \
+		--tree-audience tree-server 2>"$W/refusal" &&
+	grep -q "does not take the token" "$W/refusal" &&
+	! login_as rogue "$W/issuer.pem" acme --issuer end2end-issuer \
+		2>"$W/refusal" &&
+	grep -q "does not take the token" "$W/refusal" &&
+	test ! -e "$W/rogue-session.json" &&
+	! with_session rogue tree list 2>/dev/null &&
+	test "$(grep -c "refused" "$W/trees.log")" -ge 3
 '
 
 test_expect_success 'told to follow a tree that does not accept its own, the node stays' '
@@ -582,7 +658,7 @@ test_expect_success 'with the service down the node keeps what it has loaded' '
 '
 
 test_expect_success 'the service logged no token' '
-	for t in acme other forged foreign session; do
+	for t in acme other forged foreign session other-session session-again; do
 		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" || exit 1
 	done
 '

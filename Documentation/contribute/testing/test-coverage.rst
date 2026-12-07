@@ -1269,7 +1269,12 @@ signed config image.
        ``shirudo backend issuer``, works from the session and logs out,
        a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
-       with acme's token joining its group's tree, a second tenant that can neither read nor take it, the move to another tree refused until that tree's signed
+       with acme's token joining its group's tree, a second tenant that can neither read nor take it,
+       an operator logged in to that second tenant who lists its own
+       tree and nothing of acme's, gets status 404 for acme's tree and
+       node and leaves acme's records and the node's tree as they were,
+       ``login`` keeping no session for a key the key file lacks, for
+       another issuer or for another audience, the move to another tree refused until that tree's signed
        publication accepts the first, then the leave, measured, and the
        join, the evidence verified offline, the assignment and its
        changes in the backend, the delete of a group refused while the
