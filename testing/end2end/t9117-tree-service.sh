@@ -6,7 +6,9 @@
 # service" of the backend pages has it. The tree service of
 # tools/backend/enroll-server runs on the host, with the keys of a
 # stand-in issuer, and the node activates config-assign, whose tree
-# subscription names the service and its authority. The operator API
+# subscription names the service and its authority. The operator calls
+# the service with `shirudo backend`, and curl makes only the calls the
+# command refuses to send. The operator API
 # takes no call without a token of that issuer; a node the service knows
 # nothing of syncs nothing; no tenant binds a key that has not enrolled,
 # and once enroll-put has enrolled it into acme from its builder's
@@ -67,6 +69,8 @@ KEYS=$END2END_KEYS
 command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 command -v curl >/dev/null 2>&1 || test_skip_all "no curl"
+[ -x "${SHIRUDO_BACKEND-}" ] ||
+	test_skip_all "no shirudo-backend: SHIRUDO_BACKEND names none"
 [ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
 . ./vm/stack-lib.sh
 . ./end2end/node-lib.sh
@@ -88,12 +92,17 @@ token() {
 	service_token "$1" tree-server "$2" "${3-}" "${4-}"
 }
 
+# `shirudo backend` at the operator API under the token $1, with the
+# words that follow, and a call the command does not make, as
+# service_call takes it.
 api() {
-	service_call "$ADMIN" "$@"
+	backend_token=$1 &&
+	shift &&
+	backend_call "$ADMIN" "$backend_token" "$@"
 }
 
-tree_record() {
-	printf '{"schema":"shirudo.tree.record/1","endpoint":"%s","reference":"stable"}' "$1"
+raw() {
+	service_call "$ADMIN" "$@"
 }
 
 loaded_payload() {
@@ -190,13 +199,13 @@ test_expect_success 'the service takes no operator call without a token of its i
 	token acme acme && token other other &&
 	token forged acme "$W/other.pem" &&
 	token foreign acme "" another-issuer &&
-	test "$(api "" GET /v1/trees)" = 401 &&
-	test "$(api forged GET /v1/trees)" = 401 &&
-	test "$(api foreign GET /v1/trees)" = 401 &&
-	test "$(api acme GET /v1/trees)" = 200 &&
+	test "$(raw "" GET /v1/trees)" = 401 &&
+	test "$(api forged tree list)" = 401 &&
+	test "$(api foreign tree list)" = 401 &&
+	test "$(api acme tree list)" = 200 &&
 	grep -q "\"trees\":\[\]" "$W/reply" &&
 	for port in "$PORT" "$ADMIN"; do
-		test "$(service_call "$port" "" GET /healthz)" = 200 &&
+		test "$(backend_call "$port" "" health)" = 200 &&
 		grep -qx ok "$W/reply" || exit 1
 	done
 '
@@ -208,11 +217,9 @@ test_expect_success 'a node the service knows nothing of syncs nothing' '
 '
 
 test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
-	test "$(api acme PUT /v1/trees/fleet-a "$(tree_record "$TREE_A")")" = 200 &&
-	test "$(api acme PUT /v1/groups/prod \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-a\"}")" = 200 &&
-	test "$(api acme PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"prod\"}")" = 404 &&
+	test "$(api acme tree put fleet-a --endpoint "$TREE_A" --reference stable)" = 200 &&
+	test "$(api acme group put prod --tree fleet-a)" = 200 &&
+	test "$(api acme node put "$AK" --group prod)" = 404 &&
 	grep -q "refused: the key did not enroll into the tenant" "$W/trees.log"
 '
 
@@ -223,8 +230,7 @@ test_expect_success 'enrolled into acme and bound to a group, the node joins the
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(ch "SELECT tenant FROM shirudo.enrollments FINAL
 		WHERE ak_name = '"'"'$AK'"'"'")" = acme &&
-	test "$(api acme PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"prod\"}")" = 200 &&
+	test "$(api acme node put "$AK" --group prod)" = 200 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a &&
 	test "$(state_field last_seq)" = 1 &&
@@ -233,33 +239,29 @@ test_expect_success 'enrolled into acme and bound to a group, the node joins the
 '
 
 test_expect_success 'another tenant neither reads nor takes the node' '
-	test "$(api other GET "/v1/nodes/$AK")" = 404 &&
-	test "$(api other GET /v1/trees/fleet-a)" = 404 &&
-	test "$(api other PUT /v1/trees/fleet-x "$(tree_record "$TREE_B")")" = 200 &&
-	test "$(api other PUT /v1/groups/theirs \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-x\"}")" = 200 &&
-	test "$(api other PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"theirs\"}")" = 404 &&
+	test "$(api other node get "$AK")" = 404 &&
+	test "$(api other tree get fleet-a)" = 404 &&
+	test "$(api other tree put fleet-x --endpoint "$TREE_B" --reference stable)" = 200 &&
+	test "$(api other group put theirs --tree fleet-x)" = 200 &&
+	test "$(api other node put "$AK" --group theirs)" = 404 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a
 '
 
 test_expect_success 'the node list names the node for its tenant alone' '
-	test "$(api acme GET /v1/nodes)" = 200 &&
+	test "$(api acme node list)" = 200 &&
 	test "$(reply schema)" = shirudo.tree.nodes/1 &&
 	test "$(reply nodes)" = "[{\"ak_name\":\"$AK\",\"group\":\"prod\"}]" &&
-	test "$(api other GET /v1/nodes)" = 200 &&
+	test "$(api other node list)" = 200 &&
 	test "$(reply nodes)" = "[]" &&
-	test "$(api acme GET /v1/groups)" = 200 &&
+	test "$(api acme group list)" = 200 &&
 	test "$(reply groups)" = "[{\"group\":\"prod\",\"tree_id\":\"fleet-a\"}]"
 '
 
 test_expect_success 'told to follow a tree that does not accept its own, the node stays' '
-	test "$(api acme PUT /v1/trees/fleet-b "$(tree_record "$TREE_B")")" = 200 &&
-	test "$(api acme PUT /v1/groups/canary \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 &&
-	test "$(api acme PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"canary\"}")" = 200 &&
+	test "$(api acme tree put fleet-b --endpoint "$TREE_B" --reference stable)" = 200 &&
+	test "$(api acme group put canary --tree fleet-b)" = 200 &&
+	test "$(api acme node put "$AK" --group canary)" = 200 &&
 	! sync_run &&
 	grep -q "tree fleet-b does not accept nodes from tree fleet-a" \
 		"$W/sync.log" &&
@@ -317,15 +319,15 @@ test_expect_success 'the backend holds the assignment beside what the node repor
 '
 
 test_expect_success 'the group the node left is deleted, the one it is in is not' '
-	test "$(api acme DELETE /v1/groups/prod)" = 200 &&
-	test "$(api acme GET /v1/groups/prod)" = 404 &&
-	test "$(api acme DELETE /v1/groups/canary)" = 409 &&
-	test "$(api acme GET /v1/groups/canary)" = 200
+	test "$(api acme group delete prod)" = 200 &&
+	test "$(api acme group get prod)" = 404 &&
+	test "$(api acme group delete canary)" = 409 &&
+	test "$(api acme group get canary)" = 200
 '
 
 test_expect_success 'taken out of its group, the node is assigned nothing and keeps its tree' '
-	test "$(api acme DELETE "/v1/nodes/$AK")" = 200 &&
-	test "$(api acme GET "/v1/nodes/$AK")" = 404 &&
+	test "$(api acme node delete "$AK")" = 200 &&
+	test "$(api acme node get "$AK")" = 404 &&
 	sync_ok &&
 	grep -q "the tree service assigns this node no tree" "$W/sync.log" &&
 	test "$(state_field tree_id)" = fleet-b &&
@@ -334,8 +336,8 @@ test_expect_success 'taken out of its group, the node is assigned nothing and ke
 '
 
 test_expect_success 'the group goes once no node is in it, and the backend has each delete' '
-	test "$(api acme DELETE /v1/groups/canary)" = 200 &&
-	test "$(api acme GET /v1/groups)" = 200 &&
+	test "$(api acme group delete canary)" = 200 &&
+	test "$(api acme group list)" = 200 &&
 	grep -q "\"groups\":\[\]" "$W/reply" &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
 		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 9 &&
@@ -344,17 +346,16 @@ test_expect_success 'the group goes once no node is in it, and the backend has e
 '
 
 test_expect_success 'a tree is deleted once no group is on it, and the registry keeps it' '
-	test "$(api acme PUT /v1/groups/spare \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-a\"}")" = 200 &&
-	test "$(api acme DELETE /v1/trees/fleet-a)" = 409 &&
-	test "$(api acme GET /v1/trees/fleet-a)" = 200 &&
-	test "$(api other DELETE /v1/trees/fleet-a)" = 404 &&
-	test "$(api acme DELETE /v1/groups/spare)" = 200 &&
-	test "$(api acme DELETE /v1/trees/fleet-a)" = 200 &&
+	test "$(api acme group put spare --tree fleet-a)" = 200 &&
+	test "$(api acme tree delete fleet-a)" = 409 &&
+	test "$(api acme tree get fleet-a)" = 200 &&
+	test "$(api other tree delete fleet-a)" = 404 &&
+	test "$(api acme group delete spare)" = 200 &&
+	test "$(api acme tree delete fleet-a)" = 200 &&
 	test "$(reply tree_id) $(reply endpoint)" = "fleet-a $TREE_A" &&
-	test "$(api acme GET /v1/trees/fleet-a)" = 404 &&
-	test "$(api acme DELETE /v1/trees/fleet-a)" = 404 &&
-	test "$(api acme GET /v1/trees)" = 200 &&
+	test "$(api acme tree get fleet-a)" = 404 &&
+	test "$(api acme tree delete fleet-a)" = 404 &&
+	test "$(api acme tree list)" = 200 &&
 	test "$(reply trees)" = \
 		"[{\"tree_id\":\"fleet-b\",\"endpoint\":\"$TREE_B\",\"reference\":\"stable\"}]" &&
 	test "$(manifest_status shirudo/fleet-a/manifests/stable)" = 200 &&
@@ -367,72 +368,71 @@ test_expect_success 'a tree is deleted once no group is on it, and the registry 
 test_expect_success 'a list is cut at the entries the policy sets and goes on after the last' '
 	seq -f "page-%02g" 0 16 >"$W/names" &&
 	while read -r name; do
-		test "$(api acme PUT "/v1/groups/$name" \
-			"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 ||
+		test "$(api acme group put "$name" --tree fleet-b)" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(api acme GET /v1/groups)" = 200 &&
+	test "$(api acme group list)" = 200 &&
 	test "$(reply next)" = page-07 &&
-	test "$(list_pages groups /v1/groups api acme)" = "8 8 1 " &&
+	test "$(backend_pages groups "" api acme group)" = "8 8 1 " &&
 	list_keys "$W/list" group >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" tree_id | sort -u)" = fleet-b &&
-	test "$(list_pages groups "/v1/groups?after=page-08" api acme)" = "8 " &&
+	test "$(backend_pages groups page-08 api acme group)" = "8 " &&
 	test "$(list_keys "$W/list" group | head -n 1)" = page-09 &&
-	test "$(list_pages groups "/v1/groups?after=page-16" api acme)" = "0 " &&
-	test "$(api acme GET "/v1/groups?after=")" = 400 &&
-	test "$(api acme GET "/v1/groups?limit=3")" = 200 &&
+	test "$(backend_pages groups page-16 api acme group)" = "0 " &&
+	test "$(raw acme GET "/v1/groups?after=")" = 400 &&
+	test "$(api acme group list --limit 3)" = 200 &&
 	test "$(reply_keys groups group) $(reply next)" = \
 		"page-00 page-01 page-02 page-02" &&
-	test "$(api acme GET "/v1/groups?after=page-02&limit=3")" = 200 &&
+	test "$(api acme group list --after page-02 --limit 3)" = 200 &&
 	test "$(reply_keys groups group) $(reply next)" = \
 		"page-03 page-04 page-05 page-05" &&
-	test "$(api acme GET "/v1/groups?limit=2&after=page-14")" = 200 &&
+	test "$(raw acme GET "/v1/groups?limit=2&after=page-14")" = 200 &&
 	test "$(reply_keys groups group)" = "page-15 page-16" &&
 	! grep -q "\"next\"" "$W/reply" &&
-	test "$(api acme GET "/v1/groups?limit=500")" = 200 &&
+	test "$(api acme group list --limit 500)" = 200 &&
 	test "$(reply_keys groups group | wc -w) $(reply next)" = "8 page-07" &&
-	test "$(api acme GET "/v1/groups?limit=0")" = 400 &&
-	test "$(api acme GET "/v1/groups?limit=3&limit=3")" = 400 &&
-	test "$(api acme GET "/v1/groups?first=3")" = 400 &&
-	test "$(api acme GET "/v1/groups?after=no%20name")" = 400 &&
-	test "$(list_pages groups /v1/groups api other)" = "1 " &&
+	test "$(raw acme GET "/v1/groups?limit=0")" = 400 &&
+	test "$(raw acme GET "/v1/groups?limit=3&limit=3")" = 400 &&
+	test "$(raw acme GET "/v1/groups?first=3")" = 400 &&
+	test "$(raw acme GET "/v1/groups?after=no%20name")" = 400 &&
+	test "$(backend_pages groups "" api other group)" = "1 " &&
 	test "$(list_keys "$W/list" group)" = theirs &&
 	while read -r name; do
-		test "$(api acme DELETE "/v1/groups/$name")" = 200 || exit 1
+		test "$(api acme group delete "$name")" = 200 || exit 1
 	done <"$W/names" &&
-	test "$(list_pages groups /v1/groups api acme)" = "0 "
+	test "$(backend_pages groups "" api acme group)" = "0 "
 '
 
 # 17 records beside fleet-b, which sorts before them.
 test_expect_success 'a list of 18 trees comes in three answers, and each tree is read and deleted' '
 	seq -f "list-%02g" 0 16 >"$W/names" &&
 	while read -r name; do
-		test "$(api acme PUT "/v1/trees/$name" \
-			"$(tree_record "oci://$REGISTRY/shirudo/$name")")" = 200 ||
+		test "$(api acme tree put "$name" \
+			--endpoint "oci://$REGISTRY/shirudo/$name" --reference stable)" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages trees /v1/trees api acme)" = "8 8 2 " &&
+	test "$(backend_pages trees "" api acme tree)" = "8 8 2 " &&
 	{ echo fleet-b; cat "$W/names"; } >"$W/expect" &&
 	list_keys "$W/list" tree_id >"$W/got" &&
 	cmp "$W/expect" "$W/got" &&
 	test "$(list_keys "$W/list" endpoint | sed -n 10p)" = \
 		"oci://$REGISTRY/shirudo/list-08" &&
-	test "$(api acme GET "/v1/trees?limit=2")" = 200 &&
+	test "$(api acme tree list --limit 2)" = 200 &&
 	test "$(reply_keys trees tree_id) $(reply next)" = \
 		"fleet-b list-00 list-00" &&
-	test "$(api acme GET "/v1/trees?after=list-00&limit=500")" = 200 &&
+	test "$(api acme tree list --after list-00 --limit 500)" = 200 &&
 	test "$(reply_keys trees tree_id | wc -w) $(reply next)" = "8 list-08" &&
-	test "$(list_pages trees /v1/trees api other)" = "1 " &&
+	test "$(backend_pages trees "" api other tree)" = "1 " &&
 	test "$(list_keys "$W/list" tree_id)" = fleet-x &&
 	while read -r name; do
-		test "$(api acme GET "/v1/trees/$name")" = 200 &&
+		test "$(api acme tree get "$name")" = 200 &&
 		grep -qF "\"endpoint\":\"oci://$REGISTRY/shirudo/$name\"" "$W/reply" &&
-		test "$(api other GET "/v1/trees/$name")" = 404 &&
-		test "$(api acme DELETE "/v1/trees/$name")" = 200 &&
-		test "$(api acme GET "/v1/trees/$name")" = 404 || exit 1
+		test "$(api other tree get "$name")" = 404 &&
+		test "$(api acme tree delete "$name")" = 200 &&
+		test "$(api acme tree get "$name")" = 404 || exit 1
 	done <"$W/names" &&
-	test "$(list_pages trees /v1/trees api acme)" = "1 " &&
+	test "$(backend_pages trees "" api acme tree)" = "1 " &&
 	test "$(list_keys "$W/list" tree_id)" = fleet-b
 '
 
@@ -445,32 +445,30 @@ test_expect_success 'a list of 17 nodes comes in three answers, and each node is
 	python3 -c "
 for i in range(17):
     print(\"000b%064x\" % i)" >"$W/names" &&
-	test "$(api acme PUT /v1/groups/listed \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-b\"}")" = 200 &&
+	test "$(api acme group put listed --tree fleet-b)" = 200 &&
 	while read -r name; do
-		test "$(api acme PUT "/v1/nodes/$name" \
-			"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"listed\"}")" = 200 ||
+		test "$(api acme node put "$name" --group listed)" = 200 ||
 			exit 1
 	done <"$W/names" &&
-	test "$(list_pages nodes /v1/nodes api acme)" = "8 8 1 " &&
+	test "$(backend_pages nodes "" api acme node)" = "8 8 1 " &&
 	list_keys "$W/list" ak_name >"$W/got" &&
 	cmp "$W/names" "$W/got" &&
 	test "$(list_keys "$W/list" group | sort -u)" = listed &&
-	test "$(api acme GET "/v1/nodes?limit=2")" = 200 &&
+	test "$(api acme node list --limit 2)" = 200 &&
 	test "$(reply_keys nodes ak_name | tr " " "\n")" = \
 		"$(head -n 2 "$W/names")" &&
 	test "$(reply next)" = "$(sed -n 2p "$W/names")" &&
-	test "$(list_pages nodes /v1/nodes api other)" = "0 " &&
-	test "$(api acme DELETE /v1/groups/listed)" = 409 &&
+	test "$(backend_pages nodes "" api other node)" = "0 " &&
+	test "$(api acme group delete listed)" = 409 &&
 	while read -r name; do
-		test "$(api acme GET "/v1/nodes/$name")" = 200 &&
+		test "$(api acme node get "$name")" = 200 &&
 		grep -qF "\"ak_name\":\"$name\",\"group\":\"listed\"" "$W/reply" &&
-		test "$(api other GET "/v1/nodes/$name")" = 404 &&
-		test "$(api acme DELETE "/v1/nodes/$name")" = 200 &&
-		test "$(api acme GET "/v1/nodes/$name")" = 404 || exit 1
+		test "$(api other node get "$name")" = 404 &&
+		test "$(api acme node delete "$name")" = 200 &&
+		test "$(api acme node get "$name")" = 404 || exit 1
 	done <"$W/names" &&
-	test "$(list_pages nodes /v1/nodes api acme)" = "0 " &&
-	test "$(api acme DELETE /v1/groups/listed)" = 200 &&
+	test "$(backend_pages nodes "" api acme node)" = "0 " &&
+	test "$(api acme group delete listed)" = 200 &&
 	ch "ALTER TABLE shirudo.enrollments DELETE
 		WHERE source = '\''end2end-list'\'' SETTINGS mutations_sync = 1" &&
 	test "$(ch "SELECT count() FROM shirudo.enrollments FINAL
@@ -525,11 +523,9 @@ assert doc[\"accepts\"] == [\"fleet-b\"] and doc[\"generation\"] == 2, doc" &&
 '
 
 test_expect_success 'bound to a group on the merged tree, the node leaves its tree and follows the copies' '
-	test "$(api acme PUT /v1/trees/fleet-all "$(tree_record "$TREE_ALL")")" = 200 &&
-	test "$(api acme PUT /v1/groups/merged \
-		"{\"schema\":\"shirudo.tree.group/1\",\"tree_id\":\"fleet-all\"}")" = 200 &&
-	test "$(api acme PUT "/v1/nodes/$AK" \
-		"{\"schema\":\"shirudo.tree.node/1\",\"group\":\"merged\"}")" = 200 &&
+	test "$(api acme tree put fleet-all --endpoint "$TREE_ALL" --reference stable)" = 200 &&
+	test "$(api acme group put merged --tree fleet-all)" = 200 &&
+	test "$(api acme node put "$AK" --group merged)" = 200 &&
 	on edge "wc -l </var/lib/shirudo/eventlog" >"$W/before" &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-all &&
@@ -553,8 +549,8 @@ print(\" \".join(kinds))" >"$W/kinds" &&
 		{ cat "$W/verify.out" >&2; false; } &&
 	grep -qx "verdict: ok" "$W/verify.out" &&
 	grep -q "tree fleet-b at seq 3" "$W/verify.out" &&
-	test "$(api acme DELETE "/v1/nodes/$AK")" = 200 &&
-	test "$(api acme DELETE /v1/groups/merged)" = 200
+	test "$(api acme node delete "$AK")" = 200 &&
+	test "$(api acme group delete merged)" = 200
 '
 
 test_expect_success 'with the service down the node keeps what it has loaded' '

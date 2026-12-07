@@ -299,8 +299,10 @@ service_token() {
 		--tenant="${3:-acme}" --operator=ci --ttl=900 >"$W/$1.token"
 }
 
-# One call of an operator API: on the port $1, with the token $2, or
-# none, the method $3, the path $4 and the body $5, or none. Prints the
+# One call of an operator API with curl, for what `shirudo backend`
+# does not send: a call without a token, a path, a query string or a
+# body it refuses to make. On the port $1, with the token $2, or none,
+# the method $3, the path $4 and the body $5, or none. Prints the
 # status; the reply is in $W/reply.
 service_call() {
 	curl -s -o "$W/reply" -w "%{http_code}" \
@@ -308,6 +310,30 @@ service_call() {
 		--curves X25519MLKEM768 -X "$3" \
 		${2:+-H "Authorization: Bearer $(cat "$W/$2.token")"} \
 		${5:+-d "$5"} "https://127.0.0.1:$1$4"
+}
+
+# One call with `shirudo backend`: of the service on the port $1, under
+# the token $2, or none, with the words that follow, tree put fleet-a
+# --endpoint ... for one. Prints the status, 200 when the command
+# succeeds and otherwise the one its message names, or exit-<status>
+# when it names none. $W/reply has the answer, or the line of text the
+# message says the service refused the call with.
+backend_call() {
+	backend_port=$1 backend_token=$2 &&
+	shift 2 &&
+	backend_status=0 &&
+	{ "$S" backend "$@" --service "https://127.0.0.1:$backend_port" \
+		--ca "$FIXTURES/enroll-ca.pem" \
+		${backend_token:+--token-file "$W/$backend_token.token"} \
+		>"$W/reply" 2>"$W/refusal" || backend_status=$?; } &&
+	if [ "$backend_status" -eq 0 ]; then
+		echo 200
+		return
+	fi &&
+	backend_refusal=": the service refused the call with status" &&
+	sed -n "s/.*$backend_refusal [0-9]*: //p" "$W/refusal" >"$W/reply" &&
+	sed -n "s/.*$backend_refusal \\([0-9]*\\): .*/\\1/p" "$W/refusal" |
+		grep . || echo "exit-$backend_status"
 }
 
 # The member $1 of the JSON document in $W/reply.
@@ -330,6 +356,33 @@ list_pages() {
 	: >"$W/list" &&
 	while :; do
 		test "$("$@" GET "$list_path${list_after:+?after=$list_after}")" = 200 ||
+			return 1
+		list_page=$(python3 -c '
+import json, sys
+page = json.load(open(sys.argv[1]))
+with open(sys.argv[3], "a", encoding="utf-8") as out:
+    for entry in page[sys.argv[2]]:
+        out.write(json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n")
+print(len(page[sys.argv[2]]), page.get("next", ""))' \
+			"$W/reply" "$list_member" "$W/list") || return 1
+		printf "%s " "${list_page%% *}"
+		list_after=${list_page#* }
+		[ -n "$list_after" ] || break
+	done
+}
+
+# Read a list answer after answer with `shirudo backend`, each from the
+# "next" of the one before and the first from after $2, or from the
+# start: the further arguments and "list" make the call, api acme group
+# for "api acme group list". Writes the entries of the member $1 to
+# $W/list, one a line with its keys in byte order, and prints the size of
+# each answer.
+backend_pages() {
+	list_member=$1 list_after=$2 &&
+	shift 2 &&
+	: >"$W/list" &&
+	while :; do
+		test "$("$@" list ${list_after:+--after "$list_after"})" = 200 ||
 			return 1
 		list_page=$(python3 -c '
 import json, sys
