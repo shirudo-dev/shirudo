@@ -9,8 +9,9 @@
 # node-lib.sh and stack-lib.sh first. t9113 to t9115, which roll one
 # package out to the edge node and take it back, also set S, KEYS,
 # BACKEND, REGISTRY and TREE for the functions after them. t9116 to
-# t9119, which start services of tools/backend on the host, use the
-# last two.
+# t9119, which start services of tools/backend on the host, use
+# service_started and service_stop, and t9117 to t9119 the functions at
+# the end, for which they set what that part names.
 
 # Run the query $1 on the backend's ClickHouse and print its result.
 ch() {
@@ -257,4 +258,104 @@ service_stop() {
 	while kill -0 "$service_pid" 2>/dev/null; do
 		sleep 0.1
 	done
+}
+
+# What follows is for a test whose node follows the tree a tree service
+# assigns it, t9117 to t9119. It sets TREES, TOKEN, PORT, ADMIN,
+# FIXTURES, CLICKHOUSE_URL and UNIT, and for the upatch service
+# UPATCH_SERVER, UPATCH_PORT and REPO.
+
+# Start the tree service with the policy $W/trees-policy.json. It logs
+# to $W/trees.log, and service_stop "$W/trees.pid" stops it.
+trees_start() {
+	"$TREES" --listen="127.0.0.1:$PORT" --admin-listen="127.0.0.1:$ADMIN" \
+		--cert="$FIXTURES/enroll-server.pem" \
+		--key="$FIXTURES/enroll-server.key" --policy="$W/trees-policy.json" \
+		--clickhouse="$CLICKHOUSE_URL" >>"$W/trees.log" 2>&1 &
+	service_started "$W/trees.pid" "$PORT" "$ADMIN"
+}
+
+# Start the upatch service with the policy $W/upatch-policy.json. It
+# signs with the operator key, by running the checkout's shirudo, which
+# reaches the registry under the run's CA. It logs to $W/upatch.log, and
+# service_stop "$W/upatch.pid" stops it.
+upatch_start() {
+	SHIRUDO="$S" SHIRUDO_BUILD="$REPO/tools/shirudo-build/shirudo-build" \
+		"$UPATCH_SERVER" --listen="127.0.0.1:$UPATCH_PORT" \
+		--cert="$FIXTURES/enroll-server.pem" \
+		--key="$FIXTURES/enroll-server.key" --policy="$W/upatch-policy.json" \
+		--clickhouse="$CLICKHOUSE_URL" --registry-ca="$E2E/ca.pem" \
+		>>"$W/upatch.log" 2>&1 &
+	service_started "$W/upatch.pid" "$UPATCH_PORT"
+}
+
+# Mint the token $W/$1.token of the stand-in issuer for the audience $2
+# and the tenant $3, or acme, signed with the key $4 or the issuer's and
+# naming the issuer $5 or the one the policies have. A later case reads
+# it from the file.
+service_token() {
+	"$TOKEN" mint --key="${4:-$W/issuer.pem}" --kid=end2end \
+		--issuer="${5:-end2end-issuer}" --audience="$2" \
+		--tenant="${3:-acme}" --operator=ci --ttl=900 >"$W/$1.token"
+}
+
+# One call of an operator API: on the port $1, with the token $2, or
+# none, the method $3, the path $4 and the body $5, or none. Prints the
+# status; the reply is in $W/reply.
+service_call() {
+	curl -s -o "$W/reply" -w "%{http_code}" \
+		--cacert "$FIXTURES/enroll-ca.pem" --tlsv1.3 \
+		--curves X25519MLKEM768 -X "$3" \
+		${2:+-H "Authorization: Bearer $(cat "$W/$2.token")"} \
+		${5:+-d "$5"} "https://127.0.0.1:$1$4"
+}
+
+# The member $1 of the JSON document in $W/reply.
+reply() {
+	python3 -c '
+import json, sys
+value = json.load(open(sys.argv[1]))[sys.argv[2]]
+print(value if isinstance(value, (str, int)) else json.dumps(value, separators=(",", ":")))' \
+		"$W/reply" "$1"
+}
+
+# Sync the edge node as its timer does, with what the run logged in
+# $W/sync.log. The start limit of the unit is for a timer, not for a
+# test that starts it every second.
+sync_run() {
+	on edge "systemctl reset-failed $UNIT 2>/dev/null
+		systemctl start $UNIT; status=\$?
+		journalctl --sync
+		journalctl -b -u $UNIT --cursor-file=/run/end2end-sync.cursor \
+			-o cat --no-pager
+		exit \$status" >"$W/sync.log" 2>&1
+}
+
+# A sync that has to pass says why it did not.
+sync_ok() {
+	sync_run || {
+		cat "$W/sync.log" >&2
+		return 1
+	}
+}
+
+# The member $1 of the tree state the edge node keeps.
+state_field() {
+	on edge "cat $STATE/state.json" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
+
+# The upatches the edge node has loaded, in the order of their names.
+loaded() {
+	on edge "$RUNTIME status --json" | python3 -c '
+import json, sys
+print(" ".join(sorted(u["name"] for u in json.load(sys.stdin)["upatches_loaded"])))'
+}
+
+# The manifest digest the registry holds for the tree at $1.
+held() {
+	"$S" bpm tree show "$1" --cert "$KEYS/cert.der" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["manifest_digest"])'
 }
