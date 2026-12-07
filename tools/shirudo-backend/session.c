@@ -303,3 +303,19 @@ int session_write(const char *command, const struct session *session)
 		       path, strerror(-ret));
 	return ret;
 }
+
+int session_remove(const char *command)
+{
+	char path[PATH_MAX];
+	int ret;
+
+	ret = session_path(command, path);
+	if (ret)
+		return ret;
+	if (!unlink(path) || errno == ENOENT)
+		return 0;
+	ret = -errno;
+	pr_err("%s: cannot remove the session file %s: %s", command, path,
+	       strerror(errno));
+	return ret;
+}
