@@ -1831,6 +1831,16 @@ reads what each run logged from the unit's journal. The test:
    the last is empty, a query string that is not ``after=<name>`` is
    status 400, and the second tenant's list holds its own group alone;
    then deletes the 257 groups;
+#. creates ``fleet-all`` with ``bpm tree create --merge-from`` of both
+   trees, accepting ``fleet-b``: ``bpm tree merge`` fails while both
+   hold ``xfs-fix`` and publishes nothing; once ``fleet-a`` deletes the
+   upatch the merge copies the two operations of ``fleet-a`` and the
+   three of ``fleet-b`` into one generation, each naming its source,
+   and a second merge publishes nothing;
+#. stores ``fleet-all`` and binds a group on it and the node to the
+   group: the node leaves ``fleet-b``, measured, follows the merged
+   tree to sequence number 5 with release 1.1.0 loaded, and its
+   evidence verifies on the host;
 #. stops the service: the sync fails and the node keeps what it loaded;
 #. checks that the service's log holds no token.
 
