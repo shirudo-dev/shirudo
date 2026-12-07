@@ -56,9 +56,12 @@ Before you begin
   ``t9116`` starts, the tree service that ``t9117`` starts and the
   upatch service that ``t9118`` and ``t9119`` start beside it;
   ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
-  built in their place, with ``tree-server``, ``tree-server-token`` and
-  ``upatch-server`` beside it, or ``END2END_TREE_SERVER=<binary>`` and
-  ``END2END_UPATCH_SERVER=<binary>`` elsewhere.
+  built in their place, with ``tree-server``, ``tree-server-token``,
+  ``upatch-server`` and ``sbom-server`` beside it, or
+  ``END2END_TREE_SERVER=<binary>``, ``END2END_UPATCH_SERVER=<binary>``
+  and ``END2END_SBOM_SERVER=<binary>`` elsewhere. ``host.sh`` hands a
+  test the SBOM service as ``END2END_SBOM_SERVER``, and no test starts
+  it yet.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.

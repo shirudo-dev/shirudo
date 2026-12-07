@@ -186,7 +186,9 @@ with the toolchain `tools/backend/enroll-server/rust-toolchain.toml`
 pins, cmake and a C compiler, to build the enrollment service of
 `t9116`, the tree service of `t9117` and the upatch service of
 `t9118` and `t9119`, or a binary of the first named with `END2END_ENROLL_SERVER`
-and `tree-server`, `tree-server-token` and `upatch-server` beside it;
+and `tree-server`, `tree-server-token`, `upatch-server` and
+`sbom-server` beside it, the last handed to a test as
+`END2END_SBOM_SERVER`;
 tpm2-tools, swtpm-tools, the swtpm TCTI `libtss2-tcti-swtpm0t64` and
 `openssl` for the nodes' vTPM builder; network the first time, for the
 operator VM's image (clang 23 from apt.llvm.org, a JDK);
