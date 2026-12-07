@@ -9,8 +9,8 @@ shirudo backend
 ===============
 
 Call the services of the example backend from a command line: the tree
-service, the upatch service and the enrollment service of
-:src:`tools/backend/enroll-server`. Every subcommand makes one call of a
+service, the upatch service, the SBOM service and the enrollment
+service of :src:`tools/backend/enroll-server`. Every subcommand makes one call of a
 service's API and prints the document the service answers with.
 
 Runs on: a host in the backend role
@@ -42,13 +42,21 @@ Usage
    shirudo backend publication list [--after <name>] [--limit <n>] <call>
    shirudo backend publication add <tree-id> <id> [--version <version>] <call>
    shirudo backend publication remove <tree-id> <id> <call>
+   shirudo backend sbom put <image-id> <image-version> --sbom <path>
+                            [--root <hex>] [--built-at <time>] <call>
+   shirudo backend sbom (get | delete) <image-id> <image-version>
+                                       [--root <hex>] <call>
+   shirudo backend sbom findings <image-id> <image-version> [--root <hex>]
+                                 [--after <next>] [--limit <n>] <call>
+   shirudo backend sbom list [--after <next>] [--limit <n>] <call>
    shirudo backend issuer (init | jwks) --key <issuer.pem>
    shirudo backend login --client-id <id> --issuer <url> [--scope <scopes>]
-                         [--tree <url>] [--upatch <url>] [--ca <path>]
-                         [--issuer-ca <path>]
+                         [--tree <url>] [--upatch <url>] [--sbom <url>]
+                         [--ca <path>] [--issuer-ca <path>]
    shirudo backend login --key <issuer.pem> --issuer <name> --tenant <tenant>
                          --operator <name> [--tree <url>] [--upatch <url>]
-                         [--tree-audience <name>] [--upatch-audience <name>]
+                         [--sbom <url>] [--tree-audience <name>]
+                         [--upatch-audience <name>] [--sbom-audience <name>]
                          [--ttl <seconds>] [--ca <path>]
    shirudo backend login
    shirudo backend status
@@ -96,9 +104,10 @@ Under ``/etc/shirudo`` and ``/var/lib/shirudo`` the file must belong to
 root or to the user who runs the command, and nobody else may read it.
 
 ``health`` asks a service whether it runs, with ``GET /healthz``, which
-each of the three services answers with ``ok`` and without a token.
+each of the four services answers with ``ok`` and without a token.
 
-``session`` asks the tree service or the upatch service who a token
+``session`` asks the tree service, the upatch service or the SBOM
+service who a token
 speaks for, with ``GET /v1/session``: the answer names the token's
 tenant and operator, the service's audience and when the token expires
 (:ref:`tree-service-session`). Run it to learn whether a token is good
@@ -132,8 +141,8 @@ identity provider instead, so that nobody holds the signing key.
 Logging in
 ~~~~~~~~~~
 
-``login`` gets a token for each service that ``--tree`` and
-``--upatch`` name, in one of two ways: ``--client-id`` asks an identity
+``login`` gets a token for each service that ``--tree``, ``--upatch``
+and ``--sbom`` name, in one of two ways: ``--client-id`` asks an identity
 provider for it, and ``--key`` signs it with the key of your own
 issuer. Either way it then asks each service for the session of its
 token, with ``GET /v1/session``, and writes the session file once every
@@ -234,10 +243,12 @@ Calls from the session
 
 A command without ``--service`` goes to the service of the session
 that has its records: ``tree``, ``group`` and ``node`` to the tree
-service, ``upatch`` and ``publication`` to the upatch service. It sends
+service, ``upatch`` and ``publication`` to the upatch service, ``sbom``
+to the SBOM service. It sends
 the session's token for that service and trusts the ``--ca`` given to
-``login``. ``session`` and ``health`` are calls of either service, so
-they take the name of one: ``--service tree`` or ``--service upatch``.
+``login``. ``session`` and ``health`` are calls of every service, so
+they take the name of one: ``--service tree``, ``--service upatch`` or
+``--service sbom``.
 
 ``--token-file`` and ``--ca`` take the place of the session's. A
 ``--service`` with a URL is a call outside the session: it needs its
@@ -337,6 +348,47 @@ whose reference and digest you have; :src:`tools/put-shields` pushes
 every package of a checkout and puts each of its upatches with the
 selector of its Beefile.
 
+SBOM service
+~~~~~~~~~~~~
+
+``sbom`` is the API of the SBOM service
+(:doc:`/reference/formats/sbom-service`): the SBOM of each image the
+tenant's nodes run, and the vulnerabilities the backend's scan found in
+it. An image is named by its ``<image-id>`` and ``<image-version>``,
+the ``IMAGE_ID`` and ``IMAGE_VERSION`` a node reports, and by the
+dm-verity root of ``--root`` when it was built with one.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - Call
+   * - ``sbom put <image-id> <image-version>``
+     - ``PUT /v1/sboms/<image-id>/<image-version>`` with the file of
+       ``--sbom`` as its body, unchanged. An image is stored once: the
+       same SBOM again changes nothing, and the service refuses another
+       with status 409. The record printed is ``pending`` until the
+       next scan.
+   * - ``sbom get <image-id> <image-version>``
+     - ``GET /v1/sboms/<image-id>/<image-version>``
+   * - ``sbom delete <image-id> <image-version>``
+     - ``DELETE /v1/sboms/<image-id>/<image-version>``. The SBOM leaves
+       the store and the record the tables. Prints the record as it
+       was.
+   * - ``sbom findings <image-id> <image-version>``
+     - ``GET /v1/sboms/<image-id>/<image-version>/findings``: what the
+       newest scan found. An image no scan has read has none.
+   * - ``sbom list``
+     - ``GET /v1/sboms``
+
+``--root`` and ``--built-at`` go in the query string, as ``root`` and
+``built_at``. ``put`` reads an SBOM of at most 64 MiB; the service's
+policy sets what it takes. ``put`` and ``delete`` wait up to 300
+seconds for the answer, as the service changes its store before it
+gives one. A list or the findings cut at the limit has a ``next``,
+which ``--after`` takes as it is.
+
 A name is a letter, a digit or one of ``-``, ``.``, ``_``, ``~`` and
 ``+`` throughout, so that it stands in the path as it is. The service
 checks the form of each kind of name and of every value.
@@ -354,8 +406,8 @@ Options
    * - ``--service <url>``
      - the service of the session that has the command's records
      - The service to call, as ``https://<host>[:<port>]`` without a
-       path, or ``tree`` or ``upatch`` for that service of the
-       session. Required without a session, and for ``session`` and
+       path, or ``tree``, ``upatch`` or ``sbom`` for that service of
+       the session. Required without a session, and for ``session`` and
        ``health``.
    * - ``--ca <path>``
      - the session's, or none
@@ -395,12 +447,14 @@ Options
      - required with ``--key``
      - ``login --key``: the ``sub`` of the tokens, the name the
        services record with every change.
-   * - ``--tree <url>``, ``--upatch <url>``
+   * - ``--tree <url>``, ``--upatch <url>``, ``--sbom <url>``
      - one of them required with ``--key`` and ``--client-id``
-     - ``login``: the operator API of the tree service, and the upatch
-       service, each as ``https://<host>[:<port>]`` without a path.
-   * - ``--tree-audience <name>``, ``--upatch-audience <name>``
-     - ``shirudo-tree``, ``shirudo-upatch``
+     - ``login``: the operator API of the tree service, the upatch
+       service and the SBOM service, each as
+       ``https://<host>[:<port>]`` without a path.
+   * - ``--tree-audience <name>``, ``--upatch-audience <name>``,
+       ``--sbom-audience <name>``
+     - ``shirudo-tree``, ``shirudo-upatch``, ``shirudo-sbom``
      - ``login --key``: the ``aud`` of the token for each service, the
        ``tokens.audience`` of its policy.
    * - ``--ttl <seconds>``
@@ -455,7 +509,19 @@ Options
    * - ``--after <name>``
      - none
      - ``list``: answer with the entries whose name sorts after this
-       one. ``upatch list`` takes ``<id>/<version>``.
+       one. ``upatch list`` takes ``<id>/<version>``. ``sbom list`` and
+       ``sbom findings`` take the ``next`` of the answer before.
+   * - ``--sbom <path>``
+     - required
+     - ``sbom put``: the CycloneDX JSON SBOM of the image.
+   * - ``--root <hex>``
+     - none
+     - ``sbom``: the dm-verity root of the image, 64 lowercase hex
+       digits. Without it, the image built without one.
+   * - ``--built-at <time>``
+     - the service's clock
+     - ``sbom put``: when the image was built, as
+       ``YYYY-MM-DDThh:mm:ssZ``.
    * - ``--limit <n>``
      - the policy's
      - ``list``: answer with at most ``<n>`` entries, 1 to 9999.
@@ -597,6 +663,8 @@ Related
 - :doc:`shirudo`
 - :doc:`/reference/formats/tree-service`
 - :doc:`/reference/formats/upatch-service`
+- :doc:`/reference/formats/sbom-service`
 - :doc:`/operate/backend/tree-server`
 - :doc:`/operate/backend/upatch-server`
+- :doc:`/operate/backend/sbom-server`
 - :doc:`/operate/backend/enroll-server`

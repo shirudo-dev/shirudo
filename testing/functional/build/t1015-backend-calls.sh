@@ -203,6 +203,59 @@ test_expect_success 'publication commands make the calls of /v1/publications' '
 	sent DELETE /v1/publications/qa-enforce/upatches/xfs-fix ""
 '
 
+test_expect_success 'sbom commands make the calls of /v1/sboms' '
+	root=$(printf "%064d" 7 | tr 0 a) &&
+	printf "{\"bomFormat\": \"CycloneDX\", \"components\": []}\n" >sbom.json &&
+	call sbom put edge-os 2026.11.2 --sbom sbom.json >out &&
+	sent PUT /v1/sboms/edge-os/2026.11.2 "$(cat sbom.json)" &&
+	tail -n 1 log | grep -qF "{\\\"bomFormat\\\": \\\"CycloneDX\\\", \\\"components\\\": []}\\n" &&
+	call sbom put edge-os 2026.11.2 --sbom sbom.json --root "$root" \
+		--built-at 2026-11-12T08:00:00Z >out &&
+	sent PUT "/v1/sboms/edge-os/2026.11.2?root=$root&built_at=2026-11-12T08:00:00Z" \
+		"$(cat sbom.json)" &&
+	call sbom get edge-os 2026.11.2 >out &&
+	sent GET /v1/sboms/edge-os/2026.11.2 "" &&
+	call sbom get edge-os 2026.11.2 --root "$root" >out &&
+	sent GET "/v1/sboms/edge-os/2026.11.2?root=$root" "" &&
+	call sbom delete edge-os 2026.11.2 --root "$root" >out &&
+	sent DELETE "/v1/sboms/edge-os/2026.11.2?root=$root" "" &&
+	call sbom findings edge-os 2026.11.2 >out &&
+	sent GET /v1/sboms/edge-os/2026.11.2/findings "" &&
+	call sbom findings edge-os 2026.11.2 --root "$root" \
+		--after CVE-2026-63984/libstdc%2B%2B6 --limit 8 >out &&
+	sent GET "/v1/sboms/edge-os/2026.11.2/findings?root=$root&after=CVE-2026-63984/libstdc%2B%2B6&limit=8" "" &&
+	call sbom list >out && sent GET /v1/sboms "" &&
+	call sbom list --after edge-os/2026.11.2/- --limit 8 >out &&
+	sent GET "/v1/sboms?after=edge-os/2026.11.2/-&limit=8" ""
+'
+
+test_expect_success 'an sbom command refuses what the service cannot take' '
+	: >log &&
+	exits 2 call sbom get edge-os 2>err &&
+	grep -q "backend sbom get: takes an <image-id> and an <image-version>" err &&
+	exits 2 call sbom get edge-os 1 2 2>err &&
+	grep -q "takes one <image-id> and one <image-version>" err &&
+	exits 2 call sbom get .edge-os 1 2>err &&
+	grep -q "is not an <image-id>" err &&
+	exits 2 call sbom get edge-os "1/2" 2>err &&
+	grep -q "is not an <image-version>" err &&
+	exits 2 call sbom delete edge-os 1 --root ABCDEF 2>err &&
+	grep -q "backend sbom delete: --root takes 64 lowercase hex digits" err &&
+	exits 2 call sbom put edge-os 1 2>err &&
+	grep -q "backend sbom put: takes --sbom <path>" err &&
+	exits 2 call sbom put edge-os 1 --sbom sbom.json --built-at "a b" 2>err &&
+	grep -q "built-at takes YYYY-MM-DDThh:mm:ssZ" err &&
+	exits 1 call sbom put edge-os 1 --sbom no-such-file 2>err &&
+	grep -q "backend sbom put: cannot read the SBOM no-such-file" err &&
+	exits 2 call sbom findings edge-os 1 --limit 0 2>err &&
+	grep -q "limit takes 1 to 9999" err &&
+	exits 2 call sbom list --after "a?b" 2>err &&
+	grep -q "backend sbom list: --after takes" err &&
+	exits 2 call sbom list extra 2>err &&
+	grep -q "unexpected argument" err &&
+	test ! -s log
+'
+
 test_expect_success 'a upatch or publication command refuses what the service cannot take' '
 	: >log &&
 	digest=sha256:$(printf "%064d" 1) &&
@@ -288,7 +341,12 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node upatch publication issuer login status logout session health " &&
+		"tree group node upatch publication sbom issuer login status logout session health " &&
+	test "$("$S" backend sbom --list-cmds | tr "\n" " ")" = \
+		"put get delete list findings " &&
+	"$S" backend sbom findings --list-opts | grep -q "^--after" &&
+	"$S" backend sbom put --help 2>&1 |
+		grep -q "^usage: shirudo backend sbom put <image-id>" &&
 	test "$("$S" backend upatch --list-cmds | tr "\n" " ")" = \
 		"put get delete list " &&
 	test "$("$S" backend publication --list-cmds | tr "\n" " ")" = \

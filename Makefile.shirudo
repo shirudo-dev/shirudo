@@ -383,6 +383,7 @@ BACKEND_SRCS := \
     tools/shirudo-backend/login.c \
     tools/shirudo-backend/oidc.c \
     tools/shirudo-backend/oidc_reply.c \
+    tools/shirudo-backend/sbom.c \
     tools/shirudo-backend/session.c \
     tools/shirudo-backend/tree.c \
     tools/shirudo-backend/upatch.c
