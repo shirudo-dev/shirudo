@@ -1897,7 +1897,10 @@ key for the tenant ``acme``, and the service runs the checkout's
 ``shirudo`` with the registry's authority. ``tree-server-token`` mints
 a token for each service, of one issuer and two audiences. The node
 activates ``config-assign`` and syncs through
-``shirudo-bpm-tree-sync.service``. The test:
+``shirudo-bpm-tree-sync.service``. The test calls both services with
+``shirudo backend``, as ``t9117`` does, and with ``curl`` only for a
+call without a token, a record without its digest and a ``limit`` of
+0. The test:
 
 #. calls each service without a token and with the token of the other:
    each is status 401, and ``GET /healthz`` of the upatch service is

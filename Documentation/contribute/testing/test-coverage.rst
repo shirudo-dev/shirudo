@@ -1260,7 +1260,8 @@ signed config image.
      - A upatch rolled through two trees the upatch service publishes,
        run by ``host.sh`` before ``t9119``, on a node of its own: each service
        refuses the token of the other, a upatch built and pushed by
-       hand goes into the catalog with a call of the API and a second
+       hand goes into the catalog with ``shirudo backend upatch put``
+       and a second
        with ``put-shields --service``, a tree is created without
        operations and recorded with the tree service, a node enrolled
        and bound to it joins at sequence number 0, loads the upatch once the service
