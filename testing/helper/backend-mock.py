@@ -32,6 +32,12 @@ answer follows from the path:
                   for its content "full", a document without a
                   token for "empty" and one without either for
                   "bare"
+  GET /v1/certificate
+                  the certificate of a tenant as the upatch service
+                  answers it; with the file tenant-mode beside
+                  <log-file>, another certificate's digest for
+                  "digest", no certificate for "empty" and one that is
+                  not base64 for "text"
   anything else   status 200 and a JSON document that repeats the
                   method, the path and the body
 
@@ -69,6 +75,9 @@ import time
 import urllib.parse
 
 port_file, log_file, cert, key = sys.argv[1:5]
+
+# The certificate the stand-in answers: no test reads it as one.
+CERTIFICATE = b"\x30\x82\x01\x0a the certificate of acme \x00\xff"
 
 # The tenant token the stand-in makes, every time.
 TENANT_TOKEN = "dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz"
@@ -213,6 +222,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        "tenants": [{"tenant": tenant, "role": "owner"}
                                    for tenant in tenants]})
 
+    def certificate(self):
+        """Answer as the upatch service does a call for the certificate."""
+        mode = pathlib.Path(log_file).with_name("tenant-mode")
+        mode = mode.read_text().strip() if mode.exists() else ""
+        held = {"schema": "shirudo.upatch.certificate/1",
+                "cert_der": base64.b64encode(CERTIFICATE).decode(),
+                "cert_sha256": hashlib.sha256(CERTIFICATE).hexdigest()}
+        if mode == "digest":
+            held["cert_sha256"] = hashlib.sha256(b"another").hexdigest()
+        if mode == "empty":
+            held["cert_der"] = ""
+        if mode == "text":
+            held["cert_der"] = "not base64!"
+        self.document(200, held)
+
     def answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode()
@@ -248,6 +272,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, json.dumps(session).encode(), "application/json")
         elif self.command == "POST" and self.path == "/v1/tenant-tokens":
             self.mint()
+        elif self.command == "GET" and self.path == "/v1/certificate":
+            self.certificate()
         elif name == "missing":
             self.reply(404, b"the tenant has no such record\nsecond line\n")
         elif name == "in-use":

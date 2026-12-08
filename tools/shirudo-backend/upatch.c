@@ -8,16 +8,24 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 
 #include "backend.h"
 #include "call.h"
+#include "util/crypto.h"
 #include "util/help.h"
+#include "util/hex.h"
+#include "util/http.h"
+#include "util/io.h"
 #include "util/json.h"
 #include "util/log.h"
+#include "util/malloc.h"
 #include "util/options.h"
 
 /* The service takes at most 16 advisories, accepted trees and sources. */
@@ -201,6 +209,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "get", "print a version of a upatch" },
 	{ "delete", "delete a version of a upatch and print it" },
 	{ "list", "print the tenant's upatches, each version an entry" },
+	{ "certificate", "write the certificate the tenant's trees are signed under" },
 };
 
 static const struct help_section upatch_sections[] = {
@@ -216,7 +225,8 @@ static const struct help_section upatch_version_sections[] = {
 };
 
 static const struct help upatch_help = {
-	.usage	    = "shirudo backend upatch <put|get|delete|list> [options]",
+	.usage	    = "shirudo backend upatch <put|get|delete|list|certificate> "
+		      "[options]",
 	.summary    = "The catalog of the upatch service: the upatches the "
 		      "tenant of the\ntoken has pushed to a registry and may "
 		      "add to a tree it publishes.",
@@ -438,6 +448,167 @@ static int upatch_version(const char *command, const struct help *help,
 	return call_run(&p, &service, &request);
 }
 
+enum certificate_opt {
+	CERTIFICATE_OUTPUT = CALL_OPTS_END,
+};
+
+static const struct opt_spec certificate_opts[] = {
+	CALL_OPTS,
+	[CERTIFICATE_OUTPUT] = { "--output", 'o', 0, "<cert.der>",
+		"the new file the certificate goes to, in DER" },
+};
+
+static const struct help_section certificate_sections[] = {
+	HELP_OPTIONS("options:", certificate_opts),
+};
+
+static const struct help certificate_help = {
+	.usage	    = "shirudo backend upatch certificate --output <cert.der> "
+		      "--service <url>\n"
+		      "                                   --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Write the certificate the service signs the tenant's "
+		      "trees under: GET\n/v1/certificate. A target loads those "
+		      "trees once its config image names\nthe certificate "
+		      "among its BPF signers.",
+	.sections   = certificate_sections,
+	.n_sections = ARRAY_SIZE(certificate_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend upatch certificate --output cert.der\n"
+		      "  shirudo backend upatch certificate --output cert.der \\\n"
+		      "      " UPATCH_SERVICE "\n",
+};
+
+/* A certificate of an ML-DSA-87 key is under 8 KiB. */
+#define CERT_DER_MAX	(16u * 1024u)
+#define CERT_B64_SIZE	(CERT_DER_MAX / 3u * 4u + 8u)
+#define CERT_SHA256_HEX	(2u * CRYPTO_SHA256_LEN)
+
+/*
+ * The certificate of a reply into der, when the reply holds one whose
+ * SHA-256 is the digest beside it.
+ */
+static bool certificate_parse(const struct http_reply *reply, __u8 *der,
+			      size_t *len, char digest[CERT_SHA256_HEX + 1])
+{
+	char *text = xmalloc(CERT_B64_SIZE), hex[CERT_SHA256_HEX + 1];
+	struct json_field fields[] = {
+		{ .key = "cert_der", .type = JSON_T_STRING, .dst = text,
+		  .dst_cap = CERT_B64_SIZE },
+		{ .key = "cert_sha256", .type = JSON_T_STRING, .dst = digest,
+		  .dst_cap = CERT_SHA256_HEX + 1 },
+	};
+	__u8 sum[CRYPTO_SHA256_LEN];
+	bool whole;
+
+	text[0] = '\0';
+	digest[0] = '\0';
+	whole = !json_parse(reply->body, reply->len, fields,
+			    ARRAY_SIZE(fields)) &&
+		!base64_decode(text, strlen(text), der, CERT_DER_MAX, len) &&
+		*len && !sha256_buffer(der, *len, sum);
+	xfree(text, CERT_B64_SIZE);
+	if (!whole)
+		return false;
+	hex_encode(sum, sizeof(sum), hex);
+	return !strcmp(hex, digest);
+}
+
+/* A new file at path with the certificate: one that is there stays. */
+static int certificate_write(const char *command, const char *path,
+			     const __u8 *der, size_t len)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+		      0644);
+	int ret;
+
+	if (fd < 0 && errno == EEXIST) {
+		pr_err("%s: %s is there already: name a new file", command,
+		       path);
+		return -EEXIST;
+	}
+	if (fd < 0) {
+		ret = -errno;
+		pr_err("%s: cannot create %s: %s", command, path,
+		       strerror(errno));
+		return ret;
+	}
+	ret = write_complete(fd, der, len);
+	if (!ret && fsync(fd))
+		ret = -errno;
+	if (close(fd) && !ret)
+		ret = -errno;
+	if (ret) {
+		unlink(path);
+		pr_err("%s: cannot write the certificate to %s: %s", command,
+		       path, strerror(-ret));
+	}
+	return ret;
+}
+
+/* The reply to the call for the certificate: the DER into its file. */
+static int certificate_take(const struct opt_parser *p,
+			    const struct http_reply *reply, void *arg)
+{
+	char digest[CERT_SHA256_HEX + 1];
+	const char *path = arg;
+	int status = 1;
+	size_t len;
+	__u8 *der;
+
+	if (reply->status != 200) {
+		call_refused(p->command, reply);
+		return 1;
+	}
+	der = xmalloc(CERT_DER_MAX);
+	if (!certificate_parse(reply, der, &len, digest)) {
+		pr_err("%s: the service's reply holds no certificate with its SHA-256",
+		       p->command);
+		goto out;
+	}
+	if (certificate_write(p->command, path, der, len))
+		goto out;
+	printf("%-22s %s\n", "Certificate file:", path);
+	printf("%-22s %s\n", "Certificate sha256:", digest);
+	status = 0;
+out:
+	xfree(der, CERT_DER_MAX);
+	return status;
+}
+
+static int upatch_certificate(int argc, const char **argv)
+{
+	struct call_request request = {
+		.method = "GET", .path = "/v1/certificate",
+		.take = certificate_take,
+	};
+	struct call_service service = {};
+	const char *path = NULL;
+	struct opt_parser p;
+	int opt;
+
+	OPT_INIT(&p, "backend upatch certificate", certificate_opts,
+		 &certificate_help, argc, argv, 0);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		if (opt == OPT_DONE)
+			return 0;
+		if (opt == OPT_ARG)
+			opt_usage(&p, "unexpected argument '%s'", p.value);
+		if (opt < 0)
+			return EXIT_USAGE;
+		if (opt == CERTIFICATE_OUTPUT)
+			path = p.value;
+		else
+			call_option(&service, &p, opt);
+	}
+	if (!path) {
+		opt_usage(&p, "takes --output <cert.der>");
+		return EXIT_USAGE;
+	}
+	request.arg = (void *)path;
+	return call_run(&p, &service, &request);
+}
+
 int backend_upatch(int argc, const char **argv)
 {
 	static const struct call_words list = {
@@ -473,6 +644,8 @@ int backend_upatch(int argc, const char **argv)
 		return upatch_version("backend upatch delete",
 				      &upatch_delete_help, "DELETE", argc,
 				      argv);
+	if (!strcmp(sub, "certificate"))
+		return upatch_certificate(argc, argv);
 	return call_list(&list, argc, argv);
 }
 

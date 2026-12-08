@@ -203,7 +203,10 @@ signed config image.
        ``session``, a tenant token written to a new file only the user
        reads and kept off standard output, a file that is there left as
        it is and a refused call leaving none, the calls of ``tenant
-       list``, ``get`` and ``retire``, an SBOM sent as the file holds
+       list``, ``get`` and ``retire``, the certificate of ``upatch
+       certificate`` written as the service answers it, a file that is
+       there left as it is, and an answer without a certificate or
+       with another's digest writing none, an SBOM sent as the file holds
        it, a selector
        that is not one JSON object, the answer printed for a status 200, a refusal
        reported with its status, an answer that is not text or too
