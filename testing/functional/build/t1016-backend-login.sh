@@ -401,6 +401,60 @@ test_expect_success 'once the provider takes the refresh token no longer, login 
 	test "$(kept login client_id)" = short
 '
 
+test_expect_success 'a login signs the account up and acts in the tenant it is given' '
+	: >log &&
+	provider_login new --tree "$URL" --upatch "$URL" >out 2>err &&
+	grep -q "backend login: the tree service made a tenant for the account" err &&
+	test "$(grep -c "\"method\": \"POST\", \"path\": \"/v1/login\"" log)" = 1 &&
+	grep -q "\"authorization\": \"Bearer $(kept tree token)\", \"body\": \"\", \"method\": \"POST\", \"path\": \"/v1/login\", \"tenant\": null" log &&
+	test "$(grep -c "\"path\": \"/v1/session\", \"tenant\": null" log)" = 1 &&
+	test "$(grep -c "\"path\": \"/v1/session\", \"tenant\": \"github-1001\"" log)" = 1 &&
+	test "$(kept login tenant)" = github-1001 &&
+	test "$(kept login operator)" = sub-new &&
+	grep -q "^Tenant: *github-1001$" out &&
+	: >log &&
+	"$S" backend tree list >/dev/null &&
+	"$S" backend upatch list >/dev/null &&
+	test "$(grep -c "\"tenant\": \"github-1001\"" log)" = 2 &&
+	! grep -q /v1/login log
+'
+
+test_expect_success 'an account with several tenants names the one it acts in' '
+	cp session.json before.json &&
+	exits 1 provider_login two --tree "$URL" >out 2>err &&
+	grep -q "takes the token and gives the account no tenant to act in: give --tenant <tenant> where the account has several" err &&
+	exits 1 provider_login two --tenant nobody --tree "$URL" >>out 2>err &&
+	grep -q "the service refused the call with status 403: not a member of the tenant" err &&
+	test ! -s out &&
+	cmp session.json before.json &&
+	provider_login two --tenant umbrella --tree "$URL" >out 2>/dev/null &&
+	test "$(kept login tenant)" = umbrella &&
+	grep -q "^Tenant: *umbrella$" out &&
+	: >log &&
+	"$S" backend tree list >/dev/null &&
+	grep -q "\"path\": \"/v1/trees\", \"tenant\": \"umbrella\"" log &&
+	keep tree expires "$(($(date +%s) + 10))" &&
+	: >log &&
+	"$S" backend tree list >/dev/null 2>err &&
+	test ! -s err &&
+	grep -q "\"path\": \"/v1/session\", \"tenant\": \"umbrella\"" log &&
+	! grep -q /v1/login log &&
+	test "$(kept login tenant)" = umbrella &&
+	: >log &&
+	"$S" backend login >/dev/null 2>&1 &&
+	grep -q "\"path\": \"/v1/session\", \"tenant\": \"umbrella\"" log &&
+	provider_login two --tenant acme --tree "$URL" >/dev/null 2>&1 &&
+	test "$(kept login tenant)" = acme
+'
+
+test_expect_success 'a session of a key names no tenant in a header' '
+	login --tree "$URL" >/dev/null &&
+	: >log &&
+	"$S" backend tree list >/dev/null &&
+	grep -q "\"path\": \"/v1/trees\", \"tenant\": null" log &&
+	! grep -q /v1/login log
+'
+
 test_expect_success 'a login the provider or the user refuses keeps nothing' '
 	cp session.json before.json &&
 	exits 1 provider_login denied --tree "$URL" >out 2>err &&

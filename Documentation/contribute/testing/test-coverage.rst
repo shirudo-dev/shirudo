@@ -230,7 +230,12 @@ signed config image.
        audience kept as the services read them, a command getting the
        next token with the refresh token before its own expires, a
        refresh token the provider takes no longer sending the user to
-       ``login``, and a login the provider refuses, a provider that is
+       ``login``, an account logged in at the tree service, which
+       makes its tenant, an account with several tenants refused
+       without ``--tenant`` and for a tenant it has not, the tenant
+       named in ``Shirudo-Tenant`` by every later call, kept across a
+       refresh and a login without options, and never by a session of
+       a key, and a login the provider refuses, a provider that is
        not there, not ``https`` or not trusted keeping nothing
 
 ``signing`` (2)

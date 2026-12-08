@@ -72,6 +72,7 @@ static void each_method_reaches_for_the_service(void)
 			.method = methods[i],
 			.url = "https://127.0.0.1:1/v1/groups/prod",
 			.bearer = "a.token.of-the-operator",
+			.header = i < 2 ? "Shirudo-Tenant: acme" : NULL,
 			.body = i % 2 ? "{}" : NULL,
 			.len = i % 2 ? 2 : 0,
 		};

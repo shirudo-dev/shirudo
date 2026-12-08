@@ -119,15 +119,28 @@ static int perform(CURL *curl, struct curl_slist *headers,
 	return 0;
 }
 
+/* headers with line added, or NULL, with headers freed, when memory fails. */
+static struct curl_slist *header_add(struct curl_slist *headers,
+				     const char *line)
+{
+	struct curl_slist *added = curl_slist_append(headers, line);
+
+	if (!added)
+		curl_slist_free_sensitive(headers);
+	return added;
+}
+
 /* The headers of request, or NULL when memory or the bearer's size fail. */
 static struct curl_slist *request_headers(const struct http_request *request)
 {
-	struct curl_slist *headers, *with_bearer;
+	struct curl_slist *headers;
 	char *bearer;
 
 	headers = curl_slist_append(NULL, request->form ?
 			"Content-Type: application/x-www-form-urlencoded" :
 			"Content-Type: application/json");
+	if (headers && request->header)
+		headers = header_add(headers, request->header);
 	if (!headers || !request->bearer)
 		return headers;
 	bearer = xasprintf("Authorization: Bearer %s", request->bearer);
@@ -135,11 +148,9 @@ static struct curl_slist *request_headers(const struct http_request *request)
 		curl_slist_free_sensitive(headers);
 		return NULL;
 	}
-	with_bearer = curl_slist_append(headers, bearer);
+	headers = header_add(headers, bearer);
 	xstrfree(bearer);
-	if (!with_bearer)
-		curl_slist_free_sensitive(headers);
-	return with_bearer;
+	return headers;
 }
 
 int http_request(const struct http_request *request, size_t max,

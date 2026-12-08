@@ -112,6 +112,83 @@ the commands need no option for the service or the token:
    operator$ shirudo backend tree list
    operator$ shirudo backend status
 
+Sign up with Dex and a GitHub account
+-------------------------------------
+
+Dex signs tokens that name an account and cannot add a ``tenant``
+claim. With it, the tree service makes each account a tenant at its
+first login, and the services take the tenant of a call from
+``shirudo.tenant_members``. Anyone who can log in to Dex then gets a
+tenant: restrict the connector, to the members of a GitHub
+organization for one, if that is not what you want.
+
+Have Dex sign with ES256, register ``shirudo`` as a public client that
+may use the device flow, and connect GitHub. This is Dex 2.46:
+
+.. code-block:: yaml
+
+   issuer: https://id.example.com/dex
+   signer:
+     type: local
+     config:
+       algorithm: ES256
+       keysRotationPeriod: 6h
+   expiry:
+     idTokens: 1h
+   oauth2:
+     skipApprovalScreen: true
+   staticClients:
+     - id: shirudo
+       name: shirudo
+       public: true
+       redirectURIs:
+         - /device/callback
+   connectors:
+     - type: github
+       id: github
+       name: GitHub
+       config:
+         clientID: $GITHUB_CLIENT_ID
+         clientSecret: $GITHUB_CLIENT_SECRET
+         redirectURI: https://id.example.com/dex/callback
+
+Its tokens have the client's ID as their audience, an identifier of
+Dex's own in ``sub`` and, for the scope ``federated:id``, the account
+at the connector in ``federated_claims``. In the policy of each service:
+
+.. code-block:: json
+
+   {"tokens": {"issuer": "https://id.example.com/dex",
+               "audience": "shirudo",
+               "keys_url": "https://id.example.com/dex/keys",
+               "operator_claim": "email",
+               "tenant_from": "members"}}
+
+and in the tree service's, which makes the tenants, also:
+
+.. code-block:: json
+
+   {"provision": {"enabled": true, "max_tenants": 1000}}
+
+One audience for the three services means that a token for one is good
+at the others, for the same account and its tenants.
+
+.. code-block:: console
+
+   operator$ shirudo backend login --client-id shirudo \
+                 --issuer https://id.example.com/dex \
+                 --scope 'openid email federated:id offline_access' \
+                 --tree https://trees.example.com:8445 \
+                 --sbom https://sboms.example.com:8447
+   backend login: to log in, open https://id.example.com/dex/device?user_code=WDJB-MJHT in a browser, or open https://id.example.com/dex/device and enter the code WDJB-MJHT
+   backend login: the tree service made a tenant for the account
+
+The tenant is named after the connector and the account's ID there,
+``github-583231``, and ``login`` prints it. An account that is a member
+of several tenants names one with ``login --tenant <tenant>``, and logs
+in again to act in another. The upatch service serves the tenants its
+policy names: a tenant made at a login has no signing key there yet.
+
 When it fails
 -------------
 
@@ -134,6 +211,19 @@ When it fails
      - ``--issuer`` must be the provider's issuer byte for byte, with
        or without a trailing slash as the provider has it, and the
        provider must offer the device authorization grant.
+   * - ``the service at <url> takes the token and gives the account no
+       tenant to act in: give --tenant <tenant> where the account has
+       several``
+     - The service's ``tokens.tenant_from`` is ``members``. The account
+       has several rows in ``shirudo.tenant_members``: name one with
+       ``--tenant``. Or it has none: the tree service makes one at
+       ``login`` only with ``provision.enabled``, and only from a token
+       with ``federated_claims``, which Dex adds for the scope
+       ``federated:id``.
+   * - ``the service refused the call with status 403: not a member of
+       the tenant``
+     - ``--tenant`` names a tenant the account has no row for, or
+       another than the token's ``tenant`` claim.
    * - ``the provider refused the client <id> a device code``
      - The client's name, and whether the grant is allowed for it.
    * - ``the service at <url> does not take the token``

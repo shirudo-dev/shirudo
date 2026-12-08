@@ -213,7 +213,7 @@ static const struct opt_spec login_opts[] = {
 	[LOGIN_ISSUER] = { "--issuer", 0, 0, "<name>",
 		"the tokens.issuer of the services' policies, or the provider's https URL" },
 	[LOGIN_TENANT] = { "--tenant", 0, 0, "<tenant>",
-		"with --key: the tenant whose records the session reads and changes" },
+		"the tenant the session acts in; with --client-id, for an account with several" },
 	[LOGIN_OPERATOR] = { "--operator", 0, 0, "<name>",
 		"with --key: the name the services record with every change" },
 	[LOGIN_TREE] = { "--tree", 0, 0, "<url>",
@@ -245,8 +245,10 @@ static const struct help_section login_sections[] = {
 static const struct help login_help = {
 	.usage	    = "shirudo backend login --client-id <id> --issuer <url> "
 		      "[--scope <scopes>]\n"
-		      "           [--tree <url>] [--upatch <url>] [--sbom <url>]\n"
-		      "           [--ca <path>] [--issuer-ca <path>]\n"
+		      "           [--tenant <tenant>] [--tree <url>] "
+		      "[--upatch <url>]\n"
+		      "           [--sbom <url>] [--ca <path>] "
+		      "[--issuer-ca <path>]\n"
 		      "       shirudo backend login --key <issuer.pem> "
 		      "--issuer <name> --tenant <tenant>\n"
 		      "           --operator <name> [--tree <url>] "
@@ -263,7 +265,11 @@ static const struct help login_help = {
 		      "With --client-id, an OpenID Connect provider issues the "
 		      "token: login\nprints an address and a code, you approve "
 		      "in a browser on any device,\nand the provider's token "
-		      "says who you are. With --key, you are your\nown issuer "
+		      "says who you are. Where the tree service makes\n"
+		      "tenants, your account gets one at its first login; "
+		      "an account with\nseveral tenants names the one to act "
+		      "in with --tenant, and logs in\nagain to act in "
+		      "another. With --key, you are your\nown issuer "
 		      "and login signs the tokens, as on a host where one "
 		      "person\nruns the backend. Without options, log in again "
 		      "as the session says.",
@@ -274,6 +280,10 @@ static const struct help login_help = {
 		      "      --issuer https://id.example.com/realms/ops \\\n"
 		      "      --tree https://trees.example.com:8445 \\\n"
 		      "      --upatch https://upatches.example.com:8446\n"
+		      "  shirudo backend login --client-id shirudo-cli \\\n"
+		      "      --issuer https://id.example.com/dex \\\n"
+		      "      --scope 'openid email federated:id offline_access' \\\n"
+		      "      --tenant acme --tree https://trees.example.com:8445\n"
 		      "  shirudo backend login --key issuer.pem --issuer backend.example.com \\\n"
 		      "      --tenant acme --operator alice \\\n"
 		      "      --tree https://trees.example.com:8445\n"
@@ -419,7 +429,7 @@ static int login_with_provider(const struct opt_parser *p,
 			       struct session *session)
 {
 	static const int others[] = {
-		LOGIN_TENANT, LOGIN_OPERATOR, LOGIN_TREE_AUDIENCE,
+		LOGIN_OPERATOR, LOGIN_TREE_AUDIENCE,
 		LOGIN_UPATCH_AUDIENCE, LOGIN_SBOM_AUDIENCE, LOGIN_TTL,
 	};
 	int ret;
@@ -434,7 +444,10 @@ static int login_with_provider(const struct opt_parser *p,
 			session->client_id, sizeof(session->client_id)) ||
 	    (value[LOGIN_SCOPE] &&
 	     !login_text(p, LOGIN_SCOPE, value[LOGIN_SCOPE], session->scope,
-			 sizeof(session->scope))))
+			 sizeof(session->scope))) ||
+	    (value[LOGIN_TENANT] &&
+	     !login_text(p, LOGIN_TENANT, value[LOGIN_TENANT], session->tenant,
+			 sizeof(session->tenant))))
 		return EXIT_USAGE;
 	session->method = SESSION_DEVICE;
 	if (value[LOGIN_ISSUER_CA] &&
@@ -483,19 +496,22 @@ static int answer_parse(const struct http_reply *reply,
 }
 
 /*
- * Ask the service of entry for the session of the token entry holds.
- * 0 with its answer, or a negative errno once reported: refused is
- * what to say of a status 401, which the service explains to nobody.
+ * Ask the service of entry for the session of the token entry holds,
+ * in tenant where one is named. 0 with its answer, or a negative errno
+ * once reported: refused is what to say of a status 401, which the
+ * service explains to nobody.
  */
 static int service_session(const char *command,
 			   const struct session_entry *entry,
-			   const char *refused, struct session_answer *answer)
+			   const char *tenant, const char *refused,
+			   struct session_answer *answer)
 {
 	struct call_request request = {
 		.method = "GET", .path = "/v1/session",
 	};
 	struct call_service service = {
 		.url = entry->url, .ca_file = entry->ca[0] ? entry->ca : NULL,
+		.tenant = tenant[0] ? tenant : NULL,
 	};
 	struct http_reply reply = {};
 	int ret;
@@ -507,6 +523,9 @@ static int service_session(const char *command,
 	if (reply.status == 401)
 		pr_err("%s: the service at %s does not take the token: %s",
 		       command, entry->url, refused);
+	else if (reply.status == 403 && !tenant[0])
+		pr_err("%s: the service at %s takes the token and gives the account no tenant to act in: give --tenant <tenant> where the account has several",
+		       command, entry->url);
 	else if (reply.status != 200)
 		call_refused(command, &reply);
 	else if (answer_parse(&reply, answer))
@@ -538,7 +557,7 @@ static int sign_for_service(const char *command, const struct issuer_key *key,
 		       command, entry->url, strerror(-ret));
 		return ret;
 	}
-	ret = service_session(command, entry,
+	ret = service_session(command, entry, "",
 			      "its policy names another issuer or audience, its key file lacks the key of `shirudo backend issuer jwks`, or its clock is not this host's",
 			      &answer);
 	if (ret)
@@ -573,9 +592,45 @@ static int sign_tokens(const char *command, struct session *session)
 }
 
 /*
+ * Log the account of token in at the tree service, which makes it a
+ * tenant where it has none and the service makes tenants. 0, or a
+ * negative errno once reported.
+ */
+static int account_login(const char *command,
+			 const struct session_entry *entry, const char *token)
+{
+	struct call_request request = {
+		.method = "POST", .path = "/v1/login",
+	};
+	struct call_service service = {
+		.url = entry->url, .ca_file = entry->ca[0] ? entry->ca : NULL,
+	};
+	struct http_reply reply = {};
+	int ret;
+
+	ret = call_exchange(command, &service, token, &request, &reply);
+	if (ret)
+		goto out;
+	if (reply.status == 201)
+		pr_info("%s: the tree service made a tenant for the account",
+			command);
+	else if (reply.status == 401)
+		pr_err("%s: the service at %s does not take the token: its policy names another issuer or audience than the token has, or it lacks the provider's key",
+		       command, entry->url);
+	else if (reply.status != 200)
+		call_refused(command, &reply);
+	ret = reply.status == 200 || reply.status == 201 ? 0 : -EACCES;
+out:
+	http_reply_free(&reply);
+	return ret;
+}
+
+/*
  * Keep the provider's tokens once every service of the session takes
  * the access token, with the tenant and the operator the services read
- * from it, which have to be the same at each.
+ * from it or give its account, which have to be the same at each. The
+ * tenant the session names, of --tenant or of an earlier login, is the
+ * one asked for.
  */
 static int take_tokens(const char *command, struct session *session,
 		       const struct oidc_tokens *tokens)
@@ -591,8 +646,8 @@ static int take_tokens(const char *command, struct session *session,
 		if (!entry->url[0])
 			continue;
 		memcpy(entry->token, tokens->access, sizeof(entry->token));
-		ret = service_session(command, entry,
-				      "its policy names another issuer or audience than the token has, its key file lacks the provider's key, or the token has no tenant",
+		ret = service_session(command, entry, session->tenant,
+				      "its policy names another issuer or audience than the token has, it lacks the provider's key, or the token has no tenant",
 				      &answer);
 		if (ret)
 			return ret;
@@ -635,6 +690,9 @@ static int provider_tokens(const char *command, struct session *session,
 				   &tokens);
 	if ((ret == -ETIMEDOUT || ret == -EACCES) && ask)
 		ret = oidc_login(command, &provider, &tokens);
+	if (!ret && ask && session->service[SESSION_TREE].url[0])
+		ret = account_login(command, &session->service[SESSION_TREE],
+				    tokens.access);
 	if (!ret)
 		ret = take_tokens(command, session, &tokens);
 	memzero_explicit(&tokens, sizeof(tokens));

@@ -31,6 +31,7 @@
 /* The tree service takes a token of at most 4096 bytes. */
 #define TOKEN_MAX	4096u
 #define URL_MAX		(CALL_PATH_MAX + 512u)
+#define TENANT_HEADER_SIZE	(SESSION_TEXT_SIZE + 32u)
 
 bool call_option(struct call_service *service, const struct opt_parser *p,
 		 int opt)
@@ -199,7 +200,7 @@ int call_exchange(const char *command, const struct call_service *service,
 		.len = request->len,
 		.timeout_s = request->slow ? CALL_SLOW_SECONDS : 0,
 	};
-	char url[URL_MAX];
+	char url[URL_MAX], tenant[TENANT_HEADER_SIZE];
 	int ret;
 
 	if (strsprintf(url, sizeof(url), "%s%s", service->url,
@@ -208,6 +209,16 @@ int call_exchange(const char *command, const struct call_service *service,
 		return -ENAMETOOLONG;
 	}
 	http.url = url;
+	if (service->tenant) {
+		if (!call_name_valid(service->tenant) ||
+		    strsprintf(tenant, sizeof(tenant), "Shirudo-Tenant: %s",
+			       service->tenant) < 0) {
+			pr_err("%s: the session's tenant is not a tenant's name: run `shirudo backend login`",
+			       command);
+			return -EINVAL;
+		}
+		http.header = tenant;
+	}
 	ret = http_request(&http, REPLY_MAX, reply);
 	tls_ca_cleanup(&ca);
 	if (ret)
@@ -286,6 +297,8 @@ static bool session_serve(const struct opt_parser *p, int asked,
 		service->ca_file = entry->ca;
 	if (request->anonymous || service->token_file)
 		return true;
+	if (session->method == SESSION_DEVICE)
+		service->tenant = session->tenant;
 	/* A session of an identity provider signs in again by itself. */
 	if (backend_session_stale(entry))
 		ret = backend_session_refresh(p->command, session);
