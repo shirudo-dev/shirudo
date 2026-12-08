@@ -220,18 +220,22 @@ and selectors, for the keepalive backend to list as available
 file holds the shields pushed before it: load it, and push the rest
 under the same version, naming their Beefiles.
 
-``--service <url>`` puts each shield into the catalog of the backend's
-upatch service at ``https://<host>[:<port>]``, right after its
-package is pushed (:doc:`/operate/backend/upatch-server`). It needs
-``curl`` on OpenSSL 3.5 or newer, since the service takes a hybrid
-ML-KEM key exchange only. ``UPATCH_TOKEN_FILE`` names a file that holds
-your token for the service, a token of the tenant whose namespace you
-push to, and ``UPATCH_CA_FILE`` the PEM authority of the service's
-certificate where the system's does not cover it. A service that
-answers with a status other than 200 stops the run with ``put-shields:
-the upatch service answered <status> for <id>: <reply>``: what was
-pushed stays pushed, and the service takes the same shield again when
-you put it by hand or with a later run under a new version.
+``--service <service>`` puts each shield into the catalog of the
+backend's upatch service, right after its package is pushed
+(:doc:`/operate/backend/upatch-server`), by running ``shirudo backend
+upatch put`` (:doc:`/reference/cli/backend`), which needs the operator
+package's ``shirudo-backend``. ``--service upatch`` names the upatch
+service of the session ``shirudo backend login`` keeps and calls under
+that session's token. ``--service https://<host>[:<port>]`` names a
+service by its URL and calls under the token in the file
+``UPATCH_TOKEN_FILE`` names. Either is a token of the tenant whose
+namespace you push to. ``UPATCH_CA_FILE`` names a PEM authority of the
+service's certificate where neither the system's nor the session's
+covers it. A call the service refuses, or one that does not reach it,
+stops the run with the message of ``shirudo backend upatch put`` and
+then ``put-shields: cannot put <id> in the catalog of <service>``: what
+was pushed stays pushed, and the service takes the same shield again
+when you put it by hand or with a later run under a new version.
 
 Segments and registry retention
 -------------------------------
