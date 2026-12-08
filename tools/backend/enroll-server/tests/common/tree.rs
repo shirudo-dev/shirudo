@@ -48,8 +48,8 @@ pub struct FakeStore {
     pub builds: Mutex<BTreeMap<(String, String), Row>>,
     /// By ak_name: tenant, deploy_group.
     pub nodes: Mutex<BTreeMap<String, Row>>,
-    /// shirudo.tenant_machines, by ek_name: tenant, node_id.
-    pub machines: Mutex<BTreeMap<String, Row>>,
+    /// shirudo.tenant_machines, by ek_name and tenant: tenant, node_id.
+    pub machines: Mutex<BTreeMap<(String, String), Row>>,
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
     /// into.
     pub enrolled: Mutex<BTreeMap<String, String>>,
@@ -185,7 +185,7 @@ impl FakeStore {
         let of_tenant = |row: &&Row| row.values[0] == q.params["tenant"] && live(row);
         Some(match q.query.as_str() {
             store::GET_MACHINE => machines
-                .get(&q.params["name"])
+                .get(&(q.params["name"].clone(), q.params["tenant"].clone()))
                 .filter(live)
                 .map(|row| line(Self::machine(&q.params["name"], row)))
                 .unwrap_or_default(),
@@ -196,9 +196,9 @@ impl FakeStore {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 machines
                     .iter()
-                    .filter(|(ek_name, row)| **ek_name > q.params["after"] && of_tenant(row))
+                    .filter(|((ek_name, _), row)| *ek_name > q.params["after"] && of_tenant(row))
                     .take(limit)
-                    .map(|(ek_name, row)| line(Self::machine(ek_name, row)))
+                    .map(|((ek_name, _), row)| line(Self::machine(ek_name, row)))
                     .collect()
             }
             _ => return None,
@@ -397,7 +397,7 @@ impl Answers for FakeStore {
                 self.machines
                     .lock()
                     .unwrap()
-                    .insert(q.params["name"].clone(), row);
+                    .insert((q.params["name"].clone(), q.params["tenant"].clone()), row);
             }
             store::PUT_TOKEN => self.put_token(
                 &q.params["name"],

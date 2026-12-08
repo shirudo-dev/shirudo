@@ -805,9 +805,9 @@ A machine the tenant claims, by the endorsement key of its TPM.
      - What the tenant calls the machine.
 
 A ``PUT`` of a machine the tenant claims already replaces its node ID.
-A key is one tenant's at a time: a ``PUT`` of a key another tenant
-claims is status 409 with the line ``in use``, and the same key is
-status 404 by name and in no list of the caller. A tenant claims at
+A claim is its tenant's own: a key another tenant claims is status 404
+by name and in no list of the caller, and a ``PUT`` of it claims it for
+the caller's tenant as well. A tenant claims at
 most ``limits.tenant_machines`` machines, and one more is status 409
 with the line ``too many machines``.
 

@@ -2249,20 +2249,19 @@ R26 An enrollment service is trusted with enrollment
    no instance the policy does not give the tenant.
 
    On ``tpm`` no file says which machines are the operator's. Any TPM
-   whose certificate chains to ``tpm.ek_ca`` enrolls into any tenant
-   whose operator claimed its key and whose token its image carries.
-   With tenants made at a login that is anyone's machine into their own
-   tenant, and never into another's: a claim alone enrolls nothing
-   without the tenant's token on the machine, and the token alone
-   nothing without the claim. Whoever writes
+   whose certificate chains to ``tpm.ek_ca`` enrolls into the tenant of
+   the token its image carries, once an operator of that tenant claimed
+   its key. With tenants made at a login that is anyone's machine into
+   their own tenant, and never into another's: a claim alone enrolls
+   nothing without the tenant's token on the machine, and the token
+   alone nothing without the claim. Whoever writes
    ``shirudo.tenant_machines`` admits a machine, and the tree service
-   writes it for whoever holds an operator token of the tenant. A key
-   has one claim, the first: a tenant that claims a key it does not
-   have enrolls nothing with it, and keeps the tenant that has the
-   machine from claiming and so from enrolling it until the row is
-   removed (R28). The name of an endorsement key is no secret, and the
-   service that refuses the second claim tells its caller that the key
-   is claimed.
+   writes it for whoever holds an operator token of the tenant (R28).
+   The name of an endorsement key is no secret, so a claim is the
+   tenant's own and never exclusive: the service reads the claim of the
+   token's tenant alone, and a tenant that claims a key it does not
+   have neither enrolls the machine nor keeps its owner from claiming
+   and enrolling it.
 
    The service keeps no record of the challenges it issued. An answer
    can be sent again until its session token expires and is then
@@ -2364,9 +2363,9 @@ R28 A tree service is trusted with the choice of a tree
    an endorsement key (``shirudo.tenant_machines``). The service checks
    nothing about the machine, and a key's name is no secret: a tenant
    can claim a key it does not have, up to ``limits.tenant_machines``
-   keys, and so keep the tenant that has the machine from claiming it
-   until the backend's operator removes the row. A claim gives its
-   tenant nothing of the machine. An operator who logs in
+   keys. Such a claim gives its tenant nothing of the machine and
+   takes nothing from the tenant that has it, whose own claim on the
+   key stands beside it, unseen by the other. An operator who logs in
    with an identity provider has no such key, and the session file
    holds the provider's refresh token instead, which gets tokens for
    that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's

@@ -10,8 +10,9 @@
 # recorded for its endorsement key. The node activates config-enroll,
 # which names the service, its authority and acme's token. While the
 # service is down the node's unit retries without holding up its start;
-# the service refuses a key no tenant claims, a key claimed by a tenant
-# whose token the node lacks and a certificate from another authority;
+# the service refuses a key the token's tenant does not claim, whether
+# or not another tenant claims it, and a certificate from another
+# authority;
 # then the unit enrolls
 # the node into acme, the backend trusts its key, and the record the
 # service kept verifies again offline. An enrolled node asks the
@@ -81,8 +82,8 @@ EOF
 }
 
 # The tenant $1 claims the node's endorsement key, as the tree service
-# writes it for `shirudo backend machine put`. A later claim replaces
-# an earlier one.
+# writes it for `shirudo backend machine put`. The claims of two
+# tenants stand side by side.
 claim() {
 	ch "INSERT INTO shirudo.tenant_machines (ek_name, tenant, node_id, put_by)
 		VALUES ('$EK', '$1', '$NODE_ID', 't9116')"
@@ -150,25 +151,26 @@ test_expect_success 'with the service down the unit retries and holds nothing up
 	on edge "systemctl stop $UNIT"
 '
 
-test_expect_success 'an endorsement key no tenant claims is refused' '
+test_expect_success 'an endorsement key its tenant does not claim is refused' '
 	policy "$EK_CA" &&
 	server_start &&
 	! on edge "$RUNTIME attest enroll" 2>"$W/outside.err" &&
 	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
 		"$W/outside.err" &&
-	grep -q "no tenant claims the endorsement key" "$W/server.log" &&
+	grep -q "the token.s tenant does not claim the endorsement key" \
+		"$W/server.log" &&
 	on edge "test ! -e $MARKER" &&
 	server_stop
 '
 
-test_expect_success 'a key of a tenant whose token the node lacks is refused' '
+test_expect_success 'the claim of another tenant enrolls nothing' '
 	claim other &&
 	server_start &&
 	! on edge "$RUNTIME attest enroll" 2>"$W/tenant.err" &&
 	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
 		"$W/tenant.err" &&
-	grep -q "the endorsement key is claimed by another tenant than the token.s" \
-		"$W/server.log" &&
+	test "$(grep -c "the token.s tenant does not claim the endorsement key" \
+		"$W/server.log")" = 2 &&
 	! grep -qF "$(cat "$FIXTURES/tenant-token")" "$W/server.log" &&
 	on edge "test ! -e $MARKER" &&
 	server_stop

@@ -211,8 +211,9 @@ pub struct FakeClickHouse {
     pub bindings: Mutex<HashMap<String, Value>>,
     /// shirudo.tenant_tokens, by digest.
     pub tokens: Mutex<HashMap<String, TokenRow>>,
-    /// shirudo.tenant_machines, by ek_name: the row FINAL reads.
-    pub machines: Mutex<HashMap<String, Value>>,
+    /// shirudo.tenant_machines, by ek_name and tenant: the row FINAL
+    /// reads.
+    pub machines: Mutex<HashMap<(String, String), Value>>,
     /// Answer every query with an error.
     pub down: AtomicBool,
     /// Answer an insert of this kind with an error.
@@ -283,12 +284,14 @@ impl FakeClickHouse {
     /// A machine a tenant claims through the tree service.
     pub fn claim(&self, ek_name: &str, tenant: &str, node_id: &str) {
         let row = json!({"tenant": tenant, "node_id": node_id});
-        self.machines.lock().unwrap().insert(ek_name.into(), row);
+        let key = (ek_name.to_string(), tenant.to_string());
+        self.machines.lock().unwrap().insert(key, row);
     }
 
-    /// The same machine once its tenant gave it up.
-    pub fn give_up(&self, ek_name: &str) {
-        self.machines.lock().unwrap().remove(ek_name);
+    /// The same machine once the tenant gave it up.
+    pub fn give_up(&self, ek_name: &str, tenant: &str) {
+        let key = (ek_name.to_string(), tenant.to_string());
+        self.machines.lock().unwrap().remove(&key);
     }
 
     pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str, tenant: &str) {
@@ -333,9 +336,11 @@ impl Answers for FakeClickHouse {
                 }
             }
             "claim" => {
-                assert!(query.query.contains("{ek:String}"), "{}", query.query);
-                assert!(query.query.contains("removed = 0"), "{}", query.query);
-                match self.machines.lock().unwrap().get(&query.params["ek"]) {
+                for parameter in ["{ek:String}", "{tenant:String}", "removed = 0"] {
+                    assert!(query.query.contains(parameter), "{}", query.query);
+                }
+                let key = (query.params["ek"].clone(), query.params["tenant"].clone());
+                match self.machines.lock().unwrap().get(&key) {
                     Some(row) => (200, format!("{row}\n")),
                     None => (200, String::new()),
                 }

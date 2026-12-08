@@ -1884,8 +1884,8 @@ test:
    returns, the unit restarts itself and the journal names
    ``enroll_unreachable``;
 #. runs ``attest enroll`` before any tenant claims the key, with the
-   key claimed by a tenant whose token the node lacks, and against a
-   policy whose issuer bundle is another authority's: each ends as
+   key claimed by another tenant than the node's token names, and
+   against a policy whose issuer bundle is another authority's: each ends as
    ``enroll_refused`` with the service's reason ``policy``, and none
    issues a challenge;
 #. starts the unit once ``acme`` claims the key: the unit ends

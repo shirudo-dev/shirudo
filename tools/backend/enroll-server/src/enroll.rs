@@ -388,11 +388,13 @@ impl Service {
         self.bindings.token_tenant(&token_sha256(token)).await
     }
 
-    /// An endorsement key is enrolled into the tenant that claims it in
-    /// shirudo.tenant_machines, and only for a token of that tenant.
-    /// The claim says whose the machine is and what it is called. That
-    /// it is a TPM is the certificate's to show, against the policy's
-    /// issuers, when the challenge is made.
+    /// An endorsement key is enrolled into the tenant of the node's
+    /// token, when that tenant claims the key in
+    /// shirudo.tenant_machines. The claim says the machine is the
+    /// tenant's and what it is called; what other tenants claim is not
+    /// read, so a claim on a key keeps nobody else from enrolling it.
+    /// That the key is in a TPM is the certificate's to show, against
+    /// the policy's issuers, when the challenge is made.
     async fn authorize_tpm(
         &self,
         ek: EkClaim,
@@ -407,27 +409,22 @@ impl Service {
                 "ek.name is not the name of ek.public",
             ));
         }
-        let claim = self
-            .bindings
-            .claim(&ek.name)
-            .await
-            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
-        let Some(claim) = claim else {
-            let why = "no tenant claims the endorsement key";
-            return Err(self.refuse_policy(ak_name, &ek.name, why));
-        };
         let tenant = self
             .tenant_named(token)
             .await
             .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
-        match tenant {
-            Some(tenant) if tenant == claim.tenant => {}
-            Some(_) => {
-                let why = "the endorsement key is claimed by another tenant than the token's";
-                return Err(self.refuse_policy(ak_name, &ek.name, why));
-            }
-            None => return Err(self.refuse_policy(ak_name, &ek.name, "no tenant has the token")),
-        }
+        let Some(tenant) = tenant else {
+            return Err(self.refuse_policy(ak_name, &ek.name, "no tenant has the token"));
+        };
+        let claim = self
+            .bindings
+            .claim(&ek.name, &tenant)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
+        let Some(claim) = claim else {
+            let why = "the token's tenant does not claim the endorsement key";
+            return Err(self.refuse_policy(ak_name, &ek.name, why));
+        };
         Ok(Grant {
             provider: Provider::Tpm,
             subject: ek.name.clone(),

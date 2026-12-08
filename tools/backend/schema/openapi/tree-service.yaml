@@ -962,9 +962,10 @@ paths:
       summary: Claim a machine for the tenant
       description: >-
         Stores the machine under the `ek_name` in the path, in place of
-        the tenant's claim on that key, which changes its node ID. A key
-        is one tenant's at a time. The service checks nothing about the
-        machine. The call takes no query string.
+        the tenant's claim on that key, which changes its node ID. What
+        other tenants claim on the key is neither shown nor changed. The
+        service checks nothing about the machine. The call takes no
+        query string.
       requestBody:
         required: true
         description: At most 4096 bytes.
@@ -1338,20 +1339,14 @@ components:
             type: string
           example: "in use\n"
     MachineRefused:
-      description: |
-        The body is one of these lines:
-
-        - `in use`: another tenant claims the key.
-        - `too many machines`: the tenant claims as many machines as
-          `limits.tenant_machines` lets it.
+      description: >-
+        The tenant claims as many machines as `limits.tenant_machines`
+        lets it. The body is the line `too many machines`.
       content:
         text/plain:
           schema:
             type: string
-            enum:
-              - "in use\n"
-              - "too many machines\n"
-          example: "in use\n"
+          example: "too many machines\n"
     TooManyTokens:
       description: >-
         The tenant has 16 tokens the service made that are not retired.

@@ -2334,8 +2334,9 @@ async fn a_tenant_claims_its_machines() {
         json!([{"ek_name": b, "node_id": "rack3 node 08"}])
     );
 
-    // A key is one tenant's at a time: another tenant sees none of
-    // them and cannot take one.
+    // A claim is its tenant's own. Another tenant sees none of them,
+    // and claims the same key without learning that it is claimed or
+    // changing the first claim, and gives its own up the same way.
     assert_eq!(h.as_tenant("umbrella", "GET", &path, "").await, gone);
     assert_eq!(h.as_tenant("umbrella", "DELETE", &path, "").await, gone);
     assert_eq!(
@@ -2345,7 +2346,15 @@ async fn a_tenant_claims_its_machines() {
     assert_eq!(
         h.as_tenant("umbrella", "PUT", &path, machine_body("theirs"))
             .await,
-        (409, json!("in use\n"))
+        (200, machine(&a, "theirs"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, machine(&a, "rack3-node07"))
+    );
+    assert_eq!(
+        h.as_tenant("umbrella", "DELETE", &path, "").await,
+        (200, machine(&a, "theirs"))
     );
     assert_eq!(
         h.as_tenant("acme", "GET", &path, "").await,
@@ -2353,7 +2362,7 @@ async fn a_tenant_claims_its_machines() {
     );
 
     // A new node ID replaces the old one, and a delete prints the
-    // claim and frees the key for another tenant.
+    // claim.
     assert_eq!(
         h.as_tenant("acme", "PUT", &path, machine_body("rack4-node01"))
             .await,
@@ -2365,16 +2374,6 @@ async fn a_tenant_claims_its_machines() {
     );
     assert_eq!(h.as_tenant("acme", "GET", &path, "").await, gone);
     assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, gone);
-    assert_eq!(
-        h.as_tenant("umbrella", "PUT", &path, machine_body("theirs"))
-            .await,
-        (200, machine(&a, "theirs"))
-    );
-    assert_eq!(
-        h.as_tenant("acme", "PUT", &path, machine_body("ours"))
-            .await,
-        (409, json!("in use\n"))
-    );
 
     let log = h.store.log();
     let changes: Vec<_> = log
@@ -2407,6 +2406,14 @@ async fn a_tenant_claims_its_machines() {
                 r#"{"node_id":"rack3 node 08"}"#
             ),
             (
+                "umbrella",
+                "umbrella-operator",
+                "machine.put",
+                true,
+                r#"{"node_id":"theirs"}"#
+            ),
+            ("umbrella", "umbrella-operator", "machine.delete", true, ""),
+            (
                 "acme",
                 "acme-operator",
                 "machine.put",
@@ -2414,16 +2421,8 @@ async fn a_tenant_claims_its_machines() {
                 r#"{"node_id":"rack4-node01"}"#
             ),
             ("acme", "acme-operator", "machine.delete", true, ""),
-            (
-                "umbrella",
-                "umbrella-operator",
-                "machine.put",
-                true,
-                r#"{"node_id":"theirs"}"#
-            ),
         ]
     );
-    assert!(log_text().contains("refused: in use"));
 
     let malformed = (400, json!("malformed request\n"));
     for (method, path, body) in [

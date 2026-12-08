@@ -345,10 +345,10 @@ release before the nodes upgrade to it, and delete the one they left
 once none reports it.
 
 A machine is named by the name of its TPM's endorsement key, ``000b``
-and 64 lowercase hex digits, and a key is one tenant's at a time: the
-service refuses a key another tenant claims, with status 409. Take the
-name from your records of the machine. A claim says nothing about the
-machine itself.
+and 64 lowercase hex digits. Take the name from your records of the
+machine. A claim says nothing about the machine itself, and is the
+tenant's own: what another tenant claims is neither shown nor in the
+way.
 
 ``tenant`` is for the tenant tokens of the same service. A tenant token
 is the secret every node of a tenant sends: when it enrolls, when it

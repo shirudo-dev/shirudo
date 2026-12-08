@@ -238,8 +238,9 @@ run 'a second account' "$store" login sub-grace "o'grady \\ é" github 1002 2
 run 'a third, past what the service makes' "$store" login sub-heidi heidi@example.com github 1003 2
 run 'a tenant made for another account' "$store" login sub-ivan ivan@example.com github 1001 3
 
-# A tenant claims a machine by its endorsement key, which is one
-# tenant's at a time, and two of them at most here.
+# A tenant claims a machine by its endorsement key, two of them at most
+# here. A claim is its tenant's own: another tenant claims the same key
+# and gives it up without a change to the first.
 run 'a machine claimed' "$store" acme alice put-machine "$a" rack3-node07 2
 run 'the same claim again' "$store" acme alice put-machine "$a" rack3-node07 2
 run 'under another node ID' "$store" acme bob put-machine "$a" "o'neil \\ é" 2
@@ -253,10 +254,10 @@ run 'a machine given up by another tenant' "$store" umbrella carol delete-machin
 run 'a machine given up' "$store" acme alice delete-machine "$b"
 run 'given up again' "$store" acme alice delete-machine "$b"
 run 'claimed by the other tenant' "$store" umbrella carol put-machine "$b" theirs 2
-run 'and not by the first' "$store" acme alice put-machine "$b" rack3-node08 2
+run 'and by the first again' "$store" acme alice put-machine "$b" rack3-node08 2
 # shellcheck disable=SC2086 # a command with its options, to be split
 $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_machines (ek_name, tenant, node_id, put_by)
-	VALUES ('$c', 'Acme', 'by hand', 'by hand')"
+	VALUES ('$c', 'acme', '', 'by hand')"
 run 'a machine row the service did not write' "$store" acme alice put-machine "$c" rack3-node09 2
 
 run 'no argument' "$store"

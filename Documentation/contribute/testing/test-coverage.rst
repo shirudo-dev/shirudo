@@ -1280,8 +1280,9 @@ signed config image.
        ``tools/backend/enroll-server``, run by ``host.sh`` last, on a
        sixth fresh edge node, with the ``tpm`` provider: the unit
        retrying while the service is down without holding up its start,
-       a key no tenant claims, a key claimed by a tenant whose token
-       the node lacks and a certificate of another authority refused, the unit enrolling the node, the marker and
+       a key the token's tenant does not claim, with and without the
+       claim of another tenant, and a certificate of another authority
+       refused, the unit enrolling the node, the marker and
        ``status``, the backend's trust, binding and record, that record
        verified again offline with ``attest verify``, an enrolled node
        asking no more, ``--force`` adding no record, and no credential
@@ -1561,16 +1562,17 @@ is not in; a token made for an operator, which the policy does not
 name, into a tenant for which the policy names none, the same token
 once retired and once put back, with one lookup a request, a token of
 a tenant the policy lacks, of another tenant and in a row that is not
-an operator's, ClickHouse failing at the lookup, and a claim the
-provider refuses, which looks no token up; on ``aws``, an instance refused as unknown or by
+an operator's, ClickHouse failing at the lookup, and a made-up claim,
+which costs at most the lookup of its token; on ``aws``, an instance refused as unknown or by
 account, AMI, tag or state, a refusal served from the cache, an
 instance found in a second region, and EC2 throttling, denying access
 or returning a malformed key; on ``tpm``, an endorsement key that no
 tenant claims, whose name is not its public area's, or whose
 certificate does not chain, and a machine a tenant claims: enrolled
 into a tenant the policy does not name under the claim's node ID,
-refused for a token of another tenant, once given up and once claimed
-by another, and ClickHouse failing at the lookup or holding a row the
+refused for a token of a tenant that does not claim it and for a token
+nobody has, enrolled whatever another tenant claims on the same key,
+refused once its tenant gives it up, and ClickHouse failing at the lookup or holding a row the
 tree service did not write; and ClickHouse failing. Its unit tests
 cover the session token, the policy and message parsers, the limiter
 and the caches, and its fuzz targets the request, answer and policy
@@ -1618,9 +1620,9 @@ account's tenant refused, the memberships read once for many calls, a
 token with a tenant claim refused, and the header against the token's
 tenant where the claim decides. They cover the machines a tenant
 claims: one claimed, read, listed, given a new node ID and given up,
-each change in the log, a key another tenant claims refused and read
-as unknown, a key claimed by another tenant once it is given up, the
-cap on a tenant's machines, and malformed names and bodies. Its unit tests cover the token check claim by claim, the
+each change in the log, a key another tenant claims read as unknown,
+claimed as well and given up there without a change to the first
+claim, the cap on a tenant's machines, and malformed names and bodies. Its unit tests cover the token check claim by claim, the
 key file, the keys fetched from a URL, at start, for a token under a
 new key, kept after a failed fetch and at most one fetch for many such
 tokens, the policy and message parsers and the name rules, and its
