@@ -18,8 +18,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::hex;
 use crate::tree::names::{is_name, is_text};
-use crate::{hex, tpm};
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
 pub const POLICY_MAX: usize = 32 * 1024 * 1024;
@@ -146,22 +146,17 @@ pub struct Aws {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Tpm {
-    pub source: String,
-    /// PEM issuers an endorsement certificate must chain to.
+    /// PEM issuers an endorsement certificate must chain to. Whose a
+    /// machine is comes from shirudo.tenant_machines, where its tenant
+    /// claims the key.
     pub ek_ca: String,
-    /// Endorsement key name to node ID: the machines that are ours.
-    #[serde(deserialize_with = "unique_map")]
-    pub inventory: BTreeMap<String, String>,
-    /// Also enroll a machine the inventory lacks into the tenant that
-    /// claims its key in shirudo.tenant_machines.
-    #[serde(default)]
-    pub claims: bool,
 }
 
-/// A tenant: the tokens its nodes present and the nodes it may enroll.
-/// A node is admitted into a tenant only when its token is one of the
-/// tenant's and its instance or endorsement key is too, so a token that
-/// leaks does not bring another tenant's machine in.
+/// A tenant: the tokens its nodes present and the accounts whose
+/// instances it may enroll. A node is admitted into a tenant only when
+/// its token is one of the tenant's and its instance is of one of
+/// these accounts, or the tenant claims its endorsement key, so a
+/// token that leaks does not bring another tenant's machine in.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Tenant {
@@ -173,9 +168,6 @@ pub struct Tenant {
     /// The accounts of aws.accounts whose instances are this tenant's.
     #[serde(default)]
     pub aws_accounts: Vec<String>,
-    /// The endorsement keys of tpm.inventory that are this tenant's.
-    #[serde(default)]
-    pub eks: Vec<String>,
 }
 
 /// A JSON object read as a map, refusing a key given twice. serde's own
@@ -382,25 +374,12 @@ impl Aws {
 
 impl Tpm {
     fn check(&self) -> Result<(), String> {
-        check_source("tpm", &self.source)?;
         if self.ek_ca.is_empty() || self.ek_ca.contains('\0') {
             return Err("tpm.ek_ca names no file".into());
         }
         // A leading dash would read as an option of shirudo attest.
         if !self.ek_ca.starts_with('/') {
             return Err("tpm.ek_ca is not an absolute path".into());
-        }
-        for (name, node_id) in &self.inventory {
-            if !tpm::is_name(name) {
-                return Err(format!(
-                    "tpm.inventory: {name:?} is not 000b and 64 lowercase hex digits"
-                ));
-            }
-            if !is_node_id(node_id) {
-                return Err(format!(
-                    "tpm.inventory: the node ID of {name} is not 1 to {NODE_ID_MAX} bytes with no control character"
-                ));
-            }
         }
         Ok(())
     }
@@ -444,12 +423,13 @@ impl Policy {
     }
 
     fn check_tenants(&self) -> Result<(), String> {
-        // Where tenants claim their machines, the file may name none.
-        let claims = self.tpm.as_ref().is_some_and(|tpm| tpm.claims);
-        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && !claims) {
+        // A tenant claims its machines in shirudo.tenant_machines, so
+        // with tpm the file may name none; an instance is a tenant's
+        // only by an account the file gives it.
+        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && self.tpm.is_none()) {
             return Err(format!("tenants does not name 1 to {TENANTS_MAX} tenants"));
         }
-        // Whose each token, account and key is: no two tenants share one.
+        // Whose each token and account is: no two tenants share one.
         let mut owner = BTreeMap::new();
         for (name, tenant) in &self.tenants {
             if !is_name(name) {
@@ -465,8 +445,8 @@ impl Policy {
                 }
                 claim(&mut owner, "tokens", token, name)?;
             }
-            if tenant.aws_accounts.is_empty() && tenant.eks.is_empty() {
-                return Err(format!("tenants.{name} names neither aws_accounts nor eks"));
+            if tenant.aws_accounts.is_empty() && self.tpm.is_none() {
+                return Err(format!("tenants.{name} names no aws_accounts"));
             }
             for account in &tenant.aws_accounts {
                 if !self
@@ -479,14 +459,6 @@ impl Policy {
                     ));
                 }
                 claim(&mut owner, "aws_accounts", account, name)?;
-            }
-            for ek in &tenant.eks {
-                if self.tpm.as_ref().and_then(|tpm| tpm.node_of(ek)).is_none() {
-                    return Err(format!(
-                        "tenants.{name}.eks: {ek:?} is not in tpm.inventory"
-                    ));
-                }
-                claim(&mut owner, "eks", ek, name)?;
             }
         }
         Ok(())
@@ -544,13 +516,6 @@ pub fn token_sha256(token: &str) -> String {
     hex::encode(&Sha256::digest(token.as_bytes()))
 }
 
-impl Tpm {
-    /// The node an endorsement key belongs to, when it is one of ours.
-    pub fn node_of(&self, ek_name: &str) -> Option<&str> {
-        self.inventory.get(ek_name).map(String::as_str)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,11 +525,9 @@ mod tests {
  "aws": {"source": "aws:123456789012", "accounts": ["123456789012"],
          "regions": ["eu-central-1"], "image_ids": null,
          "require_tags": {"shirudo:group": "prod-eu"}, "node_id": "instance-id"},
- "tpm": {"source": "inventory:dc1", "ek_ca": "/etc/enroll/ek-ca.pem",
-         "inventory": {"000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9": "rack3-node07"}},
+ "tpm": {"ek_ca": "/etc/enroll/ek-ca.pem"},
  "tenants": {"acme": {"tokens": ["0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"],
-                      "aws_accounts": ["123456789012"],
-                      "eks": ["000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9"]}}}"#;
+                      "aws_accounts": ["123456789012"]}}}"#;
 
     fn refused(doc: &str) -> String {
         Policy::parse(doc.as_bytes()).expect_err(doc)
@@ -584,16 +547,13 @@ mod tests {
         assert_eq!(aws.regions, ["eu-central-1"]);
         assert_eq!(aws.image_ids, None);
         assert_eq!(aws.require_tags["shirudo:group"], "prod-eu");
-        let tpm = policy.tpm.unwrap();
-        assert_eq!(tpm.inventory.len(), 1);
+        assert_eq!(policy.tpm.unwrap().ek_ca, "/etc/enroll/ek-ca.pem");
     }
 
     #[test]
     fn one_provider_is_enough_and_none_is_refused() {
-        let ek = format!("000b{}", "5df9".repeat(16));
         let tpm_only = format!(
-            r#"{{"tpm": {{"source": "s", "ek_ca": "/ca.pem", "inventory": {{"{ek}": "n"}}}},
-               "tenants": {{"t": {{"tokens": ["{}"], "eks": ["{ek}"]}}}}}}"#,
+            r#"{{"tpm": {{"ek_ca": "/ca.pem"}}, "tenants": {{"t": {{"tokens": ["{}"]}}}}}}"#,
             "0b".repeat(32)
         );
         let policy = Policy::parse(tpm_only.as_bytes()).unwrap();
@@ -606,7 +566,7 @@ mod tests {
     #[test]
     fn tenants_are_checked() {
         let token = "0b".repeat(32);
-        let ek = format!("000b{}", "5df9".repeat(16));
+        let no_tpm = DOC.replace(r#""tpm": {"ek_ca": "/etc/enroll/ek-ca.pem"},"#, "");
         // None, a bad name, a token not a digest, tokens not a list.
         assert!(
             refused(&with(r#""tenants": {"acme": "#, r#""tenants": {}, "x": {"#)).contains("x")
@@ -615,15 +575,22 @@ mod tests {
         refused(&DOC.replace(&token, "0B0B"));
         refused(&DOC.replace(&format!(r#"["{token}"]"#), "null"));
         refused(&DOC.replace(&format!(r#"["{token}"]"#), &format!(r#""{token}""#)));
-        // A tenant that enrolls nothing, an account or key the provider
-        // does not know.
-        refused(
-            &with(
-                r#""aws_accounts": ["123456789012"]"#,
-                r#""aws_accounts": []"#,
-            )
-            .replace(&format!(r#""eks": ["{ek}"]"#), r#""eks": []"#),
+        // Without tpm, where a tenant claims its machines, no tenant
+        // and a tenant without an account enroll nothing.
+        Policy::parse(no_tpm.as_bytes()).unwrap();
+        assert!(
+            refused(&no_tpm.replace(r#"["123456789012"]}}}"#, "[]}}}")).contains("no aws_accounts")
         );
+        let none = |doc: &str| {
+            let at = doc.find(r#""tenants""#).unwrap();
+            format!(r#"{}"tenants": {{}}}}"#, &doc[..at])
+        };
+        assert!(refused(&none(&no_tpm)).contains("tenants does not name"));
+        let claimed = Policy::parse(none(DOC).as_bytes()).unwrap();
+        assert!(claimed.tenants.is_empty());
+        Policy::parse(with(r#"["123456789012"]}}}"#, "[]}}}").as_bytes()).unwrap();
+        // An account the provider does not know, a key list as the
+        // inventory had it.
         assert!(
             refused(&with(
                 r#""aws_accounts": ["123456789012""#,
@@ -631,20 +598,19 @@ mod tests {
             ))
             .contains("not in aws.accounts")
         );
-        assert!(
-            refused(&DOC.replace(
-                &format!(r#""eks": ["{ek}"]"#),
-                &format!(r#""eks": ["000b{}"]"#, "0".repeat(64))
-            ))
-            .contains("not in tpm.inventory")
-        );
+        refused(&with(
+            r#""aws_accounts": "#,
+            r#""eks": [], "aws_accounts": "#,
+        ));
+        refused(&with(r#""ek_ca": "#, r#""inventory": {}, "ek_ca": "#));
+        refused(&with(r#""ek_ca": "#, r#""claims": true, "ek_ca": "#));
         // A tenant named twice.
         let again = format!(
-            r#""tenants": {{"acme": {{"tokens": ["{}"], "eks": ["{ek}"]}}, "acme": "#,
+            r#""tenants": {{"acme": {{"tokens": ["{}"]}}, "acme": "#,
             "0c".repeat(32)
         );
         assert!(refused(&with(r#""tenants": {"acme": "#, &again)).contains("twice"));
-        // A token, an account or a key of two tenants.
+        // A token or an account of two tenants.
         let other = |body: &str| {
             with(
                 r#""tenants": {"#,
@@ -652,12 +618,11 @@ mod tests {
             )
         };
         for body in [
-            format!(r#"{{"tokens": ["{token}"], "eks": ["{ek}"]}}"#),
+            format!(r#"{{"tokens": ["{token}"]}}"#),
             format!(
                 r#"{{"tokens": ["{}"], "aws_accounts": ["123456789012"]}}"#,
                 "0c".repeat(32)
             ),
-            format!(r#"{{"tokens": ["{}"], "eks": ["{ek}"]}}"#, "0c".repeat(32)),
         ] {
             assert!(refused(&other(&body)).contains("also"), "{body}");
         }
@@ -748,11 +713,6 @@ mod tests {
             ))
             .contains("duplicate")
         );
-        let twice = with(
-            r#""inventory": {"#,
-            r#""inventory": {"000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9": "other", "#,
-        );
-        assert!(refused(&twice).contains("twice"));
         assert!(
             refused(&with(
                 r#"{"shirudo:group": "prod-eu"}"#,
@@ -781,10 +741,6 @@ mod tests {
             (r#""instance-id""#, r#""tag:Name""#),
             (r#""/etc/enroll/ek-ca.pem""#, r#""""#),
             (r#""/etc/enroll/ek-ca.pem""#, r#""--trust-presented-ek""#),
-            (r#""000b5df9"#, r#""000B5df9"#),
-            (r#""000b5df9"#, r#""5df9"#),
-            (r#""rack3-node07""#, r#""""#),
-            (r#""rack3-node07""#, r#""a\nb""#),
             (r#""expect": null"#, r#""limits": {"commands": 0}"#),
             (r#""expect": null"#, r#""limits": {"per_ip_burst": 0}"#),
             (r#""expect": null"#, r#""expect": {"pcrs": {"24": "00"}}"#),
@@ -797,12 +753,10 @@ mod tests {
         }
         // A missing required key.
         refused(&with(r#""node_id": "instance-id""#, r#""image_ids": null"#));
-        refused(&with(r#""source": "inventory:dc1", "#, ""));
+        refused(&with(r#""source": "aws:123456789012", "#, ""));
         // A source longer than a session token has room for.
         let long = format!("\"{}\"", "s".repeat(SOURCE_MAX + 1));
-        refused(&with(r#""inventory:dc1""#, &long));
-        let node = format!("\"{}\"", "n".repeat(NODE_ID_MAX + 1));
-        refused(&with(r#""rack3-node07""#, &node));
+        refused(&with(r#""aws:123456789012""#, &long));
         // Not JSON, trailing bytes.
         refused("{");
         refused(&format!("{DOC} x"));
@@ -833,44 +787,6 @@ mod tests {
                 "--require-initrd",
             ]
         );
-    }
-
-    #[test]
-    fn the_inventory_names_our_keys_only() {
-        let policy = Policy::parse(DOC.as_bytes()).unwrap();
-        let tpm = policy.tpm.unwrap();
-        let ours = format!("000b{}", "5df9".repeat(16));
-        assert_eq!(tpm.node_of(&ours), Some("rack3-node07"));
-        assert_eq!(tpm.node_of(&format!("000b{}", "0".repeat(64))), None);
-        assert_eq!(tpm.node_of(""), None);
-    }
-
-    #[test]
-    fn a_policy_that_takes_claims_may_name_no_tenant() {
-        assert!(!Policy::parse(DOC.as_bytes()).unwrap().tpm.unwrap().claims);
-        let taking = with(r#""ek_ca": "#, r#""claims": true, "ek_ca": "#);
-        assert!(
-            Policy::parse(taking.as_bytes())
-                .unwrap()
-                .tpm
-                .unwrap()
-                .claims
-        );
-        refused(&with(r#""ek_ca": "#, r#""claims": 1, "ek_ca": "#));
-
-        let none = |claims: bool| {
-            format!(
-                r#"{{"tpm": {{"source": "s", "ek_ca": "/ca.pem", "inventory": {{}}, "claims": {claims}}},
-                   "tenants": {{}}}}"#
-            )
-        };
-        assert!(
-            Policy::parse(none(true).as_bytes())
-                .unwrap()
-                .tenants
-                .is_empty()
-        );
-        assert!(refused(&none(false)).contains("tenants does not name"));
     }
 
     #[test]

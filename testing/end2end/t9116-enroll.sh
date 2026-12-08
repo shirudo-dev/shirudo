@@ -5,13 +5,14 @@
 # t9116 -- a node enrolls itself, as "Enroll through an enrollment
 # service" of the attest page does it. The enrollment service of
 # tools/backend/enroll-server runs on the host with the tpm provider,
-# the CA of the node's vTPM as its issuer bundle and the name the vTPM's
-# builder recorded for its endorsement key as its inventory, a key the
-# tenant acme owns. The node activates config-enroll, which names the
-# service, its authority and acme's token. While the service is down the
-# node's unit retries without holding up its start; the service refuses
-# a key outside its inventory, a key of a tenant whose token the node
-# lacks and a certificate from another authority; then the unit enrolls
+# the CA of the node's vTPM as its issuer bundle. The tenant acme claims
+# the node in shirudo.tenant_machines, by the name the vTPM's builder
+# recorded for its endorsement key. The node activates config-enroll,
+# which names the service, its authority and acme's token. While the
+# service is down the node's unit retries without holding up its start;
+# the service refuses a key no tenant claims, a key claimed by a tenant
+# whose token the node lacks and a certificate from another authority;
+# then the unit enrolls
 # the node into acme, the backend trusts its key, and the record the
 # service kept verifies again offline. An enrolled node asks the
 # service no more, and --force enrolls it again without a second record.
@@ -55,7 +56,6 @@ EK_CA=$NODES_DIR/node-edge/ek-ca.pem
 # The names come from the builder of the node's vTPM, never from the node.
 AK=$(node_builder_name edge ak)
 EK=$(node_builder_name edge ek)
-OTHER_EK=000b$(printf "%064d" 7)
 TOKEN_SHA256=$(cat "$FIXTURES/tenant-token.sha256" 2>/dev/null) &&
 	[ -n "$TOKEN_SHA256" ] ||
 	test_skip_all "the bundle holds no tenant token"
@@ -67,22 +67,25 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Write the service's policy: the inventory names the endorsement key $1
-# and certificates chain to the bundle $2. The key is the tenant $3's,
-# acme unless given, and the token the node holds is the tenant $4's,
-# acme unless given. Every guest reaches the host from one address, so
-# the limit for one address is out of the way.
+# Write the service's policy: certificates chain to the bundle $1, and
+# the token the node holds is acme's. Every guest reaches the host from
+# one address, so the limit for one address is out of the way.
 policy() {
 	cat >"$W/policy.json" <<EOF
 {"expect": {"allow_runtime_events": true, "require_initrd": true},
  "limits": {"per_ip_burst": 100, "per_ip_per_minute": 600, "commands": 4},
- "tpm": {"source": "inventory:end2end", "ek_ca": "$2",
-         "inventory": {"$1": "$NODE_ID", "$OTHER_EK": "other-node"}},
- "tenants": {"acme": {"tokens": ["$(tenant_digest acme "${4:-acme}")"],
-                      "eks": ["$(tenant_key acme "${3:-acme}" "$1")"]},
-             "other": {"tokens": ["$(tenant_digest other "${4:-acme}")"],
-                       "eks": ["$(tenant_key other "${3:-acme}" "$1")"]}}}
+ "tpm": {"ek_ca": "$1"},
+ "tenants": {"acme": {"tokens": ["$TOKEN_SHA256"]},
+             "other": {"tokens": ["$(printf "%064d" 5)"]}}}
 EOF
+}
+
+# The tenant $1 claims the node's endorsement key, as the tree service
+# writes it for `shirudo backend machine put`. A later claim replaces
+# an earlier one.
+claim() {
+	ch "INSERT INTO shirudo.tenant_machines (ek_name, tenant, node_id, put_by)
+		VALUES ('$EK', '$1', '$NODE_ID', 't9116')"
 }
 
 # What the marker holds of the node's token: the digest the node
@@ -93,22 +96,6 @@ import hashlib, sys
 token = open(sys.argv[1], "rb").read().strip()
 print(hashlib.sha256(b"shirudo-enroll-tenant\0" + token).hexdigest())' \
 		"$FIXTURES/tenant-token"
-}
-
-# The digest of the tenant $1's token: the node's when $1 is $2, which
-# holds the node's token, and one of no token otherwise.
-tenant_digest() {
-	if [ "$1" = "$2" ]; then
-		printf %s "$TOKEN_SHA256"
-	else
-		printf "%064d" "$(printf %s "$1" | wc -c)"
-	fi
-}
-
-# The endorsement key of the tenant $1: the node's, $3, when $1 is $2,
-# which owns it, and the other node's otherwise.
-tenant_key() {
-	if [ "$1" = "$2" ]; then printf %s "$3"; else printf %s "$OTHER_EK"; fi
 }
 
 server_start() {
@@ -163,31 +150,33 @@ test_expect_success 'with the service down the unit retries and holds nothing up
 	on edge "systemctl stop $UNIT"
 '
 
-test_expect_success 'an endorsement key outside the inventory is refused' '
-	policy "000b$(printf "%064d" 0)" "$EK_CA" &&
+test_expect_success 'an endorsement key no tenant claims is refused' '
+	policy "$EK_CA" &&
 	server_start &&
 	! on edge "$RUNTIME attest enroll" 2>"$W/outside.err" &&
 	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
 		"$W/outside.err" &&
-	grep -q "the endorsement key is not in the inventory" "$W/server.log" &&
+	grep -q "no tenant claims the endorsement key" "$W/server.log" &&
 	on edge "test ! -e $MARKER" &&
 	server_stop
 '
 
 test_expect_success 'a key of a tenant whose token the node lacks is refused' '
-	policy "$EK" "$EK_CA" other acme &&
+	claim other &&
 	server_start &&
 	! on edge "$RUNTIME attest enroll" 2>"$W/tenant.err" &&
 	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
 		"$W/tenant.err" &&
-	grep -q "the endorsement key is not the token.s tenant.s" "$W/server.log" &&
+	grep -q "the endorsement key is claimed by another tenant than the token.s" \
+		"$W/server.log" &&
 	! grep -qF "$(cat "$FIXTURES/tenant-token")" "$W/server.log" &&
 	on edge "test ! -e $MARKER" &&
 	server_stop
 '
 
 test_expect_success 'a certificate from another authority is refused' '
-	policy "$EK" "$FIXTURES/enroll-ca.pem" &&
+	claim acme &&
+	policy "$FIXTURES/enroll-ca.pem" &&
 	server_start &&
 	! on edge "$RUNTIME attest enroll" 2>"$W/foreign.err" &&
 	grep -q "attest enroll: the service refused: policy (enroll_refused)" \
@@ -198,8 +187,8 @@ test_expect_success 'a certificate from another authority is refused' '
 	server_stop
 '
 
-test_expect_success 'the unit enrolls the node once the service knows it' '
-	policy "$EK" "$EK_CA" &&
+test_expect_success 'the unit enrolls the node its tenant claims' '
+	policy "$EK_CA" &&
 	server_start &&
 	on edge "timeout 20 systemctl start $UNIT" &&
 	node_until 120 "test -s $MARKER" &&
@@ -221,12 +210,12 @@ test_expect_success 'the unit enrolls the node once the service knows it' '
 	PY
 '
 
-test_expect_success 'the backend trusts the key under the name of the inventory' '
+test_expect_success 'the backend trusts the key under the name of the claim' '
 	test "$(challenges)" = 1 &&
 	test "$(ch "SELECT max(trust), argMinMerge(node_id) FROM shirudo.nodes
 		WHERE ak_name = '\''$AK'\'' GROUP BY ak_name")" = "enrolled	$NODE_ID" &&
 	test "$(ch "SELECT ek_name, node_id, source, tenant FROM shirudo.enrollments FINAL
-		WHERE ak_name = '\''$AK'\''")" = "$EK	$NODE_ID	inventory:end2end	acme" &&
+		WHERE ak_name = '\''$AK'\''")" = "$EK	$NODE_ID	machines:acme	acme" &&
 	test "$(ch "SELECT verdict, provider, ek_name, node_id, subject, tenant, count()
 		FROM shirudo.enrollment_records WHERE ak_name = '\''$AK'\''
 		GROUP BY ALL")" = "enrolled	tpm	$EK	$NODE_ID	$EK	acme	1"

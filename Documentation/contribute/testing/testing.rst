@@ -917,16 +917,18 @@ stack-down``. The target is idempotent: a service that runs is left
 alone. Without ``cargo`` it starts none and says so, and the rest of
 the stack works as before.
 
-The enrollment service is the one whose policy names machines: the
-endorsement key of each node and the authority of its certificate. So
-``make vm`` writes that policy, from the ``enroll.json`` and
-``ek-ca.pem`` the builder of each VM's vTPM left in
-``build/test-vm/vms/<name>/``, for the VMs it booted for the stack, and
-starts the service again, which reads its policy once. No enrollment
-service runs before the first VM. A VM whose config names the service
-(see below) enrolls its attestation key itself at boot, with
-``shirudo-enroll.service``, by credential activation, and the backend
-records ``inventory:test-vm`` as what vouched. ``make vm-enroll``
+The enrollment service enrolls a machine its tenant claims, under an
+endorsement certificate of an authority its policy names. So ``make
+vm`` has ``acme`` claim each VM it booted for the stack, with ``shirudo
+backend machine put`` as the stack's operator, from the ``enroll.json``
+the builder of the VM's vTPM left in ``build/test-vm/vms/<name>/``. It
+writes the authorities of the ``ek-ca.pem`` files there into the
+policy, and starts the service again when they changed, as it reads
+its policy once. No enrollment service runs before the first VM. A VM
+whose config names the service (see below) enrolls its attestation key
+itself at boot, with ``shirudo-enroll.service``, by credential
+activation, and the backend records ``machines:acme`` as what
+vouched. ``make vm-enroll``
 enrolls the same key from the builder's records, with or without the
 service, and tells the backend which build of shirudo to expect, which
 the service does not.
@@ -1870,25 +1872,28 @@ The key lies in the bundle, which the guests read; it protects nothing
 but the suite's own nodes.
 
 The service's policy takes the ``tpm`` provider, with the CA of the
-node's vTPM as its issuer bundle and the name the vTPM's builder
-recorded for the endorsement key as its inventory, so the names come
-from the builder and never from the node. The test:
+node's vTPM as its issuer bundle. The test claims the node for ``acme``
+with a row in ``shirudo.tenant_machines``, as the tree service writes
+one, under the name the vTPM's builder recorded for the endorsement
+key, so the names come from the builder and never from the node. The
+test:
 
 #. activates ``config-enroll`` on the node, whose ``status`` then reads
    ``not enrolled``;
 #. starts ``shirudo-enroll.service`` with the service down: the start
    returns, the unit restarts itself and the journal names
    ``enroll_unreachable``;
-#. runs ``attest enroll`` against a policy whose inventory names
-   another key, and against one whose issuer bundle is another
-   authority's: both end as ``enroll_refused`` with the service's
-   reason ``policy``, and neither issues a challenge;
-#. starts the unit against the node's own policy: the unit ends
+#. runs ``attest enroll`` before any tenant claims the key, with the
+   key claimed by a tenant whose token the node lacks, and against a
+   policy whose issuer bundle is another authority's: each ends as
+   ``enroll_refused`` with the service's reason ``policy``, and none
+   issues a challenge;
+#. starts the unit once ``acme`` claims the key: the unit ends
    ``active (exited)``, ``/var/lib/shirudo/enrolled`` holds the key, the
-   node ID of the inventory and the service's URL, and ``status`` and
+   node ID of the claim and the service's URL, and ``status`` and
    ``status --json`` report them;
 #. checks the backend: ``enrolled`` in ``shirudo.nodes`` under the
-   inventory's node ID, the binding in ``shirudo.enrollments`` and one
+   claim's node ID, the binding in ``shirudo.enrollments`` and one
    enrolled row in ``shirudo.enrollment_records``;
 #. takes the answer, the nonce and the credential from that row and
    verifies them again on the host with ``attest verify``, which

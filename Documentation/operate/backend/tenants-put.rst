@@ -80,8 +80,8 @@ The job refuses the whole file, with status 1 and a message, when:
 - ``tenants`` names no tenant or more than 1024;
 - a tenant's name is not a lowercase letter or digit and up to 62 of
   ``a-z``, ``0-9``, ``.``, ``_`` and ``-``;
-- a tenant is not an object, has a key other than ``tokens``,
-  ``aws_accounts`` and ``eks``, or has ``tokens`` that are not a list;
+- a tenant is not an object, has a key other than ``tokens`` and
+  ``aws_accounts``, or has ``tokens`` that are not a list;
 - a digest is not 64 lowercase hex digits, or two tenants name it;
 - a digest was loaded under another tenant, or is another tenant's
   operator token;

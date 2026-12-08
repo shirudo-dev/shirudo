@@ -705,7 +705,7 @@ paths:
                 group: prod
                 enrollment:
                   node_id: rack3-node07
-                  source: inventory:dc1
+                  source: machines:acme
         "400":
           $ref: "#/components/responses/Malformed"
         "401":

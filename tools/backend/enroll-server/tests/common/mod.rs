@@ -526,9 +526,6 @@ pub struct Options {
     /// Whether the policy names a token for its tenants. Without one a
     /// node enrolls only with a token of shirudo.tenant_tokens.
     pub policy_tokens: bool,
-    /// Whether a machine the inventory lacks enrolls into the tenant
-    /// that claims it.
-    pub claims: bool,
     pub expect: Value,
     pub command_timeout: Duration,
     pub timeouts: server::Timeouts,
@@ -544,7 +541,6 @@ impl Default for Options {
             tpm: true,
             image_ids: json!([IMAGE]),
             policy_tokens: true,
-            claims: false,
             expect: Value::Null,
             command_timeout: Duration::from_secs(20),
             timeouts: server::Timeouts::default(),
@@ -795,10 +791,7 @@ impl Harness {
                 "require_tags": {"shirudo:group": "prod-eu"}, "node_id": "instance-id"});
         }
         if options.tpm {
-            policy["tpm"] = json!({
-                "source": "inventory:dc1", "ek_ca": bundle, "claims": options.claims,
-                "inventory": {node.ek_name.clone(): "rack3-node07",
-                              Node::new(9).ek_name: "rack9-node01"}});
+            policy["tpm"] = json!({"ek_ca": bundle});
         }
         let mut acme = json!({});
         let mut other = json!({"tokens": []});
@@ -810,10 +803,6 @@ impl Harness {
             acme["aws_accounts"] = json!([ACCOUNT]);
             other["aws_accounts"] = json!([OTHER_ACCOUNT]);
         }
-        if options.tpm {
-            acme["eks"] = json!([node.ek_name]);
-            other["eks"] = json!([Node::new(9).ek_name]);
-        }
         policy["tenants"] = json!({TENANT: acme, "other": other});
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
 
@@ -822,6 +811,9 @@ impl Harness {
         ec2.put_ek(INSTANCE, Ok(node.aws_ek()));
 
         let clickhouse = Arc::new(FakeClickHouse::default());
+        // Each tenant claimed a machine through the tree service.
+        clickhouse.claim(&node.ek_name, TENANT, "rack3-node07");
+        clickhouse.claim(&Node::new(9).ek_name, "other", "rack9-node01");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         tokio::spawn(serve_clickhouse(clickhouse.clone(), listener));

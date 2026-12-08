@@ -49,7 +49,7 @@ policy()
 {
 	cat >"$1" <<POLICY
 {"challenge_ttl_s": 600,
- "tpm": {"source": "inventory:dc1", "ek_ca": "/etc/enroll/ek-ca.pem", "inventory": {}},
+ "tpm": {"ek_ca": "/etc/enroll/ek-ca.pem"},
  "tenants": $2}
 POLICY
 }
@@ -61,7 +61,7 @@ refused()
 	run "$1" "$job" "$work/bad.json"
 }
 
-policy "$work/first.json" "{\"acme\": {\"tokens\": [\"$a\"], \"eks\": []},
+policy "$work/first.json" "{\"acme\": {\"tokens\": [\"$a\"]},
  \"umbrella\": {\"tokens\": [\"$b\"], \"aws_accounts\": []}}"
 run 'first put' "$job" "$work/first.json"
 run 'again' "$job" - <"$work/first.json"
@@ -110,7 +110,7 @@ refused 'not a digest' '{"tenants": {"acme": {"tokens": ["s3cret-token-of-acme-0
 refused 'twice' "{\"tenants\": {\"acme\": {\"tokens\": [\"$d\"]}, \"other\": {\"tokens\": [\"$d\"]}}}"
 (cd "$work" && run 'no file' "$job" none.json)
 
-policy "$work/notoken.json" "{\"acme\": {\"tokens\": [], \"eks\": []},
+policy "$work/notoken.json" "{\"acme\": {\"tokens\": []},
  \"umbrella\": {\"tokens\": [\"$b\"]}, \"initech\": {\"aws_accounts\": []}}"
 run 'tenants without a token' "$job" "$work/notoken.json"
 run 'no argument' "$job"

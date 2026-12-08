@@ -1920,11 +1920,11 @@ R10 Endorsement key trust
    TPMs usually have no certificate: an operator then needs the name
    from whoever made the TPM. With ``attest enroll`` an enrollment
    service supplies it, from the EC2 API for a NitroTPM, or checks the
-   certificate and an inventory (R26). Which issuers, which inventory
-   and which service to trust is the operator's decision. Independent
-   of that choice, a chain is refused if it has a key with less than
-   112 bits of security, such as an RSA key shorter than 2048 bits, or
-   a SHA-1 or MD5 signature on a certificate below the trusted issuer.
+   certificate and the claim of a tenant (R26). Which issuers and which
+   service to trust is the operator's decision. Independent of that
+   choice, a chain is refused if it has a key with less than 112 bits
+   of security, such as an RSA key shorter than 2048 bits, or a SHA-1
+   or MD5 signature on a certificate below the trusted issuer.
 
 R11 The anchor shares PCR 9
    PCR 9 also carries the initrd measurements and systemd's NvPCR
@@ -2223,42 +2223,46 @@ R26 An enrollment service is trusted with enrollment
    credential challenge that only the TPM behind that key answers,
    which costs the service a command run, within its limits, and
    enrolls nothing. On the ``tpm`` provider the certificate shows that
-   the key is in a genuine TPM and the policy's inventory that the
-   machine is the operator's, so a wrong inventory entry enrolls a
-   wrong machine. On the ``aws`` provider the EC2 API vouches for the
+   the key is in a genuine TPM and a row of ``shirudo.tenant_machines``
+   that a tenant claims the machine, so a wrong claim enrolls a wrong
+   machine once that machine carries the tenant's token. On the ``aws``
+   provider the EC2 API vouches for the
    key, and whoever can launch an instance in the account under an
    allowed AMI with the required tags can enroll it.
 
    A node names its tenant with the tenant's token, which every target
    of the tenant holds in its config image, so whoever reads one image
    holds it. The token only chooses: the service enrolls a key into a
-   tenant only when the instance's account or the endorsement key is
-   one the policy gives that tenant, so a token that leaks enrolls no
-   machine of another tenant's. A key stays in the tenant it enrolled
-   into; the service refuses it in another as ``rebound``. The service
-   takes a token whose digest its policy names, and one
-   ``shirudo.tenant_tokens`` holds as an operator's and not removed, for
-   a tenant the policy names. Whoever writes that table admits a token
-   for a tenant without touching the policy file, and ends one by
-   removing its row, which the service reads at every request. The
-   tree service writes it for whoever holds an operator token of the
-   tenant (R28), so the holder of such a token, and not only whoever
-   edits the policy file and the table, admits a tenant token. The
-   accounts and endorsement keys of a tenant still come from the policy
-   alone, so a row in the table enrolls no machine the policy does not
-   give the tenant, unless the policy sets ``tpm.claims``. Then a key
-   the inventory lacks enrolls into the tenant that claims it in
-   ``shirudo.tenant_machines``, for a token of that tenant, and the
-   inventory no longer says the machine is the operator's: any TPM
+   tenant only when the instance's account is one the policy gives that
+   tenant, or the tenant claims the endorsement key, so a token that
+   leaks enrolls no machine of another tenant's. A key stays in the
+   tenant it enrolled into; the service refuses it in another as
+   ``rebound``. The service takes a token whose digest its policy names,
+   and one ``shirudo.tenant_tokens`` holds as an operator's and not
+   removed. Whoever writes that table admits a token for a tenant
+   without touching the policy file, and ends one by removing its row,
+   which the service reads at every request. The tree service writes it
+   for whoever holds an operator token of the tenant (R28), so the
+   holder of such a token, and not only whoever edits the policy file
+   and the table, admits a tenant token. The accounts of a tenant still
+   come from the policy alone, so on ``aws`` a row in the table enrolls
+   no instance the policy does not give the tenant.
+
+   On ``tpm`` no file says which machines are the operator's. Any TPM
    whose certificate chains to ``tpm.ek_ca`` enrolls into any tenant
    whose operator claimed its key and whose token its image carries.
-   With tenants made at a login that is anyone's machine into their
-   own tenant, which is the point, and never into another's: a claim
-   alone enrolls nothing without the tenant's token on the machine, and
-   the token alone nothing without the claim. Whoever writes the table
-   admits a machine as whoever edits the inventory does. A tenant that
-   claims a key it does not have keeps the tenant that has the machine
-   from enrolling it until the row is removed (R28).
+   With tenants made at a login that is anyone's machine into their own
+   tenant, and never into another's: a claim alone enrolls nothing
+   without the tenant's token on the machine, and the token alone
+   nothing without the claim. Whoever writes
+   ``shirudo.tenant_machines`` admits a machine, and the tree service
+   writes it for whoever holds an operator token of the tenant. A key
+   has one claim, the first: a tenant that claims a key it does not
+   have enrolls nothing with it, and keeps the tenant that has the
+   machine from claiming and so from enrolling it until the row is
+   removed (R28). The name of an endorsement key is no secret, and the
+   service that refuses the second claim tells its caller that the key
+   is claimed.
 
    The service keeps no record of the challenges it issued. An answer
    can be sent again until its session token expires and is then

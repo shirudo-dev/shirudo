@@ -6,8 +6,7 @@
 
 #![no_main]
 
-use enroll_server::policy::{NODE_ID_MAX, Policy, SOURCE_MAX};
-use enroll_server::tpm;
+use enroll_server::policy::{Policy, SOURCE_MAX};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -21,13 +20,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!aws.accounts.is_empty() && !aws.regions.is_empty());
     }
     if let Some(tpm) = &policy.tpm {
-        assert!(tpm.source.len() <= SOURCE_MAX);
         assert!(tpm.ek_ca.starts_with('/'));
-        for (name, node_id) in &tpm.inventory {
-            assert!(tpm::is_name(name));
-            assert!(!node_id.is_empty() && node_id.len() <= NODE_ID_MAX);
-            assert_eq!(tpm.node_of(name), Some(node_id.as_str()));
-        }
     }
     if let Some(expect) = &policy.expect {
         // Every pin is an option and a value shirudo takes.

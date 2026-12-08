@@ -671,9 +671,9 @@ shirudo.tenant_machines
      tenant holds.
    - A claim says which tenant a machine is for. It proves nothing
      about the machine: anyone who knows a key's name can claim it.
-   - The enrollment service whose policy sets ``tpm.claims`` enrolls a
-     machine its inventory lacks into the tenant of the row, with the
-     row's node ID and the source ``machines:<tenant>``.
+   - The enrollment service's ``tpm`` provider enrolls a machine into
+     the tenant of its row, with the row's node ID and the source
+     ``machines:<tenant>``, and no machine without a row.
 
    :ek_name: The name of the endorsement key, ``000b`` and 64 lowercase hex digits.
    :tenant: The tenant that claims the machine.

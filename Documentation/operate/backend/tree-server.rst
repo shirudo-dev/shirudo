@@ -381,7 +381,7 @@ for a key that enrolled into your tenant before any group has it, with
 .. code-block:: console
 
    $ shirudo backend node get <ak-name> --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
-   {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod","enrollment":{"node_id":"rack3-node07","source":"inventory:dc1"}}
+   {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod","enrollment":{"node_id":"rack3-node07","source":"machines:acme"}}
 
 Check what the node is told, as the node asks it, with the token of its
 tenant:
@@ -553,9 +553,10 @@ tenant of your token, with you as ``put_by``, and logs the change in
   claim it.
 - The service checks nothing about the machine. Take a key's name from
   your records of the machine, never from a request the machine sent.
-- An enrollment service whose policy sets ``tpm.claims`` enrolls the
-  machine into your tenant under that node ID, once its image carries a
-  tenant token of yours (:doc:`enroll-server`).
+- The enrollment service's ``tpm`` provider enrolls the machine into
+  your tenant under that node ID, once its image carries a tenant token
+  of yours, and enrolls no machine nobody claimed
+  (:doc:`enroll-server`).
 - A tenant claims at most ``limits.tenant_machines`` machines.
 
 Move a group to another tree

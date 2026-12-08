@@ -284,19 +284,58 @@ services()
 		"$ISSUER"
 }
 
+# `shirudo backend` as the stack itself, in a session of its own: the
+# user's is theirs.
+stack_backend()
+{
+	SHIRUDO_BACKEND_SESSION="$PRIVATE/session.json" \
+	SHIRUDO_BACKEND="${SHIRUDO_BACKEND:-$REPO/tools/shirudo-backend/shirudo-backend}" \
+		"${SHIRUDO:-$REPO/shirudo}" backend "$@"
+}
+
+# Log in to the tree service as an operator of acme.
+stack_login()
+{
+	stack_backend login --key "$ISSUER_KEY" --issuer "$ISSUER" \
+		--tenant acme --operator stack \
+		--tree "https://$TREE_SERVICE" --ca "$W/ca.pem" >/dev/null
+}
+
+# acme claims the machines of the enroll.json files given, as its
+# operator would with `shirudo backend machine put`, under the node ID
+# the builder of each vTPM recorded. Without the tree service, or with
+# Dex, which the stack cannot log in to, nothing claims them and the
+# VMs do not enroll themselves.
+stack_claims()
+{
+	if ! service_runs tree-server || with_dex; then
+		echo 'no tree service that takes the stack as an operator of acme: the VMs are not claimed and do not enroll themselves' >&2
+		return 0
+	fi
+	stack_login
+	python3 -c '
+import json, sys
+for path in sys.argv[1:]:
+    for node in json.load(open(path))["nodes"]:
+        print(node["ek_name"], node["node_id"])' "$@" |
+	while read -r ek_name node_id; do
+		stack_backend machine put "$ek_name" --node-id "$node_id" \
+			>/dev/null || exit 1
+	done
+}
+
 # The enrollment service of tools/backend/enroll-server, with the tpm
 # provider, for the test VMs of the checkout: a VM whose config names
 # it enrolls its attestation key itself, by credential activation, as
-# make vm-enroll enrolls it from the builder's records. Its policy
-# names machines, so it is written from what the builder of each VM's
-# vTPM recorded, the endorsement key in enroll.json and the authority
-# of its certificate in ek-ca.pem, and the service, which reads its
-# policy once, starts again when a VM is added. Only a VM that make vm
-# booted for the stack, which leaves stack-enroll in its directory, is
-# in the policy, not the nodes of an end-to-end run. A tenant names at
-# least one key, so without a VM no service runs. The token a VM sends
-# is the one the tree service made, which the service finds in
-# shirudo.tenant_tokens.
+# make vm-enroll enrolls it from the builder's records. The service
+# enrolls a machine its tenant claims, so acme claims each VM from what
+# the builder of its vTPM recorded, the endorsement key in enroll.json,
+# and the policy names only the authorities of the vTPMs' certificates,
+# from each ek-ca.pem. Only a VM that make vm booted for the stack,
+# which leaves stack-enroll in its directory, is claimed, not the nodes
+# of an end-to-end run. Without a VM there is no authority to name and
+# no service runs. The token a VM sends is the one the tree service
+# made, which the service finds in shirudo.tenant_tokens.
 enroll_service()
 {
 	[ -x "$CRATE/target/release/enroll-server" ] && [ -d "$SERVICES" ] ||
@@ -315,19 +354,14 @@ enroll_service()
 		service_stop enroll-server
 		return 0
 	fi
+	stack_claims "$@"
 	# Every guest reaches the host from one address, so the limit for
 	# one address is out of the way.
-	python3 - "$SERVICES/ek-ca.pem" "$@" >"$SERVICES/enroll-server.json.tmp" <<-'EOF'
-	import json, sys
-	nodes = [n for f in sys.argv[2:] for n in json.load(open(f))["nodes"]]
-	print(json.dumps({
-	    "expect": {"allow_runtime_events": True, "require_initrd": True},
-	    "limits": {"per_ip_burst": 100, "per_ip_per_minute": 600,
-	               "commands": 4},
-	    "tpm": {"source": "inventory:test-vm", "ek_ca": sys.argv[1],
-	            "inventory": {n["ek_name"]: n["node_id"] for n in nodes}},
-	    "tenants": {"acme": {"eks": sorted(n["ek_name"] for n in nodes)}}},
-	    indent=1, sort_keys=True))
+	cat >"$SERVICES/enroll-server.json.tmp" <<-EOF
+	{"expect": {"allow_runtime_events": true, "require_initrd": true},
+	 "limits": {"per_ip_burst": 100, "per_ip_per_minute": 600, "commands": 4},
+	 "tpm": {"ek_ca": "$SERVICES/ek-ca.pem"},
+	 "tenants": {}}
 	EOF
 	if service_runs enroll-server &&
 	   cmp -s "$SERVICES/enroll-server.json.tmp" "$SERVICES/enroll-server.json" &&
@@ -341,17 +375,8 @@ enroll_service()
 	SHIRUDO=${SHIRUDO:-$REPO/shirudo}
 	export SHIRUDO
 	service_start enroll-server "$ENROLL_SERVICE" --listen="$ENROLL_SERVICE"
-	printf 'Enrollment service: https://%s, VMs it knows: %s\n' \
+	printf 'Enrollment service: https://%s, VMs acme claims: %s\n' \
 		"$ENROLL_SERVICE" "$#"
-}
-
-# `shirudo backend` as the stack itself, in a session of its own: the
-# user's is theirs.
-stack_backend()
-{
-	SHIRUDO_BACKEND_SESSION="$PRIVATE/session.json" \
-	SHIRUDO_BACKEND="${SHIRUDO_BACKEND:-$REPO/tools/shirudo-backend/shirudo-backend}" \
-		"${SHIRUDO:-$REPO/shirudo}" backend "$@"
 }
 
 # The config image of the stack's VMs, built once for a stack: the
@@ -379,9 +404,7 @@ stack_config()
 	   [ "$keys/cert.der" -nt "$STACK_CONFIG.p7s" ]; then
 		rm -rf -- "$TENANT_TOKEN" "$PRIVATE/config"
 		install -d -m 0700 "$PRIVATE/config"
-		stack_backend login --key "$ISSUER_KEY" --issuer "$ISSUER" \
-			--tenant acme --operator stack \
-			--tree "https://$TREE_SERVICE" --ca "$W/ca.pem" >/dev/null
+		stack_login
 		printf '$ shirudo backend tenant token --output %s\n' "$TENANT_TOKEN"
 		stack_backend tenant token --output "$TENANT_TOKEN"
 		root=$PRIVATE/config/root

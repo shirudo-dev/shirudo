@@ -30,7 +30,7 @@ PROG = "tenants-put"
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TENANTS_MAX = 1024
 # What a tenant of the policy holds; the job reads tokens alone.
-TENANT_KEYS = {"tokens", "aws_accounts", "eks"}
+TENANT_KEYS = {"tokens", "aws_accounts"}
 # The source of a row the job wrote, and of every row it writes.
 POLICY = "policy"
 
@@ -40,8 +40,8 @@ def digests_of(name, tenant):
         raise Refused("tenants.%s is not an object" % name)
     extra = set(tenant) - TENANT_KEYS
     if extra:
-        raise Refused('tenants.%s has the key "%s", which is not tokens,'
-                      ' aws_accounts or eks'
+        raise Refused('tenants.%s has the key "%s", which is not tokens'
+                      ' or aws_accounts'
                       % (name, printable(sorted(extra)[0])))
     # A tenant may name no token: its tokens are then all operators'.
     tokens = tenant.get("tokens", [])
