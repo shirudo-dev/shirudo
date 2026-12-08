@@ -44,7 +44,11 @@ must be JWTs the services accept:
 - ``tenant`` is the tenant the operator works in. No standard claim
   carries it: add it with a claim mapper from a group or an attribute of
   the user. Whoever the provider gives a tenant's name can change that
-  tenant's records.
+  tenant's records. A provider that cannot add a claim, Dex for one,
+  leaves it out: set ``tokens.tenant_from`` to ``members`` in each
+  service's policy, and the services take an account's tenants from
+  ``shirudo.tenant_members`` (:doc:`tree-server`, "Make a tenant at
+  the first login").
 - ``iat`` and ``exp`` are there, and ``exp`` is at most the services'
   ``tokens.max_lifetime_s`` after ``iat``. A token is at most 4096
   bytes.

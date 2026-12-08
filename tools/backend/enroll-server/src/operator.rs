@@ -2,18 +2,26 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the tree service, the upatch service and the SBOM service share
-//! of an operator's call: its verbs, the check of its token, the call that says who a
-//! token speaks for, and the replies that say no more than a status.
+//! of an operator's call: its verbs, the check of its token and of the
+//! tenant it acts in, the call that says who a token speaks for, and
+//! the replies that say no more than a status.
 
 use std::net::IpAddr;
+use std::time::{Duration, Instant};
 
 use hyper::Method;
 use hyper::http::request::Parts;
-use serde::Serialize;
-use tracing::info;
+use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
 
+use crate::cache::Cache;
+use crate::clickhouse::{ChError, ClickHouse, not_ours, parse_rows};
 use crate::server::{Reply, Route};
-use crate::tree::jwt::{self, Caller, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, Chosen, Keys, Refusal, Verifier};
+use crate::tree::names;
+use crate::tree::policy::{TenantFrom, Tokens};
+use crate::tree::proto::MEMBERSHIPS_MAX;
+use crate::tree::store::LIST_MEMBERSHIPS;
 
 pub const SESSION_SCHEMA: &str = "shirudo.session/1";
 
@@ -37,22 +45,142 @@ pub fn not_found() -> Reply {
     Reply::plain(404, "not found")
 }
 
-/// Who a call speaks for, from the token of its Authorization header
-/// at `now`, or the reply to a call without a token the service takes.
-pub fn authenticate(
-    verifier: &Verifier,
-    now: u64,
-    peer: IpAddr,
-    token: &Result<String, Refusal>,
-) -> Result<Caller, Reply> {
-    let token = token.as_deref().map_err(|why| *why);
-    token
-        .and_then(|token| verifier.verify(token, now))
-        .map_err(|why| {
+/// How long a service takes an account's tenants from what it read
+/// last. A membership that ends is gone from a service by then.
+const MEMBERS_TTL: Duration = Duration::from_secs(30);
+const MEMBERS_MAX: usize = 65536;
+
+/// The reply to a caller whose token is good and who has no leave to
+/// act in a tenant. The line says what to do about it.
+fn forbidden(peer: IpAddr, operator: &str, why: &'static str) -> Reply {
+    info!(%peer, operator, why, "operator call refused");
+    Reply::plain(403, why)
+}
+
+/// The tenants of each account, as shirudo.tenant_members has them.
+struct Members {
+    clickhouse: ClickHouse,
+    read: Cache<Vec<String>>,
+}
+
+impl Members {
+    async fn of(&self, sub: &str) -> Result<Vec<String>, ChError> {
+        let now = Instant::now();
+        if let Some(tenants) = self.read.get(sub, now) {
+            return Ok(tenants);
+        }
+        let limit = (MEMBERSHIPS_MAX + 1).to_string();
+        let params = [("name", sub), ("limit", limit.as_str())];
+        let text = self
+            .clickhouse
+            .post(LIST_MEMBERSHIPS, &params, Vec::new())
+            .await?;
+        let tenants = parse_rows::<MemberOf>("tenant_members", &text)?
+            .into_iter()
+            .map(|row| row.tenant)
+            .collect::<Vec<_>>();
+        if tenants.iter().any(|tenant| !names::is_name(tenant)) {
+            return Err(not_ours("tenant_members"));
+        }
+        // An account without a tenant may get one at any moment, at
+        // its login.
+        if !tenants.is_empty() {
+            self.read.insert(sub, tenants.clone(), now);
+        }
+        Ok(tenants)
+    }
+}
+
+#[derive(Deserialize)]
+struct MemberOf {
+    tenant: String,
+}
+
+/// Decides who a call speaks for: the token, and the tenant the caller
+/// acts in, which the token names or the service's own table gives.
+pub struct Gate {
+    verifier: Verifier,
+    members: Option<Members>,
+}
+
+impl Gate {
+    pub fn new(tokens: &Tokens, keys: Keys, clickhouse: &ClickHouse) -> Gate {
+        let members = (tokens.tenant_from == TenantFrom::Members).then(|| Members {
+            clickhouse: clickhouse.clone(),
+            read: Cache::new(Some(MEMBERS_TTL), MEMBERS_MAX),
+        });
+        Gate {
+            verifier: Verifier::new(tokens, keys),
+            members,
+        }
+    }
+
+    pub fn verifier(&self) -> &Verifier {
+        &self.verifier
+    }
+
+    /// Who a call speaks for, from the token of its Authorization
+    /// header at `now` and the tenant it names, or the reply to a call
+    /// the service does not take.
+    pub async fn authenticate(
+        &self,
+        now: u64,
+        peer: IpAddr,
+        token: &Result<String, Refusal>,
+        chosen: &Chosen,
+    ) -> Result<Caller, Reply> {
+        let refuse = |why: &str| {
             // Never the token.
-            info!(%peer, why = why.as_str(), "operator call refused");
+            info!(%peer, why, "operator call refused");
             Reply::unauthorized()
+        };
+        let token = token.as_deref().map_err(|why| refuse(why.as_str()))?;
+        if *chosen == Chosen::Malformed {
+            info!(%peer, why = "Shirudo-Tenant is not one tenant name", "operator call refused");
+            return Err(malformed());
+        }
+        let Some(members) = &self.members else {
+            let caller = self
+                .verifier
+                .verify(token, now)
+                .map_err(|why| refuse(why.as_str()))?;
+            return match chosen {
+                Chosen::Tenant(tenant) if *tenant != caller.tenant => Err(forbidden(
+                    peer,
+                    &caller.operator,
+                    "not a member of the tenant",
+                )),
+                _ => Ok(caller),
+            };
+        };
+        let who = self
+            .verifier
+            .identify(token, now)
+            .map_err(|why| refuse(why.as_str()))?;
+        if who.tenant.is_some() {
+            return Err(refuse(
+                "a tenant claim, where the policy takes the tenant from tenant_members",
+            ));
+        }
+        let tenants = members.of(&who.sub).await.map_err(|e| {
+            warn!(operator = who.operator, error = %e, "ClickHouse failed");
+            unavailable()
+        })?;
+        let tenant = match (chosen, tenants.as_slice()) {
+            (_, []) => return Err(forbidden(peer, &who.operator, "no tenant: log in first")),
+            (Chosen::Tenant(tenant), _) if tenants.contains(tenant) => tenant.clone(),
+            (Chosen::Tenant(_), _) => {
+                return Err(forbidden(peer, &who.operator, "not a member of the tenant"));
+            }
+            (_, [only]) => only.clone(),
+            _ => return Err(forbidden(peer, &who.operator, "several tenants: name one")),
+        };
+        Ok(Caller {
+            tenant,
+            operator: who.operator,
+            expires: who.expires,
         })
+    }
 }
 
 /// Refuses a call whose name, query string or body is not what the
@@ -80,6 +208,7 @@ pub enum OperatorCall<T> {
 pub struct SessionCall {
     query: bool,
     token: Result<String, Refusal>,
+    tenant: Chosen,
 }
 
 /// Who a token speaks for at this service, and until when.
@@ -108,6 +237,7 @@ pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorC
     let call = SessionCall {
         query: head.uri.query().is_some(),
         token: jwt::bearer(&head.headers).map(str::to_string),
+        tenant: jwt::chosen_tenant(&head.headers),
     };
     Route::Call(OperatorCall::Session(call), 0)
 }
@@ -115,8 +245,11 @@ pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorC
 /// Answers `GET /v1/session`: the token first, as for every call, then
 /// what it says. The answer is about the token alone, so no store is
 /// asked and a tenant the service has no records of gets one too.
-pub fn session(verifier: &Verifier, now: u64, peer: IpAddr, call: &SessionCall) -> Reply {
-    let caller = match authenticate(verifier, now, peer, &call.token) {
+pub async fn session(gate: &Gate, now: u64, peer: IpAddr, call: &SessionCall) -> Reply {
+    let caller = match gate
+        .authenticate(now, peer, &call.token, &call.tenant)
+        .await
+    {
         Ok(caller) => caller,
         Err(reply) => return reply,
     };
@@ -127,7 +260,7 @@ pub fn session(verifier: &Verifier, now: u64, peer: IpAddr, call: &SessionCall) 
         schema: SESSION_SCHEMA,
         tenant: &caller.tenant,
         operator: &caller.operator,
-        audience: verifier.audience(),
+        audience: gate.verifier().audience(),
         expires: caller.expires,
     };
     Reply::document(200, &doc)

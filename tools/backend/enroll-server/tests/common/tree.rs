@@ -435,6 +435,8 @@ pub struct TreeOptions {
     pub timeouts: server::Timeouts,
     /// The tenants the service makes at most, where it makes any.
     pub provision: Option<u32>,
+    /// Take a caller's tenant from shirudo.tenant_members.
+    pub members: bool,
 }
 
 impl Default for TreeOptions {
@@ -445,6 +447,7 @@ impl Default for TreeOptions {
             list: 256,
             timeouts: server::Timeouts::default(),
             provision: None,
+            members: false,
         }
     }
 }
@@ -510,7 +513,8 @@ impl TreeHarness {
                        "list_entries": options.list},
             "assignment_ttl_s": options.ttl,
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
-                       "max_lifetime_s": 3600, "leeway_s": 60},
+                       "max_lifetime_s": 3600, "leeway_s": 60,
+                       "tenant_from": if options.members { "members" } else { "claim" }},
         });
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
 
@@ -668,6 +672,28 @@ impl TreeHarness {
         body: impl Into<Vec<u8>>,
     ) -> Replied {
         self.operators.call(token, method, path, body).await
+    }
+
+    /// An operator's call under a token, naming the tenant it acts in
+    /// where `tenant` is given. Returns the status and the reply as
+    /// JSON, or as a string when it is text.
+    pub async fn call_in(
+        &self,
+        token: &str,
+        tenant: Option<&str>,
+        method: &str,
+        path: &str,
+        body: impl Into<Vec<u8>>,
+    ) -> (u16, Value) {
+        let bearer = format!("Bearer {token}");
+        let mut headers = vec![("Authorization", bearer.as_str())];
+        if let Some(tenant) = tenant {
+            headers.push(("Shirudo-Tenant", tenant));
+        }
+        self.operators
+            .request(method, path, &headers, body)
+            .await
+            .json_or_text()
     }
 
     /// An operator's call under a good token of a tenant. Returns the

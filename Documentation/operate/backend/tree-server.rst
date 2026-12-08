@@ -155,6 +155,11 @@ given twice.
    * - ``tokens.leeway_s``
      - How far the issuer's clock and the service's may differ, 0 to
        300 seconds. Default 60.
+   * - ``tokens.tenant_from``
+     - Where a caller's tenant comes from. ``claim``, the default, is
+       the token's ``tenant``: the issuer decides. ``members`` is the
+       rows of ``shirudo.tenant_members`` for the token's ``sub``, for
+       an identity provider whose tokens name an account and no tenant.
    * - ``tokens.operator_claim``
      - The claim that holds the operator's name, which the service
        records with every change. Default ``sub``. Name another, such
@@ -221,9 +226,24 @@ GitHub's account 583231, a row in ``shirudo.tenant_members`` as its
 Anyone the provider signs a token for gets a tenant: who may sign up is
 the provider's to decide, by who can log in to it, and
 ``provision.max_tenants`` bounds how many tenants the service makes. A
-tenant made this way has no tree, group or node. Its owner's token
-names no tenant, and the calls that read and change a tenant's records
-take a token that does.
+tenant made this way has no tree, group or node.
+
+The owner's token names no tenant. Set ``tokens.tenant_from`` to
+``members`` in the policy of each service, and a call then acts in the
+tenant ``shirudo.tenant_members`` gives the token's ``sub``:
+
+- An account with one tenant acts in it.
+- An account with several names one in the header ``Shirudo-Tenant``,
+  which ``shirudo backend`` sends. The header chooses among the
+  account's tenants and gives it no other: a tenant the account is no
+  member of is status 403.
+- An account with none is status 403 until it has logged in.
+
+A service reads an account's tenants from ClickHouse and reuses the
+answer for 30 seconds, so a membership you end with a ``removed`` row
+is gone from each service within that time. With ``members``, a token
+that carries a ``tenant`` claim is refused: the issuer of such tokens is
+not one whose claims decide a tenant.
 
 Both signatures are classical, not ML-DSA. A stolen token works until
 it expires, at most ``tokens.max_lifetime_s`` after it was issued, and
@@ -319,7 +339,10 @@ Least privilege
   ``shirudo.deploy_groups``, ``shirudo.node_groups``,
   ``shirudo.tenant_tokens`` and ``shirudo.expected_builds``, ``INSERT``
   on ``shirudo.tree_changes`` and ``SELECT`` on
-  ``shirudo.enrollments``.
+  ``shirudo.enrollments``. With ``tokens.tenant_from`` ``members``,
+  ``SELECT`` on ``shirudo.tenant_members`` as well, and with
+  ``provision.enabled``, ``SELECT`` and ``INSERT`` on ``shirudo.users``,
+  ``shirudo.tenants`` and ``shirudo.tenant_members``.
   :src:`tools/backend/sql/60-access.sql` creates no user for a
   service: create this one with these grants and no other.
 - Network: nodes reach ``--listen`` and nothing else of the service.
@@ -616,6 +639,11 @@ node's query that it answered, and it never logs a token.
        audience`` are a token made for something else. ``no token`` from
        an address that is not an operator's is someone probing the
        listener.
+       ``no tenant: log in first``, ``several tenants: name one`` and
+       ``not a member of the tenant`` come with ``operator`` and are
+       status 403 for a caller whose token is good: the account has no
+       row in ``shirudo.tenant_members``, has several and named none,
+       or named a tenant it has no row for.
    * - ``kept the issuer's keys: the fetch failed``
      - Read ``why``. The service could not fetch ``tokens.keys_url`` and
        checks tokens with the keys it has. Tokens under a key the

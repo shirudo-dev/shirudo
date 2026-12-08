@@ -358,8 +358,10 @@ The service passes over any other header member.
        ``tokens.operator_claim``, that claim holds the name, in the
        same form and given once, and ``sub`` only has to be there.
    * - ``tenant``
-     - The tenant's name. ``POST /v1/login`` takes a token without it,
-       and every other call refuses one.
+     - The tenant's name. ``POST /v1/login`` takes a token without it.
+       Every other call refuses one, unless the policy's
+       ``tokens.tenant_from`` is ``members``: there a token has no
+       ``tenant``, and one that has is refused.
    * - ``federated_claims``
      - Optional, and read by ``POST /v1/login`` alone: an object whose
        ``connector_id`` and ``user_id`` are strings, the account at the
@@ -368,6 +370,32 @@ The service passes over any other header member.
 
 The service compares its clock with ``iat``, ``exp`` and ``nbf`` with
 ``tokens.leeway_s`` seconds to spare. It passes over any other claim.
+
+With ``tokens.tenant_from`` ``members``, the tenant of a call is one
+that ``shirudo.tenant_members`` gives the token's ``sub``. A call names
+it in the header ``Shirudo-Tenant``, which holds one tenant's name, and
+may leave the header out when the account has one tenant. The services
+answer such a call, under a token they take, with status 403 and a line
+of text:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Line
+     - The account
+   * - ``no tenant: log in first``
+     - Has no tenant. ``POST /v1/login`` at the tree service makes one
+       where the service makes tenants.
+   * - ``several tenants: name one``
+     - Has more than one, and the call has no ``Shirudo-Tenant``.
+   * - ``not a member of the tenant``
+     - Is no member of the tenant the header names.
+
+A header that is given twice or holds no tenant's name is status 400.
+With ``tokens.tenant_from`` ``claim``, a call may send the header too,
+and one that names another tenant than the token's is status 403 with
+the last line.
 
 The key file is a JWK set of the issuer's public keys, 1 to 64:
 

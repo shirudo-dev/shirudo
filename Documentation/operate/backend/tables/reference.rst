@@ -707,7 +707,9 @@ shirudo.tenant_members
    :bytes: 1.2e+05
 
    Which account acts in which tenant, and as what. A login answers
-   with an account's rows.
+   with an account's rows, and the tree service, the upatch service
+   and the SBOM service whose policy has ``tokens.tenant_from``
+   ``members`` take the tenant of every call from them.
 
    - Read with FINAL and ``removed = 0``, as trees.
    - The service writes the owner of a tenant it makes and no other

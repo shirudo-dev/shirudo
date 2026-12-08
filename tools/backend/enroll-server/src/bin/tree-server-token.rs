@@ -237,6 +237,7 @@ mod tests {
             max_lifetime_s: 3600,
             leeway_s: 60,
             operator_claim: "sub".into(),
+            tenant_from: Default::default(),
         };
         let verifier = Verifier::new(&tokens, Keys::parse(jwks.as_bytes()).unwrap());
         let token = run(Command::Mint {

@@ -2124,3 +2124,158 @@ async fn a_login_makes_a_tenant_only_where_the_policy_and_the_token_allow() {
     // A token of the provider names no tenant: no other call takes it.
     assert_eq!(call(Some(good), "GET", "/v1/trees").await, 401);
 }
+
+#[tokio::test]
+async fn a_callers_tenant_is_the_one_its_account_has() {
+    let harness = TreeHarness::start_with(TreeOptions {
+        provision: Some(10),
+        members: true,
+        ..TreeOptions::default()
+    })
+    .await;
+    let h = &harness;
+    let alice = h.provider_token("1001", "alice@example.com");
+    let trees = |token: &str, tenant: Option<&'static str>| {
+        let token = token.to_string();
+        async move { h.call_in(&token, tenant, "GET", "/v1/trees", "").await }
+    };
+    let refused = |why: &str| (403, json!(format!("{why}\n")));
+
+    // An account that has not logged in has no tenant to act in.
+    assert_eq!(
+        trees(&alice, None).await,
+        refused("no tenant: log in first")
+    );
+    assert_eq!(
+        trees(&alice, Some("github-1001")).await,
+        refused("no tenant: log in first")
+    );
+    assert_eq!(
+        h.call_in(&alice, None, "POST", "/v1/login", "").await.0,
+        201
+    );
+
+    // With one tenant, a call acts in it, named or not.
+    let body = tree_body("oci://registry.example.com/alice/fleet", "stable");
+    let put = h
+        .call_in(&alice, None, "PUT", "/v1/trees/fleet", body)
+        .await;
+    assert_eq!(put.0, 200, "{put:?}");
+    assert_eq!(trees(&alice, None).await.1["trees"][0]["tree_id"], "fleet");
+    assert_eq!(
+        trees(&alice, Some("github-1001")).await.1["trees"][0]["tree_id"],
+        "fleet"
+    );
+    assert_eq!(
+        h.call_in(&alice, None, "GET", "/v1/session", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.session/1", "tenant": "github-1001",
+                   "operator": "sub-of-1001", "audience": "shirudo-tree",
+                   "expires": START + 600})
+        )
+    );
+    let logged = h.store.log();
+    assert_eq!(logged.last().unwrap().0, "github-1001");
+    assert_eq!(logged.last().unwrap().2, "tree.put");
+
+    // A tenant the account is no member of is refused, whoever has it.
+    let bob = h.provider_token("1002", "bob@example.com");
+    assert_eq!(h.call_in(&bob, None, "POST", "/v1/login", "").await.0, 201);
+    assert_eq!(trees(&bob, None).await.1["trees"], json!([]));
+    for other in ["github-1001", "acme", "nobody"] {
+        assert_eq!(
+            trees(&bob, Some(other)).await,
+            refused("not a member of the tenant"),
+            "{other}"
+        );
+    }
+    assert_eq!(
+        h.call_in(&bob, Some("github-1001"), "DELETE", "/v1/trees/fleet", "")
+            .await,
+        refused("not a member of the tenant")
+    );
+    // A header that is no tenant's name is no call.
+    for bad in ["Acme", "a b", ""] {
+        let reply = h.call_in(&bob, Some(bad), "GET", "/v1/trees", "").await;
+        assert_eq!(reply, (400, json!("malformed request\n")), "{bad:?}");
+    }
+
+    // An account in two tenants names the one it acts in.
+    h.store
+        .members
+        .lock()
+        .unwrap()
+        .insert(("sub-of-1003".into(), "acme".into()), "owner".into());
+    h.store
+        .members
+        .lock()
+        .unwrap()
+        .insert(("sub-of-1003".into(), "umbrella".into()), "owner".into());
+    let carol = h.provider_token("1003", "carol@example.com");
+    assert_eq!(
+        trees(&carol, None).await,
+        refused("several tenants: name one")
+    );
+    assert_eq!(trees(&carol, Some("umbrella")).await.0, 200);
+    assert_eq!(trees(&carol, Some("github-1001")).await.0, 403);
+    assert_eq!(
+        h.call_in(&carol, Some("acme"), "GET", "/v1/session", "")
+            .await
+            .1["tenant"],
+        "acme"
+    );
+
+    // The service reads an account's tenants once for many calls.
+    let asked = h.store.count(store::LIST_MEMBERSHIPS);
+    for _ in 0..5 {
+        assert_eq!(trees(&alice, None).await.0, 200);
+    }
+    assert_eq!(h.store.count(store::LIST_MEMBERSHIPS), asked);
+
+    // A token that names a tenant is not one of this issuer's, and a
+    // token is still checked first.
+    let claimed = h.token("acme", "alice");
+    assert_eq!(trees(&claimed, None).await.0, 401);
+    assert_eq!(trees(&claimed, Some("acme")).await.0, 401);
+    assert_eq!(trees("a.b.c", Some("github-1001")).await.0, 401);
+
+    // ClickHouse down: an account whose tenants are not held is told
+    // to come back.
+    let dave = h.provider_token("1004", "dave@example.com");
+    h.store.down.store(true, Ordering::SeqCst);
+    assert_eq!(trees(&dave, None).await.0, 503);
+}
+
+#[tokio::test]
+async fn a_tenant_in_the_token_is_not_changed_by_the_header() {
+    let h = TreeHarness::start().await;
+    let token = h.token("acme", "alice");
+    assert_eq!(h.call_in(&token, None, "GET", "/v1/trees", "").await.0, 200);
+    assert_eq!(
+        h.call_in(&token, Some("acme"), "GET", "/v1/trees", "")
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        h.call_in(&token, Some("umbrella"), "GET", "/v1/trees", "")
+            .await,
+        (403, json!("not a member of the tenant\n"))
+    );
+    assert_eq!(
+        h.call_in(&token, Some("Acme"), "GET", "/v1/trees", "")
+            .await
+            .0,
+        400
+    );
+    // A token without a tenant is none here, whatever the header says.
+    let bare = h.provider_token("1001", "alice@example.com");
+    assert_eq!(
+        h.call_in(&bare, Some("acme"), "GET", "/v1/trees", "")
+            .await
+            .0,
+        401
+    );
+    assert_eq!(h.store.count(store::LIST_MEMBERSHIPS), 0);
+}

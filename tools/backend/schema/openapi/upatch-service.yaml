@@ -822,6 +822,13 @@ components:
         A call without a token, or with one the service does not take,
         is status 401 with `WWW-Authenticate: Bearer`. The reply does
         not say what was wrong.
+
+        Where the policy's `tokens.tenant_from` is `members`, a token has
+        no `tenant`, and the tenant of a call is one `shirudo.tenant_members`
+        gives the token's `sub`: the one the header `Shirudo-Tenant` names,
+        or the account's only one. Such a call under a good token is
+        status 403 with the line `no tenant: log in first`, `several
+        tenants: name one` or `not a member of the tenant`.
   parameters:
     PublicationId:
       name: tree_id
