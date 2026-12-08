@@ -6,8 +6,10 @@
 //! a TPM whose endorsement key an authority vouches for, and the
 //! service records the binding in ClickHouse. The tree service, under
 //! `tree`, answers a target which upatch tree it follows. Operators
-//! alone talk to the third, the upatch service under `upatch`, which
-//! keeps the catalog of the upatches a tenant has published.
+//! alone talk to the other two: the upatch service under `upatch`,
+//! which keeps the catalog of the upatches a tenant has published, and
+//! the SBOM service under `sbom`, which stores the SBOMs of a tenant's
+//! images and answers what their scans found.
 
 pub mod bindings;
 pub mod cache;
@@ -21,6 +23,7 @@ pub mod operator;
 pub mod options;
 pub mod policy;
 pub mod proto;
+pub mod sbom;
 pub mod server;
 pub mod shirudo;
 pub mod token;
