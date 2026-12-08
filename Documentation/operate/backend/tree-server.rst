@@ -552,6 +552,9 @@ tenant of your token, with you as ``put_by``, and logs the change in
   claim it.
 - The service checks nothing about the machine. Take a key's name from
   your records of the machine, never from a request the machine sent.
+- An enrollment service whose policy sets ``tpm.claims`` enrolls the
+  machine into your tenant under that node ID, once its image carries a
+  tenant token of yours (:doc:`enroll-server`).
 - A tenant claims at most ``limits.tenant_machines`` machines.
 
 Move a group to another tree

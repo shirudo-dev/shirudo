@@ -152,6 +152,10 @@ pub struct Tpm {
     /// Endorsement key name to node ID: the machines that are ours.
     #[serde(deserialize_with = "unique_map")]
     pub inventory: BTreeMap<String, String>,
+    /// Also enroll a machine the inventory lacks into the tenant that
+    /// claims its key in shirudo.tenant_machines.
+    #[serde(default)]
+    pub claims: bool,
 }
 
 /// A tenant: the tokens its nodes present and the nodes it may enroll.
@@ -440,7 +444,9 @@ impl Policy {
     }
 
     fn check_tenants(&self) -> Result<(), String> {
-        if !(1..=TENANTS_MAX).contains(&self.tenants.len()) {
+        // Where tenants claim their machines, the file may name none.
+        let claims = self.tpm.as_ref().is_some_and(|tpm| tpm.claims);
+        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && !claims) {
             return Err(format!("tenants does not name 1 to {TENANTS_MAX} tenants"));
         }
         // Whose each token, account and key is: no two tenants share one.
@@ -837,6 +843,34 @@ mod tests {
         assert_eq!(tpm.node_of(&ours), Some("rack3-node07"));
         assert_eq!(tpm.node_of(&format!("000b{}", "0".repeat(64))), None);
         assert_eq!(tpm.node_of(""), None);
+    }
+
+    #[test]
+    fn a_policy_that_takes_claims_may_name_no_tenant() {
+        assert!(!Policy::parse(DOC.as_bytes()).unwrap().tpm.unwrap().claims);
+        let taking = with(r#""ek_ca": "#, r#""claims": true, "ek_ca": "#);
+        assert!(
+            Policy::parse(taking.as_bytes())
+                .unwrap()
+                .tpm
+                .unwrap()
+                .claims
+        );
+        refused(&with(r#""ek_ca": "#, r#""claims": 1, "ek_ca": "#));
+
+        let none = |claims: bool| {
+            format!(
+                r#"{{"tpm": {{"source": "s", "ek_ca": "/ca.pem", "inventory": {{}}, "claims": {claims}}},
+                   "tenants": {{}}}}"#
+            )
+        };
+        assert!(
+            Policy::parse(none(true).as_bytes())
+                .unwrap()
+                .tenants
+                .is_empty()
+        );
+        assert!(refused(&none(false)).contains("tenants does not name"));
     }
 
     #[test]

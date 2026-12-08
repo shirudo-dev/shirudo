@@ -168,10 +168,13 @@ pub struct Query {
 
 impl Query {
     /// The table an INSERT writes, `token` for the lookup of a token's
-    /// tenant, or `select`.
+    /// tenant, `claim` for that of a machine's, or `select`.
     pub fn kind(&self) -> &'static str {
         if self.query.starts_with("SELECT") && self.query.contains("shirudo.tenant_tokens") {
             "token"
+        } else if self.query.starts_with("SELECT") && self.query.contains("shirudo.tenant_machines")
+        {
+            "claim"
         } else if self.query.starts_with("SELECT") {
             "select"
         } else if self.query.contains("shirudo.enrollment_records") {
@@ -208,6 +211,8 @@ pub struct FakeClickHouse {
     pub bindings: Mutex<HashMap<String, Value>>,
     /// shirudo.tenant_tokens, by digest.
     pub tokens: Mutex<HashMap<String, TokenRow>>,
+    /// shirudo.tenant_machines, by ek_name: the row FINAL reads.
+    pub machines: Mutex<HashMap<String, Value>>,
     /// Answer every query with an error.
     pub down: AtomicBool,
     /// Answer an insert of this kind with an error.
@@ -275,6 +280,17 @@ impl FakeClickHouse {
         self.put_token(token, tenant, "operator", true);
     }
 
+    /// A machine a tenant claims through the tree service.
+    pub fn claim(&self, ek_name: &str, tenant: &str, node_id: &str) {
+        let row = json!({"tenant": tenant, "node_id": node_id});
+        self.machines.lock().unwrap().insert(ek_name.into(), row);
+    }
+
+    /// The same machine once its tenant gave it up.
+    pub fn give_up(&self, ek_name: &str) {
+        self.machines.lock().unwrap().remove(ek_name);
+    }
+
     pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str, tenant: &str) {
         self.bindings.lock().unwrap().insert(
             ak_name.to_string(),
@@ -314,6 +330,14 @@ impl Answers for FakeClickHouse {
                         (200, format!("{}\n", json!({"tenant": row.tenant})))
                     }
                     _ => (200, String::new()),
+                }
+            }
+            "claim" => {
+                assert!(query.query.contains("{ek:String}"), "{}", query.query);
+                assert!(query.query.contains("removed = 0"), "{}", query.query);
+                match self.machines.lock().unwrap().get(&query.params["ek"]) {
+                    Some(row) => (200, format!("{row}\n")),
+                    None => (200, String::new()),
                 }
             }
             "select" => {
@@ -502,6 +526,9 @@ pub struct Options {
     /// Whether the policy names a token for its tenants. Without one a
     /// node enrolls only with a token of shirudo.tenant_tokens.
     pub policy_tokens: bool,
+    /// Whether a machine the inventory lacks enrolls into the tenant
+    /// that claims it.
+    pub claims: bool,
     pub expect: Value,
     pub command_timeout: Duration,
     pub timeouts: server::Timeouts,
@@ -517,6 +544,7 @@ impl Default for Options {
             tpm: true,
             image_ids: json!([IMAGE]),
             policy_tokens: true,
+            claims: false,
             expect: Value::Null,
             command_timeout: Duration::from_secs(20),
             timeouts: server::Timeouts::default(),
@@ -768,7 +796,7 @@ impl Harness {
         }
         if options.tpm {
             policy["tpm"] = json!({
-                "source": "inventory:dc1", "ek_ca": bundle,
+                "source": "inventory:dc1", "ek_ca": bundle, "claims": options.claims,
                 "inventory": {node.ek_name.clone(): "rack3-node07",
                               Node::new(9).ek_name: "rack9-node01"}});
         }

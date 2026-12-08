@@ -480,7 +480,8 @@ ORDER BY (sub, tenant);
 -- each machine's TPM, with the node ID an enrollment of the machine
 -- records. The key alone orders the table, so a key has one row across
 -- all tenants and is claimed by one tenant at a time. The tree service
--- writes it for a tenant's operators. Replaced and deleted as
+-- writes it for a tenant's operators, and the enrollment service reads
+-- it for a key its policy's inventory lacks. Replaced and deleted as
 -- shirudo.trees is; read it with FINAL and removed = 0.
 CREATE TABLE IF NOT EXISTS shirudo.tenant_machines
 (

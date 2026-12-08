@@ -43,7 +43,9 @@ from. A policy configures one or both.
    * - ``tpm``
      - The node sends the key and its certificate, which must chain to
        the issuers in ``tpm.ek_ca``.
-     - The key's name is in the policy's ``inventory``.
+     - The key's name is in the policy's ``inventory``, or, with
+       ``tpm.claims``, a tenant claims it in
+       ``shirudo.tenant_machines``.
 
 Every node also names the tenant it enrolls into, with the tenant's
 token from its config image (``tenant.token_file``,
@@ -70,6 +72,17 @@ machine is yours. The certificate guards against an inventory entry
 recorded from a key that is in no TPM, by an installer on a compromised
 machine for example. A genuine TPM that is not in the inventory is
 refused.
+
+With ``tpm.claims`` a tenant's operator does the inventory's job for
+the tenant's own machines: a key the inventory lacks enrolls into the
+tenant that claims it through the tree service (:doc:`tree-server`,
+"Claim a machine"), and only with a token of that tenant. The tenant
+need not be in this policy, which is how a tenant made at a login
+enrolls its nodes. The service reads the claim at every request and
+remembers none. The certificate must still chain to ``tpm.ek_ca``: you
+decide which TPM makers the backend takes, and each tenant which of
+their machines are its own. Without ``tpm.claims`` the table is not
+read.
 
 Everything a node sends is a claim. The service encrypts the credential
 to the key the provider vouches for and binds it to the name of the
@@ -161,10 +174,15 @@ given twice.
      - Endorsement key name to node ID, for each machine that is yours.
        Take the names from your records of the machines, never from a
        node's request.
+   * - ``tpm.claims``
+     - ``true`` to also enroll a machine the inventory lacks into the
+       tenant that claims its key in ``shirudo.tenant_machines``.
+       Default ``false``. The inventory decides first: a key it names
+       is never read from the table.
    * - ``tenants``
      - The tenants nodes enroll into, 1 to 1024, by name: a lowercase
        letter or digit and up to 62 of ``a-z``, ``0-9``, ``.``, ``_``
-       and ``-``.
+       and ``-``. With ``tpm.claims`` it may be empty.
    * - ``tenants.<name>.tokens``
      - The SHA-256 of each token a node of the tenant may send, 64
        lowercase hex digits. Two while you replace a token. Optional,
@@ -290,7 +308,8 @@ Least privilege
   ``ec2:GetInstanceTpmEkPub``.
 - ClickHouse: ``SELECT`` on ``shirudo.enrollments`` and
   ``shirudo.tenant_tokens``, and ``INSERT`` on ``shirudo.enrollments``,
-  ``shirudo.nodes`` and ``shirudo.enrollment_records``.
+  ``shirudo.nodes`` and ``shirudo.enrollment_records``. With
+  ``tpm.claims``, ``SELECT`` on ``shirudo.tenant_machines`` as well.
 
 What it keeps and what it does not
 ----------------------------------
@@ -338,7 +357,12 @@ an enrollment. It never logs a credential or a session token.
      - What to do
    * - ``refused by policy``
      - Read ``why``: the instance or the endorsement key is not one the
-       policy allows. A refused instance stays refused for 5 minutes,
+       policy allows. With ``tpm.claims``, ``the endorsement key is not
+       in the inventory and no tenant claims it`` is a machine nobody
+       has claimed with ``shirudo backend machine put``, and ``the
+       endorsement key is claimed by another tenant than the token's``
+       a machine whose image carries the token of another tenant than
+       the one that claims it. A refused instance stays refused for 5 minutes,
        so one that enrolls before it is ``running`` or tagged waits
        that long.
    * - ``the evidence did not verify``
