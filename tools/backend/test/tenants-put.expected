@@ -52,20 +52,24 @@ tenant upper: status 1
 tenants-put: tenants.acme has the key "namespace", which is not tokens, aws_accounts or eks, nothing loaded
 another key: status 1
 tenants-put: tenants.acme.tokens is not an array of digests, nothing loaded
-no token: status 1
+tokens not a list: status 1
 tenants-put: tenants.acme.tokens: a digest is not 64 lowercase hex digits, nothing loaded
 not a digest: status 1
 tenants-put: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd is named twice, by acme and other, nothing loaded
 twice: status 1
 tenants-put: cannot read none.json, nothing loaded
 no file: status 1
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: removed
+tenants-put: loaded digests: 1
+tenants without a token: status 0
 usage: tenants-put [--check] <policy.json>|-
 no argument: status 2
 1111	umbrella	0	operator	bob
 aaaa	acme	1	policy	
 bbbb	umbrella	0	policy	
-cccc	acme	0	policy	
+cccc	acme	1	policy	
 eeee	acme	0	operator	alice
 ffff	acme	1	operator	alice
 operator	3
-policy	4
+policy	5

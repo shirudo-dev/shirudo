@@ -12,8 +12,10 @@
 # one of another tenant and one its operator retired refuse the file.
 # Then what it refuses, each with a message and nothing loaded: a file
 # that is not JSON or has no tenants, a tenant that is not a tenant's
-# name or holds another key, no token, a token that is not a digest, a
-# digest named twice, a missing file and wrong usage.
+# name or holds another key, tokens that are no list, a token that is
+# not a digest, a digest named twice, a missing file and wrong usage.
+# A tenant that names no token, with an empty list or without the key,
+# loads nothing and removes what the file named for it before.
 
 set -eu
 
@@ -103,8 +105,12 @@ refused 'no tenants' '{"tpm": {}}'
 refused 'none' '{"tenants": {}}'
 refused 'tenant upper' "{\"tenants\": {\"Acme\": {\"tokens\": [\"$d\"]}}}"
 refused 'another key' "{\"tenants\": {\"acme\": {\"tokens\": [\"$d\"], \"namespace\": \"x\"}}}"
-refused 'no token' '{"tenants": {"acme": {"tokens": []}}}'
+refused 'tokens not a list' "{\"tenants\": {\"acme\": {\"tokens\": \"$d\"}}}"
 refused 'not a digest' '{"tenants": {"acme": {"tokens": ["s3cret-token-of-acme-0123456789"]}}}'
 refused 'twice' "{\"tenants\": {\"acme\": {\"tokens\": [\"$d\"]}, \"other\": {\"tokens\": [\"$d\"]}}}"
 (cd "$work" && run 'no file' "$job" none.json)
+
+policy "$work/notoken.json" "{\"acme\": {\"tokens\": [], \"eks\": []},
+ \"umbrella\": {\"tokens\": [\"$b\"]}, \"initech\": {\"aws_accounts\": []}}"
+run 'tenants without a token' "$job" "$work/notoken.json"
 run 'no argument' "$job"

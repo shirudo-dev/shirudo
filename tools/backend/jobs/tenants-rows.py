@@ -43,8 +43,9 @@ def digests_of(name, tenant):
         raise Refused('tenants.%s has the key "%s", which is not tokens,'
                       ' aws_accounts or eks'
                       % (name, printable(sorted(extra)[0])))
-    tokens = tenant.get("tokens")
-    if type(tokens) is not list or not tokens:
+    # A tenant may name no token: its tokens are then all operators'.
+    tokens = tenant.get("tokens", [])
+    if type(tokens) is not list:
         raise Refused("tenants.%s.tokens is not an array of digests" % name)
     for digest in tokens:
         if type(digest) is not str or not DIGEST.fullmatch(digest):

@@ -157,7 +157,8 @@ given twice.
        and ``-``.
    * - ``tenants.<name>.tokens``
      - The SHA-256 of each token a node of the tenant may send, 64
-       lowercase hex digits. Two while you replace a token.
+       lowercase hex digits. Two while you replace a token. Optional,
+       and may be empty.
    * - ``tenants.<name>.aws_accounts``
      - The accounts of ``aws.accounts`` whose instances are the
        tenant's.
