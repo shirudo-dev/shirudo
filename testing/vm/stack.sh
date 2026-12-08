@@ -56,7 +56,7 @@ write_env()
 	export PATH=$(quoted "$REPO:$REPO/tools/shirudo-build:$REPO/tools/shirudo-backend"):"\$PATH"
 	KEYS=$(quoted "${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys")
 	export BPM_OCI_CA_FILE=$(quoted "$W/ca.pem")
-	TREE=oci://$REGISTRY/shirudo/local-tree
+	TREE=oci://$REGISTRY/acme/trees/local-tree
 	export CLICKHOUSE_CLIENT='docker exec -i $STACK_NAME-clickhouse clickhouse-client'
 	ISSUER_KEY=$(quoted "$ISSUER_KEY")
 	TREE_SERVICE=https://$TREE_SERVICE

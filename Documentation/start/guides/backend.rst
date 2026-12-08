@@ -17,9 +17,9 @@ read its status there. The use-case guides,
 :doc:`runtime-observability`, start from the state this page leaves.
 
 The test VM is configured for these services from its first boot. Its
-signed config names ``oci://10.0.2.2:15444/shirudo/local-tree`` as the
-upatch tree to follow and ``https://10.0.2.2:14319`` as the collector,
-and its timers look for a tree operation and send a keepalive every 10
+signed config names ``oci://10.0.2.2:15444/acme/trees/local-tree`` as
+the upatch tree to follow and ``https://10.0.2.2:14319`` as the
+collector, and its timers look for a tree operation and send a keepalive every 10
 seconds, where a target's wait a minute. Until the services run, the
 timers retry.
 
@@ -107,7 +107,7 @@ Start the services and the target
       export PATH='/home/user/shirudo:/home/user/shirudo/tools/shirudo-build:/home/user/shirudo/tools/shirudo-backend':"$PATH"
       KEYS='/tmp/shirudo-test-vm-private-1000/operator-keys/keys'
       export BPM_OCI_CA_FILE='/home/user/shirudo/build/test-vm/stack/ca.pem'
-      TREE=oci://127.0.0.1:15444/shirudo/local-tree
+      TREE=oci://127.0.0.1:15444/acme/trees/local-tree
       export CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client'
       ISSUER_KEY='/tmp/shirudo-stack-0123456789abcdef/issuer.pem'
       TREE_SERVICE=https://127.0.0.1:14448
