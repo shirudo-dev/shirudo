@@ -941,13 +941,14 @@ signed config image.
        and one whose history was rewritten, each with nothing written
    * - ``t7014-put-shields-service``
      - ``tools/put-shields --service`` puts each tree entry of a package
-       it pushed into the catalog of a upatch service, with a stand-in
-       for ``curl``: the record with the reference and digest pushed,
-       the ``PUT`` of the shield's ``id`` over TLS 1.3 with the hybrid
-       group, the token in a file and not on the command line, the
-       authority of ``UPATCH_CA_FILE``, a refusal of the service and a
-       service out of reach after the push, and the wrong usage of the
-       option before anything is built
+       it pushed into the catalog of a upatch service with ``shirudo
+       backend upatch put``, against a stand-in for the service: the
+       ``PUT`` of the shield's ``id`` with the reference and digest
+       pushed, its fixes, selector and description, the token of
+       ``UPATCH_TOKEN_FILE`` for a URL and the session's for
+       ``upatch``, the authority of ``UPATCH_CA_FILE``, a refusal of
+       the service and a service out of reach after the push, and the
+       wrong usage of the option before anything is built
    * - ``t7101-bpm-tree``
      - Tree sync with a selector
    * - ``t7102-bpm-tree-sequential``

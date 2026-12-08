@@ -330,10 +330,11 @@ upatch's ``id``, with ``shirudo backend``
 ``--fixes``, ``--selector`` and ``--description`` may be left out.
 
 :src:`tools/put-shields` does both steps for every upatch of a
-checkout: with ``--service`` it puts each upatch it pushes, with the
-entry's ``fixes`` and selector and the package's description, under the
-token in the file ``UPATCH_TOKEN_FILE`` names
-(:doc:`/upatches/publish/publishing`):
+checkout: with ``--service`` it runs ``shirudo backend upatch put`` for
+each upatch it pushes, with the entry's ``fixes`` and selector and the
+package's description. ``--service upatch`` calls the upatch service of
+your session, and a URL calls that service under the token in the file
+``UPATCH_TOKEN_FILE`` names (:doc:`/upatches/publish/publishing`):
 
 .. code-block:: console
 
