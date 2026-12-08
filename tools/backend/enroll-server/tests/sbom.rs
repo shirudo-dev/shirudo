@@ -3,8 +3,8 @@
 
 //! The SBOM service end to end, in-process: its listener behind the TLS
 //! front, every call on the images of a tenant, the tokens and the
-//! tenants, a fake ClickHouse that holds the two tables, and the job
-//! that writes the store, a stub of it and the real one.
+//! tenants, a fake ClickHouse that holds the two tables, and the jobs
+//! that write the store, a stub of them and the real ones.
 
 mod common;
 
@@ -162,7 +162,33 @@ async fn every_call_with_a_good_token() {
         )
     );
 
-    assert_eq!(h.service.job_runs(), 3);
+    // A delete answers with the image as it was, and the store and the
+    // table no longer have it. Its findings stay.
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", &rooted, "").await,
+        (200, scanned)
+    );
+    assert_eq!(
+        h.runs().last().unwrap(),
+        &format!(
+            "sbom-delete --store file://{}/store --tenant acme --image-id fleet-os \
+             --image-version 2026.11.1 --image-root {ROOT}",
+            h.dir.path().display()
+        )
+    );
+    assert_eq!(h.stored(&place, "sbom.cdx.json"), None);
+    assert_eq!(h.store.row("acme", key), None);
+    assert_eq!(h.store.vulns.lock().unwrap().len(), 1);
+    let gone = (404, json!("not found\n"));
+    assert_eq!(h.as_tenant("acme", "GET", &rooted, "").await, gone);
+    assert_eq!(h.as_tenant("acme", "GET", &findings, "").await, gone);
+    assert_eq!(h.as_tenant("acme", "DELETE", &rooted, "").await, gone);
+    assert_eq!(h.runs().len(), 4);
+    // And the image can be stored again, with another SBOM.
+    let (status, put) = h.as_tenant("acme", "PUT", &rooted, sbom(2)).await;
+    assert_eq!((status, &put["state"]), (200, &json!("pending")));
+    assert_eq!(put["sbom_sha256"], sha256(sbom(2).as_bytes()));
+    assert_eq!(h.service.job_runs(), 5);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -272,6 +298,24 @@ async fn a_job_that_fails_is_the_services_failure() {
     h.stub("");
     h.put("fleet-os", "1.0", 1).await;
 
+    // A delete whose job fails leaves the row, and the delete made
+    // again finishes.
+    for status in [1, 3, 4, 5] {
+        h.stub(&format!(
+            "STUB_JOB_FAIL=sbom-delete\nSTUB_JOB_STATUS={status}"
+        ));
+        assert_eq!(
+            h.as_tenant("acme", "DELETE", path, "").await,
+            unavailable,
+            "{status}"
+        );
+    }
+    assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());
+    assert_eq!(h.store.count(store::DELETE_IMAGE), 0);
+    h.stub("");
+    assert_eq!(h.as_tenant("acme", "DELETE", path, "").await.0, 200);
+    assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_none());
+
     let log = log_text();
     let failed: Vec<&str> = log
         .lines()
@@ -281,6 +325,11 @@ async fn a_job_that_fails_is_the_services_failure() {
         failed
             .iter()
             .any(|l| l.contains("sbom-put") && l.contains("status 6"))
+    );
+    assert!(
+        failed
+            .iter()
+            .any(|l| l.contains("sbom-delete") && l.contains("status 3"))
     );
     assert!(failed.iter().all(|l| l.contains("acme-operator")));
 }
@@ -320,8 +369,9 @@ async fn one_change_to_an_image_at_a_time() {
     let slow = h.as_tenant("acme", "PUT", path, sbom(1));
     let beside = async {
         tokio::time::sleep(Duration::from_millis(700)).await;
-        // The same image.
+        // The same image, by a put and by a delete.
         assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await, busy);
+        assert_eq!(h.as_tenant("acme", "DELETE", path, "").await, busy);
         // Reads go on, and so does a change to the same image of
         // another tenant, which takes the second job.
         assert_eq!(h.as_tenant("acme", "GET", path, "").await.0, 200);
@@ -340,7 +390,7 @@ async fn one_change_to_an_image_at_a_time() {
     assert_eq!(slow.0, 200);
     // The image is free again.
     h.stub("");
-    assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await.0, 200);
+    assert_eq!(h.as_tenant("acme", "DELETE", path, "").await.0, 200);
     assert_eq!(
         h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", sbom(1))
             .await
@@ -367,6 +417,7 @@ async fn a_tenant_sees_and_changes_only_its_own_images() {
     let none = (404, json!("not found\n"));
     assert_eq!(h.as_tenant("globex", "GET", path, "").await, none);
     assert_eq!(h.as_tenant("globex", "GET", findings, "").await, none);
+    assert_eq!(h.as_tenant("globex", "DELETE", path, "").await, none);
     assert_eq!(
         h.as_tenant("globex", "GET", "/v1/sboms", "").await,
         (
@@ -395,6 +446,11 @@ async fn a_tenant_sees_and_changes_only_its_own_images() {
     assert_eq!((status, found(&theirs)), (200, (Vec::new(), None)));
     let (_, ours) = h.as_tenant("acme", "GET", findings, "").await;
     assert_eq!(found(&ours).0, strings(&["CVE-2026-0001 openssl 3.5.1"]));
+    // A delete by one leaves the other's.
+    assert_eq!(h.as_tenant("globex", "DELETE", path, "").await.0, 200);
+    assert_eq!(h.as_tenant("acme", "GET", path, "").await.0, 200);
+    assert!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json").is_some());
+    assert_eq!(h.stored("globex/fleet-os/1.0/-", "sbom.cdx.json"), None);
     // Every statement named the tenant of its call's token.
     for query in h.store.queries.lock().unwrap().iter() {
         let tenant = match query.params.get("tenant") {
@@ -689,6 +745,7 @@ async fn a_call_without_a_good_token_is_refused() {
         for (method, path, body) in [
             ("PUT", path, sbom(1)),
             ("GET", path, String::new()),
+            ("DELETE", path, String::new()),
             ("GET", "/v1/sboms/fleet-os/1.0/findings", String::new()),
             ("GET", "/v1/sboms", String::new()),
             ("GET", "/v1/session", String::new()),
@@ -735,6 +792,7 @@ async fn a_malformed_call_is_refused() {
         ("GET", "/v1/sboms/fleet-os/.1".into()),
         ("PUT", "/v1/sboms/fleet%20os/1.0".into()),
         ("PUT", "/v1/sboms/fleet:os/1.0".into()),
+        ("DELETE", "/v1/sboms/fleet-os/1,0".into()),
         ("GET", format!("/v1/sboms/{long}/1.0")),
         ("GET", format!("/v1/sboms/fleet-os/{long}/findings")),
         ("PUT", "/v1/sboms/..%2F..%2Fetc/1.0".into()),
@@ -742,7 +800,7 @@ async fn a_malformed_call_is_refused() {
         ("GET", "/v1/sboms/fleet-os/1.0?root=".into()),
         ("GET", "/v1/sboms/fleet-os/1.0?root=-".into()),
         ("PUT", "/v1/sboms/fleet-os/1.0?root=abc".into()),
-        ("PUT", format!("/v1/sboms/fleet-os/1.0?root={upper}")),
+        ("DELETE", format!("/v1/sboms/fleet-os/1.0?root={upper}")),
         (
             "GET",
             format!("/v1/sboms/fleet-os/1.0?root={ROOT}&root={ROOT}"),
@@ -756,6 +814,10 @@ async fn a_malformed_call_is_refused() {
         ("PUT", "/v1/sboms/fleet-os/1.0?built_at=1793606400".into()),
         (
             "GET",
+            "/v1/sboms/fleet-os/1.0?built_at=2026-11-02T08:00:00Z".into(),
+        ),
+        (
+            "DELETE",
             "/v1/sboms/fleet-os/1.0?built_at=2026-11-02T08:00:00Z".into(),
         ),
         // Keys no call takes, or not this one.
@@ -853,7 +915,6 @@ async fn the_listener_serves_its_routes_and_no_other() {
         ("POST", "/v1/sboms"),
         ("PUT", "/v1/sboms"),
         ("DELETE", "/v1/sboms"),
-        ("DELETE", "/v1/sboms/fleet-os/1.0"),
         ("POST", "/v1/sboms/fleet-os/1.0"),
         ("PATCH", "/v1/sboms/fleet-os/1.0"),
         ("PUT", "/v1/sboms/fleet-os/1.0/findings"),
@@ -905,6 +966,7 @@ async fn a_body_over_its_cap_is_refused() {
     assert_eq!(h.runs().len(), 1);
     // No other call takes a body.
     assert_eq!(call("GET", path, "{}".into()).await.status, 413);
+    assert_eq!(call("DELETE", path, sbom(1)).await.status, 413);
     assert_eq!(call("GET", "/v1/sboms", "x".into()).await.status, 413);
     assert_eq!(
         call("GET", "/v1/sboms/fleet-os/1.0/findings", "x".into())
@@ -926,6 +988,7 @@ async fn clickhouse_down() {
         ("GET", "/v1/sboms", String::new()),
         ("GET", path, String::new()),
         ("GET", "/v1/sboms/fleet-os/1.0/findings", String::new()),
+        ("DELETE", path, String::new()),
         // The job stores the image, and the put made again finishes.
         ("PUT", "/v1/sboms/fleet-os/1.1", sbom(2)),
     ] {
@@ -935,6 +998,7 @@ async fn clickhouse_down() {
             "{method} {path}"
         );
     }
+    // A delete asks ClickHouse first: its job did not run.
     assert_eq!(h.runs().len(), 2);
     assert!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json").is_some());
     assert_eq!(h.call(None, "GET", "/v1/sboms", "").await.status, 401);
@@ -951,13 +1015,18 @@ async fn clickhouse_down() {
         .await;
     assert_eq!((status, &put["state"]), (200, &json!("pending")));
 
-    // One statement that fails: the insert of the pending row.
+    // One statement that fails: the insert of the pending row, and the
+    // delete of a row whose image has left the store.
     *h.store.fail.lock().unwrap() = Some(store::PUT_PENDING);
     assert_eq!(
         h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.2", sbom(3))
             .await,
         unavailable
     );
+    *h.store.fail.lock().unwrap() = Some(store::DELETE_IMAGE);
+    assert_eq!(h.as_tenant("acme", "DELETE", path, "").await, unavailable);
+    assert_eq!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"), None);
+    assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());
     *h.store.fail.lock().unwrap() = None;
     assert_eq!(
         h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.2", sbom(3))
@@ -965,6 +1034,8 @@ async fn clickhouse_down() {
             .0,
         200
     );
+    assert_eq!(h.as_tenant("acme", "DELETE", path, "").await.0, 200);
+    assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -994,6 +1065,11 @@ async fn a_row_the_jobs_did_not_write_is_no_answer() {
         let findings = format!("{path}/findings");
         assert_eq!(
             h.as_tenant("acme", "GET", &findings, "").await,
+            unavailable,
+            "{version}"
+        );
+        assert_eq!(
+            h.as_tenant("acme", "DELETE", &path, "").await,
             unavailable,
             "{version}"
         );
@@ -1068,6 +1144,7 @@ async fn tokens_stay_out_of_the_log() {
         401
     );
     assert_eq!(h.call(None, "GET", "/v1/sboms", "").await.status, 401);
+    assert_eq!(h.call(Some(&good), "DELETE", path, "").await.status, 200);
     h.store.down.store(true, Ordering::SeqCst);
     assert_eq!(
         h.call(Some(&good), "GET", "/v1/sboms", "").await.status,
@@ -1077,14 +1154,16 @@ async fn tokens_stay_out_of_the_log() {
     let log = log_text();
     // A change names the tenant, the operator, the action and the
     // image.
-    let changed = log
-        .lines()
-        .find(|line| {
-            line.contains("changed") && line.contains("logged-image") && line.contains("sbom.put")
-        })
-        .expect("no line for the put");
-    for part in ["acme", "logged-operator", "logged-image/3.2.1/-"] {
-        assert!(changed.contains(part), "{changed}");
+    for action in ["sbom.put", "sbom.delete"] {
+        let changed = log
+            .lines()
+            .find(|line| {
+                line.contains("changed") && line.contains("logged-image") && line.contains(action)
+            })
+            .unwrap_or_else(|| panic!("no line for {action}"));
+        for part in ["acme", "logged-operator", "logged-image/3.2.1/-"] {
+            assert!(changed.contains(part), "{changed}");
+        }
     }
     // So does a refusal, with its reason.
     let refused = log
@@ -1126,9 +1205,9 @@ async fn the_listener_stops_on_request() {
     assert!(h.operators.connect(h.operators.hybrid()).await.is_err());
 }
 
-/// The service with jobs/sbom-put of tools/backend itself, which needs
-/// python3: the arguments the service passes are those the job takes,
-/// and its statuses are those the service reads.
+/// The service with jobs/sbom-put and jobs/sbom-delete of tools/backend
+/// themselves, which need python3: the arguments the service passes are
+/// those the jobs take, and their statuses are those the service reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_jobs_of_the_backend_take_what_the_service_passes() {
     let python = std::process::Command::new("python3")
@@ -1201,4 +1280,17 @@ async fn the_jobs_of_the_backend_take_what_the_service_passes() {
     let image = h.stored("acme/fleet-os/2026.11.6/-", "image.json").unwrap();
     let image: Value = serde_json::from_slice(&image).unwrap();
     assert_eq!(image["built_at"], "2027-01-15T08:00:00Z");
+
+    // A delete removes that image from the store and no other.
+    assert_eq!(h.as_tenant("acme", "DELETE", &rooted, "").await, (200, put));
+    assert_eq!(h.stored(&place, "image.json"), None);
+    assert_eq!(h.stored(&place, "sbom.cdx.json"), None);
+    assert!(
+        h.stored("acme/fleet-os/2026.11.6/-", "image.json")
+            .is_some()
+    );
+    assert_eq!(h.as_tenant("acme", "GET", &rooted, "").await.0, 404);
+    // And the image can be stored again, now with the other SBOM.
+    let other = std::fs::read(fixtures.join("fleet-os/2026.11.6/-/sbom.cdx.json")).unwrap();
+    assert_eq!(h.as_tenant("acme", "PUT", &rooted, other).await.0, 200);
 }
