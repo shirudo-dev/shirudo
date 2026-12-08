@@ -349,9 +349,9 @@ an enrollment. It never logs a credential or a session token.
        policy allows. ``the token's tenant does not claim the
        endorsement key`` is a machine its tenant has not claimed with
        ``shirudo backend machine put``, or one whose image carries the
-       token of another tenant than the one that claims it. A refused instance stays refused for 5 minutes,
-       so one that enrolls before it is ``running`` or tagged waits
-       that long.
+       token of another tenant than the one that claims it. A refused
+       instance stays refused for its tenant for 5 minutes, so one that
+       enrolls before it is ``running`` or tagged waits that long.
    * - ``the evidence did not verify``
      - Read the row's ``report`` in ``shirudo.enrollment_records`` for
        the check that failed.

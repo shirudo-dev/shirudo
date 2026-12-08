@@ -899,9 +899,9 @@ async fn token_lookup_down_case(p: P) {
 }
 both!(token_lookup_down, token_lookup_down_case);
 
-/// A made-up claim costs little: an instance the provider does not
-/// vouch for no query, and a key under a token nobody has the one that
-/// finds the token no tenant, with no claim asked about.
+/// A made-up claim costs little: under a token nobody has, the one
+/// lookup that finds the token no tenant, with EC2 not asked about the
+/// instance and no claim asked about the key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_claim_costs_at_most_one_lookup() {
     let h = Harness::start().await;
@@ -910,10 +910,11 @@ async fn a_refused_claim_costs_at_most_one_lookup() {
         .aws_request("i-0000000000000000f")
         .replace(TOKEN, MINTED_TOKEN);
     assert_eq!(h.post("/v1/enroll", aws).await.0, 403);
-    let tpm = Node::new(7).tpm_request().replace(TOKEN, MINTED_TOKEN);
-    assert!(h.clickhouse.queries.lock().unwrap().is_empty());
-    assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
     assert_eq!(h.clickhouse.kinds(), ["token"]);
+    assert_eq!(h.ec2.describes(), 0);
+    let tpm = Node::new(7).tpm_request().replace(TOKEN, MINTED_TOKEN);
+    assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
+    assert_eq!(h.clickhouse.kinds(), ["token", "token"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
