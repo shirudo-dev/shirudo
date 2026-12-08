@@ -24,6 +24,7 @@ static const struct help_item backend_subcmds[] = {
 	{ "node", "the nodes of the tree service: the group each is in" },
 	{ "build", "the builds of shirudo a tenant's nodes may run" },
 	{ "machine", "the machines a tenant claims, by endorsement key" },
+	{ "aws-account", "the AWS accounts a tenant registers, to enroll their instances" },
 	{ "tenant", "the tenant tokens of the tree service: what a node sends" },
 	{ "upatch", "the catalog of the upatch service: the upatches to add" },
 	{ "publication", "the trees the upatch service publishes" },
@@ -190,6 +191,8 @@ int main(int argc, char **argv)
 		return backend_build(argc, args);
 	if (!strcmp(sub, "machine"))
 		return backend_machine(argc, args);
+	if (!strcmp(sub, "aws-account"))
+		return backend_aws_account(argc, args);
 	if (!strcmp(sub, "tenant"))
 		return backend_tenant(argc, args);
 	if (!strcmp(sub, "upatch"))

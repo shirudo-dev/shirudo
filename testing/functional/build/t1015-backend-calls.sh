@@ -179,6 +179,42 @@ test_expect_success 'machine commands make the calls of /v1/machines' '
 	test ! -s log
 '
 
+test_expect_success 'aws-account commands make the calls of /v1/aws-accounts' '
+	a=111122223333 &&
+	call aws-account put $a --role shirudo-enroll --region us-east-1 >out &&
+	sent PUT /v1/aws-accounts/$a "{\"schema\": \"shirudo.tree.aws-account/1\",
+		\"role\": \"shirudo-enroll\", \"regions\": [\"us-east-1\"]}" &&
+	call aws-account put $a --role shirudo-enroll --region us-east-1 \
+		--region eu-west-1 --image-id ami-0123456789abcdef0 \
+		--tag "env=prod" --tag "note=a \"b\" = c" --tag empty= >out &&
+	sent PUT /v1/aws-accounts/$a "{\"schema\": \"shirudo.tree.aws-account/1\",
+		\"role\": \"shirudo-enroll\",
+		\"regions\": [\"us-east-1\", \"eu-west-1\"],
+		\"image_ids\": [\"ami-0123456789abcdef0\"],
+		\"require_tags\": {\"env\": \"prod\",
+			\"note\": \"a \\\"b\\\" = c\", \"empty\": \"\"}}" &&
+	call aws-account get $a >out && sent GET /v1/aws-accounts/$a "" &&
+	call aws-account delete $a >out &&
+	sent DELETE /v1/aws-accounts/$a "" &&
+	call aws-account list --after $a --limit 2 >out &&
+	sent GET "/v1/aws-accounts?after=$a&limit=2" "" &&
+	: >log &&
+	exits 2 call aws-account put $a --region us-east-1 2>err &&
+	grep -q "backend aws-account put: takes --role <name> and at least one --region <region>" err &&
+	exits 2 call aws-account put $a --role r 2>/dev/null &&
+	exits 2 call aws-account put --role r --region us-east-1 2>err &&
+	grep -q "backend aws-account put: takes an <account-id>" err &&
+	exits 2 call aws-account put $a --role r --region us-east-1 --tag env 2>err &&
+	grep -q "backend aws-account put: --tag takes <key>=<value> with a key of 1 to 128 bytes" err &&
+	exits 2 call aws-account put $a --role r --region us-east-1 --tag =x 2>/dev/null &&
+	exits 2 call aws-account put $a --role r --region us-east-1 \
+		--tag "$(printf "%0129d" 0)=x" 2>/dev/null &&
+	exits 2 call aws-account put $a --role r $(printf " --region r%s" \
+		1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17) 2>err &&
+	grep -q "backend aws-account put: --region is given more than 16 times" err &&
+	test ! -s log
+'
+
 TENANT_TOKEN=dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz
 TENANT_DIGEST=$(printf '%s' "$TENANT_TOKEN" | sha256sum | cut -d' ' -f1)
 
@@ -459,7 +495,7 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node build machine tenant upatch publication sbom issuer login status logout session health " &&
+		"tree group node build machine aws-account tenant upatch publication sbom issuer login status logout session health " &&
 	test "$("$S" backend tenant --list-cmds | tr "\n" " ")" = \
 		"token list get retire " &&
 	"$S" backend tenant token --list-opts | grep -q "^--output" &&
@@ -476,7 +512,8 @@ test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend publication add --list-opts | grep -q "^--version" &&
 	"$S" backend upatch put --help 2>&1 |
 		grep -q "^usage: shirudo backend upatch put <id>" &&
-	for kind in tree group node build machine; do
+	"$S" backend aws-account put --list-opts | grep -q "^--region" &&
+	for kind in tree group node build machine aws-account; do
 		test "$("$S" backend $kind --list-cmds | tr "\n" " ")" = \
 			"put get delete list " &&
 		"$S" backend $kind --help 2>&1 |

@@ -31,9 +31,13 @@ Usage
    shirudo backend node put <ak-name> --group <group> <call>
    shirudo backend build put <version-id> [--note <text>] <call>
    shirudo backend machine put <ek-name> --node-id <name> <call>
-   shirudo backend (tree | group | node | build | machine) (get | delete) <name> <call>
-   shirudo backend (tree | group | node | build | machine) list [--after <name>]
-                                                                [--limit <n>] <call>
+   shirudo backend aws-account put <account-id> --role <name> --region <region>...
+                                   [--image-id <ami-id>]... [--tag <key>=<value>]...
+                                   <call>
+   shirudo backend (tree | group | node | build | machine | aws-account)
+                   (get | delete) <name> <call>
+   shirudo backend (tree | group | node | build | machine | aws-account) list
+                   [--after <name>] [--limit <n>] <call>
    shirudo backend tenant token --output <path> <call>
    shirudo backend tenant (get | retire) <digest> <call>
    shirudo backend tenant list [--after <digest>] [--limit <n>] <call>
@@ -288,13 +292,15 @@ and ``--token-file`` as before.
 Tree service
 ~~~~~~~~~~~~
 
-``tree``, ``group``, ``node``, ``build`` and ``machine`` are the
+``tree``, ``group``, ``node``, ``build``, ``machine`` and
+``aws-account`` are the
 operator API of the tree service
 (:doc:`/reference/formats/tree-service`), on the address
 of its ``--admin-listen``. A tree record says where a tree is
 published, a group names the tree its nodes follow, a node is in one
-group, a build is one the tenant's nodes may run, and a machine is one
-the tenant claims. All five belong to the tenant the token names.
+group, a build is one the tenant's nodes may run, a machine is one
+the tenant claims, and an AWS account is one the tenant registers. All
+six belong to the tenant the token names.
 
 .. list-table::
    :header-rows: 1
@@ -315,19 +321,24 @@ the tenant claims. All five belong to the tenant the token names.
    * - ``machine put <ek-name>``
      - ``PUT /v1/machines/<ek-name>`` with the ``node_id`` of
        ``--node-id``
+   * - ``aws-account put <account-id>``
+     - ``PUT /v1/aws-accounts/<account-id>`` with the ``role`` of
+       ``--role``, the ``regions`` of each ``--region``, the
+       ``image_ids`` of each ``--image-id`` and the ``require_tags`` of
+       each ``--tag``, the last two when they are given
    * - ``tree get``, ``group get``, ``node get``, ``build get``,
-       ``machine get``
+       ``machine get``, ``aws-account get``
      - ``GET`` of the record's path. ``node get`` also prints how the
        key enrolled, and answers for a key that enrolled into the
        tenant and is in no group, with ``"group":null``
    * - ``tree delete``, ``group delete``, ``node delete``, ``build
-       delete``, ``machine delete``
+       delete``, ``machine delete``, ``aws-account delete``
      - ``DELETE`` of the record's path. Prints the record that was
        deleted.
    * - ``tree list``, ``group list``, ``node list``, ``build list``,
-       ``machine list``
+       ``machine list``, ``aws-account list``
      - ``GET /v1/trees``, ``/v1/groups``, ``/v1/nodes``,
-       ``/v1/builds`` or ``/v1/machines``
+       ``/v1/builds``, ``/v1/machines`` or ``/v1/aws-accounts``
 
 A ``put`` stores the record in place of the one of that name. A list
 holds as many entries as the service's policy allows. When the tenant
@@ -349,6 +360,16 @@ and 64 lowercase hex digits. Take the name from your records of the
 machine. A claim says nothing about the machine itself, and is the
 tenant's own: what another tenant claims is neither shown nor in the
 way.
+
+An AWS account is named by its ID, 12 digits. ``aws-account put`` says
+which IAM role of the account the enrollment service assumes, the
+regions it looks for an instance in, in the order given, and what an
+instance must be: one of the AMIs of ``--image-id``, any when there is
+none, with every tag of ``--tag``. A tag is ``<key>=<value>``, cut at
+the first ``=``, and its value may be empty. The answer has the two
+values the role's trust policy must name: ``principal``, where the
+service's policy sets one, and ``external_id``, ``shirudo:`` and the
+tenant's name. A registration is the tenant's own, as a claim is.
 
 ``tenant`` is for the tenant tokens of the same service. A tenant token
 is the secret every node of a tenant sends: when it enrolls, when it
@@ -590,6 +611,23 @@ Options
      - required
      - ``machine put``: what you call the machine, at most 255 bytes
        without a control character.
+   * - ``--role <name>``
+     - required
+     - ``aws-account put``: the IAM role in the account that the
+       enrollment service assumes: its name, never its ARN, 1 to 64
+       characters.
+   * - ``--region <region>``
+     - required
+     - ``aws-account put``: a region to look for an instance in. Give
+       it once for each, in the order to try them, at most 16.
+   * - ``--image-id <ami-id>``
+     - any AMI
+     - ``aws-account put``: an AMI an instance may run. Give it once
+       for each, at most 32.
+   * - ``--tag <key>=<value>``
+     - none
+     - ``aws-account put``: a tag an instance must carry, with a key of
+       1 to 128 bytes. Give it once for each, at most 8.
    * - ``--note <text>``
      - none
      - ``build put``: what the build is, at most 256 bytes without a
@@ -688,8 +726,8 @@ Exit status
        ``put`` requires missing, an unknown subcommand or option, an
        option given twice, a value missing, a name that cannot stand in
        a path, a ``--limit`` out of range, a ``--selector`` that is not
-       one JSON object, an option given more than 16 times, or an
-       argument too many.
+       one JSON object, a ``--tag`` that is not ``<key>=<value>``, an
+       option given more often than it may be, or an argument too many.
    * - 127
      - The ``shirudo-backend`` helper is missing or cannot be executed.
 

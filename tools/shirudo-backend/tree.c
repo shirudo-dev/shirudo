@@ -2,12 +2,14 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * `shirudo backend tree`, `group`, `node`, `build` and `machine`: the
+ * `shirudo backend tree`, `group`, `node`, `build`, `machine` and
+ * `aws-account`: the
  * operator API of the tree service, which says which upatch tree a node
  * follows, which builds of shirudo a tenant's nodes may run and which
  * machines a tenant claims.
  */
 
+#include <errno.h>
 #include <string.h>
 
 #include <shirudo/misc.h>
@@ -40,6 +42,8 @@ struct record_kind {
 	size_t			n_put_opts;
 	const char		*members[RECORD_MEMBERS];
 	bool			optional_members;
+	/* The put of a kind whose record is more than text members. */
+	int			(*put)(int argc, const char **argv);
 	const struct help	*help;
 	const struct help	*verb_help[RECORD_VERBS];
 	const char		*verb_command[RECORD_VERBS];
@@ -549,6 +553,254 @@ static const struct record_kind machine_kind = {
 			  "backend machine delete", "backend machine list" },
 };
 
+/* ----- aws-account ----------------------------------------------- */
+
+/* What the service takes of each at most, and the longest key of a tag. */
+#define AWS_REGIONS_MAX		16
+#define AWS_IMAGES_MAX		32
+#define AWS_TAGS_MAX		8
+#define AWS_TAG_KEY_MAX		128
+
+enum aws_account_opt {
+	AWS_ROLE = CALL_OPTS_END,
+	AWS_REGION,
+	AWS_IMAGE_ID,
+	AWS_TAG,
+};
+
+static const struct opt_spec aws_account_put_opts[] = {
+	CALL_OPTS,
+	[AWS_ROLE] = { "--role", 0, 0, "<name>",
+		"the name of the IAM role the enrollment service assumes, not its ARN" },
+	[AWS_REGION] = { "--region", 0, OPT_REPEAT, "<region>",
+		"a region to look for an instance in; once for each, in order, at most 16" },
+	[AWS_IMAGE_ID] = { "--image-id", 0, OPT_REPEAT, "<ami-id>",
+		"an AMI an instance may run; once for each, at most 32, none for any" },
+	[AWS_TAG] = { "--tag", 0, OPT_REPEAT, "<key>=<value>",
+		"a tag an instance must carry; once for each, at most 8" },
+};
+
+static const struct help_section aws_account_put_sections[] = {
+	HELP_OPTIONS("options:", aws_account_put_opts),
+};
+
+static const struct help aws_account_help = {
+	.usage	    = "shirudo backend aws-account <put|get|delete|list> "
+		      "[options]",
+	.summary    = "The AWS accounts the tenant of the token registers, "
+		      "each with the role\nthe enrollment service assumes in "
+		      "it to enroll the account's instances.\nWhat another "
+		      "tenant registers is neither shown nor changed.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend aws-account list " TREE_SERVICE "\n",
+};
+
+static const struct help aws_account_put_help = {
+	.usage	    = "shirudo backend aws-account put <account-id> "
+		      "--role <name>\n"
+		      "                                   --region <region>... "
+		      "[--image-id <ami-id>]...\n"
+		      "                                   "
+		      "[--tag <key>=<value>]... --service <url>\n"
+		      "                                   --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Register an AWS account for the tenant: PUT "
+		      "/v1/aws-accounts/<account-id>.\nPrints the account as "
+		      "the service stored it, with the \"principal\" and "
+		      "the\n\"external_id\" the role's trust policy must "
+		      "name. A put of an account the\ntenant registers "
+		      "already replaces what it says. An instance of the\n"
+		      "account enrolls when it carries a tenant token of the "
+		      "tenant, runs one of\nthe AMIs and carries every tag.",
+	.sections   = aws_account_put_sections,
+	.n_sections = ARRAY_SIZE(aws_account_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend aws-account put 111122223333 "
+		      "--role shirudo-enroll \\\n"
+		      "      --region us-east-1 --region eu-west-1 "
+		      "--tag shirudo=enroll \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help aws_account_get_help = {
+	.usage	    = "shirudo backend aws-account get <account-id> "
+		      "--service <url>\n"
+		      "                                   --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Print an AWS account the tenant registers: GET "
+		      "/v1/aws-accounts/<account-id>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend aws-account get 111122223333 \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help aws_account_delete_help = {
+	.usage	    = "shirudo backend aws-account delete <account-id> "
+		      "--service <url>\n"
+		      "                                      "
+		      "--token-file <path> [--ca <path>]",
+	.summary    = "Take an AWS account from the tenant and print what it "
+		      "registered: DELETE\n/v1/aws-accounts/<account-id>. An "
+		      "instance that enrolled stays enrolled.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend aws-account delete 111122223333 \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help aws_account_list_help = {
+	.usage	    = "shirudo backend aws-account list --service <url> "
+		      "--token-file <path>\n"
+		      "                                 [--ca <path>] "
+		      "[--after <name>] [--limit <n>]",
+	.summary    = "Print the AWS accounts the tenant registers: GET "
+		      "/v1/aws-accounts. An\nanswer that does not hold them "
+		      "all has a \"next\" member, the account to\npass to "
+		      "--after for the rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend aws-account list " TREE_SERVICE "\n",
+};
+
+/* What `aws-account put` was given besides where to call. */
+struct aws_account_record {
+	const char		*role;
+	struct call_values	regions;
+	struct call_values	images;
+	struct call_values	tags;
+};
+
+/* The tags, each a <key>=<value>, as the object the service takes. */
+static int aws_tags_emit(struct json_emit *e, const struct call_values *tags)
+{
+	char key[AWS_TAG_KEY_MAX + 1];
+	const char *tag, *equals;
+	size_t i, len;
+
+	if (!tags->n)
+		return 0;
+	json_obj_open_key(e, "require_tags");
+	for (i = 0; i < tags->n; i++) {
+		tag = tags->value[i];
+		equals = strchr(tag, '=');
+		len = equals ? (size_t)(equals - tag) : 0;
+		if (!len || len > AWS_TAG_KEY_MAX)
+			return -EINVAL;
+		memcpy(key, tag, len);
+		key[len] = '\0';
+		json_kv_string(e, key, equals + 1);
+	}
+	json_obj_close(e);
+	return 0;
+}
+
+static int aws_account_body(const struct aws_account_record *record,
+			    char *body, size_t size, size_t *len)
+{
+	struct json_emit e = { .buf = body, .cap = size };
+	int ret;
+
+	json_obj_open(&e);
+	json_kv_string(&e, "schema", "shirudo.tree.aws-account/1");
+	json_kv_string(&e, "role", record->role);
+	call_values_emit(&e, "regions", &record->regions);
+	call_values_emit(&e, "image_ids", &record->images);
+	ret = aws_tags_emit(&e, &record->tags);
+	json_obj_close(&e);
+	*len = e.len;
+	return ret ? ret : e.err;
+}
+
+static bool aws_account_put_option(const struct opt_parser *p, int opt,
+				   struct aws_account_record *record)
+{
+	switch (opt) {
+	case AWS_ROLE:
+		record->role = p->value;
+		return true;
+	case AWS_REGION:
+		return call_values_add(p, &record->regions, AWS_REGIONS_MAX);
+	case AWS_IMAGE_ID:
+		return call_values_add(p, &record->images, AWS_IMAGES_MAX);
+	default:
+		return call_values_add(p, &record->tags, AWS_TAGS_MAX);
+	}
+}
+
+static int aws_account_put(int argc, const char **argv)
+{
+	struct call_request request = { .method = "PUT" };
+	struct aws_account_record record = {};
+	struct call_service service = {};
+	char path[CALL_PATH_MAX];
+	char body[CALL_BODY_MAX];
+	const char *name = NULL;
+	struct opt_parser p;
+	int opt, ret;
+
+	opt_init(&p, "backend aws-account put", aws_account_put_opts,
+		 ARRAY_SIZE(aws_account_put_opts), &aws_account_put_help,
+		 argc, argv, 0);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		if (opt == OPT_DONE)
+			return 0;
+		if (opt == OPT_ARG && !name) {
+			name = p.value;
+			continue;
+		}
+		if (opt == OPT_ARG)
+			opt_usage(&p, "takes one <account-id>");
+		if (opt < 0)
+			return EXIT_USAGE;
+		if (!call_option(&service, &p, opt) &&
+		    !aws_account_put_option(&p, opt, &record))
+			return EXIT_USAGE;
+	}
+	if (!name) {
+		opt_usage(&p, "takes an <account-id>");
+		return EXIT_USAGE;
+	}
+	if (!record.role || !record.regions.n) {
+		opt_usage(&p, "takes --role <name> and at least one --region <region>");
+		return EXIT_USAGE;
+	}
+	if (!call_path(&p, path, "/v1/aws-accounts", "<account-id>", name))
+		return EXIT_USAGE;
+	ret = aws_account_body(&record, body, sizeof(body), &request.len);
+	if (ret == -EINVAL) {
+		opt_usage(&p, "--tag takes <key>=<value> with a key of 1 to %d bytes",
+			  AWS_TAG_KEY_MAX);
+		return EXIT_USAGE;
+	}
+	if (ret) {
+		opt_usage(&p, "the values do not fit a record of the service");
+		return EXIT_USAGE;
+	}
+	request.path = path;
+	request.body = body;
+	return call_run(&p, &service, &request);
+}
+
+static const struct record_kind aws_account_kind = {
+	.command      = "backend aws-account",
+	.collection   = "/v1/aws-accounts",
+	.what	      = "<account-id>",
+	.put	      = aws_account_put,
+	.help	      = &aws_account_help,
+	.verb_help    = { &aws_account_put_help, &aws_account_get_help,
+			  &aws_account_delete_help, &aws_account_list_help },
+	.verb_command = { "backend aws-account put",
+			  "backend aws-account get",
+			  "backend aws-account delete",
+			  "backend aws-account list" },
+};
+
 /* ----- the commands ---------------------------------------------- */
 
 /* The record a put sends: the schema and one member for each option. */
@@ -656,6 +908,8 @@ static int record_command(const struct record_kind *kind, int argc,
 	words.help = kind->verb_help[verb];
 	switch (verb) {
 	case RECORD_PUT:
+		if (kind->put)
+			return kind->put(argc, argv);
 		return record_put(kind, argc, argv);
 	case RECORD_LIST:
 		return call_list(&words, argc, argv);
@@ -691,4 +945,9 @@ int backend_build(int argc, const char **argv)
 int backend_machine(int argc, const char **argv)
 {
 	return record_command(&machine_kind, argc, argv);
+}
+
+int backend_aws_account(int argc, const char **argv)
+{
+	return record_command(&aws_account_kind, argc, argv);
 }

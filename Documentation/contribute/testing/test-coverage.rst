@@ -199,7 +199,9 @@ signed config image.
    * - ``t1015-backend-calls``
      - ``shirudo backend`` against a stand-in for a service: the
        method, path, token and body of each call of ``tree``,
-       ``group``, ``node``, ``build``, with a note and without one, ``machine``, ``upatch``, ``publication``, ``sbom`` and
+       ``group``, ``node``, ``build``, with a note and without one, ``machine``,
+       ``aws-account``, with its regions, AMIs and tags and a tag that
+       is no ``<key>=<value>`` or given too often refused, ``upatch``, ``publication``, ``sbom`` and
        ``session``, a tenant token written to a new file only the user
        reads and kept off standard output, a file that is there left as
        it is and a refused call leaving none, the calls of ``tenant
