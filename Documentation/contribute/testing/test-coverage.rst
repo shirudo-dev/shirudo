@@ -199,7 +199,7 @@ signed config image.
    * - ``t1015-backend-calls``
      - ``shirudo backend`` against a stand-in for a service: the
        method, path, token and body of each call of ``tree``,
-       ``group``, ``node``, ``upatch``, ``publication``, ``sbom`` and
+       ``group``, ``node``, ``build``, with a note and without one, ``upatch``, ``publication``, ``sbom`` and
        ``session``, a tenant token written to a new file only the user
        reads and kept off standard output, a file that is there left as
        it is and a refused call leaving none, the calls of ``tenant
@@ -1354,8 +1354,10 @@ signed config image.
        loads the upatch, the evidence verifies offline, the backend
        ingests the three trees, finds the merged tree to conform and
        passes check 8 for the node, holds each merge with its
-       operator, and a source is forgotten only after the tree that
-       merges it
+       operator, check 3 fails the node until an operator of its tenant
+       allows its build with ``shirudo backend build put`` and again
+       once the build is deleted, and a source is forgotten only after
+       the tree that merges it
    * - ``t9120-sbom-service``
      - An SBOM stored through the SBOM service and mapped to a node,
        run by ``host.sh`` last, on the node of ``t9119``, which gets a

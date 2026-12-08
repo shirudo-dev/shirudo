@@ -149,6 +149,20 @@ test_expect_success 'group and node commands make the calls of their paths' '
 	sent GET "/v1/nodes?after=$ak" ""
 '
 
+test_expect_success 'build commands make the calls of their paths, a note or none' '
+	id=$(printf "%064d" 0 | tr 0 c) &&
+	call build put "$id" --note "shirudo 2026.11" >out &&
+	sent PUT "/v1/builds/$id" "{\"schema\": \"shirudo.tree.build/1\",
+		\"note\": \"shirudo 2026.11\"}" &&
+	call build put "$id" >out &&
+	sent PUT "/v1/builds/$id" "{\"schema\": \"shirudo.tree.build/1\"}" &&
+	call build get "$id" >out && sent GET "/v1/builds/$id" "" &&
+	call build delete "$id" >out && sent DELETE "/v1/builds/$id" "" &&
+	call build list --after "$id" --limit 2 >out &&
+	sent GET "/v1/builds?after=$id&limit=2" "" &&
+	exits 2 call build put --note x --service "$URL" 2>/dev/null
+'
+
 TENANT_TOKEN=dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz
 TENANT_DIGEST=$(printf '%s' "$TENANT_TOKEN" | sha256sum | cut -d' ' -f1)
 
@@ -399,7 +413,7 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node tenant upatch publication sbom issuer login status logout session health " &&
+		"tree group node build tenant upatch publication sbom issuer login status logout session health " &&
 	test "$("$S" backend tenant --list-cmds | tr "\n" " ")" = \
 		"token list get retire " &&
 	"$S" backend tenant token --list-opts | grep -q "^--output" &&
@@ -415,7 +429,7 @@ test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend publication add --list-opts | grep -q "^--version" &&
 	"$S" backend upatch put --help 2>&1 |
 		grep -q "^usage: shirudo backend upatch put <id>" &&
-	for kind in tree group node; do
+	for kind in tree group node build; do
 		test "$("$S" backend $kind --list-cmds | tr "\n" " ")" = \
 			"put get delete list " &&
 		"$S" backend $kind --help 2>&1 |

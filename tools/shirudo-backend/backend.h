@@ -15,6 +15,7 @@
 int backend_tree(int argc, const char **argv);
 int backend_group(int argc, const char **argv);
 int backend_node(int argc, const char **argv);
+int backend_build(int argc, const char **argv);
 
 /* The tree service's tenant tokens, which the nodes of a tenant send. */
 int backend_tenant(int argc, const char **argv);

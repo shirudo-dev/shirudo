@@ -19,8 +19,10 @@
 # upatch and loads it again. The node's evidence then verifies offline,
 # the backend loads the three trees for acme and finds the merged tree to
 # hold what its sources published, with check 8 passing for the node, and
-# it has each merge with who ran it. Last, a source is not forgotten
-# before the tree that merges it.
+# it has each merge with who ran it. Check 3 fails the node until an
+# operator of acme allows its build with `shirudo backend build put`, and
+# again once the build is deleted. Last, a source is not forgotten before
+# the tree that merges it.
 #
 # end2end/host.sh runs it on the host last, against a fresh edge node of
 # its own and an empty registry.
@@ -73,6 +75,7 @@ command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 node_wait edge 0 || test_skip_all "the fresh edge node is not up"
 # The name comes from the builder of the node's vTPM, never from the node.
 AK=$(node_builder_name edge ak)
+RUNTIME=/usr/local/bin/shirudo-runtime
 W=$(mktemp -d)
 
 cleanup() {
@@ -312,6 +315,32 @@ test_expect_success 'the backend finds the merged tree to hold what its sources 
 	grep -qx "6 set: pass, 2 loaded" "$W/log" &&
 	grep -qx "8 merge: pass, 2 sources" "$W/log" ||
 		{ cat "$W/log" >&2; false; }
+'
+
+test_expect_success 'the node passes check 3 while its tenant allows its build' '
+	version=$(on edge "$RUNTIME version --version-id") &&
+	grep -q "^3 reported: FAIL, .* (not expected)\$" "$W/log" &&
+	test "$(trees build put "$version" --note t9119)" = 200 &&
+	test "$(reply version_id) $(reply note)" = "$version t9119" &&
+	test "$(trees build list)" = 200 &&
+	test "$(reply builds)" = "[{\"version_id\":\"$version\",\"note\":\"t9119\"}]" &&
+	test "$(ch "SELECT tenant, put_by, removed FROM shirudo.expected_builds FINAL
+		WHERE version_id = '\''$version'\'' FORMAT TSV" | tr "\t" " ")" = "acme ci 0" &&
+	refresh node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$AK'\''" >"$W/log" &&
+	grep -q "^3 reported: pass, " "$W/log" &&
+	test "$(trees build delete "$version")" = 200 &&
+	test "$(trees build get "$version")" = 404 &&
+	refresh node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$AK'\''" >"$W/log" &&
+	grep -q "^3 reported: FAIL, .* (not expected)\$" "$W/log" &&
+	test "$(trees build put "$version")" = 200 &&
+	test "$(ch "SELECT action FROM shirudo.tree_changes
+		WHERE tenant = '\''acme'\'' AND subject = '\''$version'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = "build.put build.delete build.put " ||
+		{ cat "$W/log" "$W/refusal" >&2; false; }
 '
 
 test_expect_success 'the backend holds each merge with who ran it' '

@@ -29,8 +29,9 @@ Usage
    shirudo backend tree put <tree-id> --endpoint <oci-url> --reference <ref> <call>
    shirudo backend group put <group> --tree <tree-id> <call>
    shirudo backend node put <ak-name> --group <group> <call>
-   shirudo backend (tree | group | node) (get | delete) <name> <call>
-   shirudo backend (tree | group | node) list [--after <name>] [--limit <n>] <call>
+   shirudo backend build put <version-id> [--note <text>] <call>
+   shirudo backend (tree | group | node | build) (get | delete) <name> <call>
+   shirudo backend (tree | group | node | build) list [--after <name>] [--limit <n>] <call>
    shirudo backend tenant token --output <path> <call>
    shirudo backend tenant (get | retire) <digest> <call>
    shirudo backend tenant list [--after <digest>] [--limit <n>] <call>
@@ -266,11 +267,12 @@ and ``--token-file`` as before.
 Tree service
 ~~~~~~~~~~~~
 
-``tree``, ``group`` and ``node`` are the operator API of the tree
-service (:doc:`/reference/formats/tree-service`), on the address of its
-``--admin-listen``. A tree record says where a tree is published, a
-group names the tree its nodes follow, and a node is in one group. All
-three belong to the tenant the token names.
+``tree``, ``group``, ``node`` and ``build`` are the operator API of the
+tree service (:doc:`/reference/formats/tree-service`), on the address
+of its ``--admin-listen``. A tree record says where a tree is
+published, a group names the tree its nodes follow, a node is in one
+group, and a build is one the tenant's nodes may run. All four belong
+to the tenant the token names.
 
 .. list-table::
    :header-rows: 1
@@ -285,21 +287,35 @@ three belong to the tenant the token names.
      - ``PUT /v1/groups/<group>`` with the ``tree_id`` of ``--tree``
    * - ``node put <ak-name>``
      - ``PUT /v1/nodes/<ak-name>`` with the ``group`` of ``--group``
-   * - ``tree get``, ``group get``, ``node get``
+   * - ``build put <version-id>``
+     - ``PUT /v1/builds/<version-id>`` with the ``note`` of ``--note``,
+       when it is given
+   * - ``tree get``, ``group get``, ``node get``, ``build get``
      - ``GET`` of the record's path. ``node get`` also prints how the
        key enrolled, and answers for a key that enrolled into the
        tenant and is in no group, with ``"group":null``
-   * - ``tree delete``, ``group delete``, ``node delete``
+   * - ``tree delete``, ``group delete``, ``node delete``, ``build
+       delete``
      - ``DELETE`` of the record's path. Prints the record that was
        deleted.
-   * - ``tree list``, ``group list``, ``node list``
-     - ``GET /v1/trees``, ``/v1/groups`` or ``/v1/nodes``
+   * - ``tree list``, ``group list``, ``node list``, ``build list``
+     - ``GET /v1/trees``, ``/v1/groups``, ``/v1/nodes`` or
+       ``/v1/builds``
 
 A ``put`` stores the record in place of the one of that name. A list
 holds as many entries as the service's policy allows. When the tenant
 has more, the answer has a ``next`` member: pass it to ``--after`` for
 the entries that follow. ``--limit`` asks for fewer entries; the
 service answers a larger number with as many as its policy allows.
+
+A build is named by its ``version_id``, which ``shirudo version
+--version-id`` prints on a target and a node reports in every
+keepalive. The backend reports a node as unhealthy, in check 3 of its
+node status (:doc:`/operate/backend/status`), while its build is not
+one its tenant allows here or the backend's operator allows to every
+tenant (:doc:`/operate/backend/maintain`). Allow the build of a
+release before the nodes upgrade to it, and delete the one they left
+once none reports it.
 
 ``tenant`` is for the tenant tokens of the same service. A tenant token
 is the secret every node of a tenant sends: when it enrolls, when it
@@ -530,6 +546,10 @@ Options
    * - ``--group <group>``
      - required
      - ``node put``: the group the node is in.
+   * - ``--note <text>``
+     - none
+     - ``build put``: what the build is, at most 256 bytes without a
+       control character: a release, a ticket.
    * - ``--reference <ref>``
      - required
      - ``upatch put``: where the package is published,
@@ -697,6 +717,14 @@ Store a tree, a group on it and a node in the group:
    {"schema":"shirudo.tree.group/1","group":"prod","tree_id":"fleet-base"}
    operator$ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca backend-ca.pem --token-file operator.token
    {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod"}
+
+Allow the build a target runs to the nodes of the tenant. On the
+target, ``shirudo version --version-id`` prints it:
+
+.. code-block:: console
+
+   operator$ shirudo backend build put 99f19dcbd4dcd1986b03f31d2748ae458e5136d7ed40444593c766ce499d587e --note 'shirudo 2026.11' --service https://127.0.0.1:8445 --ca backend-ca.pem --token-file operator.token
+   {"schema":"shirudo.tree.build/1","version_id":"99f19dcbd4dcd1986b03f31d2748ae458e5136d7ed40444593c766ce499d587e","note":"shirudo 2026.11"}
 
 Read the groups 20 at a time:
 

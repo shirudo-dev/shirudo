@@ -214,6 +214,8 @@ test_expect_success 'a command takes its service and its token from the session'
 	sent GET "/v1/trees?limit=2" tree.token &&
 	"$S" backend node get 000b >out &&
 	sent GET /v1/nodes/000b tree.token &&
+	"$S" backend build list >out &&
+	sent GET /v1/builds tree.token &&
 	"$S" backend tenant token --output node.token >out &&
 	sent POST /v1/tenant-tokens tree.token &&
 	test "$(stat -c %a node.token)" = 600 &&

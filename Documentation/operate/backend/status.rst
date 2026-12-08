@@ -239,7 +239,10 @@ Check 3 passes when all of these hold:
 - bits 0 to 3 of ``flags`` are clear;
 - the total of ``tamper`` is what it was in the first record of this
   boot that could read the counters;
-- ``version_id`` is in ``shirudo.expected_builds``.
+- ``version_id`` is in ``shirudo.expected_builds``, in a row without a
+  tenant, which allows the build to every node, or in a row of the
+  node's tenant that is not removed
+  (:ref:`backend-maintain-allow-build`).
 
 It fails as ``FAIL``, with every item on the line; an unexpected build
 is marked ``(not expected)``. Bits 4, 5 and 7 of ``flags`` say a node

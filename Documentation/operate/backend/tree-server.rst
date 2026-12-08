@@ -48,6 +48,10 @@ Trees, groups, nodes and tenants
    * - Node
      - The name of a node's attestation key and the group the node is
        in.
+   * - Build
+     - A build of shirudo the tenant's nodes may run, by its
+       ``version_id``, with a note. The backend's node status reads it
+       (`Allow a build to your nodes`_).
    * - Tenant token
      - The SHA-256 of a token the tenant's nodes send, who put it and
        whether it comes from the enrollment service's policy or was
@@ -255,9 +259,10 @@ Least privilege
 ~~~~~~~~~~~~~~~
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
-  ``shirudo.deploy_groups``, ``shirudo.node_groups`` and
-  ``shirudo.tenant_tokens``, ``INSERT`` on ``shirudo.tree_changes`` and
-  ``SELECT`` on ``shirudo.enrollments``.
+  ``shirudo.deploy_groups``, ``shirudo.node_groups``,
+  ``shirudo.tenant_tokens`` and ``shirudo.expected_builds``, ``INSERT``
+  on ``shirudo.tree_changes`` and ``SELECT`` on
+  ``shirudo.enrollments``.
   :src:`tools/backend/sql/60-access.sql` creates no user for a
   service: create this one with these grants and no other.
 - Network: nodes reach ``--listen`` and nothing else of the service.
@@ -401,6 +406,48 @@ then retire the first.
   They stay the tenant's, and are no longer answered until their image
   carries a token the tenant has.
 
+Allow a build to your nodes
+---------------------------
+
+Check 3 of the node status (:doc:`status`) fails a node whose keepalive
+reports a build nobody allowed, so that a node running a binary you did
+not roll out stands out. An operator of a tenant allows a build to the
+tenant's nodes through the service, with no access to ClickHouse:
+
+1. Read the build's ``version_id``. On a target that runs it:
+
+   .. code-block:: console
+
+      target# shirudo version --version-id
+
+2. Allow it, with a note that says what it is:
+
+   .. code-block:: console
+
+      operator$ shirudo backend build put <version-id> --note 'shirudo 2026.11'
+
+   The service stores a row of ``shirudo.expected_builds`` under the
+   tenant of your token, with you as ``put_by``, and logs the change in
+   ``shirudo.tree_changes``. The node status passes the tenant's nodes
+   on that build from its next refresh.
+
+3. Once no node reports the build you replaced, stop allowing it:
+
+   .. code-block:: console
+
+      operator$ shirudo backend build list
+      operator$ shirudo backend build delete <old-version-id>
+
+- A build is allowed to the nodes of your tenant only. The nodes of
+  another tenant that report it still fail check 3.
+- The backend's operator allows a build to every tenant with
+  :doc:`maintain`'s :src:`tools/put-shirudo-build`. Those builds are in
+  no tenant's list, and no call of the service removes one.
+- A node never allows its own build: what it reports about itself is
+  what the check is there to judge.
+- Allow the build of a release before the nodes upgrade to it, or they
+  read as unhealthy until you do.
+
 Move a group to another tree
 ----------------------------
 
@@ -449,7 +496,8 @@ What it keeps and what it does not
 ----------------------------------
 
 Everything the service knows is in ClickHouse: ``shirudo.trees``,
-``shirudo.deploy_groups``, ``shirudo.node_groups`` and the digests of
+``shirudo.deploy_groups``, ``shirudo.node_groups``, the tenants' rows
+of ``shirudo.expected_builds`` and the digests of
 ``shirudo.tenant_tokens`` (:doc:`tables/reference`). In memory it holds
 the answer it last gave each key, which it reuses for
 ``assignment_ttl_s``, and nothing else.
