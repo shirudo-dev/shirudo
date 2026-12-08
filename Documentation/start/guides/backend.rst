@@ -44,7 +44,7 @@ Before you begin
   with the test kernel staged and shirudo built as its first three
   sections do: in the root of your checkout, with ``shirudo`` and
   ``shirudo-build`` on ``PATH``
-- Docker on the operator host
+- Docker and ``jq`` on the operator host
 
 Start the services and the target
 ---------------------------------
@@ -90,13 +90,24 @@ Start the services and the target
    ``tpm_quote_check`` function. Where the host has ``cargo``, it also
    builds the backend's tree service, upatch service and SBOM service
    and runs them on the host, and prints the command that logs in to
-   them, which the guides after this one run. ``make vm`` boots the test VM of the
+   them, which you run in the next section. ``make vm`` boots the test VM of the
    quickstart, which reaches the services at ``10.0.2.2`` and trusts the
    CA the ``OCI:`` line names. A VM that the quickstart booted before works
    as well: run ``make stack-up`` alone. :ref:`local-dev-stack`
    describes each ``make`` target of this stack, and
    :doc:`/operate/backend/set-up` sets the backend up on a host of your
    own.
+
+   The ``$ shirudo backend tenant token`` line is a command ``make vm``
+   ran, shown before its output. It has the tree service make a tenant
+   token for ``acme``, and ``make vm`` puts that token in the config
+   image the VM boots with. The VM uses it to enroll: it sends the
+   token to the enrollment service, which reads from it which tenant
+   the VM claims, before it challenges the VM's TPM. The VM sends the
+   same token when it asks the tree service for its tree and with its
+   telemetry. One token serves every VM of the stack, so these lines
+   appear only on the first ``make vm``. :ref:`backend-guide-tenant-token`
+   below makes one by hand.
 
 2. Open a root shell on the target, in which ``shirudo`` runs the
    runtime binary:
@@ -133,6 +144,48 @@ Start the services and the target
    has none of them until it reads the file too. The tree does not
    exist yet: the first operation you append creates it.
 
+Log in to the backend
+---------------------
+
+1. Log in to the backend's services as an operator of the tenant
+   ``acme``, the one the target belongs to:
+
+   .. code-block:: console
+
+      operator$ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+      Session file:          /home/user/.config/shirudo/backend-session.json
+      Issuer:                shirudo-dev
+      Tenant:                acme
+      Operator:              user
+
+      Services (3):
+        NAME                      EXPIRES               URL
+        tree                      2026-12-08T18:03:08Z  https://127.0.0.1:14448
+        upatch                    2026-12-08T18:03:08Z  https://127.0.0.1:14449
+        sbom                      2026-12-08T18:03:08Z  https://127.0.0.1:14450
+
+   This is the ``Log in:`` line ``make stack-up`` printed. The services
+   take the tokens of one issuer, whose key the stack made and
+   ``ISSUER_KEY`` names. ``login`` signs a token with that key for each
+   service, saying that you are an operator of ``acme``, and keeps the
+   three in the session file. Every ``shirudo backend`` command of this
+   guide and the guides after it takes its service and its token from
+   there. A token lasts an hour: when a command says the session's
+   token ``expired``, run the line again.
+   :doc:`/reference/cli/backend` describes the session, and logging in
+   through an identity provider in place of an issuer key.
+
+2. Ask a service who the session speaks for:
+
+   .. code-block:: console
+
+      operator$ shirudo backend session --service tree
+      {"schema":"shirudo.session/1","tenant":"acme","operator":"user","audience":"shirudo-tree","expires":1796752988}
+
+   The tree service read the token and answers with what it holds: the
+   tenant every call of yours acts in, and you as the operator its log
+   of changes names.
+
 Enroll the target
 -----------------
 
@@ -147,17 +200,20 @@ At boot the target runs ``shirudo attest enroll`` from
 ``shirudo-enroll.service``. This starts a challenge and response with
 the :doc:`enrollment service </operate/backend/enroll-server>`, which
 ends with the key in the backend's ``shirudo.enrollments`` table. To
-verify, read the table:
+verify, ask the tree service for the node, by the name of its
+attestation key:
 
 .. code-block:: console
 
-   operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT node_id, tenant, source FROM shirudo.enrollments FINAL FORMAT PrettyCompactMonoBlock"
-      ┌─node_id────┬─tenant─┬─source────────────┐
-   1. │ quickstart │ acme   │ inventory:test-vm │
-      └────────────┴────────┴───────────────────┘
+   operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
+   operator$ shirudo backend node get "$AK"
+   {"schema":"shirudo.tree.node/1","ak_name":"000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35","group":null,"enrollment":{"node_id":"quickstart","source":"inventory:test-vm"}}
 
-``inventory:test-vm`` is the enrollment service's name for what vouched
-for the key. The target says the same:
+``enrollment`` says the key enrolled, under the name ``quickstart``,
+and ``inventory:test-vm`` is the enrollment service's name for what
+vouched for it. ``group`` is ``null`` because no operator has put the
+node in a group yet, which the use-case guides do. A key that has not
+enrolled into the tenant is ``not found``. The target says the same:
 
 .. code-block:: console
 
@@ -226,6 +282,70 @@ The other way needs no service, and no answer from the target:
    it no tree until an operator binds it. The guides create a tree,
    bind the target to it, load it for that tenant and read these lines
    again. :doc:`/operate/backend/status` describes each check.
+
+.. _backend-guide-tenant-token:
+
+Make a tenant token
+-------------------
+
+The guide works without this section. It shows the command a node of
+your own is onboarded with, the one ``make vm`` ran for the test VM.
+
+1. Make a tenant token, as the operator who logged in:
+
+   .. code-block:: console
+
+      operator$ mkdir -p build/tutorial
+      operator$ shirudo backend tenant token --output build/tutorial/tenant-token
+      Token file:            build/tutorial/tenant-token
+      Token digest:          05d939ca9cea2a5b04a2511a8b3692d5b557b68a3dd82e59bb6a369d36b3b3e7
+
+   The tree service makes a token for your tenant, ``acme``. The file
+   holds it, readable by you alone, and the service keeps only its
+   digest. The token goes into a node's signed config image as
+   ``tenant.token_file``, and the node sends it when it enrolls, when
+   it asks for its tree and with its telemetry
+   (:doc:`/operate/backend/tree-server`).
+
+   The command is safe to run more than once. Each run makes a new
+   token and leaves the earlier ones valid, up to 16 for a tenant, and
+   it never overwrites a file that holds one: with the same
+   ``--output`` it stops and says the file ``is there already``.
+
+2. List the tenant's tokens:
+
+   .. code-block:: console
+
+      operator$ shirudo backend tenant list
+      {"schema":"shirudo.tree.tenant-tokens/1","tokens":[{"token_sha256":"05d939ca9cea2a5b04a2511a8b3692d5b557b68a3dd82e59bb6a369d36b3b3e7","source":"operator","put_by":"user"},{"token_sha256":"31658fa3a61391b5a3aa5aab2df64736783f2155d7c5df4590f595f11cf73d17","source":"operator","put_by":"stack"}]}
+
+   The list has your token and the one ``make vm`` made, which the
+   test VM carries, each by its digest and with the operator who made
+   it. The service cannot show the tokens themselves. Your digests
+   differ.
+
+3. Retire a token that a node should no longer be trusted with, one
+   that leaked or that no node needs any more. Here it is the one you
+   made, which no node carries:
+
+   .. code-block:: console
+
+      operator$ shirudo backend tenant retire 05d939ca9cea2a5b04a2511a8b3692d5b557b68a3dd82e59bb6a369d36b3b3e7
+      {"schema":"shirudo.tree.tenant-token/1","token_sha256":"05d939ca9cea2a5b04a2511a8b3692d5b557b68a3dd82e59bb6a369d36b3b3e7","source":"operator","put_by":"user"}
+      operator$ shirudo backend tenant get 05d939ca9cea2a5b04a2511a8b3692d5b557b68a3dd82e59bb6a369d36b3b3e7
+      backend tenant get: the service refused the call with status 404: not found
+      operator$ rm build/tutorial/tenant-token
+
+   ``tenant retire`` takes the digest, which ``tenant token`` printed
+   and ``tenant list`` shows, and answers with the token it retired.
+   From then on the token speaks for no node, without a restart of any
+   service: a node that still carries it enrolls nowhere and is
+   assigned no tree. A node that enrolled with it stays enrolled, and
+   is assigned a tree again once its config image carries a token that
+   is valid. So before you retire a
+   token nodes still carry, make a new one, give those nodes a config
+   image with it, and retire the old one last. A token retired twice,
+   and one of another tenant, is ``not found``.
 
 Watch the target
 ----------------
