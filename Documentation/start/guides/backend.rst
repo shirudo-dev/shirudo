@@ -140,12 +140,24 @@ The backend trusts a keepalive only when the attestation key that
 signed its quote is enrolled, and a key is enrolled in one of two ways.
 The test VM does both, and either is enough.
 
-The target enrolled itself while it booted. Its config names the
-stack's enrollment service, which ``make vm`` told about the VM's TPM,
-and ``shirudo-enroll.service`` ran ``shirudo attest enroll``: the
-service encrypted a credential to the TPM's endorsement key, bound to
-the attestation key, and only that TPM could answer
-(:doc:`/operate/backend/enroll-server`). On the target:
+The target enrolled itself while it booted. This is possible because
+``make vm`` gave the stack's enrollment service the name of the VM's
+endorsement key, and the target's config names the enrollment service.
+At boot the target runs ``shirudo attest enroll`` from
+``shirudo-enroll.service``. This starts a challenge and response with
+the :doc:`enrollment service </operate/backend/enroll-server>`, which
+ends with the key in the backend's ``shirudo.enrollments`` table. To
+verify, read the table:
+
+.. code-block:: console
+
+   operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT node_id, tenant, source FROM shirudo.enrollments FINAL FORMAT PrettyCompactMonoBlock"
+      ┌─node_id────┬─tenant─┬─source────────────┐
+   1. │ quickstart │ acme   │ inventory:test-vm │
+      └────────────┴────────┴───────────────────┘
+
+``inventory:test-vm`` is the enrollment service's name for what vouched
+for the key. The target says the same:
 
 .. code-block:: console
 
