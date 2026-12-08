@@ -960,8 +960,8 @@ names another.
 Once ``make vm`` has made a bundle, it also gives xtop the bundle's
 operator keys, the checkout's ``shirudo`` and tree ingest job, the
 stack's CA and its ClickHouse client, so that ``c`` in its shields view
-creates a tree in the stack's registry; ``shirudo/local-tree`` is the
-one the VMs follow.
+creates a tree in the stack's registry; ``acme/trees/local-tree`` is
+the one the VMs follow.
 
 Every ``make vm`` acts as the builder of :doc:`/operate/run/attest`:
 before the guest first boots, :src:`testing/vm/tpm-builder.sh` creates
@@ -1072,7 +1072,7 @@ the operator key of a bundle from ``make vm``, the binaries from
 from ``make stack-up``. A stack started before
 ``shirudo.shield_catalog`` was added lacks that table until ``make
 telemetry`` loads the schema again. Appending a shield
-to ``shirudo/local-tree`` with the command it prints and that key
+to ``acme/trees/local-tree`` with the command it prints and that key
 delivers it to the VMs.
 
 ``make -C testing telemetry`` does not build the checker. Without it,
@@ -1083,8 +1083,11 @@ stack's data, before ``make telemetry`` to add the backend.
 ``make vm`` prepares a stable CA even when neither service is running.
 After initialization, it activates the signed ``config-local-stack``
 image. That image points telemetry at ``https://10.0.2.2:14319`` and the
-BPM tree at ``oci://10.0.2.2:15444/shirudo/local-tree``, reference
-``stable``. The guest also forwards its own ``127.0.0.1:15444`` to
+BPM tree at ``oci://10.0.2.2:15444/acme/trees/local-tree``, reference
+``stable``, which is where the stack's upatch service publishes the
+tree ``local-tree`` of the tenant ``acme``: ``shirudo backend
+publication put local-tree`` creates it there, and ``shirudo bpm tree
+append`` with the bundle's key appends to the same tree by hand. The guest also forwards its own ``127.0.0.1:15444`` to
 ``10.0.2.2:15444``, with ``systemd-socket-proxyd``: the host publishes at
 ``127.0.0.1:15444``, a tree operation names its package by the address
 it was appended through, and the registry's certificate covers both.
