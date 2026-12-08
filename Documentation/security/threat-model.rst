@@ -2331,7 +2331,14 @@ R28 A tree service is trusted with the choice of a tree
    names ``tokens.keys_url`` fetches the issuer's keys from that URL:
    whoever answers there under a certificate the service accepts, the
    system's roots unless the policy names a CA, is the issuer, for
-   every tenant. An operator who logs in
+   every tenant. A service whose policy sets ``provision.enabled``
+   makes a tenant for every account the issuer signs a token for, up to
+   ``provision.max_tenants``: who gets a tenant is then the issuer's to
+   decide, and with a public identity provider behind it, anyone's. A
+   tenant made this way is named after the account at the provider's
+   connector, never by the caller, so no account gets the tenant of
+   another or one an operator named in a policy, as long as no policy
+   names a tenant in that form. An operator who logs in
    with an identity provider has no such key, and the session file
    holds the provider's refresh token instead, which gets tokens for
    that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's

@@ -45,7 +45,9 @@ shirudo	sbom_images	ReplacingMergeTree	tenant, image_id, image_version, image_ro
 shirudo	sbom_vulns	MergeTree	tenant, sbom_sha256, vuln_id, package
 shirudo	settings	ReplacingMergeTree	id
 shirudo	shield_catalog	ReplacingMergeTree	tenant, reference, id
+shirudo	tenant_members	ReplacingMergeTree	sub, tenant
 shirudo	tenant_tokens	ReplacingMergeTree	token_sha256
+shirudo	tenants	ReplacingMergeTree	tenant
 shirudo	tree_assignments	View	
 shirudo	tree_changes	MergeTree	tenant, at
 shirudo	tree_merge_cursors	ReplacingMergeTree	tenant, tree_id, generation, src_tree_id
@@ -55,6 +57,7 @@ shirudo	tree_pubs	ReplacingMergeTree	tenant, tree_id, generation
 shirudo	trees	ReplacingMergeTree	tenant, tree_id
 shirudo	upatch_changes	MergeTree	tenant, tree_id, at
 shirudo	upatch_fixes	ReplacingMergeTree	tenant, tree_id, seq, advisory, source
+shirudo	users	ReplacingMergeTree	sub
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192
 keepalive_latest	ReplacingMergeTree(order_key) ORDER BY ak_name SETTINGS index_granularity = 8192

@@ -19,6 +19,9 @@ pub const POLICY_MAX: usize = 64 * 1024;
 /// The longest issuer or audience.
 const CLAIM_MAX: usize = 255;
 
+/// The most tenants a policy lets the service make.
+const TENANTS_MAX: u32 = 1_000_000;
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -29,6 +32,34 @@ pub struct Policy {
     pub assignment_ttl_s: u64,
     #[serde(deserialize_with = "strict::object")]
     pub tokens: Tokens,
+    /// Whether an account gets a tenant at its first login.
+    #[serde(default, deserialize_with = "strict::object")]
+    pub provision: Provision,
+}
+
+/// Tenants the service makes itself, one for each account that logs
+/// in and has none.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Provision {
+    #[serde(default)]
+    pub enabled: bool,
+    /// The tenants the service makes at most.
+    #[serde(default = "default_tenants")]
+    pub max_tenants: u32,
+}
+
+fn default_tenants() -> u32 {
+    1000
+}
+
+impl Default for Provision {
+    fn default() -> Self {
+        Provision {
+            enabled: false,
+            max_tenants: default_tenants(),
+        }
+    }
 }
 
 fn default_ttl() -> u64 {
@@ -143,6 +174,11 @@ impl Policy {
         }
         if !(1..=3600).contains(&self.assignment_ttl_s) {
             return Err("assignment_ttl_s is not from 1 to 3600".into());
+        }
+        if !(1..=TENANTS_MAX).contains(&self.provision.max_tenants) {
+            return Err(format!(
+                "provision.max_tenants is not from 1 to {TENANTS_MAX}"
+            ));
         }
         self.tokens.check()
     }
@@ -277,6 +313,28 @@ mod tests {
             ))
             .contains("goes with keys_url")
         );
+        assert_eq!(
+            policy.provision,
+            Provision {
+                enabled: false,
+                max_tenants: 1000
+            }
+        );
+        let provision = |text: &str| least.replacen('{', &format!(r#"{{"provision": {text}, "#), 1);
+        let policy =
+            Policy::parse(provision(r#"{"enabled": true, "max_tenants": 5}"#).as_bytes()).unwrap();
+        assert_eq!(
+            policy.provision,
+            Provision {
+                enabled: true,
+                max_tenants: 5
+            }
+        );
+        assert!(Policy::parse(provision(r#"{"enabled": true}"#).as_bytes()).is_ok());
+        assert!(refused(&provision(r#"{"max_tenants": 0}"#)).contains("max_tenants"));
+        assert!(refused(&provision(r#"{"max_tenants": 1000001}"#)).contains("max_tenants"));
+        assert!(refused(&provision(r#"{"enable": true}"#)).contains("enable"));
+        assert!(refused(&provision("true")).contains("an object"));
         assert!(refused("{}").contains("tokens"));
         assert!(refused(r#"{"tokens": null}"#).contains("null"));
         assert!(refused(r#"{"tokens": {"issuer": "i", "audience": "a"}}"#).contains("keys_file"));

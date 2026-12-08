@@ -33,3 +33,9 @@ SELECT tenant, operator, action,
        multiIf(length(subject) = 68, right(subject, 4), length(subject) = 64, 'digest', subject), value,
        at > now() - INTERVAL 1 HOUR
 FROM shirudo.tree_changes ORDER BY at, action, subject;
+SELECT 'users';
+SELECT sub, connector_id, user_id, operator FROM shirudo.users FINAL ORDER BY sub;
+SELECT 'tenants';
+SELECT tenant, created_by FROM shirudo.tenants FINAL ORDER BY tenant;
+SELECT 'members';
+SELECT sub, tenant, role, removed, put_by FROM shirudo.tenant_members FINAL ORDER BY sub, tenant;

@@ -1594,7 +1594,12 @@ the seventeenth token of a tenant refused, a malformed digest, query
 string and body, a call without a token, ClickHouse down or failing
 between the log line and the row, and a token row the service did not
 write; and both listeners stopping
-on request. Its unit tests cover the token check claim by claim, the
+on request. They cover a login: the first of an account making its
+tenant, its membership and its row once, two at once making one, the
+cap on the tenants the service makes, a tenant made for another
+account, no tenant without the policy's leave or without an account at
+a connector in the token, and ClickHouse failing before the account's
+row is written. Its unit tests cover the token check claim by claim, the
 key file, the keys fetched from a URL, at start, for a token under a
 new key, kept after a failed fetch and at most one fetch for many such
 tokens, the policy and message parsers and the name rules, and its
@@ -1760,7 +1765,9 @@ trees under one endpoint, a list cut and continued, a row put past
 the service, and the tokens it makes for operators, one stored by its
 digest, answered an assignment until it is retired, kept from another
 tenant, listed beside the policy's, which it does not retire, and held
-to 16 a tenant (``test/tree-server``), the
+to 16 a tenant, and an account's first login, which makes its tenant
+once, up to the number the service makes and never one made for
+another account (``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put
 last, a delete with and without a version, two tenants and the rows of

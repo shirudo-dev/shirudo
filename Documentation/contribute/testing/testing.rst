@@ -2320,7 +2320,8 @@ what the script prints comes first in ``test/<name>.expected``.
 ClickHouse client, with the ``enroll-server-binding`` program the
 crate's tests leave in ``target/debug``, and skips where that program
 is not built. ``test/tree-server`` puts, reads and deletes trees,
-groups and node bindings the same way, with ``tree-server-store``, and
+groups and node bindings the same way and logs accounts in for the
+first time, with ``tree-server-store``, and
 ``test/upatch-server`` the upatches of a catalog and the rows about a
 tree, with ``upatch-server-store``, and ``test/sbom-server`` the row of
 an image the SBOM service stored, its lists and the findings of a scan,

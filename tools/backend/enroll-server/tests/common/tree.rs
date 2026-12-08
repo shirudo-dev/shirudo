@@ -53,6 +53,12 @@ pub struct FakeStore {
     pub enrolled: Mutex<BTreeMap<String, String>>,
     /// shirudo.tenant_tokens, by digest: tenant, source.
     pub tokens: Mutex<BTreeMap<String, Row>>,
+    /// shirudo.users, by sub: the row.
+    pub users: Mutex<BTreeMap<String, Value>>,
+    /// shirudo.tenants, by tenant: created_by.
+    pub tenants: Mutex<BTreeMap<String, String>>,
+    /// shirudo.tenant_members, by sub and tenant: role.
+    pub members: Mutex<BTreeMap<(String, String), String>>,
     /// The rows of shirudo.tree_changes, in order.
     pub changes: Mutex<Vec<Value>>,
     pub queries: Mutex<Vec<Query>>,
@@ -358,6 +364,62 @@ impl Answers for FakeStore {
                 let row = serde_json::from_str(q.body.trim()).unwrap();
                 self.changes.lock().unwrap().push(row);
             }
+            store::GET_USER => {
+                let users = self.users.lock().unwrap();
+                let found = users.get(&q.params["name"]);
+                return (
+                    200,
+                    found
+                        .map(|_| line(json!({"sub": q.params["name"]})))
+                        .unwrap_or_default(),
+                );
+            }
+            store::GET_TENANT => {
+                let tenants = self.tenants.lock().unwrap();
+                let found = tenants.get(&q.params["name"]);
+                return (
+                    200,
+                    found
+                        .map(|by| line(json!({"created_by": by})))
+                        .unwrap_or_default(),
+                );
+            }
+            store::COUNT_TENANTS => {
+                return (
+                    200,
+                    line(json!({"tenants": self.tenants.lock().unwrap().len()})),
+                );
+            }
+            store::LIST_MEMBERSHIPS => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                let members = self.members.lock().unwrap();
+                let text = members
+                    .iter()
+                    .filter(|((sub, _), _)| *sub == q.params["name"])
+                    .take(limit)
+                    .map(|((_, tenant), role)| line(json!({"tenant": tenant, "role": role})))
+                    .collect();
+                return (200, text);
+            }
+            store::PUT_USER => {
+                let row: Value = serde_json::from_str(q.body.trim()).unwrap();
+                let sub = row["sub"].as_str().unwrap().to_string();
+                self.users.lock().unwrap().insert(sub, row);
+            }
+            store::PUT_TENANT => {
+                let row: Value = serde_json::from_str(q.body.trim()).unwrap();
+                let field = |name: &str| row[name].as_str().unwrap().to_string();
+                self.tenants
+                    .lock()
+                    .unwrap()
+                    .insert(field("tenant"), field("created_by"));
+            }
+            store::PUT_MEMBER => {
+                let row: Value = serde_json::from_str(q.body.trim()).unwrap();
+                let field = |name: &str| row[name].as_str().unwrap().to_string();
+                let key = (field("sub"), field("tenant"));
+                self.members.lock().unwrap().insert(key, field("role"));
+            }
             // A value in the text, or a statement the service lacks.
             _ => return (400, "Code: 62. DB::Exception: Syntax error".into()),
         }
@@ -371,6 +433,8 @@ pub struct TreeOptions {
     /// The entries an answer to a list holds.
     pub list: usize,
     pub timeouts: server::Timeouts,
+    /// The tenants the service makes at most, where it makes any.
+    pub provision: Option<u32>,
 }
 
 impl Default for TreeOptions {
@@ -380,6 +444,7 @@ impl Default for TreeOptions {
             ttl: 30,
             list: 256,
             timeouts: server::Timeouts::default(),
+            provision: None,
         }
     }
 }
@@ -439,6 +504,8 @@ impl TreeHarness {
         let ec = SigningKey::generate_p256().unwrap();
         let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
         let policy = json!({
+            "provision": {"enabled": options.provision.is_some(),
+                          "max_tenants": options.provision.unwrap_or(1)},
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
                        "list_entries": options.list},
             "assignment_ttl_s": options.ttl,
@@ -538,6 +605,17 @@ impl TreeHarness {
     /// A token the service accepts.
     pub fn token(&self, tenant: &str, operator: &str) -> String {
         self.ed.token("ed", &self.claims(tenant, operator))
+    }
+
+    /// A token as an identity provider signs one for an account at a
+    /// connector: no tenant, and the provider's own identifier in sub.
+    pub fn provider_token(&self, user_id: &str, email: &str) -> String {
+        let mut claims = self.claims("unused", email);
+        claims.as_object_mut().unwrap().remove("tenant");
+        claims["sub"] = json!(format!("sub-of-{user_id}"));
+        claims["email"] = json!(email);
+        claims["federated_claims"] = json!({"connector_id": "github", "user_id": user_id});
+        self.ed.token("ed", &claims)
     }
 
     /// The token a node holds: that of the tenant its key enrolled

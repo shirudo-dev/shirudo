@@ -16,11 +16,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::jwt::Caller;
+use super::jwt::{Caller, Federated, Identity};
 use super::names;
 use super::proto::{
-    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, Node, NodeState, OPERATOR_TOKENS_MAX,
-    Query, Source, TenantToken, Tree,
+    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Membership, Node,
+    NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
 };
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
@@ -152,6 +152,32 @@ pub const PUT_TOKEN: &str = "INSERT INTO shirudo.tenant_tokens \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_tokens \
      WHERE token_sha256 = {name:String}) + toIntervalMillisecond(1))";
 
+/// The account's row, if it has logged in before.
+pub const GET_USER: &str = "SELECT sub FROM shirudo.users FINAL \
+     WHERE sub = {name:String} LIMIT 1 FORMAT JSONEachRow";
+
+pub const PUT_USER: &str = "INSERT INTO shirudo.users \
+     (sub, connector_id, user_id, operator) FORMAT JSONEachRow";
+
+/// Who a tenant the service made was made for.
+pub const GET_TENANT: &str = "SELECT created_by FROM shirudo.tenants FINAL \
+     WHERE tenant = {name:String} FORMAT JSONEachRow";
+
+/// How many tenants the service has made.
+pub const COUNT_TENANTS: &str = "SELECT toUInt32(count()) AS tenants \
+     FROM shirudo.tenants FINAL FORMAT JSONEachRow";
+
+pub const PUT_TENANT: &str = "INSERT INTO shirudo.tenants \
+     (tenant, created_by) FORMAT JSONEachRow";
+
+/// The tenants an account acts in.
+pub const LIST_MEMBERSHIPS: &str = "SELECT tenant, role FROM shirudo.tenant_members FINAL \
+     WHERE sub = {name:String} AND removed = 0 \
+     ORDER BY tenant LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+pub const PUT_MEMBER: &str = "INSERT INTO shirudo.tenant_members \
+     (sub, tenant, role, put_by) FORMAT JSONEachRow";
+
 pub const LOG_CHANGE: &str = "INSERT INTO shirudo.tree_changes \
      (tenant, operator, action, subject, value) FORMAT JSONEachRow";
 
@@ -173,6 +199,10 @@ pub enum Failure {
     /// The token is one the enrollment service's policy names, which
     /// only that file retires.
     InPolicy,
+    /// The service has made as many tenants as its policy lets it.
+    Full,
+    /// The tenant an account would get was made for another.
+    Taken,
     Unavailable(ChError),
 }
 
@@ -218,6 +248,73 @@ struct TokenRow {
 #[derive(Deserialize)]
 struct CountRow {
     tokens: u32,
+}
+
+#[derive(Deserialize)]
+struct TenantCount {
+    tenants: u32,
+}
+
+#[derive(Deserialize)]
+struct CreatedBy {
+    created_by: String,
+}
+
+#[derive(Serialize)]
+struct UserRow<'a> {
+    sub: &'a str,
+    connector_id: &'a str,
+    user_id: &'a str,
+    operator: &'a str,
+}
+
+#[derive(Serialize)]
+struct TenantRow<'a> {
+    tenant: &'a str,
+    created_by: &'a str,
+}
+
+#[derive(Serialize)]
+struct MemberRow<'a> {
+    sub: &'a str,
+    tenant: &'a str,
+    role: &'a str,
+    put_by: &'a str,
+}
+
+#[derive(Serialize)]
+struct MemberValue<'a> {
+    role: &'a str,
+}
+
+#[derive(Deserialize)]
+struct MembershipRow {
+    tenant: String,
+    role: String,
+}
+
+impl TryFrom<MembershipRow> for Membership {
+    type Error = ChError;
+
+    fn try_from(row: MembershipRow) -> Result<Membership, ChError> {
+        if names::is_name(&row.tenant) && names::is_name(&row.role) {
+            Ok(Membership {
+                tenant: row.tenant,
+                role: row.role,
+            })
+        } else {
+            Err(not_ours("tenant_members"))
+        }
+    }
+}
+
+/// An account that logs in for the first time, and the tenant to make
+/// for it.
+pub struct Signup<'a> {
+    pub account: &'a Federated,
+    pub tenant: &'a str,
+    /// The tenants the service makes at most.
+    pub max_tenants: u32,
 }
 
 #[derive(Serialize)]
@@ -954,6 +1051,98 @@ impl Store {
     }
 }
 
+impl Store {
+    async fn known(&self, sub: &str) -> Result<bool, ChError> {
+        let text = self
+            .clickhouse
+            .post(GET_USER, &[("name", sub)], Vec::new())
+            .await?;
+        Ok(text.lines().any(|line| !line.is_empty()))
+    }
+
+    /// The tenants the account acts in, the first MEMBERSHIPS_MAX by
+    /// name.
+    pub async fn memberships(&self, sub: &str) -> Result<Vec<Membership>, ChError> {
+        let limit = MEMBERSHIPS_MAX.to_string();
+        let params = [("name", sub), ("limit", limit.as_str())];
+        self.select::<MembershipRow, Membership>("tenant_members", LIST_MEMBERSHIPS, &params)
+            .await
+    }
+
+    async fn tenants_made(&self) -> Result<u32, ChError> {
+        let text = self.clickhouse.post(COUNT_TENANTS, &[], Vec::new()).await?;
+        match parse_rows::<TenantCount>("tenants", &text)?.as_slice() {
+            [row] => Ok(row.tenants),
+            _ => Err(ChError("shirudo.tenants was not counted".into())),
+        }
+    }
+
+    /// Makes the account's tenant with the account as its owner, then
+    /// the account's row. The row comes last: a login cut short finds
+    /// no account and makes the same tenant again.
+    async fn sign_up(&self, who: &Identity, signup: &Signup<'_>) -> Result<(), Failure> {
+        let (sub, tenant) = (who.sub.as_str(), signup.tenant);
+        let text = self
+            .clickhouse
+            .post(GET_TENANT, &[("name", tenant)], Vec::new())
+            .await?;
+        match at_most_one("tenants", parse_rows::<CreatedBy>("tenants", &text)?)? {
+            Some(made) if made.created_by != sub => return Err(Failure::Taken),
+            Some(_) => {}
+            None if self.tenants_made().await? >= signup.max_tenants => return Err(Failure::Full),
+            None => {}
+        }
+        let caller = Caller {
+            tenant: tenant.to_string(),
+            operator: who.operator.clone(),
+            expires: who.expires,
+        };
+        let value = json_of(&MemberValue { role: ROLE_OWNER })?;
+        self.log(&caller, "tenant.put", sub, value).await?;
+        let made = TenantRow {
+            tenant,
+            created_by: sub,
+        };
+        self.clickhouse.insert(PUT_TENANT, &made).await?;
+        let owner = MemberRow {
+            sub,
+            tenant,
+            role: ROLE_OWNER,
+            put_by: &who.operator,
+        };
+        self.clickhouse.insert(PUT_MEMBER, &owner).await?;
+        let user = UserRow {
+            sub,
+            connector_id: &signup.account.connector_id,
+            user_id: &signup.account.user_id,
+            operator: &who.operator,
+        };
+        Ok(self.clickhouse.insert(PUT_USER, &user).await?)
+    }
+
+    /// The tenants the account of a token acts in. An account that
+    /// has not logged in before gets the tenant `signup` names first,
+    /// and the answer says so.
+    pub async fn login(
+        &self,
+        who: &Identity,
+        signup: Option<&Signup<'_>>,
+    ) -> Result<(Vec<Membership>, bool), Failure> {
+        let mut made = false;
+        if let Some(signup) = signup
+            && !self.known(&who.sub).await?
+        {
+            let _one_at_a_time = self.changing.lock().await;
+            // Two first logins of one account make one tenant.
+            if !self.known(&who.sub).await? {
+                self.sign_up(who, signup).await?;
+                made = true;
+            }
+        }
+        Ok((self.memberships(&who.sub).await?, made))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::proto::LIST_MAX;
@@ -1063,6 +1252,13 @@ mod tests {
             COUNT_TOKENS,
             PUT_TOKEN,
             LOG_CHANGE,
+            GET_USER,
+            PUT_USER,
+            GET_TENANT,
+            COUNT_TENANTS,
+            PUT_TENANT,
+            LIST_MEMBERSHIPS,
+            PUT_MEMBER,
         ] {
             assert!(!statement.contains('\''), "{statement}");
             assert!(!statement.contains("  "), "{statement}");

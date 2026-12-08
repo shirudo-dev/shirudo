@@ -82,7 +82,7 @@ impl Refusal {
             Refusal::Lifetime => "lives too long",
             Refusal::Subject => "sub is not an operator name",
             Refusal::Operator => "no operator name in the claim the policy names",
-            Refusal::Tenant => "tenant is not a tenant name",
+            Refusal::Tenant => "no tenant name in tenant",
         }
     }
 }
@@ -92,6 +92,18 @@ impl Refusal {
 pub struct Caller {
     pub tenant: String,
     pub operator: String,
+    /// The token's `exp`, seconds since the epoch.
+    pub expires: u64,
+}
+
+/// Who a token names, whether or not it names a tenant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    /// The issuer's identifier of the account, the token's `sub`.
+    pub sub: String,
+    pub operator: String,
+    pub tenant: Option<String>,
+    pub federated: Option<Federated>,
     /// The token's `exp`, seconds since the epoch.
     pub expires: u64,
 }
@@ -288,7 +300,22 @@ struct Claims {
     #[serde(default, deserialize_with = "strict::present")]
     nbf: Option<u64>,
     sub: String,
-    tenant: String,
+    #[serde(default, deserialize_with = "strict::present")]
+    tenant: Option<String>,
+}
+
+/// The account at the identity provider's connector that a token is
+/// for, as Dex gives it in `federated_claims`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Federated {
+    pub connector_id: String,
+    pub user_id: String,
+}
+
+#[derive(Deserialize)]
+struct FederatedClaims {
+    #[serde(default, deserialize_with = "strict::present")]
+    federated_claims: Option<Federated>,
 }
 
 /// The token of a call's Authorization header, which must be one
@@ -414,6 +441,17 @@ impl Verifier {
     /// it speaks for. The claims are read only once the signature
     /// holds.
     pub fn verify(&self, token: &str, now: u64) -> Result<Caller, Refusal> {
+        self.claims(&self.signed_claims(token)?, now)
+    }
+
+    /// Checks a token as `verify` does and says who it names. The
+    /// token need name no tenant.
+    pub fn identify(&self, token: &str, now: u64) -> Result<Identity, Refusal> {
+        self.identity(&self.signed_claims(token)?, now)
+    }
+
+    /// The claims of a token, once its signature holds.
+    fn signed_claims(&self, token: &str) -> Result<Vec<u8>, Refusal> {
         if token.len() > TOKEN_MAX {
             return Err(Refusal::Malformed);
         }
@@ -450,12 +488,21 @@ impl Verifier {
         key.public
             .verify_sig(signed, &signature)
             .map_err(|_| Refusal::Signature)?;
-        self.claims(&claims, now)
+        Ok(claims)
     }
 
     /// Holds the claims of a token whose signature was checked against
     /// the policy and the clock.
     pub fn claims(&self, bytes: &[u8], now: u64) -> Result<Caller, Refusal> {
+        let who = self.identity(bytes, now)?;
+        Ok(Caller {
+            tenant: who.tenant.ok_or(Refusal::Tenant)?,
+            operator: who.operator,
+            expires: who.expires,
+        })
+    }
+
+    fn identity(&self, bytes: &[u8], now: u64) -> Result<Identity, Refusal> {
         let claims: Claims = strict::from_slice(bytes).map_err(|_| Refusal::Claims)?;
         if claims.iss != self.issuer {
             return Err(Refusal::Issuer);
@@ -484,19 +531,26 @@ impl Verifier {
         if !names::is_operator(&claims.sub) {
             return Err(Refusal::Subject);
         }
-        if !names::is_name(&claims.tenant) {
+        if claims.tenant.as_deref().is_some_and(|t| !names::is_name(t)) {
             return Err(Refusal::Tenant);
         }
         let operator = if self.operator_claim == "sub" {
-            claims.sub
+            claims.sub.clone()
         } else {
             string_claim(bytes, &self.operator_claim)
                 .filter(|name| names::is_operator(name))
                 .ok_or(Refusal::Operator)?
         };
-        Ok(Caller {
-            tenant: claims.tenant,
+        // A token without the claim, or with one in another form,
+        // names no account at a connector.
+        let federated = serde_json::from_slice::<FederatedClaims>(bytes)
+            .ok()
+            .and_then(|claims| claims.federated_claims);
+        Ok(Identity {
+            sub: claims.sub,
             operator,
+            tenant: claims.tenant,
+            federated,
             expires: claims.exp,
         })
     }
@@ -560,6 +614,56 @@ mod tests {
             operator: "alice@example.com".into(),
             expires: NOW + 600,
         }
+    }
+
+    #[test]
+    fn a_token_without_a_tenant_still_names_an_account() {
+        let i = issuer();
+        let keys = Keys::parse(jwks(&[("ed", &i.ed)]).as_bytes()).unwrap();
+        let verifier = Verifier::new(&tokens(), keys);
+        let identify = |claims: &Value| verifier.identify(&i.ed.token("ed", claims), NOW);
+        let mut bare = with(|c| {
+            c.as_object_mut().unwrap().remove("tenant");
+        });
+        let who = identify(&bare).unwrap();
+        assert_eq!((who.tenant, who.federated), (None, None));
+        assert_eq!(who.sub, "alice@example.com");
+        assert_eq!(who.operator, who.sub);
+
+        // As Dex names the account at its connector.
+        bare["federated_claims"] = json!({"connector_id": "github", "user_id": "1234"});
+        let account = Federated {
+            connector_id: "github".into(),
+            user_id: "1234".into(),
+        };
+        assert_eq!(identify(&bare).unwrap().federated, Some(account));
+        for other in [
+            json!("github"),
+            json!({"connector_id": "github"}),
+            json!(null),
+        ] {
+            bare["federated_claims"] = other;
+            assert_eq!(identify(&bare).unwrap().federated, None);
+        }
+
+        // Everything else is checked as for any token.
+        assert_eq!(
+            identify(&with(|c| c["tenant"] = json!("Acme"))),
+            Err(Refusal::Tenant)
+        );
+        assert_eq!(
+            identify(&with(|c| c["exp"] = json!(NOW - 61))),
+            Err(Refusal::Expired)
+        );
+        assert_eq!(
+            identify(&with(|c| c["tenant"] = json!("acme")))
+                .unwrap()
+                .tenant
+                .as_deref(),
+            Some("acme")
+        );
+        let forged = i.ed.token("ed", &bare).replacen('.', ".e", 1);
+        assert!(verifier.identify(&forged, NOW).is_err());
     }
 
     #[test]
@@ -664,12 +768,15 @@ mod tests {
                 "{claim} {bad}"
             );
         }
-        for claim in ["iss", "aud", "exp", "iat", "sub", "tenant"] {
-            let lacking = with(|c| {
+        let without = |claim: &str| {
+            with(|c| {
                 c.as_object_mut().unwrap().remove(claim);
-            });
-            assert_eq!(refused(lacking), Err(Refusal::Claims), "{claim}");
+            })
+        };
+        for claim in ["iss", "aud", "exp", "iat", "sub"] {
+            assert_eq!(refused(without(claim)), Err(Refusal::Claims), "{claim}");
         }
+        assert_eq!(refused(without("tenant")), Err(Refusal::Tenant));
         // A claim the service does not know is passed over.
         assert_eq!(refused(with(|c| c["jti"] = json!("7d3f"))), Ok(caller()));
     }

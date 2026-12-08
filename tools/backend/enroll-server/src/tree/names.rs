@@ -77,6 +77,15 @@ pub fn is_name(s: &str) -> bool {
             .all(|b| lower(b) || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// The name of the tenant made for an account at its first login:
+/// the provider's connector and the account's ID there, `github-583231`
+/// for one. It never changes with the account's name, and no other
+/// account gets it. None when the two do not make a tenant's name.
+pub fn tenant_of(connector_id: &str, user_id: &str) -> Option<String> {
+    let name = format!("{connector_id}-{user_id}");
+    (!connector_id.is_empty() && !user_id.is_empty() && is_name(&name)).then_some(name)
+}
+
 /// An operator's name, the `sub` of a token: 1 to 128 bytes with no
 /// control character.
 pub fn is_operator(s: &str) -> bool {
