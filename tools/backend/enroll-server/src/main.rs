@@ -72,7 +72,7 @@ async fn run(options: Options) -> Result<(), String> {
     let clickhouse = options::clickhouse(&options.clickhouse)?;
 
     let ec2: Option<Arc<dyn Ec2>> = match &policy.aws {
-        Some(aws) => Some(Arc::new(SdkEc2::new(&aws.regions).await)),
+        Some(aws) => Some(Arc::new(SdkEc2::new(&aws.regions, None).await)),
         None => None,
     };
     let program = PathBuf::from(env("SHIRUDO").unwrap_or_else(|| "shirudo".into()));
