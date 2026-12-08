@@ -2,35 +2,45 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The SBOM service behind its one listener. An operator, or an image
-//! pipeline with an operator's token, reads an image and the findings
-//! of its newest scan and lists the tenant's images. Every call is
-//! under a token that names its tenant, and reads the images of that
-//! tenant alone: the image of another tenant is answered as one nobody
-//! has.
+//! pipeline with an operator's token, stores the SBOM of an image,
+//! reads back the image and the findings of its newest scan and lists
+//! the tenant's images. Every call is under a token that names its
+//! tenant, and reads and changes the images of that tenant alone: the
+//! image of another tenant is answered as one nobody has.
+//!
+//! The service changes the store through jobs/sbom-put and keeps no
+//! table of changes. A change it made is a line of its log.
 
+use std::collections::HashSet;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use hyper::Method;
 use hyper::body::Bytes;
 use hyper::http::request::Parts;
-use tracing::warn;
+use sha2::{Digest, Sha256};
+use tracing::{info, warn};
 
-use super::names::{FindingPlace, Key};
+use super::jobs::{Jobs, Outcome};
+use super::names::{self, FindingPlace, Key};
 use super::policy::Policy;
 use super::proto::{
-    self, FINDINGS_SCHEMA, FindingsDoc, IMAGE_SCHEMA, IMAGES_SCHEMA, ImagesDoc, State, Takes,
+    self, FINDINGS_SCHEMA, FindingsDoc, IMAGE_SCHEMA, IMAGES_SCHEMA, Image, ImagesDoc, State, Takes,
 };
-use super::store::Store;
+use super::store::{SBOM_FORMAT, Store};
 use crate::clickhouse::{ChError, ClickHouse, Page};
 use crate::clock::Clock;
-use crate::operator::{self, OperatorCall, authenticate, malformed_call, not_found, unavailable};
+use crate::hex;
+use crate::operator::{
+    self, OperatorCall, authenticate, malformed, malformed_call, not_found, unavailable,
+};
 use crate::server::{Reply, Route, Routes};
-use crate::tree::jwt::{self, Keys, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, Keys, Refusal, Verifier};
 
 /// What a call does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Put,
     Get,
     List,
     Findings,
@@ -40,6 +50,7 @@ impl Action {
     /// The call as the log names it.
     fn name(self) -> &'static str {
         match self {
+            Action::Put => "sbom.put",
             Action::Get => "sbom.get",
             Action::List => "sbom.list",
             Action::Findings => "sbom.findings",
@@ -49,6 +60,7 @@ impl Action {
     /// The keys its query string may hold.
     fn takes(self) -> Takes {
         let (root, built_at, list) = match self {
+            Action::Put => (true, true, false),
             Action::Get => (true, false, false),
             Action::List => (false, false, true),
             Action::Findings => (true, false, true),
@@ -78,11 +90,91 @@ pub struct Service {
     policy: Policy,
     verifier: Verifier,
     store: Store,
+    jobs: Jobs,
     clock: Clock,
+    /// The images a put is at work on, each as its tenant and its
+    /// place. A second change to one of them is turned away rather
+    /// than run beside the first. This holds for one instance of the
+    /// service.
+    changing: Mutex<HashSet<String>>,
+}
+
+/// An image while one call changes it.
+struct Changing<'a> {
+    images: &'a Mutex<HashSet<String>>,
+    image: String,
+}
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        let mut images = self.images.lock().unwrap_or_else(|e| e.into_inner());
+        images.remove(&self.image);
+    }
+}
+
+/// A call once its token, its image and its query string are checked.
+struct Call<'a> {
+    caller: &'a Caller,
+    action: &'static str,
+    /// The image as the log names it.
+    subject: String,
+}
+
+impl Call<'_> {
+    /// Notes a change the service made.
+    fn changed(&self) {
+        info!(
+            tenant = self.caller.tenant,
+            operator = self.caller.operator,
+            action = self.action,
+            subject = self.subject,
+            "changed"
+        );
+    }
+
+    /// Notes a call the service refuses for what it asks, and why.
+    fn refused(&self, why: &str, said: &str) {
+        info!(
+            tenant = self.caller.tenant,
+            operator = self.caller.operator,
+            action = self.action,
+            subject = self.subject,
+            said,
+            "refused: {why}"
+        );
+    }
+
+    /// Turns away a change while another is running: on the same image,
+    /// or as many jobs as the policy allows.
+    fn busy(&self, why: &str) -> Reply {
+        self.refused(why, "");
+        Reply::plain(429, "a change is running")
+    }
+
+    /// A job that did not do its work is the service's failure, not the
+    /// caller's.
+    fn failed(&self, job: &str, why: &str) -> Reply {
+        warn!(
+            tenant = self.caller.tenant,
+            operator = self.caller.operator,
+            action = self.action,
+            subject = self.subject,
+            job,
+            why,
+            "the job failed"
+        );
+        unavailable()
+    }
 }
 
 impl Service {
-    pub fn new(policy: Policy, keys: Keys, clickhouse: ClickHouse, clock: Clock) -> Service {
+    pub fn new(
+        policy: Policy,
+        keys: Keys,
+        clickhouse: ClickHouse,
+        jobs: Jobs,
+        clock: Clock,
+    ) -> Service {
         Service {
             verifier: Verifier::new(&policy.tokens, keys),
             store: Store::new(
@@ -91,12 +183,98 @@ impl Service {
                 policy.limits.list_findings,
             ),
             policy,
+            jobs,
             clock,
+            changing: Mutex::new(HashSet::new()),
         }
     }
 
     pub fn policy(&self) -> &Policy {
         &self.policy
+    }
+
+    /// How many jobs the service started.
+    pub fn job_runs(&self) -> u64 {
+        self.jobs.runs()
+    }
+
+    /// Marks a tenant's image as being changed, unless it is.
+    fn change(&self, tenant: &str, key: &Key) -> Option<Changing<'_>> {
+        let image = format!("{tenant}/{}", key.place());
+        let mut images = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        // A Changing is made only for the call that marked the image:
+        // one that is dropped unmarks it.
+        if !images.insert(image.clone()) {
+            return None;
+        }
+        Some(Changing {
+            images: &self.changing,
+            image,
+        })
+    }
+
+    /// PUT /v1/sboms/<image_id>/<image_version>: the SBOM goes to the
+    /// store through jobs/sbom-put, and an image that has no row yet
+    /// gets a pending one, so that it can be read back before a scan.
+    async fn put(
+        &self,
+        call: &Call<'_>,
+        key: &Key,
+        built_at: Option<u64>,
+        sbom: &[u8],
+    ) -> Result<Reply, ChError> {
+        let tenant = call.caller.tenant.as_str();
+        if sbom.is_empty() {
+            let (caller, why) = (call.caller, "the call carries no SBOM");
+            return Ok(malformed_call(caller, call.action, &call.subject, why));
+        }
+        let Some(_changing) = self.change(tenant, key) else {
+            return Ok(call.busy("a change to the image is running"));
+        };
+        let Some(slot) = self.jobs.try_slot() else {
+            return Ok(call.busy("as many jobs as may run are running"));
+        };
+        // A build time the caller leaves out is the time of the call,
+        // within what the table's DateTime holds.
+        let built_at = built_at.unwrap_or_else(|| (self.clock)().min(u64::from(u32::MAX)));
+        let time = names::built_at_text(built_at);
+        match self.jobs.put(&slot, tenant, key, &time, sbom).await {
+            Outcome::Done => {}
+            Outcome::Another => {
+                call.refused("the store holds another sbom for the image", "");
+                return Ok(Reply::plain(409, "another sbom"));
+            }
+            Outcome::Refused(said) => {
+                call.refused("the job refuses the image", &said);
+                return Ok(malformed());
+            }
+            Outcome::UnknownTenant => {
+                // A tenant the backend does not know has no image, and
+                // is told what any caller is told of one.
+                call.refused("shirudo.tenant_tokens does not name the tenant", "");
+                return Ok(not_found());
+            }
+            Outcome::Failed(why) => return Ok(call.failed("sbom-put", &why)),
+        }
+        drop(slot);
+        call.changed();
+        let image = match self.store.image(tenant, key).await? {
+            Some(image) => image,
+            None => {
+                let image = Image {
+                    key: key.clone(),
+                    sbom_format: SBOM_FORMAT.to_string(),
+                    sbom_sha256: hex::encode(&Sha256::digest(sbom)),
+                    built_at,
+                    state: State::Pending,
+                    scanned_at: 0,
+                    db_version: String::new(),
+                };
+                self.store.put_pending(tenant, &image).await?;
+                image
+            }
+        };
+        Ok(Reply::document(200, &image.doc(Some(IMAGE_SCHEMA))))
     }
 
     /// GET /v1/sboms/<image_id>/<image_version>/findings: the findings
@@ -153,7 +331,7 @@ impl Service {
 
     /// A call: the token first, then the image and the query string,
     /// then the store.
-    pub async fn operate(&self, peer: IpAddr, op: Operation) -> Reply {
+    pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
         let caller = match authenticate(&self.verifier, (self.clock)(), peer, &op.token) {
             Ok(caller) => caller,
             Err(reply) => return reply,
@@ -179,8 +357,13 @@ impl Service {
         let Some(key) = Key::new(&op.image_id, &op.image_version, root) else {
             return refuse("the image's id or version is not in its form");
         };
-        let subject = key.place();
+        let call = Call {
+            caller: &caller,
+            action,
+            subject: key.place(),
+        };
         let reply = match op.action {
+            Action::Put => self.put(&call, &key, asked.built_at, body).await,
             Action::Findings => match proto::after_finding(asked.after) {
                 Some(after) => self.findings(tenant, &key, &after, asked.limit).await,
                 None => return refuse("after does not name a finding"),
@@ -192,14 +375,15 @@ impl Service {
             }),
         };
         reply.unwrap_or_else(|e| {
-            let (operator, subject) = (caller.operator.as_str(), subject.as_str());
+            let (operator, subject) = (caller.operator.as_str(), call.subject.as_str());
             warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
             unavailable()
         })
     }
 }
 
-/// Reads a call from a request's head. No call carries a body.
+/// Reads a call from a request's head. The body of a put is capped by
+/// the policy, which `OperatorApi::route` knows.
 fn operation(head: &Parts) -> Route<Operation> {
     let Some(rest) = head.uri.path().strip_prefix("/v1/sboms") else {
         return Route::Unknown;
@@ -214,6 +398,7 @@ fn operation(head: &Parts) -> Route<Operation> {
     }
     let action = match (parts.as_slice(), &head.method) {
         ([], &Method::GET) => Action::List,
+        ([_, _], &Method::PUT) => Action::Put,
         ([_, _], &Method::GET) => Action::Get,
         ([_, _, "findings"], &Method::GET) => Action::Findings,
         ([] | [_, _] | [_, _, "findings"], _) => return Route::WrongMethod,
@@ -242,15 +427,21 @@ impl Routes for OperatorApi {
     }
 
     fn route(&self, head: &Parts) -> Route<Self::Call> {
-        operator::route(head, operation)
+        match operator::route(head, operation) {
+            // Only a put carries a body, an SBOM.
+            Route::Call(OperatorCall::Record(op), _) if op.action == Action::Put => {
+                Route::Call(OperatorCall::Record(op), self.0.policy.limits.sbom_bytes)
+            }
+            route => route,
+        }
     }
 
-    async fn call(&self, peer: IpAddr, call: Self::Call, _body: Bytes) -> Reply {
+    async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {
         match call {
             OperatorCall::Session(call) => {
                 operator::session(&self.0.verifier, (self.0.clock)(), peer, &call)
             }
-            OperatorCall::Record(op) => self.0.operate(peer, op).await,
+            OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
         }
     }
 }
@@ -285,6 +476,10 @@ mod tests {
     fn a_call_is_read_from_its_path() {
         let image = |action| Some((action, "fleet-os".into(), "2026.11.1".into(), None));
         assert_eq!(
+            routed("PUT", "/v1/sboms/fleet-os/2026.11.1"),
+            image(Action::Put)
+        );
+        assert_eq!(
             routed("GET", "/v1/sboms/fleet-os/2026.11.1"),
             image(Action::Get)
         );
@@ -300,6 +495,10 @@ mod tests {
                 String::new(),
                 Some("limit=5".into())
             ))
+        );
+        assert_eq!(
+            routed("PUT", "/v1/sboms/a/b?root=x").and_then(|call| call.3),
+            Some("root=x".into())
         );
         // A version may be called findings: it is the second name.
         assert_eq!(
@@ -342,7 +541,6 @@ mod tests {
             ("POST", "/v1/sboms"),
             ("PUT", "/v1/sboms"),
             ("DELETE", "/v1/sboms"),
-            ("PUT", "/v1/sboms/fleet-os/1"),
             ("DELETE", "/v1/sboms/fleet-os/1"),
             ("POST", "/v1/sboms/fleet-os/1"),
             ("PATCH", "/v1/sboms/fleet-os/1"),
@@ -373,6 +571,7 @@ mod tests {
             let takes = action.takes();
             (takes.root, takes.built_at, takes.list)
         };
+        assert_eq!(takes(Action::Put), (true, true, false));
         assert_eq!(takes(Action::Get), (true, false, false));
         assert_eq!(takes(Action::List), (false, false, true));
         assert_eq!(takes(Action::Findings), (true, false, true));

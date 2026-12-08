@@ -8,6 +8,7 @@
 //! jobs/sbom-put and jobs/sbom-delete and reads the tables
 //! jobs/sbom-scan loads. It scans nothing itself.
 
+pub mod jobs;
 pub mod names;
 pub mod policy;
 pub mod proto;
