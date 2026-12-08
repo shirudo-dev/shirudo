@@ -875,32 +875,6 @@ pub(crate) fn hmac_sha384(key: &[u8], data: &[u8]) -> Result<[u8; SHA384_LEN], E
     hmac_with(MessageDigest::sha384(), key, data)
 }
 
-/// # Safety
-///
-/// `key` holds `key_len` bytes, `data` `len`, and `out` has room for 32.
-pub(crate) unsafe fn hmac_sha256(
-    key: *const u8,
-    key_len: usize,
-    data: *const c_void,
-    len: usize,
-    out: *mut u8,
-) -> c_int {
-    if key.is_null() || (len != 0 && data.is_null()) || out.is_null() {
-        return -EIO;
-    }
-    // SAFETY: the caller's key and data.
-    match hmac(unsafe { slice(key, key_len) }, unsafe {
-        slice(data.cast::<u8>(), len)
-    }) {
-        Ok(mac) => {
-            // SAFETY: the caller's room for the MAC.
-            unsafe { ptr::copy_nonoverlapping(mac.as_ptr(), out, SHA256_LEN) };
-            0
-        }
-        Err(_) => -EIO,
-    }
-}
-
 /// AES in CFB mode under `cipher` with a zero IV and no padding, of
 /// `data` in place.
 fn aes_cfb(cipher: &CipherRef, key: &[u8], data: &mut [u8]) -> Result<(), ErrorStack> {
@@ -932,37 +906,6 @@ pub(crate) fn aes128_cfb(key: &[u8; 16], data: &mut [u8]) -> Result<(), ErrorSta
 /// place, as a TCG high-range endorsement key protects with.
 pub(crate) fn aes256_cfb(key: &[u8; 32], data: &mut [u8]) -> Result<(), ErrorStack> {
     aes_cfb(Cipher::aes_256_cfb128(), key, data)
-}
-
-/// AES-128 in CFB mode with a zero IV and no padding.
-///
-/// # Safety
-///
-/// `key` holds 16 bytes, `inp` `len`, and `out` has room for `len`; the
-/// two are the same bytes or apart.
-pub(crate) unsafe fn aes128_cfb_encrypt(
-    key: *const u8,
-    inp: *const u8,
-    len: usize,
-    out: *mut u8,
-) -> c_int {
-    if key.is_null() || len > c_int::MAX as usize || (len != 0 && (inp.is_null() || out.is_null()))
-    {
-        return -EIO;
-    }
-    let mut data = vec![0u8; len];
-    // SAFETY: the caller's key and input.
-    let key: &[u8; 16] = unsafe { &*key.cast() };
-    // SAFETY: the caller's input.
-    data.copy_from_slice(unsafe { slice(inp, len) });
-    if aes128_cfb(key, &mut data).is_err() {
-        return -EIO;
-    }
-    if len != 0 {
-        // SAFETY: the caller's room for len bytes.
-        unsafe { ptr::copy_nonoverlapping(data.as_ptr(), out, len) };
-    }
-    0
 }
 
 /// An OAEP label allocated by OpenSSL until the key context takes it.

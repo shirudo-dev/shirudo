@@ -276,6 +276,43 @@ fn hmac_sha384_matches_rfc_4231() {
     );
 }
 
+/// RFC 4231, test case 1.
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to compute the HMAC")]
+fn hmac_sha256_matches_rfc_4231() {
+    let mac = hmac(&[0x0b; 20], b"Hi There").unwrap();
+
+    assert_eq!(
+        crate::util::hex::encode(&mac),
+        b"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    );
+}
+
+/// The first block CFB makes of zeros with a zero IV is the cipher's
+/// block for zeros: under an all-zero key, the hash subkeys of test
+/// cases 1 and 13 of the GCM specification.
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to encrypt")]
+fn aes_cfb_starts_from_the_cipher_of_its_zero_iv() {
+    let mut out = [0u8; 34];
+    let mut again = [0u8; 33];
+
+    aes128_cfb(&[0; 16], &mut out).unwrap();
+    assert_eq!(
+        crate::util::hex::encode(&out[..16]),
+        b"66e94bd4ef8a2c3b884cfa59ca342b2e"
+    );
+    out = [0; 34];
+    aes256_cfb(&[0; 32], &mut out).unwrap();
+    assert_eq!(
+        crate::util::hex::encode(&out[..16]),
+        b"dc95c078a2408989ad48a21492842087"
+    );
+    // A stream: 33 bytes encrypt to the first 33 of 34.
+    aes256_cfb(&[0; 32], &mut again).unwrap();
+    assert_eq!(again, out[..33]);
+}
+
 /// As Python's cryptography encrypts it, with the zero IV.
 #[test]
 #[cfg_attr(miri, ignore = "uses OpenSSL to encrypt")]

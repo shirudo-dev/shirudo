@@ -45,8 +45,8 @@ use crate::util::tpm_wire::{
     EK_NAME_LEN, EK_POLICY, EK_POLICY_SHA384, ID_OBJECT_LEN, ID_OBJECT_SHA384_LEN, NAME_LEN,
     NV_RSA_BYTES, P384_BYTES, RegisterPolicy, SHA384_LEN, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest,
     TpmEccPublic, TpmPublic, attest_parse, attest_signer, attest_verify as signature_verify,
-    credential_protect, credential_protect_sha384, ecc_public_parse, kdfe, key_name, nv_name,
-    object_name, public_parse, register_policy,
+    credential_protect, ecc_public_parse, kdfe, key_name, nv_name, object_name, public_parse,
+    register_policy,
 };
 use crate::util::upatch::{self, NAME_MAX as UPATCH_NAME_MAX};
 
@@ -2334,19 +2334,17 @@ fn seal_credential(
             &mut secret,
         )
         .map_err(|_| -EIO)?;
-        let mut blob = [0u8; ID_OBJECT_LEN];
-        if credential_protect(seed, ak_name, credential, &mut blob) != 0 {
-            return Err(-EIO);
-        }
+        let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
+        let blob_len = credential_protect(ALG_SHA256, 128, seed, ak_name, credential, &mut blob)
+            .map_err(|_| -EIO)?;
         let secret = secret.get(..secret_len).ok_or(-EIO)?;
-        return Ok((secret.to_vec(), blob.to_vec()));
+        return Ok((secret.to_vec(), blob[..blob_len].to_vec()));
     }
     let secret = credential_seed(public, seed)?;
     let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
-    if credential_protect_sha384(&seed.seed, ak_name, credential, &mut blob) != 0 {
-        return Err(-EIO);
-    }
-    Ok((secret, blob.to_vec()))
+    let blob_len = credential_protect(ALG_SHA384, 256, &seed.seed, ak_name, credential, &mut blob)
+        .map_err(|_| -EIO)?;
+    Ok((secret, blob[..blob_len].to_vec()))
 }
 
 /// attest challenge: after the checks the policy asks for, into the

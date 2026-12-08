@@ -15,7 +15,7 @@ mod policy;
 #[path = "kani.rs"]
 mod proofs;
 
-pub(crate) use kdf::{credential_protect, credential_protect_sha384, kdfe};
+pub(crate) use kdf::{credential_protect, kdfe};
 pub(crate) use parse::{attest_parse, ecc_public_parse, public_marshal, public_parse};
 pub(crate) use policy::{
     EK_POLICY, EK_POLICY_SHA384, RegisterPolicy, key_name, nv_extend_cphash, nv_name, object_name,
@@ -25,7 +25,7 @@ pub(crate) use policy::{
 /// The rest of what test-tpm-wire drives.
 #[cfg(feature = "test-helpers")]
 pub(crate) use {
-    kdf::{HmacKey, kdfa, kdfa_sha384},
+    kdf::kdfa,
     parse::ecdsa_signature_parse,
     policy::{policy_command_code, policy_pcr, policy_signed},
 };
@@ -209,6 +209,16 @@ impl TpmPublic {
             n_len: 0,
             n: [0; 256],
         }
+    }
+}
+
+/// The bytes of a digest of `hash`, or none for a hash shirudo does not
+/// use.
+pub(crate) const fn hash_len(hash: u16) -> Option<usize> {
+    match hash {
+        ALG_SHA256 => Some(DIGEST_LEN),
+        ALG_SHA384 => Some(SHA384_LEN),
+        _ => None,
     }
 }
 

@@ -9,13 +9,13 @@ use core::ffi::{CStr, c_int};
 use super::{helper_main, out};
 use crate::util::hex::{decode, encode};
 use crate::util::tpm_wire::{
-    CREDENTIAL_LEN, DIGEST_LEN, EK_POLICY, EK_POLICY_SHA384, HmacKey, ID_OBJECT_LEN,
+    ALG_SHA256, ALG_SHA384, CREDENTIAL_LEN, DIGEST_LEN, EK_POLICY, EK_POLICY_SHA384,
     ID_OBJECT_SHA384_LEN, NAME_LEN, NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, P384_BYTES,
     RegisterPolicy, SHA384_LEN, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic, attest_parse,
-    credential_protect, credential_protect_sha384, ecc_public_parse, ecdsa_signature_parse, kdfa,
-    kdfa_sha384, kdfe, nv_extend_cphash, nv_name, object_name, policy_command_code,
-    policy_nv_written, policy_or, policy_pcr, policy_signed, public_marshal, public_parse,
-    register_policy, register_policy_final, writer_auth_hash, writer_public,
+    credential_protect, ecc_public_parse, ecdsa_signature_parse, hash_len, kdfa, kdfe,
+    nv_extend_cphash, nv_name, object_name, policy_command_code, policy_nv_written, policy_or,
+    policy_pcr, policy_signed, public_marshal, public_parse, register_policy,
+    register_policy_final, writer_auth_hash, writer_public,
 };
 
 helper_main!(shirudo_helper_test_tpm_wire, run);
@@ -32,6 +32,16 @@ enum Fail {
 fn puthex(bytes: &[u8]) {
     if bytes.len() <= 2048 {
         out(&format!("{}\n", String::from_utf8_lossy(&encode(bytes))));
+    }
+}
+
+/// The TPM_ALG_ID of the hash named `name`, 0 for one shirudo does not
+/// use.
+fn hash_alg(name: &CStr) -> u16 {
+    match name.to_bytes() {
+        b"sha256" => ALG_SHA256,
+        b"sha384" => ALG_SHA384,
+        _ => 0,
     }
 }
 
@@ -272,41 +282,27 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             Ok(())
         }
         (b"public", 3) => public(args),
-        (b"kdfa", 6) => {
-            let key = bytes(a(2), 64)?;
-            let ctx = if a(4).to_bytes() == b"-" {
+        (b"kdfa", 7) => {
+            let key = bytes(a(3), 64)?;
+            let ctx = if a(5).to_bytes() == b"-" {
                 Vec::new()
             } else {
-                bytes(a(4), 64)?
+                bytes(a(5), 64)?
             };
-            let len = atoi(a(5)) as usize;
+            let len = atoi(a(6)) as usize;
             if len > 64 {
                 return Err(Fail::Input);
             }
             let mut res = [0u8; 64];
-            let k = HmacKey {
-                ptr: key.as_ptr(),
-                len: key.len(),
-            };
-            if kdfa(&k, a(3).to_bytes(), &ctx, &[], &mut res[..len]) != 0 {
-                return Err(Fail::Compute);
-            }
-            puthex(&res[..len]);
-            Ok(())
-        }
-        (b"kdfa-sha384", 6) => {
-            let key = bytes(a(2), 64)?;
-            let ctx = if a(4).to_bytes() == b"-" {
-                Vec::new()
-            } else {
-                bytes(a(4), 64)?
-            };
-            let len = atoi(a(5)) as usize;
-            if len > 64 {
-                return Err(Fail::Input);
-            }
-            let mut res = [0u8; 64];
-            if kdfa_sha384(&key, a(3).to_bytes(), &ctx, &[], &mut res[..len]) != 0 {
+            if kdfa(
+                hash_alg(a(2)),
+                &key,
+                a(4).to_bytes(),
+                &ctx,
+                &[],
+                &mut res[..len],
+            ) != 0
+            {
                 return Err(Fail::Compute);
             }
             puthex(&res[..len]);
@@ -330,45 +326,24 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             puthex(&EK_POLICY_SHA384);
             Ok(())
         }
-        (b"credential", 5) => {
-            let exact = |i, len| {
-                bytes(a(i), len).and_then(|b| {
-                    if b.len() == len {
-                        Ok(b)
-                    } else {
-                        Err(Fail::Input)
-                    }
-                })
+        (b"credential", 7) => {
+            let hash = hash_alg(a(2));
+            let mut seed = [0u8; SHA384_LEN];
+            let given = bytes(a(4), SHA384_LEN)?;
+            seed[..given.len()].copy_from_slice(&given);
+            let name = bytes(a(5), NAME_LEN)?;
+            let cred = bytes(a(6), CREDENTIAL_LEN)?;
+            let (Ok(name), Ok(cred)) = (
+                <[u8; NAME_LEN]>::try_from(name),
+                <[u8; CREDENTIAL_LEN]>::try_from(cred),
+            ) else {
+                return Err(Fail::Input);
             };
-            let seed: Digest = exact(2, 32)?.try_into().map_err(|_| Fail::Input)?;
-            let name: [u8; NAME_LEN] = exact(3, NAME_LEN)?.try_into().map_err(|_| Fail::Input)?;
-            let cred: [u8; CREDENTIAL_LEN] = exact(4, 32)?.try_into().map_err(|_| Fail::Input)?;
-            let mut blob = [0u8; ID_OBJECT_LEN];
-            if credential_protect(&seed, &name, &cred, &mut blob) != 0 {
-                return Err(Fail::Compute);
-            }
-            puthex(&blob);
-            Ok(())
-        }
-        (b"credential-sha384", 5) => {
-            let exact = |i, len| {
-                bytes(a(i), len).and_then(|b| {
-                    if b.len() == len {
-                        Ok(b)
-                    } else {
-                        Err(Fail::Input)
-                    }
-                })
-            };
-            let seed: [u8; SHA384_LEN] =
-                exact(2, SHA384_LEN)?.try_into().map_err(|_| Fail::Input)?;
-            let name: [u8; NAME_LEN] = exact(3, NAME_LEN)?.try_into().map_err(|_| Fail::Input)?;
-            let cred: [u8; CREDENTIAL_LEN] = exact(4, 32)?.try_into().map_err(|_| Fail::Input)?;
+            let seed = &seed[..hash_len(hash).unwrap_or(SHA384_LEN)];
             let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
-            if credential_protect_sha384(&seed, &name, &cred, &mut blob) != 0 {
-                return Err(Fail::Compute);
-            }
-            puthex(&blob);
+            let len = credential_protect(hash, atoi(a(3)) as u16, seed, &name, &cred, &mut blob)
+                .map_err(|_| Fail::Compute)?;
+            puthex(&blob[..len]);
             Ok(())
         }
         (b"signature", 3) => {

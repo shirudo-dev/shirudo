@@ -13,9 +13,9 @@ mod proofs;
 use core::ffi::c_int;
 
 use super::{
-    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN,
-    ECC_NIST_P384, GENERATED, NAME_LEN, P384_BYTES, PCR_SELECT_LEN, Reader, SHA384_LEN,
-    ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno,
+    ALG_AES, ALG_CFB, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, ECC_NIST_P384,
+    GENERATED, NAME_LEN, P384_BYTES, PCR_SELECT_LEN, Reader, ST_ATTEST_NV, ST_ATTEST_QUOTE,
+    TpmAttest, TpmEccPublic, TpmPublic, ecc_point_len, errno, hash_len,
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 
@@ -27,23 +27,13 @@ pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
     errno(public_fields(&mut Reader::new(buf), out))
 }
 
-/// The size of a digest of the name algorithm `alg`, or none for one
-/// shirudo refuses.
-const fn name_alg_digest_len(alg: u16) -> Option<usize> {
-    match alg {
-        ALG_SHA256 => Some(DIGEST_LEN),
-        ALG_SHA384 => Some(SHA384_LEN),
-        _ => None,
-    }
-}
-
 fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
     out.ty = r.u16()?;
     out.name_alg = r.u16()?;
     out.attrs = r.u32()?;
     let policy = r.sized(out.policy.len())?;
     out.policy_len = policy.len();
-    let digest_len = name_alg_digest_len(out.name_alg).ok_or(-EINVAL)?;
+    let digest_len = hash_len(out.name_alg).ok_or(-EINVAL)?;
     if !policy.is_empty() && policy.len() != digest_len {
         return Err(-EINVAL);
     }

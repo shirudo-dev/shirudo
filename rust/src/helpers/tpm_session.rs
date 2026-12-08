@@ -28,7 +28,7 @@ use crate::sys::tss2::{ESYS_TR_NONE, Esys_Free, RC_SUCCESS, Rc, Tpm2bDigest, Tpm
 use crate::util::attest::{AttestExpect, Report};
 use crate::util::bpf_info::{Info, MAP_INFO_SIZE};
 use crate::util::chain::{PCR, PCR_MASK, memneq_explicit};
-use crate::util::crypto_openssl::{SHA384_LEN, hmac_sha256, sha256, sha384};
+use crate::util::crypto_openssl::{SHA384_LEN, hmac, sha256, sha384};
 use crate::util::eventlog::{self, NV_INDEX};
 use crate::util::identity::IDENTITY_PIN;
 use crate::util::image_guards::{GUARD_IDENTITY, GUARD_MAPS};
@@ -245,20 +245,11 @@ fn forge_success(command: &[u8]) -> Rc {
     input[32..64].copy_from_slice(&p.response[16..48]);
     input[64..96].copy_from_slice(&command[28..60]);
     input[96] = p.response[48];
-    let empty = 0u8;
-    // SAFETY: an empty key, the input and the HMAC's room in the reply.
-    if unsafe {
-        hmac_sha256(
-            &empty,
-            0,
-            input.as_ptr().cast(),
-            input.len(),
-            p.response.as_mut_ptr().add(51),
-        )
-    } != 0
-    {
+    // Under an empty key, into the HMAC's room in the reply.
+    let Ok(mac) = hmac(&[], &input) else {
         return TCTI_GENERAL_FAILURE;
-    }
+    };
+    p.response[51..51 + mac.len()].copy_from_slice(&mac);
     RC_SUCCESS
 }
 
