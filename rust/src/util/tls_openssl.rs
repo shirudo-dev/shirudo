@@ -37,8 +37,7 @@ use crate::util::io::open_trusted;
 /// The groups of every host by default: hybrid ML-KEM alone. The client
 /// sends key shares for the first two groups. Without the second one, a
 /// server that only supports X25519MLKEM768 would need a
-/// HelloRetryRequest. A listed host is offered P-384 and P-521 before the
-/// 256-bit curves; the server picks the group.
+/// HelloRetryRequest.
 macro_rules! tls_groups {
     () => {
         "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768"
@@ -46,8 +45,11 @@ macro_rules! tls_groups {
 }
 const TLS_GROUPS: &str = tls_groups!();
 /// The groups of a host tls.classical_hosts names: the hybrid ones first,
-/// and classical ones after.
-const TLS_CLASSICAL_GROUPS: &str = concat!(tls_groups!(), ":secp384r1:secp521r1:X25519:secp256r1");
+/// and classical ones after. A server without a hybrid group commonly
+/// takes the classical group it finds a key share for, whatever the
+/// order of the list, so the share is for secp384r1. secp521r1 and
+/// X25519 are for a server without that curve.
+const TLS_CLASSICAL_GROUPS: &str = concat!(tls_groups!(), ":*secp384r1:secp521r1:X25519");
 /// The hybrid groups TLS_GROUPS offers, whose use is no cause to warn.
 const HYBRID_GROUPS: [&str; 3] = ["SecP384r1MLKEM1024", "X25519MLKEM768", "SecP256r1MLKEM768"];
 

@@ -49,7 +49,7 @@ fn key_shares_go_to_secp384r1_mlkem1024_then_x25519_mlkem768() {
     );
     assert_eq!(
         TLS_CLASSICAL_GROUPS,
-        "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768:secp384r1:secp521r1:X25519:secp256r1"
+        "*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768:*secp384r1:secp521r1:X25519"
     );
 }
 
