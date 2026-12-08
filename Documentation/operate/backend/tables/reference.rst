@@ -17,7 +17,8 @@ enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
 node_groups for the operators who call it, the expected_builds rows of
 the builds they allow their tenant, and the tenant_tokens rows of the
-tokens it makes for them, and logs each change in tree_changes, and it
+tokens it makes for them, and the tenant_machines rows of the machines
+they claim, and logs each change in tree_changes, and it
 writes users, tenants and tenant_members at an account's first login;
 the
 operator writes the builds of every tenant, manual fixes and settings.
@@ -81,7 +82,8 @@ Views, functions and jobs
    tree or group in use is not deleted. Puts the builds an operator
    allows the tenant's nodes into expected_builds. Puts the digest of each token
    it makes for an operator into tenant_tokens, and the row again
-   removed when an operator retires the token. Where its policy lets it,
+   removed when an operator retires the token. Puts the machines an
+   operator claims for the tenant into tenant_machines. Where its policy lets it,
    makes a tenant at an account's first login: a row in tenants, the
    account as its owner in tenant_members, and the account in users.
 
@@ -630,7 +632,7 @@ shirudo.tree_changes
    :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
-   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, per token made or retired, and per tenant made.
+   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, per machine claimed or given up, per token made or retired, and per tenant made.
    :reference: 20,000 rows ≈ 5 MB
    :bytes: 5e+06
 
@@ -645,9 +647,37 @@ shirudo.tree_changes
    :at: When the change was logged.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``tenant-token.put``, ``tenant-token.delete`` or ``tenant.put``.
-   :subject: The tree_id, the group's name, the ak_name, the build's version_id, the token's SHA-256 or, for a tenant, the sub of the account it was made for.
-   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, source of a tenant token, never the token, role of the account a tenant was made for. Empty for a delete.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``machine.put``, ``machine.delete``, ``tenant-token.put``, ``tenant-token.delete`` or ``tenant.put``.
+   :subject: The tree_id, the group's name, the ak_name, the build's version_id, the machine's ek_name, the token's SHA-256 or, for a tenant, the sub of the account it was made for.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, node_id of a machine, source of a tenant token, never the token, role of the account a tenant was made for. Empty for a delete.
+
+shirudo.tenant_machines
+-----------------------
+
+.. clickhouse-table:: shirudo.tenant_machines
+   :kind: ref
+   :written-by: tree-server, for the operators who call it
+   :row-size: ~200 B (estimate: a key's name, a tenant and a node ID).
+   :scale: One row per machine a tenant claims, at most ``limits.tenant_machines`` of the tree service's policy for each tenant. No TTL.
+   :reference: 10,000 rows ≈ 2 MB
+   :bytes: 2e+06
+
+   The machines each tenant claims, by the endorsement key of the
+   machine's TPM.
+
+   - Read with FINAL and ``removed = 0``, as trees.
+   - The key alone orders the table: a key has one row across all
+     tenants, and the tree service refuses a claim on a key another
+     tenant holds.
+   - A claim says which tenant a machine is for. It proves nothing
+     about the machine: anyone who knows a key's name can claim it.
+
+   :ek_name: The name of the endorsement key, ``000b`` and 64 lowercase hex digits.
+   :tenant: The tenant that claims the machine.
+   :node_id: What the tenant calls the machine.
+   :removed: 1 in a row that gives a claim up.
+   :put_by: The operator who put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
 
 shirudo.users
 -------------

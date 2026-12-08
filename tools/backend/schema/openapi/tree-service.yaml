@@ -81,6 +81,10 @@ tags:
     description: >-
       The builds of shirudo the tenant's nodes may run, by `version_id`.
       The backend reports a node that runs another build as unhealthy.
+  - name: machines
+    description: >-
+      The machines the tenant claims, by the name of the endorsement key
+      of each machine's TPM.
   - name: tenant-tokens
     description: >-
       The tokens the tenant's targets send, by their SHA-256: made by the
@@ -900,6 +904,160 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/machines:
+    servers: *admin
+    get:
+      tags: [machines]
+      operationId: listMachines
+      summary: List the machines the tenant claims
+      description: >-
+        The machines the tenant claims in the byte order of `ek_name`. The
+        query string is `after=<ek_name>`, `limit=<n>`, or both joined by
+        `&` in either order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The ek_name the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/EkName"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+              example:
+                schema: shirudo.tree.machines/1
+                machines:
+                  - ek_name: 000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9
+                    node_id: rack3-node07
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/machines/{ek_name}:
+    servers: *admin
+    parameters:
+      - name: ek_name
+        in: path
+        required: true
+        description: >-
+          The name of the endorsement key of the machine's TPM. One that
+          is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/EkName"
+    put:
+      tags: [machines]
+      operationId: putMachine
+      summary: Claim a machine for the tenant
+      description: >-
+        Stores the machine under the `ek_name` in the path, in place of
+        the tenant's claim on that key, which changes its node ID. A key
+        is one tenant's at a time. The service checks nothing about the
+        machine. The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachinePut"
+            example:
+              schema: shirudo.tree.machine/1
+              node_id: rack3-node07
+      responses:
+        "200":
+          description: The machine as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+              example: &machine_example
+                schema: shirudo.tree.machine/1
+                ek_name: 000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9
+                node_id: rack3-node07
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/MachineRefused"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [machines]
+      operationId: getMachine
+      summary: Read a machine the tenant claims
+      description: >-
+        A key another tenant claims is status 404, as one nobody claims.
+        The call takes no query string and no body.
+      responses:
+        "200":
+          description: The machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+              example: *machine_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [machines]
+      operationId: deleteMachine
+      summary: Give up a machine
+      description: >-
+        Ends the tenant's claim on the key, which another tenant may then
+        claim. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The machine that was given up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+              example: *machine_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/tenant-tokens:
     servers: *admin
     post:
@@ -1179,6 +1337,21 @@ components:
           schema:
             type: string
           example: "in use\n"
+    MachineRefused:
+      description: |
+        The body is one of these lines:
+
+        - `in use`: another tenant claims the key.
+        - `too many machines`: the tenant claims as many machines as
+          `limits.tenant_machines` lets it.
+      content:
+        text/plain:
+          schema:
+            type: string
+            enum:
+              - "in use\n"
+              - "too many machines\n"
+          example: "in use\n"
     TooManyTokens:
       description: >-
         The tenant has 16 tokens the service made that are not retired.
@@ -1267,6 +1440,17 @@ components:
         The name of a target's attestation key: `000b` and 64 lowercase
         hex digits.
       pattern: "^000b[0-9a-f]{64}$"
+    EkName:
+      type: string
+      description: >-
+        The name of the endorsement key of a machine's TPM: `000b` and 64
+        lowercase hex digits.
+      pattern: "^000b[0-9a-f]{64}$"
+    NodeId:
+      type: string
+      description: What a tenant calls a machine, without a control character.
+      minLength: 1
+      maxLength: 255
     Endpoint:
       type: string
       description: >-
@@ -1566,6 +1750,54 @@ components:
         What the build is, for people: at most 256 bytes without a
         control character, or empty.
       maxLength: 256
+    MachinePut:
+      type: object
+      description: The body of `PUT /v1/machines/{ek_name}`.
+      additionalProperties: false
+      required: [schema, node_id]
+      properties:
+        schema:
+          const: shirudo.tree.machine/1
+        ek_name:
+          $ref: "#/components/schemas/EkName"
+          description: Optional. When the body has it, it is the name in the path.
+        node_id:
+          $ref: "#/components/schemas/NodeId"
+    Machine:
+      type: object
+      required: [schema, ek_name, node_id]
+      properties:
+        schema:
+          const: shirudo.tree.machine/1
+        ek_name:
+          $ref: "#/components/schemas/EkName"
+        node_id:
+          $ref: "#/components/schemas/NodeId"
+    MachineEntry:
+      type: object
+      description: A machine without `schema`, as a list holds it.
+      required: [ek_name, node_id]
+      properties:
+        ek_name:
+          $ref: "#/components/schemas/EkName"
+        node_id:
+          $ref: "#/components/schemas/NodeId"
+    MachineList:
+      type: object
+      required: [schema, machines]
+      properties:
+        schema:
+          const: shirudo.tree.machines/1
+        machines:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/MachineEntry"
+        next:
+          $ref: "#/components/schemas/EkName"
+          description: >-
+            The `ek_name` to pass as `after` for the rest of the list, in
+            an answer that does not hold it all.
     BuildPut:
       type: object
       description: The body of `PUT /v1/builds/{version_id}`.

@@ -93,6 +93,18 @@ one listener is status 404 on the other.
    * - ``GET /v1/builds``
      - None
      - Build list
+   * - ``PUT /v1/machines/<ek-name>``
+     - Machine
+     - The machine as stored
+   * - ``GET /v1/machines/<ek-name>``
+     - None
+     - Machine
+   * - ``DELETE /v1/machines/<ek-name>``
+     - None
+     - The machine that was given up
+   * - ``GET /v1/machines``
+     - None
+     - Machine list
    * - ``POST /v1/tenant-tokens``
      - None
      - Status 201: the tenant token that was made, with the token
@@ -232,6 +244,11 @@ Names and values
        --version-id`` prints it: 64 lowercase hex digits.
    * - ``token_sha256``
      - The SHA-256 of a tenant token: 64 lowercase hex digits.
+   * - ``ek_name``
+     - The name of the endorsement key of a machine's TPM: ``000b`` and
+       64 lowercase hex digits.
+   * - ``node_id``
+     - 1 to 255 bytes without a control character.
 
 The service checks ``tree_id``, ``endpoint`` and ``reference`` when an
 operator stores a tree and again when it reads one, so an assignment
@@ -761,6 +778,60 @@ Build list
        at most 256, each with the members of a build but ``schema``.
    * - ``next``
      - As in a tree list, with the ``version_id`` to pass as ``after``.
+
+Machine
+-------
+
+A machine the tenant claims, by the endorsement key of its TPM.
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.machine/1",
+    "ek_name": "000b5df95df95df95df95df95df95df95df95df95df95df95df95df95df95df95df9",
+    "node_id": "rack3-node07"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.machine/1``
+   * - ``ek_name``
+     - The key. A reply has it. The body of a ``PUT`` may leave it out,
+       and when it has it, it is the name in the path.
+   * - ``node_id``
+     - What the tenant calls the machine.
+
+A ``PUT`` of a machine the tenant claims already replaces its node ID.
+A key is one tenant's at a time: a ``PUT`` of a key another tenant
+claims is status 409 with the line ``in use``, and the same key is
+status 404 by name and in no list of the caller. A tenant claims at
+most ``limits.tenant_machines`` machines, and one more is status 409
+with the line ``too many machines``.
+
+Machine list
+------------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.machines/1",
+    "machines": [{"ek_name": "000b5df9...", "node_id": "rack3-node07"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.machines/1``
+   * - ``machines``
+     - The machines the tenant claims in the byte order of ``ek_name``,
+       at most 256, each with the members of a machine but ``schema``.
+   * - ``next``
+     - As in a tree list, with the ``ek_name`` to pass as ``after``.
 
 Tenant token
 ------------

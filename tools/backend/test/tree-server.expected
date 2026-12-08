@@ -176,6 +176,36 @@ full
 a third, past what the service makes: status 0
 taken
 a tenant made for another account: status 0
+put
+a machine claimed: status 0
+unchanged
+the same claim again: status 0
+put
+under another node ID: status 0
+in use
+by another tenant: status 0
+put
+a second machine: status 0
+too many machines
+a third, past what the tenant may claim: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa o'neil \ é
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rack3-node08
+the machines of the tenant: status 0
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rack3-node08
+those after the first: status 0
+the machines of another tenant: status 0
+missing
+a machine given up by another tenant: status 0
+deleted
+a machine given up: status 0
+missing
+given up again: status 0
+put
+claimed by the other tenant: status 0
+in use
+and not by the first: status 0
+tree-server-store: shirudo.tenant_machines holds a row the service did not write
+a machine row the service did not write: status 1
 usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
        CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
        CLICKHOUSE_URL=<url> tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]
@@ -245,6 +275,15 @@ acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/else
 acme	o\'brien \\ é	tree.put	fleet-quote	{"endpoint":"oci://registry.example.com/acme/quote","reference":"v1"}	1
 github-1001	erin@example.com	tenant.put	sub-erin	{"role":"owner"}	1
 github-1002	o\'grady \\ é	tenant.put	sub-grace	{"role":"owner"}	1
+acme	alice	machine.put	aaaa	{"node_id":"rack3-node07"}	1
+acme	bob	machine.put	aaaa	{"node_id":"o\'neil \\\\ é"}	1
+acme	alice	machine.put	bbbb	{"node_id":"rack3-node08"}	1
+acme	alice	machine.delete	bbbb		1
+umbrella	carol	machine.put	bbbb	{"node_id":"theirs"}	1
+machines
+aaaa	acme	o\'neil \\ é	0	bob
+bbbb	umbrella	theirs	0	carol
+cccc	Acme	by hand	0	by hand
 users
 sub-erin	github	1001	erin@example.com
 sub-grace	github	1002	o\'grady \\ é

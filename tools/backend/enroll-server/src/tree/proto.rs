@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{names, strict};
-use crate::policy::{is_tenant_token, token_sha256};
+use crate::policy::{is_node_id, is_tenant_token, token_sha256};
 use crate::{hex, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
@@ -23,6 +23,8 @@ pub const NODE_SCHEMA: &str = "shirudo.tree.node/1";
 pub const NODES_SCHEMA: &str = "shirudo.tree.nodes/1";
 pub const BUILD_SCHEMA: &str = "shirudo.tree.build/1";
 pub const BUILDS_SCHEMA: &str = "shirudo.tree.builds/1";
+pub const MACHINE_SCHEMA: &str = "shirudo.tree.machine/1";
+pub const MACHINES_SCHEMA: &str = "shirudo.tree.machines/1";
 pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
 pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
 pub const LOGIN_SCHEMA: &str = "shirudo.tree.login/1";
@@ -124,6 +126,14 @@ pub struct Group {
 pub struct Build {
     pub version_id: String,
     pub note: String,
+}
+
+/// A machine the tenant claims, by the name of its TPM's endorsement
+/// key, and the node ID its enrollment records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub ek_name: String,
+    pub node_id: String,
 }
 
 /// The longest note of a build, in bytes.
@@ -318,6 +328,34 @@ pub fn parse_build(version_id: &str, body: &[u8]) -> Result<Build, String> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMachine {
+    schema: String,
+    #[serde(default, deserialize_with = "strict::present")]
+    ek_name: Option<String>,
+    node_id: String,
+}
+
+/// Parses the body of `PUT /v1/machines/<ek_name>`.
+pub fn parse_machine(ek_name: &str, body: &[u8]) -> Result<Machine, String> {
+    let raw: RawMachine = body_of(body)?;
+    if raw.schema != MACHINE_SCHEMA {
+        return Err("not a shirudo.tree.machine/1".into());
+    }
+    if !tpm::is_name(ek_name) {
+        return Err("the ek_name is not 000b and 64 lowercase hex digits".into());
+    }
+    same_name("ek_name", ek_name, raw.ek_name)?;
+    if !is_node_id(&raw.node_id) {
+        return Err("node_id is not text of 1 to 255 bytes".into());
+    }
+    Ok(Machine {
+        ek_name: ek_name.to_string(),
+        node_id: raw.node_id,
+    })
+}
+
 /// Parses the body of `PUT /v1/nodes/<ak_name>`.
 pub fn parse_node(ak_name: &str, body: &[u8]) -> Result<Node, String> {
     let raw: RawNode = body_of(body)?;
@@ -449,6 +487,32 @@ impl Group {
             schema,
             group: &self.name,
             tree_id: &self.tree_id,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct MachineDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub ek_name: &'a str,
+    pub node_id: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct MachinesDoc<'a> {
+    pub schema: &'static str,
+    pub machines: Vec<MachineDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+impl Machine {
+    pub fn doc(&self, schema: Option<&'static str>) -> MachineDoc<'_> {
+        MachineDoc {
+            schema,
+            ek_name: &self.ek_name,
+            node_id: &self.node_id,
         }
     }
 }
@@ -729,6 +793,43 @@ mod tests {
         }
         for name in ["", &"c".repeat(63), &"C".repeat(64), &"g".repeat(64)] {
             assert!(parse_build(name, doc.as_bytes()).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_machine_parses_and_is_checked() {
+        let ek = format!("000b{}", "5d".repeat(32));
+        let doc = r#"{"schema":"shirudo.tree.machine/1","node_id":"rack3-node07"}"#;
+        let machine = parse_machine(&ek, doc.as_bytes()).unwrap();
+        assert_eq!(machine.node_id, "rack3-node07");
+        let reply = serde_json::to_string(&machine.doc(Some(MACHINE_SCHEMA))).unwrap();
+        assert_eq!(
+            reply,
+            format!(
+                r#"{{"schema":"shirudo.tree.machine/1","ek_name":"{ek}","node_id":"rack3-node07"}}"#
+            )
+        );
+        assert_eq!(parse_machine(&ek, reply.as_bytes()).unwrap(), machine);
+        let other = format!("000b{}", "5e".repeat(32));
+        assert!(parse_machine(&other, reply.as_bytes()).is_err());
+        for bad in [
+            doc.replace("machine/1", "node/1"),
+            doc.replace(r#","node_id":"rack3-node07""#, ""),
+            doc.replace(r#""node_id""#, r#""tenant":"acme","node_id""#),
+            doc.replace("rack3-node07", ""),
+            doc.replace("rack3-node07", r"a	b"),
+            doc.replace("rack3-node07", &"n".repeat(256)),
+            doc.replace(r#""rack3-node07""#, "7"),
+        ] {
+            assert!(parse_machine(&ek, bad.as_bytes()).is_err(), "{bad}");
+        }
+        for name in [
+            "",
+            &ek[..67],
+            &ek.to_uppercase(),
+            &format!("000c{}", &ek[4..]),
+        ] {
+            assert!(parse_machine(name, doc.as_bytes()).is_err(), "{name:?}");
         }
     }
 

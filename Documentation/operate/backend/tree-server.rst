@@ -119,6 +119,9 @@ given twice.
      - How many trees, groups or nodes one answer to a list holds, 1 to
        256. Default 256. A caller reads a longer list answer after
        answer, each from the ``next`` of the one before.
+   * - ``limits.tenant_machines``
+     - How many machines one tenant claims at most, 1 to 1000000.
+       Default 1024.
    * - ``assignment_ttl_s``
      - How long the service reuses the answer to a node's query before
        it asks ClickHouse again, 1 to 3600 seconds. Default 30. A change
@@ -337,7 +340,8 @@ Least privilege
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
   ``shirudo.deploy_groups``, ``shirudo.node_groups``,
-  ``shirudo.tenant_tokens`` and ``shirudo.expected_builds``, ``INSERT``
+  ``shirudo.tenant_tokens``, ``shirudo.tenant_machines`` and
+  ``shirudo.expected_builds``, ``INSERT``
   on ``shirudo.tree_changes`` and ``SELECT`` on
   ``shirudo.enrollments``. With ``tokens.tenant_from`` ``members``,
   ``SELECT`` on ``shirudo.tenant_members`` as well, and with
@@ -528,6 +532,29 @@ tenant's nodes through the service, with no access to ClickHouse:
 - Allow the build of a release before the nodes upgrade to it, or they
   read as unhealthy until you do.
 
+Claim a machine
+---------------
+
+A tenant says which machines are its own, each by the name of the
+endorsement key of the machine's TPM, with ``PUT
+/v1/machines/<ek-name>`` (:doc:`/reference/formats/tree-service`):
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.machine/1", "node_id": "rack3-node07"}
+
+The service stores a row of ``shirudo.tenant_machines`` under the
+tenant of the token and logs the change in ``shirudo.tree_changes``.
+``DELETE`` gives the machine up, and ``GET /v1/machines`` lists the
+tenant's.
+
+- A key is one tenant's at a time. A key another tenant claims is
+  status 409, ``in use``, and that tenant gives it up before you can
+  claim it.
+- The service checks nothing about the machine. Take a key's name from
+  your records of the machine, never from a request the machine sent.
+- A tenant claims at most ``limits.tenant_machines`` machines.
+
 Move a group to another tree
 ----------------------------
 
@@ -576,7 +603,8 @@ What it keeps and what it does not
 ----------------------------------
 
 Everything the service knows is in ClickHouse: ``shirudo.trees``,
-``shirudo.deploy_groups``, ``shirudo.node_groups``, the tenants' rows
+``shirudo.deploy_groups``, ``shirudo.node_groups``,
+``shirudo.tenant_machines``, the tenants' rows
 of ``shirudo.expected_builds`` and the digests of
 ``shirudo.tenant_tokens`` (:doc:`tables/reference`). In memory it holds
 the answer it last gave each key, which it reuses for
@@ -664,7 +692,12 @@ node's query that it answered, and it never logs a token.
        either.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
-       node, group, tree.
+       node, group, tree. For the action ``machine.put``: another
+       tenant claims the key. Find its row in
+       ``shirudo.tenant_machines`` and settle whose machine it is.
+   * - ``refused: too many machines``
+     - The tenant claims ``limits.tenant_machines`` machines. Give up
+       those it no longer has, or raise the limit.
    * - ``refused: too many tokens``
      - The tenant has 16 made tokens. List them and retire one that no
        image carries any more.

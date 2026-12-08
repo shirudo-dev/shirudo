@@ -14,6 +14,9 @@
 //!   tree-server-store <tenant> <operator> delete-tree|delete-group|delete-node <name>
 //!   tree-server-store <tenant> <operator> trees|groups|nodes [<after>]
 //!   tree-server-store <tenant> <operator> trees-under <endpoint-prefix> [<after>]
+//!   tree-server-store <tenant> <operator> put-machine <ek_name> <node_id> <max>
+//!   tree-server-store <tenant> <operator> delete-machine <ek_name>
+//!   tree-server-store <tenant> <operator> machines [<after>]
 //!   tree-server-store <tenant> <operator> mint-token
 //!   tree-server-store <tenant> <operator> token|retire-token <token_sha256>
 //!   tree-server-store <tenant> <operator> tokens [<after>]
@@ -25,7 +28,7 @@
 //! is put; add-tree puts a tree only where the tenant has none of that
 //! name. A delete prints `deleted`. A change the store does not make
 //! prints why: `missing`, `in use`, `not enrolled`, `elsewhere`, `too
-//! many`, `in the policy`, `full` or `taken`. login prints `made`
+//! many`, `too many machines`, `in the policy`, `full` or `taken`. login prints `made`
 //! when it made the account's tenant and `known` otherwise, then the
 //! account's tenants with its role in each; without a connector it
 //! makes none. A list prints one line per row and `more`
@@ -41,7 +44,7 @@ use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::{Caller, Federated, Identity};
 use enroll_server::tree::names;
-use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, TenantToken, Tree};
+use enroll_server::tree::proto::{Group, LIST_MAX, Machine, Node, Query, TenantToken, Tree};
 use enroll_server::tree::store::{Failure, Signup, Store};
 
 const USAGE: &str =
@@ -64,6 +67,7 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::NotEnrolled) => Ok("not enrolled".into()),
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::TooMany) => Ok("too many".into()),
+        Err(Failure::TooManyMachines) => Ok("too many machines".into()),
         Err(Failure::InPolicy) => Ok("in the policy".into()),
         Err(Failure::Full) => Ok("full".into()),
         Err(Failure::Taken) => Ok("taken".into()),
@@ -212,6 +216,27 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             let after = after.first().copied().unwrap_or_default();
             listed(store.groups(tenant, after, None).await, |group| {
                 format!("{} {}", group.name, group.tree_id)
+            })
+        }
+        ["put-machine", ek_name, node_id, max] => {
+            let machine = Machine {
+                ek_name: ek_name.into(),
+                node_id: node_id.into(),
+            };
+            changed(
+                store
+                    .put_machine(&caller, &machine, max.parse().ok()?)
+                    .await,
+            )
+        }
+        ["delete-machine", name] => {
+            let deleted = store.delete_machine(&caller, name).await;
+            refused(deleted.map(|_| "deleted".into()))
+        }
+        ["machines", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.machines(tenant, after, None).await, |machine| {
+                format!("{} {}", machine.ek_name, machine.node_id)
             })
         }
         ["mint-token"] => refused(
