@@ -8,11 +8,15 @@
 #
 #   jobs/tenants-put [--check] <policy.json>|-
 #
-# The table follows the file's tenants: a digest the file names is put
-# under its tenant, and one loaded before that the file no longer names
-# is put again removed. A digest is one tenant's for good: one loaded
-# under another tenant, removed or not, refuses the file. --check reads
-# and checks the file against the digests loaded, and loads nothing.
+# The table's policy rows follow the file's tenants: a digest the file
+# names is put under its tenant, and one loaded before that the file no
+# longer names is put again removed. A token made for an operator has
+# a row whose source is operator, which the job neither removes nor
+# writes: the file may name its digest under the same tenant, and not
+# one an operator retired. A digest is one tenant's for good: one
+# loaded under another tenant, removed or not, refuses the file.
+# --check reads and checks the file against the digests loaded, and
+# loads nothing.
 #
 #   CLICKHOUSE_CLIENT  the client command and its options, split at
 #                      spaces. Default: clickhouse-client, which reads
@@ -53,7 +57,7 @@ fi
 
 # Every put gets a time of its own, after every put before it, so that
 # the newest row of a digest is the one ReplacingMergeTree keeps.
-client --query 'SELECT token_sha256, tenant, removed FROM shirudo.tenant_tokens FINAL
+client --query 'SELECT token_sha256, tenant, removed, source FROM shirudo.tenant_tokens FINAL
 	FORMAT JSONEachRow' </dev/null >"$work/loaded.jsonl" ||
 	die 'cannot read shirudo.tenant_tokens, nothing loaded'
 put_at=$(client --query 'SELECT toUnixTimestamp64Milli(greatest(now64(3),

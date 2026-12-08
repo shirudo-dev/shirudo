@@ -11,9 +11,11 @@
 # Reads the policy's "tenants", {<tenant>: {"tokens": [<digest>, ...],
 # ...}, ...}, and leaves its other keys to the enrollment service, and
 # the digests already loaded, one JSONEachRow object of token_sha256,
-# tenant and removed per digest. Writes the rows that make the table
-# follow the file, put at <put_at>, milliseconds since the epoch, and
-# prints a line per digest of either.
+# tenant, removed and source per digest. Writes the rows that make the
+# table's policy rows follow the file, put at <put_at>, milliseconds
+# since the epoch, and prints a line per digest of either. A row whose
+# source is operator is a token made for an operator: the job reads it
+# and never writes it.
 #
 # Exit status: 0; 1 when the file is refused, named on standard error,
 # with nothing written; 2 for wrong usage.
@@ -29,6 +31,8 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 TENANTS_MAX = 1024
 # What a tenant of the policy holds; the job reads tokens alone.
 TENANT_KEYS = {"tokens", "aws_accounts", "eks"}
+# The source of a row the job wrote, and of every row it writes.
+POLICY = "policy"
 
 
 def digests_of(name, tenant):
@@ -74,7 +78,8 @@ def loaded_of(path):
     with open(path, encoding="utf-8") as f:
         for line in f:
             row = json.loads(line)
-            loaded[row["token_sha256"]] = (row["tenant"], bool(row["removed"]))
+            loaded[row["token_sha256"]] = (row["tenant"], bool(row["removed"]),
+                                           row["source"])
     return loaded
 
 
@@ -82,17 +87,20 @@ def changes(owner, loaded):
     """(digest, tenant, removed, what) for each digest of either."""
     out = []
     for digest, tenant in sorted(owner.items(), key=lambda d: (d[1], d[0])):
-        before = loaded.get(digest)
-        if before is not None and before[0] != tenant:
+        before, removed, source = loaded.get(digest, (tenant, True, POLICY))
+        if before != tenant:
             raise Refused("%s is %s's, not %s's"
-                          % (digest, printable(before[0]), tenant))
-        if before == (tenant, False):
+                          % (digest, printable(before), tenant))
+        if source != POLICY and removed:
+            raise Refused("%s is a token an operator of %s retired"
+                          % (digest, tenant))
+        if not removed:
             out.append((digest, tenant, None, "already loaded"))
         else:
             out.append((digest, tenant, 0, "loaded"))
-    for digest, (tenant, removed) in sorted(loaded.items(),
-                                            key=lambda d: (d[1], d[0])):
-        if digest not in owner and not removed:
+    for digest, (tenant, removed, source) in sorted(
+            loaded.items(), key=lambda d: (d[1][0], d[0])):
+        if digest not in owner and not removed and source == POLICY:
             out.append((digest, tenant, 1, "removed"))
     return out
 
@@ -119,7 +127,7 @@ def main():
             if removed is None:
                 continue
             f.write(json.dumps({"token_sha256": digest, "tenant": tenant,
-                                "removed": removed,
+                                "removed": removed, "source": POLICY,
                                 "put_at": int(put_at) / 1000},
                                separators=(",", ":")))
             f.write("\n")

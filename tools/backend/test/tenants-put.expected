@@ -24,6 +24,23 @@ tenants-put: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is
 a removed digest in another tenant: status 1
 tenants-put: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is umbrella's, not acme's, nothing loaded
 a digest in another tenant: status 1
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+beside the tokens of operators: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: acme eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+the token of an operator named: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+and no longer named: status 0
+tenants-put: 1111111111111111111111111111111111111111111111111111111111111111 is umbrella's, not acme's, nothing loaded
+the token of an operator of another tenant: status 1
+tenants-put: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff is a token an operator of acme retired, nothing loaded
+a token its operator retired: status 1
 tenants-put: the file is not a JSON value, nothing loaded
 not json: status 1
 tenants-put: the file is not an object with the object "tenants", nothing loaded
@@ -44,7 +61,11 @@ tenants-put: cannot read none.json, nothing loaded
 no file: status 1
 usage: tenants-put [--check] <policy.json>|-
 no argument: status 2
-aaaa	acme	1
-bbbb	umbrella	0
-cccc	acme	0
-4
+1111	umbrella	0	operator	bob
+aaaa	acme	1	policy	
+bbbb	umbrella	0	policy	
+cccc	acme	0	policy	
+eeee	acme	0	operator	alice
+ffff	acme	1	operator	alice
+operator	3
+policy	4
