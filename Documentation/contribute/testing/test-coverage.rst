@@ -1565,7 +1565,7 @@ name, into a tenant for which the policy names none, the same token
 once retired and once put back, with one lookup a request, a token of
 a tenant the policy lacks, of another tenant and in a row that is not
 an operator's, ClickHouse failing at the lookup, and a made-up claim,
-which costs at most the lookup of its token; on ``aws``, an instance refused as unknown or by
+which costs the lookup of its token and no call of EC2; on ``aws``, an instance refused as unknown or by
 account, AMI, tag or state, a refusal served from the cache, an
 instance found in a second region, and EC2 throttling, denying access
 or returning a malformed key; on ``tpm``, an endorsement key that no

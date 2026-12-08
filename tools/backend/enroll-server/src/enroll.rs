@@ -52,7 +52,14 @@ const INSTANCES_MAX: usize = 65536;
 /// Endorsement keys remembered. Only authorized instances get here.
 const EKS_MAX: usize = 262144;
 
-/// What the service decided about an instance.
+/// What an instance is remembered under: what EC2 says of it is said
+/// to one tenant, since a tenant may have EC2 asked through a role of
+/// its own. Neither part holds a slash.
+fn instance_key(tenant: &str, instance_id: &str) -> String {
+    format!("{tenant}/{instance_id}")
+}
+
+/// What the service decided about an instance for a tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AwsVerdict {
     Allowed {
@@ -184,8 +191,7 @@ impl Service {
         };
         let ak_name = request.ak_name;
         // An unknown token is refused as a node of another tenant is,
-        // after the provider's own checks, so the reply tells neither
-        // apart.
+        // so the reply tells neither apart.
         let token = request.tenant_token.0.as_str();
         let grant = match request.claim {
             Claim::Aws { instance_id } => match (&self.policy.aws, &self.ec2) {
@@ -228,8 +234,7 @@ impl Service {
     /// name that tenant too, since it alone says which accounts are
     /// the tenant's: a token of a tenant it lacks names none. The table
     /// is asked for every request that gets here, so a retired token
-    /// stops working at once, and only once the provider has vouched
-    /// for the instance, so a made-up claim costs no query.
+    /// stops working at once.
     async fn tenant_of(&self, token: &str) -> Result<Option<(&str, &Tenant)>, ChError> {
         if let Some(tenant) = self.policy.tenant_of(token) {
             return Ok(Some(tenant));
@@ -280,7 +285,15 @@ impl Service {
         token: &str,
     ) -> Result<Grant, Reply> {
         let now = Instant::now();
-        let verdict = match self.instances.get(instance_id, now) {
+        let tenant = self
+            .tenant_of(token)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, instance_id, e))?;
+        let Some((tenant, accounts)) = tenant.map(|(name, t)| (name, &t.aws_accounts)) else {
+            return Err(self.refuse_policy(ak_name, instance_id, "no tenant has the token"));
+        };
+        let key = instance_key(tenant, instance_id);
+        let verdict = match self.instances.get(&key, now) {
             Some(verdict) => verdict,
             None => {
                 let mut verdict = AwsVerdict::Refused("no region of the policy knows the instance");
@@ -299,7 +312,7 @@ impl Service {
                         }
                     }
                 }
-                self.instances.insert(instance_id, verdict.clone(), now);
+                self.instances.insert(&key, verdict.clone(), now);
                 verdict
             }
         };
@@ -309,25 +322,15 @@ impl Service {
             } => (region, account),
             AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
         };
-        let tenant = self
-            .tenant_of(token)
-            .await
-            .map_err(|e| self.tenant_unknown(ak_name, instance_id, e))?;
-        let tenant = match tenant {
-            Some((name, t)) if t.aws_accounts.contains(&account) => name.to_string(),
-            Some(_) => {
-                return Err(self.refuse_policy(
-                    ak_name,
-                    instance_id,
-                    "the instance's account is not the token's tenant's",
-                ));
-            }
-            None => {
-                return Err(self.refuse_policy(ak_name, instance_id, "no tenant has the token"));
-            }
-        };
+        if !accounts.contains(&account) {
+            return Err(self.refuse_policy(
+                ak_name,
+                instance_id,
+                "the instance's account is not the token's tenant's",
+            ));
+        }
 
-        let ek = match self.eks.get(instance_id, now) {
+        let ek = match self.eks.get(&key, now) {
             Some(ek) => ek,
             None => {
                 let value = match ec2.get_instance_tpm_ek_pub(&region, instance_id).await {
@@ -358,7 +361,7 @@ impl Service {
                         return Err(Reply::refused(Reason::Policy, ak_name, ""));
                     }
                 };
-                self.eks.insert(instance_id, ek.clone(), now);
+                self.eks.insert(&key, ek.clone(), now);
                 ek
             }
         };
@@ -375,7 +378,7 @@ impl Service {
             ek_certificate: None,
             node_id,
             source: aws.source.clone(),
-            tenant,
+            tenant: tenant.to_string(),
         })
     }
 
@@ -663,7 +666,8 @@ impl Service {
         drop(dir);
         let report = report_of(&output.stdout);
 
-        let (account, image_id) = match self.instances.peek(&session.subject) {
+        let key = instance_key(&session.tenant, &session.subject);
+        let (account, image_id) = match self.instances.peek(&key) {
             Some(AwsVerdict::Allowed {
                 account, image_id, ..
             }) if session.provider == Provider::Aws => (account, image_id),
