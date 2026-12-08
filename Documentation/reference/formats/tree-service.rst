@@ -350,7 +350,10 @@ The service passes over any other header member.
    * - ``nbf``
      - Optional. An integer, not later than the service's clock.
    * - ``sub``
-     - The operator's name.
+     - The operator's name, 1 to 128 bytes without a control
+       character. Where the policy names another claim in
+       ``tokens.operator_claim``, that claim holds the name, in the
+       same form and given once, and ``sub`` only has to be there.
    * - ``tenant``
      - The tenant's name.
 
@@ -418,7 +421,8 @@ how long, before it makes a call that changes a record.
    * - ``tenant``
      - The token's ``tenant``: whose records its calls read and change.
    * - ``operator``
-     - The token's ``sub``, the name the service records with every
+     - The operator's name from the token, ``sub`` unless the policy
+       names another claim, which the service records with every
        change.
    * - ``audience``
      - The policy's ``tokens.audience``, which says which service

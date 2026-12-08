@@ -84,6 +84,15 @@ pub struct Tokens {
     /// How far the issuer's clock and the service's may differ.
     #[serde(default = "default_leeway")]
     pub leeway_s: u64,
+    /// The claim that holds the operator's name. An identity provider
+    /// that puts an identifier of its own in `sub` has the name in
+    /// another, `email` for one.
+    #[serde(default = "default_operator_claim")]
+    pub operator_claim: String,
+}
+
+fn default_operator_claim() -> String {
+    "sub".into()
 }
 
 fn default_lifetime() -> u64 {
@@ -123,7 +132,11 @@ impl Policy {
 impl Tokens {
     /// Checks the values of a policy file's `tokens`.
     pub fn check(&self) -> Result<(), String> {
-        for (name, value) in [("issuer", &self.issuer), ("audience", &self.audience)] {
+        for (name, value) in [
+            ("issuer", &self.issuer),
+            ("audience", &self.audience),
+            ("operator_claim", &self.operator_claim),
+        ] {
             if !is_text(value, CLAIM_MAX) {
                 return Err(format!(
                     "tokens.{name} is not 1 to {CLAIM_MAX} bytes with no control character"
@@ -189,6 +202,14 @@ mod tests {
             )
             .unwrap()
         );
+        assert_eq!(policy.tokens.operator_claim, "sub");
+        let by_email = least.replace(
+            r#""keys_file""#,
+            r#""operator_claim": "email", "keys_file""#,
+        );
+        let policy = Policy::parse(by_email.as_bytes()).unwrap();
+        assert_eq!(policy.tokens.operator_claim, "email");
+        assert!(refused(&by_email.replace("email", "")).contains("operator_claim"));
         assert!(refused("{}").contains("tokens"));
         assert!(refused(r#"{"tokens": null}"#).contains("null"));
         assert!(refused(r#"{"tokens": {"issuer": "i", "audience": "a"}}"#).contains("keys_file"));

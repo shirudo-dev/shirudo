@@ -475,7 +475,8 @@ components:
         `tokens.audience`. `iat` and `exp` are integers of seconds since
         the epoch, with `exp` at most `tokens.max_lifetime_s` after `iat`.
         `nbf` is optional. `sub` is the operator's name, 1 to 128 bytes
-        without a control character. `tenant` is the tenant's name, 1 to
+        without a control character. A policy may name another claim for it
+        in `tokens.operator_claim`. `tenant` is the tenant's name, 1 to
         63 bytes, and decides whose images the call reads and changes.
         The service compares its clock with `iat`, `exp` and `nbf` with
         `tokens.leeway_s` seconds to spare.
@@ -629,7 +630,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: The token's `sub`, the name the service logs with every change.
+          description: The operator's name from the token, `sub` unless the policy names another claim, which the service logs with every change.
         audience:
           type: string
           description: The policy's `tokens.audience`, which says which service answered.

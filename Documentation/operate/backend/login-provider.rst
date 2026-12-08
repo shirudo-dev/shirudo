@@ -36,9 +36,11 @@ must be JWTs the services accept:
   names, so either give their policies the same audience or have the
   provider put each audience in the token.
 - ``sub`` is the operator's name, as the services record it with every
-  change. Some providers put an opaque identifier there: map the name
-  you want to read in ``shirudo.tree_changes`` to ``sub``, or accept
-  the identifier.
+  change. Some providers put an opaque identifier there, Dex among
+  them: name the claim that has the name you want to read in
+  ``shirudo.tree_changes``, ``email`` for one, as
+  ``tokens.operator_claim`` in each service's policy, map the name to
+  ``sub`` at the provider, or accept the identifier.
 - ``tenant`` is the tenant the operator works in. No standard claim
   carries it: add it with a claim mapper from a group or an attribute of
   the user. Whoever the provider gives a tenant's name can change that

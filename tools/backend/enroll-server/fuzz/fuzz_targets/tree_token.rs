@@ -31,6 +31,7 @@ fn verifier() -> Verifier {
         keys_file: "/unused".into(),
         max_lifetime_s: 3600,
         leeway_s: 60,
+        operator_claim: "sub".into(),
     };
     Verifier::new(&tokens, keys)
 }

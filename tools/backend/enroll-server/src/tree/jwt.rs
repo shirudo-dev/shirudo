@@ -16,7 +16,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hyper::header::{AUTHORIZATION, HeaderMap};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{Deserializer, Error, IgnoredAny, MapAccess, Visitor};
+use std::fmt;
 
 use super::names;
 use super::policy::Tokens;
@@ -55,6 +56,9 @@ pub enum Refusal {
     /// `exp` is further from `iat` than a token may live.
     Lifetime,
     Subject,
+    /// The claim the policy takes the operator's name from is missing,
+    /// given twice, no string or no operator name.
+    Operator,
     Tenant,
 }
 
@@ -74,6 +78,7 @@ impl Refusal {
             Refusal::NotYetValid => "not yet valid",
             Refusal::Lifetime => "lives too long",
             Refusal::Subject => "sub is not an operator name",
+            Refusal::Operator => "no operator name in the claim the policy names",
             Refusal::Tenant => "tenant is not a tenant name",
         }
     }
@@ -269,6 +274,37 @@ pub struct Verifier {
     audience: String,
     max_lifetime_s: u64,
     leeway_s: u64,
+    operator_claim: String,
+}
+
+/// The claim `name` of a token's claims, where it is a string and
+/// given once. `Claims` reads the claims every token has; this reads
+/// the one a policy names.
+fn string_claim(claims: &[u8], name: &str) -> Option<String> {
+    struct Named<'a>(&'a str);
+
+    impl<'de> Visitor<'de> for Named<'_> {
+        type Value = Option<String>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Option<String>, A::Error> {
+            let mut found = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key != self.0 {
+                    map.next_value::<IgnoredAny>()?;
+                } else if found.replace(map.next_value::<String>()?).is_some() {
+                    return Err(A::Error::duplicate_field("the operator's claim"));
+                }
+            }
+            Ok(found)
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_slice(claims);
+    de.deserialize_map(Named(name)).ok().flatten()
 }
 
 impl Verifier {
@@ -279,6 +315,7 @@ impl Verifier {
             audience: tokens.audience.clone(),
             max_lifetime_s: tokens.max_lifetime_s,
             leeway_s: tokens.leeway_s,
+            operator_claim: tokens.operator_claim.clone(),
         }
     }
 
@@ -332,8 +369,8 @@ impl Verifier {
 
     /// Holds the claims of a token whose signature was checked against
     /// the policy and the clock.
-    pub fn claims(&self, claims: &[u8], now: u64) -> Result<Caller, Refusal> {
-        let claims: Claims = strict::from_slice(claims).map_err(|_| Refusal::Claims)?;
+    pub fn claims(&self, bytes: &[u8], now: u64) -> Result<Caller, Refusal> {
+        let claims: Claims = strict::from_slice(bytes).map_err(|_| Refusal::Claims)?;
         if claims.iss != self.issuer {
             return Err(Refusal::Issuer);
         }
@@ -364,9 +401,16 @@ impl Verifier {
         if !names::is_name(&claims.tenant) {
             return Err(Refusal::Tenant);
         }
+        let operator = if self.operator_claim == "sub" {
+            claims.sub
+        } else {
+            string_claim(bytes, &self.operator_claim)
+                .filter(|name| names::is_operator(name))
+                .ok_or(Refusal::Operator)?
+        };
         Ok(Caller {
             tenant: claims.tenant,
-            operator: claims.sub,
+            operator,
             expires: claims.exp,
         })
     }
@@ -388,6 +432,7 @@ mod tests {
             keys_file: "/keys.json".into(),
             max_lifetime_s: 3600,
             leeway_s: 60,
+            operator_claim: "sub".into(),
         }
     }
 
@@ -426,6 +471,50 @@ mod tests {
             operator: "alice@example.com".into(),
             expires: NOW + 600,
         }
+    }
+
+    #[test]
+    fn the_operator_is_the_claim_the_policy_names() {
+        let i = issuer();
+        let keys = Keys::parse(jwks(&[("ed", &i.ed)]).as_bytes()).unwrap();
+        let by_email = Verifier::new(
+            &Tokens {
+                operator_claim: "email".into(),
+                ..tokens()
+            },
+            keys,
+        );
+        let check = |claims: &Value| by_email.verify(&i.ed.token("ed", claims), NOW);
+        // What an identity provider puts in sub is its own identifier.
+        let opaque = |c: &mut Value| c["sub"] = json!("CiQwOGE4Njg0Yi1kYjg4EgVsb2NhbA");
+        let named = with(|c| {
+            opaque(c);
+            c["email"] = json!("alice@example.com");
+        });
+        assert_eq!(check(&named), Ok(caller()));
+        // The claim is there once, a string and an operator's name.
+        assert_eq!(check(&with(opaque)), Err(Refusal::Operator));
+        for bad in [
+            json!(7),
+            json!(null),
+            json!(""),
+            json!("a\nb"),
+            json!(["a"]),
+        ] {
+            let claims = with(|c| c["email"] = bad.clone());
+            assert_eq!(check(&claims), Err(Refusal::Operator), "{bad}");
+        }
+        let twice = named
+            .to_string()
+            .replacen('{', r#"{"email":"mallory@example.com","#, 1);
+        let token = i.ed.sign_as(r#"{"alg":"EdDSA","kid":"ed"}"#, &twice);
+        assert_eq!(by_email.verify(&token, NOW), Err(Refusal::Operator));
+        // sub is still held to its form.
+        let claims = with(|c| {
+            c["email"] = json!("alice@example.com");
+            c["sub"] = json!("");
+        });
+        assert_eq!(check(&claims), Err(Refusal::Subject));
     }
 
     #[test]
