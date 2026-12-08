@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the enrollment service keeps in ClickHouse: it reads
-//! shirudo.enrollments for one key at a time and inserts into
+//! shirudo.enrollments for one key at a time and
+//! shirudo.tenant_tokens for one digest at a time, and inserts into
 //! shirudo.enrollment_records, shirudo.nodes and shirudo.enrollments.
 //! It needs no other grant.
 
@@ -14,6 +15,17 @@ use crate::clickhouse::{ChError, ClickHouse};
 
 const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";
+
+/// The tenant of a token made for an operator, which is in no policy
+/// file, if the token is not retired. The source is a parameter like
+/// the digest, so the statement holds no value.
+pub const TOKEN_TENANT: &str = "SELECT tenant FROM shirudo.tenant_tokens FINAL \
+     WHERE token_sha256 = {digest:String} AND removed = 0 AND source = {source:String} \
+     FORMAT JSONEachRow";
+
+/// The source of a row of shirudo.tenant_tokens that an operator's
+/// call put, as the tree service writes it.
+pub const OPERATOR_SOURCE: &str = "operator";
 
 /// As jobs/enroll-put raises a key's trust. The node ID sorts after
 /// epoch 0, where an operator's rename goes, so the rename still wins.
@@ -44,6 +56,11 @@ struct BoundRow {
     ak_name: String,
     ek_name: String,
     node_id: String,
+    tenant: String,
+}
+
+#[derive(Deserialize)]
+struct TenantRow {
     tenant: String,
 }
 
@@ -132,6 +149,31 @@ impl Bindings {
         Ok(Some(row))
     }
 
+    /// The tenant an operator's token names, by the token's SHA-256,
+    /// if shirudo.tenant_tokens holds it and it is not retired. Asked
+    /// each time and never remembered: a token an operator retires
+    /// stops naming its tenant at once.
+    pub async fn token_tenant(&self, digest: &str) -> Result<Option<String>, ChError> {
+        let params = [("digest", digest), ("source", OPERATOR_SOURCE)];
+        let text = self
+            .clickhouse
+            .post(TOKEN_TENANT, &params, Vec::new())
+            .await?;
+        let mut rows = text.lines().filter(|line| !line.is_empty());
+        let Some(line) = rows.next() else {
+            return Ok(None);
+        };
+        // The table is ordered by token_sha256, so FINAL leaves one row.
+        if rows.next().is_some() {
+            return Err(ChError(
+                "shirudo.tenant_tokens holds two rows for one digest".into(),
+            ));
+        }
+        let row: TenantRow = serde_json::from_str(line)
+            .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_tokens: {e}")))?;
+        Ok(Some(row.tenant))
+    }
+
     /// Appends a row to shirudo.enrollment_records.
     pub async fn record(&self, record: &Record) -> Result<(), ChError> {
         self.clickhouse.insert(INSERT_RECORD, record).await
@@ -191,6 +233,17 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_token_lookup_takes_its_values_as_parameters() {
+        assert!(!TOKEN_TENANT.contains('\''), "{TOKEN_TENANT}");
+        for parameter in ["{digest:String}", "{source:String}"] {
+            assert!(TOKEN_TENANT.contains(parameter), "{parameter}");
+        }
+        // A removed row and a policy's row name no tenant here.
+        assert!(TOKEN_TENANT.contains("FINAL WHERE"));
+        assert!(TOKEN_TENANT.contains("removed = 0"));
+    }
 
     #[test]
     fn a_record_is_one_row_of_the_table() {

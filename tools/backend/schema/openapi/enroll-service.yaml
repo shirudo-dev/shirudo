@@ -78,11 +78,14 @@ paths:
       description: >-
         The target names its attestation key, its tenant's token and what
         it claims to be: an EC2 instance (`aws`) or a TPM with an
-        endorsement certificate (`tpm`). The service holds the claim
-        against its policy and answers with a challenge for the
-        attestation key under the endorsement key it vouches for. It keeps
-        no table of challenges: what it decided is sealed into the
-        `session` token of the reply.
+        endorsement certificate (`tpm`). The tenant of the token is the
+        one whose `tokens` in the policy hold its SHA-256, or else the
+        tenant of the policy that `shirudo.tenant_tokens` names for it
+        in a row whose `source` is `operator` and that is not removed.
+        The service holds the claim against its policy and answers with a
+        challenge for the attestation key under the endorsement key it
+        vouches for. It keeps no table of challenges: what it decided is
+        sealed into the `session` token of the reply.
       requestBody:
         required: true
         description: At most 8192 bytes.

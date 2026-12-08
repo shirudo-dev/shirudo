@@ -63,7 +63,8 @@ Views, functions and jobs
    Verifies a node's answer to a credential challenge, records it in
    enrollment_records, then raises the key's trust in nodes, names its
    node there and records the binding in enrollments, as enroll-put
-   does for a builder's file.
+   does for a builder's file. Reads tenant_tokens for the tenant of a
+   token its policy does not name.
 
 ``tree-server``
    external service.
@@ -448,7 +449,9 @@ shirudo.tenant_tokens
    The digest of each tenant token and the tenant it names. A node
    sends its tenant's token; this table says which tenant that is,
    without the token being stored. The tree service answers a node's
-   query only for the token of the tenant the node enrolled into.
+   query only for the token of the tenant the node enrolled into. The
+   enrollment service reads the ``operator`` rows for a token its
+   policy does not name.
 
    - Read with FINAL and ``removed = 0``.
    - A digest is one tenant's for good: tenants-put refuses to put it
