@@ -266,6 +266,35 @@ service_stop() {
 # and UNIT, for the upatch service UPATCH_SERVER, UPATCH_PORT and REPO,
 # and for the SBOM service SBOM_SERVER and SBOM_PORT.
 
+# Give the edge node a tenant token of acme as an operator does: have
+# the tree service make one with `shirudo backend tenant token`, under
+# the token $1 as backend_call takes it, build config-assign again with
+# that token in place of the bundle's, signed with the bundle's config
+# key, and activate the image in the node. The token is
+# $W/tenant-token; nothing loads its digest but the service.
+node_tenant_token() {
+	test "$(backend_call "$ADMIN" "$1" tenant token \
+		--output "$W/tenant-token")" = 200 &&
+	mkdir "$W/config" &&
+	cp -R "$FIXTURES/config-assign.source" "$W/config/root" &&
+	! cmp -s "$W/tenant-token" "$W/config/root/etc/shirudo/tenant-token" &&
+	install -m 0600 "$W/tenant-token" \
+		"$W/config/root/etc/shirudo/tenant-token" &&
+	"$REPO/tools/gen-image/shirudo-gen-image" --source "$W/config/root" \
+		--output "$W/config/config-tenant" \
+		--keys-dir "$END2END_CONFIG_KEYS" \
+		--builder "$REPO/tools/shirudo-build/shirudo-build" >&2 &&
+	rm -rf "$W/config/root" &&
+	tar -C "$W/config" -cf - . |
+		node_sh edge "rm -rf /tmp/config-tenant &&
+			mkdir -m 0700 /tmp/config-tenant &&
+			tar -C /tmp/config-tenant -xf -" &&
+	on edge "$RUNTIME image update /tmp/config-tenant/config-tenant" &&
+	on edge "rm -rf /tmp/config-tenant" &&
+	on edge "cat /run/shirudo/config/etc/shirudo/tenant-token" |
+		cmp -s - "$W/tenant-token"
+}
+
 # Start the tree service with the policy $W/trees-policy.json. It logs
 # to $W/trees.log, and service_stop "$W/trees.pid" stops it.
 trees_start() {

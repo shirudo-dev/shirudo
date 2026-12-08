@@ -17,12 +17,16 @@ boot_keys=$4
 	--output "$work/verity"
 mkdir "$bundle/verity"
 cp -a "$work/verity/public/." "$bundle/verity/"
-# What config-local-stack was built from, which holds no secret: the
-# local stack builds the image again with its tenant token and its tree
-# service in it (testing/vm/stack.sh).
-cp -R "$work/verity/source/config-local-stack" \
-	"$bundle/verity/config-local-stack.source"
-chmod -R go+rX "$bundle/verity/config-local-stack.source"
+# What config-local-stack and config-assign were built from, which
+# holds no secret the bundle does not: the local stack builds the first
+# again with its tenant token and its tree service in it
+# (testing/vm/stack.sh), and an end-to-end test the second with the
+# token the tree service made for its node (node_tenant_token of
+# testing/end2end/pipeline-lib.sh).
+for name in config-local-stack config-assign; do
+	cp -R "$work/verity/source/$name" "$bundle/verity/$name.source"
+	chmod -R go+rX "$bundle/verity/$name.source"
+done
 sed 's/@config_image@/config-boot-keys/g' "$templates/runtime.conf.in" \
 	>"$work/runtime.conf"
 "$source_dir/tools/gen-image/shirudo-gen-runtime" \

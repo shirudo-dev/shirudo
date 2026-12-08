@@ -31,6 +31,7 @@ REPO=$PWD
 : "${TEST_VM_HOST_BUNDLE:?the test VM bundle is required}"
 HOST_PRIVATE_DIR="${TEST_VM_HOST_PRIVATE_DIR:-/tmp/shirudo-test-vm-private-$(id -u)}"
 KEYS=$HOST_PRIVATE_DIR/operator-keys/keys
+CONFIG_KEYS=$HOST_PRIVATE_DIR/config-keys/keys
 W=$REPO/build/test-vm/end2end
 TLS_DIR=$HOST_PRIVATE_DIR/end2end-tls
 # The operator's SSH key and disk, which holds its own key, stay out of the
@@ -170,6 +171,7 @@ host_test() {
 	say "${1%%-*}, on the host, against the nodes of this round"
 	rc=0
 	(cd testing && E2E=$W END2END_BACKEND=$BACKEND END2END_KEYS=$KEYS \
+		END2END_CONFIG_KEYS=$CONFIG_KEYS \
 		END2END_ENROLL_SERVER=$END2END_ENROLL_SERVER \
 		END2END_TREE_SERVER=$END2END_TREE_SERVER \
 		END2END_UPATCH_SERVER=$END2END_UPATCH_SERVER \
@@ -358,6 +360,16 @@ repo_dir="$(realpath -m "$REPO")"
 install -d -m 0700 "$HOST_PRIVATE_DIR"
 chmod 0700 "$HOST_PRIVATE_DIR"
 [ -s "$KEYS/signing_key.pem" ] || die "no host-only operator key: $KEYS"
+# t9117 to t9120 build their node a config image with the tenant token
+# the tree service made, signed with the bundle's config key.
+[ -s "$CONFIG_KEYS/signing_key.pem" ] ||
+	die "no host-only config key: $CONFIG_KEYS; build the bundle again"
+[ -d "$TEST_VM_HOST_BUNDLE/verity/config-assign.source" ] ||
+	die "the bundle holds no source of config-assign; build it again"
+for tool in veritysetup mkfs.ext4; do
+	command -v "$tool" >/dev/null 2>&1 ||
+		die "$tool is required to build a node's config image"
+done
 rm -rf "$W"
 mkdir -p "$W/out" "$W/pkg"
 chmod 0777 "$W/out"

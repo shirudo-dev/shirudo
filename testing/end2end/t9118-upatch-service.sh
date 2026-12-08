@@ -222,9 +222,7 @@ test_expect_success 'the service creates a tree without operations and records w
 '
 
 test_expect_success 'bound to a group on the empty tree, the node joins it and loads nothing' '
-	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
-		"$(cat "$FIXTURES/tenant-token.sha256")" |
-		"$BACKEND/jobs/tenants-put" - >&2 &&
+	node_tenant_token trees &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(trees group put qa --tree qa-observe)" = 200 &&
 	test "$(trees node put "$AK" --group qa)" = 200 &&
@@ -454,7 +452,7 @@ test_expect_success 'with no group on them, the trees are forgotten and the regi
 	test "$(ch "SELECT action FROM shirudo.tree_changes
 		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
 		ORDER BY at FORMAT TSV" | tr "\n" " ")" = \
-"tree.put group.put node.put tree.put group.put tree.delete tree.put node.delete group.delete tree.delete tree.delete " &&
+"tree.put tenant-token.put group.put node.put tree.put group.put tree.delete tree.put node.delete group.delete tree.delete tree.delete " &&
 	test "$(ch "SELECT count() FROM shirudo.trees FINAL
 		WHERE tenant = '\''acme'\'' AND removed = 0")" = 0
 '

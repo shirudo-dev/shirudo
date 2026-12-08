@@ -189,7 +189,11 @@ pins, cmake and a C compiler, to build the enrollment service of
 `t9118` and `t9119`, or a binary of the first named with `END2END_ENROLL_SERVER`
 and `tree-server`, `tree-server-token`, `upatch-server` and
 `sbom-server` beside it, the last handed to a test as
-`END2END_SBOM_SERVER`;
+`END2END_SBOM_SERVER`; `veritysetup` and `mkfs.ext4`, with which
+`node_tenant_token` of `pipeline-lib.sh` builds the node of `t9117` to
+`t9120` a config image that holds the tenant token `shirudo backend
+tenant token` got, signed with the bundle's config key
+(`END2END_CONFIG_KEYS`);
 tpm2-tools, swtpm-tools, the swtpm TCTI `libtss2-tcti-swtpm0t64` and
 `openssl` for the nodes' vTPM builder; network the first time, for the
 operator VM's image (clang 23 from apt.llvm.org, a JDK);

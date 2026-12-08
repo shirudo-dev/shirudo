@@ -8,7 +8,9 @@
 # host, called with `shirudo backend sbom` from the session of `shirudo
 # backend login --sbom`, and runs the backend's jobs/sbom-put and
 # jobs/sbom-delete on a store of the test. The edge node, enrolled into
-# the tenant acme, sends a keepalive that names its image. The operator
+# the tenant acme and given a tenant token the tree service makes for
+# `shirudo backend tenant token`, which is all the tree service is
+# started for, sends a keepalive that names its image. The operator
 # puts the SBOM of that image, which is pending until jobs/sbom-scan
 # reads the store; then the image is ok, the service answers with its
 # finding, and node_vulns holds the finding against the node. The same
@@ -19,7 +21,8 @@
 # without the finding.
 #
 # end2end/host.sh runs it on the host last, after t9119 and against its
-# edge node, which keeps the config that names its tenant token.
+# edge node, which keeps the tree subscription of t9119's config and
+# finds no assignment there.
 
 cd "$(dirname "$0")/.."
 . ./test-lib.sh
@@ -34,6 +37,8 @@ TREES=${END2END_TREE_SERVER-}
 SBOM_SERVER=${END2END_SBOM_SERVER-}
 TOKEN=${TREES%/*}/tree-server-token
 FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
+PORT=15447
+ADMIN=15448
 SBOM_PORT=15450
 CLICKHOUSE_URL=http://${BACKEND_CLICKHOUSE:-127.0.0.1:18125}
 CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
@@ -44,6 +49,8 @@ export CLICKHOUSE_CLIENT
 BACKEND=$END2END_BACKEND
 [ -n "$SBOM_SERVER" ] && [ -x "$SBOM_SERVER" ] ||
 	test_skip_all "no SBOM service: END2END_SBOM_SERVER names none"
+[ -n "$TREES" ] && [ -x "$TREES" ] ||
+	test_skip_all "no tree service: END2END_TREE_SERVER names none"
 [ -x "$TOKEN" ] ||
 	test_skip_all "no tree-server-token beside END2END_TREE_SERVER"
 [ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
@@ -65,6 +72,7 @@ W=$(mktemp -d)
 
 cleanup() {
 	service_stop "$W/sbom.pid"
+	service_stop "$W/trees.pid"
 	rm -rf "$W"
 }
 trap cleanup EXIT
@@ -97,9 +105,14 @@ test_expect_success 'the backend starts empty and knows the tenant and its node'
 	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
 	ch "DROP DATABASE IF EXISTS otel SYNC" &&
 	stack_backend_schema "$BACKEND" &&
-	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
-		"$(cat "$FIXTURES/tenant-token.sha256")" |
-		"$BACKEND/jobs/tenants-put" - >&2 &&
+	service_issuer &&
+	cat >"$W/trees-policy.json" <<-EOF &&
+	{"tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
+	            "keys_file": "$W/keys.json"}}
+	EOF
+	trees_start &&
+	service_token trees tree-server &&
+	node_tenant_token trees &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(ch "SELECT count() FROM shirudo.sbom_images")" = 0
 '
@@ -115,7 +128,6 @@ test_expect_success 'the node says which image it runs, as a node of its tenant'
 '
 
 test_expect_success 'the service takes the token made for it and no other' '
-	service_issuer &&
 	mkdir "$W/store" &&
 	cat >"$W/sbom-policy.json" <<-EOF &&
 	{"limits": {"list_images": 2, "list_findings": 8},
@@ -125,7 +137,6 @@ test_expect_success 'the service takes the token made for it and no other' '
 	 "jobs_dir": "$BACKEND/jobs"}
 	EOF
 	sbom_start &&
-	service_token trees tree-server &&
 	test "$(service_call "$SBOM_PORT" "" GET /v1/sboms)" = 401 &&
 	test "$(backend_call "$SBOM_PORT" trees sbom list)" = 401 &&
 	test "$(backend_call "$SBOM_PORT" "" health)" = 200 &&
