@@ -629,7 +629,11 @@ if [[ "${TEST_VM_SUITE:-}" == end2end ]]; then
 fi
 
 if [[ "${TEST_VM_LOCAL_STACK:-0}" == 1 ]]; then
-	"$SHIRUDO_BIN" image update /var/lib/shirudo/images/config-local-stack
+	# The stack's own config image names its tree service and carries
+	# its tenant token; without the stack's services the bundle's
+	# names a fixed tree.
+	"$SHIRUDO_BIN" image update \
+		"${TEST_VM_STACK_CONFIG:-/var/lib/shirudo/images/config-local-stack}"
 	install -d /etc/shirudo/bpm
 	printf '%s\n' 'BPM_OCI_CA_FILE=/usr/local/share/ca-certificates/shirudo-oci-ca.crt' \
 		>/etc/shirudo/bpm/environment

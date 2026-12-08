@@ -1081,13 +1081,40 @@ way keeps its collector: run ``make stack-down``, which also removes the
 stack's data, before ``make telemetry`` to add the backend.
 
 ``make vm`` prepares a stable CA even when neither service is running.
-After initialization, it activates the signed ``config-local-stack``
-image. That image points telemetry at ``https://10.0.2.2:14319`` and the
-BPM tree at ``oci://10.0.2.2:15444/acme/trees/local-tree``, reference
-``stable``, which is where the stack's upatch service publishes the
-tree ``local-tree`` of the tenant ``acme``: ``shirudo backend
-publication put local-tree`` creates it there, and ``shirudo bpm tree
-append`` with the bundle's key appends to the same tree by hand. The guest also forwards its own ``127.0.0.1:15444`` to
+After initialization, the guest activates a signed config image that
+points telemetry at ``https://10.0.2.2:14319``. Which image, and so
+which upatch tree the VM follows, depends on the stack:
+
+- With the stack's tree service running, ``make vm`` builds the image
+  itself, once for a stack. It logs in to the tree service as the
+  operator ``stack`` of ``acme``, in a session of its own, and gets a
+  tenant token with ``shirudo backend tenant token``, which it prints as
+  it runs it. It then builds the bundle's ``config-local-stack`` again
+  with that token as ``tenant.token_file``, the stack's CA and the tree
+  subscription ``shirudo://10.0.2.2:14447``, signed with the config key
+  of the bundle, which the bundle build keeps in
+  ``/tmp/shirudo-test-vm-private-<uid>/config-keys``. The VM asks the
+  tree service at every sync and follows no tree until it is enrolled
+  and an operator binds it:
+
+  .. code-block:: console
+
+     $ make vm-enroll
+     $ shirudo backend publication put local-tree
+     $ shirudo backend group put lab --tree local-tree
+     $ shirudo backend node put <ak-name> --group lab
+
+  ``<ak-name>`` is the ``ak_name`` of the VM's ``enroll.json``. The
+  token, the session and the image are in the stack's private
+  directory under ``/tmp`` and go with ``make stack-down``. The image
+  holds the token: every VM of the stack shares it.
+- Without the tree service, or where the host lacks ``veritysetup`` or
+  ``mkfs.ext4``, ``make vm`` says so and the guest activates the
+  bundle's ``config-local-stack``, which names the fixed tree
+  ``oci://10.0.2.2:15444/acme/trees/local-tree``, reference ``stable``.
+  That is where the upatch service publishes the tree ``local-tree`` of
+  ``acme``, and ``shirudo bpm tree append`` with the bundle's key
+  appends to the same tree by hand. The guest also forwards its own ``127.0.0.1:15444`` to
 ``10.0.2.2:15444``, with ``systemd-socket-proxyd``: the host publishes at
 ``127.0.0.1:15444``, a tree operation names its package by the address
 it was appended through, and the registry's certificate covers both.

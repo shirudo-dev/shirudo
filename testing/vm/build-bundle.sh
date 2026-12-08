@@ -30,6 +30,7 @@ STAMP_FILE="${TEST_VM_BUNDLE_STAMP:-${BUNDLE_DIR}/.stamp}"
 STAMP_INPUTS="${TEST_VM_BUNDLE_INPUTS:-}"
 PACKAGE_CERT="${TEST_VM_PACKAGE_CERT:-}"
 OPERATOR_KEYS_DIR="${HOST_PRIVATE_DIR}/operator-keys"
+CONFIG_KEYS_DIR="${HOST_PRIVATE_DIR}/config-keys"
 RUNTIME_PREP_VERSION=5
 TEST_VM_MODE=${TEST_VM_MODE:-verity}
 RUNTIME_DISK_SIZE="${TEST_VM_RUNTIME_DISK_SIZE:-8G}"
@@ -378,6 +379,9 @@ bundle_is_current()
 	[[ -s "$OPERATOR_KEYS_DIR/keys/signing_key.pem" ]] || return 1
 	cmp -s "$OPERATOR_KEYS_DIR/keys/cert.der" \
 		"$BUNDLE_DIR/fixtures/cert.der" || return 1
+	[[ -s "$CONFIG_KEYS_DIR/keys/signing_key.pem" ]] || return 1
+	cmp -s "$CONFIG_KEYS_DIR/keys/cert.der" \
+		"$BUNDLE_DIR/verity/config-c.der" || return 1
 	[[ "$(<"$BUNDLE_DIR/runtime-image-key")" == "$RUNTIME_KEY" ]] || return 1
 	[[ -s "$RUNTIME_IMAGE" ]] || return 1
 	[[ -d "$BUNDLE_DIR/coverage" ]] && built=1
@@ -472,6 +476,13 @@ rm -rf -- "$OPERATOR_KEYS_DIR"
 install -d -m 0700 "$OPERATOR_KEYS_DIR"
 cp -a "$FIXTURE_WORK/trusted" "$OPERATOR_KEYS_DIR/keys"
 chmod 0600 "$OPERATOR_KEYS_DIR/keys/signing_key.pem"
+
+# The local stack signs the config image of its VMs, which carries the
+# stack's tenant token, with the config key the runtime image trusts.
+rm -rf -- "$CONFIG_KEYS_DIR"
+install -d -m 0700 "$CONFIG_KEYS_DIR"
+cp -a "$FIXTURE_WORK/verity/private/config-c" "$CONFIG_KEYS_DIR/keys"
+chmod 0600 "$CONFIG_KEYS_DIR/keys/signing_key.pem"
 
 rm -rf -- "$BUNDLE_DIR"
 mv -- "$TMP_DIR" "$BUNDLE_DIR"

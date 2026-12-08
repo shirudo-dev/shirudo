@@ -17,9 +17,10 @@ read its status there. The use-case guides,
 :doc:`runtime-observability`, start from the state this page leaves.
 
 The test VM is configured for these services from its first boot. Its
-signed config names ``oci://10.0.2.2:15444/acme/trees/local-tree`` as
-the upatch tree to follow and ``https://10.0.2.2:14319`` as the
-collector, and its timers look for a tree operation and send a keepalive every 10
+signed config names the stack's tree service, ``shirudo://10.0.2.2:14447``,
+as the place to ask which upatch tree to follow, with a tenant token of
+``acme``, and ``https://10.0.2.2:14319`` as the collector, and its
+timers look for a tree operation and send a keepalive every 10
 seconds, where a target's wait a minute. Until the services run, the
 timers retry.
 
@@ -65,6 +66,11 @@ Start the services and the target
       Services: tree https://127.0.0.1:14448, upatch https://127.0.0.1:14449, SBOM https://127.0.0.1:14450
       Log in: shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
       Shell: . /home/user/shirudo/build/test-vm/stack/env
+      ...
+      $ shirudo backend tenant token --output /tmp/shirudo-stack-0123456789abcdef/tenant-token
+      Token file:            /tmp/shirudo-stack-0123456789abcdef/tenant-token
+      Token digest:          31658fa3a61391b5a3aa5aab2df64736783f2155d7c5df4590f595f11cf73d17
+      Config image: the tree service at https://10.0.2.2:14447 with a tenant token of acme
       ...
       [test-vm] booting bzImage with 4 CPUs and 4G memory
       [test-vm] VM ready: name=quickstart state=.../build/test-vm/vms/quickstart qemu_pid=... swtpm_pid=...
@@ -180,8 +186,10 @@ Enroll the target
       7 peers: no tree
 
    Checks 4 to 7 compare what the target applied with the upatch tree,
-   and the backend knows no tree of the tenant ``acme`` yet. The guides
-   append to the tree, load it for that tenant and read these lines
+   and the backend knows no tree of the tenant ``acme`` yet. The target
+   follows none either: its sync asks the tree service, which assigns
+   it no tree until an operator binds it. The guides create a tree,
+   bind the target to it, load it for that tenant and read these lines
    again. :doc:`/operate/backend/status` describes each check.
 
 Watch the target

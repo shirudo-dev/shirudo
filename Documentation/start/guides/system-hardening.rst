@@ -65,6 +65,7 @@ Before you begin
   one the target enrolled into, and ``shirudo backend`` keeps the
   session for the commands below.
 
+- ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:
 
@@ -140,24 +141,38 @@ Publish and deliver the sandbox
    package to a tree by hand; this guide has the upatch service append
    instead. Your digest differs.
 
-2. Create the tree the target follows and add the upatch to it:
+2. Create the tree, put the target on it and add the upatch:
 
    .. code-block:: console
 
       operator$ shirudo backend publication put local-tree
       {"schema":"shirudo.upatch.publication/1","tree_id":"local-tree","endpoint":"oci://127.0.0.1:15444/acme/trees/local-tree","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:24c1f0234cb8408e5ffecb57d8c75995db415336d8cd7930a6c435fb5e47428d","upatches":[]}
+      operator$ shirudo backend group put lab --tree local-tree
+      {"schema":"shirudo.tree.group/1","group":"lab","tree_id":"local-tree"}
+      operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
+      operator$ shirudo backend node put "$AK" --group lab
+      {"schema":"shirudo.tree.node/1","ak_name":"000b28d01400ca1d1b588a8835dd930a6b9225b2c428f292432f9e00ef3222161450","group":"lab"}
       operator$ shirudo backend publication add local-tree app-sandbox
       {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"app-sandbox","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:52dd9dfafb4dd95fc6b6f87eced79eb5e64c21c5fed7c774fe6f0d1aa4bc980f"}
 
    The first call has the service run ``shirudo bpm tree create`` with
    the key in ``KEYS``, which the stack gave it for the tenant: it
    publishes the first generation of the tree, without operations,
-   where the test VM's signed config looks for it, and changes nothing
-   where the tree is there already, after another guide. The second
-   has it run ``shirudo bpm tree append`` for the version the catalog
-   holds. The tree is a signed list of operations, and this one says
+   tells the tree service where it is, and changes nothing where the
+   tree is there already, after another guide. The last has it run
+   ``shirudo bpm tree append`` for the version the catalog holds. The tree is a signed list of operations, and this one says
    ``add`` with the upatch's payload digest. The package has no
    selector, so every target that follows the tree loads it.
+
+   The test VM's signed config names no tree. It names the stack's tree
+   service, and carries a tenant token that ``make vm`` got from
+   ``shirudo backend tenant token``, so the target asks the service
+   which tree to follow at every sync and is told none until an
+   operator of its tenant binds it. ``group put`` puts the group
+   ``lab`` on the tree, and ``node put`` puts the target, by the name
+   of its attestation key, into that group
+   (:doc:`/operate/backend/tree-server`). ``make vm-enroll`` printed
+   the key's name, and ``enroll.json`` holds it.
 
 3. Wait for the target's next sync, at most 10 seconds on the test VM,
    and list its upatches:
