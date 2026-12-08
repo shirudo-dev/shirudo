@@ -54,7 +54,8 @@ Views, functions and jobs
 
    Puts the token digests of the enrollment service's policy into
    tenant_tokens under their tenants and removes those the policy no
-   longer names. A digest is one tenant's for good.
+   longer names. It leaves a row whose source is operator as it is. A
+   digest is one tenant's for good.
 
 ``enroll-server``
    external service.
@@ -452,11 +453,15 @@ shirudo.tenant_tokens
    - Read with FINAL and ``removed = 0``.
    - A digest is one tenant's for good: tenants-put refuses to put it
      under another, removed or not.
+   - tenants-put removes and rewrites only the rows whose source is
+     ``policy``.
 
    :token_sha256: The SHA-256 of the token, 64 lowercase hex digits.
    :tenant: The tenant the token names.
-   :removed: 1 once the policy no longer names the token.
-   :put_at: When tenants-put loaded the row.
+   :removed: 1 once the policy no longer names the token, or once an operator retired it.
+   :source: ``policy`` for a digest tenants-put loaded from the policy, ``operator`` for a token made for an operator.
+   :put_by: The operator a token was made for or who retired it. Empty in a ``policy`` row.
+   :put_at: When the row was put.
 
 shirudo.enrollment_records
 --------------------------

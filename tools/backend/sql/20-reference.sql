@@ -289,17 +289,22 @@ CREATE TABLE IF NOT EXISTS shirudo.enrollments
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
 
--- The SHA-256 of each tenant token, in lowercase hex, beside its tenant,
--- as jobs/tenants-put loads them from the enrollment service's policy. A
--- node sends its tenant's token to the tree service and with its
--- telemetry; the digest says which tenant the token names, and the
--- token itself is stored nowhere. A digest is one tenant's for good; one
--- the policy no longer names is put again removed.
+-- The SHA-256 of each tenant token, in lowercase hex, beside its tenant.
+-- A node sends its tenant's token when it enrolls, to the tree service
+-- and with its telemetry; the digest says which tenant the token names,
+-- and the token itself is stored nowhere. A digest is one tenant's for
+-- good. source says whose the row is: policy for a digest
+-- jobs/tenants-put loaded from the enrollment service's policy, which
+-- puts one the policy no longer names again removed, and operator for
+-- a token made for the operator put_by names, which the job leaves as
+-- it is.
 CREATE TABLE IF NOT EXISTS shirudo.tenant_tokens
 (
     token_sha256 String,
     tenant String,
     removed UInt8 DEFAULT 0,
+    source LowCardinality(String) DEFAULT 'policy',
+    put_by String DEFAULT '',
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)

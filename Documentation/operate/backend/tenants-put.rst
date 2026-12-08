@@ -43,12 +43,17 @@ restart of the enrollment service.
 What a load does
 ----------------
 
-The table follows the file. A digest the file names is loaded under its
-tenant, and one loaded before that the file no longer names is put
-again with ``removed`` set: a node that still holds that token is no
-longer known by it. To replace a token, give the tenant both digests,
-load, roll out the image with the new token, then drop the old digest
-and load again.
+The rows the job loaded, those whose ``source`` is ``policy``, follow
+the file. A digest the file names is loaded under its tenant, and one
+loaded before that the file no longer names is put again with
+``removed`` set: a node that still holds that token is no longer known
+by it. To replace a token, give the tenant both digests, load, roll out
+the image with the new token, then drop the old digest and load again.
+
+A row whose ``source`` is ``operator`` is a token made for an operator,
+and the job neither removes nor rewrites it, whatever the file says.
+When the file names the digest of such a token under its tenant, the
+job reports it as ``already loaded`` and the row stays the operator's.
 
 A digest is one tenant's for good. A file that names a digest under
 another tenant than the one it was loaded under, even after it was
@@ -73,7 +78,9 @@ The job refuses the whole file, with status 1 and a message, when:
 - a tenant is not an object, has a key other than ``tokens``,
   ``aws_accounts`` and ``eks``, or has no ``tokens``;
 - a digest is not 64 lowercase hex digits, or two tenants name it;
-- a digest was loaded under another tenant.
+- a digest was loaded under another tenant, or is another tenant's
+  operator token;
+- a digest is an operator token that its operator retired.
 
 Exit status
 -----------
