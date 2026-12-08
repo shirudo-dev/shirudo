@@ -12,7 +12,7 @@ shirudo	checked_mv	MaterializedView
 shirudo	deploy_groups	ReplacingMergeTree	tenant, name
 shirudo	enrollment_records	MergeTree	ak_name, at
 shirudo	enrollments	ReplacingMergeTree	ak_name
-shirudo	expected_builds	ReplacingMergeTree	version_id
+shirudo	expected_builds	ReplacingMergeTree	tenant, version_id
 shirudo	history_conflicts	View	
 shirudo	history_contradictions	MergeTree	tenant, ak_name, tree_id
 shirudo	history_contradictions_mv	MaterializedView	

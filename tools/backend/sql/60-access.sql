@@ -55,7 +55,7 @@ CREATE ROW POLICY OR REPLACE shirudo_tenant ON
     shirudo.deploy_groups, shirudo.node_groups, shirudo.tree_changes,
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
-    shirudo.sbom_images, shirudo.sbom_vulns
+    shirudo.sbom_images, shirudo.sbom_vulns, shirudo.expected_builds
 USING tenant != '' AND tenant = getSetting('SQL_tenant')
 TO shirudo_tenant_reader;
 
@@ -78,6 +78,7 @@ CREATE ROW POLICY OR REPLACE shirudo_unscoped ON
     shirudo.deploy_groups, shirudo.node_groups, shirudo.tree_changes,
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
-    shirudo.sbom_images, shirudo.sbom_vulns, shirudo.nodes
+    shirudo.sbom_images, shirudo.sbom_vulns, shirudo.nodes,
+    shirudo.expected_builds
 USING 1
 TO ALL EXCEPT shirudo_tenant_reader;

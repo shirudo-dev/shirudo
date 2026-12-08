@@ -793,6 +793,12 @@ WITH
         FROM shirudo.merge_conformance
         GROUP BY tenant, tree_id
     ),
+    allowed_builds AS
+    (
+        SELECT tenant, version_id
+        FROM shirudo.expected_builds FINAL
+        WHERE removed = 0
+    ),
     refused AS
     (
         SELECT ak_name, count() AS rejected
@@ -819,7 +825,10 @@ WITH
                -- to compare; flags bit 3 says so and fails the check.
                if(empty(k.tamper), 0,
                   toInt64(arraySum(k.tamper)) - toInt64(b.tamper_first)) AS tamper_rise,
-               k.version_id IN (SELECT version_id FROM shirudo.expected_builds) AS build_ok,
+               -- A build allowed to every tenant, or to the node's.
+               (k.tenant, k.version_id) IN (SELECT tenant, version_id FROM allowed_builds)
+                   OR ('', k.version_id) IN (SELECT tenant, version_id FROM allowed_builds)
+                   AS build_ok,
                -- The seven condition pairs this schema knows, all OK,
                -- and flags bits 0 to 3; bits 4, 5 and 7 say busy, not
                -- broken.

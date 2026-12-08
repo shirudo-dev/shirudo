@@ -4,7 +4,7 @@
 -- Check 3 fails on what the node reports about itself: a verdict other
 -- than ok, a condition that is not OK, one of flags bits 0 to 3, a tamper
 -- counter that rose since the first record of the boot, or a build that is
--- not in expected_builds. Flags bits 4 and 5 say the node is busy and do
+-- not in expected_builds for every tenant or for the node's own. Flags bits 4 and 5 say the node is busy and do
 -- not fail it, a condition pair this schema does not know is not read, and
 -- counters a boot starts with are its baseline. The baseline is the
 -- boot's first readable total: a record that could not read its counters
@@ -20,6 +20,13 @@ INSERT INTO shirudo.tree_ops (tree_id, seq, op, id, selector, repository, manife
 ('fleet-base', 3, 'add', 'xfs-fix', '{"labels":{"role":["edge"]}}', 'oci://registry.example.com/shirudo/fleet-base', 'b25c835b353ba101d51c4473d602764c2f8746a6e60342bcf49d510a868cb62a', '653919e8cd88d08fc0d7d3bee8ac27323fadac7ec0a8b8eb6e9dc5a68c36bc97', '82db4a710ddb53f6e3e245e01001242cfb2d628e542e9ffefbb343b01c48a7bf', 'bd98b27dd5cfc9deeb0e4f49a7d4bd0f991762ec784be9ea838a59966d9dd0dc');
 INSERT INTO shirudo.expected_builds (version_id, note) VALUES
 ('d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f', 'shirudo 2026.11');
+-- Builds an operator allowed to one tenant: acme's, another tenant's,
+-- and one acme allowed and then removed.
+INSERT INTO shirudo.expected_builds (tenant, version_id, note, removed, put_by, put_at) VALUES
+('acme', 'ac3e0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee', 'acme only', 0, 'ci', now64(3) - INTERVAL 2 MINUTE),
+('umbrella', 'bbbb0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee', 'umbrella only', 0, 'ci', now64(3) - INTERVAL 2 MINUTE),
+('acme', 'dddd0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee', 'withdrawn', 0, 'ci', now64(3) - INTERVAL 2 MINUTE),
+('acme', 'dddd0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee', 'withdrawn', 1, 'ci', now64(3) - INTERVAL 1 MINUTE);
 
 -- The bodies of testing/fixtures/keepalive/, byte for byte.
 CREATE TEMPORARY TABLE fixture (name String, body String);
@@ -75,6 +82,23 @@ FROM
         ('unreadable-again', 3000, [('"flags":0', '"flags":8'), ('"tamper":[0,', '"tamper":null,"was":[0,')])
     ]) AS record
 ) AS r, fixture AS f;
+
+-- Nodes of a tenant. A build acme allowed passes for acme's node and
+-- for no other; one another tenant allowed, and one acme removed, do
+-- not pass for acme's; a build without a tenant passes for every node.
+INSERT INTO shirudo.checked (host_name, body, ok, ak_name, ak_public, reset_count, clock, tenant)
+SELECT node.1, replaceOne(f.body, 'd6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f', node.3),
+       1, concat('000b', node.1), 'QUtB', 1, 1000, node.2
+FROM
+(
+    SELECT arrayJoin([
+        ('tenant-own-build', 'acme', 'ac3e0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee'),
+        ('tenant-others-build', 'acme', 'bbbb0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee'),
+        ('tenant-removed-build', 'acme', 'dddd0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee'),
+        ('tenant-shared-build', 'umbrella', 'd6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f'),
+        ('tenantless-acme-build', '', 'ac3e0000d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534ee')
+    ]) AS node
+) AS n, fixture AS f;
 
 SYSTEM REFRESH VIEW shirudo.node_status_mv;
 SYSTEM WAIT VIEW shirudo.node_status_mv;

@@ -15,9 +15,10 @@ raises trust in nodes; tenants-put loads tenant_tokens from the
 enrollment service's policy; enroll-server does the same for a node that
 enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
-node_groups for the operators who call it, and the tenant_tokens rows
-of the tokens it makes for them, and logs each change in
-tree_changes; the operator writes builds, manual fixes and settings.
+node_groups for the operators who call it, the expected_builds rows of
+the builds they allow their tenant, and the tenant_tokens rows of the
+tokens it makes for them, and logs each change in tree_changes; the
+operator writes the builds of every tenant, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
 
@@ -75,7 +76,8 @@ Views, functions and jobs
    first in tree_changes, and answers a node's query for its tree from
    the three, reading enrollments for the tenant of a key. One change
    at a time: a key is bound only in the tenant it enrolled into, and a
-   tree or group in use is not deleted. Puts the digest of each token
+   tree or group in use is not deleted. Puts the builds an operator
+   allows the tenant's nodes into expected_builds. Puts the digest of each token
    it makes for an operator into tenant_tokens, and the row again
    removed when an operator retires the token.
 
@@ -117,18 +119,30 @@ shirudo.expected_builds
 
 .. clickhouse-table:: shirudo.expected_builds
    :kind: ref
-   :written-by: the operator, or tools/put-shirudo-build
-   :row-size: ~100 B (estimate).
-   :scale: Builds you allow.
+   :written-by: the operator, tools/put-shirudo-build, or tree-server
+   :row-size: ~150 B (estimate).
+   :scale: Builds you allow, and the builds each tenant allows.
    :reference: tens of rows, negligible
-   :bytes: 1000
+   :bytes: 1500
 
    The builds a node is allowed to run, by version_id. A node whose
-   version_id is missing fails check 3 with (not expected).
+   version_id is in no row without a tenant and no row of its own
+   tenant fails check 3 with (not expected).
 
+   - A row without a tenant allows the build to the nodes of every
+     tenant. The operator of the backend writes it, by hand or with
+     tools/put-shirudo-build.
+   - A row with a tenant allows the build to that tenant's nodes.
+     tree-server writes it for an operator of the tenant, and again
+     with ``removed`` set when the operator deletes the build.
+   - Read with FINAL and ``removed = 0``, as trees.
+
+   :tenant: Whose nodes may run the build; empty for every tenant's.
    :version_id: Build identifier of the shirudo binary, as in the keepalive body.
    :note: Free text for the operator.
-   :added: Defaults to now().
+   :removed: 1 in the row a delete puts.
+   :put_by: The operator who put the row through tree-server; empty otherwise.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
 
 shirudo.tree_pubs
 -----------------
@@ -612,7 +626,7 @@ shirudo.tree_changes
    :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
-   :scale: One row per change to trees, deploy_groups and node_groups, and per token made or retired.
+   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, and per token made or retired.
    :reference: 20,000 rows ≈ 5 MB
    :bytes: 5e+06
 
@@ -627,6 +641,6 @@ shirudo.tree_changes
    :at: When the change was logged.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``tenant-token.put`` or ``tenant-token.delete``.
-   :subject: The tree_id, the group's name, the ak_name or the token's SHA-256.
-   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, source of a tenant token, never the token. Empty for a delete.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``tenant-token.put`` or ``tenant-token.delete``.
+   :subject: The tree_id, the group's name, the ak_name, the build's version_id or the token's SHA-256.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, source of a tenant token, never the token. Empty for a delete.
