@@ -17,8 +17,9 @@ enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
 node_groups for the operators who call it, the expected_builds rows of
 the builds they allow their tenant, and the tenant_tokens rows of the
-tokens it makes for them, and the tenant_machines rows of the machines
-they claim, and logs each change in tree_changes, and it
+tokens it makes for them, the tenant_machines rows of the machines
+they claim and the tenant_aws_accounts rows of the AWS accounts they
+register, and logs each change in tree_changes, and it
 writes users, tenants and tenant_members at an account's first login;
 the
 operator writes the builds of every tenant, manual fixes and settings.
@@ -83,7 +84,9 @@ Views, functions and jobs
    allows the tenant's nodes into expected_builds. Puts the digest of each token
    it makes for an operator into tenant_tokens, and the row again
    removed when an operator retires the token. Puts the machines an
-   operator claims for the tenant into tenant_machines. Where its policy lets it,
+   operator claims for the tenant into tenant_machines, and the AWS
+   accounts an operator registers for it into tenant_aws_accounts.
+   Where its policy lets it,
    makes a tenant at an account's first login: a row in tenants, the
    account as its owner in tenant_members, and the account in users.
 
@@ -632,7 +635,7 @@ shirudo.tree_changes
    :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
-   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, per machine claimed or given up, per token made or retired, and per tenant made.
+   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, per machine claimed or given up, per AWS account registered or taken away, per token made or retired, and per tenant made.
    :reference: 20,000 rows ≈ 5 MB
    :bytes: 5e+06
 
@@ -647,9 +650,9 @@ shirudo.tree_changes
    :at: When the change was logged.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``machine.put``, ``machine.delete``, ``tenant-token.put``, ``tenant-token.delete`` or ``tenant.put``.
-   :subject: The tree_id, the group's name, the ak_name, the build's version_id, the machine's ek_name, the token's SHA-256 or, for a tenant, the sub of the account it was made for.
-   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, node_id of a machine, source of a tenant token, never the token, role of the account a tenant was made for. Empty for a delete.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``machine.put``, ``machine.delete``, ``aws-account.put``, ``aws-account.delete``, ``tenant-token.put``, ``tenant-token.delete`` or ``tenant.put``.
+   :subject: The tree_id, the group's name, the ak_name, the build's version_id, the machine's ek_name, the AWS account, the token's SHA-256 or, for a tenant, the sub of the account it was made for.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, node_id of a machine, role, regions, image_ids and require_tags of an AWS account, source of a tenant token, never the token, role of the account a tenant was made for. Empty for a delete.
 
 shirudo.tenant_machines
 -----------------------
@@ -681,6 +684,41 @@ shirudo.tenant_machines
    :tenant: The tenant that claims the machine.
    :node_id: What the tenant calls the machine.
    :removed: 1 in a row that gives a claim up.
+   :put_by: The operator who put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
+
+shirudo.tenant_aws_accounts
+---------------------------
+
+.. clickhouse-table:: shirudo.tenant_aws_accounts
+   :kind: ref
+   :written-by: tree-server, for the operators who call it
+   :row-size: ~300 B (estimate: an account, a tenant, a role, a few regions, AMIs and tags).
+   :scale: One row per AWS account a tenant registers, at most ``limits.tenant_aws_accounts`` of the tree service's policy for each tenant. No TTL.
+   :reference: 1,000 rows ≈ 300 kB
+   :bytes: 3e+05
+
+   The AWS accounts each tenant registers, with the role the enrollment
+   service assumes in the account to ask EC2 for an instance and the
+   endorsement key of its NitroTPM.
+
+   - Read with FINAL and ``removed = 0``, as trees.
+   - The account and the tenant order the table: a tenant has one row
+     for an account, and several tenants may each have one for the
+     same account.
+   - A row is what its tenant says, and proves nothing about whose the
+     account is. Only who controls an account can make a role there
+     that trusts the backend under the tenant's external ID,
+     ``shirudo:<tenant>``, so a row for an account of somebody else
+     enrolls nothing.
+
+   :account: The ID of the AWS account, 12 digits.
+   :tenant: The tenant that registers the account.
+   :role: The name of the IAM role in the account, without a path.
+   :regions: The regions an instance is looked for in, in order.
+   :image_ids: The AMIs an instance may run; empty accepts any.
+   :require_tags: The tags an instance must carry.
+   :removed: 1 in a row that takes an account away.
    :put_by: The operator who put the row.
    :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.
 

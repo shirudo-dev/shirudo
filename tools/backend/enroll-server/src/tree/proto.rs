@@ -6,11 +6,16 @@
 //! parser refuses what it does not know: an unknown key, a key given
 //! twice, a value in another form.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::{names, strict};
-use crate::policy::{is_node_id, is_tenant_token, token_sha256};
+use crate::policy::{
+    is_account, is_image_id, is_node_id, is_region, is_tag, is_tenant_token, token_sha256,
+    unique_map,
+};
 use crate::{hex, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
@@ -25,6 +30,8 @@ pub const BUILD_SCHEMA: &str = "shirudo.tree.build/1";
 pub const BUILDS_SCHEMA: &str = "shirudo.tree.builds/1";
 pub const MACHINE_SCHEMA: &str = "shirudo.tree.machine/1";
 pub const MACHINES_SCHEMA: &str = "shirudo.tree.machines/1";
+pub const AWS_ACCOUNT_SCHEMA: &str = "shirudo.tree.aws-account/1";
+pub const AWS_ACCOUNTS_SCHEMA: &str = "shirudo.tree.aws-accounts/1";
 pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
 pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
 pub const LOGIN_SCHEMA: &str = "shirudo.tree.login/1";
@@ -134,6 +141,79 @@ pub struct Build {
 pub struct Machine {
     pub ek_name: String,
     pub node_id: String,
+}
+
+/// An AWS account a tenant registers, with the role the enrollment
+/// service assumes in it and what an instance of it must be to enroll.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwsAccount {
+    pub account: String,
+    /// The name of the role, never its ARN: the service builds that
+    /// from the account, so a role of another account cannot be named.
+    pub role: String,
+    /// Tried in order until one knows the instance.
+    pub regions: Vec<String>,
+    /// Empty accepts any AMI.
+    pub image_ids: Vec<String>,
+    pub require_tags: BTreeMap<String, String>,
+}
+
+/// The regions an account names at most.
+pub const AWS_REGIONS_MAX: usize = 16;
+/// The AMIs an account names at most.
+pub const AWS_IMAGES_MAX: usize = 32;
+/// The tags an account requires at most.
+pub const AWS_TAGS_MAX: usize = 8;
+
+/// An IAM role name: 1 to 64 of the characters IAM takes, without a
+/// path.
+pub fn is_role_name(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_-".contains(&b))
+}
+
+fn has_duplicate(list: &[String]) -> bool {
+    list.iter()
+        .enumerate()
+        .any(|(n, item)| list[..n].contains(item))
+}
+
+impl AwsAccount {
+    /// Why the record is not one the service stores, for a body and
+    /// for a row alike.
+    pub fn check(&self) -> Result<(), String> {
+        if !is_account(&self.account) {
+            return Err("the account is not 12 digits".into());
+        }
+        if !is_role_name(&self.role) {
+            return Err("role is not the name of an IAM role".into());
+        }
+        if !(1..=AWS_REGIONS_MAX).contains(&self.regions.len())
+            || has_duplicate(&self.regions)
+            || !self.regions.iter().all(|region| is_region(region))
+        {
+            return Err(format!(
+                "regions is not 1 to {AWS_REGIONS_MAX} region names, each once"
+            ));
+        }
+        if self.image_ids.len() > AWS_IMAGES_MAX
+            || has_duplicate(&self.image_ids)
+            || !self.image_ids.iter().all(|image| is_image_id(image))
+        {
+            return Err(format!(
+                "image_ids is not at most {AWS_IMAGES_MAX} AMI IDs, each once"
+            ));
+        }
+        if self.require_tags.len() > AWS_TAGS_MAX
+            || !self.require_tags.iter().all(|(k, v)| is_tag(k, v))
+        {
+            return Err(format!(
+                "require_tags is not at most {AWS_TAGS_MAX} tags EC2 can hold"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The longest note of a build, in bytes.
@@ -356,6 +436,38 @@ pub fn parse_machine(ek_name: &str, body: &[u8]) -> Result<Machine, String> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAwsAccount {
+    schema: String,
+    #[serde(default, deserialize_with = "strict::present")]
+    account: Option<String>,
+    role: String,
+    regions: Vec<String>,
+    #[serde(default)]
+    image_ids: Vec<String>,
+    #[serde(default, deserialize_with = "unique_map")]
+    require_tags: BTreeMap<String, String>,
+}
+
+/// Parses the body of `PUT /v1/aws-accounts/<account>`.
+pub fn parse_aws_account(account: &str, body: &[u8]) -> Result<AwsAccount, String> {
+    let raw: RawAwsAccount = body_of(body)?;
+    if raw.schema != AWS_ACCOUNT_SCHEMA {
+        return Err("not a shirudo.tree.aws-account/1".into());
+    }
+    same_name("account", account, raw.account)?;
+    let record = AwsAccount {
+        account: account.to_string(),
+        role: raw.role,
+        regions: raw.regions,
+        image_ids: raw.image_ids,
+        require_tags: raw.require_tags,
+    };
+    record.check()?;
+    Ok(record)
+}
+
 /// Parses the body of `PUT /v1/nodes/<ak_name>`.
 pub fn parse_node(ak_name: &str, body: &[u8]) -> Result<Node, String> {
     let raw: RawNode = body_of(body)?;
@@ -505,6 +617,55 @@ pub struct MachinesDoc<'a> {
     pub machines: Vec<MachineDoc<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<&'a str>,
+}
+
+/// What the tenant puts in the trust policy of its role: who assumes
+/// it and under which external ID.
+#[derive(Clone, Copy)]
+pub struct AwsTrust<'a> {
+    pub external_id: &'a str,
+    /// The backend's AWS principal, where its policy names it.
+    pub principal: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct AwsAccountDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub account: &'a str,
+    pub role: &'a str,
+    pub regions: &'a [String],
+    pub image_ids: &'a [String],
+    pub require_tags: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub principal: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct AwsAccountsDoc<'a> {
+    pub schema: &'static str,
+    pub accounts: Vec<AwsAccountDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+impl AwsAccount {
+    /// The record alone for an entry of a list, and with the trust for
+    /// a record a call names.
+    pub fn doc<'a>(&'a self, one: Option<AwsTrust<'a>>) -> AwsAccountDoc<'a> {
+        AwsAccountDoc {
+            schema: one.map(|_| AWS_ACCOUNT_SCHEMA),
+            account: &self.account,
+            role: &self.role,
+            regions: &self.regions,
+            image_ids: &self.image_ids,
+            require_tags: &self.require_tags,
+            external_id: one.map(|trust| trust.external_id),
+            principal: one.and_then(|trust| trust.principal),
+        }
+    }
 }
 
 impl Machine {

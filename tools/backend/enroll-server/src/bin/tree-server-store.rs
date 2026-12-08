@@ -17,6 +17,9 @@
 //!   tree-server-store <tenant> <operator> put-machine <ek_name> <node_id> <max>
 //!   tree-server-store <tenant> <operator> delete-machine <ek_name>
 //!   tree-server-store <tenant> <operator> machines [<after>]
+//!   tree-server-store <tenant> <operator> put-aws-account <account> <role> <regions> <image_ids> <tags> <max>
+//!   tree-server-store <tenant> <operator> delete-aws-account <account>
+//!   tree-server-store <tenant> <operator> aws-accounts [<after>]
 //!   tree-server-store <tenant> <operator> mint-token
 //!   tree-server-store <tenant> <operator> token|retire-token <token_sha256>
 //!   tree-server-store <tenant> <operator> tokens [<after>]
@@ -28,7 +31,10 @@
 //! is put; add-tree puts a tree only where the tenant has none of that
 //! name. A delete prints `deleted`. A change the store does not make
 //! prints why: `missing`, `in use`, `not enrolled`, `elsewhere`, `too
-//! many`, `too many machines`, `in the policy`, `full` or `taken`. login prints `made`
+//! many`, `too many machines`, `too many aws accounts`, `in the policy`,
+//! `full` or `taken`. put-aws-account takes its regions and AMI IDs
+//! separated by commas, `-` for no AMI, and its tags as a JSON object.
+//! login prints `made`
 //! when it made the account's tenant and `known` otherwise, then the
 //! account's tenants with its role in each; without a connector it
 //! makes none. A list prints one line per row and `more`
@@ -44,7 +50,9 @@ use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::{Caller, Federated, Identity};
 use enroll_server::tree::names;
-use enroll_server::tree::proto::{Group, LIST_MAX, Machine, Node, Query, TenantToken, Tree};
+use enroll_server::tree::proto::{
+    AwsAccount, Group, LIST_MAX, Machine, Node, Query, TenantToken, Tree,
+};
 use enroll_server::tree::store::{Failure, Signup, Store};
 
 const USAGE: &str =
@@ -68,6 +76,7 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::TooMany) => Ok("too many".into()),
         Err(Failure::TooManyMachines) => Ok("too many machines".into()),
+        Err(Failure::TooManyAwsAccounts) => Ok("too many aws accounts".into()),
         Err(Failure::InPolicy) => Ok("in the policy".into()),
         Err(Failure::Full) => Ok("full".into()),
         Err(Failure::Taken) => Ok("taken".into()),
@@ -237,6 +246,43 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             let after = after.first().copied().unwrap_or_default();
             listed(store.machines(tenant, after, None).await, |machine| {
                 format!("{} {}", machine.ek_name, machine.node_id)
+            })
+        }
+        ["put-aws-account", account, role, regions, images, tags, max] => {
+            let list = |text: &str| -> Vec<String> {
+                text.split(',')
+                    .filter(|item| !item.is_empty() && *item != "-")
+                    .map(String::from)
+                    .collect()
+            };
+            let record = AwsAccount {
+                account: account.into(),
+                role: role.into(),
+                regions: list(regions),
+                image_ids: list(images),
+                require_tags: serde_json::from_str(tags).ok()?,
+            };
+            changed(
+                store
+                    .put_aws_account(&caller, &record, max.parse().ok()?)
+                    .await,
+            )
+        }
+        ["delete-aws-account", name] => {
+            let deleted = store.delete_aws_account(&caller, name).await;
+            refused(deleted.map(|_| "deleted".into()))
+        }
+        ["aws-accounts", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.aws_accounts(tenant, after, None).await, |record| {
+                format!(
+                    "{} {} {} {} {}",
+                    record.account,
+                    record.role,
+                    record.regions.join(","),
+                    record.image_ids.join(","),
+                    serde_json::to_string(&record.require_tags).unwrap_or_default()
+                )
             })
         }
         ["mint-token"] => refused(

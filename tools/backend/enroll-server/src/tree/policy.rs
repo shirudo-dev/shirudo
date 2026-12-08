@@ -35,6 +35,12 @@ pub struct Policy {
     /// Whether an account gets a tenant at its first login.
     #[serde(default, deserialize_with = "strict::object")]
     pub provision: Provision,
+    /// The ARN of the AWS principal the enrollment service calls EC2
+    /// as, shown to a tenant that registers an AWS account so that the
+    /// role it makes there can trust it. The tree service calls AWS
+    /// nowhere.
+    #[serde(default, deserialize_with = "strict::present")]
+    pub aws_principal: Option<String>,
 }
 
 /// Tenants the service makes itself, one for each account that logs
@@ -81,6 +87,14 @@ pub struct Limits {
     /// The machines one tenant claims at most.
     #[serde(default = "default_machines")]
     pub tenant_machines: u32,
+    /// The AWS accounts one tenant registers at most. Each is a role
+    /// the enrollment service may have to assume for one enrollment.
+    #[serde(default = "default_aws_accounts")]
+    pub tenant_aws_accounts: u32,
+}
+
+fn default_aws_accounts() -> u32 {
+    8
 }
 
 fn default_machines() -> u32 {
@@ -104,6 +118,7 @@ impl Default for Limits {
             per_ip_per_minute: default_budget(),
             list_entries: default_list(),
             tenant_machines: default_machines(),
+            tenant_aws_accounts: default_aws_accounts(),
         }
     }
 }
@@ -197,6 +212,14 @@ impl Policy {
         }
         if !(1..=1_000_000).contains(&limits.tenant_machines) {
             return Err("limits.tenant_machines is not from 1 to 1000000".into());
+        }
+        if !(1..=64).contains(&limits.tenant_aws_accounts) {
+            return Err("limits.tenant_aws_accounts is not from 1 to 64".into());
+        }
+        if let Some(principal) = &self.aws_principal
+            && !(principal.starts_with("arn:") && is_text(principal, 256))
+        {
+            return Err("aws_principal is not an ARN of at most 256 bytes".into());
         }
         if !(1..=3600).contains(&self.assignment_ttl_s) {
             return Err("assignment_ttl_s is not from 1 to 3600".into());
@@ -423,6 +446,16 @@ mod tests {
             (r#""per_ip_burst": 1000"#, r#""list_entries": 257"#),
             (r#""per_ip_burst": 1000"#, r#""tenant_machines": 0"#),
             (r#""per_ip_burst": 1000"#, r#""tenant_machines": 1000001"#),
+            (r#""per_ip_burst": 1000"#, r#""tenant_aws_accounts": 0"#),
+            (r#""per_ip_burst": 1000"#, r#""tenant_aws_accounts": 65"#),
+            (
+                r#""assignment_ttl_s": 30"#,
+                r#""assignment_ttl_s": 30, "aws_principal": "role/shirudo""#,
+            ),
+            (
+                r#""assignment_ttl_s": 30"#,
+                r#""assignment_ttl_s": 30, "aws_principal": null"#,
+            ),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 0"#),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 3601"#),
             (r#""https://issuer.example""#, r#""""#),
@@ -450,6 +483,11 @@ mod tests {
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 3600"#),
             (r#""max_lifetime_s": 3600"#, r#""max_lifetime_s": 86400"#),
             (r#""leeway_s": 60"#, r#""leeway_s": 0"#),
+            (r#""per_ip_burst": 1000"#, r#""tenant_aws_accounts": 64"#),
+            (
+                r#""assignment_ttl_s": 30"#,
+                r#""assignment_ttl_s": 30, "aws_principal": "arn:aws:iam::999900001111:role/shirudo""#,
+            ),
         ] {
             assert!(Policy::parse(with(from, to).as_bytes()).is_ok(), "{to}");
         }

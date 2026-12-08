@@ -50,6 +50,10 @@ pub struct FakeStore {
     pub nodes: Mutex<BTreeMap<String, Row>>,
     /// shirudo.tenant_machines, by ek_name and tenant: tenant, node_id.
     pub machines: Mutex<BTreeMap<(String, String), Row>>,
+    /// shirudo.tenant_aws_accounts, by account and tenant: tenant,
+    /// role, and regions, image_ids and require_tags as the parameters
+    /// they came in.
+    pub aws_accounts: Mutex<BTreeMap<(String, String), Row>>,
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
     /// into.
     pub enrolled: Mutex<BTreeMap<String, String>>,
@@ -205,12 +209,69 @@ impl FakeStore {
         })
     }
 
+    /// The strings of an Array or a Map parameter, in their order.
+    fn quoted(param: &str) -> Vec<String> {
+        let mut chars = param.chars();
+        let mut items = Vec::new();
+        while chars.any(|c| c == '\'') {
+            let mut item = String::new();
+            loop {
+                match chars.next().unwrap() {
+                    '\\' => item.push(chars.next().unwrap()),
+                    '\'' => break,
+                    c => item.push(c),
+                }
+            }
+            items.push(item);
+        }
+        items
+    }
+
+    fn aws_account(account: &str, row: &Row) -> Value {
+        let tags: serde_json::Map<String, Value> = Self::quoted(&row.values[4])
+            .chunks(2)
+            .map(|pair| (pair[0].clone(), json!(pair[1])))
+            .collect();
+        json!({"account": account, "tenant": row.values[0], "role": row.values[1],
+               "regions": Self::quoted(&row.values[2]),
+               "image_ids": Self::quoted(&row.values[3]), "require_tags": tags})
+    }
+
+    /// What the statements about shirudo.tenant_aws_accounts read.
+    fn select_aws_accounts(&self, q: &Query) -> Option<String> {
+        let accounts = self.aws_accounts.lock().unwrap();
+        let of_tenant = |row: &&Row| row.values[0] == q.params["tenant"] && live(row);
+        Some(match q.query.as_str() {
+            store::GET_AWS_ACCOUNT => accounts
+                .get(&(q.params["name"].clone(), q.params["tenant"].clone()))
+                .filter(live)
+                .map(|row| line(Self::aws_account(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::COUNT_AWS_ACCOUNTS => {
+                line(json!({ "accounts": accounts.values().filter(of_tenant).count() }))
+            }
+            store::LIST_AWS_ACCOUNTS => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                accounts
+                    .iter()
+                    .filter(|((account, _), row)| *account > q.params["after"] && of_tenant(row))
+                    .take(limit)
+                    .map(|((account, _), row)| line(Self::aws_account(account, row)))
+                    .collect()
+            }
+            _ => return None,
+        })
+    }
+
     fn node(ak_name: &str, row: &Row) -> Value {
         json!({"ak_name": ak_name, "tenant": row.values[0], "deploy_group": row.values[1]})
     }
 
     fn select(&self, q: &Query) -> Option<String> {
         if let Some(text) = self.select_machines(q) {
+            return Some(text);
+        }
+        if let Some(text) = self.select_aws_accounts(q) {
             return Some(text);
         }
         let (trees, groups, nodes, enrolled, tokens) = (
@@ -399,6 +460,20 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert((q.params["name"].clone(), q.params["tenant"].clone()), row);
             }
+            store::PUT_AWS_ACCOUNT => {
+                let row = Row {
+                    values: ["tenant", "role", "regions", "images", "tags"]
+                        .iter()
+                        .map(|name| q.params[*name].clone())
+                        .collect(),
+                    removed: q.params["removed"] == "1",
+                    by: q.params["by"].clone(),
+                };
+                self.aws_accounts
+                    .lock()
+                    .unwrap()
+                    .insert((q.params["name"].clone(), q.params["tenant"].clone()), row);
+            }
             store::PUT_TOKEN => self.put_token(
                 &q.params["name"],
                 &q.params["tenant"],
@@ -485,6 +560,10 @@ pub struct TreeOptions {
     pub members: bool,
     /// The machines a tenant claims at most.
     pub machines: u32,
+    /// The AWS accounts a tenant registers at most.
+    pub aws_accounts: u32,
+    /// The AWS principal the policy names.
+    pub aws_principal: Option<&'static str>,
 }
 
 impl Default for TreeOptions {
@@ -497,6 +576,8 @@ impl Default for TreeOptions {
             provision: None,
             members: false,
             machines: 1024,
+            aws_accounts: 8,
+            aws_principal: None,
         }
     }
 }
@@ -545,6 +626,17 @@ pub fn machine_body(node_id: &str) -> String {
     json!({"schema": "shirudo.tree.machine/1", "node_id": node_id}).to_string()
 }
 
+/// The body that registers an AWS account, with what `more` adds to
+/// or puts in place of the role and the one region.
+pub fn aws_account_body(more: Value) -> String {
+    let mut body = json!({"schema": "shirudo.tree.aws-account/1", "role": "shirudo-enroll",
+                          "regions": ["us-east-1"]});
+    for (key, value) in more.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    body.to_string()
+}
+
 pub fn node_body(group: &str) -> String {
     json!({"schema": "shirudo.tree.node/1", "group": group}).to_string()
 }
@@ -559,17 +651,21 @@ impl TreeHarness {
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
         let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
-        let policy = json!({
+        let mut policy = json!({
             "provision": {"enabled": options.provision.is_some(),
                           "max_tenants": options.provision.unwrap_or(1)},
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
                        "list_entries": options.list,
-                       "tenant_machines": options.machines},
+                       "tenant_machines": options.machines,
+                       "tenant_aws_accounts": options.aws_accounts},
             "assignment_ttl_s": options.ttl,
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60,
                        "tenant_from": if options.members { "members" } else { "claim" }},
         });
+        if let Some(principal) = options.aws_principal {
+            policy["aws_principal"] = json!(principal);
+        }
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
 
         let store = Arc::new(FakeStore::default());

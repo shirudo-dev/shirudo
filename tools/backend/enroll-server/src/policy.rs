@@ -172,7 +172,7 @@ pub struct Tenant {
 
 /// A JSON object read as a map, refusing a key given twice. serde's own
 /// map would keep the last one in silence.
-fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
+pub(crate) fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
     V: Deserialize<'de>,
@@ -219,14 +219,25 @@ pub fn is_instance_id(s: &str) -> bool {
     is_word(s, "i-", 8, 17)
 }
 
-fn is_image_id(s: &str) -> bool {
+/// `ami-` and 8 to 17 lowercase hex digits.
+pub fn is_image_id(s: &str) -> bool {
     is_word(s, "ami-", 8, 17)
 }
 
-fn is_region(s: &str) -> bool {
+pub fn is_region(s: &str) -> bool {
     (1..=32).contains(&s.len())
         && s.bytes()
             .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+}
+
+/// An AWS account ID: 12 digits.
+pub fn is_account(s: &str) -> bool {
+    s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A tag within the bounds EC2 puts on one.
+pub fn is_tag(key: &str, value: &str) -> bool {
+    is_text(key, 128) && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
 fn check_pcrs(what: &str, pcrs: &BTreeMap<String, String>) -> Result<(), String> {
@@ -337,7 +348,7 @@ impl Aws {
             return Err("aws.accounts is empty or names an account twice".into());
         }
         for account in &self.accounts {
-            if account.len() != 12 || !account.bytes().all(|b| b.is_ascii_digit()) {
+            if !is_account(account) {
                 return Err(format!("aws.accounts: {account:?} is not 12 digits"));
             }
         }
@@ -361,8 +372,7 @@ impl Aws {
             }
         }
         for (key, value) in &self.require_tags {
-            // The bounds EC2 puts on a tag.
-            if !is_text(key, 128) || value.len() > 256 || value.chars().any(char::is_control) {
+            if !is_tag(key, value) {
                 return Err(format!(
                     "aws.require_tags: {key:?} is not a tag EC2 can hold"
                 ));
