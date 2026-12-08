@@ -16,10 +16,13 @@ set -eu
 [ "$TEST_VM_MAP_EXPORT_INSECURE" = false ]
 [ "$TEST_VM_OCI_CA" = "$TEST_VM_MAP_EXPORT_CA" ]
 [ -s "$TEST_VM_OCI_CA" ]
+[ -z "${TEST_VM_STACK_CONFIG:-}" ]
 EOF
 
 test_expect_success 'a VM can prepare trust and endpoints before services exist' '
-	vm/stack.sh vm sh "$WORK/inspect.sh" &&
+	vm/stack.sh vm sh "$WORK/inspect.sh" 2>"$WORK/err" &&
+	grep -q "no tree service: the VM follows the fixed tree of its bundle" "$WORK/err" &&
+	test ! -e "$TEST_VM_STACK_PRIVATE_DIR/tenant-token" &&
 	test ! -e "$TEST_VM_STACK_DIR/server.key" &&
 	test ! -e "$TEST_VM_STACK_DIR/ca.key"
 '

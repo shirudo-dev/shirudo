@@ -67,6 +67,7 @@ Before you begin
   one the target enrolled into, and ``shirudo backend`` keeps the
   session for the commands below.
 
+- ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:
 
@@ -153,18 +154,33 @@ Publish the shields
    Nothing runs on the target yet: a published package reaches a target
    only through the tree.
 
-2. Create the tree the target follows:
+2. Create the tree and put the target on it:
 
    .. code-block:: console
 
       operator$ shirudo backend publication put local-tree
       {"schema":"shirudo.upatch.publication/1","tree_id":"local-tree","endpoint":"oci://127.0.0.1:15444/acme/trees/local-tree","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:6927108e6daf37e6b3ad54d2868a6a1ae117c7751790f6cbba257972f504d1c3","upatches":[]}
+      operator$ shirudo backend group put lab --tree local-tree
+      {"schema":"shirudo.tree.group/1","group":"lab","tree_id":"local-tree"}
+      operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
+      operator$ shirudo backend node put "$AK" --group lab
+      {"schema":"shirudo.tree.node/1","ak_name":"000b28d01400ca1d1b588a8835dd930a6b9225b2c428f292432f9e00ef3222161450","group":"lab"}
 
    The upatch service runs ``shirudo bpm tree create`` with the key in
    ``KEYS``, which the stack gave it for the tenant, and publishes the
-   first generation of the tree, without operations, where the test
-   VM's signed config looks for it. Where the tree is there already,
-   after another guide, the call changes nothing.
+   first generation of the tree, without operations, and tells the
+   tree service where it is. Where the tree is there already, after
+   another guide, the call changes nothing.
+
+   The test VM's signed config names no tree. It names the stack's tree
+   service, and carries a tenant token that ``make vm`` got from
+   ``shirudo backend tenant token``, so the target asks the service
+   which tree to follow at every sync and is told none until an
+   operator of its tenant binds it. ``group put`` puts the group
+   ``lab`` on the tree, and ``node put`` puts the target, by the name
+   of its attestation key, into that group
+   (:doc:`/operate/backend/tree-server`). ``make vm-enroll`` printed
+   the key's name, and ``enroll.json`` holds it.
 
 Block the kernel flaw
 ---------------------

@@ -1751,6 +1751,18 @@ if [[ -n "$OCI_CA" ]]; then
 	OCI_CA_DIR="${RUN_DIR}/oci-ca"
 	mkdir -p "$OCI_CA_DIR"
 	install -m 0644 "$OCI_CA" "$OCI_CA_DIR/ca.crt"
+	# The config image the local stack built for its VMs, in place of
+	# the bundle's config-local-stack.
+	if [[ -n "${TEST_VM_STACK_CONFIG:-}" ]]; then
+		for part in img verity roothash p7s; do
+			[[ -s "$TEST_VM_STACK_CONFIG.$part" ]] ||
+				die "TEST_VM_STACK_CONFIG names no image: $TEST_VM_STACK_CONFIG.$part"
+			install -m 0644 "$TEST_VM_STACK_CONFIG.$part" \
+				"$OCI_CA_DIR/config-local-stack.$part"
+		done
+	else
+		rm -f -- "$OCI_CA_DIR"/config-local-stack.*
+	fi
 fi
 
 if [[ -n "$BPM_TREE_CONFIG" ]]; then
@@ -1873,6 +1885,10 @@ printf '      export TEST_VM_ROLE=%q\n' "$VM_ROLE" >>"$USER_DATA"
 printf '      export TEST_VM_IMAGE_VERSION=%q\n' "$IMAGE_VERSION" >>"$USER_DATA"
 if [[ -n "$OCI_CA_DIR" ]]; then
 	printf '      export TEST_VM_OCI_CA=/mnt/shirudo-oci/ca.crt\n' >>"$USER_DATA"
+	if [[ -n "${TEST_VM_STACK_CONFIG:-}" ]]; then
+		printf '      export TEST_VM_STACK_CONFIG=/mnt/shirudo-oci/config-local-stack\n' \
+			>>"$USER_DATA"
+	fi
 fi
 if [[ -n "$PACKAGE_CERT" ]]; then
 	printf '      export TEST_VM_PACKAGE_CERT=/mnt/shirudo-package-cert/package-cert.der\n' \

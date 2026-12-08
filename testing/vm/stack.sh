@@ -20,7 +20,12 @@ TREE_SERVICE=127.0.0.1:14448
 UPATCH_SERVICE=127.0.0.1:14449
 SBOM_SERVICE=127.0.0.1:14450
 ISSUER=shirudo-dev
-ISSUER_KEY=$(dirname "$TLS_DIR")/issuer.pem
+PRIVATE=$(dirname "$TLS_DIR")
+ISSUER_KEY=$PRIVATE/issuer.pem
+# The tenant token of the stack's VMs and the config image that carries
+# it, which anyone who reads reads the token from.
+TENANT_TOKEN=$PRIVATE/tenant-token
+STACK_CONFIG=$PRIVATE/config/config-local-stack
 CRATE=$REPO/tools/backend/enroll-server
 . "$REPO/testing/vm/stack-lib.sh"
 mkdir -p "$W"
@@ -165,6 +170,63 @@ services()
 		"$ISSUER"
 }
 
+# `shirudo backend` as the stack itself, in a session of its own: the
+# user's is theirs.
+stack_backend()
+{
+	SHIRUDO_BACKEND_SESSION="$PRIVATE/session.json" \
+	SHIRUDO_BACKEND="${SHIRUDO_BACKEND:-$REPO/tools/shirudo-backend/shirudo-backend}" \
+		"${SHIRUDO:-$REPO/shirudo}" backend "$@"
+}
+
+# The config image of the stack's VMs, built once for a stack: the
+# bundle's config-local-stack with the stack's tree service as its
+# upatch tree and a tenant token of acme, which the tree service makes
+# as it does for any operator. A VM with it follows the tree of the
+# group an operator puts it in. Without the stack's services, or with a
+# bundle or a host that cannot build the image, the VMs keep the
+# bundle's image and its fixed tree.
+stack_config()
+{
+	source=${TEST_VM_HOST_BUNDLE:-}/verity/config-local-stack.source
+	keys=${TEST_VM_HOST_PRIVATE_DIR:-}/config-keys/keys
+	builder=${SHIRUDO_BUILD:-$REPO/tools/shirudo-build/shirudo-build}
+	service_runs tree-server ||
+		{ echo 'no tree service: the VM follows the fixed tree of its bundle (make services)' >&2; return 0; }
+	[ -d "$source" ] && [ -s "$keys/signing_key.pem" ] && [ -x "$builder" ] &&
+		command -v veritysetup >/dev/null 2>&1 &&
+		command -v mkfs.ext4 >/dev/null 2>&1 ||
+		{ echo 'cannot build a config image here: the VM follows the fixed tree of its bundle' >&2; return 0; }
+	if [ ! -s "$TENANT_TOKEN" ] || [ ! -s "$STACK_CONFIG.p7s" ] ||
+	   [ "$keys/cert.der" -nt "$STACK_CONFIG.p7s" ]; then
+		rm -rf -- "$TENANT_TOKEN" "$PRIVATE/config"
+		install -d -m 0700 "$PRIVATE/config"
+		stack_backend login --key "$ISSUER_KEY" --issuer "$ISSUER" \
+			--tenant acme --operator stack \
+			--tree "https://$TREE_SERVICE" --ca "$W/ca.pem" >/dev/null
+		printf '$ shirudo backend tenant token --output %s\n' "$TENANT_TOKEN"
+		stack_backend tenant token --output "$TENANT_TOKEN"
+		root=$PRIVATE/config/root
+		cp -R "$source" "$root"
+		install -m 0600 "$TENANT_TOKEN" "$root/etc/shirudo/tenant-token"
+		install -m 0644 "$W/ca.pem" "$root/etc/shirudo/stack-ca.pem"
+		printf '%s\n' "endpoint = shirudo://10.0.2.2:${TREE_NODES##*:}" \
+			'ca_file = /etc/shirudo/stack-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+			>>"$root/etc/shirudo/shirudo.conf"
+		"$REPO/tools/gen-image/shirudo-gen-image" --source "$root" \
+			--output "$STACK_CONFIG" --keys-dir "$keys" \
+			--builder "$builder" >"$PRIVATE/config/build.log" 2>&1 ||
+			{ cat "$PRIVATE/config/build.log" >&2
+			  echo 'cannot build the config image of the stack' >&2; exit 1; }
+		rm -rf -- "$root"
+		printf 'Config image: the tree service at https://10.0.2.2:%s with a tenant token of acme\n' \
+			"${TREE_NODES##*:}"
+	fi
+	export TEST_VM_STACK_CONFIG="$STACK_CONFIG"
+}
+
 case "$command" in
 prepare) prepare ;;
 services) prepare; write_env; services ;;
@@ -194,7 +256,8 @@ down)
 	done
 	stack_down
 	# The keys go first, so that nothing below leaves them behind.
-	rm -rf -- "$TLS_DIR" "$ISSUER_KEY"
+	rm -rf -- "$TLS_DIR" "$ISSUER_KEY" "$TENANT_TOKEN" \
+		"$PRIVATE/session.json" "$PRIVATE/config"
 	rmdir -- "$(dirname "$TLS_DIR")" 2>/dev/null || :
 	# What the containers wrote may be theirs, not ours to remove: only
 	# then does a container remove it, before the stack's directory goes.
@@ -308,6 +371,7 @@ shields)
 	;;
 vm)
 	prepare
+	stack_config
 	export TEST_VM_LOCAL_STACK=1
 	export TEST_VM_MAP_EXPORT_CA="$W/ca.pem" TEST_VM_OCI_CA="$W/ca.pem"
 	export TEST_VM_MAP_EXPORT_ENDPOINT=https://10.0.2.2:14319
