@@ -2,8 +2,9 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * `shirudo backend tree`, `group` and `node`: the operator API of the
- * tree service, which says which upatch tree a node follows.
+ * `shirudo backend tree`, `group`, `node` and `build`: the operator API
+ * of the tree service, which says which upatch tree a node follows and
+ * which builds of shirudo a tenant's nodes may run.
  */
 
 #include <string.h>
@@ -37,6 +38,7 @@ struct record_kind {
 	const struct opt_spec	*put_opts;
 	size_t			n_put_opts;
 	const char		*members[RECORD_MEMBERS];
+	bool			optional_members;
 	const struct help	*help;
 	const struct help	*verb_help[RECORD_VERBS];
 	const char		*verb_command[RECORD_VERBS];
@@ -348,6 +350,105 @@ static const struct record_kind node_kind = {
 			  "backend node delete", "backend node list" },
 };
 
+/* ----- build ----------------------------------------------------- */
+
+static const struct opt_spec build_put_opts[] = {
+	CALL_OPTS,
+	[CALL_OPTS_END] = { "--note", 0, 0, "<text>",
+		"what the build is, at most 256 bytes: a release, a ticket" },
+};
+
+static const struct help_section build_put_sections[] = {
+	HELP_OPTIONS("options:", build_put_opts),
+};
+
+static const struct help build_help = {
+	.usage	    = "shirudo backend build <put|get|delete|list> [options]",
+	.summary    = "The builds of shirudo the nodes of the token's tenant "
+		      "may run. A build\nis named by its version_id, 64 hex "
+		      "digits, as `shirudo version\n--version-id` prints it. "
+		      "The backend reports a node that runs any other\n"
+		      "build as unhealthy.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend build list " TREE_SERVICE "\n",
+};
+
+static const struct help build_put_help = {
+	.usage	    = "shirudo backend build put <version-id> [--note <text>] "
+		      "--service <url>\n"
+		      "                          --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Allow a build to the tenant's nodes: PUT "
+		      "/v1/builds/<version-id>.\nPrints the build as the "
+		      "service stored it. A put of a build the\ntenant "
+		      "allows already replaces its note.",
+	.sections   = build_put_sections,
+	.n_sections = ARRAY_SIZE(build_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend build put <version-id> "
+		      "--note 'shirudo 2026.11' \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help build_get_help = {
+	.usage	    = "shirudo backend build get <version-id> --service <url> "
+		      "--token-file <path>\n"
+		      "                          [--ca <path>]",
+	.summary    = "Print a build the tenant allows: GET "
+		      "/v1/builds/<version-id>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend build get <version-id> " TREE_SERVICE "\n",
+};
+
+static const struct help build_delete_help = {
+	.usage	    = "shirudo backend build delete <version-id> "
+		      "--service <url>\n"
+		      "                             --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Stop allowing a build to the tenant's nodes and "
+		      "print it: DELETE\n/v1/builds/<version-id>. A node "
+		      "that still runs it is then reported\nas unhealthy.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend build delete <version-id> "
+		      TREE_SERVICE "\n",
+};
+
+static const struct help build_list_help = {
+	.usage	    = "shirudo backend build list --service <url> "
+		      "--token-file <path> [--ca <path>]\n"
+		      "                           [--after <name>] [--limit <n>]",
+	.summary    = "Print the builds the tenant allows: GET /v1/builds. "
+		      "An answer that\ndoes not hold them all has a "
+		      "\"next\" member, the version_id to pass\nto --after "
+		      "for the rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend build list " TREE_SERVICE "\n",
+};
+
+static const struct record_kind build_kind = {
+	.command      = "backend build",
+	.collection   = "/v1/builds",
+	.schema	      = "shirudo.tree.build/1",
+	.what	      = "<version-id>",
+	.put_opts     = build_put_opts,
+	.n_put_opts   = ARRAY_SIZE(build_put_opts),
+	.members      = { "note" },
+	.optional_members = true,
+	.help	      = &build_help,
+	.verb_help    = { &build_put_help, &build_get_help, &build_delete_help,
+			  &build_list_help },
+	.verb_command = { "backend build put", "backend build get",
+			  "backend build delete", "backend build list" },
+};
+
 /* ----- the commands ---------------------------------------------- */
 
 /* The record a put sends: the schema and one member for each option. */
@@ -359,8 +460,10 @@ static int record_body(const struct record_kind *kind, const char **values,
 
 	json_obj_open(&e);
 	json_kv_string(&e, "schema", kind->schema);
-	for (i = 0; i < RECORD_MEMBERS && kind->members[i]; i++)
-		json_kv_string(&e, kind->members[i], values[i]);
+	for (i = 0; i < RECORD_MEMBERS && kind->members[i]; i++) {
+		if (values[i])
+			json_kv_string(&e, kind->members[i], values[i]);
+	}
 	json_obj_close(&e);
 	*len = e.len;
 	return e.err;
@@ -400,7 +503,7 @@ static int record_put(const struct record_kind *kind, int argc,
 		return EXIT_USAGE;
 	}
 	for (i = 0; i < RECORD_MEMBERS && kind->members[i]; i++) {
-		if (values[i])
+		if (values[i] || kind->optional_members)
 			continue;
 		opt_usage(&p, "takes %s %s",
 			  kind->put_opts[CALL_OPTS_END + i].name,
@@ -478,4 +581,9 @@ int backend_group(int argc, const char **argv)
 int backend_node(int argc, const char **argv)
 {
 	return record_command(&node_kind, argc, argv);
+}
+
+int backend_build(int argc, const char **argv)
+{
+	return record_command(&build_kind, argc, argv);
 }

@@ -21,16 +21,23 @@ The refresh runs every minute. To run it at once:
    SYSTEM REFRESH VIEW shirudo.node_status_mv;
    SYSTEM WAIT VIEW shirudo.node_status_mv;
 
+.. _backend-maintain-allow-build:
+
 Allow a build
 -------------
 
-Check 3 fails a node whose ``version_id`` is not listed:
+Check 3 fails a node whose ``version_id`` is not listed. An operator of
+a tenant lists a build for the tenant's nodes through the tree service,
+with ``shirudo backend build put <version-id>``
+(:doc:`tree-server`). With access to ClickHouse, you list one for the
+nodes of every tenant, in a row that names no tenant:
 
 .. code-block:: sql
 
    INSERT INTO shirudo.expected_builds (version_id, note) VALUES ('<version_id>', 'shirudo 2026.11');
 
-:src:`tools/put-shirudo-build` does the same from the shell, for a
+:src:`tools/put-shirudo-build` does the same from the shell, for every
+tenant as well, for a
 ``version_id`` or for the binary itself, whose ``shirudo version
 --version-id`` it reads, and leaves a build already allowed as it is:
 
