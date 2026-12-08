@@ -943,6 +943,30 @@ your user:
    $ . build/test-vm/stack/env
    $ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
 
+With ``STACK_DEX=1``, ``make services`` and ``make stack-up`` start Dex
+on ``https://127.0.0.1:15556/dex`` as well, and the services take its
+tokens instead, as
+:doc:`/operate/backend/login-provider` sets them up for a sign-up: the
+tree service makes a tenant for an account at its first login, and the
+upatch service makes that tenant's signing key under
+``/tmp/shirudo-stack-<checkout>/upatch-keys``. Dex knows one account,
+``dev@example.com`` with the password ``password``, in place of a
+connector to GitHub, and the command the targets print logs in as it
+through the device flow:
+
+.. code-block:: console
+
+   $ STACK_DEX=1 make stack-up
+   $ . build/test-vm/stack/env
+   $ shirudo backend login --client-id shirudo --issuer https://127.0.0.1:15556/dex --scope "openid email profile federated:id offline_access" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE" --issuer-ca "$BPM_OCI_CA_FILE"
+
+There is no tenant ``acme`` then, and the stack cannot log in to Dex
+itself: a VM keeps the config image and the fixed tree of its bundle
+and does not enroll through the enrollment service. Dex keeps its keys
+in memory. The same target without ``STACK_DEX=1`` removes Dex and
+gives the services their first policies back; both start the services
+whose policy changed again.
+
 Each of the four writes ``build/test-vm/stack/env``, and ``make
 stack-up`` ends with a ``Shell:`` line that names it. A shell that reads
 the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``,

@@ -469,6 +469,7 @@ help:
 	  '  fetched when artifacts/bpf-next-kernel-debs has none' \
 	  '  make -C testing bundle or test-helpers' \
 	  '  make -C testing stack-up, oci, telemetry, services, xtop or stack-down' \
+	  '  STACK_DEX=1 has services and stack-up run Dex and take its tokens' \
 	  '  make -C testing clean'
 
 clean:
