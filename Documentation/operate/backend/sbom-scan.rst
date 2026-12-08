@@ -89,7 +89,7 @@ The first row that applies:
 
 Only an image whose state is ``ok`` has ``sbom_sha256``, ``db_version``
 and findings. The job writes no row with the seventh state,
-``pending``. The SBOM service writes that row, with ``scanned_at`` 0 and
+``pending``. The SBOM service (:doc:`sbom-server`) writes that row, with ``scanned_at`` 0 and
 the SHA-256 of the SBOM, for an image it stored, and the row of the next
 scan replaces it. Until then a pending image counts as one without an
 SBOM. The matcher reads a copy of the bytes that were hashed,

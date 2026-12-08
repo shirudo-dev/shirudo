@@ -27,3 +27,4 @@ service, and the records operators keep in a upatch service.
    enroll
    tree-service
    upatch-service
+   sbom-service

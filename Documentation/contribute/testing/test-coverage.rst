@@ -1594,6 +1594,46 @@ back from its own reply, the policy, and the reading of a command's
 output. No test of the crate runs the service against a registry or a
 real ``shirudo``.
 
+The tests of the SBOM service, in the same crate, run it in-process
+behind its listener, with a stand-in for ClickHouse that keeps
+``sbom_images`` and ``sbom_vulns`` in memory, tokens the tests sign,
+and a stub of the two jobs that keeps a store in a directory. They
+cover every call under a good token, with its reply, the job it ran
+with its arguments, the SBOM's file and its directory closed to other
+users, and the environment the job got; a put again, which writes no
+second row; a put without a build time; the image after a scan; a
+delete, the row gone and the findings left, and the image stored
+again; a put of another SBOM, of an SBOM the job refuses, without a
+body and for a tenant the backend does not know; a job that fails with
+each status that names no refusal and one that runs out of time; a
+second change to an image while one runs, and more changes than jobs;
+two tenants with the same image, each with its own SBOM, row and
+findings, and the 404 one gets for the other's; the findings of the
+newest scan alone, and none for a pending image or one a scan refused;
+a list of findings cut inside a pair of advisory and package, and
+continued after names with reserved characters; a list of images cut
+and continued, after an image without a root too; a call without a
+token and with one that is malformed, expired, from another issuer,
+for another service's audience or signed by a key the file lacks; a
+malformed name, root, build time, limit, place and query key; a path
+or a method the listener does not have; an SBOM at its cap and one
+byte over, and a body on a call that takes none; ClickHouse down,
+failing at the insert of the pending row and at the delete of a row; a
+row the jobs did not write; the per-address limit; a client that
+offers classical key exchange only; tokens kept out of the log, with a
+line for each change and each refusal; and the listener stopping on
+request. One test runs the service with ``jobs/sbom-put`` and
+``jobs/sbom-delete`` themselves, with a stub for the ClickHouse client
+alone: an image stored, stored again, refused with another SBOM, with
+one that is not CycloneDX and for a tenant without a token, and
+removed. Its unit tests cover the name rules, a build time read and
+written back, the percent-encoding of a place, the policy parser, the
+query string of each call, the documents as they are written, a row
+held to its form, the arguments and the exit statuses of the jobs, the
+paths and methods, and the server's options with what a job finds in
+its environment. No test of the crate runs the service against a
+store in S3 or a scan.
+
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, the tenant
@@ -1623,7 +1663,13 @@ what it refuses, each with its exit status (``test/sbom-put``), the SBOM
 delete job on a ``file://`` and an ``s3://`` store, one build removed
 beside another and beside a second tenant's, an image that is not
 there, and the keys it refuses because they would name another
-directory (``test/sbom-delete``), the label put job
+directory (``test/sbom-delete``), the SBOM service's statements on
+the two tables, a pending row written once and replaced by a scan's
+whichever is merged first, two tenants, the findings of the newest scan
+alone, cut at a pair and continued after names with a slash, a quote
+and a backslash, lists of images cut and continued, a delete and a put
+after it, and a row put past the jobs (``test/sbom-server``), the label
+put job
 and the labels each node reads from it, within its tenant
 (``test/labels-put``), the
 enroll put job, a key bound once and what it refuses

@@ -14,6 +14,9 @@ shell, with :src:`tools/backend/jobs/sbom-rows.py` to check the image's
 key, so the host that runs it needs ``python3`` and, for a store in S3,
 the AWS command line ``aws``.
 
+The SBOM service runs the job for a ``DELETE`` and then removes the
+image's row (:doc:`sbom-server`). By hand, the two steps are:
+
 1. Remove the image from the store, under the tenant and the key it was
    stored with:
 
