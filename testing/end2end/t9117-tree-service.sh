@@ -27,7 +27,9 @@
 # the merge is refused while both hold the upatch, copies both in order
 # once the first has deleted it, and the node, bound to a group on the
 # merged tree, leaves its tree for it. With the service down the node
-# keeps what it has loaded.
+# keeps what it has loaded. A tenant token the service makes for acme
+# gets the node its assignment as the policy's does, another tenant
+# neither reads nor retires it, and once retired it gets none.
 #
 # end2end/host.sh runs it on the host after t9116, against a fresh edge
 # node of its own and an empty registry.
@@ -299,6 +301,72 @@ test_expect_success 'the node list names the node for its tenant alone' '
 	test "$(reply groups)" = "[{\"group\":\"prod\",\"tree_id\":\"fleet-a\"}]"
 '
 
+# What the tree service answers a node with the key $AK and the tenant
+# token of the file $1: the tree_id it is assigned, or nothing.
+assigned() {
+	curl -s --cacert "$FIXTURES/enroll-ca.pem" --tlsv1.3 \
+		--curves X25519MLKEM768 -X POST \
+		-d "{\"schema\": \"shirudo.tree.query/1\", \"ak_name\": \"$AK\",
+			\"tenant_token\": \"$(cat "$1")\"}" \
+		"https://127.0.0.1:$PORT/v1/tree" >"$W/assignment" &&
+		python3 -c '
+import json, sys
+print(json.load(open(sys.argv[1])).get("tree_id") or "")' "$W/assignment"
+}
+
+# The SHA-256 of the tenant token in the file $1.
+token_digest() {
+	tr -d "\n" <"$1" | sha256sum | cut -d" " -f1
+}
+
+test_expect_success 'a token the service makes for acme speaks for acme'"'"'s node' '
+	test "$(api acme tenant token --output "$W/minted")" = 200 &&
+	test "$(stat -c %a "$W/minted")" = 600 &&
+	MINTED=$(token_digest "$W/minted") &&
+	grep -q "^Token digest:  *$MINTED$" "$W/reply" &&
+	! grep -qF "$(cat "$W/minted")" "$W/reply" &&
+	test "$(ch "SELECT tenant, source, removed FROM shirudo.tenant_tokens FINAL
+		WHERE token_sha256 = '"'"'$MINTED'"'"' FORMAT TSV")" = "acme	operator	0" &&
+	test "$(assigned "$W/minted")" = fleet-a &&
+	test "$(api acme tenant list)" = 200 &&
+	test "$(reply schema)" = shirudo.tree.tenant-tokens/1 &&
+	python3 -c '"'"'
+import json, sys
+tokens = {t["token_sha256"]: t["source"] for t in json.load(open(sys.argv[1]))["tokens"]}
+assert tokens == {sys.argv[2]: "operator", sys.argv[3]: "policy"}, tokens'"'"' \
+		"$W/reply" "$MINTED" "$(cat "$FIXTURES/tenant-token.sha256")" &&
+	test "$(api acme tenant token --output "$W/minted")" = exit-1 &&
+	grep -q "is there already" "$W/refusal"
+'
+
+test_expect_success 'another tenant neither reads nor retires it, and makes its own' '
+	MINTED=$(token_digest "$W/minted") &&
+	test "$(api other tenant get "$MINTED")" = 404 &&
+	test "$(api other tenant retire "$MINTED")" = 404 &&
+	test "$(api other tenant list)" = 200 &&
+	test "$(reply tokens)" = "[]" &&
+	test "$(api other tenant token --output "$W/theirs")" = 200 &&
+	test "$(assigned "$W/theirs")" = "" &&
+	test "$(assigned "$W/minted")" = fleet-a
+'
+
+test_expect_success 'a retired token speaks for no node, and a policy token is not retired here' '
+	MINTED=$(token_digest "$W/minted") &&
+	test "$(api acme tenant retire "$MINTED")" = 200 &&
+	test "$(reply token_sha256) $(reply source)" = "$MINTED operator" &&
+	test "$(assigned "$W/minted")" = "" &&
+	test "$(api acme tenant get "$MINTED")" = 404 &&
+	test "$(api acme tenant retire "$(cat "$FIXTURES/tenant-token.sha256")")" = 409 &&
+	grep -q "in the policy" "$W/reply" &&
+	test "$(assigned "$FIXTURES/tenant-token")" = fleet-a &&
+	test "$(ch "SELECT action, subject FROM shirudo.tree_changes
+		WHERE tenant = '"'"'acme'"'"' AND startsWith(action, '"'"'tenant-token.'"'"')
+		ORDER BY at FORMAT TSV")" = "tenant-token.put	$MINTED
+tenant-token.delete	$MINTED" &&
+	sync_ok &&
+	test "$(state_field tree_id)" = fleet-a
+'
+
 test_expect_success 'a session of one tenant reaches nothing of another'"'"'s' '
 	set -- --issuer end2end-issuer --tree-audience tree-server &&
 	login_as other "$W/issuer.pem" other "$@" >"$W/other-login.out" &&
@@ -409,9 +477,9 @@ test_expect_success 'the backend holds the assignment beside what the node repor
 		FROM shirudo.tree_assignments WHERE ak_name = '\''$AK'\''")" = \
 		"$(printf "acme\tcanary\tfleet-b\tfleet-b")" &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
-		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 6 &&
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 8 &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
-		WHERE tenant = '\''other'\''")" = 2
+		WHERE tenant = '\''other'\''")" = 3
 '
 
 test_expect_success 'the group the node left is deleted, the one it is in is not' '
@@ -436,7 +504,7 @@ test_expect_success 'the group goes once no node is in it, and the backend has e
 	test "$(api acme group list)" = 200 &&
 	grep -q "\"groups\":\[\]" "$W/reply" &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
-		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 9 &&
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 11 &&
 	test "$(ch "SELECT count() FROM shirudo.tree_assignments
 		WHERE ak_name = '\''$AK'\''")" = 0
 '
@@ -660,7 +728,9 @@ test_expect_success 'with the service down the node keeps what it has loaded' '
 test_expect_success 'the service logged no token' '
 	for t in acme other forged foreign session other-session session-again; do
 		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" || exit 1
-	done
+	done &&
+	! grep -qF "$(cat "$W/minted")" "$W/trees.log" &&
+	! grep -qF "$(cat "$W/theirs")" "$W/trees.log"
 '
 
 test_done
