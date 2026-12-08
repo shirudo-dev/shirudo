@@ -350,6 +350,21 @@ again. Put the token in the tenant's config image as the file
 ``tenant.token_file`` names, as :doc:`enroll-server` describes for a
 token drawn by hand.
 
+``shirudo backend tenant token`` makes the call and writes the token
+straight to that file, with mode ``0600``, for the tenant the operator
+logged in to (:doc:`/reference/cli/backend`):
+
+.. code-block:: console
+
+   operator$ shirudo backend login --key issuer.pem --issuer https://issuer.example.com \
+                 --tenant acme --operator alice --tree https://trees.example.com:8445
+   operator$ shirudo backend tenant token --output config/etc/shirudo/tenant-token
+   Token file:            config/etc/shirudo/tenant-token
+   Token digest:          4e5d0d1c...
+
+``shirudo backend tenant list`` prints the digests and ``shirudo
+backend tenant retire <digest>`` ends a token.
+
 From the row on, the token is the tenant's for every part of the
 backend that reads the table: this service answers a query that
 carries it, ingest takes a keepalive with it, and the enrollment
