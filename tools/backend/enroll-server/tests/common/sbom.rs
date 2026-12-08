@@ -3,17 +3,24 @@
 
 //! The SBOM service in-process behind its listener, a fake of
 //! ClickHouse that keeps shirudo.sbom_images and shirudo.sbom_vulns in
-//! memory, and a stand-in for the token issuer.
+//! memory, a stand-in for the token issuer, and jobs/sbom-put: a stub
+//! of it with a directory for a store, or the job of tools/backend
+//! itself.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
+use enroll_server::sbom::jobs::Jobs;
 use enroll_server::sbom::policy::Policy;
 use enroll_server::sbom::service::{OperatorApi, Service};
 use enroll_server::sbom::store;
 use enroll_server::server;
+use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::tree::issuer::{self, SigningKey};
 use enroll_server::tree::jwt::Keys;
 use serde_json::{Value, json};
@@ -21,7 +28,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use super::upatch::unescaped;
-use super::{Answers, Client, Query, Replied, capture_log, serve_clickhouse};
+use super::{Answers, Client, Query, Replied, capture_log, manifest_dir, serve_clickhouse};
 
 pub use super::ISSUER;
 pub const AUDIENCE: &str = "shirudo-sbom";
@@ -187,6 +194,14 @@ impl Answers for FakeSboms {
             }
             store::LIST_IMAGES => self.list_images(&q),
             store::LIST_FINDINGS => self.list_findings(&q),
+            store::PUT_PENDING => {
+                let row: Value = serde_json::from_str(q.body.trim()).unwrap();
+                let tenant = row["tenant"].as_str().unwrap().to_string();
+                let mut row = row;
+                row.as_object_mut().unwrap().remove("tenant");
+                self.insert_image(&tenant, row);
+                String::new()
+            }
             // A value in the text, or a statement the store does not
             // have.
             _ => return (400, "Code: 62. DB::Exception: Syntax error".into()),
@@ -197,8 +212,16 @@ impl Answers for FakeSboms {
 
 pub struct SbomOptions {
     pub burst: u32,
+    pub command_timeout: Duration,
+    /// The jobs that run at once.
+    pub jobs: u32,
+    /// The largest SBOM a put may carry.
+    pub sbom_bytes: usize,
     /// The images and the findings an answer to a list holds.
     pub lists: (usize, usize),
+    /// Run jobs/sbom-put of tools/backend, with a stub for the
+    /// ClickHouse client alone.
+    pub real_jobs: bool,
     pub timeouts: server::Timeouts,
 }
 
@@ -206,7 +229,11 @@ impl Default for SbomOptions {
     fn default() -> SbomOptions {
         SbomOptions {
             burst: 1000,
+            command_timeout: Duration::from_secs(20),
+            jobs: 2,
+            sbom_bytes: 256 * 1024,
             lists: (256, 1024),
+            real_jobs: false,
             timeouts: server::Timeouts::default(),
         }
     }
@@ -222,6 +249,9 @@ pub struct SbomHarness {
     /// The issuer's keys: `ed` and `ec` in the service's key file.
     pub ed: SigningKey,
     pub ec: SigningKey,
+    /// The stub job, its settings and its log, and the SBOM store
+    /// under `store/`.
+    pub dir: tempfile::TempDir,
     stop: watch::Sender<bool>,
     served: Option<tokio::task::JoinHandle<()>>,
 }
@@ -244,20 +274,50 @@ impl SbomHarness {
         SbomHarness::start_with(SbomOptions::default()).await
     }
 
+    /// A token may name any tenant: which tenants there are is the
+    /// job's to say.
     pub async fn start_with(options: SbomOptions) -> SbomHarness {
         capture_log();
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
         let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("store")).unwrap();
+        let mut env: Vec<(OsString, OsString)> = Vec::new();
+        let jobs_dir = if options.real_jobs {
+            let client = manifest_dir().join("tests/stub-clickhouse-client.sh");
+            env.push(("CLICKHOUSE_CLIENT".into(), client.into_os_string()));
+            manifest_dir().join("../jobs")
+        } else {
+            // A link, not a copy: a file written and at once executed
+            // can fail with ETXTBSY while another test forks.
+            std::os::unix::fs::symlink(
+                manifest_dir().join("tests/stub-sbom-job.sh"),
+                dir.path().join("sbom-put"),
+            )
+            .unwrap();
+            dir.path().to_path_buf()
+        };
         let policy = json!({
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
+                       "jobs": options.jobs, "sbom_bytes": options.sbom_bytes,
                        "list_images": options.lists.0, "list_findings": options.lists.1},
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60},
-            "store": "file:///unused",
-            "jobs_dir": "/unused",
+            "store": format!("file://{}/store", dir.path().display()),
+            "jobs_dir": jobs_dir,
         });
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
+        let runner = Shirudo::new(Setup {
+            program: PathBuf::new(),
+            slots: options.jobs,
+            timeout: options.command_timeout,
+            env,
+            stderr_max: 2048,
+            scratch: "sbom-server-",
+        });
+        let jobs = Jobs::new(runner, &jobs_dir, &policy.store);
+
         let store = Arc::new(FakeSboms::default());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -276,6 +336,7 @@ impl SbomHarness {
             policy,
             keys,
             clickhouse,
+            jobs,
             Arc::new(move || now.load(Ordering::SeqCst)),
         ));
 
@@ -310,9 +371,36 @@ impl SbomHarness {
             clock,
             ed,
             ec,
+            dir,
             stop,
             served: Some(served),
         }
+    }
+
+    /// Writes the stub job's settings, the lines of `settings`, as
+    /// `STUB_JOB_FAIL=sbom-put`.
+    pub fn stub(&self, settings: &str) {
+        // Whole at once: a job may be reading it.
+        let next = self.dir.path().join("stub.env.next");
+        std::fs::write(&next, format!("{settings}\n")).unwrap();
+        std::fs::rename(next, self.dir.path().join("stub.env")).unwrap();
+    }
+
+    /// The runs of the stub job so far, one a line.
+    pub fn runs(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.dir.path().join("jobs.log")).unwrap_or_default();
+        log.lines().map(str::to_string).collect()
+    }
+
+    /// The environment the last stub job ran in, one variable a line.
+    pub fn job_env(&self) -> Vec<String> {
+        let env = std::fs::read_to_string(self.dir.path().join("job.env")).unwrap();
+        env.lines().map(str::to_string).collect()
+    }
+
+    /// A file of the store, under `<tenant>/<id>/<version>/<root or ->`.
+    pub fn stored(&self, image: &str, file: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.dir.path().join("store").join(image).join(file)).ok()
     }
 
     /// Stops the listener as SIGTERM would and waits for it.
@@ -359,5 +447,14 @@ impl SbomHarness {
         self.call(Some(&token), method, path, body)
             .await
             .json_or_text()
+    }
+
+    /// Stores an SBOM for an image of acme without a root and returns
+    /// the reply's document.
+    pub async fn put(&self, id: &str, version: &str, seed: u8) -> Value {
+        let path = format!("/v1/sboms/{id}/{version}");
+        let (status, reply) = self.as_tenant("acme", "PUT", &path, sbom(seed)).await;
+        assert_eq!(status, 200, "{reply}");
+        reply
     }
 }

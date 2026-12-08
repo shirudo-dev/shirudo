@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! The SBOM service end to end, in-process: its listener behind the TLS
-//! front, every call that reads the images of a tenant, the tokens and
-//! the tenants, and a fake ClickHouse that holds the two tables.
+//! front, every call on the images of a tenant, the tokens and the
+//! tenants, a fake ClickHouse that holds the two tables, and the job
+//! that writes the store, a stub of it and the real one.
 
 mod common;
 
@@ -14,6 +15,14 @@ use common::sbom::*;
 use common::{log_text, refusal, text};
 use enroll_server::sbom::store;
 use serde_json::{Value, json};
+
+/// An image as a reply holds one the service stored and no scan read.
+fn pending(id: &str, version: &str, root: &str, sbom: &str, built_at: u64) -> Value {
+    json!({"schema": "shirudo.sbom.image/1", "image_id": id, "image_version": version,
+           "image_root": root, "sbom_format": "cyclonedx-json",
+           "sbom_sha256": sha256(sbom.as_bytes()), "built_at": built_at, "state": "pending",
+           "scanned_at": 0, "db_version": ""})
+}
 
 /// The places of a list of images and its `next`.
 fn listed(reply: &Value) -> (Vec<String>, Option<String>) {
@@ -64,6 +73,47 @@ async fn every_call_with_a_good_token() {
     let h = SbomHarness::start().await;
     let rooted = format!("/v1/sboms/fleet-os/2026.11.1?root={ROOT}");
 
+    // A put stores the bytes through the job and answers with a pending
+    // image.
+    let query = format!("{rooted}&built_at=2026-11-02T08:00:00Z");
+    let (status, put) = h.as_tenant("acme", "PUT", &query, sbom(1)).await;
+    let image = pending("fleet-os", "2026.11.1", ROOT, &sbom(1), 1_793_606_400);
+    assert_eq!((status, &put), (200, &image));
+    assert_eq!(
+        h.runs(),
+        [format!(
+            "sbom-put --store file://{}/store --tenant acme --image-id fleet-os \
+             --image-version 2026.11.1 --image-root {ROOT} --built-at 2026-11-02T08:00:00Z \
+             <file> 600 700",
+            h.dir.path().display()
+        )]
+    );
+    let place = format!("acme/fleet-os/2026.11.1/{ROOT}");
+    assert_eq!(
+        h.stored(&place, "sbom.cdx.json"),
+        Some(sbom(1).into_bytes())
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &rooted, "").await,
+        (200, image.clone())
+    );
+    // Without a root, it is another image, which acme does not have.
+    let bare = "/v1/sboms/fleet-os/2026.11.1";
+    assert_eq!(
+        h.as_tenant("acme", "GET", bare, "").await,
+        (404, json!("not found\n"))
+    );
+
+    // The put again is the image as it is, whatever time it names, and
+    // writes no second row.
+    let again = format!("{rooted}&built_at=2026-12-01T00:00:00Z");
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &again, sbom(1)).await,
+        (200, image.clone())
+    );
+    assert_eq!(h.store.count(store::PUT_PENDING), 1);
+    assert_eq!(h.runs().len(), 2);
+
     // A scan reads the image: its row and its findings are what the
     // service answers from then on.
     let sha = sha256(sbom(1).as_bytes());
@@ -83,11 +133,9 @@ async fn every_call_with_a_good_token() {
         h.as_tenant("acme", "GET", &rooted, "").await,
         (200, scanned.clone())
     );
-    // Without a root, it is another image, which acme does not have.
-    let bare = "/v1/sboms/fleet-os/2026.11.1";
     assert_eq!(
-        h.as_tenant("acme", "GET", bare, "").await,
-        (404, json!("not found\n"))
+        h.as_tenant("acme", "PUT", &rooted, sbom(1)).await,
+        (200, scanned.clone())
     );
     let findings = format!("/v1/sboms/fleet-os/2026.11.1/findings?root={ROOT}");
     assert_eq!(
@@ -113,16 +161,260 @@ async fn every_call_with_a_good_token() {
             json!({"schema": "shirudo.sbom.images/1", "images": [entry]})
         )
     );
+
+    assert_eq!(h.service.job_runs(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_put_without_a_build_time_takes_the_time_of_the_call() {
+    let h = SbomHarness::start().await;
+    // START is 2027-01-15T08:00:00Z.
+    let put = h.put("fleet-os", "1.0", 1).await;
+    assert_eq!(put, pending("fleet-os", "1.0", "", &sbom(1), START));
+    let run = &h.runs()[0];
+    assert!(
+        run.contains(" --built-at 2027-01-15T08:00:00Z <file>"),
+        "{run}"
+    );
+    assert!(!run.contains("--image-root"), "{run}");
+    assert_eq!(
+        h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"),
+        Some(sbom(1).into_bytes())
+    );
+    // The job finds PATH in its environment and nothing of the
+    // service's own.
+    let env = h.job_env();
+    assert!(env.iter().any(|line| line.starts_with("PATH=")), "{env:?}");
+    for line in &env {
+        let name = line.split('=').next().unwrap();
+        assert!(
+            ["PATH", "PWD", "OLDPWD", "_", "SHLVL"].contains(&name),
+            "{line}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_put_is_refused_for() {
+    let h = SbomHarness::start().await;
+    let path = "/v1/sboms/fleet-os/1.0";
+    h.put("fleet-os", "1.0", 1).await;
+
+    // The store is written once.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", path, sbom(2)).await,
+        (409, json!("another sbom\n"))
+    );
+    assert_eq!(
+        h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"),
+        Some(sbom(1).into_bytes())
+    );
+    // What the job refuses is the caller's mistake.
+    let malformed = (400, json!("malformed request\n"));
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", "<bom/>")
+            .await,
+        malformed
+    );
+    // No SBOM at all is refused before a job runs.
+    let runs = h.runs().len();
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", "")
+            .await,
+        malformed
+    );
+    assert_eq!(h.runs().len(), runs);
+    // A tenant the backend does not know has no image.
+    h.stub("STUB_JOB_UNKNOWN=initech");
+    assert_eq!(
+        h.as_tenant("initech", "PUT", path, sbom(1)).await,
+        (404, json!("not found\n"))
+    );
+    assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await.0, 200);
+    // None of them wrote a row.
+    assert_eq!(h.store.count(store::PUT_PENDING), 1);
+    assert_eq!(h.store.images.lock().unwrap().len(), 1);
+
+    let log = log_text();
+    for why in [
+        "the store holds another sbom for the image",
+        "the job refuses the image",
+        "the call carries no SBOM",
+        "shirudo.tenant_tokens does not name the tenant",
+    ] {
+        let line = log.lines().find(|line| line.contains(why));
+        let line = line.unwrap_or_else(|| panic!("no line for: {why}"));
+        assert!(
+            line.contains("sbom.put") && line.contains("-operator"),
+            "{line}"
+        );
+    }
+    assert!(log.contains("the SBOM is not CycloneDX JSON"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_that_fails_is_the_services_failure() {
+    let h = SbomHarness::start().await;
+    let path = "/v1/sboms/fleet-os/1.0";
+    let unavailable = (503, json!("try again later\n"));
+    // Every status that names no refusal, and a refusal of the other
+    // job.
+    for status in [1, 2, 6, 127] {
+        h.stub(&format!("STUB_JOB_FAIL=sbom-put\nSTUB_JOB_STATUS={status}"));
+        assert_eq!(
+            h.as_tenant("acme", "PUT", path, sbom(1)).await,
+            unavailable,
+            "{status}"
+        );
+    }
+    assert!(h.store.queries.lock().unwrap().is_empty());
+    assert_eq!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"), None);
+    h.stub("");
+    h.put("fleet-os", "1.0", 1).await;
+
+    let log = log_text();
+    let failed: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("the job failed"))
+        .collect();
+    assert!(
+        failed
+            .iter()
+            .any(|l| l.contains("sbom-put") && l.contains("status 6"))
+    );
+    assert!(failed.iter().all(|l| l.contains("acme-operator")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_that_takes_too_long_is_ended() {
+    let h = SbomHarness::start_with(SbomOptions {
+        command_timeout: Duration::from_millis(1500),
+        ..SbomOptions::default()
+    })
+    .await;
+    h.stub("STUB_JOB_SLEEP=20");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.0", sbom(1))
+            .await,
+        (503, json!("try again later\n"))
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(h.store.queries.lock().unwrap().is_empty());
+    assert!(log_text().contains("timed out"));
+    h.stub("");
+    h.put("fleet-os", "1.0", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_change_to_an_image_at_a_time() {
+    let h = SbomHarness::start_with(SbomOptions {
+        jobs: 2,
+        ..SbomOptions::default()
+    })
+    .await;
+    h.put("fleet-os", "1.0", 1).await;
+    h.stub("STUB_JOB_SLEEP=2");
+    let busy = (429, json!("a change is running\n"));
+    let path = "/v1/sboms/fleet-os/1.0";
+    let slow = h.as_tenant("acme", "PUT", path, sbom(1));
+    let beside = async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        // The same image.
+        assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await, busy);
+        // Reads go on, and so does a change to the same image of
+        // another tenant, which takes the second job.
+        assert_eq!(h.as_tenant("acme", "GET", path, "").await.0, 200);
+        let other = h.as_tenant("globex", "PUT", path, sbom(1));
+        let third = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // No job is left for a third image.
+            h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", sbom(1))
+                .await
+        };
+        let (other, third) = tokio::join!(other, third);
+        assert_eq!(other.0, 200);
+        assert_eq!(third, busy);
+    };
+    let (slow, ()) = tokio::join!(slow, beside);
+    assert_eq!(slow.0, 200);
+    // The image is free again.
+    h.stub("");
+    assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await.0, 200);
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", sbom(1))
+            .await
+            .0,
+        200
+    );
+    assert!(log_text().contains("a change to the image is running"));
+    assert!(log_text().contains("as many jobs as may run are running"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_sees_and_changes_only_its_own_images() {
+    let h = SbomHarness::start().await;
+    let path = "/v1/sboms/fleet-os/1.0";
+    let findings = "/v1/sboms/fleet-os/1.0/findings";
+    h.put("fleet-os", "1.0", 1).await;
+    let sha = sha256(sbom(1).as_bytes());
+    h.store
+        .scan("acme", ("fleet-os", "1.0", ""), &sha, "ok", START);
+    h.store
+        .finding("acme", &sha, START, ("CVE-2026-0001", "openssl", "3.5.1"));
+
+    // Another tenant with a good token has no such image.
+    let none = (404, json!("not found\n"));
+    assert_eq!(h.as_tenant("globex", "GET", path, "").await, none);
+    assert_eq!(h.as_tenant("globex", "GET", findings, "").await, none);
+    assert_eq!(
+        h.as_tenant("globex", "GET", "/v1/sboms", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.sbom.images/1", "images": []})
+        )
+    );
+    assert_eq!(h.runs().len(), 1);
+    assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());
+
+    // The same image stored by the other tenant is its own: another
+    // SBOM is no conflict, and it has its own row and no findings,
+    // though the scan of acme found some for an SBOM with the same hash.
+    assert_eq!(h.as_tenant("globex", "PUT", path, sbom(2)).await.0, 200);
+    assert_eq!(
+        h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"),
+        Some(sbom(1).into_bytes())
+    );
+    assert_eq!(
+        h.stored("globex/fleet-os/1.0/-", "sbom.cdx.json"),
+        Some(sbom(2).into_bytes())
+    );
+    h.store
+        .scan("globex", ("fleet-os", "1.0", ""), &sha, "ok", START);
+    let (status, theirs) = h.as_tenant("globex", "GET", findings, "").await;
+    assert_eq!((status, found(&theirs)), (200, (Vec::new(), None)));
+    let (_, ours) = h.as_tenant("acme", "GET", findings, "").await;
+    assert_eq!(found(&ours).0, strings(&["CVE-2026-0001 openssl 3.5.1"]));
+    // Every statement named the tenant of its call's token.
+    for query in h.store.queries.lock().unwrap().iter() {
+        let tenant = match query.params.get("tenant") {
+            Some(tenant) => tenant.clone(),
+            None => query.body.clone(),
+        };
+        assert!(
+            tenant.contains("acme") || tenant.contains("globex"),
+            "{query:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_findings_are_those_of_the_newest_scan() {
     let h = SbomHarness::start().await;
     let findings = "/v1/sboms/fleet-os/1.0/findings";
+    h.put("fleet-os", "1.0", 1).await;
     let sha = sha256(sbom(1).as_bytes());
     let other = sha256(sbom(2).as_bytes());
-    h.store
-        .scan("acme", ("fleet-os", "1.0", ""), &sha, "pending", 0);
     // Rows there are before any scan of the image: of another image
     // with the same SBOM.
     h.store
@@ -192,6 +484,7 @@ async fn a_list_of_findings_is_cut_and_goes_on_after_a_pair() {
     })
     .await;
     let findings = "/v1/sboms/fleet-os/1.0/findings";
+    h.put("fleet-os", "1.0", 1).await;
     let sha = sha256(sbom(1).as_bytes());
     h.store
         .scan("acme", ("fleet-os", "1.0", ""), &sha, "ok", START);
@@ -265,18 +558,18 @@ async fn a_list_of_images_is_cut_and_goes_on_after_an_image() {
         ..SbomOptions::default()
     })
     .await;
-
-    let sha = sha256(sbom(1).as_bytes());
-    for (id, version, root) in [
-        ("fleet-os", "1.0", ""),
-        ("fleet-os", "1.1", ""),
-        ("fleet-os", "1.2", ""),
-        ("edge-os", "7", ""),
-        ("fleet-os", "1.0", ROOT),
-    ] {
-        h.store.scan("acme", (id, version, root), &sha, "ok", START);
+    for version in ["1.0", "1.1", "1.2"] {
+        h.put("fleet-os", version, 1).await;
     }
-    h.store.scan("globex", ("aaa", "1", ""), &sha, "ok", START);
+    h.put("edge-os", "7", 1).await;
+    let rooted = format!("/v1/sboms/fleet-os/1.0?root={ROOT}");
+    assert_eq!(h.as_tenant("acme", "PUT", &rooted, sbom(1)).await.0, 200);
+    assert_eq!(
+        h.as_tenant("globex", "PUT", "/v1/sboms/aaa/1", sbom(1))
+            .await
+            .0,
+        200
+    );
 
     let page = |query: String| {
         let h = &h;
@@ -394,6 +687,7 @@ async fn a_call_without_a_good_token_is_refused() {
     let path = "/v1/sboms/fleet-os/1.0";
     for (what, token) in &cases {
         for (method, path, body) in [
+            ("PUT", path, sbom(1)),
             ("GET", path, String::new()),
             ("GET", "/v1/sboms/fleet-os/1.0/findings", String::new()),
             ("GET", "/v1/sboms", String::new()),
@@ -405,7 +699,12 @@ async fn a_call_without_a_good_token_is_refused() {
             assert_eq!(refusal(&answer), unauthorized, "{what}: {method} {path}");
         }
     }
-    // Nothing was asked of ClickHouse for any of them.
+    assert_eq!(
+        refusal(&h.call(None, "PUT", path, sbom(1)).await),
+        unauthorized
+    );
+    // No job ran and nothing was asked of ClickHouse for any of them.
+    assert!(h.runs().is_empty());
     assert!(h.store.queries.lock().unwrap().is_empty());
 
     // The token of either key passes, until it expires.
@@ -426,33 +725,45 @@ async fn a_call_without_a_good_token_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_call_is_refused() {
     let h = SbomHarness::start().await;
-    h.store
-        .scan("acme", ("fleet-os", "1.0", ""), "", "pending", 0);
-    let queries = h.store.queries.lock().unwrap().len();
+    h.put("fleet-os", "1.0", 1).await;
+    let (runs, queries) = (h.runs().len(), h.store.queries.lock().unwrap().len());
     let long = "a".repeat(256);
     let upper = ROOT.to_uppercase();
     let cases: Vec<(&str, String)> = vec![
         // Names out of their form.
         ("GET", "/v1/sboms/.fleet/1.0".into()),
         ("GET", "/v1/sboms/fleet-os/.1".into()),
+        ("PUT", "/v1/sboms/fleet%20os/1.0".into()),
+        ("PUT", "/v1/sboms/fleet:os/1.0".into()),
         ("GET", format!("/v1/sboms/{long}/1.0")),
         ("GET", format!("/v1/sboms/fleet-os/{long}/findings")),
+        ("PUT", "/v1/sboms/..%2F..%2Fetc/1.0".into()),
         // A root that is none.
         ("GET", "/v1/sboms/fleet-os/1.0?root=".into()),
         ("GET", "/v1/sboms/fleet-os/1.0?root=-".into()),
-        ("GET", format!("/v1/sboms/fleet-os/1.0?root={upper}")),
+        ("PUT", "/v1/sboms/fleet-os/1.0?root=abc".into()),
+        ("PUT", format!("/v1/sboms/fleet-os/1.0?root={upper}")),
         (
             "GET",
             format!("/v1/sboms/fleet-os/1.0?root={ROOT}&root={ROOT}"),
         ),
-        // A build time, which no call takes.
+        // A build time that is none, and one where no call takes it.
+        ("PUT", "/v1/sboms/fleet-os/1.0?built_at=2026-11-02".into()),
+        (
+            "PUT",
+            "/v1/sboms/fleet-os/1.0?built_at=2026-13-02T08:00:00Z".into(),
+        ),
+        ("PUT", "/v1/sboms/fleet-os/1.0?built_at=1793606400".into()),
         (
             "GET",
             "/v1/sboms/fleet-os/1.0?built_at=2026-11-02T08:00:00Z".into(),
         ),
         // Keys no call takes, or not this one.
+        ("PUT", "/v1/sboms/fleet-os/1.0?scan=1".into()),
+        ("PUT", "/v1/sboms/fleet-os/1.0?tenant=globex".into()),
         ("GET", "/v1/sboms/fleet-os/1.0?".into()),
         ("GET", "/v1/sboms/fleet-os/1.0?limit=5".into()),
+        ("PUT", "/v1/sboms/fleet-os/1.0?after=a/b".into()),
         ("GET", format!("/v1/sboms?root={ROOT}")),
         ("GET", "/v1/sboms?tenant=globex".into()),
         // A limit and a place out of form.
@@ -486,22 +797,28 @@ async fn a_malformed_call_is_refused() {
         ),
     ];
     for (method, path) in &cases {
+        let body = if *method == "PUT" {
+            sbom(1)
+        } else {
+            String::new()
+        };
         assert_eq!(
-            h.as_tenant("acme", method, path, "").await,
+            h.as_tenant("acme", method, path, body).await,
             (400, json!("malformed request\n")),
             "{method} {path}"
         );
     }
-    // None of them asked ClickHouse.
+    // None of them ran a job or asked ClickHouse.
+    assert_eq!(h.runs().len(), runs);
     assert_eq!(h.store.queries.lock().unwrap().len(), queries);
     assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());
     let log = log_text();
     let line = log
         .lines()
-        .find(|line| line.contains("malformed call") && line.contains(".fleet"))
+        .find(|line| line.contains("malformed call") && line.contains("fleet:os"))
         .expect("no line for a malformed call");
     assert!(
-        line.contains("acme-operator") && line.contains("sbom.get"),
+        line.contains("acme-operator") && line.contains("sbom.put"),
         "{line}"
     );
 }
@@ -536,7 +853,6 @@ async fn the_listener_serves_its_routes_and_no_other() {
         ("POST", "/v1/sboms"),
         ("PUT", "/v1/sboms"),
         ("DELETE", "/v1/sboms"),
-        ("PUT", "/v1/sboms/fleet-os/1.0"),
         ("DELETE", "/v1/sboms/fleet-os/1.0"),
         ("POST", "/v1/sboms/fleet-os/1.0"),
         ("PATCH", "/v1/sboms/fleet-os/1.0"),
@@ -550,18 +866,44 @@ async fn the_listener_serves_its_routes_and_no_other() {
     // The health check takes no token.
     assert_eq!(h.operators.send("GET", "/healthz", "").await.0, 200);
     assert!(h.store.queries.lock().unwrap().is_empty());
+    assert!(h.runs().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_body_over_its_cap_is_refused() {
-    let h = SbomHarness::start().await;
+    // A cap above what the listener reads at once, so the SBOM takes
+    // the path of a large body.
+    let cap = 200 * 1024;
+    let h = SbomHarness::start_with(SbomOptions {
+        sbom_bytes: cap,
+        ..SbomOptions::default()
+    })
+    .await;
     let token = h.token("acme", "alice");
+    let padded = format!("{}{}", sbom(1), " ".repeat(cap));
     let call = |method: &'static str, path: &'static str, body: String| {
         let (h, token) = (&h, &token);
         async move { h.call(Some(token), method, path, body).await }
     };
     let path = "/v1/sboms/fleet-os/1.0";
-    // No call takes a body.
+    let largest = padded[..cap].to_string();
+    assert_eq!(call("PUT", path, largest.clone()).await.status, 200);
+    assert_eq!(
+        h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"),
+        Some(largest.into_bytes())
+    );
+    let over = call(
+        "PUT",
+        "/v1/sboms/fleet-os/1.1",
+        padded[..cap + 1].to_string(),
+    )
+    .await;
+    assert_eq!(
+        (over.status, text(&over.body).as_str()),
+        (413, "body too large\n")
+    );
+    assert_eq!(h.runs().len(), 1);
+    // No other call takes a body.
     assert_eq!(call("GET", path, "{}".into()).await.status, 413);
     assert_eq!(call("GET", "/v1/sboms", "x".into()).await.status, 413);
     assert_eq!(
@@ -570,20 +912,22 @@ async fn a_body_over_its_cap_is_refused() {
             .status,
         413
     );
+    assert_eq!(call("GET", path, String::new()).await.status, 200);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clickhouse_down() {
     let h = SbomHarness::start().await;
     let path = "/v1/sboms/fleet-os/1.0";
-    h.store
-        .scan("acme", ("fleet-os", "1.0", ""), "", "pending", 0);
+    h.put("fleet-os", "1.0", 1).await;
     h.store.down.store(true, Ordering::SeqCst);
     let unavailable = (503, json!("try again later\n"));
     for (method, path, body) in [
         ("GET", "/v1/sboms", String::new()),
         ("GET", path, String::new()),
         ("GET", "/v1/sboms/fleet-os/1.0/findings", String::new()),
+        // The job stores the image, and the put made again finishes.
+        ("PUT", "/v1/sboms/fleet-os/1.1", sbom(2)),
     ] {
         assert_eq!(
             h.as_tenant("acme", method, path, body).await,
@@ -591,9 +935,36 @@ async fn clickhouse_down() {
             "{method} {path}"
         );
     }
+    assert_eq!(h.runs().len(), 2);
+    assert!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json").is_some());
     assert_eq!(h.call(None, "GET", "/v1/sboms", "").await.status, 401);
     assert_eq!(h.operators.send("GET", "/healthz", "").await.0, 200);
     h.store.down.store(false, Ordering::SeqCst);
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/sboms/fleet-os/1.1", "")
+            .await
+            .0,
+        404
+    );
+    let (status, put) = h
+        .as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.1", sbom(2))
+        .await;
+    assert_eq!((status, &put["state"]), (200, &json!("pending")));
+
+    // One statement that fails: the insert of the pending row.
+    *h.store.fail.lock().unwrap() = Some(store::PUT_PENDING);
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.2", sbom(3))
+            .await,
+        unavailable
+    );
+    *h.store.fail.lock().unwrap() = None;
+    assert_eq!(
+        h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.2", sbom(3))
+            .await
+            .0,
+        200
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -627,6 +998,7 @@ async fn a_row_the_jobs_did_not_write_is_no_answer() {
             "{version}"
         );
     }
+    assert!(h.runs().is_empty());
     assert!(log_text().contains("holds a row the jobs did not write"));
     // Another tenant is not held up by it.
     assert_eq!(h.as_tenant("globex", "GET", "/v1/sboms", "").await.0, 200);
@@ -651,7 +1023,7 @@ async fn the_per_address_limit_holds() {
     );
     let queries = h.store.queries.lock().unwrap().len();
     let over = h
-        .call(Some(&token), "GET", "/v1/sboms/fleet-os/1.0", "")
+        .call(Some(&token), "PUT", "/v1/sboms/fleet-os/1.0", sbom(1))
         .await;
     assert_eq!(
         (over.status, text(&over.body).as_str()),
@@ -659,6 +1031,7 @@ async fn the_per_address_limit_holds() {
     );
     assert_eq!(h.call(None, "GET", "/v1/sboms", "").await.status, 429);
     assert_eq!(h.store.queries.lock().unwrap().len(), queries);
+    assert!(h.runs().is_empty());
     assert_eq!(h.operators.send("GET", "/healthz", "").await.0, 200);
     assert_eq!(h.operators.send("GET", "/v1/trees", "").await.0, 404);
 }
@@ -688,7 +1061,12 @@ async fn tokens_stay_out_of_the_log() {
                 "sub": "mallory", "tenant": "acme"}),
     );
     let path = "/v1/sboms/logged-image/3.2.1";
-    assert_eq!(h.call(Some(&expired), "GET", path, "").await.status, 401);
+    assert_eq!(h.call(Some(&good), "PUT", path, sbom(1)).await.status, 200);
+    assert_eq!(h.call(Some(&good), "PUT", path, sbom(2)).await.status, 409);
+    assert_eq!(
+        h.call(Some(&expired), "PUT", path, sbom(1)).await.status,
+        401
+    );
     assert_eq!(h.call(None, "GET", "/v1/sboms", "").await.status, 401);
     h.store.down.store(true, Ordering::SeqCst);
     assert_eq!(
@@ -697,6 +1075,25 @@ async fn tokens_stay_out_of_the_log() {
     );
 
     let log = log_text();
+    // A change names the tenant, the operator, the action and the
+    // image.
+    let changed = log
+        .lines()
+        .find(|line| {
+            line.contains("changed") && line.contains("logged-image") && line.contains("sbom.put")
+        })
+        .expect("no line for the put");
+    for part in ["acme", "logged-operator", "logged-image/3.2.1/-"] {
+        assert!(changed.contains(part), "{changed}");
+    }
+    // So does a refusal, with its reason.
+    let refused = log
+        .lines()
+        .find(|line| line.contains("refused: ") && line.contains("logged-image"))
+        .expect("no line for the refusal");
+    for part in ["acme", "logged-operator", "sbom.put", "another sbom"] {
+        assert!(refused.contains(part), "{refused}");
+    }
     // A call without a good token names the reason and the peer.
     let unauthorized: Vec<&str> = log
         .lines()
@@ -727,4 +1124,81 @@ async fn the_listener_stops_on_request() {
         .unwrap();
     drop(idle);
     assert!(h.operators.connect(h.operators.hybrid()).await.is_err());
+}
+
+/// The service with jobs/sbom-put of tools/backend itself, which needs
+/// python3: the arguments the service passes are those the job takes,
+/// and its statuses are those the service reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_jobs_of_the_backend_take_what_the_service_passes() {
+    let python = std::process::Command::new("python3")
+        .arg("--version")
+        .output();
+    if !python.is_ok_and(|output| output.status.success()) {
+        eprintln!("skipped: no python3 for the jobs");
+        return;
+    }
+    let h = SbomHarness::start_with(SbomOptions {
+        real_jobs: true,
+        ..SbomOptions::default()
+    })
+    .await;
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/sbom-store/-");
+    let first = fixtures.join(format!("fleet-os/2026.11.1/{ROOT}/sbom.cdx.json"));
+    let first = std::fs::read(first).unwrap();
+    let other = std::fs::read(fixtures.join("fleet-os/2026.11.6/-/sbom.cdx.json")).unwrap();
+    let rooted = format!("/v1/sboms/fleet-os/2026.11.1?root={ROOT}");
+    let timed = format!("{rooted}&built_at=2026-11-02T08:00:00Z");
+
+    let (status, put) = h.as_tenant("acme", "PUT", &timed, first.clone()).await;
+    assert_eq!(status, 200, "{put}");
+    assert_eq!(put["state"], "pending");
+    // The store holds the bytes sent, under the tenant, and an
+    // image.json that names the hash the service answered with.
+    let place = format!("acme/fleet-os/2026.11.1/{ROOT}");
+    assert_eq!(h.stored(&place, "sbom.cdx.json"), Some(first.clone()));
+    let image: Value = serde_json::from_slice(&h.stored(&place, "image.json").unwrap()).unwrap();
+    assert_eq!(image["sbom_sha256"], put["sbom_sha256"]);
+    assert_eq!(image["sbom_sha256"], sha256(&first));
+    assert_eq!(image["sbom_format"], put["sbom_format"]);
+    assert_eq!(image["built_at"], "2026-11-02T08:00:00Z");
+    assert_eq!(put["built_at"], 1_793_606_400u64);
+    assert_eq!(image["image_root"], ROOT);
+
+    // The same again, another SBOM, one that is not CycloneDX, and a
+    // tenant shirudo.tenant_tokens does not name.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &rooted, first.clone()).await,
+        (200, put.clone())
+    );
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &rooted, other.clone()).await,
+        (409, json!("another sbom\n"))
+    );
+    assert_eq!(
+        h.as_tenant(
+            "acme",
+            "PUT",
+            "/v1/sboms/fleet-os/9",
+            "{\"bomFormat\": \"SPDX\"}"
+        )
+        .await,
+        (400, json!("malformed request\n"))
+    );
+    assert_eq!(
+        h.as_tenant("stranger", "PUT", &rooted, first.clone()).await,
+        (404, json!("not found\n"))
+    );
+    assert_eq!(
+        h.stored(&format!("stranger/fleet-os/2026.11.1/{ROOT}"), "image.json"),
+        None
+    );
+    // An image without a root, at the time of the call.
+    let (status, bare) = h
+        .as_tenant("acme", "PUT", "/v1/sboms/fleet-os/2026.11.6", other)
+        .await;
+    assert_eq!((status, &bare["built_at"]), (200, &json!(START)));
+    let image = h.stored("acme/fleet-os/2026.11.6/-", "image.json").unwrap();
+    let image: Value = serde_json::from_slice(&image).unwrap();
+    assert_eq!(image["built_at"], "2027-01-15T08:00:00Z");
 }

@@ -3,14 +3,16 @@
 
 //! What the SBOM service does in ClickHouse: it reads
 //! shirudo.sbom_images and shirudo.sbom_vulns, which jobs/sbom-scan
-//! loads. It needs no other grant, and it keeps no table of its own:
+//! loads, and inserts the pending row of an image it stored. It needs
+//! no other grant, and it keeps no table of its own: the store and
 //! those two tables are the record.
 //!
 //! Every statement is fixed text, and a value goes in as a query
-//! parameter. Every statement names the tenant of the caller's token,
-//! so a call reads the rows of its tenant alone.
+//! parameter or as a JSONEachRow row. Every statement names the tenant
+//! of the caller's token, so a call reads and changes the rows of its
+//! tenant alone.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::names::{self, FindingPlace, Key};
 use super::proto::{Finding, Image, State};
@@ -45,6 +47,15 @@ pub const LIST_FINDINGS: &str = "SELECT vuln_id, package, installed, fixed, seve
      AND (vuln_id, package) > ({vuln:String}, {package:String}) \
      ORDER BY vuln_id, package LIMIT {limit:UInt32} WITH TIES FORMAT JSONEachRow";
 
+/// The row of an image the service stored. Its scanned_at of 0 is
+/// older than any scan's, and the table replaces by scanned_at.
+pub const PUT_PENDING: &str = "INSERT INTO shirudo.sbom_images \
+     (tenant, image_id, image_version, image_root, sbom_format, sbom_sha256, state, built_at, \
+     db_version, scanned_at) FORMAT JSONEachRow";
+
+/// The format jobs/sbom-put stores, DEFAULT_FORMAT of jobs/sbom-rows.py.
+pub const SBOM_FORMAT: &str = "cyclonedx-json";
+
 #[derive(Deserialize)]
 struct ImageRow {
     image_id: String,
@@ -55,6 +66,20 @@ struct ImageRow {
     state: State,
     built_at: u64,
     db_version: String,
+    scanned_at: u64,
+}
+
+#[derive(Serialize)]
+struct PendingRow<'a> {
+    tenant: &'a str,
+    image_id: &'a str,
+    image_version: &'a str,
+    image_root: &'a str,
+    sbom_format: &'a str,
+    sbom_sha256: &'a str,
+    state: State,
+    built_at: u64,
+    db_version: &'a str,
     scanned_at: u64,
 }
 
@@ -184,6 +209,25 @@ impl Store {
         items.sort();
         Ok(Page { items, more })
     }
+
+    /// Writes the pending row of an image the service stored, for a
+    /// tenant that has no row of it. A scan that loads its own row in
+    /// between loses nothing: the pending row is the older one.
+    pub async fn put_pending(&self, tenant: &str, image: &Image) -> Result<(), ChError> {
+        let row = PendingRow {
+            tenant,
+            image_id: &image.key.image_id,
+            image_version: &image.key.image_version,
+            image_root: &image.key.image_root,
+            sbom_format: &image.sbom_format,
+            sbom_sha256: &image.sbom_sha256,
+            state: image.state,
+            built_at: image.built_at,
+            db_version: &image.db_version,
+            scanned_at: image.scanned_at,
+        };
+        self.clickhouse.insert(PUT_PENDING, &row).await
+    }
 }
 
 #[cfg(test)]
@@ -203,6 +247,7 @@ mod tests {
         for statement in [GET_IMAGE, LIST_IMAGES] {
             assert!(statement.contains("sbom_images FINAL"), "{statement}");
         }
+        assert!(PUT_PENDING.contains("tenant, image_id"));
     }
 
     fn row(change: impl Fn(&mut serde_json::Value)) -> Result<Image, ChError> {
