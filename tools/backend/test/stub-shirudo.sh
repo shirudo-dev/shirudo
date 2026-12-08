@@ -5,8 +5,8 @@
 # test/stub-shirudo.sh -- stand in for `shirudo bpm tree show` in the
 # tests of jobs/tree-ingest, for `shirudo attest challenge` and
 # `shirudo attest verify` in the tests of the enrollment service, and
-# for `shirudo bpm tree create`, `append`, `merge` and `show` in those
-# of the upatch service.
+# for `shirudo bpm tree create`, `append`, `merge` and `show` and for
+# `shirudo genkey` in those of the upatch service.
 #
 # For bpm tree show it fetches and verifies nothing: it names its
 # arguments on standard error, prints the file STUB_SHOW_OUTPUT names
@@ -46,6 +46,12 @@
 # shirudo's words where the service's log is tested for them, and exits
 # with status 1; a command line that is not one of the three forms
 # exits with status 2.
+#
+# With STUB_REGISTRY set, `genkey --keys-dir=<dir>` writes a
+# certificate that names the directory and a key file into <dir>, and
+# refuses a directory that holds either, as shirudo does without
+# --force. STUB_TREE_FAIL=genkey has it write nothing and exit with
+# status 1.
 #
 #   STUB_TREE_LOG    a file that gets one line per run: the subcommand
 #                    and its arguments.
@@ -430,6 +436,23 @@ tree_run()
 	esac
 }
 
+genkey_run()
+{
+	[ -z "${STUB_TREE_LOG:-}" ] || echo "genkey $*" >>"$STUB_TREE_LOG"
+	[ "${STUB_TREE_FAIL:-}" != genkey ] ||
+		tree_refuse "stub-shirudo: told to fail"
+	case "${1:-}" in
+	--keys-dir=?*) keys=${1#*=} ;;
+	*) exit 2 ;;
+	esac
+	[ $# -eq 1 ] || exit 2
+	if [ -e "$keys/cert.der" ] || [ -e "$keys/signing_key.pem" ]; then
+		tree_refuse "genkey: $keys holds a key: give --force to replace it"
+	fi
+	echo "the certificate of ${keys##*/}" >"$keys/cert.der"
+	echo "a key" >"$keys/signing_key.pem"
+}
+
 case "${1:-} ${2:-}" in
 'bpm tree')
 	if [ -n "${STUB_REGISTRY:-}" ]; then
@@ -438,6 +461,12 @@ case "${1:-} ${2:-}" in
 		exit 0
 	fi ;;
 esac
+
+if [ "${1:-}" = genkey ] && [ -n "${STUB_REGISTRY:-}" ]; then
+	shift
+	genkey_run "$@"
+	exit 0
+fi
 
 case "${1:-} ${2:-}" in
 'attest challenge')

@@ -151,6 +151,40 @@ config image, so the key has to be one of them
 Two tenants whose policy entries name the same keys directory trust
 each other: a tree of one verifies on the targets of the other.
 
+Serve tenants the policy does not name
+--------------------------------------
+
+Where the tree service makes a tenant at an account's first login
+(:doc:`tree-server`), nobody writes that tenant into this policy. With
+``provision``, the service gives each tenant the policy does not name a
+namespace and a key of its own:
+
+.. code-block:: json
+
+   {"provision": {"keys_root": "/var/lib/upatch/keys",
+                  "namespace_root": "tenants"}}
+
+The tenant ``github-583231`` then has the namespace
+``tenants/github-583231`` and the keys directory
+``/var/lib/upatch/keys/github-583231``. At the tenant's first call the
+service makes that directory, with mode 0700, and runs ``shirudo
+genkey`` into it, once. The service's user must be able to create
+directories under ``keys_root``.
+
+The key never leaves the service. The tenant reads its certificate with
+``GET /v1/certificate`` and makes it a BPF signer of its config image
+(:doc:`/operate/maintain/keys`): the tenant's targets then load what
+that key signed. A tenant that uses this has no signing key of its own
+for its trees, and whoever reads ``keys_root`` signs for every such
+tenant (:doc:`/security/threat-model`, R30).
+
+The service makes a key for every tenant a token it accepts names, so
+with ``provision`` the tenants it serves are those your issuer names,
+or, with ``tokens.tenant_from`` ``members``, those of
+``shirudo.tenant_members``. Registry access is yours to arrange: the
+tenant needs push on ``<namespace_root>/<tenant>`` for its packages,
+and the service on ``<namespace_root>/<tenant>/trees/``.
+
 Write the policy
 ----------------
 
@@ -203,7 +237,8 @@ given twice.
    * - ``tenants``
      - The tenants the service serves, 1 to 1024, each under the name
        its tokens carry in ``tenant``. A call under a token of any
-       other tenant gets status 404.
+       other tenant gets status 404, unless ``provision`` is given.
+       With ``provision`` it may be left out.
    * - ``tenants.<name>.namespace``
      - The path under the registry that holds the tenant's packages,
        and its trees under ``trees/``: one or more components of
@@ -214,6 +249,17 @@ given twice.
    * - ``tenants.<name>.keys_dir``
      - Absolute path of the keys directory the tenant's trees are
        signed with.
+   * - ``provision.keys_root``
+     - Absolute path of the directory under which a tenant that
+       ``tenants`` does not name has its keys directory,
+       ``<keys_root>/<tenant>``. The service makes it and the key in
+       it. Without ``provision`` such a tenant is not served.
+   * - ``provision.namespace_root``
+     - The path under the registry under which such a tenant has its
+       namespace, ``<namespace_root>/<tenant>``. It is a namespace as
+       ``tenants.<name>.namespace`` is, short enough for a tenant's
+       name of 63 bytes and a tree's endpoint, and is neither a named
+       tenant's namespace nor under or above one.
 
 Tokens and the certificate are those of the tree service: an issuer of
 yours signs a JWT that names the operator in ``sub`` and the tenant in
@@ -304,7 +350,8 @@ Least privilege
 - Registry: pull on the tenants' namespaces, and push on
   ``<namespace>/trees/`` of each tenant alone.
 - Files: the service's user reads each tenant's keys directory, and
-  nothing else does.
+  nothing else does. With ``provision``, it also creates directories
+  under ``keys_root``, which nothing else reads either.
 - Network: only operators reach ``--listen``. The service connects to
   ClickHouse, and ``shirudo`` to the registry.
 
@@ -594,9 +641,24 @@ ClickHouse. It never logs a token.
      - Read ``why`` and ``peer``, as for the tree service
        (:doc:`tree-server`, "Read its log").
    * - ``refused: the policy does not name the tenant``
-     - A token of your issuer names a tenant that ``tenants`` lacks.
+     - A token of your issuer names a tenant that ``tenants`` lacks,
+       and the policy has no ``provision``, or the tenant's name has
+       ``..`` in it, which no repository path has.
        Add the tenant to the policy, or stop issuing its tokens for
        this audience.
+   * - ``changed`` with the ``action`` ``key.make``
+     - The service made the signing key of a tenant under
+       ``provision.keys_root``, at that tenant's first call.
+   * - ``cannot make the tenant's key``
+     - Read ``why``: the service's user cannot create the directory
+       under ``provision.keys_root``, ``shirudo genkey`` failed with
+       what it said, or the directory holds one of ``cert.der`` and
+       ``signing_key.pem`` without the other. The service replaces
+       neither: remove what is left once you know no target trusts it.
+       The tenant's calls get status 503 until then.
+   * - ``cannot read the certificate``, ``the certificate is not one``
+     - ``cert.der`` in the tenant's keys directory cannot be read, is
+       empty or is larger than 16 KiB.
    * - ``refused: the reference is outside the tenant's namespace``
      - The record names another registry than ``registry``, or a
        package that is not under ``tenants.<name>.namespace``.

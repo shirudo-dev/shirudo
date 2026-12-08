@@ -353,6 +353,9 @@ pub struct UpatchOptions {
     /// The upatches and the publications an answer to a list holds.
     pub lists: (usize, usize),
     pub timeouts: server::Timeouts,
+    /// Whether a tenant the policy does not name gets a key under
+    /// `made/` and the namespace `tenants/<tenant>`.
+    pub provision: bool,
 }
 
 impl Default for UpatchOptions {
@@ -362,6 +365,7 @@ impl Default for UpatchOptions {
             command_timeout: Duration::from_secs(20),
             lists: (64, 256),
             timeouts: server::Timeouts::default(),
+            provision: false,
         }
     }
 }
@@ -460,7 +464,7 @@ impl UpatchHarness {
             std::fs::write(keys.join("signing_key.pem"), "a key\n").unwrap();
             keys
         };
-        let policy = json!({
+        let mut policy = json!({
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
                        "list_upatches": options.lists.0,
                        "list_publications": options.lists.1},
@@ -471,6 +475,10 @@ impl UpatchHarness {
                         "globex": {"namespace": "customers/globex",
                                    "keys_dir": keys_dir("globex")}},
         });
+        if options.provision {
+            policy["provision"] = json!({"keys_root": dir.path().join("made"),
+                                         "namespace_root": "tenants"});
+        }
         let policy = Policy::parse(policy.to_string().as_bytes()).unwrap();
         let shirudo = Shirudo::new(Setup {
             program: dir.path().join("shirudo"),
