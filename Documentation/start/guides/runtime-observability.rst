@@ -34,20 +34,27 @@ Before you begin
   or ``cannot read the version_id of the bundle's shirudo``. The limit
   belongs to the shell: set it in each terminal you run the commands of
   this guide in.
+- ``cargo``, with which ``make stack-up`` builds the backend's
+  services: ``.github/scripts/install-rust.sh`` installs it
 - The local stack and the test VM, started from the root of your
-  checkout, the settings of the stack in your operator shell and the
-  target enrolled in the backend:
+  checkout, the settings of the stack in your operator shell, the
+  target enrolled in the backend and a session with the backend's
+  services:
 
   .. code-block:: console
 
      operator$ make stack-up && make vm VM_NAME=quickstart
      operator$ . build/test-vm/stack/env
      operator$ make vm-enroll VM_NAME=quickstart
+     operator$ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
 
   The :doc:`set up the backend <backend>` guide explains the lines above, including the local Docker registry
   at ``127.0.0.1:15444``. The :doc:`publish and install a package <publish-package>` guide
   describes pushing packages to a standalone registry. To load the stack
   settings in any new operator shell, run ``. build/test-vm/stack/env`` again.
+  The last line logs you in as an operator of the tenant ``acme``, the
+  one the target enrolled into, and ``shirudo backend`` keeps the
+  session for the commands below.
 
 - ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
@@ -65,13 +72,13 @@ Publish and deliver kernel-obs
    .. code-block:: console
 
       operator$ mkdir -p build/tutorial
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/observability.json --new-index oci://127.0.0.1:15444/observability upatches/kernel-obs
-      wrote /tmp/shirudo-bpm-build.H0hmLw/0.upatch (insns=40024 sig=4853 data=842568 sections=3 maps=19 progs=35 decoders=9 name=kernel-obs)
-      wrote /tmp/shirudo-bpm-build.H0hmLw/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=kernel-obs UNLOAD)
-      wrote /tmp/shirudo-bpm-build.H0hmLw/1.upatch (insns=1184 sig=4853 data=3208 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter)
-      wrote /tmp/shirudo-bpm-build.H0hmLw/1.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter UNLOAD)
-      put-shields: pushed oci://127.0.0.1:15444/observability/kernel-obs:1.0.0 sha256:88f955c13ee9c768141f8035c7ebefc7676931ce0dd81fb06bba1d40941a35fb
-      shirudo bpm tree append oci://127.0.0.1:15444/observability/kernel-obs:1.0.0 --package-digest sha256:88f955c13ee9c768141f8035c7ebefc7676931ce0dd81fb06bba1d40941a35fb oci://<registry>/<tree> --tree-id <tree-id>
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/observability.json --new-index oci://127.0.0.1:15444/acme/observability upatches/kernel-obs
+      wrote /tmp/shirudo-bpm-build.0XV3at/0.upatch (insns=40024 sig=4853 data=842568 sections=3 maps=19 progs=35 decoders=9 name=kernel-obs)
+      wrote /tmp/shirudo-bpm-build.0XV3at/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=kernel-obs UNLOAD)
+      wrote /tmp/shirudo-bpm-build.0XV3at/1.upatch (insns=1184 sig=4853 data=3208 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter)
+      wrote /tmp/shirudo-bpm-build.0XV3at/1.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter UNLOAD)
+      put-shields: pushed oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b
+      shirudo bpm tree append oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 --package-digest sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b oci://<registry>/<tree> --tree-id <tree-id>
 
    :src:`tools/put-shields` runs ``shirudo bpm build`` and ``shirudo bpm
    push`` for the package of :src:`upatches/kernel-obs/`, which sign its
@@ -80,33 +87,48 @@ Publish and deliver kernel-obs
    is a signed Lua script that turns the bytes of one table into the
    records the target exports, so the meaning of a table ships with the
    upatch that fills it. The last line is the command that appends the
-   package to a tree, by its reference and the digest of its manifest.
+   package to a tree by hand, by its reference and the digest of its
+   manifest; this guide has the upatch service append instead.
    Your digest differs.
 
-2. Keep the digest and tell the backend that the package is available:
+2. Keep the digest and put the upatch into the catalog of the upatch
+   service:
 
    .. code-block:: console
 
       operator$ OBS_DIGEST=$(jq -r '.shields[0].manifest_digest' build/tutorial/observability.json)
-      operator$ tools/backend/jobs/shields-put build/tutorial/observability.json
-      shields-put: oci://127.0.0.1:15444/observability/kernel-obs:1.0.0 kernel-obs (no advisory)
-      shields-put: loaded shields: 1
+      operator$ shirudo backend upatch put kernel-obs --reference oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 --manifest-digest "$OBS_DIGEST"
+      {"schema":"shirudo.upatch.record/1","id":"kernel-obs","package":"kernel-obs","version":"1.0.0","reference":"oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0","manifest_digest":"sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b","fixes":[],"selector":{},"description":""}
 
    The catalog ``put-shields`` wrote holds the ``sha256:`` value its
    command printed after ``--package-digest``.
 
-3. Append the package to the tree:
+   The upatch service stores this version of the upatch for your
+   tenant, with where its package is
+   (:doc:`/operate/backend/upatch-server`), and xtop lists it in its
+   shields view. The namespace you pushed to is under ``acme``, the
+   path of the registry the service gives the tenant.
+
+3. Create the tree the target follows and add the upatch to it:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/observability/kernel-obs:1.0.0 --package-digest "$OBS_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:50a07b7010b81cee2cadc0ad6fbc4becb78ebd2c4393fe8890b3cd90c1fa3b90
+      operator$ shirudo backend publication put local-tree
+      {"schema":"shirudo.upatch.publication/1","tree_id":"local-tree","endpoint":"oci://127.0.0.1:15444/acme/trees/local-tree","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:469df258676ea80706db10c41ecd7064c443e725aca41607c0309fd8b35509e5","upatches":[]}
+      operator$ shirudo backend publication add local-tree kernel-obs
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"kernel-obs","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:6c45b4692e7e483f4d01fe771455765ad5f66f04349ed2bd9f60167075a3a917"}
 
-   The tree is a signed list of operations. A tree takes the upatches of
-   a package that have an ``[upatches.tree]`` table in the ``Beefile``:
-   here ``kernel-obs``, without a selector, so that every target that
-   follows the tree loads it. ``userns-unshare-counter``, the second
-   upatch of the package, has no such table and stays out.
+   The first call has the service run ``shirudo bpm tree create`` with
+   the key in ``KEYS``, which the stack gave it for the tenant: it
+   publishes the first generation of the tree, without operations,
+   where the test VM's signed config looks for it, and changes nothing
+   where the tree is there already, after another guide. The second
+   has it run ``shirudo bpm tree append`` for the version the catalog
+   holds. The tree is a signed list of operations. A tree takes the
+   upatches of a package that have an ``[upatches.tree]`` table in the
+   ``Beefile``: here ``kernel-obs``, without a selector, so that every
+   target that follows the tree loads it. ``userns-unshare-counter``,
+   the second upatch of the package, has no such table and stays out.
 
 4. Wait for the target's next sync, at most 10 seconds on the test VM,
    and list its upatches and their maps:
@@ -140,14 +162,14 @@ Publish and deliver kernel-obs
    .. code-block:: console
 
       operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree of tenant acme generation 1 (operations: 1, fixes: 0)
+      tree-ingest: loaded local-tree of tenant acme generation 2 (operations: 1, fixes: 0)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 10 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +8, build 59400f7e
-      4 chain: pass, root a2e481e0
-      5 head: pass, seq 1 of 1, generation 1
+      2 fresh: pass, last record 5 s ago
+      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +8, build 99f19dcb
+      4 chain: pass, root c8cdc252
+      5 head: pass, seq 1 of 1, generation 2
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
@@ -267,12 +289,12 @@ Cause events and read their records
 Stop observing
 --------------
 
-1. Append a delete for the package:
+1. Remove the upatch from the tree:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/observability/kernel-obs:1.0.0 --package-digest "$OBS_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:db6416ab39111b60d222c51ccd4416bfde1ed0908edfc7516e25f7a01ee32cce
+      operator$ shirudo backend publication remove local-tree kernel-obs
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"kernel-obs","version":"1.0.0","op":"delete","seq":2,"generation":3,"manifest_digest":"sha256:a597a7fa30972979a0a042a80bfd0faa636c9ec1cf75f9abf15b9eda9a7dee97"}
 
 2. After the next sync, check that the upatch and its maps are gone:
 
