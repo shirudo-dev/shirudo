@@ -7,9 +7,9 @@
 use core::ffi::c_int;
 
 use super::{
-    ALG_NULL, ALG_RSA, ALG_RSASSA, ALG_SHA256, ALG_SHA384, CC_NV_EXTEND, DIGEST_LEN, EK_NAME_LEN,
-    NAME_LEN, NV_POLICY_REF, NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, PCR_SELECT_LEN,
-    PCR_SELECTION_LEN, Reader, SHA384_LEN, WRITER_ATTRS, put_sized,
+    ALG_NULL, ALG_RSA, ALG_RSASSA, ALG_SHA256, CC_NV_EXTEND, DIGEST_LEN, NAME_LEN, NV_POLICY_REF,
+    NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, PCR_SELECT_LEN, PCR_SELECTION_LEN, Reader, SHA384_LEN,
+    WRITER_ATTRS, hash_len, put_sized,
 };
 use crate::errno::{EINVAL, EIO};
 use crate::util::crypto_openssl::{
@@ -262,42 +262,26 @@ pub(crate) fn object_name(public: &[u8], name: &mut [u8; NAME_LEN]) -> c_int {
     sha256(public, &mut name[2..])
 }
 
-/// The name of an object whose public area names itself with SHA-384:
-/// nameAlg || SHA-384(public area), its digest zeros where hashing fails;
-/// -EINVAL for a public area named with another algorithm.
-pub(crate) fn object_name_sha384(public: &[u8], name: &mut [u8; EK_NAME_LEN]) -> c_int {
+/// The name of an endorsement key, whose name algorithm is SHA-256 or
+/// SHA-384: NAME_LEN or EK_NAME_LEN bytes, nameAlg || the digest of the
+/// public area; -EINVAL for a public area named with another algorithm.
+pub(crate) fn ek_name(public: &[u8]) -> Result<Vec<u8>, c_int> {
     let mut r = Reader::new(public);
 
     // The type, then the nameAlg.
-    if !matches!((r.u16(), r.u16()), (Ok(_), Ok(ALG_SHA384))) {
-        return -EINVAL;
-    }
-    name[..2].copy_from_slice(&ALG_SHA384.to_be_bytes());
-    match sha384(public) {
-        Ok(digest) => {
-            name[2..].copy_from_slice(&digest);
-            0
-        }
-        Err(err) => {
-            name[2..].fill(0);
-            err
-        }
-    }
-}
-
-/// The name of the public area `public` in its own name algorithm,
-/// SHA-256 or SHA-384: -EINVAL for another.
-pub(crate) fn key_name(public: &[u8]) -> Result<Vec<u8>, c_int> {
-    let (ret, name) = if public.get(2..4) == Some(&ALG_SHA384.to_be_bytes()[..]) {
-        let mut name = [0u8; EK_NAME_LEN];
-        (object_name_sha384(public, &mut name), name.to_vec())
-    } else {
-        let mut name = [0u8; NAME_LEN];
-        (object_name(public, &mut name), name.to_vec())
+    let (Ok(_), Ok(alg)) = (r.u16(), r.u16()) else {
+        return Err(-EINVAL);
     };
-
-    if ret != 0 {
-        return Err(ret);
+    let len = hash_len(alg).ok_or(-EINVAL)?;
+    let mut name = vec![0u8; 2 + len];
+    name[..2].copy_from_slice(&alg.to_be_bytes());
+    if alg == ALG_SHA256 {
+        match sha256(public, &mut name[2..]) {
+            0 => {}
+            err => return Err(err),
+        }
+    } else {
+        name[2..].copy_from_slice(&sha384(public)?);
     }
     Ok(name)
 }

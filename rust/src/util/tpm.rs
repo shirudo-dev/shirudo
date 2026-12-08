@@ -23,7 +23,7 @@ use crate::util::config::{self, Scrubbed};
 use crate::util::identity;
 use crate::util::image_config;
 use crate::util::tpm_wire::{
-    EK_POLICY, EK_POLICY_SHA384, P384_BYTES, TpmPublic, ecc_point_len, key_name, nv_extend_cphash,
+    EK_POLICY, EK_POLICY_SHA384, P384_BYTES, TpmPublic, ecc_point_len, ek_name, nv_extend_cphash,
     object_name, policy_nv_written, policy_or, public_marshal, register_policy_final,
     writer_auth_hash, writer_public,
 };
@@ -2004,7 +2004,7 @@ impl Tpm {
         let area = public_from_tss(&out_pub.get().ok_or(-EPROTO)?.publicArea)?;
 
         drop(out_pub);
-        let computed = key_name(&area)?;
+        let computed = ek_name(&area)?;
 
         if self.object_name(handle.handle).as_ref() != Some(&computed) {
             crate::log::err(

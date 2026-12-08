@@ -18,7 +18,7 @@ mod proofs;
 pub(crate) use kdf::{credential_protect, kdfe};
 pub(crate) use parse::{attest_parse, ecc_public_parse, public_marshal, public_parse};
 pub(crate) use policy::{
-    EK_POLICY, EK_POLICY_SHA384, RegisterPolicy, key_name, nv_extend_cphash, nv_name, object_name,
+    EK_POLICY, EK_POLICY_SHA384, RegisterPolicy, ek_name, nv_extend_cphash, nv_name, object_name,
     policy_nv_written, policy_or, register_policy, register_policy_final, writer_auth_hash,
     writer_public,
 };
@@ -74,9 +74,10 @@ const CC_NV_EXTEND: u32 = 0x0000_0136;
 /// `TPM_RH_ENDORSEMENT`: the endorsement hierarchy.
 pub(crate) const RH_ENDORSEMENT: u32 = 0x4000_000B;
 
-/// `struct tpm_public`: a TPMT_PUBLIC of the shapes shirudo makes or
-/// checks, a P-384 or RSA-2048 key. Its policy is absent or a digest of
-/// the name algorithm, at the front of `policy`.
+/// `struct tpm_public`: a TPMT_PUBLIC of a key evidence carries, the
+/// P-384 endorsement key, the attestation key or the RSA-2048
+/// endorsement key. Its policy is absent or a digest of the name
+/// algorithm, at the front of `policy`.
 #[derive(Clone, Copy)]
 pub struct TpmPublic {
     pub(crate) ty: u16,

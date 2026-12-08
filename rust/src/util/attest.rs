@@ -41,12 +41,12 @@ use crate::util::tpm::{
     REGISTER_ATTRS, SIGNATURE_MAX, Tpm,
 };
 use crate::util::tpm_wire::{
-    ALG_AES, ALG_ECC, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, CREDENTIAL_LEN, ECC_NIST_P384,
-    EK_NAME_LEN, EK_POLICY, EK_POLICY_SHA384, ID_OBJECT_LEN, ID_OBJECT_SHA384_LEN, NAME_LEN,
-    NV_RSA_BYTES, P384_BYTES, RegisterPolicy, SHA384_LEN, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmAttest,
-    TpmEccPublic, TpmPublic, attest_parse, attest_signer, attest_verify as signature_verify,
-    credential_protect, ecc_public_parse, kdfe, key_name, nv_name, object_name, public_parse,
-    register_policy,
+    self, ALG_AES, ALG_ECC, ALG_NULL, ALG_RSA, ALG_SHA256, ALG_SHA384, CREDENTIAL_LEN,
+    ECC_NIST_P384, EK_NAME_LEN, EK_POLICY, EK_POLICY_SHA384, ID_OBJECT_LEN, ID_OBJECT_SHA384_LEN,
+    NAME_LEN, NV_RSA_BYTES, P384_BYTES, RegisterPolicy, SHA384_LEN, ST_ATTEST_NV, ST_ATTEST_QUOTE,
+    TpmAttest, TpmEccPublic, TpmPublic, attest_parse, attest_signer,
+    attest_verify as signature_verify, credential_protect, ecc_public_parse, kdfe, nv_name,
+    object_name, public_parse, register_policy,
 };
 use crate::util::upatch::{self, NAME_MAX as UPATCH_NAME_MAX};
 
@@ -1514,7 +1514,7 @@ fn check_ek(
         ek_name = hex_text(&p.ek_name_hex, &mut name_room)?;
         let rsa = cstr(&p.ek_type) == b"rsa";
         let parsed = public_parse(ek_public, &mut ek_pub) == 0;
-        let named = parsed && key_name(ek_public).is_ok_and(|n| ek_name_is(&n, ek_name));
+        let named = parsed && tpm_wire::ek_name(ek_public).is_ok_and(|n| ek_name_is(&n, ek_name));
         rep.check(named, b"endorsement key: name matches its public area");
         rep.check(
             parsed && ek_template_matches(&ek_pub, rsa),
@@ -2381,7 +2381,7 @@ pub(crate) fn challenge_make(
 
     // The key must be an endorsement key, not any decryption key.
     rep.check(
-        key_name(&keys.ek_public).is_ok_and(|n| ek_name_is(&n, &keys.ek_name)),
+        tpm_wire::ek_name(&keys.ek_public).is_ok_and(|n| ek_name_is(&n, &keys.ek_name)),
         b"endorsement key: name matches its public area",
     );
     rep.check(

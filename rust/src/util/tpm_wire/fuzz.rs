@@ -1,39 +1,69 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! fuzz-tpm-wire: TPM structures parsed: a public area, which marshals
-//! back to its bytes and has a SHA-256 or a SHA-384 name exactly when
-//! its name algorithm is that hash, an ECC public key, which takes a
-//! subset of it, an ECDSA signature of the one fixed size, and an
-//! attestation, whose parts stay within the input.
+//! fuzz-tpm-wire: TPM structures parsed: a public area, which is one
+//! of the keys of evidence, has a name and marshals back to its bytes,
+//! an ECC public key, which takes a subset of it, an ECDSA signature of
+//! the one fixed size, and an attestation, whose parts stay within the
+//! input.
 
 use super::parse::{ecc_public_parse, ecdsa_signature_parse};
-use super::policy::object_name_sha384;
 use super::{
-    ALG_ECC, ALG_SHA256, ALG_SHA384, ECDSA_SIGNATURE_LEN, EK_NAME_LEN, NAME_LEN, P384_BYTES,
-    ST_ATTEST_NV, TpmAttest, TpmEccPublic, TpmPublic, attest_parse, object_name, public_marshal,
-    public_parse,
+    ALG_AES, ALG_ECC, ALG_ECDSA, ALG_NULL, ALG_SHA256, ALG_SHA384, ECDSA_SIGNATURE_LEN,
+    EK_NAME_LEN, NAME_LEN, P384_BYTES, ST_ATTEST_NV, TpmAttest, TpmEccPublic, TpmPublic,
+    attest_parse, ek_name, object_name, public_marshal, public_parse,
 };
 use crate::fuzzing::fuzz_target;
 
-fuzz_target!(shirudo_fuzz_tpm_wire, shirudo_fuzz_tpm_wire_init, |data| {
-    let mut public = TpmPublic::zeroed();
+/// Whether `data` has the name of an endorsement key, which it has
+/// exactly when its name algorithm is SHA-256 or SHA-384: of that hash's
+/// size, and with SHA-256 the name object_name() gives.
+fn has_ek_name(data: &[u8]) -> bool {
     let mut name = [0u8; NAME_LEN];
-    let mut name384 = [0u8; EK_NAME_LEN];
     let alg = match data {
         [_, _, hi, lo, ..] => u16::from_be_bytes([*hi, *lo]),
         _ => 0,
     };
-    let parsed = public_parse(data, &mut public) == 0;
-    let named = object_name(data, &mut name) == 0;
-    let named384 = object_name_sha384(data, &mut name384) == 0;
-    if named != (alg == ALG_SHA256) || named384 != (alg == ALG_SHA384) {
+    let (sha256, sha384) = (alg == ALG_SHA256, alg == ALG_SHA384);
+
+    if (object_name(data, &mut name) == 0) != sha256 {
         std::process::abort();
     }
+    let ek = ek_name(data);
+    if ek.is_ok() != (sha256 || sha384) {
+        std::process::abort();
+    }
+    match ek {
+        Ok(ek) if sha256 && ek != name => std::process::abort(),
+        Ok(ek) if sha384 && ek.len() != EK_NAME_LEN => std::process::abort(),
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+/// The three keys of evidence, and none between them.
+fn key_of_evidence(public: &TpmPublic) -> bool {
+    if public.name_alg == ALG_SHA384 {
+        return public.ty == ALG_ECC
+            && public.sym_alg == ALG_AES
+            && public.sym_bits == 256
+            && public.scheme == ALG_NULL;
+    }
+    if public.ty == ALG_ECC {
+        return public.sym_alg == ALG_NULL && public.scheme == ALG_ECDSA;
+    }
+    public.sym_alg == ALG_AES && public.sym_bits == 128 && public.scheme == ALG_NULL
+}
+
+fuzz_target!(shirudo_fuzz_tpm_wire, shirudo_fuzz_tpm_wire_init, |data| {
+    let mut public = TpmPublic::zeroed();
+    let parsed = public_parse(data, &mut public) == 0;
+    let named = has_ek_name(data);
     if parsed {
         let mut again = [0u8; 1024];
         let mut len = 0;
-        if !(named || named384)
+        if !named
+            || !key_of_evidence(&public)
             || public_marshal(&public, &mut again, &mut len) != 0
             || again.get(..len) != Some(data)
         {

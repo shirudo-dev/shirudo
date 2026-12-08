@@ -12,7 +12,7 @@ use crate::util::tpm_wire::{
     ALG_SHA256, ALG_SHA384, CREDENTIAL_LEN, DIGEST_LEN, EK_POLICY, EK_POLICY_SHA384,
     ID_OBJECT_SHA384_LEN, NAME_LEN, NV_RSA_BYTES, NV_RSA_PUBLIC_AREA_LEN, P384_BYTES,
     RegisterPolicy, SHA384_LEN, ST_ATTEST_QUOTE, TpmAttest, TpmEccPublic, TpmPublic, attest_parse,
-    credential_protect, ecc_public_parse, ecdsa_signature_parse, hash_len, kdfa, kdfe,
+    credential_protect, ecc_public_parse, ecdsa_signature_parse, ek_name, hash_len, kdfa, kdfe,
     nv_extend_cphash, nv_name, object_name, policy_command_code, policy_nv_written, policy_or,
     policy_pcr, policy_signed, public_marshal, public_parse, register_policy,
     register_policy_final, writer_auth_hash, writer_public,
@@ -263,6 +263,12 @@ fn run_case(args: &[&CStr]) -> Result<(), Fail> {
             if object_name(&buf, &mut name) != 0 {
                 return Err(Fail::Compute);
             }
+            puthex(&name);
+            Ok(())
+        }
+        (b"ek-name", 3) => {
+            let buf = bytes(a(2), 2048).map_err(|_| Fail::Compute)?;
+            let name = ek_name(&buf).map_err(|_| Fail::Compute)?;
             puthex(&name);
             Ok(())
         }

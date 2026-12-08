@@ -19,10 +19,12 @@ use super::{
 };
 use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 
-/// A TPMT_PUBLIC of a P-384 or RSA-2048 key named with SHA-256 or
-/// SHA-384, its policy absent or a digest of the name algorithm, its
-/// symmetric protector absent, AES-128-CFB or AES-256-CFB, its scheme
-/// absent or ECDSA with SHA-384.
+/// A TPMT_PUBLIC of a key evidence carries, its policy absent or a
+/// digest of the name algorithm: a SHA-384-named P-384 key that protects
+/// with AES-256-CFB and has no scheme, which only an endorsement key is;
+/// a SHA-256-named P-384 key without a protector that signs with ECDSA
+/// and SHA-384, which only an attestation key is; or a SHA-256-named
+/// RSA-2048 key that protects with AES-128-CFB and has no scheme.
 pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
     errno(public_fields(&mut Reader::new(buf), out))
 }
@@ -30,10 +32,10 @@ pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
 fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
     out.ty = r.u16()?;
     out.name_alg = r.u16()?;
-    out.attrs = r.u32()?;
-    let policy = r.sized(out.policy.len())?;
-    out.policy_len = policy.len();
     let digest_len = hash_len(out.name_alg).ok_or(-EINVAL)?;
+    out.attrs = r.u32()?;
+    let policy = r.sized(digest_len)?;
+    out.policy_len = policy.len();
     if !policy.is_empty() && policy.len() != digest_len {
         return Err(-EINVAL);
     }
@@ -74,24 +76,41 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
     if r.left() != 0 {
         return Err(-EINVAL);
     }
-    let sym_ok = out.sym_alg == ALG_NULL
-        || (out.sym_alg == ALG_AES && out.sym_mode == ALG_CFB && matches!(out.sym_bits, 128 | 256));
-    let scheme_ok =
-        out.scheme == ALG_NULL || (out.scheme == ALG_ECDSA && out.scheme_hash == ALG_SHA384);
-    let key_ok = out.ty == ALG_ECC
-        || (out.rsa_bits == 2048
-            && out.n_len == 256
-            && (out.rsa_exponent == 0 || out.rsa_exponent == 65537));
-    if !(sym_ok && scheme_ok && key_ok) {
+    if !shape_valid(out) {
         return Err(-EPROTONOSUPPORT);
     }
     Ok(())
 }
 
+fn protects_with(public: &TpmPublic, bits: u16) -> bool {
+    public.sym_alg == ALG_AES && public.sym_bits == bits && public.sym_mode == ALG_CFB
+}
+
+/// The keys of evidence: the endorsement key on P-384, which alone has a
+/// SHA-384 name, the attestation key, which signs and protects nothing,
+/// and the endorsement key on RSA-2048. The parser has held an ECC key
+/// to P-384.
+fn shape_valid(public: &TpmPublic) -> bool {
+    if public.name_alg == ALG_SHA384 {
+        return public.ty == ALG_ECC && protects_with(public, 256) && public.scheme == ALG_NULL;
+    }
+    if public.ty == ALG_ECC {
+        return public.sym_alg == ALG_NULL
+            && public.scheme == ALG_ECDSA
+            && public.scheme_hash == ALG_SHA384;
+    }
+    protects_with(public, 128)
+        && public.scheme == ALG_NULL
+        && public.rsa_bits == 2048
+        && public.n_len == 256
+        && (public.rsa_exponent == 0 || public.rsa_exponent == 65537)
+}
+
 /// `public` as a TPMT_PUBLIC into `out`, and how many bytes it took.
 pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize) -> c_int {
-    if public.policy_len > public.policy.len() {
-        return -EINVAL;
+    match hash_len(public.name_alg) {
+        Some(n) if public.policy_len == 0 || public.policy_len == n => {}
+        _ => return -EINVAL,
     }
     let mut need = 2 + 2 + 4 + 2 + public.policy_len + 2 + 2;
     if public.sym_alg != ALG_NULL {
@@ -160,12 +179,8 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     if ret != 0 {
         return ret;
     }
-    if public.ty != ALG_ECC
-        || public.curve != ECC_NIST_P384
-        || public.name_alg != ALG_SHA256
-        || public.sym_alg != ALG_NULL
-        || public.scheme != ALG_ECDSA
-    {
+    // The one key on a curve that has a SHA-256 name.
+    if public.ty != ALG_ECC || public.name_alg != ALG_SHA256 {
         return -EPROTONOSUPPORT;
     }
     out.attrs = public.attrs;
