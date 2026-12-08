@@ -73,7 +73,7 @@ Start the services and the target
       Token digest:          31658fa3a61391b5a3aa5aab2df64736783f2155d7c5df4590f595f11cf73d17
       Config image: the enrollment service at https://10.0.2.2:14446 and the tree service at https://10.0.2.2:14447, with a tenant token of acme
       ...
-      Enrollment service: https://127.0.0.1:14446, VMs it knows: 1
+      Enrollment service: https://127.0.0.1:14446, VMs acme claims: 1
       ...
       [test-vm] booting bzImage with 4 CPUs and 4G memory
       [test-vm] VM ready: name=quickstart state=.../build/test-vm/vms/quickstart qemu_pid=... swtpm_pid=...
@@ -193,8 +193,19 @@ The backend trusts a keepalive only when the attestation key that
 signed its quote is enrolled.
 
 The target enrolled itself while it booted. This is possible because
-``make vm`` gave the stack's enrollment service the name of the VM's
-endorsement key, and the target's config names the enrollment service.
+``make vm`` claimed the VM for ``acme``, by the name of the endorsement
+key of its TPM, and the target's config names the enrollment service
+and carries a tenant token of ``acme``. The enrollment service enrolls
+a machine into the tenant of its token only when that tenant claims
+it. ``make vm`` ran the command an operator runs for a machine of
+their own, ``shirudo backend machine put <ek-name> --node-id
+quickstart``, and the claim is in the tenant's list:
+
+.. code-block:: console
+
+   operator$ shirudo backend machine list
+
+
 At boot the target runs ``shirudo attest enroll`` from
 ``shirudo-enroll.service``. This starts a challenge and response with
 the :doc:`enrollment service </operate/backend/enroll-server>`, which
