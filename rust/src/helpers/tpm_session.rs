@@ -8,7 +8,7 @@
 //! corrupted readback, or a wrong, missing or unreadable session-key
 //! pin, must be refused and leave the TPM as it was.
 //!
-//!   test-tpm-session nv-extend|nv-replay|unsalted-control|pcr-extend|nv-read|pcr-read|clock|policy-digest|identity
+//!   test-tpm-session nv-extend|nv-replay|unsalted-control|pcr-extend|nv-read|pcr-read|clock|policy-digest|identity|evidence|keys
 //!
 //! make links it with --wrap=prctl, which tpm_client answers, and
 //! --wrap=syscall, through which the identity map init would have pinned
@@ -25,15 +25,19 @@ use super::{err, helper_main, out};
 use crate::errno::{EACCES, EBADMSG, EINVAL, EIO, EKEYREJECTED, ENOENT};
 use crate::sys::identity::Identity;
 use crate::sys::tss2::{ESYS_TR_NONE, Esys_Free, RC_SUCCESS, Rc, Tpm2bDigest, Tpm2bName, Zeroed};
+use crate::util::attest::{AttestExpect, Report};
 use crate::util::bpf_info::{Info, MAP_INFO_SIZE};
-use crate::util::chain::{PCR_MASK, memneq_explicit};
-use crate::util::crypto_openssl::{hmac_sha256, sha256};
+use crate::util::chain::{PCR, PCR_MASK, memneq_explicit};
+use crate::util::crypto_openssl::{SHA384_LEN, hmac_sha256, sha256, sha384};
 use crate::util::eventlog::{self, NV_INDEX};
 use crate::util::identity::IDENTITY_PIN;
 use crate::util::image_guards::{GUARD_IDENTITY, GUARD_MAPS};
 use crate::util::json::JsonEmit;
 use crate::util::tpm::{Branches, Key, Tpm};
-use crate::util::tpm_wire::{RegisterPolicy, register_policy};
+use crate::util::tpm_wire::{
+    ALG_SHA384, ECC_NIST_P384, ECDSA_SIGNATURE_LEN, RegisterPolicy, TpmAttest, TpmEccPublic,
+    attest_parse, attest_signer, attest_verify, ecc_public_parse, register_policy,
+};
 
 helper_main!(shirudo_helper_test_tpm_session, run);
 
@@ -575,6 +579,83 @@ fn evidence_cases(event: &[u8; 32]) -> Result<(), ()> {
     Ok(())
 }
 
+/// The attestation key is on P-384 and signs with SHA-384, and the TPM
+/// gives the same key each time. A quote by it is what the verifier
+/// takes: a signature over SHA-384 and the SHA-384 of the PCR it
+/// selects.
+fn attestation_key_case(t: &Tpm) -> Result<(), ()> {
+    let mut nonce = [0u8; 32];
+    nonce[0] = 5;
+    let ak = take!(t.ak_create());
+    let area = &ak.public().area;
+    let mut public = TpmEccPublic::zeroed();
+    check!(ecc_public_parse(area, &mut public) == 0);
+    check!(public.curve == ECC_NIST_P384 && public.hash == ALG_SHA384);
+    let quote = take!(t.quote(&ak, &nonce, 1 << PCR));
+    check!(quote.signature.len() == ECDSA_SIGNATURE_LEN);
+    check!(quote.signature[2..4] == ALG_SHA384.to_be_bytes());
+    check!(attest_verify(&quote.attest, &quote.signature, &public.x, &public.y) == 0);
+    let mut parsed = TpmAttest::zeroed();
+    check!(attest_parse(&quote.attest, &mut parsed) == 0);
+    let name = take!(<&[u8; crate::util::tpm_wire::NAME_LEN]>::try_from(
+        ak.public().name.as_slice()
+    ));
+    check!(attest_signer(&parsed, name) == Ok(true));
+    let value = take!(t.pcr_read(PCR));
+    let digest: [u8; SHA384_LEN] = take!(sha384(&value));
+    check!(parsed.pcr_digest == digest);
+    let again = take!(t.ak_create());
+    check!(again.public().area == *area);
+    Ok(())
+}
+
+/// attest verify passes the key and signature checks of the evidence
+/// attest collects from this TPM, and fails them once a signature is
+/// another's.
+fn evidence_verifies() -> Result<(), ()> {
+    const PASSED: [&[u8]; 4] = [
+        b"  OK    attestation key: restricted, fixed to this TPM\n",
+        b"  OK    quote: ECDSA signature by the attestation key\n",
+        b"  OK    quote: PCR digest matches the listed values\n",
+        b"  OK    register: ECDSA signature by the attestation key\n",
+    ];
+    let mut nonce = [0u8; 16];
+    nonce[0] = 6;
+    let expect = AttestExpect {
+        nonce: nonce.to_vec(),
+        ..Default::default()
+    };
+    let mut doc = take!(crate::util::attest::evidence_config(
+        &nonce,
+        1 << PCR,
+        None,
+        None
+    ));
+    let mut report = Report::new(8192);
+    let _ = crate::util::attest::verify(&doc, &expect, &mut report);
+    for line in PASSED {
+        if !crate::text::contains(report.text(), line) {
+            err(&String::from_utf8_lossy(report.text()));
+            check!(false);
+        }
+    }
+    const KEY: &[u8] = b"\"signature\":\"";
+    let at = doc.windows(KEY.len()).position(|w| w == KEY);
+    let Some(at) = at else {
+        check!(false);
+        return Err(());
+    };
+    let sig = at + KEY.len() + 20;
+    doc[sig] = if doc[sig] == b'0' { b'1' } else { b'0' };
+    let mut report = Report::new(8192);
+    let _ = crate::util::attest::verify(&doc, &expect, &mut report);
+    check!(
+        !crate::text::contains(report.text(), PASSED[1])
+            || !crate::text::contains(report.text(), PASSED[3])
+    );
+    Ok(())
+}
+
 /// The case `how` on the connection `t`, which it may reopen.
 fn case(
     how: &[u8],
@@ -668,6 +749,17 @@ fn case(
             take!(tr.nv_extend_first(NV_INDEX, PCR_MASK, &branches, ev));
             *t = None;
             evidence_cases(ev)?;
+        }
+        b"keys" => {
+            attestation_key_case(tr)?;
+            take!(tr.nv_define(NV_INDEX, &keys.policy, &[]));
+            *register_defined = true;
+            take!(tr.nv_extend_first(NV_INDEX, PCR_MASK, &branches, ev));
+            *t = None;
+            evidence_verifies()?;
+            out(
+                "the attestation key on P-384 signs with SHA-384, and attest verify takes its evidence\n",
+            );
         }
         _ => {
             check!(how == b"identity");

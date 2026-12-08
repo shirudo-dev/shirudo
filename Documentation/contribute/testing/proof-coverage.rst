@@ -995,10 +995,10 @@ Attestation, event logs, and TPM
    * - ``tpm_attest_signature``
      - ``attest_verify()`` of :src:`rust/src/util/tpm_wire/mod.rs`
      - Every attestation of 0 to 16 bytes and signature of 0 to 104
-       bytes; SHA-256 returns any digest or ``-EIO``, and ECDSA
+       bytes; SHA-384 returns any digest or ``-EIO``, and ECDSA
        verification returns any verdict
      - Rejects a malformed TPMT_SIGNATURE with ``-EBADMSG`` without
-       hashing or verifying. A well-formed ECDSA/SHA-256 signature passes
+       hashing or verifying. A well-formed ECDSA/SHA-384 signature passes
        its r and s and the hash of the whole attestation to the
        verifier, and maps ``-EINVAL`` to ``-EKEYREJECTED``. Together
        with ``tpm_attest_signer_name``, this covers main's
@@ -1200,7 +1200,7 @@ Attestation, event logs, and TPM
      - ``ecdsa_signature_parse()`` of :src:`rust/src/util/tpm_wire/parse.rs`
      - Every byte slice, including oversized ones. Both output
        coordinates start with arbitrary bytes
-     - Accepts exactly a 104-byte ECDSA signature over SHA-256 with
+     - Accepts exactly a 104-byte ECDSA signature over SHA-384 with
        48-byte coordinates. Copies each coordinate it reads exactly
        and preserves the bytes of each unwritten coordinate
 

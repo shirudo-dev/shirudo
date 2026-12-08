@@ -34,7 +34,7 @@ use core::ffi::c_int;
 
 use crate::errno::{EBADMSG, EINVAL, EKEYREJECTED};
 use crate::util::chain::memneq_explicit;
-use crate::util::crypto_openssl::{ecdsa_p384_verify, sha256};
+use crate::util::crypto_openssl::{ecdsa_p384_verify, sha384};
 
 pub(crate) const DIGEST_LEN: usize = 32;
 /// nameAlg and a SHA-256.
@@ -60,8 +60,8 @@ pub(crate) const ALG_NULL: u16 = 0x0010;
 const ALG_CFB: u16 = 0x0043;
 pub(crate) const ECC_NIST_P384: u16 = 0x0004;
 pub(crate) const P384_BYTES: usize = 48;
-/// A TPMT_SIGNATURE of ECDSA over SHA-256 on P-384.
-#[cfg(any(test, shirudo_fuzz))]
+/// A TPMT_SIGNATURE of ECDSA over SHA-384 on P-384.
+#[cfg(any(test, shirudo_fuzz, feature = "test-helpers"))]
 pub(crate) const ECDSA_SIGNATURE_LEN: usize = 2 + 2 + 2 + P384_BYTES + 2 + P384_BYTES;
 pub(crate) const ST_ATTEST_NV: u16 = 0x8014;
 pub(crate) const ST_ATTEST_QUOTE: u16 = 0x8018;
@@ -98,7 +98,7 @@ pub struct TpmPublic {
     pub(crate) n: [u8; 256],
 }
 
-/// `struct tpm_ecc_public`: an attestation key, ECDSA with SHA-256 on
+/// `struct tpm_ecc_public`: an attestation key, ECDSA with SHA-384 on
 /// P-384.
 pub struct TpmEccPublic {
     pub(crate) attrs: u32,
@@ -123,7 +123,7 @@ pub struct TpmAttest {
     pub(crate) safe: bool,
     pub(crate) firmware_version: u64,
     pub(crate) pcr_mask: u32,
-    pub(crate) pcr_digest: [u8; DIGEST_LEN],
+    pub(crate) pcr_digest: [u8; SHA384_LEN],
     pub(crate) index_name: [u8; NAME_LEN],
     pub(crate) index_name_len: usize,
     pub(crate) offset: u16,
@@ -159,7 +159,7 @@ impl TpmAttest {
             safe: false,
             firmware_version: 0,
             pcr_mask: 0,
-            pcr_digest: [0; DIGEST_LEN],
+            pcr_digest: [0; SHA384_LEN],
             index_name: [0; NAME_LEN],
             index_name_len: 0,
             offset: 0,
@@ -321,7 +321,7 @@ pub(crate) fn attest_signer(a: &TpmAttest, ak_name: &[u8; NAME_LEN]) -> Result<b
     }
 }
 
-/// The ECDSA signature `sig`, a TPMT_SIGNATURE, over the SHA-256 of
+/// The ECDSA signature `sig`, a TPMT_SIGNATURE, over the SHA-384 of
 /// `attest` by the P-384 point `x`, `y`: 0 where it verifies,
 /// -EKEYREJECTED where it does not, a point off the curve among them,
 /// and -EBADMSG where `sig` does not parse.
@@ -336,7 +336,7 @@ pub(crate) fn attest_verify(
     if parse::ecdsa_signature_parse(sig, &mut r, &mut s) != 0 {
         return -EBADMSG;
     }
-    let ret = match sha256(attest) {
+    let ret = match sha384(attest) {
         Ok(digest) => ecdsa_p384_verify(x, y, &digest, &r, &s),
         Err(err) => err,
     };

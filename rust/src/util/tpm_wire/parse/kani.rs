@@ -18,7 +18,7 @@ fn tpm_ecdsa_signature_parse() {
     let (mut r, mut s) = (r_before, s_before);
     let ret = ecdsa_signature_parse(input, &mut r, &mut s);
 
-    let has_r = input.len() >= R_END && input[..4] == [0, 0x18, 0, 0x0b] && input[4..6] == P384_LEN;
+    let has_r = input.len() >= R_END && input[..4] == [0, 0x18, 0, 0x0c] && input[4..6] == P384_LEN;
     let has_s = has_r && input.len() >= SIGNATURE_LEN && input[R_END..R_END + 2] == P384_LEN;
     let valid = input.len() == SIGNATURE_LEN && has_s;
     assert_eq!(ret, if valid { 0 } else { -EINVAL });

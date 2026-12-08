@@ -333,13 +333,13 @@ fn ec_public_key(curve: Nid, x: &[u8], y: &[u8]) -> Option<PKey<Public>> {
     PKey::from_ec_key(key).ok()
 }
 
-/// 0 when (r, s) is the ECDSA signature over SHA-256 on P-384 of the
+/// 0 when (r, s) is the ECDSA signature over SHA-384 on P-384 of the
 /// digest by the key at (x, y), -EKEYREJECTED when not, -EINVAL for a
 /// key off the curve.
 pub(crate) fn ecdsa_p384_verify(
     x: &[u8; P384_LEN],
     y: &[u8; P384_LEN],
-    digest: &[u8; SHA256_LEN],
+    digest: &[u8; SHA384_LEN],
     r: &[u8; P384_LEN],
     s: &[u8; P384_LEN],
 ) -> c_int {
@@ -354,7 +354,7 @@ pub(crate) fn ecdsa_p384_verify(
         let mut ctx = PkeyCtx::new(&key)?;
 
         ctx.verify_init()?;
-        ctx.set_signature_md(Md::sha256())?;
+        ctx.set_signature_md(Md::sha384())?;
         Ok(ctx.verify(digest, &der))
     })();
 

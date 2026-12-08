@@ -21,8 +21,9 @@ use crate::util::json::JsonEmit;
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser};
 use crate::util::tpm::{ATTEST_MAX, PUBLIC_MAX, SIGNATURE_MAX};
 use crate::util::tpm_wire::{
-    ALG_ECC, ALG_ECDSA, ALG_SHA256, DIGEST_LEN, ECC_NIST_P384, NAME_LEN, ST_ATTEST_QUOTE,
-    TpmAttest, TpmPublic, attest_parse, attest_signer, attest_verify, object_name, public_parse,
+    ALG_ECC, ALG_ECDSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, ECC_NIST_P384, NAME_LEN,
+    ST_ATTEST_QUOTE, TpmAttest, TpmPublic, attest_parse, attest_signer, attest_verify, object_name,
+    public_parse,
 };
 
 /// The length of the standard base64 of `n` bytes.
@@ -155,7 +156,7 @@ fn ak_is_p384_ecdsa(ak: &TpmPublic) -> bool {
         && ak.curve == ECC_NIST_P384
         && ak.name_alg == ALG_SHA256
         && ak.scheme == ALG_ECDSA
-        && ak.scheme_hash == ALG_SHA256
+        && ak.scheme_hash == ALG_SHA384
 }
 
 /// shirudo attest signs its quotes with the same key over a nonce the

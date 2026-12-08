@@ -2026,7 +2026,7 @@ impl Tpm {
         })
     }
 
-    /// The attestation key: a restricted ECDSA P-384 primary over SHA-256
+    /// The attestation key: a restricted ECDSA P-384 primary over SHA-384
     /// under the endorsement hierarchy with a fixed template, so the same
     /// TPM always yields the same key and an operator can pin it by name.
     pub(crate) fn ak_create(&self) -> Result<Key<'_>, c_int> {
@@ -2043,7 +2043,7 @@ impl Tpm {
             | OBJECT_SIGN_ENCRYPT;
         p.parameters.eccDetail = EccParms {
             symmetric: sym_def(ALG_NULL, 0, 0),
-            scheme: ecc_scheme(ALG_ECDSA, ALG_SHA256),
+            scheme: ecc_scheme(ALG_ECDSA, ALG_SHA384),
             curveID: ECC_NIST_P384,
             kdf: kdf_null(),
         };

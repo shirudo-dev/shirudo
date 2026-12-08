@@ -209,20 +209,40 @@ fn p384_key() -> (EcKey<Private>, [u8; P384_LEN], [u8; P384_LEN]) {
 fn ecdsa_p384_verifies_its_digest_under_its_key_alone() {
     let (key, mut x, y) = p384_key();
     let (_, ox, oy) = p384_key();
-    let mut digest = [0x5au8; SHA256_LEN];
+    let mut digest = [0x5au8; SHA384_LEN];
     let sig = EcdsaSig::sign(&digest, &key).unwrap();
     let (mut r, s) = (p384_bytes(sig.r()), p384_bytes(sig.s()));
 
     assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), 0);
     assert_eq!(ecdsa_p384_verify(&ox, &oy, &digest, &r, &s), -EKEYREJECTED);
-    digest[31] ^= 1;
+    digest[SHA384_LEN - 1] ^= 1;
     assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EKEYREJECTED);
-    digest[31] ^= 1;
+    digest[SHA384_LEN - 1] ^= 1;
     r[0] ^= 1;
     assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EKEYREJECTED);
     r[0] ^= 1;
     x[P384_LEN - 1] ^= 1;
     assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EINVAL);
+}
+
+/// The signature of RFC 6979, A.2.6, with SHA-384 over "sample".
+#[test]
+#[cfg_attr(miri, ignore = "uses OpenSSL to compute the digest and verify")]
+fn ecdsa_p384_verifies_the_signature_of_rfc_6979() {
+    let point = |hex: &[u8]| {
+        let mut out = [0u8; P384_LEN];
+        crate::util::hex::decode(hex, &mut out).unwrap();
+        out
+    };
+    let x = point(b"ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc13");
+    let y = point(b"8015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720");
+    let r = point(b"94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46");
+    let s = point(b"99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8");
+    let mut digest = sha384(b"sample").unwrap();
+
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), 0);
+    digest[0] ^= 0x01;
+    assert_eq!(ecdsa_p384_verify(&x, &y, &digest, &r, &s), -EKEYREJECTED);
 }
 
 #[test]

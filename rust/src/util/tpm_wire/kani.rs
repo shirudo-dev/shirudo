@@ -6,8 +6,8 @@
 use core::ffi::c_int;
 
 use super::{
-    ALG_ECDSA, ALG_SHA256, DIGEST_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT, TpmAttest,
-    attest_signer, attest_verify,
+    ALG_ECDSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, NAME_LEN, P384_BYTES, RH_ENDORSEMENT,
+    SHA384_LEN, TpmAttest, attest_signer, attest_verify,
 };
 use crate::errno::{EBADMSG, EINVAL, EIO, EKEYREJECTED};
 
@@ -115,7 +115,7 @@ const ATTEST_LEN: usize = 16;
 struct AttestHashCall {
     data: *const u8,
     len: usize,
-    digest: [u8; DIGEST_LEN],
+    digest: [u8; SHA384_LEN],
     succeeded: bool,
     called: bool,
 }
@@ -123,13 +123,13 @@ struct AttestHashCall {
 static mut ATTEST_HASH_CALL: AttestHashCall = AttestHashCall {
     data: core::ptr::null(),
     len: 0,
-    digest: [0; DIGEST_LEN],
+    digest: [0; SHA384_LEN],
     succeeded: false,
     called: false,
 };
 
-fn record_attest_sha256(data: &[u8]) -> Result<[u8; DIGEST_LEN], c_int> {
-    let digest: [u8; DIGEST_LEN] = kani::any();
+fn record_attest_sha384(data: &[u8]) -> Result<[u8; SHA384_LEN], c_int> {
+    let digest: [u8; SHA384_LEN] = kani::any();
     let succeeded: bool = kani::any();
 
     // SAFETY: this single-threaded proof reads the record after the call.
@@ -149,7 +149,7 @@ fn record_attest_sha256(data: &[u8]) -> Result<[u8; DIGEST_LEN], c_int> {
 struct SignatureCheckCall {
     x: [u8; P384_BYTES],
     y: [u8; P384_BYTES],
-    digest: [u8; DIGEST_LEN],
+    digest: [u8; SHA384_LEN],
     r: [u8; P384_BYTES],
     s: [u8; P384_BYTES],
     verdict: c_int,
@@ -159,7 +159,7 @@ struct SignatureCheckCall {
 static mut SIGNATURE_CHECK_CALL: SignatureCheckCall = SignatureCheckCall {
     x: [0; P384_BYTES],
     y: [0; P384_BYTES],
-    digest: [0; DIGEST_LEN],
+    digest: [0; SHA384_LEN],
     r: [0; P384_BYTES],
     s: [0; P384_BYTES],
     verdict: 0,
@@ -169,7 +169,7 @@ static mut SIGNATURE_CHECK_CALL: SignatureCheckCall = SignatureCheckCall {
 fn record_signature_check(
     x: &[u8; P384_BYTES],
     y: &[u8; P384_BYTES],
-    digest: &[u8; DIGEST_LEN],
+    digest: &[u8; SHA384_LEN],
     r: &[u8; P384_BYTES],
     s: &[u8; P384_BYTES],
 ) -> c_int {
@@ -194,7 +194,7 @@ fn record_signature_check(
 // signatures up to TPM_ECDSA_SIGNATURE_LEN, 104 bytes of a P-384 key. Rust port acc136843 verifies the parsed
 // signature over exactly the attestation slice.
 #[kani::proof]
-#[kani::stub(crate::util::crypto_openssl::sha256, record_attest_sha256)]
+#[kani::stub(crate::util::crypto_openssl::sha384, record_attest_sha384)]
 #[kani::stub(crate::util::crypto_openssl::ecdsa_p384_verify, record_signature_check)]
 #[kani::unwind(112)]
 fn tpm_attest_signature() {
@@ -225,7 +225,7 @@ fn tpm_attest_signature() {
     let check = unsafe { SIGNATURE_CHECK_CALL };
     let well_formed = signature.len() == SIGNATURE_LEN
         && sig[..2] == ALG_ECDSA.to_be_bytes()
-        && sig[2..4] == ALG_SHA256.to_be_bytes()
+        && sig[2..4] == ALG_SHA384.to_be_bytes()
         && sig[4..6] == (P384_BYTES as u16).to_be_bytes()
         && sig[6 + P384_BYTES..8 + P384_BYTES] == (P384_BYTES as u16).to_be_bytes();
     if !well_formed {

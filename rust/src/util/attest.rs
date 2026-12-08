@@ -30,7 +30,7 @@ use crate::util::config_measure::nvpcr;
 use crate::util::config_update::ConfigUpdate;
 use crate::util::crypto_openssl::{
     Cert, CertPubkey, base64, base64_decode, cert_pubkey, cert_read_der, cert_verify_chain,
-    ecdh_p384_ephemeral, rsa_oaep_encrypt, sha256, sha256_into,
+    ecdh_p384_ephemeral, rsa_oaep_encrypt, sha256, sha256_into, sha384,
 };
 use crate::util::eventlog::{self, NV_INDEX};
 use crate::util::hex::{decode, decode_max, encode};
@@ -315,16 +315,17 @@ fn emit_hex(e: &mut JsonEmit, key: &[u8], data: &[u8]) {
     e.kv_string(key, &encode(data));
 }
 
-/// The digest a quote over `mask` carries: SHA-256 of the PCR values
-/// it selects, in index order. None where the hash fails, which the
+/// The digest a quote over `mask` carries: the SHA-384 of the PCR
+/// values it selects, in index order, as the TPM hashes them with the
+/// hash of the key that signs. None where the hash fails, which the
 /// target and the operator alike take as a digest that does not match.
-fn pcr_values_digest(mask: u32, values: &[[u8; 32]; 24]) -> Option<[u8; 32]> {
+fn pcr_values_digest(mask: u32, values: &[[u8; 32]; 24]) -> Option<[u8; SHA384_LEN]> {
     let selected: Vec<u8> = (0..values.len())
         .filter(|&i| mask & (1 << i) != 0)
         .flat_map(|i| values[i])
         .collect();
 
-    sha256(&selected).ok()
+    sha384(&selected).ok()
 }
 
 /// What the quote `quote` holds, as far as it parses: none where it

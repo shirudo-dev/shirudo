@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Authors of shirudo
 
 use super::*;
-use crate::util::crypto_openssl::sha256;
+use crate::util::crypto_openssl::{sha256, sha384};
 use crate::util::tpm_wire::{
     ALG_ECC, ALG_ECDSA, ALG_SHA256, ALG_SHA384, DIGEST_LEN, ECC_NIST_P384, ECDSA_SIGNATURE_LEN,
-    NAME_LEN, P384_BYTES, RH_ENDORSEMENT, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmPublic, object_name,
-    public_marshal,
+    NAME_LEN, P384_BYTES, RH_ENDORSEMENT, SHA384_LEN, ST_ATTEST_NV, ST_ATTEST_QUOTE, TpmPublic,
+    object_name, public_marshal,
 };
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
@@ -70,7 +70,7 @@ impl Quote {
         ak.attrs = AK_ATTRS;
         ak.sym_alg = ALG_NULL;
         ak.scheme = ALG_ECDSA;
-        ak.scheme_hash = ALG_SHA256;
+        ak.scheme_hash = ALG_SHA384;
         ak.curve = ECC_NIST_P384;
         ak.x.copy_from_slice(&x.to_vec_padded(P384_BYTES as i32).unwrap());
         ak.y.copy_from_slice(&y.to_vec_padded(P384_BYTES as i32).unwrap());
@@ -90,6 +90,7 @@ impl Quote {
     }
 
     fn marshal_attest(&mut self, signer: &[u8]) {
+        let pcr_digest = [&[0x38u8, 0xb0, 0x60][..], &[0; SHA384_LEN - 3]].concat();
         let digest = [&[0xe3u8, 0xb0, 0xc4][..], &[0; DIGEST_LEN - 3]].concat();
         let a = &mut self.attest;
 
@@ -120,7 +121,7 @@ impl Quote {
         a.extend_from_slice(&ALG_SHA256.to_be_bytes());
         a.push(PCR_SELECT_LEN);
         a.extend_from_slice(&self.pcr_mask.to_le_bytes()[..3]);
-        put2b(a, &digest);
+        put2b(a, &pcr_digest);
     }
 
     fn sign(&mut self) {
@@ -142,10 +143,10 @@ impl Quote {
         } else {
             &qualified
         });
-        let sig = EcdsaSig::sign(&sha256(&self.attest).unwrap(), software_ak()).unwrap();
+        let sig = EcdsaSig::sign(&sha384(&self.attest).unwrap(), software_ak()).unwrap();
         self.sig.clear();
         self.sig.extend_from_slice(&ALG_ECDSA.to_be_bytes());
-        self.sig.extend_from_slice(&ALG_SHA256.to_be_bytes());
+        self.sig.extend_from_slice(&ALG_SHA384.to_be_bytes());
         put2b(
             &mut self.sig,
             &sig.r().to_vec_padded(P384_BYTES as i32).unwrap(),
@@ -344,6 +345,11 @@ fn key_that_is_not_p384_ecdsa_is_malformed() {
         QUOTE_MALFORMED
     );
     assert_eq!(verdict_of(|q| q.ak.scheme = ALG_NULL), QUOTE_MALFORMED);
+    // The same key signing with SHA-256.
+    assert_eq!(
+        verdict_of(|q| q.ak.scheme_hash = ALG_SHA256),
+        QUOTE_MALFORMED
+    );
     // The same key naming itself with SHA-384.
     assert_eq!(
         verdict_after(|q| q.ak_public[2..4].copy_from_slice(&ALG_SHA384.to_be_bytes())),

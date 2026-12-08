@@ -22,7 +22,7 @@ use crate::errno::{E2BIG, EINVAL, EPROTONOSUPPORT};
 /// A TPMT_PUBLIC of a P-384 or RSA-2048 key named with SHA-256 or
 /// SHA-384, its policy absent or a digest of the name algorithm, its
 /// symmetric protector absent, AES-128-CFB or AES-256-CFB, its scheme
-/// absent or ECDSA with SHA-256.
+/// absent or ECDSA with SHA-384.
 pub(crate) fn public_parse(buf: &[u8], out: &mut TpmPublic) -> c_int {
     errno(public_fields(&mut Reader::new(buf), out))
 }
@@ -87,7 +87,7 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
     let sym_ok = out.sym_alg == ALG_NULL
         || (out.sym_alg == ALG_AES && out.sym_mode == ALG_CFB && matches!(out.sym_bits, 128 | 256));
     let scheme_ok =
-        out.scheme == ALG_NULL || (out.scheme == ALG_ECDSA && out.scheme_hash == ALG_SHA256);
+        out.scheme == ALG_NULL || (out.scheme == ALG_ECDSA && out.scheme_hash == ALG_SHA384);
     let key_ok = out.ty == ALG_ECC
         || (out.rsa_bits == 2048
             && out.n_len == 256
@@ -161,7 +161,7 @@ pub(crate) fn public_marshal(public: &TpmPublic, out: &mut [u8], len: &mut usize
     0
 }
 
-/// An ECDSA P-384 signing key with SHA-256 and no symmetric protector,
+/// An ECDSA P-384 signing key with SHA-384 and no symmetric protector,
 /// named with SHA-256.
 pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     let mut public = TpmPublic::zeroed();
@@ -187,7 +187,7 @@ pub(crate) fn ecc_public_parse(buf: &[u8], out: &mut TpmEccPublic) -> c_int {
     0
 }
 
-/// A TPMT_SIGNATURE of ECDSA with SHA-256 on P-384: its r into `r_out`,
+/// A TPMT_SIGNATURE of ECDSA with SHA-384 on P-384: its r into `r_out`,
 /// then its s into `s_out`.
 pub(crate) fn ecdsa_signature_parse(
     buf: &[u8],
@@ -202,7 +202,7 @@ fn signature_fields(
     r_out: &mut [u8; P384_BYTES],
     s_out: &mut [u8; P384_BYTES],
 ) -> Result<(), c_int> {
-    if r.u16()? != ALG_ECDSA || r.u16()? != ALG_SHA256 {
+    if r.u16()? != ALG_ECDSA || r.u16()? != ALG_SHA384 {
         return Err(-EINVAL);
     }
     r.sized_into(r_out)?;
@@ -223,7 +223,9 @@ fn name_into(r: &mut Reader<'_>, name: &mut [u8; NAME_LEN], len: &mut usize) -> 
 }
 
 /// A TPMS_ATTEST of TPM2_Quote, over one SHA-256 bank, or of
-/// TPM2_NV_Certify. Its extra data and NV contents point into `buf`.
+/// TPM2_NV_Certify. The TPM hashes the PCRs a quote selects with the
+/// hash of the key that signs, so its PCR digest is one of SHA-384. Its
+/// extra data and NV contents point into `buf`.
 pub(crate) fn attest_parse(buf: &[u8], out: &mut TpmAttest) -> c_int {
     errno(attest_fields(&mut Reader::new(buf), out))
 }
