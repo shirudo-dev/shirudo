@@ -174,7 +174,9 @@ signed config image.
        precedence, empty and invalid patterns, ordering and failure status
 
    * - ``t1010-local-stack``
-     - VM-first service configuration and stable public trust across starts
+     - VM-first service configuration, stable public trust across
+       starts, and a settings file that names the backend's services and
+       an issuer key outside the stack's directory
    * - ``t1011-completion``
      - The bash completion: commands and subcommands from ``--list-cmds``,
        options from ``--list-opts``, a value by its placeholder, and a

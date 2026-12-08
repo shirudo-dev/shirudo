@@ -13,6 +13,15 @@ STACK_NAME=shirudo-dev
 REGISTRY=127.0.0.1:15444
 COLLECTOR=127.0.0.1:14319
 CLICKHOUSE=127.0.0.1:18124
+# The backend's services, which run on the host: what a node asks for its
+# tree, and what an operator calls of the tree, upatch and SBOM service.
+TREE_NODES=127.0.0.1:14447
+TREE_SERVICE=127.0.0.1:14448
+UPATCH_SERVICE=127.0.0.1:14449
+SBOM_SERVICE=127.0.0.1:14450
+ISSUER=shirudo-dev
+ISSUER_KEY=$(dirname "$TLS_DIR")/issuer.pem
+CRATE=$REPO/tools/backend/enroll-server
 . "$REPO/testing/vm/stack-lib.sh"
 mkdir -p "$W"
 if [ "$(id -u)" = 0 ]; then
@@ -22,7 +31,8 @@ fi
 exec 9>"$W/.lock"
 flock 9
 case "$TLS_DIR/" in "$REPO/"*) echo 'stack private keys must be outside the checkout' >&2; exit 1 ;; esac
-command=${1:?usage: stack.sh prepare|oci|telemetry|env|down|enroll|sbom|shields|xtop|vm}
+SERVICES=$W/services
+command=${1:?usage: stack.sh prepare|oci|telemetry|services|env|down|enroll|sbom|shields|xtop|vm}
 shift
 prepare()
 {
@@ -43,18 +53,121 @@ quoted()
 write_env()
 {
 	cat >"$W/env.tmp" <<-EOF
-	export PATH=$(quoted "$REPO:$REPO/tools/shirudo-build"):"\$PATH"
+	export PATH=$(quoted "$REPO:$REPO/tools/shirudo-build:$REPO/tools/shirudo-backend"):"\$PATH"
 	KEYS=$(quoted "${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys")
 	export BPM_OCI_CA_FILE=$(quoted "$W/ca.pem")
 	TREE=oci://$REGISTRY/shirudo/local-tree
 	export CLICKHOUSE_CLIENT='docker exec -i $STACK_NAME-clickhouse clickhouse-client'
+	ISSUER_KEY=$(quoted "$ISSUER_KEY")
+	TREE_SERVICE=https://$TREE_SERVICE
+	UPATCH_SERVICE=https://$UPATCH_SERVICE
+	SBOM_SERVICE=https://$SBOM_SERVICE
 	EOF
 	[ "$(id -u)" != 0 ] || chown "$owner" "$W/env.tmp"
 	mv -- "$W/env.tmp" "$W/env"
 }
 
+# Whether the service $1 that an earlier run started still runs.
+service_runs()
+{
+	[ -s "$SERVICES/$1.pid" ] &&
+		kill -0 "$(cat "$SERVICES/$1.pid")" 2>/dev/null
+}
+
+# Start the service $1 with the policy $SERVICES/$1.json and the options
+# after the address $2, where it answers /healthz, unless it runs. It
+# logs to $SERVICES/$1.log, in a session of its own, so that the
+# terminal that started the stack does not end it, and without this
+# script's lock, which it would hold for as long as it runs.
+service_start()
+{
+	name=$1 address=$2
+	shift 2
+	service_runs "$name" && return 0
+	setsid "$CRATE/target/release/$name" --cert="$TLS_DIR/server.pem" \
+		--key="$TLS_DIR/server.key" --policy="$SERVICES/$name.json" \
+		--clickhouse="http://$CLICKHOUSE" "$@" \
+		>>"$SERVICES/$name.log" 2>&1 9>&- </dev/null &
+	printf '%s\n' "$!" >"$SERVICES/$name.pid"
+	# The services take TLS 1.3 with a hybrid ML-KEM key exchange only.
+	stack_wait_https --tlsv1.3 --curves X25519MLKEM768 \
+		"https://$address/healthz" && service_runs "$name" ||
+		{ tail -n 5 "$SERVICES/$name.log" >&2
+		  echo "$name did not start: $SERVICES/$name.log" >&2; return 1; }
+}
+
+service_stop()
+{
+	service_runs "$1" || return 0
+	pid=$(cat "$SERVICES/$1.pid")
+	kill "$pid" 2>/dev/null || :
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 0.1
+	done
+}
+
+# What a service takes for a token: one the stack's issuer signed for it.
+tokens_policy()
+{
+	printf '"tokens": {"issuer": "%s", "audience": "%s", "keys_file": "%s"}' \
+		"$ISSUER" "$1" "$SERVICES/keys.json"
+}
+
+# The tree, upatch and SBOM service of tools/backend/enroll-server, for
+# the one tenant acme, which the test VMs enroll into. The upatch
+# service signs with the operator key of the bundle make vm builds, and
+# the SBOM service keeps its SBOMs where make vm-sbom does.
+services()
+{
+	shirudo=${SHIRUDO:-$REPO/shirudo}
+	export SHIRUDO_BACKEND="${SHIRUDO_BACKEND:-$REPO/tools/shirudo-backend/shirudo-backend}"
+	[ -x "$shirudo" ] && [ -x "$SHIRUDO_BACKEND" ] ||
+		{ echo "no $shirudo or $SHIRUDO_BACKEND: run make and make shirudo-backend" >&2; exit 1; }
+	[ "$(docker container inspect -f '{{.State.Running}}' "$STACK_NAME-clickhouse" 2>/dev/null)" = true ] ||
+		{ echo 'the stack has no ClickHouse: run make telemetry' >&2; exit 1; }
+	if ! command -v cargo >/dev/null 2>&1; then
+		echo 'no cargo to build the services: run .github/scripts/install-rust.sh, then make services' >&2
+		return 0
+	fi
+	(cd "$CRATE" && cargo build --release --locked --bin tree-server \
+		--bin upatch-server --bin sbom-server) >&2
+	mkdir -p "$SERVICES" "$W/sbom"
+	[ -s "$ISSUER_KEY" ] || "$shirudo" backend issuer init --key "$ISSUER_KEY" >/dev/null
+	"$shirudo" backend issuer jwks --key "$ISSUER_KEY" >"$SERVICES/keys.json"
+	cat >"$SERVICES/tree-server.json" <<-EOF
+	{"assignment_ttl_s": 10, $(tokens_policy shirudo-tree)}
+	EOF
+	cat >"$SERVICES/upatch-server.json" <<-EOF
+	{$(tokens_policy shirudo-upatch), "registry": "$REGISTRY",
+	 "tenants": {"acme": {"namespace": "acme",
+	                      "keys_dir": "${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys"}}}
+	EOF
+	cat >"$SERVICES/sbom-server.json" <<-EOF
+	{$(tokens_policy shirudo-sbom), "store": "file://$W/sbom",
+	 "jobs_dir": "$REPO/tools/backend/jobs"}
+	EOF
+	if [ "$(id -u)" = 0 ]; then
+		chown -R "$owner" "$SERVICES" "$W/sbom" "$ISSUER_KEY"
+	fi
+	service_start tree-server "$TREE_SERVICE" --listen="$TREE_NODES" \
+		--admin-listen="$TREE_SERVICE"
+	# The upatch service runs shirudo, and the SBOM service the
+	# backend's jobs, which run the ClickHouse client.
+	export SHIRUDO="$shirudo"
+	export SHIRUDO_BUILD="${SHIRUDO_BUILD:-$REPO/tools/shirudo-build/shirudo-build}"
+	export CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-clickhouse clickhouse-client"
+	service_start upatch-server "$UPATCH_SERVICE" \
+		--listen="$UPATCH_SERVICE" --registry-ca="$W/ca.pem"
+	service_start sbom-server "$SBOM_SERVICE" --listen="$SBOM_SERVICE"
+	printf 'Services: tree https://%s, upatch https://%s, SBOM https://%s\n' \
+		"$TREE_SERVICE" "$UPATCH_SERVICE" "$SBOM_SERVICE"
+	printf 'Log in: shirudo backend login --key "$ISSUER_KEY" --issuer %s --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"\n' \
+		"$ISSUER"
+}
+
 case "$command" in
 prepare) prepare ;;
+services) prepare; write_env; services ;;
 env) prepare; write_env; printf 'Shell: . %s/env\n' "$W" ;;
 oci) prepare; write_env; stack_oci; printf 'OCI: oci://%s (CA: %s/ca.pem)\n' "$REGISTRY" "$W" ;;
 telemetry)
@@ -76,9 +189,12 @@ down)
 	case "$W/:$TLS_DIR/" in
 	//:* | *://) echo 'refusing to remove a stack at /' >&2; exit 1 ;;
 	esac
+	for service in tree-server upatch-server sbom-server; do
+		service_stop "$service"
+	done
 	stack_down
 	# The keys go first, so that nothing below leaves them behind.
-	rm -rf -- "$TLS_DIR"
+	rm -rf -- "$TLS_DIR" "$ISSUER_KEY"
 	rmdir -- "$(dirname "$TLS_DIR")" 2>/dev/null || :
 	# What the containers wrote may be theirs, not ours to remove: only
 	# then does a container remove it, before the stack's directory goes.

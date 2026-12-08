@@ -211,9 +211,12 @@ distclean: clean
 	$(Q)rm -rf build/quote-check-deps "$(QUOTE_CHECK_OPENSSL_PREFIX)"
 	$(Q)$(MAKE) -f Makefile.shirudo distclean
 
-.PHONY: vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry stack-up stack-down xtop shields
-vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry stack-up stack-down xtop shields:
+.PHONY: vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry services stack-up stack-down xtop shields
+vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry services stack-up stack-down xtop shields:
 	+$(Q)$(MAKE) -C testing $@
 
 # The stack's ClickHouse is a keepalive backend only with the checker.
-telemetry stack-up: quote-check
+telemetry services stack-up: quote-check
+
+# The services take the tokens of an issuer `shirudo backend issuer` makes.
+services stack-up: shirudo-backend

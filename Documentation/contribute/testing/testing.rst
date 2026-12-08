@@ -875,17 +875,68 @@ From the checkout root, run the following commands in any order:
 container helpers as the end-to-end tests, which use separate ports and
 storage.
 
-``make stack-up`` is shorthand for ``make oci telemetry``. Start the VM
-with ``make vm``.
+``make stack-up`` is shorthand for ``make oci telemetry services``.
+Start the VM with ``make vm``.
 
-Each of the three writes ``build/test-vm/stack/env``, and ``make
+``make services`` builds the tree service, the upatch service and the
+SBOM service of :src:`tools/backend/enroll-server` with ``cargo`` and
+runs them on the host, against the stack's ClickHouse and under the
+stack's certificate:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 30 40
+
+   * - Service
+     - Address
+     - Page
+   * - Tree service, what a node asks
+     - ``https://127.0.0.1:14447``
+     - :doc:`/operate/backend/tree-server`
+   * - Tree service, operator API
+     - ``https://127.0.0.1:14448``
+     - :doc:`/operate/backend/tree-server`
+   * - Upatch service
+     - ``https://127.0.0.1:14449``
+     - :doc:`/operate/backend/upatch-server`
+   * - SBOM service
+     - ``https://127.0.0.1:14450``
+     - :doc:`/operate/backend/sbom-server`
+
+They serve the one tenant ``acme``, which every test VM enrolls into.
+The upatch service publishes under ``acme/`` in the stack's registry
+and signs with the operator key of the bundle ``make vm`` builds, so it
+publishes nothing before the first ``make vm``. The SBOM service keeps
+its SBOMs in ``build/test-vm/stack/sbom``, where ``make vm-sbom`` puts
+them. Each service logs to ``build/test-vm/stack/services/<name>.log``,
+with its policy and its PID beside it, and keeps running until ``make
+stack-down``. The target is idempotent: a service that runs is left
+alone. Without ``cargo`` it starts none and says so, and the rest of
+the stack works as before. The stack runs no enrollment service: ``make
+vm-enroll`` enrolls the VMs from their builder's records.
+
+The services take the tokens of an issuer the target makes with
+``shirudo backend issuer``, whose key is
+``/tmp/shirudo-stack-<checkout>/issuer.pem``, outside the checkout and
+removed by ``make stack-down``. ``make services`` and ``make stack-up``
+print the command that logs in with it, as the operator named after
+your user:
+
+.. code-block:: console
+
+   $ . build/test-vm/stack/env
+   $ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+
+Each of the four writes ``build/test-vm/stack/env``, and ``make
 stack-up`` ends with a ``Shell:`` line that names it. A shell that reads
-the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``
-and ``shirudo-build`` on ``PATH``, the bundle's operator key directory
-in ``KEYS``, the stack's CA in ``BPM_OCI_CA_FILE``, the tree the VM
-follows in ``TREE`` and the stack's ClickHouse client in
-``CLICKHOUSE_CLIENT``, as the commands of :doc:`/start/guides/index`
-use them.
+the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``,
+``shirudo-build`` and ``shirudo-backend`` on ``PATH``, the bundle's
+operator key directory in ``KEYS``, the stack's CA in
+``BPM_OCI_CA_FILE``, the tree the VM follows in ``TREE``, the stack's
+ClickHouse client in ``CLICKHOUSE_CLIENT``, the issuer's key in
+``ISSUER_KEY`` and the operator addresses of the services in
+``TREE_SERVICE``, ``UPATCH_SERVICE`` and ``SBOM_SERVICE``, as the
+commands of :doc:`/start/guides/index` use them.
 
 ``make telemetry`` and ``make stack-up`` first build
 ``tools/quote-check/shirudo-quote-check``, as ``make quote-check`` does,
@@ -1053,10 +1104,11 @@ The public CA and service data live under ``build/test-vm/stack/``;
 collector JSON is ``out/otlp.json`` there. Server private keys live outside
 the checkout in a directory under ``/tmp`` named for the checkout's hash.
 Normal and sudo invocations use the same trust material. The guest
-receives only the public CA. ``make stack-down`` removes the service
+receives only the public CA. ``make stack-down`` stops the backend's
+services and removes the service
 containers and network, then ``build/test-vm/stack/`` and the private
-keys: the registry's and ClickHouse's data, the collector JSON and the
-CA. The next ``make stack-up`` starts empty, with a new CA, which a VM
+keys, the issuer's among them: the registry's and ClickHouse's data, the
+collector JSON and the CA. The next ``make stack-up`` starts empty, with a new CA, which a VM
 booted before does not trust: boot the VMs again after it. It does not
 stop the VMs; use ``make vm-stop`` for that.
 

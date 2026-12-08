@@ -62,6 +62,8 @@ Start the services and the target
       ...
       OCI: oci://127.0.0.1:15444 (CA: /home/user/shirudo/build/test-vm/stack/ca.pem)
       OTLP: https://127.0.0.1:14319; ClickHouse with the backend: http://127.0.0.1:18124
+      Services: tree https://127.0.0.1:14448, upatch https://127.0.0.1:14449, SBOM https://127.0.0.1:14450
+      Log in: shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
       Shell: . /home/user/shirudo/build/test-vm/stack/env
       ...
       [test-vm] booting bzImage with 4 CPUs and 4G memory
@@ -76,7 +78,10 @@ Start the services and the target
    containers on the host's loopback interface: the registry, the
    collector and a ClickHouse with the schema of
    :src:`tools/backend/sql/` and the checker installed as its
-   ``tpm_quote_check`` function. ``make vm`` boots the test VM of the
+   ``tpm_quote_check`` function. Where the host has ``cargo``, it also
+   builds the backend's tree service, upatch service and SBOM service
+   and runs them on the host, and prints the command that logs in to
+   them; the guides do not call them. ``make vm`` boots the test VM of the
    quickstart, which reaches the services at ``10.0.2.2`` and trusts the
    CA the ``OCI:`` line names. A VM that the quickstart booted before works
    as well: run ``make stack-up`` alone. :ref:`local-dev-stack`
@@ -99,11 +104,15 @@ Start the services and the target
    .. code-block:: console
 
       operator$ cat build/test-vm/stack/env
-      export PATH='/home/user/shirudo:/home/user/shirudo/tools/shirudo-build':"$PATH"
+      export PATH='/home/user/shirudo:/home/user/shirudo/tools/shirudo-build:/home/user/shirudo/tools/shirudo-backend':"$PATH"
       KEYS='/tmp/shirudo-test-vm-private-1000/operator-keys/keys'
       export BPM_OCI_CA_FILE='/home/user/shirudo/build/test-vm/stack/ca.pem'
       TREE=oci://127.0.0.1:15444/shirudo/local-tree
       export CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client'
+      ISSUER_KEY='/tmp/shirudo-stack-0123456789abcdef/issuer.pem'
+      TREE_SERVICE=https://127.0.0.1:14448
+      UPATCH_SERVICE=https://127.0.0.1:14449
+      SBOM_SERVICE=https://127.0.0.1:14450
 
    ``make stack-up`` writes the file, as a ``make`` target cannot set a
    variable in the shell that ran it. It puts ``shirudo`` and

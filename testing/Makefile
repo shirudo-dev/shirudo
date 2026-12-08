@@ -467,7 +467,7 @@ help:
 	  '  VM_KERNEL=bpf-next (default) selects the pinned CI kernel artifact,' \
 	  '  fetched when artifacts/bpf-next-kernel-debs has none' \
 	  '  make -C testing bundle or test-helpers' \
-	  '  make -C testing stack-up, oci, telemetry, xtop or stack-down' \
+	  '  make -C testing stack-up, oci, telemetry, services, xtop or stack-down' \
 	  '  make -C testing clean'
 
 clean:
@@ -480,11 +480,14 @@ clean:
 			"$(abspath $(TEST_VM_HOST_PRIVATE_DIR))/operator-keys" \
 			$(ROOT)/build/test-vm/end2end
 
-.PHONY: oci telemetry stack-up stack-down xtop shields
-stack-up: oci telemetry
+.PHONY: oci telemetry services stack-up stack-down xtop shields
+stack-up: oci telemetry services
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh env
 
-oci telemetry:
+# The services read the ClickHouse that make telemetry starts.
+services: telemetry
+
+oci telemetry services:
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh $@
 stack-down:
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh down
