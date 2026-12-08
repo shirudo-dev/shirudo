@@ -191,7 +191,9 @@ A tenant's token is made in one of two ways. The tree service makes
 one for an operator of the tenant who calls it
 (:doc:`tree-server`, "Make a tenant token"): its reply has the token,
 it stores the digest in ``shirudo.tenant_tokens``, and the policy
-needs no digest for it and the service no restart. Or draw a token by
+needs no digest for it and the service no restart. ``shirudo backend
+tenant token --output config/etc/shirudo/tenant-token`` makes that call
+and writes the file. Or draw a token by
 hand, put it in the tenant's config image and its digest in the
 policy:
 
