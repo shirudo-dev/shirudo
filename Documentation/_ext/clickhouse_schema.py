@@ -171,6 +171,11 @@ def parse_statement(text, path):
                             head)
         to = re.search(r"\bTO\s+(%s)" % NAME, head)
         body = re.sub(r"'(?:[^'\\]|\\.)*'", "''", m.group(4))
+        # An insert into the first table of the view's own FROM runs a
+        # materialized view, so that table comes first: the scalar
+        # subqueries of a leading WITH name the tables they read
+        # earlier in the text, and are read after it.
+        body = with_last(body)
         sources = []
         for ref in re.findall(r"(?<![\w.])(%s)(?![\w(])" % NAME, body):
             if ref not in sources:
@@ -271,6 +276,28 @@ def joined(items):
 
 # An insert-triggered view fires on inserts into the first table its
 # query reads, and only that one; the tables it joins it only queries.
+def with_last(body):
+    """Move the `(subquery) AS name` items of a leading WITH behind
+    the query they belong to."""
+    m = re.match(r"\s*WITH\b", body)
+    if not m:
+        return body
+    pos = m.end()
+    while True:
+        item = re.match(r"\s*\(", body[pos:])
+        if not item:
+            return body
+        close = matching_paren(body, pos + item.end() - 1)
+        alias = re.match(r"\s*AS\s+\w+\s*", body[close + 1:])
+        if not alias:
+            return body
+        pos = close + 1 + alias.end()
+        if body[pos:pos + 1] != ",":
+            break
+        pos += 1
+    return body[pos:] + " " + body[m.end():pos]
+
+
 def triggered_by(view):
     if view["what"] != "mv" or view["refresh"] or not view["sources"]:
         return None
