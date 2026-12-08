@@ -31,6 +31,9 @@ Usage
    shirudo backend node put <ak-name> --group <group> <call>
    shirudo backend (tree | group | node) (get | delete) <name> <call>
    shirudo backend (tree | group | node) list [--after <name>] [--limit <n>] <call>
+   shirudo backend tenant token --output <path> <call>
+   shirudo backend tenant (get | retire) <digest> <call>
+   shirudo backend tenant list [--after <digest>] [--limit <n>] <call>
    shirudo backend upatch put <id> --reference <ref> --manifest-digest <digest>
                               [--fixes <advisory>]... [--selector <json>]
                               [--description <text>] <call>
@@ -242,8 +245,8 @@ Calls from the session
 ~~~~~~~~~~~~~~~~~~~~~~
 
 A command without ``--service`` goes to the service of the session
-that has its records: ``tree``, ``group`` and ``node`` to the tree
-service, ``upatch`` and ``publication`` to the upatch service, ``sbom``
+that has its records: ``tree``, ``group``, ``node`` and ``tenant`` to
+the tree service, ``upatch`` and ``publication`` to the upatch service, ``sbom``
 to the SBOM service. It sends
 the session's token for that service and trusts the ``--ca`` given to
 ``login``. ``session`` and ``health`` are calls of every service, so
@@ -295,6 +298,58 @@ holds as many entries as the service's policy allows. When the tenant
 has more, the answer has a ``next`` member: pass it to ``--after`` for
 the entries that follow. ``--limit`` asks for fewer entries; the
 service answers a larger number with as many as its policy allows.
+
+``tenant`` is for the tenant tokens of the same service. A tenant token
+is the secret every node of a tenant sends: when it enrolls, when it
+asks the tree service for its tree and with its telemetry. It is 22 to
+256 characters that say nothing of the tenant, and the service keeps
+its SHA-256 beside the tenant, never the token. The tenant is the one
+the operator's token names, so an operator makes tokens for no other.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Command
+     - Call
+   * - ``tenant token``
+     - ``POST /v1/tenant-tokens``. The service makes a token and
+       answers with it once. The command writes it to the new file of
+       ``--output``, with mode ``0600``, and prints the file and the
+       token's digest, not the token.
+   * - ``tenant list``
+     - ``GET /v1/tenant-tokens``: the digest of each token of the
+       tenant, with ``source``, which is ``operator`` for a token made
+       here and ``policy`` for one of the enrollment service's policy,
+       and the operator who made it.
+   * - ``tenant get <digest>``
+     - ``GET /v1/tenant-tokens/<digest>``
+   * - ``tenant retire <digest>``
+     - ``DELETE /v1/tenant-tokens/<digest>``. A node that sends the
+       token is from then on a node without one. The service refuses a
+       token of the policy, with status 409: take it out of the policy
+       (:doc:`/operate/backend/tenants-put`).
+
+Put the file ``tenant token`` wrote into the config image of the
+tenant's nodes and name it with ``tenant.token_file``
+(:doc:`/reference/configuration`):
+
+.. code-block:: console
+
+   operator$ shirudo backend tenant token --output config/etc/shirudo/tenant-token
+   Token file:            config/etc/shirudo/tenant-token
+   Token digest:          4e5d0d1c...
+
+The command creates the file before it calls the service and refuses a
+file that is there already, which may hold the only copy of a token:
+the service cannot give a token a second time. A token that is lost is
+retired and made again. When the service made a token that the command
+could not read from the reply or write to the file, the message names
+the digest to retire, and the file is removed. ``--output -`` writes the token to standard
+output and prints nothing else. A token alone enrolls no node: the
+enrollment service also requires the node's account or endorsement key
+to be one its policy gives the tenant
+(:doc:`/operate/backend/enroll-server`).
 
 Upatch service
 ~~~~~~~~~~~~~~
@@ -510,7 +565,12 @@ Options
      - none
      - ``list``: answer with the entries whose name sorts after this
        one. ``upatch list`` takes ``<id>/<version>``. ``sbom list`` and
-       ``sbom findings`` take the ``next`` of the answer before.
+       ``sbom findings`` take the ``next`` of the answer before, and
+       ``tenant list`` a digest.
+   * - ``--output <path>``, ``-o``
+     - required
+     - ``tenant token``: the new file the token goes to, or ``-`` for
+       standard output.
    * - ``--sbom <path>``
      - required
      - ``sbom put``: the CycloneDX JSON SBOM of the image.
@@ -537,13 +597,16 @@ Exit status
      - Meaning
    * - 0
      - The service answered with status 200 and the answer was written.
+       ``tenant token``: the service made a token and it was written.
        ``issuer``: the key or the key set was written. ``login``:
        every service took its token and the session file was written.
        ``status``: the session was printed. ``logout``: no session file
        is left.
    * - 1
      - The service refused the call, gave no reply or a reply that is
-       too large, or the answer could not be written. The session has
+       too large, or the answer could not be written. ``tenant
+       token``: the file of ``--output`` is there already or cannot be
+       created, or the reply holds no token. The session has
        no such service, its token expired, or its file cannot be read.
        ``issuer``: the key file exists already, cannot be written, or
        is not an Ed25519 key that its owner alone reads. ``login``: a

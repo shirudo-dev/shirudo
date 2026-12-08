@@ -195,7 +195,11 @@ signed config image.
      - ``shirudo backend`` against a stand-in for a service: the
        method, path, token and body of each call of ``tree``,
        ``group``, ``node``, ``upatch``, ``publication``, ``sbom`` and
-       ``session``, an SBOM sent as the file holds it, a selector
+       ``session``, a tenant token written to a new file only the user
+       reads and kept off standard output, a file that is there left as
+       it is and a refused call leaving none, the calls of ``tenant
+       list``, ``get`` and ``retire``, an SBOM sent as the file holds
+       it, a selector
        that is not one JSON object, the answer printed for a status 200, a refusal
        reported with its status, an answer that is not text or too
        large, a certificate nothing vouches for, and names and limits

@@ -2172,6 +2172,7 @@ a proof covers.
        :src:`tools/shirudo-backend/sbom.c`,
        :src:`tools/shirudo-backend/session.c`,
        :src:`tools/shirudo-backend/shirudo-backend.c`,
+       :src:`tools/shirudo-backend/tenant.c`,
        :src:`tools/shirudo-backend/tree.c`,
        :src:`tools/shirudo-backend/upatch.c`
      - Commands: options, the order of calls into :src:`util/` and

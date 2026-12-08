@@ -226,6 +226,7 @@ static int service_of_path(const char *path)
 		{ "/v1/trees", SESSION_TREE },
 		{ "/v1/groups", SESSION_TREE },
 		{ "/v1/nodes", SESSION_TREE },
+		{ "/v1/tenant-tokens", SESSION_TREE },
 		{ "/v1/upatches", SESSION_UPATCH },
 		{ "/v1/publications", SESSION_UPATCH },
 		{ "/v1/sboms", SESSION_SBOM },
@@ -313,8 +314,10 @@ static int call_make(const struct opt_parser *p,
 			goto out;
 		token = held;
 	}
-	if (!call_exchange(p->command, service, token, request, &reply))
-		status = reply_print(p, &reply);
+	if (call_exchange(p->command, service, token, request, &reply))
+		goto out;
+	status = request->take ? request->take(p, &reply, request->arg) :
+				 reply_print(p, &reply);
 out:
 	http_reply_free(&reply);
 	xfree(held, held_size);

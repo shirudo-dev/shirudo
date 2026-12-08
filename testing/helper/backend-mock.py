@@ -18,6 +18,12 @@ Authorization header and its body. The answer follows from the path:
   .../in-use      status 409 and a line of text
   .../binary      status 200 and a body with a control character
   .../large       status 200 and a body past 2 MiB
+  POST /v1/tenant-tokens
+                  status 201 and a tenant token with its digest; with
+                  the file tenant-mode beside <log-file>, status 409
+                  for its content "full", a document without a
+                  token for "empty" and one without either for
+                  "bare"
   anything else   status 200 and a JSON document that repeats the
                   method, the path and the body
 
@@ -43,6 +49,7 @@ or 30 seconds when the client is "short" and no refresh got it.
 """
 
 import base64
+import hashlib
 import http.server
 import json
 import pathlib
@@ -52,6 +59,9 @@ import time
 import urllib.parse
 
 port_file, log_file, cert, key = sys.argv[1:5]
+
+# The tenant token the stand-in makes, every time.
+TENANT_TOKEN = "dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz"
 
 
 def claims_of(header):
@@ -144,6 +154,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 client, "refresh-" + client,
                 30 if client == "short" else 3600))
 
+    def mint(self):
+        """Answer as the tree service does a call for a tenant token."""
+        mode = pathlib.Path(log_file).with_name("tenant-mode")
+        mode = mode.read_text().strip() if mode.exists() else ""
+        made = {"schema": "shirudo.tree.tenant-token/1",
+                "token_sha256": hashlib.sha256(TENANT_TOKEN.encode()).hexdigest(),
+                "source": "operator", "put_by": "alice",
+                "token": TENANT_TOKEN}
+        if mode == "full":
+            self.reply(409, b"too many tokens\n")
+            return
+        if mode in ("empty", "bare"):
+            del made["token"]
+        if mode == "bare":
+            del made["token_sha256"]
+        self.document(201, made)
+
     def answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode()
@@ -170,6 +197,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if claims["aud"] == "another":
                 session["tenant"] = "another"
             self.reply(200, json.dumps(session).encode(), "application/json")
+        elif self.command == "POST" and self.path == "/v1/tenant-tokens":
+            self.mint()
         elif name == "missing":
             self.reply(404, b"the tenant has no such record\nsecond line\n")
         elif name == "in-use":
