@@ -26,11 +26,11 @@ use super::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use super::names;
 use super::policy::Policy;
 use super::proto::{
-    self, Assignment, BUILD_SCHEMA, BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA,
-    Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc, MACHINE_SCHEMA, MACHINES_SCHEMA, Machine,
-    MachinesDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX, RECORD_MAX,
-    TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
-    TenantTokensDoc, Tree, TreesDoc,
+    self, AWS_ACCOUNTS_SCHEMA, Assignment, AwsAccount, AwsAccountsDoc, AwsTrust, BUILD_SCHEMA,
+    BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, LOGIN_SCHEMA,
+    LoginDoc, MACHINE_SCHEMA, MACHINES_SCHEMA, Machine, MachinesDoc, NODE_SCHEMA, NODES_SCHEMA,
+    Node, NodesDoc, QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA,
+    TREES_SCHEMA, TenantToken, TenantTokensDoc, Tree, TreesDoc,
 };
 use super::store::{Failure, Signup, Store};
 use crate::cache::Cache;
@@ -39,8 +39,9 @@ use crate::clock::Clock;
 use crate::operator::{
     self, Gate, OperatorCall, Verb, after_name, malformed, malformed_call, not_found, unavailable,
 };
+use crate::policy::is_account;
 use crate::server::{Reply, Route, Routes};
-use crate::{hex, tpm};
+use crate::{ec2, hex, tpm};
 
 /// Answers remembered at once. Anyone can name a key, so the number is
 /// capped: a flood of names costs lookups, never memory.
@@ -58,6 +59,8 @@ pub enum Kind {
     Token,
     /// A machine the tenant claims, by the name of its endorsement key.
     Machine,
+    /// An AWS account the tenant registers, by its account ID.
+    AwsAccount,
 }
 
 /// The name of a tenant token in a path: its SHA-256 in lowercase hex.
@@ -89,6 +92,10 @@ impl Kind {
             (Kind::Machine, Verb::Get) => "machine.get",
             (Kind::Machine, Verb::Delete) => "machine.delete",
             (Kind::Machine, Verb::List) => "machine.list",
+            (Kind::AwsAccount, Verb::Put) => "aws-account.put",
+            (Kind::AwsAccount, Verb::Get) => "aws-account.get",
+            (Kind::AwsAccount, Verb::Delete) => "aws-account.delete",
+            (Kind::AwsAccount, Verb::List) => "aws-account.list",
             (Kind::Token, Verb::Put) => "tenant-token.put",
             (Kind::Token, Verb::Get) => "tenant-token.get",
             (Kind::Token, Verb::Delete) => "tenant-token.delete",
@@ -242,6 +249,13 @@ impl Service {
                 );
                 Reply::plain(409, "too many machines")
             }
+            Failure::TooManyAwsAccounts => {
+                info!(
+                    tenant,
+                    operator, action, subject, "refused: too many aws accounts"
+                );
+                Reply::plain(409, "too many aws accounts")
+            }
             Failure::InPolicy => {
                 info!(tenant, operator, action, subject, "refused: in the policy");
                 Reply::plain(409, "in the policy")
@@ -355,6 +369,52 @@ impl Service {
                         schema: BUILDS_SCHEMA,
                         builds: page.items.iter().map(|build| build.doc(None)).collect(),
                         next: next.map(|build| build.version_id.as_str()),
+                    },
+                )
+            }
+        })
+    }
+
+    async fn aws_accounts(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+        let (caller, name) = (call.caller, call.name);
+        let external_id = ec2::external_id(&caller.tenant);
+        let trust = AwsTrust {
+            external_id: &external_id,
+            principal: self.policy.aws_principal.as_deref(),
+        };
+        let one = |record: &AwsAccount| Reply::document(200, &record.doc(Some(trust)));
+        Ok(match call.verb {
+            Verb::Put => {
+                let record = match proto::parse_aws_account(name, body) {
+                    Ok(record) => record,
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
+                };
+                let max = self.policy.limits.tenant_aws_accounts;
+                let changed = self.store.put_aws_account(caller, &record, max).await?;
+                self.done(call, changed);
+                one(&record)
+            }
+            Verb::Get => match self.store.aws_account(&caller.tenant, name).await? {
+                Some(record) => one(&record),
+                None => not_found(),
+            },
+            Verb::Delete => {
+                let record = self.store.delete_aws_account(caller, name).await?;
+                self.done(call, true);
+                one(&record)
+            }
+            Verb::List => {
+                let page = self
+                    .store
+                    .aws_accounts(&caller.tenant, name, call.limit)
+                    .await?;
+                let next = page.more.then(|| page.items.last()).flatten();
+                Reply::document(
+                    200,
+                    &AwsAccountsDoc {
+                        schema: AWS_ACCOUNTS_SCHEMA,
+                        accounts: page.items.iter().map(|record| record.doc(None)).collect(),
+                        next: next.map(|record| record.account.as_str()),
                     },
                 )
             }
@@ -596,6 +656,7 @@ impl Service {
             Kind::Build => proto::is_version_id,
             Kind::Token => is_token_sha256,
             Kind::Machine => tpm::is_name,
+            Kind::AwsAccount => is_account,
         };
         // A list goes on after the name its query gives. Any other
         // call names one record and has no query, but the one that
@@ -630,6 +691,7 @@ impl Service {
             Kind::Build => self.builds(&call, body).await,
             Kind::Token => self.tokens(&call).await,
             Kind::Machine => self.machines(&call, body).await,
+            Kind::AwsAccount => self.aws_accounts(&call, body).await,
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
@@ -674,6 +736,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         "builds" => Kind::Build,
         "tenant-tokens" => Kind::Token,
         "machines" => Kind::Machine,
+        "aws-accounts" => Kind::AwsAccount,
         _ => return Route::Unknown,
     };
     let (verb, cap) = match (name, &head.method) {

@@ -260,4 +260,25 @@ $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_machines (ek_name, tenant
 	VALUES ('$c', 'acme', '', 'by hand')"
 run 'a machine row the service did not write' "$store" acme alice put-machine "$c" rack3-node09 2
 
+# A tenant registers an AWS account with the role the enrollment
+# service assumes in it, two accounts at most here. Another tenant
+# registers the same account without a change to the first.
+tags='{"shirudo":"o'"'"'neil \\ é","env":"prod"}'
+run 'an account registered' "$store" acme alice put-aws-account 111122223333 shirudo-enroll us-east-1,eu-west-1 - '{}' 2
+run 'the same again' "$store" acme alice put-aws-account 111122223333 shirudo-enroll us-east-1,eu-west-1 - '{}' 2
+run 'with images and tags' "$store" acme bob put-aws-account 111122223333 shirudo-enroll us-east-1 ami-0123456789abcdef0,ami-00000000 "$tags" 2
+run 'by another tenant' "$store" umbrella carol put-aws-account 111122223333 theirs us-west-2 - '{}' 2
+run 'a second account' "$store" acme alice put-aws-account 444455556666 Role+=,.@_- ap-south-1 - '{}' 2
+run 'a third, past what the tenant may register' "$store" acme alice put-aws-account 777788889999 shirudo-enroll us-east-1 - '{}' 2
+run 'the accounts of the tenant' "$store" acme alice aws-accounts
+run 'those after the first' "$store" acme alice aws-accounts 111122223333
+run 'the accounts of another tenant' "$store" umbrella carol aws-accounts
+run 'an account taken away by another tenant' "$store" umbrella carol delete-aws-account 111122223333
+run 'an account taken away' "$store" acme alice delete-aws-account 444455556666
+run 'taken away again' "$store" acme alice delete-aws-account 444455556666
+# shellcheck disable=SC2086 # a command with its options, to be split
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_aws_accounts (account, tenant, role, regions, put_by)
+	VALUES ('777788889999', 'acme', 'a role', ['us-east-1'], 'by hand')"
+run 'an account row the service did not write' "$store" acme alice put-aws-account 777788889999 shirudo-enroll us-east-1 - '{}' 2
+
 run 'no argument' "$store"

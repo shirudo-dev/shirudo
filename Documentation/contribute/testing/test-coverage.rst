@@ -1622,7 +1622,13 @@ tenant where the claim decides. They cover the machines a tenant
 claims: one claimed, read, listed, given a new node ID and given up,
 each change in the log, a key another tenant claims read as unknown,
 claimed as well and given up there without a change to the first
-claim, the cap on a tenant's machines, and malformed names and bodies. Its unit tests cover the token check claim by claim, the
+claim, the cap on a tenant's machines, and malformed names and bodies.
+They cover the AWS accounts a tenant registers likewise: one
+registered, read, listed, replaced and taken away, each change in the
+log, the external ID of the caller's tenant and the policy's principal
+in a reply and in no list, an account another tenant registers read as
+unknown and registered as well, the cap on a tenant's accounts, and
+malformed accounts, roles, regions, AMIs and tags. Its unit tests cover the token check claim by claim, the
 key file, the keys fetched from a URL, at start, for a token under a
 new key, kept after a failed fetch and at most one fetch for many such
 tokens, the policy and message parsers and the name rules, and its
@@ -1797,8 +1803,10 @@ digest, answered an assignment until it is retired, kept from another
 tenant, listed beside the policy's, which it does not retire, and held
 to 16 a tenant, and an account's first login, which makes its tenant
 once, up to the number the service makes and never one made for
-another account, and the machines a tenant claims, one tenant a key
-and no more than the tenant may, with a row the service did not write
+another account, the machines a tenant claims, each tenant for
+itself and no more than the tenant may, and the AWS accounts a tenant
+registers the same way, with tags that hold a quote and a backslash,
+each with a row the service did not write
 (``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put

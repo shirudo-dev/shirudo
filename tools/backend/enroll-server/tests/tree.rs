@@ -2474,6 +2474,282 @@ async fn a_tenant_claims_its_machines() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_registers_its_aws_accounts() {
+    let h = TreeHarness::start_with(TreeOptions {
+        aws_principal: Some("arn:aws:iam::999900001111:role/shirudo-backend"),
+        ..TreeOptions::default()
+    })
+    .await;
+    let (a, b) = ("111122223333", "444455556666");
+    let rules = json!({"regions": ["us-east-1", "eu-west-1"],
+                       "image_ids": ["ami-0123456789abcdef0"],
+                       "require_tags": {"shirudo": "o'neil \\ é", "env": "prod"}});
+    let entry = |account: &str, role: &str, more: &Value| {
+        let mut doc = json!({"account": account, "role": role, "regions": ["us-east-1"],
+                             "image_ids": [], "require_tags": {}});
+        for (key, value) in more.as_object().unwrap() {
+            doc[key] = value.clone();
+        }
+        doc
+    };
+    // A record a call names says what the role must trust: the
+    // backend's principal, under the external ID of the caller's
+    // tenant.
+    let one = |tenant: &str, account: &str, role: &str, more: &Value| {
+        let mut doc = entry(account, role, more);
+        doc["schema"] = json!("shirudo.tree.aws-account/1");
+        doc["external_id"] = json!(format!("shirudo:{tenant}"));
+        doc["principal"] = json!("arn:aws:iam::999900001111:role/shirudo-backend");
+        doc
+    };
+    let none = json!({});
+    let gone = (404, json!("not found\n"));
+    let path = format!("/v1/aws-accounts/{a}");
+
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, aws_account_body(none.clone()))
+            .await,
+        (200, one("acme", a, "shirudo-enroll", &none))
+    );
+    // What a GET returns is a body a PUT takes, which changes nothing.
+    let again = one("acme", a, "shirudo-enroll", &none).to_string();
+    let again = again
+        .replace(r#","external_id":"shirudo:acme""#, "")
+        .replace(
+            r#","principal":"arn:aws:iam::999900001111:role/shirudo-backend""#,
+            "",
+        );
+    assert_eq!(h.as_tenant("acme", "PUT", &path, again).await.0, 200);
+    assert_eq!(h.store.count(store::PUT_AWS_ACCOUNT), 1);
+    assert_eq!(
+        h.as_tenant(
+            "acme",
+            "PUT",
+            &format!("/v1/aws-accounts/{b}"),
+            aws_account_body(rules.clone())
+        )
+        .await,
+        (200, one("acme", b, "shirudo-enroll", &rules))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, one("acme", a, "shirudo-enroll", &none))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/aws-accounts", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.aws-accounts/1", "accounts": [
+                entry(a, "shirudo-enroll", &none),
+                entry(b, "shirudo-enroll", &rules),
+            ]})
+        )
+    );
+    let (status, page) = h
+        .as_tenant("acme", "GET", "/v1/aws-accounts?limit=1", "")
+        .await;
+    assert_eq!((status, &page["next"]), (200, &json!(a)));
+    let rest = format!("/v1/aws-accounts?after={a}");
+    assert_eq!(
+        h.as_tenant("acme", "GET", &rest, "").await.1["accounts"],
+        json!([entry(b, "shirudo-enroll", &rules)])
+    );
+
+    // Another tenant sees none of it, registers the same account for
+    // itself under its own external ID and takes it away again, all
+    // without a change to the first.
+    assert_eq!(h.as_tenant("umbrella", "GET", &path, "").await, gone);
+    assert_eq!(
+        h.as_tenant("umbrella", "GET", "/v1/aws-accounts", "")
+            .await
+            .1["accounts"],
+        json!([])
+    );
+    let theirs = json!({"role": "theirs"});
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &path, aws_account_body(theirs.clone()))
+            .await,
+        (200, one("umbrella", a, "theirs", &none))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, one("acme", a, "shirudo-enroll", &none))
+    );
+    assert_eq!(
+        h.as_tenant("umbrella", "DELETE", &path, "").await,
+        (200, one("umbrella", a, "theirs", &none))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, one("acme", a, "shirudo-enroll", &none))
+    );
+
+    // A put of an account the tenant has replaces what it says.
+    let moved = json!({"regions": ["ap-south-1"]});
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, aws_account_body(moved.clone()))
+            .await,
+        (200, one("acme", a, "shirudo-enroll", &moved))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", &path, "").await,
+        (200, one("acme", a, "shirudo-enroll", &moved))
+    );
+    assert_eq!(h.as_tenant("acme", "GET", &path, "").await, gone);
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, gone);
+
+    let log = h.store.log();
+    let changes: Vec<_> = log
+        .iter()
+        .map(|(tenant, _, action, subject, value)| {
+            (
+                tenant.as_str(),
+                action.as_str(),
+                subject.as_str(),
+                value.as_str(),
+            )
+        })
+        .collect();
+    let plain =
+        r#"{"role":"shirudo-enroll","regions":["us-east-1"],"image_ids":[],"require_tags":{}}"#;
+    assert_eq!(
+        changes,
+        [
+            ("acme", "aws-account.put", a, plain),
+            (
+                "acme",
+                "aws-account.put",
+                b,
+                r#"{"role":"shirudo-enroll","regions":["us-east-1","eu-west-1"],"image_ids":["ami-0123456789abcdef0"],"require_tags":{"env":"prod","shirudo":"o'neil \\ é"}}"#
+            ),
+            (
+                "umbrella",
+                "aws-account.put",
+                a,
+                r#"{"role":"theirs","regions":["us-east-1"],"image_ids":[],"require_tags":{}}"#
+            ),
+            ("umbrella", "aws-account.delete", a, ""),
+            (
+                "acme",
+                "aws-account.put",
+                a,
+                r#"{"role":"shirudo-enroll","regions":["ap-south-1"],"image_ids":[],"require_tags":{}}"#
+            ),
+            ("acme", "aws-account.delete", a, ""),
+        ]
+    );
+
+    let malformed = (400, json!("malformed request\n"));
+    let body = |more: Value| aws_account_body(more);
+    for (method, path, body) in [
+        ("PUT", "/v1/aws-accounts/11112222333".to_string(), body(none.clone())),
+        ("PUT", "/v1/aws-accounts/1111222233334".to_string(), body(none.clone())),
+        ("PUT", "/v1/aws-accounts/11112222333a".to_string(), body(none.clone())),
+        ("GET", "/v1/aws-accounts/acme".to_string(), String::new()),
+        ("GET", "/v1/aws-accounts?after=x".to_string(), String::new()),
+        // A role is named, never given as an ARN or under a path.
+        ("PUT", path.clone(), body(json!({"role": ""}))),
+        ("PUT", path.clone(), body(json!({"role": "a/b"}))),
+        ("PUT", path.clone(), body(json!({"role": "arn:aws:iam::111122223333:role/x"}))),
+        ("PUT", path.clone(), body(json!({"role": "r".repeat(65)}))),
+        ("PUT", path.clone(), body(json!({"regions": []}))),
+        ("PUT", path.clone(), body(json!({"regions": ["us-east-1", "us-east-1"]}))),
+        ("PUT", path.clone(), body(json!({"regions": ["US-EAST-1"]}))),
+        (
+            "PUT",
+            path.clone(),
+            body(json!({"regions": (0..17).map(|n| format!("r-{n}")).collect::<Vec<_>>()})),
+        ),
+        ("PUT", path.clone(), body(json!({"image_ids": ["ami-xyz"]}))),
+        (
+            "PUT",
+            path.clone(),
+            body(json!({"image_ids": ["ami-00000000", "ami-00000000"]})),
+        ),
+        (
+            "PUT",
+            path.clone(),
+            body(json!({"image_ids": (0..33).map(|n| format!("ami-{n:08x}")).collect::<Vec<_>>()})),
+        ),
+        ("PUT", path.clone(), body(json!({"require_tags": {"": "x"}}))),
+        ("PUT", path.clone(), body(json!({"require_tags": {"k": "a\tb"}}))),
+        ("PUT", path.clone(), body(json!({"require_tags": {"k": "v".repeat(257)}}))),
+        (
+            "PUT",
+            path.clone(),
+            body(json!({"require_tags": (0..9).map(|n| (format!("k{n}"), json!("v"))).collect::<serde_json::Map<_, _>>()})),
+        ),
+        (
+            "PUT",
+            path.clone(),
+            r#"{"schema":"shirudo.tree.aws-account/1","role":"r","regions":["us-east-1"],"require_tags":{"k":"a","k":"b"}}"#.to_string(),
+        ),
+        ("PUT", path.clone(), body(json!({"account": b}))),
+        ("PUT", path.clone(), body(json!({"tenant": "umbrella"}))),
+        ("PUT", path.clone(), body(json!({"external_id": "shirudo:umbrella"}))),
+        ("PUT", path.clone(), body(json!({"schema": "shirudo.tree.machine/1"}))),
+        (
+            "PUT",
+            path.clone(),
+            r#"{"schema":"shirudo.tree.aws-account/1","role":"r"}"#.to_string(),
+        ),
+    ] {
+        assert_eq!(
+            h.as_tenant("acme", method, &path, body).await,
+            malformed,
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        h.as_tenant("acme", "POST", "/v1/aws-accounts", "").await.0,
+        405
+    );
+    assert_eq!(
+        h.call(None, "GET", "/v1/aws-accounts", "").await.status,
+        401
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_registers_no_more_aws_accounts_than_it_may() {
+    let h = TreeHarness::start_with(TreeOptions {
+        aws_accounts: 2,
+        ..TreeOptions::default()
+    })
+    .await;
+    let put = |tenant: &'static str, account: &'static str, role: &'static str| {
+        let h = &h;
+        async move {
+            let path = format!("/v1/aws-accounts/{account}");
+            h.as_tenant(
+                tenant,
+                "PUT",
+                &path,
+                aws_account_body(json!({"role": role})),
+            )
+            .await
+        }
+    };
+    assert_eq!(put("acme", "111122223333", "one").await.0, 200);
+    assert_eq!(put("acme", "444455556666", "two").await.0, 200);
+    assert_eq!(
+        put("acme", "777788889999", "three").await,
+        (409, json!("too many aws accounts\n"))
+    );
+    assert!(log_text().contains("refused: too many aws accounts"));
+    // Without a principal in the policy a record names none.
+    let (status, doc) = put("acme", "111122223333", "one-again").await;
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(doc["external_id"], json!("shirudo:acme"));
+    assert!(doc.get("principal").is_none());
+    // Another tenant counts for itself.
+    assert_eq!(put("umbrella", "777788889999", "theirs").await.0, 200);
+    let gone = "/v1/aws-accounts/444455556666";
+    assert_eq!(h.as_tenant("acme", "DELETE", gone, "").await.0, 200);
+    assert_eq!(put("acme", "777788889999", "three").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tenant_claims_no_more_machines_than_it_may() {
     let h = TreeHarness::start_with(TreeOptions {
         machines: 2,

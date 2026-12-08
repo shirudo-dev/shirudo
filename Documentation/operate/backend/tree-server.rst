@@ -122,6 +122,16 @@ given twice.
    * - ``limits.tenant_machines``
      - How many machines one tenant claims at most, 1 to 1000000.
        Default 1024.
+   * - ``limits.tenant_aws_accounts``
+     - How many AWS accounts one tenant registers at most, 1 to 64.
+       Default 8. Each is a role the enrollment service may have to
+       assume to enroll one instance.
+   * - ``aws_principal``
+     - The ARN of the AWS principal your enrollment service calls EC2
+       as, at most 256 bytes. The service shows it to a tenant that
+       registers an AWS account, for the trust policy of the tenant's
+       role. Leave it out and the reply names none. The tree service
+       calls AWS nowhere.
    * - ``assignment_ttl_s``
      - How long the service reuses the answer to a node's query before
        it asks ClickHouse again, 1 to 3600 seconds. Default 30. A change
@@ -341,7 +351,8 @@ Least privilege
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
   ``shirudo.deploy_groups``, ``shirudo.node_groups``,
-  ``shirudo.tenant_tokens``, ``shirudo.tenant_machines`` and
+  ``shirudo.tenant_tokens``, ``shirudo.tenant_machines``,
+  ``shirudo.tenant_aws_accounts`` and
   ``shirudo.expected_builds``, ``INSERT``
   on ``shirudo.tree_changes`` and ``SELECT`` on
   ``shirudo.enrollments``. With ``tokens.tenant_from`` ``members``,
@@ -608,7 +619,8 @@ What it keeps and what it does not
 
 Everything the service knows is in ClickHouse: ``shirudo.trees``,
 ``shirudo.deploy_groups``, ``shirudo.node_groups``,
-``shirudo.tenant_machines``, the tenants' rows
+``shirudo.tenant_machines``, ``shirudo.tenant_aws_accounts``, the
+tenants' rows
 of ``shirudo.expected_builds`` and the digests of
 ``shirudo.tenant_tokens`` (:doc:`tables/reference`). In memory it holds
 the answer it last gave each key, which it reuses for
@@ -700,6 +712,9 @@ node's query that it answered, and it never logs a token.
    * - ``refused: too many machines``
      - The tenant claims ``limits.tenant_machines`` machines. Give up
        those it no longer has, or raise the limit.
+   * - ``refused: too many aws accounts``
+     - The tenant registers ``limits.tenant_aws_accounts`` AWS accounts.
+       Take away one it no longer uses, or raise the limit.
    * - ``refused: too many tokens``
      - The tenant has 16 made tokens. List them and retire one that no
        image carries any more.

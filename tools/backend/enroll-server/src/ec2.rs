@@ -11,6 +11,14 @@ use std::pin::Pin;
 use aws_sdk_ec2::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_ec2::types::{EkPubKeyFormat, EkPubKeyType};
 
+/// The external ID the service gives when it assumes a role a tenant
+/// made for it. A tenant's name is the backend's to give and comes from
+/// the token of the node that enrolls, never from a request, so one
+/// tenant cannot have the service act under another's.
+pub fn external_id(tenant: &str) -> String {
+    format!("shirudo:{tenant}")
+}
+
 /// What DescribeInstances says about one instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Instance {

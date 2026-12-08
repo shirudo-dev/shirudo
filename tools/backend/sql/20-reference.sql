@@ -411,14 +411,16 @@ ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
 
 -- One row per change to shirudo.trees, shirudo.deploy_groups,
--- shirudo.node_groups, shirudo.tenant_machines and a tenant's rows of
+-- shirudo.node_groups, shirudo.tenant_machines,
+-- shirudo.tenant_aws_accounts and a tenant's rows of
 -- shirudo.expected_builds, and per tenant made in shirudo.tenants,
 -- appended before the change itself: who made it and what it set.
--- action is tree, group, node, build, machine or tenant and put or
--- delete, joined by a dot; subject is the tree_id, the group's name,
--- the ak_name, the version_id, the ek_name or the sub of the account a
--- tenant was made for; value is what a put set, as JSON text, and
--- empty for a delete. Rows are never replaced or removed.
+-- action is tree, group, node, build, machine, aws-account or tenant
+-- and put or delete, joined by a dot; subject is the tree_id, the
+-- group's name, the ak_name, the version_id, the ek_name, the AWS
+-- account or the sub of the account a tenant was made for; value is
+-- what a put set, as JSON text, and empty for a delete. Rows are never
+-- replaced or removed.
 CREATE TABLE IF NOT EXISTS shirudo.tree_changes
 (
     at DateTime64(3) DEFAULT now64(3),
@@ -496,3 +498,30 @@ CREATE TABLE IF NOT EXISTS shirudo.tenant_machines
 )
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY (ek_name, tenant);
+
+-- The AWS accounts each tenant registers, with the role the enrollment
+-- service assumes in the account to ask EC2 for an instance and the
+-- endorsement key of its NitroTPM. A row is what its tenant says, and
+-- says nothing about whose the account is: only who controls an
+-- account can make a role there that trusts the backend under the
+-- tenant's external ID, shirudo:<tenant>, so a tenant that registers
+-- an account of another enrolls nothing by it, and two tenants may
+-- register the same account. regions are tried in order; an instance
+-- enrolls when its AMI is one of image_ids, any when that is empty, and
+-- it carries every tag of require_tags. The tree service writes the
+-- table for an operator of the tenant. Replaced and deleted as
+-- shirudo.trees is; read it with FINAL and removed = 0.
+CREATE TABLE IF NOT EXISTS shirudo.tenant_aws_accounts
+(
+    account String,
+    tenant String,
+    role String,
+    regions Array(String),
+    image_ids Array(String),
+    require_tags Map(String, String),
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY (account, tenant);

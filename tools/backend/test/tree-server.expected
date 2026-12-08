@@ -207,6 +207,33 @@ put
 and by the first again: status 0
 tree-server-store: shirudo.tenant_machines holds a row the service did not write
 a machine row the service did not write: status 1
+put
+an account registered: status 0
+unchanged
+the same again: status 0
+put
+with images and tags: status 0
+put
+by another tenant: status 0
+put
+a second account: status 0
+too many aws accounts
+a third, past what the tenant may register: status 0
+111122223333 shirudo-enroll us-east-1 ami-0123456789abcdef0,ami-00000000 {"env":"prod","shirudo":"o'neil \\ é"}
+444455556666 Role+=,.@_- ap-south-1  {}
+the accounts of the tenant: status 0
+444455556666 Role+=,.@_- ap-south-1  {}
+those after the first: status 0
+111122223333 theirs us-west-2  {}
+the accounts of another tenant: status 0
+deleted
+an account taken away by another tenant: status 0
+deleted
+an account taken away: status 0
+missing
+taken away again: status 0
+tree-server-store: shirudo.tenant_aws_accounts holds a row the service did not write
+an account row the service did not write: status 1
 usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
        CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
        CLICKHOUSE_URL=<url> tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]
@@ -284,12 +311,23 @@ umbrella	carol	machine.delete	aaaa		1
 acme	alice	machine.delete	bbbb		1
 umbrella	carol	machine.put	bbbb	{"node_id":"theirs"}	1
 acme	alice	machine.put	bbbb	{"node_id":"rack3-node08"}	1
+acme	alice	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1","eu-west-1"],"image_ids":[],"require_tags":{}}	1
+acme	bob	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1"],"image_ids":["ami-0123456789abcdef0","ami-00000000"],"require_tags":{"env":"prod","shirudo":"o\'neil \\\\ é"}}	1
+umbrella	carol	aws-account.put	111122223333	{"role":"theirs","regions":["us-west-2"],"image_ids":[],"require_tags":{}}	1
+acme	alice	aws-account.put	444455556666	{"role":"Role+=,.@_-","regions":["ap-south-1"],"image_ids":[],"require_tags":{}}	1
+umbrella	carol	aws-account.delete	111122223333		1
+acme	alice	aws-account.delete	444455556666		1
 machines
 aaaa	acme	o\'neil \\ é	0	bob
 aaaa	umbrella	theirs	1	carol
 bbbb	acme	rack3-node08	0	alice
 bbbb	umbrella	theirs	0	carol
 cccc	acme		0	by hand
+aws accounts
+111122223333	acme	shirudo-enroll	['us-east-1']	['ami-0123456789abcdef0','ami-00000000']	{'env':'prod','shirudo':'o\'neil \\ é'}	0	bob
+111122223333	umbrella	theirs	['us-west-2']	[]	{}	1	carol
+444455556666	acme	Role+=,.@_-	['ap-south-1']	[]	{}	1	alice
+777788889999	acme	a role	['us-east-1']	[]	{}	0	by hand
 users
 sub-erin	github	1001	erin@example.com
 sub-grace	github	1002	o\'grady \\ é

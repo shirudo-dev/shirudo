@@ -9,6 +9,7 @@
 //! tree/store.rs, the upatch service in upatch/store.rs and the SBOM
 //! service in sbom/store.rs.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,6 +70,48 @@ fn encode_into(out: &mut String, value: &str) {
             let _ = write!(out, "%{byte:02X}");
         }
     }
+}
+
+/// A string as ClickHouse reads one inside an Array or a Map
+/// parameter: in single quotes, with a backslash before a quote and a
+/// backslash.
+fn quote_into(out: &mut String, value: &str) {
+    out.push('\'');
+    for c in value.chars() {
+        if matches!(c, '\'' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('\'');
+}
+
+/// The value of an `Array(String)` parameter.
+pub fn array_param(items: &[String]) -> String {
+    let mut out = String::from("[");
+    for (n, item) in items.iter().enumerate() {
+        if n > 0 {
+            out.push(',');
+        }
+        quote_into(&mut out, item);
+    }
+    out.push(']');
+    out
+}
+
+/// The value of a `Map(String, String)` parameter.
+pub fn map_param(map: &BTreeMap<String, String>) -> String {
+    let mut out = String::from("{");
+    for (n, (key, value)) in map.iter().enumerate() {
+        if n > 0 {
+            out.push(',');
+        }
+        quote_into(&mut out, key);
+        out.push(':');
+        quote_into(&mut out, value);
+    }
+    out.push('}');
+    out
 }
 
 /// A String parameter in the escaped form ClickHouse reads a
@@ -205,6 +248,21 @@ impl ClickHouse {
         params: &[(&str, &str)],
         body: Vec<u8>,
     ) -> Result<String, ChError> {
+        self.post_typed(query, params, &[], body).await
+    }
+
+    /// As `post`, with parameters of a type other than String beside
+    /// the String ones. ClickHouse reads an Array or a Map parameter as
+    /// the text of that type and unescapes nothing in it first, so
+    /// `typed` values go out as `array_param` and `map_param` wrote
+    /// them.
+    pub async fn post_typed(
+        &self,
+        query: &str,
+        params: &[(&str, &str)],
+        typed: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Result<String, ChError> {
         let mut target = self.path.clone();
         // A SELECT's status is only final once the query has run.
         target.push_str("?wait_end_of_query=1&query=");
@@ -214,6 +272,12 @@ impl ClickHouse {
             encode_into(&mut target, name);
             target.push('=');
             encode_into(&mut target, &escape_param(value));
+        }
+        for (name, value) in typed {
+            target.push_str("&param_");
+            encode_into(&mut target, name);
+            target.push('=');
+            encode_into(&mut target, value);
         }
         let mut request = Request::post(target)
             .header(hyper::header::HOST, &self.authority)
@@ -354,6 +418,26 @@ mod tests {
         assert_eq!(escape_param("000bab"), "000bab");
         assert_eq!(escape_param("a\\b\tc\nd\re\0f"), "a\\\\b\\tc\\nd\\re\\0f");
         assert_eq!(escape_param("it's"), "it's");
+    }
+
+    #[test]
+    fn lists_and_maps_are_quoted_as_clickhouse_reads_them() {
+        let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(array_param(&[]), "[]");
+        assert_eq!(
+            array_param(&list(&["us-east-1", "eu-west-1"])),
+            "['us-east-1','eu-west-1']"
+        );
+        assert_eq!(array_param(&list(&["it's", "a\\b"])), "['it\\'s','a\\\\b']");
+        assert_eq!(map_param(&BTreeMap::new()), "{}");
+        let map = BTreeMap::from([
+            ("env".to_string(), "prod".to_string()),
+            ("o'neil".to_string(), "a\\b, 'c': d".to_string()),
+        ]);
+        assert_eq!(
+            map_param(&map),
+            "{'env':'prod','o\\'neil':'a\\\\b, \\'c\\': d'}"
+        );
     }
 
     #[test]

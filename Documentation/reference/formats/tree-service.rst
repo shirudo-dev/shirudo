@@ -105,6 +105,18 @@ one listener is status 404 on the other.
    * - ``GET /v1/machines``
      - None
      - Machine list
+   * - ``PUT /v1/aws-accounts/<account>``
+     - AWS account
+     - The account as stored
+   * - ``GET /v1/aws-accounts/<account>``
+     - None
+     - AWS account
+   * - ``DELETE /v1/aws-accounts/<account>``
+     - None
+     - The account that was taken away
+   * - ``GET /v1/aws-accounts``
+     - None
+     - AWS account list
    * - ``POST /v1/tenant-tokens``
      - None
      - Status 201: the tenant token that was made, with the token
@@ -249,6 +261,8 @@ Names and values
        64 lowercase hex digits.
    * - ``node_id``
      - 1 to 255 bytes without a control character.
+   * - ``account``
+     - The ID of an AWS account: 12 digits.
 
 The service checks ``tree_id``, ``endpoint`` and ``reference`` when an
 operator stores a tree and again when it reads one, so an assignment
@@ -832,6 +846,97 @@ Machine list
        at most 256, each with the members of a machine but ``schema``.
    * - ``next``
      - As in a tree list, with the ``ek_name`` to pass as ``after``.
+
+AWS account
+-----------
+
+An AWS account the tenant registers, with the role the enrollment
+service assumes in it and what an instance of it must be to enroll.
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.aws-account/1",
+    "account": "111122223333",
+    "role": "shirudo-enroll",
+    "regions": ["us-east-1", "eu-west-1"],
+    "image_ids": ["ami-0123456789abcdef0"],
+    "require_tags": {"shirudo": "enroll"},
+    "external_id": "shirudo:acme",
+    "principal": "arn:aws:iam::999900001111:role/shirudo-backend"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.aws-account/1``
+   * - ``account``
+     - The account. A reply has it. The body of a ``PUT`` may leave it
+       out, and when it has it, it is the account in the path.
+   * - ``role``
+     - The name of the IAM role in the account, 1 to 64 of the
+       characters IAM takes in one: letters, digits and ``+=,.@_-``.
+       Never an ARN and never under a path: the enrollment service
+       builds the ARN from the account, so a role of another account
+       cannot be named.
+   * - ``regions``
+     - The regions an instance is looked for in, in this order: 1 to
+       16, each once.
+   * - ``image_ids``
+     - The AMIs an instance may run, at most 32, each once. Empty
+       accepts any, and so does a ``PUT`` without the member.
+   * - ``require_tags``
+     - The tags an instance must carry, key to value, at most 8, each
+       within the bounds EC2 puts on a tag: a key of 1 to 128 bytes, a
+       value of at most 256, neither with a control character. A
+       ``PUT`` without the member requires none.
+   * - ``external_id``
+     - In a reply only: ``shirudo:`` and the name of the caller's
+       tenant, which the enrollment service gives as the external ID
+       when it assumes the role for that tenant. The role's trust
+       policy requires it in ``sts:ExternalId``.
+   * - ``principal``
+     - In a reply only, and only where the service's policy sets
+       ``aws_principal``: the ARN the role's trust policy names as the
+       one that may assume it.
+
+A ``PUT`` of an account the tenant registers already replaces what it
+says. The service stores what it is given: it checks nothing about the
+account and calls AWS nowhere. A registration is its tenant's own, as a
+machine is: an account another tenant registers is status 404 by name
+and in no list of the caller, and a ``PUT`` of it registers it for the
+caller's tenant as well. A body with ``external_id`` or ``principal``
+is status 400. A tenant registers at most
+``limits.tenant_aws_accounts`` accounts, and one more is status 409 with
+the line ``too many aws accounts``.
+
+AWS account list
+----------------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.aws-accounts/1",
+    "accounts": [{"account": "111122223333", "role": "shirudo-enroll",
+                  "regions": ["us-east-1"], "image_ids": [],
+                  "require_tags": {}}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.aws-accounts/1``
+   * - ``accounts``
+     - The accounts the tenant registers in the order of ``account``,
+       at most 256, each with the members of an AWS account but
+       ``schema``, ``external_id`` and ``principal``.
+   * - ``next``
+     - In an answer that does not hold the whole list: the account to
+       pass as ``after`` for the rest.
 
 Tenant token
 ------------

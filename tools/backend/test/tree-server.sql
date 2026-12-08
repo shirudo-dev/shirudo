@@ -35,6 +35,9 @@ SELECT tenant, operator, action,
 FROM shirudo.tree_changes ORDER BY at, action, subject;
 SELECT 'machines';
 SELECT right(ek_name, 4), tenant, node_id, removed, put_by FROM shirudo.tenant_machines FINAL ORDER BY ek_name;
+SELECT 'aws accounts';
+SELECT account, tenant, role, regions, image_ids, require_tags, removed, put_by
+FROM shirudo.tenant_aws_accounts FINAL ORDER BY account, tenant;
 SELECT 'users';
 SELECT sub, connector_id, user_id, operator FROM shirudo.users FINAL ORDER BY sub;
 SELECT 'tenants';

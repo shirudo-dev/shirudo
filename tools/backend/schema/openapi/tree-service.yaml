@@ -85,6 +85,11 @@ tags:
     description: >-
       The machines the tenant claims, by the name of the endorsement key
       of each machine's TPM.
+  - name: aws-accounts
+    description: >-
+      The AWS accounts the tenant registers, each with the role the
+      enrollment service assumes in it to ask EC2 for an instance and
+      the endorsement key of its NitroTPM.
   - name: tenant-tokens
     description: >-
       The tokens the tenant's targets send, by their SHA-256: made by the
@@ -1059,6 +1064,177 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/aws-accounts:
+    servers: *admin
+    get:
+      tags: [aws-accounts]
+      operationId: listAwsAccounts
+      summary: List the AWS accounts the tenant registers
+      description: >-
+        The accounts the tenant registers in the order of `account`. The
+        query string is `after=<account>`, `limit=<n>`, or both joined by
+        `&` in either order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The account the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/AwsAccountId"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AwsAccountList"
+              example:
+                schema: shirudo.tree.aws-accounts/1
+                accounts:
+                  - account: "111122223333"
+                    role: shirudo-enroll
+                    regions: [us-east-1]
+                    image_ids: []
+                    require_tags: {}
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/aws-accounts/{account}:
+    servers: *admin
+    parameters:
+      - name: account
+        in: path
+        required: true
+        description: >-
+          The ID of the AWS account. One that is not 12 digits is status
+          400.
+        schema:
+          $ref: "#/components/schemas/AwsAccountId"
+    put:
+      tags: [aws-accounts]
+      operationId: putAwsAccount
+      summary: Register an AWS account for the tenant
+      description: >-
+        Stores the account under the `account` in the path, in place of
+        what the tenant registered for it. The enrollment service then
+        enrolls an instance of the account that carries a tenant token
+        of the tenant, is `running`, runs one of `image_ids` when any is
+        given and carries every tag of `require_tags`, once it can
+        assume the role. The reply says what the role's trust policy
+        must name: `principal`, and `external_id` as the value of
+        `sts:ExternalId`. The service checks nothing about the account
+        and calls AWS nowhere. What other tenants register for the
+        account is neither shown nor changed. The call takes no query
+        string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AwsAccountPut"
+            example:
+              schema: shirudo.tree.aws-account/1
+              role: shirudo-enroll
+              regions: [us-east-1]
+      responses:
+        "200":
+          description: The account as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AwsAccount"
+              example: &aws_account_example
+                schema: shirudo.tree.aws-account/1
+                account: "111122223333"
+                role: shirudo-enroll
+                regions: [us-east-1]
+                image_ids: []
+                require_tags: {}
+                external_id: shirudo:acme
+                principal: arn:aws:iam::999900001111:role/shirudo-backend
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/AwsAccountRefused"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [aws-accounts]
+      operationId: getAwsAccount
+      summary: Read an AWS account the tenant registers
+      description: >-
+        An account another tenant registers is status 404, as one nobody
+        registers. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AwsAccount"
+              example: *aws_account_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [aws-accounts]
+      operationId: deleteAwsAccount
+      summary: Take an AWS account from the tenant
+      description: >-
+        Ends the tenant's registration of the account. An instance of it
+        that enrolled stays enrolled, and none enrolls after. The call
+        takes no query string and no body.
+      responses:
+        "200":
+          description: The account that was taken away.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AwsAccount"
+              example: *aws_account_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/tenant-tokens:
     servers: *admin
     post:
@@ -1347,6 +1523,16 @@ components:
           schema:
             type: string
           example: "too many machines\n"
+    AwsAccountRefused:
+      description: >-
+        The tenant registers as many AWS accounts as
+        `limits.tenant_aws_accounts` lets it. The body is the line `too
+        many aws accounts`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many aws accounts\n"
     TooManyTokens:
       description: >-
         The tenant has 16 tokens the service made that are not retired.
@@ -1792,6 +1978,164 @@ components:
           $ref: "#/components/schemas/EkName"
           description: >-
             The `ek_name` to pass as `after` for the rest of the list, in
+            an answer that does not hold it all.
+    AwsAccountId:
+      type: string
+      description: The ID of an AWS account, 12 digits.
+      pattern: "^[0-9]{12}$"
+    AwsAccountPut:
+      type: object
+      description: The body of `PUT /v1/aws-accounts/{account}`.
+      additionalProperties: false
+      required: [schema, role, regions]
+      properties:
+        schema:
+          const: shirudo.tree.aws-account/1
+        account:
+          $ref: "#/components/schemas/AwsAccountId"
+          description: Optional. When the body has it, it is the account in the path.
+        role:
+          type: string
+          description: >-
+            The name of the IAM role the enrollment service assumes in
+            the account, never its ARN and without a path.
+          pattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+        regions:
+          type: array
+          description: The regions an instance is looked for in, in this order, each once.
+          minItems: 1
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-z0-9-]{1,32}$"
+        image_ids:
+          type: array
+          description: >-
+            The AMIs an instance may run, each once. Empty, or left out
+            of a `PUT`, accepts any.
+          maxItems: 32
+          items:
+            type: string
+            pattern: "^ami-[0-9a-f]{8,17}$"
+        require_tags:
+          type: object
+          description: >-
+            The tags an instance must carry, key to value, within the
+            bounds EC2 puts on a tag. Left out of a `PUT`, none.
+          maxProperties: 8
+          additionalProperties:
+            type: string
+            maxLength: 256
+    AwsAccount:
+      type: object
+      required: [schema, account, role, regions, image_ids, require_tags, external_id]
+      properties:
+        schema:
+          const: shirudo.tree.aws-account/1
+        account:
+          $ref: "#/components/schemas/AwsAccountId"
+        role:
+          type: string
+          description: >-
+            The name of the IAM role the enrollment service assumes in
+            the account, never its ARN and without a path.
+          pattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+        regions:
+          type: array
+          description: The regions an instance is looked for in, in this order, each once.
+          minItems: 1
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-z0-9-]{1,32}$"
+        image_ids:
+          type: array
+          description: >-
+            The AMIs an instance may run, each once. Empty, or left out
+            of a `PUT`, accepts any.
+          maxItems: 32
+          items:
+            type: string
+            pattern: "^ami-[0-9a-f]{8,17}$"
+        require_tags:
+          type: object
+          description: >-
+            The tags an instance must carry, key to value, within the
+            bounds EC2 puts on a tag. Left out of a `PUT`, none.
+          maxProperties: 8
+          additionalProperties:
+            type: string
+            maxLength: 256
+        external_id:
+          type: string
+          description: >-
+            What the enrollment service gives as the external ID when it
+            assumes the role for this tenant, `shirudo:` and the
+            tenant's name. The role's trust policy requires it in
+            `sts:ExternalId`, or another tenant that registers the
+            account could have the service use the role.
+        principal:
+          type: string
+          description: >-
+            The ARN of the AWS principal the enrollment service calls
+            as, which the role's trust policy names. Absent where the
+            service's policy sets no `aws_principal`.
+    AwsAccountEntry:
+      type: object
+      description: >-
+        An account without `schema`, `external_id` and `principal`, as a
+        list holds it.
+      required: [account, role, regions, image_ids, require_tags]
+      properties:
+        account:
+          $ref: "#/components/schemas/AwsAccountId"
+        role:
+          type: string
+          description: >-
+            The name of the IAM role the enrollment service assumes in
+            the account, never its ARN and without a path.
+          pattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+        regions:
+          type: array
+          description: The regions an instance is looked for in, in this order, each once.
+          minItems: 1
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-z0-9-]{1,32}$"
+        image_ids:
+          type: array
+          description: >-
+            The AMIs an instance may run, each once. Empty, or left out
+            of a `PUT`, accepts any.
+          maxItems: 32
+          items:
+            type: string
+            pattern: "^ami-[0-9a-f]{8,17}$"
+        require_tags:
+          type: object
+          description: >-
+            The tags an instance must carry, key to value, within the
+            bounds EC2 puts on a tag. Left out of a `PUT`, none.
+          maxProperties: 8
+          additionalProperties:
+            type: string
+            maxLength: 256
+    AwsAccountList:
+      type: object
+      required: [schema, accounts]
+      properties:
+        schema:
+          const: shirudo.tree.aws-accounts/1
+        accounts:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/AwsAccountEntry"
+        next:
+          $ref: "#/components/schemas/AwsAccountId"
+          description: >-
+            The account to pass as `after` for the rest of the list, in
             an answer that does not hold it all.
     BuildPut:
       type: object

@@ -12,6 +12,8 @@
 //! fixed text, and a value goes in as a query parameter or as a
 //! JSONEachRow row.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -19,13 +21,14 @@ use tokio::sync::Mutex;
 use super::jwt::{Caller, Federated, Identity};
 use super::names;
 use super::proto::{
-    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Machine, Membership,
-    Node, NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
+    self, AwsAccount, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Machine,
+    Membership, Node, NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
 };
 use crate::clickhouse::{
-    ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
+    ChError, ClickHouse, Page, array_param, at_most_one, json_of, map_param, not_ours, page,
+    parse_rows,
 };
-use crate::policy::{is_node_id, new_tenant_token, token_sha256};
+use crate::policy::{is_node_id, new_tenant_token, token_sha256, unique_map};
 use crate::{hex, tpm};
 use zeroize::Zeroizing;
 
@@ -114,6 +117,28 @@ pub const PUT_MACHINE: &str = "INSERT INTO shirudo.tenant_machines \
      SELECT {name:String}, {tenant:String}, {node:String}, {removed:UInt8}, {by:String}, \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_machines \
      WHERE ek_name = {name:String} AND tenant = {tenant:String}) + toIntervalMillisecond(1))";
+
+pub const GET_AWS_ACCOUNT: &str = "SELECT account, tenant, role, regions, image_ids, require_tags \
+     FROM shirudo.tenant_aws_accounts FINAL \
+     WHERE account = {name:String} AND tenant = {tenant:String} AND removed = 0 \
+     FORMAT JSONEachRow";
+
+pub const LIST_AWS_ACCOUNTS: &str = "SELECT account, tenant, role, regions, image_ids, require_tags \
+     FROM shirudo.tenant_aws_accounts FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND account > {after:String} \
+     ORDER BY account LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+pub const COUNT_AWS_ACCOUNTS: &str = "SELECT toUInt32(count()) AS accounts \
+     FROM shirudo.tenant_aws_accounts FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 FORMAT JSONEachRow";
+
+pub const PUT_AWS_ACCOUNT: &str = "INSERT INTO shirudo.tenant_aws_accounts \
+     (account, tenant, role, regions, image_ids, require_tags, removed, put_by, put_at) \
+     SELECT {name:String}, {tenant:String}, {role:String}, \
+     {regions:Array(String)}, {images:Array(String)}, {tags:Map(String, String)}, \
+     {removed:UInt8}, {by:String}, \
+     greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_aws_accounts \
+     WHERE account = {name:String} AND tenant = {tenant:String}) + toIntervalMillisecond(1))";
 
 /// A node of the tenant that is in the group, if any.
 pub const GROUP_USED: &str = "SELECT ak_name FROM shirudo.node_groups FINAL \
@@ -219,6 +244,8 @@ pub enum Failure {
     TooMany,
     /// The tenant claims as many machines as it may.
     TooManyMachines,
+    /// The tenant registers as many AWS accounts as it may.
+    TooManyAwsAccounts,
     /// The token is one the enrollment service's policy names, which
     /// only that file retires.
     InPolicy,
@@ -287,6 +314,57 @@ struct MachinesRow {
 #[derive(Serialize)]
 struct MachineValue<'a> {
     node_id: &'a str,
+}
+
+#[derive(Deserialize)]
+struct AwsAccountRow {
+    account: String,
+    tenant: String,
+    role: String,
+    regions: Vec<String>,
+    image_ids: Vec<String>,
+    #[serde(deserialize_with = "unique_map")]
+    require_tags: BTreeMap<String, String>,
+}
+
+/// An AWS account with the tenant that registers it.
+struct Registered {
+    tenant: String,
+    record: AwsAccount,
+}
+
+impl TryFrom<AwsAccountRow> for Registered {
+    type Error = ChError;
+
+    fn try_from(row: AwsAccountRow) -> Result<Registered, ChError> {
+        let record = AwsAccount {
+            account: row.account,
+            role: row.role,
+            regions: row.regions,
+            image_ids: row.image_ids,
+            require_tags: row.require_tags,
+        };
+        if !names::is_name(&row.tenant) || record.check().is_err() {
+            return Err(not_ours("tenant_aws_accounts"));
+        }
+        Ok(Registered {
+            tenant: row.tenant,
+            record,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct AwsAccountsRow {
+    accounts: u32,
+}
+
+#[derive(Serialize)]
+struct AwsAccountValue<'a> {
+    role: &'a str,
+    regions: &'a [String],
+    image_ids: &'a [String],
+    require_tags: &'a BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -1033,6 +1111,134 @@ impl Store {
         Ok(machine)
     }
 
+    async fn write_aws_account(
+        &self,
+        caller: &Caller,
+        record: &AwsAccount,
+        removed: bool,
+    ) -> Result<(), ChError> {
+        let (regions, images, tags) = (
+            array_param(&record.regions),
+            array_param(&record.image_ids),
+            map_param(&record.require_tags),
+        );
+        let params = [
+            ("name", record.account.as_str()),
+            ("tenant", &caller.tenant),
+            ("role", &record.role),
+            ("removed", if removed { "1" } else { "0" }),
+            ("by", &caller.operator),
+        ];
+        let typed = [
+            ("regions", regions.as_str()),
+            ("images", &images),
+            ("tags", &tags),
+        ];
+        self.clickhouse
+            .post_typed(PUT_AWS_ACCOUNT, &params, &typed, Vec::new())
+            .await
+            .map(|_| ())
+    }
+
+    /// An AWS account the tenant registers. Another tenant may
+    /// register the same account: whose role the service can assume
+    /// decides, not who registered.
+    pub async fn aws_account(
+        &self,
+        tenant: &str,
+        account: &str,
+    ) -> Result<Option<AwsAccount>, ChError> {
+        let params = [("name", account), ("tenant", tenant)];
+        let rows = self
+            .select::<AwsAccountRow, Registered>("tenant_aws_accounts", GET_AWS_ACCOUNT, &params)
+            .await?;
+        Ok(at_most_one("tenant_aws_accounts", rows)?
+            .filter(|registered| registered.tenant == tenant)
+            .map(|registered| registered.record))
+    }
+
+    pub async fn aws_accounts(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<AwsAccount>, ChError> {
+        let page = self
+            .list::<AwsAccountRow, Registered>(
+                "tenant_aws_accounts",
+                LIST_AWS_ACCOUNTS,
+                tenant,
+                (after, limit),
+            )
+            .await?;
+        Ok(Page {
+            items: page
+                .items
+                .into_iter()
+                .map(|registered| registered.record)
+                .collect(),
+            more: page.more,
+        })
+    }
+
+    async fn aws_accounts_registered(&self, tenant: &str) -> Result<u32, ChError> {
+        let text = self
+            .clickhouse
+            .post(COUNT_AWS_ACCOUNTS, &[("tenant", tenant)], Vec::new())
+            .await?;
+        match parse_rows::<AwsAccountsRow>("tenant_aws_accounts", &text)?.as_slice() {
+            [row] => Ok(row.accounts),
+            _ => Err(ChError(
+                "shirudo.tenant_aws_accounts was not counted".into(),
+            )),
+        }
+    }
+
+    /// Registers an AWS account for the caller's tenant, `max` of them
+    /// at most. False when the tenant registers it this way already.
+    pub async fn put_aws_account(
+        &self,
+        caller: &Caller,
+        record: &AwsAccount,
+        max: u32,
+    ) -> Result<bool, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        match self.aws_account(&caller.tenant, &record.account).await? {
+            Some(held) if held == *record => return Ok(false),
+            Some(_) => {}
+            None if self.aws_accounts_registered(&caller.tenant).await? >= max => {
+                return Err(Failure::TooManyAwsAccounts);
+            }
+            None => {}
+        }
+        let value = AwsAccountValue {
+            role: &record.role,
+            regions: &record.regions,
+            image_ids: &record.image_ids,
+            require_tags: &record.require_tags,
+        };
+        self.log(caller, "aws-account.put", &record.account, json_of(&value)?)
+            .await?;
+        self.write_aws_account(caller, record, false).await?;
+        Ok(true)
+    }
+
+    /// Takes an AWS account from the tenant and returns what it was.
+    pub async fn delete_aws_account(
+        &self,
+        caller: &Caller,
+        account: &str,
+    ) -> Result<AwsAccount, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        let Some(record) = self.aws_account(&caller.tenant, account).await? else {
+            return Err(Failure::Missing);
+        };
+        self.log(caller, "aws-account.delete", account, String::new())
+            .await?;
+        self.write_aws_account(caller, &record, true).await?;
+        Ok(record)
+    }
+
     /// A key's binding, whichever tenant holds it.
     async fn bound(&self, ak_name: &str) -> Result<Option<Bound>, ChError> {
         let rows = self
@@ -1425,6 +1631,10 @@ mod tests {
             LIST_MACHINES,
             COUNT_MACHINES,
             PUT_MACHINE,
+            GET_AWS_ACCOUNT,
+            LIST_AWS_ACCOUNTS,
+            COUNT_AWS_ACCOUNTS,
+            PUT_AWS_ACCOUNT,
             GET_TOKEN,
             LIST_TOKENS,
             COUNT_TOKENS,
