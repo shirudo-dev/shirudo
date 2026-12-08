@@ -14,23 +14,29 @@
 //!   tree-server-store <tenant> <operator> delete-tree|delete-group|delete-node <name>
 //!   tree-server-store <tenant> <operator> trees|groups|nodes [<after>]
 //!   tree-server-store <tenant> <operator> trees-under <endpoint-prefix> [<after>]
+//!   tree-server-store <tenant> <operator> mint-token
+//!   tree-server-store <tenant> <operator> token|retire-token <token_sha256>
+//!   tree-server-store <tenant> <operator> tokens [<after>]
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
 //! A put prints `put`, or `unchanged` when the row already holds what
 //! is put; add-tree puts a tree only where the tenant has none of that
 //! name. A delete prints `deleted`. A change the store does not make
-//! prints why: `missing`, `in use`, `not enrolled` or `elsewhere`. A
-//! list prints one line per row and `more` when rows follow, and
-//! `assignment` prints `assigned` with the tree or `unassigned`. Exit
-//! status: 0; 1 when ClickHouse fails; 2 for wrong usage.
+//! prints why: `missing`, `in use`, `not enrolled`, `elsewhere`, `too
+//! many` or `in the policy`. A list prints one line per row and `more`
+//! when rows follow, and `assignment` prints `assigned` with the tree
+//! or `unassigned`. mint-token prints `minted`, the digest and the
+//! token, which no other run can print again; token prints the row of
+//! a digest and retire-token `retired`. Exit status: 0; 1 when
+//! ClickHouse fails; 2 for wrong usage.
 
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
 use enroll_server::tree::jwt::Caller;
-use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, Tree};
+use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, TenantToken, Tree};
 use enroll_server::tree::store::{Failure, Store};
 
 const USAGE: &str =
@@ -51,8 +57,20 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::InUse) => Ok("in use".into()),
         Err(Failure::NotEnrolled) => Ok("not enrolled".into()),
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
+        Err(Failure::TooMany) => Ok("too many".into()),
+        Err(Failure::InPolicy) => Ok("in the policy".into()),
         Err(Failure::Unavailable(e)) => Err(e),
     }
+}
+
+fn token_line(token: &TenantToken) -> String {
+    let line = format!(
+        "{} {} {}",
+        token.token_sha256,
+        token.source.as_str(),
+        token.put_by
+    );
+    line.trim_end().to_string()
 }
 
 fn listed<T>(page: Result<Page<T>, ChError>, line: fn(&T) -> String) -> Result<String, ChError> {
@@ -148,6 +166,24 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             listed(store.groups(tenant, after, None).await, |group| {
                 format!("{} {}", group.name, group.tree_id)
             })
+        }
+        ["mint-token"] => refused(
+            store
+                .mint_token(&caller)
+                .await
+                .map(|minted| format!("minted {} {}", minted.entry.token_sha256, *minted.token)),
+        ),
+        ["token", digest] => store.token(tenant, digest).await.map(|token| match token {
+            Some(token) => token_line(&token),
+            None => "missing".into(),
+        }),
+        ["retire-token", digest] => {
+            let retired = store.retire_token(&caller, digest).await;
+            refused(retired.map(|_| "retired".into()))
+        }
+        ["tokens", ref after @ ..] if after.len() <= 1 => {
+            let after = after.first().copied().unwrap_or_default();
+            listed(store.tokens(tenant, after, None).await, token_line)
         }
         ["nodes", ref after @ ..] if after.len() <= 1 => {
             let after = after.first().copied().unwrap_or_default();

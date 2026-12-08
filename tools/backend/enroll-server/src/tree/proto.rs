@@ -21,6 +21,8 @@ pub const GROUP_SCHEMA: &str = "shirudo.tree.group/1";
 pub const GROUPS_SCHEMA: &str = "shirudo.tree.groups/1";
 pub const NODE_SCHEMA: &str = "shirudo.tree.node/1";
 pub const NODES_SCHEMA: &str = "shirudo.tree.nodes/1";
+pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
+pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
 
 /// A query holds a schema, a name of 68 characters and a token of at
 /// most 256.
@@ -32,6 +34,11 @@ pub const ASSIGNMENT_MAX: usize = 4096;
 pub const RECORD_MAX: usize = 4096;
 /// The entries of one list reply. The rest follows `next`.
 pub const LIST_MAX: usize = 256;
+/// The tokens made for its operators that a tenant has at once. A
+/// tenant replaces a token with two for a while; 16 leaves room for a
+/// token per site or image and bounds what one stolen operator token
+/// can add.
+pub const OPERATOR_TOKENS_MAX: usize = 16;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +98,42 @@ pub struct Group {
 pub struct Node {
     pub ak_name: String,
     pub group: String,
+}
+
+/// Who put a tenant token's row into shirudo.tenant_tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// jobs/tenants-put, from the enrollment service's policy.
+    Policy,
+    /// The tree service, for an operator.
+    Operator,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Policy => "policy",
+            Source::Operator => "operator",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Source> {
+        match s {
+            "policy" => Some(Source::Policy),
+            "operator" => Some(Source::Operator),
+            _ => None,
+        }
+    }
+}
+
+/// A tenant token as the service knows it: by its SHA-256, in
+/// lowercase hex. The token itself is in no record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TenantToken {
+    pub token_sha256: String,
+    pub source: Source,
+    /// The operator the token was made for. Empty for a policy's.
+    pub put_by: String,
 }
 
 #[derive(Deserialize)]
@@ -284,6 +327,43 @@ impl Node {
             group: &self.group,
         }
     }
+}
+
+/// A tenant token as a reply names it. `token` is there in the reply
+/// to the call that made the token and in no other.
+#[derive(Serialize)]
+pub struct TenantTokenDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub token_sha256: &'a str,
+    pub source: &'static str,
+    pub put_by: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<&'a str>,
+}
+
+impl TenantToken {
+    pub fn doc<'a>(
+        &'a self,
+        schema: Option<&'static str>,
+        token: Option<&'a str>,
+    ) -> TenantTokenDoc<'a> {
+        TenantTokenDoc {
+            schema,
+            token_sha256: &self.token_sha256,
+            source: self.source.as_str(),
+            put_by: &self.put_by,
+            token,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct TenantTokensDoc<'a> {
+    pub schema: &'static str,
+    pub tokens: Vec<TenantTokenDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
 }
 
 /// A list reply. `next` is the name to ask for the rest after, and is
@@ -522,6 +602,56 @@ mod tests {
         for name in ["", "000b", &ak().to_uppercase(), &ak()[..66]] {
             assert!(parse_node(name, doc.as_bytes()).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_tenant_token_is_written_as_documented() {
+        let entry = TenantToken {
+            token_sha256: "4e".repeat(32),
+            source: Source::Operator,
+            put_by: "alice@example.com".into(),
+        };
+        // The reply to the call that made it, and to no other.
+        assert_eq!(
+            serde_json::to_string(&entry.doc(Some(TENANT_TOKEN_SCHEMA), Some(TOKEN))).unwrap(),
+            format!(
+                concat!(
+                    r#"{{"schema":"shirudo.tree.tenant-token/1","token_sha256":"{}","#,
+                    r#""source":"operator","put_by":"alice@example.com","token":"{}"}}"#
+                ),
+                "4e".repeat(32),
+                TOKEN
+            )
+        );
+        let read = serde_json::to_string(&entry.doc(Some(TENANT_TOKEN_SCHEMA), None)).unwrap();
+        assert!(!read.contains("\"token\""), "{read}");
+        let loaded = TenantToken {
+            source: Source::Policy,
+            put_by: String::new(),
+            ..entry.clone()
+        };
+        let list = TenantTokensDoc {
+            schema: TENANT_TOKENS_SCHEMA,
+            tokens: vec![loaded.doc(None, None)],
+            next: Some(&loaded.token_sha256),
+        };
+        assert_eq!(
+            serde_json::to_string(&list).unwrap(),
+            format!(
+                concat!(
+                    r#"{{"schema":"shirudo.tree.tenant-tokens/1","tokens":[{{"token_sha256":"{0}","#,
+                    r#""source":"policy","put_by":""}}],"next":"{0}"}}"#
+                ),
+                "4e".repeat(32)
+            )
+        );
+        for source in [Source::Policy, Source::Operator] {
+            assert_eq!(Source::parse(source.as_str()), Some(source));
+        }
+        assert_eq!(Source::parse("Operator"), None);
+        assert_eq!(Source::parse(""), None);
+        // What the enrollment service asks the table for.
+        assert_eq!(Source::Operator.as_str(), crate::bindings::OPERATOR_SOURCE);
     }
 
     #[test]

@@ -13,7 +13,10 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use crate::tree::names::{is_name, is_text};
 use crate::{hex, tpm};
@@ -520,6 +523,15 @@ pub fn is_tenant_token(s: &str) -> bool {
         })
 }
 
+/// A new tenant token: 32 bytes from the system's generator in
+/// base64url without padding, 43 characters. None when the generator
+/// gives no bytes. The token is wiped when it is dropped.
+pub fn new_tenant_token() -> Option<Zeroizing<String>> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    aws_lc_rs::rand::fill(bytes.as_mut_slice()).ok()?;
+    Some(Zeroizing::new(URL_SAFE_NO_PAD.encode(bytes.as_slice())))
+}
+
 /// The SHA-256 of a tenant token, in lowercase hex, as the policy and
 /// shirudo.tenant_tokens hold it.
 pub fn token_sha256(token: &str) -> String {
@@ -687,6 +699,21 @@ mod tests {
             token_sha256("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn a_new_token_is_one_a_node_may_send() {
+        let token = new_tenant_token().unwrap();
+        assert_eq!(token.len(), 43);
+        assert!(is_tenant_token(&token));
+        assert!(
+            token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        );
+        // 32 bytes, and not the same ones twice.
+        assert_eq!(URL_SAFE_NO_PAD.decode(token.as_bytes()).unwrap().len(), 32);
+        assert_ne!(*token, *new_tenant_token().unwrap());
     }
 
     #[test]

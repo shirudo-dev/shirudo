@@ -9,7 +9,11 @@
 -- acme's, which it unbound, and umbrella's. umbrella's tree is the row put by hand, so the view, which
 -- reads what the tables hold, shows it where the service refuses to.
 -- The log has every change in the order it was made, and none for a
--- put that changed nothing or a change that was refused.
+-- put that changed nothing or a change that was refused. The digests of
+-- the tokens the test made differ from run to run, so the tokens are
+-- counted: acme has its policy's and one of the two its operator made,
+-- the other retired; capped has 16 and the one it retired; the row put
+-- by hand stays as it was put.
 
 SELECT 'trees';
 SELECT tenant, tree_id, endpoint, reference, removed, put_by FROM shirudo.trees FINAL ORDER BY tenant, tree_id;
@@ -21,7 +25,11 @@ SELECT right(ak_name, 4), tenant, deploy_group, removed, put_by FROM shirudo.nod
 SELECT 'assignments';
 SELECT right(ak_name, 4), tenant, deploy_group, tree_id, endpoint, reference, reported_tree_id
 FROM shirudo.tree_assignments ORDER BY ak_name;
+SELECT 'tokens';
+SELECT tenant, source, removed, put_by, count() FROM shirudo.tenant_tokens FINAL
+GROUP BY tenant, source, removed, put_by ORDER BY tenant, source, removed, put_by;
 SELECT 'changes';
-SELECT tenant, operator, action, if(length(subject) = 68, right(subject, 4), subject), value,
+SELECT tenant, operator, action,
+       multiIf(length(subject) = 68, right(subject, 4), length(subject) = 64, 'digest', subject), value,
        at > now() - INTERVAL 1 HOUR
 FROM shirudo.tree_changes ORDER BY at, action, subject;

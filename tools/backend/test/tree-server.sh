@@ -13,7 +13,12 @@
 # the trees under one endpoint; a list is cut at 256 rows and goes on
 # after a name; a value keeps its characters on its way through a query
 # parameter; and a row put past the service that a node would refuse is
-# an error, never an answer. The crate's test program tree-server-store
+# an error, never an answer. A token made for an operator is stored by
+# its digest and gets its tenant's node the assignment the policy's
+# token gets, until it is retired; another tenant neither reads nor
+# retires it; a token of the policy is read and listed and not retired;
+# a tenant has 16 at once; and a row nobody could have made is an error.
+# The crate's test program tree-server-store
 # does what the service does once it has checked a call, over
 # ClickHouse's HTTP interface.
 #
@@ -73,6 +78,50 @@ lines()
 	"$store" bulk carol groups "$@" | wc -l
 }
 
+# mint <command>...: make a token as that tenant's operator and keep its
+# digest and the token, which no two runs share, in digest and token.
+# Prints their lengths in their place.
+mint()
+{
+	out=$("$@" mint-token) || return 1
+	case "$out" in
+	'minted '*) ;;
+	*)
+		printf '%s\n' "$out"
+		return 0 ;;
+	esac
+	out=${out#minted }
+	digest=${out%% *}
+	token=${out#* }
+	printf 'minted %d %d\n' "${#digest}" "${#token}"
+}
+
+# named <command>...: what the command prints, in the order of its
+# lines, with the digests the test made under the names it has for them.
+named()
+{
+	"$@" 2>&1 | sed "s/$first/<first>/; s/$second/<second>/; s/$theirs/<theirs>/" | sort
+}
+
+# 17 mints for a tenant that may have 16 tokens, counted by what they
+# print. The digest of the last one made stays in digest.
+mints()
+{
+	n=0 made=0 refused=0
+	while [ "$n" -lt 17 ]; do
+		out=$("$store" capped carol mint-token) || return 1
+		case "$out" in
+		'minted '*)
+			out=${out#minted }
+			digest=${out%% *}
+			made=$((made + 1)) ;;
+		'too many') refused=$((refused + 1)) ;;
+		esac
+		n=$((n + 1))
+	done
+	printf 'minted %d, too many %d\n' "$made" "$refused"
+}
+
 run 'a group without its tree' acme put-group prod fleet-base
 run 'a tree' acme put-tree fleet-base "$registry/acme/fleet-base" v1
 run 'the tree again' acme put-tree fleet-base "$registry/acme/fleet-base" v1
@@ -85,6 +134,41 @@ run 'its assignment' "$store" assignment "$a" "$acme_token"
 run 'its assignment for the token of another tenant' "$store" assignment "$a" "$umbrella_token"
 run 'its assignment for a token of no tenant' "$store" assignment "$a" token-of-nobody-0123456789abcdef
 run 'the assignment of an unknown key' "$store" assignment "$c" "$acme_token"
+
+# Tokens made for operators. Node a is bound in acme and enrolled there.
+digest= token=
+policy_digest=$(printf '%s' "$acme_token" | sha256sum | cut -d ' ' -f 1)
+run 'a token for an operator' mint acme
+first=$digest first_token=$token
+run 'a second one' mint acme
+second=$digest
+run 'one for another tenant' mint umbrella
+theirs=$digest their_token=$token
+run 'the assignment for the new token' "$store" assignment "$a" "$first_token"
+run 'and for the token of another tenant' "$store" assignment "$a" "$their_token"
+run 'the token read back' named acme token "$first"
+run 'the token of the policy read back' acme token "$policy_digest"
+run 'the tokens of acme' named acme tokens
+run 'the tokens after the last digest there is' acme tokens "$(printf '%064d' 0 | tr 0 f)"
+run 'read by another tenant' umbrella token "$first"
+run 'retired by another tenant' umbrella retire-token "$first"
+run 'a token of the policy retired' acme retire-token "$policy_digest"
+run 'a digest nobody has retired' acme retire-token "$(printf '%064d' 0)"
+run 'the token retired' acme retire-token "$first"
+run 'retired again' acme retire-token "$first"
+run 'read once retired' acme token "$first"
+run 'the assignment for the retired token' "$store" assignment "$a" "$first_token"
+run 'the assignment for the token of the policy' "$store" assignment "$a" "$acme_token"
+run 'the tokens of acme now' named acme tokens
+run '17 tokens for one tenant' mints
+run 'one of them retired' "$store" capped carol retire-token "$digest"
+run 'and one more made' mint "$store" capped carol
+run 'and no other' mint "$store" capped carol
+# A row put past the service: an operator's token that names nobody.
+# shellcheck disable=SC2086 # a command with its options, to be split
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_tokens (token_sha256, tenant, source)
+	VALUES (repeat('9', 64), 'byhand', 'operator')"
+run 'a token row the service did not write' "$store" byhand dave tokens
 
 run 'a tree of the same name in another tenant' umbrella put-tree fleet-base "$registry/umbrella/fleet-base" stable
 run 'a group on a tree of another tenant' umbrella put-group prod fleet-canary

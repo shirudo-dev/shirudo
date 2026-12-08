@@ -1722,8 +1722,11 @@ tables, a put again and replaced, a key bound only in the tenant it
 enrolled into, an assignment told only for that tenant's token, a
 delete of what is in use, a tree added where the tenant has none of its
 name and refused where it has one elsewhere, the
-trees under one endpoint, a list cut and continued, and a row put past
-the service (``test/tree-server``), the
+trees under one endpoint, a list cut and continued, a row put past
+the service, and the tokens it makes for operators, one stored by its
+digest, answered an assignment until it is retired, kept from another
+tenant, listed beside the policy's, which it does not retire, and held
+to 16 a tenant (``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put
 last, a delete with and without a version, two tenants and the rows of

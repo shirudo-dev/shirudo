@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the tree service keeps in ClickHouse: it reads and inserts
-//! into shirudo.trees, shirudo.deploy_groups and shirudo.node_groups,
-//! inserts into shirudo.tree_changes and reads shirudo.enrollments and
-//! shirudo.tenant_tokens. It needs no other grant.
+//! into shirudo.trees, shirudo.deploy_groups, shirudo.node_groups and
+//! shirudo.tenant_tokens, inserts into shirudo.tree_changes and reads
+//! shirudo.enrollments. It needs no other grant.
 //!
 //! A row is replaced by a newer one of its name and never updated. A
 //! delete puts the row again with `removed` set. Every statement is
@@ -17,11 +17,13 @@ use tokio::sync::Mutex;
 
 use super::jwt::Caller;
 use super::names;
-use super::proto::{Group, Node, Query, Tree};
+use super::proto::{Group, Node, OPERATOR_TOKENS_MAX, Query, Source, TenantToken, Tree};
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
-use crate::tpm;
+use crate::policy::{new_tenant_token, token_sha256};
+use crate::{hex, tpm};
+use zeroize::Zeroizing;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
 /// bound in, which has to be the tenant it enrolled into and the tenant
@@ -105,6 +107,32 @@ pub const PUT_NODE: &str = "INSERT INTO shirudo.node_groups \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.node_groups \
      WHERE ak_name = {name:String}) + toIntervalMillisecond(1))";
 
+/// A token of the tenant by its digest, whoever put it. The table has
+/// one row per digest.
+pub const GET_TOKEN: &str = "SELECT token_sha256, source, put_by FROM shirudo.tenant_tokens FINAL \
+     WHERE tenant = {tenant:String} AND token_sha256 = {name:String} AND removed = 0 \
+     FORMAT JSONEachRow";
+
+pub const LIST_TOKENS: &str = "SELECT token_sha256, source, put_by \
+     FROM shirudo.tenant_tokens FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND token_sha256 > {after:String} \
+     ORDER BY token_sha256 LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+/// How many of the tenant's tokens were put from that source.
+pub const COUNT_TOKENS: &str = "SELECT toUInt32(count()) AS tokens \
+     FROM shirudo.tenant_tokens FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND source = {source:String} \
+     FORMAT JSONEachRow";
+
+/// As PUT_TREE orders its puts. The table has one row per digest, so
+/// the newest put of a digest is the one FINAL keeps, tenants-put's
+/// among them.
+pub const PUT_TOKEN: &str = "INSERT INTO shirudo.tenant_tokens \
+     (token_sha256, tenant, removed, source, put_by, put_at) \
+     SELECT {name:String}, {tenant:String}, {removed:UInt8}, {source:String}, {by:String}, \
+     greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_tokens \
+     WHERE token_sha256 = {name:String}) + toIntervalMillisecond(1))";
+
 pub const LOG_CHANGE: &str = "INSERT INTO shirudo.tree_changes \
      (tenant, operator, action, subject, value) FORMAT JSONEachRow";
 
@@ -121,6 +149,11 @@ pub enum Failure {
     /// The tenant has a tree of that name at another endpoint or
     /// reference, and the caller asked not to replace one.
     Elsewhere,
+    /// The tenant has as many tokens made for its operators as it may.
+    TooMany,
+    /// The token is one the enrollment service's policy names, which
+    /// only that file retires.
+    InPolicy,
     Unavailable(ChError),
 }
 
@@ -150,6 +183,18 @@ struct NodeRow {
     deploy_group: String,
 }
 
+#[derive(Deserialize)]
+struct TokenRow {
+    token_sha256: String,
+    source: String,
+    put_by: String,
+}
+
+#[derive(Deserialize)]
+struct CountRow {
+    tokens: u32,
+}
+
 #[derive(Serialize)]
 struct ChangeRow<'a> {
     tenant: &'a str,
@@ -173,6 +218,39 @@ struct GroupValue<'a> {
 #[derive(Serialize)]
 struct NodeValue<'a> {
     group: &'a str,
+}
+
+#[derive(Serialize)]
+struct TokenValue {
+    source: &'static str,
+}
+
+/// A token the service made, in the one place it is ever held: the
+/// reply to the call that asked for it. Only its digest is stored.
+pub struct Minted {
+    pub token: Zeroizing<String>,
+    pub entry: TenantToken,
+}
+
+impl TryFrom<TokenRow> for TenantToken {
+    type Error = ChError;
+
+    fn try_from(row: TokenRow) -> Result<TenantToken, ChError> {
+        // An operator's row names its operator, and tenants-put's
+        // names nobody.
+        let source = Source::parse(&row.source).filter(|source| match source {
+            Source::Operator => names::is_operator(&row.put_by),
+            Source::Policy => row.put_by.is_empty(),
+        });
+        match source {
+            Some(source) if hex::is_hex_of(&row.token_sha256, 32) => Ok(TenantToken {
+                token_sha256: row.token_sha256,
+                source,
+                put_by: row.put_by,
+            }),
+            _ => Err(not_ours("tenant_tokens")),
+        }
+    }
 }
 
 impl TryFrom<TreeRow> for Tree {
@@ -384,6 +462,26 @@ impl Store {
         ];
         self.clickhouse
             .post(PUT_NODE, &params, Vec::new())
+            .await
+            .map(|_| ())
+    }
+
+    /// Puts the row of an operator's token: made, or retired.
+    async fn write_token(
+        &self,
+        caller: &Caller,
+        digest: &str,
+        removed: bool,
+    ) -> Result<(), ChError> {
+        let params = [
+            ("name", digest),
+            ("tenant", &caller.tenant),
+            ("removed", if removed { "1" } else { "0" }),
+            ("source", Source::Operator.as_str()),
+            ("by", &caller.operator),
+        ];
+        self.clickhouse
+            .post(PUT_TOKEN, &params, Vec::new())
             .await
             .map(|_| ())
     }
@@ -616,6 +714,89 @@ impl Store {
     }
 }
 
+impl Store {
+    /// A token of the tenant by its digest, the policy's and its
+    /// operators' alike.
+    pub async fn token(&self, tenant: &str, digest: &str) -> Result<Option<TenantToken>, ChError> {
+        let params = [("tenant", tenant), ("name", digest)];
+        let rows = self
+            .select::<TokenRow, TenantToken>("tenant_tokens", GET_TOKEN, &params)
+            .await?;
+        at_most_one("tenant_tokens", rows)
+    }
+
+    /// The tenant's tokens after the digest `after`, in the order of
+    /// their digests.
+    pub async fn tokens(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<TenantToken>, ChError> {
+        self.list::<TokenRow, TenantToken>("tenant_tokens", LIST_TOKENS, tenant, (after, limit))
+            .await
+    }
+
+    /// How many tokens made for its operators the tenant has.
+    async fn operator_tokens(&self, tenant: &str) -> Result<usize, ChError> {
+        let params = [("tenant", tenant), ("source", Source::Operator.as_str())];
+        let text = self
+            .clickhouse
+            .post(COUNT_TOKENS, &params, Vec::new())
+            .await?;
+        match parse_rows::<CountRow>("tenant_tokens", &text)?.as_slice() {
+            [row] => Ok(row.tokens as usize),
+            _ => Err(ChError("shirudo.tenant_tokens was not counted".into())),
+        }
+    }
+
+    /// Makes a token for the caller's tenant and stores its digest. The
+    /// token goes to the caller and nowhere else: the change log and
+    /// the row hold the digest.
+    pub async fn mint_token(&self, caller: &Caller) -> Result<Minted, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        if self.operator_tokens(&caller.tenant).await? >= OPERATOR_TOKENS_MAX {
+            return Err(Failure::TooMany);
+        }
+        let token = new_tenant_token()
+            .ok_or_else(|| ChError("no random bytes for a tenant token".into()))?;
+        let entry = TenantToken {
+            token_sha256: token_sha256(&token),
+            source: Source::Operator,
+            put_by: caller.operator.clone(),
+        };
+        let value = TokenValue {
+            source: entry.source.as_str(),
+        };
+        let digest = entry.token_sha256.as_str();
+        self.log(caller, "tenant-token.put", digest, json_of(&value)?)
+            .await?;
+        self.write_token(caller, digest, false).await?;
+        Ok(Minted { token, entry })
+    }
+
+    /// Retires a token made for an operator of the tenant and returns
+    /// what it was. A token of the policy is not the service's to
+    /// retire.
+    pub async fn retire_token(
+        &self,
+        caller: &Caller,
+        digest: &str,
+    ) -> Result<TenantToken, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        let Some(entry) = self.token(&caller.tenant, digest).await? else {
+            return Err(Failure::Missing);
+        };
+        if entry.source != Source::Operator {
+            return Err(Failure::InPolicy);
+        }
+        self.log(caller, "tenant-token.delete", digest, String::new())
+            .await?;
+        self.write_token(caller, digest, true).await?;
+        Ok(entry)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::proto::LIST_MAX;
@@ -658,6 +839,35 @@ mod tests {
     }
 
     #[test]
+    fn a_token_row_is_held_to_its_form_again() {
+        let row = |digest: &str, source: &str, put_by: &str| TokenRow {
+            token_sha256: digest.into(),
+            source: source.into(),
+            put_by: put_by.into(),
+        };
+        let digest = "4e".repeat(32);
+        let made = TenantToken::try_from(row(&digest, "operator", "alice")).unwrap();
+        assert_eq!(
+            (made.source, made.put_by.as_str()),
+            (Source::Operator, "alice")
+        );
+        let loaded = TenantToken::try_from(row(&digest, "policy", "")).unwrap();
+        assert_eq!(loaded.source, Source::Policy);
+        for (digest, source, put_by) in [
+            (digest.as_str(), "operator", ""),
+            (digest.as_str(), "operator", "a\nb"),
+            (digest.as_str(), "policy", "alice"),
+            (digest.as_str(), "Operator", "alice"),
+            (digest.as_str(), "", ""),
+            (&digest[..62], "operator", "alice"),
+            (&digest.to_uppercase(), "policy", ""),
+        ] {
+            let refused = TenantToken::try_from(row(digest, source, put_by)).unwrap_err();
+            assert!(refused.0.contains("did not write"), "{refused}");
+        }
+    }
+
+    #[test]
     fn a_page_is_cut_at_its_cap() {
         let whole = page((0..LIST_MAX).collect::<Vec<_>>(), LIST_MAX);
         assert_eq!((whole.items.len(), whole.more), (LIST_MAX, false));
@@ -691,6 +901,10 @@ mod tests {
             GET_NODE,
             LIST_NODES,
             PUT_NODE,
+            GET_TOKEN,
+            LIST_TOKENS,
+            COUNT_TOKENS,
+            PUT_TOKEN,
             LOG_CHANGE,
         ] {
             assert!(!statement.contains('\''), "{statement}");
