@@ -1,0 +1,126 @@
+missing
+an image it knows nothing of: status 0
+pending
+stored: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000001","built_at":1793606400,"state":"pending","scanned_at":0,"db_version":""}
+read back: status 0
+kept
+stored again: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000001","built_at":1793606400,"state":"pending","scanned_at":0,"db_version":""}
+as it was: status 0
+pending
+the image with a root: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000002","built_at":1793606400,"state":"pending","scanned_at":0,"db_version":""}
+read back: status 0
+pending
+a second version: status 0
+missing
+the image of another tenant: status 0
+pending
+the same image in another tenant: status 0
+state pending
+the findings of a pending image: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000001","built_at":1793606400,"state":"ok","scanned_at":NOW,"db_version":"db-1"}
+after a scan: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000001","built_at":1793606400,"state":"ok","scanned_at":NOW,"db_version":"db-1"}
+after a merge: status 0
+kept
+stored once more: status 0
+early/1/- ok
+fleet-os/1.0/- ok
+fleet-os/1.0/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c pending
+fleet-os/1.1/- pending
+a pending row after the scan: status 0
+state ok
+CVE-2026-0001 openssl 3.5.1 [] HIGH
+CVE-2026-0002 github.com/x/y z 0.5 [] HIGH
+CVE-2026-0002 github.com/x/y z 1.0 [] HIGH
+CVE-2026-0002 github.com/x/y z 2.0 [] HIGH
+CVE-2026-0003 zlib 1.3 [] HIGH
+CVE-2026-0004 o'brien \ é 1 [] HIGH
+the findings: status 0
+state ok
+CVE-2026-0001 openssl 3.5.1 [] HIGH
+CVE-2026-0002 github.com/x/y z 0.5 [] HIGH
+CVE-2026-0002 github.com/x/y z 1.0 [] HIGH
+CVE-2026-0002 github.com/x/y z 2.0 [] HIGH
+next CVE-2026-0002/github.com%2Fx%2Fy%20z
+two of them: status 0
+state ok
+CVE-2026-0003 zlib 1.3 [] HIGH
+CVE-2026-0004 o'brien \ é 1 [] HIGH
+the rest: status 0
+state ok
+CVE-2026-0003 zlib 1.3 [] HIGH
+next CVE-2026-0003/zlib
+one more: status 0
+state ok
+after the last: status 0
+state ok
+CVE-2026-0001 openssl 3.5.1 [] HIGH
+CVE-2026-0002 github.com/x/y z 0.5 [] HIGH
+CVE-2026-0002 github.com/x/y z 1.0 [] HIGH
+CVE-2026-0002 github.com/x/y z 2.0 [] HIGH
+CVE-2026-0003 zlib 1.3 [] HIGH
+CVE-2026-0004 o'brien \ é 1 [] HIGH
+exactly as many as asked for: status 0
+state pending
+those of another tenant: status 0
+missing
+those of an image it does not have: status 0
+state parse_error
+an image a scan refused: status 0
+broken/1/- parse_error
+early/1/- ok
+fleet-os/1.0/- ok
+fleet-os/1.0/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c pending
+fleet-os/1.1/- pending
+the images of acme: status 0
+broken/1/- parse_error
+early/1/- ok
+next early/1/-
+two of them: status 0
+fleet-os/1.0/- ok
+fleet-os/1.0/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c pending
+next fleet-os/1.0/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c
+the next two: status 0
+fleet-os/1.1/- pending
+the last: status 0
+fleet-os/1.0/- pending
+the images of umbrella: status 0
+deleted
+a delete: status 0
+missing
+the delete again: status 0
+missing
+gone: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000001","built_at":1793606400,"state":"pending","scanned_at":0,"db_version":""}
+the image of the other tenant: status 0
+missing
+a delete in another tenant: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.1","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000003","built_at":1793606400,"state":"pending","scanned_at":0,"db_version":""}
+still there: status 0
+pending
+stored after a delete: status 0
+{"schema":"shirudo.sbom.image/1","image_id":"fleet-os","image_version":"1.0","image_root":"","sbom_format":"cyclonedx-json","sbom_sha256":"0000000000000000000000000000000000000000000000000000000000000003","built_at":1793606402,"state":"pending","scanned_at":0,"db_version":""}
+read back: status 0
+sbom-server-store: shirudo.sbom_images holds a row the jobs did not write
+a row the jobs did not write: status 1
+usage: CLICKHOUSE_URL=<url> sbom-server-store <tenant> <change> <argument>...
+no argument: status 2
+usage: CLICKHOUSE_URL=<url> sbom-server-store <tenant> <change> <argument>...
+an image that is none: status 2
+usage: CLICKHOUSE_URL=<url> sbom-server-store <tenant> <change> <argument>...
+a hash that is none: status 2
+images
+acme	broken	1		cyclonedx-json		parse_error	1793606400	db-1	0
+acme	early	1		cyclonedx-json	01	ok	1793606400	db-1	0
+acme	fleet-os	1.0		cyclonedx-json	03	pending	1793606402		1
+acme	fleet-os	1.0	a3c3f1b0e4	cyclonedx-json	02	pending	1793606400		1
+acme	fleet-os	1.1		cyclonedx-json	03	pending	1793606400		1
+umbrella	by-hand	1	not-a-root	cyclonedx-json	01	ok	1793606400	db-1	0
+umbrella	fleet-os	1.0		cyclonedx-json	01	pending	1793606400		1
+findings
+acme	01	7
+acme	02	1
+umbrella	01	1

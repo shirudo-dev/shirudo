@@ -22,10 +22,10 @@
 # rustfmt, a C compiler and cmake for aws-lc, and cargo-deny; in CI,
 # .github/scripts/install-rust.sh provides them. Outside CI a missing
 # cargo-deny or cargo-fuzz leaves its step out with a note. The tests
-# leave target/debug/enroll-server-binding, tree-server-store and
-# upatch-server-store behind, which the SQL tests
-# tools/backend/test/enroll-server.sh, tree-server.sh and
-# upatch-server.sh run.
+# leave target/debug/enroll-server-binding, tree-server-store,
+# upatch-server-store and sbom-server-store behind, which the SQL tests
+# tools/backend/test/enroll-server.sh, tree-server.sh, upatch-server.sh
+# and sbom-server.sh run.
 
 set -eu
 
