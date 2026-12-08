@@ -221,8 +221,12 @@ test_expect_success 'a command takes its service and its token from the session'
 	test "$(stat -c %a node.token)" = 600 &&
 	"$S" backend tenant list >out &&
 	sent GET /v1/tenant-tokens tree.token &&
+	"$S" backend machine list >out &&
+	sent GET /v1/machines tree.token &&
 	"$S" backend publication list >out &&
 	sent GET /v1/publications upatch.token &&
+	"$S" backend upatch certificate --output session-cert.der >out &&
+	sent GET /v1/certificate upatch.token &&
 	"$S" backend upatch put xfs-fix --reference oci://r.example.com/a/xfs-fix:1 \
 		--manifest-digest "sha256:$(printf %064d 1)" >out &&
 	sent PUT /v1/upatches/xfs-fix upatch.token &&
