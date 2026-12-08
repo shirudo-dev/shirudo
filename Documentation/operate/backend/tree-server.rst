@@ -203,7 +203,8 @@ stale. Name the URL it publishes them at in ``tokens.keys_url`` instead,
 the ``jwks_uri`` of its configuration. The service fetches the set over
 TLS 1.3 at start, and does not start without it. It fetches again every
 ``tokens.keys_refresh_s`` seconds, and when a token names a ``kid`` it
-lacks, then at most once a minute. From a fetched set it takes the
+lacks, then at most once a minute. That token is refused: the call
+works when repeated after the fetch. From a fetched set it takes the
 Ed25519 and P-256 keys and passes over the others, and it keeps the
 keys it has when a fetch fails. A key the provider no longer publishes
 is gone at the next fetch. Whoever answers at that URL under a

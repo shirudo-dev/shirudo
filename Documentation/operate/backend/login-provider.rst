@@ -142,7 +142,7 @@ may use the device flow, and connect GitHub. This is Dex 2.46:
        name: shirudo
        public: true
        redirectURIs:
-         - /device/callback
+         - /dex/device/callback
    connectors:
      - type: github
        id: github
@@ -152,8 +152,11 @@ may use the device flow, and connect GitHub. This is Dex 2.46:
          clientSecret: $GITHUB_CLIENT_SECRET
          redirectURI: https://id.example.com/dex/callback
 
-Its tokens have the client's ID as their audience, an identifier of
-Dex's own in ``sub`` and, for the scope ``federated:id``, the account
+The redirect URI is the device flow's own callback, the path of the
+issuer followed by ``/device/callback``; with another, Dex answers the
+code a user enters with ``Unregistered redirect_uri``. Its tokens have
+the client's ID as their audience, an identifier of Dex's own in
+``sub`` and, for the scope ``federated:id``, the account
 at the connector in ``federated_claims``. In the policy of each service:
 
 .. code-block:: json
@@ -172,6 +175,17 @@ and in the tree service's, which makes the tenants, also:
 
 One audience for the three services means that a token for one is good
 at the others, for the same account and its tenants.
+
+Dex starts signing with a new key every ``keysRotationPeriod``, as soon
+as it has made it. A service refuses the first token it sees under a
+key it has not fetched, with ``unknown key`` in its log, and fetches the
+keys because of it, so the same call works when repeated. Each service
+does so once after a new key, unless its fetch every
+``tokens.keys_refresh_s`` seconds came first.
+
+``STACK_DEX=1 make stack-up`` runs this setup in the local stack, with
+one account of Dex's own in place of GitHub
+(:doc:`/contribute/testing/testing`).
 
 .. code-block:: console
 
@@ -250,7 +264,10 @@ When it fails
    * - ``the service at <url> does not take the token``
      - The list above: the signature algorithm, ``iss``, ``aud``, the
        ``tenant`` claim, the key file and the token's lifetime. The
-       service's log names the reason (:doc:`tree-server`).
+       service's log names the reason (:doc:`tree-server`). With
+       ``unknown key`` there and ``tokens.keys_url`` in the policy, the
+       provider made a key since the service's last fetch: run
+       ``login`` again.
    * - ``the services do not read the same tenant and operator from
        the token``
      - The two addresses: one of them is not a service of this
