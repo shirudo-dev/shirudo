@@ -1282,6 +1282,11 @@ signed config image.
        a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
        with acme's token joining its group's tree, a second tenant that can neither read nor take it,
+       a tenant token ``shirudo backend tenant token`` has the service
+       make for acme, written to a file only the user reads, getting
+       the node its assignment, the second tenant neither reading nor
+       retiring it and getting none with a token of its own, and the
+       retired token getting none while the policy's is not retired,
        an operator logged in to that second tenant who lists its own
        tree and nothing of acme's, gets status 404 for acme's tree and
        node and leaves acme's records and the node's tree as they were,
