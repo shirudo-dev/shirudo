@@ -34,15 +34,23 @@ FROM shirudo.checked
 WHERE reject = ''
 GROUP BY ak_name;
 
--- The builds a node may run, by the version_id of its keepalive.
+-- The builds a node may run, by the version_id of its keepalive. A row
+-- without a tenant allows the build to the nodes of every tenant and is
+-- loaded by tools/put-shirudo-build; a row with one allows it to that
+-- tenant's nodes alone and is put by an operator of the tenant through
+-- the tree service, which names the operator in put_by. Replaced and
+-- deleted as shirudo.trees is: read it with FINAL and removed = 0.
 CREATE TABLE IF NOT EXISTS shirudo.expected_builds
 (
+    tenant String DEFAULT '',
     version_id String,
     note String,
-    added DateTime DEFAULT now()
+    removed UInt8 DEFAULT 0,
+    put_by String DEFAULT '',
+    put_at DateTime64(3) DEFAULT now64(3)
 )
-ENGINE = ReplacingMergeTree
-ORDER BY version_id;
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY (tenant, version_id);
 
 -- One row per publication of a tree. Digests are 64 lowercase hex digits
 -- without "sha256:", as in the keepalive body. published_at is when the
@@ -402,11 +410,12 @@ CREATE TABLE IF NOT EXISTS shirudo.node_groups
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
 
--- One row per change to shirudo.trees, shirudo.deploy_groups and
--- shirudo.node_groups, appended before the change itself: who made it
--- and what it set. action is tree, group or node and put or delete,
--- joined by a dot; subject is the tree_id, the group's name or the
--- ak_name; value is what a put set, as JSON text, and empty for a
+-- One row per change to shirudo.trees, shirudo.deploy_groups,
+-- shirudo.node_groups and a tenant's rows of shirudo.expected_builds,
+-- appended before the change itself: who made it and what it set. action
+-- is tree, group, node or build and put or delete, joined by a dot;
+-- subject is the tree_id, the group's name, the ak_name or the
+-- version_id; value is what a put set, as JSON text, and empty for a
 -- delete. Rows are never replaced or removed.
 CREATE TABLE IF NOT EXISTS shirudo.tree_changes
 (

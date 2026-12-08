@@ -7,6 +7,11 @@ noisy-boot	healthy	0	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper 
 other-build	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +0, build 0badc0de (not expected)
 rebound	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 1, tamper +0, build d6d918ad
 tampered-with	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +2, build d6d918ad
+tenant-others-build	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +0, build bbbb0000 (not expected)
+tenant-own-build	healthy	0	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build ac3e0000
+tenant-removed-build	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +0, build dddd0000 (not expected)
+tenant-shared-build	healthy	0	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
+tenantless-acme-build	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +0, build ac3e0000 (not expected)
 unreadable-again	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 8, tamper +0, build d6d918ad
 unreadable-first	healthy	0	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
 unreadable-then-rise	unhealthy	3	3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +2, build d6d918ad
