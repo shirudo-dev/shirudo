@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Authors of shirudo
 
 use super::{
-    UPATCH_NAME_MAX, cstr, hex_into, name_digest_eligible, parse_name_digest, parse_pcr_value,
-    parse_pcrs, record_word, store_pcr_value,
+    EK_NAME_LEN, NAME_LEN, UPATCH_NAME_MAX, cstr, hex_into, name_digest_eligible, parse_ek_name,
+    parse_name_digest, parse_pcr_value, parse_pcrs, record_word, store_pcr_value,
 };
 use crate::errno::EINVAL;
 use crate::util::hex::{decode, model_value};
@@ -744,4 +744,93 @@ fn attest_name_digest_len_69_reachable() {
 #[kani::stub(decode, any_decode)]
 fn attest_name_digest_len_70_reachable() {
     check_eligible_name_digest_stub::<70>();
+}
+
+// attest-ek-name of main: parse_ek_name(), which reads --ek-name and an
+// evidence document's endorsement key name, on every string of LEN
+// bytes: accepted exactly when it is 68 or 100 hex digits, into the 34
+// or 50 bytes they spell. One harness for each length of main's, 0, 66
+// to 70 and 98 to 102, so that every loop has a constant bound.
+fn check_ek_name<const LEN: usize>() {
+    let hex: [u8; LEN] = kani::any();
+    let mut room = [0u8; EK_NAME_LEN];
+
+    let ret = parse_ek_name(&hex, &mut room);
+    let digits = hex.iter().all(|&c| model_value(c).is_some());
+    let ok = (LEN == 2 * NAME_LEN || LEN == 2 * EK_NAME_LEN) && digits;
+    assert_eq!(ret.is_ok(), ok);
+    if let Ok(name) = ret {
+        assert_eq!(name.len(), LEN / 2);
+        for (i, &b) in name.iter().enumerate() {
+            let high = model_value(hex[2 * i]).unwrap();
+            let low = model_value(hex[2 * i + 1]).unwrap();
+            assert_eq!(b, high * 16 + low);
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_0() {
+    check_ek_name::<0>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_66() {
+    check_ek_name::<66>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_67() {
+    check_ek_name::<67>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_68() {
+    check_ek_name::<68>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_69() {
+    check_ek_name::<69>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_70() {
+    check_ek_name::<70>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_98() {
+    check_ek_name::<98>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_99() {
+    check_ek_name::<99>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_100() {
+    check_ek_name::<100>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_101() {
+    check_ek_name::<101>();
+}
+
+#[kani::proof]
+#[kani::unwind(104)]
+fn attest_ek_name_len_102() {
+    check_ek_name::<102>();
 }

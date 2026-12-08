@@ -46,6 +46,17 @@ io_lines
 io_append_text
 paths_key_file
 attest_pcrs
+attest_ek_name_len_0
+attest_ek_name_len_66
+attest_ek_name_len_67
+attest_ek_name_len_68
+attest_ek_name_len_69
+attest_ek_name_len_70
+attest_ek_name_len_98
+attest_ek_name_len_99
+attest_ek_name_len_100
+attest_ek_name_len_101
+attest_ek_name_len_102
 hex_digest_one_digit
 hex_digest_shape
 hex_nibble_value

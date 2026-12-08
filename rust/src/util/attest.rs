@@ -96,6 +96,8 @@ pub(crate) struct AttestChallengePolicy<'a> {
     pub(crate) ek_name: Option<Vec<u8>>,
     /// Accept an unvouched endorsement key.
     pub(crate) trust_presented: bool,
+    /// Refuse an endorsement key that is not on P-384.
+    pub(crate) require_p384_ek: bool,
 }
 
 /// What the operator expects the evidence to show.
@@ -116,6 +118,8 @@ pub(crate) struct AttestExpect {
     pub(crate) credential: Option<[u8; CREDENTIAL_LEN]>,
     /// The pinned endorsement key, named as AttestChallengePolicy's.
     pub(crate) ek_name: Option<Vec<u8>>,
+    /// Fail on an endorsement key that is not on P-384.
+    pub(crate) require_p384_ek: bool,
     /// The binding must be the initrd's.
     pub(crate) require_initrd: bool,
     /// The PCRs whose values at binding time are pinned, and the values.
@@ -1171,6 +1175,30 @@ fn ek_template_line(rsa: bool) -> &'static [u8] {
     }
 }
 
+/// P-384 is the strongest endorsement key a TPM has for shirudo. One on
+/// RSA-2048 passes with a note unless the operator requires P-384.
+fn say_ek_strength(rep: &mut Report, public: &TpmPublic, require_p384: bool) {
+    if public.ty == ALG_ECC {
+        rep.check(true, b"endorsement key: on P-384");
+    } else if require_p384 {
+        rep.check(false, b"endorsement key: on RSA-2048, not on P-384");
+    } else {
+        rep.note(b"endorsement key: on RSA-2048, not on P-384 (--require-p384-ek)");
+    }
+}
+
+/// An endorsement key's name in hex: NAME_LEN bytes, or EK_NAME_LEN for
+/// a key on P-384, as the start of `room`; -EINVAL for any other.
+pub(crate) fn parse_ek_name<'a>(
+    hex: &[u8],
+    room: &'a mut [u8; EK_NAME_LEN],
+) -> Result<&'a [u8], c_int> {
+    match decode_max(hex, room)? {
+        n @ (NAME_LEN | EK_NAME_LEN) => Ok(&room[..n]),
+        _ => Err(-EINVAL),
+    }
+}
+
 /// Whether the key name `name` is `want`, either of any length.
 fn ek_name_is(name: &[u8], want: &[u8]) -> bool {
     name.len() == want.len() && !memneq_explicit(name, want)
@@ -1511,7 +1539,7 @@ fn check_ek(
         let mut ek_pub = TpmPublic::zeroed();
 
         let ek_public = hex_text(&p.ek_public_hex, &mut ek_public)?;
-        ek_name = hex_text(&p.ek_name_hex, &mut name_room)?;
+        ek_name = parse_ek_name(cstr(&p.ek_name_hex), &mut name_room)?;
         let rsa = cstr(&p.ek_type) == b"rsa";
         let parsed = public_parse(ek_public, &mut ek_pub) == 0;
         let named = parsed && tpm_wire::ek_name(ek_public).is_ok_and(|n| ek_name_is(&n, ek_name));
@@ -1520,6 +1548,11 @@ fn check_ek(
             parsed && ek_template_matches(&ek_pub, rsa),
             ek_template_line(rsa),
         );
+        if parsed {
+            say_ek_strength(rep, &ek_pub, expect.require_p384_ek);
+        }
+    } else if expect.require_p384_ek {
+        rep.check(false, b"no endorsement key in the evidence");
     } else {
         rep.note(b"no endorsement key in the evidence");
     }
@@ -2159,7 +2192,7 @@ fn challenge_keys(evidence: &[u8]) -> Result<ChallengeKeys, c_int> {
         return Err(-EINVAL);
     }
     let ek_public = hex_text(&json.ek_public_hex, &mut ek_public)?;
-    let ek_name = hex_text(&json.ek_name_hex, &mut ek_name)?.to_vec();
+    let ek_name = parse_ek_name(cstr(&json.ek_name_hex), &mut ek_name)?.to_vec();
     let rsa = match cstr(&json.ek_type) {
         b"rsa" => true,
         ty if ty == EK_TYPE => false,
@@ -2388,6 +2421,7 @@ pub(crate) fn challenge_make(
         ek_template_matches(&keys.public, keys.rsa),
         ek_template_line(keys.rsa),
     );
+    say_ek_strength(rep, &keys.public, pol.require_p384_ek);
     check_ek_certificate(rep, pol, &keys);
     if rep.failed != 0 {
         return Err(-EKEYREJECTED);

@@ -15,7 +15,7 @@ use crate::sys::tss2::NV_WRITTEN;
 use crate::text::{cstr, parse_u64};
 use crate::util::attest::{
     self, AttestChallengePolicy, AttestExpect, MadeChallenge, NONCE_MAX, PCR_DEFAULT, Report,
-    challenge_read, evidence_config, parse_name_digest, parse_pcr_value, parse_pcrs,
+    challenge_read, evidence_config, parse_ek_name, parse_name_digest, parse_pcr_value, parse_pcrs,
 };
 use crate::util::chain::{self, MeasuredUpatch, PCR, PCR_MASK as CHAIN_PCR_MASK, PHASE_PCR};
 use crate::util::config_measure::{CONFIG_NVPCR_INDEX, pcr_valid};
@@ -119,8 +119,9 @@ const VERIFY_EXPECT_CREDENTIAL: c_int = 15;
 const VERIFY_EK_NAME: c_int = 16;
 const VERIFY_EXPECT_BIND_PCR: c_int = 17;
 const VERIFY_REQUIRE_INITRD: c_int = 18;
+const VERIFY_REQUIRE_P384_EK: c_int = 19;
 
-static VERIFY_OPTS: [OptSpec; 19] = [
+static VERIFY_OPTS: [OptSpec; 20] = [
     OptSpec::new(
         c"--evidence",
         0,
@@ -254,6 +255,13 @@ static VERIFY_OPTS: [OptSpec; 19] = [
         None,
         c"fail unless init bound the register from the initrd",
     ),
+    OptSpec::new(
+        c"--require-p384-ek",
+        0,
+        0,
+        None,
+        c"fail unless the endorsement key is on P-384",
+    ),
 ];
 
 const CHALLENGE_EVIDENCE: c_int = 0;
@@ -261,9 +269,10 @@ const CHALLENGE_AK_NAME: c_int = 1;
 const CHALLENGE_EK_CA: c_int = 2;
 const CHALLENGE_EK_NAME: c_int = 3;
 const CHALLENGE_TRUST_PRESENTED_EK: c_int = 4;
-const CHALLENGE_OUTPUT: c_int = 5;
+const CHALLENGE_REQUIRE_P384_EK: c_int = 5;
+const CHALLENGE_OUTPUT: c_int = 6;
 
-static CHALLENGE_OPTS: [OptSpec; 6] = [
+static CHALLENGE_OPTS: [OptSpec; 7] = [
     OptSpec::new(
         c"--evidence",
         0,
@@ -298,6 +307,13 @@ static CHALLENGE_OPTS: [OptSpec; 6] = [
         0,
         None,
         c"accept an endorsement key nothing vouches for",
+    ),
+    OptSpec::new(
+        c"--require-p384-ek",
+        0,
+        0,
+        None,
+        c"refuse an endorsement key that is not on P-384",
     ),
     OptSpec::new(
         c"--output",
@@ -463,22 +479,19 @@ fn name_of(p: &OptParser<'_>, what: &str, v: &[u8]) -> Result<[u8; NAME_LEN], c_
 /// An endorsement key name of `v`, of --ek-name: SHA-384 for a P-384
 /// key, SHA-256 for RSA.
 fn ek_name_of(p: &OptParser<'_>, v: &[u8]) -> Result<Vec<u8>, c_int> {
-    let len = v.len() / 2;
+    let mut room = [0u8; EK_NAME_LEN];
 
-    if matches!(len, EK_NAME_LEN | NAME_LEN) {
-        let mut name = vec![0u8; len];
-        if hex::decode(v, &mut name).is_ok() {
-            return Ok(name);
-        }
+    match parse_ek_name(v, &mut room) {
+        Ok(name) => Ok(name.to_vec()),
+        Err(_) => Err(usage(
+            p,
+            format!(
+                "--ek-name must be {} or {} hex characters",
+                2 * NAME_LEN,
+                2 * EK_NAME_LEN
+            ),
+        )),
     }
-    Err(usage(
-        p,
-        format!(
-            "--ek-name must be {} or {} hex characters",
-            2 * EK_NAME_LEN,
-            2 * NAME_LEN
-        ),
-    ))
 }
 
 fn parse_hex32(what: &[u8], text: &[u8]) -> Result<[u8; 32], c_int> {
@@ -939,6 +952,7 @@ fn verify_against(args: &[&CStr], x: &mut AttestExpect) -> Result<c_int, c_int> 
                 )?;
             }
             VERIFY_REQUIRE_INITRD => x.require_initrd = true,
+            VERIFY_REQUIRE_P384_EK => x.require_p384_ek = true,
             OPT_ARG => {
                 p.usage_arg(b"unexpected argument ");
                 return Err(EXIT_USAGE);
@@ -1039,6 +1053,7 @@ fn challenge(args: &[&CStr]) -> c_int {
                 Err(code) => return code,
             },
             CHALLENGE_TRUST_PRESENTED_EK => pol.trust_presented = true,
+            CHALLENGE_REQUIRE_P384_EK => pol.require_p384_ek = true,
             CHALLENGE_OUTPUT => out_path = Some(v),
             OPT_ARG => {
                 p.usage_arg(b"unexpected argument ");

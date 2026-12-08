@@ -43,6 +43,122 @@ fn snapshot() -> &'static [u8] {
     ))
 }
 
+/// The same evidence with a TPM's endorsement key on RSA-2048.
+fn snapshot_rsa() -> &'static [u8] {
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../testing/fuzz/corpus/attest/snapshot-rsa"
+    ))
+}
+
+const ON_P384: &[u8] = b"  OK    endorsement key: on P-384\n";
+const NOTED_RSA: &[u8] =
+    b"  NOTE  endorsement key: on RSA-2048, not on P-384 (--require-p384-ek)\n";
+const FAILED_RSA: &[u8] = b"  FAIL  endorsement key: on RSA-2048, not on P-384\n";
+
+/// What a verifier expects of the evidence seeds, and nothing else: the
+/// nonce both were collected for.
+fn expect_seed() -> AttestExpect {
+    let mut nonce = vec![0u8; 32];
+    crate::util::hex::decode(
+        b"16d6049c2b417417b78cef381abb1051dd243a5e5e8fd5dc2125698f066b228a",
+        &mut nonce,
+    )
+    .unwrap();
+    AttestExpect {
+        nonce,
+        ..AttestExpect::default()
+    }
+}
+
+/// verify() of `doc` against `expect`, and its report.
+fn verified(doc: &[u8], expect: &AttestExpect) -> (Result<(), c_int>, Vec<u8>) {
+    let mut report = Report::new(64 * 1024);
+    let ret = verify(doc, expect, &mut report);
+    (ret, report.text().to_vec())
+}
+
+fn has(report: &[u8], line: &[u8]) -> bool {
+    crate::text::contains(report, line)
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL verification is foreign code")]
+fn verify_passes_an_endorsement_key_on_p384() {
+    let mut expect = expect_seed();
+    let (ret, report) = verified(snapshot(), &expect);
+    assert_eq!(ret, Ok(()), "{}", String::from_utf8_lossy(&report));
+    assert!(has(&report, ON_P384));
+
+    expect.require_p384_ek = true;
+    let (ret, report) = verified(snapshot(), &expect);
+    assert_eq!(ret, Ok(()));
+    assert!(has(&report, ON_P384));
+    assert!(!has(&report, b"not on P-384"));
+}
+
+/// The key on RSA-2048 has a 34-byte name.
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL verification is foreign code")]
+fn verify_notes_an_endorsement_key_on_rsa_or_fails_on_request() {
+    let doc = snapshot_rsa();
+    let mut expect = expect_seed();
+    let (ret, report) = verified(doc, &expect);
+    assert_eq!(ret, Ok(()), "{}", String::from_utf8_lossy(&report));
+    assert!(has(&report, NOTED_RSA));
+    assert!(!has(&report, FAILED_RSA));
+
+    expect.require_p384_ek = true;
+    let (ret, report) = verified(doc, &expect);
+    assert_eq!(ret, Err(-EKEYREJECTED));
+    assert!(has(&report, FAILED_RSA));
+    assert!(!has(&report, NOTED_RSA));
+
+    expect.require_p384_ek = false;
+    let ek = doc.windows(6).position(|w| w == b"\"ek\":{").unwrap();
+    let key = b"\"name\":\"";
+    let at = ek + doc[ek..].windows(key.len()).position(|w| w == key).unwrap() + key.len();
+    let end = at + doc[at..].iter().position(|&c| c == b'"').unwrap();
+    let mut room = [0u8; EK_NAME_LEN];
+    let name = parse_ek_name(&doc[at..end], &mut room).unwrap().to_vec();
+    assert_eq!(name.len(), NAME_LEN);
+    expect.ek_name = Some(name.clone());
+    let (ret, report) = verified(doc, &expect);
+    assert_eq!(ret, Ok(()));
+    assert!(has(&report, b"  OK    endorsement key: the pinned key\n"));
+
+    // The same bytes as the start of a longer name are another key's.
+    expect.ek_name = Some([&name[..], &[0; EK_NAME_LEN - NAME_LEN]].concat());
+    let (ret, report) = verified(doc, &expect);
+    assert_eq!(ret, Err(-EKEYREJECTED));
+    assert!(has(&report, b"  FAIL  endorsement key: the pinned key\n"));
+}
+
+/// Evidence without an endorsement key shows none on P-384.
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL verification is foreign code")]
+fn verify_wants_an_endorsement_key_once_p384_is_required() {
+    let full = snapshot();
+    let ek = full.windows(6).position(|w| w == b"\"ek\":{").unwrap();
+    let end = ek + full[ek..].windows(2).position(|w| w == b"},").unwrap() + 2;
+    let doc = [&full[..ek], &full[end..]].concat();
+    let mut expect = expect_seed();
+
+    let (ret, report) = verified(&doc, &expect);
+    assert_eq!(ret, Ok(()), "{}", String::from_utf8_lossy(&report));
+    assert!(has(
+        &report,
+        b"  NOTE  no endorsement key in the evidence\n"
+    ));
+    expect.require_p384_ek = true;
+    let (ret, report) = verified(&doc, &expect);
+    assert_eq!(ret, Err(-EKEYREJECTED));
+    assert!(has(
+        &report,
+        b"  FAIL  no endorsement key in the evidence\n"
+    ));
+}
+
 /// parse_name_digest() of `spec`: the name and the digest, or the error.
 fn name_digest(spec: &str) -> Result<(Vec<u8>, [u8; 32]), c_int> {
     parse_name_digest(spec.as_bytes()).map(|(name, digest)| (name.to_vec(), digest))
@@ -394,6 +510,62 @@ fn genuine_snapshot_verifies_and_report_lines_end_cleanly() {
         assert!(report.text().len() < cap);
         assert!(report.text().is_empty() || report.text().ends_with(b"\n"));
     }
+}
+
+/// attest challenge on `doc`: whether it made one, and its report.
+fn challenge(doc: &[u8], require_p384_ek: bool) -> (Result<(), c_int>, Vec<u8>) {
+    let pol = AttestChallengePolicy {
+        trust_presented: true,
+        require_p384_ek,
+        ..AttestChallengePolicy::default()
+    };
+    let mut report = Report::new(64 * 1024);
+    let ret = challenge_make(doc, &pol, &mut report).map(|_| ());
+    (ret, report.text().to_vec())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL key agreement is foreign code")]
+fn challenge_notes_an_endorsement_key_on_rsa_or_refuses_on_request() {
+    for require in [false, true] {
+        let (ret, report) = challenge(snapshot(), require);
+        assert_eq!(ret, Ok(()), "{}", String::from_utf8_lossy(&report));
+        assert!(has(&report, ON_P384));
+    }
+    let (ret, report) = challenge(snapshot_rsa(), false);
+    assert_eq!(ret, Ok(()), "{}", String::from_utf8_lossy(&report));
+    assert!(has(&report, NOTED_RSA));
+    let (ret, report) = challenge(snapshot_rsa(), true);
+    assert_eq!(ret, Err(-EKEYREJECTED));
+    assert!(has(&report, FAILED_RSA));
+    assert!(!has(&report, NOTED_RSA));
+}
+
+#[test]
+fn an_endorsement_key_name_is_34_or_50_bytes() {
+    let mut room = [0u8; EK_NAME_LEN];
+    let hex = [b'a'; 2 * EK_NAME_LEN + 2];
+
+    assert_eq!(
+        parse_ek_name(&hex[..2 * NAME_LEN], &mut room).map(<[u8]>::len),
+        Ok(NAME_LEN)
+    );
+    assert_eq!(
+        parse_ek_name(&hex[..2 * EK_NAME_LEN], &mut room).map(<[u8]>::len),
+        Ok(EK_NAME_LEN)
+    );
+    for len in [
+        2 * EK_NAME_LEN + 2,
+        2 * EK_NAME_LEN - 2,
+        2 * NAME_LEN + 2,
+        2 * NAME_LEN - 1,
+        0,
+    ] {
+        assert_eq!(parse_ek_name(&hex[..len], &mut room), Err(-EINVAL), "{len}");
+    }
+    let mut bad = hex;
+    bad[0] = b'g';
+    assert_eq!(parse_ek_name(&bad[..2 * NAME_LEN], &mut room), Err(-EINVAL));
 }
 
 /// What attest challenge writes, attest --challenge on the target reads.

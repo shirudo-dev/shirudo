@@ -1076,6 +1076,52 @@ Attestation, event logs, and TPM
      - Every text up to 6 arbitrary bytes
      - Accepts comma-separated decimal PCRs from 0 to 23 and returns
        the corresponding bit mask
+   * - ``attest_ek_name_len_0``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 0 bytes
+     - Refused, as no name is 0 hex digits
+   * - ``attest_ek_name_len_66``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 66 bytes
+     - Refused, as no name is 66 hex digits
+   * - ``attest_ek_name_len_67``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 67 bytes
+     - Refused, as no name is 67 hex digits
+   * - ``attest_ek_name_len_68``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 68 bytes
+     - Accepted exactly when all 68 bytes are hex digits, into the 34
+       bytes they spell
+   * - ``attest_ek_name_len_69``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 69 bytes
+     - Refused, as no name is 69 hex digits
+   * - ``attest_ek_name_len_70``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 70 bytes
+     - Refused, as no name is 70 hex digits
+   * - ``attest_ek_name_len_98``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 98 bytes
+     - Refused, as no name is 98 hex digits
+   * - ``attest_ek_name_len_99``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 99 bytes
+     - Refused, as no name is 99 hex digits
+   * - ``attest_ek_name_len_100``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 100 bytes
+     - Accepted exactly when all 100 bytes are hex digits, into the 50
+       bytes they spell
+   * - ``attest_ek_name_len_101``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 101 bytes
+     - Refused, as no name is 101 hex digits
+   * - ``attest_ek_name_len_102``
+     - ``parse_ek_name()`` of :src:`rust/src/util/attest.rs`
+     - Every string of 102 bytes
+     - Refused, as no name is 102 hex digits
    * - ``attest_name_digest_one_digit``
      - ``parse_name_digest()`` of :src:`rust/src/util/attest.rs`
      - Each of 64 digest positions, one arbitrary byte among zeros;
