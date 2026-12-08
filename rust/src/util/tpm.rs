@@ -147,7 +147,7 @@ struct Writer {
 }
 
 /// A connection to the TPM: its ESYS context, the salted HMAC session
-/// every command goes through, the endorsement key that salts it, and
+/// every command goes through, the key that salts it, and
 /// once set the NV writer. Dropping it flushes the session and then the
 /// key and closes the context. The methods take `&self`, as what they
 /// change is the TPM's and ESYS's, behind a raw pointer that keeps a
@@ -156,7 +156,7 @@ pub(crate) struct Tpm {
     esys: Esys,
     session: EsysTr,
     session_key: EsysTr,
-    ek_name: [u8; NAME_LEN],
+    session_key_name: [u8; NAME_LEN],
     /// On the heap, so that the seed is scrubbed when it goes.
     writer: Option<Box<Writer>>,
 }
@@ -849,7 +849,7 @@ impl Tpm {
             },
             session: ESYS_TR_NONE,
             session_key: ESYS_TR_NONE,
-            ek_name: [0; NAME_LEN],
+            session_key_name: [0; NAME_LEN],
             writer: None,
         };
 
@@ -884,7 +884,7 @@ impl Tpm {
                     return Err(ret);
                 }
             };
-            if id.ek_name[0] != 0 || u16::from(id.ek_name[1]) != ALG_SHA256 {
+            if id.session_key_name[0] != 0 || u16::from(id.session_key_name[1]) != ALG_SHA256 {
                 crate::log::err(b"tpm: no frozen session key; trusted reboot required");
                 return Err(-EACCES);
             }
@@ -896,7 +896,7 @@ impl Tpm {
 
         self.session_key = key;
         match <[u8; NAME_LEN]>::try_from(public.name.as_slice()) {
-            Ok(name) if !active || name == id.ek_name => self.ek_name = name,
+            Ok(name) if !active || name == id.session_key_name => self.session_key_name = name,
             _ => {
                 crate::log::err(b"tpm: not the TPM init bound (session key name differs)");
                 return Err(-EACCES);
@@ -953,9 +953,9 @@ impl Tpm {
         Ok(Handle { tpm: self, handle })
     }
 
-    /// The name of the endorsement key that salts the sessions.
-    pub(crate) fn ek_name(&self) -> &[u8; NAME_LEN] {
-        &self.ek_name
+    /// The name of the key that salts the sessions of this connection.
+    pub(crate) fn session_key_name(&self) -> &[u8; NAME_LEN] {
+        &self.session_key_name
     }
 
     /// The NV writer a register write is authorized by: -EACCES for a

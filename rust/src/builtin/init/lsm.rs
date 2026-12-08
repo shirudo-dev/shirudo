@@ -186,10 +186,10 @@ fn dm_verity_anchor(id: &mut Identity) -> c_int {
 /// Initial TPM contact is trusted in the authenticated initrd. Later
 /// connections salt their sessions with the key whose name is frozen
 /// here.
-fn record_ek_name(id: &mut Identity) -> c_int {
+fn record_session_key(id: &mut Identity) -> c_int {
     match Tpm::open() {
         Ok(tpm) => {
-            id.ek_name = *tpm.ek_name();
+            id.session_key_name = *tpm.session_key_name();
             0
         }
         Err(ret) => ret,
@@ -434,7 +434,7 @@ impl Attached {
             error(&cat!("init: create TPM RSA-3072 NV writer: ", strerr(-err)));
             return err;
         }
-        let err = record_ek_name(&mut id);
+        let err = record_session_key(&mut id);
         if err != 0 {
             error(&cat!(
                 "init: record the session key name: ",

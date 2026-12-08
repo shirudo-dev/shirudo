@@ -518,8 +518,8 @@ fn setup(t: &mut Option<Tpm>, keys: &mut Keys, defined: &mut bool) -> Result<(),
     let first = open_silenced()?;
     // SAFETY: the fake, on this thread.
     let fake = unsafe { FAKE.get() };
-    fake.identity.ek_name = *first.ek_name();
-    check!(fake.identity.ek_name[1] == ALG_SHA256);
+    fake.identity.session_key_name = *first.session_key_name();
+    check!(fake.identity.session_key_name[1] == ALG_SHA256);
     drop(first);
     ENFORCING.store(1, Ordering::Relaxed);
     let t = t.insert(open_silenced()?);
@@ -674,12 +674,12 @@ fn case(
             *t = None;
             // SAFETY: the fake, on this thread.
             let fake = unsafe { FAKE.get() };
-            fake.identity.ek_name[2] ^= 1;
+            fake.identity.session_key_name[2] ^= 1;
             check!(Tpm::open().err() == Some(-EACCES));
-            fake.identity.ek_name[2] ^= 1;
-            fake.identity.ek_name[1] = 0;
+            fake.identity.session_key_name[2] ^= 1;
+            fake.identity.session_key_name[1] = 0;
             check!(Tpm::open().err() == Some(-EACCES));
-            fake.identity.ek_name[1] = ALG_SHA256;
+            fake.identity.session_key_name[1] = ALG_SHA256;
             fake.error = -ENOENT;
             check!(Tpm::open().err() == Some(-ENOENT));
             fake.error = 0;
@@ -724,7 +724,7 @@ fn run(args: &[&CStr]) -> c_int {
     // SAFETY: the fake, on this thread.
     let fake = unsafe { FAKE.get() };
     fake.error = 0;
-    fake.identity.ek_name[1] = ALG_SHA256;
+    fake.identity.session_key_name[1] = ALG_SHA256;
     if defined {
         let cleanup = Tpm::open().and_then(|t| {
             t.nv_undefine(TEST_INDEX, &[])?;
