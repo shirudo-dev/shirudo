@@ -1595,7 +1595,9 @@ string and body, a call without a token, ClickHouse down or failing
 between the log line and the row, and a token row the service did not
 write; and both listeners stopping
 on request. Its unit tests cover the token check claim by claim, the
-key file, the policy and message parsers and the name rules, and its
+key file, the keys fetched from a URL, at start, for a token under a
+new key, kept after a failed fetch and at most one fetch for many such
+tokens, the policy and message parsers and the name rules, and its
 fuzz targets the query and record parsers, the token check with the
 claims and the key file, and the policy. No test runs the service
 against an identity provider.

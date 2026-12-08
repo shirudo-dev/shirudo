@@ -66,21 +66,26 @@ URL and ``tokens.audience`` an audience of its tokens. Keep
 provider's access tokens, or the services answer every token with
 status 401.
 
-The services read the provider's public keys from ``tokens.keys_file``
-and fetch none. Copy the JWK set the provider publishes at the
-``jwks_uri`` of its configuration into that file, leave out any key
-that is neither Ed25519 nor P-256, and restart the service:
+Name the ``jwks_uri`` of the provider's configuration as
+``tokens.keys_url`` in each service's policy. The services fetch the
+provider's public keys from there, at start and as the provider changes
+them, and take the Ed25519 and P-256 keys of the set
+(:doc:`tree-server`, "Issue tokens"):
 
 .. code-block:: console
 
    operator$ curl -s https://id.example.com/realms/ops/.well-known/openid-configuration
-   operator$ curl -s https://id.example.com/realms/ops/protocol/openid-connect/certs \
-                 >keys.json
 
-Do it again whenever the provider rotates its keys, before the old key
-signs its last token: a token under a key the file lacks is status 401.
-A provider that rotates often is a reason to give it a signing key of a
-long life for this client.
+.. code-block:: json
+
+   {"tokens": {"issuer": "https://id.example.com/realms/ops",
+               "audience": "shirudo-tree",
+               "keys_url": "https://id.example.com/realms/ops/protocol/openid-connect/certs"}}
+
+A service that must not reach the provider reads the keys from
+``tokens.keys_file`` instead: copy the set into that file, leave out any
+key that is neither Ed25519 nor P-256, and restart the service whenever
+the provider rotates its keys, before the old key signs its last token.
 
 Log in
 ------

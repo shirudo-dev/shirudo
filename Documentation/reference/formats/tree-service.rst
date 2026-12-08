@@ -322,7 +322,7 @@ as it is sent until it expires.
        and SHA-256. It must be the algorithm of the key that ``kid``
        names.
    * - ``kid``
-     - Required. The ``kid`` of a key in the service's key file.
+     - Required. The ``kid`` of a key the service holds.
    * - ``typ``
      - Optional. A string.
    * - ``crit``
@@ -393,6 +393,12 @@ The key file is a JWK set of the issuer's public keys, 1 to 64:
 
 The service refuses a key file with a key of another type, a ``kid``
 given twice or any other member, the ``d`` of a private key among them.
+
+A set the service fetches from ``tokens.keys_url`` has the same form and
+is at most 65536 bytes. There the service drops the members of a key
+that the table does not list, passes over a key of another type, a
+key with a ``d`` and a ``kid`` it has read already, reads at most the
+first 64 keys, and refuses a set that leaves it none.
 
 .. _tree-service-session:
 

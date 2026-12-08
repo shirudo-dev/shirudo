@@ -35,7 +35,7 @@ use crate::operator::{
     self, OperatorCall, authenticate, malformed, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::tree::jwt::{self, Caller, Keys, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, KeyRing, Keys, Refusal, Verifier};
 
 /// What a call does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +170,12 @@ impl Call<'_> {
 }
 
 impl Service {
+    /// The keys the service checks tokens with, for whoever keeps
+    /// them at what the issuer publishes.
+    pub fn key_ring(&self) -> KeyRing {
+        self.verifier.key_ring()
+    }
+
     pub fn new(
         policy: Policy,
         keys: Keys,

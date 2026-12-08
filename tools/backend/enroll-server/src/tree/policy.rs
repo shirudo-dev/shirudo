@@ -8,6 +8,7 @@
 
 use serde::Deserialize;
 
+use super::keyset::KeySource;
 use super::names::is_text;
 use super::proto::LIST_MAX;
 use super::strict;
@@ -76,8 +77,22 @@ pub struct Tokens {
     pub issuer: String,
     /// What a token's `aud` must hold.
     pub audience: String,
-    /// The issuer's public keys, a JWK set.
-    pub keys_file: String,
+    /// The issuer's public keys, a JWK set, read once at start. A
+    /// policy names this or `keys_url`.
+    #[serde(default, deserialize_with = "strict::present")]
+    pub keys_file: Option<String>,
+    /// Where the issuer publishes its public keys, an `https` URL the
+    /// service fetches the JWK set from, for an issuer that changes
+    /// its keys on its own.
+    #[serde(default, deserialize_with = "strict::present")]
+    pub keys_url: Option<String>,
+    /// PEM roots to check the server of `keys_url` against, in place
+    /// of the system's.
+    #[serde(default, deserialize_with = "strict::present")]
+    pub keys_ca_file: Option<String>,
+    /// How often the service fetches `keys_url` again.
+    #[serde(default = "default_refresh")]
+    pub keys_refresh_s: u64,
     /// The longest a token may live, from `iat` to `exp`.
     #[serde(default = "default_lifetime")]
     pub max_lifetime_s: u64,
@@ -89,6 +104,10 @@ pub struct Tokens {
     /// another, `email` for one.
     #[serde(default = "default_operator_claim")]
     pub operator_claim: String,
+}
+
+fn default_refresh() -> u64 {
+    300
 }
 
 fn default_operator_claim() -> String {
@@ -143,8 +162,24 @@ impl Tokens {
                 ));
             }
         }
-        if !self.keys_file.starts_with('/') || self.keys_file.contains('\0') {
-            return Err("tokens.keys_file is not an absolute path".into());
+        let absolute = |path: &String| path.starts_with('/') && !path.contains('\0');
+        match (&self.keys_file, &self.keys_url) {
+            (Some(file), None) if absolute(file) => {}
+            (Some(_), None) => return Err("tokens.keys_file is not an absolute path".into()),
+            (None, Some(url)) => KeySource::parse(url).map(|_| ())?,
+            _ => return Err("tokens names one of keys_file and keys_url".into()),
+        }
+        match &self.keys_ca_file {
+            Some(_) if self.keys_url.is_none() => {
+                return Err("tokens.keys_ca_file goes with keys_url".into());
+            }
+            Some(file) if !absolute(file) => {
+                return Err("tokens.keys_ca_file is not an absolute path".into());
+            }
+            _ => {}
+        }
+        if !(60..=86400).contains(&self.keys_refresh_s) {
+            return Err("tokens.keys_refresh_s is not from 60 to 86400".into());
         }
         if !(1..=86400).contains(&self.max_lifetime_s) {
             return Err("tokens.max_lifetime_s is not from 1 to 86400".into());
@@ -181,7 +216,10 @@ mod tests {
         assert_eq!(policy.assignment_ttl_s, 30);
         assert_eq!(policy.tokens.issuer, "https://issuer.example");
         assert_eq!(policy.tokens.audience, "shirudo-tree");
-        assert_eq!(policy.tokens.keys_file, "/etc/tree/keys.json");
+        assert_eq!(
+            policy.tokens.keys_file.as_deref(),
+            Some("/etc/tree/keys.json")
+        );
         assert_eq!(
             (policy.tokens.max_lifetime_s, policy.tokens.leeway_s),
             (3600, 60)
@@ -210,6 +248,35 @@ mod tests {
         let policy = Policy::parse(by_email.as_bytes()).unwrap();
         assert_eq!(policy.tokens.operator_claim, "email");
         assert!(refused(&by_email.replace("email", "")).contains("operator_claim"));
+        let by_url = least.replace(
+            r#""keys_file": "/k""#,
+            r#""keys_url": "https://dex.example/keys""#,
+        );
+        let policy = Policy::parse(by_url.as_bytes()).unwrap();
+        assert_eq!(
+            policy.tokens.keys_url.as_deref(),
+            Some("https://dex.example/keys")
+        );
+        assert_eq!(
+            (policy.tokens.keys_file, policy.tokens.keys_refresh_s),
+            (None, 300)
+        );
+        let with = |more: &str| by_url.replace(r#""keys_url""#, &format!(r#"{more}, "keys_url""#));
+        assert!(
+            Policy::parse(with(r#""keys_ca_file": "/ca.pem", "keys_refresh_s": 60"#).as_bytes())
+                .is_ok()
+        );
+        assert!(refused(&with(r#""keys_file": "/k""#)).contains("one of keys_file and keys_url"));
+        assert!(refused(&with(r#""keys_ca_file": "ca.pem""#)).contains("keys_ca_file"));
+        assert!(refused(&with(r#""keys_refresh_s": 59"#)).contains("keys_refresh_s"));
+        assert!(refused(&by_url.replace("https:", "http:")).contains("https"));
+        assert!(
+            refused(&least.replace(
+                r#""keys_file""#,
+                r#""keys_ca_file": "/ca.pem", "keys_file""#
+            ))
+            .contains("goes with keys_url")
+        );
         assert!(refused("{}").contains("tokens"));
         assert!(refused(r#"{"tokens": null}"#).contains("null"));
         assert!(refused(r#"{"tokens": {"issuer": "i", "audience": "a"}}"#).contains("keys_file"));

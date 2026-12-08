@@ -91,6 +91,17 @@ fn escape_param(value: &str) -> String {
 /// The TLS configuration for an `https` ClickHouse: TLS 1.3 against the
 /// PEM roots in `ca_pem`, or the system's roots when None.
 pub fn tls_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, String> {
+    client_tls("CLICKHOUSE_CA_FILE", "ClickHouse", ca_pem)
+}
+
+/// The TLS configuration of a client: TLS 1.3 against the PEM roots in
+/// `ca_pem`, which `setting` names, or the system's roots when None.
+/// `peer` is who the client calls, for the message.
+pub fn client_tls(
+    setting: &str,
+    peer: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<Arc<rustls::ClientConfig>, String> {
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject;
 
@@ -98,10 +109,8 @@ pub fn tls_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, St
     match ca_pem {
         Some(pem) => {
             for cert in CertificateDer::pem_slice_iter(pem) {
-                let cert = cert.map_err(|e| format!("CLICKHOUSE_CA_FILE: {e}"))?;
-                roots
-                    .add(cert)
-                    .map_err(|e| format!("CLICKHOUSE_CA_FILE: {e}"))?;
+                let cert = cert.map_err(|e| format!("{setting}: {e}"))?;
+                roots.add(cert).map_err(|e| format!("{setting}: {e}"))?;
             }
         }
         None => {
@@ -113,7 +122,7 @@ pub fn tls_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>, St
         }
     }
     if roots.is_empty() {
-        return Err("no root certificate to check ClickHouse against".into());
+        return Err(format!("no root certificate to check {peer} against"));
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)

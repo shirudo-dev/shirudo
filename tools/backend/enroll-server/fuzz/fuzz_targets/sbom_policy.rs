@@ -31,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!claim.is_empty() && claim.len() <= 255);
         assert!(!claim.chars().any(char::is_control));
     }
-    assert!(tokens.keys_file.starts_with('/'));
+    assert!(tokens.keys_file.is_some() != tokens.keys_url.is_some());
     assert!((1..=86400).contains(&tokens.max_lifetime_s));
     assert!(tokens.leeway_s <= 300);
 

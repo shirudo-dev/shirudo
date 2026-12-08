@@ -2327,7 +2327,11 @@ R28 A tree service is trusted with the choice of a tree
    on their host (``shirudo backend issuer``), and ``shirudo backend
    login`` keeps the tokens it signs in a session file there: the
    services cannot tell a token that host signed from one signed with a
-   copy of the key, and they revoke neither. An operator who logs in
+   copy of the key, and they revoke neither. A service whose policy
+   names ``tokens.keys_url`` fetches the issuer's keys from that URL:
+   whoever answers there under a certificate the service accepts, the
+   system's roots unless the policy names a CA, is the issuer, for
+   every tenant. An operator who logs in
    with an identity provider has no such key, and the session file
    holds the provider's refresh token instead, which gets tokens for
    that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's

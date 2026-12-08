@@ -230,7 +230,10 @@ mod tests {
         let tokens = Tokens {
             issuer: "https://issuer.test".into(),
             audience: "shirudo-tree".into(),
-            keys_file: "/unused".into(),
+            keys_file: Some("/unused".into()),
+            keys_url: None,
+            keys_ca_file: None,
+            keys_refresh_s: 300,
             max_lifetime_s: 3600,
             leeway_s: 60,
             operator_claim: "sub".into(),

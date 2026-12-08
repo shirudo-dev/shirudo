@@ -41,7 +41,7 @@ use enroll_server::sbom::policy::{POLICY_MAX, Policy};
 use enroll_server::sbom::service::{OperatorApi, Service};
 use enroll_server::server;
 use enroll_server::shirudo::{Setup, Shirudo};
-use enroll_server::tree::jwt::{KEYS_FILE_MAX, Keys};
+use enroll_server::tree::keyset;
 use tokio::net::TcpListener;
 use tracing::info;
 
@@ -108,9 +108,7 @@ async fn run(options: Options) -> Result<(), String> {
         &read(&options.cert, 1 << 20)?,
         &read(&options.key, 1 << 20)?,
     )?;
-    let keys_file = Path::new(&policy.tokens.keys_file);
-    let keys = Keys::parse(&read(keys_file, KEYS_FILE_MAX)?)
-        .map_err(|e| format!("keys {}: {e}", keys_file.display()))?;
+    let (keys, key_source) = keyset::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     let runner = Shirudo::new(Setup {
         // Each run names its job.
@@ -125,6 +123,9 @@ async fn run(options: Options) -> Result<(), String> {
     check_jobs(&jobs)?;
     let store = policy.store.clone();
     let service = Arc::new(Service::new(policy, keys, clickhouse, jobs, system_clock()));
+    if let Some(source) = key_source {
+        tokio::spawn(source.keep(service.key_ring()));
+    }
 
     let listener = TcpListener::bind(options.listen)
         .await

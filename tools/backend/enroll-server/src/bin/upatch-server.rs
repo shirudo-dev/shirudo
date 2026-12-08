@@ -45,7 +45,7 @@ use enroll_server::clock::system_clock;
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::server;
 use enroll_server::shirudo::{Setup, Shirudo};
-use enroll_server::tree::jwt::{KEYS_FILE_MAX, Keys};
+use enroll_server::tree::keyset;
 use enroll_server::upatch::policy::{POLICY_MAX, Policy};
 use enroll_server::upatch::service::{OperatorApi, Service};
 use tokio::net::TcpListener;
@@ -141,9 +141,7 @@ async fn run(options: Options) -> Result<(), String> {
         &read(&options.cert, 1 << 20)?,
         &read(&options.key, 1 << 20)?,
     )?;
-    let keys_file = Path::new(&policy.tokens.keys_file);
-    let keys = Keys::parse(&read(keys_file, KEYS_FILE_MAX)?)
-        .map_err(|e| format!("keys {}: {e}", keys_file.display()))?;
+    let (keys, key_source) = keyset::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     check_keys(&policy)?;
     // Removed when the service stops.
@@ -168,6 +166,9 @@ async fn run(options: Options) -> Result<(), String> {
         shirudo,
         system_clock(),
     ));
+    if let Some(source) = key_source {
+        tokio::spawn(source.keep(service.key_ring()));
+    }
 
     let listener = TcpListener::bind(options.listen)
         .await

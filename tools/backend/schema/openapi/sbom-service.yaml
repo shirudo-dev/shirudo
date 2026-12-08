@@ -467,7 +467,8 @@ components:
 
         Header: `alg` is `EdDSA` (Ed25519) or `ES256` (ECDSA with P-256
         and SHA-256) and is the algorithm of the key `kid` names in the
-        service's key file. `kid` is required. `typ` is optional. A
+        service's keys, of its key file or the URL its policy names. `kid`
+        is required. `typ` is optional. A
         `crit` member is refused.
 
         Claims: `iss` is the `tokens.issuer` of the SBOM service's

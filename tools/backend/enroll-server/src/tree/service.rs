@@ -22,7 +22,7 @@ use hyper::body::Bytes;
 use hyper::http::request::Parts;
 use tracing::{info, warn};
 
-use super::jwt::{self, Caller, Keys, Refusal, Verifier};
+use super::jwt::{self, Caller, KeyRing, Keys, Refusal, Verifier};
 use super::names;
 use super::policy::Policy;
 use super::proto::{
@@ -116,6 +116,12 @@ pub struct Service {
 }
 
 impl Service {
+    /// The keys the service checks tokens with, for whoever keeps
+    /// them at what the issuer publishes.
+    pub fn key_ring(&self) -> KeyRing {
+        self.verifier.key_ring()
+    }
+
     pub fn new(policy: Policy, keys: Keys, clickhouse: ClickHouse, clock: Clock) -> Service {
         Service {
             verifier: Verifier::new(&policy.tokens, keys),
