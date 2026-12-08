@@ -17,6 +17,7 @@
 //!   tree-server-store <tenant> <operator> mint-token
 //!   tree-server-store <tenant> <operator> token|retire-token <token_sha256>
 //!   tree-server-store <tenant> <operator> tokens [<after>]
+//!   tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
@@ -24,7 +25,10 @@
 //! is put; add-tree puts a tree only where the tenant has none of that
 //! name. A delete prints `deleted`. A change the store does not make
 //! prints why: `missing`, `in use`, `not enrolled`, `elsewhere`, `too
-//! many` or `in the policy`. A list prints one line per row and `more`
+//! many`, `in the policy`, `full` or `taken`. login prints `made`
+//! when it made the account's tenant and `known` otherwise, then the
+//! account's tenants with its role in each; without a connector it
+//! makes none. A list prints one line per row and `more`
 //! when rows follow, and `assignment` prints `assigned` with the tree
 //! or `unassigned`. mint-token prints `minted`, the digest and the
 //! token, which no other run can print again; token prints the row of
@@ -35,13 +39,15 @@ use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
 use enroll_server::policy::token_sha256;
-use enroll_server::tree::jwt::Caller;
+use enroll_server::tree::jwt::{Caller, Federated, Identity};
+use enroll_server::tree::names;
 use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, TenantToken, Tree};
-use enroll_server::tree::store::{Failure, Store};
+use enroll_server::tree::store::{Failure, Signup, Store};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
-       CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...";
+       CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
+       CLICKHOUSE_URL=<url> tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]";
 
 /// What a run prints, or None for a command line that is not one.
 type Outcome = Option<Result<String, ChError>>;
@@ -59,6 +65,8 @@ fn refused(result: Result<String, Failure>) -> Result<String, ChError> {
         Err(Failure::Elsewhere) => Ok("elsewhere".into()),
         Err(Failure::TooMany) => Ok("too many".into()),
         Err(Failure::InPolicy) => Ok("in the policy".into()),
+        Err(Failure::Full) => Ok("full".into()),
+        Err(Failure::Taken) => Ok("taken".into()),
         Err(Failure::Unavailable(e)) => Err(e),
     }
 }
@@ -82,6 +90,42 @@ fn listed<T>(page: Result<Page<T>, ChError>, line: fn(&T) -> String) -> Result<S
     Ok(lines.join("\n"))
 }
 
+async fn login(store: &Store, sub: &str, operator: &str, account: &[&str]) -> Outcome {
+    let who = Identity {
+        sub: sub.into(),
+        operator: operator.into(),
+        tenant: None,
+        federated: None,
+        expires: 0,
+    };
+    let (account, tenant, max_tenants) = match account {
+        [] => (None, None, 0),
+        [connector_id, user_id, max] => (
+            Some(Federated {
+                connector_id: connector_id.to_string(),
+                user_id: user_id.to_string(),
+            }),
+            Some(names::tenant_of(connector_id, user_id)?),
+            max.parse().ok()?,
+        ),
+        _ => return None,
+    };
+    let signup = account
+        .as_ref()
+        .zip(tenant.as_deref())
+        .map(|(account, tenant)| Signup {
+            account,
+            tenant,
+            max_tenants,
+        });
+    let answer = store.login(&who, signup.as_ref()).await;
+    Some(refused(answer.map(|(tenants, made)| {
+        let mut lines = vec![if made { "made" } else { "known" }.to_string()];
+        lines.extend(tenants.iter().map(|m| format!("{} {}", m.tenant, m.role)));
+        lines.join("\n")
+    })))
+}
+
 async fn run(store: &Store, args: &[String]) -> Outcome {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if let ["assignment", ak_name, token] = args[..] {
@@ -96,6 +140,9 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
             ),
             None => "unassigned".into(),
         }));
+    }
+    if let ["login", sub, operator, ref account @ ..] = args[..] {
+        return login(store, sub, operator, account).await;
     }
     let [tenant, operator, rest @ ..] = &args[..] else {
         return None;

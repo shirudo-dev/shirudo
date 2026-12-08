@@ -17,7 +17,9 @@ enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
 node_groups for the operators who call it, the expected_builds rows of
 the builds they allow their tenant, and the tenant_tokens rows of the
-tokens it makes for them, and logs each change in tree_changes; the
+tokens it makes for them, and logs each change in tree_changes, and it
+writes users, tenants and tenant_members at an account's first login;
+the
 operator writes the builds of every tenant, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
@@ -79,7 +81,9 @@ Views, functions and jobs
    tree or group in use is not deleted. Puts the builds an operator
    allows the tenant's nodes into expected_builds. Puts the digest of each token
    it makes for an operator into tenant_tokens, and the row again
-   removed when an operator retires the token.
+   removed when an operator retires the token. Where its policy lets it,
+   makes a tenant at an account's first login: a row in tenants, the
+   account as its owner in tenant_members, and the account in users.
 
 shirudo.nodes
 -------------
@@ -626,7 +630,7 @@ shirudo.tree_changes
    :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
-   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, and per token made or retired.
+   :scale: One row per change to trees, deploy_groups and node_groups, per build a tenant allows or deletes, per token made or retired, and per tenant made.
    :reference: 20,000 rows ≈ 5 MB
    :bytes: 5e+06
 
@@ -641,6 +645,77 @@ shirudo.tree_changes
    :at: When the change was logged.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``tenant-token.put`` or ``tenant-token.delete``.
-   :subject: The tree_id, the group's name, the ak_name, the build's version_id or the token's SHA-256.
-   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, source of a tenant token, never the token. Empty for a delete.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``build.put``, ``build.delete``, ``tenant-token.put``, ``tenant-token.delete`` or ``tenant.put``.
+   :subject: The tree_id, the group's name, the ak_name, the build's version_id, the token's SHA-256 or, for a tenant, the sub of the account it was made for.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, note of a build, source of a tenant token, never the token, role of the account a tenant was made for. Empty for a delete.
+
+shirudo.users
+-------------
+
+.. clickhouse-table:: shirudo.users
+   :kind: ref
+   :written-by: tree-server, at an account's first login
+   :row-size: ~150 B (estimate: a subject, a connector, an ID and a name).
+   :scale: One row per account that has logged in. No TTL.
+   :reference: 1,000 rows ≈ 150 kB
+   :bytes: 1.5e+05
+
+   The accounts an identity provider's tokens name. The tree service
+   looks an account up here to tell a first login from a later one.
+
+   - A sub has one row, written once.
+   - The row is written after the account's tenant and membership: an
+     account without a row is one whose first login has not finished.
+
+   :sub: The token's ``sub``, which the provider keeps for an account whatever its name becomes.
+   :connector_id: The provider's connector the account is from.
+   :user_id: The account's ID at that connector.
+   :operator: The name the change logs showed for the account at its first login.
+   :put_at: When the account first logged in.
+
+shirudo.tenants
+---------------
+
+.. clickhouse-table:: shirudo.tenants
+   :kind: ref
+   :written-by: tree-server, at an account's first login
+   :row-size: ~100 B (estimate: a tenant and a subject).
+   :scale: One row per tenant the service made, at most the policy's ``provision.max_tenants``. No TTL.
+   :reference: 1,000 rows ≈ 100 kB
+   :bytes: 1e+05
+
+   The tenants the tree service made, and for whom. The service counts
+   the rows against ``provision.max_tenants``.
+
+   - A tenant an operator named in the services' policies has no row.
+   - A tenant is made for one account: a first login that would make a
+     tenant with a row under another ``created_by`` is refused.
+
+   :tenant: The tenant's name, ``<connector_id>-<user_id>`` of the account it was made for.
+   :created_by: The ``sub`` of that account.
+   :put_at: When it was made.
+
+shirudo.tenant_members
+----------------------
+
+.. clickhouse-table:: shirudo.tenant_members
+   :kind: ref
+   :written-by: tree-server, at an account's first login
+   :row-size: ~120 B (estimate: a subject, a tenant and a role).
+   :scale: One row per account and tenant. No TTL.
+   :reference: 1,000 rows ≈ 120 kB
+   :bytes: 1.2e+05
+
+   Which account acts in which tenant, and as what. A login answers
+   with an account's rows.
+
+   - Read with FINAL and ``removed = 0``, as trees.
+   - The service writes the owner of a tenant it makes and no other
+     row. A second member of a tenant is a row you put.
+
+   :sub: The account, by its ``sub`` in users.
+   :tenant: The tenant it acts in.
+   :role: ``owner`` for the account the tenant was made for.
+   :removed: 1 in a row that ends a membership.
+   :put_by: The operator's name of whoever put the row.
+   :put_at: When it was put; the version ReplacingMergeTree keeps the newest of.

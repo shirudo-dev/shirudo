@@ -1961,3 +1961,166 @@ async fn a_token_row_the_service_did_not_write_is_no_answer() {
         200
     );
 }
+
+fn provisioning(max_tenants: u32) -> TreeOptions {
+    TreeOptions {
+        provision: Some(max_tenants),
+        ..TreeOptions::default()
+    }
+}
+
+fn login_doc(operator: &str, tenants: &[&str]) -> Value {
+    let tenants: Vec<Value> = tenants
+        .iter()
+        .map(|tenant| json!({"tenant": tenant, "role": "owner"}))
+        .collect();
+    json!({"schema": "shirudo.tree.login/1", "operator": operator, "tenants": tenants})
+}
+
+#[tokio::test]
+async fn the_first_login_of_an_account_makes_its_tenant() {
+    let harness = TreeHarness::start_with(provisioning(2)).await;
+    let h = &harness;
+    let login = |token: String| async move {
+        h.call(Some(&token), "POST", "/v1/login", "")
+            .await
+            .json_or_text()
+    };
+    let alice = || h.provider_token("1001", "alice@example.com");
+
+    // Made once: the account, its tenant and it as the owner.
+    let made = login_doc("sub-of-1001", &["github-1001"]);
+    assert_eq!(login(alice()).await, (201, made.clone()));
+    assert_eq!(login(alice()).await, (200, made.clone()));
+    assert_eq!(
+        h.store.log(),
+        [(
+            "github-1001".to_string(),
+            "sub-of-1001".to_string(),
+            "tenant.put".to_string(),
+            "sub-of-1001".to_string(),
+            r#"{"role":"owner"}"#.to_string()
+        )]
+    );
+    assert_eq!(h.store.users.lock().unwrap().len(), 1);
+    assert_eq!(
+        h.store.users.lock().unwrap()["sub-of-1001"],
+        json!({"sub": "sub-of-1001", "connector_id": "github", "user_id": "1001",
+               "operator": "sub-of-1001"})
+    );
+    assert_eq!(
+        h.store.tenants.lock().unwrap()["github-1001"],
+        "sub-of-1001"
+    );
+
+    // Two first logins of one account at once make one tenant.
+    let bob = || h.provider_token("1002", "bob@example.com");
+    let (first, second) = tokio::join!(login(bob()), login(bob()));
+    let mut statuses = [first.0, second.0];
+    statuses.sort();
+    assert_eq!(statuses, [200, 201]);
+    assert_eq!(first.1, second.1);
+    assert_eq!(h.store.tenants.lock().unwrap().len(), 2);
+    assert_eq!(h.store.count(store::PUT_TENANT), 2);
+
+    // The service makes two tenants and no third, and an account that
+    // has one is not counted again.
+    let carol = h.provider_token("1003", "carol@example.com");
+    assert_eq!(login(carol).await, (409, json!("too many tenants\n")));
+    assert_eq!(h.store.users.lock().unwrap().len(), 2);
+    assert_eq!(login(alice()).await, (200, made));
+
+    // A tenant made for another account is nobody else's.
+    h.store
+        .tenants
+        .lock()
+        .unwrap()
+        .insert("github-1004".into(), "someone-else".into());
+    let dave = h.provider_token("1004", "dave@example.com");
+    assert_eq!(login(dave).await, (409, json!("in use\n")));
+    assert!(!h.store.users.lock().unwrap().contains_key("sub-of-1004"));
+}
+
+#[tokio::test]
+async fn a_login_makes_a_tenant_only_where_the_policy_and_the_token_allow() {
+    // No provision in the policy: the account is told it has no tenant.
+    let h = TreeHarness::start().await;
+    let alice = h.provider_token("1001", "alice@example.com");
+    let none = login_doc("sub-of-1001", &[]);
+    assert_eq!(
+        h.call(Some(&alice), "POST", "/v1/login", "")
+            .await
+            .json_or_text(),
+        (200, none)
+    );
+    assert_eq!(h.store.count(store::PUT_TENANT), 0);
+    // A member someone added by hand is found all the same.
+    h.store
+        .members
+        .lock()
+        .unwrap()
+        .insert(("sub-of-1001".into(), "acme".into()), "owner".into());
+    assert_eq!(
+        h.call(Some(&alice), "POST", "/v1/login", "")
+            .await
+            .json_or_text(),
+        (200, login_doc("sub-of-1001", &["acme"]))
+    );
+
+    let harness = TreeHarness::start_with(provisioning(10)).await;
+    let h = &harness;
+    let login = |claims: Value| async move {
+        let token = h.ed.token("ed", &claims);
+        h.call(Some(&token), "POST", "/v1/login", "").await.status
+    };
+    // A token that names no account at a connector, as one the
+    // operator's own issuer signs, makes nothing.
+    assert_eq!(login(h.claims("acme", "alice")).await, 200);
+    // Nor does an account whose connector and ID make no tenant name.
+    for (connector_id, user_id) in [
+        ("GitHub", "1"),
+        ("github", "a/b"),
+        ("", "1"),
+        ("github", ""),
+    ] {
+        let mut claims = h.claims("acme", "alice");
+        claims["federated_claims"] = json!({"connector_id": connector_id, "user_id": user_id});
+        assert_eq!(login(claims).await, 200, "{connector_id} {user_id}");
+    }
+    assert_eq!(h.store.count(store::PUT_TENANT), 0);
+    assert!(h.store.users.lock().unwrap().is_empty());
+
+    // The token is checked as for any call, and the call takes POST
+    // without a query string.
+    let good = h.provider_token("1001", "alice@example.com");
+    let call = |token: Option<String>, method: &'static str, path: &'static str| async move {
+        h.call(token.as_deref(), method, path, "").await.status
+    };
+    assert_eq!(call(None, "POST", "/v1/login").await, 401);
+    let mut expired = h.claims("acme", "alice");
+    expired["exp"] = json!(START - 61);
+    expired["iat"] = json!(START - 600);
+    assert_eq!(
+        call(Some(h.ed.token("ed", &expired)), "POST", "/v1/login").await,
+        401
+    );
+    assert_eq!(call(Some(good.clone()), "GET", "/v1/login").await, 405);
+    assert_eq!(
+        call(Some(good.clone()), "POST", "/v1/login?tenant=acme").await,
+        400
+    );
+    assert_eq!(h.store.count(store::PUT_TENANT), 0);
+
+    // ClickHouse down: nothing is made, and the next login makes it.
+    h.store.down.store(true, Ordering::SeqCst);
+    assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 503);
+    h.store.down.store(false, Ordering::SeqCst);
+    *h.store.fail.lock().unwrap() = Some(store::PUT_USER);
+    assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 503);
+    *h.store.fail.lock().unwrap() = None;
+    assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 201);
+    assert_eq!(h.store.tenants.lock().unwrap().len(), 1);
+
+    // A token of the provider names no tenant: no other call takes it.
+    assert_eq!(call(Some(good), "GET", "/v1/trees").await, 401);
+}

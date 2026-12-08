@@ -108,6 +108,9 @@ one listener is status 404 on the other.
    * - ``GET /v1/session``
      - None
      - Session
+   * - ``POST /v1/login``
+     - None
+     - Login, with status 201 where the call made a tenant
 
 Every call of the operator API carries a token in its ``Authorization``
 header, ``Bearer <token>``. The token names the caller's tenant, which
@@ -355,7 +358,13 @@ The service passes over any other header member.
        ``tokens.operator_claim``, that claim holds the name, in the
        same form and given once, and ``sub`` only has to be there.
    * - ``tenant``
-     - The tenant's name.
+     - The tenant's name. ``POST /v1/login`` takes a token without it,
+       and every other call refuses one.
+   * - ``federated_claims``
+     - Optional, and read by ``POST /v1/login`` alone: an object whose
+       ``connector_id`` and ``user_id`` are strings, the account at the
+       identity provider's connector, as Dex gives it for the scope
+       ``federated:id``.
 
 The service compares its clock with ``iat``, ``exp`` and ``nbf`` with
 ``tokens.leeway_s`` seconds to spare. It passes over any other claim.
@@ -399,6 +408,51 @@ is at most 65536 bytes. There the service drops the members of a key
 that the table does not list, passes over a key of another type, a
 key with a ``d`` and a ``kid`` it has read already, reads at most the
 first 64 keys, and refuses a set that leaves it none.
+
+.. _tree-service-login:
+
+Login
+-----
+
+``POST /v1/login`` answers with the tenants the account of the token
+acts in. The token is checked as for every call, and it need name no
+tenant: an identity provider's token names an account, in ``sub``, and
+the service's table of members says which tenants that account has.
+
+Where the policy's ``provision.enabled`` is set, the first login of an
+account makes a tenant for it, with the account as its owner, and the
+reply has status 201. The tenant's name is the token's
+``federated_claims``, ``<connector_id>-<user_id>``: it does not change
+when the account is renamed at the provider, and no caller chooses it.
+A token without that claim, or whose two values do not make a tenant's
+name, makes no tenant.
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.login/1",
+    "operator": "alice@example.com",
+    "tenants": [{"tenant": "github-583231", "role": "owner"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.login/1``
+   * - ``operator``
+     - The operator's name from the token, as in a session.
+   * - ``tenants``
+     - The tenants the account acts in, in the order of their names, at
+       most 64, each with ``tenant`` and the account's ``role`` there.
+       ``owner`` is the role of the account a tenant was made for.
+       Empty for an account that has none.
+
+The call takes no body and no query string. Status 409 with the line
+``too many tenants`` says that the service has made as many tenants as
+``provision.max_tenants`` allows, and with ``in use`` that the tenant
+the account would get was made for another account.
 
 .. _tree-service-session:
 

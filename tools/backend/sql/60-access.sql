@@ -55,8 +55,17 @@ CREATE ROW POLICY OR REPLACE shirudo_tenant ON
     shirudo.deploy_groups, shirudo.node_groups, shirudo.tree_changes,
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
-    shirudo.sbom_images, shirudo.sbom_vulns, shirudo.expected_builds
+    shirudo.sbom_images, shirudo.sbom_vulns, shirudo.expected_builds,
+    shirudo.tenants, shirudo.tenant_members
 USING tenant != '' AND tenant = getSetting('SQL_tenant')
+TO shirudo_tenant_reader;
+
+-- shirudo.users has no tenant: an account is the tenant's to read when
+-- it is a member there.
+CREATE ROW POLICY OR REPLACE shirudo_tenant ON shirudo.users
+USING sub IN (SELECT sub FROM shirudo.tenant_members
+              WHERE tenant != '' AND tenant = getSetting('SQL_tenant')
+                    AND removed = 0)
 TO shirudo_tenant_reader;
 
 -- shirudo.nodes has no tenant: a node is the tenant's when its key
@@ -79,6 +88,7 @@ CREATE ROW POLICY OR REPLACE shirudo_unscoped ON
     shirudo.upatch_changes, shirudo.node_status, shirudo.node_ops,
     shirudo.node_sets, shirudo.history_contradictions, shirudo.node_vulns,
     shirudo.sbom_images, shirudo.sbom_vulns, shirudo.nodes,
-    shirudo.expected_builds
+    shirudo.expected_builds, shirudo.tenants, shirudo.tenant_members,
+    shirudo.users
 USING 1
 TO ALL EXCEPT shirudo_tenant_reader;

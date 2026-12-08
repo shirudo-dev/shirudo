@@ -124,6 +124,12 @@ given twice.
        it asks ClickHouse again, 1 to 3600 seconds. Default 30. A change
        you make through the service reaches the next query whatever
        this is: every change drops the answers the service holds.
+   * - ``provision.enabled``
+     - Whether the service makes a tenant for an account at its first
+       login. Default ``false``.
+   * - ``provision.max_tenants``
+     - How many tenants the service makes at most, 1 to 1000000.
+       Default 1000.
    * - ``tokens.issuer``
      - The ``iss`` a token must carry, 1 to 255 bytes.
    * - ``tokens.audience``
@@ -195,6 +201,29 @@ keys it has when a fetch fails. A key the provider no longer publishes
 is gone at the next fetch. Whoever answers at that URL under a
 certificate the service accepts decides whose tokens it takes: give
 ``tokens.keys_ca_file`` the provider's own CA where it has one.
+
+Make a tenant at the first login
+--------------------------------
+
+With an identity provider in front of it, the service can make each
+account a tenant of its own, so that nobody writes tenants into a file.
+Set ``provision.enabled`` in the policy. The provider's tokens need the
+``federated_claims`` Dex adds for the scope ``federated:id``.
+
+``POST /v1/login`` under such a token looks the account up in
+``shirudo.users`` by the token's ``sub``. An account it does not find
+gets a tenant named ``<connector_id>-<user_id>``, ``github-583231`` for
+GitHub's account 583231, a row in ``shirudo.tenant_members`` as its
+``owner``, and its row in ``shirudo.users``; the change is logged as
+``tenant.put``. Every login answers with the tenants the account has
+(:ref:`tree-service-login`).
+
+Anyone the provider signs a token for gets a tenant: who may sign up is
+the provider's to decide, by who can log in to it, and
+``provision.max_tenants`` bounds how many tenants the service makes. A
+tenant made this way has no tree, group or node. Its owner's token
+names no tenant, and the calls that read and change a tenant's records
+take a token that does.
 
 Both signatures are classical, not ML-DSA. A stolen token works until
 it expires, at most ``tokens.max_lifetime_s`` after it was issued, and
@@ -595,6 +624,16 @@ node's query that it answered, and it never logs a token.
    * - ``fetched the issuer's keys``
      - Nothing: the line has the number of keys the service now
        holds.
+   * - ``refused: too many tenants``
+     - An account logged in for the first time and the service has made
+       ``provision.max_tenants`` tenants. Raise the setting, or find out
+       in ``shirudo.tenants`` who made them.
+   * - ``refused: the tenant was made for another account``
+     - The tenant a first login would make has a row in
+       ``shirudo.tenants`` under another ``sub``. The issuer gave one
+       account at a connector two subjects, or someone wrote the row by
+       hand: read both rows of ``shirudo.users`` before you change
+       either.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
        node, group, tree.

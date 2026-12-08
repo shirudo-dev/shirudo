@@ -27,11 +27,11 @@ use super::names;
 use super::policy::Policy;
 use super::proto::{
     self, Assignment, BUILD_SCHEMA, BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA,
-    Group, GroupsDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX, RECORD_MAX,
-    TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
+    Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX,
+    RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
     TenantTokensDoc, Tree, TreesDoc,
 };
-use super::store::{Failure, Store};
+use super::store::{Failure, Signup, Store};
 use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
@@ -230,6 +230,20 @@ impl Service {
             Failure::InPolicy => {
                 info!(tenant, operator, action, subject, "refused: in the policy");
                 Reply::plain(409, "in the policy")
+            }
+            Failure::Full => {
+                info!(
+                    tenant,
+                    operator, action, subject, "refused: too many tenants"
+                );
+                Reply::plain(409, "too many tenants")
+            }
+            Failure::Taken => {
+                warn!(
+                    tenant,
+                    operator, action, subject, "refused: the tenant was made for another account"
+                );
+                Reply::plain(409, "in use")
             }
             Failure::Unavailable(e) => {
                 warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
@@ -450,6 +464,62 @@ impl Service {
         })
     }
 
+    /// POST /v1/login: the tenants the account of a token acts in. The
+    /// token names an account and need name no tenant. Where the
+    /// policy lets the service make tenants, an account that logs in
+    /// for the first time gets one, named after the account at the
+    /// provider's connector, and is its owner.
+    pub async fn login(&self, peer: IpAddr, call: &LoginCall) -> Reply {
+        let token = call.token.as_deref().map_err(|why| *why);
+        let who = match token.and_then(|token| self.verifier.identify(token, (self.clock)())) {
+            Ok(who) => who,
+            Err(why) => {
+                info!(%peer, why = why.as_str(), "operator call refused");
+                return Reply::unauthorized();
+            }
+        };
+        let tenant = who
+            .federated
+            .as_ref()
+            .and_then(|account| names::tenant_of(&account.connector_id, &account.user_id));
+        let caller = Caller {
+            tenant: tenant.clone().unwrap_or_default(),
+            operator: who.operator.clone(),
+            expires: who.expires,
+        };
+        if call.query {
+            return malformed_call(&caller, "login", "", "the call takes no query string");
+        }
+        let provision = &self.policy.provision;
+        let signup = match (&who.federated, &tenant) {
+            (Some(account), Some(tenant)) if provision.enabled => Some(Signup {
+                account,
+                tenant,
+                max_tenants: provision.max_tenants,
+            }),
+            _ => None,
+        };
+        let (tenants, made) = match self.store.login(&who, signup.as_ref()).await {
+            Ok(answer) => answer,
+            Err(failure) => return self.refused(&caller, "tenant.put", &who.sub, failure),
+        };
+        if made {
+            info!(
+                tenant = caller.tenant,
+                operator = caller.operator,
+                action = "tenant.put",
+                subject = who.sub,
+                "changed"
+            );
+        }
+        let doc = LoginDoc {
+            schema: LOGIN_SCHEMA,
+            operator: &who.operator,
+            tenants: &tenants,
+        };
+        Reply::document(if made { 201 } else { 200 }, &doc)
+    }
+
     /// An operator's call: the token first, then the names, then the
     /// store.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
@@ -500,6 +570,18 @@ impl Service {
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
+}
+
+/// `POST /v1/login` as its head gives it.
+pub struct LoginCall {
+    query: bool,
+    token: Result<String, Refusal>,
+}
+
+/// What an operator calls at the tree service.
+pub enum TreeCall {
+    Login(LoginCall),
+    Other(OperatorCall<Operation>),
 }
 
 /// An operator's call once its token and its name are checked.
@@ -580,7 +662,7 @@ impl Routes for NodeApi {
 pub struct OperatorApi(pub Arc<Service>);
 
 impl Routes for OperatorApi {
-    type Call = OperatorCall<Operation>;
+    type Call = TreeCall;
 
     fn budget(&self) -> (u32, u32) {
         let limits = &self.0.policy.limits;
@@ -588,15 +670,30 @@ impl Routes for OperatorApi {
     }
 
     fn route(&self, head: &Parts) -> Route<Self::Call> {
-        operator::route(head, operation)
+        if head.uri.path() == "/v1/login" {
+            if head.method != Method::POST {
+                return Route::WrongMethod;
+            }
+            let call = LoginCall {
+                query: head.uri.query().is_some(),
+                token: jwt::bearer(&head.headers).map(str::to_string),
+            };
+            return Route::Call(TreeCall::Login(call), 0);
+        }
+        match operator::route(head, operation) {
+            Route::Call(call, cap) => Route::Call(TreeCall::Other(call), cap),
+            Route::WrongMethod => Route::WrongMethod,
+            Route::Unknown => Route::Unknown,
+        }
     }
 
     async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {
         match call {
-            OperatorCall::Session(call) => {
+            TreeCall::Login(call) => self.0.login(peer, &call).await,
+            TreeCall::Other(OperatorCall::Session(call)) => {
                 operator::session(&self.0.verifier, (self.0.clock)(), peer, &call)
             }
-            OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
+            TreeCall::Other(OperatorCall::Record(op)) => self.0.operate(peer, op, &body).await,
         }
     }
 }

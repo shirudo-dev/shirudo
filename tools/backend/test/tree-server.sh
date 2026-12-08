@@ -229,4 +229,13 @@ $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.trees (tenant, tree_id, endpoint
 run 'a row the service did not write' "$store" assignment "$b" "$umbrella_token"
 run 'read by its tenant' umbrella trees
 
+# The first login of an account makes its tenant, once, and the
+# service makes two tenants here and no third.
+run 'a first login' "$store" login sub-erin erin@example.com github 1001 2
+run 'the same account again' "$store" login sub-erin erin@example.com github 1001 2
+run 'an account that gets no tenant' "$store" login sub-frank frank@example.com
+run 'a second account' "$store" login sub-grace "o'grady \\ é" github 1002 2
+run 'a third, past what the service makes' "$store" login sub-heidi heidi@example.com github 1003 2
+run 'a tenant made for another account' "$store" login sub-ivan ivan@example.com github 1001 3
+
 run 'no argument' "$store"

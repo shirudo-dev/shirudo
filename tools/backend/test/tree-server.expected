@@ -161,8 +161,24 @@ tree-server-store: shirudo.trees holds a row the service did not write
 a row the service did not write: status 1
 tree-server-store: shirudo.trees holds a row the service did not write
 read by its tenant: status 1
+made
+github-1001 owner
+a first login: status 0
+known
+github-1001 owner
+the same account again: status 0
+known
+an account that gets no tenant: status 0
+made
+github-1002 owner
+a second account: status 0
+full
+a third, past what the service makes: status 0
+taken
+a tenant made for another account: status 0
 usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
        CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
+       CLICKHOUSE_URL=<url> tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]
 no argument: status 2
 trees
 acme	fleet-base	oci://registry.example.com/acme/fleet-base	stable	1	alice
@@ -227,3 +243,14 @@ acme	alice	tree.put	fleet-hand	{"endpoint":"oci://registry.example.com/acme/tree
 acme	alice	tree.delete	fleet-core		1
 acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/elsewhere/fleet-core","reference":"stable"}	1
 acme	o\'brien \\ é	tree.put	fleet-quote	{"endpoint":"oci://registry.example.com/acme/quote","reference":"v1"}	1
+github-1001	erin@example.com	tenant.put	sub-erin	{"role":"owner"}	1
+github-1002	o\'grady \\ é	tenant.put	sub-grace	{"role":"owner"}	1
+users
+sub-erin	github	1001	erin@example.com
+sub-grace	github	1002	o\'grady \\ é
+tenants
+github-1001	sub-erin
+github-1002	sub-grace
+members
+sub-erin	github-1001	owner	0	erin@example.com
+sub-grace	github-1002	owner	0	o\'grady \\ é

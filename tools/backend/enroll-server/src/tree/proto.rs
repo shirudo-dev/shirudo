@@ -25,6 +25,29 @@ pub const BUILD_SCHEMA: &str = "shirudo.tree.build/1";
 pub const BUILDS_SCHEMA: &str = "shirudo.tree.builds/1";
 pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
 pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
+pub const LOGIN_SCHEMA: &str = "shirudo.tree.login/1";
+
+/// The tenants one reply to a login names.
+pub const MEMBERSHIPS_MAX: usize = 64;
+
+/// The role of the account a tenant was made for.
+pub const ROLE_OWNER: &str = "owner";
+
+/// A tenant an account acts in, and as what.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct Membership {
+    pub tenant: String,
+    pub role: String,
+}
+
+/// The reply to a login: who the token names and the tenants that
+/// account acts in.
+#[derive(Serialize)]
+pub struct LoginDoc<'a> {
+    pub schema: &'static str,
+    pub operator: &'a str,
+    pub tenants: &'a [Membership],
+}
 
 /// A query holds a schema, a name of 68 characters and a token of at
 /// most 256.

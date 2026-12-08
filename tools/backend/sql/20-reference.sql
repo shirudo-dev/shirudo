@@ -412,11 +412,12 @@ ORDER BY ak_name;
 
 -- One row per change to shirudo.trees, shirudo.deploy_groups,
 -- shirudo.node_groups and a tenant's rows of shirudo.expected_builds,
--- appended before the change itself: who made it and what it set. action
--- is tree, group, node or build and put or delete, joined by a dot;
--- subject is the tree_id, the group's name, the ak_name or the
--- version_id; value is what a put set, as JSON text, and empty for a
--- delete. Rows are never replaced or removed.
+-- and per tenant made in shirudo.tenants, appended before the change
+-- itself: who made it and what it set. action is tree, group, node,
+-- build or tenant and put or delete, joined by a dot; subject is the
+-- tree_id, the group's name, the ak_name, the version_id or the sub of
+-- the account a tenant was made for; value is what a put set, as JSON
+-- text, and empty for a delete. Rows are never replaced or removed.
 CREATE TABLE IF NOT EXISTS shirudo.tree_changes
 (
     at DateTime64(3) DEFAULT now64(3),
@@ -428,3 +429,48 @@ CREATE TABLE IF NOT EXISTS shirudo.tree_changes
 )
 ENGINE = MergeTree
 ORDER BY (tenant, at);
+
+-- The people an identity provider's tokens name, by the token's sub,
+-- which the provider keeps for an account whatever its name becomes.
+-- The tree service puts a row at an account's first login.
+-- connector_id and user_id are the provider's own names for where the
+-- account is from and which it is there, and operator the name the
+-- change logs showed for it at that login. A sub has one row.
+CREATE TABLE IF NOT EXISTS shirudo.users
+(
+    sub String,
+    connector_id String,
+    user_id String,
+    operator String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY sub;
+
+-- The tenants the tree service made, each at the first login of the
+-- account created_by names by its sub. A tenant an operator named in
+-- the services' policies has no row.
+CREATE TABLE IF NOT EXISTS shirudo.tenants
+(
+    tenant String,
+    created_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY tenant;
+
+-- Who acts in which tenant: one row per account and tenant, with the
+-- account's role there, owner for the account a tenant was made for.
+-- Replaced and deleted as shirudo.trees is; read it with FINAL and
+-- removed = 0.
+CREATE TABLE IF NOT EXISTS shirudo.tenant_members
+(
+    sub String,
+    tenant String,
+    role LowCardinality(String),
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY (sub, tenant);

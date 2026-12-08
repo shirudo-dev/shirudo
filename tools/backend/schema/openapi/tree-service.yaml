@@ -69,6 +69,8 @@ tags:
       `--listen`. No operator token.
   - name: session
     description: Who a token speaks for.
+  - name: login
+    description: The tenants an account acts in, and its tenant made at the first login.
   - name: trees
     description: Where the tenant's trees are published.
   - name: groups
@@ -210,6 +212,55 @@ paths:
           $ref: "#/components/responses/BodyTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /v1/login:
+    servers: *admin
+    post:
+      tags: [login]
+      operationId: login
+      summary: Say which tenants the account of the token acts in
+      description: >-
+        Checks the token as for every call, except that it need name no
+        tenant, and answers with the tenants its `sub` has in
+        `shirudo.tenant_members`. Where the policy's `provision.enabled`
+        is set, an account that logs in for the first time gets a tenant
+        first, named `<connector_id>-<user_id>` after the token's
+        `federated_claims`, with the account as its owner, and the reply
+        has status 201. A token without that claim, or whose two values
+        do not make a tenant's name, makes no tenant. The call takes no
+        body and no query string.
+      responses:
+        "200":
+          description: The account's tenants. None was made.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Login"
+              example:
+                schema: shirudo.tree.login/1
+                operator: alice@example.com
+                tenants:
+                  - tenant: github-583231
+                    role: owner
+        "201":
+          description: The account's tenants, the first of which the call made.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Login"
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/NoTenantMade"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/trees:
     servers: *admin
     get:
@@ -1038,7 +1089,7 @@ components:
         control character. A policy may name another claim for it in
         `tokens.operator_claim`. `tenant` is the tenant's name, in the form of
         a group name, and decides whose records the call reads and
-        changes. The service compares its clock with `iat`, `exp` and
+        changes; `POST /v1/login` alone takes a token without it. The service compares its clock with `iat`, `exp` and
         `nbf` with `tokens.leeway_s` seconds to spare.
 
         A call without a token, or with one the service does not take,
@@ -1130,6 +1181,17 @@ components:
           schema:
             type: string
           example: "too many tokens\n"
+    NoTenantMade:
+      description: >-
+        The service has made as many tenants as `provision.max_tenants`
+        allows, and the body is the line `too many tenants`, or the
+        tenant the account would get was made for another account, and
+        the body is the line `in use`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many tenants\n"
     InPolicy:
       description: >-
         The token is one of the enrollment service's policy, which only a
@@ -1276,6 +1338,30 @@ components:
           description: >-
             The token's `exp`, seconds since the epoch. The service takes
             the token for `tokens.leeway_s` longer.
+    Login:
+      type: object
+      required: [schema, operator, tenants]
+      properties:
+        schema:
+          const: shirudo.tree.login/1
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The operator's name from the token, as in a session.
+        tenants:
+          type: array
+          maxItems: 64
+          description: The tenants the account acts in, in the order of their names.
+          items:
+            type: object
+            required: [tenant, role]
+            properties:
+              tenant:
+                $ref: "#/components/schemas/GroupName"
+              role:
+                type: string
+                description: "`owner` for the account a tenant was made for."
     TreeRecordPut:
       type: object
       description: The body of `PUT /v1/trees/{tree_id}`.
