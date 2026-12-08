@@ -23,6 +23,7 @@
 #include "util/format.h"
 #include "util/http.h"
 #include "util/io.h"
+#include "util/json.h"
 #include "util/log.h"
 #include "util/malloc.h"
 
@@ -32,6 +33,31 @@
 #define TOKEN_MAX	4096u
 #define URL_MAX		(CALL_PATH_MAX + 512u)
 #define TENANT_HEADER_SIZE	(SESSION_TEXT_SIZE + 32u)
+
+bool call_values_add(const struct opt_parser *p, struct call_values *values,
+		     size_t max)
+{
+	if (values->n == max) {
+		opt_usage(p, "%s is given more than %zu times",
+			  p->specs[p->opt].name, max);
+		return false;
+	}
+	values->value[values->n++] = p->value;
+	return true;
+}
+
+void call_values_emit(struct json_emit *e, const char *member,
+		      const struct call_values *values)
+{
+	size_t i;
+
+	if (!values->n)
+		return;
+	json_arr_open(e, member);
+	for (i = 0; i < values->n; i++)
+		json_str_value(e, values->value[i]);
+	json_arr_close(e);
+}
 
 bool call_option(struct call_service *service, const struct opt_parser *p,
 		 int opt)

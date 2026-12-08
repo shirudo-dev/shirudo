@@ -45,36 +45,6 @@ static const struct help_section list_sections[] = {
 	HELP_OPTIONS("options:", list_opts),
 };
 
-/* Up to LIST_MAX values of an option that is given once for each. */
-struct values {
-	const char	*value[LIST_MAX];
-	size_t		n;
-};
-
-static bool values_add(const struct opt_parser *p, struct values *values)
-{
-	if (values->n == LIST_MAX) {
-		opt_usage(p, "%s is given more than %d times",
-			  p->specs[p->opt].name, LIST_MAX);
-		return false;
-	}
-	values->value[values->n++] = p->value;
-	return true;
-}
-
-static void values_emit(struct json_emit *e, const char *member,
-			const struct values *values)
-{
-	size_t i;
-
-	if (!values->n)
-		return;
-	json_arr_open(e, member);
-	for (i = 0; i < values->n; i++)
-		json_str_value(e, values->value[i]);
-	json_arr_close(e);
-}
-
 /* ----- a selector, written again as the emitter writes JSON ------ */
 
 struct selector {
@@ -308,11 +278,11 @@ static const struct help upatch_list_help = {
 
 /* What `upatch put` was given besides where to call. */
 struct upatch_record {
-	const char	*reference;
-	const char	*manifest_digest;
-	const char	*selector;
-	const char	*description;
-	struct values	fixes;
+	const char		*reference;
+	const char		*manifest_digest;
+	const char		*selector;
+	const char		*description;
+	struct call_values	fixes;
 };
 
 static int upatch_body(const struct upatch_record *record, char *body,
@@ -325,7 +295,7 @@ static int upatch_body(const struct upatch_record *record, char *body,
 	json_kv_string(&e, "schema", "shirudo.upatch.record/1");
 	json_kv_string(&e, "reference", record->reference);
 	json_kv_string(&e, "manifest_digest", record->manifest_digest);
-	values_emit(&e, "fixes", &record->fixes);
+	call_values_emit(&e, "fixes", &record->fixes);
 	if (record->selector)
 		ret = selector_emit(&e, record->selector);
 	if (record->description)
@@ -352,7 +322,7 @@ static bool upatch_put_option(const struct opt_parser *p, int opt,
 		record->description = p->value;
 		return true;
 	default:
-		return values_add(p, &record->fixes);
+		return call_values_add(p, &record->fixes, LIST_MAX);
 	}
 }
 
@@ -805,16 +775,16 @@ static const struct help publication_remove_help = {
 		      "      " UPATCH_SERVICE "\n",
 };
 
-static int publication_body(const struct values *accepts,
-			    const struct values *sources, char *body,
+static int publication_body(const struct call_values *accepts,
+			    const struct call_values *sources, char *body,
 			    size_t size, size_t *len)
 {
 	struct json_emit e = { .buf = body, .cap = size };
 
 	json_obj_open(&e);
 	json_kv_string(&e, "schema", "shirudo.upatch.publication/1");
-	values_emit(&e, "accepts", accepts);
-	values_emit(&e, "merge_from", sources);
+	call_values_emit(&e, "accepts", accepts);
+	call_values_emit(&e, "merge_from", sources);
 	json_obj_close(&e);
 	*len = e.len;
 	return e.err;
@@ -823,7 +793,7 @@ static int publication_body(const struct values *accepts,
 static int publication_put(int argc, const char **argv)
 {
 	struct call_request request = { .method = "PUT", .slow = true };
-	struct values accepts = {}, sources = {};
+	struct call_values accepts = {}, sources = {};
 	struct call_service service = {};
 	char path[CALL_PATH_MAX];
 	char body[CALL_BODY_MAX];
@@ -845,8 +815,8 @@ static int publication_put(int argc, const char **argv)
 		if (opt < 0)
 			return EXIT_USAGE;
 		if (!call_option(&service, &p, opt) &&
-		    !values_add(&p, opt == PUBLICATION_ACCEPT_FROM ?
-				&accepts : &sources))
+		    !call_values_add(&p, opt == PUBLICATION_ACCEPT_FROM ?
+				     &accepts : &sources, LIST_MAX))
 			return EXIT_USAGE;
 	}
 	if (!tree) {

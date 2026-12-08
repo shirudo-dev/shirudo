@@ -83,6 +83,29 @@ struct call_request {
  */
 bool call_name_valid(const char *name);
 
+/* The most values a command takes of one option. */
+#define CALL_VALUES_MAX	32u
+
+/* The values of an option that is given once for each. */
+struct call_values {
+	const char	*value[CALL_VALUES_MAX];
+	size_t		n;
+};
+
+struct json_emit;
+
+/*
+ * Takes the value the parser is at, max of them at most, which is no
+ * more than CALL_VALUES_MAX. False once the option is given too often,
+ * after saying so.
+ */
+bool call_values_add(const struct opt_parser *p, struct call_values *values,
+		     size_t max);
+
+/* Writes the values as an array under member, and nothing for none. */
+void call_values_emit(struct json_emit *e, const char *member,
+		      const struct call_values *values);
+
 /* The options of a list call, after those of every call. */
 enum call_list_opt {
 	CALL_AFTER = CALL_OPTS_END,
