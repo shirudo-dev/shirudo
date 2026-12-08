@@ -47,6 +47,8 @@ enum call_opt {
 bool call_option(struct call_service *service, const struct opt_parser *p,
 		 int opt);
 
+struct http_reply;
+
 /*
  * body is NULL for a call without one; anonymous sends no token; slow
  * is a call the service publishes for before it answers, which gets
@@ -59,6 +61,13 @@ struct call_request {
 	size_t		len;
 	bool		anonymous;
 	bool		slow;
+	/*
+	 * Takes the service's reply, whatever its status, in place of
+	 * standard output and gives the command's exit status.
+	 */
+	int		(*take)(const struct opt_parser *p,
+				const struct http_reply *reply, void *arg);
+	void		*arg;
 };
 
 #define CALL_SLOW_SECONDS	300u
@@ -113,8 +122,6 @@ int call_list(const struct call_words *words, int argc, const char **argv);
  */
 bool call_path(const struct opt_parser *p, char *path, const char *collection,
 	       const char *what, const char *name);
-
-struct http_reply;
 
 /*
  * Make the call under token, or without one for NULL, and leave the

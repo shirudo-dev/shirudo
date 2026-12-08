@@ -149,6 +149,64 @@ test_expect_success 'group and node commands make the calls of their paths' '
 	sent GET "/v1/nodes?after=$ak" ""
 '
 
+TENANT_TOKEN=dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz
+TENANT_DIGEST=$(printf '%s' "$TENANT_TOKEN" | sha256sum | cut -d' ' -f1)
+
+test_expect_success 'tenant token writes the token the service made to a file of its own' '
+	call tenant token --output tenant-token >out &&
+	sent POST /v1/tenant-tokens "" &&
+	test "$(cat tenant-token)" = "$TENANT_TOKEN" &&
+	test "$(stat -c %a tenant-token)" = 600 &&
+	test "$(wc -l <tenant-token)" -eq 1 &&
+	! grep -q "$TENANT_TOKEN" out &&
+	grep -q "^Token file:  *tenant-token$" out &&
+	grep -q "^Token digest:  *$TENANT_DIGEST$" out &&
+	test "$(call tenant token --output -)" = "$TENANT_TOKEN"
+'
+
+test_expect_success 'tenant token leaves a file that is there and makes no call for it' '
+	: >log &&
+	exits 1 call tenant token --output tenant-token 2>err &&
+	grep -q "backend tenant token: tenant-token is there already" err &&
+	test "$(cat tenant-token)" = "$TENANT_TOKEN" &&
+	test ! -s log &&
+	exits 2 call tenant token 2>err &&
+	grep -q "backend tenant token: takes --output <path>" err &&
+	exits 2 call tenant token --output other extra 2>/dev/null &&
+	test ! -s log &&
+	test ! -e other
+'
+
+test_expect_success 'tenant token keeps no file of a call that gave no token' '
+	echo full >tenant-mode &&
+	exits 1 call tenant token --output refused >out 2>err &&
+	test ! -s out &&
+	grep -q "backend tenant token: the service refused the call with status 409: too many tokens" err &&
+	test ! -e refused &&
+	echo empty >tenant-mode &&
+	exits 1 call tenant token --output refused >out 2>err &&
+	grep -q "the service.s reply holds no tenant token; the service made one: retire $TENANT_DIGEST" err &&
+	test ! -e refused &&
+	echo bare >tenant-mode &&
+	exits 1 call tenant token --output refused >out 2>err &&
+	grep -q "holds no tenant token and its digest; the service made one: find it with .shirudo backend tenant list." err &&
+	test ! -e refused &&
+	rm tenant-mode
+'
+
+test_expect_success 'tenant list, get and retire make the calls of /v1/tenant-tokens' '
+	call tenant list >out &&
+	sent GET /v1/tenant-tokens "" &&
+	call tenant list --limit 5 --after "$TENANT_DIGEST" >out &&
+	sent GET "/v1/tenant-tokens?after=$TENANT_DIGEST&limit=5" "" &&
+	call tenant get "$TENANT_DIGEST" >out &&
+	sent GET "/v1/tenant-tokens/$TENANT_DIGEST" "" &&
+	call tenant retire "$TENANT_DIGEST" >out &&
+	sent DELETE "/v1/tenant-tokens/$TENANT_DIGEST" "" &&
+	exits 2 call tenant retire 2>err &&
+	grep -q "backend tenant retire: takes a <digest>" err
+'
+
 test_expect_success 'upatch commands make the calls of /v1/upatches' '
 	digest=sha256:$(printf "%064d" 1) &&
 	ref=oci://registry.example.com/acme/xfs-fix:1.0.0 &&
@@ -341,7 +399,10 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node upatch publication sbom issuer login status logout session health " &&
+		"tree group node tenant upatch publication sbom issuer login status logout session health " &&
+	test "$("$S" backend tenant --list-cmds | tr "\n" " ")" = \
+		"token list get retire " &&
+	"$S" backend tenant token --list-opts | grep -q "^--output" &&
 	test "$("$S" backend sbom --list-cmds | tr "\n" " ")" = \
 		"put get delete list findings " &&
 	"$S" backend sbom findings --list-opts | grep -q "^--after" &&
