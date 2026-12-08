@@ -30,8 +30,10 @@ Usage
    shirudo backend group put <group> --tree <tree-id> <call>
    shirudo backend node put <ak-name> --group <group> <call>
    shirudo backend build put <version-id> [--note <text>] <call>
-   shirudo backend (tree | group | node | build) (get | delete) <name> <call>
-   shirudo backend (tree | group | node | build) list [--after <name>] [--limit <n>] <call>
+   shirudo backend machine put <ek-name> --node-id <name> <call>
+   shirudo backend (tree | group | node | build | machine) (get | delete) <name> <call>
+   shirudo backend (tree | group | node | build | machine) list [--after <name>]
+                                                                [--limit <n>] <call>
    shirudo backend tenant token --output <path> <call>
    shirudo backend tenant (get | retire) <digest> <call>
    shirudo backend tenant list [--after <digest>] [--limit <n>] <call>
@@ -286,12 +288,13 @@ and ``--token-file`` as before.
 Tree service
 ~~~~~~~~~~~~
 
-``tree``, ``group``, ``node`` and ``build`` are the operator API of the
-tree service (:doc:`/reference/formats/tree-service`), on the address
+``tree``, ``group``, ``node``, ``build`` and ``machine`` are the
+operator API of the tree service
+(:doc:`/reference/formats/tree-service`), on the address
 of its ``--admin-listen``. A tree record says where a tree is
 published, a group names the tree its nodes follow, a node is in one
-group, and a build is one the tenant's nodes may run. All four belong
-to the tenant the token names.
+group, a build is one the tenant's nodes may run, and a machine is one
+the tenant claims. All five belong to the tenant the token names.
 
 .. list-table::
    :header-rows: 1
@@ -309,17 +312,22 @@ to the tenant the token names.
    * - ``build put <version-id>``
      - ``PUT /v1/builds/<version-id>`` with the ``note`` of ``--note``,
        when it is given
-   * - ``tree get``, ``group get``, ``node get``, ``build get``
+   * - ``machine put <ek-name>``
+     - ``PUT /v1/machines/<ek-name>`` with the ``node_id`` of
+       ``--node-id``
+   * - ``tree get``, ``group get``, ``node get``, ``build get``,
+       ``machine get``
      - ``GET`` of the record's path. ``node get`` also prints how the
        key enrolled, and answers for a key that enrolled into the
        tenant and is in no group, with ``"group":null``
    * - ``tree delete``, ``group delete``, ``node delete``, ``build
-       delete``
+       delete``, ``machine delete``
      - ``DELETE`` of the record's path. Prints the record that was
        deleted.
-   * - ``tree list``, ``group list``, ``node list``, ``build list``
-     - ``GET /v1/trees``, ``/v1/groups``, ``/v1/nodes`` or
-       ``/v1/builds``
+   * - ``tree list``, ``group list``, ``node list``, ``build list``,
+       ``machine list``
+     - ``GET /v1/trees``, ``/v1/groups``, ``/v1/nodes``,
+       ``/v1/builds`` or ``/v1/machines``
 
 A ``put`` stores the record in place of the one of that name. A list
 holds as many entries as the service's policy allows. When the tenant
@@ -335,6 +343,12 @@ one its tenant allows here or the backend's operator allows to every
 tenant (:doc:`/operate/backend/maintain`). Allow the build of a
 release before the nodes upgrade to it, and delete the one they left
 once none reports it.
+
+A machine is named by the name of its TPM's endorsement key, ``000b``
+and 64 lowercase hex digits, and a key is one tenant's at a time: the
+service refuses a key another tenant claims, with status 409. Take the
+name from your records of the machine. A claim says nothing about the
+machine itself.
 
 ``tenant`` is for the tenant tokens of the same service. A tenant token
 is the secret every node of a tenant sends: when it enrolls, when it
@@ -572,6 +586,10 @@ Options
    * - ``--group <group>``
      - required
      - ``node put``: the group the node is in.
+   * - ``--node-id <name>``
+     - required
+     - ``machine put``: what you call the machine, at most 255 bytes
+       without a control character.
    * - ``--note <text>``
      - none
      - ``build put``: what the build is, at most 256 bytes without a

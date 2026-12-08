@@ -163,6 +163,22 @@ test_expect_success 'build commands make the calls of their paths, a note or non
 	exits 2 call build put --note x --service "$URL" 2>/dev/null
 '
 
+test_expect_success 'machine commands make the calls of /v1/machines' '
+	ek=000b$(printf "%064d" 0 | tr 0 5) &&
+	call machine put "$ek" --node-id "rack3 node07" >out &&
+	sent PUT "/v1/machines/$ek" "{\"schema\": \"shirudo.tree.machine/1\",
+		\"node_id\": \"rack3 node07\"}" &&
+	call machine get "$ek" >out && sent GET "/v1/machines/$ek" "" &&
+	call machine delete "$ek" >out && sent DELETE "/v1/machines/$ek" "" &&
+	call machine list --after "$ek" --limit 2 >out &&
+	sent GET "/v1/machines?after=$ek&limit=2" "" &&
+	: >log &&
+	exits 2 call machine put "$ek" 2>err &&
+	grep -q "backend machine put: " err &&
+	exits 2 call machine put --node-id x 2>/dev/null &&
+	test ! -s log
+'
+
 TENANT_TOKEN=dGVuYW50LXRva2VuLW9mLXQxMDE0LWZvci1hY21lLW5vZGVz
 TENANT_DIGEST=$(printf '%s' "$TENANT_TOKEN" | sha256sum | cut -d' ' -f1)
 
@@ -443,7 +459,7 @@ test_expect_success 'a name that cannot stand in a path is a usage error' '
 test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend --list-cmds >out &&
 	test "$(tr "\n" " " <out)" = \
-		"tree group node build tenant upatch publication sbom issuer login status logout session health " &&
+		"tree group node build machine tenant upatch publication sbom issuer login status logout session health " &&
 	test "$("$S" backend tenant --list-cmds | tr "\n" " ")" = \
 		"token list get retire " &&
 	"$S" backend tenant token --list-opts | grep -q "^--output" &&
@@ -460,7 +476,7 @@ test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend publication add --list-opts | grep -q "^--version" &&
 	"$S" backend upatch put --help 2>&1 |
 		grep -q "^usage: shirudo backend upatch put <id>" &&
-	for kind in tree group node build; do
+	for kind in tree group node build machine; do
 		test "$("$S" backend $kind --list-cmds | tr "\n" " ")" = \
 			"put get delete list " &&
 		"$S" backend $kind --help 2>&1 |

@@ -536,17 +536,16 @@ Claim a machine
 ---------------
 
 A tenant says which machines are its own, each by the name of the
-endorsement key of the machine's TPM, with ``PUT
-/v1/machines/<ek-name>`` (:doc:`/reference/formats/tree-service`):
+endorsement key of the machine's TPM:
 
-.. code-block:: json
+.. code-block:: console
 
-   {"schema": "shirudo.tree.machine/1", "node_id": "rack3-node07"}
+   operator$ shirudo backend machine put <ek-name> --node-id rack3-node07
 
 The service stores a row of ``shirudo.tenant_machines`` under the
-tenant of the token and logs the change in ``shirudo.tree_changes``.
-``DELETE`` gives the machine up, and ``GET /v1/machines`` lists the
-tenant's.
+tenant of your token, with you as ``put_by``, and logs the change in
+``shirudo.tree_changes``. ``machine delete`` gives the machine up, and
+``machine list`` prints the tenant's.
 
 - A key is one tenant's at a time. A key another tenant claims is
   status 409, ``in use``, and that tenant gives it up before you can

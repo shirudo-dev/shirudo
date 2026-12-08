@@ -2,9 +2,10 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * `shirudo backend tree`, `group`, `node` and `build`: the operator API
- * of the tree service, which says which upatch tree a node follows and
- * which builds of shirudo a tenant's nodes may run.
+ * `shirudo backend tree`, `group`, `node`, `build` and `machine`: the
+ * operator API of the tree service, which says which upatch tree a node
+ * follows, which builds of shirudo a tenant's nodes may run and which
+ * machines a tenant claims.
  */
 
 #include <string.h>
@@ -449,6 +450,106 @@ static const struct record_kind build_kind = {
 			  "backend build delete", "backend build list" },
 };
 
+/* ----- machine --------------------------------------------------- */
+
+static const struct opt_spec machine_put_opts[] = {
+	CALL_OPTS,
+	[CALL_OPTS_END] = { "--node-id", 0, 0, "<name>",
+		"what you call the machine, at most 255 bytes" },
+};
+
+static const struct help_section machine_put_sections[] = {
+	HELP_OPTIONS("options:", machine_put_opts),
+};
+
+static const struct help machine_help = {
+	.usage	    = "shirudo backend machine <put|get|delete|list> [options]",
+	.summary    = "The machines the tenant of the token claims. A machine "
+		      "is named by the\nname of its TPM's endorsement key, "
+		      "000b and 64 hex digits. A key is one\ntenant's at a "
+		      "time.",
+	.sections   = record_sections,
+	.n_sections = ARRAY_SIZE(record_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend machine list " TREE_SERVICE "\n",
+};
+
+static const struct help machine_put_help = {
+	.usage	    = "shirudo backend machine put <ek-name> --node-id <name> "
+		      "--service <url>\n"
+		      "                            --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Claim a machine for the tenant: PUT "
+		      "/v1/machines/<ek-name>. Prints the\nmachine as the "
+		      "service stored it. A put of a machine the tenant "
+		      "claims\nalready replaces its node ID. The service "
+		      "refuses a key another tenant\nclaims, with status "
+		      "409.",
+	.sections   = machine_put_sections,
+	.n_sections = ARRAY_SIZE(machine_put_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend machine put <ek-name> "
+		      "--node-id rack3-node07 \\\n"
+		      "      " TREE_SERVICE "\n",
+};
+
+static const struct help machine_get_help = {
+	.usage	    = "shirudo backend machine get <ek-name> --service <url> "
+		      "--token-file <path>\n"
+		      "                            [--ca <path>]",
+	.summary    = "Print a machine the tenant claims: GET "
+		      "/v1/machines/<ek-name>.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend machine get <ek-name> " TREE_SERVICE "\n",
+};
+
+static const struct help machine_delete_help = {
+	.usage	    = "shirudo backend machine delete <ek-name> "
+		      "--service <url>\n"
+		      "                               --token-file <path> "
+		      "[--ca <path>]",
+	.summary    = "Give up a machine and print what the claim was: "
+		      "DELETE\n/v1/machines/<ek-name>. Another tenant may "
+		      "then claim the key.",
+	.sections   = named_sections,
+	.n_sections = ARRAY_SIZE(named_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend machine delete <ek-name> "
+		      TREE_SERVICE "\n",
+};
+
+static const struct help machine_list_help = {
+	.usage	    = "shirudo backend machine list --service <url> "
+		      "--token-file <path> [--ca <path>]\n"
+		      "                             [--after <name>] "
+		      "[--limit <n>]",
+	.summary    = "Print the machines the tenant claims: GET "
+		      "/v1/machines. An answer that\ndoes not hold them all "
+		      "has a \"next\" member, the name to pass to --after\n"
+		      "for the rest.",
+	.sections   = list_sections,
+	.n_sections = ARRAY_SIZE(list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo backend machine list " TREE_SERVICE "\n",
+};
+
+static const struct record_kind machine_kind = {
+	.command      = "backend machine",
+	.collection   = "/v1/machines",
+	.schema	      = "shirudo.tree.machine/1",
+	.what	      = "<ek-name>",
+	.put_opts     = machine_put_opts,
+	.n_put_opts   = ARRAY_SIZE(machine_put_opts),
+	.members      = { "node_id" },
+	.help	      = &machine_help,
+	.verb_help    = { &machine_put_help, &machine_get_help,
+			  &machine_delete_help, &machine_list_help },
+	.verb_command = { "backend machine put", "backend machine get",
+			  "backend machine delete", "backend machine list" },
+};
+
 /* ----- the commands ---------------------------------------------- */
 
 /* The record a put sends: the schema and one member for each option. */
@@ -586,4 +687,9 @@ int backend_node(int argc, const char **argv)
 int backend_build(int argc, const char **argv)
 {
 	return record_command(&build_kind, argc, argv);
+}
+
+int backend_machine(int argc, const char **argv)
+{
+	return record_command(&machine_kind, argc, argv);
 }
