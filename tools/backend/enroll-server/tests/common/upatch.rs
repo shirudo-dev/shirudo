@@ -70,7 +70,7 @@ pub struct FakeCatalog {
 
 /// A parameter as the service meant it: ClickHouse reads `\\`, `\t`
 /// and `\n` in a parameter's value.
-fn unescaped(value: &str) -> String {
+pub fn unescaped(value: &str) -> String {
     let mut out = String::new();
     let mut chars = value.chars();
     while let Some(c) = chars.next() {

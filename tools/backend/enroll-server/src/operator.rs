@@ -157,7 +157,7 @@ pub fn listing(query: Option<&str>) -> Option<Listing<'_>> {
 
 /// A `limit`: 1 to 9999 in decimal digits, without a leading zero. The
 /// store caps it at what the policy lets an answer hold.
-fn limit_of(count: &str) -> Option<usize> {
+pub fn limit_of(count: &str) -> Option<usize> {
     let plain = (1..=4).contains(&count.len())
         && count.bytes().all(|b| b.is_ascii_digit())
         && !count.starts_with('0');
