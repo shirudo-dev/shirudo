@@ -12,8 +12,9 @@
 # takes no call without a token of that issuer; a node the service knows
 # nothing of syncs nothing; no tenant binds a key that has not enrolled,
 # and once enroll-put has enrolled it into acme from its builder's
-# records, bound to a group there and asking with acme's token, which
-# tenants-put loaded, it joins the group's tree; another tenant can
+# records, bound to a group there and asking with a token of acme, which
+# `shirudo backend tenant token` had the service make and the test put
+# into the node's config, it joins the group's tree; another tenant can
 # neither read nor take its binding. Told to follow a
 # second tree, the node stays while that tree's publication does not
 # accept the first, and once the operator has signed that it does, the
@@ -27,9 +28,10 @@
 # the merge is refused while both hold the upatch, copies both in order
 # once the first has deleted it, and the node, bound to a group on the
 # merged tree, leaves its tree for it. With the service down the node
-# keeps what it has loaded. A tenant token the service makes for acme
-# gets the node its assignment as the policy's does, another tenant
-# neither reads nor retires it, and once retired it gets none.
+# keeps what it has loaded. A second tenant token the service makes for
+# acme gets the node its assignment as one the policy names, which
+# tenants-put loads, another tenant neither reads nor retires it, and
+# once retired it gets none.
 #
 # end2end/host.sh runs it on the host after t9116, against a fresh edge
 # node of its own and an empty registry.
@@ -267,9 +269,7 @@ test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
 '
 
 test_expect_success 'enrolled into acme and bound to a group, the node joins the group'"'"'s tree' '
-	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
-		"$(cat "$FIXTURES/tenant-token.sha256")" |
-		"$BACKEND/jobs/tenants-put" - >&2 &&
+	node_tenant_token acme &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(ch "SELECT tenant FROM shirudo.enrollments FINAL
 		WHERE ak_name = '"'"'$AK'"'"'")" = acme &&
@@ -319,7 +319,12 @@ token_digest() {
 	tr -d "\n" <"$1" | sha256sum | cut -d" " -f1
 }
 
-test_expect_success 'a token the service makes for acme speaks for acme'"'"'s node' '
+test_expect_success 'a second token the service makes, and one the policy names, speak for acme'"'"'s node' '
+	NODE=$(token_digest "$W/tenant-token") &&
+	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
+		"$(cat "$FIXTURES/tenant-token.sha256")" |
+		"$BACKEND/jobs/tenants-put" - >&2 &&
+	test "$(assigned "$FIXTURES/tenant-token")" = fleet-a &&
 	test "$(api acme tenant token --output "$W/minted")" = 200 &&
 	test "$(stat -c %a "$W/minted")" = 600 &&
 	MINTED=$(token_digest "$W/minted") &&
@@ -333,8 +338,10 @@ test_expect_success 'a token the service makes for acme speaks for acme'"'"'s no
 	python3 -c '"'"'
 import json, sys
 tokens = {t["token_sha256"]: t["source"] for t in json.load(open(sys.argv[1]))["tokens"]}
-assert tokens == {sys.argv[2]: "operator", sys.argv[3]: "policy"}, tokens'"'"' \
-		"$W/reply" "$MINTED" "$(cat "$FIXTURES/tenant-token.sha256")" &&
+assert tokens == {sys.argv[2]: "operator", sys.argv[3]: "policy",
+                  sys.argv[4]: "operator"}, tokens'"'"' \
+		"$W/reply" "$MINTED" "$(cat "$FIXTURES/tenant-token.sha256")" \
+		"$NODE" &&
 	test "$(api acme tenant token --output "$W/minted")" = exit-1 &&
 	grep -q "is there already" "$W/refusal"
 '
@@ -361,7 +368,8 @@ test_expect_success 'a retired token speaks for no node, and a policy token is n
 	test "$(assigned "$FIXTURES/tenant-token")" = fleet-a &&
 	test "$(ch "SELECT action, subject FROM shirudo.tree_changes
 		WHERE tenant = '"'"'acme'"'"' AND startsWith(action, '"'"'tenant-token.'"'"')
-		ORDER BY at FORMAT TSV")" = "tenant-token.put	$MINTED
+		ORDER BY at FORMAT TSV")" = "tenant-token.put	$(token_digest "$W/tenant-token")
+tenant-token.put	$MINTED
 tenant-token.delete	$MINTED" &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a
@@ -477,7 +485,7 @@ test_expect_success 'the backend holds the assignment beside what the node repor
 		FROM shirudo.tree_assignments WHERE ak_name = '\''$AK'\''")" = \
 		"$(printf "acme\tcanary\tfleet-b\tfleet-b")" &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
-		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 8 &&
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 9 &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
 		WHERE tenant = '\''other'\''")" = 3
 '
@@ -504,7 +512,7 @@ test_expect_success 'the group goes once no node is in it, and the backend has e
 	test "$(api acme group list)" = 200 &&
 	grep -q "\"groups\":\[\]" "$W/reply" &&
 	test "$(ch "SELECT count() FROM shirudo.tree_changes
-		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 11 &&
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''")" = 12 &&
 	test "$(ch "SELECT count() FROM shirudo.tree_assignments
 		WHERE ak_name = '\''$AK'\''")" = 0
 '

@@ -1286,10 +1286,12 @@ signed config image.
        ``shirudo backend issuer``, works from the session and logs out,
        a node no group holds syncing nothing, a key that has
        not enrolled refused, the node enrolled into acme and asking
-       with acme's token joining its group's tree, a second tenant that can neither read nor take it,
-       a tenant token ``shirudo backend tenant token`` has the service
-       make for acme, written to a file only the user reads, getting
-       the node its assignment, the second tenant neither reading nor
+       with a tenant token ``shirudo backend tenant token`` had the
+       service make, in a config image the test builds and the node
+       activates, joining its group's tree, a second tenant that can neither read nor take it,
+       a second token the service makes for acme, written to a file
+       only the user reads, and one the policy names, which
+       ``tenants-put`` loads, each getting the node its assignment, the second tenant neither reading nor
        retiring it and getting none with a token of its own, and the
        retired token getting none while the policy's is not retired,
        an operator logged in to that second tenant who lists its own
@@ -1353,9 +1355,11 @@ signed config image.
        merges it
    * - ``t9120-sbom-service``
      - An SBOM stored through the SBOM service and mapped to a node,
-       run by ``host.sh`` last, on the node of ``t9119``, with every
-       call made with ``shirudo backend sbom`` from the session of
-       ``shirudo backend login --sbom``: a call without a token or
+       run by ``host.sh`` last, on the node of ``t9119``, which gets a
+       tenant token a tree service makes for ``shirudo backend tenant
+       token`` and files its keepalive under that token's tenant, with
+       every SBOM call made with ``shirudo backend sbom`` from the
+       session of ``shirudo backend login --sbom``: a call without a token or
        with another service's refused, the SBOM of the node's image
        stored as the file has it and ``pending`` until
        ``jobs/sbom-scan`` reads the store, then ``ok`` with its

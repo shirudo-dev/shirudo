@@ -1382,7 +1382,10 @@ config image, as ``t9105`` configures node A:
        ``shirudo://10.0.2.2:15447``, with the authority of that
        service's certificate inside the image. The seventh fresh edge
        node activates it in ``t9117``, the eighth in ``t9118`` and
-       the ninth in ``t9119``.
+       the ninth in ``t9119``. The bundle keeps what the image was
+       built from, ``verity/config-assign.source``, and each of those
+       tests and ``t9120`` builds it again with a tenant token the tree
+       service made (see below).
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1884,7 +1887,19 @@ reads what each run logged from the unit's journal. It calls the
 operator API with ``shirudo backend`` (:doc:`/reference/cli/backend`),
 through the helper ``SHIRUDO_BACKEND`` names, and with ``curl`` only
 for what the command refuses to send: a call without a token and a
-query string it does not write. The test:
+query string it does not write.
+
+The node gets its tenant token as an operator's node does. Where a
+test enrolls its node, ``node_tenant_token`` of
+:src:`testing/end2end/pipeline-lib.sh` runs ``shirudo backend tenant
+token``, builds ``config-assign`` again on the host with the token the
+service made in place of the bundle's, signs the image with the config
+key the bundle build keeps in
+``/tmp/shirudo-test-vm-private-<uid>/config-keys``, copies it to the
+node over SSH and activates it there. ``t9118``, ``t9119`` and
+``t9120`` do the same, so the host needs ``veritysetup`` and
+``mkfs.ext4``, which ``host.sh`` checks before the first VM boots. The
+test:
 
 #. publishes two trees with the operator key, ``fleet-a`` with release
    1.0.0 of ``xfs-fix`` and ``fleet-b`` with 1.1.0;
@@ -1895,8 +1910,11 @@ query string it does not write. The test:
    status 401, and ``GET /healthz`` is status 200 on both listeners;
 #. syncs the node, which the service knows nothing of: the sync says
    that no tree is assigned and records nothing;
-#. stores ``fleet-a``, binds the group ``prod`` to it and the node to
-   the group: the node joins ``fleet-a`` and loads release 1.0.0;
+#. stores ``fleet-a`` and binds the group ``prod`` to it; the node's
+   key has not enrolled, so binding it is status 404. The test gives
+   the node a tenant token the service makes, enrolls its key with
+   ``enroll-put`` and binds it to the group: the node joins ``fleet-a``
+   and loads release 1.0.0;
 #. as the second tenant, reads the node and the tree, status 404, and
    binds the node, status 404 too;
 #. lists the nodes and the groups: the tenant's list names the node
@@ -1992,7 +2010,8 @@ key for the tenant ``acme``, and the service runs the checkout's
 a token for each service, of one issuer and two audiences, in ``t9118``;
 ``t9119`` logs in to both with ``shirudo backend login`` and makes every
 call from the session. The node
-activates ``config-assign`` and syncs through
+activates ``config-assign``, then the image with the tenant token the
+tree service made, and syncs through
 ``shirudo-bpm-tree-sync.service``. The test calls both services with
 ``shirudo backend``, as ``t9117`` does, and with ``curl`` only for a
 call without a token, a record without its digest and a ``limit`` of
@@ -2084,7 +2103,8 @@ again, with the same backend. Its output is
 
 The test starts the upatch service and the tree service as ``t9118``
 does, with the same policies and tokens, calls them with ``shirudo
-backend`` alone, and the node activates ``config-assign``. It loads the backend's schema again and sets
+backend`` alone, and the node activates ``config-assign`` and then
+the image with its tenant token, as in ``t9118``. It loads the backend's schema again and sets
 ``tenant_check`` to ``strict``, so that the backend files the node's
 records only under the tenant its key enrolled into. The test:
 
@@ -2143,12 +2163,13 @@ An SBOM stored through the service and mapped to a node
 through the SBOM service (:doc:`/operate/backend/sbom-server`) and the
 backend map what the scan finds in it to that node. It needs a node
 that sends its keepalives as a node of a tenant, so ``host.sh`` runs it
-after ``t9119`` against the same eighth edge node, which keeps the
-config that names its tenant token. Its output is
+after ``t9119`` against the same eighth edge node. Its output is
 ``build/test-vm/end2end/t9120.log``.
 
-The test loads the backend's schema again, with the tenant ``acme`` and
-the node's enrollment, starts the SBOM service on the host with a store
+The test loads the backend's schema again, which drops the token
+``t9119`` gave the node. So it starts a tree service for one call,
+``shirudo backend tenant token``, gives the node a config image with
+the new token, and enrolls the node's key. It then starts the SBOM service on the host with a store
 of its own and the backend's jobs, and logs in to it with ``shirudo
 backend login --sbom``. Every call is a ``shirudo backend sbom``
 command from that session. The test:

@@ -205,9 +205,7 @@ test_expect_success 'a merged tree takes only trees the service publishes for th
 '
 
 test_expect_success 'bound to a group on the merged tree, the node joins it and loads nothing' '
-	printf '\''{"tenants": {"acme": {"tokens": ["%s"]}}}\n'\'' \
-		"$(cat "$FIXTURES/tenant-token.sha256")" |
-		"$BACKEND/jobs/tenants-put" - >&2 &&
+	node_tenant_token trees &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(trees group put fleet --tree fleet-all)" = 200 &&
 	test "$(trees node put "$AK" --group fleet)" = 200 &&
