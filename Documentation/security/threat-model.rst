@@ -2343,7 +2343,14 @@ R28 A tree service is trusted with the choice of a tree
    who acts in which tenant, as whoever holds the issuer's key does
    with a claim; the ``Shirudo-Tenant`` header of a call chooses among
    the tenants the table gives the token's account and adds none, and
-   a membership that ends is honored for up to 30 seconds more. An operator who logs in
+   a membership that ends is honored for up to 30 seconds more. An
+   operator's token also claims machines for its tenant, by the name of
+   an endorsement key (``shirudo.tenant_machines``). The service checks
+   nothing about the machine, and a key's name is no secret: a tenant
+   can claim a key it does not have, up to ``limits.tenant_machines``
+   keys, and so keep the tenant that has the machine from claiming it
+   until the backend's operator removes the row. A claim gives its
+   tenant nothing of the machine. An operator who logs in
    with an identity provider has no such key, and the session file
    holds the provider's refresh token instead, which gets tokens for
    that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's

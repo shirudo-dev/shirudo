@@ -2279,3 +2279,231 @@ async fn a_tenant_in_the_token_is_not_changed_by_the_header() {
     );
     assert_eq!(h.store.count(store::LIST_MEMBERSHIPS), 0);
 }
+
+/// The name of an endorsement key from a seed.
+fn ek_name(seed: char) -> String {
+    format!("000b{}", seed.to_string().repeat(64))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_claims_its_machines() {
+    let h = TreeHarness::start().await;
+    let (a, b) = (ek_name('a'), ek_name('b'));
+    let machine = |ek: &str, node: &str| json!({"schema": "shirudo.tree.machine/1", "ek_name": ek, "node_id": node});
+    let gone = (404, json!("not found\n"));
+    let path = format!("/v1/machines/{a}");
+
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, machine_body("rack3-node07"))
+            .await,
+        (200, machine(&a, "rack3-node07"))
+    );
+    // The same put again changes nothing, and a body may name the key.
+    let again = machine(&a, "rack3-node07").to_string();
+    assert_eq!(h.as_tenant("acme", "PUT", &path, again).await.0, 200);
+    assert_eq!(h.store.log().len(), 1);
+    assert_eq!(
+        h.as_tenant(
+            "acme",
+            "PUT",
+            &format!("/v1/machines/{b}"),
+            machine_body("rack3 node 08")
+        )
+        .await,
+        (200, machine(&b, "rack3 node 08"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, machine(&a, "rack3-node07"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/machines", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.machines/1", "machines": [
+                {"ek_name": a, "node_id": "rack3-node07"},
+                {"ek_name": b, "node_id": "rack3 node 08"},
+            ]})
+        )
+    );
+    let (status, page) = h.as_tenant("acme", "GET", "/v1/machines?limit=1", "").await;
+    assert_eq!((status, &page["next"]), (200, &json!(a)));
+    let rest = format!("/v1/machines?after={a}");
+    assert_eq!(
+        h.as_tenant("acme", "GET", &rest, "").await.1["machines"],
+        json!([{"ek_name": b, "node_id": "rack3 node 08"}])
+    );
+
+    // A key is one tenant's at a time: another tenant sees none of
+    // them and cannot take one.
+    assert_eq!(h.as_tenant("umbrella", "GET", &path, "").await, gone);
+    assert_eq!(h.as_tenant("umbrella", "DELETE", &path, "").await, gone);
+    assert_eq!(
+        h.as_tenant("umbrella", "GET", "/v1/machines", "").await.1["machines"],
+        json!([])
+    );
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &path, machine_body("theirs"))
+            .await,
+        (409, json!("in use\n"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, machine(&a, "rack3-node07"))
+    );
+
+    // A new node ID replaces the old one, and a delete prints the
+    // claim and frees the key for another tenant.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, machine_body("rack4-node01"))
+            .await,
+        (200, machine(&a, "rack4-node01"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", &path, "").await,
+        (200, machine(&a, "rack4-node01"))
+    );
+    assert_eq!(h.as_tenant("acme", "GET", &path, "").await, gone);
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, gone);
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &path, machine_body("theirs"))
+            .await,
+        (200, machine(&a, "theirs"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, machine_body("ours"))
+            .await,
+        (409, json!("in use\n"))
+    );
+
+    let log = h.store.log();
+    let changes: Vec<_> = log
+        .iter()
+        .map(|(tenant, operator, action, subject, value)| {
+            (
+                tenant.as_str(),
+                operator.as_str(),
+                action.as_str(),
+                subject == &a,
+                value.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (
+                "acme",
+                "acme-operator",
+                "machine.put",
+                true,
+                r#"{"node_id":"rack3-node07"}"#
+            ),
+            (
+                "acme",
+                "acme-operator",
+                "machine.put",
+                false,
+                r#"{"node_id":"rack3 node 08"}"#
+            ),
+            (
+                "acme",
+                "acme-operator",
+                "machine.put",
+                true,
+                r#"{"node_id":"rack4-node01"}"#
+            ),
+            ("acme", "acme-operator", "machine.delete", true, ""),
+            (
+                "umbrella",
+                "umbrella-operator",
+                "machine.put",
+                true,
+                r#"{"node_id":"theirs"}"#
+            ),
+        ]
+    );
+    assert!(log_text().contains("refused: in use"));
+
+    let malformed = (400, json!("malformed request\n"));
+    for (method, path, body) in [
+        (
+            "PUT",
+            format!("/v1/machines/000b{}", "A".repeat(64)),
+            machine_body("x"),
+        ),
+        (
+            "PUT",
+            format!("/v1/machines/{}", "a".repeat(68)),
+            machine_body("x"),
+        ),
+        (
+            "GET",
+            format!("/v1/machines/000b{}", "a".repeat(63)),
+            String::new(),
+        ),
+        ("GET", "/v1/machines?after=x".to_string(), String::new()),
+        ("PUT", path.clone(), machine_body("")),
+        ("PUT", path.clone(), machine_body(&"n".repeat(256))),
+        ("PUT", path.clone(), machine_body("a\tb")),
+        (
+            "PUT",
+            path.clone(),
+            r#"{"schema":"shirudo.tree.machine/1"}"#.to_string(),
+        ),
+        ("PUT", path.clone(), machine(&b, "x").to_string()),
+        (
+            "PUT",
+            path.clone(),
+            json!({"schema": "shirudo.tree.machine/1", "node_id": "x", "tenant": "umbrella"})
+                .to_string(),
+        ),
+        (
+            "PUT",
+            path.clone(),
+            json!({"schema": "shirudo.tree.build/1", "node_id": "x"}).to_string(),
+        ),
+    ] {
+        assert_eq!(
+            h.as_tenant("acme", method, &path, body).await,
+            malformed,
+            "{method} {path}"
+        );
+    }
+    assert_eq!(h.as_tenant("acme", "POST", "/v1/machines", "").await.0, 405);
+    assert_eq!(h.call(None, "GET", "/v1/machines", "").await.status, 401);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_claims_no_more_machines_than_it_may() {
+    let h = TreeHarness::start_with(TreeOptions {
+        machines: 2,
+        ..TreeOptions::default()
+    })
+    .await;
+    let put = |tenant: &'static str, seed: char, node: &'static str| {
+        let h = &h;
+        async move {
+            let path = format!("/v1/machines/{}", ek_name(seed));
+            h.as_tenant(tenant, "PUT", &path, machine_body(node))
+                .await
+                .0
+        }
+    };
+    assert_eq!(put("acme", 'a', "one").await, 200);
+    assert_eq!(put("acme", 'b', "two").await, 200);
+    let path = format!("/v1/machines/{}", ek_name('c'));
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, machine_body("three"))
+            .await,
+        (409, json!("too many machines\n"))
+    );
+    assert!(log_text().contains("refused: too many machines"));
+    // One it has is still its to change, and another tenant counts
+    // for itself.
+    assert_eq!(put("acme", 'a', "one again").await, 200);
+    assert_eq!(put("umbrella", 'c', "theirs").await, 200);
+    let gone = format!("/v1/machines/{}", ek_name('b'));
+    assert_eq!(h.as_tenant("acme", "DELETE", &gone, "").await.0, 200);
+    assert_eq!(put("acme", 'd', "three").await, 200);
+}

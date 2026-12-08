@@ -19,13 +19,13 @@ use tokio::sync::Mutex;
 use super::jwt::{Caller, Federated, Identity};
 use super::names;
 use super::proto::{
-    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Membership, Node,
-    NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
+    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Machine, Membership,
+    Node, NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
 };
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
-use crate::policy::{new_tenant_token, token_sha256};
+use crate::policy::{is_node_id, new_tenant_token, token_sha256};
 use crate::{hex, tpm};
 use zeroize::Zeroizing;
 
@@ -94,6 +94,25 @@ pub const PUT_BUILD: &str = "INSERT INTO shirudo.expected_builds \
      SELECT {tenant:String}, {name:String}, {note:String}, {removed:UInt8}, {by:String}, \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.expected_builds \
      WHERE tenant = {tenant:String} AND version_id = {name:String}) + toIntervalMillisecond(1))";
+
+/// A machine by its key, whichever tenant claims it. The table has one
+/// row per key.
+pub const GET_MACHINE: &str = "SELECT ek_name, tenant, node_id FROM shirudo.tenant_machines FINAL \
+     WHERE ek_name = {name:String} AND removed = 0 FORMAT JSONEachRow";
+
+pub const LIST_MACHINES: &str = "SELECT ek_name, tenant, node_id FROM shirudo.tenant_machines FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND ek_name > {after:String} \
+     ORDER BY ek_name LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+pub const COUNT_MACHINES: &str = "SELECT toUInt32(count()) AS machines \
+     FROM shirudo.tenant_machines FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 FORMAT JSONEachRow";
+
+pub const PUT_MACHINE: &str = "INSERT INTO shirudo.tenant_machines \
+     (ek_name, tenant, node_id, removed, put_by, put_at) \
+     SELECT {name:String}, {tenant:String}, {node:String}, {removed:UInt8}, {by:String}, \
+     greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_machines \
+     WHERE ek_name = {name:String}) + toIntervalMillisecond(1))";
 
 /// A node of the tenant that is in the group, if any.
 pub const GROUP_USED: &str = "SELECT ak_name FROM shirudo.node_groups FINAL \
@@ -187,7 +206,8 @@ pub enum Failure {
     /// The row, or the tree or group it must name, is not in the
     /// caller's tenant.
     Missing,
-    /// A group names the tree, or a node is in the group.
+    /// A group names the tree, a node is in the group, or another
+    /// tenant claims the machine.
     InUse,
     /// The key did not enroll into the caller's tenant.
     NotEnrolled,
@@ -196,6 +216,8 @@ pub enum Failure {
     Elsewhere,
     /// The tenant has as many tokens made for its operators as it may.
     TooMany,
+    /// The tenant claims as many machines as it may.
+    TooManyMachines,
     /// The token is one the enrollment service's policy names, which
     /// only that file retires.
     InPolicy,
@@ -223,6 +245,47 @@ struct TreeRow {
 struct GroupRow {
     name: String,
     tree_id: String,
+}
+
+#[derive(Deserialize)]
+struct MachineRow {
+    ek_name: String,
+    tenant: String,
+    node_id: String,
+}
+
+/// A machine with the tenant that claims it.
+struct Claimed {
+    tenant: String,
+    machine: Machine,
+}
+
+impl TryFrom<MachineRow> for Claimed {
+    type Error = ChError;
+
+    fn try_from(row: MachineRow) -> Result<Claimed, ChError> {
+        if !tpm::is_name(&row.ek_name) || !names::is_name(&row.tenant) || !is_node_id(&row.node_id)
+        {
+            return Err(not_ours("tenant_machines"));
+        }
+        Ok(Claimed {
+            tenant: row.tenant,
+            machine: Machine {
+                ek_name: row.ek_name,
+                node_id: row.node_id,
+            },
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct MachinesRow {
+    machines: u32,
+}
+
+#[derive(Serialize)]
+struct MachineValue<'a> {
+    node_id: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -869,6 +932,113 @@ impl Store {
         Ok(build)
     }
 
+    async fn write_machine(
+        &self,
+        caller: &Caller,
+        machine: &Machine,
+        removed: bool,
+    ) -> Result<(), ChError> {
+        let params = [
+            ("name", machine.ek_name.as_str()),
+            ("tenant", &caller.tenant),
+            ("node", &machine.node_id),
+            ("removed", if removed { "1" } else { "0" }),
+            ("by", &caller.operator),
+        ];
+        self.clickhouse
+            .post(PUT_MACHINE, &params, Vec::new())
+            .await
+            .map(|_| ())
+    }
+
+    /// A machine's claim, whichever tenant made it.
+    async fn claimed(&self, ek_name: &str) -> Result<Option<Claimed>, ChError> {
+        let rows = self
+            .select::<MachineRow, Claimed>("tenant_machines", GET_MACHINE, &[("name", ek_name)])
+            .await?;
+        at_most_one("tenant_machines", rows)
+    }
+
+    /// A machine the tenant claims.
+    pub async fn machine(&self, tenant: &str, ek_name: &str) -> Result<Option<Machine>, ChError> {
+        Ok(self
+            .claimed(ek_name)
+            .await?
+            .filter(|claimed| claimed.tenant == tenant)
+            .map(|claimed| claimed.machine))
+    }
+
+    pub async fn machines(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<Machine>, ChError> {
+        let page = self
+            .list::<MachineRow, Claimed>("tenant_machines", LIST_MACHINES, tenant, (after, limit))
+            .await?;
+        Ok(Page {
+            items: page
+                .items
+                .into_iter()
+                .map(|claimed| claimed.machine)
+                .collect(),
+            more: page.more,
+        })
+    }
+
+    async fn machines_claimed(&self, tenant: &str) -> Result<u32, ChError> {
+        let text = self
+            .clickhouse
+            .post(COUNT_MACHINES, &[("tenant", tenant)], Vec::new())
+            .await?;
+        match parse_rows::<MachinesRow>("tenant_machines", &text)?.as_slice() {
+            [row] => Ok(row.machines),
+            _ => Err(ChError("shirudo.tenant_machines was not counted".into())),
+        }
+    }
+
+    /// Claims a machine for the caller's tenant, `max` of them at
+    /// most. A key is one tenant's at a time: one that another claims
+    /// is refused. False when the tenant claims the machine under this
+    /// node ID already.
+    pub async fn put_machine(
+        &self,
+        caller: &Caller,
+        machine: &Machine,
+        max: u32,
+    ) -> Result<bool, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        match self.claimed(&machine.ek_name).await? {
+            Some(claimed) if claimed.tenant != caller.tenant => return Err(Failure::InUse),
+            Some(claimed) if claimed.machine == *machine => return Ok(false),
+            Some(_) => {}
+            None if self.machines_claimed(&caller.tenant).await? >= max => {
+                return Err(Failure::TooManyMachines);
+            }
+            None => {}
+        }
+        let value = MachineValue {
+            node_id: &machine.node_id,
+        };
+        self.log(caller, "machine.put", &machine.ek_name, json_of(&value)?)
+            .await?;
+        self.write_machine(caller, machine, false).await?;
+        Ok(true)
+    }
+
+    /// Gives up a machine of the tenant and returns what its claim was.
+    pub async fn delete_machine(&self, caller: &Caller, ek_name: &str) -> Result<Machine, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        let Some(machine) = self.machine(&caller.tenant, ek_name).await? else {
+            return Err(Failure::Missing);
+        };
+        self.log(caller, "machine.delete", ek_name, String::new())
+            .await?;
+        self.write_machine(caller, &machine, true).await?;
+        Ok(machine)
+    }
+
     /// A key's binding, whichever tenant holds it.
     async fn bound(&self, ak_name: &str) -> Result<Option<Bound>, ChError> {
         let rows = self
@@ -1182,6 +1352,16 @@ mod tests {
             deploy_group: "prod".into(),
         };
         assert!(Bound::try_from(node).is_err());
+        let machine = |ek_name: &str, tenant: &str, node_id: &str| MachineRow {
+            ek_name: ek_name.into(),
+            tenant: tenant.into(),
+            node_id: node_id.into(),
+        };
+        let ek = format!("000b{}", "5d".repeat(32));
+        assert!(Claimed::try_from(machine(&ek, "acme", "rack3-node07")).is_ok());
+        assert!(Claimed::try_from(machine("000b", "acme", "rack3-node07")).is_err());
+        assert!(Claimed::try_from(machine(&ek, "Acme", "rack3-node07")).is_err());
+        assert!(Claimed::try_from(machine(&ek, "acme", "")).is_err());
     }
 
     #[test]
@@ -1247,6 +1427,10 @@ mod tests {
             GET_NODE,
             LIST_NODES,
             PUT_NODE,
+            GET_MACHINE,
+            LIST_MACHINES,
+            COUNT_MACHINES,
+            PUT_MACHINE,
             GET_TOKEN,
             LIST_TOKENS,
             COUNT_TOKENS,

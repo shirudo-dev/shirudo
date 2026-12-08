@@ -11,8 +11,8 @@ use enroll_server::server::Reply;
 use enroll_server::tpm;
 use enroll_server::tree::names;
 use enroll_server::tree::proto::{
-    ASSIGNMENT_MAX, Assignment, QUERY_MAX, RECORD_MAX, parse_group, parse_node, parse_query,
-    parse_tree,
+    ASSIGNMENT_MAX, Assignment, QUERY_MAX, RECORD_MAX, parse_group, parse_machine, parse_node,
+    parse_query, parse_tree,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -44,7 +44,12 @@ fuzz_target!(|data: &[u8]| {
         // The digest goes into a statement as a parameter and into the
         // key of the kept answers after a space: hex alone.
         assert_eq!(query.token_sha256.len(), 64);
-        assert!(query.token_sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(
+            query
+                .token_sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        );
     }
     if let Ok(tree) = parse_tree("fleet-base", data) {
         assert!(data.len() <= RECORD_MAX);
@@ -62,6 +67,11 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(group) = parse_group("prod", data) {
         assert!(names::is_tree_id(&group.tree_id));
         assert!((1..128).contains(&group.tree_id.len()));
+    }
+    // An endorsement key's name has the form of an attestation key's.
+    if let Ok(machine) = parse_machine(AK_NAME, data) {
+        assert!((1..256).contains(&machine.node_id.len()));
+        assert!(!machine.node_id.chars().any(char::is_control));
     }
     if let Ok(node) = parse_node(AK_NAME, data) {
         assert!(names::is_name(&node.group));

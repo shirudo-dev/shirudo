@@ -1612,7 +1612,11 @@ memberships: the only one, the one the ``Shirudo-Tenant`` header names
 among several, none for an account that has not logged in, another
 account's tenant refused, the memberships read once for many calls, a
 token with a tenant claim refused, and the header against the token's
-tenant where the claim decides. Its unit tests cover the token check claim by claim, the
+tenant where the claim decides. They cover the machines a tenant
+claims: one claimed, read, listed, given a new node ID and given up,
+each change in the log, a key another tenant claims refused and read
+as unknown, a key claimed by another tenant once it is given up, the
+cap on a tenant's machines, and malformed names and bodies. Its unit tests cover the token check claim by claim, the
 key file, the keys fetched from a URL, at start, for a token under a
 new key, kept after a failed fetch and at most one fetch for many such
 tokens, the policy and message parsers and the name rules, and its
@@ -1787,7 +1791,9 @@ digest, answered an assignment until it is retired, kept from another
 tenant, listed beside the policy's, which it does not retire, and held
 to 16 a tenant, and an account's first login, which makes its tenant
 once, up to the number the service makes and never one made for
-another account (``test/tree-server``), the
+another account, and the machines a tenant claims, one tenant a key
+and no more than the tenant may, with a row the service did not write
+(``test/tree-server``), the
 upatch service's statements on its catalog, a version put again,
 replaced and refused at a second reference, a read of the version put
 last, a delete with and without a version, two tenants and the rows of

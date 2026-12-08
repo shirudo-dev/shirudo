@@ -48,6 +48,8 @@ pub struct FakeStore {
     pub builds: Mutex<BTreeMap<(String, String), Row>>,
     /// By ak_name: tenant, deploy_group.
     pub nodes: Mutex<BTreeMap<String, Row>>,
+    /// shirudo.tenant_machines, by ek_name: tenant, node_id.
+    pub machines: Mutex<BTreeMap<String, Row>>,
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
     /// into.
     pub enrolled: Mutex<BTreeMap<String, String>>,
@@ -173,11 +175,44 @@ impl FakeStore {
             .filter(move |(_, row)| row.values[0] == tenant && !row.removed)
     }
 
+    fn machine(ek_name: &str, row: &Row) -> Value {
+        json!({"ek_name": ek_name, "tenant": row.values[0], "node_id": row.values[1]})
+    }
+
+    /// What the statements about shirudo.tenant_machines read.
+    fn select_machines(&self, q: &Query) -> Option<String> {
+        let machines = self.machines.lock().unwrap();
+        let of_tenant = |row: &&Row| row.values[0] == q.params["tenant"] && live(row);
+        Some(match q.query.as_str() {
+            store::GET_MACHINE => machines
+                .get(&q.params["name"])
+                .filter(live)
+                .map(|row| line(Self::machine(&q.params["name"], row)))
+                .unwrap_or_default(),
+            store::COUNT_MACHINES => {
+                line(json!({ "machines": machines.values().filter(of_tenant).count() }))
+            }
+            store::LIST_MACHINES => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                machines
+                    .iter()
+                    .filter(|(ek_name, row)| **ek_name > q.params["after"] && of_tenant(row))
+                    .take(limit)
+                    .map(|(ek_name, row)| line(Self::machine(ek_name, row)))
+                    .collect()
+            }
+            _ => return None,
+        })
+    }
+
     fn node(ak_name: &str, row: &Row) -> Value {
         json!({"ak_name": ak_name, "tenant": row.values[0], "deploy_group": row.values[1]})
     }
 
     fn select(&self, q: &Query) -> Option<String> {
+        if let Some(text) = self.select_machines(q) {
+            return Some(text);
+        }
         let (trees, groups, nodes, enrolled, tokens) = (
             self.trees.lock().unwrap(),
             self.groups.lock().unwrap(),
@@ -353,6 +388,17 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert(q.params["name"].clone(), row);
             }
+            store::PUT_MACHINE => {
+                let row = Row {
+                    values: vec![q.params["tenant"].clone(), q.params["node"].clone()],
+                    removed: q.params["removed"] == "1",
+                    by: q.params["by"].clone(),
+                };
+                self.machines
+                    .lock()
+                    .unwrap()
+                    .insert(q.params["name"].clone(), row);
+            }
             store::PUT_TOKEN => self.put_token(
                 &q.params["name"],
                 &q.params["tenant"],
@@ -437,6 +483,8 @@ pub struct TreeOptions {
     pub provision: Option<u32>,
     /// Take a caller's tenant from shirudo.tenant_members.
     pub members: bool,
+    /// The machines a tenant claims at most.
+    pub machines: u32,
 }
 
 impl Default for TreeOptions {
@@ -448,6 +496,7 @@ impl Default for TreeOptions {
             timeouts: server::Timeouts::default(),
             provision: None,
             members: false,
+            machines: 1024,
         }
     }
 }
@@ -492,6 +541,10 @@ pub fn group_body(tree_id: &str) -> String {
     json!({"schema": "shirudo.tree.group/1", "tree_id": tree_id}).to_string()
 }
 
+pub fn machine_body(node_id: &str) -> String {
+    json!({"schema": "shirudo.tree.machine/1", "node_id": node_id}).to_string()
+}
+
 pub fn node_body(group: &str) -> String {
     json!({"schema": "shirudo.tree.node/1", "group": group}).to_string()
 }
@@ -510,7 +563,8 @@ impl TreeHarness {
             "provision": {"enabled": options.provision.is_some(),
                           "max_tenants": options.provision.unwrap_or(1)},
             "limits": {"per_ip_burst": options.burst, "per_ip_per_minute": 1,
-                       "list_entries": options.list},
+                       "list_entries": options.list,
+                       "tenant_machines": options.machines},
             "assignment_ttl_s": options.ttl,
             "tokens": {"issuer": ISSUER, "audience": AUDIENCE, "keys_file": "/unused",
                        "max_lifetime_s": 3600, "leeway_s": 60,

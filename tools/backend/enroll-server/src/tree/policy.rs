@@ -78,6 +78,13 @@ pub struct Limits {
     /// The entries one answer to a list holds, at most LIST_MAX.
     #[serde(default = "default_list")]
     pub list_entries: usize,
+    /// The machines one tenant claims at most.
+    #[serde(default = "default_machines")]
+    pub tenant_machines: u32,
+}
+
+fn default_machines() -> u32 {
+    1024
 }
 
 fn default_list() -> usize {
@@ -96,6 +103,7 @@ impl Default for Limits {
             per_ip_burst: default_budget(),
             per_ip_per_minute: default_budget(),
             list_entries: default_list(),
+            tenant_machines: default_machines(),
         }
     }
 }
@@ -186,6 +194,9 @@ impl Policy {
         }
         if !(1..=LIST_MAX).contains(&limits.list_entries) {
             return Err(format!("limits.list_entries is not from 1 to {LIST_MAX}"));
+        }
+        if !(1..=1_000_000).contains(&limits.tenant_machines) {
+            return Err("limits.tenant_machines is not from 1 to 1000000".into());
         }
         if !(1..=3600).contains(&self.assignment_ttl_s) {
             return Err("assignment_ttl_s is not from 1 to 3600".into());
@@ -410,6 +421,8 @@ mod tests {
             (r#""per_ip_burst": 1000"#, r#""per_ip_burst": "1000""#),
             (r#""per_ip_burst": 1000"#, r#""list_entries": 0"#),
             (r#""per_ip_burst": 1000"#, r#""list_entries": 257"#),
+            (r#""per_ip_burst": 1000"#, r#""tenant_machines": 0"#),
+            (r#""per_ip_burst": 1000"#, r#""tenant_machines": 1000001"#),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 0"#),
             (r#""assignment_ttl_s": 30"#, r#""assignment_ttl_s": 3601"#),
             (r#""https://issuer.example""#, r#""""#),

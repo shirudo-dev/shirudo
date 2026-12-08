@@ -27,8 +27,9 @@ use super::names;
 use super::policy::Policy;
 use super::proto::{
     self, Assignment, BUILD_SCHEMA, BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA,
-    Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX,
-    RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
+    Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc, MACHINE_SCHEMA, MACHINES_SCHEMA, Machine,
+    MachinesDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX, RECORD_MAX,
+    TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
     TenantTokensDoc, Tree, TreesDoc,
 };
 use super::store::{Failure, Signup, Store};
@@ -55,6 +56,8 @@ pub enum Kind {
     Build,
     /// A tenant token, by its SHA-256.
     Token,
+    /// A machine the tenant claims, by the name of its endorsement key.
+    Machine,
 }
 
 /// The name of a tenant token in a path: its SHA-256 in lowercase hex.
@@ -82,6 +85,10 @@ impl Kind {
             (Kind::Build, Verb::Get) => "build.get",
             (Kind::Build, Verb::Delete) => "build.delete",
             (Kind::Build, Verb::List) => "build.list",
+            (Kind::Machine, Verb::Put) => "machine.put",
+            (Kind::Machine, Verb::Get) => "machine.get",
+            (Kind::Machine, Verb::Delete) => "machine.delete",
+            (Kind::Machine, Verb::List) => "machine.list",
             (Kind::Token, Verb::Put) => "tenant-token.put",
             (Kind::Token, Verb::Get) => "tenant-token.get",
             (Kind::Token, Verb::Delete) => "tenant-token.delete",
@@ -228,6 +235,13 @@ impl Service {
                 );
                 Reply::plain(409, "too many tokens")
             }
+            Failure::TooManyMachines => {
+                info!(
+                    tenant,
+                    operator, action, subject, "refused: too many machines"
+                );
+                Reply::plain(409, "too many machines")
+            }
             Failure::InPolicy => {
                 info!(tenant, operator, action, subject, "refused: in the policy");
                 Reply::plain(409, "in the policy")
@@ -341,6 +355,47 @@ impl Service {
                         schema: BUILDS_SCHEMA,
                         builds: page.items.iter().map(|build| build.doc(None)).collect(),
                         next: next.map(|build| build.version_id.as_str()),
+                    },
+                )
+            }
+        })
+    }
+
+    async fn machines(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+        let (caller, name) = (call.caller, call.name);
+        let one = |machine: &Machine| Reply::document(200, &machine.doc(Some(MACHINE_SCHEMA)));
+        Ok(match call.verb {
+            Verb::Put => {
+                let machine = match proto::parse_machine(name, body) {
+                    Ok(machine) => machine,
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
+                };
+                let max = self.policy.limits.tenant_machines;
+                let changed = self.store.put_machine(caller, &machine, max).await?;
+                self.done(call, changed);
+                one(&machine)
+            }
+            Verb::Get => match self.store.machine(&caller.tenant, name).await? {
+                Some(machine) => one(&machine),
+                None => not_found(),
+            },
+            Verb::Delete => {
+                let machine = self.store.delete_machine(caller, name).await?;
+                self.done(call, true);
+                one(&machine)
+            }
+            Verb::List => {
+                let page = self
+                    .store
+                    .machines(&caller.tenant, name, call.limit)
+                    .await?;
+                let next = page.more.then(|| page.items.last()).flatten();
+                Reply::document(
+                    200,
+                    &MachinesDoc {
+                        schema: MACHINES_SCHEMA,
+                        machines: page.items.iter().map(|machine| machine.doc(None)).collect(),
+                        next: next.map(|machine| machine.ek_name.as_str()),
                     },
                 )
             }
@@ -540,6 +595,7 @@ impl Service {
             Kind::Node => tpm::is_name,
             Kind::Build => proto::is_version_id,
             Kind::Token => is_token_sha256,
+            Kind::Machine => tpm::is_name,
         };
         // A list goes on after the name its query gives. Any other
         // call names one record and has no query, but the one that
@@ -573,6 +629,7 @@ impl Service {
             Kind::Node => self.nodes(&call, body).await,
             Kind::Build => self.builds(&call, body).await,
             Kind::Token => self.tokens(&call).await,
+            Kind::Machine => self.machines(&call, body).await,
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
@@ -616,6 +673,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         "nodes" => Kind::Node,
         "builds" => Kind::Build,
         "tenant-tokens" => Kind::Token,
+        "machines" => Kind::Machine,
         _ => return Route::Unknown,
     };
     let (verb, cap) = match (name, &head.method) {

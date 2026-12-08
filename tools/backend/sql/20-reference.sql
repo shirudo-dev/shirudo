@@ -411,13 +411,14 @@ ENGINE = ReplacingMergeTree(put_at)
 ORDER BY ak_name;
 
 -- One row per change to shirudo.trees, shirudo.deploy_groups,
--- shirudo.node_groups and a tenant's rows of shirudo.expected_builds,
--- and per tenant made in shirudo.tenants, appended before the change
--- itself: who made it and what it set. action is tree, group, node,
--- build or tenant and put or delete, joined by a dot; subject is the
--- tree_id, the group's name, the ak_name, the version_id or the sub of
--- the account a tenant was made for; value is what a put set, as JSON
--- text, and empty for a delete. Rows are never replaced or removed.
+-- shirudo.node_groups, shirudo.tenant_machines and a tenant's rows of
+-- shirudo.expected_builds, and per tenant made in shirudo.tenants,
+-- appended before the change itself: who made it and what it set.
+-- action is tree, group, node, build, machine or tenant and put or
+-- delete, joined by a dot; subject is the tree_id, the group's name,
+-- the ak_name, the version_id, the ek_name or the sub of the account a
+-- tenant was made for; value is what a put set, as JSON text, and
+-- empty for a delete. Rows are never replaced or removed.
 CREATE TABLE IF NOT EXISTS shirudo.tree_changes
 (
     at DateTime64(3) DEFAULT now64(3),
@@ -474,3 +475,21 @@ CREATE TABLE IF NOT EXISTS shirudo.tenant_members
 )
 ENGINE = ReplacingMergeTree(put_at)
 ORDER BY (sub, tenant);
+
+-- The machines a tenant claims, by the name of the endorsement key of
+-- each machine's TPM, with the node ID an enrollment of the machine
+-- records. The key alone orders the table, so a key has one row across
+-- all tenants and is claimed by one tenant at a time. The tree service
+-- writes it for a tenant's operators. Replaced and deleted as
+-- shirudo.trees is; read it with FINAL and removed = 0.
+CREATE TABLE IF NOT EXISTS shirudo.tenant_machines
+(
+    ek_name String,
+    tenant String,
+    node_id String,
+    removed UInt8 DEFAULT 0,
+    put_by String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY ek_name;
