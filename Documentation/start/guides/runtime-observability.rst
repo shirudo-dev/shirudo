@@ -56,7 +56,6 @@ Before you begin
   one the target enrolled into, and ``shirudo backend`` keeps the
   session for the commands below.
 
-- ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:
 
@@ -67,18 +66,19 @@ Before you begin
 Publish and deliver kernel-obs
 ------------------------------
 
-1. Build the package and push it to a namespace of the registry:
+1. Build the package, push it to a namespace of the registry and put it
+   into the catalog of the upatch service:
 
    .. code-block:: console
 
-      operator$ mkdir -p build/tutorial
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/observability.json --new-index oci://127.0.0.1:15444/acme/observability upatches/kernel-obs
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --service upatch --new-index oci://127.0.0.1:15444/acme/observability upatches/kernel-obs
       wrote /tmp/shirudo-bpm-build.0XV3at/0.upatch (insns=40024 sig=4853 data=842568 sections=3 maps=19 progs=35 decoders=9 name=kernel-obs)
       wrote /tmp/shirudo-bpm-build.0XV3at/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=kernel-obs UNLOAD)
       wrote /tmp/shirudo-bpm-build.0XV3at/1.upatch (insns=1184 sig=4853 data=3208 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter)
       wrote /tmp/shirudo-bpm-build.0XV3at/1.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=userns-unshare-counter UNLOAD)
       put-shields: pushed oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b
       shirudo bpm tree append oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 --package-digest sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put kernel-obs in the catalog of the session's upatch service
 
    :src:`tools/put-shields` runs ``shirudo bpm build`` and ``shirudo bpm
    push`` for the package of :src:`upatches/kernel-obs/`, which sign its
@@ -86,30 +86,19 @@ Publish and deliver kernel-obs
    ``kernel-obs`` upatch holds 35 BPF programs and 9 decoders. A decoder
    is a signed Lua script that turns the bytes of one table into the
    records the target exports, so the meaning of a table ships with the
-   upatch that fills it. The last line is the command that appends the
-   package to a tree by hand, by its reference and the digest of its
-   manifest; this guide has the upatch service append instead.
-   Your digest differs.
+   upatch that fills it.
 
-2. Keep the digest and put the upatch into the catalog of the upatch
-   service:
-
-   .. code-block:: console
-
-      operator$ OBS_DIGEST=$(jq -r '.shields[0].manifest_digest' build/tutorial/observability.json)
-      operator$ shirudo backend upatch put kernel-obs --reference oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0 --manifest-digest "$OBS_DIGEST"
-      {"schema":"shirudo.upatch.record/1","id":"kernel-obs","package":"kernel-obs","version":"1.0.0","reference":"oci://127.0.0.1:15444/acme/observability/kernel-obs:1.0.0","manifest_digest":"sha256:2c48d734299f6711cffa8e08382e8bf58352e40b1d3ded05c0e49893e3d0b79b","fixes":[],"selector":{},"description":""}
-
-   The catalog ``put-shields`` wrote holds the ``sha256:`` value its
-   command printed after ``--package-digest``.
-
-   The upatch service stores this version of the upatch for your
-   tenant, with where its package is
+   The namespace is under ``acme``, the path of the registry the upatch
+   service gives the tenant. With ``--service upatch``,
+   :src:`tools/put-shields` runs ``shirudo backend upatch put`` under
+   your session after the push: the upatch service stores this version
+   of the upatch for your tenant, with where its package is
    (:doc:`/operate/backend/upatch-server`), and xtop lists it in its
-   shields view. The namespace you pushed to is under ``acme``, the
-   path of the registry the service gives the tenant.
+   shields view. The script also prints the command that appends the
+   package to a tree by hand; this guide has the upatch service append
+   instead. Your digest differs.
 
-3. Create the tree the target follows and add the upatch to it:
+2. Create the tree the target follows and add the upatch to it:
 
    .. code-block:: console
 
@@ -130,7 +119,7 @@ Publish and deliver kernel-obs
    target that follows the tree loads it. ``userns-unshare-counter``,
    the second upatch of the package, has no such table and stays out.
 
-4. Wait for the target's next sync, at most 10 seconds on the test VM,
+3. Wait for the target's next sync, at most 10 seconds on the test VM,
    and list its upatches and their maps:
 
    .. code-block:: console
@@ -157,7 +146,7 @@ Publish and deliver kernel-obs
    every 5 seconds, which drains every table through its serializer and
    decoder and sends the records to the collector.
 
-5. Load the tree into the backend and read the target's checks:
+4. Load the tree into the backend and read the target's checks:
 
    .. code-block:: console
 
@@ -315,14 +304,13 @@ Tear down
 The guides share the stack, the VM and the tree: skip this section to
 go on to another one.
 
-1. Remove the VM, the stack and the files of this guide:
+1. Remove the VM and the stack:
 
    .. code-block:: console
 
       operator$ make vm-stop VM_NAME=quickstart
       operator$ make vm-clean VM_NAME=quickstart
       operator$ make stack-down
-      operator$ rm build/tutorial/observability.json
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
    the registry with the tree in it, the backend's tables and the CA
