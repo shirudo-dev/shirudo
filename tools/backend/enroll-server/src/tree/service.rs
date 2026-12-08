@@ -4,7 +4,8 @@
 //! The tree service behind its two listeners. A node asks which tree
 //! it follows, and the service answers from what operators stored.
 //! Operators store trees, bind deployment groups to trees and nodes to
-//! groups, each call under a token that names their tenant.
+//! groups, and have the service make the tokens their tenant's nodes
+//! send, each call under a token that names their tenant.
 //!
 //! A node's query is an unauthenticated claim: anyone who knows the
 //! name of an attestation key learns where that node's tree is
@@ -26,7 +27,8 @@ use super::names;
 use super::policy::Policy;
 use super::proto::{
     self, Assignment, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, NODE_SCHEMA, NODES_SCHEMA,
-    Node, NodesDoc, QUERY_MAX, RECORD_MAX, TREE_SCHEMA, TREES_SCHEMA, Tree, TreesDoc,
+    Node, NodesDoc, QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA,
+    TREES_SCHEMA, TenantToken, TenantTokensDoc, Tree, TreesDoc,
 };
 use super::store::{Failure, Store};
 use crate::cache::Cache;
@@ -37,7 +39,7 @@ use crate::operator::{
     unavailable,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::tpm;
+use crate::{hex, tpm};
 
 /// Answers remembered at once. Anyone can name a key, so the number is
 /// capped: a flood of names costs lookups, never memory.
@@ -49,6 +51,13 @@ pub enum Kind {
     Tree,
     Group,
     Node,
+    /// A tenant token, by its SHA-256.
+    Token,
+}
+
+/// The name of a tenant token in a path: its SHA-256 in lowercase hex.
+fn is_token_sha256(s: &str) -> bool {
+    hex::is_hex_of(s, 32)
 }
 
 impl Kind {
@@ -67,6 +76,10 @@ impl Kind {
             (Kind::Node, Verb::Get) => "node.get",
             (Kind::Node, Verb::Delete) => "node.delete",
             (Kind::Node, Verb::List) => "node.list",
+            (Kind::Token, Verb::Put) => "tenant-token.put",
+            (Kind::Token, Verb::Get) => "tenant-token.get",
+            (Kind::Token, Verb::Delete) => "tenant-token.delete",
+            (Kind::Token, Verb::List) => "tenant-token.list",
         }
     }
 }
@@ -216,15 +229,20 @@ impl Service {
     /// have changed. A put that changed nothing is not one.
     fn done(&self, call: &Call, changed: bool) {
         if changed {
-            self.changed();
-            info!(
-                tenant = call.caller.tenant,
-                operator = call.caller.operator,
-                action = call.action,
-                subject = call.name,
-                "changed"
-            );
+            self.noted(call, call.name);
         }
+    }
+
+    /// Notes a change to the record `subject` names.
+    fn noted(&self, call: &Call, subject: &str) {
+        self.changed();
+        info!(
+            tenant = call.caller.tenant,
+            operator = call.caller.operator,
+            action = call.action,
+            subject,
+            "changed"
+        );
     }
 
     async fn trees(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
@@ -338,6 +356,50 @@ impl Service {
         })
     }
 
+    /// The tenant's tokens. One is made by the service, under no name
+    /// of the caller's, and the reply to that call is the one place the
+    /// token is ever written: the log line, the change log and every
+    /// later reply name it by its digest. Making or retiring one
+    /// forgets the answers, which are kept per token.
+    async fn tokens(&self, call: &Call<'_>) -> Result<Reply, Failure> {
+        let (caller, name) = (call.caller, call.name);
+        let one =
+            |token: &TenantToken| Reply::document(200, &token.doc(Some(TENANT_TOKEN_SCHEMA), None));
+        Ok(match call.verb {
+            Verb::Put => {
+                let minted = self.store.mint_token(caller).await?;
+                self.noted(call, &minted.entry.token_sha256);
+                let token = Some(minted.token.as_str());
+                Reply::document(201, &minted.entry.doc(Some(TENANT_TOKEN_SCHEMA), token))
+            }
+            Verb::Get => match self.store.token(&caller.tenant, name).await? {
+                Some(token) => one(&token),
+                None => not_found(),
+            },
+            Verb::Delete => {
+                let token = self.store.retire_token(caller, name).await?;
+                self.done(call, true);
+                one(&token)
+            }
+            Verb::List => {
+                let page = self.store.tokens(&caller.tenant, name, call.limit).await?;
+                let next = page.items.last().filter(|_| page.more);
+                Reply::document(
+                    200,
+                    &TenantTokensDoc {
+                        schema: TENANT_TOKENS_SCHEMA,
+                        tokens: page
+                            .items
+                            .iter()
+                            .map(|token| token.doc(None, None))
+                            .collect(),
+                        next: next.map(|token| token.token_sha256.as_str()),
+                    },
+                )
+            }
+        })
+    }
+
     /// An operator's call: the token first, then the names, then the
     /// store.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
@@ -350,17 +412,26 @@ impl Service {
             Kind::Tree => names::is_tree_id,
             Kind::Group => names::is_name,
             Kind::Node => tpm::is_name,
+            Kind::Token => is_token_sha256,
         };
         // A list goes on after the name its query gives. Any other
-        // call names one record and has no query.
-        let name = match op.verb {
-            Verb::List => after_name(op.query.as_deref(), is_name),
+        // call names one record and has no query, but the one that
+        // makes a token, which names none.
+        let name = match (op.kind, op.verb) {
+            (_, Verb::List) => after_name(op.query.as_deref(), is_name),
+            (Kind::Token, Verb::Put) => op.query.is_none().then_some(("", None)),
             _ => Some((op.name.as_str(), None))
                 .filter(|(name, _)| op.query.is_none() && is_name(name)),
         };
         let Some((name, limit)) = name else {
             let why = "the name or the query string is not in its form";
-            return malformed_call(&caller, action, &op.name, why);
+            // A name that is no digest may be the token an operator
+            // meant to name by it, and no token is logged.
+            let subject = match op.kind {
+                Kind::Token => "",
+                _ => op.name.as_str(),
+            };
+            return malformed_call(&caller, action, subject, why);
         };
         let call = Call {
             caller: &caller,
@@ -373,6 +444,7 @@ impl Service {
             Kind::Tree => self.trees(&call, body).await,
             Kind::Group => self.groups(&call, body).await,
             Kind::Node => self.nodes(&call, body).await,
+            Kind::Token => self.tokens(&call).await,
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
@@ -402,11 +474,16 @@ fn operation(head: &Parts) -> Route<Operation> {
         "trees" => Kind::Tree,
         "groups" => Kind::Group,
         "nodes" => Kind::Node,
+        "tenant-tokens" => Kind::Token,
         _ => return Route::Unknown,
     };
     let (verb, cap) = match (name, &head.method) {
         (Some(name), _) if name.is_empty() || name.contains('/') => return Route::Unknown,
         (None, &Method::GET) => (Verb::List, 0),
+        // The service makes a token: the caller sends no name and no
+        // body, and never puts a digest of its own.
+        (None, &Method::POST) if kind == Kind::Token => (Verb::Put, 0),
+        (Some(_), &Method::PUT) if kind == Kind::Token => return Route::WrongMethod,
         (Some(_), &Method::PUT) => (Verb::Put, RECORD_MAX),
         (Some(_), &Method::GET) => (Verb::Get, 0),
         (Some(_), &Method::DELETE) => (Verb::Delete, 0),
@@ -520,6 +597,29 @@ mod tests {
                 0
             ))
         );
+        let digest = "4e".repeat(32);
+        assert_eq!(
+            routed("POST", "/v1/tenant-tokens"),
+            Some((Kind::Token, Verb::Put, String::new(), None, 0))
+        );
+        assert_eq!(
+            routed("GET", "/v1/tenant-tokens?limit=5"),
+            Some((
+                Kind::Token,
+                Verb::List,
+                String::new(),
+                Some("limit=5".into()),
+                0
+            ))
+        );
+        assert_eq!(
+            routed("GET", &format!("/v1/tenant-tokens/{digest}")),
+            Some((Kind::Token, Verb::Get, digest.clone(), None, 0))
+        );
+        assert_eq!(
+            routed("DELETE", &format!("/v1/tenant-tokens/{digest}")),
+            Some((Kind::Token, Verb::Delete, digest, None, 0))
+        );
         // A name is checked once the caller is known, not here.
         assert_eq!(
             routed("GET", "/v1/trees/a%20b").map(|call| call.2),
@@ -541,6 +641,9 @@ mod tests {
             ("GET", "/v2/trees"),
             ("GET", "/v1/tenants"),
             ("GET", "/v1/treesx"),
+            ("POST", "/v1/tenant-token"),
+            ("POST", "/v1/tenant-tokens/"),
+            ("GET", "/v1/tenant-tokens/a/b"),
         ] {
             assert!(
                 matches!(operation(&head(method, uri)), Route::Unknown),
@@ -554,12 +657,38 @@ mod tests {
             ("POST", "/v1/trees/fleet-base"),
             ("PATCH", "/v1/nodes/000b"),
             ("HEAD", "/v1/trees/fleet-base"),
+            // A token is made by a POST of the collection and no other
+            // collection takes one; no digest is put.
+            ("POST", "/v1/groups"),
+            ("POST", "/v1/nodes"),
+            ("PUT", "/v1/tenant-tokens"),
+            ("DELETE", "/v1/tenant-tokens"),
+            ("PUT", "/v1/tenant-tokens/4e4e"),
+            ("POST", "/v1/tenant-tokens/4e4e"),
         ] {
             assert!(
                 matches!(operation(&head(method, uri)), Route::WrongMethod),
                 "{method} {uri}"
             );
         }
+    }
+
+    #[test]
+    fn a_token_is_named_by_its_digest() {
+        assert!(is_token_sha256(&"4e".repeat(32)));
+        for bad in [
+            "",
+            &"4e".repeat(31),
+            &"4e".repeat(33),
+            &"4E".repeat(32),
+            &format!("{}g", "4".repeat(63)),
+            // A token is never a name: 43 characters of base64url.
+            "YWNtZS10ZW5hbnQtdG9rZW4tMDEyMzQ1Njc4OWFiY2RlZg",
+        ] {
+            assert!(!is_token_sha256(bad), "{bad}");
+        }
+        assert_eq!(Kind::Token.action(Verb::Put), "tenant-token.put");
+        assert_eq!(Kind::Token.action(Verb::Delete), "tenant-token.delete");
     }
 
     #[test]

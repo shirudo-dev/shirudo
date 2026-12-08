@@ -48,6 +48,11 @@ Trees, groups, nodes and tenants
    * - Node
      - The name of a node's attestation key and the group the node is
        in.
+   * - Tenant token
+     - The SHA-256 of a token the tenant's nodes send, who put it and
+       whether it comes from the enrollment service's policy or was
+       made by this service for an operator. The service keeps no
+       token, only digests.
 
 Every record belongs to a tenant, which the caller's token names. A
 call reads and changes the records of its tenant only: the trees and
@@ -250,9 +255,11 @@ Least privilege
 ~~~~~~~~~~~~~~~
 
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.trees``,
-  ``shirudo.deploy_groups`` and ``shirudo.node_groups``, ``INSERT`` on
-  ``shirudo.tree_changes`` and ``SELECT`` on ``shirudo.enrollments`` and
-  ``shirudo.tenant_tokens``.
+  ``shirudo.deploy_groups``, ``shirudo.node_groups`` and
+  ``shirudo.tenant_tokens``, ``INSERT`` on ``shirudo.tree_changes`` and
+  ``SELECT`` on ``shirudo.enrollments``.
+  :src:`tools/backend/sql/60-access.sql` creates no user for a
+  service: create this one with these grants and no other.
 - Network: nodes reach ``--listen`` and nothing else of the service.
   Only operators reach ``--admin-listen``.
 - The service needs no registry credentials and no access to a signing
@@ -307,13 +314,68 @@ Put the certificate authority of the service's certificate in the config
 source directory as ``etc/shirudo/tree-ca.pem``, so that it is part of
 the signed image, with the tenant's token, which ``tenant.token_file``
 names (:doc:`enroll-server`, "Make a tenant token"). The service answers
-a target only with the token of the tenant its key enrolled into, and
+a target only with a token of the tenant its key enrolled into, and
 finds a token's tenant in ``shirudo.tenant_tokens``, which
-:doc:`tenants-put` loads. Any other token is told ``unassigned``. One image then serves every group: which tree a target
+:doc:`tenants-put` loads from the enrollment service's policy and the
+service itself writes for the tokens it makes ("Make a tenant token"
+below). Any other token is told ``unassigned``. One image then serves
+every group: which tree a target
 follows is the service's answer, asked at every run of
 ``shirudo-bpm-tree-sync.timer``. A target the service assigns no tree
 syncs nothing and reports that. A target that cannot reach the service
 fails its sync and keeps what it has loaded.
+
+Make a tenant token
+-------------------
+
+The service makes a token for the caller's tenant on a ``POST`` of
+``/v1/tenant-tokens`` with no body
+(:doc:`/reference/formats/tree-service`). It draws 32 random bytes,
+answers with them in base64url, 43 characters, and stores their SHA-256
+in ``shirudo.tenant_tokens`` as a row whose ``source`` is ``operator``
+and whose ``put_by`` is the caller.
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.tenant-token/1",
+    "token_sha256": "4e5d0d1c...",
+    "source": "operator",
+    "put_by": "alice@example.com",
+    "token": "At7QthZVvtIZ6BjMkWcDvc67zgKhgweVCplGxEKErss"}
+
+That reply is the one place the token is written. The service does not
+keep it, log it or put it in ``shirudo.tree_changes``, and no later
+call returns it: a token whose reply was lost is retired and made
+again. Put the token in the tenant's config image as the file
+``tenant.token_file`` names, as :doc:`enroll-server` describes for a
+token drawn by hand.
+
+From the row on, the token is the tenant's for every part of the
+backend that reads the table: this service answers a query that
+carries it, ingest takes a keepalive with it, and the enrollment
+service enrolls a node that sends it, provided its policy names the
+tenant and gives it the node's account or endorsement key.
+
+``GET /v1/tenant-tokens`` lists the digests of the tenant's tokens, the
+policy's and the made ones, each with its ``source`` and ``put_by``, and
+``GET /v1/tenant-tokens/<digest>`` reads one. ``DELETE`` of that path
+retires a made token: the service puts its row again with ``removed``
+set, and from then on no part of the backend knows a node by it. To
+replace a token, make the second, roll out the image that carries it,
+then retire the first.
+
+- A tenant has at most 16 made tokens that are not retired. One more is
+  status 409, ``too many tokens``: retire one first.
+- A token of the policy is listed and read, and not retired here:
+  status 409, ``in the policy``. Drop its digest from the policy and
+  run :doc:`tenants-put`, which would otherwise load it again.
+- A token is named by its digest in every path. A path with the token
+  in it is status 400, and whatever logs requests in front of the
+  service, and the service's own log at the debug level, then has the
+  token: retire it.
+- Retiring a token does not unenroll the nodes that enrolled with it.
+  They stay the tenant's, and are no longer answered until their image
+  carries a token the tenant has.
 
 Move a group to another tree
 ----------------------------
@@ -363,9 +425,10 @@ What it keeps and what it does not
 ----------------------------------
 
 Everything the service knows is in ClickHouse: ``shirudo.trees``,
-``shirudo.deploy_groups`` and ``shirudo.node_groups``
-(:doc:`tables/reference`). In memory it holds the answer it last gave
-each key, which it reuses for ``assignment_ttl_s``, and nothing else.
+``shirudo.deploy_groups``, ``shirudo.node_groups`` and the digests of
+``shirudo.tenant_tokens`` (:doc:`tables/reference`). In memory it holds
+the answer it last gave each key, which it reuses for
+``assignment_ttl_s``, and nothing else.
 
 - A restart loses only those answers. The next query of each node
   looks its assignment up again.
@@ -374,18 +437,23 @@ each key, which it reuses for ``assignment_ttl_s``, and nothing else.
   them all at a restart and at every change. Any other query gets
   status 503, and so does every operator call.
 - One instance only. The service checks that nothing in use is
-  deleted under a lock of its own process. A second instance could
-  delete a tree while the first binds a group to it.
+  deleted, and counts a tenant's made tokens, under a lock of its own
+  process. A second instance could delete a tree while the first binds
+  a group to it, or make a tenant's seventeenth token.
 - It keeps no token and no list of tokens it has seen. A token works
   for every call until it expires.
 
 Each change leaves a row in ``shirudo.tree_changes``: the tenant, the
-operator, what was put or deleted and the value a put set. The service
-writes that row before the change. When ClickHouse fails between the
-two, the caller gets status 503, the row stays, and making the change
-again logs it again. A put that changes nothing writes nothing.
+operator, what was put or deleted and the value a put set. A token
+made or retired leaves one too, with the token's digest for a subject.
+The service writes that row before the change. When ClickHouse fails
+between the two, the caller gets status 503, the row stays, and making
+the change again logs it again; a token whose row failed is never
+given out, and the next call makes another. A put that changes nothing
+writes nothing.
 
-Write the three tables only through the service. It refuses to answer
+Write the three tables only through the service, and the ``operator``
+rows of ``shirudo.tenant_tokens``. It refuses to answer
 from a row whose values it would not have stored, with status 503. The
 upatch service (:doc:`upatch-server`) is the one other writer: it
 stores and removes the record of each tree it publishes in
@@ -406,9 +474,10 @@ node's query that it answered, and it never logs a token.
    * - Line
      - What to do
    * - ``changed``
-     - Nothing: a tree, a group or a node was put or deleted. The line
-       has the ``tenant``, the ``operator``, the ``action`` and its
-       ``subject``, as the row in ``shirudo.tree_changes`` does.
+     - Nothing: a tree, a group or a node was put or deleted, or a
+       tenant token made or retired. The line has the ``tenant``, the
+       ``operator``, the ``action`` and its ``subject``, as the row in
+       ``shirudo.tree_changes`` does. A token's subject is its digest.
    * - ``operator call refused``
      - Read ``why`` and ``peer``, the caller's address. ``expired``,
        ``not yet valid`` and ``lives too long`` are about the token's
@@ -421,6 +490,13 @@ node's query that it answered, and it never logs a token.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
        node, group, tree.
+   * - ``refused: too many tokens``
+     - The tenant has 16 made tokens. List them and retire one that no
+       image carries any more.
+   * - ``refused: in the policy``
+     - A call tried to retire a token of the enrollment service's
+       policy. Drop the digest from the policy and run
+       :doc:`tenants-put`.
    * - ``refused: the key did not enroll into the tenant``
      - The key has not enrolled, or enrolled into another tenant. Check
        ``shirudo.enrollments`` for its ``ak_name``; the caller got
@@ -433,8 +509,8 @@ node's query that it answered, and it never logs a token.
      - ClickHouse did not answer, and the caller got status 503 unless
        the service had an earlier answer for the key. When the error
        says that a table holds a row the service did not write, someone
-       inserted a tree, a group or a node past the service: put the
-       record again through the service.
+       inserted a tree, a group, a node or a token past the service: put
+       the record again through the service, or remove the token's row.
 
 Limits
 ------
@@ -451,6 +527,14 @@ Limits
   node that follows a tree to one whose publication does not accept
   that tree. A node that follows no tree yet takes whichever signed
   tree the service names.
+- Whoever can call the operator API for a tenant can make a token the
+  whole backend takes for that tenant, 16 at a time, and retire the
+  made ones. A token alone enrolls no node: the enrollment service
+  still holds the node's account or endorsement key against its
+  policy. With ``tenant_check`` loose in the backend's settings, a
+  token decides which tenant the records of a key that has not
+  enrolled are filed under (:doc:`maintain`).
+- The service revokes no made token on its own, and none expires.
 - The service does not ask the registry whether a tree it stores is
   there, or whether its reference resolves.
 - The limit counts by source address. Nodes behind one address share

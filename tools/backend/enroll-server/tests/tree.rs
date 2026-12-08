@@ -1348,3 +1348,456 @@ async fn both_listeners_stop_on_request() {
     assert!(h.nodes.connect(h.nodes.hybrid()).await.is_err());
     assert!(h.operators.connect(h.operators.hybrid()).await.is_err());
 }
+
+/// The digest of a tenant's token of the policy, as the harness loads it.
+fn policy_digest(tenant: &str) -> String {
+    enroll_server::policy::token_sha256(&tenant_token(tenant))
+}
+
+/// Has the service make a token for a tenant. Returns the digest and
+/// the token of the reply, which is held to its documented form.
+async fn mint(h: &TreeHarness, tenant: &str) -> (String, String) {
+    let (status, reply) = h.as_tenant(tenant, "POST", "/v1/tenant-tokens", "").await;
+    assert_eq!(status, 201, "{reply}");
+    let members = reply.as_object().unwrap();
+    assert_eq!(members.len(), 5, "{reply}");
+    assert_eq!(reply["schema"], "shirudo.tree.tenant-token/1");
+    assert_eq!(reply["source"], "operator");
+    assert_eq!(reply["put_by"], format!("{tenant}-operator"));
+    let digest = reply["token_sha256"].as_str().unwrap().to_string();
+    let token = reply["token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 43);
+    assert!(enroll_server::policy::is_tenant_token(&token));
+    assert_eq!(enroll_server::policy::token_sha256(&token), digest);
+    (digest, token)
+}
+
+fn token_entry(digest: &str, source: &str, put_by: &str) -> Value {
+    json!({"token_sha256": digest, "source": source, "put_by": put_by})
+}
+
+fn token_doc(digest: &str, source: &str, put_by: &str) -> Value {
+    record(
+        "shirudo.tree.tenant-token/1",
+        token_entry(digest, source, put_by),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_operator_has_a_tenant_token_made_and_retires_it() {
+    let h = TreeHarness::start().await;
+    let policy = policy_digest("acme");
+    let (first, first_token) = mint(&h, "acme").await;
+    let (second, second_token) = mint(&h, "acme").await;
+    assert_ne!(first_token, second_token);
+
+    // One token read: the entry, and never the token.
+    let path = format!("/v1/tenant-tokens/{first}");
+    let made = token_doc(&first, "operator", "acme-operator");
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, made.clone())
+    );
+    let loaded = token_doc(&policy, "policy", "");
+    assert_eq!(
+        h.as_tenant("acme", "GET", &format!("/v1/tenant-tokens/{policy}"), "")
+            .await,
+        (200, loaded)
+    );
+
+    // The list has both sources in the order of their digests.
+    let mut entries = [
+        (first.clone(), "operator", "acme-operator"),
+        (second.clone(), "operator", "acme-operator"),
+        (policy.clone(), "policy", ""),
+    ];
+    entries.sort();
+    let listed: Vec<Value> = entries
+        .iter()
+        .map(|(digest, source, by)| token_entry(digest, source, by))
+        .collect();
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.tenant-tokens/1", "tokens": listed})
+        )
+    );
+    // Cut, it names the digest to go on after.
+    let (status, page) = h
+        .as_tenant("acme", "GET", "/v1/tenant-tokens?limit=2", "")
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(page["tokens"], json!(listed[..2]));
+    assert_eq!(page["next"], entries[1].0.as_str());
+    let rest = format!("/v1/tenant-tokens?after={}&limit=2", entries[1].0);
+    assert_eq!(
+        h.as_tenant("acme", "GET", &rest, "").await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.tenant-tokens/1", "tokens": listed[2..]})
+        )
+    );
+
+    // Retiring answers with the entry it retired, once.
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, (200, made));
+    let missing = (404, json!("not found\n"));
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, missing);
+    assert_eq!(h.as_tenant("acme", "GET", &path, "").await, missing);
+    let (_, left) = h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await;
+    assert_eq!(left["tokens"].as_array().unwrap().len(), 2);
+    // A digest nobody has.
+    let nobody = format!("/v1/tenant-tokens/{}", "0".repeat(64));
+    assert_eq!(h.as_tenant("acme", "GET", &nobody, "").await, missing);
+    assert_eq!(h.as_tenant("acme", "DELETE", &nobody, "").await, missing);
+
+    // A token of the policy is only the policy's to retire.
+    let writes = (h.store.log().len(), h.store.count(store::PUT_TOKEN));
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", &format!("/v1/tenant-tokens/{policy}"), "")
+            .await,
+        (409, json!("in the policy\n"))
+    );
+    assert_eq!(
+        (h.store.log().len(), h.store.count(store::PUT_TOKEN)),
+        writes
+    );
+    assert!(!h.store.tokens.lock().unwrap()[&policy].removed);
+
+    // Each change is logged by its digest, and the row is the caller's.
+    let by = |action: &str, digest: &str, value: &str| {
+        (
+            "acme".to_string(),
+            "acme-operator".to_string(),
+            action.to_string(),
+            digest.to_string(),
+            value.to_string(),
+        )
+    };
+    assert_eq!(
+        h.store.log(),
+        [
+            by("tenant-token.put", &first, r#"{"source":"operator"}"#),
+            by("tenant-token.put", &second, r#"{"source":"operator"}"#),
+            by("tenant-token.delete", &first, ""),
+        ]
+    );
+    let tokens = h.store.tokens.lock().unwrap();
+    assert!(tokens[&first].removed && !tokens[&second].removed);
+    assert_eq!(tokens[&first].values, ["acme", "operator"]);
+    assert_eq!(tokens[&first].by, "acme-operator");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_token_is_its_tenants_alone() {
+    let h = TreeHarness::start().await;
+    let (ours, _) = mint(&h, "acme").await;
+    let (theirs, _) = mint(&h, "globex").await;
+    let missing = (404, json!("not found\n"));
+    // acme neither reads nor retires what globex has, made or loaded.
+    for digest in [theirs.clone(), policy_digest("umbrella")] {
+        let path = format!("/v1/tenant-tokens/{digest}");
+        assert_eq!(h.as_tenant("acme", "GET", &path, "").await, missing);
+        assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, missing);
+    }
+    assert!(!h.store.tokens.lock().unwrap()[&theirs].removed);
+    let digests = |reply: Value| -> Vec<String> {
+        let tokens = reply["tokens"].as_array().unwrap();
+        tokens
+            .iter()
+            .map(|token| token["token_sha256"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let mut expected = vec![ours.clone(), policy_digest("acme")];
+    expected.sort();
+    let (_, listed) = h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await;
+    assert_eq!(digests(listed), expected);
+    // A list that goes on after another tenant's digest shows none of
+    // that tenant's.
+    let after = format!("/v1/tenant-tokens?after={}", "0".repeat(64));
+    let (_, listed) = h.as_tenant("acme", "GET", &after, "").await;
+    assert_eq!(digests(listed), expected);
+    let (_, listed) = h.as_tenant("globex", "GET", "/v1/tenant-tokens", "").await;
+    assert_eq!(digests(listed), std::slice::from_ref(&theirs));
+    // globex still has its token, and retires it.
+    let path = format!("/v1/tenant-tokens/{theirs}");
+    assert_eq!(h.as_tenant("globex", "DELETE", &path, "").await.0, 200);
+    assert_eq!(
+        h.as_tenant("acme", "GET", &format!("/v1/tenant-tokens/{ours}"), "")
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_is_answered_for_a_made_token_until_it_is_retired() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("acme", "fleet-base", "prod", 1).await;
+    let assigned = |token: String| {
+        let (h, key) = (&h, &key);
+        async move {
+            let (status, body) = h.query_with(key, &token).await;
+            assert_eq!(status, 200);
+            let reply: Value = serde_json::from_slice(&body).unwrap();
+            reply["status"] == "assigned"
+        }
+    };
+    let (digest, token) = mint(&h, "acme").await;
+    let (_, theirs) = mint(&h, "umbrella").await;
+    assert!(assigned(token.clone()).await);
+    // The token of another tenant gets the node nothing.
+    assert!(!assigned(theirs).await);
+    // Remembered, the answer is not looked up again.
+    let lookups = h.store.lookups();
+    assert!(assigned(token.clone()).await);
+    assert_eq!(h.store.lookups(), lookups);
+    // Retiring forgets it: the next query is looked up and unassigned.
+    let path = format!("/v1/tenant-tokens/{digest}");
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await.0, 200);
+    assert!(!assigned(token.clone()).await);
+    assert_eq!(h.store.lookups(), lookups + 1);
+    // The policy's token still serves, and a token made since does:
+    // making one forgets the answers too.
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    let lookups = h.store.lookups();
+    let (_, again) = mint(&h, "acme").await;
+    assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
+    assert_eq!(h.store.lookups(), lookups + 1);
+    assert!(assigned(again).await);
+    assert!(!assigned(token).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_has_sixteen_made_tokens_at_once() {
+    let h = TreeHarness::start().await;
+    let mut made = Vec::new();
+    for _ in 0..16 {
+        made.push(mint(&h, "acme").await.0);
+    }
+    let writes = (h.store.log().len(), h.store.count(store::PUT_TOKEN));
+    let too_many = (409, json!("too many tokens\n"));
+    let post = |tenant: &'static str| h.as_tenant(tenant, "POST", "/v1/tenant-tokens", "");
+    assert_eq!(post("acme").await, too_many);
+    assert_eq!(
+        (h.store.log().len(), h.store.count(store::PUT_TOKEN)),
+        writes
+    );
+    // The policy's token does not count, nor another tenant's.
+    mint(&h, "umbrella").await;
+    // One retired makes room for one.
+    let path = format!("/v1/tenant-tokens/{}", made[3]);
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await.0, 200);
+    mint(&h, "acme").await;
+    assert_eq!(post("acme").await, too_many);
+    let (_, listed) = h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await;
+    assert_eq!(listed["tokens"].as_array().unwrap().len(), 17);
+    assert!(listed.get("next").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_made_token_is_in_its_reply_and_nowhere_else() {
+    let h = TreeHarness::start().await;
+    let key = h.bind("logged-tenant", "fleet-base", "prod", 1).await;
+    let (digest, token) = mint(&h, "logged-tenant").await;
+    let path = format!("/v1/tenant-tokens/{digest}");
+    // Every later reply, a refused retire and a failed call included.
+    let mut replies = Vec::new();
+    for (method, path) in [
+        ("GET", path.as_str()),
+        ("GET", "/v1/tenant-tokens"),
+        ("DELETE", path.as_str()),
+        ("DELETE", path.as_str()),
+    ] {
+        let answer = h.as_tenant("logged-tenant", method, path, "").await;
+        replies.push(answer.1.to_string());
+    }
+    assert!(replies.iter().all(|reply| !reply.contains(&token)));
+    assert!(replies[..3].iter().all(|reply| reply.contains(&digest)));
+    // Nothing the service sent ClickHouse held it but a node's query,
+    // which sends its digest.
+    let _ = h.query_with(&key, &token).await;
+    for q in h.store.queries.lock().unwrap().iter() {
+        assert!(!q.query.contains(&token) && !q.body.contains(&token));
+        assert!(q.params.values().all(|value| !value.contains(&token)));
+    }
+    let changes = serde_json::to_string(&*h.store.changes.lock().unwrap()).unwrap();
+    assert!(changes.contains(&digest) && !changes.contains(&token));
+
+    let log = log_text();
+    assert!(!log.contains(&token));
+    // The log names who had which token made and retired, by digest.
+    for action in ["tenant-token.put", "tenant-token.delete"] {
+        let line = log
+            .lines()
+            .find(|line| {
+                line.contains("changed") && line.contains(action) && line.contains(&digest)
+            })
+            .unwrap_or_else(|| panic!("no line for {action}"));
+        assert!(line.contains("logged-tenant-operator"), "{line}");
+    }
+
+    // An operator who names a call by the token and not its digest is
+    // refused, and the service's line of the refusal names no subject.
+    // The front's own line, at the debug level, has the path of any
+    // call it did not answer with 200, as the caller sent it.
+    let named = format!("/v1/tenant-tokens/{token}");
+    assert_eq!(
+        h.as_tenant("logged-tenant", "GET", &named, "").await,
+        (400, json!("malformed request\n"))
+    );
+    let log = log_text();
+    let refused = log
+        .lines()
+        .find(|line| line.contains("malformed call") && line.contains("logged-tenant-operator"))
+        .expect("no line for the refusal");
+    assert!(refused.contains("tenant-token.get") && !refused.contains(&token));
+    for line in log.lines().filter(|line| line.contains(&token)) {
+        assert!(line.contains("DEBUG") && line.contains("path="), "{line}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_or_unsigned_token_call_is_refused() {
+    let h = TreeHarness::start().await;
+    let (digest, _) = mint(&h, "acme").await;
+    let writes = (h.store.log().len(), h.store.queries.lock().unwrap().len());
+    let malformed = (400, json!("malformed request\n"));
+    let one = format!("/v1/tenant-tokens/{digest}");
+    for (method, path) in [
+        // A name that is not a digest.
+        ("GET", format!("/v1/tenant-tokens/{}", &digest[..63])),
+        ("GET", format!("/v1/tenant-tokens/{digest}0")),
+        (
+            "DELETE",
+            format!("/v1/tenant-tokens/{}", digest.to_uppercase()),
+        ),
+        ("DELETE", "/v1/tenant-tokens/fleet-base".to_string()),
+        // A query string a call does not take, or not in its form.
+        ("POST", "/v1/tenant-tokens?limit=1".to_string()),
+        ("POST", "/v1/tenant-tokens?".to_string()),
+        ("GET", format!("{one}?limit=1")),
+        ("DELETE", format!("{one}?after={digest}")),
+        ("GET", "/v1/tenant-tokens?after=fleet-base".to_string()),
+        ("GET", format!("/v1/tenant-tokens?after={}", &digest[..10])),
+        ("GET", "/v1/tenant-tokens?limit=0".to_string()),
+        ("GET", "/v1/tenant-tokens?limit=x".to_string()),
+        ("GET", "/v1/tenant-tokens?before=1".to_string()),
+    ] {
+        assert_eq!(
+            h.as_tenant("acme", method, &path, "").await,
+            malformed,
+            "{method} {path}"
+        );
+    }
+    // A call that makes a token takes no body, and no digest is put.
+    let token = h.token("acme", "alice");
+    let call = |method: &'static str, path: String, body: &'static str| {
+        let (h, token) = (&h, &token);
+        async move { h.call(Some(token), method, &path, body).await.status }
+    };
+    assert_eq!(call("POST", "/v1/tenant-tokens".into(), "{}").await, 413);
+    assert_eq!(call("PUT", one.clone(), "").await, 405);
+    assert_eq!(call("PUT", "/v1/tenant-tokens".into(), "").await, 405);
+    assert_eq!(call("POST", one.clone(), "").await, 405);
+    assert_eq!(call("POST", "/v1/trees".into(), "").await, 405);
+    // No token, no call: the service asks ClickHouse nothing.
+    for (method, path) in [
+        ("POST", "/v1/tenant-tokens"),
+        ("GET", "/v1/tenant-tokens"),
+        ("GET", one.as_str()),
+        ("DELETE", one.as_str()),
+    ] {
+        let answer = refusal(&h.call(None, method, path, "").await);
+        assert_eq!((answer.0, answer.1.as_str()), (401, "Bearer"), "{method}");
+        assert_eq!(
+            h.call(Some("not.a.token"), method, path, "").await.status,
+            401
+        );
+    }
+    assert_eq!(
+        (h.store.log().len(), h.store.queries.lock().unwrap().len()),
+        writes
+    );
+    // The nodes' listener has none of the calls.
+    assert_eq!(h.nodes.send("POST", "/v1/tenant-tokens", "").await.0, 404);
+    assert!(!h.store.tokens.lock().unwrap()[&digest].removed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn token_calls_with_clickhouse_down() {
+    let h = TreeHarness::start().await;
+    let (digest, _) = mint(&h, "acme").await;
+    let one = format!("/v1/tenant-tokens/{digest}");
+    let unavailable = (503, json!("try again later\n"));
+    let calls = [
+        ("POST", "/v1/tenant-tokens"),
+        ("GET", "/v1/tenant-tokens"),
+        ("GET", one.as_str()),
+        ("DELETE", one.as_str()),
+    ];
+    h.store.down.store(true, Ordering::SeqCst);
+    for (method, path) in calls {
+        let answer = h.as_tenant("acme", method, path, "").await;
+        assert_eq!(answer, unavailable, "{method} {path}");
+    }
+    h.store.down.store(false, Ordering::SeqCst);
+    assert_eq!(h.store.tokens.lock().unwrap().len(), 3);
+
+    // The log cannot be written: no row is, and no token is given out.
+    let rows = h.store.count(store::PUT_TOKEN);
+    *h.store.fail.lock().unwrap() = Some(store::LOG_CHANGE);
+    assert_eq!(
+        h.as_tenant("acme", "POST", "/v1/tenant-tokens", "").await,
+        unavailable
+    );
+    assert_eq!(h.as_tenant("acme", "DELETE", &one, "").await, unavailable);
+    assert_eq!(h.store.count(store::PUT_TOKEN), rows);
+    // The log line went in and the row did not: the token made is
+    // dropped with the reply, and the one to retire still stands.
+    *h.store.fail.lock().unwrap() = Some(store::PUT_TOKEN);
+    let log = h.store.log().len();
+    assert_eq!(
+        h.as_tenant("acme", "POST", "/v1/tenant-tokens", "").await,
+        unavailable
+    );
+    assert_eq!(h.as_tenant("acme", "DELETE", &one, "").await, unavailable);
+    assert_eq!(h.store.log().len(), log + 2);
+    *h.store.fail.lock().unwrap() = None;
+    assert_eq!(h.as_tenant("acme", "GET", &one, "").await.0, 200);
+    let (_, listed) = h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await;
+    assert_eq!(listed["tokens"].as_array().unwrap().len(), 2);
+    assert_eq!(h.as_tenant("acme", "DELETE", &one, "").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_row_the_service_did_not_write_is_no_answer() {
+    let h = TreeHarness::start().await;
+    // Someone inserts rows past the service: an operator's token that
+    // names nobody, and a source the table does not have.
+    let unavailable = (503, json!("try again later\n"));
+    for (digest, source, by) in [
+        ("9".repeat(64), "operator", ""),
+        ("8".repeat(64), "imported", "alice"),
+        ("7".repeat(64), "policy", "alice"),
+    ] {
+        h.store.put_token(&digest, "byhand", source, by, false);
+        let one = format!("/v1/tenant-tokens/{digest}");
+        for (method, path) in [
+            ("GET", one.as_str()),
+            ("DELETE", one.as_str()),
+            ("GET", "/v1/tenant-tokens"),
+        ] {
+            let answer = h.as_tenant("byhand", method, path, "").await;
+            assert_eq!(answer, unavailable, "{method} {source}");
+        }
+        assert!(!h.store.tokens.lock().unwrap()[&digest].removed);
+        h.store.tokens.lock().unwrap().remove(&digest);
+    }
+    assert!(log_text().contains("holds a row the service did not write"));
+    // Another tenant is served all the while.
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/tenant-tokens", "").await.0,
+        200
+    );
+}

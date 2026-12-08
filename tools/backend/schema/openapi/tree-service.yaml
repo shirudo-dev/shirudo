@@ -11,7 +11,8 @@ info:
     The HTTP API of `tree-server`, the tree service of the example backend
     (`tools/backend/enroll-server`). A target asks it which upatch tree it
     follows. Operators store where trees are published, bind deployment
-    groups to trees and nodes to groups.
+    groups to trees and nodes to groups, and have the service make the
+    tenant tokens their targets send.
 
     The service has two listeners that present the same certificate. The
     listener of `--listen` serves the node API, `POST /v1/tree`. The
@@ -32,7 +33,8 @@ info:
     Authentication of the node API: no operator token. The query carries
     the tenant token of the target in its body, see `POST /v1/tree`.
 
-    Replies: a status 200 reply to a `/v1/` call is a JSON document
+    Replies: a status 200 reply to a `/v1/` call, and the status 201
+    reply to `POST /v1/tenant-tokens`, is a JSON document
     (`application/json`) whose `schema` member names its type. Every other
     reply, and the reply of `/healthz`, is one line of text
     (`text/plain; charset=utf-8`), never JSON. The line says no more than
@@ -49,7 +51,8 @@ info:
     - 405 `method not allowed`: the path exists and does not take the
       method. `/healthz` takes `GET`, `/v1/tree` takes `POST`,
       `/v1/session` takes `GET`, a collection takes `GET`, a record takes
-      `PUT`, `GET` and `DELETE`.
+      `PUT`, `GET` and `DELETE`. `/v1/tenant-tokens` takes `POST` as
+      well, and a tenant token takes `GET` and `DELETE`.
 
     A parser of the service refuses a member it does not know and a member
     given twice. A path is read as it is sent, without percent-decoding.
@@ -71,6 +74,10 @@ tags:
     description: The tenant's deployment groups and the tree each follows.
   - name: nodes
     description: The tenant's nodes, by attestation key name, and the group of each.
+  - name: tenant-tokens
+    description: >-
+      The tokens the tenant's targets send, by their SHA-256: made by the
+      service, read, listed and retired.
   - name: health
     description: Whether the service runs.
 security:
@@ -672,6 +679,170 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/tenant-tokens:
+    servers: *admin
+    post:
+      tags: [tenant-tokens]
+      operationId: makeTenantToken
+      summary: Have the service make a tenant token
+      description: >-
+        The service draws a token for the tenant of the call, stores its
+        SHA-256 in `shirudo.tenant_tokens` with `source` `operator`, and
+        answers with the token. This reply is the only message that ever
+        holds the token: the service keeps its digest alone, and no
+        other call returns it. The call takes no body and no query
+        string. A tenant has at most 16 tokens made this way that are
+        not retired.
+      responses:
+        "201":
+          description: The token that was made, with its digest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantTokenMade"
+              example:
+                schema: shirudo.tree.tenant-token/1
+                token_sha256: 4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c
+                source: operator
+                put_by: alice@example.com
+                token: At7QthZVvtIZ6BjMkWcDvc67zgKhgweVCplGxEKErss
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/TooManyTokens"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [tenant-tokens]
+      operationId: listTenantTokens
+      summary: List the tenant's tokens by their digests
+      description: >-
+        The tenant's tokens that are not retired, those of the enrollment
+        service's policy and those the service made, in the byte order of
+        `token_sha256`. No entry holds a token. The query string is
+        `after=<digest>`, `limit=<n>`, or both joined by `&` in either
+        order, each once. Anything else in it is status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The `token_sha256` the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/TokenSha256"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantTokenList"
+              example:
+                schema: shirudo.tree.tenant-tokens/1
+                tokens:
+                  - token_sha256: 4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c
+                    source: operator
+                    put_by: alice@example.com
+                  - token_sha256: 9a01b7f29a01b7f29a01b7f29a01b7f29a01b7f29a01b7f29a01b7f29a01b7f2
+                    source: policy
+                    put_by: ""
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/tenant-tokens/{token_sha256}:
+    servers: *admin
+    parameters:
+      - name: token_sha256
+        in: path
+        required: true
+        description: >-
+          The SHA-256 of the token, never the token. One that is not in
+          its form is status 400.
+        schema:
+          $ref: "#/components/schemas/TokenSha256"
+    get:
+      tags: [tenant-tokens]
+      operationId: getTenantToken
+      summary: Read a tenant token by its digest
+      description: >-
+        A token of either source that the tenant has and that is not
+        retired. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The tenant token, without the token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantTokenRecord"
+              example: &tenant_token_example
+                schema: shirudo.tree.tenant-token/1
+                token_sha256: 4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c4e5d0d1c
+                source: operator
+                put_by: alice@example.com
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [tenant-tokens]
+      operationId: retireTenantToken
+      summary: Retire a tenant token the service made
+      description: >-
+        The service puts the token's row again with `removed` set, and
+        the backend no longer knows a target by the token. Only a token
+        whose `source` is `operator` is retired here: one of the
+        enrollment service's policy is status 409. The call takes no
+        query string and no body.
+      responses:
+        "200":
+          description: The tenant token that was retired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantTokenRecord"
+              example: *tenant_token_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InPolicy"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 components:
   securitySchemes:
     bearerAuth:
@@ -778,11 +949,30 @@ components:
           schema:
             type: string
           example: "in use\n"
+    TooManyTokens:
+      description: >-
+        The tenant has 16 tokens the service made that are not retired.
+        The body is the line `too many tokens`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many tokens\n"
+    InPolicy:
+      description: >-
+        The token is one of the enrollment service's policy, which only a
+        change to that policy retires. The body is the line `in the
+        policy`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "in the policy\n"
     BodyTooLarge:
       description: >-
-        The body is larger than the call's limit. A `GET` or a `DELETE`
-        takes no body, so any body is too large. The body of the reply is
-        the line `body too large`.
+        The body is larger than the call's limit. A `GET`, a `DELETE` or
+        the `POST` of `/v1/tenant-tokens` takes no body, so any body is
+        too large. The body of the reply is the line `body too large`.
       content:
         text/plain:
           schema:
@@ -1061,3 +1251,85 @@ components:
           description: >-
             Only when the tenant has more nodes than the list holds: the
             `ak_name` to pass as `after` for the ones that follow.
+    TokenSha256:
+      type: string
+      description: >-
+        The SHA-256 of a tenant token, which names the token in every
+        call: 64 lowercase hex digits.
+      pattern: "^[0-9a-f]{64}$"
+    TenantTokenSource:
+      type: string
+      description: >-
+        `operator` for a token the service made for an operator, `policy`
+        for one whose digest `tenants-put` loaded from the enrollment
+        service's policy.
+      enum: [policy, operator]
+    TenantTokenRecord:
+      type: object
+      required: [schema, token_sha256, source, put_by]
+      properties:
+        schema:
+          const: shirudo.tree.tenant-token/1
+        token_sha256:
+          $ref: "#/components/schemas/TokenSha256"
+        source:
+          $ref: "#/components/schemas/TenantTokenSource"
+        put_by:
+          type: string
+          description: >-
+            The operator whose call made the token. Empty for a token of
+            the policy.
+          maxLength: 128
+    TenantTokenMade:
+      type: object
+      description: >-
+        A tenant token in the reply to the call that made it, the only
+        message with the member `token`.
+      required: [schema, token_sha256, source, put_by, token]
+      properties:
+        schema:
+          const: shirudo.tree.tenant-token/1
+        token_sha256:
+          $ref: "#/components/schemas/TokenSha256"
+        source:
+          const: operator
+        put_by:
+          type: string
+          description: The operator whose call made the token.
+          minLength: 1
+          maxLength: 128
+        token:
+          type: string
+          description: >-
+            The token: 32 random bytes in base64url without padding. The
+            file that `tenant.token_file` of a target's config names
+            holds it.
+          pattern: "^[A-Za-z0-9_-]{43}$"
+    TenantTokenEntry:
+      type: object
+      description: A tenant token without `schema`, as a list holds it.
+      required: [token_sha256, source, put_by]
+      properties:
+        token_sha256:
+          $ref: "#/components/schemas/TokenSha256"
+        source:
+          $ref: "#/components/schemas/TenantTokenSource"
+        put_by:
+          type: string
+          maxLength: 128
+    TenantTokenList:
+      type: object
+      required: [schema, tokens]
+      properties:
+        schema:
+          const: shirudo.tree.tenant-tokens/1
+        tokens:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/TenantTokenEntry"
+        next:
+          $ref: "#/components/schemas/TokenSha256"
+          description: >-
+            Only when the tenant has more tokens than the list holds: the
+            `token_sha256` to pass as `after` for the ones that follow.

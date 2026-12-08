@@ -15,7 +15,8 @@ raises trust in nodes; tenants-put loads tenant_tokens from the
 enrollment service's policy; enroll-server does the same for a node that
 enrolls itself and records each answer it verified in
 enrollment_records; tree-server writes trees, deploy_groups and
-node_groups for the operators who call it and logs each change in
+node_groups for the operators who call it, and the tenant_tokens rows
+of the tokens it makes for them, and logs each change in
 tree_changes; the operator writes builds, manual fixes and settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
@@ -74,7 +75,9 @@ Views, functions and jobs
    first in tree_changes, and answers a node's query for its tree from
    the three, reading enrollments for the tenant of a key. One change
    at a time: a key is bound only in the tenant it enrolled into, and a
-   tree or group in use is not deleted.
+   tree or group in use is not deleted. Puts the digest of each token
+   it makes for an operator into tenant_tokens, and the row again
+   removed when an operator retires the token.
 
 shirudo.nodes
 -------------
@@ -440,9 +443,10 @@ shirudo.tenant_tokens
 
 .. clickhouse-table:: shirudo.tenant_tokens
    :kind: ref
-   :written-by: jobs/tenants-put
+   :written-by: jobs/tenants-put; tree-server, for the tokens it makes
    :row-size: ~120 B (estimate: a digest and a tenant name).
-   :scale: Every token a tenant has had, about two a tenant. No TTL.
+   :scale: Every token a tenant has had: about two a tenant from the
+      policy, and at most 16 at once made for its operators. No TTL.
    :reference: 2,000 rows ≈ 240 kB
    :bytes: 2.4e+05
 
@@ -457,12 +461,13 @@ shirudo.tenant_tokens
    - A digest is one tenant's for good: tenants-put refuses to put it
      under another, removed or not.
    - tenants-put removes and rewrites only the rows whose source is
-     ``policy``.
+     ``policy``, and tree-server only those whose source is
+     ``operator``.
 
    :token_sha256: The SHA-256 of the token, 64 lowercase hex digits.
    :tenant: The tenant the token names.
    :removed: 1 once the policy no longer names the token, or once an operator retired it.
-   :source: ``policy`` for a digest tenants-put loaded from the policy, ``operator`` for a token made for an operator.
+   :source: ``policy`` for a digest tenants-put loaded from the policy, ``operator`` for a token tree-server made for an operator.
    :put_by: The operator a token was made for or who retired it. Empty in a ``policy`` row.
    :put_at: When the row was put.
 
@@ -607,12 +612,13 @@ shirudo.tree_changes
    :written-by: tree-server; the upatch service, for the trees it publishes
    :ttl: None: a row is never removed.
    :row-size: ~250 B (estimate: a subject and the value a put set).
-   :scale: One row per change to trees, deploy_groups and node_groups.
+   :scale: One row per change to trees, deploy_groups and node_groups, and per token made or retired.
    :reference: 20,000 rows ≈ 5 MB
    :bytes: 5e+06
 
-   Who changed which tree, group or node binding, and to what. The three
-   tables keep the newest row of a name; this one keeps every change.
+   Who changed which tree, group or node binding, and to what, and who
+   made or retired which tenant token. The tables keep the newest row
+   of a name; this one keeps every change.
 
    - Append-only: no row is replaced.
    - A change is logged before it is made. A row whose change then failed
@@ -621,6 +627,6 @@ shirudo.tree_changes
    :at: When the change was logged.
    :tenant: The tenant the change was made in.
    :operator: Who made it.
-   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put`` or ``node.delete``.
-   :subject: The tree_id, the group's name or the ak_name.
-   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node. Empty for a delete.
+   :action: ``tree.put``, ``tree.delete``, ``group.put``, ``group.delete``, ``node.put``, ``node.delete``, ``tenant-token.put`` or ``tenant-token.delete``.
+   :subject: The tree_id, the group's name, the ak_name or the token's SHA-256.
+   :value: What a put set, as JSON text: endpoint and reference of a tree, tree_id of a group, group of a node, source of a tenant token, never the token. Empty for a delete.
