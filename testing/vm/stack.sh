@@ -13,8 +13,10 @@ STACK_NAME=shirudo-dev
 REGISTRY=127.0.0.1:15444
 COLLECTOR=127.0.0.1:14319
 CLICKHOUSE=127.0.0.1:18124
-# The backend's services, which run on the host: what a node asks for its
-# tree, and what an operator calls of the tree, upatch and SBOM service.
+# The backend's services, which run on the host: what a node enrolls
+# with and asks for its tree, and what an operator calls of the tree,
+# upatch and SBOM service.
+ENROLL_SERVICE=127.0.0.1:14446
 TREE_NODES=127.0.0.1:14447
 TREE_SERVICE=127.0.0.1:14448
 UPATCH_SERVICE=127.0.0.1:14449
@@ -37,7 +39,7 @@ exec 9>"$W/.lock"
 flock 9
 case "$TLS_DIR/" in "$REPO/"*) echo 'stack private keys must be outside the checkout' >&2; exit 1 ;; esac
 SERVICES=$W/services
-command=${1:?usage: stack.sh prepare|oci|telemetry|services|env|down|enroll|sbom|shields|xtop|vm}
+command=${1:?usage: stack.sh prepare|oci|telemetry|services|enroll-service|env|down|enroll|sbom|shields|xtop|vm}
 shift
 prepare()
 {
@@ -134,8 +136,8 @@ services()
 		echo 'no cargo to build the services: run .github/scripts/install-rust.sh, then make services' >&2
 		return 0
 	fi
-	(cd "$CRATE" && cargo build --release --locked --bin tree-server \
-		--bin upatch-server --bin sbom-server) >&2
+	(cd "$CRATE" && cargo build --release --locked --bin enroll-server \
+		--bin tree-server --bin upatch-server --bin sbom-server) >&2
 	mkdir -p "$SERVICES" "$W/sbom"
 	[ -s "$ISSUER_KEY" ] || "$shirudo" backend issuer init --key "$ISSUER_KEY" >/dev/null
 	"$shirudo" backend issuer jwks --key "$ISSUER_KEY" >"$SERVICES/keys.json"
@@ -164,10 +166,72 @@ services()
 	service_start upatch-server "$UPATCH_SERVICE" \
 		--listen="$UPATCH_SERVICE" --registry-ca="$W/ca.pem"
 	service_start sbom-server "$SBOM_SERVICE" --listen="$SBOM_SERVICE"
+	enroll_service
 	printf 'Services: tree https://%s, upatch https://%s, SBOM https://%s\n' \
 		"$TREE_SERVICE" "$UPATCH_SERVICE" "$SBOM_SERVICE"
 	printf 'Log in: shirudo backend login --key "$ISSUER_KEY" --issuer %s --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"\n' \
 		"$ISSUER"
+}
+
+# The enrollment service of tools/backend/enroll-server, with the tpm
+# provider, for the test VMs of the checkout: a VM whose config names
+# it enrolls its attestation key itself, by credential activation, as
+# make vm-enroll enrolls it from the builder's records. Its policy
+# names machines, so it is written from what the builder of each VM's
+# vTPM recorded, the endorsement key in enroll.json and the authority
+# of its certificate in ek-ca.pem, and the service, which reads its
+# policy once, starts again when a VM is added. Only a VM that make vm
+# booted for the stack, which leaves stack-enroll in its directory, is
+# in the policy, not the nodes of an end-to-end run. A tenant names at
+# least one key, so without a VM no service runs. The token a VM sends
+# is the one the tree service made, which the service finds in
+# shirudo.tenant_tokens.
+enroll_service()
+{
+	[ -x "$CRATE/target/release/enroll-server" ] && [ -d "$SERVICES" ] ||
+		return 0
+	vms=${TEST_VM_WORK_DIR:-$REPO/build/test-vm}/vms
+	: >"$SERVICES/ek-ca.pem.tmp"
+	set --
+	for vm in "$vms"/*/; do
+		[ -e "$vm/stack-enroll" ] && [ -s "$vm/enroll.json" ] &&
+			[ -s "$vm/ek-ca.pem" ] || continue
+		cat "$vm/ek-ca.pem" >>"$SERVICES/ek-ca.pem.tmp"
+		set -- "$@" "$vm/enroll.json"
+	done
+	if [ $# -eq 0 ]; then
+		rm -f "$SERVICES/ek-ca.pem.tmp"
+		service_stop enroll-server
+		return 0
+	fi
+	# Every guest reaches the host from one address, so the limit for
+	# one address is out of the way.
+	python3 - "$SERVICES/ek-ca.pem" "$@" >"$SERVICES/enroll-server.json.tmp" <<-'EOF'
+	import json, sys
+	nodes = [n for f in sys.argv[2:] for n in json.load(open(f))["nodes"]]
+	print(json.dumps({
+	    "expect": {"allow_runtime_events": True, "require_initrd": True},
+	    "limits": {"per_ip_burst": 100, "per_ip_per_minute": 600,
+	               "commands": 4},
+	    "tpm": {"source": "inventory:test-vm", "ek_ca": sys.argv[1],
+	            "inventory": {n["ek_name"]: n["node_id"] for n in nodes}},
+	    "tenants": {"acme": {"eks": sorted(n["ek_name"] for n in nodes)}}},
+	    indent=1, sort_keys=True))
+	EOF
+	if service_runs enroll-server &&
+	   cmp -s "$SERVICES/enroll-server.json.tmp" "$SERVICES/enroll-server.json" &&
+	   cmp -s "$SERVICES/ek-ca.pem.tmp" "$SERVICES/ek-ca.pem"; then
+		rm -f "$SERVICES/enroll-server.json.tmp" "$SERVICES/ek-ca.pem.tmp"
+		return 0
+	fi
+	service_stop enroll-server
+	mv "$SERVICES/enroll-server.json.tmp" "$SERVICES/enroll-server.json"
+	mv "$SERVICES/ek-ca.pem.tmp" "$SERVICES/ek-ca.pem"
+	SHIRUDO=${SHIRUDO:-$REPO/shirudo}
+	export SHIRUDO
+	service_start enroll-server "$ENROLL_SERVICE" --listen="$ENROLL_SERVICE"
+	printf 'Enrollment service: https://%s, VMs it knows: %s\n' \
+		"$ENROLL_SERVICE" "$#"
 }
 
 # `shirudo backend` as the stack itself, in a session of its own: the
@@ -198,6 +262,7 @@ stack_config()
 		command -v mkfs.ext4 >/dev/null 2>&1 ||
 		{ echo 'cannot build a config image here: the VM follows the fixed tree of its bundle' >&2; return 0; }
 	if [ ! -s "$TENANT_TOKEN" ] || [ ! -s "$STACK_CONFIG.p7s" ] ||
+	   [ ! -e "$PRIVATE/config/enroll" ] ||
 	   [ "$keys/cert.der" -nt "$STACK_CONFIG.p7s" ]; then
 		rm -rf -- "$TENANT_TOKEN" "$PRIVATE/config"
 		install -d -m 0700 "$PRIVATE/config"
@@ -214,6 +279,9 @@ stack_config()
 			'ca_file = /etc/shirudo/stack-ca.pem' \
 			>"$root/etc/shirudo/bpm/upatch-tree.conf"
 		printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+			"enroll.url = https://10.0.2.2:${ENROLL_SERVICE##*:}" \
+			'enroll.provider = tpm' \
+			'enroll.ca_file = /etc/shirudo/stack-ca.pem' \
 			>>"$root/etc/shirudo/shirudo.conf"
 		"$REPO/tools/gen-image/shirudo-gen-image" --source "$root" \
 			--output "$STACK_CONFIG" --keys-dir "$keys" \
@@ -221,14 +289,16 @@ stack_config()
 			{ cat "$PRIVATE/config/build.log" >&2
 			  echo 'cannot build the config image of the stack' >&2; exit 1; }
 		rm -rf -- "$root"
-		printf 'Config image: the tree service at https://10.0.2.2:%s with a tenant token of acme\n' \
-			"${TREE_NODES##*:}"
+		: >"$PRIVATE/config/enroll"
+		printf 'Config image: the enrollment service at https://10.0.2.2:%s and the tree service at https://10.0.2.2:%s, with a tenant token of acme\n' \
+			"${ENROLL_SERVICE##*:}" "${TREE_NODES##*:}"
 	fi
 	export TEST_VM_STACK_CONFIG="$STACK_CONFIG"
 }
 
 case "$command" in
 prepare) prepare ;;
+enroll-service) enroll_service ;;
 services) prepare; write_env; services ;;
 env) prepare; write_env; printf 'Shell: . %s/env\n' "$W" ;;
 oci) prepare; write_env; stack_oci; printf 'OCI: oci://%s (CA: %s/ca.pem)\n' "$REGISTRY" "$W" ;;
@@ -251,7 +321,7 @@ down)
 	case "$W/:$TLS_DIR/" in
 	//:* | *://) echo 'refusing to remove a stack at /' >&2; exit 1 ;;
 	esac
-	for service in tree-server upatch-server sbom-server; do
+	for service in enroll-server tree-server upatch-server sbom-server; do
 		service_stop "$service"
 	done
 	stack_down

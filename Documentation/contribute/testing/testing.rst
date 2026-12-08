@@ -890,6 +890,9 @@ stack's certificate:
    * - Service
      - Address
      - Page
+   * - Enrollment service, once a VM exists
+     - ``https://127.0.0.1:14446``
+     - :doc:`/operate/backend/enroll-server`
    * - Tree service, what a node asks
      - ``https://127.0.0.1:14447``
      - :doc:`/operate/backend/tree-server`
@@ -912,8 +915,21 @@ them. Each service logs to ``build/test-vm/stack/services/<name>.log``,
 with its policy and its PID beside it, and keeps running until ``make
 stack-down``. The target is idempotent: a service that runs is left
 alone. Without ``cargo`` it starts none and says so, and the rest of
-the stack works as before. The stack runs no enrollment service: ``make
-vm-enroll`` enrolls the VMs from their builder's records.
+the stack works as before.
+
+The enrollment service is the one whose policy names machines: the
+endorsement key of each node and the authority of its certificate. So
+``make vm`` writes that policy, from the ``enroll.json`` and
+``ek-ca.pem`` the builder of each VM's vTPM left in
+``build/test-vm/vms/<name>/``, for the VMs it booted for the stack, and
+starts the service again, which reads its policy once. No enrollment
+service runs before the first VM. A VM whose config names the service
+(see below) enrolls its attestation key itself at boot, with
+``shirudo-enroll.service``, by credential activation, and the backend
+records ``inventory:test-vm`` as what vouched. ``make vm-enroll``
+enrolls the same key from the builder's records, with or without the
+service, and tells the backend which build of shirudo to expect, which
+the service does not.
 
 The services take the tokens of an issuer the target makes with
 ``shirudo backend issuer``, whose key is
@@ -1090,11 +1106,13 @@ which upatch tree the VM follows, depends on the stack:
   operator ``stack`` of ``acme``, in a session of its own, and gets a
   tenant token with ``shirudo backend tenant token``, which it prints as
   it runs it. It then builds the bundle's ``config-local-stack`` again
-  with that token as ``tenant.token_file``, the stack's CA and the tree
-  subscription ``shirudo://10.0.2.2:14447``, signed with the config key
+  with that token as ``tenant.token_file``, the stack's CA, the
+  enrollment service ``https://10.0.2.2:14446`` as ``enroll.url`` and
+  the tree subscription ``shirudo://10.0.2.2:14447``, signed with the config key
   of the bundle, which the bundle build keeps in
   ``/tmp/shirudo-test-vm-private-<uid>/config-keys``. The VM asks the
-  tree service at every sync and follows no tree until it is enrolled
+  tree service at every sync and follows no tree until it is enrolled,
+  which it does itself at boot and ``make vm-enroll`` does as well,
   and an operator binds it:
 
   .. code-block:: console

@@ -653,6 +653,13 @@ start_swtpm()
 			>"$RUN_DIR/shirudo-build" 2>>"$RUN_DIR/swtpm.log" ||
 			die "cannot read the version_id of the bundle's shirudo; see $RUN_DIR/swtpm.log"
 		log "builder's records of the vTPM keys and the build: $RUN_DIR/enroll.json, $RUN_DIR/shirudo-build (make vm-enroll loads them)"
+		# The stack's enrollment service takes this vTPM's keys into its
+		# policy, so that the guest can enroll itself too.
+		if [[ "${TEST_VM_LOCAL_STACK:-0}" == 1 ]]; then
+			: >"$RUN_DIR/stack-enroll"
+			"$REPO_ROOT/testing/vm/stack.sh" enroll-service ||
+				log "the stack's enrollment service does not know this VM: make vm-enroll enrolls it"
+		fi
 	fi
 	if user_systemd_available; then
 		SWTPM_UNIT_FILE="${RUN_DIR}/swtpm.unit"

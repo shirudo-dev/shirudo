@@ -639,6 +639,13 @@ if [[ "${TEST_VM_LOCAL_STACK:-0}" == 1 ]]; then
 		>/etc/shirudo/bpm/environment
 	forward_stack_registry
 	quicken_local_stack_timers
+	# With an enrollment service in its config, the VM enrolls its
+	# attestation key itself. The unit retries behind the boot, so a
+	# service that is away holds nothing up.
+	if grep -q '^enroll\.url = ' /run/shirudo/config/etc/shirudo/shirudo.conf; then
+		systemctl enable shirudo-enroll.service
+		systemctl start --no-block shirudo-enroll.service
+	fi
 fi
 
 if [[ -n "${TEST_VM_BPM_TREE_INPUT:-}" ]]; then

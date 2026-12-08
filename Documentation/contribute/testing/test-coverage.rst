@@ -174,8 +174,9 @@ signed config image.
        precedence, empty and invalid patterns, ordering and failure status
 
    * - ``t1010-local-stack``
-     - VM-first service configuration, with the bundle's fixed tree
-       and no tenant token made while no tree service runs, stable
+     - VM-first service configuration, with the bundle's fixed tree,
+       no tenant token made and no enrollment policy written while no
+       service runs, stable
        public trust across starts, and a settings file that names the
        backend's services and an issuer key outside the stack's
        directory

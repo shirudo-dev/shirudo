@@ -17,9 +17,10 @@ read its status there. The use-case guides,
 :doc:`runtime-observability`, start from the state this page leaves.
 
 The test VM is configured for these services from its first boot. Its
-signed config names the stack's tree service, ``shirudo://10.0.2.2:14447``,
-as the place to ask which upatch tree to follow, with a tenant token of
-``acme``, and ``https://10.0.2.2:14319`` as the collector, and its
+signed config names the stack's enrollment service,
+``https://10.0.2.2:14446``, the stack's tree service,
+``shirudo://10.0.2.2:14447``, as the place to ask which upatch tree to
+follow, with a tenant token of ``acme``, and ``https://10.0.2.2:14319`` as the collector, and its
 timers look for a tree operation and send a keepalive every 10
 seconds, where a target's wait a minute. Until the services run, the
 timers retry.
@@ -70,7 +71,9 @@ Start the services and the target
       $ shirudo backend tenant token --output /tmp/shirudo-stack-0123456789abcdef/tenant-token
       Token file:            /tmp/shirudo-stack-0123456789abcdef/tenant-token
       Token digest:          31658fa3a61391b5a3aa5aab2df64736783f2155d7c5df4590f595f11cf73d17
-      Config image: the tree service at https://10.0.2.2:14447 with a tenant token of acme
+      Config image: the enrollment service at https://10.0.2.2:14446 and the tree service at https://10.0.2.2:14447, with a tenant token of acme
+      ...
+      Enrollment service: https://127.0.0.1:14446, VMs it knows: 1
       ...
       [test-vm] booting bzImage with 4 CPUs and 4G memory
       [test-vm] VM ready: name=quickstart state=.../build/test-vm/vms/quickstart qemu_pid=... swtpm_pid=...
@@ -133,6 +136,24 @@ Start the services and the target
 Enroll the target
 -----------------
 
+The backend trusts a keepalive only when the attestation key that
+signed its quote is enrolled, and a key is enrolled in one of two ways.
+The test VM does both, and either is enough.
+
+The target enrolled itself while it booted. Its config names the
+stack's enrollment service, which ``make vm`` told about the VM's TPM,
+and ``shirudo-enroll.service`` ran ``shirudo attest enroll``: the
+service encrypted a credential to the TPM's endorsement key, bound to
+the attestation key, and only that TPM could answer
+(:doc:`/operate/backend/enroll-server`). On the target:
+
+.. code-block:: console
+
+   target# shirudo status | grep Enrollment
+   Enrollment:            enrolled as quickstart, as reported by https://10.0.2.2:14446
+
+The other way needs no service, and no answer from the target:
+
 1. Load the names of the target's TPM keys into the backend:
 
    .. code-block:: console
@@ -141,21 +162,23 @@ Enroll the target
       $ cat build/test-vm/vms/quickstart/enroll.json
       {"source": "test-vm", "tenant": "acme", "nodes": [{"ak_name": "000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35", "ek_name": "000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0", "node_id": "quickstart"}]}
       $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/vms/quickstart/enroll.json
-      enroll-put: 000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35 (ek_name 000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0, node_id quickstart, tenant acme): enrolled
-      enroll-put: loaded bindings: 1
+      enroll-put: 000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35 (ek_name 000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0, node_id quickstart, tenant acme): already enrolled
+      enroll-put: loaded bindings: 0
       $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441
       put-shirudo-build: 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441: allowed
 
-   The backend trusts a keepalive only when the attestation key that
-   signed its quote is enrolled. ``make vm`` recorded the names of the
+   ``make vm`` recorded the names of the
    attestation and endorsement keys when it created the VM's TPM, as the
    builder of a real target does, and ``make vm-enroll`` loads that
-   record with :doc:`/operate/backend/enroll-put`. The record names
+   record with :doc:`/operate/backend/enroll-put`. The key is ``already
+   enrolled`` here because the target enrolled it first; on a stack
+   without the enrollment service, where ``cargo`` is missing, the
+   line reads ``enrolled`` and this step is what enrolls it. The record names
    the tenant the target belongs to, ``acme`` for every test VM, and the
    backend files what the target sends under that tenant. ``make
    vm-enroll`` also tells the backend which build of shirudo to expect.
-   Your names and build differ. :doc:`attest-target` enrolls a key from
-   the target itself, through credential activation.
+   Your names and build differ. :doc:`attest-target` goes through
+   credential activation by hand.
 
 2. Read the target's status in the backend:
 
