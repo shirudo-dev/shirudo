@@ -771,6 +771,145 @@ async fn tenant_token_case(p: P) {
 }
 both!(tenant_token, tenant_token_case);
 
+/// The request of the harness's node with another token.
+fn request_with(h: &Harness, p: P, token: &str) -> String {
+    p.request(&h.node).replace(TOKEN, token)
+}
+
+/// A token made for an operator is in shirudo.tenant_tokens and in no
+/// policy. It enrolls a node of its tenant as a token of the policy
+/// does, into a tenant for which the policy names no token at all.
+async fn minted_token_case(p: P) {
+    let h = Harness::start_with(Options {
+        policy_tokens: false,
+        ..Options::default()
+    })
+    .await;
+    // The policy names no token now, so the one it named is unknown.
+    let reply = h.post("/v1/enroll", p.request(&h.node)).await;
+    assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+
+    h.clickhouse.mint(MINTED_TOKEN, TENANT);
+    let (status, body) = h
+        .post("/v1/enroll", request_with(&h, p, MINTED_TOKEN))
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let c = challenged(&body);
+    let evidence = h.node.evidence(&c.nonce, &c.credential);
+    assert_enrolled(
+        &answer(&h, &c.session, &evidence).await,
+        &h.node.ak_name,
+        p.node_id(),
+    );
+    // The binding and its record are the tenant's.
+    assert_eq!(h.clickhouse.records()[0]["tenant"], TENANT);
+    assert_eq!(h.clickhouse.of_kind("binding")[0].row()["tenant"], TENANT);
+
+    // The lookup carries the digest, and nothing carries the token.
+    let lookups = h.clickhouse.of_kind("token");
+    assert_eq!(lookups.len(), 2);
+    assert_eq!(lookups[1].params["digest"], sha256_hex(MINTED_TOKEN));
+    assert_eq!(lookups[1].params["source"], "operator");
+    for query in h.clickhouse.queries.lock().unwrap().iter() {
+        let sent = format!("{} {:?} {}", query.query, query.params, query.body);
+        assert!(!sent.contains(MINTED_TOKEN), "{sent}");
+    }
+    assert!(!log_text().contains(MINTED_TOKEN));
+}
+both!(minted_token, minted_token_case);
+
+/// The table is asked for every request, so a token stops working with
+/// the request after its operator retired it.
+async fn retired_token_case(p: P) {
+    let h = Harness::start().await;
+    let request = || request_with(&h, p, MINTED_TOKEN);
+    h.clickhouse.mint(MINTED_TOKEN, TENANT);
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+    let commands = h.service.commands_run();
+
+    h.clickhouse.retire(MINTED_TOKEN, TENANT);
+    let reply = h.post("/v1/enroll", request()).await;
+    assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+    assert_eq!(h.service.commands_run(), commands);
+    // One lookup a request: none of the three was answered from memory.
+    assert_eq!(h.clickhouse.of_kind("token").len(), 3);
+
+    // Put again, it works again; the policy's token never asked.
+    h.clickhouse.mint(MINTED_TOKEN, TENANT);
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+    challenge(&h, p).await;
+    assert_eq!(h.clickhouse.of_kind("token").len(), 4);
+}
+both!(retired_token, retired_token_case);
+
+/// What the table holds and still enrolls nothing: a token of a tenant
+/// the policy does not name, of a tenant whose machine the node is not,
+/// and a row that is not an operator's. Each is refused as a token
+/// nobody has.
+async fn token_that_enrolls_nothing_case(p: P) {
+    let h = Harness::start().await;
+    let unknown = h
+        .post(
+            "/v1/enroll",
+            request_with(&h, p, "bm8tdGVuYW50LWhhcy10aGlzLXRva2Vu"),
+        )
+        .await;
+    assert_refused(&unknown, 403, "policy", &h.node.ak_name, "");
+
+    for (tenant, source) in [
+        ("initech", "operator"),
+        ("other", "operator"),
+        (TENANT, "policy"),
+    ] {
+        h.clickhouse.put_token(MINTED_TOKEN, tenant, source, false);
+        let reply = h
+            .post("/v1/enroll", request_with(&h, p, MINTED_TOKEN))
+            .await;
+        assert_eq!(reply, unknown, "{tenant} {source}");
+    }
+    assert_eq!(h.service.commands_run(), 0);
+    assert!(h.clickhouse.of_kind("record").is_empty());
+}
+both!(token_that_enrolls_nothing, token_that_enrolls_nothing_case);
+
+/// ClickHouse failing while the service asks whose a token is answers
+/// as its other failures do, and decides nothing.
+async fn token_lookup_down_case(p: P) {
+    let h = Harness::start().await;
+    h.clickhouse.mint(MINTED_TOKEN, TENANT);
+    let request = || request_with(&h, p, MINTED_TOKEN);
+    let unavailable = (503, b"try again later\n".to_vec());
+
+    h.clickhouse.down.store(true, Ordering::SeqCst);
+    assert_eq!(h.post("/v1/enroll", request()).await, unavailable);
+    // A token of the policy needs no lookup.
+    challenge(&h, p).await;
+    h.clickhouse.down.store(false, Ordering::SeqCst);
+
+    *h.clickhouse.fail_kind.lock().unwrap() = Some("token");
+    assert_eq!(h.post("/v1/enroll", request()).await, unavailable);
+    *h.clickhouse.fail_kind.lock().unwrap() = None;
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+    assert!(log_text().contains("cannot look up the tenant of a token"));
+}
+both!(token_lookup_down, token_lookup_down_case);
+
+/// A claim the provider does not vouch for is refused before the table
+/// is asked: a made-up instance or key costs no query.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_claim_looks_no_token_up() {
+    let h = Harness::start().await;
+    let aws = h
+        .node
+        .aws_request("i-0000000000000000f")
+        .replace(TOKEN, MINTED_TOKEN);
+    assert_eq!(h.post("/v1/enroll", aws).await.0, 403);
+    let tpm = Node::new(7).tpm_request().replace(TOKEN, MINTED_TOKEN);
+    assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
+    assert!(h.clickhouse.queries.lock().unwrap().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_provider_the_policy_lacks_is_refused() {
     let tpm_only = Harness::start_with(Options {

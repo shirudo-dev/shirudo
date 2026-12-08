@@ -13,7 +13,9 @@
 //! The node's tenant token names the tenant it enrolls into. The token
 //! is a secret every node of the tenant holds, so it only chooses: the
 //! instance's account or the endorsement key must be one the policy
-//! gives that tenant as well.
+//! gives that tenant as well. The policy names a token by its digest,
+//! and so does shirudo.tenant_tokens for one the tree service made for
+//! an operator.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -30,10 +32,10 @@ use zeroize::Zeroizing;
 
 use crate::bindings::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
-use crate::clickhouse::ClickHouse;
+use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::ec2::{Ec2, Ec2Error, Instance};
-use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, Tpm};
+use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, Tpm, token_sha256};
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
@@ -184,11 +186,11 @@ impl Service {
         // An unknown token is refused as a node of another tenant is,
         // after the provider's own checks, so the reply tells neither
         // apart.
-        let tenant = self.policy.tenant_of(&request.tenant_token.0);
+        let token = request.tenant_token.0.as_str();
         let grant = match request.claim {
             Claim::Aws { instance_id } => match (&self.policy.aws, &self.ec2) {
                 (Some(aws), Some(ec2)) => {
-                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name, tenant)
+                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name, token)
                         .await
                 }
                 _ => Err(self.refuse_policy(
@@ -198,7 +200,10 @@ impl Service {
                 )),
             },
             Claim::Tpm { ek, ek_certificate } => match &self.policy.tpm {
-                Some(tpm) => self.authorize_tpm(tpm, ek, ek_certificate, &ak_name, tenant),
+                Some(tpm) => {
+                    self.authorize_tpm(tpm, ek, ek_certificate, &ak_name, token)
+                        .await
+                }
                 None => Err(self.refuse_policy(
                     &ak_name,
                     &ek.name,
@@ -215,6 +220,30 @@ impl Service {
     fn refuse_policy(&self, ak_name: &str, subject: &str, why: &str) -> Reply {
         info!(subject, ak_name, why, "refused by policy");
         Reply::refused(Reason::Policy, ak_name, "")
+    }
+
+    /// The tenant a token names: the one whose digests in the policy
+    /// hold the token's, or else the one shirudo.tenant_tokens gives a
+    /// token made for an operator. The policy has to name that tenant
+    /// too, since it alone says which accounts and endorsement keys are
+    /// the tenant's: a token of a tenant it lacks names none. The table
+    /// is asked for every request that gets here, so a retired token
+    /// stops working at once, and only once the provider has vouched
+    /// for the instance or the key, so a made-up claim costs no query.
+    async fn tenant_of(&self, token: &str) -> Result<Option<(&str, &Tenant)>, ChError> {
+        if let Some(tenant) = self.policy.tenant_of(token) {
+            return Ok(Some(tenant));
+        }
+        let name = self.bindings.token_tenant(&token_sha256(token)).await?;
+        Ok(name
+            .and_then(|name| self.policy.tenants.get_key_value(&name))
+            .map(|(name, tenant)| (name.as_str(), tenant)))
+    }
+
+    /// The reply when ClickHouse did not say whose a token is.
+    fn tenant_unknown(&self, ak_name: &str, subject: &str, e: ChError) -> Reply {
+        warn!(subject, ak_name, error = %e, "cannot look up the tenant of a token");
+        Reply::unavailable()
     }
 
     /// Holds an instance against the policy.
@@ -248,7 +277,7 @@ impl Service {
         ec2: &dyn Ec2,
         instance_id: &str,
         ak_name: &str,
-        tenant: Option<(&str, &Tenant)>,
+        token: &str,
     ) -> Result<Grant, Reply> {
         let now = Instant::now();
         let verdict = match self.instances.get(instance_id, now) {
@@ -280,6 +309,10 @@ impl Service {
             } => (region, account),
             AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
         };
+        let tenant = self
+            .tenant_of(token)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, instance_id, e))?;
         let tenant = match tenant {
             Some((name, t)) if t.aws_accounts.contains(&account) => name.to_string(),
             Some(_) => {
@@ -346,13 +379,13 @@ impl Service {
         })
     }
 
-    fn authorize_tpm(
+    async fn authorize_tpm(
         &self,
         tpm: &Tpm,
         ek: EkClaim,
         ek_certificate: String,
         ak_name: &str,
-        tenant: Option<(&str, &Tenant)>,
+        token: &str,
     ) -> Result<Grant, Reply> {
         if !tpm::name_matches(&ek.public, &ek.name) {
             return Err(self.refuse_policy(
@@ -369,6 +402,10 @@ impl Service {
                 "the endorsement key is not in the inventory",
             ));
         };
+        let tenant = self
+            .tenant_of(token)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
         let tenant = match tenant {
             Some((name, t)) if t.eks.contains(&ek.name) => name.to_string(),
             Some(_) => {

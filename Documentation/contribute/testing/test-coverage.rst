@@ -1525,7 +1525,13 @@ again, an expired, changed and foreign session token, an answer whose
 nonce or attestation key is not its session's, a failed verification
 and its record, a key bound otherwise, the per-address limit, a
 malformed and an oversized request and a client that offers classical
-key exchange only; on ``aws``, an instance refused as unknown or by
+key exchange only; a token no tenant has and one of a tenant the node
+is not in; a token made for an operator, which the policy does not
+name, into a tenant for which the policy names none, the same token
+once retired and once put back, with one lookup a request, a token of
+a tenant the policy lacks, of another tenant and in a row that is not
+an operator's, ClickHouse failing at the lookup, and a claim the
+provider refuses, which looks no token up; on ``aws``, an instance refused as unknown or by
 account, AMI, tag or state, a refusal served from the cache, an
 instance found in a second region, and EC2 throttling, denying access
 or returning a malformed key; on ``tpm``, an endorsement key that is
@@ -1706,7 +1712,9 @@ that names no token, and what
 the job refuses (``test/tenants-put``), the enrollment records, kept when enrolled and
 for 30 days when refused (``test/enrollment-records``), the enrollment
 service's binding of a key, again, otherwise and under an operator's
-rename (``test/enroll-server``), the trees, groups and node bindings of
+rename, and the tenant it finds for an operator's token, live, retired
+and put back, and for none of the policy's
+(``test/enroll-server``), the trees, groups and node bindings of
 two tenants, replaced and removed, with the tree each node bound in the
 tenant it enrolled into is assigned beside the one it reports
 (``test/tree-assignments``), the tree service's statements on those

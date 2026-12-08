@@ -7,11 +7,14 @@
 //! not installed.
 //!
 //!   enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
+//!   enroll-server-binding token-tenant <token_sha256>
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
-//! Prints `new`, `repeat` or `rebound`. Exit status: 0; 1 when
-//! ClickHouse fails; 2 for wrong usage.
+//! Prints `new`, `repeat` or `rebound`. `token-tenant` looks a token
+//! up as the service does for one no policy names, and prints the
+//! tenant of an operator's token that is not retired, or `none`. Exit
+//! status: 0; 1 when ClickHouse fails; 2 for wrong usage.
 
 use std::process::ExitCode;
 
@@ -19,15 +22,14 @@ use enroll_server::bindings::{Binding, Bindings, Outcome, Record};
 use enroll_server::clickhouse::ClickHouse;
 use zeroize::Zeroizing;
 
+const USAGE: &str = "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
+       CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>";
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (Some(url), [ak_name, ek_name, node_id, source, tenant]) =
-        (std::env::var("CLICKHOUSE_URL").ok(), args.as_slice())
-    else {
-        eprintln!(
-            "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>"
-        );
+    let Ok(url) = std::env::var("CLICKHOUSE_URL") else {
+        eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
     let bindings = match ClickHouse::new(&url, None, None, None) {
@@ -36,6 +38,24 @@ async fn main() -> ExitCode {
             eprintln!("enroll-server-binding: {why}");
             return ExitCode::from(2);
         }
+    };
+    if let [verb, digest] = args.as_slice()
+        && verb == "token-tenant"
+    {
+        return match bindings.token_tenant(digest).await {
+            Ok(tenant) => {
+                println!("{}", tenant.as_deref().unwrap_or("none"));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("enroll-server-binding: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let [ak_name, ek_name, node_id, source, tenant] = args.as_slice() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     };
     let binding = Binding {
         ak_name: ak_name.clone(),

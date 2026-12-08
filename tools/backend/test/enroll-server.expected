@@ -14,7 +14,20 @@ rebound
 another tenant: status 0
 repeat
 again after a rename: status 0
+acme
+a token made for an operator: status 0
+none
+one its operator retired: status 0
+umbrella
+one retired and put back: status 0
+none
+a token of the policy: status 0
+none
+a token nobody has: status 0
+none
+a digest with a quote: status 0
 usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
+       CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>
 no argument: status 2
 aaaa	edge-01	enrolled	2026-11-01 10:00:00.000
 bbbb	core-01	enrolled	\N

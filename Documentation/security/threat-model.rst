@@ -2232,7 +2232,15 @@ R26 An enrollment service is trusted with enrollment
    tenant only when the instance's account or the endorsement key is
    one the policy gives that tenant, so a token that leaks enrolls no
    machine of another tenant's. A key stays in the tenant it enrolled
-   into; the service refuses it in another as ``rebound``.
+   into; the service refuses it in another as ``rebound``. The service
+   takes a token whose digest its policy names, and one
+   ``shirudo.tenant_tokens`` holds as an operator's and not removed, for
+   a tenant the policy names. Whoever writes that table admits a token
+   for a tenant without touching the policy file, and ends one by
+   removing its row, which the service reads at every request. The
+   accounts and endorsement keys of a tenant still come from the policy
+   alone, so a row in the table enrolls no machine the policy does not
+   give the tenant.
 
    The service keeps no record of the challenges it issued. An answer
    can be sent again until its session token expires and is then

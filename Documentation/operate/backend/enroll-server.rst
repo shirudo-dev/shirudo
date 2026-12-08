@@ -55,6 +55,16 @@ one that is not yours at all. The service records the tenant with the
 binding, and a key enrolled in one tenant is refused in another as
 ``rebound``.
 
+The service knows a token by its SHA-256. It looks for the digest in
+its policy first, under ``tenants.<name>.tokens``. A digest no tenant of
+the policy names it looks up in ``shirudo.tenant_tokens``, among the
+rows whose ``source`` is ``operator`` and that are not removed
+(:doc:`tables/reference`). The tenant such a row gives has to be one
+the policy names, because only the policy says which accounts and
+endorsement keys are the tenant's. The service asks the table for
+every such request and remembers no answer, so a token whose row is
+removed enrolls nothing from the next request on, without a restart.
+
 On ``tpm`` the two checks do different jobs. The inventory says the
 machine is yours. The certificate guards against an inventory entry
 recorded from a key that is in no TPM, by an installer on a compromised
@@ -158,7 +168,8 @@ given twice.
    * - ``tenants.<name>.tokens``
      - The SHA-256 of each token a node of the tenant may send, 64
        lowercase hex digits. Two while you replace a token. Optional,
-       and may be empty.
+       and may be empty: the tenant's nodes then enroll with the
+       operator tokens ``shirudo.tenant_tokens`` has for it.
    * - ``tenants.<name>.aws_accounts``
      - The accounts of ``aws.accounts`` whose instances are the
        tenant's.
@@ -268,9 +279,9 @@ Least privilege
 
 - IAM, for ``aws``: ``ec2:DescribeInstances`` and
   ``ec2:GetInstanceTpmEkPub``.
-- ClickHouse: ``SELECT`` on ``shirudo.enrollments``, and ``INSERT`` on
-  ``shirudo.enrollments``, ``shirudo.nodes`` and
-  ``shirudo.enrollment_records``.
+- ClickHouse: ``SELECT`` on ``shirudo.enrollments`` and
+  ``shirudo.tenant_tokens``, and ``INSERT`` on ``shirudo.enrollments``,
+  ``shirudo.nodes`` and ``shirudo.enrollment_records``.
 
 What it keeps and what it does not
 ----------------------------------
@@ -331,7 +342,8 @@ an enrollment. It never logs a credential or a session token.
        decide which of the two is wrong. To give an enrolled node
        another name, rename it (:doc:`maintain`) and leave its node ID
        in the policy as it was.
-   * - ``DescribeInstances failed``, ``cannot enroll the binding``
+   * - ``DescribeInstances failed``, ``cannot enroll the binding``,
+       ``cannot look up the tenant of a token``
      - AWS or ClickHouse did not answer. The node gets status 503 and
        tries again.
 
@@ -339,6 +351,9 @@ Limits
 ------
 
 - Trust only rises. The service revokes nothing.
+- A token's tenant is decided with the request. A node that got its
+  challenge before its token's row was removed can still answer it,
+  until the challenge expires after ``challenge_ttl_s``.
 - Anyone who can reach the service can claim any instance or endorsement
   key. Each claim for an instance or key the policy allows costs one
   ``shirudo attest challenge`` run, within ``limits``.

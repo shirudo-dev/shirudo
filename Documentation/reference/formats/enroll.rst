@@ -242,9 +242,11 @@ Result
      - Meaning
    * - ``policy``
      - The service's policy does not allow the instance or the
-       endorsement key, no tenant has the token, the instance or the
-       endorsement key is not the token's tenant's, or the endorsement
-       certificate does not chain to the service's issuers.
+       endorsement key, no tenant of the policy has the token, in the
+       policy or as an operator token of ``shirudo.tenant_tokens``, the
+       instance or the endorsement key is not the token's tenant's, or
+       the endorsement certificate does not chain to the service's
+       issuers.
    * - ``verify``
      - The answer does not verify: its nonce or its attestation key is
        not the session's, the credential is not the one the challenge

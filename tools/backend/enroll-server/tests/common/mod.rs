@@ -51,6 +51,9 @@ pub const TENANT: &str = "acme";
 /// A second tenant, whose own account and key the harness's node is not.
 pub const OTHER_TOKEN: &str = "b3RoZXItdGVuYW50LXRva2VuLTAy";
 pub const OTHER_ACCOUNT: &str = "210987654321";
+/// A token the tree service made for an operator: no policy names it,
+/// and a test puts its digest into the fake shirudo.tenant_tokens.
+pub const MINTED_TOKEN: &str = "bWludGVkLWZvci1hbi1vcGVyYXRvci0wMTIzNDU2Nzg5";
 
 /// Everything the service logs in this test binary, at every level.
 static LOG: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
@@ -164,9 +167,12 @@ pub struct Query {
 }
 
 impl Query {
-    /// The table an INSERT writes, or `select`.
+    /// The table an INSERT writes, `token` for the lookup of a token's
+    /// tenant, or `select`.
     pub fn kind(&self) -> &'static str {
-        if self.query.starts_with("SELECT") {
+        if self.query.starts_with("SELECT") && self.query.contains("shirudo.tenant_tokens") {
+            "token"
+        } else if self.query.starts_with("SELECT") {
             "select"
         } else if self.query.contains("shirudo.enrollment_records") {
             "record"
@@ -184,13 +190,24 @@ impl Query {
     }
 }
 
+/// A row of shirudo.tenant_tokens as FINAL reads it.
+#[derive(Clone, Debug)]
+pub struct TokenRow {
+    pub tenant: String,
+    pub source: &'static str,
+    pub removed: bool,
+}
+
 /// ClickHouse's HTTP interface from memory: it serves the lookup in
-/// shirudo.enrollments from the bindings inserted, and keeps every
+/// shirudo.enrollments from the bindings inserted and the one in
+/// shirudo.tenant_tokens from the rows a test put, and keeps every
 /// query.
 #[derive(Default)]
 pub struct FakeClickHouse {
     pub queries: Mutex<Vec<Query>>,
     pub bindings: Mutex<HashMap<String, Value>>,
+    /// shirudo.tenant_tokens, by digest.
+    pub tokens: Mutex<HashMap<String, TokenRow>>,
     /// Answer every query with an error.
     pub down: AtomicBool,
     /// Answer an insert of this kind with an error.
@@ -237,6 +254,27 @@ impl FakeClickHouse {
         self.of_kind("record").iter().map(Query::row).collect()
     }
 
+    /// Puts the row of a token into shirudo.tenant_tokens, in place of
+    /// the one its digest has.
+    pub fn put_token(&self, token: &str, tenant: &str, source: &'static str, removed: bool) {
+        let row = TokenRow {
+            tenant: tenant.to_string(),
+            source,
+            removed,
+        };
+        self.tokens.lock().unwrap().insert(token_sha256(token), row);
+    }
+
+    /// A token the tree service made for an operator of the tenant.
+    pub fn mint(&self, token: &str, tenant: &str) {
+        self.put_token(token, tenant, "operator", false);
+    }
+
+    /// The same token once its operator retired it.
+    pub fn retire(&self, token: &str, tenant: &str) {
+        self.put_token(token, tenant, "operator", true);
+    }
+
     pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str, tenant: &str) {
         self.bindings.lock().unwrap().insert(
             ak_name.to_string(),
@@ -264,6 +302,20 @@ impl Answers for FakeClickHouse {
             );
         }
         match kind {
+            "token" => {
+                // The values arrive as parameters, never in the text.
+                for parameter in ["{digest:String}", "{source:String}"] {
+                    assert!(query.query.contains(parameter), "{}", query.query);
+                }
+                assert!(query.query.contains("removed = 0"), "{}", query.query);
+                let tokens = self.tokens.lock().unwrap();
+                match tokens.get(&query.params["digest"]) {
+                    Some(row) if !row.removed && row.source == query.params["source"] => {
+                        (200, format!("{}\n", json!({"tenant": row.tenant})))
+                    }
+                    _ => (200, String::new()),
+                }
+            }
             "select" => {
                 // The value arrives as a parameter, never in the text.
                 assert!(query.query.contains("{ak:String}"), "{}", query.query);
@@ -447,6 +499,9 @@ pub struct Options {
     pub aws: bool,
     pub tpm: bool,
     pub image_ids: Value,
+    /// Whether the policy names a token for its tenants. Without one a
+    /// node enrolls only with a token of shirudo.tenant_tokens.
+    pub policy_tokens: bool,
     pub expect: Value,
     pub command_timeout: Duration,
     pub timeouts: server::Timeouts,
@@ -461,6 +516,7 @@ impl Default for Options {
             aws: true,
             tpm: true,
             image_ids: json!([IMAGE]),
+            policy_tokens: true,
             expect: Value::Null,
             command_timeout: Duration::from_secs(20),
             timeouts: server::Timeouts::default(),
@@ -716,8 +772,12 @@ impl Harness {
                 "inventory": {node.ek_name.clone(): "rack3-node07",
                               Node::new(9).ek_name: "rack9-node01"}});
         }
-        let mut acme = json!({"tokens": [token_sha256(TOKEN)]});
-        let mut other = json!({"tokens": [token_sha256(OTHER_TOKEN)]});
+        let mut acme = json!({});
+        let mut other = json!({"tokens": []});
+        if options.policy_tokens {
+            acme["tokens"] = json!([token_sha256(TOKEN)]);
+            other["tokens"] = json!([token_sha256(OTHER_TOKEN)]);
+        }
         if options.aws {
             acme["aws_accounts"] = json!([ACCOUNT]);
             other["aws_accounts"] = json!([OTHER_ACCOUNT]);
