@@ -214,10 +214,9 @@ targets (:doc:`/operate/maintain/keys`):
    Certificate file:      cert.der
    Certificate sha256:    9f2c1d7e...
 
-To enroll your own machines, where the enrollment service's policy
-sets ``tpm.claims`` (:doc:`enroll-server`), make a tenant token for
-their image and claim each machine by the name of its TPM's
-endorsement key:
+To enroll your own machines through the enrollment service's ``tpm``
+provider (:doc:`enroll-server`), make a tenant token for their image
+and claim each machine by the name of its TPM's endorsement key:
 
 .. code-block:: console
 

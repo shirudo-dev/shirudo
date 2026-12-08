@@ -49,7 +49,7 @@ tenants-put: tenants does not name 1 to 1024 tenants, nothing loaded
 none: status 1
 tenants-put: tenants: "Acme" is not a lowercase letter or digit and up to 62 of a-z, 0-9, ., _ and -, nothing loaded
 tenant upper: status 1
-tenants-put: tenants.acme has the key "namespace", which is not tokens, aws_accounts or eks, nothing loaded
+tenants-put: tenants.acme has the key "namespace", which is not tokens or aws_accounts, nothing loaded
 another key: status 1
 tenants-put: tenants.acme.tokens is not an array of digests, nothing loaded
 tokens not a list: status 1

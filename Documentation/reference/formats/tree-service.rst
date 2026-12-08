@@ -678,7 +678,7 @@ and says how it enrolled:
    {"schema": "shirudo.tree.node/1",
     "ak_name": "000b...",
     "group": null,
-    "enrollment": {"node_id": "rack3-node07", "source": "inventory:dc1"}}
+    "enrollment": {"node_id": "rack3-node07", "source": "machines:acme"}}
 
 .. list-table::
    :header-rows: 1

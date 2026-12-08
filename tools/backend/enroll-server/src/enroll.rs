@@ -35,7 +35,7 @@ use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::ec2::{Ec2, Ec2Error, Instance};
-use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, Tpm, token_sha256};
+use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, token_sha256};
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
@@ -200,8 +200,8 @@ impl Service {
                 )),
             },
             Claim::Tpm { ek, ek_certificate } => match &self.policy.tpm {
-                Some(tpm) => {
-                    self.authorize_tpm(tpm, ek, ek_certificate, &ak_name, token)
+                Some(_) => {
+                    self.authorize_tpm(ek, ek_certificate, &ak_name, token)
                         .await
                 }
                 None => Err(self.refuse_policy(
@@ -224,12 +224,12 @@ impl Service {
 
     /// The tenant a token names: the one whose digests in the policy
     /// hold the token's, or else the one shirudo.tenant_tokens gives a
-    /// token made for an operator. The policy has to name that tenant
-    /// too, since it alone says which accounts and endorsement keys are
+    /// token made for an operator. For an instance the policy has to
+    /// name that tenant too, since it alone says which accounts are
     /// the tenant's: a token of a tenant it lacks names none. The table
     /// is asked for every request that gets here, so a retired token
     /// stops working at once, and only once the provider has vouched
-    /// for the instance or the key, so a made-up claim costs no query.
+    /// for the instance, so a made-up claim costs no query.
     async fn tenant_of(&self, token: &str) -> Result<Option<(&str, &Tenant)>, ChError> {
         if let Some(tenant) = self.policy.tenant_of(token) {
             return Ok(Some(tenant));
@@ -388,21 +388,24 @@ impl Service {
         self.bindings.token_tenant(&token_sha256(token)).await
     }
 
-    /// A key the inventory lacks: enrolled into the tenant that claims
-    /// it, and only for a token of that tenant. The claim says whose
-    /// the machine is. That it is a TPM is still the certificate's to
-    /// show, against the policy's issuers.
-    async fn authorize_claimed(
+    /// An endorsement key is enrolled into the tenant that claims it in
+    /// shirudo.tenant_machines, and only for a token of that tenant.
+    /// The claim says whose the machine is and what it is called. That
+    /// it is a TPM is the certificate's to show, against the policy's
+    /// issuers, when the challenge is made.
+    async fn authorize_tpm(
         &self,
-        tpm: &Tpm,
         ek: EkClaim,
         ek_certificate: String,
         ak_name: &str,
         token: &str,
     ) -> Result<Grant, Reply> {
-        let unlisted = "the endorsement key is not in the inventory";
-        if !tpm.claims {
-            return Err(self.refuse_policy(ak_name, &ek.name, unlisted));
+        if !tpm::name_matches(&ek.public, &ek.name) {
+            return Err(self.refuse_policy(
+                ak_name,
+                &ek.name,
+                "ek.name is not the name of ek.public",
+            ));
         }
         let claim = self
             .bindings
@@ -410,7 +413,7 @@ impl Service {
             .await
             .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
         let Some(claim) = claim else {
-            let why = "the endorsement key is not in the inventory and no tenant claims it";
+            let why = "no tenant claims the endorsement key";
             return Err(self.refuse_policy(ak_name, &ek.name, why));
         };
         let tenant = self
@@ -436,57 +439,6 @@ impl Service {
             node_id: claim.node_id,
             source: format!("machines:{}", claim.tenant),
             tenant: claim.tenant,
-        })
-    }
-
-    async fn authorize_tpm(
-        &self,
-        tpm: &Tpm,
-        ek: EkClaim,
-        ek_certificate: String,
-        ak_name: &str,
-        token: &str,
-    ) -> Result<Grant, Reply> {
-        if !tpm::name_matches(&ek.public, &ek.name) {
-            return Err(self.refuse_policy(
-                ak_name,
-                &ek.name,
-                "ek.name is not the name of ek.public",
-            ));
-        }
-        // A genuine TPM is not enough. It has to be one of ours, or one
-        // a tenant claims where the policy takes claims.
-        let Some(node_id) = tpm.node_of(&ek.name) else {
-            return self
-                .authorize_claimed(tpm, ek, ek_certificate, ak_name, token)
-                .await;
-        };
-        let tenant = self
-            .tenant_of(token)
-            .await
-            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
-        let tenant = match tenant {
-            Some((name, t)) if t.eks.contains(&ek.name) => name.to_string(),
-            Some(_) => {
-                return Err(self.refuse_policy(
-                    ak_name,
-                    &ek.name,
-                    "the endorsement key is not the token's tenant's",
-                ));
-            }
-            None => return Err(self.refuse_policy(ak_name, &ek.name, "no tenant has the token")),
-        };
-        Ok(Grant {
-            provider: Provider::Tpm,
-            subject: ek.name.clone(),
-            region: String::new(),
-            ek_kind: ek.kind,
-            ek_public: ek.public,
-            ek_name: ek.name,
-            ek_certificate: Some(ek_certificate),
-            node_id: node_id.to_string(),
-            source: tpm.source.clone(),
-            tenant,
         })
     }
 

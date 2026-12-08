@@ -22,8 +22,8 @@ info:
     a target sends is an unauthenticated claim. The request carries the
     token of the tenant the target enrolls into, which chooses the tenant
     and proves nothing. What authorizes an enrollment is an endorsement key
-    an authority vouches for (the EC2 API, or a CA with the inventory of
-    the policy) and a credential only that TPM can recover.
+    an authority vouches for (the EC2 API, or a CA of the policy for a key
+    the token's tenant claims) and a credential only that TPM can recover.
 
     Replies: a reply with status 200, 403, 409 or 410 is a JSON document
     (`application/json`) whose `schema` member names its type. Every other

@@ -206,11 +206,11 @@ attestation key:
 
    operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
    operator$ shirudo backend node get "$AK"
-   {"schema":"shirudo.tree.node/1","ak_name":"000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35","group":null,"enrollment":{"node_id":"quickstart","source":"inventory:test-vm"}}
+   {"schema":"shirudo.tree.node/1","ak_name":"000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35","group":null,"enrollment":{"node_id":"quickstart","source":"machines:acme"}}
 
 ``enrollment`` says the key enrolled, under the name ``quickstart``,
-and ``inventory:test-vm`` is the enrollment service's name for what
-vouched for it. ``group`` is ``null`` because no operator has put the
+and ``machines:acme`` says what vouched for it: ``acme`` claimed the
+machine. ``group`` is ``null`` because no operator has put the
 node in a group yet, which the use-case guides do. A key that has not
 enrolled into the tenant is ``not found``. The target says the same:
 

@@ -58,6 +58,14 @@ macro_rules! both {
 }
 
 /// Asks for a challenge, which must be given.
+/// What ClickHouse was asked besides whose a machine is, which the tpm
+/// provider asks at every request before anything else.
+fn after_claims(h: &Harness) -> Vec<&'static str> {
+    let mut kinds = h.clickhouse.kinds();
+    kinds.retain(|kind| *kind != "claim");
+    kinds
+}
+
 async fn challenge(h: &Harness, p: P) -> Challenged {
     let (status, body) = h.post("/v1/enroll", p.request(&h.node)).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -115,17 +123,14 @@ async fn enrolled_case(p: P) {
     assert_eq!(c.document["ak_name"], h.node.ak_name);
     assert_eq!(c.document["ek"]["type"], "rsa");
     assert!(c.document["secret"].is_string());
-    assert_eq!(h.clickhouse.kinds(), Vec::<&str>::new());
+    assert_eq!(after_claims(&h), Vec::<&str>::new());
 
     let evidence = h.node.evidence(&c.nonce, &c.credential);
     let reply = answer(&h, &c.session, &evidence).await;
     assert_enrolled(&reply, &h.node.ak_name, p.node_id());
 
     // The record goes in before the binding, the binding last.
-    assert_eq!(
-        h.clickhouse.kinds(),
-        ["select", "record", "node", "binding"]
-    );
+    assert_eq!(after_claims(&h), ["select", "record", "node", "binding"]);
     let select = &h.clickhouse.of_kind("select")[0];
     assert_eq!(select.params["ak"], h.node.ak_name);
     assert!(!select.query.contains(&h.node.ak_name));
@@ -146,7 +151,7 @@ async fn enrolled_case(p: P) {
     let source = if p == P::Aws {
         "aws:123456789012"
     } else {
-        "inventory:dc1"
+        "machines:acme"
     };
     assert_eq!(
         h.clickhouse.of_kind("binding")[0].row(),
@@ -216,7 +221,7 @@ async fn replayed_case(p: P) {
         p.node_id(),
     );
     assert_eq!(
-        h.clickhouse.kinds(),
+        after_claims(&h),
         ["select", "record", "node", "binding", "select"]
     );
     assert_eq!(h.clickhouse.records().len(), 1);
@@ -251,7 +256,7 @@ async fn expired_case(p: P) {
         "",
     );
     assert_eq!(h.service.commands_run(), runs);
-    assert!(h.clickhouse.kinds().is_empty());
+    assert!(after_claims(&h).is_empty());
     // One second earlier it still answers.
     h.clock.store(START + 599, Ordering::SeqCst);
     assert_enrolled(
@@ -302,7 +307,7 @@ async fn unreadable_case(p: P) {
     assert_refused(&reply, 410, "expired", "", "");
 
     assert_eq!(h.service.commands_run(), runs);
-    assert!(h.clickhouse.kinds().is_empty());
+    assert!(after_claims(&h).is_empty());
     // The node starts over and enrolls.
     assert_enrolled(
         &answer(&h, &c.session, &evidence).await,
@@ -336,7 +341,7 @@ async fn mismatch_case(p: P) {
     // No command ran and nothing was recorded.
     assert_eq!(h.service.commands_run(), runs);
     assert_eq!(h.attest_log().len(), 1);
-    assert!(h.clickhouse.kinds().is_empty());
+    assert!(after_claims(&h).is_empty());
 }
 both!(evidence_of_another_session, mismatch_case);
 
@@ -349,7 +354,7 @@ async fn verify_failure_case(p: P) {
     assert_refused(&reply, 403, "verify", &h.node.ak_name, p.node_id());
 
     // The refusal's record is bounded: the report and a digest.
-    assert_eq!(h.clickhouse.kinds(), ["record"]);
+    assert_eq!(after_claims(&h), ["record"]);
     let record = &h.clickhouse.records()[0];
     assert_eq!(record["verdict"], "refused");
     assert_eq!(record["reason"], "verify");
@@ -376,7 +381,7 @@ async fn verify_failure_case(p: P) {
         p.node_id(),
     );
     assert_eq!(
-        h.clickhouse.kinds(),
+        after_claims(&h),
         ["record", "select", "record", "node", "binding"]
     );
 }
@@ -412,7 +417,7 @@ async fn rebound_case(p: P) {
     let evidence = h.node.evidence(&c.nonce, &c.credential);
     let reply = answer(&h, &c.session, &evidence).await;
     assert_refused(&reply, 409, "rebound", &h.node.ak_name, p.node_id());
-    assert_eq!(h.clickhouse.kinds(), ["select", "record"]);
+    assert_eq!(after_claims(&h), ["select", "record"]);
     let record = &h.clickhouse.records()[0];
     assert_eq!(
         (record["verdict"].as_str(), record["reason"].as_str()),
@@ -669,10 +674,7 @@ async fn clickhouse_down_case(p: P) {
         &h.node.ak_name,
         p.node_id(),
     );
-    assert_eq!(
-        h.clickhouse.kinds(),
-        ["select", "record", "node", "binding"]
-    );
+    assert_eq!(after_claims(&h), ["select", "record", "node", "binding"]);
 }
 both!(clickhouse_down, clickhouse_down_case);
 
@@ -684,7 +686,7 @@ async fn interrupted_case(p: P) {
     // The record cannot be written: nothing is bound.
     *h.clickhouse.fail_kind.lock().unwrap() = Some("record");
     assert_eq!(answer(&h, &c.session, &evidence).await.0, 503);
-    assert_eq!(h.clickhouse.kinds(), ["select", "record"]);
+    assert_eq!(after_claims(&h), ["select", "record"]);
 
     // The record went in and the binding did not. The key is still
     // unbound, so the next answer writes all three again: a second
@@ -698,7 +700,7 @@ async fn interrupted_case(p: P) {
         p.node_id(),
     );
     assert_eq!(
-        h.clickhouse.kinds(),
+        after_claims(&h),
         [
             "select", "record", "select", "record", "node", "binding", "select", "record", "node",
             "binding"
@@ -883,9 +885,11 @@ async fn token_lookup_down_case(p: P) {
 
     h.clickhouse.down.store(true, Ordering::SeqCst);
     assert_eq!(h.post("/v1/enroll", request()).await, unavailable);
-    // A token of the policy needs no lookup.
-    challenge(&h, p).await;
     h.clickhouse.down.store(false, Ordering::SeqCst);
+    // A token of the policy needs no lookup.
+    *h.clickhouse.fail_kind.lock().unwrap() = Some("token");
+    challenge(&h, p).await;
+    *h.clickhouse.fail_kind.lock().unwrap() = None;
 
     *h.clickhouse.fail_kind.lock().unwrap() = Some("token");
     assert_eq!(h.post("/v1/enroll", request()).await, unavailable);
@@ -896,7 +900,8 @@ async fn token_lookup_down_case(p: P) {
 both!(token_lookup_down, token_lookup_down_case);
 
 /// A claim the provider does not vouch for is refused before the table
-/// is asked: a made-up instance or key costs no query.
+/// of tokens is asked: a made-up instance costs no query, and a made-up
+/// key the one that finds no tenant claiming it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_claim_looks_no_token_up() {
     let h = Harness::start().await;
@@ -906,8 +911,9 @@ async fn a_refused_claim_looks_no_token_up() {
         .replace(TOKEN, MINTED_TOKEN);
     assert_eq!(h.post("/v1/enroll", aws).await.0, 403);
     let tpm = Node::new(7).tpm_request().replace(TOKEN, MINTED_TOKEN);
-    assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
     assert!(h.clickhouse.queries.lock().unwrap().is_empty());
+    assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
+    assert_eq!(h.clickhouse.kinds(), ["claim"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1209,10 +1215,10 @@ async fn aws_any_image_when_the_policy_names_none() {
 // The tpm provider.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tpm_key_outside_the_inventory() {
+async fn tpm_key_no_tenant_claims() {
     let h = Harness::start().await;
-    // A genuine key, with a certificate the bundle takes, that is not
-    // one of ours.
+    // A genuine key, with a certificate the bundle takes, that no
+    // tenant claims.
     let stranger = Node {
         ek_certificate: h.node.ek_certificate.clone(),
         ..Node::new(5)
@@ -1225,7 +1231,7 @@ async fn tpm_key_outside_the_inventory() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tpm_name_that_is_not_its_public_areas() {
     let h = Harness::start().await;
-    // The inventory's name over another key's public area.
+    // A claimed key's name over another key's public area.
     let forged = Node {
         ek_public: Node::new(5).ek_public,
         ..h.node.clone()
@@ -1242,7 +1248,7 @@ async fn tpm_name_that_is_not_its_public_areas() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tpm_certificate_that_does_not_chain() {
     let h = Harness::start().await;
-    // The inventory's key under a certificate of a foreign CA.
+    // A claimed key under a certificate of a foreign CA.
     let foreign = Node {
         ek_certificate: Node::new(5).ek_certificate,
         ..h.node.clone()
@@ -1254,11 +1260,11 @@ async fn tpm_certificate_that_does_not_chain() {
     let log = h.attest_log();
     assert_eq!(log.len(), 1);
     assert!(log[0].contains("--ek-ca ") && !log[0].contains("--ek-name"));
-    assert!(h.clickhouse.kinds().is_empty());
+    assert!(after_claims(&h).is_empty());
     assert_eq!(h.post("/v1/enroll", h.node.tpm_request()).await.0, 200);
 }
 
-/// A machine the inventory lacks, with a certificate the bundle takes.
+/// A machine nobody claimed yet, with a certificate the bundle takes.
 fn stranger(h: &Harness) -> Node {
     Node {
         ek_certificate: h.node.ek_certificate.clone(),
@@ -1270,11 +1276,7 @@ const CLAIMANT: &str = "github-1001";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tpm_machine_its_tenant_claims() {
-    let h = Harness::start_with(Options {
-        claims: true,
-        ..Options::default()
-    })
-    .await;
+    let h = Harness::start().await;
     let machine = stranger(&h);
     let request = |token: &str| machine.tpm_request().replace(TOKEN, token);
     // The tenant is in no policy file: its token is one the tree
@@ -1284,7 +1286,7 @@ async fn tpm_machine_its_tenant_claims() {
     // Nobody claims the key yet.
     let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
     assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    assert!(log_text().contains("no tenant claims it"));
+    assert!(log_text().contains("no tenant claims the endorsement key"));
     assert!(h.clickhouse.of_kind("token").is_empty());
 
     h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
@@ -1326,52 +1328,8 @@ async fn tpm_machine_its_tenant_claims() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tpm_inventory_decides_before_a_claim() {
-    let h = Harness::start_with(Options {
-        claims: true,
-        ..Options::default()
-    })
-    .await;
-    // Another tenant claims a key of the inventory, which is acme's.
-    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
-    h.clickhouse.claim(&h.node.ek_name, CLAIMANT, "their-box");
-    let theirs = h.node.tpm_request().replace(TOKEN, MINTED_TOKEN);
-    let reply = h.post("/v1/enroll", theirs).await;
-    assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
-
-    let (status, body) = h.post("/v1/enroll", h.node.tpm_request()).await;
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    let c = challenged(&body);
-    let evidence = h.node.evidence(&c.nonce, &c.credential);
-    assert_enrolled(
-        &answer(&h, &c.session, &evidence).await,
-        &h.node.ak_name,
-        "rack3-node07",
-    );
-    assert_eq!(h.clickhouse.records()[0]["source"], "inventory:dc1");
-    assert!(h.clickhouse.of_kind("claim").is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn tpm_claims_the_policy_does_not_take() {
-    let h = Harness::start().await;
-    let machine = stranger(&h);
-    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
-    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
-    let request = machine.tpm_request().replace(TOKEN, MINTED_TOKEN);
-    let reply = h.post("/v1/enroll", request).await;
-    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    assert!(h.clickhouse.of_kind("claim").is_empty());
-    assert!(h.clickhouse.of_kind("token").is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tpm_claim_lookup_down() {
-    let h = Harness::start_with(Options {
-        claims: true,
-        ..Options::default()
-    })
-    .await;
+    let h = Harness::start().await;
     let machine = stranger(&h);
     h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
     h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
