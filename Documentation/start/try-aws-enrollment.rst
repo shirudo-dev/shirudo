@@ -35,6 +35,12 @@ Before you begin
   image that names the service.
 - The enrollment service built (:doc:`/operate/backend/enroll-server`,
   "Build it").
+- The backend's tree service running on that ClickHouse, and a session
+  with it as an operator of the tenant ``trial``
+  (:doc:`/operate/backend/tree-server`, :doc:`/reference/cli/backend`).
+  It makes the tenant's token in step 4. Without it, draw the token by
+  hand and name its digest in the policy
+  (:doc:`/operate/backend/enroll-server`, "Make a tenant token").
 
 Steps
 -----
@@ -69,17 +75,31 @@ Steps
                "image_ids": ["ami-0123456789abcdef0"],
                "require_tags": {"shirudo:enroll": "yes"},
                "node_id": "instance-id"},
-       "tenants": {"trial": {"tokens": ["<token digest>"],
-                             "aws_accounts": ["123456789012"]}}}
+       "tenants": {"trial": {"aws_accounts": ["123456789012"]}}}
 
-   ``image_ids`` holds the AMI you built. Draw the token of the tenant
-   ``trial`` and put its digest in place of ``<token digest>``
-   (:doc:`/operate/backend/enroll-server`, "Make a tenant token"). Start
-   the service (:doc:`/operate/backend/enroll-server`, "Run it").
+   ``image_ids`` holds the AMI you built. The tenant ``trial`` names no
+   token: the service takes the ones the tree service made for the
+   tenant, which it finds in ``shirudo.tenant_tokens``. Start the
+   service (:doc:`/operate/backend/enroll-server`, "Run it").
 
-4. Build a config image whose ``etc/shirudo/shirudo.conf`` names the
+4. Make the tenant's token, into the directory you build the config
+   image from:
+
+   .. code-block:: console
+
+      $ shirudo backend tenant token --output config/etc/shirudo/tenant-token
+      Token file:            config/etc/shirudo/tenant-token
+      Token digest:          4e5d0d1c...
+
+   The tree service draws the token for the tenant of your session,
+   stores its digest and answers with the token once; the command
+   writes it to the file with mode ``0600``. The enrollment service
+   takes it from the next request on, without a restart. Keep the
+   digest: ``shirudo backend tenant retire <digest>`` ends the token.
+
+5. Build the config image. Its ``etc/shirudo/shirudo.conf`` names the
    service, with the authority's certificate beside it as
-   ``etc/shirudo/enroll-ca.pem`` and the token as
+   ``etc/shirudo/enroll-ca.pem`` and the token of step 4 as
    ``etc/shirudo/tenant-token``:
 
    .. code-block:: none
@@ -92,11 +112,11 @@ Steps
    Sign it with your config key (:doc:`/operate/run/deliver-packages`,
    "Change the signed config").
 
-5. Launch a target from the AMI with the tag of step 3, on an instance
+6. Launch a target from the AMI with the tag of step 3, on an instance
    type built on the Nitro system, and activate the config image on it
    with ``shirudo image update``.
 
-6. Check what the target will claim and what EC2 says of it. On the
+7. Check what the target will claim and what EC2 says of it. On the
    target:
 
    .. code-block:: console
@@ -112,7 +132,7 @@ Steps
 
    prints the endorsement key the service will make its challenge for.
 
-7. Enroll, or wait for ``shirudo-enroll.service`` to do it:
+8. Enroll, or wait for ``shirudo-enroll.service`` to do it:
 
    .. code-block:: console
 
@@ -122,7 +142,7 @@ Steps
    The second command's ``Enrollment:`` line names the instance ID. The
    service logs ``challenge issued`` and ``enrolled`` for it.
 
-8. Check the binding from the backend, not from the target. The row of
+9. Check the binding from the backend, not from the target. The row of
    the instance in ``shirudo.enrollment_records`` has the ``ek_name``
    the service computed from what EC2 returned, and verifies again
    offline as :doc:`/operate/backend/enroll-server` shows under "What
@@ -150,6 +170,11 @@ The target's message names the kind of failure
      - The key EC2 returned is not the endorsement key of the TPM the
        target reads. Compare ``ek.name`` of ``shirudo attest`` on the
        target with the name the service logged.
+   * - ``enroll_refused`` with ``policy`` on every try
+     - The token in the image is not one of the tenant ``trial``, or was
+       retired: ``shirudo backend tenant list`` shows the digests the
+       tenant has, and ``sha256sum`` of the token file the one the
+       image carries.
    * - ``enroll_unreachable``
      - The security group, the service's address in ``enroll.url``, or a
        TLS client that the service refuses: it accepts hybrid ML-KEM
