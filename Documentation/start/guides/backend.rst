@@ -81,7 +81,7 @@ Start the services and the target
    ``tpm_quote_check`` function. Where the host has ``cargo``, it also
    builds the backend's tree service, upatch service and SBOM service
    and runs them on the host, and prints the command that logs in to
-   them; the guides do not call them. ``make vm`` boots the test VM of the
+   them, which the guides after this one run. ``make vm`` boots the test VM of the
    quickstart, which reaches the services at ``10.0.2.2`` and trusts the
    CA the ``OCI:`` line names. A VM that the quickstart booted before works
    as well: run ``make stack-up`` alone. :ref:`local-dev-stack`
