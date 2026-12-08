@@ -190,8 +190,7 @@ Enroll the target
 -----------------
 
 The backend trusts a keepalive only when the attestation key that
-signed its quote is enrolled, and a key is enrolled in one of two ways.
-The test VM does both, and either is enough.
+signed its quote is enrolled.
 
 The target enrolled itself while it booted. This is possible because
 ``make vm`` gave the stack's enrollment service the name of the VM's
@@ -220,32 +219,23 @@ enrolled into the tenant is ``not found``. The target says the same:
    target# shirudo status | grep Enrollment
    Enrollment:            enrolled as quickstart, as reported by https://10.0.2.2:14446
 
-The other way needs no service, and no answer from the target:
+The backend also judges the build of shirudo a node reports, and
+expects none until an operator of the tenant allows one:
 
-1. Load the names of the target's TPM keys into the backend:
+1. Allow the build the target runs to the nodes of the tenant:
 
    .. code-block:: console
 
-      operator$ make vm-enroll VM_NAME=quickstart
-      $ cat build/test-vm/vms/quickstart/enroll.json
-      {"source": "test-vm", "tenant": "acme", "nodes": [{"ak_name": "000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35", "ek_name": "000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0", "node_id": "quickstart"}]}
-      $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/vms/quickstart/enroll.json
-      enroll-put: 000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35 (ek_name 000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0, node_id quickstart, tenant acme): already enrolled
-      enroll-put: loaded bindings: 0
-      $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441
-      put-shirudo-build: 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441: allowed
+      operator$ shirudo backend build put "$(cat build/test-vm/vms/quickstart/shirudo-build)" --note 'test-vm build'
+      {"schema":"shirudo.tree.build/1","version_id":"59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441","note":"test-vm build"}
 
-   ``make vm`` recorded the names of the
-   attestation and endorsement keys when it created the VM's TPM, as the
-   builder of a real target does, and ``make vm-enroll`` loads that
-   record with :doc:`/operate/backend/enroll-put`. The key is ``already
-   enrolled`` here because the target enrolled it first; on a stack
-   without the enrollment service, where ``cargo`` is missing, the
-   line reads ``enrolled`` and this step is what enrolls it. The record names
-   the tenant the target belongs to, ``acme`` for every test VM, and the
-   backend files what the target sends under that tenant. ``make
-   vm-enroll`` also tells the backend which build of shirudo to expect.
-   Your names and build differ. :doc:`attest-target` goes through
+   A build is named by its ``version_id``, which ``shirudo version
+   --version-id`` prints on a target and ``make vm`` wrote to
+   ``shirudo-build`` as it built the VM. The target reports it in every
+   keepalive, and the backend marks a node ``unhealthy`` while it runs
+   a build its tenant has not allowed, so a binary you did not roll out
+   stands out. The tree service keeps the build for the tenant of your
+   session. Your build differs. :doc:`attest-target` goes through
    credential activation by hand.
 
 2. Read the target's status in the backend:
@@ -261,7 +251,8 @@ The other way needs no service, and no answer from the target:
    The backend works ``node_status`` out once a minute; the first command
    has it do so at once. The row comes from the keepalives the target
    sends: each is the target's status with a TPM quote over it, and
-   ``enrolled`` says that the quote verified against the key you loaded.
+   ``enrolled`` says that the quote verified against the key the target
+   enrolled.
 
 3. Read the checks behind that status:
 
