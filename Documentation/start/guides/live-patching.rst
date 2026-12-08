@@ -49,23 +49,25 @@ Before you begin
   services: ``.github/scripts/install-rust.sh`` installs it
 - The local stack and the test VM, started from the root of your
   checkout, the settings of the stack in your operator shell, the
-  target enrolled in the backend and a session with the backend's
-  services:
+  a session with the backend's services and the target's build
+  allowed in the backend:
 
   .. code-block:: console
 
      operator$ make stack-up && make vm VM_NAME=quickstart
      operator$ . build/test-vm/stack/env
-     operator$ make vm-enroll VM_NAME=quickstart
      operator$ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+     operator$ shirudo backend build put "$(cat build/test-vm/vms/quickstart/shirudo-build)" --note 'test-vm build'
 
   The :doc:`set up the backend <backend>` guide explains the lines above, including the local Docker registry
   at ``127.0.0.1:15444``. The :doc:`publish and install a package <publish-package>` guide
   describes pushing packages to a standalone registry. To load the stack
   settings in any new operator shell, run ``. build/test-vm/stack/env`` again.
-  The last line logs you in as an operator of the tenant ``acme``, the
-  one the target enrolled into, and ``shirudo backend`` keeps the
-  session for the commands below.
+  The ``login`` line logs you in as an operator of the tenant ``acme``,
+  the one the target enrolled into as it booted, and ``shirudo
+  backend`` keeps the session for the commands below. The last line
+  allows the build the target runs to the tenant's nodes, without
+  which the backend reports the target as unhealthy.
 
 - ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
@@ -179,8 +181,8 @@ Publish the shields
    operator of its tenant binds it. ``group put`` puts the group
    ``lab`` on the tree, and ``node put`` puts the target, by the name
    of its attestation key, into that group
-   (:doc:`/operate/backend/tree-server`). ``make vm-enroll`` printed
-   the key's name, and ``enroll.json`` holds it.
+   (:doc:`/operate/backend/tree-server`). ``make vm`` wrote the key's
+   name to ``enroll.json``.
 
 Block the kernel flaw
 ---------------------
