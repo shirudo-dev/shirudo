@@ -1114,7 +1114,9 @@ which upatch tree the VM follows, depends on the stack:
   ``oci://10.0.2.2:15444/acme/trees/local-tree``, reference ``stable``.
   That is where the upatch service publishes the tree ``local-tree`` of
   ``acme``, and ``shirudo bpm tree append`` with the bundle's key
-  appends to the same tree by hand. The guest also forwards its own ``127.0.0.1:15444`` to
+  appends to the same tree by hand.
+
+The guest also forwards its own ``127.0.0.1:15444`` to
 ``10.0.2.2:15444``, with ``systemd-socket-proxyd``: the host publishes at
 ``127.0.0.1:15444``, a tree operation names its package by the address
 it was appended through, and the registry's certificate covers both.
