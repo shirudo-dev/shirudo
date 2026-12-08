@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! What the tree service and the upatch service share of an operator's
-//! call: its verbs, the check of its token, the call that says who a
+//! What the tree service, the upatch service and the SBOM service share
+//! of an operator's call: its verbs, the check of its token, the call that says who a
 //! token speaks for, and the replies that say no more than a status.
 
 use std::net::IpAddr;

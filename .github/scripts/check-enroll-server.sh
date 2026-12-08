@@ -4,7 +4,8 @@
 #
 # .github/scripts/check-enroll-server.sh -- check the Rust crate of
 # tools/backend/enroll-server, which builds the enrollment service, the
-# tree service and the upatch service: its formatting, clippy with
+# tree service, the upatch service and the SBOM service: its formatting,
+# clippy with
 # every warning an error, its unit and integration tests, and the
 # licences, sources and advisories of its dependencies with cargo deny.
 # Then it runs each fuzz target of the three services for a short time,

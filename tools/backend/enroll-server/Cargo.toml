@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "BSD-2-Clause"
-description = "shirudo enrollment service, tree service and upatch service"
+description = "shirudo enrollment service, tree service, upatch service and SBOM service"
 publish = false
 
 [dependencies]
