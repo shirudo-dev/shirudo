@@ -23,6 +23,8 @@ test_expect_success 'a VM can prepare trust and endpoints before services exist'
 	vm/stack.sh vm sh "$WORK/inspect.sh" 2>"$WORK/err" &&
 	grep -q "no tree service: the VM follows the fixed tree of its bundle" "$WORK/err" &&
 	test ! -e "$TEST_VM_STACK_PRIVATE_DIR/tenant-token" &&
+	vm/stack.sh enroll-service &&
+	test ! -e "$TEST_VM_STACK_DIR/services/enroll-server.json" &&
 	test ! -e "$TEST_VM_STACK_DIR/server.key" &&
 	test ! -e "$TEST_VM_STACK_DIR/ca.key"
 '
