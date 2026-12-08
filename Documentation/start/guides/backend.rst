@@ -186,6 +186,65 @@ Log in to the backend
    tenant every call of yours acts in, and you as the operator its log
    of changes names.
 
+.. _backend-guide-claim:
+
+Claim a machine
+---------------
+
+A machine enrolls into a tenant only when the tenant claims it. A
+claim names the machine by the name of the endorsement key of its TPM
+and says what the tenant calls it. ``make vm`` claimed the test target
+for ``acme`` before it booted it, so nothing is left to do for it here.
+A machine of your own needs the claim from you.
+
+1. List the machines ``acme`` claims:
+
+   .. code-block:: console
+
+      operator$ shirudo backend machine list
+      {"schema":"shirudo.tree.machines/1","machines":[{"ek_name":"000b147c52dff150fd76c1109abd110ac3eed24f527a4cd3538e24f7276ccc3c75b2","node_id":"quickstart"}]}
+
+   This is the claim ``make vm`` made: the endorsement key of the VM's
+   TPM, and ``quickstart``, the node ID the target enrolls under.
+
+2. Claim the machine yourself, as you would one of your own. The name
+   of the key comes from whoever made the TPM, here the test VM's
+   builder, which left it in ``enroll.json``:
+
+   .. code-block:: console
+
+      operator$ EK=$(jq -r '.nodes[0].ek_name' build/test-vm/vms/quickstart/enroll.json)
+      operator$ shirudo backend machine put "$EK" --node-id quickstart
+      {"schema":"shirudo.tree.machine/1","ek_name":"000b147c52dff150fd76c1109abd110ac3eed24f527a4cd3538e24f7276ccc3c75b2","node_id":"quickstart"}
+
+   The claim was there already, so this changes nothing. The service
+   checks nothing about the machine: take the name from your records
+   of the machine, never from what the machine itself sends.
+   ``shirudo backend machine delete "$EK"`` gives a machine up, which
+   leaves a node that enrolled as it is and enrolls it no more.
+
+For a machine of your own, the claim is one of three things its
+enrollment takes:
+
+- the claim, ``shirudo backend machine put <ek-name> --node-id <name>``;
+- a tenant token of yours in its signed config image
+  (:ref:`backend-guide-tenant-token`), with the address of the
+  enrollment service;
+- an endorsement certificate of its TPM that chains to an authority
+  the enrollment service trusts, ``tpm.ek_ca`` in its policy, which
+  whoever runs the backend decides.
+
+A claim alone enrolls nothing, and so does a token alone.
+:doc:`/operate/backend/tree-server` describes the claim, and
+:doc:`/operate/backend/enroll-server` what the service checks.
+
+An EC2 instance enrolls another way. Its NitroTPM has no endorsement
+certificate, so the enrollment service asks the EC2 API for the key,
+and takes the instance for the tenant its policy gives the instance's
+account. Whoever runs the backend writes that into the policy
+(:doc:`/operate/backend/enroll-server`); ``machine put`` does not
+apply to it.
+
 Enroll the target
 -----------------
 
@@ -193,18 +252,9 @@ The backend trusts a keepalive only when the attestation key that
 signed its quote is enrolled.
 
 The target enrolled itself while it booted. This is possible because
-``make vm`` claimed the VM for ``acme``, by the name of the endorsement
-key of its TPM, and the target's config names the enrollment service
-and carries a tenant token of ``acme``. The enrollment service enrolls
-a machine into the tenant of its token only when that tenant claims
-it. ``make vm`` ran the command an operator runs for a machine of
-their own, ``shirudo backend machine put <ek-name> --node-id
-quickstart``, and the claim is in the tenant's list:
-
-.. code-block:: console
-
-   operator$ shirudo backend machine list
-
+``acme`` claims the VM (:ref:`backend-guide-claim`), and the target's
+config names the enrollment service and carries a tenant token of
+``acme``.
 
 At boot the target runs ``shirudo attest enroll`` from
 ``shirudo-enroll.service``. This starts a challenge and response with
