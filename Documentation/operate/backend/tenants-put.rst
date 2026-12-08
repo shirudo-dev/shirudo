@@ -50,8 +50,9 @@ loaded before that the file no longer names is put again with
 by it. To replace a token, give the tenant both digests, load, roll out
 the image with the new token, then drop the old digest and load again.
 
-A row whose ``source`` is ``operator`` is a token made for an operator,
-and the job neither removes nor rewrites it, whatever the file says.
+A row whose ``source`` is ``operator`` is a token the tree service
+made for an operator (:doc:`tree-server`, "Make a tenant token"), and
+the job neither removes nor rewrites it, whatever the file says.
 When the file names the digest of such a token under its tenant, the
 job reports it as ``already loaded`` and the row stays the operator's.
 

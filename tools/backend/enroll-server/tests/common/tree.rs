@@ -49,8 +49,8 @@ pub struct FakeStore {
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
     /// into.
     pub enrolled: Mutex<BTreeMap<String, String>>,
-    /// shirudo.tenant_tokens, the live rows by digest: the tenant.
-    pub tokens: Mutex<BTreeMap<String, String>>,
+    /// shirudo.tenant_tokens, by digest: tenant, source.
+    pub tokens: Mutex<BTreeMap<String, Row>>,
     /// The rows of shirudo.tree_changes, in order.
     pub changes: Mutex<Vec<Value>>,
     pub queries: Mutex<Vec<Query>>,
@@ -137,6 +137,30 @@ impl FakeStore {
         json!({"name": name, "tree_id": row.values[0]})
     }
 
+    fn token(digest: &str, row: &Row) -> Value {
+        json!({"token_sha256": digest, "source": row.values[1], "put_by": row.by})
+    }
+
+    /// Puts the row of a token into shirudo.tenant_tokens.
+    pub fn put_token(&self, digest: &str, tenant: &str, source: &str, by: &str, removed: bool) {
+        let row = Row {
+            values: vec![tenant.into(), source.into()],
+            removed,
+            by: by.into(),
+        };
+        self.tokens.lock().unwrap().insert(digest.into(), row);
+    }
+
+    /// The tenant's tokens that are not removed, as a list reads them.
+    fn tokens_of<'a>(
+        tokens: &'a BTreeMap<String, Row>,
+        tenant: &'a str,
+    ) -> impl Iterator<Item = (&'a String, &'a Row)> {
+        tokens
+            .iter()
+            .filter(move |(_, row)| row.values[0] == tenant && !row.removed)
+    }
+
     fn node(ak_name: &str, row: &Row) -> Value {
         json!({"ak_name": ak_name, "tenant": row.values[0], "deploy_group": row.values[1]})
     }
@@ -156,8 +180,9 @@ impl FakeStore {
                 .filter(live)
                 .and_then(|node| {
                     let tenant = &node.values[0];
+                    let token = tokens.get(&q.params["token"]).filter(live);
                     if enrolled.get(&q.params["name"]) != Some(tenant)
-                        || tokens.get(&q.params["token"]) != Some(tenant)
+                        || token.map(|row| &row.values[0]) != Some(tenant)
                     {
                         return None;
                     }
@@ -204,6 +229,24 @@ impl FakeStore {
                 })
                 .map(|(ak_name, _)| line(json!({ "ak_name": ak_name })))
                 .unwrap_or_default(),
+            store::GET_TOKEN => Self::tokens_of(&tokens, &q.params["tenant"])
+                .find(|(digest, _)| **digest == q.params["name"])
+                .map(|(digest, row)| line(Self::token(digest, row)))
+                .unwrap_or_default(),
+            store::LIST_TOKENS => {
+                let limit: usize = q.params["limit"].parse().unwrap();
+                Self::tokens_of(&tokens, &q.params["tenant"])
+                    .filter(|(digest, _)| **digest > q.params["after"])
+                    .take(limit)
+                    .map(|(digest, row)| line(Self::token(digest, row)))
+                    .collect()
+            }
+            store::COUNT_TOKENS => {
+                let count = Self::tokens_of(&tokens, &q.params["tenant"])
+                    .filter(|(_, row)| row.values[1] == q.params["source"])
+                    .count();
+                line(json!({ "tokens": count }))
+            }
             store::LIST_NODES => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 nodes
@@ -280,6 +323,13 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert(q.params["name"].clone(), row);
             }
+            store::PUT_TOKEN => self.put_token(
+                &q.params["name"],
+                &q.params["tenant"],
+                &q.params["source"],
+                &q.params["by"],
+                q.params["removed"] == "1",
+            ),
             store::LOG_CHANGE => {
                 let row = serde_json::from_str(q.body.trim()).unwrap();
                 self.changes.lock().unwrap().push(row);
@@ -376,7 +426,7 @@ impl TreeHarness {
         let store = Arc::new(FakeStore::default());
         for tenant in ["acme", "umbrella"] {
             let digest = enroll_server::policy::token_sha256(&tenant_token(tenant));
-            store.tokens.lock().unwrap().insert(digest, tenant.into());
+            store.put_token(&digest, tenant, "policy", "", false);
         }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());

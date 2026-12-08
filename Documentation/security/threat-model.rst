@@ -2026,7 +2026,10 @@ R17 Telemetry has no proof of origin
    the tenant holds: it separates tenants, not nodes, and within a
    tenant only the quote ties a record to its key. ``loose`` takes
    records with no token and files a key that has not enrolled under the
-   tenant of any token it holds; it is for test backends. Check 7 holds a
+   tenant of any token it holds; it is for test backends. A token is
+   one the enrollment service's policy names or one the tree service
+   made for a holder of an operator token of the tenant (R28). Check 7
+   holds a
    node only against the nodes of its own tenant, so the records of one
    tenant's nodes do not make another tenant's node an outlier. A tree is
    loaded for one tenant, and the checks and ``node_vulns`` hold a node
@@ -2238,6 +2241,9 @@ R26 An enrollment service is trusted with enrollment
    a tenant the policy names. Whoever writes that table admits a token
    for a tenant without touching the policy file, and ends one by
    removing its row, which the service reads at every request. The
+   tree service writes it for whoever holds an operator token of the
+   tenant (R28), so the holder of such a token, and not only whoever
+   edits the policy file and the table, admits a tenant token. The
    accounts and endorsement keys of a tenant still come from the policy
    alone, so a row in the table enrolls no machine the policy does not
    give the tenant.
@@ -2304,7 +2310,18 @@ R28 A tree service is trusted with the choice of a tree
    the tenant ``shirudo.enrollments`` gives it, so a tenant's token
    binds no key of another tenant's target; whoever writes that table,
    the enrollment service or ``enroll-put`` (R26), decides a key's
-   tenant. The tokens are signed with Ed25519 or ECDSA, not
+   tenant. Whoever holds an operator token of a tenant has the service
+   make tenant tokens for it, at most 16 at a time, and retire the
+   made ones; the service gives a token out once, in the reply to that
+   call, and stores and logs its digest only. Such a token is the
+   tenant's for the whole backend, as one of the policy file is. Alone
+   it enrolls nothing, since the instance's account or the endorsement
+   key must be the tenant's (R26), and it files no enrolled key's
+   records elsewhere; with ``tenant_check`` loose it decides which
+   tenant the records of a key that has not enrolled are filed under
+   (R17). Retiring a token stops the answers to the targets that carry
+   it until their image has another. The operator tokens are signed
+   with Ed25519 or ECDSA, not
    ML-DSA, and are valid for at most the lifetime the service's policy
    allows. An operator who is their own issuer keeps that key in a file
    on their host (``shirudo backend issuer``), and ``shirudo backend

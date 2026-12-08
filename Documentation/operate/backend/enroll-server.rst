@@ -187,7 +187,12 @@ where the AMI alone does not say what the node booted.
 Make a tenant token
 ~~~~~~~~~~~~~~~~~~~
 
-Draw a token, put it in the tenant's config image and its digest in the
+A tenant's token is made in one of two ways. The tree service makes
+one for an operator of the tenant who calls it
+(:doc:`tree-server`, "Make a tenant token"): its reply has the token,
+it stores the digest in ``shirudo.tenant_tokens``, and the policy
+needs no digest for it and the service no restart. Or draw a token by
+hand, put it in the tenant's config image and its digest in the
 policy:
 
 .. code-block:: console
@@ -203,10 +208,12 @@ and name the file in the image's ``etc/shirudo/shirudo.conf``:
 
    tenant.token_file = /etc/shirudo/tenant-token
 
-The file holds the token and at most one newline after it. Anyone who
-reads the image reads the token. Load the policy's digests into the
-backend with :doc:`tenants-put`, so that the rest of the backend knows
-the token too.
+The file holds the token and at most one newline after it, whichever
+way the token was made. Anyone who reads the image reads the token.
+Load the policy's digests into the backend with :doc:`tenants-put`, so
+that the rest of the backend knows a token drawn by hand too. A token
+the tree service made is in the table from the call that made it, and
+an operator retires it there.
 
 Give it a certificate
 ---------------------

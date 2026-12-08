@@ -10,8 +10,8 @@ Tree service messages
 
 The JSON documents of a tree service: the query a target sends to learn
 which upatch tree it follows and the assignment it gets back, the
-records operators store and read, and the token every operator call
-carries. :doc:`/operate/backend/tree-server` describes the service and
+records operators store and read, the tenant tokens the service makes
+for them, and the token every operator call carries. :doc:`/operate/backend/tree-server` describes the service and
 :doc:`upatch-tree` the tree an assignment points at.
 
 :src:`tools/backend/schema/openapi/tree-service.yaml` gives the same calls as an OpenAPI 3.1
@@ -44,7 +44,7 @@ one listener is status 404 on the other.
 
    * - Method and path
      - Body
-     - Reply with status 200
+     - Reply with status 200, or 201 where a call makes a record
    * - ``PUT /v1/trees/<tree-id>``
      - Tree record
      - The tree record as stored
@@ -81,6 +81,18 @@ one listener is status 404 on the other.
    * - ``GET /v1/nodes``
      - None
      - Node list
+   * - ``POST /v1/tenant-tokens``
+     - None
+     - Status 201: the tenant token that was made, with the token
+   * - ``GET /v1/tenant-tokens/<digest>``
+     - None
+     - Tenant token
+   * - ``DELETE /v1/tenant-tokens/<digest>``
+     - None
+     - The tenant token that was retired
+   * - ``GET /v1/tenant-tokens``
+     - None
+     - Tenant token list
    * - ``GET /v1/session``
      - None
      - Session
@@ -113,6 +125,8 @@ takes is what ``GET /v1/session`` answers.
    * - 200
      - The assignment, or the record, list or session the call asked
        for.
+   * - 201
+     - ``POST /v1/tenant-tokens``: the tenant token the call made.
    * - 400
      - The body is not the message the call takes, a name in the path
        is not in its form, or the query string is not one a list
@@ -132,10 +146,13 @@ takes is what ``GET /v1/session`` answers.
      - The body did not arrive within 30 seconds.
    * - 409
      - A ``DELETE`` of a tree that a group names or of a group that a
-       node is in.
+       node is in, ``in use``. A ``POST`` of a tenant token for a tenant
+       that has 16 made ones, ``too many tokens``. A ``DELETE`` of a
+       tenant token of the enrollment service's policy, ``in the
+       policy``.
    * - 413
-     - The body is larger than its limit. A ``GET`` or a ``DELETE`` takes
-       no body.
+     - The body is larger than its limit. A ``GET``, a ``DELETE`` or a
+       ``POST`` of a tenant token takes no body.
    * - 429
      - The source address is over its limit.
    * - 503
@@ -145,8 +162,8 @@ takes is what ``GET /v1/session`` answers.
 
 The service checks a call in this order: path and method, the limit of
 the source address, the size of the body, the token, the names and the
-body, and then the records. A reply with a status other than 200 has a
-line of text for a body and no document.
+body, and then the records. A reply with a status other than 200 or
+201 has a line of text for a body and no document.
 
 .. list-table::
    :header-rows: 1
@@ -195,6 +212,8 @@ Names and values
        letters, digits, ``.``, ``_`` and ``-``.
    * - Operator
      - 1 to 128 bytes without a control character.
+   * - ``token_sha256``
+     - The SHA-256 of a tenant token: 64 lowercase hex digits.
 
 The service checks ``tree_id``, ``endpoint`` and ``reference`` when an
 operator stores a tree and again when it reads one, so an assignment
@@ -548,3 +567,81 @@ Node list
        each with the members of a node but ``schema``.
    * - ``next``
      - As in a tree list, with the ``ak_name`` to pass as ``after``.
+
+Tenant token
+------------
+
+A token the tenant's targets send, as the service knows it: by its
+SHA-256. ``POST /v1/tenant-tokens`` has the service make one for the
+caller's tenant. The call takes no body, no name and no query string,
+and its reply, status 201, is the only message that ever holds the
+token:
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.tenant-token/1",
+    "token_sha256": "4e5d0d1c...",
+    "source": "operator",
+    "put_by": "alice@example.com",
+    "token": "At7QthZVvtIZ6BjMkWcDvc67zgKhgweVCplGxEKErss"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.tenant-token/1``
+   * - ``token_sha256``
+     - The SHA-256 of the token, which names it in every other call.
+   * - ``source``
+     - ``operator`` for a token the service made, ``policy`` for one
+       whose digest ``tenants-put`` loaded from the enrollment
+       service's policy.
+   * - ``put_by``
+     - The operator whose call made the token. Empty for a token of the
+       policy.
+   * - ``token``
+     - Only in the reply to the ``POST``: the token, 32 random bytes in
+       base64url without padding, 43 characters. The service stores
+       its SHA-256 and not the token.
+
+A ``GET`` of ``/v1/tenant-tokens/<digest>`` answers with the same
+document without ``token``, for a token of either source that the
+caller's tenant has and that is not retired. A ``DELETE`` retires a
+token whose ``source`` is ``operator`` and answers with the document of
+the token it retired. For a token of the policy it is status 409 with
+the line ``in the policy``. A digest the tenant does not have, another
+tenant's among them, is status 404 for both.
+
+A tenant has at most 16 tokens whose ``source`` is ``operator`` at once.
+A ``POST`` for a tenant that has them is status 409 with the line ``too
+many tokens``, and makes none.
+
+Tenant token list
+-----------------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.tenant-tokens/1",
+    "tokens": [{"token_sha256": "4e5d0d1c...", "source": "operator",
+                "put_by": "alice@example.com"},
+               {"token_sha256": "9a01b7f2...", "source": "policy",
+                "put_by": ""}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.tenant-tokens/1``
+   * - ``tokens``
+     - The tenant's tokens of both sources that are not retired, in the
+       byte order of ``token_sha256``, at most 256, each with the
+       members of a tenant token but ``schema`` and ``token``.
+   * - ``next``
+     - As in a tree list, with the ``token_sha256`` to pass as
+       ``after``.

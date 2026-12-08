@@ -1561,7 +1561,16 @@ and its row; a row the service did not write; a malformed name, value,
 body and query string; a list cut at 256 entries and continued; the
 paths of each listener refused on the other; an oversized body; the
 per-address limit of each listener; a client that offers classical key
-exchange only; tokens kept out of the log; and both listeners stopping
+exchange only; tokens kept out of the log; a tenant token made, read,
+listed beside the policy's and retired, with each status and its rows
+in the change log, a token of the policy not retired, a tenant that
+can neither list, read nor retire another's, the token in the reply
+that made it and in no other reply, statement, change row or line of
+the service's, a node answered for a made token until it is retired,
+the seventeenth token of a tenant refused, a malformed digest, query
+string and body, a call without a token, ClickHouse down or failing
+between the log line and the row, and a token row the service did not
+write; and both listeners stopping
 on request. Its unit tests cover the token check claim by claim, the
 key file, the policy and message parsers and the name rules, and its
 fuzz targets the query and record parsers, the token check with the

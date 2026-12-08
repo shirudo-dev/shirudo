@@ -278,7 +278,7 @@ async fn route<R: Routes>(
         Err(BodyError::Broken) => return respond(Reply::plain(400, "malformed request"), true),
     };
     let reply = front.routes.call(peer, call, body).await;
-    if reply.status != 200 {
+    if !matches!(reply.status, 200 | 201) {
         debug!(%peer, path, status = reply.status, "refused");
     }
     respond(reply, false)
