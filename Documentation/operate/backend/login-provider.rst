@@ -200,6 +200,16 @@ targets (:doc:`/operate/maintain/keys`):
    Certificate file:      cert.der
    Certificate sha256:    9f2c1d7e...
 
+To enroll your own machines, where the enrollment service's policy
+sets ``tpm.claims`` (:doc:`enroll-server`), make a tenant token for
+their image and claim each machine by the name of its TPM's
+endorsement key:
+
+.. code-block:: console
+
+   operator$ shirudo backend tenant token --output config/etc/shirudo/tenant-token
+   operator$ shirudo backend machine put <ek-name> --node-id rack3-node07
+
 When it fails
 -------------
 

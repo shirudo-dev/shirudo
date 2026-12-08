@@ -1567,7 +1567,12 @@ account, AMI, tag or state, a refusal served from the cache, an
 instance found in a second region, and EC2 throttling, denying access
 or returning a malformed key; on ``tpm``, an endorsement key that is
 not in the inventory, whose name is not its public area's, or whose
-certificate does not chain; and ClickHouse failing. Its unit tests
+certificate does not chain, and a machine a tenant claims: enrolled
+into a tenant the policy does not name under the claim's node ID,
+refused for a token of another tenant, once given up and once claimed
+by another, never read for a key of the inventory or without the
+policy's leave, and ClickHouse failing at the lookup or holding a row
+the tree service did not write; and ClickHouse failing. Its unit tests
 cover the session token, the policy and message parsers, the limiter
 and the caches, and its fuzz targets the request, answer and policy
 parsers. No test runs the ``aws`` provider against EC2, and none runs

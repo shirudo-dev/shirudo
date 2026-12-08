@@ -379,6 +379,66 @@ impl Service {
         })
     }
 
+    /// The tenant a token names, whether or not the policy names that
+    /// tenant: a tenant made at a login is in no policy file.
+    async fn tenant_named(&self, token: &str) -> Result<Option<String>, ChError> {
+        if let Some((name, _)) = self.policy.tenant_of(token) {
+            return Ok(Some(name.to_string()));
+        }
+        self.bindings.token_tenant(&token_sha256(token)).await
+    }
+
+    /// A key the inventory lacks: enrolled into the tenant that claims
+    /// it, and only for a token of that tenant. The claim says whose
+    /// the machine is. That it is a TPM is still the certificate's to
+    /// show, against the policy's issuers.
+    async fn authorize_claimed(
+        &self,
+        tpm: &Tpm,
+        ek: EkClaim,
+        ek_certificate: String,
+        ak_name: &str,
+        token: &str,
+    ) -> Result<Grant, Reply> {
+        let unlisted = "the endorsement key is not in the inventory";
+        if !tpm.claims {
+            return Err(self.refuse_policy(ak_name, &ek.name, unlisted));
+        }
+        let claim = self
+            .bindings
+            .claim(&ek.name)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
+        let Some(claim) = claim else {
+            let why = "the endorsement key is not in the inventory and no tenant claims it";
+            return Err(self.refuse_policy(ak_name, &ek.name, why));
+        };
+        let tenant = self
+            .tenant_named(token)
+            .await
+            .map_err(|e| self.tenant_unknown(ak_name, &ek.name, e))?;
+        match tenant {
+            Some(tenant) if tenant == claim.tenant => {}
+            Some(_) => {
+                let why = "the endorsement key is claimed by another tenant than the token's";
+                return Err(self.refuse_policy(ak_name, &ek.name, why));
+            }
+            None => return Err(self.refuse_policy(ak_name, &ek.name, "no tenant has the token")),
+        }
+        Ok(Grant {
+            provider: Provider::Tpm,
+            subject: ek.name.clone(),
+            region: String::new(),
+            ek_kind: ek.kind,
+            ek_public: ek.public,
+            ek_name: ek.name,
+            ek_certificate: Some(ek_certificate),
+            node_id: claim.node_id,
+            source: format!("machines:{}", claim.tenant),
+            tenant: claim.tenant,
+        })
+    }
+
     async fn authorize_tpm(
         &self,
         tpm: &Tpm,
@@ -394,13 +454,12 @@ impl Service {
                 "ek.name is not the name of ek.public",
             ));
         }
-        // A genuine TPM is not enough. It has to be one of ours.
+        // A genuine TPM is not enough. It has to be one of ours, or one
+        // a tenant claims where the policy takes claims.
         let Some(node_id) = tpm.node_of(&ek.name) else {
-            return Err(self.refuse_policy(
-                ak_name,
-                &ek.name,
-                "the endorsement key is not in the inventory",
-            ));
+            return self
+                .authorize_claimed(tpm, ek, ek_certificate, ak_name, token)
+                .await;
         };
         let tenant = self
             .tenant_of(token)

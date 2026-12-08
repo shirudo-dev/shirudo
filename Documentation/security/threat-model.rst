@@ -2246,7 +2246,19 @@ R26 An enrollment service is trusted with enrollment
    edits the policy file and the table, admits a tenant token. The
    accounts and endorsement keys of a tenant still come from the policy
    alone, so a row in the table enrolls no machine the policy does not
-   give the tenant.
+   give the tenant, unless the policy sets ``tpm.claims``. Then a key
+   the inventory lacks enrolls into the tenant that claims it in
+   ``shirudo.tenant_machines``, for a token of that tenant, and the
+   inventory no longer says the machine is the operator's: any TPM
+   whose certificate chains to ``tpm.ek_ca`` enrolls into any tenant
+   whose operator claimed its key and whose token its image carries.
+   With tenants made at a login that is anyone's machine into their
+   own tenant, which is the point, and never into another's: a claim
+   alone enrolls nothing without the tenant's token on the machine, and
+   the token alone nothing without the claim. Whoever writes the table
+   admits a machine as whoever edits the inventory does. A tenant that
+   claims a key it does not have keeps the tenant that has the machine
+   from enrolling it until the row is removed (R28).
 
    The service keeps no record of the challenges it issued. An answer
    can be sent again until its session token expires and is then

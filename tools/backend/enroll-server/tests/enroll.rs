@@ -1257,3 +1257,143 @@ async fn tpm_certificate_that_does_not_chain() {
     assert!(h.clickhouse.kinds().is_empty());
     assert_eq!(h.post("/v1/enroll", h.node.tpm_request()).await.0, 200);
 }
+
+/// A machine the inventory lacks, with a certificate the bundle takes.
+fn stranger(h: &Harness) -> Node {
+    Node {
+        ek_certificate: h.node.ek_certificate.clone(),
+        ..Node::new(5)
+    }
+}
+
+const CLAIMANT: &str = "github-1001";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_machine_its_tenant_claims() {
+    let h = Harness::start_with(Options {
+        claims: true,
+        ..Options::default()
+    })
+    .await;
+    let machine = stranger(&h);
+    let request = |token: &str| machine.tpm_request().replace(TOKEN, token);
+    // The tenant is in no policy file: its token is one the tree
+    // service made.
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+
+    // Nobody claims the key yet.
+    let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    assert!(log_text().contains("no tenant claims it"));
+    assert!(h.clickhouse.of_kind("token").is_empty());
+
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    // A token of another tenant, and one nobody has, enroll nothing.
+    for token in [TOKEN, "token-of-nobody-0123456789abcdef"] {
+        let reply = h.post("/v1/enroll", request(token)).await;
+        assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    }
+    assert!(log_text().contains("claimed by another tenant than the token's"));
+    assert_eq!(h.service.commands_run(), 0);
+
+    let (status, body) = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let c = challenged(&body);
+    let evidence = machine.evidence(&c.nonce, &c.credential);
+    assert_enrolled(
+        &answer(&h, &c.session, &evidence).await,
+        &machine.ak_name,
+        "their-box",
+    );
+    let record = &h.clickhouse.records()[0];
+    assert_eq!(record["tenant"], CLAIMANT);
+    assert_eq!(record["source"], "machines:github-1001");
+    assert_eq!(h.clickhouse.of_kind("binding")[0].row()["tenant"], CLAIMANT);
+    // The certificate was held against the policy's issuers.
+    assert!(h.attest_log().iter().any(|line| line.contains("--ek-ca")));
+
+    // The table is asked for every request: a machine given up, or
+    // claimed by another tenant, enrolls nothing from the next one on.
+    let asked = h.clickhouse.of_kind("claim").len();
+    h.clickhouse
+        .claim(&machine.ek_name, "github-1002", "their-box");
+    let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    h.clickhouse.give_up(&machine.ek_name);
+    let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    assert_eq!(h.clickhouse.of_kind("claim").len(), asked + 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_inventory_decides_before_a_claim() {
+    let h = Harness::start_with(Options {
+        claims: true,
+        ..Options::default()
+    })
+    .await;
+    // Another tenant claims a key of the inventory, which is acme's.
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+    h.clickhouse.claim(&h.node.ek_name, CLAIMANT, "their-box");
+    let theirs = h.node.tpm_request().replace(TOKEN, MINTED_TOKEN);
+    let reply = h.post("/v1/enroll", theirs).await;
+    assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+
+    let (status, body) = h.post("/v1/enroll", h.node.tpm_request()).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let c = challenged(&body);
+    let evidence = h.node.evidence(&c.nonce, &c.credential);
+    assert_enrolled(
+        &answer(&h, &c.session, &evidence).await,
+        &h.node.ak_name,
+        "rack3-node07",
+    );
+    assert_eq!(h.clickhouse.records()[0]["source"], "inventory:dc1");
+    assert!(h.clickhouse.of_kind("claim").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_claims_the_policy_does_not_take() {
+    let h = Harness::start().await;
+    let machine = stranger(&h);
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    let request = machine.tpm_request().replace(TOKEN, MINTED_TOKEN);
+    let reply = h.post("/v1/enroll", request).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    assert!(h.clickhouse.of_kind("claim").is_empty());
+    assert!(h.clickhouse.of_kind("token").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_claim_lookup_down() {
+    let h = Harness::start_with(Options {
+        claims: true,
+        ..Options::default()
+    })
+    .await;
+    let machine = stranger(&h);
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    let request = || machine.tpm_request().replace(TOKEN, MINTED_TOKEN);
+
+    *h.clickhouse.fail_kind.lock().unwrap() = Some("claim");
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 503);
+    *h.clickhouse.fail_kind.lock().unwrap() = Some("token");
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 503);
+    assert_eq!(h.service.commands_run(), 0);
+    *h.clickhouse.fail_kind.lock().unwrap() = None;
+
+    // A row the tree service would not have written is no claim.
+    for (tenant, node_id) in [("Github", "their-box"), (CLAIMANT, ""), (CLAIMANT, "a\tb")] {
+        h.clickhouse.claim(&machine.ek_name, tenant, node_id);
+        assert_eq!(
+            h.post("/v1/enroll", request()).await.0,
+            503,
+            "{tenant} {node_id:?}"
+        );
+    }
+    assert!(log_text().contains("holds a row the tree service did not write"));
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+}

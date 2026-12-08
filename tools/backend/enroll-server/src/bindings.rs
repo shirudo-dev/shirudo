@@ -12,6 +12,8 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::clickhouse::{ChError, ClickHouse};
+use crate::policy::is_node_id;
+use crate::tree::names::is_name;
 
 const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";
@@ -62,6 +64,18 @@ struct BoundRow {
 #[derive(Deserialize)]
 struct TenantRow {
     tenant: String,
+}
+
+/// The claim on a machine's endorsement key, whichever tenant made it.
+/// The table is ordered by ek_name, so a key has one.
+pub const CLAIM: &str = "SELECT tenant, node_id FROM shirudo.tenant_machines FINAL \
+     WHERE ek_name = {ek:String} AND removed = 0 FORMAT JSONEachRow";
+
+/// A machine a tenant claims: whose it is and what the tenant calls it.
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Claim {
+    pub tenant: String,
+    pub node_id: String,
 }
 
 #[derive(Serialize)]
@@ -172,6 +186,34 @@ impl Bindings {
         let row: TenantRow = serde_json::from_str(line)
             .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_tokens: {e}")))?;
         Ok(Some(row.tenant))
+    }
+
+    /// The claim shirudo.tenant_machines holds on an endorsement key,
+    /// if a tenant claims it. Asked each time and never remembered: a
+    /// machine its tenant gives up enrolls nowhere from then on.
+    pub async fn claim(&self, ek_name: &str) -> Result<Option<Claim>, ChError> {
+        let text = self
+            .clickhouse
+            .post(CLAIM, &[("ek", ek_name)], Vec::new())
+            .await?;
+        let mut rows = text.lines().filter(|line| !line.is_empty());
+        let Some(line) = rows.next() else {
+            return Ok(None);
+        };
+        if rows.next().is_some() {
+            return Err(ChError(
+                "shirudo.tenant_machines holds two rows for one key".into(),
+            ));
+        }
+        let claim: Claim = serde_json::from_str(line)
+            .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_machines: {e}")))?;
+        // What the tree service wrote there has this form.
+        if !is_name(&claim.tenant) || !is_node_id(&claim.node_id) {
+            return Err(ChError(
+                "shirudo.tenant_machines holds a row the tree service did not write".into(),
+            ));
+        }
+        Ok(Some(claim))
     }
 
     /// Appends a row to shirudo.enrollment_records.
