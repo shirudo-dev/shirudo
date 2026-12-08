@@ -84,8 +84,8 @@ Files
        keeps a record and ``shirudo.boot_first`` a boot.
    * - :src:`tools/backend/schema/openapi/`
      - OpenAPI 3.1 descriptions of the calls of the enrollment service,
-       the tree service and the upatch service, for a client generator
-       or an API browser.
+       the tree service, the upatch service and the SBOM service, for a
+       client generator or an API browser.
    * - :src:`tools/backend/schema/otlp/`
      - JSON Schemas of what a target sends the collector: the keepalive
        document and its body, the map snapshot, the reference to a
@@ -109,9 +109,11 @@ Files
    * - :src:`tools/backend/enroll-server`
      - The service nodes enroll their attestation keys with
        (:doc:`enroll-server`), the service that tells a node which
-       upatch tree it follows (:doc:`tree-server`), and the service that
+       upatch tree it follows (:doc:`tree-server`), the service that
        keeps the catalog of the upatches each tenant has published
-       (:doc:`upatch-server`).
+       (:doc:`upatch-server`), and the service that stores the SBOMs of
+       each tenant's images and answers what their scans found
+       (:doc:`sbom-server`).
    * - :src:`tools/backend/jobs/shields-put`
      - Loads the shields that :src:`tools/put-shields` pushed, as
        available to append to a tree (:doc:`shields-put`).
@@ -151,6 +153,7 @@ Files
    enroll-server
    tree-server
    upatch-server
+   sbom-server
    login-provider
    shields-put
    maintain

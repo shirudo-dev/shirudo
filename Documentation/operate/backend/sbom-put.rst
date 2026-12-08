@@ -16,6 +16,10 @@ writes the image's directory. It is POSIX shell, with
 runs it needs ``python3`` and, for a store in S3, the AWS command line
 ``aws``; with ``--scan``, what :doc:`sbom-scan` needs too.
 
+The SBOM service runs the job for each SBOM it is sent
+(:doc:`sbom-server`), for a pipeline that has a token and no access to
+the store.
+
 1. Build the image and its CycloneDX JSON SBOM.
 2. Store it for the tenant whose nodes boot it, under the key they
    report in their keepalive, its ``image_id``, ``image_version`` and,
