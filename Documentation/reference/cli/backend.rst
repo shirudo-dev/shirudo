@@ -39,6 +39,7 @@ Usage
                               [--fixes <advisory>]... [--selector <json>]
                               [--description <text>] <call>
    shirudo backend upatch (get | delete) <id> [--version <version>] <call>
+   shirudo backend upatch certificate --output <cert.der> <call>
    shirudo backend upatch list [--after <id>/<version>] [--limit <n>] <call>
    shirudo backend publication put <tree-id> [--accept-from <tree-id>]...
                                    [--merge-from <tree-id>]... <call>
@@ -414,6 +415,11 @@ catalog to it.
    * - ``upatch list``
      - ``GET /v1/upatches``. Each version is an entry, and ``--after``
        takes the ``<id>/<version>`` of an answer's ``next``.
+   * - ``upatch certificate``
+     - ``GET /v1/certificate``. The command writes the certificate the
+       service signs the tenant's trees under to the new file of
+       ``--output``, in DER, and prints the file and the certificate's
+       SHA-256, not the service's document.
    * - ``publication put <tree-id>``
      - ``PUT /v1/publications/<tree-id>`` with the ``accepts`` of
        ``--accept-from`` and the ``merge_from`` of ``--merge-from``.
@@ -612,7 +618,8 @@ Options
    * - ``--output <path>``, ``-o``
      - required
      - ``tenant token``: the new file the token goes to, or ``-`` for
-       standard output.
+       standard output. ``upatch certificate``: the new file the
+       certificate goes to, in DER.
    * - ``--sbom <path>``
      - required
      - ``sbom put``: the CycloneDX JSON SBOM of the image.
@@ -640,6 +647,7 @@ Exit status
    * - 0
      - The service answered with status 200 and the answer was written.
        ``tenant token``: the service made a token and it was written.
+       ``upatch certificate``: the certificate was written.
        ``issuer``: the key or the key set was written. ``login``:
        every service took its token and the session file was written.
        ``status``: the session was printed. ``logout``: no session file

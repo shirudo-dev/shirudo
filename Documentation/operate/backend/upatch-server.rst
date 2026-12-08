@@ -172,7 +172,8 @@ genkey`` into it, once. The service's user must be able to create
 directories under ``keys_root``.
 
 The key never leaves the service. The tenant reads its certificate with
-``GET /v1/certificate`` and makes it a BPF signer of its config image
+``shirudo backend upatch certificate --output cert.der``, which is
+``GET /v1/certificate``, and makes it a BPF signer of its config image
 (:doc:`/operate/maintain/keys`): the tenant's targets then load what
 that key signed. A tenant that uses this has no signing key of its own
 for its trees, and whoever reads ``keys_root`` signs for every such

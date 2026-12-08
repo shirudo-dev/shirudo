@@ -186,8 +186,19 @@ at the others, for the same account and its tenants.
 The tenant is named after the connector and the account's ID there,
 ``github-583231``, and ``login`` prints it. An account that is a member
 of several tenants names one with ``login --tenant <tenant>``, and logs
-in again to act in another. The upatch service serves the tenants its
-policy names: a tenant made at a login has no signing key there yet.
+in again to act in another.
+
+The upatch service serves such a tenant where its policy has
+``provision`` (:doc:`upatch-server`): it makes the tenant a signing key
+at the tenant's first call and signs the tenant's trees with it. Fetch
+the certificate and make it a BPF signer of the config image of your
+targets (:doc:`/operate/maintain/keys`):
+
+.. code-block:: console
+
+   operator$ shirudo backend upatch certificate --output cert.der
+   Certificate file:      cert.der
+   Certificate sha256:    9f2c1d7e...
 
 When it fails
 -------------

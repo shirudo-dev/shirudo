@@ -39,7 +39,7 @@ to that command brings in line.
 | Field | Label | Column | JSON key | Shown by | Also spelled |
 |---|---|---|---|---|---|
 | SHA-256 of the certificate's SPKI | `Fingerprint:` | FINGERPRINT | `fingerprint` | `keys`, `status`, `bpm key fingerprint`, `bpm key list`, `keys vouch`, `keys revoke` | `SPKI fingerprint:` and `spki_fingerprint` in `keys` cert and signing key; `spki_sha256_fingerprint` in the package format |
-| SHA-256 of the certificate's DER | `Certificate sha256:` | | `cert_sha256` | `keys`, `status`, `init`, `keys revoke`, eventlog | `Fingerprint:` and `fingerprint` in `keys` cert; `sha256` in `keys` trusted set and `status` |
+| SHA-256 of the certificate's DER | `Certificate sha256:` | | `cert_sha256` | `keys`, `status`, `init`, `keys revoke`, `backend upatch certificate`, eventlog | `Fingerprint:` and `fingerprint` in `keys` cert; `sha256` in `keys` trusted set and `status` |
 | Subject | `Subject:` | | `subject` | `keys`, `status` | |
 | Issuer | `Issuer:` | | `issuer` | `keys` | |
 | Key algorithm | `Algorithm:` | | `algorithm` | `keys`, `status` | `Public key:` in `keys` cert |
@@ -85,6 +85,7 @@ to that command brings in line.
 | Field | Label | Column | JSON key | Shown by | Also spelled |
 |---|---|---|---|---|---|
 | File of the session | `Session file:` | | | `backend login`, `backend status` | |
+| File a certificate was written to | `Certificate file:` | | | `backend upatch certificate` | |
 | Issuer of the tokens | `Issuer:` | | | `backend login`, `backend status` | |
 | Tenant the tokens name | `Tenant:` | | `tenant` in the service's session | `backend login`, `backend status`, `backend session` | |
 | Operator the tokens name | `Operator:` | | `operator` in the service's session | `backend login`, `backend status`, `backend session` | |

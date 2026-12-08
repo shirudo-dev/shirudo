@@ -249,6 +249,36 @@ test_expect_success 'upatch commands make the calls of /v1/upatches' '
 	sent GET "/v1/upatches?after=xfs-fix/1.0.0&limit=8" ""
 '
 
+test_expect_success 'upatch certificate writes the certificate the service answers' '
+	call upatch certificate --output cert.der >out &&
+	sent GET /v1/certificate "" &&
+	printf "\\060\\202\\001\\012 the certificate of acme \\000\\377" >want.der &&
+	cmp cert.der want.der &&
+	sum=$(sha256sum <want.der | cut -d" " -f1) &&
+	grep -q "^Certificate file: *cert.der$" out &&
+	grep -q "^Certificate sha256: *$sum$" out &&
+	test "$(wc -l <out)" = 2 &&
+	exits 1 call upatch certificate --output cert.der >out 2>err &&
+	grep -q "backend upatch certificate: cert.der is there already: name a new file" err &&
+	test ! -s out &&
+	cmp cert.der want.der &&
+	for mode in digest empty text; do
+		echo $mode >tenant-mode &&
+		exits 1 call upatch certificate -o other.der >out 2>err &&
+		grep -q "backend upatch certificate: the service.s reply holds no certificate with its SHA-256" err &&
+		test ! -s out &&
+		test ! -e other.der || return 1
+	done &&
+	rm tenant-mode &&
+	exits 1 call upatch certificate --output no-such-dir/cert.der 2>err &&
+	grep -q "backend upatch certificate: cannot create no-such-dir/cert.der: " err &&
+	exits 2 call upatch certificate 2>err &&
+	grep -q "backend upatch certificate: takes --output <cert.der>" err &&
+	exits 2 call upatch certificate --output a.der extra 2>err &&
+	grep -q "unexpected argument .extra." err &&
+	test ! -e a.der
+'
+
 test_expect_success 'publication commands make the calls of /v1/publications' '
 	call publication put qa-enforce >out &&
 	sent PUT /v1/publications/qa-enforce \
@@ -423,7 +453,8 @@ test_expect_success 'each level lists its subcommands and options' '
 	"$S" backend sbom put --help 2>&1 |
 		grep -q "^usage: shirudo backend sbom put <image-id>" &&
 	test "$("$S" backend upatch --list-cmds | tr "\n" " ")" = \
-		"put get delete list " &&
+		"put get delete list certificate " &&
+	"$S" backend upatch certificate --list-opts | grep -q "^--output" &&
 	test "$("$S" backend publication --list-cmds | tr "\n" " ")" = \
 		"put get delete list add remove " &&
 	"$S" backend publication add --list-opts | grep -q "^--version" &&
