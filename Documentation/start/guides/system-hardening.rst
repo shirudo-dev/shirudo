@@ -65,7 +65,6 @@ Before you begin
   one the target enrolled into, and ``shirudo backend`` keeps the
   session for the commands below.
 
-- ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:
 
@@ -109,16 +108,17 @@ Install the web server
 Publish and deliver the sandbox
 -------------------------------
 
-1. Build the package as it ships and push it to a namespace of the
-   registry:
+1. Build the package as it ships, push it to a namespace of the
+   registry and put it into the catalog of the upatch service:
 
    .. code-block:: console
 
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/sandbox.json --new-index oci://127.0.0.1:15444/acme/hardening upatches/app-sandbox
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --service upatch --new-index oci://127.0.0.1:15444/acme/hardening upatches/app-sandbox
       wrote /tmp/shirudo-bpm-build.enixbr/0.upatch (insns=9408 sig=4853 data=145888 sections=3 maps=5 progs=12 decoders=0 name=app-sandbox)
       wrote /tmp/shirudo-bpm-build.enixbr/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=app-sandbox UNLOAD)
       put-shields: pushed oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0 sha256:5c9d7e436a2a53dd62ba809c60b6ef52735ff0181dd306acc5dd4051414414e7
       shirudo bpm tree append oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0 --package-digest sha256:5c9d7e436a2a53dd62ba809c60b6ef52735ff0181dd306acc5dd4051414414e7 oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put app-sandbox in the catalog of the session's upatch service
 
    The package has two parts. :src:`upatches/app-sandbox/Beefile` names
    the files of each sandbox by path, ``/usr/sbin/apache2`` among those
@@ -127,30 +127,20 @@ Publish and deliver the sandbox
    own, connect and send only to loopback and private networks, and
    create, rename and open for writing no file whose name ends in
    ``.php``. The build compiles the rules into the signed upatch, so
-   nobody on the target can change them. :src:`tools/put-shields` prints
-   the command that appends the package to a tree by hand; this guide
-   has the upatch service append instead. Your digest differs.
+   nobody on the target can change them.
 
-2. Keep the digest and put the upatch into the catalog of the upatch
-   service:
-
-   .. code-block:: console
-
-      operator$ SANDBOX_DIGEST=$(jq -r '.shields[0].manifest_digest' build/tutorial/sandbox.json)
-      operator$ shirudo backend upatch put app-sandbox --reference oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0 --manifest-digest "$SANDBOX_DIGEST" --fixes CVE-2026-109618 --fixes CVE-2026-109619
-      {"schema":"shirudo.upatch.record/1","id":"app-sandbox","package":"app-sandbox","version":"1.0.0","reference":"oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0","manifest_digest":"sha256:5c9d7e436a2a53dd62ba809c60b6ef52735ff0181dd306acc5dd4051414414e7","fixes":["CVE-2026-109618","CVE-2026-109619"],"selector":{},"description":""}
-
-   The catalog ``put-shields`` wrote holds the ``sha256:`` value its
-   command printed after ``--package-digest``.
-
-   The upatch service stores this version of the upatch for your
-   tenant, with where its package is and the two advisories its ``Beefile``
-   names as the ones it mitigates
+   The namespace is under ``acme``, the path of the registry the upatch
+   service gives the tenant. With ``--service upatch``,
+   :src:`tools/put-shields` runs ``shirudo backend upatch put`` under
+   your session after the push: the upatch service stores this version
+   of the upatch for your tenant, with where its package is and the two
+   advisories its ``Beefile`` names as the ones it mitigates
    (:doc:`/operate/backend/upatch-server`), and xtop lists it in its
-   shields view. The namespace you pushed to is under ``acme``, the
-   path of the registry the service gives the tenant.
+   shields view. The script also prints the command that appends the
+   package to a tree by hand; this guide has the upatch service append
+   instead. Your digest differs.
 
-3. Create the tree the target follows and add the upatch to it:
+2. Create the tree the target follows and add the upatch to it:
 
    .. code-block:: console
 
@@ -169,7 +159,7 @@ Publish and deliver the sandbox
    ``add`` with the upatch's payload digest. The package has no
    selector, so every target that follows the tree loads it.
 
-4. Wait for the target's next sync, at most 10 seconds on the test VM,
+3. Wait for the target's next sync, at most 10 seconds on the test VM,
    and list its upatches:
 
    .. code-block:: console
@@ -179,7 +169,7 @@ Publish and deliver the sandbox
         NAME                      LOADED  TYPE    KIND  PAYLOAD
         app-sandbox               yes     load    bpf   c6d5d7e6214b1f23..
 
-5. Read the label the load put on the server's binary:
+4. Read the label the load put on the server's binary:
 
    .. code-block:: console
 
@@ -312,7 +302,7 @@ go on to another one.
       operator$ make vm-stop VM_NAME=quickstart
       operator$ make vm-clean VM_NAME=quickstart
       operator$ make stack-down
-      operator$ rm build/tutorial/sandbox.json build/tutorial/apache-php.tar
+      operator$ rm build/tutorial/apache-php.tar
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
    the registry with the tree in it, the backend's tables and the CA

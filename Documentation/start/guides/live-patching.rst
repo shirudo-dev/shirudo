@@ -67,7 +67,6 @@ Before you begin
   one the target enrolled into, and ``shirudo backend`` keeps the
   session for the commands below.
 
-- ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:
 
@@ -122,56 +121,39 @@ Reproduce both flaws
 Publish the shields
 -------------------
 
-1. Build both packages and push them to one namespace of the registry:
+1. Build both packages, push them to one namespace of the registry and
+   put them into the catalog of the upatch service:
 
    .. code-block:: console
 
-      operator$ mkdir -p build/tutorial
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/shields.json --new-index oci://127.0.0.1:15444/acme/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-base64
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --service upatch --new-index oci://127.0.0.1:15444/acme/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-base64
       wrote /tmp/shirudo-bpm-build.x90rlY/0.upatch (insns=992 sig=4853 data=39256 sections=2 maps=0 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block)
       wrote /tmp/shirudo-bpm-build.x90rlY/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block UNLOAD)
       put-shields: pushed oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0 sha256:3e54deb5d9b452ae384fb6b47df796fb8d9d9f035b705a5971e293e2d317c020
       shirudo bpm tree append oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest sha256:3e54deb5d9b452ae384fb6b47df796fb8d9d9f035b705a5971e293e2d317c020 oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put cve-2026-31431-alg-splice-block in the catalog of the session's upatch service
       wrote /tmp/shirudo-bpm-build.RPEYxO/0.upatch (java sig=4853 data=7904 name=java-base64)
       wrote /tmp/shirudo-bpm-build.RPEYxO/0.unload.upatch (java sig=4853 data=360 name=java-base64 UNLOAD)
       put-shields: pushed oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0 sha256:251140a99fbd3d33f09ad8ae6d912bad7a379dcd06438b6896b328594aff7a9b
       shirudo bpm tree append oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0 --package-digest sha256:251140a99fbd3d33f09ad8ae6d912bad7a379dcd06438b6896b328594aff7a9b oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put java-base64 in the catalog of the session's upatch service
 
    :src:`tools/put-shields` runs ``shirudo bpm build`` and ``shirudo bpm
    push`` for each package, which sign the upatches and the namespace's
    index with the key in ``KEYS``. The namespace is under ``acme``, the
-   path of the registry the upatch service gives the tenant. For each
-   package it prints the ``shirudo bpm tree append`` command that takes
-   it into a tree by hand, by its reference and the digest of its
-   manifest; this guide has the upatch service append instead. Your
-   digests differ.
-
-2. Keep the two digests for the next step:
-
-   .. code-block:: console
-
-      operator$ CVE_DIGEST=$(jq -r 'first(.shields[] | select(.package == "cve-2026-31431-alg-splice-block")).manifest_digest' build/tutorial/shields.json)
-      operator$ JAVA_DIGEST=$(jq -r 'first(.shields[] | select(.package == "java-base64")).manifest_digest' build/tutorial/shields.json)
-
-   The catalog ``put-shields`` wrote holds, for each package, the
-   ``sha256:`` value its command printed after ``--package-digest``.
-
-3. Put the shields into the catalog of the upatch service:
-
-   .. code-block:: console
-
-      operator$ shirudo backend upatch put cve-2026-31431-alg-splice-block --reference oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --manifest-digest "$CVE_DIGEST" --fixes CVE-2026-31431
-      {"schema":"shirudo.upatch.record/1","id":"cve-2026-31431-alg-splice-block","package":"cve-2026-31431-alg-splice-block","version":"1.0.0","reference":"oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0","manifest_digest":"sha256:3e54deb5d9b452ae384fb6b47df796fb8d9d9f035b705a5971e293e2d317c020","fixes":["CVE-2026-31431"],"selector":{},"description":""}
-      operator$ shirudo backend upatch put java-base64 --reference oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0 --manifest-digest "$JAVA_DIGEST" --fixes CVE-2026-114938
-      {"schema":"shirudo.upatch.record/1","id":"java-base64","package":"java-base64","version":"1.0.0","reference":"oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0","manifest_digest":"sha256:251140a99fbd3d33f09ad8ae6d912bad7a379dcd06438b6896b328594aff7a9b","fixes":["CVE-2026-114938"],"selector":{},"description":""}
-
-   Each call stores one version of a upatch for your tenant, with where
-   its package is and the advisories it mitigates
+   path of the registry the upatch service gives the tenant. With
+   ``--service upatch`` it then runs ``shirudo backend upatch put`` for
+   each, under your session: the upatch service stores that version of
+   the upatch for your tenant, with where its package is, its selector
+   and the advisories it mitigates
    (:doc:`/operate/backend/upatch-server`). xtop lists the two in its
-   shields view. Nothing runs on the target yet: a published package
-   reaches a target only through the tree.
+   shields view. For each package the script also prints the ``shirudo
+   bpm tree append`` command that takes it into a tree by hand; this
+   guide has the upatch service append instead. Your digests differ.
+   Nothing runs on the target yet: a published package reaches a target
+   only through the tree.
 
-4. Create the tree the target follows:
+2. Create the tree the target follows:
 
    .. code-block:: console
 
@@ -348,14 +330,13 @@ Tear down
 The guides share the stack, the VM and the tree: skip this section to
 go on to another one.
 
-1. Remove the VM, the stack and the files of this guide:
+1. Remove the VM and the stack:
 
    .. code-block:: console
 
       operator$ make vm-stop VM_NAME=quickstart
       operator$ make vm-clean VM_NAME=quickstart
       operator$ make stack-down
-      operator$ rm build/tutorial/shields.json
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
    the registry with the tree in it, the backend's tables and the CA
