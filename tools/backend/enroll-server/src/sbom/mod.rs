@@ -11,3 +11,5 @@
 pub mod names;
 pub mod policy;
 pub mod proto;
+pub mod service;
+pub mod store;

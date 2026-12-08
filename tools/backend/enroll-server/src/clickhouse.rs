@@ -6,7 +6,8 @@
 //! or as a JSONEachRow row in the body, never into the query string.
 //! Each service keeps its statements with the rows they read and
 //! write: the enrollment service in bindings.rs, the tree service in
-//! tree/store.rs.
+//! tree/store.rs, the upatch service in upatch/store.rs and the SBOM
+//! service in sbom/store.rs.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -26,7 +27,9 @@ use zeroize::Zeroizing;
 /// A lookup returns one short row and an insert nothing. The largest
 /// answer is a list of the upatch service: 65 upatches of under 10 KiB
 /// each, as ClickHouse writes them. A list of the tree service is 257
-/// trees of under 1.5 KiB each. An error text is cut to this.
+/// trees of under 1.5 KiB each, and a list of the SBOM service 257
+/// images of under 1 KiB or 1024 findings and their ties, which Trivy
+/// keeps far under 1 KiB each. An error text is cut to this.
 const RESPONSE_MAX: usize = 1024 * 1024;
 
 #[derive(Debug)]
