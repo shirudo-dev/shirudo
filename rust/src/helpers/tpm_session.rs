@@ -8,7 +8,7 @@
 //! corrupted readback, or a wrong, missing or unreadable session-key
 //! pin, must be refused and leave the TPM as it was.
 //!
-//!   test-tpm-session nv-extend|nv-replay|unsalted-control|pcr-extend|nv-read|pcr-read|clock|policy-digest|identity|evidence|keys
+//!   test-tpm-session nv-extend|nv-replay|unsalted-control|pcr-extend|nv-read|pcr-read|clock|policy-digest|identity|evidence|keys|challenge
 //!
 //! make links it with --wrap=prctl, which tpm_client answers, and
 //! --wrap=syscall, through which the identity map init would have pinned
@@ -25,7 +25,9 @@ use super::{err, helper_main, out};
 use crate::errno::{EACCES, EBADMSG, EINVAL, EIO, EKEYREJECTED, ENOENT};
 use crate::sys::identity::Identity;
 use crate::sys::tss2::{ESYS_TR_NONE, Esys_Free, RC_SUCCESS, Rc, Tpm2bDigest, Tpm2bName, Zeroed};
-use crate::util::attest::{AttestExpect, Report};
+use crate::util::attest::{
+    AttestChallengePolicy, AttestExpect, Report, challenge_make, challenge_read, evidence_config,
+};
 use crate::util::bpf_info::{Info, MAP_INFO_SIZE};
 use crate::util::chain::{PCR, PCR_MASK, memneq_explicit};
 use crate::util::crypto_openssl::{SHA384_LEN, hmac, sha256, sha384};
@@ -35,8 +37,8 @@ use crate::util::image_guards::{GUARD_IDENTITY, GUARD_MAPS};
 use crate::util::json::JsonEmit;
 use crate::util::tpm::{Branches, Key, Tpm};
 use crate::util::tpm_wire::{
-    ALG_SHA384, ECC_NIST_P384, ECDSA_SIGNATURE_LEN, RegisterPolicy, TpmAttest, TpmEccPublic,
-    attest_parse, attest_signer, attest_verify, ecc_public_parse, register_policy,
+    ALG_SHA384, ECC_NIST_P384, ECDSA_SIGNATURE_LEN, EK_NAME_LEN, RegisterPolicy, TpmAttest,
+    TpmEccPublic, attest_parse, attest_signer, attest_verify, ecc_public_parse, register_policy,
 };
 
 helper_main!(shirudo_helper_test_tpm_session, run);
@@ -647,6 +649,49 @@ fn evidence_verifies() -> Result<(), ()> {
     Ok(())
 }
 
+/// The evidence attest collects carries the endorsement key on P-384,
+/// which attest challenge takes with require_p384_ek too. attest answers
+/// the challenge with its credential. The same challenge under the name
+/// of another endorsement key still holds a blob the TPM would take, so
+/// that it is refused shows the name was compared.
+fn credential_comes_back() -> Result<(), ()> {
+    use std::io::Write as _;
+
+    let pol = AttestChallengePolicy {
+        trust_presented: true,
+        require_p384_ek: true,
+        ..AttestChallengePolicy::default()
+    };
+    let mut nonce = [0u8; 16];
+    nonce[0] = 8;
+    let doc = take!(evidence_config(&nonce, 1 << PCR, None, None));
+    let mut report = Report::new(8192);
+    let made = take!(challenge_make(&doc, &pol, &mut report));
+    check!(crate::text::contains(
+        report.text(),
+        b"  OK    endorsement key: on P-384\n"
+    ));
+    // A file that holds the challenge, for a reader that takes a path.
+    let fd = take!(crate::util::io::memfd(c"challenge"));
+    let mut file = std::fs::File::from(fd);
+    check!(file.write_all(&made.document).is_ok());
+    let path = take!(std::ffi::CString::new(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&file)
+    )));
+    let mut challenge = take!(challenge_read(&path));
+    check!(!challenge.ek_rsa && challenge.ek_name.len() == EK_NAME_LEN);
+    let answer = take!(evidence_config(&nonce, 1 << PCR, Some(&challenge), None));
+    check!(crate::text::contains(
+        &answer,
+        &crate::util::hex::encode(&made.credential[..])
+    ));
+    let last = challenge.ek_name.len() - 1;
+    challenge.ek_name[last] ^= 1;
+    check!(evidence_config(&nonce, 1 << PCR, Some(&challenge), None).err() == Some(-EKEYREJECTED));
+    Ok(())
+}
+
 /// The case `how` on the connection `t`, which it may reopen.
 fn case(
     how: &[u8],
@@ -751,6 +796,14 @@ fn case(
             out(
                 "the attestation key on P-384 signs with SHA-384, and attest verify takes its evidence\n",
             );
+        }
+        b"challenge" => {
+            take!(tr.nv_define(NV_INDEX, &keys.policy, &[]));
+            *register_defined = true;
+            take!(tr.nv_extend_first(NV_INDEX, PCR_MASK, &branches, ev));
+            *t = None;
+            credential_comes_back()?;
+            out("attest answers a challenge for its endorsement key, and none for another\n");
         }
         _ => {
             check!(how == b"identity");

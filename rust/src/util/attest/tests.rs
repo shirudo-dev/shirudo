@@ -584,6 +584,64 @@ fn a_challenge_reads_back_as_the_target_takes_it() {
     std::fs::write(dir.join("challenge.json"), &made.document).unwrap();
     let challenge = challenge_read(&dir.cpath("challenge.json")).unwrap();
     assert!(!challenge.ek_rsa);
+    assert_eq!(challenge.ek_name.len(), EK_NAME_LEN);
     assert_eq!(challenge.blob.len(), ID_OBJECT_SHA384_LEN);
     assert_eq!(challenge.secret.len(), 4 + 2 * P384_BYTES);
+}
+
+/// challenge_read() on a challenge for the endorsement key of type `ty`
+/// with a name of `name_len` bytes, none for 0, and a blob of `blob_len`
+/// bytes.
+fn read_challenge(ty: &str, name_len: usize, blob_len: usize) -> Result<AttestChallenge, c_int> {
+    let ak_name = "000b1111111111111111111111111111111111111111111111111111111111111111";
+    let name = if name_len == 0 {
+        String::new()
+    } else {
+        format!(",\"name\":\"{}\"", "00".repeat(name_len))
+    };
+    let doc = format!(
+        "{{\"schema\":1,\"kind\":\"shirudo-credential\",\"ek\":{{\"type\":\"{ty}\"{name}}},\
+         \"ak_name\":\"{ak_name}\",\"credential_blob\":\"{}\",\"secret\":\"0001ff\"}}",
+        "00".repeat(blob_len)
+    );
+    let dir = crate::testutil::TempDir::new();
+
+    std::fs::write(dir.join("challenge.json"), doc).unwrap();
+    challenge_read(&dir.cpath("challenge.json"))
+}
+
+/// The type names the key, and each key has a name and a blob of one
+/// length: the blob's HMAC is the size of the name's digest.
+#[test]
+#[cfg_attr(miri, ignore = "io::read opens files with O_NONBLOCK")]
+fn a_challenge_names_its_endorsement_key() {
+    let c = read_challenge("ecc-p384", EK_NAME_LEN, ID_OBJECT_SHA384_LEN).unwrap();
+    assert!(!c.ek_rsa);
+    assert_eq!(c.ek_name.len(), EK_NAME_LEN);
+    assert_eq!(c.blob.len(), ID_OBJECT_SHA384_LEN);
+    assert_eq!(c.secret.len(), 3);
+    let c = read_challenge("rsa", NAME_LEN, ID_OBJECT_LEN).unwrap();
+    assert!(c.ek_rsa);
+    assert_eq!(c.ek_name.len(), NAME_LEN);
+    assert_eq!(c.blob.len(), ID_OBJECT_LEN);
+
+    for (ty, name_len, blob_len) in [
+        ("ecc-p384", EK_NAME_LEN, ID_OBJECT_LEN),
+        ("ecc-p384", NAME_LEN, ID_OBJECT_SHA384_LEN),
+        ("ecc-p384", NAME_LEN, ID_OBJECT_LEN),
+        ("ecc-p384", EK_NAME_LEN, ID_OBJECT_SHA384_LEN + 1),
+        ("ecc-p384", 0, ID_OBJECT_SHA384_LEN),
+        ("rsa", NAME_LEN, ID_OBJECT_SHA384_LEN),
+        ("rsa", EK_NAME_LEN, ID_OBJECT_LEN),
+        ("rsa", NAME_LEN - 1, ID_OBJECT_LEN),
+        ("rsa", 0, ID_OBJECT_LEN),
+        ("ecc-p256", NAME_LEN, ID_OBJECT_LEN),
+        ("ecc", EK_NAME_LEN, ID_OBJECT_SHA384_LEN),
+    ] {
+        assert_eq!(
+            read_challenge(ty, name_len, blob_len).err(),
+            Some(-EINVAL),
+            "{ty} {name_len} {blob_len}"
+        );
+    }
 }

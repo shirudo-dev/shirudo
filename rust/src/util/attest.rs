@@ -77,9 +77,11 @@ const IDENTITY: &CStr = c"IDENTITY";
 
 /// A credential challenge: the blob and the encrypted seed
 /// TPM2_ActivateCredential takes, for the attestation key of a name under
-/// the P-384 endorsement key or, with `ek_rsa`, the RSA one.
+/// the endorsement key of a name, the one on P-384 or, with `ek_rsa`,
+/// the RSA one.
 pub(crate) struct AttestChallenge {
-    ek_rsa: bool,
+    pub(crate) ek_rsa: bool,
+    pub(crate) ek_name: Vec<u8>,
     ak_name: [u8; NAME_LEN],
     blob: Vec<u8>,
     secret: Vec<u8>,
@@ -453,11 +455,15 @@ fn ek_certificate_base64(tpm: &Tpm) -> (Option<Vec<u8>>, bool) {
 }
 
 /// The credential the challenge carries, activated with the keys:
-/// -EKEYREJECTED for a challenge of another attestation key, or the
-/// TPM's refusal.
+/// -EKEYREJECTED for a challenge of another attestation key or
+/// endorsement key, or the TPM's refusal.
 fn activate(tpm: &Tpm, ak: &Key<'_>, ek: &Key<'_>, c: &AttestChallenge) -> Result<Vec<u8>, c_int> {
     if c.ak_name[..] != ak.public().name[..] {
         crate::log::err(b"attest: the challenge was made for another attestation key");
+        return Err(-EKEYREJECTED);
+    }
+    if c.ek_name[..] != ek.public().name[..] {
+        crate::log::err(b"attest: the challenge was made for another endorsement key");
         return Err(-EKEYREJECTED);
     }
     tpm.activate_credential(ak, ek, &c.blob, &c.secret)
@@ -2026,6 +2032,7 @@ struct ChallengeJson {
     blob_hex: [u8; 2 * ID_OBJECT_SHA384_LEN + 1],
     secret_hex: [u8; 2 * SECRET_MAX + 1],
     ak_hex: [u8; 2 * NAME_LEN + 1],
+    ek_hex: [u8; 2 * EK_NAME_LEN + 1],
     kind: [u8; 32],
     ty: [u8; 16],
 }
@@ -2037,12 +2044,15 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
         blob_hex: [0; 2 * ID_OBJECT_SHA384_LEN + 1],
         secret_hex: [0; 2 * SECRET_MAX + 1],
         ak_hex: [0; 2 * NAME_LEN + 1],
+        ek_hex: [0; 2 * EK_NAME_LEN + 1],
         kind: [0; 32],
         ty: [0; 16],
     };
-    let ek_sub = [JsonField::string(c"type", |c: &mut ChallengeJson| {
-        &mut c.ty
-    })];
+    let ek_sub = [
+        JsonField::string(c"type", |c: &mut ChallengeJson| &mut c.ty),
+        JsonField::string(c"name", |c: &mut ChallengeJson| &mut c.ek_hex),
+    ];
+    let mut ek_name = [0u8; EK_NAME_LEN];
     let top = [
         JsonField::string(c"kind", |c: &mut ChallengeJson| &mut c.kind),
         JsonField::object(c"ek", &ek_sub),
@@ -2059,19 +2069,24 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
         || !top[0].seen()
         || cstr(&json.kind) != b"shirudo-credential"
         || !ek_sub[0].seen()
+        || !ek_sub[1].seen()
         || !top[2].seen()
         || !top[3].seen()
         || !top[4].seen()
     {
         return Err(-EINVAL);
     }
+    let ek_name = parse_ek_name(cstr(&json.ek_hex), &mut ek_name)?;
     let ek_rsa = match cstr(&json.ty) {
         b"rsa" => true,
         ty if ty == EK_TYPE => false,
         _ => return Err(-EINVAL),
     };
+    // Only the key on P-384 has a SHA-384 name, and the longer blob.
     let mut ak_name = [0u8; NAME_LEN];
-    if !hex_into(&json.ak_hex, &mut ak_name) {
+    if ek_name.len() != if ek_rsa { NAME_LEN } else { EK_NAME_LEN }
+        || !hex_into(&json.ak_hex, &mut ak_name)
+    {
         return Err(-EINVAL);
     }
     let blob = hex_text(&json.blob_hex, &mut blob)?;
@@ -2086,6 +2101,7 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
     }
     Ok(AttestChallenge {
         ek_rsa,
+        ek_name: ek_name.to_vec(),
         ak_name,
         blob: blob.to_vec(),
         secret: secret.to_vec(),
