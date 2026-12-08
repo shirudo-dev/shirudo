@@ -58,8 +58,8 @@ macro_rules! both {
 }
 
 /// Asks for a challenge, which must be given.
-/// What ClickHouse was asked besides whose a machine is, which the tpm
-/// provider asks at every request before anything else.
+/// What ClickHouse was asked besides whether the token's tenant claims
+/// the machine, which the tpm provider asks at every request.
 fn after_claims(h: &Harness) -> Vec<&'static str> {
     let mut kinds = h.clickhouse.kinds();
     kinds.retain(|kind| *kind != "claim");
@@ -899,11 +899,11 @@ async fn token_lookup_down_case(p: P) {
 }
 both!(token_lookup_down, token_lookup_down_case);
 
-/// A claim the provider does not vouch for is refused before the table
-/// of tokens is asked: a made-up instance costs no query, and a made-up
-/// key the one that finds no tenant claiming it.
+/// A made-up claim costs little: an instance the provider does not
+/// vouch for no query, and a key under a token nobody has the one that
+/// finds the token no tenant, with no claim asked about.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_claim_looks_no_token_up() {
+async fn a_refused_claim_costs_at_most_one_lookup() {
     let h = Harness::start().await;
     let aws = h
         .node
@@ -913,7 +913,7 @@ async fn a_refused_claim_looks_no_token_up() {
     let tpm = Node::new(7).tpm_request().replace(TOKEN, MINTED_TOKEN);
     assert!(h.clickhouse.queries.lock().unwrap().is_empty());
     assert_eq!(h.post("/v1/enroll", tpm).await.0, 403);
-    assert_eq!(h.clickhouse.kinds(), ["claim"]);
+    assert_eq!(h.clickhouse.kinds(), ["token"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1283,19 +1283,22 @@ async fn tpm_machine_its_tenant_claims() {
     // service made.
     h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
 
-    // Nobody claims the key yet.
+    // Its tenant does not claim the key yet.
     let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
     assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    assert!(log_text().contains("no tenant claims the endorsement key"));
-    assert!(h.clickhouse.of_kind("token").is_empty());
+    assert!(log_text().contains("the token's tenant does not claim the endorsement key"));
 
     h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
-    // A token of another tenant, and one nobody has, enroll nothing.
-    for token in [TOKEN, "token-of-nobody-0123456789abcdef"] {
-        let reply = h.post("/v1/enroll", request(token)).await;
-        assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    }
-    assert!(log_text().contains("claimed by another tenant than the token's"));
+    // A token of a tenant that does not claim it enrolls nothing, and
+    // a token nobody has is not asked about any claim.
+    let reply = h.post("/v1/enroll", request(TOKEN)).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    let asked = h.clickhouse.of_kind("claim").len();
+    let reply = h
+        .post("/v1/enroll", request("token-of-nobody-0123456789abcdef"))
+        .await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    assert_eq!(h.clickhouse.of_kind("claim").len(), asked);
     assert_eq!(h.service.commands_run(), 0);
 
     let (status, body) = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
@@ -1311,20 +1314,48 @@ async fn tpm_machine_its_tenant_claims() {
     assert_eq!(record["tenant"], CLAIMANT);
     assert_eq!(record["source"], "machines:github-1001");
     assert_eq!(h.clickhouse.of_kind("binding")[0].row()["tenant"], CLAIMANT);
-    // The certificate was held against the policy's issuers.
+    // The certificate was held against the policy's issuers, and the
+    // lookup named the token's tenant.
     assert!(h.attest_log().iter().any(|line| line.contains("--ek-ca")));
+    let lookup = h.clickhouse.of_kind("claim").pop().unwrap();
+    assert_eq!(lookup.params["tenant"], CLAIMANT);
+}
 
-    // The table is asked for every request: a machine given up, or
-    // claimed by another tenant, enrolls nothing from the next one on.
-    let asked = h.clickhouse.of_kind("claim").len();
+/// A claim is its tenant's own: what another tenant claims on the same
+/// key neither enrolls the machine there nor keeps it from enrolling
+/// into the tenant whose token it carries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_claims_of_other_tenants_change_nothing() {
+    let h = Harness::start().await;
+    let machine = stranger(&h);
+    let request = || machine.tpm_request().replace(TOKEN, MINTED_TOKEN);
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+
+    // Another tenant claimed the key first, under another name.
     h.clickhouse
-        .claim(&machine.ek_name, "github-1002", "their-box");
-    let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+        .claim(&machine.ek_name, "github-1002", "squatted");
+    let reply = h.post("/v1/enroll", request()).await;
     assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    h.clickhouse.give_up(&machine.ek_name);
-    let reply = h.post("/v1/enroll", request(MINTED_TOKEN)).await;
+
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    let (status, body) = h.post("/v1/enroll", request()).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let c = challenged(&body);
+    let evidence = machine.evidence(&c.nonce, &c.credential);
+    assert_enrolled(
+        &answer(&h, &c.session, &evidence).await,
+        &machine.ak_name,
+        "their-box",
+    );
+    assert_eq!(h.clickhouse.records()[0]["tenant"], CLAIMANT);
+
+    // The table is asked for every request: once its tenant gives the
+    // machine up, the other tenant's claim enrolls it nowhere.
+    let asked = h.clickhouse.of_kind("claim").len();
+    h.clickhouse.give_up(&machine.ek_name, CLAIMANT);
+    let reply = h.post("/v1/enroll", request()).await;
     assert_refused(&reply, 403, "policy", &machine.ak_name, "");
-    assert_eq!(h.clickhouse.of_kind("claim").len(), asked + 2);
+    assert_eq!(h.clickhouse.of_kind("claim").len(), asked + 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1342,14 +1373,20 @@ async fn tpm_claim_lookup_down() {
     assert_eq!(h.service.commands_run(), 0);
     *h.clickhouse.fail_kind.lock().unwrap() = None;
 
-    // A row the tree service would not have written is no claim.
-    for (tenant, node_id) in [("Github", "their-box"), (CLAIMANT, ""), (CLAIMANT, "a\tb")] {
-        h.clickhouse.claim(&machine.ek_name, tenant, node_id);
-        assert_eq!(
-            h.post("/v1/enroll", request()).await.0,
-            503,
-            "{tenant} {node_id:?}"
-        );
+    // A row the tree service would not have written is no claim: one
+    // without a node ID, and one of another tenant than was asked for.
+    let key = (machine.ek_name.clone(), CLAIMANT.to_string());
+    for row in [
+        json!({"tenant": CLAIMANT, "node_id": ""}),
+        json!({"tenant": CLAIMANT, "node_id": "a\tb"}),
+        json!({"tenant": "github-1002", "node_id": "their-box"}),
+    ] {
+        h.clickhouse
+            .machines
+            .lock()
+            .unwrap()
+            .insert(key.clone(), row.clone());
+        assert_eq!(h.post("/v1/enroll", request()).await.0, 503, "{row}");
     }
     assert!(log_text().contains("holds a row the tree service did not write"));
     h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");

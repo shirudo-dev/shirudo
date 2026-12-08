@@ -43,7 +43,8 @@ from. A policy configures one or both.
    * - ``tpm``
      - The node sends the key and its certificate, which must chain to
        the issuers in ``tpm.ek_ca``.
-     - A tenant claims the key's name in ``shirudo.tenant_machines``.
+     - The tenant of the node's token claims the key's name in
+       ``shirudo.tenant_machines``.
 
 Every node also names the tenant it enrolls into, with the tenant's
 token from its config image (``tenant.token_file``,
@@ -73,8 +74,10 @@ key into that tenant, under that node ID, and only with a token of that
 tenant. The certificate guards against a claim recorded from a key that
 is in no TPM, by an installer on a compromised machine for example. You
 decide which TPM makers the backend takes, with ``tpm.ek_ca``, and each
-tenant which machines are its own. A genuine TPM nobody claims is
-refused.
+tenant which machines are its own. The service reads the claim of the
+token's tenant alone: what other tenants claim on the same key neither
+enrolls the machine there nor keeps it out here. A genuine TPM its
+tenant does not claim is refused.
 
 The tenant need not be in this policy, which is how a tenant made at a
 login enrolls its nodes. The service reads the claim at every request
@@ -343,12 +346,10 @@ an enrollment. It never logs a credential or a session token.
      - What to do
    * - ``refused by policy``
      - Read ``why``: the instance or the endorsement key is not one the
-       policy allows. ``no tenant claims the endorsement key`` is a
-       machine nobody
-       has claimed with ``shirudo backend machine put``, and ``the
-       endorsement key is claimed by another tenant than the token's``
-       a machine whose image carries the token of another tenant than
-       the one that claims it. A refused instance stays refused for 5 minutes,
+       policy allows. ``the token's tenant does not claim the
+       endorsement key`` is a machine its tenant has not claimed with
+       ``shirudo backend machine put``, or one whose image carries the
+       token of another tenant than the one that claims it. A refused instance stays refused for 5 minutes,
        so one that enrolls before it is ``running`` or tagged waits
        that long.
    * - ``the evidence did not verify``

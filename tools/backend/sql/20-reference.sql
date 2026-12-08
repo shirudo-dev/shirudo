@@ -478,10 +478,12 @@ ORDER BY (sub, tenant);
 
 -- The machines a tenant claims, by the name of the endorsement key of
 -- each machine's TPM, with the node ID an enrollment of the machine
--- records. The key alone orders the table, so a key has one row across
--- all tenants and is claimed by one tenant at a time. The tree service
--- writes it for a tenant's operators, and the enrollment service reads
--- it for every key a node enrolls with. Replaced and deleted as
+-- records. The key and the tenant order the table: a tenant has one
+-- row for a key, and what one tenant claims is nothing to another, so
+-- that claiming a key keeps nobody else from claiming it. The tree
+-- service writes it for a tenant's operators, and the enrollment
+-- service reads the row of the tenant whose token a node sends.
+-- Replaced and deleted as
 -- shirudo.trees is; read it with FINAL and removed = 0.
 CREATE TABLE IF NOT EXISTS shirudo.tenant_machines
 (
@@ -493,4 +495,4 @@ CREATE TABLE IF NOT EXISTS shirudo.tenant_machines
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)
-ORDER BY ek_name;
+ORDER BY (ek_name, tenant);

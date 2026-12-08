@@ -666,14 +666,16 @@ shirudo.tenant_machines
    machine's TPM.
 
    - Read with FINAL and ``removed = 0``, as trees.
-   - The key alone orders the table: a key has one row across all
-     tenants, and the tree service refuses a claim on a key another
-     tenant holds.
-   - A claim says which tenant a machine is for. It proves nothing
-     about the machine: anyone who knows a key's name can claim it.
+   - The key and the tenant order the table: a tenant has one row for
+     a key, and several tenants may each have one for the same key.
+   - A claim says a tenant takes a machine for its own. It proves
+     nothing about the machine: anyone who knows a key's name can
+     claim it, which is why a claim keeps no other tenant from
+     claiming the key.
    - The enrollment service's ``tpm`` provider enrolls a machine into
-     the tenant of its row, with the row's node ID and the source
-     ``machines:<tenant>``, and no machine without a row.
+     the tenant of its token when that tenant has a row for its key,
+     with the row's node ID and the source ``machines:<tenant>``. A key
+     enrolls into one tenant: ``shirudo.enrollments`` binds it there.
 
    :ek_name: The name of the endorsement key, ``000b`` and 64 lowercase hex digits.
    :tenant: The tenant that claims the machine.

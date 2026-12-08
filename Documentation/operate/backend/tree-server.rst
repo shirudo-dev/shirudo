@@ -548,9 +548,9 @@ tenant of your token, with you as ``put_by``, and logs the change in
 ``shirudo.tree_changes``. ``machine delete`` gives the machine up, and
 ``machine list`` prints the tenant's.
 
-- A key is one tenant's at a time. A key another tenant claims is
-  status 409, ``in use``, and that tenant gives it up before you can
-  claim it.
+- A claim is your tenant's own. Another tenant can claim the same key,
+  and neither sees the other's claim nor is kept from anything by it:
+  the machine enrolls into the tenant whose token it carries.
 - The service checks nothing about the machine. Take a key's name from
   your records of the machine, never from a request the machine sent.
 - The enrollment service's ``tpm`` provider enrolls the machine into
@@ -696,9 +696,7 @@ node's query that it answered, and it never logs a token.
        either.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
-       node, group, tree. For the action ``machine.put``: another
-       tenant claims the key. Find its row in
-       ``shirudo.tenant_machines`` and settle whose machine it is.
+       node, group, tree.
    * - ``refused: too many machines``
      - The tenant claims ``limits.tenant_machines`` machines. Give up
        those it no longer has, or raise the limit.

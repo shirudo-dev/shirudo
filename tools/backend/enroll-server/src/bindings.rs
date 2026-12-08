@@ -13,7 +13,6 @@ use zeroize::Zeroizing;
 
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::policy::is_node_id;
-use crate::tree::names::is_name;
 
 const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";
@@ -66,10 +65,12 @@ struct TenantRow {
     tenant: String,
 }
 
-/// The claim on a machine's endorsement key, whichever tenant made it.
-/// The table is ordered by ek_name, so a key has one.
+/// The claim a tenant has on a machine's endorsement key. The table is
+/// ordered by ek_name and tenant, so a tenant has one for a key, and
+/// the claims other tenants have on the key are not read.
 pub const CLAIM: &str = "SELECT tenant, node_id FROM shirudo.tenant_machines FINAL \
-     WHERE ek_name = {ek:String} AND removed = 0 FORMAT JSONEachRow";
+     WHERE ek_name = {ek:String} AND tenant = {tenant:String} AND removed = 0 \
+     FORMAT JSONEachRow";
 
 /// A machine a tenant claims: whose it is and what the tenant calls it.
 #[derive(Debug, Deserialize, PartialEq)]
@@ -188,13 +189,14 @@ impl Bindings {
         Ok(Some(row.tenant))
     }
 
-    /// The claim shirudo.tenant_machines holds on an endorsement key,
-    /// if a tenant claims it. Asked each time and never remembered: a
-    /// machine its tenant gives up enrolls nowhere from then on.
-    pub async fn claim(&self, ek_name: &str) -> Result<Option<Claim>, ChError> {
+    /// The claim shirudo.tenant_machines holds for a tenant on an
+    /// endorsement key, if the tenant claims it. Asked each time and
+    /// never remembered: a machine its tenant gives up enrolls into it
+    /// no more from then on.
+    pub async fn claim(&self, ek_name: &str, tenant: &str) -> Result<Option<Claim>, ChError> {
         let text = self
             .clickhouse
-            .post(CLAIM, &[("ek", ek_name)], Vec::new())
+            .post(CLAIM, &[("ek", ek_name), ("tenant", tenant)], Vec::new())
             .await?;
         let mut rows = text.lines().filter(|line| !line.is_empty());
         let Some(line) = rows.next() else {
@@ -202,13 +204,13 @@ impl Bindings {
         };
         if rows.next().is_some() {
             return Err(ChError(
-                "shirudo.tenant_machines holds two rows for one key".into(),
+                "shirudo.tenant_machines holds two rows for one key and tenant".into(),
             ));
         }
         let claim: Claim = serde_json::from_str(line)
             .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_machines: {e}")))?;
         // What the tree service wrote there has this form.
-        if !is_name(&claim.tenant) || !is_node_id(&claim.node_id) {
+        if claim.tenant != tenant || !is_node_id(&claim.node_id) {
             return Err(ChError(
                 "shirudo.tenant_machines holds a row the tree service did not write".into(),
             ));

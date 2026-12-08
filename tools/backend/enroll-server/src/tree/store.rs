@@ -98,7 +98,8 @@ pub const PUT_BUILD: &str = "INSERT INTO shirudo.expected_builds \
 /// A machine by its key, whichever tenant claims it. The table has one
 /// row per key.
 pub const GET_MACHINE: &str = "SELECT ek_name, tenant, node_id FROM shirudo.tenant_machines FINAL \
-     WHERE ek_name = {name:String} AND removed = 0 FORMAT JSONEachRow";
+     WHERE ek_name = {name:String} AND tenant = {tenant:String} AND removed = 0 \
+     FORMAT JSONEachRow";
 
 pub const LIST_MACHINES: &str = "SELECT ek_name, tenant, node_id FROM shirudo.tenant_machines FINAL \
      WHERE tenant = {tenant:String} AND removed = 0 AND ek_name > {after:String} \
@@ -112,7 +113,7 @@ pub const PUT_MACHINE: &str = "INSERT INTO shirudo.tenant_machines \
      (ek_name, tenant, node_id, removed, put_by, put_at) \
      SELECT {name:String}, {tenant:String}, {node:String}, {removed:UInt8}, {by:String}, \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.tenant_machines \
-     WHERE ek_name = {name:String}) + toIntervalMillisecond(1))";
+     WHERE ek_name = {name:String} AND tenant = {tenant:String}) + toIntervalMillisecond(1))";
 
 /// A node of the tenant that is in the group, if any.
 pub const GROUP_USED: &str = "SELECT ak_name FROM shirudo.node_groups FINAL \
@@ -951,19 +952,14 @@ impl Store {
             .map(|_| ())
     }
 
-    /// A machine's claim, whichever tenant made it.
-    async fn claimed(&self, ek_name: &str) -> Result<Option<Claimed>, ChError> {
-        let rows = self
-            .select::<MachineRow, Claimed>("tenant_machines", GET_MACHINE, &[("name", ek_name)])
-            .await?;
-        at_most_one("tenant_machines", rows)
-    }
-
-    /// A machine the tenant claims.
+    /// A machine the tenant claims. Another tenant may claim the same
+    /// key: the claims of one are nothing to the other.
     pub async fn machine(&self, tenant: &str, ek_name: &str) -> Result<Option<Machine>, ChError> {
-        Ok(self
-            .claimed(ek_name)
-            .await?
+        let params = [("name", ek_name), ("tenant", tenant)];
+        let rows = self
+            .select::<MachineRow, Claimed>("tenant_machines", GET_MACHINE, &params)
+            .await?;
+        Ok(at_most_one("tenant_machines", rows)?
             .filter(|claimed| claimed.tenant == tenant)
             .map(|claimed| claimed.machine))
     }
@@ -999,9 +995,8 @@ impl Store {
     }
 
     /// Claims a machine for the caller's tenant, `max` of them at
-    /// most. A key is one tenant's at a time: one that another claims
-    /// is refused. False when the tenant claims the machine under this
-    /// node ID already.
+    /// most, whatever other tenants claim on the key. False when the
+    /// tenant claims the machine under this node ID already.
     pub async fn put_machine(
         &self,
         caller: &Caller,
@@ -1009,9 +1004,8 @@ impl Store {
         max: u32,
     ) -> Result<bool, Failure> {
         let _one_at_a_time = self.changing.lock().await;
-        match self.claimed(&machine.ek_name).await? {
-            Some(claimed) if claimed.tenant != caller.tenant => return Err(Failure::InUse),
-            Some(claimed) if claimed.machine == *machine => return Ok(false),
+        match self.machine(&caller.tenant, &machine.ek_name).await? {
+            Some(held) if held == *machine => return Ok(false),
             Some(_) => {}
             None if self.machines_claimed(&caller.tenant).await? >= max => {
                 return Err(Failure::TooManyMachines);
