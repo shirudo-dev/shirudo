@@ -423,7 +423,8 @@ test_expect_success 'a tree forgotten and created again is the tree it was' '
 test_expect_success 'a group with a node in it stays, and the node taken out of it is assigned nothing' '
 	test "$(trees group delete qa)" = 409 &&
 	test "$(trees node delete "$AK")" = 200 &&
-	test "$(trees node get "$AK")" = 404 &&
+	test "$(trees node get "$AK")" = 200 &&
+	test "$(reply group)" = null &&
 	sync_ok &&
 	grep -q "the tree service assigns this node no tree" "$W/sync.log" &&
 	test "$(state_field tree_id)" = qa-enforce &&

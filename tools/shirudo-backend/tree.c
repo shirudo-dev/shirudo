@@ -297,7 +297,10 @@ static const struct help node_get_help = {
 	.usage	    = "shirudo backend node get <ak-name> --service <url> "
 		      "--token-file <path>\n"
 		      "                         [--ca <path>]",
-	.summary    = "Print the group a node is in: GET /v1/nodes/<ak-name>.",
+	.summary    = "Print how a node's key enrolled and the group it is in:\n"
+		      "GET /v1/nodes/<ak-name>. A key that enrolled into the "
+		      "tenant and is\n"
+		      "in no group has the group null.",
 	.sections   = named_sections,
 	.n_sections = ARRAY_SIZE(named_sections),
 	.footer	    = "Examples:\n"

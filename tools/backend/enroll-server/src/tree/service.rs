@@ -332,8 +332,8 @@ impl Service {
                 self.done(call, changed);
                 one(&node)
             }
-            Verb::Get => match self.store.node(&caller.tenant, name).await? {
-                Some(node) => one(&node),
+            Verb::Get => match self.store.node_state(&caller.tenant, name).await? {
+                Some(state) => Reply::document(200, &state.doc(NODE_SCHEMA)),
                 None => not_found(),
             },
             Verb::Delete => {

@@ -286,7 +286,9 @@ three belong to the tenant the token names.
    * - ``node put <ak-name>``
      - ``PUT /v1/nodes/<ak-name>`` with the ``group`` of ``--group``
    * - ``tree get``, ``group get``, ``node get``
-     - ``GET`` of the record's path
+     - ``GET`` of the record's path. ``node get`` also prints how the
+       key enrolled, and answers for a key that enrolled into the
+       tenant and is in no group, with ``"group":null``
    * - ``tree delete``, ``group delete``, ``node delete``
      - ``DELETE`` of the record's path. Prints the record that was
        deleted.

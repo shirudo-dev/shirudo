@@ -100,6 +100,26 @@ pub struct Node {
     pub group: String,
 }
 
+/// How a key enrolled, as shirudo.enrollments has it: the name the
+/// node was given and what vouched for the key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enrollment {
+    pub node_id: String,
+    pub source: String,
+}
+
+/// The longest node_id or source a reply carries, in bytes.
+pub const ENROLLMENT_LABEL_MAX: usize = 256;
+
+/// What a tenant has of a key: the group it is in, if any, and its
+/// enrollment into the tenant, if it enrolled there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeState {
+    pub ak_name: String,
+    pub group: Option<String>,
+    pub enrollment: Option<Enrollment>,
+}
+
 /// Who put a tenant token's row into shirudo.tenant_tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -296,6 +316,36 @@ pub struct NodeDoc<'a> {
     pub schema: Option<&'static str>,
     pub ak_name: &'a str,
     pub group: &'a str,
+}
+
+#[derive(Serialize)]
+pub struct EnrollmentDoc<'a> {
+    pub node_id: &'a str,
+    pub source: &'a str,
+}
+
+/// The answer to `GET /v1/nodes/<ak_name>`: `group` is null for a key
+/// that is in no group, and `enrollment` for one that did not enroll.
+#[derive(Serialize)]
+pub struct NodeStateDoc<'a> {
+    pub schema: &'static str,
+    pub ak_name: &'a str,
+    pub group: Option<&'a str>,
+    pub enrollment: Option<EnrollmentDoc<'a>>,
+}
+
+impl NodeState {
+    pub fn doc(&self, schema: &'static str) -> NodeStateDoc<'_> {
+        NodeStateDoc {
+            schema,
+            ak_name: &self.ak_name,
+            group: self.group.as_deref(),
+            enrollment: self.enrollment.as_ref().map(|e| EnrollmentDoc {
+                node_id: &e.node_id,
+                source: &e.source,
+            }),
+        }
+    }
 }
 
 impl Tree {

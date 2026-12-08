@@ -284,6 +284,15 @@ into the tenant of your token:
    $ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
    {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod"}
 
+``node get`` reads the node back, with how its key enrolled. It answers
+for a key that enrolled into your tenant before any group has it, with
+``"group":null``, so it also tells you whether a node has enrolled:
+
+.. code-block:: console
+
+   $ shirudo backend node get <ak-name> --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+   {"schema":"shirudo.tree.node/1","ak_name":"000b...","group":"prod","enrollment":{"node_id":"rack3-node07","source":"inventory:dc1"}}
+
 Check what the node is told, as the node asks it, with the token of its
 tenant:
 

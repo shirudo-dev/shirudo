@@ -1286,7 +1286,9 @@ signed config image.
        good one speaks for, an operator who logs in with the key of
        ``shirudo backend issuer``, works from the session and logs out,
        a node no group holds syncing nothing, a key that has
-       not enrolled refused, the node enrolled into acme and asking
+       not enrolled refused and ``node get`` not finding it, then
+       answering with its enrollment and a null group once it
+       enrolled, the node enrolled into acme and asking
        with a tenant token ``shirudo backend tenant token`` had the
        service make, in a config image the test builds and the node
        activates, joining its group's tree, a second tenant that can neither read nor take it,

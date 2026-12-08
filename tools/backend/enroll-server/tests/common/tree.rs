@@ -206,7 +206,13 @@ impl FakeStore {
                 .unwrap_or_default(),
             store::ENROLLED_IN => enrolled
                 .get(&q.params["name"])
-                .map(|tenant| line(json!({ "tenant": tenant })))
+                .map(|tenant| {
+                    line(json!({
+                        "tenant": tenant,
+                        "node_id": format!("node-{}", &q.params["name"][64..]),
+                        "source": "inventory:test",
+                    }))
+                })
                 .unwrap_or_default(),
             store::GET_NODE => nodes
                 .get(&q.params["name"])
