@@ -55,8 +55,8 @@ Usage
    shirudo backend sbom list [--after <next>] [--limit <n>] <call>
    shirudo backend issuer (init | jwks) --key <issuer.pem>
    shirudo backend login --client-id <id> --issuer <url> [--scope <scopes>]
-                         [--tree <url>] [--upatch <url>] [--sbom <url>]
-                         [--ca <path>] [--issuer-ca <path>]
+                         [--tenant <tenant>] [--tree <url>] [--upatch <url>]
+                         [--sbom <url>] [--ca <path>] [--issuer-ca <path>]
    shirudo backend login --key <issuer.pem> --issuer <name> --tenant <tenant>
                          --operator <name> [--tree <url>] [--upatch <url>]
                          [--sbom <url>] [--tree-audience <name>]
@@ -183,6 +183,24 @@ the expiry it prints and keeps are what the services answer, and it
 refuses a token from which two services read different ones.
 :doc:`/operate/backend/login-provider` says what the provider and the
 services need for this.
+
+With a tree service in the session, ``login`` first logs the account in
+there, with ``POST /v1/login``. A tree service that makes tenants makes
+one for an account that has none, and ``login`` says so:
+
+.. code-block:: none
+
+   backend login: the tree service made a tenant for the account
+
+Where the services take an account's tenants from their own table and
+not from the token, an account with one tenant acts in it. An account
+with several names the one to act in with ``--tenant``, and ``login``
+without it fails and says so. The session keeps the tenant the
+services answered, and every later command under the session names it
+to the service in the header ``Shirudo-Tenant``. To act in another of
+your tenants, log in again with ``--tenant``. A service refuses a
+tenant the account is no member of, so the option chooses among your
+tenants and gives you none.
 
 Where the provider gives a refresh token, the session keeps it, and a
 command that finds the session's token expired, or within a minute of
@@ -515,7 +533,9 @@ Options
        provider besides the system's authorities.
    * - ``--tenant <tenant>``
      - required with ``--key``
-     - ``login --key``: the tenant the tokens name.
+     - ``login --key``: the tenant the tokens name. ``login
+       --client-id``: the tenant to act in, for an account that has
+       several.
    * - ``--operator <name>``
      - required with ``--key``
      - ``login --key``: the ``sub`` of the tokens, the name the

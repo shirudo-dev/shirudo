@@ -8,12 +8,20 @@ Usage: backend-mock.py <port-file> <log-file> <cert.pem> <key.pem>
 Listens on an ephemeral port of 127.0.0.1, written to <port-file>, and
 speaks HTTPS until it is killed. Every request is appended to <log-file>
 as one JSON line with its method, its path with the query string, its
-Authorization header and its body. The answer follows from the path:
+Authorization header, its Shirudo-Tenant header and its body. The
+answer follows from the path:
 
   /healthz        status 200 and the text ok
   /v1/session     under a token that is a JWT, the session of its
                   claims, unchecked: status 401 for the audience
-                  "refused", another tenant's for the audience "another"
+                  "refused", another tenant's for the audience
+                  "another". A token without a tenant gets the tenant
+                  the Shirudo-Tenant header names among those of its
+                  account, or its only one, and status 403 as the
+                  services give it otherwise
+  POST /v1/login  the tenants of the token's account: none for a token
+                  with a tenant, github-1001 and status 201 for the
+                  subject sub-new, acme and umbrella for sub-two
   .../missing     status 404 and two lines of text
   .../in-use      status 409 and a line of text
   .../binary      status 200 and a body with a control character
@@ -45,7 +53,9 @@ URL and /idp, and which takes no token:
 
 Its access token is a JWT nobody signed, of the tenant acme, the
 subject alice@example.com and the audience shirudo, that lasts an hour,
-or 30 seconds when the client is "short" and no refresh got it.
+or 30 seconds when the client is "short" and no refresh got it. For the
+clients "new" and "two" it names no tenant and the subject sub-new or
+sub-two, as a provider's token does that names an account alone.
 """
 
 import base64
@@ -83,6 +93,9 @@ def provider_tokens(client, refresh, seconds):
     claims = {"iss": "idp", "aud": "shirudo", "sub": "alice@example.com",
               "tenant": "acme", "client": client,
               "iat": int(time.time()), "exp": int(time.time()) + seconds}
+    if client in ("new", "two"):
+        del claims["tenant"]
+        claims["sub"] = "sub-" + client
     access = ".".join([encoded({"alg": "none"}), encoded(claims), "c2ln"])
     refreshes[refresh] = client
     return {"access_token": access, "token_type": "Bearer",
@@ -93,6 +106,9 @@ def provider_tokens(client, refresh, seconds):
 # token still good.
 polls = {}
 refreshes = {}
+
+# The tenants of each account whose token names none.
+TENANTS = {"sub-new": ["github-1001"], "sub-two": ["acme", "umbrella"]}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -171,13 +187,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
             del made["token_sha256"]
         self.document(201, made)
 
+    def tenant_of(self, claims):
+        """The tenant a call acts in, or None once it is refused."""
+        chosen = self.headers.get("Shirudo-Tenant")
+        if "tenant" in claims:
+            return claims["tenant"]
+        tenants = TENANTS.get(claims["sub"], [])
+        if chosen in tenants or (not chosen and len(tenants) == 1):
+            return chosen or tenants[0]
+        if not tenants:
+            self.reply(403, b"no tenant: log in first\n")
+        elif chosen:
+            self.reply(403, b"not a member of the tenant\n")
+        else:
+            self.reply(403, b"several tenants: name one\n")
+        return None
+
+    def login(self, claims):
+        """Answer as the tree service does a login."""
+        tenants = [] if "tenant" in claims else TENANTS.get(claims["sub"], [])
+        made = claims["sub"] == "sub-new"
+        self.document(201 if made else 200,
+                      {"schema": "shirudo.tree.login/1",
+                       "operator": claims["sub"],
+                       "tenants": [{"tenant": tenant, "role": "owner"}
+                                   for tenant in tenants]})
+
     def answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode()
         token = self.headers.get("Authorization")
         with open(log_file, "a") as log:
             log.write(json.dumps({"method": self.command, "path": self.path,
-                                  "authorization": token, "body": body},
+                                  "authorization": token, "body": body,
+                                  "tenant": self.headers.get("Shirudo-Tenant")},
                                  sort_keys=True) + "\n")
         name = self.path.split("?")[0].rsplit("/", 1)[-1]
         if self.path.startswith("/idp/"):
@@ -186,13 +229,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, b"ok\n")
         elif not (token or "").startswith("Bearer "):
             self.reply(401, b"no token\n")
+        elif (self.command == "POST" and self.path == "/v1/login"
+              and claims_of(token)):
+            self.login(claims_of(token))
         elif self.path == "/v1/session" and claims_of(token):
             claims = claims_of(token)
             if claims["aud"] == "refused":
                 self.reply(401, b"unauthorized\n")
                 return
+            tenant = self.tenant_of(claims)
+            if tenant is None:
+                return
             session = {"schema": "shirudo.session/1",
-                       "tenant": claims["tenant"], "operator": claims["sub"],
+                       "tenant": tenant, "operator": claims["sub"],
                        "audience": claims["aud"], "expires": claims["exp"]}
             if claims["aud"] == "another":
                 session["tenant"] = "another"

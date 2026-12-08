@@ -27,7 +27,9 @@ struct http_reply {
  * application/x-www-form-urlencoded, which an OAuth 2.0 endpoint takes,
  * and may be NULL for none; bearer, when set,
  * goes as the Authorization header and is scrubbed from what libcurl
- * holds of it. ca is the extra trust anchor, or NULL for none.
+ * holds of it. header, when set, is one more header line, name, colon
+ * and value, which the caller has checked for line breaks. ca is the
+ * extra trust anchor, or NULL for none.
  * timeout_s is how long the whole exchange may take, 30 seconds when 0.
  */
 struct http_request {
@@ -35,6 +37,7 @@ struct http_request {
 	const char	*url;
 	struct tls_ca	*ca;
 	const char	*bearer;
+	const char	*header;
 	const char	*body;
 	size_t		len;
 	bool		form;

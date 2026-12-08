@@ -17,11 +17,16 @@
 /* The longest path with its query string. */
 #define CALL_PATH_MAX	1024u
 
-/* Where the service is and what the call shows it. */
+/*
+ * Where the service is and what the call shows it. tenant is the
+ * tenant a call under a session of an identity provider acts in, which
+ * goes in the Shirudo-Tenant header, or NULL for none.
+ */
 struct call_service {
 	const char	*url;
 	const char	*token_file;
 	const char	*ca_file;
+	const char	*tenant;
 };
 
 /* The options of every command, first in its table. */
