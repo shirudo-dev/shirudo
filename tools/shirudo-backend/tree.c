@@ -482,9 +482,8 @@ static const struct help machine_put_help = {
 	.summary    = "Claim a machine for the tenant: PUT "
 		      "/v1/machines/<ek-name>. Prints the\nmachine as the "
 		      "service stored it. A put of a machine the tenant "
-		      "claims\nalready replaces its node ID. The service "
-		      "refuses a key another tenant\nclaims, with status "
-		      "409.",
+		      "claims\nalready replaces its node ID. What another "
+		      "tenant claims is neither shown\nnor changed.",
 	.sections   = machine_put_sections,
 	.n_sections = ARRAY_SIZE(machine_put_sections),
 	.footer	    = "Examples:\n"
