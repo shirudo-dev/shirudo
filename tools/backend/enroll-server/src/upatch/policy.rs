@@ -6,6 +6,7 @@
 //! is strict JSON. A key the service does not know refuses the file, so
 //! a misspelled restriction is never read as no restriction.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -14,7 +15,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 
 use super::names;
 use super::proto::LIST_MAX;
-use crate::tree::names::{is_endpoint, is_name};
+use crate::tree::names::{NAME_MAX, is_endpoint, is_name};
 use crate::tree::policy::Tokens;
 use crate::tree::proto::LIST_MAX as PUBLICATIONS_MAX;
 use crate::tree::strict::{self, Strict};
@@ -33,8 +34,27 @@ pub struct Policy {
     /// The registry every upatch is published on: `<host>[:<port>]`.
     pub registry: String,
     /// The tenants the service serves, by the name a token carries.
-    #[serde(deserialize_with = "tenants")]
+    #[serde(default, deserialize_with = "tenants")]
     pub tenants: BTreeMap<String, Tenant>,
+    /// What a tenant the policy does not name gets. Without it, such
+    /// a tenant is not served.
+    #[serde(default, deserialize_with = "provision")]
+    pub provision: Option<Provision>,
+}
+
+/// Where the service puts the key and the packages of a tenant the
+/// policy does not name: a tenant made at a login, which nobody wrote
+/// into this file.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Provision {
+    /// The directory under which each such tenant has its keys
+    /// directory, by its name. The service makes the directory and the
+    /// key in it.
+    pub keys_root: String,
+    /// The path under the registry under which each such tenant has
+    /// its namespace, by its name.
+    pub namespace_root: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -102,6 +122,11 @@ pub struct Tenant {
     pub keys_dir: String,
 }
 
+/// `provision` where it is given: an object, never null.
+fn provision<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Provision>, D::Error> {
+    strict::object(d).map(Some)
+}
+
 /// The tenants, refusing a name given twice. serde's own map would keep
 /// the last one in silence.
 fn tenants<'de, D>(d: D) -> Result<BTreeMap<String, Tenant>, D::Error>
@@ -134,6 +159,23 @@ where
 }
 
 impl Policy {
+    /// What the tenant has: what the policy gives it by name, or a
+    /// place of its own under `provision`. The second is true for a
+    /// tenant whose keys the service makes.
+    pub fn tenant(&self, name: &str) -> Option<(Cow<'_, Tenant>, bool)> {
+        if let Some(tenant) = self.tenants.get(name) {
+            return Some((Cow::Borrowed(tenant), false));
+        }
+        let provision = self.provision.as_ref()?;
+        let tenant = Tenant {
+            namespace: format!("{}/{name}", provision.namespace_root),
+            keys_dir: format!("{}/{name}", provision.keys_root.trim_end_matches('/')),
+        };
+        // A tenant's name may hold `..`, which no repository path does.
+        (is_name(name) && names::is_namespace(&tenant.namespace))
+            .then_some((Cow::Owned(tenant), true))
+    }
+
     /// Reads and checks a policy file's bytes.
     pub fn parse(bytes: &[u8]) -> Result<Policy, String> {
         if bytes.len() > POLICY_MAX {
@@ -164,8 +206,34 @@ impl Policy {
         if !names::is_registry(&self.registry) {
             return Err("registry is not <host>[:<port>]".into());
         }
-        if self.tenants.is_empty() || self.tenants.len() > TENANTS_MAX {
+        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && self.provision.is_none())
+        {
             return Err(format!("tenants does not name 1 to {TENANTS_MAX} tenants"));
+        }
+        if let Some(provision) = &self.provision {
+            if !provision.keys_root.starts_with('/') || provision.keys_root.contains('\0') {
+                return Err("provision.keys_root is not an absolute path".into());
+            }
+            // The longest names a tenant and a tree may have still make
+            // an endpoint.
+            let longest = "t".repeat(NAME_MAX);
+            let namespace = format!("{}/{longest}", provision.namespace_root);
+            let tree = "t".repeat(names::PUBLICATION_ID_MAX);
+            if !names::is_namespace(&namespace)
+                || !is_endpoint(&names::tree_endpoint(&self.registry, &namespace, &tree))
+            {
+                return Err(
+                    "provision.namespace_root is not a repository path with room for a tenant and a tree"
+                        .into(),
+                );
+            }
+            for (name, tenant) in &self.tenants {
+                if names::overlap(&tenant.namespace, &provision.namespace_root) {
+                    return Err(format!(
+                        "the namespace of the tenant {name} and provision.namespace_root overlap"
+                    ));
+                }
+            }
         }
         for (name, tenant) in &self.tenants {
             if !is_name(name) {
@@ -388,6 +456,72 @@ mod tests {
         };
         assert!(Policy::parse(at(room).as_bytes()).is_ok());
         assert!(refused(&at(room + 1)).contains("no room"));
+    }
+
+    fn provisioning(keys_root: &str, namespace_root: &str) -> String {
+        with(
+            r#""registry""#,
+            &format!(
+                r#""provision": {{"keys_root": "{keys_root}", "namespace_root": "{namespace_root}"}},
+                "registry""#
+            ),
+        )
+    }
+
+    #[test]
+    fn a_tenant_the_policy_does_not_name_has_a_place_under_provision() {
+        let policy = Policy::parse(doc().as_bytes()).unwrap();
+        assert!(policy.tenant("initech").is_none());
+        let (named, made) = policy.tenant("acme").unwrap();
+        assert_eq!((named.namespace.as_str(), made), ("acme", false));
+
+        let policy = Policy::parse(provisioning("/var/keys/", "tenants").as_bytes()).unwrap();
+        let (named, made) = policy.tenant("acme").unwrap();
+        assert_eq!((named.namespace.as_str(), made), ("acme", false));
+        let (tenant, made) = policy.tenant("github-1001").unwrap();
+        assert!(made);
+        assert_eq!(tenant.namespace, "tenants/github-1001");
+        assert_eq!(tenant.keys_dir, "/var/keys/github-1001");
+        // No name leaves the keys root or makes a path no registry has.
+        for name in ["", "..", "a..b", "a/b", "../acme", ".hidden", "A"] {
+            assert!(policy.tenant(name).is_none(), "{name}");
+        }
+
+        let alone = r#"{"tokens": {"issuer": "i", "audience": "a", "keys_file": "/k"},
+            "registry": "r", "provision": {"keys_root": "/k", "namespace_root": "n"}}"#;
+        assert!(Policy::parse(alone.as_bytes()).unwrap().tenants.is_empty());
+    }
+
+    #[test]
+    fn what_provision_names_is_checked() {
+        for (keys_root, namespace_root, why) in [
+            ("keys", "tenants", "keys_root is not an absolute path"),
+            ("/keys", "", "namespace_root is not a repository path"),
+            (
+                "/keys",
+                "/tenants",
+                "namespace_root is not a repository path",
+            ),
+            ("/keys", "a/../b", "namespace_root is not a repository path"),
+            ("/keys", "acme", "overlap"),
+            ("/keys", "customers", "overlap"),
+            ("/keys", "acme/made", "overlap"),
+        ] {
+            let said = refused(&provisioning(keys_root, namespace_root));
+            assert!(said.contains(why), "{namespace_root}: {said}");
+        }
+        let long = "n".repeat(250);
+        assert!(refused(&provisioning("/keys", &long)).contains("with room for"));
+        for not_one in ["null", r#"["/k", "n"]"#] {
+            let given = format!(r#""provision": {not_one}, "registry""#);
+            assert!(
+                refused(&with(r#""registry""#, &given)).contains("an object"),
+                "{not_one}"
+            );
+        }
+        let unknown =
+            r#""provision": {"keys_root": "/k", "namespace_root": "n", "x": 1}, "registry""#;
+        assert!(refused(&with(r#""registry""#, unknown)).contains("x"));
     }
 
     #[test]

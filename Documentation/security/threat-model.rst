@@ -2396,6 +2396,19 @@ R30 A upatch service signs with a BPF signing key
    tree's targets to it. The tokens are signed with Ed25519 or ECDSA,
    not ML-DSA.
 
+   With ``provision`` in its policy the service also makes the key: a
+   tenant the policy does not name gets one at its first call, from
+   ``shirudo genkey`` on the service's host, and reads only its
+   certificate. Such a tenant never held the key its trees are signed
+   with, cannot move it off the service, and trusts the service's host
+   with everything its targets load for as long as its config image
+   names that certificate. One directory, ``provision.keys_root``,
+   then holds the key of every such tenant, each in a directory of the
+   tenant's name with mode 0700. The service makes a key for any tenant
+   an accepted token names, so with open signup at the tree service
+   (R28) the number of keys is bounded by that service's
+   ``provision.max_tenants`` and by nothing here.
+
    A merged tree stays inside its tenant. A merge across tenants would
    hand one tenant's upatches, and the names of its trees, to the
    targets of another, so three places refuse it. The service takes a

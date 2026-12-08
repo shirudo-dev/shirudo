@@ -2259,7 +2259,8 @@ ClickHouse's HTTP interface and ``test/stub-shirudo.sh`` in place of
 a stand-in for ClickHouse that keeps its tables in memory, with tokens
 the tests sign themselves, and the upatch service behind its one
 listener the same way, with ``test/stub-shirudo.sh`` for the ``bpm
-tree`` commands it publishes with and a directory for a registry. The
+tree`` commands it publishes with and the ``genkey`` it makes a
+tenant's key with, and a directory for a registry. The
 SBOM service runs behind its one listener against a stand-in for
 ClickHouse that keeps the two SBOM tables in memory, with
 ``tests/stub-sbom-job.sh`` of the crate for the two jobs it runs and a

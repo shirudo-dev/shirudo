@@ -22,20 +22,25 @@
 //! upatch for it from an operator.
 
 use std::net::IpAddr;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use hyper::Method;
 use hyper::body::Bytes;
 use hyper::http::request::Parts;
+use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use super::names::{self, Reference, TREE_REFERENCE};
 use super::policy::{Policy, Tenant};
 use super::proto::{
-    self, After, Asked, CHANGE_SCHEMA, ChangeDoc, HeldDoc, PUBLICATION_SCHEMA, PUBLICATIONS_SCHEMA,
-    PublicationDoc, PublicationsDoc, RECORD_MAX, REQUEST_MAX, TREE_UPATCHES_MAX, UPATCH_SCHEMA,
-    UPATCHES_SCHEMA, Upatch, UpatchesDoc,
+    self, After, Asked, CERTIFICATE_SCHEMA, CHANGE_SCHEMA, CertificateDoc, ChangeDoc, HeldDoc,
+    PUBLICATION_SCHEMA, PUBLICATIONS_SCHEMA, PublicationDoc, PublicationsDoc, RECORD_MAX,
+    REQUEST_MAX, TREE_UPATCHES_MAX, UPATCH_SCHEMA, UPATCHES_SCHEMA, Upatch, UpatchesDoc,
 };
 use super::publisher::{self, Merged, Publisher, Ran, Shown};
 use super::store::{
@@ -43,6 +48,7 @@ use super::store::{
 };
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
+use crate::hex;
 use crate::operator::{
     self, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found, unavailable,
 };
@@ -62,6 +68,8 @@ pub enum Kind {
     Publication,
     /// A upatch in such a tree.
     Entry,
+    /// The certificate the tenant's trees are signed under.
+    Certificate,
 }
 
 impl Kind {
@@ -79,6 +87,7 @@ impl Kind {
             (Kind::Publication, Verb::List) => "tree.list",
             (Kind::Entry, Verb::Delete) => "upatch.delete",
             (Kind::Entry, _) => "upatch.add",
+            (Kind::Certificate, _) => "certificate.get",
         }
     }
 }
@@ -111,8 +120,16 @@ pub struct Service {
     /// change reads of a tree is then what it extends. A call that
     /// finds it taken is refused, never queued.
     publishing: Mutex<()>,
+    /// One key is made at a time, so that two first calls of a tenant
+    /// make one.
+    making: Mutex<()>,
     clock: Clock,
 }
+
+/// A certificate of an ML-DSA-87 key is under 8 KiB.
+const CERT_MAX: usize = 16 * 1024;
+/// What `shirudo genkey` may print.
+const GENKEY_OUTPUT_MAX: u64 = 4096;
 
 fn busy() -> Reply {
     Reply::plain(429, "a publish is running")
@@ -229,6 +246,7 @@ impl Service {
             policy,
             publisher: Publisher::new(shirudo),
             publishing: Mutex::new(()),
+            making: Mutex::new(()),
             clock,
         }
     }
@@ -1082,6 +1100,83 @@ impl Service {
         self.extend(call, &change, false, entry, &head).await
     }
 
+    /// Makes the signing key of a tenant the policy does not name, in
+    /// its keys directory, once: `shirudo genkey` writes the key and a
+    /// certificate for it and replaces neither. The key never leaves
+    /// that directory, and the tenant reads the certificate.
+    async fn keys(&self, caller: &Caller, tenant: &Tenant) -> Result<(), Reply> {
+        let dir = Path::new(&tenant.keys_dir);
+        let held = |file: &str| dir.join(file).is_file();
+        let complete = || held("cert.der") && held("signing_key.pem");
+        if complete() {
+            return Ok(());
+        }
+        let (name, operator) = (caller.tenant.as_str(), caller.operator.as_str());
+        let failed = |why: &str| {
+            warn!(tenant = name, operator, why, "cannot make the tenant's key");
+            unavailable()
+        };
+        let slot = self.publisher.shirudo().try_slot().ok_or_else(busy)?;
+        let _one_at_a_time = self.making.lock().await;
+        if complete() {
+            return Ok(());
+        }
+        if held("cert.der") || held("signing_key.pem") {
+            return Err(failed("the keys directory holds one of the two files"));
+        }
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| failed(&e.to_string()))?;
+        let args = [
+            "genkey".to_string(),
+            format!("--keys-dir={}", tenant.keys_dir),
+        ];
+        let scratch = self
+            .publisher
+            .shirudo()
+            .scratch()
+            .map_err(|e| failed(&e.to_string()))?;
+        match self
+            .publisher
+            .shirudo()
+            .run(&slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
+            .await
+        {
+            Ok(output) if output.status == Some(0) && complete() => {
+                info!(tenant = name, operator, action = "key.make", "changed");
+                Ok(())
+            }
+            Ok(output) => Err(failed(&output.stderr)),
+            Err(_) => Err(failed("shirudo genkey did not run to its end")),
+        }
+    }
+
+    /// GET /v1/certificate: the certificate the tenant's trees are
+    /// signed under, which its targets take into their signed config.
+    fn certificate(&self, call: &Call) -> Reply {
+        let path = Path::new(&call.tenant.keys_dir).join("cert.der");
+        match std::fs::read(&path) {
+            Ok(der) if !der.is_empty() && der.len() <= CERT_MAX => Reply::document(
+                200,
+                &CertificateDoc {
+                    schema: CERTIFICATE_SCHEMA,
+                    cert_der: STANDARD.encode(&der),
+                    cert_sha256: hex::encode(&Sha256::digest(&der)),
+                },
+            ),
+            Ok(_) => {
+                warn!(tenant = call.caller.tenant, path = %path.display(), "the certificate is not one");
+                unavailable()
+            }
+            Err(e) => {
+                warn!(tenant = call.caller.tenant, path = %path.display(), error = %e, "cannot read the certificate");
+                unavailable()
+            }
+        }
+    }
+
     /// An operator's call: the token first, then the tenant, then the
     /// names, then the stores.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
@@ -1094,7 +1189,7 @@ impl Service {
             Err(reply) => return reply,
         };
         let action = op.kind.action(op.verb);
-        let Some(tenant) = self.policy.tenants.get(&caller.tenant) else {
+        let Some((tenant, made)) = self.policy.tenant(&caller.tenant) else {
             info!(
                 tenant = caller.tenant,
                 operator = caller.operator,
@@ -1103,9 +1198,12 @@ impl Service {
             );
             return not_found();
         };
+        if made && let Err(reply) = self.keys(&caller, &tenant).await {
+            return reply;
+        }
         let call = Call {
             caller: &caller,
-            tenant,
+            tenant: &tenant,
             action,
             name: &op.name,
             upatch: &op.upatch,
@@ -1115,9 +1213,12 @@ impl Service {
             Kind::Upatch => names::is_upatch_id(&op.name),
             Kind::Publication => names::is_publication_id(&op.name),
             Kind::Entry => names::is_publication_id(&op.name) && names::is_upatch_id(&op.upatch),
+            Kind::Certificate => true,
         };
         let one = |upatch: &Upatch| Reply::document(200, &upatch.doc(Some(UPATCH_SCHEMA)));
         let reply = match (op.kind, op.verb, query) {
+            (Kind::Certificate, _, None) => Ok(self.certificate(&call)),
+            (Kind::Certificate, ..) => return self.malformed_call(&call),
             (Kind::Upatch, Verb::List, _) => match after_of(query) {
                 Some((after, limit)) => self.list(&call, &after, limit).await,
                 None => return self.malformed_call(&call),
@@ -1255,6 +1356,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         return Route::Unknown;
     }
     let (kind, name, upatch) = match path {
+        (Some("certificate"), None, None, None) => (Kind::Certificate, "", ""),
         (Some("upatches"), None, None, None) => (Kind::Upatch, "", ""),
         (Some("upatches"), Some(id), None, None) if !id.is_empty() => (Kind::Upatch, id, ""),
         (Some("publications"), None, None, None) => (Kind::Publication, "", ""),
@@ -1269,6 +1371,8 @@ fn operation(head: &Parts) -> Route<Operation> {
         _ => return Route::Unknown,
     };
     let (verb, cap) = match (kind, name.is_empty(), &head.method) {
+        (Kind::Certificate, _, &Method::GET) => (Verb::Get, 0),
+        (Kind::Certificate, ..) => return Route::WrongMethod,
         (Kind::Entry, _, &Method::PUT) => (Verb::Put, REQUEST_MAX),
         (Kind::Entry, _, &Method::DELETE) => (Verb::Delete, 0),
         (Kind::Entry, ..) => return Route::WrongMethod,

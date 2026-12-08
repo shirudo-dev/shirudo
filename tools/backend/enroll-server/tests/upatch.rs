@@ -2469,3 +2469,215 @@ async fn a_merged_tree_is_of_one_tenant() {
     // Each tenant's create ran one merge, and the change one more for acme.
     assert_eq!((merged("acme"), merged("globex")), (2, 1));
 }
+
+fn certificate_of(tenant: &str) -> Value {
+    use base64::Engine;
+    use sha2::Digest;
+
+    let der = format!("the certificate of {tenant}\n");
+    let digest: String = sha2::Sha256::digest(der.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    json!({"schema": "shirudo.upatch.certificate/1",
+           "cert_der": base64::engine::general_purpose::STANDARD.encode(der),
+           "cert_sha256": digest})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_reads_the_certificate_its_trees_are_signed_under() {
+    let h = UpatchHarness::start().await;
+    let certificate = "/v1/certificate";
+    assert_eq!(
+        h.as_tenant("acme", "GET", certificate, "").await,
+        (200, certificate_of("acme"))
+    );
+    assert_eq!(
+        h.as_tenant("globex", "GET", certificate, "").await,
+        (200, certificate_of("globex"))
+    );
+    assert_eq!(
+        h.as_tenant("initech", "GET", certificate, "").await,
+        (404, json!("not found\n"))
+    );
+    assert_eq!(h.call(None, "GET", certificate, "").await.status, 401);
+    for method in ["PUT", "POST", "DELETE"] {
+        assert_eq!(
+            h.as_tenant("acme", method, certificate, "").await.0,
+            405,
+            "{method}"
+        );
+    }
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/certificate?x=1", "")
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/certificate/acme", "")
+            .await
+            .0,
+        404
+    );
+    // The service made no key and ran nothing.
+    assert!(h.commands().is_empty());
+
+    std::fs::remove_file(h.keys_dir("acme").join("cert.der")).unwrap();
+    assert_eq!(h.as_tenant("acme", "GET", certificate, "").await.0, 503);
+    assert!(log_text().contains("cannot read the certificate"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_the_policy_does_not_name_gets_a_key_and_a_namespace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = UpatchHarness::start_with(UpatchOptions {
+        provision: true,
+        ..UpatchOptions::default()
+    })
+    .await;
+    let tenant = "github-1001";
+    let keys = h.dir.path().join("made").join(tenant);
+    assert!(!keys.exists());
+
+    // The first call of the tenant makes the key, whatever it asks.
+    assert_eq!(h.as_tenant(tenant, "GET", "/v1/upatches", "").await.0, 200);
+    let genkey = format!("genkey --keys-dir={}", keys.display());
+    assert_eq!(h.commands(), std::slice::from_ref(&genkey));
+    let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&keys), 0o700);
+    assert_eq!(mode(&h.dir.path().join("made")), 0o700);
+    assert!(log_text().contains("key.make"));
+    assert_eq!(
+        h.as_tenant(tenant, "GET", "/v1/certificate", "").await,
+        (200, certificate_of(tenant))
+    );
+    assert_eq!(h.commands(), std::slice::from_ref(&genkey));
+
+    // Its packages are under its own namespace and nowhere else.
+    let inside = format!("oci://{REGISTRY}/tenants/{tenant}/xfs-fix:1.0.0");
+    for outside in [
+        reference("xfs-fix", "1.0.0"),
+        format!("oci://{REGISTRY}/tenants/github-1002/xfs-fix:1.0.0"),
+        format!("oci://{REGISTRY}/tenants/xfs-fix:1.0.0"),
+    ] {
+        let body = upatch_body(&outside, 1).to_string();
+        assert_eq!(
+            h.as_tenant(tenant, "PUT", "/v1/upatches/xfs-fix", body)
+                .await
+                .0,
+            403,
+            "{outside}"
+        );
+    }
+    h.push(&inside, 1, &["xfs-fix"]);
+    let body = upatch_body(&inside, 1).to_string();
+    assert_eq!(
+        h.as_tenant(tenant, "PUT", "/v1/upatches/xfs-fix", body)
+            .await
+            .0,
+        200
+    );
+
+    // And its trees are signed with its own key.
+    let (status, made) = h
+        .as_tenant(
+            tenant,
+            "PUT",
+            "/v1/publications/fleet",
+            publication_body(&[]),
+        )
+        .await;
+    assert_eq!(status, 200, "{made}");
+    let endpoint = format!("oci://{REGISTRY}/tenants/{tenant}/trees/fleet");
+    assert_eq!(made["endpoint"], endpoint);
+    let create = format!(
+        "create {endpoint} --tree-id=fleet --keys-dir={}",
+        keys.display()
+    );
+    assert!(h.publishes().contains(&create), "{:?}", h.publishes());
+    let (status, added) = h
+        .as_tenant(
+            tenant,
+            "PUT",
+            "/v1/publications/fleet/upatches/xfs-fix",
+            append_body(None),
+        )
+        .await;
+    assert_eq!(status, 200, "{added}");
+
+    // A tenant the policy names keeps the key the policy names.
+    h.put("xfs-fix", "1.0.0", 2).await;
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/certificate", "").await,
+        (200, certificate_of("acme"))
+    );
+    assert_eq!(
+        h.commands()
+            .iter()
+            .filter(|c| c.starts_with("genkey"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_first_calls_of_a_tenant_make_one_key() {
+    let h = UpatchHarness::start_with(UpatchOptions {
+        provision: true,
+        ..UpatchOptions::default()
+    })
+    .await;
+    let h = &h;
+    let call = || async move {
+        loop {
+            // One command runs at a time: a call that finds it taken
+            // is told to come back.
+            let (status, _) = h.as_tenant("github-7", "GET", "/v1/certificate", "").await;
+            if status != 429 {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let statuses = tokio::join!(call(), call(), call(), call(), call(), call());
+    let statuses = <[u16; 6]>::from(statuses);
+    assert!(statuses.iter().all(|status| *status == 200), "{statuses:?}");
+    assert_eq!(h.commands().len(), 1, "{:?}", h.commands());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_cannot_be_made_serves_nothing() {
+    let h = UpatchHarness::start_with(UpatchOptions {
+        provision: true,
+        ..UpatchOptions::default()
+    })
+    .await;
+    let unavailable = (503, json!("try again later\n"));
+    let queries = h.store.queries.lock().unwrap().len();
+
+    h.stub("STUB_TREE_FAIL=genkey");
+    for path in ["/v1/upatches", "/v1/certificate", "/v1/publications"] {
+        assert_eq!(h.as_tenant("github-1", "GET", path, "").await, unavailable);
+    }
+    assert_eq!(h.store.queries.lock().unwrap().len(), queries);
+    assert!(log_text().contains("cannot make the tenant's key"));
+    h.stub("");
+    assert_eq!(
+        h.as_tenant("github-1", "GET", "/v1/certificate", "").await,
+        (200, certificate_of("github-1"))
+    );
+
+    // A directory with one of the two files is nobody's to finish.
+    let half = h.dir.path().join("made/github-2");
+    std::fs::create_dir_all(&half).unwrap();
+    std::fs::write(half.join("cert.der"), "a certificate\n").unwrap();
+    let ran = h.commands().len();
+    assert_eq!(
+        h.as_tenant("github-2", "GET", "/v1/certificate", "").await,
+        unavailable
+    );
+    assert_eq!(h.commands().len(), ran);
+    assert!(log_text().contains("the keys directory holds one of the two files"));
+}

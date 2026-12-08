@@ -24,6 +24,17 @@ pub const PUBLICATION_SCHEMA: &str = "shirudo.upatch.publication/1";
 pub const PUBLICATIONS_SCHEMA: &str = "shirudo.upatch.publications/1";
 pub const APPEND_SCHEMA: &str = "shirudo.upatch.append/1";
 pub const CHANGE_SCHEMA: &str = "shirudo.upatch.change/1";
+pub const CERTIFICATE_SCHEMA: &str = "shirudo.upatch.certificate/1";
+
+/// The certificate a tenant's trees are signed under.
+#[derive(Serialize)]
+pub struct CertificateDoc {
+    pub schema: &'static str,
+    /// The certificate in DER, in base64.
+    pub cert_der: String,
+    /// The SHA-256 of that DER, in lowercase hex.
+    pub cert_sha256: String,
+}
 
 /// The body of an operator's put. A record with 16 advisories, a
 /// selector and a description of the longest each may be is under

@@ -70,6 +70,9 @@ The service has one listener, for operators. It speaks HTTPS under TLS
    * - ``DELETE /v1/publications/<tree-id>/upatches/<id>``
      - None
      - Change
+   * - ``GET /v1/certificate``
+     - None
+     - Certificate
    * - ``GET /v1/session``
      - None
      - Session, as the tree service answers it
@@ -542,6 +545,34 @@ Change
 
 A ``PUT`` of the version a tree holds publishes nothing and answers
 with the change that added it.
+
+Certificate
+-----------
+
+The certificate the service signs the tenant's trees under.
+
+.. code-block:: json
+
+   {"schema": "shirudo.upatch.certificate/1",
+    "cert_der": "MIIdHTCCC...",
+    "cert_sha256": "9f2c..."}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.upatch.certificate/1``
+   * - ``cert_der``
+     - The certificate, X.509 in DER, in base64 with padding.
+   * - ``cert_sha256``
+     - The SHA-256 of that DER, 64 lowercase hex digits.
+
+The call takes no query string: one is status 400. Status 503 says the
+service cannot read the certificate, or could not make the key of a
+tenant its policy does not name.
 
 Refusals with status 409
 ------------------------

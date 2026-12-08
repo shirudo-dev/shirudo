@@ -1663,7 +1663,14 @@ fail with one upatch name and the delete that lets it pass, a merge
 the command does not make and the put that runs it again, a merge
 killed after its push, and two tenants: a source only another tenant
 has, each tenant's merged tree of one name, and a change that runs the
-merge of its own tenant alone. Its unit tests cover the name rules, the policy, record
+merge of its own tenant alone. For the keys they cover the
+certificate each tenant reads, and with ``provision`` a tenant the
+policy does not name: the key the stub's ``genkey`` makes at its first
+call, once among calls at the same time, in a directory only the
+service reads, its namespace and no other taking its packages, a tree
+signed with that key, a named tenant keeping its own, and a key that
+cannot be made or a directory with half of one serving nothing. Its
+unit tests cover the name rules, the policy, record
 and request parsers, the one form a selector is kept in, a row held to
 its form, what ``bpm tree show``, a publish and a merge print, what
 became of a change and of a merge, and the server's

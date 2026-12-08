@@ -68,6 +68,8 @@ tags:
     description: The trees the service publishes for the tenant.
   - name: publication upatches
     description: The upatches a published tree holds.
+  - name: certificate
+    description: The certificate the tenant's trees are signed under.
   - name: health
     description: Whether the service runs.
 security:
@@ -124,6 +126,45 @@ paths:
           $ref: "#/components/responses/BodyTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /v1/certificate:
+    get:
+      tags: [certificate]
+      operationId: getCertificate
+      summary: Read the certificate the tenant's trees are signed under
+      description: >-
+        The certificate of the key the service signs the tenant's trees
+        with. A target loads a tree only when its config image names this
+        certificate among its BPF signers. Where the policy has
+        `provision`, the first call of a tenant the policy does not name,
+        this one or any other, makes the tenant's key. The call takes no
+        query string, which is status 400.
+      responses:
+        "200":
+          description: The certificate.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Certificate"
+              example:
+                schema: shirudo.upatch.certificate/1
+                cert_der: MIIdHTCCC0qgAwIBAgIU
+                cert_sha256: 9f2c1d7e4a5b6c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/UnknownTenant"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrPublishing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/upatches:
     get:
       tags: [upatches]
@@ -879,8 +920,8 @@ components:
           example: "unauthorized\n"
     UnknownTenant:
       description: >-
-        The policy does not name the token's tenant. The body is the line
-        `not found`.
+        The policy does not name the token's tenant and has no
+        `provision`. The body is the line `not found`.
       content:
         text/plain:
           schema:
@@ -1045,6 +1086,21 @@ components:
           description: >-
             The token's `exp`, seconds since the epoch. The service takes
             the token for `tokens.leeway_s` longer.
+    Certificate:
+      type: object
+      required: [schema, cert_der, cert_sha256]
+      properties:
+        schema:
+          const: shirudo.upatch.certificate/1
+        cert_der:
+          type: string
+          contentEncoding: base64
+          maxLength: 21848
+          description: The certificate, X.509 in DER, in base64 with padding.
+        cert_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: The SHA-256 of that DER.
     UpatchRecordPut:
       type: object
       description: The body of `PUT /v1/upatches/{id}`.
