@@ -158,8 +158,10 @@ pub struct Tpm {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Tenant {
-    /// The SHA-256 of each token, in lowercase hex. Two while a token
-    /// is replaced.
+    /// The SHA-256 of each token the file gives the tenant, in
+    /// lowercase hex. Two while a token is replaced, and none for a
+    /// tenant whose tokens are all in shirudo.tenant_tokens.
+    #[serde(default)]
     pub tokens: Vec<String>,
     /// The accounts of aws.accounts whose instances are this tenant's.
     #[serde(default)]
@@ -446,9 +448,6 @@ impl Policy {
                     "tenants: {name:?} is not a lowercase letter or digit and up to 62 of [a-z0-9._-]"
                 ));
             }
-            if tenant.tokens.is_empty() {
-                return Err(format!("tenants.{name}.tokens is empty"));
-            }
             for token in &tenant.tokens {
                 if !hex::is_hex_of(token, 32) {
                     return Err(format!(
@@ -590,13 +589,14 @@ mod tests {
     fn tenants_are_checked() {
         let token = "0b".repeat(32);
         let ek = format!("000b{}", "5df9".repeat(16));
-        // None, a bad name, no token, a token not a digest.
+        // None, a bad name, a token not a digest, tokens not a list.
         assert!(
             refused(&with(r#""tenants": {"acme": "#, r#""tenants": {}, "x": {"#)).contains("x")
         );
         refused(&DOC.replace(r#""tenants": {"acme": "#, r#""tenants": {"Acme": "#));
-        refused(&DOC.replace(&format!(r#"["{token}"]"#), "[]"));
         refused(&DOC.replace(&token, "0B0B"));
+        refused(&DOC.replace(&format!(r#"["{token}"]"#), "null"));
+        refused(&DOC.replace(&format!(r#"["{token}"]"#), &format!(r#""{token}""#)));
         // A tenant that enrolls nothing, an account or key the provider
         // does not know.
         refused(
@@ -651,6 +651,26 @@ mod tests {
             ))
             .contains("twice")
         );
+    }
+
+    #[test]
+    fn a_tenant_may_name_no_token() {
+        let token = "0b".repeat(32);
+        for doc in [
+            DOC.replace(&format!(r#"["{token}"]"#), "[]"),
+            DOC.replace(&format!(r#""tokens": ["{token}"],"#), ""),
+        ] {
+            let policy = Policy::parse(doc.as_bytes()).unwrap();
+            let acme = &policy.tenants["acme"];
+            assert!(acme.tokens.is_empty());
+            // It still says which machines are the tenant's.
+            assert_eq!(acme.aws_accounts, ["123456789012"]);
+            assert!(
+                policy
+                    .tenant_of("s3cret-token-of-acme-0123456789")
+                    .is_none()
+            );
+        }
     }
 
     #[test]
