@@ -26,9 +26,10 @@ use super::jwt::{self, Caller, Keys, Refusal, Verifier};
 use super::names;
 use super::policy::Policy;
 use super::proto::{
-    self, Assignment, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, NODE_SCHEMA, NODES_SCHEMA,
-    Node, NodesDoc, QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA,
-    TREES_SCHEMA, TenantToken, TenantTokensDoc, Tree, TreesDoc,
+    self, Assignment, BUILD_SCHEMA, BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA,
+    Group, GroupsDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc, QUERY_MAX, RECORD_MAX,
+    TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, TenantToken,
+    TenantTokensDoc, Tree, TreesDoc,
 };
 use super::store::{Failure, Store};
 use crate::cache::Cache;
@@ -51,6 +52,8 @@ pub enum Kind {
     Tree,
     Group,
     Node,
+    /// A build the tenant's nodes may run, by its version_id.
+    Build,
     /// A tenant token, by its SHA-256.
     Token,
 }
@@ -76,6 +79,10 @@ impl Kind {
             (Kind::Node, Verb::Get) => "node.get",
             (Kind::Node, Verb::Delete) => "node.delete",
             (Kind::Node, Verb::List) => "node.list",
+            (Kind::Build, Verb::Put) => "build.put",
+            (Kind::Build, Verb::Get) => "build.get",
+            (Kind::Build, Verb::Delete) => "build.delete",
+            (Kind::Build, Verb::List) => "build.list",
             (Kind::Token, Verb::Put) => "tenant-token.put",
             (Kind::Token, Verb::Get) => "tenant-token.get",
             (Kind::Token, Verb::Delete) => "tenant-token.delete",
@@ -282,6 +289,43 @@ impl Service {
         })
     }
 
+    async fn builds(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+        let (caller, name) = (call.caller, call.name);
+        let one = |build: &Build| Reply::document(200, &build.doc(Some(BUILD_SCHEMA)));
+        Ok(match call.verb {
+            Verb::Put => {
+                let build = match proto::parse_build(name, body) {
+                    Ok(build) => build,
+                    Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
+                };
+                let changed = self.store.put_build(caller, &build).await?;
+                self.done(call, changed);
+                one(&build)
+            }
+            Verb::Get => match self.store.build(&caller.tenant, name).await? {
+                Some(build) => one(&build),
+                None => not_found(),
+            },
+            Verb::Delete => {
+                let build = self.store.delete_build(caller, name).await?;
+                self.done(call, true);
+                one(&build)
+            }
+            Verb::List => {
+                let page = self.store.builds(&caller.tenant, name, call.limit).await?;
+                let next = page.items.last().filter(|_| page.more);
+                Reply::document(
+                    200,
+                    &BuildsDoc {
+                        schema: BUILDS_SCHEMA,
+                        builds: page.items.iter().map(|build| build.doc(None)).collect(),
+                        next: next.map(|build| build.version_id.as_str()),
+                    },
+                )
+            }
+        })
+    }
+
     async fn groups(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |group: &Group| Reply::document(200, &group.doc(Some(GROUP_SCHEMA)));
@@ -412,6 +456,7 @@ impl Service {
             Kind::Tree => names::is_tree_id,
             Kind::Group => names::is_name,
             Kind::Node => tpm::is_name,
+            Kind::Build => proto::is_version_id,
             Kind::Token => is_token_sha256,
         };
         // A list goes on after the name its query gives. Any other
@@ -444,6 +489,7 @@ impl Service {
             Kind::Tree => self.trees(&call, body).await,
             Kind::Group => self.groups(&call, body).await,
             Kind::Node => self.nodes(&call, body).await,
+            Kind::Build => self.builds(&call, body).await,
             Kind::Token => self.tokens(&call).await,
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
@@ -474,6 +520,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         "trees" => Kind::Tree,
         "groups" => Kind::Group,
         "nodes" => Kind::Node,
+        "builds" => Kind::Build,
         "tenant-tokens" => Kind::Token,
         _ => return Route::Unknown,
     };

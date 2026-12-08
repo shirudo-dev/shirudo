@@ -11,8 +11,9 @@ info:
     The HTTP API of `tree-server`, the tree service of the example backend
     (`tools/backend/enroll-server`). A target asks it which upatch tree it
     follows. Operators store where trees are published, bind deployment
-    groups to trees and nodes to groups, and have the service make the
-    tenant tokens their targets send.
+    groups to trees and nodes to groups, allow builds of shirudo to their
+    nodes, and have the service make the tenant tokens their targets
+    send.
 
     The service has two listeners that present the same certificate. The
     listener of `--listen` serves the node API, `POST /v1/tree`. The
@@ -74,6 +75,10 @@ tags:
     description: The tenant's deployment groups and the tree each follows.
   - name: nodes
     description: The tenant's nodes, by attestation key name, and the group of each.
+  - name: builds
+    description: >-
+      The builds of shirudo the tenant's nodes may run, by `version_id`.
+      The backend reports a node that runs another build as unhealthy.
   - name: tenant-tokens
     description: >-
       The tokens the tenant's targets send, by their SHA-256: made by the
@@ -689,6 +694,161 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/builds:
+    servers: *admin
+    get:
+      tags: [builds]
+      operationId: listBuilds
+      summary: List the builds the tenant allows
+      description: >-
+        The builds the tenant allows in the byte order of `version_id`,
+        without the builds the backend's operator allows to every tenant.
+        The query string is `after=<version_id>`, `limit=<n>`, or both
+        joined by `&` in either order, each once. Anything else in it is
+        status 400.
+      parameters:
+        - name: after
+          in: query
+          description: The version_id the list goes on after, which need not be a record.
+          schema:
+            $ref: "#/components/schemas/VersionId"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildList"
+              example:
+                schema: shirudo.tree.builds/1
+                builds:
+                  - version_id: d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f
+                    note: shirudo 2026.11
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/builds/{version_id}:
+    servers: *admin
+    parameters:
+      - name: version_id
+        in: path
+        required: true
+        description: >-
+          The build, as `shirudo version --version-id` prints it. One that
+          is not in its form is status 400.
+        schema:
+          $ref: "#/components/schemas/VersionId"
+    put:
+      tags: [builds]
+      operationId: putBuild
+      summary: Allow a build to the tenant's nodes
+      description: >-
+        Stores the build under the `version_id` in the path, in place of
+        one the tenant has under it, which changes its note. Check 3 of
+        the backend's node status then passes a node of the tenant that
+        reports this build. The call takes no query string.
+      requestBody:
+        required: true
+        description: At most 4096 bytes.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildPut"
+            example:
+              schema: shirudo.tree.build/1
+              note: shirudo 2026.11
+      responses:
+        "200":
+          description: The build as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+              example: &build_example
+                schema: shirudo.tree.build/1
+                version_id: d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f
+                note: shirudo 2026.11
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [builds]
+      operationId: getBuild
+      summary: Read a build the tenant allows
+      description: >-
+        A build only the backend's operator allows, to every tenant, is
+        status 404. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The build.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+              example: *build_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [builds]
+      operationId: deleteBuild
+      summary: Stop allowing a build
+      description: >-
+        A node of the tenant that still reports the build then fails
+        check 3, unless the backend's operator allows the build to every
+        tenant. The call takes no query string and no body.
+      responses:
+        "200":
+          description: The build that was deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+              example: *build_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/tenant-tokens:
     servers: *admin
     post:
@@ -1023,6 +1183,13 @@ components:
         `.`, `_` and `-`, 1 to 63 bytes. A tenant's name has the same
         form.
       pattern: "^[a-z0-9][a-z0-9._-]{0,62}$"
+    VersionId:
+      type: string
+      description: >-
+        The SHA-256 that names a build of shirudo, 64 lowercase hex
+        digits, as `shirudo version --version-id` prints it and a node's
+        keepalive reports it.
+      pattern: "^[0-9a-f]{64}$"
     AkName:
       type: string
       description: >-
@@ -1298,6 +1465,61 @@ components:
         The SHA-256 of a tenant token, which names the token in every
         call: 64 lowercase hex digits.
       pattern: "^[0-9a-f]{64}$"
+    BuildNote:
+      type: string
+      description: >-
+        What the build is, for people: at most 256 bytes without a
+        control character, or empty.
+      maxLength: 256
+    BuildPut:
+      type: object
+      description: The body of `PUT /v1/builds/{version_id}`.
+      additionalProperties: false
+      required: [schema]
+      properties:
+        schema:
+          const: shirudo.tree.build/1
+        version_id:
+          $ref: "#/components/schemas/VersionId"
+          description: Optional. When the body has it, it is the name in the path.
+        note:
+          $ref: "#/components/schemas/BuildNote"
+          description: Optional. A body without it stores an empty note.
+    Build:
+      type: object
+      required: [schema, version_id, note]
+      properties:
+        schema:
+          const: shirudo.tree.build/1
+        version_id:
+          $ref: "#/components/schemas/VersionId"
+        note:
+          $ref: "#/components/schemas/BuildNote"
+    BuildEntry:
+      type: object
+      description: A build without `schema`, as a list holds it.
+      required: [version_id, note]
+      properties:
+        version_id:
+          $ref: "#/components/schemas/VersionId"
+        note:
+          $ref: "#/components/schemas/BuildNote"
+    BuildList:
+      type: object
+      required: [schema, builds]
+      properties:
+        schema:
+          const: shirudo.tree.builds/1
+        builds:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/BuildEntry"
+        next:
+          $ref: "#/components/schemas/VersionId"
+          description: >-
+            Only when the tenant allows more builds than the list holds:
+            the `version_id` to pass as `after` for the ones that follow.
     TenantTokenSource:
       type: string
       description: >-

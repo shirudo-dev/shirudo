@@ -44,6 +44,8 @@ pub struct FakeStore {
     pub trees: Mutex<BTreeMap<(String, String), Row>>,
     /// By tenant and name: tree_id.
     pub groups: Mutex<BTreeMap<(String, String), Row>>,
+    /// shirudo.expected_builds, by tenant and version_id: note.
+    pub builds: Mutex<BTreeMap<(String, String), Row>>,
     /// By ak_name: tenant, deploy_group.
     pub nodes: Mutex<BTreeMap<String, Row>>,
     /// shirudo.enrollments, by ak_name: the tenant the key enrolled
@@ -135,6 +137,10 @@ impl FakeStore {
 
     fn group(name: &str, row: &Row) -> Value {
         json!({"name": name, "tree_id": row.values[0]})
+    }
+
+    fn build(version_id: &str, row: &Row) -> Value {
+        json!({"version_id": version_id, "note": row.values[0]})
     }
 
     fn token(digest: &str, row: &Row) -> Value {
@@ -316,6 +322,18 @@ impl Answers for FakeStore {
                 return (200, text);
             }
             store::LIST_GROUPS => return (200, Self::list(&self.groups, &q, Self::group)),
+            store::LIST_BUILDS => return (200, Self::list(&self.builds, &q, Self::build)),
+            store::GET_BUILD => {
+                let builds = self.builds.lock().unwrap();
+                let key = (q.params["tenant"].clone(), q.params["name"].clone());
+                let text = builds
+                    .get(&key)
+                    .filter(live)
+                    .map(|row| line(Self::build(&q.params["name"], row)))
+                    .unwrap_or_default();
+                return (200, text);
+            }
+            store::PUT_BUILD => Self::put(&self.builds, &q, &["note"]),
             store::PUT_TREE => Self::put(&self.trees, &q, &["endpoint", "reference"]),
             store::PUT_GROUP => Self::put(&self.groups, &q, &["tree_id"]),
             store::PUT_NODE => {

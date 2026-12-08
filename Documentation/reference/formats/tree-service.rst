@@ -10,8 +10,8 @@ Tree service messages
 
 The JSON documents of a tree service: the query a target sends to learn
 which upatch tree it follows and the assignment it gets back, the
-records operators store and read, the tenant tokens the service makes
-for them, and the token every operator call carries. :doc:`/operate/backend/tree-server` describes the service and
+records operators store and read, the builds they allow their nodes,
+the tenant tokens the service makes for them, and the token every operator call carries. :doc:`/operate/backend/tree-server` describes the service and
 :doc:`upatch-tree` the tree an assignment points at.
 
 :src:`tools/backend/schema/openapi/tree-service.yaml` gives the same calls as an OpenAPI 3.1
@@ -81,6 +81,18 @@ one listener is status 404 on the other.
    * - ``GET /v1/nodes``
      - None
      - Node list
+   * - ``PUT /v1/builds/<version-id>``
+     - Build
+     - The build as stored
+   * - ``GET /v1/builds/<version-id>``
+     - None
+     - Build
+   * - ``DELETE /v1/builds/<version-id>``
+     - None
+     - The build that was deleted
+   * - ``GET /v1/builds``
+     - None
+     - Build list
    * - ``POST /v1/tenant-tokens``
      - None
      - Status 201: the tenant token that was made, with the token
@@ -212,6 +224,9 @@ Names and values
        letters, digits, ``.``, ``_`` and ``-``.
    * - Operator
      - 1 to 128 bytes without a control character.
+   * - ``version_id``
+     - The SHA-256 that names a build of shirudo, as ``shirudo version
+       --version-id`` prints it: 64 lowercase hex digits.
    * - ``token_sha256``
      - The SHA-256 of a tenant token: 64 lowercase hex digits.
 
@@ -597,6 +612,63 @@ Node list
        each with the members of a node but ``schema``.
    * - ``next``
      - As in a tree list, with the ``ak_name`` to pass as ``after``.
+
+Build
+-----
+
+A build of shirudo the tenant's nodes may run. Check 3 of the backend's
+node status (:doc:`/operate/backend/status`) fails a node whose
+keepalive reports a ``version_id`` that neither its tenant nor the
+backend's operator allows.
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.build/1",
+    "version_id": "d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f",
+    "note": "shirudo 2026.11"}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.build/1``
+   * - ``version_id``
+     - The build. A reply has it. The body of a ``PUT`` may leave it
+       out, and when it has it, it is the name in the path.
+   * - ``note``
+     - What the build is, for people: at most 256 bytes without a
+       control character. A reply has it, empty for a build put without
+       one. The body of a ``PUT`` may leave it out.
+
+A ``PUT`` of a build the tenant allows already replaces its note. The
+calls read and change the tenant's own builds: one the backend's
+operator allows to every tenant with :src:`tools/put-shirudo-build` is
+status 404 by name and in no list.
+
+Build list
+----------
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.builds/1",
+    "builds": [{"version_id": "d6d918ad...", "note": "shirudo 2026.11"}]}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``schema``
+     - ``shirudo.tree.builds/1``
+   * - ``builds``
+     - The builds the tenant allows in the byte order of ``version_id``,
+       at most 256, each with the members of a build but ``schema``.
+   * - ``next``
+     - As in a tree list, with the ``version_id`` to pass as ``after``.
 
 Tenant token
 ------------
