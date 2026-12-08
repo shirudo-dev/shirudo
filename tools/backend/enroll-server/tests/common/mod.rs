@@ -24,7 +24,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use enroll_server::clickhouse::ClickHouse;
-use enroll_server::ec2::{Ec2, Ec2Error, Ec2Future, Instance};
+use enroll_server::ec2::{Ec2, Ec2Error, Ec2Future, Instance, Scope};
 use enroll_server::enroll::Service;
 use enroll_server::policy::{Policy, token_sha256};
 use enroll_server::shirudo::{Setup, Shirudo};
@@ -91,11 +91,15 @@ pub fn log_text() -> String {
     String::from_utf8_lossy(&capture_log().lock().unwrap()).into_owned()
 }
 
-/// EC2 from memory. An instance lives in one region.
+/// The credentials, the region and the instance of a DescribeInstances.
+type Described = (Scope, String, String);
+
+/// EC2 from memory. An instance lives in one region, and is seen with
+/// the credentials it was put under.
 #[derive(Default)]
 pub struct FakeEc2 {
-    instances: Mutex<HashMap<(String, String), Result<Instance, Ec2Error>>>,
-    eks: Mutex<HashMap<String, Result<String, Ec2Error>>>,
+    instances: Mutex<HashMap<Described, Result<Instance, Ec2Error>>>,
+    eks: Mutex<HashMap<(Scope, String), Result<String, Ec2Error>>>,
     /// The region of every DescribeInstances call, in order.
     pub described: Mutex<Vec<String>>,
     /// The region of every GetInstanceTpmEkPub call, in order.
@@ -104,14 +108,31 @@ pub struct FakeEc2 {
 
 impl FakeEc2 {
     pub fn put(&self, region: &str, id: &str, instance: Result<Instance, Ec2Error>) {
+        self.put_in(&Scope::Own, region, id, instance);
+    }
+
+    pub fn put_in(
+        &self,
+        scope: &Scope,
+        region: &str,
+        id: &str,
+        instance: Result<Instance, Ec2Error>,
+    ) {
         self.instances
             .lock()
             .unwrap()
-            .insert((region.into(), id.into()), instance);
+            .insert((scope.clone(), region.into(), id.into()), instance);
     }
 
     pub fn put_ek(&self, id: &str, value: Result<String, Ec2Error>) {
-        self.eks.lock().unwrap().insert(id.into(), value);
+        self.put_ek_in(&Scope::Own, id, value);
+    }
+
+    pub fn put_ek_in(&self, scope: &Scope, id: &str, value: Result<String, Ec2Error>) {
+        self.eks
+            .lock()
+            .unwrap()
+            .insert((scope.clone(), id.into()), value);
     }
 
     pub fn describes(&self) -> usize {
@@ -126,12 +147,13 @@ impl FakeEc2 {
 impl Ec2 for FakeEc2 {
     fn describe_instances<'a>(
         &'a self,
+        scope: &'a Scope,
         region: &'a str,
         instance_id: &'a str,
     ) -> Ec2Future<'a, Option<Instance>> {
         Box::pin(async move {
             self.described.lock().unwrap().push(region.to_string());
-            let key = (region.to_string(), instance_id.to_string());
+            let key = (scope.clone(), region.to_string(), instance_id.to_string());
             self.instances
                 .lock()
                 .unwrap()
@@ -143,12 +165,14 @@ impl Ec2 for FakeEc2 {
 
     fn get_instance_tpm_ek_pub<'a>(
         &'a self,
+        scope: &'a Scope,
         region: &'a str,
         instance_id: &'a str,
     ) -> Ec2Future<'a, String> {
         Box::pin(async move {
             self.ek_fetched.lock().unwrap().push(region.to_string());
-            match self.eks.lock().unwrap().get(instance_id) {
+            let key = (scope.clone(), instance_id.to_string());
+            match self.eks.lock().unwrap().get(&key) {
                 Some(value) => value.clone(),
                 None => Err(Ec2Error::Refused("no key".into())),
             }

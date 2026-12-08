@@ -34,7 +34,7 @@ use crate::bindings::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
-use crate::ec2::{Ec2, Ec2Error, Instance};
+use crate::ec2::{Ec2, Ec2Error, Instance, Scope};
 use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, token_sha256};
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
@@ -298,7 +298,10 @@ impl Service {
             None => {
                 let mut verdict = AwsVerdict::Refused("no region of the policy knows the instance");
                 for region in &aws.regions {
-                    match ec2.describe_instances(region, instance_id).await {
+                    match ec2
+                        .describe_instances(&Scope::Own, region, instance_id)
+                        .await
+                    {
                         Ok(Some(instance)) => {
                             verdict = Self::judge(aws, region, &instance);
                             break;
@@ -333,7 +336,10 @@ impl Service {
         let ek = match self.eks.get(&key, now) {
             Some(ek) => ek,
             None => {
-                let value = match ec2.get_instance_tpm_ek_pub(&region, instance_id).await {
+                let value = match ec2
+                    .get_instance_tpm_ek_pub(&Scope::Own, &region, instance_id)
+                    .await
+                {
                     Ok(value) => value,
                     Err(Ec2Error::Unavailable(why)) => {
                         warn!(instance_id, region, why, "GetInstanceTpmEkPub failed");
