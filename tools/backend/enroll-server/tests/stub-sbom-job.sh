@@ -2,23 +2,26 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# tests/stub-sbom-job.sh -- jobs/sbom-put for the integration tests of
-# the SBOM service, which link it under that name into a directory of
-# their own. It keeps a store under store/ beside the link, written once
-# as the real one, and ends with the statuses of the job. Each run adds
-# a line to jobs.log there: the job's name, its arguments with the
-# SBOM's file as `<file>`, and the mode of that file and of the
-# directory it is in. The environment of the last run is in job.env.
+# tests/stub-sbom-job.sh -- jobs/sbom-put and jobs/sbom-delete for the
+# integration tests of the SBOM service, which link it under both names
+# into a directory of their own. It keeps a store under store/ beside
+# the link, written once as the real one, and ends with the statuses of
+# the two jobs. Each run adds a line to jobs.log there: the job's name,
+# its arguments with the SBOM's file as `<file>`, and for a put the mode
+# of that file and of the directory it is in. The environment of the
+# last run is in job.env.
 #
 #   <dir>/sbom-put --store <url> --tenant <tenant> --image-id <id>
 #                  --image-version <version> [--image-root <root>]
 #                  --built-at <time> <sbom.cdx.json>
+#   <dir>/sbom-delete --store <url> --tenant <tenant> --image-id <id>
+#                     --image-version <version> [--image-root <root>]
 #
 # stub.env beside the link, when a test wrote one, is read first:
 #
-#   STUB_JOB_FAIL     the job that fails, sbom-put.
+#   STUB_JOB_FAIL     the job that fails, sbom-put or sbom-delete.
 #   STUB_JOB_STATUS   the status it fails with. Default: 1.
-#   STUB_JOB_SLEEP    seconds the job waits before it does its work.
+#   STUB_JOB_SLEEP    seconds every job waits before it does its work.
 #   STUB_JOB_UNKNOWN  a tenant shirudo.tenant_tokens does not name.
 #
 # An SBOM that does not start with `{` is refused with status 4.
@@ -90,6 +93,8 @@ sbom-put)
 	fi
 	mkdir -p "$target"
 	cp "$sbom" "$target/sbom.cdx.json" ;;
+sbom-delete)
+	rm -rf "$target" ;;
 *)
 	printf 'stub-sbom-job.sh: started as %s\n' "$name" >&2
 	exit 2 ;;

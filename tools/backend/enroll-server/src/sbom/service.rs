@@ -3,13 +3,13 @@
 
 //! The SBOM service behind its one listener. An operator, or an image
 //! pipeline with an operator's token, stores the SBOM of an image,
-//! reads back the image and the findings of its newest scan and lists
-//! the tenant's images. Every call is under a token that names its
-//! tenant, and reads and changes the images of that tenant alone: the
-//! image of another tenant is answered as one nobody has.
+//! reads back the image and the findings of its newest scan, lists the
+//! tenant's images and removes one. Every call is under a token that
+//! names its tenant, and reads and changes the images of that tenant
+//! alone: the image of another tenant is answered as one nobody has.
 //!
-//! The service changes the store through jobs/sbom-put and keeps no
-//! table of changes. A change it made is a line of its log.
+//! The service changes the store through the jobs and keeps no table of
+//! changes. A change it made is a line of its log.
 
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -42,6 +42,7 @@ use crate::tree::jwt::{self, Caller, Keys, Refusal, Verifier};
 pub enum Action {
     Put,
     Get,
+    Delete,
     List,
     Findings,
 }
@@ -52,6 +53,7 @@ impl Action {
         match self {
             Action::Put => "sbom.put",
             Action::Get => "sbom.get",
+            Action::Delete => "sbom.delete",
             Action::List => "sbom.list",
             Action::Findings => "sbom.findings",
         }
@@ -61,7 +63,7 @@ impl Action {
     fn takes(self) -> Takes {
         let (root, built_at, list) = match self {
             Action::Put => (true, true, false),
-            Action::Get => (true, false, false),
+            Action::Get | Action::Delete => (true, false, false),
             Action::List => (false, false, true),
             Action::Findings => (true, false, true),
         };
@@ -92,10 +94,10 @@ pub struct Service {
     store: Store,
     jobs: Jobs,
     clock: Clock,
-    /// The images a put is at work on, each as its tenant and its
-    /// place. A second change to one of them is turned away rather
-    /// than run beside the first. This holds for one instance of the
-    /// service.
+    /// The images a put or a delete is at work on, each as its tenant
+    /// and its place. A second change to one of them is turned away:
+    /// a put that ran beside a delete could leave a row without an
+    /// image in the store. This holds for one instance of the service.
     changing: Mutex<HashSet<String>>,
 }
 
@@ -277,6 +279,36 @@ impl Service {
         Ok(Reply::document(200, &image.doc(Some(IMAGE_SCHEMA))))
     }
 
+    /// DELETE /v1/sboms/<image_id>/<image_version>: the image leaves
+    /// the store through jobs/sbom-delete, then its row leaves the
+    /// table. A call that fails between the two finds the row again
+    /// and finishes.
+    async fn delete(&self, call: &Call<'_>, key: &Key) -> Result<Reply, ChError> {
+        let tenant = call.caller.tenant.as_str();
+        let Some(_changing) = self.change(tenant, key) else {
+            return Ok(call.busy("a change to the image is running"));
+        };
+        let Some(image) = self.store.image(tenant, key).await? else {
+            return Ok(not_found());
+        };
+        let Some(slot) = self.jobs.try_slot() else {
+            return Ok(call.busy("as many jobs as may run are running"));
+        };
+        match self.jobs.delete(&slot, tenant, key).await {
+            Outcome::Done => {}
+            Outcome::Refused(why) | Outcome::Failed(why) => {
+                return Ok(call.failed("sbom-delete", &why));
+            }
+            Outcome::Another | Outcome::UnknownTenant => {
+                return Ok(call.failed("sbom-delete", "a status of sbom-put"));
+            }
+        }
+        drop(slot);
+        self.store.delete_image(tenant, key).await?;
+        call.changed();
+        Ok(Reply::document(200, &image.doc(Some(IMAGE_SCHEMA))))
+    }
+
     /// GET /v1/sboms/<image_id>/<image_version>/findings: the findings
     /// of the scan the image's row names. An image no scan has read, or
     /// one a scan refused, has none.
@@ -364,6 +396,7 @@ impl Service {
         };
         let reply = match op.action {
             Action::Put => self.put(&call, &key, asked.built_at, body).await,
+            Action::Delete => self.delete(&call, &key).await,
             Action::Findings => match proto::after_finding(asked.after) {
                 Some(after) => self.findings(tenant, &key, &after, asked.limit).await,
                 None => return refuse("after does not name a finding"),
@@ -400,6 +433,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         ([], &Method::GET) => Action::List,
         ([_, _], &Method::PUT) => Action::Put,
         ([_, _], &Method::GET) => Action::Get,
+        ([_, _], &Method::DELETE) => Action::Delete,
         ([_, _, "findings"], &Method::GET) => Action::Findings,
         ([] | [_, _] | [_, _, "findings"], _) => return Route::WrongMethod,
         _ => return Route::Unknown,
@@ -484,6 +518,10 @@ mod tests {
             image(Action::Get)
         );
         assert_eq!(
+            routed("DELETE", "/v1/sboms/fleet-os/2026.11.1"),
+            image(Action::Delete)
+        );
+        assert_eq!(
             routed("GET", "/v1/sboms/fleet-os/2026.11.1/findings"),
             image(Action::Findings)
         );
@@ -541,7 +579,6 @@ mod tests {
             ("POST", "/v1/sboms"),
             ("PUT", "/v1/sboms"),
             ("DELETE", "/v1/sboms"),
-            ("DELETE", "/v1/sboms/fleet-os/1"),
             ("POST", "/v1/sboms/fleet-os/1"),
             ("PATCH", "/v1/sboms/fleet-os/1"),
             ("HEAD", "/v1/sboms/fleet-os/1"),
@@ -573,6 +610,7 @@ mod tests {
         };
         assert_eq!(takes(Action::Put), (true, true, false));
         assert_eq!(takes(Action::Get), (true, false, false));
+        assert_eq!(takes(Action::Delete), (true, false, false));
         assert_eq!(takes(Action::List), (false, false, true));
         assert_eq!(takes(Action::Findings), (true, false, true));
     }

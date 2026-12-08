@@ -3,9 +3,9 @@
 
 //! What the SBOM service does in ClickHouse: it reads
 //! shirudo.sbom_images and shirudo.sbom_vulns, which jobs/sbom-scan
-//! loads, and inserts the pending row of an image it stored. It needs
-//! no other grant, and it keeps no table of its own: the store and
-//! those two tables are the record.
+//! loads, inserts the pending row of an image it stored and deletes the
+//! row of an image it removed. It needs no other grant, and it keeps no
+//! table of its own: the store and those two tables are the record.
 //!
 //! Every statement is fixed text, and a value goes in as a query
 //! parameter or as a JSONEachRow row. Every statement names the tenant
@@ -52,6 +52,10 @@ pub const LIST_FINDINGS: &str = "SELECT vuln_id, package, installed, fixed, seve
 pub const PUT_PENDING: &str = "INSERT INTO shirudo.sbom_images \
      (tenant, image_id, image_version, image_root, sbom_format, sbom_sha256, state, built_at, \
      db_version, scanned_at) FORMAT JSONEachRow";
+
+pub const DELETE_IMAGE: &str = "DELETE FROM shirudo.sbom_images \
+     WHERE tenant = {tenant:String} AND image_id = {id:String} \
+     AND image_version = {version:String} AND image_root = {root:String}";
 
 /// The format jobs/sbom-put stores, DEFAULT_FORMAT of jobs/sbom-rows.py.
 pub const SBOM_FORMAT: &str = "cyclonedx-json";
@@ -228,6 +232,21 @@ impl Store {
         };
         self.clickhouse.insert(PUT_PENDING, &row).await
     }
+
+    /// Removes the tenant's row of an image. Its findings stay until
+    /// the TTL of shirudo.sbom_vulns takes them.
+    pub async fn delete_image(&self, tenant: &str, key: &Key) -> Result<(), ChError> {
+        let params = [
+            ("tenant", tenant),
+            ("id", key.image_id.as_str()),
+            ("version", &key.image_version),
+            ("root", &key.image_root),
+        ];
+        self.clickhouse
+            .post(DELETE_IMAGE, &params, Vec::new())
+            .await
+            .map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -236,7 +255,7 @@ mod tests {
 
     #[test]
     fn every_statement_names_the_tenant() {
-        for statement in [GET_IMAGE, LIST_IMAGES, LIST_FINDINGS] {
+        for statement in [GET_IMAGE, LIST_IMAGES, LIST_FINDINGS, DELETE_IMAGE] {
             assert!(
                 statement.contains("tenant = {tenant:String}"),
                 "{statement}"

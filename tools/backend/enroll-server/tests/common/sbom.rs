@@ -3,9 +3,9 @@
 
 //! The SBOM service in-process behind its listener, a fake of
 //! ClickHouse that keeps shirudo.sbom_images and shirudo.sbom_vulns in
-//! memory, a stand-in for the token issuer, and jobs/sbom-put: a stub
-//! of it with a directory for a store, or the job of tools/backend
-//! itself.
+//! memory, a stand-in for the token issuer, and the two jobs: a stub of
+//! them with a directory for a store, or the jobs of tools/backend
+//! themselves.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -202,6 +202,10 @@ impl Answers for FakeSboms {
                 self.insert_image(&tenant, row);
                 String::new()
             }
+            store::DELETE_IMAGE => {
+                self.images.lock().unwrap().remove(&FakeSboms::key_of(&q));
+                String::new()
+            }
             // A value in the text, or a statement the store does not
             // have.
             _ => return (400, "Code: 62. DB::Exception: Syntax error".into()),
@@ -219,8 +223,8 @@ pub struct SbomOptions {
     pub sbom_bytes: usize,
     /// The images and the findings an answer to a list holds.
     pub lists: (usize, usize),
-    /// Run jobs/sbom-put of tools/backend, with a stub for the
-    /// ClickHouse client alone.
+    /// Run jobs/sbom-put and jobs/sbom-delete of tools/backend, with a
+    /// stub for the ClickHouse client alone.
     pub real_jobs: bool,
     pub timeouts: server::Timeouts,
 }
@@ -249,7 +253,7 @@ pub struct SbomHarness {
     /// The issuer's keys: `ed` and `ec` in the service's key file.
     pub ed: SigningKey,
     pub ec: SigningKey,
-    /// The stub job, its settings and its log, and the SBOM store
+    /// The stub jobs, their settings and their log, and the SBOM store
     /// under `store/`.
     pub dir: tempfile::TempDir,
     stop: watch::Sender<bool>,
@@ -289,13 +293,15 @@ impl SbomHarness {
             env.push(("CLICKHOUSE_CLIENT".into(), client.into_os_string()));
             manifest_dir().join("../jobs")
         } else {
-            // A link, not a copy: a file written and at once executed
+            // Links, not copies: a file written and at once executed
             // can fail with ETXTBSY while another test forks.
-            std::os::unix::fs::symlink(
-                manifest_dir().join("tests/stub-sbom-job.sh"),
-                dir.path().join("sbom-put"),
-            )
-            .unwrap();
+            for name in ["sbom-put", "sbom-delete"] {
+                std::os::unix::fs::symlink(
+                    manifest_dir().join("tests/stub-sbom-job.sh"),
+                    dir.path().join(name),
+                )
+                .unwrap();
+            }
             dir.path().to_path_buf()
         };
         let policy = json!({
@@ -377,7 +383,7 @@ impl SbomHarness {
         }
     }
 
-    /// Writes the stub job's settings, the lines of `settings`, as
+    /// Writes the stub jobs' settings, the lines of `settings`, as
     /// `STUB_JOB_FAIL=sbom-put`.
     pub fn stub(&self, settings: &str) {
         // Whole at once: a job may be reading it.
@@ -386,7 +392,7 @@ impl SbomHarness {
         std::fs::rename(next, self.dir.path().join("stub.env")).unwrap();
     }
 
-    /// The runs of the stub job so far, one a line.
+    /// The runs of the stub jobs so far, one a line.
     pub fn runs(&self) -> Vec<String> {
         let log = std::fs::read_to_string(self.dir.path().join("jobs.log")).unwrap_or_default();
         log.lines().map(str::to_string).collect()

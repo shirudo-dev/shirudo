@@ -8,10 +8,10 @@
 //!
 //! Operators and image pipelines store the SBOM of an image on
 //! --listen, read back the image and the findings of its newest scan,
-//! and list their tenant's images, each call under a token of the
-//! issuer the policy names. The service writes the SBOM store by
-//! running jobs/sbom-put from the directory the policy names, and reads
-//! shirudo.sbom_images and shirudo.sbom_vulns.
+//! and remove an image, each call under a token of the issuer the
+//! policy names. The service writes the SBOM store by running
+//! jobs/sbom-put and jobs/sbom-delete from the directory the policy
+//! names, and reads shirudo.sbom_images and shirudo.sbom_vulns.
 //!
 //!   CLICKHOUSE_USER      the ClickHouse user, when it has one.
 //!   CLICKHOUSE_KEY_FILE  a file holding that user's key.
@@ -92,7 +92,7 @@ fn job_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, O
     .collect()
 }
 
-/// Finds the job now, not at the first put.
+/// Finds the two jobs now, not at the first put.
 fn check_jobs(jobs: &Jobs) -> Result<(), String> {
     for program in jobs.programs() {
         std::fs::File::open(program)
@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn the_job_is_found_at_start() {
+    fn the_jobs_are_found_at_start() {
         let dir = tempfile::tempdir().unwrap();
         let runner = Shirudo::new(Setup {
             program: PathBuf::new(),
@@ -247,6 +247,8 @@ mod tests {
         let jobs = Jobs::new(runner, dir.path(), "file:///store");
         assert!(check_jobs(&jobs).unwrap_err().contains("sbom-put"));
         std::fs::write(dir.path().join("sbom-put"), "").unwrap();
+        assert!(check_jobs(&jobs).unwrap_err().contains("sbom-delete"));
+        std::fs::write(dir.path().join("sbom-delete"), "").unwrap();
         assert_eq!(check_jobs(&jobs), Ok(()));
     }
 

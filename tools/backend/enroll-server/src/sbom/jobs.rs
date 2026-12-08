@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The job the SBOM service runs on the store, jobs/sbom-put of
-//! tools/backend. The service writes no object of the store itself: the
-//! job holds the store's layout and its write-once rule, and an image
-//! pipeline that runs it by hand gets the same store.
+//! The two jobs the SBOM service runs on the store, jobs/sbom-put and
+//! jobs/sbom-delete of tools/backend. The service writes no object of
+//! the store itself: the jobs hold the store's layout and its
+//! write-once rule, and an image pipeline that runs them by hand gets
+//! the same store.
 //!
-//! The job gets its values as separate arguments, never through a
-//! shell, and each of them has been held to its form before. The
-//! service tells the job's refusals apart by its exit status, which the
-//! job's header gives, and never by what it printed.
+//! A job gets its values as separate arguments, never through a shell,
+//! and each of them has been held to its form before. The service
+//! tells a job's refusals apart by its exit status, which the header of
+//! each job gives, and never by what it printed.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -27,14 +28,14 @@ const SBOM_FILE: &str = "sbom.cdx.json";
 /// How a run of a job ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Status 0: the store holds the image.
+    /// Status 0: the store holds the image, or no longer holds it.
     Done,
-    /// Status 3: the store holds the image with another SBOM.
+    /// sbom-put, status 3: the store holds the image with another SBOM.
     Another,
     /// Status 4: the job refuses the tenant, the key, the build time or
     /// the SBOM. With what it said.
     Refused(String),
-    /// Status 5: shirudo.tenant_tokens does not name the
+    /// sbom-put, status 5: shirudo.tenant_tokens does not name the
     /// tenant.
     UnknownTenant,
     /// Any other status, a signal, a time limit or a job that could not
@@ -45,6 +46,7 @@ pub enum Outcome {
 pub struct Jobs {
     runner: Shirudo,
     put: PathBuf,
+    delete: PathBuf,
     store: String,
 }
 
@@ -71,13 +73,13 @@ fn image_args(store: &str, tenant: &str, key: &Key) -> Vec<OsString> {
     args
 }
 
-fn outcome(run: Result<Output, RunError>) -> Outcome {
+fn outcome(put: bool, run: Result<Output, RunError>) -> Outcome {
     match run {
         Ok(output) => match output.status {
             Some(0) => Outcome::Done,
-            Some(3) => Outcome::Another,
+            Some(3) if put => Outcome::Another,
             Some(4) => Outcome::Refused(output.stderr),
-            Some(5) => Outcome::UnknownTenant,
+            Some(5) if put => Outcome::UnknownTenant,
             Some(status) => Outcome::Failed(format!("status {status}: {}", output.stderr)),
             None => Outcome::Failed(format!("ended by a signal: {}", output.stderr)),
         },
@@ -87,19 +89,20 @@ fn outcome(run: Result<Output, RunError>) -> Outcome {
 }
 
 impl Jobs {
-    /// The job of `jobs_dir` on `store`, run under the slots, the time
+    /// The jobs of `jobs_dir` on `store`, run under the slots, the time
     /// limit and the environment of `runner`.
     pub fn new(runner: Shirudo, jobs_dir: &Path, store: &str) -> Jobs {
         Jobs {
             runner,
             put: jobs_dir.join("sbom-put"),
+            delete: jobs_dir.join("sbom-delete"),
             store: store.to_string(),
         }
     }
 
     /// The programs the service runs, for a check at start.
-    pub fn programs(&self) -> [&Path; 1] {
-        [&self.put]
+    pub fn programs(&self) -> [&Path; 2] {
+        [&self.put, &self.delete]
     }
 
     /// The right to run one job, when fewer than the policy allows are
@@ -146,7 +149,20 @@ impl Jobs {
         let run = self
             .runner
             .run_program(slot, &self.put, scratch.path(), &args, STDOUT_MAX);
-        outcome(run.await)
+        outcome(true, run.await)
+    }
+
+    /// Removes a tenant's image from the store with jobs/sbom-delete.
+    pub async fn delete(&self, slot: &Slot, tenant: &str, key: &Key) -> Outcome {
+        let scratch = match self.runner.scratch() {
+            Ok(scratch) => scratch,
+            Err(e) => return Outcome::Failed(format!("cannot make a directory: {e}")),
+        };
+        let args = image_args(&self.store, tenant, key);
+        let run = self
+            .runner
+            .run_program(slot, &self.delete, scratch.path(), &args, STDOUT_MAX);
+        outcome(false, run.await)
     }
 }
 
@@ -195,18 +211,32 @@ mod tests {
 
     #[test]
     fn an_exit_status_names_the_outcome() {
-        assert_eq!(outcome(output(Some(0))), Outcome::Done);
-        assert_eq!(outcome(output(Some(3))), Outcome::Another);
-        assert_eq!(outcome(output(Some(4))), Outcome::Refused("why".into()));
-        assert_eq!(outcome(output(Some(5))), Outcome::UnknownTenant);
-        for status in [1, 2, 6, 126, 127] {
-            let failed = outcome(output(Some(status)));
-            assert_eq!(failed, Outcome::Failed(format!("status {status}: why")));
+        for put in [true, false] {
+            assert_eq!(outcome(put, output(Some(0))), Outcome::Done);
+            assert_eq!(
+                outcome(put, output(Some(4))),
+                Outcome::Refused("why".into())
+            );
+            for status in [1, 2, 6, 126, 127] {
+                let failed = outcome(put, output(Some(status)));
+                assert_eq!(failed, Outcome::Failed(format!("status {status}: why")));
+            }
+            assert!(matches!(outcome(put, output(None)), Outcome::Failed(_)));
+            assert_eq!(
+                outcome(put, Err(RunError::Timeout)),
+                Outcome::Failed("timed out".into())
+            );
         }
-        assert!(matches!(outcome(output(None)), Outcome::Failed(_)));
-        assert_eq!(
-            outcome(Err(RunError::Timeout)),
-            Outcome::Failed("timed out".into())
-        );
+        assert_eq!(outcome(true, output(Some(3))), Outcome::Another);
+        assert_eq!(outcome(true, output(Some(5))), Outcome::UnknownTenant);
+        // sbom-delete has no such refusal: the status is a failure.
+        assert!(matches!(
+            outcome(false, output(Some(3))),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            outcome(false, output(Some(5))),
+            Outcome::Failed(_)
+        ));
     }
 }
