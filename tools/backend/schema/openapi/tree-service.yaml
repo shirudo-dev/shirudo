@@ -1040,8 +1040,9 @@ paths:
       operationId: deleteMachine
       summary: Give up a machine
       description: >-
-        Ends the tenant's claim on the key, which another tenant may then
-        claim. The call takes no query string and no body.
+        Ends the tenant's claim on the key. A node that enrolled by it
+        stays enrolled, and none enrolls after. The call takes no query
+        string and no body.
       responses:
         "200":
           description: The machine that was given up.
