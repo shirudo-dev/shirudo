@@ -266,6 +266,7 @@ static int service_of_path(const char *path)
 		{ "/v1/builds", SESSION_TREE },
 		{ "/v1/tenant-tokens", SESSION_TREE },
 		{ "/v1/machines", SESSION_TREE },
+		{ "/v1/aws-accounts", SESSION_TREE },
 		{ "/v1/upatches", SESSION_UPATCH },
 		{ "/v1/publications", SESSION_UPATCH },
 		{ "/v1/certificate", SESSION_UPATCH },

@@ -223,6 +223,8 @@ test_expect_success 'a command takes its service and its token from the session'
 	sent GET /v1/tenant-tokens tree.token &&
 	"$S" backend machine list >out &&
 	sent GET /v1/machines tree.token &&
+	"$S" backend aws-account list >out &&
+	sent GET /v1/aws-accounts tree.token &&
 	"$S" backend publication list >out &&
 	sent GET /v1/publications upatch.token &&
 	"$S" backend upatch certificate --output session-cert.der >out &&

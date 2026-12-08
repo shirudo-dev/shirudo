@@ -570,6 +570,34 @@ tenant of your token, with you as ``put_by``, and logs the change in
   (:doc:`enroll-server`).
 - A tenant claims at most ``limits.tenant_machines`` machines.
 
+Register an AWS account
+-----------------------
+
+A NitroTPM has no endorsement certificate, so no claim covers an EC2
+instance. A tenant registers the AWS account its instances run in
+instead, with a role of that account:
+
+.. code-block:: console
+
+   operator$ shirudo backend aws-account put 111122223333 --role shirudo-enroll \
+                 --region us-east-1 --tag shirudo=enroll
+
+The service stores a row of ``shirudo.tenant_aws_accounts`` under the
+tenant of your token, with you as ``put_by``, and logs the change in
+``shirudo.tree_changes``. ``aws-account delete`` takes the account
+away, and ``aws-account list`` prints the tenant's.
+
+- The answer has ``external_id``, ``shirudo:`` and your tenant's name,
+  and ``principal``, the ``aws_principal`` of the policy. The trust
+  policy of the role names both: the principal as who may assume the
+  role, the external ID as the ``sts:ExternalId`` it must give.
+- The service checks nothing about the account and calls AWS nowhere.
+  Another tenant can register your account as well, and gains nothing
+  by it: the role trusts the backend under your external ID alone.
+- ``--region`` names where instances are looked for, ``--image-id``
+  and ``--tag`` what an instance must be.
+- A tenant registers at most ``limits.tenant_aws_accounts`` accounts.
+
 Move a group to another tree
 ----------------------------
 
