@@ -6,8 +6,9 @@
 //! one. A token is good for every call until it expires.
 //!
 //! The check is written here, for the two signatures the service
-//! takes, Ed25519 and ECDSA with P-256, and takes its keys from a file
-//! read at start. No key is ever fetched, and none comes from a token.
+//! takes, Ed25519 and ECDSA with P-256. The keys are the ones of a file
+//! read at start, or of the URL the policy names (`keyset`). None comes
+//! from a token.
 //! Both signatures are classical. What bounds a stolen token is the
 //! short life the service lets a token have.
 
@@ -18,6 +19,8 @@ use hyper::header::{AUTHORIZATION, HeaderMap};
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, IgnoredAny, MapAccess, Visitor};
 use std::fmt;
+use std::sync::{Arc, RwLock};
+use tokio::sync::Notify;
 
 use super::names;
 use super::policy::Tokens;
@@ -206,6 +209,45 @@ impl Keys {
         Ok(Keys(keys))
     }
 
+    /// Reads the bytes of a JWK set an issuer publishes. Such a set
+    /// may hold keys of other kinds and members the service does not
+    /// read, a certificate chain for one: those members are dropped, a
+    /// key `parse` would then refuse the file for is passed over, and
+    /// a set with no key the service takes is refused.
+    pub fn parse_fetched(bytes: &[u8]) -> Result<Keys, String> {
+        #[derive(Deserialize)]
+        struct Published {
+            keys: Vec<serde_json::Value>,
+        }
+
+        if bytes.len() > KEYS_FILE_MAX {
+            return Err(format!("larger than {KEYS_FILE_MAX} bytes"));
+        }
+        let published: Published = strict::from_slice(bytes).map_err(|e| e.to_string())?;
+        let mut keys = Vec::new();
+        for mut key in published.keys.into_iter().take(KEYS_MAX) {
+            if let Some(members) = key.as_object_mut() {
+                // d stays, so that a private key is still refused.
+                members.retain(|name, _| {
+                    matches!(
+                        name.as_str(),
+                        "kty" | "crv" | "kid" | "x" | "y" | "use" | "alg" | "d"
+                    )
+                });
+            }
+            let one = serde_json::json!({ "keys": [key] }).to_string();
+            if let Ok(Keys(mut read)) = Keys::parse(one.as_bytes())
+                && !keys.iter().any(|known: &Key| known.kid == read[0].kid)
+            {
+                keys.append(&mut read);
+            }
+        }
+        if keys.is_empty() {
+            return Err("holds no Ed25519 or P-256 key for signatures".into());
+        }
+        Ok(Keys(keys))
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -268,8 +310,47 @@ pub fn bearer(headers: &HeaderMap) -> Result<&str, Refusal> {
     Ok(token)
 }
 
+struct Ring {
+    keys: RwLock<Arc<Keys>>,
+    wanted: Notify,
+}
+
+/// The keys a verifier checks with, which whoever fetches the issuer's
+/// keys replaces.
+#[derive(Clone)]
+pub struct KeyRing(Arc<Ring>);
+
+impl KeyRing {
+    fn new(keys: Keys) -> KeyRing {
+        KeyRing(Arc::new(Ring {
+            keys: RwLock::new(Arc::new(keys)),
+            wanted: Notify::new(),
+        }))
+    }
+
+    fn keys(&self) -> Arc<Keys> {
+        match self.0.keys.read() {
+            Ok(keys) => keys.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub fn replace(&self, keys: Keys) {
+        let keys = Arc::new(keys);
+        match self.0.keys.write() {
+            Ok(mut held) => *held = keys,
+            Err(poisoned) => *poisoned.into_inner() = keys,
+        }
+    }
+
+    /// Returns once a token has named a key the ring lacks.
+    pub async fn wanted(&self) {
+        self.0.wanted.notified().await;
+    }
+}
+
 pub struct Verifier {
-    keys: Keys,
+    keys: KeyRing,
     issuer: String,
     audience: String,
     max_lifetime_s: u64,
@@ -310,13 +391,18 @@ fn string_claim(claims: &[u8], name: &str) -> Option<String> {
 impl Verifier {
     pub fn new(tokens: &Tokens, keys: Keys) -> Verifier {
         Verifier {
-            keys,
+            keys: KeyRing::new(keys),
             issuer: tokens.issuer.clone(),
             audience: tokens.audience.clone(),
             max_lifetime_s: tokens.max_lifetime_s,
             leeway_s: tokens.leeway_s,
             operator_claim: tokens.operator_claim.clone(),
         }
+    }
+
+    /// The keys the verifier checks with, for whoever keeps them.
+    pub fn key_ring(&self) -> KeyRing {
+        self.keys.clone()
     }
 
     /// The audience a token must name, which says which service this is.
@@ -351,12 +437,12 @@ impl Verifier {
             "ES256" => Alg::Es256,
             _ => return Err(Refusal::Algorithm),
         };
-        let key = self
-            .keys
-            .0
-            .iter()
-            .find(|key| key.kid == header.kid)
-            .ok_or(Refusal::UnknownKey)?;
+        let keys = self.keys.keys();
+        let Some(key) = keys.0.iter().find(|key| key.kid == header.kid) else {
+            // The issuer may have a key newer than the ones held.
+            self.keys.0.wanted.notify_one();
+            return Err(Refusal::UnknownKey);
+        };
         // The key says which signature it makes, never the token.
         if key.alg != alg {
             return Err(Refusal::Algorithm);
@@ -429,7 +515,10 @@ mod tests {
         Tokens {
             issuer: "https://issuer.example".into(),
             audience: "shirudo-tree".into(),
-            keys_file: "/keys.json".into(),
+            keys_file: Some("/keys.json".into()),
+            keys_url: None,
+            keys_ca_file: None,
+            keys_refresh_s: 300,
             max_lifetime_s: 3600,
             leeway_s: 60,
             operator_claim: "sub".into(),

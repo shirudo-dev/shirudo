@@ -9,6 +9,7 @@
 
 pub mod issuer;
 pub mod jwt;
+pub mod keyset;
 pub mod names;
 pub mod policy;
 pub mod proto;

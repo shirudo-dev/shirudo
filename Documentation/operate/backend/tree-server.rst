@@ -131,7 +131,18 @@ given twice.
        service an audience of its own, so that a token your issuer
        makes for another service is not good here.
    * - ``tokens.keys_file``
-     - Absolute path of the issuer's public keys, a JWK set.
+     - Absolute path of the issuer's public keys, a JWK set. A policy
+       names this or ``tokens.keys_url``.
+   * - ``tokens.keys_url``
+     - The ``https`` URL the issuer publishes its public keys at, a
+       JWK set, without credentials. The service fetches it, for an
+       issuer that changes its keys on its own.
+   * - ``tokens.keys_ca_file``
+     - With ``tokens.keys_url``. Absolute path of the PEM roots to
+       check that URL's server against. Default: the system's roots.
+   * - ``tokens.keys_refresh_s``
+     - With ``tokens.keys_url``. How often the service fetches the keys
+       again, 60 to 86400 seconds. Default 300.
    * - ``tokens.max_lifetime_s``
      - The longest a token may live from ``iat`` to ``exp``, 1 to 86400
        seconds. Default 3600.
@@ -169,10 +180,21 @@ Have the issuer sign with Ed25519 (``EdDSA``) or ECDSA over P-256
    {"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "2026-11",
               "x": "vAW_gfy6Vu7kSiizF56LLK_Rgr0mpRr_y9CeWGl_wbA"}]}
 
-The service reads the key file once, at start, and fetches no key from
-anywhere. It refuses a file that holds a key of another type or any
-member of a private key. To add or retire a key, change the file and
-restart the service.
+The service reads the key file once, at start. It refuses a file that
+holds a key of another type or any member of a private key. To add or
+retire a key, change the file and restart the service.
+
+An identity provider changes its keys on its own, and a file would go
+stale. Name the URL it publishes them at in ``tokens.keys_url`` instead,
+the ``jwks_uri`` of its configuration. The service fetches the set over
+TLS 1.3 at start, and does not start without it. It fetches again every
+``tokens.keys_refresh_s`` seconds, and when a token names a ``kid`` it
+lacks, then at most once a minute. From a fetched set it takes the
+Ed25519 and P-256 keys and passes over the others, and it keeps the
+keys it has when a fetch fails. A key the provider no longer publishes
+is gone at the next fetch. Whoever answers at that URL under a
+certificate the service accepts decides whose tokens it takes: give
+``tokens.keys_ca_file`` the provider's own CA where it has one.
 
 Both signatures are classical, not ML-DSA. A stolen token works until
 it expires, at most ``tokens.max_lifetime_s`` after it was issued, and
@@ -258,7 +280,8 @@ A unit for it, with the key file as a systemd credential:
 
 The service exits with status 0 on ``SIGTERM``, 1 when a file cannot be
 read or parsed or it cannot start, and 2 for wrong usage. It reads the
-policy and the key file once, at start: restart it after a change.
+policy and the key file once, at start: restart it after a change. The
+keys of ``tokens.keys_url`` need no restart.
 
 Least privilege
 ~~~~~~~~~~~~~~~
@@ -564,6 +587,14 @@ node's query that it answered, and it never logs a token.
        audience`` are a token made for something else. ``no token`` from
        an address that is not an operator's is someone probing the
        listener.
+   * - ``kept the issuer's keys: the fetch failed``
+     - Read ``why``. The service could not fetch ``tokens.keys_url`` and
+       checks tokens with the keys it has. Tokens under a key the
+       provider made since are refused with ``unknown key`` until a
+       fetch works.
+   * - ``fetched the issuer's keys``
+     - Nothing: the line has the number of keys the service now
+       holds.
    * - ``refused: in use``
      - A tree still has a group, or a group a node. Delete in the order
        node, group, tree.

@@ -216,8 +216,8 @@ only when you run ``login``.
 
 The issuer of ``--issuer`` and the audiences are the ``tokens.issuer``
 and ``tokens.audience`` of each service's policy. A service answers a
-token for another issuer or audience, a token of a key its key file
-lacks, and a token from a host whose clock is more than
+token for another issuer or audience, a token of a key it does not
+hold, and a token from a host whose clock is more than
 ``tokens.leeway_s`` ahead of its own, with status 401 alike.
 
 The session file is ``backend-session.json`` in the directory

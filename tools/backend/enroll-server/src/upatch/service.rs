@@ -50,7 +50,7 @@ use crate::operator::{
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
-use crate::tree::jwt::{self, Caller, Keys, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, KeyRing, Keys, Refusal, Verifier};
 use crate::tree::names::is_tree_id;
 use crate::tree::proto::Tree;
 
@@ -208,6 +208,12 @@ fn publication(tree: &Tree, state: &TreeState) -> Reply {
 }
 
 impl Service {
+    /// The keys the service checks tokens with, for whoever keeps
+    /// them at what the issuer publishes.
+    pub fn key_ring(&self) -> KeyRing {
+        self.verifier.key_ring()
+    }
+
     pub fn new(
         policy: Policy,
         keys: Keys,

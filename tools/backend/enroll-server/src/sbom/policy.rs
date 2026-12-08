@@ -196,7 +196,10 @@ mod tests {
         let policy = Policy::parse(DOC.as_bytes()).unwrap();
         assert_eq!(policy.limits, Limits::default());
         assert_eq!(policy.tokens.audience, "shirudo-sbom");
-        assert_eq!(policy.tokens.keys_file, "/etc/sbom/keys.json");
+        assert_eq!(
+            policy.tokens.keys_file.as_deref(),
+            Some("/etc/sbom/keys.json")
+        );
         assert_eq!(policy.store, "s3://fleet-sboms/prod");
         assert_eq!(policy.jobs_dir, "/usr/lib/shirudo/backend/jobs");
     }
