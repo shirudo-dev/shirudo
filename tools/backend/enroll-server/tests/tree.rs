@@ -205,13 +205,26 @@ async fn every_operator_call_with_a_good_token() {
         "shirudo.tree.node/1",
         json!({"ak_name": key, "group": "prod"}),
     );
+    // A get says how the key enrolled as well, and answers for a key
+    // that enrolled into the tenant before any group has it.
+    let enrollment = json!({"node_id": format!("node-{}", &key[64..]), "source": "inventory:test"});
+    let state = |group: Value| {
+        record(
+            "shirudo.tree.node/1",
+            json!({"ak_name": key, "group": group, "enrollment": enrollment}),
+        )
+    };
+    assert_eq!(
+        call("GET", format!("/v1/nodes/{key}"), none()).await,
+        (200, state(Value::Null))
+    );
     assert_eq!(
         call("PUT", format!("/v1/nodes/{key}"), node_body("prod")).await,
         (200, node.clone())
     );
     assert_eq!(
         call("GET", format!("/v1/nodes/{key}"), none()).await,
-        (200, node.clone())
+        (200, state(json!("prod")))
     );
     assert_eq!(
         call("GET", "/v1/nodes".into(), none()).await,
@@ -235,15 +248,26 @@ async fn every_operator_call_with_a_good_token() {
         call("DELETE", "/v1/trees/fleet-base".into(), none()).await,
         (200, tree)
     );
-    for path in [
-        format!("/v1/nodes/{key}"),
-        "/v1/groups/prod".to_string(),
-        "/v1/trees/fleet-base".to_string(),
-    ] {
-        let gone = (404, json!("not found\n"));
-        assert_eq!(call("GET", path.clone(), none()).await, gone, "{path}");
-        assert_eq!(call("DELETE", path.clone(), none()).await, gone, "{path}");
+    let gone = (404, json!("not found\n"));
+    for path in ["/v1/groups/prod", "/v1/trees/fleet-base"] {
+        assert_eq!(call("GET", path.into(), none()).await, gone, "{path}");
+        assert_eq!(call("DELETE", path.into(), none()).await, gone, "{path}");
     }
+    // The key is in no group and still enrolled: there is no binding
+    // to delete, and a get says so. A key that never enrolled is not
+    // the tenant's at all.
+    assert_eq!(
+        call("DELETE", format!("/v1/nodes/{key}"), none()).await,
+        gone
+    );
+    assert_eq!(
+        call("GET", format!("/v1/nodes/{key}"), none()).await,
+        (200, state(Value::Null))
+    );
+    assert_eq!(
+        call("GET", format!("/v1/nodes/{}", ak(9)), none()).await,
+        gone
+    );
     assert_eq!(
         call("GET", "/v1/nodes".into(), none()).await.1["nodes"],
         json!([])

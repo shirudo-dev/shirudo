@@ -74,7 +74,7 @@ one listener is status 404 on the other.
      - The node as stored
    * - ``GET /v1/nodes/<ak-name>``
      - None
-     - Node
+     - Node, with ``enrollment``
    * - ``DELETE /v1/nodes/<ak-name>``
      - None
      - The node that was unbound
@@ -545,6 +545,36 @@ Node
 A key is bound only in the tenant it enrolled into. A ``PUT``, a
 ``GET`` or a ``DELETE`` for a key of another tenant, or one that has not
 enrolled, is status 404, as for a key nobody holds.
+
+A ``GET`` answers for every key that enrolled into the caller's tenant,
+and says how it enrolled:
+
+.. code-block:: json
+
+   {"schema": "shirudo.tree.node/1",
+    "ak_name": "000b...",
+    "group": null,
+    "enrollment": {"node_id": "rack3-node07", "source": "inventory:dc1"}}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Member
+     - Value
+   * - ``group``
+     - The group the node is in, or ``null`` for a key that enrolled
+       and is in no group. A ``DELETE`` of such a key is status 404:
+       there is no binding to remove.
+   * - ``enrollment``
+     - ``node_id`` and ``source`` as ``shirudo.enrollments`` has them
+       for the key (:doc:`/operate/backend/tables/reference`): the name
+       the node was given and what vouched for the key, each at most
+       256 bytes. ``null`` for a key in a group of the tenant whose
+       enrollment the table no longer has.
+
+The reply to a ``PUT`` or a ``DELETE``, and an entry of a list, have
+neither ``enrollment`` nor a ``null`` group.
 
 Node list
 ---------

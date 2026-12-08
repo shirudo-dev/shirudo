@@ -270,9 +270,16 @@ test_expect_success 'a key that has not enrolled is no tenant'"'"'s to bind' '
 
 test_expect_success 'enrolled into acme and bound to a group, the node joins the group'"'"'s tree' '
 	node_tenant_token acme &&
+	test "$(api acme node get "$AK")" = 404 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
 	test "$(ch "SELECT tenant FROM shirudo.enrollments FINAL
 		WHERE ak_name = '"'"'$AK'"'"'")" = acme &&
+	test "$(api acme node get "$AK")" = 200 &&
+	test "$(reply group)" = null &&
+	ENROLLED=$(ch "SELECT node_id, source FROM shirudo.enrollments FINAL
+		WHERE ak_name = '"'"'$AK'"'"' FORMAT TSV") &&
+	grep -qF "\"enrollment\":{\"node_id\":\"${ENROLLED%%	*}\",\"source\":\"${ENROLLED#*	}\"}" \
+		"$W/reply" &&
 	test "$(api acme node put "$AK" --group prod)" = 200 &&
 	sync_ok &&
 	test "$(state_field tree_id)" = fleet-a &&
@@ -499,7 +506,9 @@ test_expect_success 'the group the node left is deleted, the one it is in is not
 
 test_expect_success 'taken out of its group, the node is assigned nothing and keeps its tree' '
 	test "$(api acme node delete "$AK")" = 200 &&
-	test "$(api acme node get "$AK")" = 404 &&
+	test "$(api acme node get "$AK")" = 200 &&
+	test "$(reply group)" = null &&
+	test "$(api acme node delete "$AK")" = 404 &&
 	sync_ok &&
 	grep -q "the tree service assigns this node no tree" "$W/sync.log" &&
 	test "$(state_field tree_id)" = fleet-b &&
@@ -637,7 +646,9 @@ for i in range(17):
 		grep -qF "\"ak_name\":\"$name\",\"group\":\"listed\"" "$W/reply" &&
 		test "$(api other node get "$name")" = 404 &&
 		test "$(api acme node delete "$name")" = 200 &&
-		test "$(api acme node get "$name")" = 404 || exit 1
+		test "$(api acme node get "$name")" = 200 &&
+		grep -qF "\"ak_name\":\"$name\",\"group\":null" "$W/reply" ||
+			exit 1
 	done <"$W/names" &&
 	test "$(backend_pages nodes "" api acme node)" = "0 " &&
 	test "$(api acme group delete listed)" = 200 &&

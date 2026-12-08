@@ -626,16 +626,26 @@ paths:
     get:
       tags: [nodes]
       operationId: getNode
-      summary: Read the group a node is in
-      description: The call takes no query string and no body.
+      summary: Read how a key enrolled and the group it is in
+      description: >-
+        Answers for a key that enrolled into the caller's tenant, whether
+        a group has it or not. A key that neither enrolled into the
+        tenant nor is in a group of it is status 404. The call takes no
+        query string and no body.
       responses:
         "200":
           description: The node.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Node"
-              example: *node_example
+                $ref: "#/components/schemas/NodeState"
+              example:
+                schema: shirudo.tree.node/1
+                ak_name: 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                group: prod
+                enrollment:
+                  node_id: rack3-node07
+                  source: inventory:dc1
         "400":
           $ref: "#/components/responses/Malformed"
         "401":
@@ -1226,6 +1236,37 @@ components:
           $ref: "#/components/schemas/AkName"
         group:
           $ref: "#/components/schemas/GroupName"
+    NodeState:
+      type: object
+      description: >-
+        What `GET /v1/nodes/<ak-name>` answers with: the node, with how
+        its key enrolled.
+      required: [schema, ak_name, group, enrollment]
+      properties:
+        schema:
+          const: shirudo.tree.node/1
+        ak_name:
+          $ref: "#/components/schemas/AkName"
+        group:
+          description: Null for a key that is in no group.
+          oneOf:
+            - $ref: "#/components/schemas/GroupName"
+            - type: "null"
+        enrollment:
+          description: >-
+            How the key enrolled into the tenant, as shirudo.enrollments
+            has it, or null for a key that did not.
+          oneOf:
+            - type: object
+              required: [node_id, source]
+              properties:
+                node_id:
+                  type: string
+                  maxLength: 256
+                source:
+                  type: string
+                  maxLength: 256
+            - type: "null"
     NodeEntry:
       type: object
       description: A node without `schema`, as a list holds it.

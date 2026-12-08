@@ -17,7 +17,10 @@ use tokio::sync::Mutex;
 
 use super::jwt::Caller;
 use super::names;
-use super::proto::{Group, Node, OPERATOR_TOKENS_MAX, Query, Source, TenantToken, Tree};
+use super::proto::{
+    ENROLLMENT_LABEL_MAX, Enrollment, Group, Node, NodeState, OPERATOR_TOKENS_MAX, Query, Source,
+    TenantToken, Tree,
+};
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
@@ -88,8 +91,9 @@ pub const PUT_GROUP: &str = "INSERT INTO shirudo.deploy_groups \
      greatest(now64(3), (SELECT max(put_at) FROM shirudo.deploy_groups \
      WHERE tenant = {tenant:String} AND name = {name:String}) + toIntervalMillisecond(1))";
 
-/// The tenant a key enrolled into, if it did.
-pub const ENROLLED_IN: &str = "SELECT tenant FROM shirudo.enrollments FINAL \
+/// The tenant a key enrolled into, if it did, with the node's name and
+/// what vouched for the key.
+pub const ENROLLED_IN: &str = "SELECT tenant, node_id, source FROM shirudo.enrollments FINAL \
      WHERE ak_name = {name:String} FORMAT JSONEachRow";
 
 /// A key's binding in whichever tenant holds it: the table has one row
@@ -314,16 +318,36 @@ impl TryFrom<NodeRow> for Bound {
 #[derive(Deserialize)]
 struct EnrolledRow {
     tenant: String,
+    node_id: String,
+    source: String,
 }
 
-impl TryFrom<EnrolledRow> for String {
+/// A key's enrollment with the tenant it enrolled into.
+struct Enrolled {
+    tenant: String,
+    enrollment: Enrollment,
+}
+
+/// What an enrollment's node_id and source may hold: text a reply can
+/// carry, as the enrollment service and jobs/enroll-put write it.
+fn is_label(s: &str) -> bool {
+    s.len() <= ENROLLMENT_LABEL_MAX && !s.chars().any(char::is_control)
+}
+
+impl TryFrom<EnrolledRow> for Enrolled {
     type Error = ChError;
 
-    fn try_from(row: EnrolledRow) -> Result<String, ChError> {
-        if !names::is_name(&row.tenant) {
+    fn try_from(row: EnrolledRow) -> Result<Enrolled, ChError> {
+        if !names::is_name(&row.tenant) || !is_label(&row.node_id) || !is_label(&row.source) {
             return Err(not_ours("enrollments"));
         }
-        Ok(row.tenant)
+        Ok(Enrolled {
+            tenant: row.tenant,
+            enrollment: Enrollment {
+                node_id: row.node_id,
+                source: row.source,
+            },
+        })
     }
 }
 
@@ -672,12 +696,36 @@ impl Store {
         })
     }
 
-    /// The tenant a key enrolled into, if it did.
-    async fn enrolled_in(&self, ak_name: &str) -> Result<Option<String>, ChError> {
+    /// A key's enrollment, in whichever tenant it enrolled into.
+    async fn enrolled_in(&self, ak_name: &str) -> Result<Option<Enrolled>, ChError> {
         let rows = self
-            .select::<EnrolledRow, String>("enrollments", ENROLLED_IN, &[("name", ak_name)])
+            .select::<EnrolledRow, Enrolled>("enrollments", ENROLLED_IN, &[("name", ak_name)])
             .await?;
         at_most_one("enrollments", rows)
+    }
+
+    /// What the tenant has of a key: its enrollment into the tenant and
+    /// the group it is in, either of which can be missing. Nothing
+    /// when the tenant has neither.
+    pub async fn node_state(
+        &self,
+        tenant: &str,
+        ak_name: &str,
+    ) -> Result<Option<NodeState>, ChError> {
+        let group = self.node(tenant, ak_name).await?.map(|node| node.group);
+        let enrollment = self
+            .enrolled_in(ak_name)
+            .await?
+            .filter(|enrolled| enrolled.tenant == tenant)
+            .map(|enrolled| enrolled.enrollment);
+        if group.is_none() && enrollment.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(NodeState {
+            ak_name: ak_name.into(),
+            group,
+            enrollment,
+        }))
     }
 
     /// Binds a node to a group the tenant has. Only a key that enrolled
@@ -688,7 +736,8 @@ impl Store {
         if self.group(&caller.tenant, &node.group).await?.is_none() {
             return Err(Failure::Missing);
         }
-        if self.enrolled_in(&node.ak_name).await?.as_deref() != Some(caller.tenant.as_str()) {
+        let enrolled = self.enrolled_in(&node.ak_name).await?;
+        if enrolled.map(|enrolled| enrolled.tenant).as_deref() != Some(caller.tenant.as_str()) {
             return Err(Failure::NotEnrolled);
         }
         if self.node(&caller.tenant, &node.ak_name).await?.as_ref() == Some(node) {
