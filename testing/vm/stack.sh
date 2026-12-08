@@ -22,6 +22,12 @@ TREE_SERVICE=127.0.0.1:14448
 UPATCH_SERVICE=127.0.0.1:14449
 SBOM_SERVICE=127.0.0.1:14450
 ISSUER=shirudo-dev
+# With STACK_DEX=1 the services take the tokens of a Dex of the stack
+# instead, and make the tenant of whoever logs in.
+DEX=127.0.0.1:15556
+DEX_ISSUER=https://$DEX/dex
+DEX_CLIENT=shirudo
+DEX_USER=dev@example.com
 PRIVATE=$(dirname "$TLS_DIR")
 ISSUER_KEY=$PRIVATE/issuer.pem
 # The tenant token of the stack's VMs and the config image that carries
@@ -113,17 +119,108 @@ service_stop()
 	done
 }
 
-# What a service takes for a token: one the stack's issuer signed for it.
+# Whether the stack's services take Dex's tokens.
+with_dex()
+{
+	[ -e "$SERVICES/dex.yaml" ]
+}
+
+# What a service takes for a token: one the stack's issuer signed for
+# it, or with Dex one Dex signed for its client, whose tenant is the
+# one shirudo.tenant_members gives the account.
 tokens_policy()
 {
-	printf '"tokens": {"issuer": "%s", "audience": "%s", "keys_file": "%s"}' \
-		"$ISSUER" "$1" "$SERVICES/keys.json"
+	if with_dex; then
+		printf '"tokens": {"issuer": "%s", "audience": "%s", "keys_url": "%s/keys", "keys_ca_file": "%s", "operator_claim": "email", "tenant_from": "members"}' \
+			"$DEX_ISSUER" "$DEX_CLIENT" "$DEX_ISSUER" "$W/ca.pem"
+	else
+		printf '"tokens": {"issuer": "%s", "audience": "%s", "keys_file": "%s"}' \
+			"$ISSUER" "$1" "$SERVICES/keys.json"
+	fi
+}
+
+# The policy of the service $1 from standard input. A service reads its
+# policy once, so one whose policy changed stops here and starts again
+# below.
+policy_put()
+{
+	cat >"$SERVICES/$1.json.tmp"
+	if cmp -s "$SERVICES/$1.json.tmp" "$SERVICES/$1.json"; then
+		rm -f "$SERVICES/$1.json.tmp"
+		return 0
+	fi
+	service_stop "$1"
+	mv "$SERVICES/$1.json.tmp" "$SERVICES/$1.json"
+}
+
+# Dex on $DEX with the stack's certificate, for STACK_DEX=1: it signs
+# ES256, takes the device flow from the public client $DEX_CLIENT and
+# knows one account, $DEX_USER with the password "password", in place
+# of a connector to GitHub. It keeps its keys in memory, so one that
+# starts again signs with new keys. A service refuses the first token
+# under a key it has not fetched, so the services stop here and start
+# again below. Without STACK_DEX=1 a Dex of an earlier run goes.
+stack_dex()
+{
+	if [ "${STACK_DEX:-0}" != 1 ]; then
+		docker rm -fv "$STACK_NAME-dex" >/dev/null 2>&1 || :
+		rm -f "$SERVICES/dex.yaml"
+		return 0
+	fi
+	# The hash is Dex's own example, of "password".
+	cat >"$SERVICES/dex.yaml.tmp" <<-EOF
+	issuer: $DEX_ISSUER
+	storage:
+	  type: memory
+	web:
+	  https: 0.0.0.0:5556
+	  tlsCert: /certs/server.pem
+	  tlsKey: /certs/server.key
+	signer:
+	  type: local
+	  config:
+	    algorithm: ES256
+	    keysRotationPeriod: 6h
+	expiry:
+	  idTokens: 1h
+	oauth2:
+	  skipApprovalScreen: true
+	staticClients:
+	  - id: $DEX_CLIENT
+	    name: shirudo
+	    public: true
+	    redirectURIs:
+	      - /dex/device/callback
+	enablePasswordDB: true
+	staticPasswords:
+	  - email: $DEX_USER
+	    hash: "\$2a\$10\$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+	    username: dev
+	    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+	EOF
+	if ! cmp -s "$SERVICES/dex.yaml.tmp" "$SERVICES/dex.yaml"; then
+		docker rm -fv "$STACK_NAME-dex" >/dev/null 2>&1 || :
+	fi
+	mv "$SERVICES/dex.yaml.tmp" "$SERVICES/dex.yaml"
+	if [ "$(docker container inspect -f '{{.State.Running}}' "$STACK_NAME-dex" 2>/dev/null)" != true ]; then
+		for service in tree-server upatch-server sbom-server; do
+			service_stop "$service"
+		done
+	fi
+	stack_run "$STACK_NAME-dex" -p "$DEX:5556" -v "$TLS_DIR:/certs:ro" \
+		-v "$SERVICES/dex.yaml:/etc/dex/stack.yaml:ro" \
+		"$DEX_IMAGE" dex serve /etc/dex/stack.yaml
+	stack_wait_https --tlsv1.3 --curves X25519MLKEM768 "$DEX_ISSUER/keys" ||
+		{ docker logs --tail 5 "$STACK_NAME-dex" >&2
+		  echo 'Dex did not start' >&2; return 1; }
 }
 
 # The tree, upatch and SBOM service of tools/backend/enroll-server, for
 # the one tenant acme, which the test VMs enroll into. The upatch
 # service signs with the operator key of the bundle make vm builds, and
-# the SBOM service keeps its SBOMs where make vm-sbom does.
+# the SBOM service keeps its SBOMs where make vm-sbom does. With
+# STACK_DEX=1 there is no acme: the tree service makes a tenant for an
+# account at its first login, and the upatch service that tenant's key.
 services()
 {
 	shirudo=${SHIRUDO:-$REPO/shirudo}
@@ -141,20 +238,29 @@ services()
 	mkdir -p "$SERVICES" "$W/sbom"
 	[ -s "$ISSUER_KEY" ] || "$shirudo" backend issuer init --key "$ISSUER_KEY" >/dev/null
 	"$shirudo" backend issuer jwks --key "$ISSUER_KEY" >"$SERVICES/keys.json"
-	cat >"$SERVICES/tree-server.json" <<-EOF
-	{"assignment_ttl_s": 10, $(tokens_policy shirudo-tree)}
+	stack_dex
+	if with_dex; then
+		install -d -m 0700 "$PRIVATE/upatch-keys"
+		tree_provision=', "provision": {"enabled": true}'
+		upatch_tenants="\"provision\": {\"keys_root\": \"$PRIVATE/upatch-keys\", \"namespace_root\": \"tenants\"}"
+	else
+		tree_provision=
+		upatch_tenants="\"tenants\": {\"acme\": {\"namespace\": \"acme\", \"keys_dir\": \"${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys\"}}"
+	fi
+	policy_put tree-server <<-EOF
+	{"assignment_ttl_s": 10, $(tokens_policy shirudo-tree)$tree_provision}
 	EOF
-	cat >"$SERVICES/upatch-server.json" <<-EOF
+	policy_put upatch-server <<-EOF
 	{$(tokens_policy shirudo-upatch), "registry": "$REGISTRY",
-	 "tenants": {"acme": {"namespace": "acme",
-	                      "keys_dir": "${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys"}}}
+	 $upatch_tenants}
 	EOF
-	cat >"$SERVICES/sbom-server.json" <<-EOF
+	policy_put sbom-server <<-EOF
 	{$(tokens_policy shirudo-sbom), "store": "file://$W/sbom",
 	 "jobs_dir": "$REPO/tools/backend/jobs"}
 	EOF
 	if [ "$(id -u)" = 0 ]; then
 		chown -R "$owner" "$SERVICES" "$W/sbom" "$ISSUER_KEY"
+		! with_dex || chown "$owner" "$PRIVATE/upatch-keys"
 	fi
 	service_start tree-server "$TREE_SERVICE" --listen="$TREE_NODES" \
 		--admin-listen="$TREE_SERVICE"
@@ -169,6 +275,11 @@ services()
 	enroll_service
 	printf 'Services: tree https://%s, upatch https://%s, SBOM https://%s\n' \
 		"$TREE_SERVICE" "$UPATCH_SERVICE" "$SBOM_SERVICE"
+	if with_dex; then
+		printf 'Log in as %s, password "password": shirudo backend login --client-id %s --issuer %s --scope "openid email profile federated:id offline_access" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE" --issuer-ca "$BPM_OCI_CA_FILE"\n' \
+			"$DEX_USER" "$DEX_CLIENT" "$DEX_ISSUER"
+		return 0
+	fi
 	printf 'Log in: shirudo backend login --key "$ISSUER_KEY" --issuer %s --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"\n' \
 		"$ISSUER"
 }
@@ -257,6 +368,8 @@ stack_config()
 	builder=${SHIRUDO_BUILD:-$REPO/tools/shirudo-build/shirudo-build}
 	service_runs tree-server ||
 		{ echo 'no tree service: the VM follows the fixed tree of its bundle (make services)' >&2; return 0; }
+	! with_dex ||
+		{ echo 'the services take the tokens of Dex, which the stack cannot log in to: the VM follows the fixed tree of its bundle' >&2; return 0; }
 	[ -d "$source" ] && [ -s "$keys/signing_key.pem" ] && [ -x "$builder" ] &&
 		command -v veritysetup >/dev/null 2>&1 &&
 		command -v mkfs.ext4 >/dev/null 2>&1 ||
@@ -324,10 +437,11 @@ down)
 	for service in enroll-server tree-server upatch-server sbom-server; do
 		service_stop "$service"
 	done
+	docker rm -fv "$STACK_NAME-dex" >/dev/null 2>&1 || :
 	stack_down
 	# The keys go first, so that nothing below leaves them behind.
 	rm -rf -- "$TLS_DIR" "$ISSUER_KEY" "$TENANT_TOKEN" \
-		"$PRIVATE/session.json" "$PRIVATE/config"
+		"$PRIVATE/session.json" "$PRIVATE/config" "$PRIVATE/upatch-keys"
 	rmdir -- "$(dirname "$TLS_DIR")" 2>/dev/null || :
 	# What the containers wrote may be theirs, not ours to remove: only
 	# then does a container remove it, before the stack's directory goes.
