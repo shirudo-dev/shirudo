@@ -138,6 +138,11 @@ given twice.
    * - ``tokens.leeway_s``
      - How far the issuer's clock and the service's may differ, 0 to
        300 seconds. Default 60.
+   * - ``tokens.operator_claim``
+     - The claim that holds the operator's name, which the service
+       records with every change. Default ``sub``. Name another, such
+       as ``email``, for an identity provider that puts an identifier
+       of its own in ``sub`` (:doc:`login-provider`).
 
 Issue tokens
 ------------
