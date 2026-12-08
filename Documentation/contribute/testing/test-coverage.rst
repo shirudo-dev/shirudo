@@ -1599,7 +1599,12 @@ tenant, its membership and its row once, two at once making one, the
 cap on the tenants the service makes, a tenant made for another
 account, no tenant without the policy's leave or without an account at
 a connector in the token, and ClickHouse failing before the account's
-row is written. Its unit tests cover the token check claim by claim, the
+row is written; and a caller's tenant taken from its account's
+memberships: the only one, the one the ``Shirudo-Tenant`` header names
+among several, none for an account that has not logged in, another
+account's tenant refused, the memberships read once for many calls, a
+token with a tenant claim refused, and the header against the token's
+tenant where the claim decides. Its unit tests cover the token check claim by claim, the
 key file, the keys fetched from a URL, at start, for a token under a
 new key, kept after a failed fetch and at most one fetch for many such
 tokens, the policy and message parsers and the name rules, and its

@@ -135,6 +135,21 @@ pub struct Tokens {
     /// another, `email` for one.
     #[serde(default = "default_operator_claim")]
     pub operator_claim: String,
+    /// Where a caller's tenant comes from.
+    #[serde(default)]
+    pub tenant_from: TenantFrom,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TenantFrom {
+    /// The token's `tenant` claim: the issuer decides.
+    #[default]
+    Claim,
+    /// The rows of shirudo.tenant_members for the token's `sub`, for
+    /// an identity provider whose tokens name an account and nothing
+    /// else.
+    Members,
 }
 
 fn default_refresh() -> u64 {
@@ -313,6 +328,18 @@ mod tests {
             ))
             .contains("goes with keys_url")
         );
+        assert_eq!(policy.tokens.tenant_from, TenantFrom::Claim);
+        let from = |how: &str| {
+            least.replace(
+                r#""keys_file""#,
+                &format!(r#""tenant_from": {how}, "keys_file""#),
+            )
+        };
+        let members = Policy::parse(from(r#""members""#).as_bytes()).unwrap();
+        assert_eq!(members.tokens.tenant_from, TenantFrom::Members);
+        assert!(Policy::parse(from(r#""claim""#).as_bytes()).is_ok());
+        assert!(refused(&from(r#""groups""#)).contains("groups"));
+        assert!(Policy::parse(from("true").as_bytes()).is_err());
         assert_eq!(
             policy.provision,
             Provision {

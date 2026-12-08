@@ -44,13 +44,12 @@ use super::store::{
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::operator::{
-    self, OperatorCall, Verb, after_name, authenticate, listing, malformed_call, not_found,
-    unavailable,
+    self, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
-use crate::tree::jwt::{self, Caller, KeyRing, Keys, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use crate::tree::names::is_tree_id;
 use crate::tree::proto::Tree;
 
@@ -97,11 +96,13 @@ pub struct Operation {
     query: Option<String>,
     /// The token of the Authorization header, or why there is none.
     token: Result<String, Refusal>,
+    /// The tenant the Shirudo-Tenant header names.
+    tenant: Chosen,
 }
 
 pub struct Service {
     policy: Policy,
-    verifier: Verifier,
+    gate: Gate,
     store: Store,
     /// The tree service's records of where each tree is.
     trees: tree::store::Store,
@@ -211,7 +212,7 @@ impl Service {
     /// The keys the service checks tokens with, for whoever keeps
     /// them at what the issuer publishes.
     pub fn key_ring(&self) -> KeyRing {
-        self.verifier.key_ring()
+        self.gate.verifier().key_ring()
     }
 
     pub fn new(
@@ -222,7 +223,7 @@ impl Service {
         clock: Clock,
     ) -> Service {
         Service {
-            verifier: Verifier::new(&policy.tokens, keys),
+            gate: Gate::new(&policy.tokens, keys, &clickhouse),
             store: Store::new(clickhouse.clone(), policy.limits.list_upatches),
             trees: tree::store::Store::new(clickhouse, policy.limits.list_publications),
             policy,
@@ -1084,7 +1085,11 @@ impl Service {
     /// An operator's call: the token first, then the tenant, then the
     /// names, then the stores.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
-        let caller = match authenticate(&self.verifier, (self.clock)(), peer, &op.token) {
+        let caller = match self
+            .gate
+            .authenticate((self.clock)(), peer, &op.token, &op.tenant)
+            .await
+        {
             Ok(caller) => caller,
             Err(reply) => return reply,
         };
@@ -1281,6 +1286,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         upatch: upatch.to_string(),
         query: head.uri.query().map(str::to_string),
         token: jwt::bearer(&head.headers).map(str::to_string),
+        tenant: jwt::chosen_tenant(&head.headers),
     };
     Route::Call(operation, cap)
 }
@@ -1303,7 +1309,7 @@ impl Routes for OperatorApi {
     async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {
         match call {
             OperatorCall::Session(call) => {
-                operator::session(&self.0.verifier, (self.0.clock)(), peer, &call)
+                operator::session(&self.0.gate, (self.0.clock)(), peer, &call).await
             }
             OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
         }

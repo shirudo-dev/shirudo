@@ -32,10 +32,10 @@ use crate::clickhouse::{ChError, ClickHouse, Page};
 use crate::clock::Clock;
 use crate::hex;
 use crate::operator::{
-    self, OperatorCall, authenticate, malformed, malformed_call, not_found, unavailable,
+    self, Gate, OperatorCall, malformed, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::tree::jwt::{self, Caller, KeyRing, Keys, Refusal, Verifier};
+use crate::tree::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 
 /// What a call does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,11 +86,13 @@ pub struct Operation {
     query: Option<String>,
     /// The token of the Authorization header, or why there is none.
     token: Result<String, Refusal>,
+    /// The tenant the Shirudo-Tenant header names.
+    tenant: Chosen,
 }
 
 pub struct Service {
     policy: Policy,
-    verifier: Verifier,
+    gate: Gate,
     store: Store,
     jobs: Jobs,
     clock: Clock,
@@ -173,7 +175,7 @@ impl Service {
     /// The keys the service checks tokens with, for whoever keeps
     /// them at what the issuer publishes.
     pub fn key_ring(&self) -> KeyRing {
-        self.verifier.key_ring()
+        self.gate.verifier().key_ring()
     }
 
     pub fn new(
@@ -184,7 +186,7 @@ impl Service {
         clock: Clock,
     ) -> Service {
         Service {
-            verifier: Verifier::new(&policy.tokens, keys),
+            gate: Gate::new(&policy.tokens, keys, &clickhouse),
             store: Store::new(
                 clickhouse,
                 policy.limits.list_images,
@@ -370,7 +372,11 @@ impl Service {
     /// A call: the token first, then the image and the query string,
     /// then the store.
     pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
-        let caller = match authenticate(&self.verifier, (self.clock)(), peer, &op.token) {
+        let caller = match self
+            .gate
+            .authenticate((self.clock)(), peer, &op.token, &op.tenant)
+            .await
+        {
             Ok(caller) => caller,
             Err(reply) => return reply,
         };
@@ -451,6 +457,7 @@ fn operation(head: &Parts) -> Route<Operation> {
         image_version: part(1),
         query: head.uri.query().map(str::to_string),
         token: jwt::bearer(&head.headers).map(str::to_string),
+        tenant: jwt::chosen_tenant(&head.headers),
     };
     Route::Call(operation, 0)
 }
@@ -479,7 +486,7 @@ impl Routes for OperatorApi {
     async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {
         match call {
             OperatorCall::Session(call) => {
-                operator::session(&self.0.verifier, (self.0.clock)(), peer, &call)
+                operator::session(&self.0.gate, (self.0.clock)(), peer, &call).await
             }
             OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
         }

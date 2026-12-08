@@ -35,6 +35,7 @@ fn verifier() -> Verifier {
         max_lifetime_s: 3600,
         leeway_s: 60,
         operator_claim: "sub".into(),
+        tenant_from: Default::default(),
     };
     Verifier::new(&tokens, keys)
 }

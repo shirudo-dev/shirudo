@@ -337,6 +337,32 @@ pub fn bearer(headers: &HeaderMap) -> Result<&str, Refusal> {
     Ok(token)
 }
 
+/// The header in which a call names the tenant it acts in, where the
+/// policy takes a caller's tenants from shirudo.tenant_members.
+pub const TENANT_HEADER: &str = "shirudo-tenant";
+
+/// The tenant a call names in its Shirudo-Tenant header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    None,
+    Tenant(String),
+    /// Given twice, or no tenant's name.
+    Malformed,
+}
+
+pub fn chosen_tenant(headers: &HeaderMap) -> Chosen {
+    let mut values = headers.get_all(TENANT_HEADER).iter();
+    let Some(value) = values.next() else {
+        return Chosen::None;
+    };
+    match value.to_str() {
+        Ok(name) if values.next().is_none() && names::is_name(name) => {
+            Chosen::Tenant(name.to_string())
+        }
+        _ => Chosen::Malformed,
+    }
+}
+
 struct Ring {
     keys: RwLock<Arc<Keys>>,
     wanted: Notify,
@@ -576,6 +602,7 @@ mod tests {
             max_lifetime_s: 3600,
             leeway_s: 60,
             operator_claim: "sub".into(),
+            tenant_from: Default::default(),
         }
     }
 

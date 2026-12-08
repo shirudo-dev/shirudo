@@ -204,7 +204,8 @@ Least privilege
 
 - ClickHouse, for the service: ``SELECT``, ``INSERT`` and ``ALTER
   DELETE`` on ``shirudo.sbom_images``, and ``SELECT`` on
-  ``shirudo.sbom_vulns``. For ``sbom-put``: ``SELECT`` on
+  ``shirudo.sbom_vulns``, and with ``tokens.tenant_from`` ``members``,
+  ``SELECT`` on ``shirudo.tenant_members``. For ``sbom-put``: ``SELECT`` on
   ``shirudo.tenant_tokens``. :src:`tools/backend/sql/60-access.sql`
   creates no user for a service: create this one as you create those of
   the tree service and the upatch service.

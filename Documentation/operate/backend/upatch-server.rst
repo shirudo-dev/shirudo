@@ -299,6 +299,8 @@ Least privilege
 - ClickHouse: ``SELECT`` and ``INSERT`` on ``shirudo.shield_catalog``,
   ``shirudo.upatch_changes`` and ``shirudo.trees``, ``SELECT`` on
   ``shirudo.deploy_groups`` and ``INSERT`` on ``shirudo.tree_changes``.
+  With ``tokens.tenant_from`` ``members``, ``SELECT`` on
+  ``shirudo.tenant_members`` as well.
 - Registry: pull on the tenants' namespaces, and push on
   ``<namespace>/trees/`` of each tenant alone.
 - Files: the service's user reads each tenant's keys directory, and

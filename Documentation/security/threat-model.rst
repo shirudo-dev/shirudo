@@ -2338,7 +2338,12 @@ R28 A tree service is trusted with the choice of a tree
    tenant made this way is named after the account at the provider's
    connector, never by the caller, so no account gets the tenant of
    another or one an operator named in a policy, as long as no policy
-   names a tenant in that form. An operator who logs in
+   names a tenant in that form. Where a policy takes a caller's tenant
+   from ``shirudo.tenant_members``, whoever writes that table decides
+   who acts in which tenant, as whoever holds the issuer's key does
+   with a claim; the ``Shirudo-Tenant`` header of a call chooses among
+   the tenants the table gives the token's account and adds none, and
+   a membership that ends is honored for up to 30 seconds more. An operator who logs in
    with an identity provider has no such key, and the session file
    holds the provider's refresh token instead, which gets tokens for
    that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's
