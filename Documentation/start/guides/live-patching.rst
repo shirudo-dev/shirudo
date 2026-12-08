@@ -206,8 +206,8 @@ Block the kernel flaw
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 1 (operations: 1, fixes: 1)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 1 (operations: 1, fixes: 1)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
@@ -218,7 +218,10 @@ Block the kernel flaw
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
-   :doc:`/operate/backend/tree-ingest` reads the tree as a target does.
+   :doc:`/operate/backend/tree-ingest` reads the tree as a target does
+   and loads it for the tenant ``acme``, the one the target enrolled
+   into: the backend holds a node only against a tree of its own tenant,
+   and without ``--tenant`` checks 4 to 7 read ``publication unknown``.
    Checks 4 to 6 then hold the target's keepalive against it: the target
    is at operation 1 of 1 and runs the one upatch that operation leaves
    loaded. Check 3 fails here because the target's tamper counters rose
@@ -299,8 +302,8 @@ Take the shields back
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 4 (operations: 4, fixes: 2)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 4 (operations: 4, fixes: 2)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour

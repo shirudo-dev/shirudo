@@ -139,8 +139,8 @@ Publish and deliver kernel-obs
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 1 (operations: 1, fixes: 0)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 1 (operations: 1, fixes: 0)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
@@ -151,6 +151,8 @@ Publish and deliver kernel-obs
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
+   ``--tenant acme`` loads the tree for the tenant the target enrolled
+   into: the backend holds a node only against a tree of its own tenant.
    Checks 4 to 6 say that the target is at the head of the tree and runs
    the one upatch it leaves loaded. Check 3 fails here because the
    target's tamper counters rose after its first record;
