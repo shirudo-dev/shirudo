@@ -63,9 +63,14 @@ fn public_fields(r: &mut Reader<'_>, out: &mut TpmPublic) -> Result<(), c_int> {
             if r.u16()? != ALG_NULL {
                 return Err(-EINVAL);
             }
-            let n = ecc_point_len(out.curve).ok_or(-EPROTONOSUPPORT)?;
-            r.sized_into(&mut out.x[..n])?;
-            r.sized_into(&mut out.y[..n])?;
+            // The one curve, at a constant size: with the size taken
+            // from the curve, the public-area proof has to copy a point
+            // of any length.
+            if out.curve != ECC_NIST_P384 {
+                return Err(-EPROTONOSUPPORT);
+            }
+            r.sized_into(&mut out.x)?;
+            r.sized_into(&mut out.y)?;
         }
         ALG_RSA => {
             out.rsa_bits = r.u16()?;
