@@ -194,6 +194,17 @@ impl Service {
                 );
                 Reply::plain(409, "at another place")
             }
+            Failure::TooMany => {
+                info!(
+                    tenant,
+                    operator, action, subject, "refused: too many tokens"
+                );
+                Reply::plain(409, "too many tokens")
+            }
+            Failure::InPolicy => {
+                info!(tenant, operator, action, subject, "refused: in the policy");
+                Reply::plain(409, "in the policy")
+            }
             Failure::Unavailable(e) => {
                 warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
                 unavailable()

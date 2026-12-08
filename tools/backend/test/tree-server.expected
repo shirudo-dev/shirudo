@@ -22,6 +22,56 @@ unassigned
 its assignment for a token of no tenant: status 0
 unassigned
 the assignment of an unknown key: status 0
+minted 64 43
+a token for an operator: status 0
+minted 64 43
+a second one: status 0
+minted 64 43
+one for another tenant: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the assignment for the new token: status 0
+unassigned
+and for the token of another tenant: status 0
+<first> operator alice
+the token read back: status 0
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the token of the policy read back: status 0
+<first> operator alice
+<second> operator alice
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the tokens of acme: status 0
+the tokens after the last digest there is: status 0
+missing
+read by another tenant: status 0
+missing
+retired by another tenant: status 0
+in the policy
+a token of the policy retired: status 0
+missing
+a digest nobody has retired: status 0
+retired
+the token retired: status 0
+missing
+retired again: status 0
+missing
+read once retired: status 0
+unassigned
+the assignment for the retired token: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the assignment for the token of the policy: status 0
+<second> operator alice
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the tokens of acme now: status 0
+minted 16, too many 1
+17 tokens for one tenant: status 0
+retired
+one of them retired: status 0
+minted 64 43
+and one more made: status 0
+too many
+and no other: status 0
+tree-server-store: shirudo.tenant_tokens holds a row the service did not write
+a token row the service did not write: status 1
 put
 a tree of the same name in another tenant: status 0
 missing
@@ -129,11 +179,42 @@ aaaa	acme	prod	1	alice
 bbbb	umbrella	prod	0	bob
 assignments
 bbbb	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-old
+tokens
+acme	operator	0	alice	1
+acme	operator	1	alice	1
+acme	policy	0		1
+byhand	operator	0		1
+capped	operator	0	carol	16
+capped	operator	1	carol	1
+umbrella	operator	0	bob	1
+umbrella	policy	0		1
 changes
 acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"v1"}	1
 acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"stable"}	1
 acme	alice	group.put	prod	{"tree_id":"fleet-base"}	1
 acme	alice	node.put	aaaa	{"group":"prod"}	1
+acme	alice	tenant-token.put	digest	{"source":"operator"}	1
+acme	alice	tenant-token.put	digest	{"source":"operator"}	1
+umbrella	bob	tenant-token.put	digest	{"source":"operator"}	1
+acme	alice	tenant-token.delete	digest		1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.delete	digest		1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
 umbrella	bob	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/umbrella/fleet-base","reference":"stable"}	1
 umbrella	bob	group.put	prod	{"tree_id":"fleet-base"}	1
 umbrella	bob	node.put	bbbb	{"group":"prod"}	1
