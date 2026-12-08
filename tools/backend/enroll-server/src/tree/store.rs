@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the tree service keeps in ClickHouse: it reads and inserts
-//! into shirudo.trees, shirudo.deploy_groups, shirudo.node_groups and
-//! shirudo.tenant_tokens, inserts into shirudo.tree_changes and reads
-//! shirudo.enrollments. It needs no other grant.
+//! into shirudo.trees, shirudo.deploy_groups, shirudo.node_groups,
+//! shirudo.tenant_tokens and shirudo.expected_builds, inserts into
+//! shirudo.tree_changes and reads shirudo.enrollments. It needs no
+//! other grant.
 //!
 //! A row is replaced by a newer one of its name and never updated. A
 //! delete puts the row again with `removed` set. Every statement is
@@ -18,8 +19,8 @@ use tokio::sync::Mutex;
 use super::jwt::Caller;
 use super::names;
 use super::proto::{
-    ENROLLMENT_LABEL_MAX, Enrollment, Group, Node, NodeState, OPERATOR_TOKENS_MAX, Query, Source,
-    TenantToken, Tree,
+    self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, Node, NodeState, OPERATOR_TOKENS_MAX,
+    Query, Source, TenantToken, Tree,
 };
 use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
@@ -79,6 +80,20 @@ pub const GET_GROUP: &str = "SELECT name, tree_id FROM shirudo.deploy_groups FIN
 pub const LIST_GROUPS: &str = "SELECT name, tree_id FROM shirudo.deploy_groups FINAL \
      WHERE tenant = {tenant:String} AND removed = 0 AND name > {after:String} \
      ORDER BY name LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+pub const GET_BUILD: &str = "SELECT version_id, note FROM shirudo.expected_builds FINAL \
+     WHERE tenant = {tenant:String} AND version_id = {name:String} AND removed = 0 \
+     FORMAT JSONEachRow";
+
+pub const LIST_BUILDS: &str = "SELECT version_id, note FROM shirudo.expected_builds FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 AND version_id > {after:String} \
+     ORDER BY version_id LIMIT {limit:UInt32} FORMAT JSONEachRow";
+
+pub const PUT_BUILD: &str = "INSERT INTO shirudo.expected_builds \
+     (tenant, version_id, note, removed, put_by, put_at) \
+     SELECT {tenant:String}, {name:String}, {note:String}, {removed:UInt8}, {by:String}, \
+     greatest(now64(3), (SELECT max(put_at) FROM shirudo.expected_builds \
+     WHERE tenant = {tenant:String} AND version_id = {name:String}) + toIntervalMillisecond(1))";
 
 /// A node of the tenant that is in the group, if any.
 pub const GROUP_USED: &str = "SELECT ak_name FROM shirudo.node_groups FINAL \
@@ -181,6 +196,12 @@ struct GroupRow {
 }
 
 #[derive(Deserialize)]
+struct BuildRow {
+    version_id: String,
+    note: String,
+}
+
+#[derive(Deserialize)]
 struct NodeRow {
     ak_name: String,
     tenant: String,
@@ -217,6 +238,11 @@ struct TreeValue<'a> {
 #[derive(Serialize)]
 struct GroupValue<'a> {
     tree_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct BuildValue<'a> {
+    note: &'a str,
 }
 
 #[derive(Serialize)]
@@ -271,6 +297,20 @@ impl TryFrom<TreeRow> for Tree {
             tree_id: row.tree_id,
             endpoint: row.endpoint,
             reference: row.reference,
+        })
+    }
+}
+
+impl TryFrom<BuildRow> for Build {
+    type Error = ChError;
+
+    fn try_from(row: BuildRow) -> Result<Build, ChError> {
+        if !proto::is_version_id(&row.version_id) || !proto::is_build_note(&row.note) {
+            return Err(not_ours("expected_builds"));
+        }
+        Ok(Build {
+            version_id: row.version_id,
+            note: row.note,
         })
     }
 }
@@ -476,6 +516,25 @@ impl Store {
             .map(|_| ())
     }
 
+    async fn write_build(
+        &self,
+        caller: &Caller,
+        build: &Build,
+        removed: bool,
+    ) -> Result<(), ChError> {
+        let params = [
+            ("tenant", caller.tenant.as_str()),
+            ("name", &build.version_id),
+            ("note", &build.note),
+            ("removed", if removed { "1" } else { "0" }),
+            ("by", &caller.operator),
+        ];
+        self.clickhouse
+            .post(PUT_BUILD, &params, Vec::new())
+            .await
+            .map(|_| ())
+    }
+
     async fn write_node(&self, caller: &Caller, node: &Node, removed: bool) -> Result<(), ChError> {
         let params = [
             ("name", node.ak_name.as_str()),
@@ -662,6 +721,55 @@ impl Store {
             .await?;
         self.write_group(caller, &group, true).await?;
         Ok(group)
+    }
+
+    pub async fn build(&self, tenant: &str, version_id: &str) -> Result<Option<Build>, ChError> {
+        let params = [("tenant", tenant), ("name", version_id)];
+        let rows = self
+            .select::<BuildRow, Build>("expected_builds", GET_BUILD, &params)
+            .await?;
+        at_most_one("expected_builds", rows)
+    }
+
+    pub async fn builds(
+        &self,
+        tenant: &str,
+        after: &str,
+        limit: Option<usize>,
+    ) -> Result<Page<Build>, ChError> {
+        self.list::<BuildRow, Build>("expected_builds", LIST_BUILDS, tenant, (after, limit))
+            .await
+    }
+
+    /// Allows a build to the tenant's nodes. False when the tenant
+    /// has this build with this note already.
+    pub async fn put_build(&self, caller: &Caller, build: &Build) -> Result<bool, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        if self
+            .build(&caller.tenant, &build.version_id)
+            .await?
+            .as_ref()
+            == Some(build)
+        {
+            return Ok(false);
+        }
+        let value = BuildValue { note: &build.note };
+        self.log(caller, "build.put", &build.version_id, json_of(&value)?)
+            .await?;
+        self.write_build(caller, build, false).await?;
+        Ok(true)
+    }
+
+    /// Deletes a build of the tenant and returns what it was.
+    pub async fn delete_build(&self, caller: &Caller, version_id: &str) -> Result<Build, Failure> {
+        let _one_at_a_time = self.changing.lock().await;
+        let Some(build) = self.build(&caller.tenant, version_id).await? else {
+            return Err(Failure::Missing);
+        };
+        self.log(caller, "build.delete", version_id, String::new())
+            .await?;
+        self.write_build(caller, &build, true).await?;
+        Ok(build)
     }
 
     /// A key's binding, whichever tenant holds it.

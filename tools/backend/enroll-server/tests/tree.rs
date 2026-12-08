@@ -488,6 +488,142 @@ async fn a_token_is_good_from_iat_to_exp() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_build_is_allowed_to_the_tenant_of_the_token() {
+    let h = TreeHarness::start().await;
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let body = |note: &str| json!({"schema": "shirudo.tree.build/1", "note": note}).to_string();
+    let build = |id: &str, note: &str| json!({"schema": "shirudo.tree.build/1", "version_id": id, "note": note});
+    let gone = (404, json!("not found\n"));
+    let path = format!("/v1/builds/{a}");
+
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, body("shirudo 2026.11"))
+            .await,
+        (200, build(&a, "shirudo 2026.11"))
+    );
+    // The same put again changes nothing, and a body needs no note.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, body("shirudo 2026.11"))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        h.as_tenant(
+            "acme",
+            "PUT",
+            &format!("/v1/builds/{b}"),
+            r#"{"schema":"shirudo.tree.build/1"}"#
+        )
+        .await,
+        (200, build(&b, ""))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", &path, "").await,
+        (200, build(&a, "shirudo 2026.11"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "GET", "/v1/builds", "").await,
+        (
+            200,
+            json!({"schema": "shirudo.tree.builds/1", "builds": [
+                {"version_id": a, "note": "shirudo 2026.11"},
+                {"version_id": b, "note": ""},
+            ]})
+        )
+    );
+    let (status, page) = h.as_tenant("acme", "GET", "/v1/builds?limit=1", "").await;
+    assert_eq!((status, &page["next"]), (200, &json!(a)));
+
+    // Another tenant has none of them, and its own put is its own row.
+    assert_eq!(h.as_tenant("umbrella", "GET", &path, "").await, gone);
+    assert_eq!(h.as_tenant("umbrella", "DELETE", &path, "").await, gone);
+    assert_eq!(
+        h.as_tenant("umbrella", "GET", "/v1/builds", "").await.1["builds"],
+        json!([])
+    );
+    assert_eq!(
+        h.as_tenant("umbrella", "PUT", &path, body("theirs")).await,
+        (200, build(&a, "theirs"))
+    );
+
+    // A new note replaces the old one, and a delete prints the build.
+    assert_eq!(
+        h.as_tenant("acme", "PUT", &path, body("pilot")).await,
+        (200, build(&a, "pilot"))
+    );
+    assert_eq!(
+        h.as_tenant("acme", "DELETE", &path, "").await,
+        (200, build(&a, "pilot"))
+    );
+    assert_eq!(h.as_tenant("acme", "GET", &path, "").await, gone);
+    assert_eq!(h.as_tenant("acme", "DELETE", &path, "").await, gone);
+    assert_eq!(
+        h.as_tenant("umbrella", "GET", &path, "").await,
+        (200, build(&a, "theirs"))
+    );
+
+    let malformed = (400, json!("malformed request\n"));
+    for (method, path, body) in [
+        ("PUT", format!("/v1/builds/{}", "A".repeat(64)), body("x")),
+        (
+            "GET",
+            format!("/v1/builds/{}", "a".repeat(63)),
+            String::new(),
+        ),
+        ("PUT", path.clone(), body(&"n".repeat(257))),
+        ("PUT", path.clone(), body("a\tb")),
+        (
+            "PUT",
+            path.clone(),
+            json!({"schema": "shirudo.tree.build/1", "version_id": b}).to_string(),
+        ),
+        (
+            "PUT",
+            path.clone(),
+            json!({"schema": "shirudo.tree.build/1", "tenant": "umbrella"}).to_string(),
+        ),
+    ] {
+        assert_eq!(
+            h.as_tenant("acme", method, &path, body).await,
+            malformed,
+            "{method} {path}"
+        );
+    }
+
+    let log = h.store.log();
+    let changes: Vec<(&str, &str, &str, &str)> = log
+        .iter()
+        .map(|row| {
+            (
+                row.0.as_str(),
+                row.2.as_str(),
+                row.3.as_str(),
+                row.4.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (
+                "acme",
+                "build.put",
+                a.as_str(),
+                r#"{"note":"shirudo 2026.11"}"#
+            ),
+            ("acme", "build.put", b.as_str(), r#"{"note":""}"#),
+            ("umbrella", "build.put", a.as_str(), r#"{"note":"theirs"}"#),
+            ("acme", "build.put", a.as_str(), r#"{"note":"pilot"}"#),
+            ("acme", "build.delete", a.as_str(), ""),
+        ]
+    );
+    let builds = h.store.builds.lock().unwrap();
+    let removed = &builds[&("acme".to_string(), a.clone())];
+    assert!(removed.removed && removed.by == "acme-operator");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tenant_sees_and_changes_only_its_own_rows() {
     let h = TreeHarness::start().await;
     let key = h.bind("acme", "fleet-base", "prod", 1).await;

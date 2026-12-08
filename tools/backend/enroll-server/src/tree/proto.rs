@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use super::{names, strict};
 use crate::policy::{is_tenant_token, token_sha256};
-use crate::tpm;
+use crate::{hex, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
 pub const ASSIGNMENT_SCHEMA: &str = "shirudo.tree.assignment/1";
@@ -21,6 +21,8 @@ pub const GROUP_SCHEMA: &str = "shirudo.tree.group/1";
 pub const GROUPS_SCHEMA: &str = "shirudo.tree.groups/1";
 pub const NODE_SCHEMA: &str = "shirudo.tree.node/1";
 pub const NODES_SCHEMA: &str = "shirudo.tree.nodes/1";
+pub const BUILD_SCHEMA: &str = "shirudo.tree.build/1";
+pub const BUILDS_SCHEMA: &str = "shirudo.tree.builds/1";
 pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
 pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
 
@@ -91,6 +93,27 @@ pub struct Tree {
 pub struct Group {
     pub name: String,
     pub tree_id: String,
+}
+
+/// A build of shirudo the tenant's nodes may run, by the version_id a
+/// node reports, and what the operator noted about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Build {
+    pub version_id: String,
+    pub note: String,
+}
+
+/// The longest note of a build, in bytes.
+pub const BUILD_NOTE_MAX: usize = 256;
+
+/// A note may be empty, and holds no control character.
+pub fn is_build_note(s: &str) -> bool {
+    s.is_empty() || names::is_text(s, BUILD_NOTE_MAX)
+}
+
+/// A version_id: a SHA-256 in lowercase hex.
+pub fn is_version_id(s: &str) -> bool {
+    hex::is_hex_of(s, 32)
 }
 
 /// A node, by its attestation key's name, and its deployment group.
@@ -177,6 +200,16 @@ struct RawGroup {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawBuild {
+    schema: String,
+    #[serde(default, deserialize_with = "strict::present")]
+    version_id: Option<String>,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawNode {
     schema: String,
     #[serde(default, deserialize_with = "strict::present")]
@@ -239,6 +272,26 @@ pub fn parse_group(name: &str, body: &[u8]) -> Result<Group, String> {
     Ok(Group {
         name: name.to_string(),
         tree_id: raw.tree_id,
+    })
+}
+
+/// Parses the body of `PUT /v1/builds/<version_id>`. A body without a
+/// note puts an empty one.
+pub fn parse_build(version_id: &str, body: &[u8]) -> Result<Build, String> {
+    let raw: RawBuild = body_of(body)?;
+    if raw.schema != BUILD_SCHEMA {
+        return Err("not a shirudo.tree.build/1".into());
+    }
+    if !is_version_id(version_id) {
+        return Err("the version_id is not 64 lowercase hex digits".into());
+    }
+    same_name("version_id", version_id, raw.version_id)?;
+    if !is_build_note(&raw.note) {
+        return Err("note is not text of at most 256 bytes".into());
+    }
+    Ok(Build {
+        version_id: version_id.to_string(),
+        note: raw.note,
     })
 }
 
@@ -311,6 +364,14 @@ pub struct GroupDoc<'a> {
 }
 
 #[derive(Serialize)]
+pub struct BuildDoc<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<&'static str>,
+    pub version_id: &'a str,
+    pub note: &'a str,
+}
+
+#[derive(Serialize)]
 pub struct NodeDoc<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<&'static str>,
@@ -365,6 +426,16 @@ impl Group {
             schema,
             group: &self.name,
             tree_id: &self.tree_id,
+        }
+    }
+}
+
+impl Build {
+    pub fn doc(&self, schema: Option<&'static str>) -> BuildDoc<'_> {
+        BuildDoc {
+            schema,
+            version_id: &self.version_id,
+            note: &self.note,
         }
     }
 }
@@ -430,6 +501,14 @@ pub struct TreesDoc<'a> {
 pub struct GroupsDoc<'a> {
     pub schema: &'static str,
     pub groups: Vec<GroupDoc<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub struct BuildsDoc<'a> {
+    pub schema: &'static str,
+    pub builds: Vec<BuildDoc<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<&'a str>,
 }
@@ -595,6 +674,38 @@ mod tests {
         }
         for name in ["", ".x", "a/b", &"t".repeat(128)] {
             assert!(parse_tree(name, TREE.as_bytes()).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_build_parses_and_is_checked() {
+        let id = "c".repeat(64);
+        let doc = r#"{"schema":"shirudo.tree.build/1","note":"shirudo 2026.11"}"#;
+        let build = parse_build(&id, doc.as_bytes()).unwrap();
+        assert_eq!(build.note, "shirudo 2026.11");
+        let reply = serde_json::to_string(&build.doc(Some(BUILD_SCHEMA))).unwrap();
+        assert_eq!(
+            reply,
+            format!(
+                r#"{{"schema":"shirudo.tree.build/1","version_id":"{id}","note":"shirudo 2026.11"}}"#
+            )
+        );
+        assert_eq!(parse_build(&id, reply.as_bytes()).unwrap(), build);
+        assert!(parse_build(&"d".repeat(64), reply.as_bytes()).is_err());
+        // A note is optional.
+        let bare = parse_build(&id, br#"{"schema":"shirudo.tree.build/1"}"#).unwrap();
+        assert_eq!(bare.note, "");
+        for bad in [
+            doc.replace("build/1", "group/1"),
+            doc.replace(r#""note""#, r#""tenant":"acme","note""#),
+            doc.replace("shirudo 2026.11", r"a	b"),
+            doc.replace("shirudo 2026.11", &"n".repeat(257)),
+            doc.replace(r#""shirudo 2026.11""#, "7"),
+        ] {
+            assert!(parse_build(&id, bad.as_bytes()).is_err(), "{bad}");
+        }
+        for name in ["", &"c".repeat(63), &"C".repeat(64), &"g".repeat(64)] {
+            assert!(parse_build(name, doc.as_bytes()).is_err(), "{name:?}");
         }
     }
 
