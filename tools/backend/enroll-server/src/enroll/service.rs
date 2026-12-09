@@ -42,11 +42,19 @@ use super::store::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
-use crate::command::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, report_of};
+use crate::command::{RunError, Shirudo};
 use crate::server::{Reply, Route, Routes};
 use crate::tenant::proto::external_id;
 use crate::tenant::token::token_sha256;
 use crate::{hex, tpm};
+
+/// The most an attest command prints: ATTEST_REPORT_MAX of
+/// util/attest.h is 8 KiB, and attest challenge adds two lines to its
+/// report.
+const ATTEST_STDOUT_MAX: u64 = 16 * 1024;
+
+/// The longest report a record keeps.
+const REPORT_MAX: usize = 8 * 1024;
 
 /// How long an instance stays allowed without EC2 asked again.
 const INSTANCE_TTL: Duration = Duration::from_secs(300);
@@ -929,9 +937,92 @@ impl Routes for Service {
     }
 }
 
+/// The credential in what attest challenge printed: the one line
+/// `credential: ` and 64 lowercase hex digits. None when there is no
+/// such line or more than one.
+fn credential_line(stdout: &[u8]) -> Option<Zeroizing<String>> {
+    let mut found = None;
+    for line in stdout.split(|b| *b == b'\n') {
+        let Some(value) = line.strip_prefix(b"credential: ") else {
+            continue;
+        };
+        if found.is_some() {
+            return None;
+        }
+        let value = std::str::from_utf8(value).ok()?;
+        if !hex::is_hex_of(value, 32) {
+            return None;
+        }
+        found = Some(Zeroizing::new(value.to_string()));
+    }
+    found
+}
+
+/// A command's report as a record keeps it: text, at most REPORT_MAX
+/// bytes.
+fn report_of(stdout: &[u8]) -> String {
+    let mut report = String::from_utf8_lossy(stdout).into_owned();
+    if report.len() > REPORT_MAX {
+        let mut end = REPORT_MAX;
+        while !report.is_char_boundary(end) {
+            end -= 1;
+        }
+        report.truncate(end);
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_credential_line_of_attest_challenge() {
+        let credential = "0f".repeat(32);
+        let out = format!(
+            "  OK    endorsement key: name matches its public area\nchallenge: challenge.json\ncredential: {credential}\n"
+        );
+        assert_eq!(
+            credential_line(out.as_bytes()).unwrap().as_str(),
+            credential
+        );
+        // Without the final newline too.
+        assert_eq!(
+            credential_line(out.trim_end().as_bytes()).unwrap().as_str(),
+            credential
+        );
+    }
+
+    #[test]
+    fn output_without_one_well_formed_credential() {
+        let credential = "0f".repeat(32);
+        for bad in [
+            String::new(),
+            "verdict: fail\n".to_string(),
+            format!("credential:{credential}\n"),
+            format!(" credential: {credential}\n"),
+            format!("credential: {}\n", &credential[..62]),
+            format!("credential: {credential}00\n"),
+            format!("credential: {}\n", credential.to_uppercase()),
+            format!("credential: {credential} \n"),
+            format!("credential: {credential}\r\n"),
+            format!("credential: {credential}\ncredential: {credential}\n"),
+            format!("credential: {credential}\ncredential: junk\n"),
+        ] {
+            assert!(credential_line(bad.as_bytes()).is_none(), "{bad:?}");
+        }
+        assert!(credential_line(b"credential: \xff\xfe\n").is_none());
+    }
+
+    #[test]
+    fn a_report_is_bounded_text() {
+        assert_eq!(report_of(b"verdict: fail\n"), "verdict: fail\n");
+        let long = "\u{00e9}".repeat(REPORT_MAX);
+        let report = report_of(long.as_bytes());
+        assert!(report.len() <= REPORT_MAX);
+        assert!(report.chars().all(|c| c == '\u{00e9}'));
+        assert_eq!(report_of(b"a\xffb"), "a\u{fffd}b");
+    }
 
     fn place() -> Place {
         Place {
