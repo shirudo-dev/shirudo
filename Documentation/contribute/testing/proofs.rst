@@ -158,6 +158,13 @@ the runner replays the selected modules with the Lean kernel. Exit status
 that depends on a changed export. A runner error or an unaffected proof
 failure gives status 1.
 
+The advisory ``Clight shadow`` workflow regenerates the exports from the
+source revision it checks. It builds the proof modules with Lake's
+content checks and replays them with the Lean kernel on every run. The
+result artifact records the source and proof revisions, toolchain pins,
+and separate outcomes for exports and proof targets. A proof whose export
+is unavailable is reported as blocked.
+
 Run the proofs as CI does
 -------------------------
 

@@ -61,7 +61,7 @@ def build_export(source, exporter, work, name, changed):
         return result.returncode == 0
 
 
-def refresh_exports(source, exporter, work):
+def refresh_exports(source, exporter, work, outcomes):
     run(sys.executable, CLIGHT / "extract.py", source, cwd=work)
     hashes = dict((name, digest) for digest, name in
                   (line.split() for line in (CLIGHT / "sources.sha256").read_text().splitlines()))
@@ -87,21 +87,25 @@ def refresh_exports(source, exporter, work):
             print(f"changed slice: {name}", flush=True)
         if not build_export(source, exporter, work, name, changed):
             print(f"export failed: {module}.lean", flush=True)
+            outcomes[module] = "unavailable"
             unavailable.add(module)
             continue
 
         fresh = (work / Path(name).with_suffix(".lean")).read_text()
         lines = checked.splitlines(keepends=True)
         if normalize_export(fresh) == normalize_export("".join(lines[3:])):
+            outcomes[module] = "identical" if changed else "unchanged"
             if changed:
                 print(f"identical export: {module}.lean", flush=True)
             continue
         if not changed or SOURCE_FILE.search(fresh) is None:
             print(f"unexpected export mismatch: {module}.lean", flush=True)
+            outcomes[module] = "mismatch"
             unavailable.add(module)
             continue
 
         refreshed[module] = "".join(lines[:3]) + SOURCE_FILE.sub(lambda _: location, fresh)
+        outcomes[module] = "refreshed"
         print(f"refreshed export: {module}.lean", flush=True)
     return refreshed, unavailable
 
@@ -120,7 +124,7 @@ def replay_targets(workspace, targets):
     return set()
 
 
-def replay(root, clean_export, refreshed, unavailable):
+def replay(root, clean_export, refreshed, unavailable, outcomes):
     modules = {p.stem: p.read_text() for p in sorted(CLIGHT.rglob("*.lean"))}
     modules.update({f"Shirudo.{p.stem}": p.read_text()
                     for p in sorted((MODELS / "Shirudo").glob("*.lean"))})
@@ -135,12 +139,15 @@ def replay(root, clean_export, refreshed, unavailable):
                 for parent in export_dependencies(dep)}
 
     targets = (CLIGHT / "replay.list").read_text().split()
+    if not targets or len(set(targets)) != len(targets):
+        raise ValueError("replay.list must name distinct proof targets")
     unchanged = []
     affected = []
     for name in targets:
         dependencies = export_dependencies(name)
         blocked = dependencies & unavailable
         if blocked:
+            outcomes[name] = {"status": "blocked", "exports": sorted(blocked)}
             print(f"skip {name}: {', '.join(sorted(blocked))}", flush=True)
         elif dependencies:
             affected.append(name)
@@ -169,7 +176,10 @@ roots = {json.dumps(sorted(modules))}
         write_if_changed(workspace / (name.replace(".", "/") + ".lean"), text)
     unchanged_failed = replay_targets(workspace, unchanged)
     affected_failed = replay_targets(workspace, affected)
-    checked = len(unchanged) + len(affected) - len(unchanged_failed) - len(affected_failed)
+    failed = unchanged_failed | affected_failed
+    for name in unchanged + affected:
+        outcomes[name] = {"status": "failed" if name in failed else "passed"}
+    checked = len(unchanged) + len(affected) - len(failed)
     print(f"Clight shadow: replayed {checked} of {len(targets)} modules", flush=True)
     if unchanged_failed:
         return 1
@@ -182,23 +192,29 @@ def main():
     parser.add_argument("clean_export", type=Path, help="writable pinned CLean Lake package")
     parser.add_argument("clightgen", type=Path, help="pinned unsigned-char x86-64 exporter")
     parser.add_argument("cache", type=Path, help="persistent private Lake workspace")
+    parser.add_argument("--report", type=Path, help="write export and proof outcomes as JSON")
     args = parser.parse_args()
     root = args.cache.resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    results = {"exports": {}, "targets": {}}
     os.environ.setdefault("LEAN_NUM_THREADS", "2")
     start = monotonic()
     try:
+        root.mkdir(parents=True, exist_ok=True)
         with (root / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with tempfile.TemporaryDirectory(prefix="slices.", dir=root) as work:
                 refreshed, unavailable = refresh_exports(
-                    args.source.resolve(), args.clightgen.resolve(), Path(work))
-            return replay(root, args.clean_export.resolve(), refreshed, unavailable)
+                    args.source.resolve(), args.clightgen.resolve(), Path(work), results["exports"])
+            return replay(root, args.clean_export.resolve(), refreshed, unavailable, results["targets"])
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        results["error"] = str(error)
         print(f"Clight shadow: {error}", file=sys.stderr)
         return 1
     finally:
-        print(f"Clight shadow: {monotonic() - start:.2f} seconds", flush=True)
+        results["seconds"] = round(monotonic() - start, 2)
+        print(f"Clight shadow: {results['seconds']:.2f} seconds", flush=True)
+        if args.report is not None:
+            args.report.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":
