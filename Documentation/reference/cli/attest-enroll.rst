@@ -32,8 +32,12 @@ its endorsement key and name the node, in two HTTPS exchanges
 
 #. With ``enroll.url`` unset it exits 0 and uses neither the network nor
    the TPM.
-#. It reads the attestation key's name from the TPM and what
-   ``enroll.provider`` names the target by:
+#. It reads the attestation key's name from the TPM.
+#. It reads the tenant token from the file ``tenant.token_file`` names.
+#. When ``/var/lib/shirudo/enrolled`` names this attestation key, this
+   ``enroll.url`` and this tenant token, it exits 0 without a request.
+   ``--force`` skips this step.
+#. It reads what ``enroll.provider`` names the target by:
 
    - ``aws``: the EC2 instance ID, from the DMI board asset tag
      ``/sys/devices/virtual/dmi/id/board_asset_tag``, which holds it on
@@ -41,10 +45,6 @@ its endorsement key and name the node, in two HTTPS exchanges
      instance metadata service.
    - ``tpm``: the endorsement certificate from the TPM's NV storage, and
      the endorsement key of the type the certificate describes.
-#. It reads the tenant token from the file ``tenant.token_file`` names.
-#. When ``/var/lib/shirudo/enrolled`` names this attestation key, this
-   ``enroll.url`` and this tenant token, it exits 0 without a request.
-   ``--force`` skips this step.
 #. It sends the request with the token and receives a credential
    challenge with a nonce.
 #. It collects evidence with that nonce as ``shirudo attest`` does, has
