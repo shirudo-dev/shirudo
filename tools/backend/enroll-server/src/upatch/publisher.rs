@@ -242,7 +242,7 @@ impl Publisher {
         stdout_max: u64,
     ) -> Option<Output> {
         let (tenant, tree_id) = (target.tenant, target.tree_id);
-        let dir = match self.shirudo.scratch() {
+        let dir = match self.shirudo.scratch().await {
             Ok(dir) => dir,
             Err(e) => {
                 warn!(tenant, tree_id, command = what, error = %e, "cannot make a scratch directory");

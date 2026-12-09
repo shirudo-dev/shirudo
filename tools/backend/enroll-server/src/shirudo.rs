@@ -129,15 +129,21 @@ impl Shirudo {
     }
 
     /// A scratch directory for one run, mode 0700, removed when dropped.
-    pub fn scratch(&self) -> std::io::Result<TempDir> {
+    /// Made on a blocking thread, as tempfile's calls block.
+    pub async fn scratch(&self) -> std::io::Result<TempDir> {
         use std::os::unix::fs::PermissionsExt;
 
-        // Named: left to itself, tempfile makes a directory with what
-        // the umask leaves of 0777.
-        tempfile::Builder::new()
-            .prefix(self.setup.scratch)
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()
+        let prefix = self.setup.scratch;
+        tokio::task::spawn_blocking(move || {
+            // Named: left to itself, tempfile makes a directory with what
+            // the umask leaves of 0777.
+            tempfile::Builder::new()
+                .prefix(prefix)
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 
     /// Runs the binary with `args` in `dir`. A command that prints more
@@ -325,7 +331,7 @@ mod tests {
         let slot = shirudo.try_slot().unwrap();
         // One slot: a second command would wait, so it is refused.
         assert!(shirudo.try_slot().is_none());
-        let dir = shirudo.scratch().unwrap();
+        let dir = shirudo.scratch().await.unwrap();
         let name = dir.path().file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("shirudo-test-"), "{name}");
         // Closed to every other user, whatever the umask.
@@ -372,7 +378,7 @@ mod tests {
     async fn a_run_is_bounded_in_time_and_output() {
         let shirudo = sh(2, Duration::from_millis(200));
         let slot = shirudo.try_slot().unwrap();
-        let dir = shirudo.scratch().unwrap();
+        let dir = shirudo.scratch().await.unwrap();
         let slow = shirudo.run(&slot, dir.path(), &["-c", "sleep 30"], 1024);
         assert!(matches!(slow.await, Err(RunError::Timeout)));
 
@@ -416,7 +422,7 @@ mod tests {
     async fn standard_error_is_kept_in_part_and_read_whole() {
         let shirudo = sh(1, Duration::from_secs(10));
         let slot = shirudo.try_slot().unwrap();
-        let dir = shirudo.scratch().unwrap();
+        let dir = shirudo.scratch().await.unwrap();
         // More than a pipe holds on each side: the command ends only
         // when both are read. 64 bytes of the error are kept, and a
         // line break in them is no line break in a log.

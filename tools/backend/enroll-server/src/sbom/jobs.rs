@@ -127,7 +127,7 @@ impl Jobs {
         built_at: &str,
         sbom: &[u8],
     ) -> Outcome {
-        let scratch = match self.runner.scratch() {
+        let scratch = match self.runner.scratch().await {
             Ok(scratch) => scratch,
             Err(e) => return Outcome::Failed(format!("cannot make a directory: {e}")),
         };
@@ -154,7 +154,7 @@ impl Jobs {
 
     /// Removes a tenant's image from the store with jobs/sbom-delete.
     pub async fn delete(&self, slot: &Slot, tenant: &str, key: &Key) -> Outcome {
-        let scratch = match self.runner.scratch() {
+        let scratch = match self.runner.scratch().await {
             Ok(scratch) => scratch,
             Err(e) => return Outcome::Failed(format!("cannot make a directory: {e}")),
         };
