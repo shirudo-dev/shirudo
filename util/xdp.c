@@ -147,6 +147,18 @@ static int datagram_room(int fd, __u8 **buf, size_t *cap)
 	return 0;
 }
 
+/*
+ * The kernel sizes the buffers of a dump when the dump starts, and ends
+ * it with -EMSGSIZE at an answer that outgrew them since (carried patch
+ * 0025). It sizes the next dump for that answer.
+ */
+static int dump_status(int err)
+{
+	if (err > 0)
+		return -EBADMSG;
+	return err == -EMSGSIZE ? -EAGAIN : err;
+}
+
 static int nl_exchange(int protocol, struct nl_request *req,
 		       nl_receive_fn receive, void *ctx)
 {
@@ -235,7 +247,7 @@ static int nl_exchange(int protocol, struct nl_request *req,
 					goto out;
 				if (len)
 					memcpy(&err, cursor + sizeof(*hdr), sizeof(err));
-				ret = err <= 0 ? err : -EBADMSG;
+				ret = dump_status(err);
 				goto out;
 			}
 			ret = receive(cursor + sizeof(*hdr), len, ctx);

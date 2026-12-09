@@ -323,7 +323,10 @@ signed config image.
        so a failed assertion does not contaminate later cases. That
        discovery reads a device with 496 alternative names, whose answer
        takes 66292 bytes, is covered by a case of the ``xdp`` unit suite that
-       runs as root in a network namespace of its own.
+       runs as root in a network namespace of its own. Two more cases
+       hand it a dump that ends with ``EMSGSIZE``, in place of the
+       kernel's answer: discovery starts over, and fails after five
+       such dumps.
    * - ``t3112-xdp-reconcile``
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program

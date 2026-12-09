@@ -79,9 +79,11 @@ error, at the first device whose answer does not fit an empty one, which
 235 alternative names of 127 bytes bring about. shirudo sizes its own
 buffer from each datagram, up to 1 MiB, as a device with 496 such names
 answers with 66292 bytes. A device whose answer outgrows the buffers
-while the dump runs ends the dump with ``EMSGSIZE``, which fails the
-discovery; on a kernel without carried patch 0025 it ends the dump early
-and unreported. The program a device runs, in any mode,
+while the dump runs ends the dump with ``EMSGSIZE``. shirudo then starts
+the dump over, which the kernel sizes for that device, and fails the
+discovery with ``EAGAIN`` after five dumps in a row; on a kernel without
+carried patch 0025 such a device ends the dump early and unreported. The
+program a device runs, in any mode,
 comes from the ``IFLA_XDP`` attributes of the same dump:
 ``IFLA_XDP_DRV_PROG_ID``, and ``IFLA_XDP_SKB_PROG_ID`` or
 ``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. Before attaching, shirudo reads

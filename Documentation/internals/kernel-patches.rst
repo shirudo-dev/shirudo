@@ -280,8 +280,10 @@ Why shirudo needs it
     early and unreported, so discovery missed it and every device with
     a higher ifindex: in a test with 403 devices, 393 were dumped after
     the device with ifindex 394 gained 300 names. With the patch that
-    dump ends with ``EMSGSIZE``, and discovery fails where it returned
-    a short list.
+    dump ends with ``EMSGSIZE``, and discovery starts it over where it
+    returned a short list: the kernel sizes the next dump for that
+    device. After five dumps in a row that end this way, discovery
+    fails.
 
 Without it
     No pre-flight check finds the patch missing, as it changes no type

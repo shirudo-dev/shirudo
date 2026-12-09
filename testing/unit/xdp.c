@@ -16,6 +16,31 @@
 #include "unit.h"
 #include "malloc.h"
 #include "xdp.h"
+#include "xdp_test.h"
+
+/* How many datagrams still to hand over as a dump the kernel cut short. */
+static __u32 dumps_to_cut;
+
+ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
+{
+	struct nlmsghdr done = {
+		.nlmsg_len = NLMSG_LENGTH(sizeof(int)),
+		.nlmsg_type = NLMSG_DONE,
+		.nlmsg_flags = NLM_F_MULTI,
+		.nlmsg_seq = 1,
+	};
+	ssize_t n = __real_recvmsg(fd, msg, flags);
+	int status = -EMSGSIZE;
+	__u8 *buf;
+
+	if (!dumps_to_cut || n < (ssize_t)done.nlmsg_len)
+		return n;
+	dumps_to_cut--;
+	buf = msg->msg_iov[0].iov_base;
+	memcpy(buf, &done, sizeof(done));
+	memcpy(buf + NLMSG_HDRLEN, &status, sizeof(status));
+	return (ssize_t)done.nlmsg_len;
+}
 
 static void classes_are_exclusive(void)
 {
@@ -456,6 +481,37 @@ static void a_device_with_every_alternative_name_is_read(void)
 	xfree(devices, count * sizeof(*devices));
 }
 
+static void a_dump_the_kernel_cut_short_starts_over(void)
+{
+	struct xdp_device *devices = NULL;
+	size_t count = 0;
+	int ret;
+
+	dumps_to_cut = 4;
+	ret = xdp_devices_read(&devices, &count);
+	if (ret == -EPERM || ret == -EACCES || ret == -EAFNOSUPPORT)
+		unit_skip("kernel network discovery unavailable");
+	ASSERT_EQ(ret, 0);
+	EXPECT_TRUE(count > 0);
+	EXPECT_UEQ(dumps_to_cut, 0);
+	xfree(devices, count * sizeof(*devices));
+}
+
+static void a_dump_cut_short_every_time_fails(void)
+{
+	struct xdp_device *devices = NULL;
+	size_t count = 0;
+	int ret;
+
+	dumps_to_cut = 5;
+	ret = xdp_devices_read(&devices, &count);
+	if (ret == -EPERM || ret == -EACCES || ret == -EAFNOSUPPORT)
+		unit_skip("kernel network discovery unavailable");
+	EXPECT_EQ(ret, -EAGAIN);
+	EXPECT_UEQ(count, 0);
+	EXPECT_UEQ(dumps_to_cut, 0);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(classes_are_exclusive),
 	UNIT_CASE(netdevsim_is_virtual_whatever_its_port_says),
@@ -477,6 +533,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_network_namespace_is_known),
 	UNIT_CASE(kernel_discovery_revalidates_devices),
 	UNIT_CASE(a_device_with_every_alternative_name_is_read),
+	UNIT_CASE(a_dump_the_kernel_cut_short_starts_over),
+	UNIT_CASE(a_dump_cut_short_every_time_fails),
 	{}
 };
 
