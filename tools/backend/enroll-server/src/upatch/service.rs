@@ -374,9 +374,18 @@ impl Service {
     /// service publishes that tree at. A record of that name elsewhere
     /// is a tree the tenant publishes by hand.
     async fn record(&self, call: &Call<'_>) -> Result<Option<Tree>, Failure> {
-        let endpoint = self.endpoint(call);
         let tree = self.trees.tree(&call.caller.tenant, call.name).await?;
-        Ok(tree.filter(|tree| tree.endpoint == endpoint && tree.reference == TREE_REFERENCE))
+        Ok(tree.filter(|tree| self.is_published_here(call, tree)))
+    }
+
+    /// Whether a tree record is one the service publishes for the
+    /// caller's tenant: at the tenant's place for a tree of its name,
+    /// under the service's reference. This decides which trees the
+    /// service signs for.
+    fn is_published_here(&self, call: &Call, tree: &Tree) -> bool {
+        let (registry, namespace) = (&self.policy.registry, &call.tenant.namespace);
+        tree.reference == TREE_REFERENCE
+            && tree.endpoint == names::tree_endpoint(registry, namespace, &tree.tree_id)
     }
 
     /// What the service knows of the tenant's tree of that name. Every
@@ -589,7 +598,7 @@ impl Service {
             .trees
             .tree(tenant, tree_id)
             .await?
-            .is_some_and(|tree| tree.endpoint == endpoint && tree.reference == TREE_REFERENCE);
+            .is_some_and(|tree| self.is_published_here(call, &tree));
         if !recorded {
             return Ok(false);
         }
@@ -846,10 +855,7 @@ impl Service {
         let next = page.items.last().filter(|_| page.more);
         // A record under the tenant's trees that is not at the place
         // of its own name is none the service publishes.
-        let ours = |tree: &&Tree| {
-            tree.reference == TREE_REFERENCE
-                && tree.endpoint == names::tree_endpoint(registry, namespace, &tree.tree_id)
-        };
+        let ours = |tree: &&Tree| self.is_published_here(call, tree);
         let doc = PublicationsDoc {
             schema: PUBLICATIONS_SCHEMA,
             publications: page
