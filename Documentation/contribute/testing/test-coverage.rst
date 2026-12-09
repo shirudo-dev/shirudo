@@ -1751,6 +1751,11 @@ the two places a list goes on after, each read back from what the
 service writes as ``next``. No test of the crate runs the service
 against a store in S3 or a scan.
 
+The crate's ``tests/layering.rs`` reads the library's sources and
+fails on a reference from one of its areas, the modules at the top of
+``src/``, to an area that is not below it, and on a module in no area.
+It does not see a path a macro builds or one spelled in a string.
+
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, the tenant
