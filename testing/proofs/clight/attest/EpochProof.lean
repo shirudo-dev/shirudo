@@ -106,10 +106,10 @@ structure EpochInputs (m : Mem) (b p : Block) (o po : Ptrofs) (st : St) (crc : B
   parse : Mem.loadv .Mint64 m (ptrAt b o 40) = some (.Vptr p po)
   epoch : Mem.loadv .Mint32 m (ptrAt p po 23580) = some (wide st.epoch)
   total : Mem.loadv .Mint32 m (ptrAt p po 23576) = some (wide st.inits)
-  certifyRc : Mem.loadv .Mint32 m (ptrAt b o 876) = some (.Vint crc)
+  certifyRc : Mem.loadv .Mint32 m (ptrAt b o 908) = some (.Vint crc)
   haveReset : Mem.loadv .Mbool m (ptrAt p (off po 23584) 385) = some (Val.ofBool st.haveReset)
   resetCount : Mem.loadv .Mint32 m (ptrAt p (off po 23584) 388) = some (wide st.reset)
-  certified : Mem.loadv .Mint32 m (ptrAt b (off o 672) 72) = some (wide cert)
+  certified : Mem.loadv .Mint32 m (ptrAt b (off o 688) 72) = some (wide cert)
 
 private abbrev countTemps (b p : Block) (o po : Ptrofs) (st : St) :=
   (withParsed b o (.Vptr p po) |>.set _t'6 (wide st.epoch)).set _t'7 (wide st.inits)
@@ -241,7 +241,7 @@ private theorem chooseCertify (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
   let t := before.set _t'2 (.Vint crc)
   have prep : stepRun (.Returnstate .Vundef (countCont b p o po st) m)
       (S (left secondCheck) k before m) := advance_sound (n := 3) rfl
-  have read := (fieldEval m before _v _verify _crc tint b o 876 rfl rfl).trans hm.certifyRc
+  have read := (fieldEval m before _v _verify _crc tint b o 908 rfl rfl).trans hm.certifyRc
   have didRead := set1 (left secondCheck) _t'2 _ m k _ _ rfl read
   have next : stepRun (S .Sskip k t m) (S crcCheck .Kstop t m) := advance_sound (n := 1) rfl
   let e := Expr.Ebinop .Oeq (.Etempvar _t'2 tint) (.Econst_int (Integers.Int.repr 0) tint) tint
@@ -297,7 +297,7 @@ private theorem resetArguments (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
     have s1 := set1 (left arm) _t'4 _ m ka t' _ rfl e1
     have s2 : stepRun (S .Sskip ka ta m) (S (left (right arm)) kb ta m) :=
       advance_sound (n := 2) rfl
-    have e2 := (nestedEval m ta _v _verify _certify _tpm_attest _reset_count tuint b o 672 72 rfl rfl rfl).trans hm.certified
+    have e2 := (nestedEval m ta _v _verify _certify _tpm_attest _reset_count tuint b o 688 72 rfl rfl rfl).trans hm.certified
     have s3 := set1 (left (right arm)) _t'5 _ m kb ta _ rfl e2
     have s4 : stepRun (S .Sskip kb tb m) (S (right (right arm)) resetK tb m) :=
       advance_sound (n := 1) rfl

@@ -223,6 +223,7 @@ def _report_count : Ident := identOfString "report_count"
 def _report_status : Ident := identOfString "report_status"
 def _reporter : Ident := identOfString "reporter"
 def _require_initrd : Ident := identOfString "require_initrd"
+def _require_p384_ek : Ident := identOfString "require_p384_ek"
 def _reset_count : Ident := identOfString "reset_count"
 def _restart_count : Ident := identOfString "restart_count"
 def _retain_replay : Ident := identOfString "retain_replay"
@@ -1870,7 +1871,7 @@ def composites : List CompositeDef :=
     (Member.Member_plain _safe tbool),
     (Member.Member_plain _firmware_version tulong),
     (Member.Member_plain _pcr_mask tuint),
-    (Member.Member_plain _pcr_digest (tarray tuchar 32)),
+    (Member.Member_plain _pcr_digest (tarray tuchar 48)),
     (Member.Member_plain _index_name (tarray tuchar 34)),
     (Member.Member_plain _index_name_len tulong),
     (Member.Member_plain _offset tushort),
@@ -1919,6 +1920,7 @@ def composites : List CompositeDef :=
     (Member.Member_plain _have_ek_name tbool),
     (Member.Member_plain _ek_name (tarray tuchar 50)),
     (Member.Member_plain _ek_name_len tulong),
+    (Member.Member_plain _require_p384_ek tbool),
     (Member.Member_plain _require_initrd tbool),
     (Member.Member_plain _bind_expect_mask tuint),
     (Member.Member_plain _bind_values (tarray (tarray tuchar 32) 24)),

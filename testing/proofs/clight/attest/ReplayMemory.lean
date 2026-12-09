@@ -20,14 +20,14 @@ structure ReplayFields (m : Mem) (v p records : Block) (vo po ro : Ptrofs)
   recs : load m .Mint64 p (off po 23560) = some (.Vptr records ro)
   digest : ∀ i (hi : i < st.recs.length),
     digestAt m records (recordDigestOffset ro (BitVec.ofNat 64 i)) st.recs[i].1
-  certified : digestAt m v (off vo 914) certified
+  certified : digestAt m v (off vo 946) certified
   failedCount : failedAt m v vo failed
 
 structure ReplayMemory (m : Mem) (v p records : Block) (vo po ro : Ptrofs)
     (st : St) (certified : Digest) (failed : BitVec 32) (runtime : BitVec 64) : Prop where
   fields : ReplayFields m v p records vo po ro st certified failed
   runtimeValue : runtimeAt m v vo runtime
-  runtimeWrite : Mem.validAccess m .Mint64 v (off vo 960).unsigned .Writable = true
+  runtimeWrite : Mem.validAccess m .Mint64 v (off vo 992).unsigned .Writable = true
 
 /-- The observations of a block disjoint from a temporary. -/
 structure SameBlock (before after : Mem) (b : Block) : Prop where
@@ -97,32 +97,32 @@ private theorem unsignedOff (o : Ptrofs) (n : Nat)
 theorem replayMemory_runtimeStore {m after : Mem} {v p records : Block} {vo po ro : Ptrofs}
     {st : St} {certified : Digest} {failed : BitVec 32} {runtime updated : BitVec 64}
     (h : ReplayMemory m v p records vo po ro st certified failed runtime)
-    (hp : p ≠ v) (hr : records ≠ v) (layout : vo.unsigned + 968 ≤ 2^64)
-    (store : Mem.store .Mint64 m v (off vo 960).unsigned (.Vlong updated) = some after) :
+    (hp : p ≠ v) (hr : records ≠ v) (layout : vo.unsigned + 1000 ≤ 2^64)
+    (store : Mem.store .Mint64 m v (off vo 992).unsigned (.Vlong updated) = some after) :
     ReplayMemory after v p records vo po ro st certified failed updated := by
-  have limit : (vo.unsigned : Int) + 968 ≤ 18446744073709551616 := layout
-  have bound (n : Nat) (hn : n < 968) : (vo.unsigned : Int) + n < 2^64 :=
+  have limit : (vo.unsigned : Int) + 1000 ≤ 18446744073709551616 := layout
+  have bound (n : Nat) (hn : n < 1000) : (vo.unsigned : Int) + n < 2^64 :=
     Int.lt_of_lt_of_le (Int.add_lt_add_left (Int.ofNat_lt.mpr hn) vo.unsigned) limit
-  have runtimeOfs : (off vo 960).unsigned = (vo.unsigned : Int) + 960 :=
-    unsignedOff vo 960 (bound _ (by decide))
+  have runtimeOfs : (off vo 992).unsigned = (vo.unsigned : Int) + 992 :=
+    unsignedOff vo 992 (bound _ (by decide))
   have parseOfs : (off vo 40).unsigned = (vo.unsigned : Int) + 40 :=
     unsignedOff vo 40 (bound _ (by decide))
   have failedOfs : (off vo 24).unsigned = (vo.unsigned : Int) + 24 :=
     unsignedOff vo 24 (bound _ (by decide))
-  have regOfs : (off vo 914).unsigned = (vo.unsigned : Int) + 914 :=
-    unsignedOff vo 914 (bound _ (by decide))
+  have regOfs : (off vo 946).unsigned = (vo.unsigned : Int) + 946 :=
+    unsignedOff vo 946 (bound _ (by decide))
   have keepParse := Mem.load_store_other store .Mint64 v (off vo 40).unsigned
     (Or.inr (Or.inl (by rw [parseOfs, runtimeOfs]; change _ + 8 ≤ _; omega)))
   have keepFailed := Mem.load_store_other store .Mint32 v (off vo 24).unsigned
     (Or.inr (Or.inl (by rw [failedOfs, runtimeOfs]; change _ + 4 ≤ _; omega)))
-  have keepReg : digestAt after v (off vo 914) certified := by
+  have keepReg : digestAt after v (off vo 946) certified := by
     unfold digestAt Mem.loadbytes
     rw [Mem.rangePerm_store_eq store, Mem.store_contents store, PMap.gss]
     have keepBytes := Mem.getN_setN_outside (encodeVal .Mint64 (.Vlong updated)) 32
-      (off vo 960).unsigned (off vo 914).unsigned (PMap.get v m.contents)
+      (off vo 992).unsigned (off vo 946).unsigned (PMap.get v m.contents)
       (Or.inl (by rw [regOfs, runtimeOfs]; change _ + 32 ≤ _; omega))
-    change (if _ then some (Mem.getN 32 (off vo 914).unsigned
-      (Mem.setN (encodeVal .Mint64 (.Vlong updated)) (off vo 960).unsigned
+    change (if _ then some (Mem.getN 32 (off vo 946).unsigned
+      (Mem.setN (encodeVal .Mint64 (.Vlong updated)) (off vo 992).unsigned
         (PMap.get v m.contents))) else none) = _
     rw [keepBytes]
     exact h.fields.certified

@@ -523,7 +523,7 @@ def composites : List CompositeDef :=
     (Member.Member_plain _safe tbool),
     (Member.Member_plain _firmware_version tulong),
     (Member.Member_plain _pcr_mask tuint),
-    (Member.Member_plain _pcr_digest (tarray tuchar 32)),
+    (Member.Member_plain _pcr_digest (tarray tuchar 48)),
     (Member.Member_plain _index_name (tarray tuchar 34)),
     (Member.Member_plain _index_name_len tulong),
     (Member.Member_plain _offset tushort),

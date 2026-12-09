@@ -110,7 +110,7 @@ a built CLean ``export`` package from revision
 Pass the source checkout as the second argument when it differs from
 the proof checkout. The membership slices on the shadow refresh branch
 use source revision ``fe0a13f6ef0a732f17712e107b11ea08aed0a2fc``.
-The attestation slices use ``ebf1751369a2ad43d9dca1a688601f2d969a15d0``,
+The attestation slices use ``e0d0ae121fe89af24473202b627c542a3412378e``,
 which also contains the membership change. Use that revision to replay
 both sets of checked exports after the layout update.
 
