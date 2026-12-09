@@ -86,9 +86,13 @@ static void emit_endorsement(struct json_emit *e,
 	char cert[BASE64_SIZE(ENROLL_EK_CERT_MAX)];
 
 	json_obj_open_key(e, "ek");
-	json_kv_string(e, "type", id->ek_rsa ? "rsa" : "ecc");
+	json_kv_string(e, "type", id->ek_rsa ? "rsa" : ATTEST_EK_TYPE);
 	kv_hex(e, "public", id->ek_public, id->ek_public_len);
-	kv_hex(e, "name", id->ek_name, sizeof(id->ek_name));
+	if (id->ek_name_len > sizeof(id->ek_name)) {
+		e->err = -E2BIG;
+		return;
+	}
+	kv_hex(e, "name", id->ek_name, id->ek_name_len);
 	json_obj_close(e);
 	if (id->ek_cert_len > ENROLL_EK_CERT_MAX ||
 	    base64_encode(id->ek_cert, id->ek_cert_len, cert, sizeof(cert))) {
@@ -181,9 +185,10 @@ int enroll_answer_emit(const char *session, const char *evidence,
 /* What json_parse() takes of the challenge the service's reply carries. */
 struct challenge_text {
 	char	kind[32];
-	char	type[8];
+	char	type[sizeof(ATTEST_EK_TYPE)];
+	char	ek_name[2 * TPM_EK_NAME_LEN + 1];
 	char	ak_name[2 * TPM_NAME_LEN + 1];
-	char	blob[2 * TPM_ID_OBJECT_LEN + 1];
+	char	blob[2 * TPM_ID_OBJECT_SHA384_LEN + 1];
 	char	secret[2 * 256 + 1];
 };
 
@@ -202,6 +207,7 @@ static int challenge_from_text(const struct challenge_text *text,
 	json_kv_string(&e, "kind", text->kind);
 	json_obj_open_key(&e, "ek");
 	json_kv_string(&e, "type", text->type);
+	json_kv_string(&e, "name", text->ek_name);
 	json_obj_close(&e);
 	json_kv_string(&e, "ak_name", text->ak_name);
 	json_kv_string(&e, "credential_blob", text->blob);
@@ -221,6 +227,8 @@ int enroll_challenge_parse(const char *doc, size_t len,
 	struct json_field ek[] = {
 		{ "type", JSON_T_STRING, text.type, sizeof(text.type), 0,
 		  NULL, 0 },
+		{ "name", JSON_T_STRING, text.ek_name, sizeof(text.ek_name),
+		  0, NULL, 0 },
 	};
 	struct json_field challenge[] = {
 		{ "kind", JSON_T_STRING, text.kind, sizeof(text.kind), 0,
@@ -249,7 +257,8 @@ int enroll_challenge_parse(const char *doc, size_t len,
 	if (len > ENROLL_CHALLENGE_MAX ||
 	    json_parse(doc, len, top, ARRAY_SIZE(top)) ||
 	    !top[0].seen || !top[1].seen || !top[2].seen || !top[3].seen ||
-	    !challenge[0].seen || !ek[0].seen || !challenge[2].seen ||
+	    !challenge[0].seen || !ek[0].seen || !ek[1].seen ||
+	    !challenge[2].seen ||
 	    !challenge[3].seen || !challenge[4].seen ||
 	    strcmp(schema, SCHEMA_CHALLENGE) ||
 	    hex_decode(nonce, parsed.nonce, sizeof(parsed.nonce)) ||

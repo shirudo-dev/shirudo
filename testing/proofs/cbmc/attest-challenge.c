@@ -92,7 +92,7 @@ void harness(void)
 	__CPROVER_assert(!strcmp(parse.kind, "shirudo-credential"),
 			 "taken only as a credential challenge");
 	__CPROVER_assert(out.ek_rsa ? !strcmp(parse.type, "rsa") :
-				      !strcmp(parse.type, EK_TYPE),
+				      !strcmp(parse.type, ATTEST_EK_TYPE),
 			 "the endorsement key type is the one named");
 	__CPROVER_assert(out.ek_name_len == (out.ek_rsa ? TPM_NAME_LEN :
 							  TPM_EK_NAME_LEN),
