@@ -31,7 +31,6 @@ use enroll_server::options::{self, Usage, read};
 use enroll_server::server;
 use enroll_server::tree::{NodeApi, OperatorApi, Service};
 use enroll_server::tree::{POLICY_MAX, Policy};
-use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tracing::info;
 
@@ -67,19 +66,10 @@ fn parse_options(args: &[String]) -> Result<Options, Usage> {
     })
 }
 
-async fn listen(addr: SocketAddr) -> Result<TcpListener, String> {
-    TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("cannot listen on {addr}: {e}"))
-}
-
 async fn run(options: Options) -> Result<(), String> {
     let policy = Policy::parse(&read(&options.policy, POLICY_MAX)?)
         .map_err(|e| format!("policy {}: {e}", options.policy.display()))?;
-    let tls = server::tls_config(
-        &read(&options.cert, 1 << 20)?,
-        &read(&options.key, 1 << 20)?,
-    )?;
+    let tls = options::tls(&options.cert, &options.key)?;
     let (keys, key_source) = operator::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     let service = Arc::new(Service::new(policy, keys, clickhouse, system_clock()));
@@ -87,8 +77,8 @@ async fn run(options: Options) -> Result<(), String> {
         tokio::spawn(source.keep(service.key_ring()));
     }
 
-    let nodes = listen(options.listen).await?;
-    let operators = listen(options.admin_listen).await?;
+    let nodes = options::listen(options.listen).await?;
+    let operators = options::listen(options.admin_listen).await?;
     let shutdown = server::terminated()?;
     info!(listen = %options.listen, admin_listen = %options.admin_listen, "serving");
 

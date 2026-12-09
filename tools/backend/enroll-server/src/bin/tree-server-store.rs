@@ -46,9 +46,10 @@
 
 use std::process::ExitCode;
 
-use enroll_server::clickhouse::{ChError, ClickHouse, Page};
+use enroll_server::clickhouse::{ChError, Page};
 use enroll_server::operator::tenant_of;
 use enroll_server::operator::{Caller, Federated, Identity};
+use enroll_server::options;
 use enroll_server::tenant;
 use enroll_server::tenant::token_sha256;
 use enroll_server::tenant::{AwsAccount, Machine, TenantToken};
@@ -332,35 +333,16 @@ async fn run(store: &Store, tenants: &tenant::Store, args: &[String]) -> Outcome
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Ok(url) = std::env::var("CLICKHOUSE_URL") else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    let (store, tenants) = match ClickHouse::new(&url, None, None, None) {
-        Ok(clickhouse) => (
-            Store::new(clickhouse.clone(), LIST_MAX),
-            tenant::Store::new(clickhouse, LIST_MAX),
-        ),
-        Err(why) => {
-            eprintln!("tree-server-store: {why}");
-            return ExitCode::from(2);
-        }
-    };
-    match run(&store, &tenants, &args).await {
-        None => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-        Some(Ok(text)) => {
-            if !text.is_empty() {
-                println!("{text}");
-            }
-            ExitCode::SUCCESS
-        }
-        Some(Err(e)) => {
-            eprintln!("tree-server-store: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    options::run_store(
+        "tree-server-store",
+        USAGE,
+        |clickhouse| {
+            (
+                Store::new(clickhouse.clone(), LIST_MAX),
+                tenant::Store::new(clickhouse, LIST_MAX),
+            )
+        },
+        async |(store, tenants), args| run(store, tenants, args).await,
+    )
+    .await
 }

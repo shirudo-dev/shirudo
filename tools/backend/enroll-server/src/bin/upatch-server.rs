@@ -48,7 +48,6 @@ use enroll_server::options::{self, Usage, env, read};
 use enroll_server::server;
 use enroll_server::upatch::{OperatorApi, Service};
 use enroll_server::upatch::{POLICY_MAX, Policy};
-use tokio::net::TcpListener;
 use tracing::info;
 
 const USAGE: &str = "usage: upatch-server --listen=<addr>:<port> --cert=<pem> --key=<pem> \
@@ -137,10 +136,7 @@ fn check_keys(policy: &Policy) -> Result<(), String> {
 async fn run(options: Options) -> Result<(), String> {
     let policy = Policy::parse(&read(&options.policy, POLICY_MAX)?)
         .map_err(|e| format!("policy {}: {e}", options.policy.display()))?;
-    let tls = server::tls_config(
-        &read(&options.cert, 1 << 20)?,
-        &read(&options.key, 1 << 20)?,
-    )?;
+    let tls = options::tls(&options.cert, &options.key)?;
     let (keys, key_source) = operator::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     check_keys(&policy)?;
@@ -170,9 +166,7 @@ async fn run(options: Options) -> Result<(), String> {
         tokio::spawn(source.keep(service.key_ring()));
     }
 
-    let listener = TcpListener::bind(options.listen)
-        .await
-        .map_err(|e| format!("cannot listen on {}: {e}", options.listen))?;
+    let listener = options::listen(options.listen).await?;
     let shutdown = server::terminated()?;
     info!(listen = %options.listen, tenants, "serving");
     server::serve(

@@ -44,8 +44,9 @@
 
 use std::process::ExitCode;
 
-use enroll_server::clickhouse::{ChError, ClickHouse};
+use enroll_server::clickhouse::ChError;
 use enroll_server::operator::Caller;
+use enroll_server::options;
 use enroll_server::upatch;
 use enroll_server::upatch::{After, LIST_MAX, UPATCH_SCHEMA};
 use enroll_server::upatch::{Creation, Entry, Failure, Merge, Open, Published, Store};
@@ -190,32 +191,11 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Ok(url) = std::env::var("CLICKHOUSE_URL") else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    let store = match ClickHouse::new(&url, None, None, None) {
-        Ok(clickhouse) => Store::new(clickhouse, LIST_MAX),
-        Err(why) => {
-            eprintln!("upatch-server-store: {why}");
-            return ExitCode::from(2);
-        }
-    };
-    match run(&store, &args).await {
-        None => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-        Some(Ok(text)) => {
-            if !text.is_empty() {
-                println!("{text}");
-            }
-            ExitCode::SUCCESS
-        }
-        Some(Err(e)) => {
-            eprintln!("upatch-server-store: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    options::run_store(
+        "upatch-server-store",
+        USAGE,
+        |clickhouse| Store::new(clickhouse, LIST_MAX),
+        run,
+    )
+    .await
 }

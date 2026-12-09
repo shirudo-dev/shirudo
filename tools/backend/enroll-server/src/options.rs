@@ -9,10 +9,13 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use crate::clickhouse::{self, ClickHouse};
+use crate::clickhouse::{self, ChError, ClickHouse};
+use crate::server;
 
 pub enum Usage {
     Help,
@@ -88,6 +91,19 @@ pub fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
         return Err(format!("{} is larger than {max} bytes", path.display()));
     }
     Ok(bytes)
+}
+
+/// The TLS settings of a service, from the PEM files of its
+/// certificate chain and its key, each of at most 1 MiB.
+pub fn tls(cert: &Path, key: &Path) -> Result<Arc<rustls::ServerConfig>, String> {
+    server::tls_config(&read(cert, 1 << 20)?, &read(key, 1 << 20)?)
+}
+
+/// A listener on `addr`.
+pub async fn listen(addr: SocketAddr) -> Result<TcpListener, String> {
+    TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("cannot listen on {addr}: {e}"))
 }
 
 /// A variable that is set and not empty.
@@ -166,6 +182,47 @@ where
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("{name}: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What the `main` of a test program for a store does: it makes its
+/// store with `make` from the ClickHouse of CLICKHOUSE_URL and runs the
+/// command line with `run`, which gives None for one that is not one.
+/// It prints what `run` gives and exits 0, or exits 1 when ClickHouse
+/// fails and 2 for wrong usage.
+pub async fn run_store<S>(
+    name: &str,
+    usage: &str,
+    make: impl FnOnce(ClickHouse) -> S,
+    run: impl AsyncFnOnce(&S, &[String]) -> Option<Result<String, ChError>>,
+) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(url) = std::env::var("CLICKHOUSE_URL") else {
+        eprintln!("{usage}");
+        return ExitCode::from(2);
+    };
+    let store = match ClickHouse::new(&url, None, None, None) {
+        Ok(clickhouse) => make(clickhouse),
+        Err(why) => {
+            eprintln!("{name}: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&store, &args).await {
+        None => {
+            eprintln!("{usage}");
+            ExitCode::from(2)
+        }
+        Some(Ok(text)) => {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some(Err(e)) => {
+            eprintln!("{name}: {e}");
             ExitCode::FAILURE
         }
     }

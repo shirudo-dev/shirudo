@@ -61,10 +61,7 @@ fn parse_options(args: &[String]) -> Result<Options, Usage> {
 async fn run(options: Options) -> Result<(), String> {
     let policy = Policy::parse(&read(&options.policy, POLICY_MAX)?)
         .map_err(|e| format!("policy {}: {e}", options.policy.display()))?;
-    let tls = server::tls_config(
-        &read(&options.cert, 1 << 20)?,
-        &read(&options.key, 1 << 20)?,
-    )?;
+    let tls = options::tls(&options.cert, &options.key)?;
     if let Some(tpm) = &policy.tpm {
         // Found now, not at the first enrollment.
         read(Path::new(&tpm.ek_ca), 16 << 20)?;
@@ -103,9 +100,7 @@ async fn run(options: Options) -> Result<(), String> {
         system_clock(),
     ));
 
-    let listener = tokio::net::TcpListener::bind(options.listen)
-        .await
-        .map_err(|e| format!("cannot listen on {}: {e}", options.listen))?;
+    let listener = options::listen(options.listen).await?;
     let shutdown = server::terminated()?;
     info!(listen = %options.listen, "serving");
     server::serve(
