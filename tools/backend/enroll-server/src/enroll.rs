@@ -555,7 +555,7 @@ impl Service {
     /// Makes the credential challenge for a granted key and seals the
     /// session.
     async fn challenge(&self, ak_name: &str, grant: Grant) -> Reply {
-        let Some(slot) = self.shirudo.try_slot() else {
+        let Some(mut slot) = self.shirudo.try_slot() else {
             return Reply::busy();
         };
         let dir = match self.shirudo.scratch() {
@@ -602,9 +602,7 @@ impl Service {
             },
         }
         args.extend(["--output", "challenge.json"]);
-        let run = self
-            .shirudo
-            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let run = slot.run(dir.path(), &args, ATTEST_STDOUT_MAX);
         let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("challenge", e),
@@ -730,7 +728,7 @@ impl Service {
             return Reply::refused(Reason::Verify, ak_name, node_id);
         }
 
-        let Some(slot) = self.shirudo.try_slot() else {
+        let Some(mut slot) = self.shirudo.try_slot() else {
             return Reply::busy();
         };
         let dir = match self.shirudo.scratch() {
@@ -765,9 +763,7 @@ impl Service {
             .map(|e| e.verify_args())
             .unwrap_or_default();
         args.extend(pins.iter().map(String::as_str));
-        let run = self
-            .shirudo
-            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let run = slot.run(dir.path(), &args, ATTEST_STDOUT_MAX);
         let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("verify", e),

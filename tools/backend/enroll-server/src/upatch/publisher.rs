@@ -235,7 +235,7 @@ impl Publisher {
 
     async fn run(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         what: &'static str,
         args: &[String],
@@ -249,7 +249,7 @@ impl Publisher {
                 return None;
             }
         };
-        match self.shirudo.run(slot, dir.path(), args, stdout_max).await {
+        match slot.run(dir.path(), args, stdout_max).await {
             Ok(output) => {
                 if output.status != Some(0) {
                     // What the command said is the only account of why.
@@ -277,7 +277,7 @@ impl Publisher {
 
     async fn publish(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         what: &'static str,
         args: &[String],
@@ -310,7 +310,7 @@ impl Publisher {
     /// tree is signed with, and refuses one that key did not sign.
     pub async fn create(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         accepts: &[String],
         sources: &[(String, String)],
@@ -333,7 +333,7 @@ impl Publisher {
     /// last generation. bpm tree merge reads the sources from the
     /// tree's own signed publication and writes nothing unless the
     /// reference holds `parent`.
-    pub async fn merge(&self, slot: &Slot, target: &Target<'_>, parent: &str) -> Merged {
+    pub async fn merge(&self, slot: &mut Slot<'_>, target: &Target<'_>, parent: &str) -> Merged {
         let args = [
             "bpm".to_string(),
             "tree".into(),
@@ -364,7 +364,12 @@ impl Publisher {
 
     /// Publishes the next generation with one operation. bpm tree
     /// append writes nothing unless the reference holds `parent`.
-    pub async fn append(&self, slot: &Slot, target: &Target<'_>, op: &Operation<'_>) -> Ran {
+    pub async fn append(
+        &self,
+        slot: &mut Slot<'_>,
+        target: &Target<'_>,
+        op: &Operation<'_>,
+    ) -> Ran {
         let mut args = vec![
             "bpm".to_string(),
             "tree".into(),
@@ -386,7 +391,7 @@ impl Publisher {
     /// What the tree's reference holds. None when the registry holds no
     /// publication there, holds one the tenant's key did not sign, or
     /// cannot be asked: the command tells those apart in words only.
-    pub async fn show(&self, slot: &Slot, target: &Target<'_>) -> Option<Shown> {
+    pub async fn show(&self, slot: &mut Slot<'_>, target: &Target<'_>) -> Option<Shown> {
         let cert = Path::new(target.keys_dir).join("cert.der");
         let args = [
             "bpm".to_string(),

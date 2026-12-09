@@ -17,14 +17,13 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use zeroize::Zeroizing;
 
 /// The most an attest command prints: ATTEST_REPORT_MAX of
@@ -54,12 +53,18 @@ pub struct Setup {
 
 pub struct Shirudo {
     setup: Setup,
-    slots: Arc<Semaphore>,
+    slots: Semaphore,
     runs: AtomicU64,
 }
 
-/// The right to run one command.
-pub struct Slot(#[allow(dead_code)] OwnedSemaphorePermit);
+/// The right to run one command at a time, on the runner that gave it.
+/// A run borrows the slot mutably, so that two commands cannot share
+/// one, and runs on the slot's own runner, so that a slot cannot run
+/// under another runner's limits.
+pub struct Slot<'a> {
+    shirudo: &'a Shirudo,
+    _permit: SemaphorePermit<'a>,
+}
 
 #[derive(Debug)]
 pub enum RunError {
@@ -111,7 +116,7 @@ fn said(stderr: &[u8]) -> String {
 impl Shirudo {
     pub fn new(setup: Setup) -> Shirudo {
         Shirudo {
-            slots: Arc::new(Semaphore::new(setup.slots as usize)),
+            slots: Semaphore::new(setup.slots as usize),
             setup,
             runs: AtomicU64::new(0),
         }
@@ -119,8 +124,12 @@ impl Shirudo {
 
     /// A slot when one is free. The caller answers 429 when none is: a
     /// queue here would let a flood hold connections open.
-    pub fn try_slot(&self) -> Option<Slot> {
-        self.slots.clone().try_acquire_owned().ok().map(Slot)
+    pub fn try_slot(&self) -> Option<Slot<'_>> {
+        let permit = self.slots.try_acquire().ok()?;
+        Some(Slot {
+            shirudo: self,
+            _permit: permit,
+        })
     }
 
     /// How many commands were started since the service started.
@@ -140,24 +149,9 @@ impl Shirudo {
             .tempdir()
     }
 
-    /// Runs the binary with `args` in `dir`. A command that prints more
-    /// than `stdout_max` bytes fails the run.
-    pub async fn run<S: AsRef<OsStr>>(
+    /// What a slot runs: a slot is how a caller reaches this.
+    async fn run_program<S: AsRef<OsStr>>(
         &self,
-        slot: &Slot,
-        dir: &Path,
-        args: &[S],
-        stdout_max: u64,
-    ) -> Result<Output, RunError> {
-        self.run_program(slot, &self.setup.program, dir, args, stdout_max)
-            .await
-    }
-
-    /// Runs `program` in place of the setup's, under the same slots,
-    /// time limit and environment.
-    pub async fn run_program<S: AsRef<OsStr>>(
-        &self,
-        _slot: &Slot,
         program: &Path,
         dir: &Path,
         args: &[S],
@@ -218,6 +212,35 @@ impl Shirudo {
                 stderr: said(&stderr),
             }),
         }
+    }
+}
+
+impl Slot<'_> {
+    /// Runs the binary with `args` in `dir`. A command that prints more
+    /// than `stdout_max` bytes fails the run.
+    pub async fn run<S: AsRef<OsStr>>(
+        &mut self,
+        dir: &Path,
+        args: &[S],
+        stdout_max: u64,
+    ) -> Result<Output, RunError> {
+        self.shirudo
+            .run_program(&self.shirudo.setup.program, dir, args, stdout_max)
+            .await
+    }
+
+    /// Runs `program` in place of the setup's, under the same slots,
+    /// time limit and environment.
+    pub async fn run_program<S: AsRef<OsStr>>(
+        &mut self,
+        program: &Path,
+        dir: &Path,
+        args: &[S],
+        stdout_max: u64,
+    ) -> Result<Output, RunError> {
+        self.shirudo
+            .run_program(program, dir, args, stdout_max)
+            .await
     }
 }
 
@@ -322,7 +345,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_reports_status_and_output() {
         let shirudo = sh(1, Duration::from_secs(10));
-        let slot = shirudo.try_slot().unwrap();
+        let mut slot = shirudo.try_slot().unwrap();
         // One slot: a second command would wait, so it is refused.
         assert!(shirudo.try_slot().is_none());
         let dir = shirudo.scratch().unwrap();
@@ -334,9 +357,8 @@ mod tests {
             std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
             0o700
         );
-        let out = shirudo
+        let out = slot
             .run(
-                &slot,
                 dir.path(),
                 &[
                     "-c",
@@ -371,35 +393,34 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_bounded_in_time_and_output() {
         let shirudo = sh(2, Duration::from_millis(200));
-        let slot = shirudo.try_slot().unwrap();
+        let mut slot = shirudo.try_slot().unwrap();
         let dir = shirudo.scratch().unwrap();
-        let slow = shirudo.run(&slot, dir.path(), &["-c", "sleep 30"], 1024);
+        let slow = slot.run(dir.path(), &["-c", "sleep 30"], 1024);
         assert!(matches!(slow.await, Err(RunError::Timeout)));
 
         let shirudo = sh(2, Duration::from_secs(10));
-        let slot = shirudo.try_slot().unwrap();
+        let mut slot = shirudo.try_slot().unwrap();
         // The cap is the run's: what one command may print is too much
         // of another.
         let print = ["-c", "head -c 100000 /dev/zero"];
-        let loud = shirudo.run(&slot, dir.path(), &print, 99_999);
+        let loud = slot.run(dir.path(), &print, 99_999);
         assert!(matches!(loud.await, Err(RunError::Io(_))));
-        let fits = shirudo.run(&slot, dir.path(), &print, 100_000).await;
+        let fits = slot.run(dir.path(), &print, 100_000).await;
         assert_eq!(fits.unwrap().stdout.len(), 100_000);
 
         let missing = Shirudo::new(Setup {
             program: "/nonexistent/shirudo".into(),
             ..sh(1, Duration::from_secs(1)).setup
         });
-        let slot = missing.try_slot().unwrap();
+        let mut slot = missing.try_slot().unwrap();
         assert!(matches!(
-            missing.run(&slot, dir.path(), &["x"], 1024).await,
+            slot.run(dir.path(), &["x"], 1024).await,
             Err(RunError::Io(_))
         ));
         // Another program runs under the slot and the limits of the
         // setup, whose own program is not started.
-        let other = missing
+        let other = slot
             .run_program(
-                &slot,
                 Path::new("/bin/sh"),
                 dir.path(),
                 &["-c", "echo \"$SHIRUDO_BUILD\"; exit 5"],
@@ -415,15 +436,15 @@ mod tests {
     #[tokio::test]
     async fn standard_error_is_kept_in_part_and_read_whole() {
         let shirudo = sh(1, Duration::from_secs(10));
-        let slot = shirudo.try_slot().unwrap();
+        let mut slot = shirudo.try_slot().unwrap();
         let dir = shirudo.scratch().unwrap();
         // More than a pipe holds on each side: the command ends only
         // when both are read. 64 bytes of the error are kept, and a
         // line break in them is no line break in a log.
         let script = "printf 'bpm tree append: refused\\nNo such file\\t\\033[1m' >&2; \
                       head -c 200000 /dev/zero | tr '\\0' e >&2; head -c 200000 /dev/zero";
-        let out = shirudo
-            .run(&slot, dir.path(), &["-c", script], 200_000)
+        let out = slot
+            .run(dir.path(), &["-c", script], 200_000)
             .await
             .unwrap();
         assert_eq!((out.status, out.stdout.len()), (Some(0), 200_000));
@@ -439,9 +460,9 @@ mod tests {
             stderr_max: 0,
             ..sh(1, Duration::from_secs(10)).setup
         });
-        let slot = quiet.try_slot().unwrap();
+        let mut slot = quiet.try_slot().unwrap();
         let script = "echo out; echo err >&2 || echo closed";
-        let out = quiet.run(&slot, dir.path(), &["-c", script], 1024).await;
+        let out = slot.run(dir.path(), &["-c", script], 1024).await;
         let out = out.unwrap();
         assert_eq!(
             (out.stdout.as_slice(), out.stderr.as_str()),

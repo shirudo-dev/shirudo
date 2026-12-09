@@ -173,7 +173,7 @@ struct Call<'a> {
 /// one, the right to run a command, and what the commands are told.
 struct Change<'a> {
     _only: tokio::sync::MutexGuard<'a, ()>,
-    slot: Slot,
+    slot: Slot<'a>,
     endpoint: String,
 }
 
@@ -423,11 +423,11 @@ impl Service {
         })
     }
 
-    fn target<'a>(&'a self, call: &'a Call, change: &'a Change) -> publisher::Target<'a> {
+    fn target<'a>(&'a self, call: &'a Call, endpoint: &'a str) -> publisher::Target<'a> {
         publisher::Target {
             tenant: &call.caller.tenant,
             tree_id: call.name,
-            endpoint: &change.endpoint,
+            endpoint,
             keys_dir: &call.tenant.keys_dir,
         }
     }
@@ -437,10 +437,10 @@ impl Service {
     async fn create(
         &self,
         call: &Call<'_>,
-        change: &Change<'_>,
+        change: &mut Change<'_>,
         asked: Asked,
     ) -> Result<Result<TreeState, Reply>, Failure> {
-        let target = self.target(call, change);
+        let target = self.target(call, &change.endpoint);
         let (registry, namespace) = (&self.policy.registry, &call.tenant.namespace);
         // Each source at the tenant's own place for a tree of that
         // name: no name reaches another tenant's tree.
@@ -466,7 +466,7 @@ impl Service {
             .await?;
         let ran = self
             .publisher
-            .create(&change.slot, &target, &creation.accepts, &sources)
+            .create(&mut change.slot, &target, &creation.accepts, &sources)
             .await;
         let first = |manifest_digest: String| Published {
             manifest_digest,
@@ -478,7 +478,7 @@ impl Service {
             // bpm tree create writes nothing where a publication is:
             // the one there may be the one asked for, from a create
             // whose end the service did not see.
-            Ran::Unsure => match self.publisher.show(&change.slot, &target).await {
+            Ran::Unsure => match self.publisher.show(&mut change.slot, &target).await {
                 None => return Ok(Err(unavailable())),
                 Some(shown) => {
                     let ours = shown.tree_id == call.name
@@ -519,7 +519,7 @@ impl Service {
             Ok(asked) => asked,
             Err(why) => return Ok(malformed_call(call.caller, call.action, call.name, &why)),
         };
-        let change = match self.change(call) {
+        let mut change = match self.change(call) {
             Ok(change) => change,
             Err(reply) => return Ok(reply),
         };
@@ -558,7 +558,7 @@ impl Service {
                         return Ok(not_found());
                     }
                 }
-                match self.create(call, &change, asked).await? {
+                match self.create(call, &mut change, asked).await? {
                     Ok(state) => state,
                     Err(reply) => return Ok(reply),
                 }
@@ -573,8 +573,8 @@ impl Service {
         if merged {
             // What its sources hold by now, and again on every put: a
             // merge that failed is run again by putting the tree again.
-            if self.merge(call, &change, call.name).await? {
-                self.propagate(call, &change, call.name).await;
+            if self.merge(call, &mut change, call.name).await? {
+                self.propagate(call, &mut change, call.name).await;
             }
             state = self.state(call).await?;
         }
@@ -677,7 +677,7 @@ impl Service {
     async fn merge(
         &self,
         call: &Call<'_>,
-        change: &Change<'_>,
+        change: &mut Change<'_>,
         tree_id: &str,
     ) -> Result<bool, Failure> {
         if !self.publishes(call, tree_id).await? {
@@ -701,7 +701,7 @@ impl Service {
         match state.open.take() {
             // A merge whose end the service did not see.
             Some(Open::Merge(open)) => {
-                let outcome = match self.publisher.show(&change.slot, &target).await {
+                let outcome = match self.publisher.show(&mut change.slot, &target).await {
                     Some(shown) => judge_merge(&shown, tree_id, &open, &head, None),
                     None => Settled::Unknown,
                 };
@@ -727,7 +727,7 @@ impl Service {
             .await?;
         let ran = self
             .publisher
-            .merge(&change.slot, &target, &merge.parent)
+            .merge(&mut change.slot, &target, &merge.parent)
             .await;
         let outcome = match &ran {
             Merged::Nothing => Settled::Done(head.clone()),
@@ -736,7 +736,7 @@ impl Service {
                     Merged::Published(digest) => Some(digest.as_str()),
                     _ => None,
                 };
-                match self.publisher.show(&change.slot, &target).await {
+                match self.publisher.show(&mut change.slot, &target).await {
                     Some(shown) => judge_merge(&shown, tree_id, &merge, &head, printed),
                     None => Settled::Unknown,
                 }
@@ -757,7 +757,7 @@ impl Service {
     /// change to `source`, which the registry holds: its rows say so,
     /// and the next change to a source, or a put of the merged tree,
     /// runs it again.
-    async fn propagate(&self, call: &Call<'_>, change: &Change<'_>, source: &str) {
+    async fn propagate(&self, call: &Call<'_>, change: &mut Change<'_>, source: &str) {
         let tenant = &call.caller.tenant;
         let mut queue = std::collections::VecDeque::from([source.to_string()]);
         let mut runs = 0;
@@ -872,7 +872,7 @@ impl Service {
     async fn settled(
         &self,
         call: &Call<'_>,
-        change: &Change<'_>,
+        change: &mut Change<'_>,
         add: bool,
         upatch: &str,
         mut entry: Entry,
@@ -937,7 +937,7 @@ impl Service {
     async fn extendable(
         &self,
         call: &Call<'_>,
-        change: &Change<'_>,
+        change: &mut Change<'_>,
     ) -> Result<Result<(TreeState, Published), Reply>, Failure> {
         if self.record(call).await?.is_none() {
             return Ok(Err(not_found()));
@@ -951,8 +951,8 @@ impl Service {
             let why = "a merged tree takes its upatches from the trees it merges";
             return Ok(Err(self.conflict(call, why)));
         }
-        let target = self.target(call, change);
-        let Some(shown) = self.publisher.show(&change.slot, &target).await else {
+        let target = self.target(call, &change.endpoint);
+        let Some(shown) = self.publisher.show(&mut change.slot, &target).await else {
             return Ok(Err(unavailable()));
         };
         let open = match state.open.take() {
@@ -985,7 +985,7 @@ impl Service {
     async fn extend(
         &self,
         call: &Call<'_>,
-        change: &Change<'_>,
+        change: &mut Change<'_>,
         add: bool,
         entry: Entry,
         head: &Published,
@@ -994,7 +994,7 @@ impl Service {
         self.store
             .log_entry(call.caller, action, call.name, call.upatch, &entry)
             .await?;
-        let target = self.target(call, change);
+        let target = self.target(call, &change.endpoint);
         let op = publisher::Operation {
             add,
             upatch: call.upatch,
@@ -1002,7 +1002,7 @@ impl Service {
             package_digest: &entry.package_digest,
             parent: &entry.parent,
         };
-        let outcome = match self.publisher.append(&change.slot, &target, &op).await {
+        let outcome = match self.publisher.append(&mut change.slot, &target, &op).await {
             Ran::Published(manifest_digest) => {
                 match (head.generation.checked_add(1), head.head_seq.checked_add(1)) {
                     (Some(generation), Some(head_seq)) => Settled::Done(Published {
@@ -1013,7 +1013,7 @@ impl Service {
                     _ => Settled::Moved,
                 }
             }
-            Ran::Unsure => match self.publisher.show(&change.slot, &target).await {
+            Ran::Unsure => match self.publisher.show(&mut change.slot, &target).await {
                 Some(shown) => judge(&shown, call.name, add, call.upatch, &entry, head),
                 None => Settled::Unknown,
             },
@@ -1028,11 +1028,11 @@ impl Service {
             Ok(version) => version,
             Err(why) => return Ok(malformed_call(call.caller, call.action, call.name, &why)),
         };
-        let change = match self.change(call) {
+        let mut change = match self.change(call) {
             Ok(change) => change,
             Err(reply) => return Ok(reply),
         };
-        let (state, head) = match self.extendable(call, &change).await? {
+        let (state, head) = match self.extendable(call, &mut change).await? {
             Ok(found) => found,
             Err(reply) => return Ok(reply),
         };
@@ -1073,7 +1073,7 @@ impl Service {
             parent: head.manifest_digest.clone(),
             published: None,
         };
-        self.extend(call, &change, true, entry, &head).await
+        self.extend(call, &mut change, true, entry, &head).await
     }
 
     /// DELETE /v1/publications/<tree-id>/upatches/<id>. The operation is
@@ -1081,11 +1081,11 @@ impl Service {
     /// catalog says of the upatch by now: a node unloads with the
     /// directive of what it loaded.
     async fn entry_delete(&self, call: &Call<'_>) -> Result<Reply, Failure> {
-        let change = match self.change(call) {
+        let mut change = match self.change(call) {
             Ok(change) => change,
             Err(reply) => return Ok(reply),
         };
-        let (state, head) = match self.extendable(call, &change).await? {
+        let (state, head) = match self.extendable(call, &mut change).await? {
             Ok(found) => found,
             Err(reply) => return Ok(reply),
         };
@@ -1097,7 +1097,7 @@ impl Service {
             published: None,
             ..held
         };
-        self.extend(call, &change, false, entry, &head).await
+        self.extend(call, &mut change, false, entry, &head).await
     }
 
     /// Makes the signing key of a tenant the policy does not name, in
@@ -1116,7 +1116,7 @@ impl Service {
             warn!(tenant = name, operator, why, "cannot make the tenant's key");
             unavailable()
         };
-        let slot = self.publisher.shirudo().try_slot().ok_or_else(busy)?;
+        let mut slot = self.publisher.shirudo().try_slot().ok_or_else(busy)?;
         let _one_at_a_time = self.making.lock().await;
         if complete() {
             return Ok(());
@@ -1138,12 +1138,7 @@ impl Service {
             .shirudo()
             .scratch()
             .map_err(|e| failed(&e.to_string()))?;
-        match self
-            .publisher
-            .shirudo()
-            .run(&slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
-            .await
-        {
+        match slot.run(scratch.path(), &args, GENKEY_OUTPUT_MAX).await {
             Ok(output) if output.status == Some(0) && complete() => {
                 info!(tenant = name, operator, action = "key.make", "changed");
                 Ok(())

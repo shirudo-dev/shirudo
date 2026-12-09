@@ -241,14 +241,14 @@ impl Service {
         let Some(_changing) = self.change(tenant, key) else {
             return Ok(call.busy("a change to the image is running"));
         };
-        let Some(slot) = self.jobs.try_slot() else {
+        let Some(mut slot) = self.jobs.try_slot() else {
             return Ok(call.busy("as many jobs as may run are running"));
         };
         // A build time the caller leaves out is the time of the call,
         // within what the table's DateTime holds.
         let built_at = built_at.unwrap_or_else(|| (self.clock)().min(u64::from(u32::MAX)));
         let time = names::built_at_text(built_at);
-        match self.jobs.put(&slot, tenant, key, &time, sbom).await {
+        match self.jobs.put(&mut slot, tenant, key, &time, sbom).await {
             Outcome::Done => {}
             Outcome::Another => {
                 call.refused("the store holds another sbom for the image", "");
@@ -299,10 +299,10 @@ impl Service {
         let Some(image) = self.store.image(tenant, key).await? else {
             return Ok(not_found());
         };
-        let Some(slot) = self.jobs.try_slot() else {
+        let Some(mut slot) = self.jobs.try_slot() else {
             return Ok(call.busy("as many jobs as may run are running"));
         };
-        match self.jobs.delete(&slot, tenant, key).await {
+        match self.jobs.delete(&mut slot, tenant, key).await {
             Outcome::Done => {}
             Outcome::Refused(why) | Outcome::Failed(why) => {
                 return Ok(call.failed("sbom-delete", &why));
