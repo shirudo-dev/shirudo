@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -60,6 +61,7 @@ int netlink_exchange(int protocol, struct nl_request *req,
 		     nl_receive_fn receive, void *ctx)
 {
 	struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
+	bool dump = (req->hdr.nlmsg_flags & NLM_F_DUMP) == NLM_F_DUMP;
 	struct timeval timeout = { .tv_sec = 5 };
 	size_t cap = NETLINK_BUFFER_SIZE;
 	__u8 *buf = NULL;
@@ -148,7 +150,7 @@ int netlink_exchange(int protocol, struct nl_request *req,
 				goto out;
 			}
 			ret = receive(cursor + sizeof(*hdr), len, ctx);
-			if (ret || !(hdr->nlmsg_flags & NLM_F_MULTI))
+			if (ret || !dump)
 				goto out;
 			cursor += step;
 			n -= (ssize_t)step;

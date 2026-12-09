@@ -30,18 +30,23 @@ static int count_answer(const void *data, size_t len, void *ctx)
 	return seen->result;
 }
 
-static int exchange(struct answers *seen)
+static int exchange_flagged(__u16 flags, struct answers *seen)
 {
 	struct nl_request req = {
 		.hdr = {
 			.nlmsg_len = NLMSG_LENGTH(4),
 			.nlmsg_type = RTM_GETLINK,
-			.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP,
+			.nlmsg_flags = flags,
 		},
 		.data = "req",
 	};
 
 	return netlink_exchange(NETLINK_ROUTE, &req, count_answer, seen);
+}
+
+static int exchange(struct answers *seen)
+{
+	return exchange_flagged(NLM_F_REQUEST | NLM_F_DUMP, seen);
 }
 
 static void a_dump_hands_over_each_answer_until_done(void)
@@ -86,15 +91,29 @@ static void the_request_goes_out_as_given(void)
 	EXPECT_MEMEQ(fake_kernel.request + NLMSG_HDRLEN, "req", 4);
 }
 
-static void an_answer_that_is_not_part_of_a_dump_ends_the_exchange(void)
+static void a_request_that_is_no_dump_takes_one_answer(void)
 {
 	struct answers seen = {};
 
 	fake_message(RTM_NEWLINK, 0, "one", 3);
 	fake_message(RTM_NEWLINK, 0, "two", 3);
-	EXPECT_EQ(exchange(&seen), 0);
+	EXPECT_EQ(exchange_flagged(NLM_F_REQUEST, &seen), 0);
 	EXPECT_UEQ(seen.count, 1);
 	EXPECT_UEQ(fake_kernel.taken, 1);
+}
+
+/* The netdev family of generic netlink answers a dump this way. */
+static void a_dump_ends_at_done_whatever_its_answers_are_flagged(void)
+{
+	struct answers seen = {};
+
+	fake_message(RTM_NEWLINK, 0, "one", 3);
+	fake_message(RTM_NEWLINK, NLM_F_MULTI, "two", 3);
+	fake_message(RTM_NEWLINK, 0, "three", 5);
+	fake_done(0);
+	EXPECT_EQ(exchange(&seen), 0);
+	EXPECT_UEQ(seen.count, 3);
+	EXPECT_UEQ(fake_kernel.taken, 4);
 }
 
 static void the_receiver_ends_the_exchange(void)
@@ -241,7 +260,8 @@ static void a_datagram_gets_the_room_it_needs(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_dump_hands_over_each_answer_until_done),
 	UNIT_CASE(the_request_goes_out_as_given),
-	UNIT_CASE(an_answer_that_is_not_part_of_a_dump_ends_the_exchange),
+	UNIT_CASE(a_request_that_is_no_dump_takes_one_answer),
+	UNIT_CASE(a_dump_ends_at_done_whatever_its_answers_are_flagged),
 	UNIT_CASE(the_receiver_ends_the_exchange),
 	UNIT_CASE(an_error_answer_is_the_result),
 	UNIT_CASE(a_dump_the_kernel_cut_short_asks_to_start_over),
