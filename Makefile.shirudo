@@ -244,6 +244,7 @@ UTIL_SRCS := \
     util/loader.c \
     util/upatch.c \
     util/xdp.c \
+    util/netlink.c \
     util/measured.c \
     util/java_agent.c \
     util/keyring.c \
@@ -1199,6 +1200,9 @@ build/unit/bpm_state: testing/unit/bpm_state_test.h
 build/unit/upatch_pins: LDFLAGS += -Wl,--wrap=opendir,--wrap=readdir64
 build/unit/xdp: LDFLAGS += -Wl,--wrap=recvmsg
 build/unit/xdp: testing/unit/xdp_test.h
+build/unit/netlink: LDFLAGS += -Wl,--wrap=socket,--wrap=sendto \
+			      -Wl,--wrap=recv,--wrap=recvmsg
+build/unit/netlink: testing/unit/netlink_test.h
 build/unit/image_cache: testing/unit/image_cache_test.h
 build/unit/image_cache: LDFLAGS += -Wl,--wrap=fsetxattr -Wl,--wrap=seal_label \
 				  -Wl,--wrap=dm_verity_create,--wrap=dm_verity_verify \
@@ -1394,7 +1398,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/upatch_resolve.c util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \
-                              util/xdp.c $(FUZZ_SEAL) $(LIBBPF_A)
+                              util/xdp.c util/netlink.c $(FUZZ_SEAL) $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which
 # builtin-upatch.c calls, with LuaJIT alone; upatch info runs no Lua.
 $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS) \

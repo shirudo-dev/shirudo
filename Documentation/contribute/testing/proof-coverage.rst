@@ -2020,6 +2020,7 @@ a proof covers.
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
+       :src:`util/netlink.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
        :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
@@ -2164,8 +2165,8 @@ config image's mapping, as CBMC 5.95 keeps the parameters of the
 of 8 GB on a whole table, and no fuzz target reaches it either; the
 refusal of
 ``measured_event()`` at the set's capacity of ``MEASURED_MAX``, 4096
-entries, whose proof runs past 40 minutes; and of :src:`util/xdp.c` the loop of
-``nl_exchange()`` over a reply's messages, the requests ``attr_put()``
+entries, whose proof runs past 40 minutes; and of :src:`util/xdp.c` the
+requests ``attr_put()``
 builds and the device class and selection that ``xdp_device_class()``,
 ``veth_peer()`` and ``xdp_device_selected()`` decide.
 Of :src:`util/tpm.c` the proofs cover ``tpm_pcr_read_mask()`` and what
