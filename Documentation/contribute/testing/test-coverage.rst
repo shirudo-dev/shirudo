@@ -286,6 +286,15 @@ signed config image.
        name that is no Lua identifier, a program name of more than 63
        bytes beside a manifest, a second manifest and another language
        or API version fail the build
+   * - ``t3016-attach-devices``
+     - An attach script reads the devices of a private network
+       namespace through :src:`bpf/lib/netdev.lua` and plans links by
+       kind, by name and by alternative name; a record carries the
+       index, flags, MTU, alias, alternative names, kind and peer the
+       kernel reports, and the XDP features come from the netdev
+       family; a device with 240 alternative names hides none after
+       it, 6,000 devices are read within the budget their answers
+       grant, and a rule that fails prints its error and no plan
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -1410,8 +1419,8 @@ Coverage by area
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
-     - ``t3015``. Fuzz: ``upatch``, ``upatch-info``. Unit: ``attach``,
-       ``netlink``, ``upatch``
+     - ``t3015``, ``t3016``. Fuzz: ``upatch``, ``upatch-info``. Unit:
+       ``attach``, ``netlink``, ``upatch``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
