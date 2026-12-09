@@ -1224,11 +1224,6 @@ struct status_tpm {
 	int			match;	/* -1 unknown, 0 mismatch, 1 match */
 };
 
-/*
- * What one report reads of the host. cin points into the names, the NV
- * index and the config root, so the view lives as long as cin is used.
- * At over 80 KB it goes by pointer only.
- */
 enum enrollment_state {
 	ENROLLMENT_NOT_CONFIGURED,
 	ENROLLMENT_NOT_ENROLLED,
@@ -1247,6 +1242,11 @@ struct status_enrollment {
 	struct enroll_marker	marker;
 };
 
+/*
+ * What one report reads of the host. cin points into the names, the NV
+ * index and the config root, so the view lives as long as cin is used.
+ * At over 80 KB it goes by pointer only.
+ */
 struct status_view {
 	struct conditions_input	cin;
 	char			hostname[256];
