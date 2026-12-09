@@ -28,7 +28,6 @@ use hyper::http::request::Parts;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-use tempfile::TempDir;
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
@@ -43,7 +42,7 @@ use super::store::{Binding, Bindings, Outcome, Record};
 use crate::runtime::cache::Cache;
 use crate::runtime::clickhouse::{ChError, ClickHouse};
 use crate::runtime::clock::Clock;
-use crate::runtime::command::{RunError, Shirudo, Slot};
+use crate::runtime::command::{RunError, Scratch, Shirudo, Slot};
 use crate::runtime::server::{Reply, Route, Routes};
 use crate::runtime::{hex, tpm};
 use crate::tenant::external_id;
@@ -572,7 +571,7 @@ impl Service {
         file: &str,
         bytes: &[u8],
         what: &'static str,
-    ) -> Result<(Slot, TempDir), Reply> {
+    ) -> Result<(Slot, Scratch), Reply> {
         let Some(slot) = self.shirudo.try_slot() else {
             return Err(Reply::busy());
         };
