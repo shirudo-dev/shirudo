@@ -5213,20 +5213,10 @@ static int render_get_json(const struct upatch_get_ctx *c,
 			   const struct map_summary *maps, size_t nm,
 			   __u32 map_cap)
 {
-	struct json_emit e = {};
-	size_t cap = 64 * 1024 + 1024 * nm;
+	struct json_emit e = { .max = JSON_MAX_BYTES };
 	char age[16] = "";
-	char *buf;
 	size_t k;
 	int ret = 0;
-
-	if (cap > JSON_MAX_BYTES)
-		cap = JSON_MAX_BYTES;
-	buf = xmalloc(cap);
-	if (!buf)
-		return 1;
-	e.buf = buf;
-	e.cap = cap;
 
 	age_from_ts(c->loaded_at, age, sizeof(age));
 
@@ -5275,9 +5265,9 @@ static int render_get_json(const struct upatch_get_ctx *c,
 			strerror(-e.err));
 		ret = 1;
 	} else {
-		printf("%s\n", buf);
+		printf("%s\n", e.buf);
 	}
-	xfree(buf, cap);
+	xfree(e.buf, e.cap);
 	return ret;
 }
 
