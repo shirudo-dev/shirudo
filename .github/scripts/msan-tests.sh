@@ -14,7 +14,7 @@ set -eu
 
 seconds=${1:-30}
 prefix=${MSAN_PREFIX:-/tmp/shirudo-msan}
-lua_units='upatch_decode'
+lua_units='lua_sandbox upatch_decode'
 lua_fuzzers='decoder'
 
 # The libraries are found by the binaries' run path, not by

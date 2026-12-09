@@ -79,7 +79,7 @@ code, then take it through "Refute it".
 | Packages, indexes, tar | ADV-D, ADV-F | `util/bpm_package.c`, `util/bpm_state.c`, `builtin-bpm.c` | signature before trust; no member leaves its directory |
 | Tree publications | ADV-D | `util/bpm_tree.c`, `util/bpm_tree_state.c` | only signed operations, generations only forward (R8 is what remains) |
 | `.upatch` files | ADV-B, ADV-D | `util/upatch*.c`, `builtin-upatch.c` | every offset bounded before the kernel sees the loader |
-| Decoders, map records | ADV-F; ADV-A and ADV-B through what is recorded | `util/upatch_decode.c`, `util/serializer.c` | no `io`, `os`, `ffi` or loaders; instruction and memory budgets; every slot read bounded |
+| Decoders, map records | ADV-F; ADV-A and ADV-B through what is recorded | `util/upatch_decode.c`, `util/lua_sandbox.c`, `util/serializer.c` | no `io`, `os`, `ffi` or loaders; instruction and memory budgets; every slot read bounded |
 | Config images, settings | ADV-B | `util/config*.c`, `util/image_*.c`, `util/dm_verity.c` | exact UKI root; mapping read fully before parse |
 | Evidence | the target | `util/attest.c`, `util/eventlog.c`, `builtin-attest.c` | only the quote and NV certify are authenticated |
 | TPM replies | ADV-C (T14) | `util/tpm*.c`, `util/chain.c` | every size field bounded; no success reply taken unauthenticated |

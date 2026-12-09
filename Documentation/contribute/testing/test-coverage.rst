@@ -1431,7 +1431,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 55 of the modules in
+The unit suites in :src:`testing/unit/` cover 56 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1440,7 +1440,8 @@ The unit suites in :src:`testing/unit/` cover 55 of the modules in
 ``identity``, ``image_cache``, ``io``,
 ``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
-``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
+``kernel_prereq``, ``kernel_release``, ``keys``, ``log``,
+``lua_sandbox``, ``measured``,
 ``options``,
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tenant``,
 ``timefmt``, ``tpm``, ``tree_service``, ``upatch``, ``upatch_decode``,
@@ -1729,7 +1730,8 @@ Coverage by area
        ``serializer``.
        Unit: ``keepalive``, ``keepalive_quote``, ``sysinfo``
    * - Decoders
-     - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``
+     - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
+       Unit: ``lua_sandbox``, ``upatch_decode``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
@@ -1993,7 +1995,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 31 of the 86 modules in :src:`util/` have no unit suite of their own.
+- 31 of the 87 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------
