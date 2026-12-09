@@ -58,6 +58,30 @@ pub struct Shirudo {
     runs: AtomicU64,
 }
 
+/// A scratch directory of [`Shirudo::scratch`]. Removing it walks the
+/// directory, which blocks: dropped inside the runtime, it is removed
+/// on a blocking thread, so a request handler that drops it does not
+/// stall the other requests on its worker.
+pub struct Scratch(Option<TempDir>);
+
+impl Scratch {
+    pub fn path(&self) -> &Path {
+        self.0.as_ref().expect("only drop takes it").path()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let Some(dir) = self.0.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(move || drop(dir))),
+            Err(_) => drop(dir),
+        }
+    }
+}
+
 /// The right to run one command.
 pub struct Slot(#[allow(dead_code)] OwnedSemaphorePermit);
 
@@ -130,7 +154,7 @@ impl Shirudo {
 
     /// A scratch directory for one run, mode 0700, removed when dropped.
     /// Made on a blocking thread, as tempfile's calls block.
-    pub async fn scratch(&self) -> std::io::Result<TempDir> {
+    pub async fn scratch(&self) -> std::io::Result<Scratch> {
         use std::os::unix::fs::PermissionsExt;
 
         let prefix = self.setup.scratch;
@@ -144,6 +168,7 @@ impl Shirudo {
         })
         .await
         .map_err(std::io::Error::other)?
+        .map(|dir| Scratch(Some(dir)))
     }
 
     /// Runs the binary with `args` in `dir`. A command that prints more
@@ -371,7 +396,14 @@ mod tests {
         assert!(shirudo.try_slot().is_some());
         let path = dir.path().to_path_buf();
         drop(dir);
-        assert!(!path.exists());
+        // Removed on a blocking thread, so not at once.
+        for _ in 0..100 {
+            if !path.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{} was not removed", path.display());
     }
 
     #[tokio::test]
