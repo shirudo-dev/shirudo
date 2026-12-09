@@ -1,5 +1,10 @@
 # Use rust/src/util/, and grow it
 
+- The helpers
+- What not to call
+
+## The helpers
+
 Write common code once, in `rust/src/util/`, and call it. A hash, an
 encoding, a digest's text form, a path, a record format, a file read
 with its checks, the parse of a name or a number: code that does a job
@@ -58,3 +63,24 @@ why: operator-only code, signing and the package builder, stays out of
 the core binary, and a file a CBMC proof includes whole keeps a local
 copy when a call into another file would leave the proof a function
 without a body.
+
+## What not to call
+
+The C tree poisons the libc functions it has a better form of; the
+Rust has no such list in its build, so a review refuses these, and a
+change that adds one says why the rule does not apply:
+
+| Instead of | Use, and why |
+|---|---|
+| `str::parse()`, `u64::from_str()` on a number from outside | `parse_u64()` and its kin, which take a bound and refuse a blank, a base prefix and the `+` that `parse()` takes |
+| `unwrap()`, `expect()` or `[i]` on bytes from outside | `get()`, `split_at_checked()`, `?`: a panic aborts the command; `expect()` only for an invariant the code made |
+| `as` on a length, count or offset | `try_from()`, whose error refuses the input; `as` only where the value fits by construction |
+| `println!`, `eprintln!`, `dbg!` for a message | `log::err()` and its kin (`rust/src/log.rs`), which go to syslog and escape what they log; what a command prints is its interface, as the `user-experience` skill lays it out |
+| `std::process::Command` in target code | nothing: the target runs no subprocess (AGENTS.md); only `shirudo_build/` runs `clang` and the image scripts |
+| `File::open()` or `std::fs` on a file that steers trust | `seal::open_read()`, `open_sealed()`, `io::open_beneath()`, which check what the path leads through |
+| `str::from_utf8_unchecked()` on bytes from outside | `str::from_utf8()` and its error, or the lossy JSON writers |
+| `let _ = strscpy(..)` | the `-E2BIG` it returns, which refuses the input; ignored, it cuts the text silently |
+| `mem::zeroed()` of a Rust type, or a safe generic over it | a constructor, `Default` or `empty()` ([unsafe.md](unsafe.md)) |
+| `static mut`, or `UnsafeCell` behind `unsafe impl Sync` | `OnceLock`, an atomic, or the value passed down ([unsafe.md](unsafe.md)) |
+| serde, or any JSON, YAML or TOML crate | `rust/src/util/json/`; AGENTS.md refuses the crates |
+| a `match` of `std::io::Error` to an errno | `io::errno_of()` |
