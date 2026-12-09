@@ -132,7 +132,8 @@ around them:
    file of a `secrets` policy and have an agent sign with it, one that
    the service manager starts and not the job. List the agent's socket
    under `unix`. The job gets its signatures and never the key, so the
-   key leaves neither over the network nor in the job log.
+   key leaves neither over the network nor in the job log. The agent
+   signs for whatever code a job runs, so have it check what it signs.
 6. Leave no service within the rules that acts for its clients: a
    container engine or a message bus on a Unix socket listed, an SSH
    server, a mail relay or a second proxy on a loopback port allowed.
@@ -183,6 +184,10 @@ drops gets no answer.
   the artifacts go to the CI service, and a job can print there, in any
   encoding, a secret of its environment or of a file it may open. Only
   a secret the job cannot read stays on the runner.
+- An agent that signs for a job signs for an attacker's code in that
+  job too. The key stays on the runner, a signature made with it does
+  not. What the agent signs, and for which job, is the agent's to
+  check, and the package ships no agent.
 - The program that starts a job is in the sandbox with the job's steps.
   The sandbox keeps no step from the memory of that program, and so
   from whatever the CI service handed it for the job, a secret that no
@@ -193,7 +198,9 @@ drops gets no answer.
   service, so a job that needs one fails.
 - A peer the rules allow passes on what a job sends it. A proxy that
   forwards to any host is a way out, and so is a resolver, which
-  carries data in the names a job asks it for.
+  carries data in the names a job asks it for. A CI service that hosts
+  the repositories of others is one too: at the hosts a job needs for
+  its own repository, it writes to one of the attacker's as well.
 - The sandbox does not restrict what a task writes. A file that a
   program outside the sandbox later executes or reads as its
   configuration takes the job's code out of the sandbox.
