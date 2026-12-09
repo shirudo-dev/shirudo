@@ -59,6 +59,10 @@ source_of() {
 		>"$1"
 }
 mkdir -p "$WORK/one" "$WORK/pair" "$WORK/refused"
+# bpm build takes libbpf's headers from the package's directory.
+for package in one pair refused; do
+	ln -s "$REPO/vendor" "$WORK/$package/vendor"
+done
 source_of "$WORK/one/t7014.bpf.c"
 cat >"$WORK/one/Beefile" <<'TOML'
 [package]

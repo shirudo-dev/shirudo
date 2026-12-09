@@ -194,6 +194,7 @@ test_expect_success 'the upatch goes into the catalog with a call of the API' '
 
 test_expect_success 'put-shields puts a second upatch into the catalog' '
 	cp -R "$FIX/net-guard" "$W/pkg/net-guard" &&
+	ln -s "$REPO/vendor" "$W/pkg/net-guard/vendor" &&
 	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
 		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
 		"$REPO/tools/put-shields" --version 1.0.0 --keys-dir "$KEYS" \

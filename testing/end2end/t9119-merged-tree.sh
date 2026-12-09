@@ -172,7 +172,8 @@ test_expect_success 'the services start and an operator logs in to both' '
 test_expect_success 'two upatches are pushed and put into the catalog' '
 	mkdir -p "$W/pkg" &&
 	for package in xfs-fix net-guard; do
-		cp -R "$FIX/$package" "$W/pkg/$package" || exit 1
+		cp -R "$FIX/$package" "$W/pkg/$package" &&
+			ln -s "$REPO/vendor" "$W/pkg/$package/vendor" || exit 1
 	done &&
 	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
 		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
