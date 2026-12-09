@@ -10,6 +10,8 @@
  * bpf_override_return(); "pin <path>" pins a new map there; "token"
  * creates a BPF token in a user namespace from a bpffs root delegates
  * everything to, then a map and an LSM program with it, one line each;
+ * "perf-attach" binds a perf_event program to a software event of its
+ * own with PERF_EVENT_IOC_SET_BPF;
  * "kernel-get own|<map-id>" has a syscall program open a map by id from
  * inside the kernel; "link-get own|<link-id>" opens a link by id, "own"
  * one of a raw tracepoint it attaches; "objects" prints "map|prog <id>
@@ -25,11 +27,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
 #include <linux/bpf.h>
 #include <linux/mount.h>
+#include <linux/perf_event.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
@@ -201,6 +205,26 @@ static int load_kind(const char *kind)
 					 override_zero,
 					 ARRAY_SIZE(override_zero)));
 	return 2;
+}
+
+/* What older bcc, perf and bpftrace do instead of BPF_LINK_CREATE. */
+static int perf_attach(void)
+{
+	struct perf_event_attr attr = {};
+	int prog, event;
+
+	prog = load(BPF_PROG_TYPE_PERF_EVENT, 0, 0);
+	if (prog < 0)
+		return fail("prog_load");
+	attr.size = sizeof(attr);
+	attr.type = PERF_TYPE_SOFTWARE;
+	attr.config = PERF_COUNT_SW_CPU_CLOCK;
+	attr.sample_period = 1000000;
+	event = syscall(__NR_perf_event_open, &attr, 0, -1, -1,
+			PERF_FLAG_FD_CLOEXEC);
+	if (event < 0)
+		return fail("perf_event_open");
+	return report(ioctl(event, PERF_EVENT_IOC_SET_BPF, prog));
 }
 
 static int write_text(const char *path, const char *text)
@@ -541,6 +565,8 @@ int main(int argc, char **argv)
 		return link_get(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "token"))
 		return token();
+	if (argc == 2 && !strcmp(argv[1], "perf-attach"))
+		return perf_attach();
 	if (argc == 2 && !strcmp(argv[1], "objects")) {
 		walk(true);
 		walk(false);
@@ -548,7 +574,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	fprintf(stderr,
-		"usage: %s own <pin> | load lsm|fmodret|fentry|override | pin <path> | token | kernel-get own|<map-id> | link-get own|<link-id> | objects\n",
+		"usage: %s own <pin> | load lsm|fmodret|fentry|override | pin <path> | token | perf-attach | kernel-get own|<map-id> | link-get own|<link-id> | objects\n",
 		argv[0]);
 	return 2;
 }

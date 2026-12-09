@@ -200,7 +200,8 @@ counter.
    * - ``PerfAttach``
      - program attached to a perf event by another executable
      - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``: the ioctl number
-       of ``PERF_EVENT_IOC_SET_BPF`` on any file
+       of ``PERF_EVENT_IOC_SET_BPF`` on any file; not in shared
+       enforcement, which leaves it to root
      - ``EACCES``
    * - ``PinEntry``
      - directory or link made in the private bpffs by another executable

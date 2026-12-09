@@ -173,7 +173,9 @@ What common software sees in shared enforcement:
      - ``prog show``, ``map show`` and ``link show`` list root's objects
        and leave out shirudo's.
    * - bcc, bpftrace, ``perf`` with BPF
-     - Work, except tools that attach LSM or ``fmod_ret`` programs.
+     - Work, older ones that attach with ``PERF_EVENT_IOC_SET_BPF``
+       included, except tools that attach LSM or ``fmod_ret`` programs
+       or call ``bpf_override_return()``.
    * - Tetragon, Falco's eBPF drivers, bpfjailer
      - The parts that load LSM or ``fmod_ret`` programs fail; the rest
        works.

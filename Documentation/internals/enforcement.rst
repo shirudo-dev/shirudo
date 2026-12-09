@@ -241,7 +241,10 @@ The BPF system call
     shirudo's, and ``BPF_TOKEN_CREATE``: only root can mount the bpffs
     a token is delegated from, and every hook of this page applies to
     the task holding the token as to root. It refuses every
-    unclassified command.
+    unclassified command. ``lsm/file_ioctl`` leaves
+    ``PERF_EVENT_IOC_SET_BPF`` to such a task as ``lsm/bpf`` leaves it
+    ``BPF_LINK_CREATE``: the descriptors it holds are of its own
+    programs.
     ``lsm/bpf_prog_load`` admits every program but an LSM program, whose
     kfuncs write ``security.bpf.`` labels past the seal's hooks, and a
     modify-return program, which could return a positive value from a
@@ -495,7 +498,8 @@ Hooks in bpf2
        ``DM_DEV_STATUS``, ``DM_DEV_WAIT``, ``DM_TABLE_DEPS``,
        ``DM_TABLE_STATUS``, ``DM_LIST_VERSIONS`` and
        ``DM_GET_TARGET_VERSION`` on the control device (10:236), to a
-       task without authority.
+       task without authority. In shared mode ``PERF_EVENT_IOC_SET_BPF``
+       is left to such a task, as ``BPF_LINK_CREATE`` is.
      - ``EACCES``: ``PerfAttach``, ``XattrHandle``. ``EPERM``
        for DM, uncounted
      - Closed: unknown DM commands are refused.

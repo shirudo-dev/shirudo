@@ -1746,7 +1746,10 @@ static __always_inline int shirudo_dm_ioctl(struct file *file,
  * PERF_EVENT_IOC_SET_BPF binds a program to a perf event without a bpf()
  * command, and a program's fd is root's for the asking by id: a kprobe
  * program a signed loader created would run at a probe of root's own.
- * Keep it to the caller BPF_LINK_CREATE is kept to.
+ * Keep it to the caller BPF_LINK_CREATE is kept to. In shared mode that
+ * is root too: lsm/bpf_prog keeps every descriptor of shirudo's programs,
+ * and of one that overrides a return value, from it, so the programs it
+ * can bind are its own.
  */
 #define XFS_SUPER_MAGIC		0x58465342
 #define XFS_IOC_ATTRMULTI_NR	123
@@ -1773,7 +1776,8 @@ static __always_inline int shirudo_ioctl(struct file *file, unsigned int cmd,
 	if (cmd == SHIRUDO_PIN_GRANT_BEGIN || cmd == SHIRUDO_PIN_GRANT_END)
 		return pin_grant_ioctl(file, cmd);
 	if (cmd == PERF_EVENT_IOC_SET_BPF)
-		return shirudo_self_or_deny(TAMPER_PERF_ATTACH);
+		return shirudo_shared_other() ? 0 :
+		       shirudo_self_or_deny(TAMPER_PERF_ATTACH);
 	if (xfs_attrmulti(file, cmd))
 		return shirudo_self_or_deny(TAMPER_XATTR_HANDLE);
 	return shirudo_dm_ioctl(file, cmd, ret);

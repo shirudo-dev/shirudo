@@ -1769,7 +1769,10 @@ failed. ``lsm/inode_permission`` refuses the permission check
 which asks no hook about a link. It also refuses a write to a directory of the private
 bpffs (``PinEntry``), which ``BPF_OBJ_PIN``, every other new entry,
 an unlink and a rename there need: a pin of root's in a upatch's directory would
-make ``status`` report the target tampered. Every unclassified command
+make ``status`` report the target tampered. ``lsm/file_ioctl`` leaves
+``PERF_EVENT_IOC_SET_BPF`` to root as ``lsm/bpf`` leaves it
+``BPF_LINK_CREATE``: either binds only a program root holds a
+descriptor of, which is one of its own. Every unclassified command
 stays refused (``BpfCommand``). ``BPF_TOKEN_CREATE`` is admitted: only
 root can mount the bpffs a token is delegated from, and every hook of
 this threat applies to the task holding the token as it does to root.
