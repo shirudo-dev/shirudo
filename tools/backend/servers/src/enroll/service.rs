@@ -571,7 +571,7 @@ impl Service {
         file: &str,
         bytes: &[u8],
         what: &'static str,
-    ) -> Result<(Slot, Scratch), Reply> {
+    ) -> Result<(Slot<'_>, Scratch), Reply> {
         let Some(slot) = self.shirudo.try_slot() else {
             return Err(Reply::busy());
         };
@@ -608,7 +608,7 @@ impl Service {
                 return Reply::unavailable();
             }
         };
-        let (slot, dir) = match self
+        let (mut slot, dir) = match self
             .prepare("keys.json", &bytes, "cannot write the challenge input")
             .await
         {
@@ -635,9 +635,7 @@ impl Service {
             },
         }
         args.extend(["--output", "challenge.json"]);
-        let run = self
-            .shirudo
-            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let run = slot.run(dir.path(), &args, ATTEST_STDOUT_MAX);
         let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("challenge", e),
@@ -763,7 +761,7 @@ impl Service {
             return Reply::refused(Reason::Verify, ak_name, node_id);
         }
 
-        let (slot, dir) = match self
+        let (mut slot, dir) = match self
             .prepare(
                 "evidence.json",
                 answer.evidence.as_bytes(),
@@ -795,9 +793,7 @@ impl Service {
             .map(|e| e.verify_args())
             .unwrap_or_default();
         args.extend(pins.iter().map(String::as_str));
-        let run = self
-            .shirudo
-            .run(&slot, dir.path(), &args, ATTEST_STDOUT_MAX);
+        let run = slot.run(dir.path(), &args, ATTEST_STDOUT_MAX);
         let output = match run.await {
             Ok(output) => output,
             Err(e) => return self.command_failed("verify", e),

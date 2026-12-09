@@ -232,7 +232,7 @@ impl Publisher {
     }
 
     /// A slot of the runner when one is free.
-    pub fn try_slot(&self) -> Option<Slot> {
+    pub fn try_slot(&self) -> Option<Slot<'_>> {
         self.shirudo.try_slot()
     }
 
@@ -244,18 +244,17 @@ impl Publisher {
     /// Runs `shirudo genkey`, which writes a signing key and its
     /// certificate into `keys_dir`, or says why it could not run it to
     /// its end.
-    pub async fn genkey(&self, slot: &Slot, keys_dir: &str) -> Result<Output, String> {
+    pub async fn genkey(&self, slot: &mut Slot<'_>, keys_dir: &str) -> Result<Output, String> {
         let args = ["genkey".to_string(), format!("--keys-dir={keys_dir}")];
         let scratch = self.shirudo.scratch().await.map_err(|e| e.to_string())?;
-        self.shirudo
-            .run(slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
+        slot.run(scratch.path(), &args, GENKEY_OUTPUT_MAX)
             .await
             .map_err(|_| "shirudo genkey did not run to its end".to_string())
     }
 
     async fn run(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         what: &'static str,
         args: &[String],
@@ -269,7 +268,7 @@ impl Publisher {
                 return None;
             }
         };
-        match self.shirudo.run(slot, dir.path(), args, stdout_max).await {
+        match slot.run(dir.path(), args, stdout_max).await {
             Ok(output) => {
                 if output.status != Some(0) {
                     // What the command said is the only account of why.
@@ -297,7 +296,7 @@ impl Publisher {
 
     async fn publish(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         what: &'static str,
         args: &[String],
@@ -330,7 +329,7 @@ impl Publisher {
     /// tree is signed with, and refuses one that key did not sign.
     pub async fn create(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         target: &Target<'_>,
         accepts: &[String],
         sources: &[(String, String)],
@@ -353,7 +352,7 @@ impl Publisher {
     /// last generation. bpm tree merge reads the sources from the
     /// tree's own signed publication and writes nothing unless the
     /// reference holds `parent`.
-    pub async fn merge(&self, slot: &Slot, target: &Target<'_>, parent: &str) -> Merged {
+    pub async fn merge(&self, slot: &mut Slot<'_>, target: &Target<'_>, parent: &str) -> Merged {
         let args = [
             "bpm".to_string(),
             "tree".into(),
@@ -384,7 +383,12 @@ impl Publisher {
 
     /// Publishes the next generation with one operation. bpm tree
     /// append writes nothing unless the reference holds `parent`.
-    pub async fn append(&self, slot: &Slot, target: &Target<'_>, op: &Operation<'_>) -> Ran {
+    pub async fn append(
+        &self,
+        slot: &mut Slot<'_>,
+        target: &Target<'_>,
+        op: &Operation<'_>,
+    ) -> Ran {
         let mut args = vec![
             "bpm".to_string(),
             "tree".into(),
@@ -406,7 +410,7 @@ impl Publisher {
     /// What the tree's reference holds. None when the registry holds no
     /// publication there, holds one the tenant's key did not sign, or
     /// cannot be asked: the command tells those apart in words only.
-    pub async fn show(&self, slot: &Slot, target: &Target<'_>) -> Option<Shown> {
+    pub async fn show(&self, slot: &mut Slot<'_>, target: &Target<'_>) -> Option<Shown> {
         let cert = Path::new(target.keys_dir).join("cert.der");
         let args = [
             "bpm".to_string(),

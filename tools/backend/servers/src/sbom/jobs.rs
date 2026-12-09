@@ -107,7 +107,7 @@ impl Jobs {
 
     /// The right to run one job, when fewer than the policy allows are
     /// running.
-    pub fn try_slot(&self) -> Option<Slot> {
+    pub fn try_slot(&self) -> Option<Slot<'_>> {
         self.runner.try_slot()
     }
 
@@ -121,7 +121,7 @@ impl Jobs {
     /// that leaves with the run.
     pub async fn put(
         &self,
-        slot: &Slot,
+        slot: &mut Slot<'_>,
         tenant: &str,
         key: &Key,
         built_at: &str,
@@ -146,22 +146,18 @@ impl Jobs {
         args.push("--built-at".into());
         args.push(built_at.into());
         args.push(file.into_os_string());
-        let run = self
-            .runner
-            .run_program(slot, &self.put, scratch.path(), &args, STDOUT_MAX);
+        let run = slot.run_program(&self.put, scratch.path(), &args, STDOUT_MAX);
         outcome(true, run.await)
     }
 
     /// Removes a tenant's image from the store with jobs/sbom-delete.
-    pub async fn delete(&self, slot: &Slot, tenant: &str, key: &Key) -> Outcome {
+    pub async fn delete(&self, slot: &mut Slot<'_>, tenant: &str, key: &Key) -> Outcome {
         let scratch = match self.runner.scratch().await {
             Ok(scratch) => scratch,
             Err(e) => return Outcome::Failed(format!("cannot make a directory: {e}")),
         };
         let args = image_args(&self.store, tenant, key);
-        let run = self
-            .runner
-            .run_program(slot, &self.delete, scratch.path(), &args, STDOUT_MAX);
+        let run = slot.run_program(&self.delete, scratch.path(), &args, STDOUT_MAX);
         outcome(false, run.await)
     }
 }
