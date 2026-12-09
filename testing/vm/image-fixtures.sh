@@ -122,8 +122,8 @@ openssl x509 -req -in "$output/private/enroll-server.csr" \
 	-CAcreateserial -out "$output/public/enroll-server.pem" -days 3650 \
 	-extfile "$output/private/enroll-server.ext" 2>/dev/null
 
-# The token of the tenant acme, which config-enroll and config-assign
-# carry, beside the digest the services' policies name it by. It is the
+# The token of the tenant acme, which config-enroll, config-assign and
+# config-tree-service-down carry, beside the digest the services' policies name it by. It is the
 # suite's own, as the enrollment service's server key is.
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' \
 	>"$output/public/tenant-token"
@@ -204,7 +204,13 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		conf="$root/etc/shirudo/bpm/upatch-tree.conf"
 		case $name in
 		config-tree-service-down)
-			printf 'endpoint = shirudo://127.0.0.1:9\n' >"$conf" ;;
+			# The node asks with its tenant's token, so it has
+			# one: the test is of a service that does not answer.
+			printf 'endpoint = shirudo://127.0.0.1:9\n' >"$conf"
+			printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+				>"$root/etc/shirudo/shirudo.conf"
+			install -m 0600 "$output/public/tenant-token" \
+				"$root/etc/shirudo/tenant-token" ;;
 		config-tree-service-reference)
 			printf 'endpoint = shirudo://127.0.0.1:9\nreference = stable\n' >"$conf" ;;
 		config-tree-service-outside)
