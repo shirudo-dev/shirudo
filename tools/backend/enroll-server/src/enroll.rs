@@ -17,6 +17,7 @@
 //! and so does shirudo.tenant_tokens for one the tree service made for
 //! an operator.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,8 +35,8 @@ use crate::bindings::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
-use crate::ec2::{Ec2, Ec2Error, Instance, Scope};
-use crate::policy::{Aws, NodeIdFrom, Policy, Tenant, token_sha256};
+use crate::ec2::{self, Ec2, Ec2Error, Instance, Scope};
+use crate::policy::{Policy, token_sha256};
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
@@ -59,10 +60,58 @@ fn instance_key(tenant: &str, instance_id: &str) -> String {
     format!("{tenant}/{instance_id}")
 }
 
+/// Somewhere the instances of one tenant are looked for, and what one
+/// found there must be.
+struct Place {
+    scope: Scope,
+    /// Tried in order until one knows the instance.
+    regions: Vec<String>,
+    /// The accounts the instance may be of.
+    accounts: Vec<String>,
+    /// Empty accepts any AMI.
+    image_ids: Vec<String>,
+    require_tags: BTreeMap<String, String>,
+    /// What an enrollment from here records as its source.
+    source: String,
+}
+
+impl Place {
+    /// Holds an instance a region of the place knows to what the place
+    /// wants. A role answers for its own account alone, and the account
+    /// is checked all the same: the row says which one the tenant
+    /// meant.
+    fn judge(&self, region: &str, instance: &Instance) -> AwsVerdict {
+        if instance.state != "running" {
+            return AwsVerdict::Refused("the instance is not running");
+        }
+        if !self.accounts.contains(&instance.owner_id) {
+            return AwsVerdict::Refused("the instance is of another account");
+        }
+        if !self.image_ids.is_empty() && !self.image_ids.contains(&instance.image_id) {
+            return AwsVerdict::Refused("the instance runs another image");
+        }
+        for (key, value) in &self.require_tags {
+            if !instance.tags.iter().any(|(k, v)| k == key && v == value) {
+                return AwsVerdict::Refused("the instance lacks a required tag");
+            }
+        }
+        AwsVerdict::Allowed {
+            scope: self.scope.clone(),
+            region: region.to_string(),
+            account: instance.owner_id.clone(),
+            image_id: instance.image_id.clone(),
+            source: self.source.clone(),
+        }
+    }
+}
+
 /// What the service decided about an instance for a tenant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AwsVerdict {
     Allowed {
+        /// The credentials that saw the instance, for its key.
+        scope: Scope,
+        source: String,
         region: String,
         account: String,
         image_id: String,
@@ -150,7 +199,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// `ec2` is None when the policy has no `aws` provider.
+    /// `ec2` is None when the policy has neither `aws` nor `aws_roles`.
     pub fn new(
         policy: Policy,
         key: TokenKey,
@@ -194,12 +243,12 @@ impl Service {
         // so the reply tells neither apart.
         let token = request.tenant_token.0.as_str();
         let grant = match request.claim {
-            Claim::Aws { instance_id } => match (&self.policy.aws, &self.ec2) {
-                (Some(aws), Some(ec2)) => {
-                    self.authorize_aws(aws, ec2.as_ref(), &instance_id, &ak_name, token)
+            Claim::Aws { instance_id } => match &self.ec2 {
+                Some(ec2) => {
+                    self.authorize_aws(ec2.as_ref(), &instance_id, &ak_name, token)
                         .await
                 }
-                _ => Err(self.refuse_policy(
+                None => Err(self.refuse_policy(
                     &ak_name,
                     &instance_id,
                     "the aws provider is not configured",
@@ -228,57 +277,104 @@ impl Service {
         Reply::refused(Reason::Policy, ak_name, "")
     }
 
-    /// The tenant a token names: the one whose digests in the policy
-    /// hold the token's, or else the one shirudo.tenant_tokens gives a
-    /// token made for an operator. For an instance the policy has to
-    /// name that tenant too, since it alone says which accounts are
-    /// the tenant's: a token of a tenant it lacks names none. The table
-    /// is asked for every request that gets here, so a retired token
-    /// stops working at once.
-    async fn tenant_of(&self, token: &str) -> Result<Option<(&str, &Tenant)>, ChError> {
-        if let Some(tenant) = self.policy.tenant_of(token) {
-            return Ok(Some(tenant));
-        }
-        let name = self.bindings.token_tenant(&token_sha256(token)).await?;
-        Ok(name
-            .and_then(|name| self.policy.tenants.get_key_value(&name))
-            .map(|(name, tenant)| (name.as_str(), tenant)))
-    }
-
     /// The reply when ClickHouse did not say whose a token is.
     fn tenant_unknown(&self, ak_name: &str, subject: &str, e: ChError) -> Reply {
         warn!(subject, ak_name, error = %e, "cannot look up the tenant of a token");
         Reply::unavailable()
     }
 
-    /// Holds an instance against the policy.
-    fn judge(aws: &Aws, region: &str, instance: &Instance) -> AwsVerdict {
-        if instance.state != "running" {
-            return AwsVerdict::Refused("the instance is not running");
-        }
-        if !aws.accounts.contains(&instance.owner_id) {
-            return AwsVerdict::Refused("the instance is of another account");
-        }
-        if let Some(images) = &aws.image_ids
-            && !images.contains(&instance.image_id)
+    /// Where the instances of the tenant are looked for: with the
+    /// service's own credentials where the policy gives the tenant
+    /// accounts, or else through the role of each account the tenant
+    /// registered. None is a tenant with neither.
+    async fn places(&self, tenant: &str) -> Result<Option<Vec<Place>>, ChError> {
+        let own = self.policy.tenants.get(tenant).map(|t| &t.aws_accounts);
+        if let (Some(aws), Some(accounts)) = (&self.policy.aws, own)
+            && !accounts.is_empty()
         {
-            return AwsVerdict::Refused("the instance runs another image");
+            return Ok(Some(vec![Place {
+                scope: Scope::Own,
+                regions: aws.regions.clone(),
+                // Of the policy's accounts, and among them one of the
+                // tenant's.
+                accounts: aws
+                    .accounts
+                    .iter()
+                    .filter(|account| accounts.contains(account))
+                    .cloned()
+                    .collect(),
+                image_ids: aws.image_ids.clone().unwrap_or_default(),
+                require_tags: aws.require_tags.clone(),
+                source: aws.source.clone(),
+            }]));
         }
-        for (key, value) in &aws.require_tags {
-            if !instance.tags.iter().any(|(k, v)| k == key && v == value) {
-                return AwsVerdict::Refused("the instance lacks a required tag");
+        if self.policy.aws_roles.is_none() {
+            return Ok(None);
+        }
+        let registered = self.bindings.aws_accounts(tenant).await?;
+        if registered.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(
+            registered
+                .into_iter()
+                .map(|a| Place {
+                    scope: Scope::Role {
+                        account: a.account.clone(),
+                        role: a.role,
+                        external_id: ec2::external_id(tenant),
+                    },
+                    regions: a.regions,
+                    source: format!("aws-role:{tenant}:{}", a.account),
+                    accounts: vec![a.account],
+                    image_ids: a.image_ids,
+                    require_tags: a.require_tags,
+                })
+                .collect(),
+        ))
+    }
+
+    /// Asks EC2 for the instance in each place until one knows it, and
+    /// holds it to what that place wants. None when a call failed and
+    /// no place knew the instance: that is no decision.
+    async fn find_instance(
+        &self,
+        ec2: &dyn Ec2,
+        places: &[Place],
+        instance_id: &str,
+    ) -> Option<AwsVerdict> {
+        let mut failed = false;
+        for place in places {
+            for region in &place.regions {
+                match ec2
+                    .describe_instances(&place.scope, region, instance_id)
+                    .await
+                {
+                    Ok(Some(instance)) => return Some(place.judge(region, &instance)),
+                    Ok(None) => {}
+                    // The place's other regions would fail the same
+                    // way; another place has credentials of its own.
+                    Err(Ec2Error::Unavailable(why)) | Err(Ec2Error::Refused(why)) => {
+                        warn!(
+                            instance_id,
+                            region,
+                            source = place.source,
+                            why,
+                            "DescribeInstances failed"
+                        );
+                        failed = true;
+                        break;
+                    }
+                }
             }
         }
-        AwsVerdict::Allowed {
-            region: region.to_string(),
-            account: instance.owner_id.clone(),
-            image_id: instance.image_id.clone(),
-        }
+        (!failed).then_some(AwsVerdict::Refused(
+            "no region of the tenant's accounts knows the instance",
+        ))
     }
 
     async fn authorize_aws(
         &self,
-        aws: &Aws,
         ec2: &dyn Ec2,
         instance_id: &str,
         ak_name: &str,
@@ -286,63 +382,59 @@ impl Service {
     ) -> Result<Grant, Reply> {
         let now = Instant::now();
         let tenant = self
-            .tenant_of(token)
+            .tenant_named(token)
             .await
             .map_err(|e| self.tenant_unknown(ak_name, instance_id, e))?;
-        let Some((tenant, accounts)) = tenant.map(|(name, t)| (name, &t.aws_accounts)) else {
+        let Some(tenant) = tenant else {
             return Err(self.refuse_policy(ak_name, instance_id, "no tenant has the token"));
         };
-        let key = instance_key(tenant, instance_id);
+        let key = instance_key(&tenant, instance_id);
         let verdict = match self.instances.get(&key, now) {
             Some(verdict) => verdict,
             None => {
-                let mut verdict = AwsVerdict::Refused("no region of the policy knows the instance");
-                for region in &aws.regions {
-                    match ec2
-                        .describe_instances(&Scope::Own, region, instance_id)
-                        .await
-                    {
-                        Ok(Some(instance)) => {
-                            verdict = Self::judge(aws, region, &instance);
-                            break;
-                        }
-                        Ok(None) => {}
-                        // Not a decision, so not cached: the node
-                        // tries again and so does the service.
-                        Err(Ec2Error::Unavailable(why)) | Err(Ec2Error::Refused(why)) => {
-                            warn!(instance_id, region, why, "DescribeInstances failed");
-                            return Err(Reply::unavailable());
-                        }
-                    }
-                }
+                let places = self
+                    .places(&tenant)
+                    .await
+                    .map_err(|e| self.tenant_unknown(ak_name, instance_id, e))?;
+                // Not remembered: a tenant that registers its account
+                // next enrolls at once.
+                let Some(places) = places else {
+                    let why = "the token's tenant has no AWS account";
+                    return Err(self.refuse_policy(ak_name, instance_id, why));
+                };
+                // A failed call is not a decision, so it is not
+                // remembered: the node tries again and so does the
+                // service.
+                let Some(verdict) = self.find_instance(ec2, &places, instance_id).await else {
+                    return Err(Reply::unavailable());
+                };
                 self.instances.insert(&key, verdict.clone(), now);
                 verdict
             }
         };
-        let (region, account) = match verdict {
+        let (scope, region, source) = match verdict {
             AwsVerdict::Allowed {
-                region, account, ..
-            } => (region, account),
+                scope,
+                region,
+                source,
+                ..
+            } => (scope, region, source),
             AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
         };
-        if !accounts.contains(&account) {
-            return Err(self.refuse_policy(
-                ak_name,
-                instance_id,
-                "the instance's account is not the token's tenant's",
-            ));
-        }
 
         let ek = match self.eks.get(&key, now) {
             Some(ek) => ek,
             None => {
                 let value = match ec2
-                    .get_instance_tpm_ek_pub(&Scope::Own, &region, instance_id)
+                    .get_instance_tpm_ek_pub(&scope, &region, instance_id)
                     .await
                 {
                     Ok(value) => value,
                     Err(Ec2Error::Unavailable(why)) => {
-                        warn!(instance_id, region, why, "GetInstanceTpmEkPub failed");
+                        warn!(
+                            instance_id,
+                            region, source, why, "GetInstanceTpmEkPub failed"
+                        );
                         return Err(Reply::unavailable());
                     }
                     Err(Ec2Error::Refused(why)) => {
@@ -371,9 +463,6 @@ impl Service {
                 ek
             }
         };
-        let node_id = match aws.node_id {
-            NodeIdFrom::InstanceId => instance_id.to_string(),
-        };
         Ok(Grant {
             provider: Provider::Aws,
             subject: instance_id.to_string(),
@@ -382,9 +471,10 @@ impl Service {
             ek_public: ek.public_hex,
             ek_name: ek.name,
             ek_certificate: None,
-            node_id,
-            source: aws.source.clone(),
-            tenant: tenant.to_string(),
+            // The only name the policy's node_id takes.
+            node_id: instance_id.to_string(),
+            source,
+            tenant,
         })
     }
 
@@ -826,16 +916,15 @@ impl Routes for Service {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
-    fn aws() -> Aws {
-        Aws {
-            source: "aws:123456789012".into(),
-            accounts: vec!["123456789012".into()],
+    fn place() -> Place {
+        Place {
+            scope: Scope::Own,
             regions: vec!["eu-central-1".into()],
-            image_ids: Some(vec!["ami-0123456789abcdef0".into()]),
+            accounts: vec!["123456789012".into()],
+            image_ids: vec!["ami-0123456789abcdef0".into()],
             require_tags: BTreeMap::from([("shirudo:group".to_string(), "prod-eu".to_string())]),
-            node_id: NodeIdFrom::InstanceId,
+            source: "aws:123456789012".into(),
         }
     }
 
@@ -853,10 +942,12 @@ mod tests {
 
     #[test]
     fn an_instance_is_held_against_every_rule() {
-        let allowed = Service::judge(&aws(), "eu-central-1", &instance());
+        let allowed = place().judge("eu-central-1", &instance());
         assert_eq!(
             allowed,
             AwsVerdict::Allowed {
+                scope: Scope::Own,
+                source: "aws:123456789012".into(),
                 region: "eu-central-1".into(),
                 account: "123456789012".into(),
                 image_id: "ami-0123456789abcdef0".into(),
@@ -866,7 +957,7 @@ mod tests {
             let mut other = instance();
             change(&mut other);
             matches!(
-                Service::judge(&aws(), "eu-central-1", &other),
+                place().judge("eu-central-1", &other),
                 AwsVerdict::Refused(_)
             )
         };
@@ -882,10 +973,10 @@ mod tests {
 
     #[test]
     fn rules_left_open_accept_anything() {
-        let open = Aws {
-            image_ids: None,
+        let open = Place {
+            image_ids: Vec::new(),
             require_tags: BTreeMap::new(),
-            ..aws()
+            ..place()
         };
         let other = Instance {
             image_id: "ami-ffffffff".into(),
@@ -893,7 +984,7 @@ mod tests {
             ..instance()
         };
         assert!(matches!(
-            Service::judge(&open, "r", &other),
+            open.judge("r", &other),
             AwsVerdict::Allowed { .. }
         ));
     }

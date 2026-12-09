@@ -50,6 +50,8 @@ pub struct Policy {
     #[serde(default)]
     pub aws: Option<Aws>,
     #[serde(default)]
+    pub aws_roles: Option<AwsRoles>,
+    #[serde(default)]
     pub tpm: Option<Tpm>,
     /// The tenants a node may enroll into, by name. A node names its
     /// tenant with the tenant's token.
@@ -141,6 +143,48 @@ pub struct Aws {
     #[serde(deserialize_with = "unique_map")]
     pub require_tags: BTreeMap<String, String>,
     pub node_id: NodeIdFrom,
+}
+
+/// Present, the service enrolls an instance of an AWS account its
+/// tenant registered in shirudo.tenant_aws_accounts, through the role
+/// the tenant made for it there.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AwsRoles {
+    /// The partition the roles are in: one a service, since its own
+    /// credentials are of one.
+    #[serde(default = "default_partition")]
+    pub partition: String,
+    /// What a tenant's CloudTrail shows the service's sessions as.
+    #[serde(default = "default_session_name")]
+    pub session_name: String,
+}
+
+fn default_partition() -> String {
+    "aws".into()
+}
+
+fn default_session_name() -> String {
+    "shirudo-enroll".into()
+}
+
+const PARTITIONS: [&str; 3] = ["aws", "aws-us-gov", "aws-cn"];
+
+impl AwsRoles {
+    fn check(&self) -> Result<(), String> {
+        if !PARTITIONS.contains(&self.partition.as_str()) {
+            return Err("aws_roles.partition is not aws, aws-us-gov or aws-cn".into());
+        }
+        let name = self.session_name.as_bytes();
+        if !(2..=64).contains(&name.len())
+            || !name
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_-".contains(b))
+        {
+            return Err("aws_roles.session_name is not 2 to 64 of [A-Za-z0-9+=,.@_-]".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -420,11 +464,14 @@ impl Policy {
         if let Some(expect) = &self.expect {
             expect.check()?;
         }
-        if self.aws.is_none() && self.tpm.is_none() {
-            return Err("configures neither the aws nor the tpm provider".into());
+        if self.aws.is_none() && self.aws_roles.is_none() && self.tpm.is_none() {
+            return Err("configures neither aws, aws_roles nor the tpm provider".into());
         }
         if let Some(aws) = &self.aws {
             aws.check()?;
+        }
+        if let Some(roles) = &self.aws_roles {
+            roles.check()?;
         }
         if let Some(tpm) = &self.tpm {
             tpm.check()?;
@@ -433,10 +480,13 @@ impl Policy {
     }
 
     fn check_tenants(&self) -> Result<(), String> {
-        // A tenant claims its machines in shirudo.tenant_machines, so
-        // with tpm the file may name none; an instance is a tenant's
-        // only by an account the file gives it.
-        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && self.tpm.is_none()) {
+        // A tenant claims its machines in shirudo.tenant_machines and
+        // registers its accounts in shirudo.tenant_aws_accounts, so
+        // with tpm or aws_roles the file may name none; with aws alone
+        // an instance is a tenant's only by an account the file gives
+        // it.
+        let tables = self.tpm.is_some() || self.aws_roles.is_some();
+        if self.tenants.len() > TENANTS_MAX || (self.tenants.is_empty() && !tables) {
             return Err(format!("tenants does not name 1 to {TENANTS_MAX} tenants"));
         }
         // Whose each token and account is: no two tenants share one.
@@ -455,7 +505,7 @@ impl Policy {
                 }
                 claim(&mut owner, "tokens", token, name)?;
             }
-            if tenant.aws_accounts.is_empty() && self.tpm.is_none() {
+            if tenant.aws_accounts.is_empty() && !tables {
                 return Err(format!("tenants.{name} names no aws_accounts"));
             }
             for account in &tenant.aws_accounts {
@@ -571,6 +621,37 @@ mod tests {
         assert_eq!(policy.challenge_ttl_s, 600);
         assert!(refused(r#"{"tenants": {}}"#).contains("neither"));
         assert!(refused(r#"{"aws": null, "tpm": null, "tenants": {}}"#).contains("neither"));
+    }
+
+    #[test]
+    fn roles_alone_are_a_provider() {
+        // Its tenants register their accounts, so the file names none.
+        let policy = Policy::parse(br#"{"aws_roles": {}, "tenants": {}}"#).unwrap();
+        let roles = policy.aws_roles.unwrap();
+        assert_eq!(roles.partition, "aws");
+        assert_eq!(roles.session_name, "shirudo-enroll");
+        let policy = Policy::parse(
+            br#"{"aws_roles": {"partition": "aws-us-gov", "session_name": "enroll@example"},
+                 "tenants": {"t": {}}}"#,
+        )
+        .unwrap();
+        assert_eq!(policy.aws_roles.unwrap().partition, "aws-us-gov");
+        for (roles, why) in [
+            (r#"{"partition": "azure"}"#, "aws_roles.partition"),
+            (r#"{"partition": ""}"#, "aws_roles.partition"),
+            (r#"{"session_name": "x"}"#, "aws_roles.session_name"),
+            (r#"{"session_name": "a b"}"#, "aws_roles.session_name"),
+            (r#"{"session_name": "a/b"}"#, "aws_roles.session_name"),
+            (r#"{"role": "x"}"#, "unknown field"),
+        ] {
+            let doc = format!(r#"{{"aws_roles": {roles}, "tenants": {{}}}}"#);
+            assert!(refused(&doc).contains(why), "{roles}");
+        }
+        let long = format!(
+            r#"{{"aws_roles": {{"session_name": "{}"}}, "tenants": {{}}}}"#,
+            "a".repeat(65)
+        );
+        assert!(refused(&long).contains("aws_roles.session_name"));
     }
 
     #[test]

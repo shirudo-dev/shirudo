@@ -8,12 +8,16 @@
 //!
 //!   enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
 //!   enroll-server-binding token-tenant <token_sha256>
+//!   enroll-server-binding aws-accounts <tenant>
 //!
 //!   CLICKHOUSE_URL  the HTTP interface of the test's ClickHouse.
 //!
 //! Prints `new`, `repeat` or `rebound`. `token-tenant` looks a token
 //! up as the service does for one no policy names, and prints the
-//! tenant of an operator's token that is not retired, or `none`. Exit
+//! tenant of an operator's token that is not retired, or `none`.
+//! `aws-accounts` prints the AWS accounts a tenant registers as the
+//! service reads them, a line each: the account, the role, the regions,
+//! the AMIs and the tags as JSON. Exit
 //! status: 0; 1 when ClickHouse fails; 2 for wrong usage.
 
 use std::process::ExitCode;
@@ -23,7 +27,8 @@ use enroll_server::clickhouse::ClickHouse;
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
-       CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>";
+       CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>
+       CLICKHOUSE_URL=<url> enroll-server-binding aws-accounts <tenant>";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -45,6 +50,29 @@ async fn main() -> ExitCode {
         return match bindings.token_tenant(digest).await {
             Ok(tenant) => {
                 println!("{}", tenant.as_deref().unwrap_or("none"));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("enroll-server-binding: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let [verb, tenant] = args.as_slice()
+        && verb == "aws-accounts"
+    {
+        return match bindings.aws_accounts(tenant).await {
+            Ok(accounts) => {
+                for a in accounts {
+                    println!(
+                        "{} {} {} {} {}",
+                        a.account,
+                        a.role,
+                        serde_json::json!(a.regions),
+                        serde_json::json!(a.image_ids),
+                        serde_json::json!(a.require_tags)
+                    );
+                }
                 ExitCode::SUCCESS
             }
             Err(e) => {

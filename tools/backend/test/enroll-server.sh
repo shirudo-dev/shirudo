@@ -12,7 +12,10 @@
 # policy names has a tenant only while shirudo.tenant_tokens holds it as
 # an operator's and not retired: not once its newest row is removed,
 # again once a newer row puts it back, and never for a row tenants-put
-# loaded or a digest the table lacks. The crate's
+# loaded or a digest the table lacks. The AWS accounts a tenant
+# registers are read in the order of their IDs, with their regions,
+# AMIs and tags, without one taken away or another tenant's, and a row
+# the tree service would not have written fails the lookup. The crate's
 # test program enroll-server-binding does what the service does once it
 # has verified an answer, and what it does to find such a token's
 # tenant, over ClickHouse's HTTP interface.
@@ -87,5 +90,25 @@ run 'one retired and put back' "$bind" token-tenant "$(digest 3)"
 run 'a token of the policy' "$bind" token-tenant "$(digest 4)"
 run 'a token nobody has' "$bind" token-tenant "$(digest 5)"
 run "a digest with a quote" "$bind" token-tenant "' OR 1 = 1 --"
+
+# The accounts of shirudo.tenant_aws_accounts: acme registers two, took
+# one away and put one of them twice, umbrella registers one of acme's
+# as well, and globex has a row with an ARN for a role.
+# shellcheck disable=SC2086 # a command with its options, to be split
+$CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_aws_accounts
+	(account, tenant, role, regions, image_ids, require_tags, removed,
+	 put_by, put_at) VALUES
+	('222233334444', 'acme', 'old', ['eu-west-1'], [], map(), 0, 'alice', '2026-11-01 10:00:00.000'),
+	('222233334444', 'acme', 'shirudo-enroll', ['us-east-1', 'eu-west-1'], ['ami-0123456789abcdef0'], map('env', 'prod', 'note', 'o\\'neil \\\\ é'), 0, 'alice', '2026-11-01 10:00:00.001'),
+	('111122223333', 'acme', 'enroll', ['us-west-2'], [], map(), 0, 'alice', '2026-11-01 10:00:00.000'),
+	('999900001111', 'acme', 'enroll', ['us-west-2'], [], map(), 0, 'alice', '2026-11-01 10:00:00.000'),
+	('999900001111', 'acme', 'enroll', ['us-west-2'], [], map(), 1, 'alice', '2026-11-01 10:00:00.001'),
+	('222233334444', 'umbrella', 'theirs', ['ap-south-1'], [], map(), 0, 'bob', '2026-11-01 10:00:00.000'),
+	('555566667777', 'globex', 'arn:aws:iam::555566667777:role/x', ['us-east-1'], [], map(), 0, 'eve', '2026-11-01 10:00:00.000')"
+run 'the accounts a tenant registers' "$bind" aws-accounts acme
+run 'the same account of another tenant' "$bind" aws-accounts umbrella
+run 'a tenant with none' "$bind" aws-accounts initech
+run 'a row the tree service did not write' "$bind" aws-accounts globex
+run 'a tenant with a quote' "$bind" aws-accounts "' OR 1 = 1 --"
 
 run 'no argument' "$bind"

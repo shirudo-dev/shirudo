@@ -1568,7 +1568,13 @@ an operator's, ClickHouse failing at the lookup, and a made-up claim,
 which costs the lookup of its token and no call of EC2; on ``aws``, an instance refused as unknown or by
 account, AMI, tag or state, a refusal served from the cache, an
 instance found in a second region, and EC2 throttling, denying access
-or returning a malformed key; on ``tpm``, an endorsement key that no
+or returning a malformed key; with ``aws_roles``, an instance of an
+account its tenant registered enrolled through the tenant's role and
+recorded under it, a tenant with no account refused and enrolled once
+it registers one, an instance held to the account, AMI, tags and
+regions of its registration, a role that trusts another tenant, a
+failing role beside a working one, a tenant of the policy asked the
+old way, and a row the tree service did not write; on ``tpm``, an endorsement key that no
 tenant claims, whose name is not its public area's, or whose
 certificate does not chain, and a machine a tenant claims: enrolled
 into a tenant the policy does not name under the claim's node ID,

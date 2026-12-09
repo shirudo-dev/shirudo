@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::*;
-use enroll_server::ec2::{Ec2Error, Instance};
+use enroll_server::ec2::{Ec2Error, Instance, Scope};
 use enroll_server::proto;
 use enroll_server::tpm;
 use serde_json::{Value, json};
@@ -1392,4 +1392,260 @@ async fn tpm_claim_lookup_down() {
     assert!(log_text().contains("holds a row the tree service did not write"));
     h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
     assert_eq!(h.post("/v1/enroll", request()).await.0, 200);
+}
+
+// An account a tenant registered.
+
+const OWN_ACCOUNT: &str = "333344445555";
+const RIVAL_TOKEN: &str = "cml2YWwtdGVuYW50LXRva2VuLWZvci1hd3Mtcm9sZXM";
+
+/// The credentials the service has for an account under a tenant.
+fn role_of(tenant: &str, account: &str) -> Scope {
+    Scope::Role {
+        account: account.into(),
+        role: "shirudo-enroll".into(),
+        external_id: format!("shirudo:{tenant}"),
+    }
+}
+
+fn own_instance() -> Instance {
+    Instance {
+        owner_id: OWN_ACCOUNT.into(),
+        ..good_instance()
+    }
+}
+
+/// A service that assumes roles, with a tenant the policy does not
+/// name: `solo`, made at a login, with a token of its own.
+async fn roles_harness() -> Harness {
+    let h = Harness::start_with(Options {
+        aws_roles: true,
+        ..Options::default()
+    })
+    .await;
+    h.clickhouse.mint(MINTED_TOKEN, "solo");
+    h
+}
+
+fn solo_request(h: &Harness, id: &str) -> String {
+    h.node.aws_request(id).replace(TOKEN, MINTED_TOKEN)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_of_a_registered_account_enrolls() {
+    let h = roles_harness().await;
+    let id = "i-0a0a0a0a0a0a0a0a0";
+    h.clickhouse.register(
+        "solo",
+        OWN_ACCOUNT,
+        json!({"regions": ["us-east-1", "us-west-2"], "image_ids": [IMAGE],
+               "require_tags": {"shirudo:group": "prod-eu"}}),
+    );
+    let role = role_of("solo", OWN_ACCOUNT);
+    h.ec2.put_in(&role, "us-west-2", id, Ok(own_instance()));
+    h.ec2.put_ek_in(&role, id, Ok(h.node.aws_ek()));
+
+    let (status, body) = h.post("/v1/enroll", solo_request(&h, id)).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    // The regions of the row, in its order, and the key where the
+    // instance was found.
+    assert_eq!(*h.ec2.described.lock().unwrap(), ["us-east-1", "us-west-2"]);
+    assert_eq!(*h.ec2.ek_fetched.lock().unwrap(), ["us-west-2"]);
+    assert_eq!(h.clickhouse.kinds(), ["token", "accounts"]);
+
+    let c = challenged(&body);
+    let evidence = h.node.evidence(&c.nonce, &c.credential);
+    let reply = answer(&h, &c.session, &evidence).await;
+    // The instance ID names the node.
+    assert_enrolled(&reply, &h.node.ak_name, id);
+    let source = "aws-role:solo:333344445555";
+    assert_eq!(
+        h.clickhouse.of_kind("binding")[0].row(),
+        json!({"ak_name": h.node.ak_name, "ek_name": h.node.ek_name, "node_id": id,
+               "source": source, "tenant": "solo"})
+    );
+    let record = &h.clickhouse.records()[0];
+    assert_eq!(record["verdict"], "enrolled");
+    assert_eq!(record["source"], source);
+    assert_eq!(record["tenant"], "solo");
+    assert_eq!(record["subject"], id);
+    assert_eq!(record["account"], OWN_ACCOUNT);
+    assert_eq!(record["region"], "us-west-2");
+    assert_eq!(record["image_id"], IMAGE);
+
+    // Decided once: the same instance costs no call again.
+    let (status, _) = h.post("/v1/enroll", solo_request(&h, id)).await;
+    assert_eq!(status, 200);
+    assert_eq!(h.ec2.describes(), 2);
+    assert_eq!(h.ec2.ek_fetches(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_without_an_account_enrolls_once_it_registers_one() {
+    let h = roles_harness().await;
+    let id = "i-0b0b0b0b0b0b0b0b0";
+    let role = role_of("solo", OWN_ACCOUNT);
+    h.ec2.put_in(&role, "us-east-1", id, Ok(own_instance()));
+    h.ec2.put_ek_in(&role, id, Ok(h.node.aws_ek()));
+
+    let reply = h.post("/v1/enroll", solo_request(&h, id)).await;
+    assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+    assert_eq!(h.ec2.describes(), 0);
+    assert!(log_text().contains("the token's tenant has no AWS account"));
+    // That refusal is not remembered.
+    h.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    assert_eq!(h.post("/v1/enroll", solo_request(&h, id)).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_registered_account_holds_its_instances_to_its_filters() {
+    let h = roles_harness().await;
+    h.clickhouse.register(
+        "solo",
+        OWN_ACCOUNT,
+        json!({"image_ids": [IMAGE], "require_tags": {"shirudo:group": "prod-eu"}}),
+    );
+    let role = role_of("solo", OWN_ACCOUNT);
+    let cases: [(&str, Change); 4] = [
+        // What a role of one account says of another's instance is
+        // not taken.
+        ("i-0c000000000000001", |i| i.owner_id = ACCOUNT.into()),
+        ("i-0c000000000000002", |i| {
+            i.image_id = "ami-00000000".into()
+        }),
+        ("i-0c000000000000003", |i| i.tags.clear()),
+        ("i-0c000000000000004", |i| i.state = "stopped".into()),
+    ];
+    for (id, change) in cases {
+        let mut instance = own_instance();
+        change(&mut instance);
+        h.ec2.put_in(&role, "us-east-1", id, Ok(instance));
+        h.ec2.put_ek_in(&role, id, Ok(h.node.aws_ek()));
+        let reply = h.post("/v1/enroll", solo_request(&h, id)).await;
+        assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+    }
+    // An instance the service's own credentials see is not the
+    // tenant's, and neither is one of a region the row does not name.
+    h.ec2
+        .put("us-east-1", "i-0c000000000000005", Ok(own_instance()));
+    h.ec2.put_in(
+        &role,
+        "eu-west-1",
+        "i-0c000000000000006",
+        Ok(own_instance()),
+    );
+    for id in ["i-0c000000000000005", "i-0c000000000000006"] {
+        let reply = h.post("/v1/enroll", solo_request(&h, id)).await;
+        assert_refused(&reply, 403, "policy", &h.node.ak_name, "");
+    }
+    assert_eq!(h.ec2.ek_fetches(), 0);
+    assert_eq!(h.service.commands_run(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_is_assumed_as_the_tenant_of_the_token() {
+    let h = roles_harness().await;
+    h.clickhouse.mint(RIVAL_TOKEN, "rival");
+    let id = "i-0d0d0d0d0d0d0d0d0";
+    // Both register the account. Its role trusts the service under
+    // the external ID of solo alone, so EC2 answers for solo alone.
+    h.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    h.clickhouse.register("rival", OWN_ACCOUNT, json!({}));
+    let role = role_of("solo", OWN_ACCOUNT);
+    h.ec2.put_in(&role, "us-east-1", id, Ok(own_instance()));
+    h.ec2.put_ek_in(&role, id, Ok(h.node.aws_ek()));
+    h.ec2.put_in(
+        &role_of("rival", OWN_ACCOUNT),
+        "us-east-1",
+        id,
+        Err(Ec2Error::Unavailable("AccessDenied: sts:AssumeRole".into())),
+    );
+
+    // A role that cannot be assumed is no decision: try again later.
+    let rival = h.node.aws_request(id).replace(TOKEN, RIVAL_TOKEN);
+    for _ in 0..2 {
+        let (status, body) = h.post("/v1/enroll", rival.clone()).await;
+        assert_eq!((status, text(&body).as_str()), (503, "try again later\n"));
+    }
+    assert_eq!(h.ec2.describes(), 2);
+    // And nothing of it reaches the tenant the role does trust.
+    assert_eq!(h.post("/v1/enroll", solo_request(&h, id)).await.0, 200);
+    // What solo was told is not told to rival either.
+    assert_eq!(h.post("/v1/enroll", rival).await.0, 503);
+    assert_eq!(h.ec2.ek_fetches(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_account_whose_role_fails_does_not_hide_another() {
+    let h = roles_harness().await;
+    let id = "i-0e0e0e0e0e0e0e0e0";
+    let broken = "111100002222";
+    h.clickhouse.register(
+        "solo",
+        broken,
+        json!({"regions": ["us-east-1", "us-west-2"]}),
+    );
+    h.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    h.ec2.put_in(
+        &role_of("solo", broken),
+        "us-east-1",
+        id,
+        Err(Ec2Error::Unavailable("AccessDenied".into())),
+    );
+    // No account knows the instance and one could not be asked.
+    assert_eq!(h.post("/v1/enroll", solo_request(&h, id)).await.0, 503);
+    // The failed account is asked once, not in each of its regions.
+    assert_eq!(*h.ec2.described.lock().unwrap(), ["us-east-1", "us-east-1"]);
+    assert!(log_text().contains("aws-role:solo:111100002222"));
+
+    let role = role_of("solo", OWN_ACCOUNT);
+    h.ec2.put_in(&role, "us-east-1", id, Ok(own_instance()));
+    h.ec2.put_ek_in(&role, id, Ok(h.node.aws_ek()));
+    assert_eq!(h.post("/v1/enroll", solo_request(&h, id)).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenant_of_the_policy_is_asked_with_the_services_own_role() {
+    let h = Harness::start_with(Options {
+        aws_roles: true,
+        ..Options::default()
+    })
+    .await;
+    // A row for a tenant the policy gives accounts is not read.
+    h.clickhouse.register(TENANT, OWN_ACCOUNT, json!({}));
+    challenge(&h, P::Aws).await;
+    assert!(h.clickhouse.of_kind("accounts").is_empty());
+
+    // Without aws_roles no row is read for anyone.
+    let off = Harness::start().await;
+    off.clickhouse.mint(MINTED_TOKEN, "solo");
+    off.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    let reply = off.post("/v1/enroll", solo_request(&off, INSTANCE)).await;
+    assert_refused(&reply, 403, "policy", &off.node.ak_name, "");
+    assert!(off.clickhouse.of_kind("accounts").is_empty());
+    assert_eq!(off.ec2.describes(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_the_tree_service_did_not_write_enrolls_nothing() {
+    for more in [
+        json!({"role": "arn:aws:iam::333344445555:role/x"}),
+        json!({"regions": []}),
+        json!({"account": "3333"}),
+    ] {
+        let h = roles_harness().await;
+        h.clickhouse.register("solo", OWN_ACCOUNT, more);
+        let (status, _) = h.post("/v1/enroll", solo_request(&h, INSTANCE)).await;
+        assert_eq!(status, 503);
+        assert_eq!(h.ec2.describes(), 0);
+    }
+    // FINAL leaves one row for an account.
+    let h = roles_harness().await;
+    h.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    h.clickhouse.register("solo", OWN_ACCOUNT, json!({}));
+    assert_eq!(
+        h.post("/v1/enroll", solo_request(&h, INSTANCE)).await.0,
+        503
+    );
+    assert!(log_text().contains("holds a row the tree service did not write"));
 }

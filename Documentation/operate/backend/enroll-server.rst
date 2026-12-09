@@ -26,7 +26,8 @@ What authorizes a node
 ----------------------
 
 A provider says where the endorsement key and the authorization come
-from. A policy configures one or both.
+from. A policy configures one or both, and for ``aws`` one or both of
+the ways to ask EC2.
 
 .. list-table::
    :header-rows: 1
@@ -40,6 +41,13 @@ from. A policy configures one or both.
        names. A NitroTPM has no endorsement certificate.
      - ``DescribeInstances``: the instance is ``running``, in an account
        and under an AMI the policy lists, with the tags it requires.
+   * - ``aws``, with ``aws_roles``
+     - The same call, made through the role the tenant of the node's
+       token made for the service in an account of its own.
+     - ``DescribeInstances`` through that role: the instance is
+       ``running``, in an account the tenant registers in
+       ``shirudo.tenant_aws_accounts``, under an AMI and with the tags
+       the registration names.
    * - ``tpm``
      - The node sends the key and its certificate, which must chain to
        the issuers in ``tpm.ek_ca``.
@@ -50,8 +58,8 @@ Every node also names the tenant it enrolls into, with the tenant's
 token from its config image (``tenant.token_file``,
 :doc:`/reference/configuration`). The token is a secret every node of
 the tenant holds, so it only chooses the tenant: the instance's account
-has to be one the policy gives that tenant too, or the endorsement key
-one that tenant claims. A token that leaks lets nobody enroll a machine
+has to be one the policy gives that tenant too or one the tenant
+registers, or the endorsement key one that tenant claims. A token that leaks lets nobody enroll a machine
 of another tenant's, or one nobody claimed. The service records the tenant with the
 binding, and a key enrolled in one tenant is refused in another as
 ``rebound``.
@@ -60,9 +68,9 @@ The service knows a token by its SHA-256. It looks for the digest in
 its policy first, under ``tenants.<name>.tokens``. A digest no tenant of
 the policy names it looks up in ``shirudo.tenant_tokens``, among the
 rows whose ``source`` is ``operator`` and that are not removed
-(:doc:`tables/reference`). On ``aws`` the tenant such a row gives has
-to be one the policy names, because only the policy says which
-accounts are the tenant's. The service asks the table for
+(:doc:`tables/reference`). On ``aws`` without ``aws_roles`` the tenant
+such a row gives has to be one the policy names, because only the
+policy says which accounts are the tenant's. The service asks the table for
 every such request and remembers no answer, so a token whose row is
 removed enrolls nothing from the next request on, without a restart.
 
@@ -84,6 +92,35 @@ login enrolls its nodes. The service reads the claim at every request
 and remembers none: a machine claimed now enrolls at its next try
 without a restart, and one whose claim is deleted enrolls nowhere from
 then on. The policy file names no machine.
+
+With ``aws_roles`` a tenant brings its own AWS account, which is how a
+tenant made at a login enrolls its instances. An operator of the tenant
+makes a role in the account that trusts your service, and registers the
+account with ``shirudo backend aws-account put`` (:doc:`tree-server`,
+"Register an AWS account"). For a tenant the policy gives no account,
+the service reads the tenant's registrations, and asks EC2 for the
+instance through the role of each, in the order of the account IDs and
+in each account's regions in the order given, until one knows the
+instance.
+
+- The service assumes a role with the external ID ``shirudo:<tenant>``,
+  the tenant of the node's token. A role trusts one tenant, so a tenant
+  that registers an account of somebody else gets no answer through
+  it. Registering proves nothing and need not: the role decides.
+- An instance is held to the registration it was found through: its
+  account is the registered one, and its AMI and tags are what the
+  registration names.
+- The node is named after its instance, and the source recorded is
+  ``aws-role:<tenant>:<account>``.
+- A tenant the policy gives accounts is asked about with the service's
+  own credentials, as without ``aws_roles``. Its registrations are not
+  read.
+- The registrations are read when an instance is first looked for. What
+  the service then decided holds for 5 minutes, so a tenant with no
+  registration enrolls as soon as it has one, and an instance of an
+  account that was taken away may still enroll for that long.
+- A role that cannot be assumed is a failed call, and the node is told
+  to try again. The other accounts of the tenant are still asked.
 
 Everything a node sends is a claim. The service encrypts the credential
 to the key the provider vouches for and binds it to the name of the
@@ -120,6 +157,7 @@ Write the policy
             "image_ids": null,
             "require_tags": {"shirudo:group": "prod-eu"},
             "node_id": "instance-id"},
+    "aws_roles": {"partition": "aws", "session_name": "shirudo-enroll"},
     "tpm": {"ek_ca": "/etc/enroll/ek-ca.pem"},
     "tenants": {"acme": {"tokens": ["4e5d0d1c..."],
                          "aws_accounts": ["123456789012"]}}}
@@ -153,7 +191,9 @@ given twice.
    * - ``aws.source``
      - What vouched, as ``shirudo.enrollments`` records it: 1 to 128
        bytes with no control character. On ``tpm`` the service records
-       ``machines:<tenant>``, the tenant whose claim it enrolled.
+       ``machines:<tenant>``, the tenant whose claim it enrolled, and
+       for an account a tenant registered
+       ``aws-role:<tenant>:<account>``.
    * - ``aws.accounts``
      - The account the service's role sees. An instance of another
        account is refused. The service assumes no role in other
@@ -166,14 +206,28 @@ given twice.
      - Tags an instance must carry, each with this value.
    * - ``aws.node_id``
      - ``instance-id``: the node is named after its instance.
+   * - ``aws_roles``
+     - Present, even empty, the service enrolls instances of the AWS
+       accounts tenants register, through the roles they made for it.
+       Absent, it assumes no role.
+   * - ``aws_roles.partition``
+     - The partition the roles are in: ``aws``, ``aws-us-gov`` or
+       ``aws-cn``. Default ``aws``. It is the partition of the
+       service's own credentials.
+   * - ``aws_roles.session_name``
+     - The session name the service assumes a role under, which the
+       tenant's CloudTrail shows: 2 to 64 letters, digits and
+       ``+=,.@_-``. Default ``shirudo-enroll``.
    * - ``tpm.ek_ca``
      - Absolute path of the PEM bundle of issuers an endorsement
        certificate must chain to.
    * - ``tenants``
      - The tenants the file gives tokens or accounts, up to 1024, by
        name: a lowercase letter or digit and up to 62 of ``a-z``,
-       ``0-9``, ``.``, ``_`` and ``-``. With ``tpm`` it may be empty,
-       and a tenant it does not name enrolls the machines it claims.
+       ``0-9``, ``.``, ``_`` and ``-``. With ``tpm`` or ``aws_roles``
+       it may be empty, and a tenant it does not name enrolls the
+       machines it claims and the instances of the accounts it
+       registers.
    * - ``tenants.<name>.tokens``
      - The SHA-256 of each token a node of the tenant may send, 64
        lowercase hex digits. Two while you replace a token. Optional,
@@ -183,13 +237,16 @@ given twice.
      - The accounts of ``aws.accounts`` whose instances are the
        tenant's.
 
-Without ``tpm`` a tenant names at least one account. No token or
-account is given to two tenants.
+Without ``tpm`` and ``aws_roles`` a tenant names at least one account.
+No token or account is given to two tenants. A policy has ``aws``,
+``aws_roles`` or ``tpm``.
 
 On ``aws``, whoever can launch an instance in the account under an
 allowed AMI and give it the required tags can enroll it. Restrict
 ``ec2:RunInstances`` and ``ec2:CreateTags`` to match, and set ``expect``
-where the AMI alone does not say what the node booted.
+where the AMI alone does not say what the node booted. With
+``aws_roles`` that is each tenant's to do in its own account, and what
+it allows reaches its own tenant alone.
 
 Make a tenant token
 ~~~~~~~~~~~~~~~~~~~
@@ -270,7 +327,9 @@ Run it
      - PEM roots for an ``https`` ClickHouse URL. Default: the system's.
 
 AWS credentials come from the SDK's usual chain: the instance role, the
-environment, a profile.
+environment, a profile. With ``aws_roles`` they are also what assumes
+the tenants' roles: tell your tenants the ARN of that principal, with
+``aws_principal`` in the tree service's policy (:doc:`tree-server`).
 
 A unit for it, with the key file as a systemd credential:
 
@@ -294,11 +353,14 @@ Least privilege
 ~~~~~~~~~~~~~~~
 
 - IAM, for ``aws``: ``ec2:DescribeInstances`` and
-  ``ec2:GetInstanceTpmEkPub``.
+  ``ec2:GetInstanceTpmEkPub``. For ``aws_roles``: ``sts:AssumeRole``,
+  and nothing of EC2 unless the policy has ``aws`` too. A tenant's role
+  allows the two EC2 actions.
 - ClickHouse: ``SELECT`` on ``shirudo.enrollments`` and
   ``shirudo.tenant_tokens``, and ``INSERT`` on ``shirudo.enrollments``,
   ``shirudo.nodes`` and ``shirudo.enrollment_records``. With ``tpm``,
-  ``SELECT`` on ``shirudo.tenant_machines`` as well.
+  ``SELECT`` on ``shirudo.tenant_machines`` as well, and with
+  ``aws_roles`` on ``shirudo.tenant_aws_accounts``.
 
 What it keeps and what it does not
 ----------------------------------
@@ -346,7 +408,10 @@ an enrollment. It never logs a credential or a session token.
      - What to do
    * - ``refused by policy``
      - Read ``why``: the instance or the endorsement key is not one the
-       policy allows. ``the token's tenant does not claim the
+       policy allows. ``the token's tenant has no AWS account`` is a
+       tenant that the policy gives no account and that registered
+       none, or a service without ``aws_roles``. ``the token's tenant
+       does not claim the
        endorsement key`` is a machine its tenant has not claimed with
        ``shirudo backend machine put``, or one whose image carries the
        token of another tenant than the one that claims it. A refused
@@ -365,7 +430,12 @@ an enrollment. It never logs a credential or a session token.
    * - ``DescribeInstances failed``, ``cannot enroll the binding``,
        ``cannot look up the tenant of a token``
      - AWS or ClickHouse did not answer. The node gets status 503 and
-       tries again.
+       tries again. With a ``source`` of ``aws-role:<tenant>:<account>``
+       the call went through that tenant's role: ``why`` says what STS
+       or EC2 answered, which is most often a role that does not exist,
+       does not trust your principal under the external ID
+       ``shirudo:<tenant>``, or lacks one of the two EC2 actions. It is
+       the tenant's to fix.
 
 Limits
 ------

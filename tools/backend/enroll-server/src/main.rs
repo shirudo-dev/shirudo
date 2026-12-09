@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use enroll_server::clock::system_clock;
-use enroll_server::ec2::{Ec2, SdkEc2};
+use enroll_server::ec2::{Ec2, Roles, SdkEc2};
 use enroll_server::enroll::Service;
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::policy::{POLICY_MAX, Policy};
@@ -71,9 +71,17 @@ async fn run(options: Options) -> Result<(), String> {
     }
     let clickhouse = options::clickhouse(&options.clickhouse)?;
 
-    let ec2: Option<Arc<dyn Ec2>> = match &policy.aws {
-        Some(aws) => Some(Arc::new(SdkEc2::new(&aws.regions, None).await)),
-        None => None,
+    let roles = policy.aws_roles.as_ref().map(|roles| Roles {
+        partition: roles.partition.clone(),
+        session_name: roles.session_name.clone(),
+    });
+    let ec2: Option<Arc<dyn Ec2>> = if policy.aws.is_some() || roles.is_some() {
+        let regions = policy.aws.as_ref().map(|aws| aws.regions.as_slice());
+        Some(Arc::new(
+            SdkEc2::new(regions.unwrap_or_default(), roles).await,
+        ))
+    } else {
+        None
     };
     let program = PathBuf::from(env("SHIRUDO").unwrap_or_else(|| "shirudo".into()));
     let shirudo = Shirudo::new(Setup {

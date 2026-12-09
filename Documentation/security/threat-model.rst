@@ -2212,8 +2212,8 @@ R26 An enrollment service is trusted with enrollment
    (:doc:`/operate/backend/enroll-server`) decides which attestation
    keys a backend reads as ``enrolled``. Whoever controls it, its
    policy file, its ClickHouse user or, on the ``aws`` provider, its
-   IAM role can enroll any key, as an operator running ``enroll-put``
-   can. What the service cannot do is make ``attest verify`` pass for
+   AWS credentials can enroll any key, as an operator running
+   ``enroll-put`` can. What the service cannot do is make ``attest verify`` pass for
    a key that is in no TPM it vouches for: each enrolled row of
    ``shirudo.enrollment_records`` holds the answer, the nonce and the
    credential, and verifies again offline.
@@ -2234,7 +2234,8 @@ R26 An enrollment service is trusted with enrollment
    of the tenant holds in its config image, so whoever reads one image
    holds it. The token only chooses: the service enrolls a key into a
    tenant only when the instance's account is one the policy gives that
-   tenant, or the tenant claims the endorsement key, so a token that
+   tenant or one the tenant registered and gave the service a role in,
+   or the tenant claims the endorsement key, so a token that
    leaks enrolls no machine of another tenant's. A key stays in the
    tenant it enrolled into; the service refuses it in another as
    ``rebound``. The service takes a token whose digest its policy names,
@@ -2244,9 +2245,36 @@ R26 An enrollment service is trusted with enrollment
    which the service reads at every request. The tree service writes it
    for whoever holds an operator token of the tenant (R28), so the
    holder of such a token, and not only whoever edits the policy file
-   and the table, admits a tenant token. The accounts of a tenant still
-   come from the policy alone, so on ``aws`` a row in the table enrolls
-   no instance the policy does not give the tenant.
+   and the table, admits a tenant token. Without ``aws_roles`` the
+   accounts of a tenant still come from the policy alone, so on ``aws``
+   a row in the table enrolls no instance the policy does not give the
+   tenant.
+
+   With ``aws_roles`` in its policy the service also enrolls an
+   instance of an AWS account its tenant registered in
+   ``shirudo.tenant_aws_accounts``, and asks EC2 through a role of that
+   account. No file then says which accounts are whose, and none has
+   to: the service assumes a role with the external ID
+   ``shirudo:<tenant>``, the tenant of the node's token, so the role's
+   trust policy, which only who controls the account writes, says which
+   tenant the account answers for. A tenant that registers an account
+   of somebody else gets no answer through it, and whoever writes the
+   table, the tree service for whoever holds an operator token of the
+   tenant (R28), enrolls nothing a role does not allow. A role that
+   leaves out the external ID condition answers for every tenant of the
+   backend, and then any of them that registers the account enrolls its
+   instances into itself: that condition is the tenant's to write. What
+   the role allows, the two EC2 calls, is all the service gets in the
+   account, and all that whoever holds the service's AWS credentials
+   gets in every registered account: the instances, their tags and the
+   endorsement keys of each, read and no more. Within an account,
+   whoever can launch an instance that passes the registration's AMI
+   and tags enrolls it into the tenant, as on ``aws`` without roles. A
+   call into a tenant's account costs that account's API quota, and a
+   holder of the tenant's token who names instance IDs that do not
+   exist has the service make one call for each region of each
+   registered account, at most 64 accounts of 16 regions, within the
+   service's limit for a source address.
 
    On ``tpm`` no file says which machines are the operator's. Any TPM
    whose certificate chains to ``tpm.ek_ca`` enrolls into the tenant of
@@ -2331,7 +2359,10 @@ R28 A tree service is trusted with the choice of a tree
    call, and stores and logs its digest only. Such a token is the
    tenant's for the whole backend, as one of the policy file is. Alone
    it enrolls nothing, since the instance's account or the endorsement
-   key must be the tenant's (R26), and it files no enrolled key's
+   key must be the tenant's (R26), and the holder of an operator token
+   says which are: it claims machines and registers AWS accounts for
+   the tenant, neither of which enrolls anything of another tenant's.
+   It files no enrolled key's
    records elsewhere; with ``tenant_check`` loose it decides which
    tenant the records of a key that has not enrolled are filed under
    (R17). Retiring a token stops the answers to the targets that carry

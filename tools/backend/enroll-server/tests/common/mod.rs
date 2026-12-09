@@ -192,13 +192,18 @@ pub struct Query {
 
 impl Query {
     /// The table an INSERT writes, `token` for the lookup of a token's
-    /// tenant, `claim` for that of a machine's, or `select`.
+    /// tenant, `claim` for that of a machine's, `accounts` for that of
+    /// a tenant's AWS accounts, or `select`.
     pub fn kind(&self) -> &'static str {
         if self.query.starts_with("SELECT") && self.query.contains("shirudo.tenant_tokens") {
             "token"
         } else if self.query.starts_with("SELECT") && self.query.contains("shirudo.tenant_machines")
         {
             "claim"
+        } else if self.query.starts_with("SELECT")
+            && self.query.contains("shirudo.tenant_aws_accounts")
+        {
+            "accounts"
         } else if self.query.starts_with("SELECT") {
             "select"
         } else if self.query.contains("shirudo.enrollment_records") {
@@ -238,6 +243,9 @@ pub struct FakeClickHouse {
     /// shirudo.tenant_machines, by ek_name and tenant: the row FINAL
     /// reads.
     pub machines: Mutex<HashMap<(String, String), Value>>,
+    /// shirudo.tenant_aws_accounts, by tenant: the rows FINAL reads, in
+    /// the order they were put.
+    pub aws_accounts: Mutex<HashMap<String, Vec<Value>>>,
     /// Answer every query with an error.
     pub down: AtomicBool,
     /// Answer an insert of this kind with an error.
@@ -318,6 +326,19 @@ impl FakeClickHouse {
         self.machines.lock().unwrap().remove(&key);
     }
 
+    /// Registers an AWS account for a tenant, as the tree service
+    /// stores one. `more` sets members over the defaults: the role
+    /// `shirudo-enroll`, the region us-east-1 and no filter.
+    pub fn register(&self, tenant: &str, account: &str, more: Value) {
+        let mut row = json!({"account": account, "role": "shirudo-enroll",
+            "regions": ["us-east-1"], "image_ids": [], "require_tags": {}});
+        for (key, value) in more.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        let mut accounts = self.aws_accounts.lock().unwrap();
+        accounts.entry(tenant.to_string()).or_default().push(row);
+    }
+
     pub fn bind(&self, ak_name: &str, ek_name: &str, node_id: &str, tenant: &str) {
         self.bindings.lock().unwrap().insert(
             ak_name.to_string(),
@@ -368,6 +389,24 @@ impl Answers for FakeClickHouse {
                     Some(row) => (200, format!("{row}\n")),
                     None => (200, String::new()),
                 }
+            }
+            "accounts" => {
+                for part in [
+                    "{tenant:String}",
+                    "removed = 0",
+                    "FINAL",
+                    "ORDER BY account",
+                ] {
+                    assert!(query.query.contains(part), "{}", query.query);
+                }
+                let accounts = self.aws_accounts.lock().unwrap();
+                let rows = accounts.get(&query.params["tenant"]);
+                let text = rows
+                    .into_iter()
+                    .flatten()
+                    .map(|row| format!("{row}\n"))
+                    .collect();
+                (200, text)
             }
             "select" => {
                 // The value arrives as a parameter, never in the text.
@@ -550,6 +589,8 @@ pub struct Options {
     pub commands: u32,
     pub ttl: u64,
     pub aws: bool,
+    /// Whether the policy has `aws_roles`.
+    pub aws_roles: bool,
     pub tpm: bool,
     pub image_ids: Value,
     /// Whether the policy names a token for its tenants. Without one a
@@ -567,6 +608,7 @@ impl Default for Options {
             commands: 8,
             ttl: 600,
             aws: true,
+            aws_roles: false,
             tpm: true,
             image_ids: json!([IMAGE]),
             policy_tokens: true,
@@ -819,6 +861,9 @@ impl Harness {
                 "regions": ["eu-central-1", "eu-west-1"], "image_ids": options.image_ids,
                 "require_tags": {"shirudo:group": "prod-eu"}, "node_id": "instance-id"});
         }
+        if options.aws_roles {
+            policy["aws_roles"] = json!({});
+        }
         if options.tpm {
             policy["tpm"] = json!({"ek_ca": bundle});
         }
@@ -868,7 +913,7 @@ impl Harness {
             policy,
             TokenKey::generate().unwrap(),
             shirudo,
-            options.aws.then(|| ec2.clone() as Arc<dyn Ec2>),
+            (options.aws || options.aws_roles).then(|| ec2.clone() as Arc<dyn Ec2>),
             client,
             Arc::new(move || now.load(Ordering::SeqCst)),
         ));

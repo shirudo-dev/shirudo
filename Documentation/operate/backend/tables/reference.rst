@@ -711,6 +711,11 @@ shirudo.tenant_aws_accounts
      that trusts the backend under the tenant's external ID,
      ``shirudo:<tenant>``, so a row for an account of somebody else
      enrolls nothing.
+   - An enrollment service whose policy has ``aws_roles`` reads a
+     tenant's rows when it looks for an instance under that tenant's
+     token, and enrolls one it finds through a row's role with the
+     instance ID as node ID and the source
+     ``aws-role:<tenant>:<account>``.
 
    :account: The ID of the AWS account, 12 digits.
    :tenant: The tenant that registers the account.

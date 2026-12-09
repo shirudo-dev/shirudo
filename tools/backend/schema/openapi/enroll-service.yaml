@@ -80,8 +80,13 @@ paths:
         it claims to be: an EC2 instance (`aws`) or a TPM with an
         endorsement certificate (`tpm`). The tenant of the token is the
         one whose `tokens` in the policy hold its SHA-256, or else the
-        tenant of the policy that `shirudo.tenant_tokens` names for it
+        tenant that `shirudo.tenant_tokens` names for it
         in a row whose `source` is `operator` and that is not removed.
+        An instance is the tenant's when its account is one the policy
+        gives the tenant, or, where the policy has `aws_roles`, one the
+        tenant registered in `shirudo.tenant_aws_accounts`: the service
+        then asks EC2 through the role the registration names, with the
+        external ID `shirudo:<tenant>`.
         The service holds the claim against its policy and answers with a
         challenge for the attestation key under the endorsement key it
         vouches for. It keeps no table of challenges: what it decided is
@@ -461,7 +466,8 @@ components:
             - `policy` (403): the service's policy does not allow the
               instance or the endorsement key, no tenant has the token,
               the instance or the endorsement key is not the token's
-              tenant's, or the endorsement certificate does not chain to
+              tenant's, the tenant has no AWS account, or the endorsement
+              certificate does not chain to
               the service's issuers.
             - `verify` (403): the answer does not verify. Its nonce or its
               attestation key is not the session's, the credential is not

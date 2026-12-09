@@ -244,7 +244,9 @@ Result
      - The service's policy does not allow the instance, no tenant has
        the token, in the policy or as an operator token of
        ``shirudo.tenant_tokens``, the instance is not the token's
-       tenant's or that tenant does not claim the endorsement key, or
+       tenant's, in an account the policy gives the tenant or one the
+       tenant registered, or that tenant does not claim the endorsement
+       key, or
        the endorsement certificate does not chain to the service's
        issuers.
    * - ``verify``
