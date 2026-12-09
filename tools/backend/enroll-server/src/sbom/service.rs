@@ -31,9 +31,9 @@ use super::store::{SBOM_FORMAT, Store};
 use crate::clickhouse::{ChError, ClickHouse, Page};
 use crate::clock::Clock;
 use crate::hex;
-use crate::operator::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
+use crate::operator::jwt::{Caller, KeyRing, Keys};
 use crate::operator::{
-    self, Gate, OperatorCall, malformed, malformed_call, not_found, unavailable,
+    self, Credentials, Gate, OperatorCall, malformed, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
 
@@ -84,10 +84,6 @@ pub struct Operation {
     image_id: String,
     image_version: String,
     query: Option<String>,
-    /// The token of the Authorization header, or why there is none.
-    token: Result<String, Refusal>,
-    /// The tenant the Shirudo-Tenant header names.
-    tenant: Chosen,
 }
 
 pub struct Service {
@@ -371,10 +367,16 @@ impl Service {
 
     /// A call: the token first, then the image and the query string,
     /// then the store.
-    pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
+    pub async fn operate(
+        &self,
+        peer: IpAddr,
+        credentials: &Credentials,
+        op: Operation,
+        body: &[u8],
+    ) -> Reply {
         let caller = match self
             .gate
-            .authenticate((self.clock)(), peer, &op.token, &op.tenant)
+            .authenticate((self.clock)(), peer, credentials)
             .await
         {
             Ok(caller) => caller,
@@ -456,8 +458,6 @@ fn operation(head: &Parts) -> Route<Operation> {
         image_id: part(0),
         image_version: part(1),
         query: head.uri.query().map(str::to_string),
-        token: jwt::bearer(&head.headers).map(str::to_string),
-        tenant: jwt::chosen_tenant(&head.headers),
     };
     Route::Call(operation, 0)
 }
@@ -476,8 +476,9 @@ impl Routes for OperatorApi {
     fn route(&self, head: &Parts) -> Route<Self::Call> {
         match operator::route(head, operation) {
             // Only a put carries a body, an SBOM.
-            Route::Call(OperatorCall::Record(op), _) if op.action == Action::Put => {
-                Route::Call(OperatorCall::Record(op), self.0.policy.limits.sbom_bytes)
+            Route::Call(OperatorCall::Record(credentials, op), _) if op.action == Action::Put => {
+                let cap = self.0.policy.limits.sbom_bytes;
+                Route::Call(OperatorCall::Record(credentials, op), cap)
             }
             route => route,
         }
@@ -488,7 +489,9 @@ impl Routes for OperatorApi {
             OperatorCall::Session(call) => {
                 operator::session(&self.0.gate, (self.0.clock)(), peer, &call).await
             }
-            OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
+            OperatorCall::Record(credentials, op) => {
+                self.0.operate(peer, &credentials, op, &body).await
+            }
         }
     }
 }
@@ -496,6 +499,7 @@ impl Routes for OperatorApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operator::jwt::Refusal;
     use hyper::Request;
 
     fn head(method: &str, uri: &str) -> Parts {
@@ -509,9 +513,9 @@ mod tests {
     }
 
     fn routed(method: &str, uri: &str) -> Option<(Action, String, String, Option<String>)> {
-        match operation(&head(method, uri)) {
-            Route::Call(op, cap) => {
-                assert_eq!(op.token.as_deref(), Ok("a.b.c"));
+        match operator::route(&head(method, uri), operation) {
+            Route::Call(OperatorCall::Record(credentials, op), cap) => {
+                assert_eq!(credentials.token.as_deref(), Ok("a.b.c"));
                 assert_eq!(cap, 0);
                 Some((op.action, op.image_id, op.image_version, op.query))
             }
@@ -609,10 +613,13 @@ mod tests {
     #[test]
     fn a_call_without_a_token_is_still_routed() {
         let request = Request::builder().uri("/v1/sboms").body(()).unwrap();
-        let Route::Call(op, _) = operation(&request.into_parts().0) else {
+        let head = request.into_parts().0;
+        let Route::Call(OperatorCall::Record(credentials, _), _) =
+            operator::route(&head, operation)
+        else {
             panic!("not routed");
         };
-        assert_eq!(op.token, Err(Refusal::Missing));
+        assert_eq!(credentials.token, Err(Refusal::Missing));
     }
 
     #[test]

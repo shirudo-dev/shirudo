@@ -15,8 +15,8 @@ pub mod tokens;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use hyper::Method;
 use hyper::http::request::Parts;
+use hyper::{HeaderMap, Method};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -138,15 +138,18 @@ impl Gate {
         &self,
         now: u64,
         peer: IpAddr,
-        token: &Result<String, Refusal>,
-        chosen: &Chosen,
+        credentials: &Credentials,
     ) -> Result<Caller, Reply> {
         let refuse = |why: &str| {
             // Never the token.
             info!(%peer, why, "operator call refused");
             Reply::unauthorized()
         };
-        let token = token.as_deref().map_err(|why| refuse(why.as_str()))?;
+        let chosen = &credentials.tenant;
+        let token = credentials
+            .token
+            .as_deref()
+            .map_err(|why| refuse(why.as_str()))?;
         if *chosen == Chosen::Malformed {
             info!(%peer, why = "Shirudo-Tenant is not one tenant name", "operator call refused");
             return Err(malformed());
@@ -209,18 +212,36 @@ pub fn malformed_call(caller: &Caller, action: &str, subject: &str, why: &str) -
     malformed()
 }
 
+/// What a call's head says of who it speaks for. `route` reads it for
+/// every call, and a service checks it before anything else.
+pub struct Credentials {
+    /// The token of the Authorization header, or why there is none.
+    pub token: Result<String, Refusal>,
+    /// The tenant the Shirudo-Tenant header names.
+    pub tenant: Chosen,
+}
+
+impl Credentials {
+    pub fn of(headers: &HeaderMap) -> Credentials {
+        Credentials {
+            token: jwt::bearer(headers).map(str::to_string),
+            tenant: jwt::chosen_tenant(headers),
+        }
+    }
+}
+
 /// An operator's call as a service's listener routes it: the one both
-/// services answer alike, or one about the records of the service.
+/// services answer alike, or one about the records of the service,
+/// with the credentials it came with.
 pub enum OperatorCall<T> {
     Session(SessionCall),
-    Record(T),
+    Record(Credentials, T),
 }
 
 /// `GET /v1/session` as its head gives it.
 pub struct SessionCall {
     query: bool,
-    token: Result<String, Refusal>,
-    tenant: Chosen,
+    credentials: Credentials,
 }
 
 /// Who a token speaks for at this service, and until when.
@@ -234,11 +255,14 @@ struct SessionDoc<'a> {
 }
 
 /// Routes an operator's call: `/v1/session` here, any other path as
-/// `record` reads it.
+/// `record` reads it. The credentials of either are read here.
 pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorCall<T>> {
     if head.uri.path() != "/v1/session" {
         return match record(head) {
-            Route::Call(call, cap) => Route::Call(OperatorCall::Record(call), cap),
+            Route::Call(call, cap) => {
+                let credentials = Credentials::of(&head.headers);
+                Route::Call(OperatorCall::Record(credentials, call), cap)
+            }
             Route::WrongMethod => Route::WrongMethod,
             Route::Unknown => Route::Unknown,
         };
@@ -248,8 +272,7 @@ pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorC
     }
     let call = SessionCall {
         query: head.uri.query().is_some(),
-        token: jwt::bearer(&head.headers).map(str::to_string),
-        tenant: jwt::chosen_tenant(&head.headers),
+        credentials: Credentials::of(&head.headers),
     };
     Route::Call(OperatorCall::Session(call), 0)
 }
@@ -258,10 +281,7 @@ pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorC
 /// what it says. The answer is about the token alone, so no store is
 /// asked and a tenant the service has no records of gets one too.
 pub async fn session(gate: &Gate, now: u64, peer: IpAddr, call: &SessionCall) -> Reply {
-    let caller = match gate
-        .authenticate(now, peer, &call.token, &call.tenant)
-        .await
-    {
+    let caller = match gate.authenticate(now, peer, &call.credentials).await {
         Ok(caller) => caller,
         Err(reply) => return reply,
     };
@@ -356,7 +376,7 @@ mod tests {
         // Any other path is the service's to read.
         assert!(matches!(
             route(&head("GET", "/v1/records"), record),
-            Route::Call(OperatorCall::Record("records"), 7)
+            Route::Call(OperatorCall::Record(_, "records"), 7)
         ));
         assert!(matches!(
             route(&head("GET", "/v1/session/x"), record),
@@ -366,5 +386,34 @@ mod tests {
             route(&head("GET", "/v1/sessions"), record),
             Route::Unknown
         ));
+    }
+
+    fn credentials(head: &Parts) -> Credentials {
+        match route(head, record) {
+            Route::Call(OperatorCall::Record(credentials, _), _) => credentials,
+            Route::Call(OperatorCall::Session(call), _) => call.credentials,
+            _ => panic!("not routed"),
+        }
+    }
+
+    #[test]
+    fn every_call_carries_its_credentials() {
+        for uri in ["/v1/records", "/v1/session"] {
+            let mut given = head("GET", uri);
+            given
+                .headers
+                .insert("authorization", "Bearer a.b.c".parse().unwrap());
+            given
+                .headers
+                .insert(jwt::TENANT_HEADER, "prod".parse().unwrap());
+            let read = credentials(&given);
+            assert_eq!(read.token.as_deref(), Ok("a.b.c"), "{uri}");
+            assert_eq!(read.tenant, Chosen::Tenant("prod".into()), "{uri}");
+            // A call without them is still routed, and refused once
+            // its service checks them.
+            let read = credentials(&head("GET", uri));
+            assert_eq!(read.token, Err(Refusal::Missing), "{uri}");
+            assert_eq!(read.tenant, Chosen::None, "{uri}");
+        }
     }
 }

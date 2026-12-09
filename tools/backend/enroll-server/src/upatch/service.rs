@@ -49,9 +49,10 @@ use super::store::{
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::hex;
-use crate::operator::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
+use crate::operator::jwt::{Caller, KeyRing, Keys};
 use crate::operator::{
-    self, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found, unavailable,
+    self, Credentials, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found,
+    unavailable,
 };
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
@@ -103,10 +104,6 @@ pub struct Operation {
     /// The upatch's id, when the call is about one in a tree.
     upatch: String,
     query: Option<String>,
-    /// The token of the Authorization header, or why there is none.
-    token: Result<String, Refusal>,
-    /// The tenant the Shirudo-Tenant header names.
-    tenant: Chosen,
 }
 
 pub struct Service {
@@ -1179,10 +1176,16 @@ impl Service {
 
     /// An operator's call: the token first, then the tenant, then the
     /// names, then the stores.
-    pub async fn operate(&self, peer: IpAddr, op: Operation, body: &[u8]) -> Reply {
+    pub async fn operate(
+        &self,
+        peer: IpAddr,
+        credentials: &Credentials,
+        op: Operation,
+        body: &[u8],
+    ) -> Reply {
         let caller = match self
             .gate
-            .authenticate((self.clock)(), peer, &op.token, &op.tenant)
+            .authenticate((self.clock)(), peer, credentials)
             .await
         {
             Ok(caller) => caller,
@@ -1389,8 +1392,6 @@ fn operation(head: &Parts) -> Route<Operation> {
         name: name.to_string(),
         upatch: upatch.to_string(),
         query: head.uri.query().map(str::to_string),
-        token: jwt::bearer(&head.headers).map(str::to_string),
-        tenant: jwt::chosen_tenant(&head.headers),
     };
     Route::Call(operation, cap)
 }
@@ -1415,7 +1416,9 @@ impl Routes for OperatorApi {
             OperatorCall::Session(call) => {
                 operator::session(&self.0.gate, (self.0.clock)(), peer, &call).await
             }
-            OperatorCall::Record(op) => self.0.operate(peer, op, &body).await,
+            OperatorCall::Record(credentials, op) => {
+                self.0.operate(peer, &credentials, op, &body).await
+            }
         }
     }
 }
@@ -1423,6 +1426,7 @@ impl Routes for OperatorApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::operator::jwt::Refusal;
     use hyper::Request;
 
     fn head(method: &str, uri: &str) -> Parts {
@@ -1438,9 +1442,9 @@ mod tests {
     type Routed = (Kind, Verb, String, String, Option<String>, usize);
 
     fn routed(method: &str, uri: &str) -> Option<Routed> {
-        match operation(&head(method, uri)) {
-            Route::Call(op, cap) => {
-                assert_eq!(op.token.as_deref(), Ok("a.b.c"));
+        match operator::route(&head(method, uri), operation) {
+            Route::Call(OperatorCall::Record(credentials, op), cap) => {
+                assert_eq!(credentials.token.as_deref(), Ok("a.b.c"));
                 Some((op.kind, op.verb, op.name, op.upatch, op.query, cap))
             }
             _ => None,
@@ -1570,10 +1574,12 @@ mod tests {
             .unwrap()
             .into_parts()
             .0;
-        let Route::Call(op, _) = operation(&request) else {
+        let Route::Call(OperatorCall::Record(credentials, _), _) =
+            operator::route(&request, operation)
+        else {
             panic!("not routed");
         };
-        assert_eq!(op.token, Err(Refusal::Missing));
+        assert_eq!(credentials.token, Err(Refusal::Missing));
     }
 
     #[test]
