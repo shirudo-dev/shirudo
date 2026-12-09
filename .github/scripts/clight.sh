@@ -9,6 +9,11 @@ builder=appliedfm/coq-compcert@sha256:37fff3eb87d4a941dbcabb8579f54ddd52e5eb06a1
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 work=$root/build/clight
 clean=$work/clean
+exporter=$work/exporter
+
+prepare_builder() {
+	docker pull --platform linux/amd64 "$builder"
+}
 
 build_exporter() {
 	# Match the unsigned plain char ABI used by the checked-in exports.
@@ -24,7 +29,10 @@ build_exporter() {
 		make depend
 		make -j2 clightgen
 	'
-	sed -i 's|^stdlib_path=.*|stdlib_path=/clean/runtime|' "$clean/compcert.ini"
+	mkdir -p "$exporter"
+	install -m 0755 "$clean/clightgen" "$exporter/clightgen"
+	cp "$clean/LICENSE" "$exporter/LICENSE"
+	sed 's|^stdlib_path=.*|stdlib_path=/clean/runtime|' "$clean/compcert.ini" >"$exporter/compcert.ini"
 }
 
 check() {
@@ -50,13 +58,15 @@ check() {
 }
 
 case "$1" in
+prepare-builder) prepare_builder ;;
 build-exporter) build_exporter ;;
 check) check ;;
 *)
 	# shadow.py invokes this script from its temporary slice directory.
 	exec docker run --rm --pull=never --platform linux/amd64 --network none \
-		--user "$(id -u):$(id -g)" --entrypoint /clean/clightgen \
-		-v "$clean:/clean:ro" -v "$PWD:/case:rw" -w /case "$builder" \
-		-conf /clean/compcert.ini "$@"
+		--user "$(id -u):$(id -g)" --entrypoint /exporter/clightgen \
+		-v "$clean:/clean:ro" -v "$exporter:/exporter:ro" \
+		-v "$PWD:/case:rw" -w /case "$builder" \
+		-conf /exporter/compcert.ini "$@"
 	;;
 esac

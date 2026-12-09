@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out pinned CLean
+        id: clean
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Certora/clean
@@ -67,7 +68,18 @@ jobs:
           key: clight-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/clight.yml', '.github/scripts/clight.sh', 'testing/proofs/lean4/lean-toolchain') }}-${{ steps.source.outputs.commit }}-${{ github.sha }}
           restore-keys: clight-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/clight.yml', '.github/scripts/clight.sh', 'testing/proofs/lean4/lean-toolchain') }}-
 
+      - name: Restore CompCert exporter
+        id: exporter
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/clight/exporter
+          key: clight-exporter-${{ runner.os }}-${{ runner.arch }}-${{ steps.clean.outputs.commit }}-${{ hashFiles('.github/scripts/clight.sh') }}
+
+      - name: Prepare the pinned CompCert builder image
+        run: .github/scripts/clight.sh prepare-builder
+
       - name: Build unsigned-char CompCert exporter
+        if: steps.exporter.outputs.cache-hit != 'true'
         run: .github/scripts/clight.sh build-exporter
 
       - name: Regenerate exports and replay proofs
@@ -79,6 +91,13 @@ jobs:
         with:
           name: clight-shadow-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/clight/results/
+
+      - name: Save the checked CompCert exporter
+        if: steps.exporter.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/clight/exporter
+          key: ${{ steps.exporter.outputs.cache-primary-key }}
 
       - name: Save Lean
         if: steps.lean.outputs.cache-hit != 'true'
