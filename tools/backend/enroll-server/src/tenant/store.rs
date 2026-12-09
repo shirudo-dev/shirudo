@@ -355,7 +355,7 @@ impl TryFrom<TokenRow> for TenantToken {
             Source::Policy => row.put_by.is_empty(),
         });
         match source {
-            Some(source) if hex::is_hex_of(&row.token_sha256, 32) => Ok(TenantToken {
+            Some(source) if hex::is_sha256(&row.token_sha256) => Ok(TenantToken {
                 token_sha256: row.token_sha256,
                 source,
                 put_by: row.put_by,

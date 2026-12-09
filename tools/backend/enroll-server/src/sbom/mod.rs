@@ -17,7 +17,7 @@ mod store;
 
 pub use jobs::Jobs;
 pub use names::{
-    FINDING_NAME_MAX, FindingPlace, Key, built_at, built_at_text, is_root, is_segment, is_sha256,
+    FINDING_NAME_MAX, FindingPlace, Key, built_at, built_at_text, is_root, is_segment,
     percent_decode, percent_encode,
 };
 pub use policy::{JOBS_MAX, PATH_MAX, POLICY_MAX, Policy, is_store};

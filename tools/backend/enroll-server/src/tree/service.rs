@@ -70,7 +70,7 @@ pub enum Kind {
 
 /// The name of a tenant token in a path: its SHA-256 in lowercase hex.
 fn is_token_sha256(s: &str) -> bool {
-    hex::is_hex_of(s, 32)
+    hex::is_sha256(s)
 }
 
 impl Kind {

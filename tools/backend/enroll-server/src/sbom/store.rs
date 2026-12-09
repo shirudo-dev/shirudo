@@ -14,9 +14,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::names::{self, FindingPlace, Key};
+use super::names::{FindingPlace, Key};
 use super::proto::{Finding, Image, State};
 use crate::clickhouse::{ChError, ClickHouse, Page, at_most_one, page, parse_rows};
+use crate::hex;
 
 pub const GET_IMAGE: &str = "SELECT image_id, image_version, image_root, sbom_format, \
      sbom_sha256, toString(state) AS state, toUnixTimestamp(built_at) AS built_at, db_version, \
@@ -107,7 +108,7 @@ impl TryFrom<ImageRow> for Image {
 
     fn try_from(row: ImageRow) -> Result<Image, ChError> {
         let key = Key::new(&row.image_id, &row.image_version, &row.image_root);
-        let hashed = row.sbom_sha256.is_empty() || names::is_sha256(&row.sbom_sha256);
+        let hashed = row.sbom_sha256.is_empty() || hex::is_sha256(&row.sbom_sha256);
         match key {
             Some(key) if hashed => Ok(Image {
                 key,

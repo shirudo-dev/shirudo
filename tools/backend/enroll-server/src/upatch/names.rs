@@ -68,8 +68,7 @@ pub fn is_version(s: &str) -> bool {
 
 /// `sha256:` and 64 lowercase hex digits.
 pub fn is_digest(s: &str) -> bool {
-    s.strip_prefix("sha256:")
-        .is_some_and(|digest| hex::is_hex_of(digest, 32))
+    s.strip_prefix("sha256:").is_some_and(hex::is_sha256)
 }
 
 /// An advisory, in the characters BPM_FIX_ID_CHARS of

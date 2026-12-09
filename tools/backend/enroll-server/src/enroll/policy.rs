@@ -234,7 +234,7 @@ impl Expect {
         check_pcrs("pcrs", &self.pcrs)?;
         check_pcrs("bind_pcrs", &self.bind_pcrs)?;
         if let Some(root) = &self.config_root
-            && !hex::is_hex_of(root, 32)
+            && !hex::is_sha256(root)
         {
             return Err("expect.config_root is not 64 lowercase hex digits".into());
         }
@@ -425,7 +425,7 @@ impl Policy {
                 ));
             }
             for token in &tenant.tokens {
-                if !hex::is_hex_of(token, 32) {
+                if !hex::is_sha256(token) {
                     return Err(format!(
                         "tenants.{name}.tokens: {token:?} is not 64 lowercase hex digits"
                     ));

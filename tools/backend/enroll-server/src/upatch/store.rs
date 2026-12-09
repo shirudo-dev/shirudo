@@ -334,7 +334,7 @@ impl TryFrom<UpatchRow> for Upatch {
         let selector = Selector::stored(&row.selector);
         let ok = named
             && names::is_upatch_id(&row.id)
-            && hex::is_hex_of(&row.manifest_digest, 32)
+            && hex::is_sha256(&row.manifest_digest)
             && row.fixes.len() <= names::FIXES_MAX
             && row.fixes.iter().all(|fix| names::is_advisory(fix))
             && sorted

@@ -32,7 +32,7 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
-use enroll_server::sbom;
+use enroll_server::hex;
 use enroll_server::sbom::{FindingPlace, Key};
 use enroll_server::sbom::{IMAGE_SCHEMA, Image, LIST_FINDINGS_MAX, LIST_IMAGES_MAX, State};
 use enroll_server::sbom::{SBOM_FORMAT, Store};
@@ -102,7 +102,7 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
         return None;
     };
     Some(match *rest {
-        ["put", image, sha, at] if sbom::is_sha256(sha) => {
+        ["put", image, sha, at] if hex::is_sha256(sha) => {
             put(store, tenant, Key::parse(image)?, sha, at.parse().ok()?).await
         }
         ["get", image] => {

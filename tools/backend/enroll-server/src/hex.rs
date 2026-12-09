@@ -16,6 +16,11 @@ pub fn is_hex_of(s: &str, bytes: usize) -> bool {
     s.len() == 2 * bytes && is_hex(s)
 }
 
+/// True for a SHA-256 in lowercase hex: 64 digits.
+pub fn is_sha256(s: &str) -> bool {
+    is_hex_of(s, 32)
+}
+
 pub fn encode(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(2 * bytes.len());

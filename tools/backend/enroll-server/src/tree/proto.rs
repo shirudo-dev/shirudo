@@ -128,7 +128,7 @@ pub fn is_build_note(s: &str) -> bool {
 
 /// A version_id: a SHA-256 in lowercase hex.
 pub fn is_version_id(s: &str) -> bool {
-    hex::is_hex_of(s, 32)
+    hex::is_sha256(s)
 }
 
 /// A node, by its attestation key's name, and its deployment group.
