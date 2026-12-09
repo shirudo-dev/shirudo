@@ -292,7 +292,9 @@ impl TryFrom<MachineRow> for Claimed {
     type Error = ChError;
 
     fn try_from(row: MachineRow) -> Result<Claimed, ChError> {
-        if !tpm::is_name(&row.ek_name) || !names::is_name(&row.tenant) || !is_node_id(&row.node_id)
+        if !tpm::is_ek_name(&row.ek_name)
+            || !names::is_name(&row.tenant)
+            || !is_node_id(&row.node_id)
         {
             return Err(not_ours("tenant_machines"));
         }

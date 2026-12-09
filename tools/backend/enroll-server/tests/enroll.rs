@@ -1322,6 +1322,57 @@ async fn tpm_machine_its_tenant_claims() {
     assert_eq!(lookup.params["tenant"], CLAIMANT);
 }
 
+/// A TPM's P-384 endorsement key, whose name is a SHA-384, is claimed
+/// and enrolled as the RSA one is, and the challenge is made for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tpm_machine_with_a_p384_key() {
+    let h = Harness::start().await;
+    let machine = Node {
+        ek_certificate: h.node.ek_certificate.clone(),
+        ..Node::p384(6)
+    };
+    assert_eq!(machine.ek_name.len(), 100);
+    let request = machine.tpm_request().replace(TOKEN, MINTED_TOKEN);
+    h.clickhouse.mint(MINTED_TOKEN, CLAIMANT);
+
+    // A claim on the SHA-256 name of the same public area is no claim
+    // on the key.
+    let sha256 = tpm::name(&enroll_server::hex::decode(&machine.ek_public).unwrap());
+    h.clickhouse.claim(&sha256, CLAIMANT, "their-box");
+    let reply = h.post("/v1/enroll", request.clone()).await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    let forged = Node {
+        ek_name: sha256,
+        ..machine.clone()
+    };
+    let reply = h
+        .post(
+            "/v1/enroll",
+            forged.tpm_request().replace(TOKEN, MINTED_TOKEN),
+        )
+        .await;
+    assert_refused(&reply, 403, "policy", &machine.ak_name, "");
+    assert_eq!(h.service.commands_run(), 0);
+
+    h.clickhouse.claim(&machine.ek_name, CLAIMANT, "their-box");
+    let (status, body) = h.post("/v1/enroll", request).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let c = challenged(&body);
+    assert_eq!(c.document["ek"]["type"], "ecc-p384");
+    let evidence = machine.evidence(&c.nonce, &c.credential);
+    assert_enrolled(
+        &answer(&h, &c.session, &evidence).await,
+        &machine.ak_name,
+        "their-box",
+    );
+    let record = &h.clickhouse.records()[0];
+    assert_eq!(record["ek_name"], machine.ek_name);
+    assert_eq!(
+        h.clickhouse.of_kind("binding")[0].row()["ek_name"],
+        machine.ek_name
+    );
+}
+
 /// A claim is its tenant's own: what another tenant claims on the same
 /// key neither enrolls the machine there nor keeps it from enrolling
 /// into the tenant whose token it carries.

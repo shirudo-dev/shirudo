@@ -154,14 +154,14 @@ pub fn parse_request(body: &[u8]) -> Result<Request, String> {
             return Err("an aws request carries instance and neither ek nor ek_certificate".into());
         }
         (Provider::Tpm, None, Some(ek), Some(ek_certificate)) => {
-            if ek.kind != "rsa" && ek.kind != "ecc" {
-                return Err("ek.type is neither rsa nor ecc".into());
+            if ek.kind != "rsa" && ek.kind != "ecc-p384" {
+                return Err("ek.type is neither rsa nor ecc-p384".into());
             }
             if !hex::is_hex(&ek.public) || ek.public.len() > 2 * tpm::PUBLIC_MAX {
                 return Err("ek.public is not at most 512 bytes of lowercase hex".into());
             }
-            if !tpm::is_name(&ek.name) {
-                return Err("ek.name is not 000b and 64 lowercase hex digits".into());
+            if !tpm::is_ek_name(&ek.name) {
+                return Err("ek.name is not the name of an endorsement key".into());
             }
             if !is_base64(&ek_certificate, EK_CERTIFICATE_B64_MAX) {
                 return Err("ek_certificate is not base64 of at most 4096 bytes".into());
@@ -348,7 +348,7 @@ mod tests {
     }
 
     fn ek_name() -> String {
-        format!("000b{}", "e".repeat(64))
+        format!("000c{}", "e".repeat(96))
     }
 
     #[test]
@@ -368,15 +368,24 @@ mod tests {
 
     #[test]
     fn a_tpm_request_parses() {
-        let doc = tpm_with("ecc", "0023000b", &ek_name(), "QUJD");
+        let doc = tpm_with("ecc-p384", "0023000c", &ek_name(), "QUJD");
         let request = parse_request(doc.as_bytes()).unwrap();
         assert_eq!(request.provider(), Provider::Tpm);
         let Claim::Tpm { ek, ek_certificate } = request.claim else {
             panic!("not a tpm claim");
         };
-        assert_eq!(ek.kind, "ecc");
-        assert_eq!(ek.public, "0023000b");
+        assert_eq!(ek.kind, "ecc-p384");
+        assert_eq!(ek.public, "0023000c");
         assert_eq!(ek_certificate, "QUJD");
+
+        // The RSA key of a TPM that has a certificate for no other.
+        let rsa = format!("000b{}", "e".repeat(64));
+        let doc = tpm_with("rsa", "0001000b", &rsa, "QUJD");
+        let request = parse_request(doc.as_bytes()).unwrap();
+        let Claim::Tpm { ek, .. } = request.claim else {
+            panic!("not a tpm claim");
+        };
+        assert_eq!((ek.kind.as_str(), ek.name), ("rsa", rsa));
     }
 
     #[test]
@@ -428,28 +437,31 @@ mod tests {
     fn a_tpm_request_is_checked_field_by_field() {
         let name = ek_name();
         for bad in [
-            tpm_with("dsa", "0023000b", &name, "QUJD"),
-            tpm_with("ecc", "0023000B", &name, "QUJD"),
-            tpm_with("ecc", "0023000", &name, "QUJD"),
-            tpm_with("ecc", "", &name, "QUJD"),
-            tpm_with("ecc", &"00".repeat(513), &name, "QUJD"),
-            tpm_with("ecc", "0023000b", "000b", "QUJD"),
-            tpm_with("ecc", "0023000b", &name, ""),
-            tpm_with("ecc", "0023000b", &name, "QUJ"),
-            tpm_with("ecc", "0023000b", &name, "QU-D"),
-            tpm_with("ecc", "0023000b", &name, "QUI"),
-            tpm_with("ecc", "0023000b", &name, "QU=D"),
-            tpm_with("ecc", "0023000b", &name, "===="),
-            tpm_with("ecc", "0023000b", &name, &"A".repeat(5468)),
-            tpm_with("ecc", "0023000b", &name, "QUJD").replace(r#","ek_certificate":"QUJD""#, ""),
-            tpm_with("ecc", "0023000b", &name, "QUJD")
+            tpm_with("dsa", "0023000c", &name, "QUJD"),
+            tpm_with("ecc-p384", "0023000C", &name, "QUJD"),
+            tpm_with("ecc-p384", "0023000", &name, "QUJD"),
+            tpm_with("ecc-p384", "", &name, "QUJD"),
+            tpm_with("ecc-p384", &"00".repeat(513), &name, "QUJD"),
+            tpm_with("ecc-p384", "0023000c", "000b", "QUJD"),
+            tpm_with("ecc-p384", "0023000c", &name, ""),
+            tpm_with("ecc-p384", "0023000c", &name, "QUJ"),
+            tpm_with("ecc-p384", "0023000c", &name, "QU-D"),
+            tpm_with("ecc-p384", "0023000c", &name, "QUI"),
+            tpm_with("ecc-p384", "0023000c", &name, "QU=D"),
+            tpm_with("ecc-p384", "0023000c", &name, "===="),
+            tpm_with("ecc-p384", "0023000c", &name, &"A".repeat(5468)),
+            tpm_with("ecc-p384", "0023000c", &name, "QUJD")
+                .replace(r#","ek_certificate":"QUJD""#, ""),
+            tpm_with("ecc-p384", "0023000c", &name, "QUJD")
                 .replace(r#""ek_certificate":"QUJD""#, r#""ek_certificate":null"#),
-            tpm_with("ecc", "0023000b", &name, "QUJD").replace(
+            tpm_with("ecc-p384", "0023000c", &name, "QUJD").replace(
                 r#""ek":{"#,
                 r#""instance":{"id":"i-0123456789abcdef0"},"ek":{"#,
             ),
-            tpm_with("ecc", "0023000b", &name, "QUJD")
-                .replace(r#""type":"ecc","#, r#""type":"ecc","type":"rsa","#),
+            tpm_with("ecc-p384", "0023000c", &name, "QUJD").replace(
+                r#""type":"ecc-p384","#,
+                r#""type":"ecc-p384","type":"rsa","#,
+            ),
         ] {
             assert!(parse_request(bad.as_bytes()).is_err(), "{bad}");
         }

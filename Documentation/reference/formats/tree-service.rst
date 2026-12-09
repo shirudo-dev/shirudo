@@ -257,8 +257,9 @@ Names and values
    * - ``token_sha256``
      - The SHA-256 of a tenant token: 64 lowercase hex digits.
    * - ``ek_name``
-     - The name of the endorsement key of a machine's TPM: ``000b`` and
-       64 lowercase hex digits.
+     - The name of the endorsement key of a machine's TPM: ``000c`` and
+       96 lowercase hex digits for the P-384 key, whose name is a
+       SHA-384, or ``000b`` and 64 for the RSA key.
    * - ``node_id``
      - 1 to 255 bytes without a control character.
    * - ``account``

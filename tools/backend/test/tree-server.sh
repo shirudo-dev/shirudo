@@ -42,6 +42,8 @@ store=${TREE_SERVER_STORE:-$test/../enroll-server/target/debug/tree-server-store
 a=000b$(printf '%064d' 0 | tr 0 a)
 b=000b$(printf '%064d' 0 | tr 0 b)
 c=000b$(printf '%064d' 0 | tr 0 c)
+# The name of a P-384 endorsement key, a SHA-384.
+p=000c$(printf '%096d' 0 | tr 0 d)
 registry=oci://registry.example.com
 acme_token=token-of-acme-0123456789abcdef
 umbrella_token=token-of-umbrella-0123456789abcdef
@@ -245,16 +247,16 @@ run 'a machine claimed' "$store" acme alice put-machine "$a" rack3-node07 2
 run 'the same claim again' "$store" acme alice put-machine "$a" rack3-node07 2
 run 'under another node ID' "$store" acme bob put-machine "$a" "o'neil \\ é" 2
 run 'by another tenant' "$store" umbrella carol put-machine "$a" theirs 2
-run 'a second machine' "$store" acme alice put-machine "$b" rack3-node08 2
+run 'a second machine' "$store" acme alice put-machine "$p" rack3-node08 2
 run 'a third, past what the tenant may claim' "$store" acme alice put-machine "$c" rack3-node09 2
 run 'the machines of the tenant' "$store" acme alice machines
 run 'those after the first' "$store" acme alice machines "$a"
 run 'the machines of another tenant' "$store" umbrella carol machines
 run 'a machine given up by another tenant' "$store" umbrella carol delete-machine "$a"
-run 'a machine given up' "$store" acme alice delete-machine "$b"
-run 'given up again' "$store" acme alice delete-machine "$b"
-run 'claimed by the other tenant' "$store" umbrella carol put-machine "$b" theirs 2
-run 'and by the first again' "$store" acme alice put-machine "$b" rack3-node08 2
+run 'a machine given up' "$store" acme alice delete-machine "$p"
+run 'given up again' "$store" acme alice delete-machine "$p"
+run 'claimed by the other tenant' "$store" umbrella carol put-machine "$p" theirs 2
+run 'and by the first again' "$store" acme alice put-machine "$p" rack3-node08 2
 # shellcheck disable=SC2086 # a command with its options, to be split
 $CLICKHOUSE_CLIENT --query "INSERT INTO shirudo.tenant_machines (ek_name, tenant, node_id, put_by)
 	VALUES ('$c', 'acme', '', 'by hand')"

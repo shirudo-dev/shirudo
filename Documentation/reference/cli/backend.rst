@@ -355,9 +355,10 @@ tenant (:doc:`/operate/backend/maintain`). Allow the build of a
 release before the nodes upgrade to it, and delete the one they left
 once none reports it.
 
-A machine is named by the name of its TPM's endorsement key, ``000b``
-and 64 lowercase hex digits. Take the name from your records of the
-machine. A claim says nothing about the machine itself, and is the
+A machine is named by the name of its TPM's endorsement key: ``000c``
+and 96 lowercase hex digits for the P-384 key, or ``000b`` and 64 for
+the RSA key of a TPM that has a certificate for no other. Take the name
+from your records of the machine. A claim says nothing about the machine itself, and is the
 tenant's own: what another tenant claims is neither shown nor in the
 way.
 

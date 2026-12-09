@@ -40,7 +40,7 @@ bind=${ENROLL_SERVER_BINDING:-$test/../enroll-server/target/debug/enroll-server-
 a=000b$(printf '%064d' 0 | tr 0 a)
 b=000b$(printf '%064d' 0 | tr 0 b)
 e=000b$(printf '%064d' 0 | tr 0 e)
-f=000b$(printf '%064d' 0 | tr 0 f)
+f=000c$(printf '%096d' 0 | tr 0 f)
 
 # run <what> <command>...: run a command, then name its status.
 run()

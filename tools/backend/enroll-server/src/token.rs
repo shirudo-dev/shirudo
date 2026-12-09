@@ -25,6 +25,8 @@ use crate::proto::{Provider, SESSION_MAX};
 const AAD: &[u8] = b"shirudo.enroll.session/1";
 const TAG_LEN: usize = 16;
 const NAME_LEN: usize = 34;
+/// The name of the P-384 endorsement key, a SHA-384.
+const EK_NAME_LEN: usize = 50;
 const SECRET_LEN: usize = 32;
 
 /// What a token seals. Names, the nonce and the credential are lowercase
@@ -96,6 +98,20 @@ fn put_fixed(
     Ok(())
 }
 
+/// An endorsement key's name, of the one length or the other, behind
+/// its length.
+fn put_ek_name(out: &mut Vec<u8>, value: &str) -> Result<(), TokenError> {
+    let what = "ek_name";
+    let bytes = hex::decode(value).ok_or(TokenError::Field(what))?;
+    if bytes.len() != NAME_LEN && bytes.len() != EK_NAME_LEN {
+        return Err(TokenError::Field(what));
+    }
+    // Either length fits a byte.
+    out.push(bytes.len() as u8);
+    out.extend_from_slice(&bytes);
+    Ok(())
+}
+
 fn put_text(out: &mut Vec<u8>, what: &'static str, value: &str) -> Result<(), TokenError> {
     let len = u16::try_from(value.len()).map_err(|_| TokenError::Field(what))?;
     out.extend_from_slice(&len.to_be_bytes());
@@ -148,7 +164,7 @@ impl TokenKey {
         });
         plain.extend_from_slice(&session.expires.to_be_bytes());
         put_fixed(&mut plain, "ak_name", &session.ak_name, NAME_LEN)?;
-        put_fixed(&mut plain, "ek_name", &session.ek_name, NAME_LEN)?;
+        put_ek_name(&mut plain, &session.ek_name)?;
         put_fixed(&mut plain, "nonce", &session.nonce, SECRET_LEN)?;
         put_fixed(&mut plain, "credential", &session.credential, SECRET_LEN)?;
         put_text(&mut plain, "subject", &session.subject)?;
@@ -221,7 +237,11 @@ impl TokenKey {
         let expires = r.take(8)?;
         let expires = u64::from_be_bytes(expires.try_into().map_err(|_| TokenError::Unreadable)?);
         let ak_name = hex::encode(r.take(NAME_LEN)?);
-        let ek_name = hex::encode(r.take(NAME_LEN)?);
+        let ek_name_len = usize::from(r.take(1)?[0]);
+        if ek_name_len != NAME_LEN && ek_name_len != EK_NAME_LEN {
+            return Err(TokenError::Unreadable);
+        }
+        let ek_name = hex::encode(r.take(ek_name_len)?);
         let nonce = hex::encode(r.take(SECRET_LEN)?);
         let credential = Zeroizing::new(hex::encode(r.take(SECRET_LEN)?));
         let subject = r.text()?;
@@ -353,19 +373,33 @@ mod tests {
     #[test]
     fn the_one_kib_bound() {
         let key = TokenKey::generate().unwrap();
-        // The longest of everything a policy and a request can give.
-        let longest = Session {
-            provider: Provider::Tpm,
-            subject: format!("000b{}", "e".repeat(64)),
+        // The longest of everything a policy and a request can give
+        // either provider. EC2 vouches for an RSA key, whose name is
+        // the short one, and a P-384 key comes with no region and the
+        // source of its tenant's claim.
+        let tenant = "t".repeat(crate::tree::names::NAME_MAX);
+        let aws = Session {
             region: "r".repeat(32),
             node_id: "n".repeat(NODE_ID_MAX),
             source: "s".repeat(SOURCE_MAX),
-            tenant: "t".repeat(crate::tree::names::NAME_MAX),
+            tenant: tenant.clone(),
             ..session()
         };
-        let token = key.seal(&longest).unwrap();
-        assert!(token.len() <= SESSION_MAX, "{}", token.len());
-        assert_eq!(key.open(&token, 0).unwrap(), longest);
+        let tpm = Session {
+            provider: Provider::Tpm,
+            subject: format!("000c{}", "e".repeat(96)),
+            ek_name: format!("000c{}", "e".repeat(96)),
+            region: String::new(),
+            node_id: "n".repeat(NODE_ID_MAX),
+            source: format!("machines:{tenant}"),
+            tenant,
+            ..session()
+        };
+        for longest in [aws, tpm] {
+            let token = key.seal(&longest).unwrap();
+            assert!(token.len() <= SESSION_MAX, "{}", token.len());
+            assert_eq!(key.open(&token, 0).unwrap(), longest);
+        }
 
         let over = Session {
             source: "s".repeat(600),
@@ -391,5 +425,17 @@ mod tests {
             ..session()
         };
         assert_eq!(key.seal(&upper), Err(TokenError::Field("ak_name")));
+        for bad in [
+            format!("000c{}", "e".repeat(64 + 2)),
+            format!("000c{}", "e".repeat(96 + 2)),
+            format!("000C{}", "e".repeat(96)),
+            String::new(),
+        ] {
+            let other = Session {
+                ek_name: bad,
+                ..session()
+            };
+            assert_eq!(key.seal(&other), Err(TokenError::Field("ek_name")));
+        }
     }
 }

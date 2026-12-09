@@ -160,7 +160,7 @@ attest_challenge()
 	fi
 
 	credential=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-	type=$(sed -n 's/.*"ek":{"type":"\([a-z]*\)".*/\1/p' "$evidence")
+	type=$(sed -n 's/.*"ek":{"type":"\([a-z0-9-]*\)".*/\1/p' "$evidence")
 	printf '{"schema":1,"kind":"shirudo-credential","ek":{"type":"%s"},"ak_name":"%s","credential_blob":"%s","secret":"00"}\n' \
 		"$type" "$ak" "$credential" >"$output"
 	printf 'challenge: %s\ncredential: %s\n' "$output" "$credential"

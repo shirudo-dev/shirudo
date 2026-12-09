@@ -119,9 +119,9 @@ paths:
                 challenge:
                   kind: shirudo-credential
                   ek:
-                    type: ecc
+                    type: ecc-p384
                   ak_name: 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-                  credential_blob: "0020..."
+                  credential_blob: "0030..."
                   secret: "0044..."
         "400":
           description: >-
@@ -311,6 +311,13 @@ components:
       description: >-
         A TPM name with SHA-256: `000b` and 64 lowercase hex digits.
       pattern: "^000b[0-9a-f]{64}$"
+    EkName:
+      type: string
+      description: >-
+        The name of an endorsement key: `000c` and 96 lowercase hex
+        digits for the P-384 key, whose name is a SHA-384, or `000b` and
+        64 for the RSA key.
+      pattern: "^(000c[0-9a-f]{96}|000b[0-9a-f]{64})$"
     TenantToken:
       type: string
       description: >-
@@ -377,8 +384,11 @@ components:
           properties:
             type:
               type: string
-              enum: [rsa, ecc]
-              description: The type of key the endorsement certificate describes.
+              enum: [rsa, ecc-p384]
+              description: >-
+                The type of key the endorsement certificate describes:
+                the P-384 key or, for a TPM with a certificate for no
+                other, the RSA one.
             public:
               type: string
               description: >-
@@ -386,8 +396,7 @@ components:
                 lowercase hex, at most 512 bytes.
               pattern: "^([0-9a-f]{2}){1,512}$"
             name:
-              $ref: "#/components/schemas/TpmName"
-              description: The endorsement key's name.
+              $ref: "#/components/schemas/EkName"
         ek_certificate:
           type: string
           description: >-

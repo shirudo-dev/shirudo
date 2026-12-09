@@ -189,9 +189,9 @@ a second machine: status 0
 too many machines
 a third, past what the tenant may claim: status 0
 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa o'neil \ é
-000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rack3-node08
+000cdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd rack3-node08
 the machines of the tenant: status 0
-000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rack3-node08
+000cdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd rack3-node08
 those after the first: status 0
 000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa theirs
 the machines of another tenant: status 0
@@ -306,11 +306,11 @@ github-1002	o\'grady \\ é	tenant.put	sub-grace	{"role":"owner"}	1
 acme	alice	machine.put	aaaa	{"node_id":"rack3-node07"}	1
 acme	bob	machine.put	aaaa	{"node_id":"o\'neil \\\\ é"}	1
 umbrella	carol	machine.put	aaaa	{"node_id":"theirs"}	1
-acme	alice	machine.put	bbbb	{"node_id":"rack3-node08"}	1
+acme	alice	machine.put	dddd	{"node_id":"rack3-node08"}	1
 umbrella	carol	machine.delete	aaaa		1
-acme	alice	machine.delete	bbbb		1
-umbrella	carol	machine.put	bbbb	{"node_id":"theirs"}	1
-acme	alice	machine.put	bbbb	{"node_id":"rack3-node08"}	1
+acme	alice	machine.delete	dddd		1
+umbrella	carol	machine.put	dddd	{"node_id":"theirs"}	1
+acme	alice	machine.put	dddd	{"node_id":"rack3-node08"}	1
 acme	alice	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1","eu-west-1"],"image_ids":[],"require_tags":{}}	1
 acme	bob	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1"],"image_ids":["ami-0123456789abcdef0","ami-00000000"],"require_tags":{"env":"prod","shirudo":"o\'neil \\\\ é"}}	1
 umbrella	carol	aws-account.put	111122223333	{"role":"theirs","regions":["us-west-2"],"image_ids":[],"require_tags":{}}	1
@@ -320,9 +320,9 @@ acme	alice	aws-account.delete	444455556666		1
 machines
 aaaa	acme	o\'neil \\ é	0	bob
 aaaa	umbrella	theirs	1	carol
-bbbb	acme	rack3-node08	0	alice
-bbbb	umbrella	theirs	0	carol
 cccc	acme		0	by hand
+dddd	acme	rack3-node08	0	alice
+dddd	umbrella	theirs	0	carol
 aws accounts
 111122223333	acme	shirudo-enroll	['us-east-1']	['ami-0123456789abcdef0','ami-00000000']	{'env':'prod','shirudo':'o\'neil \\ é'}	0	bob
 111122223333	umbrella	theirs	['us-west-2']	[]	{}	1	carol

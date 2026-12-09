@@ -680,7 +680,7 @@ shirudo.tenant_machines
      with the row's node ID and the source ``machines:<tenant>``. A key
      enrolls into one tenant: ``shirudo.enrollments`` binds it there.
 
-   :ek_name: The name of the endorsement key, ``000b`` and 64 lowercase hex digits.
+   :ek_name: The name of the endorsement key: ``000c`` and 96 lowercase hex digits for the P-384 key, ``000b`` and 64 for the RSA key.
    :tenant: The tenant that claims the machine.
    :node_id: What the tenant calls the machine.
    :removed: 1 in a row that gives a claim up.
