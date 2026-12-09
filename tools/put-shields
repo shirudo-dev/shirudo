@@ -245,10 +245,8 @@ case "${SHIRUDO_BUILD:-}" in
 esac
 
 mkdir "$work/out"
-# bpm build looks for shirudo's BPF headers and libbpf's in the directory
-# it runs in, and for libbpf's among the installed ones only after that.
+# bpm build looks for shirudo's BPF headers in the directory it runs in.
 [ ! -d "$repo/bpf/lib" ] || ln -s "$repo/bpf" "$work/out/bpf"
-[ ! -d "$repo/vendor/libbpf/bpf" ] || ln -s "$repo/vendor" "$work/out/vendor"
 while read -r beefile; do
 	# A Java shield's source is a prebuilt .jar; its build.sh --jar-only
 	# makes it, where a BPF shield's source compiles in bpm build.
