@@ -154,6 +154,17 @@ pub enum Route<C> {
     Unknown,
 }
 
+impl<C> Route<C> {
+    /// The same route, with the call `f` makes of it.
+    pub fn map<D>(self, f: impl FnOnce(C) -> D) -> Route<D> {
+        match self {
+            Route::Call(call, cap) => Route::Call(f(call), cap),
+            Route::WrongMethod => Route::WrongMethod,
+            Route::Unknown => Route::Unknown,
+        }
+    }
+}
+
 /// The requests a service takes behind the front. The front answers
 /// `GET /healthz` itself.
 pub trait Routes: Send + Sync + 'static {

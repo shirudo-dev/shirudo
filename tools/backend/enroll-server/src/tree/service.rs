@@ -801,11 +801,7 @@ impl Routes for OperatorApi {
             };
             return Route::Call(TreeCall::Login(call), 0);
         }
-        match operator::route(head, operation) {
-            Route::Call(call, cap) => Route::Call(TreeCall::Other(call), cap),
-            Route::WrongMethod => Route::WrongMethod,
-            Route::Unknown => Route::Unknown,
-        }
+        operator::route(head, operation).map(TreeCall::Other)
     }
 
     async fn call(&self, peer: IpAddr, call: Self::Call, body: Bytes) -> Reply {

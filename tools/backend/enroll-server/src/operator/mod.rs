@@ -263,14 +263,7 @@ struct SessionDoc<'a> {
 /// `record` reads it. The credentials of either are read here.
 pub fn route<T>(head: &Parts, record: fn(&Parts) -> Route<T>) -> Route<OperatorCall<T>> {
     if head.uri.path() != "/v1/session" {
-        return match record(head) {
-            Route::Call(call, cap) => {
-                let credentials = Credentials::of(&head.headers);
-                Route::Call(OperatorCall::Record(credentials, call), cap)
-            }
-            Route::WrongMethod => Route::WrongMethod,
-            Route::Unknown => Route::Unknown,
-        };
+        return record(head).map(|call| OperatorCall::Record(Credentials::of(&head.headers), call));
     }
     if head.method != Method::GET {
         return Route::WrongMethod;
