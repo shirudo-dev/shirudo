@@ -223,6 +223,16 @@ and claim each machine by the name of its TPM's endorsement key:
    operator$ shirudo backend tenant token --output config/etc/shirudo/tenant-token
    operator$ shirudo backend machine put <ek-name> --node-id rack3-node07
 
+An EC2 instance has no endorsement certificate to claim by. Register
+the AWS account your instances run in, with a role there that trusts
+the backend, where the enrollment service's policy has ``aws_roles``
+(:ref:`tree-server-aws-account`):
+
+.. code-block:: console
+
+   operator$ shirudo backend aws-account put <account-id> --role shirudo-enroll \
+                 --region us-east-1
+
 When it fails
 -------------
 

@@ -570,36 +570,93 @@ tenant of your token, with you as ``put_by``, and logs the change in
   (:doc:`enroll-server`).
 - A tenant claims at most ``limits.tenant_machines`` machines.
 
+.. _tree-server-aws-account:
+
 Register an AWS account
 -----------------------
 
 A NitroTPM has no endorsement certificate, so no claim covers an EC2
 instance. A tenant registers the AWS account its instances run in
-instead, with a role of that account:
+instead, and makes a role there through which the enrollment service
+asks EC2 about them. It takes a backend whose enrollment service has
+``aws_roles`` in its policy (:doc:`enroll-server`).
 
-.. code-block:: console
+1. Register the account, with the name the role will have, the regions
+   your instances run in, and a tag that only instances you mean to
+   enroll carry:
 
-   operator$ shirudo backend aws-account put 111122223333 --role shirudo-enroll \
-                 --region us-east-1 --tag shirudo=enroll
+   .. code-block:: console
+
+      operator$ shirudo backend aws-account put 111122223333 --role shirudo-enroll \
+                    --region us-east-1 --tag shirudo=enroll
+
+   The answer has the two values the role must name: ``principal``, the
+   AWS principal the backend calls EC2 as, and ``external_id``,
+   ``shirudo:`` and the name of your tenant.
+
+2. Write the role's trust policy with them, as ``trust.json``:
+
+   .. code-block:: json
+
+      {"Version": "2012-10-17",
+       "Statement": [{"Effect": "Allow",
+                      "Principal": {"AWS": "<principal>"},
+                      "Action": "sts:AssumeRole",
+                      "Condition": {"StringEquals":
+                                    {"sts:ExternalId": "<external_id>"}}}]}
+
+   Keep the condition. The backend assumes roles for every tenant with
+   the same principal, and the external ID is what says it acts for
+   yours: a role without the condition answers for any tenant that
+   registers your account.
+
+3. Write what the role allows, as ``allow.json``. The service makes
+   these two calls and no other:
+
+   .. code-block:: json
+
+      {"Version": "2012-10-17",
+       "Statement": [{"Effect": "Allow",
+                      "Action": ["ec2:DescribeInstances",
+                                 "ec2:GetInstanceTpmEkPub"],
+                      "Resource": "*"}]}
+
+4. Make the role in the account, under the name you registered:
+
+   .. code-block:: console
+
+      operator$ aws iam create-role --role-name shirudo-enroll \
+                    --assume-role-policy-document file://trust.json
+      operator$ aws iam put-role-policy --role-name shirudo-enroll \
+                    --policy-name shirudo-enroll --policy-document file://allow.json
+
+5. Build the image of your instances with a tenant token of yours and
+   ``enroll.provider = aws`` (:doc:`enroll-server`, "Make a tenant
+   token"), and launch them with a NitroTPM and the tag of step 1. Each
+   enrolls at its first boot, named after its instance ID.
 
 The service stores a row of ``shirudo.tenant_aws_accounts`` under the
 tenant of your token, with you as ``put_by``, and logs the change in
 ``shirudo.tree_changes``. ``aws-account delete`` takes the account
 away, and ``aws-account list`` prints the tenant's.
 
-- The answer has ``external_id``, ``shirudo:`` and your tenant's name,
-  and ``principal``, the ``aws_principal`` of the policy. The trust
-  policy of the role names both: the principal as who may assume the
-  role, the external ID as the ``sts:ExternalId`` it must give.
-- The service checks nothing about the account and calls AWS nowhere.
-  Another tenant can register your account as well, and gains nothing
-  by it: the role trusts the backend under your external ID alone.
-- ``--region`` names where instances are looked for, ``--image-id``
-  and ``--tag`` what an instance must be.
-- An enrollment service whose policy has ``aws_roles`` then enrolls an
-  instance of the account into your tenant, named after its instance
-  ID, once its image carries a tenant token of yours
-  (:doc:`enroll-server`).
+- The tree service checks nothing about the account and calls AWS
+  nowhere, so step 1 succeeds before the role exists. Another tenant
+  can register your account as well, and gains nothing by it: the role
+  trusts the backend under your external ID alone.
+- ``--region`` names where instances are looked for, in the order
+  given. ``--image-id`` and ``--tag`` say what an instance must be:
+  whoever can launch an instance in the account that passes them
+  enrolls it into your tenant, so restrict ``ec2:RunInstances`` and
+  ``ec2:CreateTags`` to match.
+- A ``put`` again replaces the registration. The enrollment service
+  takes up to 5 minutes to follow a change for an instance it already
+  decided about.
+- An instance that does not enroll is refused or told to try again,
+  and the reason is in the enrollment service's log, which whoever
+  runs the backend reads (:doc:`enroll-server`, "Read its log"): a
+  role that cannot be assumed, or an instance that is not ``running``
+  or lacks the tag.
 - A tenant registers at most ``limits.tenant_aws_accounts`` accounts.
 
 Move a group to another tree
