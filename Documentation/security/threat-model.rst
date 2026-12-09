@@ -158,11 +158,13 @@ without the protection.
        ``inode_mkdir``, ``inode_link``, ``inode_set_acl``,
        ``inode_remove_acl``, ``inode_file_setattr`` and
        ``inode_copy_up``, a ``dentry->d_parent`` the verifier trusts,
-       and the ``mm_read_access`` LSM hook. Upstream has none of these,
+       the ``mm_read_access`` LSM hook, and link dumps that end with an
+       error when a device fits no buffer. Upstream has none of these,
        and :src:`kernel/` carries them in the
        target kernel build.
      - T1 needs the ABI, T5 the hook, T3 the label read, the sleepable
-       hooks, the trusted parent and the read-only mm access hook.
+       hooks, the trusted parent and the read-only mm access hook, and
+       the XDP discovery of T2 the link dump's error.
      - Partly. The pre-flight checks ``signed_loader_kernel_abi`` and
        ``kernel_lsm_hooks`` test the ABI and every LSM hook the
        programs attach to, ``tpm_command`` and ``mm_read_access``
@@ -170,7 +172,9 @@ without the protection.
        hooks and the trusted parent the ``seal`` object does not load;
        ``init`` fails either way. Without the
        label read, the seal falls back to its marks where a read fails
-       for the caller (T3).
+       for the caller (T3). Nothing tests the link dump's error:
+       without it root can hide devices from one pass of XDP discovery
+       by adding alternative names to a device while the dump runs.
    * - A4
      - The kernel checks module signatures (``CONFIG_MODULE_SIG``), or
        loads no modules (``CONFIG_MODULES=n``).

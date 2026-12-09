@@ -43,6 +43,10 @@ Summary
      - Daniel Borkmann
      - No
      - All
+   * - ``0025-rtnetlink-Report-EMSGSIZE-when-a-split-dump-makes-no-progress.patch``
+     - Daniel Borkmann
+     - No
+     - All
 
 "In bpf-next" was checked against the bpf-next tree at commit
 ``57fae4059380``: ``include/linux/lsm_hook_defs.h`` there has no
@@ -53,6 +57,10 @@ program, the sleepable hook set of ``kernel/bpf/bpf_lsm.c`` lacks
 ``inode_file_setattr`` and ``inode_copy_up``, the verifier trusts
 ``d_inode`` of a dentry but not ``d_parent``, and ``may_access_mm()``
 grants a read-mode access to ``CAP_PERFMON`` without asking an LSM.
+``rtnl_dumpit()`` of ``net/core/rtnetlink.c`` was read at commit
+``2bf3351c5f89``: for a dump flagged ``RTNL_FLAG_DUMP_SPLIT_NLM_DONE``
+it returns 0, the end of the dump, when the handler returned
+``-EMSGSIZE`` for an empty buffer.
 
 An x86-64 target also needs upstream commit ``31ac959c915c``
 ("x86/ftrace: Mark jmp mode by clearing bit 63 of trampoline address"),
@@ -242,6 +250,45 @@ Without it
     The kernel's BTF has no ``bpf_lsm_mm_read_access``, so the pre-flight
     check ``kernel_lsm_hooks`` fails and ``init`` stops before it loads
     anything, with the result the TPM command hook describes.
+
+Error from a link dump that makes no progress
+---------------------------------------------
+
+Subject
+    rtnetlink: Report -EMSGSIZE when a split dump makes no progress
+
+Files
+    ``net/core/rtnetlink.c``.
+
+What it changes
+    ``rtnl_dumpit()`` runs the dump handlers of ``RTM_GETLINK``, of the
+    IPv4 addresses and of the IPv4 and IPv6 routes, whose
+    ``NLMSG_DONE`` goes out in a message of its own. It turns
+    ``-EMSGSIZE`` from a handler into the length of the buffer. That
+    length is 0 when the handler could not fit even its next object
+    into an empty buffer, and the netlink core takes 0 for the end of
+    the dump: the reader gets ``NLMSG_DONE`` with status 0 and no
+    ``NLM_F_DUMP_INTR``. With the patch ``rtnl_dumpit()`` returns
+    ``-EMSGSIZE`` for an empty buffer, and ``NLMSG_DONE`` carries it.
+
+Why shirudo needs it
+    XDP discovery reads the devices from a link dump whose request
+    carries ``IFLA_EXT_MASK``, so the kernel sizes the buffers for the
+    largest device when the dump starts. Root can add up to 496
+    alternative names of 127 bytes to a device after that, with
+    ``CAP_NET_ADMIN``. A device that outgrew the buffers ended the dump
+    early and unreported, so discovery missed it and every device with
+    a higher ifindex: in a test with 403 devices, 393 were dumped after
+    the device with ifindex 394 gained 300 names. With the patch that
+    dump ends with ``EMSGSIZE``, and discovery fails where it returned
+    a short list.
+
+Without it
+    No pre-flight check finds the patch missing, as it changes no type
+    in the kernel's BTF. Discovery works, and root can hide devices
+    from one pass of it by adding names to a device while the dump
+    runs. A load, a reconcile pass or the coverage check of ``status``
+    then does not see them.
 
 Related
 -------

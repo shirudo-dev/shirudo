@@ -58,8 +58,8 @@ The test suite uses the pinned artifact built from :src:`kernel/`.
 shirudo defines ``KEY_SPEC_DM_VERITY_KEYRING`` (-10) itself when
 the UAPI headers lack it. The ``tpm_command`` LSM hook, the label reads
 without the calling task's permission, the sleepable form of six inode
-hooks, the trusted ``d_parent`` and the ``mm_read_access`` LSM hook are
-not in bpf-next;
+hooks, the trusted ``d_parent``, the ``mm_read_access`` LSM hook and the
+error from a link dump that makes no progress are not in bpf-next;
 :doc:`kernel-patches` lists the patches the test kernel carries. A
 kernel is admitted by the ABI check below, not by its release string.
 
@@ -78,9 +78,10 @@ one a buffer has at most 32 KiB, and the kernel ends the dump, with no
 error, at the first device whose answer does not fit an empty one, which
 235 alternative names of 127 bytes bring about. shirudo sizes its own
 buffer from each datagram, up to 1 MiB, as a device with 496 such names
-answers with 66292 bytes. A device whose answer outgrows the buffers while
-the dump runs still ends it early and unreported. The program a device
-runs, in any mode,
+answers with 66292 bytes. A device whose answer outgrows the buffers
+while the dump runs ends the dump with ``EMSGSIZE``, which fails the
+discovery; on a kernel without carried patch 0025 it ends the dump early
+and unreported. The program a device runs, in any mode,
 comes from the ``IFLA_XDP`` attributes of the same dump:
 ``IFLA_XDP_DRV_PROG_ID``, and ``IFLA_XDP_SKB_PROG_ID`` or
 ``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. Before attaching, shirudo reads

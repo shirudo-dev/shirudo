@@ -1,0 +1,67 @@
+From 5d3df0a31271eeb4f2361364e084d7e71d5c90d7 Mon Sep 17 00:00:00 2001
+From: Daniel Borkmann <daniel@iogearbox.net>
+Date: Wed, 9 Dec 2026 15:50:00 +0000
+Subject: [PATCH] rtnetlink: Report -EMSGSIZE when a split dump makes no
+ progress
+
+rtnl_dumpit() gives the dumps flagged RTNL_FLAG_DUMP_SPLIT_NLM_DONE
+their legacy framing, with NLMSG_DONE in a recvmsg() of its own. On the
+way it turns -EMSGSIZE from the dump handler into skb->len. That is
+right while the skb holds messages: the handler ran out of room and
+goes on in the next skb.
+
+With an empty skb it is wrong. The handler could not fit its next
+object into a fresh skb, so calling it again makes no progress, and
+skb->len is 0, which netlink_dump() takes for the end of the dump. User
+space gets NLMSG_DONE with status 0 and no NLM_F_DUMP_INTR, and cannot
+tell that this object and all after it are missing.
+
+RTM_GETLINK gets there through alternative names. A device takes 496
+of them at up to 127 bytes each, close to 64 KiB of IFLA_PROP_LIST,
+while the skb of a dump has at most 32 KiB unless the request carries
+IFLA_EXT_MASK. With 235 such names on lo in a new network namespace, a
+dump without the mask, as glibc's if_nameindex() sends it, returns no
+device at all:
+
+  # python3 -c 'import socket; print(socket.if_nameindex())'
+  []
+
+With a mask rtnl_calcit() sizes the skb for the largest device when the
+dump starts. A device that gains names after that ends the dump the
+same way: with 403 devices, the dump returned 393 and status 0 when the
+device with ifindex 394 gained 300 names after the first recvmsg().
+
+Return -EMSGSIZE when the skb is empty, as netlink_dump() asks of a
+handler that wants the error to reach user space. NLMSG_DONE then
+carries it, and a reader can start over with a dump that is sized for
+the device. In the second test above the dump now ends with 393
+devices and status -90, and the next one returns all 403. The legacy
+framing is unchanged: a dump without such a device still gets its
+NLMSG_DONE alone.
+
+A reader that ignores the status of NLMSG_DONE, as glibc does, still
+gets the short list. Growing the skb to fit the object would help it
+too, and is left for a follow-up.
+
+Fixes: 5b4b62a169e1 ("rtnetlink: make the "split" NLM_DONE handling generic")
+---
+ net/core/rtnetlink.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/net/core/rtnetlink.c b/net/core/rtnetlink.c
+index e141340172ce..6987e0f745cb 100644
+--- a/net/core/rtnetlink.c
++++ b/net/core/rtnetlink.c
+@@ -7043,7 +7043,8 @@ static int rtnl_dumpit(struct sk_buff *skb, struct netlink_callback *cb)
+ 	 * Some applications which parse netlink manually depend on this.
+ 	 */
+ 	if (cb->flags & RTNL_FLAG_DUMP_SPLIT_NLM_DONE) {
+-		if (err < 0 && err != -EMSGSIZE)
++		/* -EMSGSIZE with an empty skb is no progress, not the end. */
++		if (err < 0 && (err != -EMSGSIZE || !skb->len))
+ 			return err;
+ 		if (!err)
+ 			cb->data = NULL;
+-- 
+2.43.0
+
