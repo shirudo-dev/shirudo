@@ -320,7 +320,10 @@ signed config image.
        driver refuses with ``ENOSPC``, fails the load as
        ``xdp_driver_refused`` and leaves nothing, and an occupied device
        fails it as ``xdp_device_occupied``. Each case cleans up its state
-       so a failed assertion does not contaminate later cases.
+       so a failed assertion does not contaminate later cases. That
+       discovery reads a device with 496 alternative names, whose answer
+       takes 66292 bytes, is covered by a case of the ``xdp`` unit suite that
+       runs as root in a network namespace of its own.
    * - ``t3112-xdp-reconcile``
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program

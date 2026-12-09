@@ -3,6 +3,9 @@
 
 #include <errno.h>
 #include <net/if.h>
+#include <sched.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <linux/devlink.h>
 #include <linux/genetlink.h>
 #include <linux/netdev.h>
@@ -375,6 +378,84 @@ static void kernel_discovery_revalidates_devices(void)
 	xfree(devices, count * sizeof(*devices));
 }
 
+#define ALTNAME_SIZE	128U
+#define ALTNAMES_MAX	496U
+#define LOOPBACK_IFINDEX	1
+
+/* The kernel's answer to one request: 0 or a negative errno. */
+static int rtnl_request(int fd, __u8 *msg, size_t len, __u16 type)
+{
+	struct nlmsghdr hdr = {
+		.nlmsg_len = (__u32)len,
+		.nlmsg_type = type,
+		.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL,
+	};
+	__u8 answer[NLMSG_LENGTH(sizeof(struct nlmsgerr)) + 256];
+	struct nlmsgerr err;
+
+	memcpy(msg, &hdr, sizeof(hdr));
+	if (send(fd, msg, len, 0) < 0)
+		return -errno;
+	if (recv(fd, answer, sizeof(answer), 0) < (ssize_t)NLMSG_LENGTH(sizeof(err)))
+		return -EBADMSG;
+	memcpy(&err, answer + NLMSG_HDRLEN, sizeof(err));
+	return err.error;
+}
+
+/* Every name fills its 127 bytes, as the largest answer needs. */
+static int add_alternative_name(int fd, __u32 nr)
+{
+	struct ifinfomsg info = { .ifi_index = LOOPBACK_IFINDEX };
+	__u8 msg[NLMSG_HDRLEN + sizeof(info) + 2 * NLA_HDRLEN + ALTNAME_SIZE] = {};
+	__u8 nested[NLA_HDRLEN + ALTNAME_SIZE] = {};
+	char name[ALTNAME_SIZE];
+	size_t len, n;
+
+	memset(name, 'x', sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	name[0] = (char)('a' + nr / 26 / 26);
+	name[1] = (char)('a' + nr / 26 % 26);
+	name[2] = (char)('a' + nr % 26);
+	memcpy(msg + NLMSG_HDRLEN, &info, sizeof(info));
+	n = add_attr(nested, 0, IFLA_ALT_IFNAME, name, sizeof(name));
+	len = add_attr(msg, NLMSG_HDRLEN + sizeof(info),
+		       IFLA_PROP_LIST | NLA_F_NESTED, nested, n);
+	return rtnl_request(fd, msg, len, RTM_NEWLINKPROP);
+}
+
+/*
+ * A dump the kernel sizes by its default ends at such a device with no
+ * error, and the device's answer of 66292 bytes fits no buffer of 64 KiB.
+ */
+static void a_device_with_every_alternative_name_is_read(void)
+{
+	struct xdp_device *devices = NULL;
+	size_t count = 0;
+	int fd, ret;
+	__u32 i;
+
+	if (geteuid())
+		unit_skip("needs root for a network namespace");
+	if (unshare(CLONE_NEWNET))
+		unit_skip("no network namespace to be had");
+	fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+	ASSERT_TRUE(fd >= 0);
+	ret = add_alternative_name(fd, 0);
+	if (ret == -EOPNOTSUPP)
+		unit_skip("the kernel takes no alternative names");
+	ASSERT_EQ(ret, 0);
+	for (i = 1; i < ALTNAMES_MAX; i++)
+		ASSERT_EQ(add_alternative_name(fd, i), 0);
+	close(fd);
+
+	ASSERT_EQ(xdp_devices_read(&devices, &count), 0);
+	ASSERT_UEQ(count, 1);
+	EXPECT_UEQ(devices[0].ifindex, LOOPBACK_IFINDEX);
+	EXPECT_STREQ(devices[0].name, "lo");
+	EXPECT_EQ(xdp_device_verify(&devices[0]), 0);
+	xfree(devices, count * sizeof(*devices));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(classes_are_exclusive),
 	UNIT_CASE(netdevsim_is_virtual_whatever_its_port_says),
@@ -395,6 +476,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(link_messages_are_checked),
 	UNIT_CASE(the_network_namespace_is_known),
 	UNIT_CASE(kernel_discovery_revalidates_devices),
+	UNIT_CASE(a_device_with_every_alternative_name_is_read),
 	{}
 };
 

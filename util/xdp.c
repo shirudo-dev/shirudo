@@ -27,6 +27,7 @@
 #include "xdp.h"
 
 #define NETLINK_BUFFER_SIZE 65536U
+#define NETLINK_DATAGRAM_MAX (1U << 20)
 #define DEVICES_READ_ATTEMPTS 5U
 
 struct nl_request {
@@ -115,11 +116,43 @@ static int attr_put(struct nl_request *req, __u16 type,
 	return 0;
 }
 
+/* EAGAIN is SO_RCVTIMEO, not a dump to start again. */
+static int receive_errno(void)
+{
+	return errno == EAGAIN ? -ETIMEDOUT : -errno;
+}
+
+/*
+ * The kernel makes a datagram as large as its largest answer, and the 496
+ * alternative names a device may carry take 64 KiB alone. A datagram cut
+ * short is lost, so the room is made before the read.
+ */
+static int datagram_room(int fd, __u8 **buf, size_t *cap)
+{
+	ssize_t pending = recv(fd, NULL, 0, MSG_PEEK | MSG_TRUNC);
+	__u8 *grown;
+
+	if (pending < 0)
+		return receive_errno();
+	if ((size_t)pending <= *cap)
+		return 0;
+	if ((size_t)pending > NETLINK_DATAGRAM_MAX)
+		return -EMSGSIZE;
+	grown = xmalloc((size_t)pending);
+	if (!grown)
+		return -ENOMEM;
+	xfree(*buf, *cap);
+	*buf = grown;
+	*cap = (size_t)pending;
+	return 0;
+}
+
 static int nl_exchange(int protocol, struct nl_request *req,
 		       nl_receive_fn receive, void *ctx)
 {
 	struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
 	struct timeval timeout = { .tv_sec = 5 };
+	size_t cap = NETLINK_BUFFER_SIZE;
 	__u8 *buf = NULL;
 	int fd, ret;
 
@@ -131,7 +164,7 @@ static int nl_exchange(int protocol, struct nl_request *req,
 		ret = -errno;
 		goto out;
 	}
-	buf = xmalloc(NETLINK_BUFFER_SIZE);
+	buf = xmalloc(cap);
 	if (!buf) {
 		ret = -ENOMEM;
 		goto out;
@@ -143,21 +176,25 @@ static int nl_exchange(int protocol, struct nl_request *req,
 		goto out;
 	}
 	for (;;) {
-		struct iovec iov = { .iov_base = buf, .iov_len = NETLINK_BUFFER_SIZE };
 		struct sockaddr_nl sender = {};
+		struct iovec iov;
 		struct msghdr msg = {
 			.msg_name = &sender,
 			.msg_namelen = sizeof(sender),
 			.msg_iov = &iov,
 			.msg_iovlen = 1,
 		};
-		const __u8 *cursor = buf;
+		const __u8 *cursor;
 		ssize_t n;
 
+		ret = datagram_room(fd, &buf, &cap);
+		if (ret)
+			goto out;
+		iov = (struct iovec){ .iov_base = buf, .iov_len = cap };
+		cursor = buf;
 		n = recvmsg(fd, &msg, 0);
 		if (n < 0) {
-			/* EAGAIN is SO_RCVTIMEO, not a dump to start again. */
-			ret = errno == EAGAIN ? -ETIMEDOUT : -errno;
+			ret = receive_errno();
 			goto out;
 		}
 		if (!n || msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC) ||
@@ -209,7 +246,7 @@ static int nl_exchange(int protocol, struct nl_request *req,
 		}
 	}
 out:
-	xfree(buf, NETLINK_BUFFER_SIZE);
+	xfree(buf, cap);
 	close(fd);
 	return ret;
 }
@@ -713,7 +750,7 @@ static bool lookup_failed(int err)
 {
 	return err == -ENOMEM || err == -ENOBUFS || err == -EMFILE ||
 	       err == -ENFILE || err == -ETIMEDOUT || err == -EPERM ||
-	       err == -EACCES || err == -EBADMSG;
+	       err == -EACCES || err == -EBADMSG || err == -EMSGSIZE;
 }
 
 static int devices_read_once(struct device_list *list)
@@ -723,9 +760,20 @@ static int devices_read_once(struct device_list *list)
 		.hdr.nlmsg_type = RTM_GETLINK,
 		.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP,
 	};
+	__u32 mask = RTEXT_FILTER_SKIP_STATS;
 	size_t i;
 	int ret;
 
+	/*
+	 * Any mask makes the kernel size the buffers of the dump for the
+	 * largest device. Without one a buffer has at most 32 KiB, and the
+	 * kernel ends the dump, with no error, at the first device whose
+	 * answer does not fit an empty one: 235 alternative names do that,
+	 * and every device after it goes unseen.
+	 */
+	ret = attr_put(&req, IFLA_EXT_MASK, &mask, sizeof(mask));
+	if (ret)
+		return ret;
 	ret = nl_exchange(NETLINK_ROUTE, &req, receive_device, list);
 	if (ret)
 		return ret;
