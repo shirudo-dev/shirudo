@@ -40,6 +40,7 @@
 #include <shirudo/string.h>
 
 #include "builtin.h"
+#include "util/attach.h"
 #include "util/chain.h"
 #include "util/config.h"
 #include "util/crypto.h"
@@ -1828,20 +1829,26 @@ static int xdp_attach_one(int prog_fd, const struct prog_spec *spec,
 	return ret;
 }
 
-static int attach_xdp_devices(int prog_fd, const struct prog_spec *spec,
-			      const struct xdp_device *devices, size_t count,
-			      const char *dir, __u32 *pinned)
+/* Attaches the links of wanted that name program, each pinned in dir. */
+static int attach_xdp_links(int prog_fd, __u32 program,
+			    const struct prog_spec *spec,
+			    const struct attach_plan *wanted,
+			    const struct xdp_device *devices, size_t count,
+			    const char *dir, __u32 *pinned)
 {
-	__u32 attached = 0;
-	size_t i;
+	__u32 attached = 0, i;
 
-	for (i = 0; i < count; i++) {
-		const struct xdp_device *dev = &devices[i];
+	for (i = 0; i < wanted->nr_links; i++) {
+		const struct attach_link *link = &wanted->links[i];
+		const struct xdp_device *dev;
 		char pin[PATH_MAX + 32];
 		int ret;
 
-		if (!xdp_device_selected(devices, count, i, spec->device_classes))
+		if (link->program != program)
 			continue;
+		dev = xdp_device_find(devices, count, link->ifindex);
+		if (!dev)
+			return -ENODEV;
 		if (*pinned == UINT32_MAX)
 			return -EOVERFLOW;
 		if (upatch_link_pin(pin, sizeof(pin), dir, *pinned))
@@ -1888,6 +1895,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	bool made_dir = false, made_serializers = false;
 	__u32 i, attach_count = 0, attach_seen = 0;
 	struct xdp_device *devices = NULL;
+	struct attach_plan wanted = {};
 	char pin[PATH_MAX + 32];
 	__u32 pinned_links = 0;
 	size_t nr_devices = 0;
@@ -1922,6 +1930,9 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 		ret = netns_initial();
 		if (!ret)
 			ret = xdp_devices_read(&devices, &nr_devices);
+		if (!ret)
+			ret = upatch_xdp_wanted(specs, nr_progs, devices,
+						nr_devices, &wanted);
 		if (ret)
 			goto out;
 		xdp_devices_warn_unclassified(devices, nr_devices);
@@ -1994,8 +2005,8 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 			if (ret)
 				goto out;
 			made[i] = true;
-			ret = attach_xdp_devices(inner_fd, spec, devices, nr_devices,
-						 dir, &pinned_links);
+			ret = attach_xdp_links(inner_fd, i, spec, &wanted, devices,
+					       nr_devices, dir, &pinned_links);
 			if (ret)
 				goto out;
 			continue;
@@ -2103,6 +2114,7 @@ out:
 		if (made_dir)
 			rmdir(dir);
 	}
+	attach_plan_free(&wanted);
 	xfree(devices, size_mul(nr_devices, sizeof(*devices)));
 	xfree(made, nr_progs * sizeof(*made));
 	return ret;
@@ -5403,6 +5415,7 @@ static int reconcile_device(int prog_fd, const struct prog_spec *spec,
  * pins need a look under the register lock.
  */
 static int reconcile_walk(const struct xdp_work *w,
+			  const struct attach_plan *wanted,
 			  const struct xdp_device *devices, size_t count,
 			  __u32 *next, bool *needed, struct op_report *rep)
 {
@@ -5412,7 +5425,8 @@ static int reconcile_walk(const struct xdp_work *w,
 	int ret;
 
 	ret = upatch_xdp_each_uncovered(w->name, w->specs, w->u.hdr.nr_progs,
-					devices, count, reconcile_device, &pass);
+					wanted, devices, count, reconcile_device,
+					&pass);
 	if (ret >= 0)
 		return ret;
 	if (!next) {
@@ -5423,6 +5437,7 @@ static int reconcile_walk(const struct xdp_work *w,
 }
 
 static int reconcile_apply(const struct xdp_work *w,
+			   const struct attach_plan *wanted,
 			   const struct xdp_device *devices, size_t count,
 			   struct op_report *rep)
 {
@@ -5458,7 +5473,8 @@ static int reconcile_apply(const struct xdp_work *w,
 		ret = 1;
 		goto out;
 	}
-	ret = reconcile_walk(w, devices, count, &scan.next, &needed, rep);
+	ret = reconcile_walk(w, wanted, devices, count, &scan.next, &needed,
+			     rep);
 out:
 	eventlog_unlock(lock);
 	return ret;
@@ -5481,9 +5497,10 @@ static int reconcile_preflight(struct op_report *rep)
 	return trust_anchor_keyring(&keyring, &serial, rep) ? 1 : 0;
 }
 
-static int reconcile_upatch(const struct xdp_work *w,
-			    const struct xdp_device *devices, size_t count,
-			    struct op_report *rep)
+static int reconcile_links(const struct xdp_work *w,
+			   const struct attach_plan *wanted,
+			   const struct xdp_device *devices, size_t count,
+			   struct op_report *rep)
 {
 	struct link_scan scan = {};
 	bool needed = false;
@@ -5495,11 +5512,30 @@ static int reconcile_upatch(const struct xdp_work *w,
 	 */
 	if (upatch_each_link_info(w->name, scan_link, &scan))
 		needed = true;
-	else if (reconcile_walk(w, devices, count, NULL, &needed, rep))
+	else if (reconcile_walk(w, wanted, devices, count, NULL, &needed, rep))
 		return 1;
 	if (!needed && !scan.dead)
 		return 0;
-	return reconcile_apply(w, devices, count, rep);
+	return reconcile_apply(w, wanted, devices, count, rep);
+}
+
+static int reconcile_upatch(const struct xdp_work *w,
+			    const struct xdp_device *devices, size_t count,
+			    struct op_report *rep)
+{
+	struct attach_plan wanted;
+	int ret;
+
+	ret = upatch_xdp_wanted(w->specs, w->u.hdr.nr_progs, devices, count,
+				&wanted);
+	if (ret) {
+		rep_fail(rep, "pre_flight", "unknown", ret,
+			 "cannot list the links the classes want");
+		return 1;
+	}
+	ret = reconcile_links(w, &wanted, devices, count, rep);
+	attach_plan_free(&wanted);
+	return ret;
 }
 
 /*

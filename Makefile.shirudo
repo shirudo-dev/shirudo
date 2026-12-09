@@ -1399,7 +1399,8 @@ $(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
                        tools/shirudo-build/jar.c
 $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               testing/fuzz/output.c builtin-upatch.c \
-                              builtin.h util/chain.c util/crypto_openssl.c \
+                              builtin.h util/attach.c util/chain.c \
+                              util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
                               util/help.c util/identity.c util/initrd.c \
                               util/io.c util/java_agent.c util/kernel_abi.c \

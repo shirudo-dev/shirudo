@@ -68,6 +68,9 @@ bool xdp_attach_skippable(int err, const struct xdp_device *dev);
 int xdp_device_parse(const void *data, size_t len, struct xdp_device *out);
 __u32 xdp_device_class(const struct xdp_device *dev);
 
+const struct xdp_device *xdp_device_find(const struct xdp_device *devs,
+					 size_t count, __u32 ifindex);
+
 /*
  * The program the device runs, 0 for none. shirudo attaches in driver
  * mode only, so a generic or offloaded program is another's.

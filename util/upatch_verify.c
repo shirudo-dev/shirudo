@@ -17,6 +17,7 @@
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
 
+#include "attach.h"
 #include "chain.h"
 #include "hex.h"
 #include "java_agent.h"
@@ -282,19 +283,63 @@ int upatch_archive_specs(const char *name,
 	return ret;
 }
 
+/* Fills links when there are any to fill, and counts them either way. */
+static size_t xdp_wanted_links(const struct prog_spec *specs, __u32 nr_progs,
+			       const struct xdp_device *devices, size_t count,
+			       struct attach_link *links)
+{
+	size_t j, nr = 0;
+	__u32 i;
+
+	for (i = 0; i < nr_progs; i++) {
+		if (specs[i].kind != UPATCH_ATTACH_XDP)
+			continue;
+		for (j = 0; j < count; j++) {
+			if (!xdp_device_selected(devices, count, j,
+						 specs[i].device_classes))
+				continue;
+			if (links)
+				links[nr] = (struct attach_link){
+					.program = i,
+					.ifindex = devices[j].ifindex,
+				};
+			nr++;
+		}
+	}
+	return nr;
+}
+
+int upatch_xdp_wanted(const struct prog_spec *specs, __u32 nr_progs,
+		      const struct xdp_device *devices, size_t count,
+		      struct attach_plan *wanted)
+{
+	size_t nr = xdp_wanted_links(specs, nr_progs, devices, count, NULL);
+
+	*wanted = (struct attach_plan){};
+	if (!nr)
+		return 0;
+	if (nr > UINT32_MAX)
+		return -E2BIG;
+	wanted->links = xcalloc(nr, sizeof(*wanted->links));
+	if (!wanted->links)
+		return -ENOMEM;
+	xdp_wanted_links(specs, nr_progs, devices, count, wanted->links);
+	wanted->nr_links = (__u32)nr;
+	return 0;
+}
+
 int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
-			      __u32 nr_progs, const struct xdp_device *devices,
-			      size_t count,
+			      __u32 nr_progs, const struct attach_plan *wanted,
+			      const struct xdp_device *devices, size_t count,
 			      int (*cb)(int prog_fd, const struct prog_spec *spec,
 					const struct xdp_device *dev,
 					__u32 attached, void *ctx),
 			      void *ctx)
 {
-	__u32 i;
+	__u32 i, n;
 
 	for (i = 0; i < nr_progs; i++) {
 		__u32 prog_id = 0;
-		size_t j;
 		int fd;
 
 		if (specs[i].kind != UPATCH_ATTACH_XDP)
@@ -302,17 +347,22 @@ int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
 		fd = upatch_xdp_prog_open(name, i, &prog_id);
 		if (fd < 0)
 			return fd;
-		for (j = 0; j < count; j++) {
-			__u32 attached = xdp_device_attached(&devices[j]);
+		for (n = 0; n < wanted->nr_links; n++) {
+			const struct attach_link *link = &wanted->links[n];
+			const struct xdp_device *dev;
+			__u32 attached;
 			int ret;
 
-			if (!xdp_device_selected(devices, count, j,
-						 specs[i].device_classes))
+			if (link->program != i)
 				continue;
+			dev = xdp_device_find(devices, count, link->ifindex);
+			if (!dev)
+				continue;
+			attached = xdp_device_attached(dev);
 			if (xdp_reconcile_action(true, attached, prog_id) ==
 			    XDP_RECONCILE_COVERED)
 				continue;
-			ret = cb(fd, &specs[i], &devices[j], attached, ctx);
+			ret = cb(fd, &specs[i], dev, attached, ctx);
 			if (ret) {
 				close(fd);
 				return ret;
@@ -501,6 +551,7 @@ static int note_unclassified(struct checks_walk *w, const char *name,
 static int check_coverage(struct checks_walk *w, const char *name,
 			  const struct prog_spec *specs, __u32 nr_progs)
 {
+	struct attach_plan wanted;
 	int ret;
 
 	if (!w->c->uncovered)
@@ -518,8 +569,12 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	if (!w->devices_ok)
 		return 0;
 	w->name = name;
-	ret = upatch_xdp_each_uncovered(name, specs, nr_progs, w->devices,
-					w->count, note_uncovered, w);
+	ret = upatch_xdp_wanted(specs, nr_progs, w->devices, w->count, &wanted);
+	if (!ret)
+		ret = upatch_xdp_each_uncovered(name, specs, nr_progs, &wanted,
+						w->devices, w->count,
+						note_uncovered, w);
+	attach_plan_free(&wanted);
 	if (!ret)
 		ret = note_unclassified(w, name, specs, nr_progs);
 	if (ret < 0) {

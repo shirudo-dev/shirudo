@@ -149,6 +149,20 @@ static void unresolved_devices_sit_out(void)
 	EXPECT_FALSE(xdp_device_selected(devs, 3, 2, UPATCH_XDP_ALL));
 }
 
+static void a_device_is_found_by_its_ifindex(void)
+{
+	struct xdp_device devs[3] = {};
+
+	devs[0].ifindex = 7;
+	devs[1].ifindex = 3;
+	devs[2].ifindex = 9;
+	EXPECT_TRUE(xdp_device_find(devs, 3, 3) == &devs[1]);
+	EXPECT_TRUE(xdp_device_find(devs, 3, 9) == &devs[2]);
+	EXPECT_TRUE(!xdp_device_find(devs, 3, 4));
+	EXPECT_TRUE(!xdp_device_find(devs, 2, 9));
+	EXPECT_TRUE(!xdp_device_find(NULL, 0, 7));
+}
+
 static void reconcile_never_touches_another_program(void)
 {
 	EXPECT_EQ(xdp_reconcile_action(false, 0, 7), XDP_RECONCILE_NONE);
@@ -519,6 +533,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(veth_peers_are_namespace_aware),
 	UNIT_CASE(veth_without_a_peer_is_not_selected),
 	UNIT_CASE(unresolved_devices_sit_out),
+	UNIT_CASE(a_device_is_found_by_its_ifindex),
 	UNIT_CASE(reconcile_never_touches_another_program),
 	UNIT_CASE(attach_fails_on_a_refusal_of_a_device_still_there),
 	UNIT_CASE(attach_stops_on_an_occupied_device),
