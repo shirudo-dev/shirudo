@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use common::upatch::*;
 use common::{log_text, refusal, text};
-use enroll_server::upatch::store;
+use enroll_server::upatch;
 use serde_json::{Value, json};
 
 /// A record as a reply holds it, for a put of upatch_body().
@@ -207,7 +207,7 @@ async fn a_put_that_changes_nothing_writes_nothing() {
     };
     let put = |body: Value| h.as_tenant("acme", "PUT", "/v1/upatches/xfs-fix", body.to_string());
     assert_eq!(put(body()).await.0, 200);
-    let (writes, lines) = (h.store.count(store::PUT_UPATCH), h.store.log().len());
+    let (writes, lines) = (h.store.count(upatch::PUT_UPATCH), h.store.log().len());
     // The same record, its advisories and the selector's keys in
     // another order, is the record the catalog holds.
     let mut again = body();
@@ -219,7 +219,7 @@ async fn a_put_that_changes_nothing_writes_nothing() {
         assert_eq!(status, 200);
         assert_eq!(reply["fixes"], json!(["A", "B"]));
     }
-    assert_eq!(h.store.count(store::PUT_UPATCH), writes);
+    assert_eq!(h.store.count(upatch::PUT_UPATCH), writes);
     assert_eq!(h.store.log().len(), lines);
 
     // Another description, or another manifest, replaces the row under
@@ -234,7 +234,7 @@ async fn a_put_that_changes_nothing_writes_nothing() {
         (status, &reply["manifest_digest"]),
         (200, &json!(digest(9)))
     );
-    assert_eq!(h.store.count(store::PUT_UPATCH), writes + 2);
+    assert_eq!(h.store.count(upatch::PUT_UPATCH), writes + 2);
     assert_eq!(h.store.rows.lock().unwrap().len(), 1);
     let (_, read) = h.as_tenant("acme", "GET", "/v1/upatches/xfs-fix", "").await;
     assert_eq!(read, reply);
@@ -540,11 +540,11 @@ async fn a_change_that_fails_half_way_is_made_again() {
             .0
     };
     // The log cannot be written: nothing changes.
-    *h.store.fail.lock().unwrap() = Some(store::LOG_CHANGE);
+    *h.store.fail.lock().unwrap() = Some(upatch::LOG_CHANGE);
     assert_eq!(put().await.0, 503);
-    assert_eq!(h.store.count(store::PUT_UPATCH), 0);
+    assert_eq!(h.store.count(upatch::PUT_UPATCH), 0);
     // The log line went in and the row did not.
-    *h.store.fail.lock().unwrap() = Some(store::PUT_UPATCH);
+    *h.store.fail.lock().unwrap() = Some(upatch::PUT_UPATCH);
     assert_eq!(put().await.0, 503);
     assert_eq!(h.store.log().len(), 1);
     assert_eq!(held().await, 404);
@@ -554,7 +554,7 @@ async fn a_change_that_fails_half_way_is_made_again() {
     assert_eq!(h.store.log().len(), 2);
     assert_eq!(held().await, 200);
     // A delete the same way.
-    *h.store.fail.lock().unwrap() = Some(store::PUT_UPATCH);
+    *h.store.fail.lock().unwrap() = Some(upatch::PUT_UPATCH);
     let delete = || h.as_tenant("acme", "DELETE", "/v1/upatches/xfs-fix", "");
     assert_eq!(delete().await.0, 503);
     assert_eq!(held().await, 200);
@@ -2115,7 +2115,7 @@ async fn a_tree_without_clickhouse_or_with_rows_of_another_hand() {
     assert_eq!(h.commands().len(), commands);
     h.store.down.store(false, Ordering::SeqCst);
     // Nothing is signed for a change whose first row cannot be written.
-    *h.store.fail.lock().unwrap() = Some(store::LOG_CHANGE);
+    *h.store.fail.lock().unwrap() = Some(upatch::LOG_CHANGE);
     assert_eq!(h.add("qa-observe", "xfs-fix").await, unavailable);
     let create = h.as_tenant(
         "acme",

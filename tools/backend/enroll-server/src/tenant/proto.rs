@@ -166,9 +166,6 @@ mod tests {
         assert_eq!(Source::parse("Operator"), None);
         assert_eq!(Source::parse(""), None);
         // What the enrollment service asks the table for.
-        assert_eq!(
-            Source::Operator.as_str(),
-            crate::enroll::store::OPERATOR_SOURCE
-        );
+        assert_eq!(Source::Operator.as_str(), crate::enroll::OPERATOR_SOURCE);
     }
 }

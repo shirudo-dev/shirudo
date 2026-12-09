@@ -8,8 +8,8 @@
 #![no_main]
 
 use enroll_server::server::Reply;
-use enroll_server::upatch::names::Reference;
-use enroll_server::upatch::proto::{RECORD_MAX, Selector, UPATCH_SCHEMA, parse_upatch};
+use enroll_server::upatch::Reference;
+use enroll_server::upatch::{RECORD_MAX, Selector, UPATCH_SCHEMA, parse_upatch};
 use libfuzzer_sys::fuzz_target;
 
 /// What bpm_package_name_ok() and bpm_version_ok() take, said again

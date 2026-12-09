@@ -6,11 +6,17 @@
 //! tenant it acts in, the call that says who a token speaks for, and
 //! the replies that say no more than a status.
 
-pub mod issuer;
-pub mod jwt;
-pub mod keyset;
-pub mod names;
-pub mod tokens;
+mod issuer;
+mod jwt;
+mod keyset;
+mod names;
+mod tokens;
+
+pub use issuer::{SigningKey, claims, jwks, p256_pem};
+pub use jwt::{Caller, Federated, Identity, KEYS_MAX, KeyRing, Keys, Refusal, Verifier, bearer};
+pub use keyset::load;
+pub use names::{is_operator, tenant_of};
+pub use tokens::{CLAIM_MAX, TenantFrom, Tokens};
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -24,8 +30,7 @@ use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse, not_ours, parse_rows};
 use crate::names::is_name;
 use crate::server::{Reply, Route};
-use jwt::{Caller, Chosen, Keys, Refusal, Verifier};
-use tokens::{TenantFrom, Tokens};
+use jwt::Chosen;
 
 pub const SESSION_SCHEMA: &str = "shirudo.session/1";
 

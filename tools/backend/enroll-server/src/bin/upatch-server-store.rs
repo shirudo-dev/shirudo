@@ -45,9 +45,10 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse};
-use enroll_server::operator::jwt::Caller;
-use enroll_server::upatch::proto::{self, After, LIST_MAX, UPATCH_SCHEMA};
-use enroll_server::upatch::store::{Creation, Entry, Failure, Merge, Open, Published, Store};
+use enroll_server::operator::Caller;
+use enroll_server::upatch;
+use enroll_server::upatch::{After, LIST_MAX, UPATCH_SCHEMA};
+use enroll_server::upatch::{Creation, Entry, Failure, Merge, Open, Published, Store};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> upatch-server-store <tenant> <operator> <change> <argument>...";
@@ -78,7 +79,7 @@ async fn run(store: &Store, args: &[String]) -> Outcome {
     };
     Some(match *rest {
         ["put", id, record] => {
-            let upatch = proto::parse_upatch(id, record.as_bytes()).ok()?;
+            let upatch = upatch::parse_upatch(id, record.as_bytes()).ok()?;
             let put = store.put_upatch(&caller, &upatch).await;
             refused(put.map(|changed| if changed { "put" } else { "unchanged" }.to_string()))
         }

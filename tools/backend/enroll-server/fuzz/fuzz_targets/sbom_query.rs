@@ -9,8 +9,9 @@
 
 #![no_main]
 
-use enroll_server::sbom::names::{self, FindingPlace, Key};
-use enroll_server::sbom::proto::{self, Takes};
+use enroll_server::sbom;
+use enroll_server::sbom::Takes;
+use enroll_server::sbom::{FindingPlace, Key};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -23,7 +24,7 @@ fuzz_target!(|data: &[u8]| {
             built_at: bits & 2 != 0,
             list: bits & 4 != 0,
         };
-        let Some(asked) = proto::asked(Some(text), takes) else {
+        let Some(asked) = sbom::asked(Some(text), takes) else {
             continue;
         };
         // Only the keys the call takes, each in its form.
@@ -31,12 +32,12 @@ fuzz_target!(|data: &[u8]| {
         assert!(takes.built_at || asked.built_at.is_none());
         assert!(takes.list || (asked.after.is_none() && asked.limit.is_none()));
         if let Some(root) = asked.root {
-            assert!(names::is_root(root));
+            assert!(sbom::is_root(root));
         }
         if let Some(time) = asked.built_at {
             // The job gets the time as text, and reads the same time.
             assert!(time <= u64::from(u32::MAX));
-            assert_eq!(names::built_at(&names::built_at_text(time)), Some(time));
+            assert_eq!(sbom::built_at(&sbom::built_at_text(time)), Some(time));
         }
         if let Some(limit) = asked.limit {
             assert!((1..=9999).contains(&limit));
@@ -44,21 +45,21 @@ fuzz_target!(|data: &[u8]| {
     }
 
     if let Some(key) = Key::parse(text) {
-        assert!(names::is_segment(&key.image_id) && names::is_segment(&key.image_version));
-        assert!(key.image_root.is_empty() || names::is_root(&key.image_root));
+        assert!(sbom::is_segment(&key.image_id) && sbom::is_segment(&key.image_version));
+        assert!(key.image_root.is_empty() || sbom::is_root(&key.image_root));
         // A key has one place.
         assert_eq!(key.place(), text);
     }
     if let Some(place) = FindingPlace::parse(text) {
         for name in [&place.vuln_id, &place.package] {
-            assert!((1..=names::FINDING_NAME_MAX).contains(&name.len()));
+            assert!((1..=sbom::FINDING_NAME_MAX).contains(&name.len()));
             assert!(!name.chars().any(char::is_control));
         }
         let next = FindingPlace::place(&place.vuln_id, &place.package);
         assert_eq!(FindingPlace::parse(&next), Some(place));
     }
-    if let Some(decoded) = names::percent_decode(text) {
-        let encoded = names::percent_encode(&decoded);
-        assert_eq!(names::percent_decode(&encoded), Some(decoded));
+    if let Some(decoded) = sbom::percent_decode(text) {
+        let encoded = sbom::percent_encode(&decoded);
+        assert_eq!(sbom::percent_decode(&encoded), Some(decoded));
     }
 });

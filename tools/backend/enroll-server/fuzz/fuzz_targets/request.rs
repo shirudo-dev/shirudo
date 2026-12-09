@@ -6,8 +6,8 @@
 
 #![no_main]
 
-use enroll_server::enroll::proto::{Claim, REQUEST_MAX, parse_request};
-use enroll_server::enroll::policy;
+use enroll_server::enroll;
+use enroll_server::enroll::{Claim, REQUEST_MAX, parse_request};
 use enroll_server::{hex, tpm};
 use libfuzzer_sys::fuzz_target;
 
@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
     assert!(data.len() <= REQUEST_MAX);
     assert!(tpm::is_name(&request.ak_name));
     match &request.claim {
-        Claim::Aws { instance_id } => assert!(policy::is_instance_id(instance_id)),
+        Claim::Aws { instance_id } => assert!(enroll::is_instance_id(instance_id)),
         Claim::Tpm { ek, ek_certificate } => {
             assert!(ek.kind == "rsa" || ek.kind == "ecc");
             assert!(tpm::is_ek_name(&ek.name));

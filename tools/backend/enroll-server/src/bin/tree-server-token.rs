@@ -29,7 +29,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use enroll_server::clock::system_clock;
-use enroll_server::operator::issuer::{self, SigningKey};
+use enroll_server::operator;
+use enroll_server::operator::SigningKey;
 use enroll_server::options::{self, Usage, read};
 
 const USAGE: &str = "usage: tree-server-token jwks --key=<pem> --kid=<kid>
@@ -101,7 +102,7 @@ fn read_key(path: &str) -> Result<SigningKey, String> {
 
 fn run(command: Command) -> Result<String, String> {
     match command {
-        Command::Jwks { key, kid } => Ok(issuer::jwks(&[(&kid, &read_key(&key)?)])),
+        Command::Jwks { key, kid } => Ok(operator::jwks(&[(&kid, &read_key(&key)?)])),
         Command::Mint {
             key,
             kid,
@@ -112,7 +113,7 @@ fn run(command: Command) -> Result<String, String> {
             ttl,
         } => {
             let now = system_clock()();
-            let claims = issuer::claims(&issuer, &audience, &tenant, &operator, now, ttl);
+            let claims = operator::claims(&issuer, &audience, &tenant, &operator, now, ttl);
             Ok(read_key(&key)?.token(&kid, &claims))
         }
     }
@@ -146,8 +147,8 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use enroll_server::operator::jwt::{Keys, Verifier};
-    use enroll_server::operator::tokens::Tokens;
+    use enroll_server::operator::Tokens;
+    use enroll_server::operator::{Keys, Verifier};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -219,7 +220,7 @@ mod tests {
     fn what_it_mints_the_service_accepts() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("issuer.pem");
-        std::fs::write(&path, issuer::p256_pem().unwrap()).unwrap();
+        std::fs::write(&path, operator::p256_pem().unwrap()).unwrap();
         let key = path.display().to_string();
 
         let jwks = run(Command::Jwks {

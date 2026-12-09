@@ -10,8 +10,8 @@
 use enroll_server::names::is_name;
 use enroll_server::server::Reply;
 use enroll_server::tpm;
-use enroll_server::tree::names;
-use enroll_server::tree::proto::{
+use enroll_server::tree;
+use enroll_server::tree::{
     ASSIGNMENT_MAX, Assignment, QUERY_MAX, RECORD_MAX, parse_group, parse_machine, parse_node,
     parse_query, parse_tree,
 };
@@ -66,7 +66,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(reply.body.iter().all(u8::is_ascii_graphic));
     }
     if let Ok(group) = parse_group("prod", data) {
-        assert!(names::is_tree_id(&group.tree_id));
+        assert!(tree::is_tree_id(&group.tree_id));
         assert!((1..128).contains(&group.tree_id.len()));
     }
     // An endorsement key's name has the form of an attestation key's.

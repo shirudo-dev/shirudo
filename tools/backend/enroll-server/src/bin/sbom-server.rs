@@ -36,11 +36,11 @@ use std::time::Duration;
 
 use enroll_server::clock::system_clock;
 use enroll_server::command::{Setup, Shirudo};
-use enroll_server::operator::keyset;
+use enroll_server::operator;
 use enroll_server::options::{self, Usage, read};
-use enroll_server::sbom::jobs::Jobs;
-use enroll_server::sbom::policy::{POLICY_MAX, Policy};
-use enroll_server::sbom::service::{OperatorApi, Service};
+use enroll_server::sbom::Jobs;
+use enroll_server::sbom::{OperatorApi, Service};
+use enroll_server::sbom::{POLICY_MAX, Policy};
 use enroll_server::server;
 use tokio::net::TcpListener;
 use tracing::info;
@@ -108,7 +108,7 @@ async fn run(options: Options) -> Result<(), String> {
         &read(&options.cert, 1 << 20)?,
         &read(&options.key, 1 << 20)?,
     )?;
-    let (keys, key_source) = keyset::load(&policy.tokens).await?;
+    let (keys, key_source) = operator::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     let runner = Shirudo::new(Setup {
         // Each run names its job.

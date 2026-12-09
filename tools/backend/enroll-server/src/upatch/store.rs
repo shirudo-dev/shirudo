@@ -20,9 +20,9 @@ use crate::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
 use crate::hex;
-use crate::operator::jwt::Caller;
+use crate::operator::Caller;
 use crate::strict;
-use crate::tree::names::{is_endpoint, is_tree_id};
+use crate::tree::{is_endpoint, is_tree_id};
 
 /// The version of a upatch the tenant put last.
 pub const GET_NEWEST: &str = "SELECT reference, id, package, version, manifest_digest, fixes, \

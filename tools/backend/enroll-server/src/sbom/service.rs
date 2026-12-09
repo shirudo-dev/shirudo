@@ -31,10 +31,10 @@ use super::store::{SBOM_FORMAT, Store};
 use crate::clickhouse::{ChError, ClickHouse, Page};
 use crate::clock::Clock;
 use crate::hex;
-use crate::operator::jwt::{Caller, KeyRing, Keys};
 use crate::operator::{
     self, Credentials, Gate, OperatorCall, malformed, malformed_call, not_found, unavailable,
 };
+use crate::operator::{Caller, KeyRing, Keys};
 use crate::server::{Reply, Route, Routes};
 
 /// What a call does.
@@ -499,7 +499,7 @@ impl Routes for OperatorApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operator::jwt::Refusal;
+    use crate::operator::Refusal;
     use hyper::Request;
 
     fn head(method: &str, uri: &str) -> Parts {

@@ -16,8 +16,8 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::clickhouse::{ChError, ClickHouse, at_most_one, parse_rows};
-use crate::tenant::names::is_node_id;
-use crate::tenant::proto::AwsAccount;
+use crate::tenant::AwsAccount;
+use crate::tenant::is_node_id;
 
 const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";

@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 
 use enroll_server::clickhouse::ClickHouse;
 use enroll_server::operator;
-use enroll_server::operator::issuer::{self, SigningKey};
-use enroll_server::operator::jwt::Keys;
+use enroll_server::operator::Keys;
+use enroll_server::operator::SigningKey;
 use enroll_server::server;
 use enroll_server::tenant;
-use enroll_server::tree::policy::Policy;
-use enroll_server::tree::service::{NodeApi, OperatorApi, Service};
-use enroll_server::tree::store;
+use enroll_server::tree;
+use enroll_server::tree::Policy;
+use enroll_server::tree::{NodeApi, OperatorApi, Service};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -95,7 +95,7 @@ impl FakeStore {
 
     /// The lookups made for nodes' queries.
     pub fn lookups(&self) -> usize {
-        self.count(store::ASSIGNMENT)
+        self.count(tree::ASSIGNMENT)
     }
 
     /// The change log as (tenant, operator, action, subject, value).
@@ -190,15 +190,15 @@ impl FakeStore {
         let machines = self.machines.lock().unwrap();
         let of_tenant = |row: &&Row| row.values[0] == q.params["tenant"] && live(row);
         Some(match q.query.as_str() {
-            tenant::store::GET_MACHINE => machines
+            tenant::GET_MACHINE => machines
                 .get(&(q.params["name"].clone(), q.params["tenant"].clone()))
                 .filter(live)
                 .map(|row| line(Self::machine(&q.params["name"], row)))
                 .unwrap_or_default(),
-            tenant::store::COUNT_MACHINES => {
+            tenant::COUNT_MACHINES => {
                 line(json!({ "machines": machines.values().filter(of_tenant).count() }))
             }
-            tenant::store::LIST_MACHINES => {
+            tenant::LIST_MACHINES => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 machines
                     .iter()
@@ -244,15 +244,15 @@ impl FakeStore {
         let accounts = self.aws_accounts.lock().unwrap();
         let of_tenant = |row: &&Row| row.values[0] == q.params["tenant"] && live(row);
         Some(match q.query.as_str() {
-            tenant::store::GET_AWS_ACCOUNT => accounts
+            tenant::GET_AWS_ACCOUNT => accounts
                 .get(&(q.params["name"].clone(), q.params["tenant"].clone()))
                 .filter(live)
                 .map(|row| line(Self::aws_account(&q.params["name"], row)))
                 .unwrap_or_default(),
-            tenant::store::COUNT_AWS_ACCOUNTS => {
+            tenant::COUNT_AWS_ACCOUNTS => {
                 line(json!({ "accounts": accounts.values().filter(of_tenant).count() }))
             }
-            tenant::store::LIST_AWS_ACCOUNTS => {
+            tenant::LIST_AWS_ACCOUNTS => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 accounts
                     .iter()
@@ -285,7 +285,7 @@ impl FakeStore {
         );
         let named = || (q.params["tenant"].clone(), q.params["name"].clone());
         let text = match q.query.as_str() {
-            store::ASSIGNMENT => nodes
+            tree::ASSIGNMENT => nodes
                 .get(&q.params["name"])
                 .filter(live)
                 .and_then(|node| {
@@ -304,17 +304,17 @@ impl FakeStore {
                     Some(line(Self::tree(tree_id, tree)))
                 })
                 .unwrap_or_default(),
-            store::GET_TREE => trees
+            tree::GET_TREE => trees
                 .get(&named())
                 .filter(live)
                 .map(|row| line(Self::tree(&q.params["name"], row)))
                 .unwrap_or_default(),
-            store::GET_GROUP => groups
+            tree::GET_GROUP => groups
                 .get(&named())
                 .filter(live)
                 .map(|row| line(Self::group(&q.params["name"], row)))
                 .unwrap_or_default(),
-            store::ENROLLED_IN => enrolled
+            tree::ENROLLED_IN => enrolled
                 .get(&q.params["name"])
                 .map(|tenant| {
                     line(json!({
@@ -324,19 +324,19 @@ impl FakeStore {
                     }))
                 })
                 .unwrap_or_default(),
-            store::GET_NODE => nodes
+            tree::GET_NODE => nodes
                 .get(&q.params["name"])
                 .filter(live)
                 .map(|row| line(Self::node(&q.params["name"], row)))
                 .unwrap_or_default(),
-            store::TREE_USED => groups
+            tree::TREE_USED => groups
                 .iter()
                 .find(|((tenant, _), row)| {
                     *tenant == q.params["tenant"] && row.values[0] == q.params["name"] && live(row)
                 })
                 .map(|((_, name), _)| line(json!({ "name": name })))
                 .unwrap_or_default(),
-            store::GROUP_USED => nodes
+            tree::GROUP_USED => nodes
                 .iter()
                 .find(|(_, row)| {
                     row.values[0] == q.params["tenant"]
@@ -345,11 +345,11 @@ impl FakeStore {
                 })
                 .map(|(ak_name, _)| line(json!({ "ak_name": ak_name })))
                 .unwrap_or_default(),
-            tenant::store::GET_TOKEN => Self::tokens_of(&tokens, &q.params["tenant"])
+            tenant::GET_TOKEN => Self::tokens_of(&tokens, &q.params["tenant"])
                 .find(|(digest, _)| **digest == q.params["name"])
                 .map(|(digest, row)| line(Self::token(digest, row)))
                 .unwrap_or_default(),
-            tenant::store::LIST_TOKENS => {
+            tenant::LIST_TOKENS => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 Self::tokens_of(&tokens, &q.params["tenant"])
                     .filter(|(digest, _)| **digest > q.params["after"])
@@ -357,13 +357,13 @@ impl FakeStore {
                     .map(|(digest, row)| line(Self::token(digest, row)))
                     .collect()
             }
-            tenant::store::COUNT_TOKENS => {
+            tenant::COUNT_TOKENS => {
                 let count = Self::tokens_of(&tokens, &q.params["tenant"])
                     .filter(|(_, row)| row.values[1] == q.params["source"])
                     .count();
                 line(json!({ "tokens": count }))
             }
-            store::LIST_NODES => {
+            tree::LIST_NODES => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 nodes
                     .iter()
@@ -398,8 +398,8 @@ impl Answers for FakeStore {
             return (200, text);
         }
         match q.query.as_str() {
-            store::LIST_TREES => return (200, Self::list(&self.trees, &q, Self::tree)),
-            store::LIST_TREES_UNDER => {
+            tree::LIST_TREES => return (200, Self::list(&self.trees, &q, Self::tree)),
+            tree::LIST_TREES_UNDER => {
                 let under = Self::tree;
                 let starts = |name: &str, row: &Row| {
                     let found = under(name, row);
@@ -425,9 +425,9 @@ impl Answers for FakeStore {
                     .collect();
                 return (200, text);
             }
-            store::LIST_GROUPS => return (200, Self::list(&self.groups, &q, Self::group)),
-            store::LIST_BUILDS => return (200, Self::list(&self.builds, &q, Self::build)),
-            store::GET_BUILD => {
+            tree::LIST_GROUPS => return (200, Self::list(&self.groups, &q, Self::group)),
+            tree::LIST_BUILDS => return (200, Self::list(&self.builds, &q, Self::build)),
+            tree::GET_BUILD => {
                 let builds = self.builds.lock().unwrap();
                 let key = (q.params["tenant"].clone(), q.params["name"].clone());
                 let text = builds
@@ -437,10 +437,10 @@ impl Answers for FakeStore {
                     .unwrap_or_default();
                 return (200, text);
             }
-            store::PUT_BUILD => Self::put(&self.builds, &q, &["note"]),
-            store::PUT_TREE => Self::put(&self.trees, &q, &["endpoint", "reference"]),
-            store::PUT_GROUP => Self::put(&self.groups, &q, &["tree_id"]),
-            store::PUT_NODE => {
+            tree::PUT_BUILD => Self::put(&self.builds, &q, &["note"]),
+            tree::PUT_TREE => Self::put(&self.trees, &q, &["endpoint", "reference"]),
+            tree::PUT_GROUP => Self::put(&self.groups, &q, &["tree_id"]),
+            tree::PUT_NODE => {
                 let row = Row {
                     values: vec![q.params["tenant"].clone(), q.params["group"].clone()],
                     removed: q.params["removed"] == "1",
@@ -451,7 +451,7 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert(q.params["name"].clone(), row);
             }
-            tenant::store::PUT_MACHINE => {
+            tenant::PUT_MACHINE => {
                 let row = Row {
                     values: vec![q.params["tenant"].clone(), q.params["node"].clone()],
                     removed: q.params["removed"] == "1",
@@ -462,7 +462,7 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert((q.params["name"].clone(), q.params["tenant"].clone()), row);
             }
-            tenant::store::PUT_AWS_ACCOUNT => {
+            tenant::PUT_AWS_ACCOUNT => {
                 let row = Row {
                     values: ["tenant", "role", "regions", "images", "tags"]
                         .iter()
@@ -476,18 +476,18 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert((q.params["name"].clone(), q.params["tenant"].clone()), row);
             }
-            tenant::store::PUT_TOKEN => self.put_token(
+            tenant::PUT_TOKEN => self.put_token(
                 &q.params["name"],
                 &q.params["tenant"],
                 &q.params["source"],
                 &q.params["by"],
                 q.params["removed"] == "1",
             ),
-            tenant::store::LOG_CHANGE => {
+            tenant::LOG_CHANGE => {
                 let row = serde_json::from_str(q.body.trim()).unwrap();
                 self.changes.lock().unwrap().push(row);
             }
-            tenant::store::GET_USER => {
+            tenant::GET_USER => {
                 let users = self.users.lock().unwrap();
                 let found = users.get(&q.params["name"]);
                 return (
@@ -497,7 +497,7 @@ impl Answers for FakeStore {
                         .unwrap_or_default(),
                 );
             }
-            tenant::store::GET_TENANT => {
+            tenant::GET_TENANT => {
                 let tenants = self.tenants.lock().unwrap();
                 let found = tenants.get(&q.params["name"]);
                 return (
@@ -507,7 +507,7 @@ impl Answers for FakeStore {
                         .unwrap_or_default(),
                 );
             }
-            tenant::store::COUNT_TENANTS => {
+            tenant::COUNT_TENANTS => {
                 return (
                     200,
                     line(json!({"tenants": self.tenants.lock().unwrap().len()})),
@@ -524,12 +524,12 @@ impl Answers for FakeStore {
                     .collect();
                 return (200, text);
             }
-            tenant::store::PUT_USER => {
+            tenant::PUT_USER => {
                 let row: Value = serde_json::from_str(q.body.trim()).unwrap();
                 let sub = row["sub"].as_str().unwrap().to_string();
                 self.users.lock().unwrap().insert(sub, row);
             }
-            tenant::store::PUT_TENANT => {
+            tenant::PUT_TENANT => {
                 let row: Value = serde_json::from_str(q.body.trim()).unwrap();
                 let field = |name: &str| row[name].as_str().unwrap().to_string();
                 self.tenants
@@ -537,7 +537,7 @@ impl Answers for FakeStore {
                     .unwrap()
                     .insert(field("tenant"), field("created_by"));
             }
-            tenant::store::PUT_MEMBER => {
+            tenant::PUT_MEMBER => {
                 let row: Value = serde_json::from_str(q.body.trim()).unwrap();
                 let field = |name: &str| row[name].as_str().unwrap().to_string();
                 let key = (field("sub"), field("tenant"));
@@ -652,7 +652,7 @@ impl TreeHarness {
         capture_log();
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
-        let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let keys = Keys::parse(operator::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
         let mut policy = json!({
             "provision": {"enabled": options.provision.is_some(),
                           "max_tenants": options.provision.unwrap_or(1)},
@@ -672,7 +672,7 @@ impl TreeHarness {
 
         let store = Arc::new(FakeStore::default());
         for tenant in ["acme", "umbrella"] {
-            let digest = enroll_server::tenant::token::token_sha256(&tenant_token(tenant));
+            let digest = enroll_server::tenant::token_sha256(&tenant_token(tenant));
             store.put_token(&digest, tenant, "policy", "", false);
         }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -755,7 +755,7 @@ impl TreeHarness {
     /// service's time, for ten minutes.
     pub fn claims(&self, tenant: &str, operator: &str) -> Value {
         let now = self.clock.load(Ordering::SeqCst);
-        issuer::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
+        operator::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
     }
 
     /// A token the service accepts.

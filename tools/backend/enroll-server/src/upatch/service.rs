@@ -50,15 +50,15 @@ use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::command::{Shirudo, Slot};
 use crate::hex;
-use crate::operator::jwt::{Caller, KeyRing, Keys};
 use crate::operator::{
     self, Credentials, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found,
     unavailable,
 };
+use crate::operator::{Caller, KeyRing, Keys};
 use crate::server::{Reply, Route, Routes};
 use crate::tree;
-use crate::tree::names::is_tree_id;
-use crate::tree::proto::Tree;
+use crate::tree::Tree;
+use crate::tree::is_tree_id;
 
 /// What an operator's call is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +111,7 @@ pub struct Service {
     gate: Gate,
     store: Store,
     /// The tree service's records of where each tree is.
-    trees: tree::store::Store,
+    trees: tree::Store,
     publisher: Publisher,
     /// One change to a tree at a time, in the whole service: what a
     /// change reads of a tree is then what it extends. A call that
@@ -239,7 +239,7 @@ impl Service {
         Service {
             gate: Gate::new(&policy.tokens, keys, &clickhouse),
             store: Store::new(clickhouse.clone(), policy.limits.list_upatches),
-            trees: tree::store::Store::new(clickhouse, policy.limits.list_publications),
+            trees: tree::Store::new(clickhouse, policy.limits.list_publications),
             policy,
             publisher: Publisher::new(shirudo),
             publishing: Mutex::new(()),
@@ -563,7 +563,7 @@ impl Service {
         };
         match self.trees.add_tree(call.caller, &tree).await {
             Ok(_) => {}
-            Err(tree::store::Failure::Unavailable(e)) => return Err(e.into()),
+            Err(tree::Failure::Unavailable(e)) => return Err(e.into()),
             // Put by another caller since this one looked.
             Err(_) => return Ok(self.conflict(call, "a tree record of that name is elsewhere")),
         }
@@ -824,8 +824,8 @@ impl Service {
                 self.changed(call, "");
                 Ok(Reply::document(200, &tree_doc(&tree, true)))
             }
-            Err(tree::store::Failure::InUse) => Ok(self.conflict(call, "in use")),
-            Err(tree::store::Failure::Unavailable(e)) => Err(e.into()),
+            Err(tree::Failure::InUse) => Ok(self.conflict(call, "in use")),
+            Err(tree::Failure::Unavailable(e)) => Err(e.into()),
             Err(_) => Ok(not_found()),
         }
     }
@@ -1426,7 +1426,7 @@ impl Routes for OperatorApi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operator::jwt::Refusal;
+    use crate::operator::Refusal;
     use hyper::Request;
 
     fn head(method: &str, uri: &str) -> Parts {

@@ -43,11 +43,11 @@ use std::time::Duration;
 
 use enroll_server::clock::system_clock;
 use enroll_server::command::{Setup, Shirudo};
-use enroll_server::operator::keyset;
+use enroll_server::operator;
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::server;
-use enroll_server::upatch::policy::{POLICY_MAX, Policy};
-use enroll_server::upatch::service::{OperatorApi, Service};
+use enroll_server::upatch::{OperatorApi, Service};
+use enroll_server::upatch::{POLICY_MAX, Policy};
 use tokio::net::TcpListener;
 use tracing::info;
 
@@ -141,7 +141,7 @@ async fn run(options: Options) -> Result<(), String> {
         &read(&options.cert, 1 << 20)?,
         &read(&options.key, 1 << 20)?,
     )?;
-    let (keys, key_source) = keyset::load(&policy.tokens).await?;
+    let (keys, key_source) = operator::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     check_keys(&policy)?;
     // Removed when the service stops.

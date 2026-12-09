@@ -19,7 +19,7 @@ use tracing::warn;
 
 use super::names;
 use crate::command::{Output, RunError, Shirudo, Slot};
-use crate::tree::names::is_tree_id;
+use crate::tree::is_tree_id;
 
 /// bpm tree create and bpm tree append print one line: the reference
 /// and a digest.

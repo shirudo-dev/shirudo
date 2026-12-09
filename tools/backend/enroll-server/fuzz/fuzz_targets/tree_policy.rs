@@ -7,7 +7,7 @@
 
 #![no_main]
 
-use enroll_server::tree::policy::{POLICY_MAX, Policy};
+use enroll_server::tree::{POLICY_MAX, Policy};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

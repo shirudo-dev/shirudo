@@ -23,7 +23,7 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::ClickHouse;
-use enroll_server::enroll::store::{Binding, Bindings, Outcome, Record};
+use enroll_server::enroll::{Binding, Bindings, Outcome, Record};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>

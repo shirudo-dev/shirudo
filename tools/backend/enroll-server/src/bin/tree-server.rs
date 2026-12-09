@@ -26,11 +26,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use enroll_server::clock::system_clock;
-use enroll_server::operator::keyset;
+use enroll_server::operator;
 use enroll_server::options::{self, Usage, read};
 use enroll_server::server;
-use enroll_server::tree::policy::{POLICY_MAX, Policy};
-use enroll_server::tree::service::{NodeApi, OperatorApi, Service};
+use enroll_server::tree::{NodeApi, OperatorApi, Service};
+use enroll_server::tree::{POLICY_MAX, Policy};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tracing::info;
@@ -80,7 +80,7 @@ async fn run(options: Options) -> Result<(), String> {
         &read(&options.cert, 1 << 20)?,
         &read(&options.key, 1 << 20)?,
     )?;
-    let (keys, key_source) = keyset::load(&policy.tokens).await?;
+    let (keys, key_source) = operator::load(&policy.tokens).await?;
     let clickhouse = options::clickhouse(&options.clickhouse)?;
     let service = Arc::new(Service::new(policy, keys, clickhouse, system_clock()));
     if let Some(source) = key_source {

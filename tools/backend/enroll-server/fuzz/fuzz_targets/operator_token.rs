@@ -10,10 +10,10 @@
 use std::sync::OnceLock;
 
 use enroll_server::names::is_name;
-use enroll_server::operator::issuer::{SigningKey, jwks};
-use enroll_server::operator::jwt::{KEYS_MAX, Keys, Verifier};
-use enroll_server::operator::names::is_operator;
-use enroll_server::operator::tokens::Tokens;
+use enroll_server::operator::Tokens;
+use enroll_server::operator::is_operator;
+use enroll_server::operator::{KEYS_MAX, Keys, Verifier};
+use enroll_server::operator::{SigningKey, jwks};
 use libfuzzer_sys::fuzz_target;
 
 const NOW: u64 = 1_800_000_000;

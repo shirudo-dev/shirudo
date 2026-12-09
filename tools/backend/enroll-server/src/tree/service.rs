@@ -36,16 +36,16 @@ use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
 use crate::names::is_name;
-use crate::operator::jwt::{self, Caller, KeyRing, Keys, Refusal};
-use crate::operator::names::tenant_of;
+use crate::operator::tenant_of;
 use crate::operator::{
     self, Credentials, Gate, OperatorCall, Verb, after_name, malformed, malformed_call, not_found,
     unavailable,
 };
+use crate::operator::{Caller, KeyRing, Keys, Refusal};
 use crate::server::{Reply, Route, Routes};
 use crate::tenant;
-use crate::tenant::names::is_account;
-use crate::tenant::proto::{AwsAccount, Machine, TenantToken, external_id};
+use crate::tenant::is_account;
+use crate::tenant::{AwsAccount, Machine, TenantToken, external_id};
 use crate::{hex, tpm};
 
 /// Answers remembered at once. Anyone can name a key, so the number is
@@ -125,7 +125,7 @@ pub struct Service {
     store: Store,
     /// The tenant's own records, which an operator changes here too.
     /// A change to them forgets the answers as one to a tree does.
-    tenants: tenant::store::Store,
+    tenants: tenant::Store,
     clock: Clock,
     /// The answer each key last got: its tree, or None when unbound.
     answers: Cache<Option<Tree>>,
@@ -149,7 +149,7 @@ impl Service {
                 ANSWERS_MAX,
             ),
             store: Store::new(clickhouse.clone(), policy.limits.list_entries),
-            tenants: tenant::store::Store::new(clickhouse, policy.limits.list_entries),
+            tenants: tenant::Store::new(clickhouse, policy.limits.list_entries),
             policy,
             clock,
             changes: Mutex::new(0),
@@ -218,8 +218,9 @@ impl Service {
     fn refused(&self, caller: &Caller, action: &str, subject: &str, refused: Refused) -> Reply {
         let (tenant, operator) = (caller.tenant.as_str(), caller.operator.as_str());
         let why = match refused {
-            Refused::Tree(store::Failure::Missing)
-            | Refused::Tenant(tenant::store::Failure::Missing) => return not_found(),
+            Refused::Tree(store::Failure::Missing) | Refused::Tenant(tenant::Failure::Missing) => {
+                return not_found();
+            }
             Refused::Tree(store::Failure::NotEnrolled) => {
                 // Whether the key enrolled, and where, is not the
                 // caller's to know: it is told what an unknown name is.
@@ -229,7 +230,7 @@ impl Service {
                 );
                 return not_found();
             }
-            Refused::Tenant(tenant::store::Failure::Taken) => {
+            Refused::Tenant(tenant::Failure::Taken) => {
                 warn!(
                     tenant,
                     operator, action, subject, "refused: the tenant was made for another account"
@@ -237,18 +238,18 @@ impl Service {
                 return Reply::plain(409, "in use");
             }
             Refused::Tree(store::Failure::Unavailable(e))
-            | Refused::Tenant(tenant::store::Failure::Unavailable(e)) => {
+            | Refused::Tenant(tenant::Failure::Unavailable(e)) => {
                 warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
                 return unavailable();
             }
             Refused::Tree(store::Failure::InUse) => "in use",
             // A put of the tree service replaces a tree.
             Refused::Tree(store::Failure::Elsewhere) => "at another place",
-            Refused::Tenant(tenant::store::Failure::TooMany) => "too many tokens",
-            Refused::Tenant(tenant::store::Failure::TooManyMachines) => "too many machines",
-            Refused::Tenant(tenant::store::Failure::TooManyAwsAccounts) => "too many aws accounts",
-            Refused::Tenant(tenant::store::Failure::InPolicy) => "in the policy",
-            Refused::Tenant(tenant::store::Failure::Full) => "too many tenants",
+            Refused::Tenant(tenant::Failure::TooMany) => "too many tokens",
+            Refused::Tenant(tenant::Failure::TooManyMachines) => "too many machines",
+            Refused::Tenant(tenant::Failure::TooManyAwsAccounts) => "too many aws accounts",
+            Refused::Tenant(tenant::Failure::InPolicy) => "in the policy",
+            Refused::Tenant(tenant::Failure::Full) => "too many tenants",
         };
         info!(tenant, operator, action, subject, "refused: {why}");
         Reply::plain(409, why)
@@ -348,11 +349,7 @@ impl Service {
         })
     }
 
-    async fn aws_accounts(
-        &self,
-        call: &Call<'_>,
-        body: &[u8],
-    ) -> Result<Reply, tenant::store::Failure> {
+    async fn aws_accounts(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, tenant::Failure> {
         let (caller, name) = (call.caller, call.name);
         let external_id = external_id(&caller.tenant);
         let trust = AwsTrust {
@@ -398,11 +395,7 @@ impl Service {
         })
     }
 
-    async fn machines(
-        &self,
-        call: &Call<'_>,
-        body: &[u8],
-    ) -> Result<Reply, tenant::store::Failure> {
+    async fn machines(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, tenant::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |machine: &Machine| Reply::document(200, &machine.doc(Some(MACHINE_SCHEMA)));
         Ok(match call.verb {
@@ -522,7 +515,7 @@ impl Service {
     /// token is ever written: the log line, the change log and every
     /// later reply name it by its digest. Making or retiring one
     /// forgets the answers, which are kept per token.
-    async fn tokens(&self, call: &Call<'_>) -> Result<Reply, tenant::store::Failure> {
+    async fn tokens(&self, call: &Call<'_>) -> Result<Reply, tenant::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one =
             |token: &TenantToken| Reply::document(200, &token.doc(Some(TENANT_TOKEN_SCHEMA), None));
@@ -593,7 +586,7 @@ impl Service {
         }
         let provision = &self.policy.provision;
         let signup = match (&who.federated, &tenant) {
-            (Some(account), Some(tenant)) if provision.enabled => Some(tenant::store::Signup {
+            (Some(account), Some(tenant)) if provision.enabled => Some(tenant::Signup {
                 account,
                 tenant,
                 max_tenants: provision.max_tenants,
@@ -696,7 +689,7 @@ impl Service {
 /// the tenant's.
 enum Refused {
     Tree(store::Failure),
-    Tenant(tenant::store::Failure),
+    Tenant(tenant::Failure),
 }
 
 /// `POST /v1/login` as its head gives it.
@@ -804,7 +797,7 @@ impl Routes for OperatorApi {
             }
             let call = LoginCall {
                 query: head.uri.query().is_some(),
-                token: jwt::bearer(&head.headers).map(str::to_string),
+                token: operator::bearer(&head.headers).map(str::to_string),
             };
             return Route::Call(TreeCall::Login(call), 0);
         }

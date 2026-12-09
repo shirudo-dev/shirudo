@@ -8,7 +8,7 @@
 //! names, and only printable ASCII outside a description.
 
 use crate::hex;
-use crate::tree::names::{ENDPOINT_MAX, is_tree_id};
+use crate::tree::{ENDPOINT_MAX, is_tree_id};
 
 /// NAME_MAX, which upatch_name_valid() of util/upatch.c holds a name's
 /// pin to.

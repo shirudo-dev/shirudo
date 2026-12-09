@@ -16,7 +16,7 @@ use serde_json::{Map, Number, Value};
 
 use super::names::{self, Reference};
 use crate::strict;
-use crate::tree::names::is_tree_id;
+use crate::tree::is_tree_id;
 
 pub const UPATCH_SCHEMA: &str = "shirudo.upatch.record/1";
 pub const UPATCHES_SCHEMA: &str = "shirudo.upatch.records/1";

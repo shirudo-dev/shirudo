@@ -7,8 +7,8 @@
 
 #![no_main]
 
-use enroll_server::upatch::names::Reference;
-use enroll_server::upatch::policy::{POLICY_MAX, Policy};
+use enroll_server::upatch::Reference;
+use enroll_server::upatch::{POLICY_MAX, Policy};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

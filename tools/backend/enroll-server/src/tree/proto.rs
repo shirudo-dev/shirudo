@@ -14,9 +14,9 @@ use zeroize::Zeroizing;
 use super::names;
 use crate::names::{is_name, is_text};
 use crate::strict::unique_map;
-use crate::tenant::names::is_node_id;
-use crate::tenant::proto::{AwsAccount, Machine, Membership, TenantToken};
-use crate::tenant::token::{is_tenant_token, token_sha256};
+use crate::tenant::is_node_id;
+use crate::tenant::{AwsAccount, Machine, Membership, TenantToken};
+use crate::tenant::{is_tenant_token, token_sha256};
 use crate::{hex, strict, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
@@ -638,7 +638,7 @@ pub struct NodesDoc<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tenant::proto::Source;
+    use crate::tenant::Source;
 
     fn ak() -> String {
         format!("000b{}", "a".repeat(64))

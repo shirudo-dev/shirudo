@@ -9,7 +9,7 @@
 use serde::Deserialize;
 
 use super::proto::{LIST_FINDINGS_MAX, LIST_IMAGES_MAX, SBOM_BYTES_MAX};
-use crate::operator::tokens::Tokens;
+use crate::operator::Tokens;
 use crate::strict;
 
 /// A policy file is a few hundred bytes.

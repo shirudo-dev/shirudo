@@ -11,19 +11,19 @@
 //! published, and the SBOM service under `sbom`, which stores the SBOMs
 //! of a tenant's images and answers what their scans found.
 
-pub mod cache;
+mod cache;
 pub mod clickhouse;
 pub mod clock;
 pub mod command;
 pub mod enroll;
 pub mod hex;
-pub mod limit;
+mod limit;
 pub mod names;
 pub mod operator;
 pub mod options;
 pub mod sbom;
 pub mod server;
-pub mod strict;
+mod strict;
 pub mod tenant;
 pub mod tpm;
 pub mod tree;

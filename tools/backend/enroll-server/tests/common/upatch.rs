@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
 use enroll_server::command::{Setup, Shirudo};
-use enroll_server::operator::issuer::{self, SigningKey};
-use enroll_server::operator::jwt::Keys;
+use enroll_server::operator;
+use enroll_server::operator::Keys;
+use enroll_server::operator::SigningKey;
 use enroll_server::server;
-use enroll_server::upatch::policy::Policy;
-use enroll_server::upatch::service::{OperatorApi, Service};
-use enroll_server::upatch::store;
+use enroll_server::upatch;
+use enroll_server::upatch::Policy;
+use enroll_server::upatch::{OperatorApi, Service};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -162,19 +163,19 @@ impl FakeCatalog {
             live
         };
         let text = match q.query.as_str() {
-            store::GET_NEWEST => of_id()
+            upatch::GET_NEWEST => of_id()
                 .iter()
                 .max_by_key(|(_, reference, row)| (row.put, reference.clone()))
                 .map(Self::row)
                 .unwrap_or_default(),
-            store::GET_VERSION => of_id()
+            upatch::GET_VERSION => of_id()
                 .iter()
                 .filter(|(_, _, row)| row.version == param("version"))
                 .take(2)
                 .map(Self::row)
                 .collect(),
-            store::TWO_VERSIONS => of_id().iter().take(2).map(Self::row).collect(),
-            store::LIST_UPATCHES => {
+            upatch::TWO_VERSIONS => of_id().iter().take(2).map(Self::row).collect(),
+            upatch::LIST_UPATCHES => {
                 let limit: usize = param("limit").parse().unwrap();
                 let after = (param("id"), param("version"));
                 self.live(&param("tenant"))
@@ -231,12 +232,14 @@ impl FakeCatalog {
 
     fn select_tree(&self, q: &Query) -> Option<String> {
         let text = match q.query.as_str() {
-            store::TREE_NEWEST => Self::step(&self.steps(q), |_| true),
-            store::TREE_PUBLISHED => Self::step(&self.steps(q), |action| action.ends_with(".done")),
-            store::TREE_CREATED => {
+            upatch::TREE_NEWEST => Self::step(&self.steps(q), |_| true),
+            upatch::TREE_PUBLISHED => {
+                Self::step(&self.steps(q), |action| action.ends_with(".done"))
+            }
+            upatch::TREE_CREATED => {
                 Self::step(&self.steps(q), |action| action == "tree.create.done")
             }
-            store::TREE_UPATCHES => {
+            upatch::TREE_UPATCHES => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 Self::added(&self.steps(q), "upatch")
                     .iter()
@@ -247,7 +250,7 @@ impl FakeCatalog {
                     })
                     .collect()
             }
-            store::MERGED_FROM => {
+            upatch::MERGED_FROM => {
                 let changes = self.changes.lock().unwrap();
                 let mut created = BTreeMap::new();
                 for row in changes.iter() {
@@ -271,7 +274,7 @@ impl FakeCatalog {
                     .map(|(tree_id, _)| line(json!({ "tree_id": tree_id })))
                     .collect()
             }
-            store::IN_A_TREE => {
+            upatch::IN_A_TREE => {
                 let changes = self.changes.lock().unwrap();
                 let of_upatch: Vec<Value> = changes
                     .iter()
@@ -330,8 +333,8 @@ impl Answers for FakeCatalog {
             return (200, text);
         }
         match q.query.as_str() {
-            store::PUT_UPATCH => self.put(&q),
-            store::LOG_CHANGE => {
+            upatch::PUT_UPATCH => self.put(&q),
+            upatch::LOG_CHANGE => {
                 let param = |name: &str| unescaped(&q.params[name]);
                 self.changes.lock().unwrap().push(json!({
                     "tenant": param("tenant"), "operator": param("by"),
@@ -436,7 +439,7 @@ impl UpatchHarness {
         capture_log();
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
-        let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let keys = Keys::parse(operator::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         // Links, not copies: a file written and at once executed can
         // fail with ETXTBSY while another test forks.
@@ -662,7 +665,7 @@ impl UpatchHarness {
     /// service's time, for ten minutes.
     pub fn claims(&self, tenant: &str, operator: &str) -> Value {
         let now = self.clock.load(Ordering::SeqCst);
-        issuer::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
+        operator::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
     }
 
     /// A token the service accepts.

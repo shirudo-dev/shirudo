@@ -28,8 +28,8 @@ use crate::clickhouse::{
     parse_rows,
 };
 use crate::names::is_name;
-use crate::operator::jwt::{Caller, Federated, Identity};
-use crate::operator::names::is_operator;
+use crate::operator::is_operator;
+use crate::operator::{Caller, Federated, Identity};
 use crate::operator::{LIST_MEMBERSHIPS, MEMBERSHIPS_MAX};
 use crate::strict::unique_map;
 use crate::{hex, tpm};

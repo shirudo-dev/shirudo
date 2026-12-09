@@ -16,12 +16,13 @@ use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
 use enroll_server::command::{Setup, Shirudo};
-use enroll_server::operator::issuer::{self, SigningKey};
-use enroll_server::operator::jwt::Keys;
-use enroll_server::sbom::jobs::Jobs;
-use enroll_server::sbom::policy::Policy;
-use enroll_server::sbom::service::{OperatorApi, Service};
-use enroll_server::sbom::store;
+use enroll_server::operator;
+use enroll_server::operator::Keys;
+use enroll_server::operator::SigningKey;
+use enroll_server::sbom;
+use enroll_server::sbom::Jobs;
+use enroll_server::sbom::Policy;
+use enroll_server::sbom::{OperatorApi, Service};
 use enroll_server::server;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -188,13 +189,13 @@ impl Answers for FakeSboms {
             );
         }
         let text = match q.query.as_str() {
-            store::GET_IMAGE => {
+            sbom::GET_IMAGE => {
                 let images = self.images.lock().unwrap();
                 lines(images.get(&FakeSboms::key_of(&q)).cloned().into_iter())
             }
-            store::LIST_IMAGES => self.list_images(&q),
-            store::LIST_FINDINGS => self.list_findings(&q),
-            store::PUT_PENDING => {
+            sbom::LIST_IMAGES => self.list_images(&q),
+            sbom::LIST_FINDINGS => self.list_findings(&q),
+            sbom::PUT_PENDING => {
                 let row: Value = serde_json::from_str(q.body.trim()).unwrap();
                 let tenant = row["tenant"].as_str().unwrap().to_string();
                 let mut row = row;
@@ -202,7 +203,7 @@ impl Answers for FakeSboms {
                 self.insert_image(&tenant, row);
                 String::new()
             }
-            store::DELETE_IMAGE => {
+            sbom::DELETE_IMAGE => {
                 self.images.lock().unwrap().remove(&FakeSboms::key_of(&q));
                 String::new()
             }
@@ -284,7 +285,7 @@ impl SbomHarness {
         capture_log();
         let ed = SigningKey::generate_ed25519().unwrap();
         let ec = SigningKey::generate_p256().unwrap();
-        let keys = Keys::parse(issuer::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
+        let keys = Keys::parse(operator::jwks(&[("ed", &ed), ("ec", &ec)]).as_bytes()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("store")).unwrap();
         let mut env: Vec<(OsString, OsString)> = Vec::new();
@@ -421,7 +422,7 @@ impl SbomHarness {
     /// service's time, for ten minutes.
     pub fn claims(&self, tenant: &str, operator: &str) -> Value {
         let now = self.clock.load(Ordering::SeqCst);
-        issuer::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
+        operator::claims(ISSUER, AUDIENCE, tenant, operator, now, 600)
     }
 
     /// A token the service accepts.

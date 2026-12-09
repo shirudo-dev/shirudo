@@ -8,8 +8,8 @@
 
 #![no_main]
 
-use enroll_server::sbom::policy::{JOBS_MAX, PATH_MAX, POLICY_MAX, Policy, is_store};
-use enroll_server::sbom::proto::{LIST_FINDINGS_MAX, LIST_IMAGES_MAX, SBOM_BYTES_MAX};
+use enroll_server::sbom::{JOBS_MAX, PATH_MAX, POLICY_MAX, Policy, is_store};
+use enroll_server::sbom::{LIST_FINDINGS_MAX, LIST_IMAGES_MAX, SBOM_BYTES_MAX};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

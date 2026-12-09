@@ -24,10 +24,10 @@ use std::time::Duration;
 
 use enroll_server::clock::system_clock;
 use enroll_server::command::{Setup, Shirudo};
-use enroll_server::enroll::ec2::{Ec2, Roles, SdkEc2};
-use enroll_server::enroll::policy::{POLICY_MAX, Policy};
-use enroll_server::enroll::service::Service;
-use enroll_server::enroll::session::TokenKey;
+use enroll_server::enroll::Service;
+use enroll_server::enroll::TokenKey;
+use enroll_server::enroll::{Ec2, Roles, SdkEc2};
+use enroll_server::enroll::{POLICY_MAX, Policy};
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::server;
 use tracing::info;

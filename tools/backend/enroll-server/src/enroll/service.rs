@@ -44,8 +44,8 @@ use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::command::{RunError, Shirudo};
 use crate::server::{Reply, Route, Routes};
-use crate::tenant::proto::external_id;
-use crate::tenant::token::token_sha256;
+use crate::tenant::external_id;
+use crate::tenant::token_sha256;
 use crate::{hex, tpm};
 
 /// The most an attest command prints: ATTEST_REPORT_MAX of

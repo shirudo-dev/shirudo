@@ -47,13 +47,14 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
-use enroll_server::operator::jwt::{Caller, Federated, Identity};
-use enroll_server::operator::names::tenant_of;
+use enroll_server::operator::tenant_of;
+use enroll_server::operator::{Caller, Federated, Identity};
 use enroll_server::tenant;
-use enroll_server::tenant::proto::{AwsAccount, Machine, TenantToken};
-use enroll_server::tenant::token::token_sha256;
-use enroll_server::tree::proto::{Group, LIST_MAX, Node, Query, Tree};
-use enroll_server::tree::store::{self, Store};
+use enroll_server::tenant::token_sha256;
+use enroll_server::tenant::{AwsAccount, Machine, TenantToken};
+use enroll_server::tree;
+use enroll_server::tree::Store;
+use enroll_server::tree::{Group, LIST_MAX, Node, Query, Tree};
 
 const USAGE: &str =
     "usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
@@ -69,28 +70,28 @@ fn changed<E>(result: Result<bool, E>) -> Result<String, E> {
 
 /// What a run prints for a change to the tree records that the store
 /// did not make.
-fn refused(failure: store::Failure) -> Result<String, ChError> {
+fn refused(failure: tree::Failure) -> Result<String, ChError> {
     match failure {
-        store::Failure::Missing => Ok("missing".into()),
-        store::Failure::InUse => Ok("in use".into()),
-        store::Failure::NotEnrolled => Ok("not enrolled".into()),
-        store::Failure::Elsewhere => Ok("elsewhere".into()),
-        store::Failure::Unavailable(e) => Err(e),
+        tree::Failure::Missing => Ok("missing".into()),
+        tree::Failure::InUse => Ok("in use".into()),
+        tree::Failure::NotEnrolled => Ok("not enrolled".into()),
+        tree::Failure::Elsewhere => Ok("elsewhere".into()),
+        tree::Failure::Unavailable(e) => Err(e),
     }
 }
 
 /// What a run prints for a change to a tenant's records that the
 /// store did not make.
-fn tenant_refused(failure: tenant::store::Failure) -> Result<String, ChError> {
+fn tenant_refused(failure: tenant::Failure) -> Result<String, ChError> {
     match failure {
-        tenant::store::Failure::Missing => Ok("missing".into()),
-        tenant::store::Failure::TooMany => Ok("too many".into()),
-        tenant::store::Failure::TooManyMachines => Ok("too many machines".into()),
-        tenant::store::Failure::TooManyAwsAccounts => Ok("too many aws accounts".into()),
-        tenant::store::Failure::InPolicy => Ok("in the policy".into()),
-        tenant::store::Failure::Full => Ok("full".into()),
-        tenant::store::Failure::Taken => Ok("taken".into()),
-        tenant::store::Failure::Unavailable(e) => Err(e),
+        tenant::Failure::Missing => Ok("missing".into()),
+        tenant::Failure::TooMany => Ok("too many".into()),
+        tenant::Failure::TooManyMachines => Ok("too many machines".into()),
+        tenant::Failure::TooManyAwsAccounts => Ok("too many aws accounts".into()),
+        tenant::Failure::InPolicy => Ok("in the policy".into()),
+        tenant::Failure::Full => Ok("full".into()),
+        tenant::Failure::Taken => Ok("taken".into()),
+        tenant::Failure::Unavailable(e) => Err(e),
     }
 }
 
@@ -113,12 +114,7 @@ fn listed<T>(page: Result<Page<T>, ChError>, line: fn(&T) -> String) -> Result<S
     Ok(lines.join("\n"))
 }
 
-async fn login(
-    tenants: &tenant::store::Store,
-    sub: &str,
-    operator: &str,
-    account: &[&str],
-) -> Outcome {
+async fn login(tenants: &tenant::Store, sub: &str, operator: &str, account: &[&str]) -> Outcome {
     let who = Identity {
         sub: sub.into(),
         operator: operator.into(),
@@ -141,7 +137,7 @@ async fn login(
     let signup = account
         .as_ref()
         .zip(tenant.as_deref())
-        .map(|(account, tenant)| tenant::store::Signup {
+        .map(|(account, tenant)| tenant::Signup {
             account,
             tenant,
             max_tenants,
@@ -155,7 +151,7 @@ async fn login(
     Some(printed.or_else(tenant_refused))
 }
 
-async fn run(store: &Store, tenants: &tenant::store::Store, args: &[String]) -> Outcome {
+async fn run(store: &Store, tenants: &tenant::Store, args: &[String]) -> Outcome {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if let ["assignment", ak_name, token] = args[..] {
         let query = Query {
@@ -344,7 +340,7 @@ async fn main() -> ExitCode {
     let (store, tenants) = match ClickHouse::new(&url, None, None, None) {
         Ok(clickhouse) => (
             Store::new(clickhouse.clone(), LIST_MAX),
-            tenant::store::Store::new(clickhouse, LIST_MAX),
+            tenant::Store::new(clickhouse, LIST_MAX),
         ),
         Err(why) => {
             eprintln!("tree-server-store: {why}");

@@ -13,9 +13,9 @@ use std::time::Duration;
 use common::tree::*;
 use common::{Replied, log_text, refusal, text};
 use enroll_server::operator;
-use enroll_server::operator::issuer::SigningKey;
+use enroll_server::operator::SigningKey;
 use enroll_server::tenant;
-use enroll_server::tree::store;
+use enroll_server::tree;
 use serde_json::{Value, json};
 
 const UNASSIGNED: &str = r#"{"schema":"shirudo.tree.assignment/1","status":"unassigned"}"#;
@@ -80,7 +80,7 @@ async fn only_the_token_of_the_enrolled_tenant_is_answered() {
         assert_eq!(h.query_with(&key, &token).await, unassigned, "{token}");
     }
     // A token taken out of tenant_tokens no longer names acme.
-    let digest = enroll_server::tenant::token::token_sha256(&tenant_token("acme"));
+    let digest = enroll_server::tenant::token_sha256(&tenant_token("acme"));
     h.store.tokens.lock().unwrap().remove(&digest);
     let other = h.bind("acme", "fleet-base", "prod", 2).await;
     assert_eq!(h.query(&other).await, unassigned);
@@ -318,9 +318,9 @@ async fn a_put_that_changes_nothing_writes_nothing() {
     // The same three again.
     h.bind("acme", "fleet-base", "prod", 1).await;
     assert_eq!(h.store.log().len(), log);
-    assert_eq!(h.store.count(store::PUT_TREE), 1);
-    assert_eq!(h.store.count(store::PUT_GROUP), 1);
-    assert_eq!(h.store.count(store::PUT_NODE), 1);
+    assert_eq!(h.store.count(tree::PUT_TREE), 1);
+    assert_eq!(h.store.count(tree::PUT_GROUP), 1);
+    assert_eq!(h.store.count(tree::PUT_NODE), 1);
     // And the answers the service remembers stand.
     assert_eq!(h.assigned(&key).await, tree_of("acme", "fleet-base"));
     assert_eq!(h.store.lookups(), lookups);
@@ -900,11 +900,11 @@ async fn a_change_that_fails_half_way_is_made_again() {
     let put = || h.as_tenant("acme", "PUT", "/v1/trees/fleet-base", moved());
 
     // The log cannot be written: nothing changes.
-    *h.store.fail.lock().unwrap() = Some(tenant::store::LOG_CHANGE);
+    *h.store.fail.lock().unwrap() = Some(tenant::LOG_CHANGE);
     assert_eq!(put().await.0, 503);
-    assert_eq!(h.store.count(store::PUT_TREE), 1);
+    assert_eq!(h.store.count(tree::PUT_TREE), 1);
     // The log line went in and the row did not.
-    *h.store.fail.lock().unwrap() = Some(store::PUT_TREE);
+    *h.store.fail.lock().unwrap() = Some(tree::PUT_TREE);
     let log = h.store.log().len();
     assert_eq!(put().await.0, 503);
     assert_eq!(h.store.log().len(), log + 1);
@@ -1122,7 +1122,7 @@ async fn each_listener_serves_its_own_routes() {
     ));
     // Nothing changed and nothing was looked up.
     assert_eq!(h.store.lookups(), 0);
-    assert_eq!(h.store.count(store::PUT_TREE), 1);
+    assert_eq!(h.store.count(tree::PUT_TREE), 1);
 
     // Other paths and other methods, on each.
     for (client, method, path, status) in [
@@ -1513,7 +1513,7 @@ async fn both_listeners_stop_on_request() {
 
 /// The digest of a tenant's token of the policy, as the harness loads it.
 fn policy_digest(tenant: &str) -> String {
-    enroll_server::tenant::token::token_sha256(&tenant_token(tenant))
+    enroll_server::tenant::token_sha256(&tenant_token(tenant))
 }
 
 /// Has the service make a token for a tenant. Returns the digest and
@@ -1529,8 +1529,8 @@ async fn mint(h: &TreeHarness, tenant: &str) -> (String, String) {
     let digest = reply["token_sha256"].as_str().unwrap().to_string();
     let token = reply["token"].as_str().unwrap().to_string();
     assert_eq!(token.len(), 43);
-    assert!(enroll_server::tenant::token::is_tenant_token(&token));
-    assert_eq!(enroll_server::tenant::token::token_sha256(&token), digest);
+    assert!(enroll_server::tenant::is_tenant_token(&token));
+    assert_eq!(enroll_server::tenant::token_sha256(&token), digest);
     (digest, token)
 }
 
@@ -1614,14 +1614,14 @@ async fn an_operator_has_a_tenant_token_made_and_retires_it() {
     assert_eq!(h.as_tenant("acme", "DELETE", &nobody, "").await, missing);
 
     // A token of the policy is only the policy's to retire.
-    let writes = (h.store.log().len(), h.store.count(tenant::store::PUT_TOKEN));
+    let writes = (h.store.log().len(), h.store.count(tenant::PUT_TOKEN));
     assert_eq!(
         h.as_tenant("acme", "DELETE", &format!("/v1/tenant-tokens/{policy}"), "")
             .await,
         (409, json!("in the policy\n"))
     );
     assert_eq!(
-        (h.store.log().len(), h.store.count(tenant::store::PUT_TOKEN)),
+        (h.store.log().len(), h.store.count(tenant::PUT_TOKEN)),
         writes
     );
     assert!(!h.store.tokens.lock().unwrap()[&policy].removed);
@@ -1737,12 +1737,12 @@ async fn a_tenant_has_sixteen_made_tokens_at_once() {
     for _ in 0..16 {
         made.push(mint(&h, "acme").await.0);
     }
-    let writes = (h.store.log().len(), h.store.count(tenant::store::PUT_TOKEN));
+    let writes = (h.store.log().len(), h.store.count(tenant::PUT_TOKEN));
     let too_many = (409, json!("too many tokens\n"));
     let post = |tenant: &'static str| h.as_tenant(tenant, "POST", "/v1/tenant-tokens", "");
     assert_eq!(post("acme").await, too_many);
     assert_eq!(
-        (h.store.log().len(), h.store.count(tenant::store::PUT_TOKEN)),
+        (h.store.log().len(), h.store.count(tenant::PUT_TOKEN)),
         writes
     );
     // The policy's token does not count, nor another tenant's.
@@ -1907,17 +1907,17 @@ async fn token_calls_with_clickhouse_down() {
     assert_eq!(h.store.tokens.lock().unwrap().len(), 3);
 
     // The log cannot be written: no row is, and no token is given out.
-    let rows = h.store.count(tenant::store::PUT_TOKEN);
-    *h.store.fail.lock().unwrap() = Some(tenant::store::LOG_CHANGE);
+    let rows = h.store.count(tenant::PUT_TOKEN);
+    *h.store.fail.lock().unwrap() = Some(tenant::LOG_CHANGE);
     assert_eq!(
         h.as_tenant("acme", "POST", "/v1/tenant-tokens", "").await,
         unavailable
     );
     assert_eq!(h.as_tenant("acme", "DELETE", &one, "").await, unavailable);
-    assert_eq!(h.store.count(tenant::store::PUT_TOKEN), rows);
+    assert_eq!(h.store.count(tenant::PUT_TOKEN), rows);
     // The log line went in and the row did not: the token made is
     // dropped with the reply, and the one to retire still stands.
-    *h.store.fail.lock().unwrap() = Some(tenant::store::PUT_TOKEN);
+    *h.store.fail.lock().unwrap() = Some(tenant::PUT_TOKEN);
     let log = h.store.log().len();
     assert_eq!(
         h.as_tenant("acme", "POST", "/v1/tenant-tokens", "").await,
@@ -2023,7 +2023,7 @@ async fn the_first_login_of_an_account_makes_its_tenant() {
     assert_eq!(statuses, [200, 201]);
     assert_eq!(first.1, second.1);
     assert_eq!(h.store.tenants.lock().unwrap().len(), 2);
-    assert_eq!(h.store.count(tenant::store::PUT_TENANT), 2);
+    assert_eq!(h.store.count(tenant::PUT_TENANT), 2);
 
     // The service makes two tenants and no third, and an account that
     // has one is not counted again.
@@ -2055,7 +2055,7 @@ async fn a_login_makes_a_tenant_only_where_the_policy_and_the_token_allow() {
             .json_or_text(),
         (200, none)
     );
-    assert_eq!(h.store.count(tenant::store::PUT_TENANT), 0);
+    assert_eq!(h.store.count(tenant::PUT_TENANT), 0);
     // A member someone added by hand is found all the same.
     h.store
         .members
@@ -2089,7 +2089,7 @@ async fn a_login_makes_a_tenant_only_where_the_policy_and_the_token_allow() {
         claims["federated_claims"] = json!({"connector_id": connector_id, "user_id": user_id});
         assert_eq!(login(claims).await, 200, "{connector_id} {user_id}");
     }
-    assert_eq!(h.store.count(tenant::store::PUT_TENANT), 0);
+    assert_eq!(h.store.count(tenant::PUT_TENANT), 0);
     assert!(h.store.users.lock().unwrap().is_empty());
 
     // The token is checked as for any call, and the call takes POST
@@ -2111,13 +2111,13 @@ async fn a_login_makes_a_tenant_only_where_the_policy_and_the_token_allow() {
         call(Some(good.clone()), "POST", "/v1/login?tenant=acme").await,
         400
     );
-    assert_eq!(h.store.count(tenant::store::PUT_TENANT), 0);
+    assert_eq!(h.store.count(tenant::PUT_TENANT), 0);
 
     // ClickHouse down: nothing is made, and the next login makes it.
     h.store.down.store(true, Ordering::SeqCst);
     assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 503);
     h.store.down.store(false, Ordering::SeqCst);
-    *h.store.fail.lock().unwrap() = Some(tenant::store::PUT_USER);
+    *h.store.fail.lock().unwrap() = Some(tenant::PUT_USER);
     assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 503);
     *h.store.fail.lock().unwrap() = None;
     assert_eq!(call(Some(good.clone()), "POST", "/v1/login").await, 201);
@@ -2538,7 +2538,7 @@ async fn a_tenant_registers_its_aws_accounts() {
             "",
         );
     assert_eq!(h.as_tenant("acme", "PUT", &path, again).await.0, 200);
-    assert_eq!(h.store.count(tenant::store::PUT_AWS_ACCOUNT), 1);
+    assert_eq!(h.store.count(tenant::PUT_AWS_ACCOUNT), 1);
     assert_eq!(
         h.as_tenant(
             "acme",

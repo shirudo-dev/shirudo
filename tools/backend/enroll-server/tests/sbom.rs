@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use common::sbom::*;
 use common::{log_text, refusal, text};
-use enroll_server::sbom::store;
+use enroll_server::sbom;
 use serde_json::{Value, json};
 
 /// An image as a reply holds one the service stored and no scan read.
@@ -111,7 +111,7 @@ async fn every_call_with_a_good_token() {
         h.as_tenant("acme", "PUT", &again, sbom(1)).await,
         (200, image.clone())
     );
-    assert_eq!(h.store.count(store::PUT_PENDING), 1);
+    assert_eq!(h.store.count(sbom::PUT_PENDING), 1);
     assert_eq!(h.runs().len(), 2);
 
     // A scan reads the image: its row and its findings are what the
@@ -258,7 +258,7 @@ async fn what_a_put_is_refused_for() {
     );
     assert_eq!(h.as_tenant("acme", "PUT", path, sbom(1)).await.0, 200);
     // None of them wrote a row.
-    assert_eq!(h.store.count(store::PUT_PENDING), 1);
+    assert_eq!(h.store.count(sbom::PUT_PENDING), 1);
     assert_eq!(h.store.images.lock().unwrap().len(), 1);
 
     let log = log_text();
@@ -311,7 +311,7 @@ async fn a_job_that_fails_is_the_services_failure() {
         );
     }
     assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());
-    assert_eq!(h.store.count(store::DELETE_IMAGE), 0);
+    assert_eq!(h.store.count(sbom::DELETE_IMAGE), 0);
     h.stub("");
     assert_eq!(h.as_tenant("acme", "DELETE", path, "").await.0, 200);
     assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_none());
@@ -485,7 +485,7 @@ async fn the_findings_are_those_of_the_newest_scan() {
                    "scanned_at": 0, "findings": []})
         )
     );
-    assert_eq!(h.store.count(store::LIST_FINDINGS), 0);
+    assert_eq!(h.store.count(sbom::LIST_FINDINGS), 0);
 
     // Two scans: the row names the second, whose findings are the
     // answer.
@@ -529,7 +529,7 @@ async fn the_findings_are_those_of_the_newest_scan() {
             (&json!(state), &json!(""))
         );
     }
-    assert_eq!(h.store.count(store::LIST_FINDINGS), 1);
+    assert_eq!(h.store.count(sbom::LIST_FINDINGS), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1017,13 +1017,13 @@ async fn clickhouse_down() {
 
     // One statement that fails: the insert of the pending row, and the
     // delete of a row whose image has left the store.
-    *h.store.fail.lock().unwrap() = Some(store::PUT_PENDING);
+    *h.store.fail.lock().unwrap() = Some(sbom::PUT_PENDING);
     assert_eq!(
         h.as_tenant("acme", "PUT", "/v1/sboms/fleet-os/1.2", sbom(3))
             .await,
         unavailable
     );
-    *h.store.fail.lock().unwrap() = Some(store::DELETE_IMAGE);
+    *h.store.fail.lock().unwrap() = Some(sbom::DELETE_IMAGE);
     assert_eq!(h.as_tenant("acme", "DELETE", path, "").await, unavailable);
     assert_eq!(h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"), None);
     assert!(h.store.row("acme", ("fleet-os", "1.0", "")).is_some());

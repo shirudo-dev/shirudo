@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::proto::LIST_MAX;
 use crate::names::is_text;
-use crate::operator::tokens::Tokens;
+use crate::operator::Tokens;
 use crate::strict;
 
 /// A policy file is a few hundred bytes.
@@ -165,7 +165,7 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operator::tokens::{CLAIM_MAX, TenantFrom};
+    use crate::operator::{CLAIM_MAX, TenantFrom};
 
     const DOC: &str = r#"{"limits": {"per_ip_burst": 1000, "per_ip_per_minute": 1000},
  "assignment_ttl_s": 30,

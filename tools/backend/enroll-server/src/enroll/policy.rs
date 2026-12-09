@@ -13,8 +13,8 @@ use serde::Deserialize;
 use crate::hex;
 use crate::names::{is_name, is_text};
 use crate::strict::unique_map;
-use crate::tenant::names::{is_account, is_image_id, is_region, is_tag, is_word};
-use crate::tenant::token::token_sha256;
+use crate::tenant::token_sha256;
+use crate::tenant::{is_account, is_image_id, is_region, is_tag, is_word};
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
 pub const POLICY_MAX: usize = 32 * 1024 * 1024;

@@ -9,7 +9,7 @@
 
 #![no_main]
 
-use enroll_server::upatch::publisher::{Merged, parse_merged, parse_published, parse_show};
+use enroll_server::upatch::{Merged, parse_merged, parse_published, parse_show};
 use libfuzzer_sys::fuzz_target;
 
 const ENDPOINT: &str = "oci://registry.example.com/acme/trees/qa-observe";

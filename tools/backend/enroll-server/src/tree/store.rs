@@ -21,8 +21,8 @@ use super::proto::{
 };
 use crate::clickhouse::{ChError, ClickHouse, Page, at_most_one, cut, json_of, not_ours, page};
 use crate::names::is_name;
-use crate::operator::jwt::Caller;
-use crate::tenant::store::log_change;
+use crate::operator::Caller;
+use crate::tenant::log_change;
 use crate::tpm;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
