@@ -104,8 +104,8 @@ Kernel source
    * - Error from a link dump that makes no progress
      - Ends an ``RTM_GETLINK`` dump with ``EMSGSIZE`` when a device's
        answer does not fit an empty buffer, where the kernel reported
-       the end of the dump. XDP discovery then fails where it returned
-       a short device list. Without the patch root can hide devices
+       the end of the dump. XDP discovery then starts the dump over
+       where it returned a short device list. Without the patch root can hide devices
        from one discovery by adding alternative names to a device
        while the dump runs.
 
