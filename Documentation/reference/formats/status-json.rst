@@ -715,8 +715,11 @@ enrolled: the backend's ``shirudo.nodes`` and
      - ``not_configured`` when ``enroll.url`` is unset or the
        ``enroll.*`` settings are invalid; ``enrolled`` when the record
        names the configured service, the configured tenant token and
-       the attestation key of this TPM, or names the first two and the
-       TPM does not answer; ``not_enrolled`` otherwise.
+       the attestation key of this TPM. A TPM that does not answer
+       and a token file that cannot be opened or read, as by a user
+       other than root, leave the record as it reads and count as
+       named. ``not_enrolled`` otherwise, as for a token file that
+       holds another token or no valid one.
    * - ``node_id``
      - string
      - With ``enrolled`` only. The name the service gave the node, with
