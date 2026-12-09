@@ -40,7 +40,7 @@ make -C testing functional/<family>         # one family, its VM tests too
 make tests VM=0                             # without the target tests
 make tests BACKEND=0                        # without the backend tier
 make -C tools/backend tests ENROLL_SERVER=0 # its SQL tests without the enroll-server checks
-.github/scripts/check-enroll-server.sh      # the enroll-server crate alone, enrollment, tree, upatch and SBOM service: fmt, clippy, tests, deny, fuzz; needs cargo
+.github/scripts/check-enroll-server.sh      # the enroll-server crate alone, enrollment, tree, upatch and SBOM service: fmt, clippy, tests, deny, fuzz (not in CI: the fuzz build needs over 16 GB of memory); needs cargo
 make tests VM=0 BACKEND=0 SANITIZE=address,undefined  # CI: gcc on a PR, clang too on main
 make tests VM=0 BACKEND=0 SANITIZE=thread CC=clang    # CI on main: TSan, for threads and handlers
 sh .github/scripts/msan-deps.sh             # MSan: instrumented libraries once,

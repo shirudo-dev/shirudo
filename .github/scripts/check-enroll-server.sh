@@ -16,7 +16,8 @@
 #   .github/scripts/check-enroll-server.sh
 #
 #   FUZZ_SECONDS  how long each fuzz target runs. Default: 10; 0 leaves
-#                 the fuzz runs out.
+#                 the fuzz runs out, as CI does: their build needs more
+#                 memory than a hosted runner has.
 #
 # Needs cargo with the toolchain rust-toolchain.toml pins, clippy and
 # rustfmt, a C compiler and cmake for aws-lc, and cargo-deny; in CI,

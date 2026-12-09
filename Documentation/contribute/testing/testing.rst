@@ -2281,7 +2281,11 @@ service and the SBOM service, with
 :src:`.github/scripts/check-enroll-server.sh`: ``cargo fmt --check``,
 clippy with every warning an error, the crate's unit and integration
 tests, ``cargo deny`` over its dependencies and a short run of its fuzz
-targets. The integration tests run each service in-process. The
+targets. CI leaves the fuzz targets out with ``FUZZ_SECONDS=0``: built
+for fuzzing, one dependency takes more than the 16 GB of memory a
+hosted runner has, so they run on a developer's host only, where
+``cargo-fuzz`` and a nightly toolchain are installed. The integration
+tests run each service in-process. The
 enrollment service runs against a stand-in for the EC2 API, one for
 ClickHouse's HTTP interface and ``test/stub-shirudo.sh`` in place of
 ``shirudo``. The tree service runs behind both of its listeners against

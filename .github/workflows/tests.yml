@@ -252,10 +252,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install the Rust toolchain of the enrollment service
-        run: .github/scripts/install-rust.sh fuzz
+        run: .github/scripts/install-rust.sh
 
+      # Without the crate's fuzz targets: their build needs more memory
+      # than a hosted runner has.
       - name: Check the enrollment service and run the SQL tests in a ClickHouse container
         run: make -C tools/backend tests
+        env:
+          FUZZ_SECONDS: 0
 
   xtop:
     name: xtop tests
