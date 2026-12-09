@@ -16,6 +16,8 @@
 #include "attach.h"
 #include "lua_sandbox.h"
 #include "netlink_test.h"
+#include "upatch.h"
+#include "upatch_test.h"
 
 #define ONE_LINK	"{ links = { { program = 'xdp_main', ifindex = 7 } } }"
 
@@ -497,6 +499,201 @@ static void a_decoder_slot_has_no_attribute_methods(void)
 	lua_sandbox_close(&sb);
 }
 
+static const struct prog_spec fixture_specs[] = {
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_XDP },
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
+};
+
+static void a_upatch_script_opens_with_its_sources_and_programs(void)
+{
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(attach_script_open(&u, fixture_specs, 2, &s), 0);
+	EXPECT_STREQ(s.script.entrypoint, "attach");
+	ASSERT_UEQ(s.script.nr_sources, 2);
+	EXPECT_STREQ(s.script.sources[0].name, "lib/net.lua");
+	EXPECT_UEQ(s.script.sources[0].len, sizeof(f.first));
+	EXPECT_MEMEQ(s.script.sources[0].text, f.first, sizeof(f.first));
+	EXPECT_STREQ(s.script.sources[1].name, "attach.lua");
+	EXPECT_UEQ(s.script.sources[1].len, sizeof(f.second));
+	EXPECT_MEMEQ(s.script.sources[1].text, f.second, sizeof(f.second));
+	ASSERT_UEQ(s.script.nr_programs, 2);
+	EXPECT_STREQ(s.script.programs[0].name, "fw_xdp");
+	EXPECT_STREQ(s.script.programs[0].section, "xdp.frags");
+	EXPECT_TRUE(s.script.programs[0].device);
+	EXPECT_STREQ(s.script.programs[1].name, "see_open");
+	EXPECT_STREQ(s.script.programs[1].section, "fentry/vfs_open");
+	EXPECT_FALSE(s.script.programs[1].device);
+	attach_script_close(&s);
+	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);
+	upatch_close(&u);
+}
+
+static void a_serializer_of_the_xdp_kind_is_no_device_program(void)
+{
+	const struct prog_spec specs[] = {
+		{ .role = UPATCH_PROG_ROLE_SERIALIZER, .kind = UPATCH_ATTACH_XDP },
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_XDP },
+	};
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(attach_script_open(&u, specs, 2, &s), 0);
+	EXPECT_FALSE(s.script.programs[0].device);
+	EXPECT_TRUE(s.script.programs[1].device);
+	attach_script_close(&s);
+	upatch_close(&u);
+}
+
+static void a_script_names_the_programs_of_the_table_or_is_refused(void)
+{
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 1, &s), -EINVAL);
+	EXPECT_TRUE(!s.strings && !s.script.nr_sources);
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 3, &s), -EINVAL);
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 0, &s), -EINVAL);
+	upatch_close(&u);
+
+	attach_load(&f, &script);
+	f.xdp_section[3] = '\0';
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 2, &s), -EINVAL);
+	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);
+	upatch_close(&u);
+}
+
+static void a_upatch_without_a_script_has_none_to_open(void)
+{
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	f.dir[2] = f.dir[1];
+	f.trailer.dir_off = cpu_to_le32(offsetof(struct attach_fixture, dir[2]) -
+					ATTACH_DATA_OFF);
+	f.trailer.nr_sections = cpu_to_le32(1);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_TRUE(upatch_name_signed(&u));
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 2, &s), -ENOENT);
+	upatch_close(&u);
+}
+
+static void a_link_of_the_plan_is_found_by_program_and_device(void)
+{
+	struct attach_plan plan = {};
+	const struct attach_link *link;
+
+	EXPECT_TRUE(!attach_plan_find(&plan, 0, 7));
+	ASSERT_EQ(plan_returned("{ links = {"
+				" { program = 'xdp_main', ifindex = 7 },"
+				" { program = 'xdp_main', ifindex = 3,"
+				"   on_refusal = 'skip' } } }", &plan), 0);
+	link = attach_plan_find(&plan, 0, 3);
+	ASSERT_TRUE(link);
+	EXPECT_TRUE(link->skip_refused);
+	link = attach_plan_find(&plan, 0, 7);
+	ASSERT_TRUE(link);
+	EXPECT_FALSE(link->skip_refused);
+	EXPECT_TRUE(!attach_plan_find(&plan, 0, 5));
+	EXPECT_TRUE(!attach_plan_find(&plan, 1, 7));
+	attach_plan_free(&plan);
+}
+
+static void pinned_links_are_found_by_program_and_device(void)
+{
+	struct attach_pins pins = {};
+	__u32 i;
+
+	EXPECT_FALSE(attach_pins_hold(&pins, 0, 7));
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 4, 0, 3), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 1, 9), 0);
+	EXPECT_TRUE(attach_pins_hold(&pins, 0, 3));
+	EXPECT_TRUE(attach_pins_hold(&pins, 0, 7));
+	EXPECT_TRUE(attach_pins_hold(&pins, 1, 9));
+	EXPECT_FALSE(attach_pins_hold(&pins, 0, 9));
+	EXPECT_FALSE(attach_pins_hold(&pins, 1, 7));
+	/* One added after a lookup sorted the others is found as well. */
+	for (i = 0; i < 40; i++)
+		ASSERT_EQ(attach_pins_add(&pins, 10 + i, 2, 100 - i), 0);
+	EXPECT_TRUE(attach_pins_hold(&pins, 2, 61));
+	EXPECT_TRUE(attach_pins_hold(&pins, 0, 3));
+	EXPECT_FALSE(attach_pins_hold(&pins, 2, 60));
+	attach_pins_free(&pins);
+	EXPECT_TRUE(!pins.links && !pins.nr_links);
+}
+
+#define TWO_LINKS	"{ links = { { program = 'xdp_main', ifindex = 7 }," \
+			" { program = 'xdp_main', ifindex = 3 } } }"
+
+static void a_plan_is_applied_when_the_pins_are_its_links(void)
+{
+	struct attach_plan plan = {}, none = {};
+	struct attach_pins pins = {};
+
+	EXPECT_TRUE(attach_plan_applied(&none, &pins));
+	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	EXPECT_TRUE(attach_plan_applied(&plan, &pins));
+	EXPECT_FALSE(attach_plan_applied(&none, &pins));
+	attach_pins_free(&pins);
+	attach_plan_free(&plan);
+}
+
+static void a_plan_is_not_applied_with_a_link_it_does_not_name(void)
+{
+	struct attach_plan plan = {};
+	struct attach_pins pins = {};
+
+	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 5), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	attach_pins_free(&pins);
+
+	/* The same device under another program is another link. */
+	ASSERT_EQ(attach_pins_add(&pins, 0, 1, 7), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	attach_pins_free(&pins);
+	attach_plan_free(&plan);
+}
+
+static void a_plan_is_not_applied_with_the_link_of_a_gone_device(void)
+{
+	struct attach_plan plan = {};
+	struct attach_pins pins = {};
+
+	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 0), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	attach_pins_free(&pins);
+	attach_plan_free(&plan);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_script_returns_its_plan),
 	UNIT_CASE(the_script_reads_why_it_runs_and_its_programs),
@@ -516,6 +713,15 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(numbers_become_little_endian_bytes),
 	UNIT_CASE(a_script_reaches_the_kernel_through_dumps_alone),
 	UNIT_CASE(a_decoder_slot_has_no_attribute_methods),
+	UNIT_CASE(a_upatch_script_opens_with_its_sources_and_programs),
+	UNIT_CASE(a_serializer_of_the_xdp_kind_is_no_device_program),
+	UNIT_CASE(a_script_names_the_programs_of_the_table_or_is_refused),
+	UNIT_CASE(a_upatch_without_a_script_has_none_to_open),
+	UNIT_CASE(a_link_of_the_plan_is_found_by_program_and_device),
+	UNIT_CASE(pinned_links_are_found_by_program_and_device),
+	UNIT_CASE(a_plan_is_applied_when_the_pins_are_its_links),
+	UNIT_CASE(a_plan_is_not_applied_with_a_link_it_does_not_name),
+	UNIT_CASE(a_plan_is_not_applied_with_the_link_of_a_gone_device),
 	{}
 };
 

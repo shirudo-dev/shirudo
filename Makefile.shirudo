@@ -879,8 +879,8 @@ testing/helper/test-conditions: testing/helper/test-conditions.c util/conditions
 	$(Q)$(CC) $(CFLAGS) -o $@ $^
 
 testing/helper/test-attach-script: testing/helper/test-attach-script.c util/attach.o \
-		util/lua_sandbox.o util/netlink.o util/io.o util/seal.o util/log.o \
-		util/string.o util/malloc.o
+		util/lua_sandbox.o util/netlink.o util/upatch.o util/hex.o util/io.o \
+		util/seal.o util/log.o util/string.o util/malloc.o
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LUAJIT_LIBS)
 

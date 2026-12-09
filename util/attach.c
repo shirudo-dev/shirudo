@@ -18,12 +18,14 @@
 #include <lauxlib.h>
 
 #include <shirudo/misc.h>
+#include <shirudo/overflow.h>
 #include <shirudo/string.h>
 
 #include "attach.h"
 #include "lua_sandbox.h"
 #include "malloc.h"
 #include "netlink.h"
+#include "upatch.h"
 
 #define ATTACH_INPUT_SCHEMA		1
 #define ATTACH_RUN_SECONDS		30u
@@ -518,6 +520,189 @@ void attach_plan_free(struct attach_plan *plan)
 {
 	xfree(plan->links, (size_t)plan->nr_links * sizeof(*plan->links));
 	*plan = (struct attach_plan){};
+}
+
+const struct attach_link *attach_plan_find(const struct attach_plan *plan,
+					   __u32 program, __u32 ifindex)
+{
+	struct attach_link key = { .program = program, .ifindex = ifindex };
+
+	if (!plan->nr_links)
+		return NULL;
+	return bsearch(&key, plan->links, plan->nr_links, sizeof(key),
+		       link_compare);
+}
+
+static size_t script_strings_size(const struct upatch *u,
+				  const struct upatch_attach_script_view *view)
+{
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_source_view src;
+	size_t size = sizeof(view->entrypoint);
+	__u32 i;
+
+	size = size_add(size, size_mul(view->nr_sources, sizeof(src.name)));
+	for (i = 0; !upatch_attach_program_view(u, i, &prog); i++)
+		size = size_add(size, sizeof(prog.name) +
+				      (size_t)prog.section_len + 1);
+	return size;
+}
+
+/* The size bytes of a field that holds a string, which stay one at *at. */
+static const char *keep_field(char **at, const char *field, size_t size)
+{
+	char *kept = *at;
+
+	memcpy(kept, field, size);
+	*at += size;
+	return kept;
+}
+
+static int script_programs(const struct upatch *u,
+			   const struct prog_spec *specs, char **at,
+			   struct attach_upatch_script *s)
+{
+	struct upatch_attach_program_view prog;
+	__u32 i;
+
+	for (i = 0; !upatch_attach_program_view(u, i, &prog); i++) {
+		size_t size = (size_t)prog.section_len + 1;
+
+		s->programs[i].name = keep_field(at, prog.name,
+						 sizeof(prog.name));
+		if (span_to_str(*at, size, prog.section, prog.section_len))
+			return -EINVAL;
+		s->programs[i].section = *at;
+		*at += size;
+		s->programs[i].device =
+			specs[i].role == UPATCH_PROG_ROLE_ATTACH &&
+			specs[i].kind == UPATCH_ATTACH_XDP;
+	}
+	return 0;
+}
+
+int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
+		       __u32 nr_progs, struct attach_upatch_script *out)
+{
+	struct upatch_attach_script_view view;
+	struct upatch_attach_source_view src;
+	char *at;
+	__u32 i;
+	int ret;
+
+	*out = (struct attach_upatch_script){};
+	ret = upatch_attach_script_view(u, &view);
+	if (ret)
+		return ret;
+	if (view.nr_programs != nr_progs)
+		return -EINVAL;
+	out->strings_size = script_strings_size(u, &view);
+	out->strings = xmalloc(out->strings_size);
+	out->sources = xcalloc(view.nr_sources, sizeof(*out->sources));
+	out->programs = xcalloc(nr_progs, sizeof(*out->programs));
+	if (!out->strings || !out->sources || !out->programs) {
+		attach_script_close(out);
+		return -ENOMEM;
+	}
+	at = out->strings;
+	out->script.entrypoint = keep_field(&at, view.entrypoint,
+					    sizeof(view.entrypoint));
+	for (i = 0; !upatch_attach_source_view(u, i, &src); i++) {
+		out->sources[i].name = keep_field(&at, src.name,
+						  sizeof(src.name));
+		out->sources[i].text = src.source;
+		out->sources[i].len = src.source_len;
+	}
+	ret = script_programs(u, specs, &at, out);
+	if (ret) {
+		attach_script_close(out);
+		return ret;
+	}
+	out->script.sources = out->sources;
+	out->script.nr_sources = view.nr_sources;
+	out->script.programs = out->programs;
+	out->script.nr_programs = nr_progs;
+	return 0;
+}
+
+void attach_script_close(struct attach_upatch_script *s)
+{
+	xfree(s->strings, s->strings_size);
+	xfree(s->sources, size_mul(s->script.nr_sources, sizeof(*s->sources)));
+	xfree(s->programs,
+	      size_mul(s->script.nr_programs, sizeof(*s->programs)));
+	*s = (struct attach_upatch_script){};
+}
+
+int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
+		    __u32 ifindex)
+{
+	if (pins->nr_links == pins->room) {
+		__u32 room = pins->room ? pins->room * 2 : 16;
+		struct attach_pinned *grown;
+
+		if (pins->room > UINT32_MAX / 2)
+			return -EOVERFLOW;
+		grown = xreallocarray(pins->links, pins->room, room,
+				      sizeof(*grown));
+		if (!grown)
+			return -ENOMEM;
+		pins->links = grown;
+		pins->room = room;
+	}
+	pins->links[pins->nr_links++] = (struct attach_pinned){
+		.pin = pin, .program = program, .ifindex = ifindex,
+	};
+	pins->sorted = false;
+	return 0;
+}
+
+void attach_pins_free(struct attach_pins *pins)
+{
+	xfree(pins->links, size_mul(pins->room, sizeof(*pins->links)));
+	*pins = (struct attach_pins){};
+}
+
+static int pinned_compare(const void *a, const void *b)
+{
+	const struct attach_pinned *x = a, *y = b;
+
+	if (x->program != y->program)
+		return x->program < y->program ? -1 : 1;
+	if (x->ifindex != y->ifindex)
+		return x->ifindex < y->ifindex ? -1 : 1;
+	return 0;
+}
+
+bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex)
+{
+	struct attach_pinned key = { .program = program, .ifindex = ifindex };
+
+	if (!pins->nr_links)
+		return false;
+	if (!pins->sorted) {
+		qsort(pins->links, pins->nr_links, sizeof(key), pinned_compare);
+		pins->sorted = true;
+	}
+	return bsearch(&key, pins->links, pins->nr_links, sizeof(key),
+		       pinned_compare);
+}
+
+bool attach_plan_applied(const struct attach_plan *plan,
+			 struct attach_pins *pins)
+{
+	__u32 i;
+
+	for (i = 0; i < pins->nr_links; i++)
+		if (!pins->links[i].ifindex ||
+		    !attach_plan_find(plan, pins->links[i].program,
+				      pins->links[i].ifindex))
+			return false;
+	for (i = 0; i < plan->nr_links; i++)
+		if (!attach_pins_hold(pins, plan->links[i].program,
+				      plan->links[i].ifindex))
+			return false;
+	return true;
 }
 
 int attach_script_plan(const struct attach_script *script,

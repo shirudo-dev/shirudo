@@ -14,6 +14,9 @@
 
 #include <linux/types.h>
 
+struct prog_spec;
+struct upatch;
+
 #define ATTACH_LINKS_MAX	65536u
 
 /* Why the script runs, which it reads as input.reason. */
@@ -71,5 +74,61 @@ struct attach_plan {
 int attach_script_plan(const struct attach_script *script,
 		       enum attach_reason reason, struct attach_plan *plan);
 void attach_plan_free(struct attach_plan *plan);
+
+/* The link of the plan for the program on the device, or NULL. */
+const struct attach_link *attach_plan_find(const struct attach_plan *plan,
+					   __u32 program, __u32 ifindex);
+
+/* The script a upatch carries, with what its struct attach_script points at. */
+struct attach_upatch_script {
+	struct attach_script	script;
+	struct attach_source	*sources;
+	struct attach_program	*programs;
+	char			*strings;
+	size_t			strings_size;
+};
+
+/*
+ * The attach script of u with the programs of specs, of which one that
+ * attaches to devices is a device program. -ENOENT for a upatch without
+ * a script, -EINVAL when its script names another number of programs
+ * than nr_progs or a section name with a NUL in it, or -ENOMEM. The
+ * sources stay the bytes of u, which is closed after
+ * attach_script_close().
+ */
+int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
+		       __u32 nr_progs, struct attach_upatch_script *out);
+void attach_script_close(struct attach_upatch_script *s);
+
+/* A device link of a upatch that is pinned, as the kernel reports it. */
+struct attach_pinned {
+	/* The n of its pin link_<n>. */
+	__u32	pin;
+	/* An index into the upatch's programs. */
+	__u32	program;
+	/* 0 once the device is gone. */
+	__u32	ifindex;
+};
+
+struct attach_pins {
+	struct attach_pinned	*links;
+	__u32			nr_links;
+	__u32			room;
+	bool			sorted;
+};
+
+int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
+		    __u32 ifindex);
+void attach_pins_free(struct attach_pins *pins);
+
+/* Whether a pinned link puts the program on the device. */
+bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex);
+
+/*
+ * Whether the pinned links are those of the plan: each on a device the
+ * plan names for its program, and each link of the plan pinned.
+ */
+bool attach_plan_applied(const struct attach_plan *plan,
+			 struct attach_pins *pins);
 
 #endif /* SHIRUDO_ATTACH_H */

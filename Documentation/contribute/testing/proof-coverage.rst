@@ -2203,8 +2203,9 @@ host match of
 arithmetic of ``shirudo.page_slots()`` and
 ``shirudo.fixed_records()`` in :src:`util/upatch_decode.c` and the
 memory cap of a script's state in :src:`util/lua_sandbox.c`; the checks
-``read_plan()`` makes of an attach script's plan and the limits of
-``shirudo.nl_dump()`` in :src:`util/attach.c`; and the
+``read_plan()`` makes of an attach script's plan, the limits of
+``shirudo.nl_dump()`` and the strings ``attach_script_open()`` lays out
+in :src:`util/attach.c`; and the
 label comparisons of
 :src:`util/seal.c`.
 
