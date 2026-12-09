@@ -101,6 +101,13 @@ Kernel source
        before it grants a read-only access to another task's memory to
        ``CAP_PERFMON``. The seal refuses a task with runtime authority
        there, and ``init`` fails without the hook.
+   * - Error from a link dump that makes no progress
+     - Ends an ``RTM_GETLINK`` dump with ``EMSGSIZE`` when a device's
+       answer does not fit an empty buffer, where the kernel reported
+       the end of the dump. XDP discovery then fails where it returned
+       a short device list. Without the patch root can hide devices
+       from one discovery by adding alternative names to a device
+       while the dump runs.
 
 :doc:`/internals/kernel-patches` describes the required changes and
 their status. :src:`kernel/` carries the patches and builds two
