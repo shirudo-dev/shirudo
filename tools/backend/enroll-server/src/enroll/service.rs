@@ -28,6 +28,7 @@ use hyper::http::request::Parts;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
+use tempfile::TempDir;
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
@@ -42,7 +43,7 @@ use super::store::{Binding, Bindings, Outcome, Record};
 use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
-use crate::command::{RunError, Shirudo};
+use crate::command::{RunError, Shirudo, Slot};
 use crate::server::{Reply, Route, Routes};
 use crate::tenant::external_id;
 use crate::tenant::token_sha256;
@@ -562,19 +563,36 @@ impl Service {
         })
     }
 
-    /// Makes the credential challenge for a granted key and seals the
-    /// session.
-    async fn challenge(&self, ak_name: &str, grant: Grant) -> Reply {
+    /// Takes a command slot, then a scratch directory with `file`
+    /// written into it, for a command to read. The reply is busy when
+    /// no slot is free, and unavailable when the directory or the file
+    /// cannot be made; `what` is the log line for the file.
+    async fn prepare(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        what: &'static str,
+    ) -> Result<(Slot, TempDir), Reply> {
         let Some(slot) = self.shirudo.try_slot() else {
-            return Reply::busy();
+            return Err(Reply::busy());
         };
         let dir = match self.shirudo.scratch() {
             Ok(dir) => dir,
             Err(e) => {
                 error!(error = %e, "cannot make a scratch directory");
-                return Reply::unavailable();
+                return Err(Reply::unavailable());
             }
         };
+        if let Err(e) = tokio::fs::write(dir.path().join(file), bytes).await {
+            error!(error = %e, "{what}");
+            return Err(Reply::unavailable());
+        }
+        Ok((slot, dir))
+    }
+
+    /// Makes the credential challenge for a granted key and seals the
+    /// session.
+    async fn challenge(&self, ak_name: &str, grant: Grant) -> Reply {
         let input = ChallengeInput {
             ak: KeyName { name: ak_name },
             ek: KeyPublic {
@@ -584,14 +602,20 @@ impl Service {
             },
             ek_certificate: grant.ek_certificate.as_deref(),
         };
-        let written = match serde_json::to_vec(&input) {
-            Ok(bytes) => tokio::fs::write(dir.path().join("keys.json"), bytes).await,
-            Err(e) => Err(e.into()),
+        let bytes = match serde_json::to_vec(&input) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                error!(error = %e, "cannot write the challenge input");
+                return Reply::unavailable();
+            }
         };
-        if let Err(e) = written {
-            error!(error = %e, "cannot write the challenge input");
-            return Reply::unavailable();
-        }
+        let (slot, dir) = match self
+            .prepare("keys.json", &bytes, "cannot write the challenge input")
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(reply) => return reply,
+        };
         // Relative paths: the command runs in the scratch directory.
         let mut args = vec![
             "attest",
@@ -740,20 +764,17 @@ impl Service {
             return Reply::refused(Reason::Verify, ak_name, node_id);
         }
 
-        let Some(slot) = self.shirudo.try_slot() else {
-            return Reply::busy();
+        let (slot, dir) = match self
+            .prepare(
+                "evidence.json",
+                answer.evidence.as_bytes(),
+                "cannot write the evidence",
+            )
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(reply) => return reply,
         };
-        let dir = match self.shirudo.scratch() {
-            Ok(dir) => dir,
-            Err(e) => {
-                error!(error = %e, "cannot make a scratch directory");
-                return Reply::unavailable();
-            }
-        };
-        if let Err(e) = tokio::fs::write(dir.path().join("evidence.json"), answer.evidence).await {
-            error!(error = %e, "cannot write the evidence");
-            return Reply::unavailable();
-        }
         let mut args: Vec<&str> = vec![
             "attest",
             "verify",
