@@ -27,8 +27,10 @@ struct lua_sandbox {
 	lua_State		*L;
 	lua_State		*allocator;
 	struct lua_memory	memory;
-	/* Runs of the count hook left before it raises the limit's error. */
-	int			budget;
+	/* Instructions left before the count hook raises the limit's error. */
+	__s64			insns_left;
+	/* On CLOCK_MONOTONIC in nanoseconds, 0 for a script without one. */
+	__u64			deadline;
 	const char		*what;
 };
 
@@ -40,6 +42,17 @@ struct lua_sandbox {
  */
 int lua_sandbox_open(struct lua_sandbox *sb, const char *what);
 void lua_sandbox_close(struct lua_sandbox *sb);
+
+/*
+ * More instructions for a script that has budget left: a host function
+ * grants them for the input it hands over, which the script then has to
+ * walk. A spent budget stays spent.
+ */
+void lua_sandbox_grant(struct lua_sandbox *sb, __u64 insns);
+/* The count hook ends the script once seconds have passed from now. */
+void lua_sandbox_deadline(struct lua_sandbox *sb, __u32 seconds);
+/* Milliseconds to the deadline, 0 once it has passed, -1 without one. */
+int lua_sandbox_time_left(const struct lua_sandbox *sb);
 
 /*
  * Runs a chunk of source text and leaves its one result on the stack.

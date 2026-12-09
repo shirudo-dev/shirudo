@@ -113,6 +113,81 @@ static void each_state_has_its_own_budget(void)
 	lua_sandbox_close(&first);
 }
 
+/* What a host function does for input it hands the script. */
+static int grant_two_million(lua_State *L)
+{
+	struct lua_sandbox *sb;
+	void *ud;
+
+	lua_getallocf(L, &ud);
+	sb = ud;
+	lua_sandbox_grant(sb, 2000000);
+	return 0;
+}
+
+#define TWO_MILLION_STEPS	"for i = 1, 2000000 do end "
+
+static void a_grant_pays_for_more_instructions(void)
+{
+	struct lua_sandbox sb;
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	lua_register(sb.L, "grant", grant_two_million);
+	EXPECT_EQ(run(&sb, "grant() " TWO_MILLION_STEPS "return 1"), 0);
+	EXPECT_EQ(run(&sb, TWO_MILLION_STEPS "return 1"), -EINVAL);
+	EXPECT_TRUE(raised(&sb, "unit instruction limit exceeded"));
+	lua_sandbox_close(&sb);
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	EXPECT_EQ(run(&sb, TWO_MILLION_STEPS "return 1"), -EINVAL);
+	lua_sandbox_close(&sb);
+}
+
+static void a_spent_budget_takes_no_grant(void)
+{
+	struct lua_sandbox sb;
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	lua_register(sb.L, "grant", grant_two_million);
+	EXPECT_EQ(run(&sb, "pcall(function() while true do end end) "
+			   "pcall(grant) return 1"), -EINVAL);
+	EXPECT_TRUE(raised(&sb, "unit instruction limit exceeded"));
+	lua_sandbox_grant(&sb, 2000000);
+	EXPECT_EQ(run(&sb, "return 1"), -EINVAL);
+	lua_sandbox_close(&sb);
+}
+
+static void a_grant_does_not_overflow_the_budget(void)
+{
+	struct lua_sandbox sb;
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	lua_sandbox_grant(&sb, UINT64_MAX);
+	lua_sandbox_grant(&sb, UINT64_MAX);
+	EXPECT_TRUE(sb.insns_left > 0);
+	EXPECT_EQ(run(&sb, TWO_MILLION_STEPS "return 1"), 0);
+	lua_sandbox_close(&sb);
+}
+
+static void a_deadline_ends_a_script_within_its_budget(void)
+{
+	struct lua_sandbox sb;
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	EXPECT_EQ(lua_sandbox_time_left(&sb), -1);
+	lua_sandbox_deadline(&sb, 60);
+	EXPECT_TRUE(lua_sandbox_time_left(&sb) > 0);
+	EXPECT_TRUE(lua_sandbox_time_left(&sb) <= 60000);
+	EXPECT_EQ(run(&sb, "for i = 1, 100000 do end return 1"), 0);
+	lua_sandbox_deadline(&sb, 0);
+	EXPECT_EQ(lua_sandbox_time_left(&sb), 0);
+	EXPECT_EQ(run(&sb, "pcall(function() for i = 1, 100000 do end end) "
+			   "return 1"), -EINVAL);
+	EXPECT_TRUE(raised(&sb, "unit ran past its deadline"));
+	EXPECT_TRUE(sb.insns_left > 0);
+	lua_sandbox_close(&sb);
+}
+
 static void a_slot_reads_only_its_bytes(void)
 {
 	static const __u8 bytes[] = { 0x01, 0x02, 0x03, 0x04, 'a', 'b', 0, 'c' };
@@ -139,6 +214,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_memory_limit_ends_an_allocation),
 	UNIT_CASE(what_reaches_the_system_is_gone),
 	UNIT_CASE(each_state_has_its_own_budget),
+	UNIT_CASE(a_grant_pays_for_more_instructions),
+	UNIT_CASE(a_spent_budget_takes_no_grant),
+	UNIT_CASE(a_grant_does_not_overflow_the_budget),
+	UNIT_CASE(a_deadline_ends_a_script_within_its_budget),
 	UNIT_CASE(a_slot_reads_only_its_bytes),
 	{}
 };

@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
+#include <time.h>
 
 #include <lua.h>
 #include <lauxlib.h>
@@ -26,6 +27,8 @@
 
 #define LUA_INSN_LIMIT		1000000
 #define LUA_HOOK_COUNT		10000
+#define NSEC_PER_SEC		1000000000ULL
+#define NSEC_PER_MSEC		1000000ULL
 #define LUA_MEMORY_LIMIT	(32u * 1024u * 1024u)
 #define LUA_SLOT_MT		"shirudo.slot"
 
@@ -230,9 +233,45 @@ static void lua_disable_globals(lua_State *L)
 	lua_pop(L, 1);
 }
 
+static __u64 monotonic_ns(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (__u64)now.tv_sec * NSEC_PER_SEC + (__u64)now.tv_nsec;
+}
+
+void lua_sandbox_grant(struct lua_sandbox *sb, __u64 insns)
+{
+	if (sb->insns_left <= 0)
+		return;
+	if (insns > (__u64)(LLONG_MAX - sb->insns_left))
+		insns = (__u64)(LLONG_MAX - sb->insns_left);
+	sb->insns_left += (__s64)insns;
+}
+
+void lua_sandbox_deadline(struct lua_sandbox *sb, __u32 seconds)
+{
+	sb->deadline = monotonic_ns() + (__u64)seconds * NSEC_PER_SEC;
+}
+
+int lua_sandbox_time_left(const struct lua_sandbox *sb)
+{
+	__u64 now, left;
+
+	if (!sb->deadline)
+		return -1;
+	now = monotonic_ns();
+	if (now >= sb->deadline)
+		return 0;
+	left = (sb->deadline - now + NSEC_PER_MSEC - 1) / NSEC_PER_MSEC;
+	return left > INT_MAX ? INT_MAX : (int)left;
+}
+
 /*
- * pcall() catches the error, so once the budget is spent every
- * instruction raises it again: no protected call runs past it.
+ * pcall() catches the error, so once the budget is spent or the deadline
+ * has passed every instruction raises it again: no protected call runs
+ * past either.
  */
 static void lua_budget_hook(lua_State *L, lua_Debug *ar)
 {
@@ -241,10 +280,17 @@ static void lua_budget_hook(lua_State *L, lua_Debug *ar)
 
 	lua_getallocf(L, &ud);
 	sb = ud;
-	if (--sb->budget > 0)
-		return;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, 1);
-	luaL_error(L, "%s instruction limit exceeded", sb->what);
+	if (sb->insns_left > 0)
+		sb->insns_left -= LUA_HOOK_COUNT;
+	if (sb->insns_left <= 0) {
+		sb->insns_left = 0;
+		lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, 1);
+		luaL_error(L, "%s instruction limit exceeded", sb->what);
+	}
+	if (!lua_sandbox_time_left(sb)) {
+		lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, 1);
+		luaL_error(L, "%s ran past its deadline", sb->what);
+	}
 }
 
 /*
@@ -259,7 +305,7 @@ int lua_sandbox_open(struct lua_sandbox *sb, const char *what)
 
 	*sb = (struct lua_sandbox){
 		.memory.limit = LUA_MEMORY_LIMIT,
-		.budget = LUA_INSN_LIMIT / LUA_HOOK_COUNT,
+		.insns_left = LUA_INSN_LIMIT,
 		.what = what,
 	};
 	sb->allocator = luaL_newstate();
