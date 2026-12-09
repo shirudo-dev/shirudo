@@ -71,7 +71,16 @@ XDP uses ``BPF_LINK_CREATE`` with ``attach_type=BPF_XDP``,
 shirudo verifies ``BPF_LINK_TYPE_XDP`` and the returned ``xdp.ifindex``
 before pinning. Discovery uses kernel ``RTM_GETLINK`` replies,
 ``ETHTOOL_GDRVINFO`` and devlink ``DEVLINK_CMD_PORT_GET``; it does not
-read sysfs to classify devices. The program a device runs, in any mode,
+read sysfs to classify devices. The dump carries ``IFLA_EXT_MASK`` with
+``RTEXT_FILTER_SKIP_STATS``, since the kernel sizes the buffers of a link
+dump for the largest device only when the request has a mask. Without
+one a buffer has at most 32 KiB, and the kernel ends the dump, with no
+error, at the first device whose answer does not fit an empty one, which
+235 alternative names of 127 bytes bring about. shirudo sizes its own
+buffer from each datagram, up to 1 MiB, as a device with 496 such names
+answers with 66292 bytes. A device whose answer outgrows the buffers while
+the dump runs still ends it early and unreported. The program a device
+runs, in any mode,
 comes from the ``IFLA_XDP`` attributes of the same dump:
 ``IFLA_XDP_DRV_PROG_ID``, and ``IFLA_XDP_SKB_PROG_ID`` or
 ``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. Before attaching, shirudo reads
