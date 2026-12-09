@@ -310,6 +310,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+# shirudo speaks TLS 1.3 alone, as the services it stands in for do.
+context.minimum_version = ssl.TLSVersion.TLSv1_3
 context.load_cert_chain(cert, key)
 server.socket = context.wrap_socket(server.socket, server_side=True)
 pathlib.Path(port_file).write_text(f"{server.server_address[1]}\n")
