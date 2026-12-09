@@ -476,9 +476,10 @@ it too.
 
 Both need clang 23 with its MemorySanitizer and libFuzzer runtimes.
 ``SANITIZE=memory`` instruments the vendored libbpf as well. The suite
-leaves out the decoder's unit tests and fuzz target: LuaJIT's
-interpreter is assembly, which no sanitizer instruments, so the values
-it hands back would read as uninitialized. ASan and UBSan cover those.
+leaves out the unit suites ``lua_sandbox`` and ``upatch_decode`` and the
+``decoder`` fuzz target: LuaJIT's interpreter is assembly, which no
+sanitizer instruments, so the values it hands back would read as
+uninitialized. ASan and UBSan cover those.
 The ``MSan`` job of the ``Sanitizers`` workflow runs the same, the fuzz
 targets for 60 seconds on each push to ``main``, for ten seconds on a
 pull request, in which each still runs its seeds, and for ten minutes in

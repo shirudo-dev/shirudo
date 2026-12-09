@@ -2000,8 +2000,9 @@ a proof covers.
        ``bpf()``, netlink, ``/proc`` and the process's own limits
    * - :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
        :src:`util/elf_target.c`, :src:`util/kernel_abi.c`,
-       :src:`util/nv_writer.c`, :src:`util/sign.c`,
-       :src:`util/tls_openssl.c`, :src:`util/upatch_decode.c`
+       :src:`util/lua_sandbox.c`, :src:`util/nv_writer.c`,
+       :src:`util/sign.c`, :src:`util/tls_openssl.c`,
+       :src:`util/upatch_decode.c`
      - Mostly calls into a library a harness would have to model whole:
        OpenSSL, libcurl, libelf, the BTF reader of libbpf and LuaJIT
    * - :src:`util/format.c`, :src:`util/help.c`, :src:`util/report.c`,
@@ -2159,8 +2160,9 @@ host match of
 ``tls_classical_host_allowed()`` in :src:`util/tls_openssl.c`;
 ``pin_index()`` and the pin set of :src:`util/upatch_pins.c`; the slot
 arithmetic of ``shirudo.page_slots()`` and
-``shirudo.fixed_records()`` and the decoders' memory cap in
-:src:`util/upatch_decode.c`; and the label comparisons of
+``shirudo.fixed_records()`` in :src:`util/upatch_decode.c` and the
+memory cap of a script's state in :src:`util/lua_sandbox.c`; and the
+label comparisons of
 :src:`util/seal.c`.
 
 Within the operator's package builder and publisher, the proofs cover the

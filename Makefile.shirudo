@@ -310,6 +310,7 @@ UTIL_SRCS := \
     util/upatch_maps.c \
     util/upatch_rodata.c \
     util/upatch_decode.c \
+    util/lua_sandbox.c \
     util/upatch_maps_otel.c \
     util/elf_target.c \
     util/upatch_pins.c \
@@ -1019,7 +1020,7 @@ testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o 
                         util/upatch_maps_otel.o util/curl.o util/crypto_openssl.o \
                         util/tls_openssl.o util/serializer.o util/seal.o \
                         util/config.o util/image_config.o \
-                        util/upatch_decode.o util/upatch_pins.o \
+                        util/upatch_decode.o util/lua_sandbox.o util/upatch_pins.o \
                         util/upatch_resolve.o \
                         util/upatch.o util/json.o util/string.o util/log.o \
                         util/paths.o \
@@ -1055,7 +1056,8 @@ testing/helper/test-upatch-rodata: testing/helper/test-upatch-rodata.c \
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(STATIC_LIBS) $(DYNAMIC_LIBS)
 
 testing/helper/test-upatch-decode: testing/helper/test-upatch-decode.c \
-			      util/upatch_decode.o util/upatch.o util/malloc.o util/hex.o \
+			      util/upatch_decode.o util/lua_sandbox.o util/upatch.o util/malloc.o \
+			      util/hex.o \
 			      util/string.o util/seal.o util/io.o util/log.o util/json.o \
 			      util/crypto_openssl.o
 	@printf '  CC      $@\n'
@@ -1327,7 +1329,7 @@ $(FUZZ_OUT)/fuzz-serializer: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-cms: testing/fuzz/fuzz-cms.c $(FUZZ_BASE) util/keys.c \
                        util/crypto_openssl.c util/io.c $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-decoder: testing/fuzz/fuzz-decoder.c $(FUZZ_BASE) \
-                           util/upatch_decode.c util/upatch.c util/io.c \
+                           util/upatch_decode.c util/lua_sandbox.c util/upatch.c util/io.c \
                            util/crypto_openssl.c $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-decoder: FUZZ_CFLAGS += $(LUAJIT_CFLAGS) -DHAVE_LUAJIT \
 	-DFUZZ_SOURCE_TREE='"$(CURDIR)"'
@@ -1387,7 +1389,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/serializer.c util/similar.c \
                               util/timefmt.c util/tls_openssl.c util/tpm.c \
                               util/tpm_wire.c util/upatch.c \
-                              util/upatch_decode.c util/upatch_maps.c \
+                              util/upatch_decode.c util/lua_sandbox.c util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/upatch_resolve.c util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \

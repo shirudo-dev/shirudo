@@ -83,6 +83,7 @@ int upatch_decode_map_file_otel(const char *path,
 #include "json.h"
 #include "hex.h"
 #include "log.h"
+#include "lua_sandbox.h"
 #include "malloc.h"
 #include "paths.h"
 #include "seal.h"
@@ -91,11 +92,7 @@ int upatch_decode_map_file_otel(const char *path,
 #include "upatch_maps.h"
 #include "bpf/lib/serializer.h"
 
-#define LUA_INSN_LIMIT		1000000
-#define LUA_HOOK_COUNT		10000
-#define LUA_MEMORY_LIMIT	(32u * 1024u * 1024u)
 #define LUA_JSON_MAX_DEPTH	32
-#define LUA_SLOT_MT		"shirudo.slot"
 
 #ifndef lua_absindex
 static int lua_absindex(lua_State *L, int idx)
@@ -105,63 +102,6 @@ static int lua_absindex(lua_State *L, int idx)
 	return lua_gettop(L) + idx + 1;
 }
 #endif
-
-struct lua_slot {
-	__u32		len;
-	__u8		data[];
-};
-
-struct lua_budget {
-	int	remaining;
-};
-
-struct lua_memory {
-	lua_Alloc	inner;
-	void		*inner_ud;
-	size_t		used;
-	size_t		limit;
-};
-
-static struct lua_budget *current_lua_budget;
-
-/*
- * Wraps LuaJIT's own allocator rather than xmalloc(): a GC64 state must
- * live below 2^47, which LuaJIT's allocator guarantees and a PIE's heap
- * on arm64 does not meet. What is freed is scrubbed first, as xfree()
- * would.
- */
-static void *lua_limited_alloc(void *ud, void *ptr, size_t old_size,
-			       size_t new_size)
-{
-	struct lua_memory *memory = ud;
-	size_t base = ptr && memory->used >= old_size ?
-		memory->used - old_size : memory->used;
-	size_t total;
-	void *next;
-
-	if (new_size == 0) {
-		if (ptr) {
-			memzero_explicit(ptr, old_size);
-			memory->inner(memory->inner_ud, ptr, old_size, 0);
-			memory->used = base;
-		}
-		return NULL;
-	}
-	if (check_add_overflow(base, new_size, &total) ||
-	    total > memory->limit)
-		return NULL;
-	next = memory->inner(memory->inner_ud, NULL, 0, new_size);
-	if (!next)
-		return NULL;
-	memset(next, 0, new_size);
-	if (ptr) {
-		memcpy(next, ptr, min(old_size, new_size));
-		memzero_explicit(ptr, old_size);
-		memory->inner(memory->inner_ud, ptr, old_size, 0);
-	}
-	memory->used = total;
-	return next;
-}
 
 static int lua_table_is_array(lua_State *L, int idx, size_t *len_out)
 {
@@ -500,115 +440,6 @@ static int hex_decode_push(lua_State *L, const char *hex, size_t len,
 	return 0;
 }
 
-static struct lua_slot *lua_check_slot(lua_State *L)
-{
-	return luaL_checkudata(L, 1, LUA_SLOT_MT);
-}
-
-static int lua_check_c_int(lua_State *L, int arg)
-{
-	lua_Integer value = luaL_checkinteger(L, arg);
-
-	if (value < INT_MIN || value > INT_MAX)
-		return luaL_argerror(L, arg, "integer out of range");
-	return (int)value;
-}
-
-static int lua_slot_u8(lua_State *L)
-{
-	struct lua_slot *slot = lua_check_slot(L);
-	int off = lua_check_c_int(L, 2);
-
-	lua_pushinteger(L, off >= 0 && off < (int)slot->len ?
-			slot->data[off] : 0);
-	return 1;
-}
-
-static __u16 rd_u16(const __u8 *p)
-{
-	return (__u16)p[0] | ((__u16)p[1] << 8);
-}
-
-static __u32 rd_u32(const __u8 *p)
-{
-	return (__u32)p[0] | ((__u32)p[1] << 8) |
-	       ((__u32)p[2] << 16) | ((__u32)p[3] << 24);
-}
-
-static __u64 rd_u64(const __u8 *p)
-{
-	return (__u64)rd_u32(p) | ((__u64)rd_u32(p + 4) << 32);
-}
-
-static int lua_slot_u16(lua_State *L)
-{
-	struct lua_slot *slot = lua_check_slot(L);
-	int off = lua_check_c_int(L, 2);
-
-	lua_pushinteger(L, off >= 0 && off <= (int)slot->len - 2 ?
-			rd_u16(slot->data + off) : 0);
-	return 1;
-}
-
-static int lua_slot_u32(lua_State *L)
-{
-	struct lua_slot *slot = lua_check_slot(L);
-	int off = lua_check_c_int(L, 2);
-
-	lua_pushnumber(L, off >= 0 && off <= (int)slot->len - 4 ?
-		       (lua_Number)rd_u32(slot->data + off) : 0);
-	return 1;
-}
-
-static int lua_slot_u64(lua_State *L)
-{
-	struct lua_slot *slot = lua_check_slot(L);
-	char buf[32];
-	int off = lua_check_c_int(L, 2);
-	__u64 v = 0;
-
-	if (off >= 0 && off <= (int)slot->len - 8)
-		v = rd_u64(slot->data + off);
-	if (strsprintf(buf, sizeof(buf), "%llu", v) < 0)
-		lua_pushnil(L);
-	else
-		lua_pushstring(L, buf);
-	return 1;
-}
-
-static int lua_slot_cstring(lua_State *L)
-{
-	struct lua_slot *slot = lua_check_slot(L);
-	int off = lua_check_c_int(L, 2);
-	int len = lua_gettop(L) >= 3 ? lua_check_c_int(L, 3) : 0;
-	int max = lua_gettop(L) >= 4 ? lua_check_c_int(L, 4) : len;
-	int n = 0;
-
-	if (off < 0 || off >= (int)slot->len || max <= 0) {
-		lua_pushliteral(L, "");
-		return 1;
-	}
-	if (len <= 0 || len > max)
-		len = max;
-	if (len > (int)slot->len - off)
-		len = (int)slot->len - off;
-	while (n < len && slot->data[off + n] != '\0')
-		n++;
-	lua_pushlstring(L, (const char *)slot->data + off, (size_t)n);
-	return 1;
-}
-
-static void lua_push_slot(lua_State *L, const __u8 *data, size_t len)
-{
-	struct lua_slot *slot;
-
-	slot = lua_newuserdata(L, sizeof(*slot) + len);
-	slot->len = (__u32)len;
-	memcpy(slot->data, data, len);
-	luaL_getmetatable(L, LUA_SLOT_MT);
-	lua_setmetatable(L, -2);
-}
-
 static __u64 lua_page_u64(lua_State *L, int idx, const char *field)
 {
 	lua_Number n;
@@ -827,30 +658,8 @@ static int lua_shirudo_fixed_records(lua_State *L)
 	return 1;
 }
 
-static void lua_register_slot(lua_State *L)
-{
-	luaL_newmetatable(L, LUA_SLOT_MT);
-	lua_newtable(L);
-	lua_pushcfunction(L, lua_slot_u8);
-	lua_setfield(L, -2, "u8");
-	lua_pushcfunction(L, lua_slot_u16);
-	lua_setfield(L, -2, "u16");
-	lua_pushcfunction(L, lua_slot_u32);
-	lua_setfield(L, -2, "u32");
-	lua_pushcfunction(L, lua_slot_u64);
-	lua_setfield(L, -2, "u64");
-	lua_pushcfunction(L, lua_slot_cstring);
-	lua_setfield(L, -2, "cstring");
-	lua_setfield(L, -2, "__index");
-	/* A __gc a decoder added to it would run with hooks off. */
-	lua_pushliteral(L, LUA_SLOT_MT);
-	lua_setfield(L, -2, "__metatable");
-	lua_pop(L, 1);
-}
-
 static void lua_install_host_api(lua_State *L)
 {
-	lua_register_slot(L);
 	lua_newtable(L);
 	lua_pushcfunction(L, lua_shirudo_fixed_records);
 	lua_setfield(L, -2, "fixed_records");
@@ -863,59 +672,6 @@ static void lua_install_host_api(lua_State *L)
 	lua_pushcfunction(L, lua_shirudo_hex_u64);
 	lua_setfield(L, -2, "hex_u64");
 	lua_setglobal(L, "shirudo");
-}
-
-/*
- * LuaJIT runs a finalizer with hooks off, so newproxy(), which makes a
- * userdata that takes one, would run code past the budget, and so does
- * the handler xpcall() calls for the error the budget hook raises, from
- * inside the hook. A pattern match is one C call the count hook never
- * interrupts, and backtracks for as long as the subject, a string a map
- * recorded, makes it.
- */
-static void lua_disable_globals(lua_State *L)
-{
-	static const char *const deny[] = {
-		"io", "os", "package", "require", "debug", "jit", "ffi",
-		"dofile", "loadfile", "load", "loadstring", "module",
-		"collectgarbage", "newproxy", "xpcall", "print",
-	};
-	static const char *const patterns[] = {
-		"find", "match", "gmatch", "gsub",
-	};
-	size_t i;
-
-	for (i = 0; i < ARRAY_SIZE(deny); i++) {
-		lua_pushnil(L);
-		lua_setglobal(L, deny[i]);
-	}
-	lua_getglobal(L, "string");
-	for (i = 0; i < ARRAY_SIZE(patterns); i++) {
-		lua_pushnil(L);
-		lua_setfield(L, -2, patterns[i]);
-	}
-	lua_pop(L, 1);
-}
-
-/*
- * pcall() catches the error, so once the budget is spent every
- * instruction raises it again: no protected call runs past it.
- */
-static void lua_budget_hook(lua_State *L, lua_Debug *ar)
-{
-	struct lua_budget *budget;
-
-	budget = current_lua_budget;
-	if (!budget || --budget->remaining > 0)
-		return;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, 1);
-	luaL_error(L, "decoder instruction limit exceeded");
-}
-
-static void lua_install_budget(lua_State *L, struct lua_budget *budget)
-{
-	current_lua_budget = budget;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, LUA_HOOK_COUNT);
 }
 
 static __u64 decoder_realtime_ns(void)
@@ -1077,27 +833,6 @@ static int lua_call_decoder(lua_State *L)
 	return 0;
 }
 
-/* The message is the decoder's, and may carry what a map recorded. */
-static void lua_report(lua_State *L, const char *what)
-{
-	const char *message = "unknown Lua error";
-	char shown[256];
-	ssize_t len;
-
-	if (lua_type(L, -1) == LUA_TSTRING)
-		message = lua_tostring(L, -1);
-	len = strscpy(shown, message, sizeof(shown));
-	if (len < 0)
-		len = sizeof(shown) - 1;
-	text_sanitize(shown, len, false);
-	pr_err("upatch map: %s: %s", what, shown);
-}
-
-/*
- * Restoring the native allocator before close would let finalizers bypass
- * the memory limit and skip scrubbing. A separate state owns the arena so
- * the decoder keeps its wrapper until close has freed all its objects.
- */
 static int run_lua_decoder(const struct upatch_decoder_view *d,
 			   const struct map_view *v,
 			   bool otel, size_t max_bytes,
@@ -1109,42 +844,20 @@ static int run_lua_decoder(const struct upatch_decoder_view *d,
 		.jo = &jo,
 		.otel = otel,
 	};
-	struct lua_budget budget = {
-		.remaining = LUA_INSN_LIMIT / LUA_HOOK_COUNT,
-	};
-	struct lua_memory memory = {
-		.limit = LUA_MEMORY_LIMIT,
-	};
-	lua_State *allocator, *L;
-	int ret = 0;
+	struct lua_sandbox sb;
+	lua_State *L;
+	int ret;
 
-	allocator = luaL_newstate();
-	if (!allocator)
-		return -ENOMEM;
-	memory.inner = lua_getallocf(allocator, &memory.inner_ud);
-	L = lua_newstate(lua_limited_alloc, &memory);
-	if (!L) {
-		lua_close(allocator);
-		return -ENOMEM;
-	}
+	ret = lua_sandbox_open(&sb, "decoder");
+	if (ret)
+		return ret;
+	L = sb.L;
 	jo.max = max_bytes;
-	luaL_openlibs(L);
-	lua_disable_globals(L);
-	/* Instruction hooks must observe every instruction; do not run traces. */
-	if (!luaJIT_setmode(L, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF)) {
-		lua_close(L);
-		lua_close(allocator);
-		return -EINVAL;
-	}
 	lua_install_host_api(L);
-	lua_install_budget(L, &budget);
 
-	/* LuaJIT checks no bytecode it loads; a decoder is source text. */
-	if (luaL_loadbufferx(L, d->source, d->source_len, d->source_name,
-			     "t") ||
-	    lua_pcall(L, 0, 1, 0)) {
-		lua_report(L, "decoder load failed");
-		ret = -EINVAL;
+	ret = lua_sandbox_load(&sb, d->source, d->source_len, d->source_name);
+	if (ret) {
+		lua_sandbox_report(L, "upatch map: decoder load failed");
 		goto out_close;
 	}
 	ret = lua_get_decoder_entrypoint(L, d->entrypoint);
@@ -1158,7 +871,7 @@ static int run_lua_decoder(const struct upatch_decoder_view *d,
 	lua_pushcclosure(L, lua_call_decoder, 2);
 	lua_remove(L, -2);
 	if (lua_pcall(L, 0, 0, 0)) {
-		lua_report(L, "decoder failed");
+		lua_sandbox_report(L, "upatch map: decoder failed");
 		ret = -EINVAL;
 		goto out_close;
 	}
@@ -1178,10 +891,7 @@ static int run_lua_decoder(const struct upatch_decoder_view *d,
 
 out_close:
 	xfree(jo.buf, jo.cap);
-	lua_sethook(L, NULL, 0, 0);
-	current_lua_budget = NULL;
-	lua_close(L);
-	lua_close(allocator);
+	lua_sandbox_close(&sb);
 	return ret;
 }
 
