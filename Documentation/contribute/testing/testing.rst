@@ -1802,9 +1802,9 @@ A TLS server held to ML-KEM and released
 ``t9115`` takes the ``tls-pqc-kex`` upatch of :src:`upatches/tls-pqc-kex/`
 through the whole pipeline, built against the node's own ``libssl``, to
 a node that holds a TLS server to TLS 1.3 with ML-KEM, and back.
-``host.sh`` runs it last, on x86-64 alone, whose registers the upatch
-writes, against a fifth fresh edge node, a registry that holds no tree,
-and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
+``host.sh`` runs it after ``t9114``, on x86-64 alone, whose registers
+the upatch writes, against a fifth fresh edge node, a registry that
+holds no tree, and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
 The package it publishes is the shipped source with
 ``probe.Beefile`` of :src:`testing/fixtures/tls-pqc-kex/` as its
 Beefile, which gives it a tree entry and labels one file of the test
@@ -2212,7 +2212,7 @@ An SBOM stored through the service and mapped to a node
 through the SBOM service (:doc:`/operate/backend/sbom-server`) and the
 backend map what the scan finds in it to that node. It needs a node
 that sends its keepalives as a node of a tenant, so ``host.sh`` runs it
-after ``t9119`` against the same eighth edge node. Its output is
+after ``t9119`` against the same ninth edge node. Its output is
 ``build/test-vm/end2end/t9120.log``.
 
 The test loads the backend's schema again, which drops the token
