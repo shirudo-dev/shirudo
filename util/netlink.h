@@ -22,11 +22,13 @@ struct nl_request {
 typedef int (*nl_receive_fn)(const void *data, size_t len, void *ctx);
 
 /*
- * Sends req and hands receive each answer behind its netlink header,
- * until the dump is done or receive returns non-zero, which is then the
- * result. -EAGAIN for a dump that a change interrupted or that the kernel
- * cut short at an answer its buffers did not hold: the caller starts it
- * over. -ETIMEDOUT when the kernel does not answer within 5 seconds.
+ * Sends req and hands receive each answer behind its netlink header: the
+ * one answer of a request, and every answer of a request with NLM_F_DUMP
+ * until the kernel ends the dump, or until receive returns non-zero,
+ * which is then the result. -EAGAIN for a dump that a change interrupted
+ * or that the kernel cut short at an answer its buffers did not hold: the
+ * caller starts it over. -ETIMEDOUT when the kernel does not answer
+ * within 5 seconds.
  */
 int netlink_exchange(int protocol, struct nl_request *req,
 		     nl_receive_fn receive, void *ctx);
