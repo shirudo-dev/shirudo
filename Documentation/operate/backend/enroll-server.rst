@@ -11,7 +11,7 @@ Run the enrollment service
 A node reads ``untrusted`` until the backend knows its attestation key
 lives in a TPM of yours. :doc:`/operate/run/attest` enrolls one node by
 hand and :doc:`enroll-put` loads a builder's records.
-:src:`tools/backend/enroll-server` is a service that nodes enroll with
+:src:`tools/backend/servers` is a service that nodes enroll with
 themselves: it decides whether a node's endorsement key belongs to one
 of your machines, sends a credential challenge for it, verifies the
 answer with ``shirudo attest verify`` and writes the binding to
@@ -137,7 +137,7 @@ and a C compiler, which its TLS library builds with.
 
 .. code-block:: console
 
-   $ cd tools/backend/enroll-server
+   $ cd tools/backend/servers
    $ cargo build --release --locked
 
 The binary is ``target/release/enroll-server``. The host that runs it

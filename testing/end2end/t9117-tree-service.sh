@@ -4,7 +4,7 @@
 #
 # t9117 -- a tree service assigns a node its upatch tree, as "Run the tree
 # service" of the backend pages has it. The tree service of
-# tools/backend/enroll-server runs on the host, with the keys of a
+# tools/backend/servers runs on the host, with the keys of a
 # stand-in issuer, and the node activates config-assign, whose tree
 # subscription names the service and its authority. The operator calls
 # the service with `shirudo backend`, and curl makes only the calls the

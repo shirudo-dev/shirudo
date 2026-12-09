@@ -9,7 +9,7 @@ info:
     identifier: BSD-2-Clause
   description: |
     The HTTP API of `upatch-server`, the upatch service of the example
-    backend (`tools/backend/enroll-server`). Operators put, read, list and
+    backend (`tools/backend/servers`). Operators put, read, list and
     delete the upatches of their tenant's catalog, have the service publish
     upatch trees, and add upatches of the catalog to a tree or delete them
     from one. The service has one listener, for operators. No target calls

@@ -10,7 +10,7 @@ shirudo backend
 
 Call the services of the example backend from a command line: the tree
 service, the upatch service, the SBOM service and the enrollment
-service of :src:`tools/backend/enroll-server`. Every subcommand makes one call of a
+service of :src:`tools/backend/servers`. Every subcommand makes one call of a
 service's API and prints the document the service answers with.
 
 Runs on: a host in the backend role

@@ -190,14 +190,14 @@ jobs:
 
       - name: Build the services of the backend
         if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
-        run: .github/scripts/build-enroll-server.sh
+        run: .github/scripts/build-backend-servers.sh
 
       - name: Run selected test suite
         if: github.event_name != 'merge_group' && matrix.vm == '1'
         id: suite
         env:
           TEST_SUITE: ${{ matrix.suite }}
-          END2END_ENROLL_SERVER: ${{ matrix.suite == 'end2end' && format('{0}/tools/backend/enroll-server/target/release/enroll-server', github.workspace) || '' }}
+          END2END_ENROLL_SERVER: ${{ matrix.suite == 'end2end' && format('{0}/tools/backend/servers/target/release/enroll-server', github.workspace) || '' }}
         run: .github/scripts/tests.sh run "$TEST_SUITE"
 
       - name: Upload guest logs

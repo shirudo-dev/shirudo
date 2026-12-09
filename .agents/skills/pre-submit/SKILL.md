@@ -76,7 +76,7 @@ make proofs-lean4                                    # what the series changed
 make -C testing functional/<family>                  # each family it touches
 make -C testing backend                              # after a change to
                                                      # tools/backend; checks
-                                                     # the enroll-server
+                                                     # the backend-servers
                                                      # crate, its three
                                                      # services, where cargo
                                                      # is found

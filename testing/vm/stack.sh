@@ -34,7 +34,7 @@ ISSUER_KEY=$PRIVATE/issuer.pem
 # it, which anyone who reads reads the token from.
 TENANT_TOKEN=$PRIVATE/tenant-token
 STACK_CONFIG=$PRIVATE/config/config-local-stack
-CRATE=$REPO/tools/backend/enroll-server
+CRATE=$REPO/tools/backend/servers
 . "$REPO/testing/vm/stack-lib.sh"
 mkdir -p "$W"
 if [ "$(id -u)" = 0 ]; then
@@ -215,7 +215,7 @@ stack_dex()
 		  echo 'Dex did not start' >&2; return 1; }
 }
 
-# The tree, upatch and SBOM service of tools/backend/enroll-server, for
+# The tree, upatch and SBOM service of tools/backend/servers, for
 # the one tenant acme, which the test VMs enroll into. The upatch
 # service signs with the operator key of the bundle make vm builds, and
 # the SBOM service keeps its SBOMs where make vm-sbom does. With
@@ -324,7 +324,7 @@ for path in sys.argv[1:]:
 	done
 }
 
-# The enrollment service of tools/backend/enroll-server, with the tpm
+# The enrollment service of tools/backend/servers, with the tpm
 # provider, for the test VMs of the checkout: a VM whose config names
 # it enrolls its attestation key itself, by credential activation, as
 # make vm-enroll enrolls it from the builder's records. The service

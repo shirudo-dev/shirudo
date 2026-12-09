@@ -52,7 +52,7 @@ Before you begin
   first time, when the runner adds clang 23 from apt.llvm.org and the
   operator's build dependencies, a JDK among them, to the image of the
   operator VM. Also cargo with the toolchain
-  ``tools/backend/enroll-server/rust-toolchain.toml`` pins, CMake and a
+  ``tools/backend/servers/rust-toolchain.toml`` pins, CMake and a
   C compiler, with which ``host.sh`` builds the enrollment service that
   ``t9116`` starts, the tree service that ``t9117`` starts and the
   upatch service that ``t9118`` and ``t9119`` start beside it and the
@@ -879,7 +879,7 @@ storage.
 Start the VM with ``make vm``.
 
 ``make services`` builds the tree service, the upatch service and the
-SBOM service of :src:`tools/backend/enroll-server` with ``cargo`` and
+SBOM service of :src:`tools/backend/servers` with ``cargo`` and
 runs them on the host, against the stack's ClickHouse and under the
 stack's certificate:
 
@@ -1859,7 +1859,7 @@ enrollment service". It needs a node whose key no earlier test
 enrolled, so ``host.sh`` gives it a sixth fresh edge node, and the same
 backend. Its output is ``build/test-vm/end2end/t9116.log``.
 
-The enrollment service of :src:`tools/backend/enroll-server` runs on
+The enrollment service of :src:`tools/backend/servers` runs on
 the host, as the registry and the backend do, and writes to the
 backend's ClickHouse. ``host.sh`` builds it with cargo before the first
 VM boots, or takes the binary ``END2END_ENROLL_SERVER`` names, and stops
@@ -1920,7 +1920,7 @@ again, with the same backend. Its output is
 ``build/test-vm/end2end/t9117.log``.
 
 The tree service is a second program of the crate
-:src:`tools/backend/enroll-server`, which ``host.sh`` builds or finds
+:src:`tools/backend/servers`, which ``host.sh`` builds or finds
 beside the enrollment service, with ``tree-server-token`` next to it.
 The test starts it on ``127.0.0.1:15447`` for the node, which names it
 ``shirudo://10.0.2.2:15447``, and on ``127.0.0.1:15448`` for operator
@@ -2049,7 +2049,7 @@ again, with the same backend. Its output is
 ``build/test-vm/end2end/t9118.log``.
 
 The upatch service is a third program of the crate
-:src:`tools/backend/enroll-server`, which ``host.sh`` builds or finds
+:src:`tools/backend/servers`, which ``host.sh`` builds or finds
 beside the enrollment service. The test starts it on
 ``127.0.0.1:15449`` and the tree service as ``t9117`` does, both with
 the TLS identity of the enrollment service. Its policy names the
@@ -2275,10 +2275,10 @@ prerequisite scripts or skip the normal build and VM setup.
 Run the backend tests
 ---------------------
 
-The backend tier first checks :src:`tools/backend/enroll-server`, the
+The backend tier first checks :src:`tools/backend/servers`, the
 Rust crate of the enrollment service, the tree service, the upatch
 service and the SBOM service, with
-:src:`.github/scripts/check-enroll-server.sh`: ``cargo fmt --check``,
+:src:`.github/scripts/check-backend-servers.sh`: ``cargo fmt --check``,
 clippy with every warning an error, the crate's unit and integration
 tests, ``cargo deny`` over its dependencies and a short run of its fuzz
 targets. CI leaves the fuzz targets out with ``FUZZ_SECONDS=0``: built
@@ -2302,7 +2302,7 @@ directory for a store, and in one test with the jobs of
 checks need cargo
 with the toolchain ``rust-toolchain.toml`` pins, which
 :src:`.github/scripts/install-rust.sh` installs in CI; a host without
-cargo skips them, and ``ENROLL_SERVER=0`` leaves them out.
+cargo skips them, and ``BACKEND_SERVERS=0`` leaves them out.
 
 The crate builds five test programs beside the four services, none of
 which is installed. ``enroll-server-binding``, ``tree-server-store``,

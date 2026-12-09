@@ -48,7 +48,7 @@ session no longer has them, for example after its context was
 summarized. Work another skill covers loads that skill as well:
 
 - `shell` for shell scripts
-- `rust-backend-async` for async Rust work in `tools/backend/enroll-server/`
+- `rust-backend-async` for async Rust work in `tools/backend/servers/`
 - `testing` to run tests and the test VM, and `unit-tests`,
   `functional-tests` and `end2end-tests` to write them
 - `proofs` for proofs
@@ -410,10 +410,10 @@ one usually still compiles and passes tests.
   directory (`Documentation/contribute/testing/testing.rst`). The
   `testing` and `fuzz-target` skills say how to run and add them. Its
   last tier is the backend's: the checks of
-  `tools/backend/enroll-server`, the Rust crate of the enrollment
+  `tools/backend/servers`, the Rust crate of the enrollment
   service, the tree service, the upatch service and the SBOM service,
   which run where cargo is found
-  (`.github/scripts/check-enroll-server.sh`; `ENROLL_SERVER=0` leaves
+  (`.github/scripts/check-backend-servers.sh`; `BACKEND_SERVERS=0` leaves
   them out), and the SQL tests of `tools/backend`, which need
   docker or podman (`BACKEND=0` leaves the tier out). The tests of xtop
   are not part of it: `make -C tools/xtop tests`, which needs bun, runs

@@ -2,32 +2,32 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # The backend's jobs and SQL have nothing to build; this runs the checks
-# of enroll-server, the Rust crate of the enrollment service, the tree
+# of backend-servers, the Rust crate of the enrollment service, the tree
 # service and the upatch service, and the SQL tests. Its documentation
 # is Documentation/operate/backend/.
 
 .DEFAULT_GOAL := help
 
-# ENROLL_SERVER=0 leaves out the checks of enroll-server, which need
+# BACKEND_SERVERS=0 leaves out the checks of backend-servers, which need
 # cargo. Without cargo they are left out too, and the SQL tests that
 # need a test program of the crate skip themselves.
-ENROLL_SERVER ?= 1
+BACKEND_SERVERS ?= 1
 
 .PHONY: help tests
 
 help:
 	@printf '%s\n' \
-	  'make tests       check enroll-server, the crate of the enrollment, the tree' \
-	  '                 and the upatch service (.github/scripts/check-enroll-server.sh),' \
+	  'make tests       check backend-servers, the crate of the enrollment, the tree' \
+	  '                 and the upatch service (.github/scripts/check-backend-servers.sh),' \
 	  '                 and run the SQL tests (test/run.sh)' \
-	  '  ENROLL_SERVER=0 leaves out the checks of enroll-server, which need cargo.'
+	  '  BACKEND_SERVERS=0 leaves out the checks of backend-servers, which need cargo.'
 
 tests:
-	@if [ '$(ENROLL_SERVER)' = 0 ]; then \
-		echo 'skip enroll-server (ENROLL_SERVER=0)'; \
+	@if [ '$(BACKEND_SERVERS)' = 0 ]; then \
+		echo 'skip backend-servers (BACKEND_SERVERS=0)'; \
 	elif command -v cargo >/dev/null 2>&1; then \
-		../../.github/scripts/check-enroll-server.sh; \
+		../../.github/scripts/check-backend-servers.sh; \
 	else \
-		echo 'skip enroll-server (no cargo found)'; \
+		echo 'skip backend-servers (no cargo found)'; \
 	fi
 	test/run.sh

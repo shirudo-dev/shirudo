@@ -8,7 +8,7 @@
 Run the SBOM service
 ====================
 
-The SBOM service of :src:`tools/backend/enroll-server` puts the SBOM
+The SBOM service of :src:`tools/backend/servers` puts the SBOM
 store behind an API that takes a token for every call. An operator, or
 an image pipeline that holds an operator's token, does four things
 through it:
@@ -58,7 +58,7 @@ and a C compiler, which its TLS library builds with.
 
 .. code-block:: console
 
-   $ cd tools/backend/enroll-server
+   $ cd tools/backend/servers
    $ cargo build --release --locked
 
 The binary is ``target/release/sbom-server``. The same build makes

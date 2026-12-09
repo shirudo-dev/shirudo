@@ -125,8 +125,8 @@ signed config image.
        ``lvh-target-deps.sh``, ``msan-deps.sh``,
        ``sanitizer-openssl-deps.sh``, ``vm-toolchain.sh`` and the
        Coverity workflow match ``Makefile.target-deps``
-   * - ``t0013-check-enroll-server``
-     - ``check-enroll-server.sh``: its steps in order with the lock file
+   * - ``t0013-check-backend-servers``
+     - ``check-backend-servers.sh``: its steps in order with the lock file
        held, the step that fails named, the fuzz runs of the eleven
        targets and their scratch corpus, and what a missing cargo or
        cargo-deny does
@@ -1281,7 +1281,7 @@ signed config image.
        and ``6 set`` of the node's status at each step
    * - ``t9116-enroll``
      - A node enrolling itself through the enrollment service of
-       ``tools/backend/enroll-server``, run by ``host.sh`` last, on a
+       ``tools/backend/servers``, run by ``host.sh`` last, on a
        sixth fresh edge node, with the ``tpm`` provider: the unit
        retrying while the service is down without holding up its start,
        a key the token's tenant does not claim, with and without the
@@ -1553,7 +1553,7 @@ Backend tests
 ~~~~~~~~~~~~~
 
 The tests of the enrollment service
-:src:`tools/backend/enroll-server` run it in-process, with a stand-in
+:src:`tools/backend/servers` run it in-process, with a stand-in
 for the EC2 API and for ClickHouse and ``test/stub-shirudo.sh`` in
 place of ``shirudo``, behind a TLS client that offers the hybrid groups
 only. They cover, on both providers, an enrollment, an answer sent

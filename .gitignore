@@ -115,7 +115,7 @@ __pycache__/
 /shirudo-runtime
 
 # The enrollment service's cargo build output, its fuzz crate's too
-/tools/backend/enroll-server/target/
-/tools/backend/enroll-server/fuzz/target/
-/tools/backend/enroll-server/fuzz/corpus/
-/tools/backend/enroll-server/fuzz/artifacts/
+/tools/backend/servers/target/
+/tools/backend/servers/fuzz/target/
+/tools/backend/servers/fuzz/corpus/
+/tools/backend/servers/fuzz/artifacts/

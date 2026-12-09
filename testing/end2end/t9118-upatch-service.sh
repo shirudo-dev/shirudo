@@ -5,7 +5,7 @@
 # t9118 -- a upatch goes from the catalog of the upatch service through
 # two trees the service publishes, as "Run the upatch service" of the
 # backend pages has it. The upatch service and the tree service of
-# tools/backend/enroll-server run on the host, with the keys of a stand-in
+# tools/backend/servers run on the host, with the keys of a stand-in
 # issuer, the upatch service with the operator key for its tenant, and the
 # node activates config-assign, whose tree subscription names the tree
 # service. The operator calls both services with `shirudo backend`, and

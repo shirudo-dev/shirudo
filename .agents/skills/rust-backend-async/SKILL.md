@@ -1,13 +1,13 @@
 ---
 name: rust-backend-async
-description: Use only for async Rust work in shirudo's backend crate under tools/backend/enroll-server. Covers Tokio task ownership, cancellation, command slots, subprocesses, scratch directories, and Hyper shutdown for the enrollment, tree, upatch, and SBOM services.
+description: Use only for async Rust work in shirudo's backend crate under tools/backend/servers. Covers Tokio task ownership, cancellation, command slots, subprocesses, scratch directories, and Hyper shutdown for the enrollment, tree, upatch, and SBOM services.
 paths:
-  - "tools/backend/enroll-server/**"
+  - "tools/backend/servers/**"
 ---
 
 # Async Rust in the backend
 
-Start in `tools/backend/enroll-server/src`. The shared listener is in
+Start in `tools/backend/servers/src`. The shared listener is in
 `server.rs`, the command runner and scratch directory handling are in
 `command.rs`, and the publication and SBOM job callers are in
 `upatch/publisher.rs` and `sbom/jobs.rs`.

@@ -9,7 +9,7 @@ info:
     identifier: BSD-2-Clause
   description: |
     The HTTP API of `enroll-server`, the enrollment service of the example
-    backend (`tools/backend/enroll-server`). A target calls it when
+    backend (`tools/backend/servers`). A target calls it when
     `shirudo attest enroll` enrolls its attestation key: one request that
     the service answers with a credential challenge, then the answer to
     that challenge, which the service verifies and records.

@@ -4,7 +4,7 @@
 #
 # t9116 -- a node enrolls itself, as "Enroll through an enrollment
 # service" of the attest page does it. The enrollment service of
-# tools/backend/enroll-server runs on the host with the tpm provider,
+# tools/backend/servers runs on the host with the tpm provider,
 # the CA of the node's vTPM as its issuer bundle. The tenant acme claims
 # the node in shirudo.tenant_machines, by the name the vTPM's builder
 # recorded for its endorsement key. The node activates config-enroll,

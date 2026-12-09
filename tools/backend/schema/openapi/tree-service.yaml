@@ -9,7 +9,7 @@ info:
     identifier: BSD-2-Clause
   description: |
     The HTTP API of `tree-server`, the tree service of the example backend
-    (`tools/backend/enroll-server`). A target asks it which upatch tree it
+    (`tools/backend/servers`). A target asks it which upatch tree it
     follows. Operators store where trees are published, bind deployment
     groups to trees and nodes to groups, allow builds of shirudo to their
     nodes, and have the service make the tenant tokens their targets

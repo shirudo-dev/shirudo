@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # .github/scripts/install-rust.sh -- install what
-# .github/scripts/check-enroll-server.sh needs: the Rust toolchain that
-# tools/backend/enroll-server/rust-toolchain.toml pins, with clippy and
+# .github/scripts/check-backend-servers.sh needs: the Rust toolchain that
+# tools/backend/servers/rust-toolchain.toml pins, with clippy and
 # rustfmt, and cargo-deny at the version below. With `fuzz` it adds a
 # nightly toolchain and cargo-fuzz, which the fuzz targets need.
 #
@@ -40,7 +40,7 @@ fuzz) fuzz=1 ;;
 	exit 2 ;;
 esac
 
-cd "$(dirname "$0")/../../tools/backend/enroll-server"
+cd "$(dirname "$0")/../../tools/backend/servers"
 channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
 [ -n "$channel" ] || die 'rust-toolchain.toml names no channel'
 

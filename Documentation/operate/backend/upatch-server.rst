@@ -8,7 +8,7 @@
 Run the upatch service
 ======================
 
-The upatch service of :src:`tools/backend/enroll-server` works on the
+The upatch service of :src:`tools/backend/servers` works on the
 upatches you have published for a tree to carry, each a
 ``[upatches.tree]`` entry of a package in the registry. It does two
 things with them, through an API that takes a token for every call:
@@ -121,7 +121,7 @@ and a C compiler, which its TLS library builds with.
 
 .. code-block:: console
 
-   $ cd tools/backend/enroll-server
+   $ cd tools/backend/servers
    $ cargo build --release --locked
 
 The binary is ``target/release/upatch-server``. The same build makes

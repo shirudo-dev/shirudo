@@ -9,7 +9,7 @@ Run the tree service
 ====================
 
 A node follows one upatch tree. The tree service of
-:src:`tools/backend/enroll-server` tells a node which one: the node asks
+:src:`tools/backend/servers` tells a node which one: the node asks
 with the name of its attestation key and its tenant's token, and the
 service answers with the
 tree's ``tree_id``, the repository it is published in and the reference
@@ -80,7 +80,7 @@ and a C compiler, which its TLS library builds with.
 
 .. code-block:: console
 
-   $ cd tools/backend/enroll-server
+   $ cd tools/backend/servers
    $ cargo build --release --locked
 
 The binary is ``target/release/tree-server``. The same build makes

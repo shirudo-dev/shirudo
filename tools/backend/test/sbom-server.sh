@@ -19,15 +19,15 @@
 # interface.
 #
 #   SBOM_SERVER_STORE  that program. Default: the one cargo built in
-#                      enroll-server/target/debug.
+#                      servers/target/debug.
 
 set -eu
 
 test=$(cd "$(dirname "$0")" && pwd)
-store=${SBOM_SERVER_STORE:-$test/../enroll-server/target/debug/sbom-server-store}
+store=${SBOM_SERVER_STORE:-$test/../servers/target/debug/sbom-server-store}
 
 [ -x "$store" ] || {
-	echo 'sbom-server-store is not built; run cargo build in tools/backend/enroll-server'
+	echo 'sbom-server-store is not built; run cargo build in tools/backend/servers'
 	exit 77
 }
 [ -n "${CLICKHOUSE_URL:-}" ] || {

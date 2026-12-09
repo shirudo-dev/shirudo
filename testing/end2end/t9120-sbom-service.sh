@@ -4,7 +4,7 @@
 #
 # t9120 -- an operator stores the SBOM of the image a node runs through
 # the SBOM service, and the backend maps what the scan finds in it to
-# that node. The SBOM service of tools/backend/enroll-server runs on the
+# that node. The SBOM service of tools/backend/servers runs on the
 # host, called with `shirudo backend sbom` from the session of `shirudo
 # backend login --sbom`, and runs the backend's jobs/sbom-put and
 # jobs/sbom-delete on a store of the test. The edge node, enrolled into

@@ -5,7 +5,7 @@
 # t9119 -- a node follows a merged tree and gets what two other trees
 # publish, as "Give a group the upatches of several trees" of the backend
 # pages has it. The upatch service and the tree service of
-# tools/backend/enroll-server run on the host as in t9118, called with
+# tools/backend/servers run on the host as in t9118, called with
 # `shirudo backend`, and the backend holds a record only against the
 # tenant its key enrolled into (tenant_check strict). The service
 # publishes fleet-base, fleet-net and fleet-all, which merges the two; the

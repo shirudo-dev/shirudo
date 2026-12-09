@@ -23,15 +23,15 @@
 # ClickHouse's HTTP interface.
 #
 #   TREE_SERVER_STORE  that program. Default: the one cargo built in
-#                      enroll-server/target/debug.
+#                      servers/target/debug.
 
 set -eu
 
 test=$(cd "$(dirname "$0")" && pwd)
-store=${TREE_SERVER_STORE:-$test/../enroll-server/target/debug/tree-server-store}
+store=${TREE_SERVER_STORE:-$test/../servers/target/debug/tree-server-store}
 
 [ -x "$store" ] || {
-	echo 'tree-server-store is not built; run cargo build in tools/backend/enroll-server'
+	echo 'tree-server-store is not built; run cargo build in tools/backend/servers'
 	exit 77
 }
 [ -n "${CLICKHOUSE_URL:-}" ] || {

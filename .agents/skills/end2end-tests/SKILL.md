@@ -183,7 +183,7 @@ checks. A test there:
 
 Everything a VM goal needs (the `testing` skill, "Before a VM goal" and
 "Run unconfined"), and also: `docker`, which `host.sh` requires; cargo
-with the toolchain `tools/backend/enroll-server/rust-toolchain.toml`
+with the toolchain `tools/backend/servers/rust-toolchain.toml`
 pins, cmake and a C compiler, to build the enrollment service of
 `t9116`, the tree service of `t9117` and the upatch service of
 `t9118` and `t9119`, or a binary of the first named with `END2END_ENROLL_SERVER`

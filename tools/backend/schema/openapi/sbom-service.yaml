@@ -9,7 +9,7 @@ info:
     identifier: BSD-2-Clause
   description: |
     The HTTP API of `sbom-server`, the SBOM service of the example
-    backend (`tools/backend/enroll-server`). Operators, and image
+    backend (`tools/backend/servers`). Operators, and image
     pipelines that hold an operator's token, store the CycloneDX SBOM of
     an image for their tenant, read what the backend knows of the image
     and the findings of its newest scan, list the tenant's images and

@@ -107,7 +107,7 @@ Files
      - Loads the digests of the tenant tokens the enrollment service's
        policy names, by which the backend knows a node's tenant
        (:doc:`tenants-put`).
-   * - :src:`tools/backend/enroll-server`
+   * - :src:`tools/backend/servers`
      - The service nodes enroll their attestation keys with
        (:doc:`enroll-server`), the service that tells a node which
        upatch tree it follows (:doc:`tree-server`), the service that

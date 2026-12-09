@@ -21,15 +21,15 @@
 # tenant, over ClickHouse's HTTP interface.
 #
 #   ENROLL_SERVER_BINDING  that program. Default: the one cargo built
-#                          in enroll-server/target/debug.
+#                          in servers/target/debug.
 
 set -eu
 
 test=$(cd "$(dirname "$0")" && pwd)
-bind=${ENROLL_SERVER_BINDING:-$test/../enroll-server/target/debug/enroll-server-binding}
+bind=${ENROLL_SERVER_BINDING:-$test/../servers/target/debug/enroll-server-binding}
 
 [ -x "$bind" ] || {
-	echo 'enroll-server-binding is not built; run cargo build in tools/backend/enroll-server'
+	echo 'enroll-server-binding is not built; run cargo build in tools/backend/servers'
 	exit 77
 }
 [ -n "${CLICKHOUSE_URL:-}" ] || {

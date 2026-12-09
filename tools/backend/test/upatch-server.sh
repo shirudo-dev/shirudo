@@ -24,15 +24,15 @@
 # HTTP interface.
 #
 #   UPATCH_SERVER_STORE  that program. Default: the one cargo built in
-#                         enroll-server/target/debug.
+#                         servers/target/debug.
 
 set -eu
 
 test=$(cd "$(dirname "$0")" && pwd)
-store=${UPATCH_SERVER_STORE:-$test/../enroll-server/target/debug/upatch-server-store}
+store=${UPATCH_SERVER_STORE:-$test/../servers/target/debug/upatch-server-store}
 
 [ -x "$store" ] || {
-	echo 'upatch-server-store is not built; run cargo build in tools/backend/enroll-server'
+	echo 'upatch-server-store is not built; run cargo build in tools/backend/servers'
 	exit 77
 }
 [ -n "${CLICKHOUSE_URL:-}" ] || {
