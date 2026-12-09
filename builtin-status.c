@@ -2021,18 +2021,15 @@ static void unfold_sections(const struct condition *conds, size_t nc,
 static void print_enrollment(const struct status_enrollment *enrollment)
 {
 	printf("%-22s ", "Enrollment:");
-	switch (enrollment->state) {
-	case ENROLLMENT_ENROLLED:
-		fputs("enrolled as ", stdout);
-		fputs_sanitized(enrollment->marker.node_id, stdout);
-		fputs(", as reported by ", stdout);
-		fputs_sanitized(enrollment->marker.url, stdout);
-		putchar('\n');
-		break;
-	default:
+	if (enrollment->state != ENROLLMENT_ENROLLED) {
 		puts("not enrolled");
-		break;
+		return;
 	}
+	fputs("enrolled as ", stdout);
+	fputs_sanitized(enrollment->marker.node_id, stdout);
+	fputs(", as reported by ", stdout);
+	fputs_sanitized(enrollment->marker.url, stdout);
+	putchar('\n');
 }
 
 static void print_summary(const struct status_view *v, const char *verdict,
