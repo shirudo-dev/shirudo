@@ -252,6 +252,18 @@ while [ -s "$work/bpf.pending" ]; do
 	mv "$work/bpf.next" "$work/bpf.pending"
 done
 
+# A source a package ships under the licence of its Beefile: that very
+# licence, or the dual one, which the package may take either branch of.
+# A livepatch module is GPL-2.0 only, and a package with one is too.
+ships_under() {
+	[ "$1" = "$2" ] && return 0
+	[ "$1" = "$DUAL" ] || return 1
+	case "$2" in
+	GPL-2.0|BSD-2-Clause) return 0 ;;
+	esac
+	return 1
+}
+
 # A package's sources carry the licence its Beefile declares.
 grep -E '(^|/)Beefile$' "$work/files" >"$work/beefiles" || :
 while IFS= read -r bee; do
@@ -269,7 +281,7 @@ while IFS= read -r bee; do
 		esac
 		path="$dir/$src"
 		expr=$(expr_of "$path")
-		if [ "$expr" != "$lic" ]; then
+		if ! ships_under "$expr" "$lic"; then
 			report "$path" "shipped by $bee under '$lic' but licensed '${expr:-no tag}'"
 		fi
 	done <"$work/sources"

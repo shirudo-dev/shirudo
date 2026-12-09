@@ -66,13 +66,16 @@ put "$R/pkg/p.bpf.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
 	'#include "vmlinux.h"' '#include "common.h"'
 put "$R/pkg/decoders/x.lua" '-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause'
 put "$R/pkg/gen.py" '#!/usr/bin/env python3' '# SPDX-License-Identifier: BSD-2-Clause'
+put "$R/gpl/Beefile" '[package]' 'license = "GPL-2.0"' \
+	'[[upatches]]' 'source = "fix.ko"' '[[upatches]]' 'source = "o.bpf.c"'
+put "$R/gpl/o.bpf.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause'
 put "$R/testing/coccinelle/bpf_map_use_after_delete.cocci" \
 	'// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)' \
 	'// Copyright Authors of Tetragon'
 
 test_expect_success 'a tree of well-tagged files passes' '
 	check "$R" &&
-	grep -q "SPDX: 21 files checked" "$W/out"
+	grep -q "SPDX: 22 files checked" "$W/out"
 '
 
 B=$W/bad
@@ -100,6 +103,9 @@ put "$B/pkg/Beefile" '[package]' 'license = "GPL-2.0 OR BSD-2-Clause"' \
 put "$B/pkg/decoders/x.lua" '-- SPDX-License-Identifier: BSD-2-Clause'
 put "$B/pkg/gen.py" '# SPDX-License-Identifier: BSD-2-Clause'
 put "$B/nolic/Beefile" '[package]' 'name = "x"'
+put "$B/gpl/Beefile" '[package]' 'license = "GPL-2.0"' \
+	'[[upatches]]' 'source = "o.bpf.c"'
+put "$B/gpl/o.bpf.c" '// SPDX-License-Identifier: BSD-2-Clause'
 put "$B/vendor/types.h" '/* SPDX-License-Identifier: GPL-2.0 */'
 put "$B/vendor/bare.c" 'int x;'
 put "$B/testing/coccinelle/other.cocci" \
@@ -109,7 +115,7 @@ put "$B/notag.toml" 'name = "x"'
 
 test_expect_success 'a tree of badly tagged files fails' '
 	! check "$B" &&
-	grep -q "^19 SPDX problems" "$W/err"
+	grep -q "^21 SPDX problems" "$W/err"
 '
 
 test_expect_success 'the form of the tag follows the file type' '
@@ -139,9 +145,10 @@ test_expect_success 'BPF objects and the headers they include carry the dual lic
 	! grep -q "^bpf/sub/inner.h" "$W/err"
 '
 
-test_expect_success 'a package ships its sources under the licence of its Beefile' '
+test_expect_success 'a package ships its sources under its licence or the dual one' '
 	grep -q "^pkg/decoders/x.lua: shipped by pkg/Beefile under .GPL-2.0 OR BSD-2-Clause. but licensed .BSD-2-Clause." "$W/err" &&
 	! grep -q "^pkg/gen.py" "$W/err" &&
+	grep -q "^gpl/o.bpf.c: shipped by gpl/Beefile under .GPL-2.0. but licensed .BSD-2-Clause." "$W/err" &&
 	grep -q "^nolic/Beefile: no license field" "$W/err"
 '
 
