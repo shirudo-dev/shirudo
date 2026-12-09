@@ -198,6 +198,27 @@ fn held_docs(upatches: &[(String, Entry)]) -> Vec<HeldDoc<'_>> {
         .collect()
 }
 
+/// The reply to a change of a upatch in a tree, from the publication
+/// that holds it.
+fn change_doc<'a>(
+    tree_id: &'a str,
+    upatch: &'a str,
+    version: &'a str,
+    op: &'static str,
+    published: &'a Published,
+) -> ChangeDoc<'a> {
+    ChangeDoc {
+        schema: CHANGE_SCHEMA,
+        tree_id,
+        upatch,
+        version,
+        op,
+        seq: published.head_seq,
+        generation: published.generation,
+        manifest_digest: &published.manifest_digest,
+    }
+}
+
 /// A tree as a reply to a call about it names it: where it is, and what
 /// the service published of it when it did.
 fn publication(tree: &Tree, state: &TreeState) -> Reply {
@@ -619,7 +640,7 @@ impl Service {
         head: &Published,
     ) -> Result<Option<Published>, Failure> {
         let (tenant, operator) = (&call.caller.tenant, &call.caller.operator);
-        match outcome {
+        let why = match outcome {
             Settled::Done(published) => {
                 merge.published = Some(published.clone());
                 self.store
@@ -635,44 +656,25 @@ impl Service {
                         "changed"
                     );
                 }
-                Ok(Some(published))
+                return Ok(Some(published));
             }
             Settled::Failed => {
                 self.store
                     .log_merge(call.caller, "tree.merge.failed", tree_id, &merge)
                     .await?;
-                warn!(
-                    tenant,
-                    operator,
-                    action = "tree.merge",
-                    subject = tree_id,
-                    "the merge published nothing"
-                );
-                Ok(None)
+                "the merge published nothing"
             }
-            Settled::Moved => {
-                let why = "the merged tree was changed outside the service";
-                warn!(
-                    tenant,
-                    operator,
-                    action = "tree.merge",
-                    subject = tree_id,
-                    "{why}"
-                );
-                Ok(None)
-            }
-            Settled::Unknown => {
-                let why = "the registry could not be asked how the merge ended";
-                warn!(
-                    tenant,
-                    operator,
-                    action = "tree.merge",
-                    subject = tree_id,
-                    "{why}"
-                );
-                Ok(None)
-            }
-        }
+            Settled::Moved => "the merged tree was changed outside the service",
+            Settled::Unknown => "the registry could not be asked how the merge ended",
+        };
+        warn!(
+            tenant,
+            operator,
+            action = "tree.merge",
+            subject = tree_id,
+            "{why}"
+        );
+        Ok(None)
     }
 
     /// Copies into the caller's tenant's merged tree of that name what
@@ -905,19 +907,8 @@ impl Service {
                     "changed"
                 );
                 self.propagate(call, change, call.name).await;
-                Ok(Reply::document(
-                    200,
-                    &ChangeDoc {
-                        schema: CHANGE_SCHEMA,
-                        tree_id: call.name,
-                        upatch,
-                        version: &entry.version,
-                        op,
-                        seq: published.head_seq,
-                        generation: published.generation,
-                        manifest_digest: &published.manifest_digest,
-                    },
-                ))
+                let doc = change_doc(call.name, upatch, &entry.version, op, &published);
+                Ok(Reply::document(200, &doc))
             }
             Settled::Failed => {
                 let failed = format!("{action}.failed");
@@ -1052,19 +1043,8 @@ impl Service {
                 return Ok(self.conflict(call, "in the tree at another version"));
             };
             // The operation that added it, which this call repeats.
-            return Ok(Reply::document(
-                200,
-                &ChangeDoc {
-                    schema: CHANGE_SCHEMA,
-                    tree_id: call.name,
-                    upatch: call.upatch,
-                    version: &held.version,
-                    op: "add",
-                    seq: published.head_seq,
-                    generation: published.generation,
-                    manifest_digest: &published.manifest_digest,
-                },
-            ));
+            let doc = change_doc(call.name, call.upatch, &held.version, "add", published);
+            return Ok(Reply::document(200, &doc));
         }
         if state.upatches.len() >= TREE_UPATCHES_MAX {
             return Ok(self.conflict(call, "the tree holds as many upatches as it may"));
