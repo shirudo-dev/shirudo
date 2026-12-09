@@ -651,7 +651,7 @@ away, and ``aws-account list`` prints the tenant's.
   ``ec2:CreateTags`` to match.
 - A ``put`` again replaces the registration. The enrollment service
   takes up to 5 minutes to follow a change for an instance it already
-  decided about.
+  allowed, and 5 seconds for one it refused.
 - An instance that does not enroll is refused or told to try again,
   and the reason is in the enrollment service's log, which whoever
   runs the backend reads (:doc:`enroll-server`, "Read its log"): a

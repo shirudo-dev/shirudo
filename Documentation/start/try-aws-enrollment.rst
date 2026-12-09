@@ -163,7 +163,8 @@ The target's message names the kind of failure
      - Where to look
    * - ``enroll_refused`` with ``policy`` right after launch
      - The instance was not ``running`` or not tagged yet. The service
-       keeps a refusal for 5 minutes; the unit tries again each minute.
+       keeps a refusal for 5 seconds, and the unit tries again 10
+       seconds after it failed.
    * - ``enroll_refused``, ``no DMI board asset tag``
      - The instance type is not built on the Nitro system.
    * - ``enroll_refused``, ``the TPM refused the challenge``

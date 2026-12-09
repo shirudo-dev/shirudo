@@ -46,8 +46,13 @@ use crate::shirudo::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, repo
 use crate::token::{Session, TokenError, TokenKey};
 use crate::{hex, tpm};
 
-/// How long a decision about an instance is reused, refusals too.
+/// How long an instance stays allowed without EC2 asked again.
 const INSTANCE_TTL: Duration = Duration::from_secs(300);
+/// How long a refusal is reused. Shorter than the pause before a node
+/// tries again, so that an instance refused while it started, or before
+/// it had its tag, is looked for again then: the refusal only spares
+/// EC2 a burst of requests that name the same instance.
+pub const REFUSAL_TTL: Duration = Duration::from_secs(5);
 /// Instances remembered at once. Anyone can name an instance.
 const INSTANCES_MAX: usize = 65536;
 /// Endorsement keys remembered. Only authorized instances get here.
@@ -195,6 +200,7 @@ pub struct Service {
     bindings: Bindings,
     clock: Clock,
     instances: Cache<AwsVerdict>,
+    refusals: Cache<&'static str>,
     eks: Cache<tpm::Ek>,
 }
 
@@ -216,6 +222,7 @@ impl Service {
             bindings: Bindings::new(clickhouse),
             clock,
             instances: Cache::new(Some(INSTANCE_TTL), INSTANCES_MAX),
+            refusals: Cache::new(Some(REFUSAL_TTL), INSTANCES_MAX),
             eks: Cache::new(None, EKS_MAX),
         }
     }
@@ -389,7 +396,11 @@ impl Service {
             return Err(self.refuse_policy(ak_name, instance_id, "no tenant has the token"));
         };
         let key = instance_key(&tenant, instance_id);
-        let verdict = match self.instances.get(&key, now) {
+        let remembered = self
+            .instances
+            .get(&key, now)
+            .or_else(|| self.refusals.get(&key, now).map(AwsVerdict::Refused));
+        let verdict = match remembered {
             Some(verdict) => verdict,
             None => {
                 let places = self
@@ -408,7 +419,10 @@ impl Service {
                 let Some(verdict) = self.find_instance(ec2, &places, instance_id).await else {
                     return Err(Reply::unavailable());
                 };
-                self.instances.insert(&key, verdict.clone(), now);
+                match &verdict {
+                    AwsVerdict::Allowed { .. } => self.instances.insert(&key, verdict.clone(), now),
+                    AwsVerdict::Refused(why) => self.refusals.insert(&key, why, now),
+                }
                 verdict
             }
         };
