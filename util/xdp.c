@@ -235,6 +235,17 @@ __u32 xdp_device_class(const struct xdp_device *dev)
 	return UPATCH_XDP_UNKNOWN;
 }
 
+const struct xdp_device *xdp_device_find(const struct xdp_device *devs,
+					 size_t count, __u32 ifindex)
+{
+	size_t i;
+
+	for (i = 0; i < count; i++)
+		if (devs[i].ifindex == ifindex)
+			return &devs[i];
+	return NULL;
+}
+
 __u32 xdp_device_attached(const struct xdp_device *dev)
 {
 	return dev->xdp_drv_id ? dev->xdp_drv_id : dev->xdp_other_id;

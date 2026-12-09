@@ -63,15 +63,26 @@ int upatch_archive_specs(const char *name,
 			 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			 struct upatch *u, struct prog_spec **specs);
 
+struct attach_plan;
+
 /*
- * Calls cb for each device an XDP program of name selects and that does not
- * run it, with what the device runs instead as devices were read, 0 for
- * nothing. A non-zero return of cb ends the walk with that value, and a
- * program pin that cannot be opened ends it with its -errno.
+ * The links the signed classes want: one for each XDP program of specs and
+ * device it selects, by program, the devices in the order they were read.
+ * attach_plan_free() releases them.
+ */
+int upatch_xdp_wanted(const struct prog_spec *specs, __u32 nr_progs,
+		      const struct xdp_device *devices, size_t count,
+		      struct attach_plan *wanted);
+
+/*
+ * Calls cb for each link of wanted whose device does not run the program
+ * of name the link names, with what the device runs instead as devices were
+ * read, 0 for nothing. A non-zero return of cb ends the walk with that
+ * value, and a program pin that cannot be opened ends it with its -errno.
  */
 int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
-			      __u32 nr_progs, const struct xdp_device *devices,
-			      size_t count,
+			      __u32 nr_progs, const struct attach_plan *wanted,
+			      const struct xdp_device *devices, size_t count,
 			      int (*cb)(int prog_fd, const struct prog_spec *spec,
 					const struct xdp_device *dev,
 					__u32 attached, void *ctx),
