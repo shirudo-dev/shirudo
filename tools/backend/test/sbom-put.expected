@@ -66,12 +66,12 @@ sbom-put: the tenant is not a lowercase letter or digit and up to 62 of a-z, 0-9
 tenant not a name: status 4
 sbom-put: the tenant initech has no token in shirudo.tenant_tokens; load it with tenants-put
 unknown tenant: status 5
-./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
-./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
 ./-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
 ./-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
 ./-/fleet-os/2026.11.6/-/image.json
 ./-/fleet-os/2026.11.6/-/sbom.cdx.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
 ./globex/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
 ./globex/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
 	fleet-os	2026.11.1	a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c	cyclonedx-json	fd2407ebf451915ddb23cd4cabd3cee23db62e7f1d7a81c8c3cfb3b1c48596e4	ok	2026-11-02 08:00:00	2026-11-11T06:00:00Z

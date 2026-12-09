@@ -38,7 +38,7 @@ run()
 
 files()
 {
-	(cd "$1" && find . -type f | sort)
+	(cd "$1" && find . -type f | LC_ALL=C sort)
 }
 
 # shellcheck disable=SC2086 # a command with its options, to be split

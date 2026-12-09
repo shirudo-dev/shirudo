@@ -42,7 +42,7 @@ run()
 run 'put and scan' "$job" --store "file://$work/store" --image-id fleet-os \
 	--image-version 2026.11.1 --image-root "$root" \
 	--built-at 2026-11-02T08:00:00Z --scan "$sbom"
-(cd "$work/store" && find . -type f | sort)
+(cd "$work/store" && find . -type f | LC_ALL=C sort)
 cat "$work/store/-/fleet-os/2026.11.1/$root/image.json"
 cmp "$sbom" "$work/store/-/fleet-os/2026.11.1/$root/sbom.cdx.json" && echo 'the SBOM is the bytes given'
 
@@ -71,7 +71,7 @@ export STUB_S3_ROOT="$work/s3"
 S3_CLIENT=$test/stub-aws.sh run 's3 put' "$job" --store s3://fleet-images/sboms \
 	--image-id fleet-os --image-version 2026.11.1 --image-root "$root" \
 	--built-at 2026-11-02T08:00:00Z "$sbom"
-(cd "$work/s3" && find . -type f | sort)
+(cd "$work/s3" && find . -type f | LC_ALL=C sort)
 S3_CLIENT=$test/stub-aws.sh run 's3 same again' "$job" --store s3://fleet-images/sboms \
 	--image-id fleet-os --image-version 2026.11.1 --image-root "$root" "$sbom"
 S3_CLIENT=$test/stub-aws.sh run 's3 another sbom' "$job" --store s3://fleet-images/sboms \
@@ -98,4 +98,4 @@ run 'no image id' put --image-version 1 "$sbom"
 run 'two sboms' put --image-id fleet-os --image-version 1 "$sbom" "$sbom"
 run 'tenant not a name' put --tenant Acme --image-id fleet-os --image-version 1 "$sbom"
 run 'unknown tenant' put --tenant initech --image-id fleet-os --image-version 1 "$sbom"
-(cd "$work/store" && find . -type f | sort)
+(cd "$work/store" && find . -type f | LC_ALL=C sort)
