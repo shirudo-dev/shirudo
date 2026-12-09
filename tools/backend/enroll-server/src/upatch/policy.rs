@@ -15,10 +15,10 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 
 use super::names;
 use super::proto::LIST_MAX;
+use crate::strict::{self, Strict};
 use crate::tree::names::{NAME_MAX, is_endpoint, is_name};
 use crate::tree::policy::Tokens;
 use crate::tree::proto::LIST_MAX as PUBLICATIONS_MAX;
-use crate::tree::strict::{self, Strict};
 
 /// A policy file with a hundred tenants is under 16 KiB.
 pub const POLICY_MAX: usize = 64 * 1024;

@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::tree::strict;
+use crate::strict;
 use zeroize::Zeroizing;
 
 use crate::policy::{is_instance_id, is_tenant_token};

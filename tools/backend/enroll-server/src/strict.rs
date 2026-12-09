@@ -4,7 +4,7 @@
 //! JSON objects read as objects only. A struct that derives
 //! Deserialize also reads an array of its fields in their order, so
 //! `["shirudo.tree.query/1", "000b..."]` would pass for a query. No
-//! message or file of the tree service is written that way, and a
+//! message or file of the services is written that way, and a
 //! parser that refuses what it does not know refuses that too.
 
 use std::fmt;

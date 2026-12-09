@@ -26,6 +26,7 @@ pub mod proto;
 pub mod sbom;
 pub mod server;
 pub mod shirudo;
+pub mod strict;
 pub mod token;
 pub mod tpm;
 pub mod tree;

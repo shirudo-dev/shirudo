@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::keyset::KeySource;
 use super::names::is_text;
 use super::proto::LIST_MAX;
-use super::strict;
+use crate::strict;
 
 /// A policy file is a few hundred bytes.
 pub const POLICY_MAX: usize = 64 * 1024;

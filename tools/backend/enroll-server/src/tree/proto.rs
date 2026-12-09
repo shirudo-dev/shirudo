@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::{names, strict};
+use super::names;
 use crate::policy::{
     is_account, is_image_id, is_node_id, is_region, is_tag, is_tenant_token, token_sha256,
     unique_map,
 };
-use crate::{hex, tpm};
+use crate::{hex, strict, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
 pub const ASSIGNMENT_SCHEMA: &str = "shirudo.tree.assignment/1";

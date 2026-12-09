@@ -9,8 +9,8 @@
 use serde::Deserialize;
 
 use super::proto::{LIST_FINDINGS_MAX, LIST_IMAGES_MAX, SBOM_BYTES_MAX};
+use crate::strict;
 use crate::tree::policy::Tokens;
-use crate::tree::strict;
 
 /// A policy file is a few hundred bytes.
 pub const POLICY_MAX: usize = 64 * 1024;
