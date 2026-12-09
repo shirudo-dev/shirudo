@@ -1152,8 +1152,8 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 49 of the modules in
-:src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
+The unit suites in :src:`testing/unit/` cover 50 of the modules in
+:src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
@@ -1410,7 +1410,8 @@ Coverage by area
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
-     - ``t3015``. Fuzz: ``upatch``, ``upatch-info``. Unit: ``upatch``
+     - ``t3015``. Fuzz: ``upatch``, ``upatch-info``. Unit: ``attach``,
+       ``netlink``, ``upatch``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,

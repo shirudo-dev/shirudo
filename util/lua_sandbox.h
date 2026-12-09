@@ -65,6 +65,8 @@ int lua_sandbox_load(struct lua_sandbox *sb, const char *source, size_t len,
 void lua_sandbox_report(lua_State *L, const char *what);
 
 void lua_push_slot(lua_State *L, const __u8 *data, size_t len);
+/* One more method on every slot of the state. */
+void lua_slot_method(lua_State *L, const char *name, lua_CFunction method);
 
 /* Raise a Lua error unless argument 1 is a slot, or arg fits an int. */
 struct lua_slot *lua_check_slot(lua_State *L);

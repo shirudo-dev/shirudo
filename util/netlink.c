@@ -161,3 +161,27 @@ out:
 	close(fd);
 	return ret;
 }
+
+const __u8 *netlink_attr_first(const __u8 *attrs, size_t len, __u16 type,
+			       size_t *payload_len)
+{
+	size_t off = 0;
+
+	while (len - off >= NLA_HDRLEN) {
+		struct nlattr attr;
+		size_t step;
+
+		memcpy(&attr, attrs + off, sizeof(attr));
+		if (attr.nla_len < NLA_HDRLEN || attr.nla_len > len - off)
+			return NULL;
+		if ((attr.nla_type & NLA_TYPE_MASK) == type) {
+			*payload_len = attr.nla_len - NLA_HDRLEN;
+			return attrs + off + NLA_HDRLEN;
+		}
+		step = NLA_ALIGN(attr.nla_len);
+		if (step > len - off)
+			return NULL;
+		off += step;
+	}
+	return NULL;
+}

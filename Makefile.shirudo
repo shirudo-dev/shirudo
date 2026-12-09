@@ -245,6 +245,7 @@ UTIL_SRCS := \
     util/upatch.c \
     util/xdp.c \
     util/netlink.c \
+    util/attach.c \
     util/measured.c \
     util/java_agent.c \
     util/keyring.c \
@@ -1203,6 +1204,9 @@ build/unit/xdp: testing/unit/xdp_test.h
 build/unit/netlink: LDFLAGS += -Wl,--wrap=socket,--wrap=sendto \
 			      -Wl,--wrap=recv,--wrap=recvmsg
 build/unit/netlink: testing/unit/netlink_test.h
+build/unit/attach: LDFLAGS += -Wl,--wrap=socket,--wrap=sendto \
+			     -Wl,--wrap=recv,--wrap=recvmsg
+build/unit/attach: testing/unit/netlink_test.h
 build/unit/image_cache: testing/unit/image_cache_test.h
 build/unit/image_cache: LDFLAGS += -Wl,--wrap=fsetxattr -Wl,--wrap=seal_label \
 				  -Wl,--wrap=dm_verity_create,--wrap=dm_verity_verify \

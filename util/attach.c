@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: BSD-2-Clause
+/*
+ * Copyright (c) 2026 Authors of shirudo
+ *
+ * Runs a upatch's attach script in a sandboxed state. The script reads
+ * device facts through netlink dumps and returns a plan, which is checked
+ * here and carried out by the caller: a script attaches nothing itself.
+ */
+
+#ifdef HAVE_LUAJIT
+
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <lua.h>
+#include <lauxlib.h>
+
+#include <shirudo/misc.h>
+#include <shirudo/string.h>
+
+#include "attach.h"
+#include "lua_sandbox.h"
+#include "malloc.h"
+#include "netlink.h"
+
+#define ATTACH_INPUT_SCHEMA		1
+#define ATTACH_RUN_SECONDS		30u
+#define ATTACH_DUMPS_MAX		16u
+#define ATTACH_ANSWER_BYTES_MAX		(16u << 20)
+#define ATTACH_DUMP_ATTEMPTS		5u
+#define ATTACH_INSNS_PER_ANSWER		1000u
+#define ANSWERS_ROOM_MIN		65536u
+
+struct attach_run {
+	const struct attach_script	*script;
+	enum attach_reason		reason;
+	struct lua_sandbox		*sb;
+	struct attach_plan		*plan;
+	__u32				dumps;
+	/* Bytes of answers the run may still take, netlink headers included. */
+	size_t				answer_room;
+};
+
+/* The answers of one dump, each behind its length, a __u32. */
+struct answers {
+	struct attach_run	*run;
+	__u8			*bytes;
+	size_t			len;
+	size_t			cap;
+	__u32			count;
+	size_t			taken;
+};
+
+static bool whole_number(lua_Number n, __u32 max, __u32 *out)
+{
+	if (!(n >= 0 && n <= (lua_Number)max) || n != (lua_Number)(__u32)n)
+		return false;
+	*out = (__u32)n;
+	return true;
+}
+
+static __u32 check_whole_number(lua_State *L, int arg, __u32 max)
+{
+	__u32 value = 0;
+
+	if (!whole_number(luaL_checknumber(L, arg), max, &value))
+		luaL_argerror(L, arg, "not a whole number in range");
+	return value;
+}
+
+static int answers_room(struct answers *answers, size_t need)
+{
+	size_t cap = max(need, max(answers->cap * 2, (size_t)ANSWERS_ROOM_MIN));
+	__u8 *grown;
+
+	if (need <= answers->cap)
+		return 0;
+	grown = xreallocarray(answers->bytes, answers->cap, cap, 1);
+	if (!grown)
+		return -ENOMEM;
+	answers->bytes = grown;
+	answers->cap = cap;
+	return 0;
+}
+
+/*
+ * No Lua here: an error it raised would leave netlink_exchange() without
+ * closing its socket.
+ */
+static int keep_answer(const void *data, size_t len, void *ctx)
+{
+	struct answers *answers = ctx;
+	struct attach_run *run = answers->run;
+	size_t room = run->answer_room - answers->taken;
+	__u32 size = (__u32)len;
+	int ret;
+
+	if (!lua_sandbox_time_left(run->sb))
+		return -ETIMEDOUT;
+	if (len > room || room - len < NLMSG_HDRLEN)
+		return -EMSGSIZE;
+	ret = answers_room(answers, answers->len + sizeof(size) + len);
+	if (ret)
+		return ret;
+	memcpy(answers->bytes + answers->len, &size, sizeof(size));
+	memcpy(answers->bytes + answers->len + sizeof(size), data, len);
+	answers->len += sizeof(size) + len;
+	answers->taken += NLMSG_HDRLEN + len;
+	answers->count++;
+	return 0;
+}
+
+/* A dump the kernel asks to start over gives its answers back to the run. */
+static int dump_answers(struct nl_request *req, int protocol,
+			struct answers *answers)
+{
+	int ret = -EAGAIN;
+	__u32 attempt;
+
+	for (attempt = 0; ret == -EAGAIN && attempt < ATTACH_DUMP_ATTEMPTS;
+	     attempt++) {
+		answers->len = 0;
+		answers->count = 0;
+		answers->taken = 0;
+		ret = netlink_exchange(protocol, req, keep_answer, answers);
+	}
+	return ret;
+}
+
+/* Called protected with the result table and the answers. */
+static int push_answers(lua_State *L)
+{
+	const struct answers *answers = lua_touserdata(L, 2);
+	size_t off = 0;
+	__u32 size, i;
+
+	for (i = 1; i <= answers->count; i++) {
+		memcpy(&size, answers->bytes + off, sizeof(size));
+		lua_push_slot(L, answers->bytes + off + sizeof(size), size);
+		lua_rawseti(L, 1, (int)i);
+		off += sizeof(size) + size;
+	}
+	return 0;
+}
+
+static void check_dump_request(lua_State *L, struct attach_run *run,
+			       __u32 protocol, __u32 type, size_t len)
+{
+	if (protocol != NETLINK_ROUTE && protocol != NETLINK_GENERIC)
+		luaL_error(L, "nl_dump: protocol %d is not offered", (int)protocol);
+	if (type < NLMSG_MIN_TYPE)
+		luaL_error(L, "nl_dump: type %d is a control message", (int)type);
+	/* The kernel starts an rtnetlink dump for a GET kind alone. */
+	if (protocol == NETLINK_ROUTE && (type & 3) != 2)
+		luaL_error(L, "nl_dump: rtnetlink type %d is not a read", (int)type);
+	if (len > sizeof_field(struct nl_request, data))
+		luaL_error(L, "nl_dump: request longer than %d bytes",
+			   (int)sizeof_field(struct nl_request, data));
+	if (run->dumps == ATTACH_DUMPS_MAX)
+		luaL_error(L, "nl_dump: more than %d dumps in one run",
+			   (int)ATTACH_DUMPS_MAX);
+}
+
+/*
+ * shirudo.nl_dump(protocol, type, request): the answers of one dump, each
+ * a slot over the bytes behind its netlink header. The flags are those of
+ * a dump whatever the script wants, so no request changes anything.
+ */
+static int host_nl_dump(lua_State *L)
+{
+	struct attach_run *run = lua_touserdata(L, lua_upvalueindex(1));
+	__u32 protocol = check_whole_number(L, 1, INT_MAX);
+	__u32 type = check_whole_number(L, 2, USHRT_MAX);
+	struct answers answers = { .run = run };
+	struct nl_request req = {};
+	const char *request;
+	size_t len;
+	int ret;
+
+	request = luaL_checklstring(L, 3, &len);
+	check_dump_request(L, run, protocol, type, len);
+	run->dumps++;
+	req.hdr.nlmsg_len = (__u32)NLMSG_LENGTH(len);
+	req.hdr.nlmsg_type = (__u16)type;
+	req.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+	memcpy(req.data, request, len);
+	lua_newtable(L);
+	lua_pushcfunction(L, push_answers);
+	lua_pushvalue(L, -2);
+
+	ret = dump_answers(&req, (int)protocol, &answers);
+	if (ret) {
+		xfree(answers.bytes, answers.cap);
+		return luaL_error(L, "nl_dump: %s", strerror(-ret));
+	}
+	lua_pushlightuserdata(L, &answers);
+	ret = lua_pcall(L, 2, 0, 0);
+	xfree(answers.bytes, answers.cap);
+	if (ret)
+		return lua_error(L);
+	run->answer_room -= answers.taken;
+	lua_sandbox_grant(run->sb, (__u64)answers.count * ATTACH_INSNS_PER_ANSWER);
+	return 1;
+}
+
+static int host_u16le(lua_State *L)
+{
+	__u32 value = check_whole_number(L, 1, USHRT_MAX);
+	char bytes[2] = { (char)value, (char)(value >> 8) };
+
+	lua_pushlstring(L, bytes, sizeof(bytes));
+	return 1;
+}
+
+static int host_u32le(lua_State *L)
+{
+	__u32 value = check_whole_number(L, 1, UINT_MAX);
+	char bytes[4] = {
+		(char)value, (char)(value >> 8), (char)(value >> 16),
+		(char)(value >> 24),
+	};
+
+	lua_pushlstring(L, bytes, sizeof(bytes));
+	return 1;
+}
+
+/* slot:attr(type [, offset]): the first attribute's payload, or nil. */
+static int slot_attr(lua_State *L)
+{
+	struct lua_slot *slot = lua_check_slot(L);
+	__u32 type = check_whole_number(L, 2, (__u16)NLA_TYPE_MASK);
+	const __u8 *payload;
+	size_t len = 0;
+	__u32 off = 0;
+
+	if (!lua_isnoneornil(L, 3))
+		off = check_whole_number(L, 3, UINT_MAX);
+	if (off > slot->len)
+		return 0;
+	payload = netlink_attr_first(slot->data + off, slot->len - off,
+				     (__u16)type, &len);
+	if (!payload)
+		return 0;
+	lua_push_slot(L, payload, len);
+	return 1;
+}
+
+static int slot_len(lua_State *L)
+{
+	lua_pushinteger(L, lua_check_slot(L)->len);
+	return 1;
+}
+
+/* Called protected with the run. */
+static int install_host_api(lua_State *L)
+{
+	lua_newtable(L);
+	lua_pushvalue(L, 1);
+	lua_pushcclosure(L, host_nl_dump, 1);
+	lua_setfield(L, -2, "nl_dump");
+	lua_pushcfunction(L, host_u16le);
+	lua_setfield(L, -2, "u16le");
+	lua_pushcfunction(L, host_u32le);
+	lua_setfield(L, -2, "u32le");
+	lua_setglobal(L, "shirudo");
+	lua_slot_method(L, "attr", slot_attr);
+	lua_slot_method(L, "len", slot_len);
+	return 0;
+}
+
+static void push_input(lua_State *L, const struct attach_run *run)
+{
+	static const char *const reasons[] = {
+		[ATTACH_REASON_LOAD] = "load",
+		[ATTACH_REASON_BOOT] = "boot",
+		[ATTACH_REASON_EVENT] = "event",
+	};
+	const struct attach_script *script = run->script;
+	__u32 i;
+
+	lua_createtable(L, 0, 3);
+	lua_pushinteger(L, ATTACH_INPUT_SCHEMA);
+	lua_setfield(L, -2, "schema");
+	lua_pushstring(L, reasons[run->reason]);
+	lua_setfield(L, -2, "reason");
+	lua_createtable(L, (int)script->nr_programs, 0);
+	for (i = 0; i < script->nr_programs; i++) {
+		lua_createtable(L, 0, 2);
+		lua_pushstring(L, script->programs[i].name);
+		lua_setfield(L, -2, "name");
+		lua_pushstring(L, script->programs[i].section);
+		lua_setfield(L, -2, "section");
+		lua_rawseti(L, -2, (int)i + 1);
+	}
+	lua_setfield(L, -2, "programs");
+}
+
+/*
+ * A plan is read with raw accesses alone: a metamethod would be script
+ * code that runs while the plan is checked.
+ */
+static void raw_field(lua_State *L, int table, const char *name)
+{
+	lua_pushstring(L, name);
+	lua_rawget(L, table);
+}
+
+/* Raises for a field of the table at the index that is none of the names. */
+static void known_fields_only(lua_State *L, int table, const char *what,
+			      const char *const *names, size_t nr_names)
+{
+	size_t i;
+
+	lua_pushnil(L);
+	while (lua_next(L, table)) {
+		const char *name = NULL;
+
+		if (lua_type(L, -2) == LUA_TSTRING)
+			name = lua_tostring(L, -2);
+		for (i = 0; name && i < nr_names; i++) {
+			if (!strcmp(name, names[i]))
+				break;
+		}
+		if (!name)
+			luaL_error(L, "%s has a field without a name", what);
+		if (i == nr_names)
+			luaL_error(L, "%s has the field %s, which shirudo does not know",
+				   what, name);
+		lua_pop(L, 1);
+	}
+}
+
+/* The entries of a table, which are those of a list when the count is its length. */
+static size_t table_entries(lua_State *L, int table)
+{
+	size_t n = 0;
+
+	lua_pushnil(L);
+	while (lua_next(L, table)) {
+		n++;
+		lua_pop(L, 1);
+	}
+	return n;
+}
+
+static __u32 link_program(lua_State *L, int entry, int nr,
+			  const struct attach_script *script)
+{
+	__u32 i, found = 0, program = 0;
+	const char *name;
+	size_t len;
+
+	raw_field(L, entry, "program");
+	if (lua_type(L, -1) != LUA_TSTRING)
+		luaL_error(L, "link %d names no program", nr);
+	name = lua_tolstring(L, -1, &len);
+	for (i = 0; i < script->nr_programs; i++) {
+		if (span_equals_str(name, len, script->programs[i].name)) {
+			program = i;
+			found++;
+		}
+	}
+	if (!found)
+		luaL_error(L, "link %d names %s, which is no program of the upatch",
+			   nr, name);
+	if (found > 1)
+		luaL_error(L, "link %d names %s, which is more than one program of the upatch",
+			   nr, name);
+	if (!script->programs[program].device)
+		luaL_error(L, "link %d puts %s on a device, which a %s program does not attach to",
+			   nr, name, script->programs[program].section);
+	lua_pop(L, 1);
+	return program;
+}
+
+static __u32 link_ifindex(lua_State *L, int entry, int nr)
+{
+	__u32 ifindex = 0;
+
+	raw_field(L, entry, "ifindex");
+	if (lua_type(L, -1) != LUA_TNUMBER ||
+	    !whole_number(lua_tonumber(L, -1), INT_MAX, &ifindex) || !ifindex)
+		luaL_error(L, "link %d names no device by its ifindex", nr);
+	lua_pop(L, 1);
+	return ifindex;
+}
+
+/* A link that says nothing fails the pass when the kernel refuses it. */
+static bool link_skips_refusal(lua_State *L, int entry, int nr)
+{
+	const char *choice = "";
+	bool skip = false;
+	size_t len = 0;
+
+	raw_field(L, entry, "on_refusal");
+	if (lua_type(L, -1) == LUA_TSTRING)
+		choice = lua_tolstring(L, -1, &len);
+	if (!lua_isnil(L, -1)) {
+		skip = span_equals(choice, len, "skip");
+		if (!skip && !span_equals(choice, len, "fail"))
+			luaL_error(L, "link %d has an on_refusal that is neither fail nor skip",
+				   nr);
+	}
+	lua_pop(L, 1);
+	return skip;
+}
+
+static void read_link(lua_State *L, int nr, const struct attach_script *script,
+		      struct attach_link *out)
+{
+	static const char *const fields[] = { "program", "ifindex", "on_refusal" };
+	int entry = lua_gettop(L);
+
+	if (!lua_istable(L, entry))
+		luaL_error(L, "link %d is no table", nr);
+	known_fields_only(L, entry, "a link", fields, ARRAY_SIZE(fields));
+	out->program = link_program(L, entry, nr, script);
+	out->ifindex = link_ifindex(L, entry, nr);
+	out->skip_refused = link_skips_refusal(L, entry, nr);
+}
+
+static int link_compare(const void *a, const void *b)
+{
+	const struct attach_link *x = a, *y = b;
+
+	if (x->program != y->program)
+		return x->program < y->program ? -1 : 1;
+	if (x->ifindex != y->ifindex)
+		return x->ifindex < y->ifindex ? -1 : 1;
+	return 0;
+}
+
+static void sort_links(lua_State *L, const struct attach_script *script,
+		       struct attach_plan *plan)
+{
+	__u32 i;
+
+	qsort(plan->links, plan->nr_links, sizeof(*plan->links), link_compare);
+	for (i = 1; i < plan->nr_links; i++) {
+		const struct attach_link *entry = &plan->links[i];
+
+		if (!link_compare(entry - 1, entry))
+			luaL_error(L, "the plan puts %s on device %d twice",
+				   script->programs[entry->program].name,
+				   (int)entry->ifindex);
+	}
+}
+
+/*
+ * Reads the plan on top of the stack. What it allocates is the plan's,
+ * which the caller frees whether or not an error is raised here.
+ */
+static void read_plan(lua_State *L, const struct attach_script *script,
+		      struct attach_plan *plan)
+{
+	static const char *const fields[] = { "links" };
+	int returned = lua_gettop(L), links = returned + 1;
+	size_t i, n;
+
+	if (!lua_istable(L, returned))
+		luaL_error(L, "%s returned no plan", script->entrypoint);
+	known_fields_only(L, returned, "the plan", fields, ARRAY_SIZE(fields));
+	raw_field(L, returned, "links");
+	if (!lua_istable(L, links))
+		luaL_error(L, "the plan has no links, which a plan without any says with an empty list");
+	n = lua_objlen(L, links);
+	if (table_entries(L, links) != n)
+		luaL_error(L, "the links of the plan are no list");
+	if (n > ATTACH_LINKS_MAX)
+		luaL_error(L, "the plan has more than %d links", (int)ATTACH_LINKS_MAX);
+	plan->links = xcalloc(n, sizeof(*plan->links));
+	if (!plan->links)
+		luaL_error(L, "out of memory for the plan");
+	for (i = 0; i < n; i++) {
+		lua_rawgeti(L, links, (int)i + 1);
+		read_link(L, (int)i + 1, script, &plan->links[i]);
+		plan->nr_links++;
+		lua_pop(L, 1);
+	}
+	sort_links(L, script, plan);
+}
+
+/* Called protected with the run. */
+static int call_entrypoint(lua_State *L)
+{
+	struct attach_run *run = lua_touserdata(L, 1);
+
+	lua_getglobal(L, run->script->entrypoint);
+	if (!lua_isfunction(L, -1))
+		return luaL_error(L, "no function %s", run->script->entrypoint);
+	push_input(L, run);
+	lua_call(L, 1, 1);
+	read_plan(L, run->script, run->plan);
+	return 0;
+}
+
+static int load_sources(struct lua_sandbox *sb,
+			const struct attach_script *script)
+{
+	__u32 i;
+	int ret;
+
+	for (i = 0; i < script->nr_sources; i++) {
+		const struct attach_source *source = &script->sources[i];
+
+		ret = lua_sandbox_load(sb, source->text, source->len,
+				       source->name);
+		if (ret)
+			return ret;
+		lua_pop(sb->L, 1);
+	}
+	return 0;
+}
+
+void attach_plan_free(struct attach_plan *plan)
+{
+	xfree(plan->links, (size_t)plan->nr_links * sizeof(*plan->links));
+	*plan = (struct attach_plan){};
+}
+
+int attach_script_plan(const struct attach_script *script,
+		       enum attach_reason reason, struct attach_plan *plan)
+{
+	struct attach_plan returned = {};
+	struct attach_run run = {
+		.script = script,
+		.reason = reason,
+		.plan = &returned,
+		.answer_room = ATTACH_ANSWER_BYTES_MAX,
+	};
+	struct lua_sandbox sb;
+	int ret;
+
+	ret = lua_sandbox_open(&sb, "attach script");
+	if (ret)
+		return ret;
+	run.sb = &sb;
+	lua_sandbox_deadline(&sb, ATTACH_RUN_SECONDS);
+	if (lua_cpcall(sb.L, install_host_api, &run))
+		ret = -EINVAL;
+	if (!ret)
+		ret = load_sources(&sb, script);
+	if (!ret && lua_cpcall(sb.L, call_entrypoint, &run))
+		ret = -EINVAL;
+	if (ret)
+		lua_sandbox_report(sb.L, "attach script");
+	lua_sandbox_close(&sb);
+	if (ret) {
+		attach_plan_free(&returned);
+		return ret;
+	}
+	*plan = returned;
+	return 0;
+}
+
+#endif /* HAVE_LUAJIT */

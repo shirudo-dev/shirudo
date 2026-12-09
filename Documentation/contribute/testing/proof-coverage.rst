@@ -1119,6 +1119,13 @@ Config activation and system inputs
        within its room; a number only of its exact size; a device with
        an index, a name, terminated strings, and the bus and device of a
        devlink port
+   * - ``netlink-attr``
+     - ``netlink_attr_first()`` of :src:`util/netlink.c`
+     - Attributes of 0 to 12, 16, 20 and 24 bytes and every type
+     - A payload inside the buffer, behind the first header of the type
+       in a run of attributes that fit one after another, with the
+       length that header gives; none, and no length written, where
+       that run has no such header
    * - ``kconfig-line``
      - ``kconfig_line()`` of :src:`util/kconfig.c`
      - Lines of 0 to 2, 10 and 21 to 23 bytes of any value, which reach
@@ -2020,7 +2027,6 @@ a proof covers.
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
-       :src:`util/netlink.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
        :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
@@ -2030,7 +2036,8 @@ a proof covers.
      - Mostly calls into the kernel, which CBMC has no body for: files,
        extended attributes, mounts, the device mapper, keyrings,
        ``bpf()``, netlink, ``/proc`` and the process's own limits
-   * - :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
+   * - :src:`util/attach.c`,
+       :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
        :src:`util/elf_target.c`, :src:`util/kernel_abi.c`,
        :src:`util/lua_sandbox.c`, :src:`util/nv_writer.c`,
        :src:`util/sign.c`, :src:`util/tls_openssl.c`,
@@ -2165,10 +2172,12 @@ config image's mapping, as CBMC 5.95 keeps the parameters of the
 of 8 GB on a whole table, and no fuzz target reaches it either; the
 refusal of
 ``measured_event()`` at the set's capacity of ``MEASURED_MAX``, 4096
-entries, whose proof runs past 40 minutes; and of :src:`util/xdp.c` the
+entries, whose proof runs past 40 minutes; of :src:`util/xdp.c` the
 requests ``attr_put()``
 builds and the device class and selection that ``xdp_device_class()``,
-``veth_peer()`` and ``xdp_device_selected()`` decide.
+``veth_peer()`` and ``xdp_device_selected()`` decide; and of
+:src:`util/netlink.c` the loop of ``netlink_exchange()`` over a reply's
+messages.
 Of :src:`util/tpm.c` the proofs cover ``tpm_pcr_read_mask()`` and what
 it calls, against a model of ``Esys_PCR_Read()``, on the masks the table
 names rather than on every mask. The rest of the file
@@ -2193,7 +2202,9 @@ host match of
 ``pin_index()`` and the pin set of :src:`util/upatch_pins.c`; the slot
 arithmetic of ``shirudo.page_slots()`` and
 ``shirudo.fixed_records()`` in :src:`util/upatch_decode.c` and the
-memory cap of a script's state in :src:`util/lua_sandbox.c`; and the
+memory cap of a script's state in :src:`util/lua_sandbox.c`; the checks
+``read_plan()`` makes of an attach script's plan and the limits of
+``shirudo.nl_dump()`` in :src:`util/attach.c`; and the
 label comparisons of
 :src:`util/seal.c`.
 

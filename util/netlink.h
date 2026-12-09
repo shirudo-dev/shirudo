@@ -33,4 +33,12 @@ typedef int (*nl_receive_fn)(const void *data, size_t len, void *ctx);
 int netlink_exchange(int protocol, struct nl_request *req,
 		     nl_receive_fn receive, void *ctx);
 
+/*
+ * The payload of the first attribute of the type among the attributes in
+ * the len bytes at attrs, with its length in payload_len. NULL when none
+ * has the type before the bytes end or an attribute does not fit them.
+ */
+const __u8 *netlink_attr_first(const __u8 *attrs, size_t len, __u16 type,
+			       size_t *payload_len);
+
 #endif /* SHIRUDO_NETLINK_H */

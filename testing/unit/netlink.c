@@ -257,6 +257,68 @@ static void a_datagram_gets_the_room_it_needs(void)
 	EXPECT_EQ(exchange(&seen), -EMSGSIZE);
 }
 
+struct attrs {
+	struct nlattr	first;
+	char		a[4];
+	struct nlattr	nest;
+	char		b[8];
+	struct nlattr	again;
+	char		c[4];
+};
+
+static void the_first_attribute_of_a_type_is_found(void)
+{
+	struct attrs attrs = {
+		.first = { NLA_HDRLEN + 4, 7 },
+		.a = "one",
+		.nest = { NLA_HDRLEN + 8, 9 | NLA_F_NESTED },
+		.b = "nested",
+		.again = { NLA_HDRLEN + 3, 7 },
+		.c = "two",
+	};
+	const __u8 *bytes = (const __u8 *)&attrs;
+	size_t len = 77;
+
+	EXPECT_TRUE(netlink_attr_first(bytes, sizeof(attrs), 7, &len) ==
+		    (const __u8 *)attrs.a);
+	EXPECT_UEQ(len, 4);
+	EXPECT_TRUE(netlink_attr_first(bytes, sizeof(attrs), 9, &len) ==
+		    (const __u8 *)attrs.b);
+	EXPECT_UEQ(len, 8);
+	EXPECT_TRUE(netlink_attr_first(bytes + 8, sizeof(attrs) - 8, 7, &len) ==
+		    (const __u8 *)attrs.c);
+	EXPECT_UEQ(len, 3);
+
+	len = 77;
+	EXPECT_TRUE(!netlink_attr_first(bytes, sizeof(attrs), 8, &len));
+	EXPECT_TRUE(!netlink_attr_first(bytes, 0, 7, &len));
+	EXPECT_TRUE(!netlink_attr_first(bytes, NLA_HDRLEN + 3, 7, &len));
+	EXPECT_TRUE(!netlink_attr_first(bytes + 8, sizeof(attrs) - 8 - 2, 7, &len));
+	EXPECT_UEQ(len, 77);
+}
+
+static void the_walk_ends_at_an_attribute_that_does_not_fit(void)
+{
+	struct attrs attrs = {
+		.first = { NLA_HDRLEN + 4, 7 },
+		.nest = { NLA_HDRLEN + 8, 9 },
+		.again = { NLA_HDRLEN + 3, 5 },
+	};
+	const __u8 *bytes = (const __u8 *)&attrs;
+	size_t len = 77;
+
+	attrs.nest.nla_len = NLA_HDRLEN - 1;
+	EXPECT_TRUE(!netlink_attr_first(bytes, sizeof(attrs), 5, &len));
+	attrs.nest.nla_len = sizeof(attrs) - 8 + 1;
+	EXPECT_TRUE(!netlink_attr_first(bytes, sizeof(attrs), 5, &len));
+	attrs.nest.nla_len = NLA_HDRLEN + 8;
+	attrs.again.nla_len = NLA_HDRLEN + 5;
+	EXPECT_TRUE(!netlink_attr_first(bytes, sizeof(attrs), 5, &len));
+	EXPECT_UEQ(len, 77);
+	EXPECT_TRUE(netlink_attr_first(bytes, sizeof(attrs), 9, &len) ==
+		    (const __u8 *)attrs.b);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_dump_hands_over_each_answer_until_done),
 	UNIT_CASE(the_request_goes_out_as_given),
@@ -271,6 +333,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_malformed_answer_is_refused),
 	UNIT_CASE(a_silent_kernel_times_out),
 	UNIT_CASE(a_datagram_gets_the_room_it_needs),
+	UNIT_CASE(the_first_attribute_of_a_type_is_found),
+	UNIT_CASE(the_walk_ends_at_an_attribute_that_does_not_fit),
 	{}
 };
 

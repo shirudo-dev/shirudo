@@ -180,6 +180,15 @@ void lua_push_slot(lua_State *L, const __u8 *data, size_t len)
 	lua_setmetatable(L, -2);
 }
 
+void lua_slot_method(lua_State *L, const char *name, lua_CFunction method)
+{
+	luaL_getmetatable(L, LUA_SLOT_MT);
+	lua_getfield(L, -1, "__index");
+	lua_pushcfunction(L, method);
+	lua_setfield(L, -2, name);
+	lua_pop(L, 2);
+}
+
 static void lua_register_slot(lua_State *L)
 {
 	luaL_newmetatable(L, LUA_SLOT_MT);
