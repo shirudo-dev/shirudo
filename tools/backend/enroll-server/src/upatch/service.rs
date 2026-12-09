@@ -125,8 +125,6 @@ pub struct Service {
 
 /// A certificate of an ML-DSA-87 key is under 8 KiB.
 const CERT_MAX: usize = 16 * 1024;
-/// What `shirudo genkey` may print.
-const GENKEY_OUTPUT_MAX: u64 = 4096;
 
 fn busy() -> Reply {
     Reply::plain(429, "a publish is running")
@@ -275,7 +273,7 @@ impl Service {
 
     /// How many commands the service started.
     pub fn commands(&self) -> u64 {
-        self.publisher.shirudo().runs()
+        self.publisher.runs()
     }
 
     /// Refuses a change that the state of the catalog, of a tree or of
@@ -442,7 +440,7 @@ impl Service {
     /// Takes what a change to a tree needs, or says why it cannot.
     fn change(&self, call: &Call) -> Result<Change<'_>, Reply> {
         let only = self.publishing.try_lock().map_err(|_| busy())?;
-        let slot = self.publisher.shirudo().try_slot().ok_or_else(busy)?;
+        let slot = self.publisher.try_slot().ok_or_else(busy)?;
         Ok(Change {
             _only: only,
             slot,
@@ -1099,7 +1097,7 @@ impl Service {
             warn!(tenant = name, operator, why, "cannot make the tenant's key");
             unavailable()
         };
-        let slot = self.publisher.shirudo().try_slot().ok_or_else(busy)?;
+        let slot = self.publisher.try_slot().ok_or_else(busy)?;
         let _one_at_a_time = self.making.lock().await;
         if complete() {
             return Ok(());
@@ -1112,27 +1110,13 @@ impl Service {
             .mode(0o700)
             .create(dir)
             .map_err(|e| failed(&e.to_string()))?;
-        let args = [
-            "genkey".to_string(),
-            format!("--keys-dir={}", tenant.keys_dir),
-        ];
-        let scratch = self
-            .publisher
-            .shirudo()
-            .scratch()
-            .map_err(|e| failed(&e.to_string()))?;
-        match self
-            .publisher
-            .shirudo()
-            .run(&slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
-            .await
-        {
+        match self.publisher.genkey(&slot, &tenant.keys_dir).await {
             Ok(output) if output.status == Some(0) && complete() => {
                 info!(tenant = name, operator, action = "key.make", "changed");
                 Ok(())
             }
             Ok(output) => Err(failed(&output.stderr)),
-            Err(_) => Err(failed("shirudo genkey did not run to its end")),
+            Err(why) => Err(failed(&why)),
         }
     }
 

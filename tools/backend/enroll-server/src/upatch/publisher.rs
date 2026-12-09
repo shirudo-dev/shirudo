@@ -31,6 +31,8 @@ pub const SHOW_MAX: u64 = 4 * 1024 * 1024;
 /// bpm tree merge prints a line per generation it publishes, and a run
 /// publishes more than one only past the 512 operations of a segment.
 const MERGE_LINES_MAX: u64 = 64 * LINE_MAX;
+/// What `shirudo genkey` may print.
+const GENKEY_OUTPUT_MAX: u64 = 4096;
 
 /// How a publish ended, as far as its command says.
 #[derive(Debug, PartialEq, Eq)]
@@ -229,8 +231,26 @@ impl Publisher {
         Publisher { shirudo }
     }
 
-    pub fn shirudo(&self) -> &Shirudo {
-        &self.shirudo
+    /// A slot of the runner when one is free.
+    pub fn try_slot(&self) -> Option<Slot> {
+        self.shirudo.try_slot()
+    }
+
+    /// How many commands the runner started.
+    pub fn runs(&self) -> u64 {
+        self.shirudo.runs()
+    }
+
+    /// Runs `shirudo genkey`, which writes a signing key and its
+    /// certificate into `keys_dir`, or says why it could not run it to
+    /// its end.
+    pub async fn genkey(&self, slot: &Slot, keys_dir: &str) -> Result<Output, String> {
+        let args = ["genkey".to_string(), format!("--keys-dir={keys_dir}")];
+        let scratch = self.shirudo.scratch().map_err(|e| e.to_string())?;
+        self.shirudo
+            .run(slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
+            .await
+            .map_err(|_| "shirudo genkey did not run to its end".to_string())
     }
 
     async fn run(
