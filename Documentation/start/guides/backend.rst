@@ -238,12 +238,25 @@ A claim alone enrolls nothing, and so does a token alone.
 :doc:`/operate/backend/tree-server` describes the claim, and
 :doc:`/operate/backend/enroll-server` what the service checks.
 
-An EC2 instance enrolls another way. Its NitroTPM has no endorsement
-certificate, so the enrollment service asks the EC2 API for the key,
-and takes the instance for the tenant its policy gives the instance's
-account. Whoever runs the backend writes that into the policy
-(:doc:`/operate/backend/enroll-server`); ``machine put`` does not
-apply to it.
+An EC2 instance enrolls another way, and ``machine put`` does not
+apply to it. Its NitroTPM has no endorsement certificate, so the
+enrollment service asks the EC2 API for the key. It does so in your
+own AWS account once you register the account and make a role there
+that trusts the backend:
+
+.. code-block:: console
+
+   operator$ shirudo backend aws-account put <account-id> --role shirudo-enroll \
+                 --region us-east-1 --tag shirudo=enroll
+
+The answer names what the role's trust policy must hold. An instance of
+the account that carries the tag and a tenant token of yours then
+enrolls into your tenant, named after its instance ID.
+:ref:`tree-server-aws-account` has the role and its two policies. The
+stack ``make stack`` starts assumes no roles, so this needs a backend
+on AWS whose enrollment service has ``aws_roles`` in its policy
+(:doc:`/operate/backend/enroll-server`). Whoever runs a backend can
+also give a tenant an account of the backend's own in that policy.
 
 Enroll the target
 -----------------
