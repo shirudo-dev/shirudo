@@ -423,8 +423,8 @@ pub fn parse_machine(ek_name: &str, body: &[u8]) -> Result<Machine, String> {
     if raw.schema != MACHINE_SCHEMA {
         return Err("not a shirudo.tree.machine/1".into());
     }
-    if !tpm::is_name(ek_name) {
-        return Err("the ek_name is not 000b and 64 lowercase hex digits".into());
+    if !tpm::is_ek_name(ek_name) {
+        return Err("the ek_name is not the name of an endorsement key".into());
     }
     same_name("ek_name", ek_name, raw.ek_name)?;
     if !is_node_id(&raw.node_id) {

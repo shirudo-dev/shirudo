@@ -655,7 +655,7 @@ impl Service {
             Kind::Node => tpm::is_name,
             Kind::Build => proto::is_version_id,
             Kind::Token => is_token_sha256,
-            Kind::Machine => tpm::is_name,
+            Kind::Machine => tpm::is_ek_name,
             Kind::AwsAccount => is_account,
         };
         // A list goes on after the name its query gives. Any other

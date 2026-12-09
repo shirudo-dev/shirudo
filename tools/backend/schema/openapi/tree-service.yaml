@@ -1625,9 +1625,10 @@ components:
     EkName:
       type: string
       description: >-
-        The name of the endorsement key of a machine's TPM: `000b` and 64
-        lowercase hex digits.
-      pattern: "^000b[0-9a-f]{64}$"
+        The name of the endorsement key of a machine's TPM: `000c` and 96
+        lowercase hex digits for the P-384 key, whose name is a SHA-384,
+        or `000b` and 64 for the RSA key.
+      pattern: "^(000c[0-9a-f]{96}|000b[0-9a-f]{64})$"
     NodeId:
       type: string
       description: What a tenant calls a machine, without a control character.

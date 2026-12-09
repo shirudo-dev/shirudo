@@ -164,7 +164,7 @@ test_expect_success 'build commands make the calls of their paths, a note or non
 '
 
 test_expect_success 'machine commands make the calls of /v1/machines' '
-	ek=000b$(printf "%064d" 0 | tr 0 5) &&
+	ek=000c$(printf "%096d" 0 | tr 0 5) &&
 	call machine put "$ek" --node-id "rack3 node07" >out &&
 	sent PUT "/v1/machines/$ek" "{\"schema\": \"shirudo.tree.machine/1\",
 		\"node_id\": \"rack3 node07\"}" &&

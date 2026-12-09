@@ -2288,7 +2288,8 @@ fn ek_name(seed: char) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tenant_claims_its_machines() {
     let h = TreeHarness::start().await;
-    let (a, b) = (ek_name('a'), ek_name('b'));
+    // An RSA endorsement key's name and a P-384 one's.
+    let (a, b) = (ek_name('a'), format!("000c{}", "b".repeat(96)));
     let machine = |ek: &str, node: &str| json!({"schema": "shirudo.tree.machine/1", "ek_name": ek, "node_id": node});
     let gone = (404, json!("not found\n"));
     let path = format!("/v1/machines/{a}");
@@ -2439,6 +2440,21 @@ async fn a_tenant_claims_its_machines() {
         (
             "GET",
             format!("/v1/machines/000b{}", "a".repeat(63)),
+            String::new(),
+        ),
+        (
+            "PUT",
+            format!("/v1/machines/000c{}", "a".repeat(64)),
+            machine_body("x"),
+        ),
+        (
+            "PUT",
+            format!("/v1/machines/000b{}", "a".repeat(96)),
+            machine_body("x"),
+        ),
+        (
+            "GET",
+            format!("/v1/machines/000c{}", "A".repeat(96)),
             String::new(),
         ),
         ("GET", "/v1/machines?after=x".to_string(), String::new()),

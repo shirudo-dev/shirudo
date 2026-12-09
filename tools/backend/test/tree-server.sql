@@ -30,7 +30,7 @@ SELECT tenant, source, removed, put_by, count() FROM shirudo.tenant_tokens FINAL
 GROUP BY tenant, source, removed, put_by ORDER BY tenant, source, removed, put_by;
 SELECT 'changes';
 SELECT tenant, operator, action,
-       multiIf(length(subject) = 68, right(subject, 4), length(subject) = 64, 'digest', subject), value,
+       multiIf(length(subject) IN (68, 100), right(subject, 4), length(subject) = 64, 'digest', subject), value,
        at > now() - INTERVAL 1 HOUR
 FROM shirudo.tree_changes ORDER BY at, action, subject;
 SELECT 'machines';

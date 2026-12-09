@@ -20,7 +20,7 @@ fuzz_target!(|data: &[u8]| {
         Claim::Aws { instance_id } => assert!(policy::is_instance_id(instance_id)),
         Claim::Tpm { ek, ek_certificate } => {
             assert!(ek.kind == "rsa" || ek.kind == "ecc");
-            assert!(tpm::is_name(&ek.name));
+            assert!(tpm::is_ek_name(&ek.name));
             let public = hex::decode(&ek.public).expect("hex");
             assert!(!public.is_empty() && public.len() <= tpm::PUBLIC_MAX);
             // The name check takes any public area without a panic.

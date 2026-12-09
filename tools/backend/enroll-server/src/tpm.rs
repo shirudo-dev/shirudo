@@ -7,7 +7,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 
 use crate::hex;
 
@@ -26,10 +26,28 @@ pub fn is_name(s: &str) -> bool {
     s.len() == 68 && s.starts_with("000b") && hex::is_hex(s)
 }
 
-/// The TPM name of a public area: `000b`, TPM_ALG_SHA256, then the
-/// SHA-256 of the TPMT_PUBLIC bytes.
+/// True for the name of an endorsement key: `000c` and 96 lowercase
+/// hex digits for the P-384 key, whose name is a SHA-384, or a SHA-256
+/// name for the RSA one.
+pub fn is_ek_name(s: &str) -> bool {
+    is_name(s) || (s.len() == 100 && s.starts_with("000c") && hex::is_hex(s))
+}
+
+/// The TPM name of a public area with a SHA-256 name: `000b`,
+/// TPM_ALG_SHA256, then the SHA-256 of the TPMT_PUBLIC bytes.
 pub fn name(public: &[u8]) -> String {
     format!("000b{}", hex::encode(&Sha256::digest(public)))
+}
+
+/// The TPM name of an endorsement key's public area, under the name
+/// algorithm its third and fourth bytes give: SHA-256 or SHA-384. None
+/// for another algorithm.
+pub fn ek_name(public: &[u8]) -> Option<String> {
+    match public.get(2..4)? {
+        [0x00, 0x0b] => Some(name(public)),
+        [0x00, 0x0c] => Some(format!("000c{}", hex::encode(&Sha384::digest(public)))),
+        _ => None,
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -73,7 +91,9 @@ pub fn aws_ek(key_value: &str) -> Result<Ek, EkError> {
 /// True when `claimed` is the name of the public area `public_hex`.
 pub fn name_matches(public_hex: &str, claimed: &str) -> bool {
     match hex::decode(public_hex) {
-        Some(public) => public.len() <= PUBLIC_MAX && name(&public) == claimed,
+        Some(public) => {
+            public.len() <= PUBLIC_MAX && ek_name(&public).is_some_and(|name| name == claimed)
+        }
         None => false,
     }
 }
@@ -143,15 +163,50 @@ mod tests {
     }
 
     #[test]
+    fn ek_names_are_sha256_or_sha384() {
+        let p384 = format!("000c{}", "e".repeat(96));
+        assert!(is_ek_name(&p384));
+        assert!(is_ek_name(&name(b"x")));
+        assert!(!is_name(&p384));
+        assert!(!is_ek_name(&p384.to_uppercase()));
+        assert!(!is_ek_name(&p384[..98]));
+        assert!(!is_ek_name(&format!("{p384}00")));
+        assert!(!is_ek_name(&format!("000c{}", "e".repeat(64))));
+        assert!(!is_ek_name(&format!("000b{}", "e".repeat(96))));
+        assert!(!is_ek_name(&format!("000d{}", "e".repeat(96))));
+    }
+
+    #[test]
     fn tpm_ek_name_against_its_public_area() {
-        let public = hex::encode(b"some public area");
-        let good = name(b"some public area");
-        assert!(name_matches(&public, &good));
-        assert!(!name_matches(&public, &name(b"another")));
+        // TPM_ALG_RSA with a SHA-256 name.
+        let rsa = [RSA_SHA256.as_slice(), b"some public area"].concat();
+        let good = name(&rsa);
+        assert_eq!(ek_name(&rsa), Some(good.clone()));
+        assert!(name_matches(&hex::encode(&rsa), &good));
+        assert!(!name_matches(&hex::encode(&rsa), &name(b"another")));
         assert!(!name_matches("zz", &good));
         assert!(!name_matches(
             &"00".repeat(PUBLIC_MAX + 1),
             &name(&[0; PUBLIC_MAX + 1])
         ));
+
+        // TPM_ALG_ECC with a SHA-384 name.
+        let p384 = [0x00, 0x23, 0x00, 0x0c, 1, 2, 3];
+        let named = ek_name(&p384).unwrap();
+        assert!(is_ek_name(&named) && named.starts_with("000c"));
+        assert!(name_matches(&hex::encode(&p384), &named));
+        // The SHA-256 name of a SHA-384 key is not its name.
+        assert!(!name_matches(&hex::encode(&p384), &name(&p384)));
+        assert_eq!(
+            named[4..],
+            hex::encode(&Sha384::digest(p384)),
+            "the digest is over the whole public area"
+        );
+
+        // SHA-1, SHA-512 and a public area too short to say.
+        assert_eq!(ek_name(&[0x00, 0x23, 0x00, 0x04, 1]), None);
+        assert_eq!(ek_name(&[0x00, 0x23, 0x00, 0x0d, 1]), None);
+        assert_eq!(ek_name(&[0x00, 0x23, 0x00]), None);
+        assert!(!name_matches("002300", &name(&[0x00, 0x23, 0x00])));
     }
 }

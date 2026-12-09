@@ -470,8 +470,9 @@ static const struct help machine_help = {
 	.usage	    = "shirudo backend machine <put|get|delete|list> [options]",
 	.summary    = "The machines the tenant of the token claims. A machine "
 		      "is named by the\nname of its TPM's endorsement key, "
-		      "000b and 64 hex digits. What another\ntenant claims "
-		      "is neither shown nor changed.",
+		      "000c and 96 hex digits, or 000b and 64\nfor an RSA "
+		      "key. What another tenant claims is neither shown nor "
+		      "changed.",
 	.sections   = record_sections,
 	.n_sections = ARRAY_SIZE(record_sections),
 	.footer	    = "Examples:\n"

@@ -517,6 +517,19 @@ impl Node {
         }
     }
 
+    /// A node with the P-384 endorsement key, which starts 0023 000c
+    /// and has a SHA-384 name.
+    pub fn p384(seed: u8) -> Node {
+        let mut public = vec![0x00, 0x23, 0x00, 0x0c];
+        public.extend_from_slice(&[seed; 60]);
+        Node {
+            ek_kind: "ecc-p384",
+            ek_name: tpm::ek_name(&public).unwrap(),
+            ek_public: enroll_server::hex::encode(&public),
+            ..Node::new(seed)
+        }
+    }
+
     /// The `tpmt` value EC2 returns for this node's instance.
     pub fn aws_ek(&self) -> String {
         STANDARD.encode(enroll_server::hex::decode(&self.ek_public).unwrap())
