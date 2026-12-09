@@ -235,6 +235,83 @@ drops gets no answer.
   under a labeled name, on x86-64 alone. Try the rules on a runner of
   yours before you rely on them.
 
+## Stolen HashiCorp release keys
+
+A report published on December 7, 2026 describes how two accounts
+pushed branches with workflows and test files to twelve of HashiCorp's
+repositories, and how the jobs these started took what the CI service
+had given them: release keys, the credentials of a signing service, and
+keys and tokens for registries and clouds.
+
+https://www.aikido.dev/blog/stolen-hashicorp-release-keys-users-at-risk
+
+The workflow the report quotes asks for a runner of the CI service
+(`runs-on: ubuntu-latest`), and the report says that the jobs aimed at
+self-hosted runners were cancelled. A runner of the CI service loads no
+upatch, so the sandbox would have changed nothing for the jobs that
+ran. The same jobs on a runner of yours, set up as "Set up a runner"
+says, fare as follows.
+
+These steps fail, the last two because the proxy does not forward to
+their hosts:
+
+- A step posts the job's secrets, its token and the identity tokens it
+  minted to an address on the internet, on ports 8443 and 18739. That
+  address is in no network of the sandbox, so `connect()` fails with
+  `EACCES` on every port.
+- Test files collect the environment and the credential files that a
+  workflow wrote under `_temp` when the test binary starts, and post
+  them. The test binary is in the sandbox like everything a job
+  starts, and its `connect()` fails the same way. It still reads the
+  environment and those files, which are the job's own.
+- Steps post secrets to tunnel and webhook hosts by name. A job in the
+  sandbox reaches no resolver, and no host but the proxy.
+- Steps log in to a Vault that serves the CI, with a minted token, to
+  read the secrets kept there for other repositories. The report says
+  that this Vault refused connections from runners of the CI service.
+  A runner in your network may be one it accepts, and a job in the
+  sandbox reaches it only where the rules or the proxy let it.
+
+These steps go through:
+
+- Steps print secrets to the job log in base64 or hex, which the CI
+  service does not mask, and another stores them in an artifact. The
+  log and the artifacts go to the CI service, which a job cannot do
+  without.
+- A step mints identity tokens for the audiences of three clouds and of
+  that Vault. The CI service issues them to a job whose workflow has
+  the permission, in a sandbox or not. The job cannot post them to the
+  attacker, but it can print them, and it can use them at every host
+  the proxy forwards to.
+- A hosting service built a branch that sent the environment of its
+  build to a webhook host. No runner took part in that.
+
+So the sandbox alone would not have kept these secrets on a runner.
+They were secrets of the repositories, which the CI service hands to a
+job whose workflow names them, and a workflow of the attacker named
+them all (`toJSON(secrets)`). A job prints what it holds, and in three
+of the repositories the secrets left by the job log. The sandbox closes
+the routes that end at a host of the attacker's, and it keeps a job
+from what the runner and its network hold besides.
+
+A release key stays on the runner when no job holds it, which is step 5
+of "Set up a runner": the key is a file of a `secrets` policy on the
+runner and no secret of a repository, and an agent signs with it. A
+workflow then has nothing to name. The attacker's job cannot open the
+file, under its name or through a link to it, and cannot read the
+agent's memory or environment. For as long as it runs it can ask the
+agent for signatures, so the agent has to check what it signs for. One
+way is to have a job show the agent an identity token of the CI
+service, whose claims name the repository, the branch and the workflow,
+and to sign for a release branch alone. The package ships no agent.
+
+`t3121-ci-sandbox` of shirudo's tests replays the posts, the test
+binary, the key file and the agent in a VM, with the upatch and without
+it, against stand-ins for the runner, the CI service and the attacker.
+It runs no proxy and no CI service, so what is said above of the tunnel
+and webhook hosts, of the Vault and of the minted tokens follows from
+the rules and was not tested.
+
 ## Kernels and cost
 
 The programs keep no state that runs share: they read the policy bits
