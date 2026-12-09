@@ -61,18 +61,27 @@ static int transfer_error(CURLcode result, const struct http_transfer *transfer)
 static int request_method(CURL *curl, const struct http_request *request)
 {
 	const char *method = request->method;
-	bool known = !strcmp(method, "GET") || !strcmp(method, "POST") ||
-		     !strcmp(method, "PUT") || !strcmp(method, "DELETE");
+	bool sends = !strcmp(method, "POST") || !strcmp(method, "PUT");
+	bool known = sends || !strcmp(method, "GET") ||
+		     !strcmp(method, "DELETE");
+	const char *body = request->body;
+	size_t len = body ? request->len : 0;
 
 	if (!known)
 		return -EINVAL;
-	if (!request->body) {
+	/*
+	 * A POST or a PUT of nothing still says Content-Length: 0, which
+	 * a proxy may require of it (411).
+	 */
+	if (!body && sends)
+		body = "";
+	if (!body) {
 		if (curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L) != CURLE_OK)
 			return -EINVAL;
 	} else if (curl_easy_setopt(curl, CURLOPT_POSTFIELDS,
-				    request->body) != CURLE_OK ||
+				    body) != CURLE_OK ||
 		   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
-				    (curl_off_t)request->len) != CURLE_OK) {
+				    (curl_off_t)len) != CURLE_OK) {
 		return -EINVAL;
 	}
 	if (curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method) != CURLE_OK)

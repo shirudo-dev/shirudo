@@ -247,7 +247,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                   "tenant": self.headers.get("Shirudo-Tenant")},
                                  sort_keys=True) + "\n")
         name = self.path.split("?")[0].rsplit("/", 1)[-1]
-        if self.path.startswith("/idp/"):
+        # As a proxy in front of a service does: a body of no bytes
+        # still has a length.
+        if (self.command in ("POST", "PUT")
+                and self.headers.get("Content-Length") is None):
+            self.reply(411, b"length required\n")
+        elif self.path.startswith("/idp/"):
             self.provide(body)
         elif self.path == "/healthz":
             self.reply(200, b"ok\n")
