@@ -5,7 +5,7 @@
 //! node ID of a machine, and an AWS account with its regions, AMIs and
 //! tags.
 
-use crate::names::is_text;
+use crate::runtime::names::is_text;
 
 /// As jobs/enroll-rows.py bounds a node ID, counted in bytes.
 pub const NODE_ID_MAX: usize = 255;

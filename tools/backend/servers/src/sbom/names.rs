@@ -26,7 +26,7 @@ pub fn is_segment(s: &str) -> bool {
 
 /// A dm-verity root: 64 lowercase hex digits.
 pub fn is_root(s: &str) -> bool {
-    crate::hex::is_sha256(s)
+    crate::runtime::hex::is_sha256(s)
 }
 
 /// Which image a call is about: its id, its version and its root, empty

@@ -40,14 +40,14 @@ use super::proto::{
 };
 use super::session::{Session, TokenError, TokenKey};
 use super::store::{Binding, Bindings, Outcome, Record};
-use crate::cache::Cache;
-use crate::clickhouse::{ChError, ClickHouse};
-use crate::clock::Clock;
-use crate::command::{RunError, Shirudo, Slot};
-use crate::server::{Reply, Route, Routes};
+use crate::runtime::cache::Cache;
+use crate::runtime::clickhouse::{ChError, ClickHouse};
+use crate::runtime::clock::Clock;
+use crate::runtime::command::{RunError, Shirudo, Slot};
+use crate::runtime::server::{Reply, Route, Routes};
+use crate::runtime::{hex, tpm};
 use crate::tenant::external_id;
 use crate::tenant::token_sha256;
-use crate::{hex, tpm};
 
 /// The most an attest command prints: ATTEST_REPORT_MAX of
 /// util/attest.h is 8 KiB, and attest challenge adds two lines to its

@@ -15,10 +15,10 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 
 use super::names;
 use super::proto::LIST_MAX;
-use crate::limit::check_budget;
-use crate::names::{NAME_MAX, is_name};
 use crate::operator::Tokens;
-use crate::strict::{self, Strict};
+use crate::runtime::limit::check_budget;
+use crate::runtime::names::{NAME_MAX, is_name};
+use crate::runtime::strict::{self, Strict};
 use crate::tree::LIST_MAX as PUBLICATIONS_MAX;
 use crate::tree::is_endpoint;
 

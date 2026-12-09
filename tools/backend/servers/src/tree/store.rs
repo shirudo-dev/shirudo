@@ -19,11 +19,13 @@ use super::names;
 use super::proto::{
     self, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, Node, NodeState, Query, Tree,
 };
-use crate::clickhouse::{ChError, ClickHouse, Page, at_most_one, cut, json_of, not_ours, page};
-use crate::names::is_name;
 use crate::operator::Caller;
+use crate::runtime::clickhouse::{
+    ChError, ClickHouse, Page, at_most_one, cut, json_of, not_ours, page,
+};
+use crate::runtime::names::is_name;
+use crate::runtime::tpm;
 use crate::tenant::log_change;
-use crate::tpm;
 
 /// The tree a node follows: its group's tree, in the tenant the key is
 /// bound in, which has to be the tenant it enrolled into and the tenant
@@ -746,7 +748,7 @@ impl Store {
 mod tests {
     use super::super::proto::LIST_MAX;
     use super::*;
-    use crate::clickhouse::parse_rows;
+    use crate::runtime::clickhouse::parse_rows;
 
     #[test]
     fn a_row_is_held_to_its_form_again() {

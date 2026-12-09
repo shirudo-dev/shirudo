@@ -12,12 +12,12 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::strict;
+use crate::runtime::strict;
 use zeroize::Zeroizing;
 
 use super::policy::is_instance_id;
+use crate::runtime::{hex, tpm};
 use crate::tenant::is_tenant_token;
-use crate::{hex, tpm};
 
 pub const REQUEST_SCHEMA: &str = "shirudo.enroll.request/1";
 pub const CHALLENGE_SCHEMA: &str = "shirudo.enroll.challenge/1";

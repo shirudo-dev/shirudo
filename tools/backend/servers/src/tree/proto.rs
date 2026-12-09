@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::names;
-use crate::names::{is_name, is_text};
-use crate::strict::unique_map;
+use crate::runtime::names::{is_name, is_text};
+use crate::runtime::strict::unique_map;
+use crate::runtime::{hex, strict, tpm};
 use crate::tenant::is_node_id;
 use crate::tenant::{AwsAccount, Machine, Membership, TenantToken};
 use crate::tenant::{is_tenant_token, token_sha256};
-use crate::{hex, strict, tpm};
 
 pub const QUERY_SCHEMA: &str = "shirudo.tree.query/1";
 pub const ASSIGNMENT_SCHEMA: &str = "shirudo.tree.assignment/1";

@@ -16,12 +16,12 @@ use tokio::sync::Mutex;
 
 use super::names::{self, Reference};
 use super::proto::{After, Selector, TREE_UPATCHES_MAX, Upatch};
-use crate::clickhouse::{
+use crate::operator::Caller;
+use crate::runtime::clickhouse::{
     ChError, ClickHouse, Page, at_most_one, json_of, not_ours, page, parse_rows,
 };
-use crate::hex;
-use crate::operator::Caller;
-use crate::strict;
+use crate::runtime::hex;
+use crate::runtime::strict;
 use crate::tree::{is_endpoint, is_tree_id};
 
 /// The version of a upatch the tenant put last.

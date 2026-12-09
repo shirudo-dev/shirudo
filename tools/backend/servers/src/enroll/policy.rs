@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::hex;
-use crate::limit::check_budget;
-use crate::names::{is_name, is_text};
-use crate::strict::unique_map;
+use crate::runtime::hex;
+use crate::runtime::limit::check_budget;
+use crate::runtime::names::{is_name, is_text};
+use crate::runtime::strict::unique_map;
 use crate::tenant::token_sha256;
 use crate::tenant::{is_account, is_image_id, is_region, is_tag, is_word};
 

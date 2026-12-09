@@ -18,7 +18,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::proto::{Provider, SESSION_MAX};
-use crate::hex;
+use crate::runtime::hex;
 
 /// Bound into every token, so that a later layout cannot be read as
 /// this one.
@@ -378,7 +378,7 @@ mod tests {
         // either provider. EC2 vouches for an RSA key, whose name is
         // the short one, and a P-384 key comes with no region and the
         // source of its tenant's claim.
-        let tenant = "t".repeat(crate::names::NAME_MAX);
+        let tenant = "t".repeat(crate::runtime::names::NAME_MAX);
         let aws = Session {
             region: "r".repeat(32),
             node_id: "n".repeat(NODE_ID_MAX),

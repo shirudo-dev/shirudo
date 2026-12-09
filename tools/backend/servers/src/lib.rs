@@ -11,20 +11,12 @@
 //! published, and the SBOM service under `sbom`, which stores the SBOMs
 //! of a tenant's images and answers what their scans found.
 
-mod cache;
-pub mod clickhouse;
-pub mod clock;
-pub mod command;
 pub mod enroll;
-pub mod hex;
-mod limit;
-pub mod names;
 pub mod operator;
-pub mod options;
+mod runtime;
 pub mod sbom;
-pub mod server;
-mod strict;
 pub mod tenant;
-pub mod tpm;
 pub mod tree;
 pub mod upatch;
+
+pub use runtime::{clickhouse, clock, command, hex, names, options, server, tpm};

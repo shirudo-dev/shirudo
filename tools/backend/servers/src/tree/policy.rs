@@ -9,10 +9,10 @@
 use serde::Deserialize;
 
 use super::proto::LIST_MAX;
-use crate::limit::check_budget;
-use crate::names::is_text;
 use crate::operator::Tokens;
-use crate::strict;
+use crate::runtime::limit::check_budget;
+use crate::runtime::names::is_text;
+use crate::runtime::strict;
 
 /// A policy file is a few hundred bytes.
 pub const POLICY_MAX: usize = 64 * 1024;

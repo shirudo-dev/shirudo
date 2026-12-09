@@ -27,7 +27,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, info, warn};
 
-use crate::limit::RateLimiter;
+use crate::runtime::limit::RateLimiter;
 
 /// Connections served at once. Beyond it a new one waits in the
 /// kernel's backlog.

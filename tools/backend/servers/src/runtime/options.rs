@@ -14,8 +14,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use crate::clickhouse::{self, ChError, ClickHouse};
-use crate::server;
+use crate::runtime::clickhouse::{self, ChError, ClickHouse};
+use crate::runtime::server;
 
 pub enum Usage {
     Help,

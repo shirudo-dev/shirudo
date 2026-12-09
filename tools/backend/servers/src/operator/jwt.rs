@@ -24,8 +24,8 @@ use tokio::sync::Notify;
 
 use super::names::is_operator;
 use super::tokens::Tokens;
-use crate::names::is_name;
-use crate::strict::{self, Strict};
+use crate::runtime::names::is_name;
+use crate::runtime::strict::{self, Strict};
 
 /// The longest token the service reads.
 pub const TOKEN_MAX: usize = 4096;

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
-use crate::clickhouse::{ChError, ClickHouse, at_most_one, parse_rows};
+use crate::runtime::clickhouse::{ChError, ClickHouse, at_most_one, parse_rows};
 use crate::tenant::AwsAccount;
 use crate::tenant::is_node_id;
 
@@ -307,6 +307,12 @@ impl Bindings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tenant::Source;
+
+    #[test]
+    fn the_operator_source_is_the_one_the_tree_service_writes() {
+        assert_eq!(OPERATOR_SOURCE, Source::Operator.as_str());
+    }
 
     #[test]
     fn the_token_lookup_takes_its_values_as_parameters() {

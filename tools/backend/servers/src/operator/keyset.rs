@@ -26,7 +26,7 @@ use tracing::{info, warn};
 
 use super::jwt::{KEYS_FILE_MAX, KeyRing, Keys};
 use super::tokens::Tokens;
-use crate::clickhouse::client_tls;
+use crate::runtime::clickhouse::client_tls;
 
 /// The least time between two fetches, so that tokens under a `kid`
 /// nobody has cost the issuer one request a minute.

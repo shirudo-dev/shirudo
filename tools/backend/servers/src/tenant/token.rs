@@ -9,7 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::hex;
+use crate::runtime::hex;
 
 /// A tenant token as a node sends it: 22 to 256 characters of the
 /// token68 alphabet of RFC 9110, which an Authorization header carries

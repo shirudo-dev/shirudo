@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD_PAD_INDIFFERENT;
 use sha2::{Digest, Sha256, Sha384};
 
-use crate::hex;
+use crate::runtime::hex;
 
 /// TPM_PUBLIC_MAX of util/tpm.h.
 pub const PUBLIC_MAX: usize = 512;

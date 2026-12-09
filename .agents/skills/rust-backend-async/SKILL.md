@@ -8,9 +8,9 @@ paths:
 # Async Rust in the backend
 
 Start in `tools/backend/servers/src`. The shared listener is in
-`server.rs`, the command runner and scratch directory handling are in
-`command.rs`, and the publication and SBOM job callers are in
-`upatch/publisher.rs` and `sbom/jobs.rs`.
+`runtime/server.rs`, the command runner and scratch directory handling
+are in `runtime/command.rs`, and the publication and SBOM job callers
+are in `upatch/publisher.rs` and `sbom/jobs.rs`.
 
 ## Cancellation and ownership
 

@@ -8,8 +8,8 @@
 use serde::Deserialize;
 
 use super::keyset::KeySource;
-use crate::names::is_text;
-use crate::strict;
+use crate::runtime::names::is_text;
+use crate::runtime::strict;
 
 /// The longest issuer or audience.
 pub const CLAIM_MAX: usize = 255;

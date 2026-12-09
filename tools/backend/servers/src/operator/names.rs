@@ -4,7 +4,7 @@
 //! The form of an operator's name, and the name of the tenant made for
 //! an account at its first login.
 
-use crate::names::{is_name, is_text};
+use crate::runtime::names::{is_name, is_text};
 
 pub const OPERATOR_MAX: usize = 128;
 
