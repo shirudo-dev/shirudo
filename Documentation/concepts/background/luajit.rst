@@ -121,7 +121,7 @@ runs in the interpreter where the instruction hook sees it. It loads the
 decoder as source text only, in mode ``"t"``, so LuaJIT refuses a
 bytecode chunk.
 
-A count hook runs every 10,000 interpreter instructions and draws from a
+A count hook runs every 100 interpreter instructions and draws from a
 budget of one million instructions. The budget covers both running the
 chunk at the top of the source and the call to the entry point. When the
 budget is spent, the hook raises the error ``decoder instruction limit

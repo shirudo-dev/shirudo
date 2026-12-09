@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
+#include <time.h>
 
 #include <lua.h>
 #include <lauxlib.h>
@@ -25,7 +26,9 @@
 #include "lua_sandbox.h"
 
 #define LUA_INSN_LIMIT		1000000
-#define LUA_HOOK_COUNT		10000
+#define LUA_HOOK_COUNT		100
+#define NSEC_PER_SEC		1000000000ULL
+#define NSEC_PER_MSEC		1000000ULL
 #define LUA_MEMORY_LIMIT	(32u * 1024u * 1024u)
 #define LUA_CSTACK_LIMIT	(256u * 1024u)
 #define LUA_SLOT_MT		"shirudo.slot"
@@ -231,6 +234,41 @@ static void lua_disable_globals(lua_State *L)
 	lua_pop(L, 1);
 }
 
+static __u64 monotonic_ns(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (__u64)now.tv_sec * NSEC_PER_SEC + (__u64)now.tv_nsec;
+}
+
+void lua_sandbox_grant(struct lua_sandbox *sb, __u64 insns)
+{
+	if (sb->insns_left <= 0)
+		return;
+	if (insns > (__u64)(LLONG_MAX - sb->insns_left))
+		insns = (__u64)(LLONG_MAX - sb->insns_left);
+	sb->insns_left += (__s64)insns;
+}
+
+void lua_sandbox_deadline(struct lua_sandbox *sb, __u32 seconds)
+{
+	sb->deadline = monotonic_ns() + (__u64)seconds * NSEC_PER_SEC;
+}
+
+int lua_sandbox_time_left(const struct lua_sandbox *sb)
+{
+	__u64 now, left;
+
+	if (!sb->deadline)
+		return -1;
+	now = monotonic_ns();
+	if (now >= sb->deadline)
+		return 0;
+	left = (sb->deadline - now + NSEC_PER_MSEC - 1) / NSEC_PER_MSEC;
+	return left > INT_MAX ? INT_MAX : (int)left;
+}
+
 /*
  * A call from Lua to Lua takes no C stack, but one that passes a C
  * function does, a comparison of table.sort() or the body of a coroutine,
@@ -245,9 +283,22 @@ static bool lua_cstack_spent(const struct lua_sandbox *sb)
 }
 
 /*
- * pcall() catches the error, so once the budget is spent every
- * instruction raises it again: no protected call runs past it. The
- * error for the C stack is raised again by the next call down.
+ * Called from the hook. pcall() catches the error, so the hook then runs
+ * at every instruction and raises it again: no protected call runs past a
+ * spent budget or a deadline.
+ */
+static void lua_end_script(lua_State *L, const struct lua_sandbox *sb,
+			   const char *why)
+{
+	lua_sethook(L, lua_gethook(L), LUA_MASKCALL | LUA_MASKCOUNT, 1);
+	luaL_error(L, "%s %s", sb->what, why);
+}
+
+/*
+ * Runs at every call and every LUA_HOOK_COUNT instructions. The clock is
+ * read at both: a function of the library is one call however long it
+ * runs, and an instruction that joins two strings takes as long as they
+ * are. The error for the C stack is raised again by the next call down.
  */
 static void lua_budget_hook(lua_State *L, lua_Debug *ar)
 {
@@ -259,12 +310,16 @@ static void lua_budget_hook(lua_State *L, lua_Debug *ar)
 	if (ar->event != LUA_HOOKCOUNT) {
 		if (lua_cstack_spent(sb))
 			luaL_error(L, "%s calls nest too deep", sb->what);
-		return;
+	} else {
+		if (sb->insns_left > 0)
+			sb->insns_left -= LUA_HOOK_COUNT;
+		if (sb->insns_left <= 0) {
+			sb->insns_left = 0;
+			lua_end_script(L, sb, "instruction limit exceeded");
+		}
 	}
-	if (--sb->budget > 0)
-		return;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCALL | LUA_MASKCOUNT, 1);
-	luaL_error(L, "%s instruction limit exceeded", sb->what);
+	if (!lua_sandbox_time_left(sb))
+		lua_end_script(L, sb, "ran past its deadline");
 }
 
 /*
@@ -279,7 +334,7 @@ int lua_sandbox_open(struct lua_sandbox *sb, const char *what)
 
 	*sb = (struct lua_sandbox){
 		.memory.limit = LUA_MEMORY_LIMIT,
-		.budget = LUA_INSN_LIMIT / LUA_HOOK_COUNT,
+		.insns_left = LUA_INSN_LIMIT,
 		.stack_top = ptr_to_u64(__builtin_frame_address(0)),
 		.what = what,
 	};
