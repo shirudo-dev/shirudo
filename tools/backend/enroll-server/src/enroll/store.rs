@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
-use crate::clickhouse::{ChError, ClickHouse};
+use crate::clickhouse::{ChError, ClickHouse, at_most_one, parse_rows};
 use crate::tenant::names::is_node_id;
 use crate::tenant::proto::AwsAccount;
 
@@ -166,18 +166,11 @@ impl Bindings {
             .clickhouse
             .post(LOOKUP, &[("ak", ak_name)], Vec::new())
             .await?;
-        let mut rows = text.lines().filter(|line| !line.is_empty());
-        let Some(line) = rows.next() else {
+        // The table is ordered by ak_name, so FINAL leaves one row.
+        let rows = parse_rows::<BoundRow>("enrollments", &text)?;
+        let Some(row) = at_most_one("enrollments", rows)? else {
             return Ok(None);
         };
-        // The table is ordered by ak_name, so FINAL leaves one row.
-        if rows.next().is_some() {
-            return Err(ChError(
-                "shirudo.enrollments holds two rows for one key".into(),
-            ));
-        }
-        let row: BoundRow = serde_json::from_str(line)
-            .map_err(|e| ChError(format!("unreadable row of shirudo.enrollments: {e}")))?;
         if row.ak_name != ak_name {
             return Err(ChError(
                 "shirudo.enrollments answered for another key".into(),
@@ -196,19 +189,9 @@ impl Bindings {
             .clickhouse
             .post(TOKEN_TENANT, &params, Vec::new())
             .await?;
-        let mut rows = text.lines().filter(|line| !line.is_empty());
-        let Some(line) = rows.next() else {
-            return Ok(None);
-        };
         // The table is ordered by token_sha256, so FINAL leaves one row.
-        if rows.next().is_some() {
-            return Err(ChError(
-                "shirudo.tenant_tokens holds two rows for one digest".into(),
-            ));
-        }
-        let row: TenantRow = serde_json::from_str(line)
-            .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_tokens: {e}")))?;
-        Ok(Some(row.tenant))
+        let rows = parse_rows::<TenantRow>("tenant_tokens", &text)?;
+        Ok(at_most_one("tenant_tokens", rows)?.map(|row| row.tenant))
     }
 
     /// The claim shirudo.tenant_machines holds for a tenant on an
@@ -220,17 +203,10 @@ impl Bindings {
             .clickhouse
             .post(CLAIM, &[("ek", ek_name), ("tenant", tenant)], Vec::new())
             .await?;
-        let mut rows = text.lines().filter(|line| !line.is_empty());
-        let Some(line) = rows.next() else {
+        let rows = parse_rows::<Claim>("tenant_machines", &text)?;
+        let Some(claim) = at_most_one("tenant_machines", rows)? else {
             return Ok(None);
         };
-        if rows.next().is_some() {
-            return Err(ChError(
-                "shirudo.tenant_machines holds two rows for one key and tenant".into(),
-            ));
-        }
-        let claim: Claim = serde_json::from_str(line)
-            .map_err(|e| ChError(format!("unreadable row of shirudo.tenant_machines: {e}")))?;
         // What the tree service wrote there has this form.
         if claim.tenant != tenant || !is_node_id(&claim.node_id) {
             return Err(ChError(
@@ -249,12 +225,7 @@ impl Bindings {
             .post(AWS_ACCOUNTS, &[("tenant", tenant)], Vec::new())
             .await?;
         let mut accounts = Vec::new();
-        for line in text.lines().filter(|line| !line.is_empty()) {
-            let row: AwsAccountRow = serde_json::from_str(line).map_err(|e| {
-                ChError(format!(
-                    "unreadable row of shirudo.tenant_aws_accounts: {e}"
-                ))
-            })?;
+        for row in parse_rows::<AwsAccountRow>("tenant_aws_accounts", &text)? {
             let account = AwsAccount {
                 account: row.account,
                 role: row.role,
