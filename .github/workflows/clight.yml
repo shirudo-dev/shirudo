@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - tmp/clight-advisory-ci
+      - tmp/clight-advisory-upkeep
   workflow_dispatch:
     inputs:
       source_sha:
@@ -16,7 +17,7 @@ permissions:
 
 concurrency:
   group: clight-shadow-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   replay:
