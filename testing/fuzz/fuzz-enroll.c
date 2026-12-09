@@ -27,7 +27,9 @@ static void check_challenge(const char *data, size_t size)
 
 	if (enroll_challenge_parse(data, size, &challenge))
 		return;
-	if (challenge.challenge.blob_len != TPM_ID_OBJECT_LEN ||
+	if (challenge.challenge.blob_len != (challenge.challenge.ek_rsa ?
+					     TPM_ID_OBJECT_LEN :
+					     TPM_ID_OBJECT_SHA384_LEN) ||
 	    !challenge.challenge.secret_len ||
 	    enroll_answer_emit(challenge.session, evidence,
 			       sizeof(evidence) - 1, &answer, &len, &cap))

@@ -22,6 +22,8 @@
 #define ATTEST_NONCE_MAX	64
 #define ATTEST_MEMBERS_MAX	256
 #define ATTEST_REPORT_MAX	8192
+/* The "type" of the P-384 endorsement key in evidence and in a challenge. */
+#define ATTEST_EK_TYPE		"ecc-p384"
 
 /*
  * A challenge an operator made with `shirudo attest challenge`: the

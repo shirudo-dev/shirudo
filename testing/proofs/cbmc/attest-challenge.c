@@ -18,7 +18,7 @@ static struct {
 	int	ret;
 	bool	all_seen;
 	char	kind[32];
-	char	type[8];
+	char	type[16];
 } parse;
 
 static bool any_strings(struct json_field *fields, size_t n_fields, bool ok)
@@ -92,10 +92,12 @@ void harness(void)
 	__CPROVER_assert(!strcmp(parse.kind, "shirudo-credential"),
 			 "taken only as a credential challenge");
 	__CPROVER_assert(out.ek_rsa ? !strcmp(parse.type, "rsa") :
-				      !strcmp(parse.type, "ecc"),
+				      !strcmp(parse.type, ATTEST_EK_TYPE),
 			 "the endorsement key type is the one named");
-	__CPROVER_assert(out.blob_len == TPM_ID_OBJECT_LEN,
-			 "the blob is whole");
+	__CPROVER_assert(out.blob_len == (out.ek_rsa ?
+					  TPM_ID_OBJECT_LEN :
+					  TPM_ID_OBJECT_SHA384_LEN),
+			 "the blob is whole, of its key's size");
 	__CPROVER_assert(out.secret_len >= 1 &&
 			 out.secret_len <= sizeof(out.secret),
 			 "the seed fits and is not empty");

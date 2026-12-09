@@ -46,8 +46,6 @@
 #define QUOTE_ATTEMPTS		3
 #define RECORDS_MAX		4096
 #define EK_CERT_B64_MAX		BASE64_SIZE(EK_CERT_MAX)
-/* The "type" of the endorsement key in evidence and in a challenge. */
-#define EK_TYPE			"ecc-p384"
 /* restricted | sign | fixedTPM | fixedParent | sensitiveDataOrigin */
 #define AK_ATTRS_REQUIRED	0x00050032u
 
@@ -443,7 +441,7 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	emit_hex(&e, "name", ak_copy.name, ak_copy.name_len);
 	json_obj_close(&e);
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", ek_rsa ? "rsa" : EK_TYPE);
+	json_kv_string(&e, "type", ek_rsa ? "rsa" : ATTEST_EK_TYPE);
 	emit_hex(&e, "public", ek_copy.public, ek_copy.public_len);
 	emit_hex(&e, "name", ek_copy.name, ek_copy.name_len);
 	json_obj_close(&e);
@@ -1801,7 +1799,7 @@ int attest_challenge_parse(const char *doc, size_t len,
 		return -EINVAL;
 	if (!strcmp(type, "rsa"))
 		out->ek_rsa = true;
-	else if (strcmp(type, EK_TYPE))
+	else if (strcmp(type, ATTEST_EK_TYPE))
 		return -EINVAL;
 	if (hex_decode(ak_hex, out->ak_name, TPM_NAME_LEN) ||
 	    hex_decode_max(blob_hex, out->blob, sizeof(out->blob),
@@ -1939,7 +1937,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 			   &ek_name_len))
 		goto out;
 	rsa = !strcmp(ek_type, "rsa");
-	if ((!rsa && strcmp(ek_type, EK_TYPE)) ||
+	if ((!rsa && strcmp(ek_type, ATTEST_EK_TYPE)) ||
 	    tpm_public_parse(ek_public, ek_public_len, &pub) ||
 	    pub.type != (rsa ? TPM_ALG_RSA : TPM_ALG_ECC))
 		goto out;
@@ -2047,7 +2045,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "kind", "shirudo-credential");
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", rsa ? "rsa" : EK_TYPE);
+	json_kv_string(&e, "type", rsa ? "rsa" : ATTEST_EK_TYPE);
 	json_kv_string(&e, "name", ek_name_hex);
 	json_obj_close(&e);
 	json_kv_string(&e, "ak_name", ak_hex);

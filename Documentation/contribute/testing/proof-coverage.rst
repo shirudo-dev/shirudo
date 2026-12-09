@@ -883,8 +883,9 @@ Attestation, event logs, and TPM
        each member any string that fits its room
      - A document past 16 KiB is refused unread; one is taken only as
        ``shirudo-credential`` with every member present and the
-       endorsement key type ``rsa`` or ``ecc``, as the result names it;
-       the blob is exactly 68 bytes and the seed 1 to 256
+       endorsement key type ``rsa`` or ``ecc-p384``, as the result
+       names it; the blob is exactly 68 bytes for the first and 84 for
+       the second, and the seed 1 to 256
    * - ``enroll-instance-id``
      - ``enroll_instance_id()``
      - Every DMI board asset tag of 0 to 21 bytes

@@ -86,9 +86,13 @@ static void emit_endorsement(struct json_emit *e,
 	char cert[BASE64_SIZE(ENROLL_EK_CERT_MAX)];
 
 	json_obj_open_key(e, "ek");
-	json_kv_string(e, "type", id->ek_rsa ? "rsa" : "ecc");
+	json_kv_string(e, "type", id->ek_rsa ? "rsa" : ATTEST_EK_TYPE);
 	kv_hex(e, "public", id->ek_public, id->ek_public_len);
-	kv_hex(e, "name", id->ek_name, sizeof(id->ek_name));
+	if (id->ek_name_len > sizeof(id->ek_name)) {
+		e->err = -E2BIG;
+		return;
+	}
+	kv_hex(e, "name", id->ek_name, id->ek_name_len);
 	json_obj_close(e);
 	if (id->ek_cert_len > ENROLL_EK_CERT_MAX ||
 	    base64_encode(id->ek_cert, id->ek_cert_len, cert, sizeof(cert))) {
@@ -181,9 +185,9 @@ int enroll_answer_emit(const char *session, const char *evidence,
 /* What json_parse() takes of the challenge the service's reply carries. */
 struct challenge_text {
 	char	kind[32];
-	char	type[8];
+	char	type[sizeof(ATTEST_EK_TYPE)];
 	char	ak_name[2 * TPM_NAME_LEN + 1];
-	char	blob[2 * TPM_ID_OBJECT_LEN + 1];
+	char	blob[2 * TPM_ID_OBJECT_SHA384_LEN + 1];
 	char	secret[2 * 256 + 1];
 };
 
