@@ -115,10 +115,11 @@ instance.
 - A tenant the policy gives accounts is asked about with the service's
   own credentials, as without ``aws_roles``. Its registrations are not
   read.
-- The registrations are read when an instance is first looked for. What
-  the service then decided holds for 5 minutes, so a tenant with no
-  registration enrolls as soon as it has one, and an instance of an
-  account that was taken away may still enroll for that long.
+- The registrations are read when an instance is first looked for. An
+  instance the service then allowed stays allowed for 5 minutes, so one
+  of an account that was taken away may still enroll for that long. A
+  refusal holds for 5 seconds only, and a tenant with no registration
+  enrolls as soon as it has one.
 - A role that cannot be assumed is a failed call, and the node is told
   to try again. The other accounts of the tenant are still asked.
 
@@ -415,8 +416,9 @@ an enrollment. It never logs a credential or a session token.
        endorsement key`` is a machine its tenant has not claimed with
        ``shirudo backend machine put``, or one whose image carries the
        token of another tenant than the one that claims it. A refused
-       instance stays refused for its tenant for 5 minutes, so one that
-       enrolls before it is ``running`` or tagged waits that long.
+       instance stays refused for its tenant for 5 seconds, so one that
+       asks before it is ``running`` or tagged enrolls when
+       ``shirudo-enroll.service`` tries again, 10 seconds later.
    * - ``the evidence did not verify``
      - Read the row's ``report`` in ``shirudo.enrollment_records`` for
        the check that failed.

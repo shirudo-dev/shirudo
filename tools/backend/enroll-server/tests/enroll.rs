@@ -1058,8 +1058,7 @@ async fn aws_unknown_instance_and_the_refusal_cache() {
         *h.ec2.described.lock().unwrap(),
         ["eu-central-1", "eu-west-1"]
     );
-    // The refusal is served from the cache, even once EC2 would agree.
-    h.ec2.put("eu-central-1", unknown, Ok(good_instance()));
+    // A burst of requests for it is refused from the cache.
     aws_refused(&h, unknown).await;
     aws_refused(&h, unknown).await;
     assert_eq!(h.ec2.describes(), 2);
@@ -1070,6 +1069,22 @@ async fn aws_unknown_instance_and_the_refusal_cache() {
     }
     assert_eq!(h.ec2.describes(), 3);
     assert_eq!(h.ec2.ek_fetches(), 1);
+}
+
+/// An instance that asked before EC2 listed it enrolls when it asks
+/// again, as its unit does after a pause longer than the refusal lasts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aws_refused_instance_is_looked_for_again() {
+    let h = Harness::start().await;
+    let late = "i-0fffffffffffffff1";
+    aws_refused(&h, late).await;
+    h.ec2.put("eu-central-1", late, Ok(good_instance()));
+    h.ec2.put_ek(late, Ok(h.node.aws_ek()));
+    aws_refused(&h, late).await;
+    tokio::time::sleep(enroll_server::enroll::REFUSAL_TTL + Duration::from_millis(100)).await;
+    let reply = h.post("/v1/enroll", h.node.aws_request(late)).await;
+    assert_eq!(reply.0, 200);
+    assert_eq!(h.ec2.describes(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
