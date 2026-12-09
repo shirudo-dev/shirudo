@@ -1,0 +1,522 @@
+// SPDX-License-Identifier: BSD-2-Clause
+/* Copyright (c) 2026 Authors of shirudo */
+
+#include <errno.h>
+#include <string.h>
+#include <sys/socket.h>
+
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+
+#include <lua.h>
+
+#include <shirudo/string.h>
+
+#include "unit.h"
+#include "attach.h"
+#include "lua_sandbox.h"
+#include "netlink_test.h"
+
+#define ONE_LINK	"{ links = { { program = 'xdp_main', ifindex = 7 } } }"
+
+static const struct attach_program programs[] = {
+	{ .name = "xdp_main", .section = "xdp.frags", .device = true },
+	{ .name = "on_exec", .section = "kprobe" },
+};
+
+static int plan_of_sources(const struct attach_source *sources, __u32 nr,
+			   struct attach_plan *plan)
+{
+	struct attach_script script = {
+		.sources = sources,
+		.nr_sources = nr,
+		.entrypoint = "attach",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+
+	return attach_script_plan(&script, ATTACH_REASON_BOOT, plan);
+}
+
+static int plan_of(const char *text, struct attach_plan *plan)
+{
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = strlen(text),
+	};
+
+	return plan_of_sources(&source, 1, plan);
+}
+
+/* The plan a function with this body returns. */
+#define BODY(body)	"function attach(input) " body " end"
+
+static int plan_returned(const char *value, struct attach_plan *plan)
+{
+	char text[512];
+
+	if (strsprintf(text, sizeof(text), BODY("return %s"), value) < 0)
+		return -E2BIG;
+	return plan_of(text, plan);
+}
+
+static void a_script_returns_its_plan(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_returned("{ links = {"
+				"{ program = 'xdp_main', ifindex = 9, on_refusal = 'fail' },"
+				"{ program = 'xdp_main', ifindex = 3, on_refusal = 'skip' },"
+				"{ program = 'xdp_main', ifindex = 2147483647 } } }",
+				&plan), 0);
+	ASSERT_UEQ(plan.nr_links, 3);
+	EXPECT_UEQ(plan.links[0].program, 0);
+	EXPECT_UEQ(plan.links[0].ifindex, 3);
+	EXPECT_TRUE(plan.links[0].skip_refused);
+	EXPECT_UEQ(plan.links[1].ifindex, 9);
+	EXPECT_FALSE(plan.links[1].skip_refused);
+	EXPECT_UEQ(plan.links[2].ifindex, 2147483647);
+	EXPECT_FALSE(plan.links[2].skip_refused);
+	attach_plan_free(&plan);
+	EXPECT_UEQ(plan.nr_links, 0);
+
+	ASSERT_EQ(plan_returned("{ links = {} }", &plan), 0);
+	EXPECT_UEQ(plan.nr_links, 0);
+	attach_plan_free(&plan);
+}
+
+static void the_script_reads_why_it_runs_and_its_programs(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of(BODY("local p = input.programs "
+			       "assert(input.schema == 1 and input.reason == 'boot') "
+			       "assert(#p == 2 and p[1].name == 'xdp_main') "
+			       "assert(p[1].section == 'xdp.frags') "
+			       "assert(p[2].name == 'on_exec' and p[2].section == 'kprobe') "
+			       "return " ONE_LINK), &plan), 0);
+	EXPECT_UEQ(plan.nr_links, 1);
+	attach_plan_free(&plan);
+}
+
+static void sources_load_in_order_into_one_state(void)
+{
+	static const char library[] = "lib = { device = function() return 5 end }";
+	static const char rule[] =
+		BODY("return { links = { { program = 'xdp_main', ifindex = lib.device() } } }");
+	struct attach_source sources[] = {
+		{ .name = "lib.lua", .text = library, .len = sizeof(library) - 1 },
+		{ .name = "rule.lua", .text = rule, .len = sizeof(rule) - 1 },
+	};
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of_sources(sources, 2, &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 1);
+	EXPECT_UEQ(plan.links[0].ifindex, 5);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(plan_of_sources(&sources[1], 1, &plan), -EINVAL);
+}
+
+static void a_script_that_fails_returns_no_plan(void)
+{
+	static const char *const failing[] = {
+		BODY("error('no rule') return " ONE_LINK),
+		BODY("while true do end return " ONE_LINK),
+		BODY("local t = {} while true do t[#t + 1] = string.rep('x', 1048576) .. #t end"),
+		BODY("return " ONE_LINK) " syntax error",
+		"function other(input) return " ONE_LINK " end",
+		"attach = " ONE_LINK,
+		"error('at load') " BODY("return " ONE_LINK),
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(failing); i++) {
+		UNIT_CHECK(0, plan_of(failing[i], &plan) == -EINVAL,
+			   "%s returned a plan", failing[i]);
+		EXPECT_UEQ(plan.nr_links, 0);
+		EXPECT_TRUE(!plan.links);
+	}
+}
+
+static void a_plan_shirudo_cannot_carry_out_is_refused(void)
+{
+	static const char *const refused[] = {
+		"nil",
+		"7",
+		"{}",
+		"{ links = 1 }",
+		"{ links = {}, maps = {} }",
+		"{ links = {}, [1] = 2 }",
+		"{ links = { 1 } }",
+		"{ links = { [1] = { program = 'xdp_main', ifindex = 1 },"
+		"            [3] = { program = 'xdp_main', ifindex = 3 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1 },"
+		"            more = { program = 'xdp_main', ifindex = 3 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1, file = '/lib' } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1, [1] = 2 } } }",
+		"{ links = { { ifindex = 1 } } }",
+		"{ links = { { program = 1, ifindex = 1 } } }",
+		"{ links = { { program = 'xdp', ifindex = 1 } } }",
+		"{ links = { { program = 'xdp_main\\0', ifindex = 1 } } }",
+		"{ links = { { program = 'on_exec', ifindex = 1 } } }",
+		"{ links = { { program = 'xdp_main' } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 0 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = -1 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1.5 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = '2' } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 2147483648 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 0 / 0 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1, on_refusal = 'drop' } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1, on_refusal = 1 } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 1, on_refusal = 'skip\\0' } } }",
+		"{ links = { { program = 'xdp_main', ifindex = 4 },"
+		"            { program = 'xdp_main', ifindex = 2 },"
+		"            { program = 'xdp_main', ifindex = 4, on_refusal = 'skip' } } }",
+		"setmetatable({}, { __index = function() return {} end })",
+		"{ links = setmetatable({}, { __index = function()"
+		"  return { program = 'xdp_main', ifindex = 1 } end }) , n = 1 }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, plan_returned(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.links);
+	}
+}
+
+static void a_name_two_programs_share_names_neither(void)
+{
+	static const struct attach_program twins[] = {
+		{ .name = "xdp_main", .section = "xdp.frags", .device = true },
+		{ .name = "xdp_main", .section = "xdp.frags", .device = true },
+	};
+	static const char text[] = BODY("return " ONE_LINK);
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = sizeof(text) - 1,
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = twins,
+		.nr_programs = ARRAY_SIZE(twins),
+	};
+	struct attach_plan plan = {};
+
+	EXPECT_EQ(attach_script_plan(&script, ATTACH_REASON_LOAD, &plan), -EINVAL);
+}
+
+static void a_plan_holds_as_many_links_as_the_cap(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of(BODY("local links = {} "
+			       "for i = 1, 65536 do "
+			       "links[i] = { program = 'xdp_main', ifindex = 65537 - i } end "
+			       "return { links = links }"), &plan), 0);
+	ASSERT_UEQ(plan.nr_links, ATTACH_LINKS_MAX);
+	EXPECT_UEQ(plan.links[0].ifindex, 1);
+	EXPECT_UEQ(plan.links[ATTACH_LINKS_MAX - 1].ifindex, ATTACH_LINKS_MAX);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(plan_of(BODY("local links = {} "
+			       "for i = 1, 65537 do "
+			       "links[i] = { program = 'xdp_main', ifindex = i } end "
+			       "return { links = links }"), &plan), -EINVAL);
+}
+
+struct link_answer {
+	struct ifinfomsg	info;
+	struct nlattr		name_attr;
+	char			name[8];
+};
+
+static void fake_link(int ifindex, const char *name)
+{
+	struct link_answer answer = {
+		.info.ifi_index = ifindex,
+		.name_attr = { NLA_HDRLEN + sizeof(answer.name), IFLA_IFNAME },
+	};
+
+	memcpy(answer.name, name, strlen(name));
+	fake_message(RTM_NEWLINK, NLM_F_MULTI, &answer, sizeof(answer));
+}
+
+#define EVERY_DEVICE							\
+	BODY("local links = {} "					\
+	     "for i, msg in ipairs(shirudo.nl_dump(0, 18, 'ask')) do "	\
+	     "links[i] = { program = 'xdp_main', ifindex = msg:u32(4) } end " \
+	     "return { links = links }")
+
+static void a_dump_hands_the_script_each_answer(void)
+{
+	struct attach_plan plan = {};
+	struct nlmsghdr sent;
+
+	fake_link(4, "eth0");
+	fake_link(2, "bond0");
+	fake_done(0);
+	ASSERT_EQ(plan_of(EVERY_DEVICE, &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 2);
+	EXPECT_UEQ(plan.links[0].ifindex, 2);
+	EXPECT_UEQ(plan.links[1].ifindex, 4);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(fake_kernel.protocol, NETLINK_ROUTE);
+	ASSERT_UEQ(fake_kernel.request_len, NLMSG_LENGTH(3));
+	memcpy(&sent, fake_kernel.request, sizeof(sent));
+	EXPECT_UEQ(sent.nlmsg_type, RTM_GETLINK);
+	EXPECT_UEQ(sent.nlmsg_flags, NLM_F_REQUEST | NLM_F_DUMP);
+	EXPECT_MEMEQ(fake_kernel.request + NLMSG_HDRLEN, "ask", 3);
+}
+
+static void an_answer_is_read_by_offset_and_by_attribute(void)
+{
+	struct attach_plan plan = {};
+
+	fake_link(4, "eth0");
+	fake_done(0);
+	EXPECT_EQ(plan_of(BODY("local msg = shirudo.nl_dump(0, 18, '')[1] "
+			       "local name = msg:attr(3, 16) "
+			       "assert(msg:len() == 28 and name:len() == 8) "
+			       "assert(name:cstring(0, name:len()) == 'eth0') "
+			       "assert(msg:attr(3) == nil and msg:attr(4, 16) == nil) "
+			       "assert(msg:attr(3, 28) == nil and msg:attr(3, 29) == nil) "
+			       "assert(msg:attr(16383, 16) == nil) "
+			       "assert(not pcall(msg.attr, msg, 16384)) "
+			       "assert(not pcall(msg.attr, msg, 3, -1)) "
+			       "assert(not pcall(msg.attr, msg, 3.5)) "
+			       "return { links = {} }"), &plan), 0);
+	attach_plan_free(&plan);
+}
+
+static int plan_after(const char *statement, struct attach_plan *plan)
+{
+	char text[1024];
+
+	if (strsprintf(text, sizeof(text), BODY("%s return " ONE_LINK),
+		       statement) < 0)
+		return -E2BIG;
+	return plan_of(text, plan);
+}
+
+static void a_request_is_only_ever_a_read(void)
+{
+	static const char *const refused[] = {
+		"shirudo.nl_dump(4, 18, '')",
+		"shirudo.nl_dump(-1, 18, '')",
+		"shirudo.nl_dump(0, 16, '')",
+		"shirudo.nl_dump(0, 17, '')",
+		"shirudo.nl_dump(0, 19, '')",
+		"shirudo.nl_dump(0, 3, '')",
+		"shirudo.nl_dump(16, 15, '')",
+		"shirudo.nl_dump(0, 65538, '')",
+		"shirudo.nl_dump(0, 18.5, '')",
+		"shirudo.nl_dump(0, 18, string.rep('x', 513))",
+		"shirudo.nl_dump(0, 18)",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++)
+		UNIT_CHECK(0, plan_after(refused[i], &plan) == -EINVAL,
+			   "%s was sent", refused[i]);
+	EXPECT_UEQ(fake_kernel.sockets, 0);
+
+	fake_done(0);
+	fake_done(0);
+	EXPECT_EQ(plan_after("shirudo.nl_dump(16, 16, string.rep('x', 512)) "
+			     "shirudo.nl_dump(0, 30, '')", &plan), 0);
+	EXPECT_UEQ(fake_kernel.sockets, 2);
+	attach_plan_free(&plan);
+}
+
+static void a_dump_that_fails_is_an_error_of_the_script(void)
+{
+	struct nlmsgerr denied = { .error = -EPERM };
+	struct attach_plan plan = {};
+
+	EXPECT_EQ(plan_after("shirudo.nl_dump(0, 18, '')", &plan), -EINVAL);
+	fake_message(NLMSG_ERROR, 0, &denied, sizeof(denied));
+	EXPECT_EQ(plan_after("shirudo.nl_dump(0, 18, '')", &plan), -EINVAL);
+	fake_message(NLMSG_ERROR, 0, &denied, sizeof(denied));
+	EXPECT_EQ(plan_after("assert(not pcall(shirudo.nl_dump, 0, 18, ''))",
+			     &plan), 0);
+	attach_plan_free(&plan);
+}
+
+static void a_run_makes_sixteen_dumps(void)
+{
+	struct attach_plan plan = {};
+	int i;
+
+	for (i = 0; i < 17; i++)
+		fake_done(0);
+	EXPECT_EQ(plan_after("for i = 1, 16 do shirudo.nl_dump(0, 18, '') end "
+			     "assert(not pcall(shirudo.nl_dump, 0, 18, ''))",
+			     &plan), 0);
+	EXPECT_UEQ(fake_kernel.sockets, 16);
+	attach_plan_free(&plan);
+}
+
+static void an_interrupted_dump_starts_over(void)
+{
+	struct link_answer answer = { .info.ifi_index = 9 };
+	struct attach_plan plan = {};
+	int i;
+
+	fake_link(4, "eth0");
+	fake_message(RTM_NEWLINK, NLM_F_MULTI | NLM_F_DUMP_INTR, &answer,
+		     sizeof(answer));
+	fake_link(6, "eth1");
+	fake_done(0);
+	ASSERT_EQ(plan_of(EVERY_DEVICE, &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 1);
+	EXPECT_UEQ(plan.links[0].ifindex, 6);
+	EXPECT_UEQ(fake_kernel.sockets, 2);
+	attach_plan_free(&plan);
+
+	for (i = 0; i < 6; i++)
+		fake_message(RTM_NEWLINK, NLM_F_MULTI | NLM_F_DUMP_INTR,
+			     &answer, sizeof(answer));
+	EXPECT_EQ(plan_of(EVERY_DEVICE, &plan), -EINVAL);
+	EXPECT_UEQ(fake_kernel.sockets, 2 + 5);
+}
+
+/* A megabyte of answers in one datagram, the most the exchange reads. */
+static void fake_megabyte(void)
+{
+	static __u8 answer[1U << 20];
+	struct nlmsghdr hdr = {
+		.nlmsg_len = sizeof(answer),
+		.nlmsg_type = RTM_NEWLINK,
+		.nlmsg_flags = NLM_F_MULTI,
+		.nlmsg_seq = 1,
+	};
+
+	memcpy(answer, &hdr, sizeof(hdr));
+	fake_datagram(answer, sizeof(answer));
+}
+
+#define COUNT_ANSWERS							\
+	"local n = 0 "							\
+	"for i = 1, 2 do n = n + #shirudo.nl_dump(0, 18, '') end "	\
+	"assert(n == 16)"
+
+static void a_run_takes_sixteen_megabytes_of_answers(void)
+{
+	struct attach_plan plan = {};
+	int i;
+
+	for (i = 0; i < 16; i++) {
+		fake_megabyte();
+		if (i == 7)
+			fake_done(0);
+	}
+	fake_done(0);
+	EXPECT_EQ(plan_after(COUNT_ANSWERS, &plan), 0);
+	attach_plan_free(&plan);
+
+	for (i = 0; i < 16; i++) {
+		fake_megabyte();
+		if (i == 7)
+			fake_done(0);
+	}
+	fake_link(4, "eth0");
+	EXPECT_EQ(plan_after(COUNT_ANSWERS, &plan), -EINVAL);
+}
+
+#define ANSWERS_PAID	5000
+
+/* Each answer takes 400 instructions, two million in all. */
+static void a_dump_pays_for_the_work_on_its_answers(void)
+{
+	static struct nlmsghdr answers[ANSWERS_PAID];
+	struct attach_plan plan = {};
+	int i;
+
+	for (i = 0; i < ANSWERS_PAID; i++)
+		answers[i] = (struct nlmsghdr){
+			NLMSG_HDRLEN, RTM_NEWLINK, NLM_F_MULTI, 1, 0,
+		};
+	fake_datagram(answers, sizeof(answers));
+	fake_done(0);
+	EXPECT_EQ(plan_after("for _, msg in ipairs(shirudo.nl_dump(0, 18, '')) do "
+			     "for i = 1, 400 do end end", &plan), 0);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(plan_after("for n = 1, 5000 do for i = 1, 400 do end end",
+			     &plan), -EINVAL);
+}
+
+static void numbers_become_little_endian_bytes(void)
+{
+	struct attach_plan plan = {};
+
+	EXPECT_EQ(plan_after("assert(shirudo.u16le(0x1234) == '\\52\\18') "
+			     "assert(shirudo.u16le(65535) == '\\255\\255') "
+			     "assert(shirudo.u32le(0x12345678) == '\\120\\86\\52\\18') "
+			     "assert(shirudo.u32le(4294967295) == '\\255\\255\\255\\255') "
+			     "assert(shirudo.u32le(0) == '\\0\\0\\0\\0') "
+			     "assert(not pcall(shirudo.u16le, 65536)) "
+			     "assert(not pcall(shirudo.u16le, -1)) "
+			     "assert(not pcall(shirudo.u16le, 1.5)) "
+			     "assert(not pcall(shirudo.u32le, 4294967296)) "
+			     "assert(not pcall(shirudo.u32le, 0 / 0)) "
+			     "assert(not pcall(shirudo.u32le, 'x'))", &plan), 0);
+	attach_plan_free(&plan);
+}
+
+/* What reaches the system stays out of an attach script as out of a decoder. */
+static void a_script_reaches_the_kernel_through_dumps_alone(void)
+{
+	struct attach_plan plan = {};
+
+	EXPECT_EQ(plan_after("assert(io == nil and os == nil and require == nil) "
+			     "assert(load == nil and ffi == nil and jit == nil) "
+			     "for name in pairs(shirudo) do "
+			     "assert(name == 'nl_dump' or name == 'u16le' or name == 'u32le') "
+			     "end", &plan), 0);
+	attach_plan_free(&plan);
+}
+
+static void a_decoder_slot_has_no_attribute_methods(void)
+{
+	static const char source[] = "return slot.attr == nil and slot.len == nil";
+	static const __u8 bytes[4];
+	struct lua_sandbox sb;
+
+	ASSERT_EQ(lua_sandbox_open(&sb, "unit"), 0);
+	lua_push_slot(sb.L, bytes, sizeof(bytes));
+	lua_setglobal(sb.L, "slot");
+	ASSERT_EQ(lua_sandbox_load(&sb, source, sizeof(source) - 1, "=unit"), 0);
+	EXPECT_TRUE(lua_toboolean(sb.L, -1));
+	lua_sandbox_close(&sb);
+}
+
+static const struct unit_case cases[] = {
+	UNIT_CASE(a_script_returns_its_plan),
+	UNIT_CASE(the_script_reads_why_it_runs_and_its_programs),
+	UNIT_CASE(sources_load_in_order_into_one_state),
+	UNIT_CASE(a_script_that_fails_returns_no_plan),
+	UNIT_CASE(a_plan_shirudo_cannot_carry_out_is_refused),
+	UNIT_CASE(a_name_two_programs_share_names_neither),
+	UNIT_CASE(a_plan_holds_as_many_links_as_the_cap),
+	UNIT_CASE(a_dump_hands_the_script_each_answer),
+	UNIT_CASE(an_answer_is_read_by_offset_and_by_attribute),
+	UNIT_CASE(a_request_is_only_ever_a_read),
+	UNIT_CASE(a_dump_that_fails_is_an_error_of_the_script),
+	UNIT_CASE(a_run_makes_sixteen_dumps),
+	UNIT_CASE(an_interrupted_dump_starts_over),
+	UNIT_CASE(a_run_takes_sixteen_megabytes_of_answers),
+	UNIT_CASE(a_dump_pays_for_the_work_on_its_answers),
+	UNIT_CASE(numbers_become_little_endian_bytes),
+	UNIT_CASE(a_script_reaches_the_kernel_through_dumps_alone),
+	UNIT_CASE(a_decoder_slot_has_no_attribute_methods),
+	{}
+};
+
+UNIT_SUITE(attach, cases);
