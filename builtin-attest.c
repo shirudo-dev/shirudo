@@ -1134,7 +1134,7 @@ static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
 		goto out;
 	}
 	if (tpm_ek_create(tpm, id->ek_rsa, &ek) ||
-	    ek.name_len != sizeof(id->ek_name) ||
+	    ek.name_len > sizeof(id->ek_name) ||
 	    ek.public_len > sizeof(id->ek_public)) {
 		ret = enroll_fail(ENROLL_NOT_READY,
 				  "the TPM made no endorsement key");
@@ -1142,7 +1142,8 @@ static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
 	}
 	memcpy(id->ek_public, ek.public, ek.public_len);
 	id->ek_public_len = ek.public_len;
-	memcpy(id->ek_name, ek.name, sizeof(id->ek_name));
+	memcpy(id->ek_name, ek.name, ek.name_len);
+	id->ek_name_len = ek.name_len;
 out:
 	tpm_key_flush(tpm, &ek);
 	tpm_close(tpm);

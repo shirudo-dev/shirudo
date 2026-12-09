@@ -14,12 +14,23 @@
 	"1111111111111111111111111111111111111111111111111111111111111111"
 #define NONCE	\
 	"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
-#define BLOB	\
+#define RSA_BLOB	\
 	"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
 	"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-#define CREDENTIAL(kind)	\
-	"{\"kind\":\"" kind "\",\"ek\":{\"type\":\"ecc\"},\"ak_name\":\"" AK \
-	"\",\"credential_blob\":\"" BLOB "\",\"secret\":\"0102\"}"
+#define BLOB	RSA_BLOB "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+/* The names of an endorsement key on RSA and on P-384, each of 0x33. */
+#define RSA_NAME	\
+	"33333333333333333333333333333333333333333333333333333333333333333333"
+#define NAME	RSA_NAME "33333333333333333333333333333333"
+#define CREDENTIAL_OF(kind, type, name, blob)	\
+	"{\"kind\":\"" kind "\",\"ek\":{\"type\":\"" type "\",\"name\":\"" \
+	name "\"},\"ak_name\":\"" AK "\",\"credential_blob\":\"" blob \
+	"\",\"secret\":\"0102\"}"
+#define CREDENTIAL(kind)	CREDENTIAL_OF(kind, "ecc-p384", NAME, BLOB)
+/* An endorsement key name of TPM_EK_NAME_LEN bytes of 0x22. */
+#define BLOB_NAME	\
+	"22222222222222222222222222222222222222222222222222" \
+	"22222222222222222222222222222222222222222222222222"
 #define CHALLENGE(schema, nonce, session, credential)	\
 	"{\"schema\":\"" schema "\",\"nonce\":\"" nonce "\",\"session\":\"" \
 	session "\",\"challenge\":" credential "}"
@@ -79,6 +90,7 @@ static void request_names_the_instance_or_the_endorsement_key(void)
 	id.ek_public[0] = 0x00;
 	id.ek_public[1] = 0x01;
 	memset(id.ek_name, 0x22, sizeof(id.ek_name));
+	id.ek_name_len = TPM_NAME_LEN;
 	id.ek_cert_len = 3;
 	memcpy(id.ek_cert, "\x30\x01\x00", 3);
 	ASSERT_EQ(enroll_request_emit(&id, &doc, &len, &cap), 0);
@@ -87,6 +99,16 @@ static void request_names_the_instance_or_the_endorsement_key(void)
 	EXPECT_TRUE(span_find(doc, len, "\"ek_certificate\":\"MAEA\""));
 	EXPECT_TRUE(!span_find(doc, len, "\"instance\""));
 	xfree(doc, cap);
+
+	id.ek_rsa = false;
+	id.ek_name_len = TPM_EK_NAME_LEN;
+	ASSERT_EQ(enroll_request_emit(&id, &doc, &len, &cap), 0);
+	EXPECT_TRUE(span_find(doc, len, "\"type\":\"ecc-p384\",\"public\":\"0001\""));
+	EXPECT_TRUE(span_find(doc, len, "\"name\":\"" BLOB_NAME "\"}"));
+	xfree(doc, cap);
+	id.ek_name_len = TPM_EK_NAME_LEN + 1;
+	EXPECT_EQ(enroll_request_emit(&id, &doc, &len, &cap), -E2BIG);
+	id.ek_name_len = TPM_EK_NAME_LEN;
 
 	id.ek_cert_len = ENROLL_EK_CERT_MAX + 1;
 	EXPECT_EQ(enroll_request_emit(&id, &doc, &len, &cap), -E2BIG);
@@ -108,9 +130,17 @@ static void challenge_carries_nonce_session_and_credential(void)
 	EXPECT_EQ(c.nonce[ENROLL_NONCE_LEN - 1], 0x0f);
 	EXPECT_STREQ(c.session, "c2Vzc2lvbi10b2tlbl8x");
 	EXPECT_TRUE(!c.challenge.ek_rsa);
-	EXPECT_EQ(c.challenge.blob_len, (size_t)TPM_ID_OBJECT_LEN);
+	EXPECT_EQ(c.challenge.blob_len, (size_t)TPM_ID_OBJECT_SHA384_LEN);
 	EXPECT_EQ(c.challenge.secret_len, 2U);
 	EXPECT_EQ(c.challenge.ak_name[1], 0x0b);
+
+	ASSERT_EQ(challenge(CHALLENGE("shirudo.enroll.challenge/1", NONCE,
+				      "abc",
+				      CREDENTIAL_OF("shirudo-credential",
+						    "rsa", RSA_NAME,
+						    RSA_BLOB)), &c), 0);
+	EXPECT_TRUE(c.challenge.ek_rsa);
+	EXPECT_EQ(c.challenge.blob_len, (size_t)TPM_ID_OBJECT_LEN);
 }
 
 static void challenge_out_of_form_is_refused_whole(void)
@@ -130,6 +160,18 @@ static void challenge_out_of_form_is_refused_whole(void)
 			  CREDENTIAL("shirudo-credential")),
 		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
 			  CREDENTIAL("shirudo-evidence")),
+		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
+			  CREDENTIAL_OF("shirudo-credential", "ecc", NAME,
+					BLOB)),
+		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
+			  CREDENTIAL_OF("shirudo-credential", "ecc-p384",
+					NAME, RSA_BLOB)),
+		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
+			  CREDENTIAL_OF("shirudo-credential", "rsa", RSA_NAME,
+					BLOB)),
+		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
+			  CREDENTIAL_OF("shirudo-credential", "ecc-p384",
+					RSA_NAME, BLOB)),
 		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc", "{}"),
 		CHALLENGE("shirudo.enroll.challenge/1", NONCE, "abc",
 			  "\"text\""),

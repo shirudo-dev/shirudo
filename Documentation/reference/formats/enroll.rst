@@ -97,7 +97,7 @@ Request
    {"schema": "shirudo.enroll.request/1",
     "provider": "tpm",
     "ak_name": "000b...",
-    "ek": {"type": "ecc", "public": "0023...", "name": "000b..."},
+    "ek": {"type": "ecc-p384", "public": "0023...", "name": "000c..."},
     "ek_certificate": "MIIC..."}
 
 .. list-table::
@@ -116,12 +116,15 @@ Request
      - With ``aws`` only. The EC2 instance ID, ``i-`` and 8 to 17 hex
        digits.
    * - ``ek.type``
-     - With ``tpm`` only. ``rsa`` or ``ecc``, the type of key the
-       endorsement certificate describes.
+     - With ``tpm`` only. ``ecc-p384`` or ``rsa``, the type of key the
+       endorsement certificate describes: the P-384 key, or the RSA
+       one of a TPM that has a certificate for no other.
    * - ``ek.public``
      - With ``tpm`` only. The endorsement key's public area.
    * - ``ek.name``
-     - With ``tpm`` only. The endorsement key's name, 68 hex digits.
+     - With ``tpm`` only. The endorsement key's name: ``000c`` and 96
+       hex digits for the P-384 key, whose name is a SHA-384, ``000b``
+       and 64 for the RSA key.
    * - ``ek_certificate``
      - With ``tpm`` only. The endorsement certificate from the TPM's NV
        storage, DER in standard base64 with padding.
@@ -138,9 +141,9 @@ Challenge
     "nonce": "5f1c...",
     "session": "AbC_d-9...",
     "challenge": {"kind": "shirudo-credential",
-                  "ek": {"type": "ecc"},
+                  "ek": {"type": "ecc-p384", "name": "000c..."},
                   "ak_name": "000b...",
-                  "credential_blob": "0020...",
+                  "credential_blob": "0030...",
                   "secret": "0044..."}}
 
 .. list-table::

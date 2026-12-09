@@ -49,7 +49,8 @@ struct enroll_identity {
 	bool		ek_rsa;
 	__u8		ek_public[TPM_PUBLIC_MAX];
 	size_t		ek_public_len;
-	__u8		ek_name[TPM_NAME_LEN];
+	__u8		ek_name[TPM_EK_NAME_LEN];
+	size_t		ek_name_len;
 	__u8		ek_cert[ENROLL_EK_CERT_MAX];
 	size_t		ek_cert_len;
 };
