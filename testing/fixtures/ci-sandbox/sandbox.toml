@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# The sandbox t3121 puts its job in: the job reaches the CI service, what
+# it starts itself on two ports of the loopback and the signing agent.
+
+[networks]
+loopback = ["127.0.0.1/32", "::1/128"]
+
+[sandbox.ci-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [18080] },
+	{ to = ["@loopback"], ports = ["20080-20081"] },
+]
+unix = ["/tmp/shirudo-ci-sandbox/run/agent.sock"]
+secrets = ["ci-secrets"]

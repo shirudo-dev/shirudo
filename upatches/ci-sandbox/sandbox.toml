@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# The rules of each sandbox the Beefile declares as a policy. README.md
+# describes the keys.
+
+[networks]
+loopback = ["127.0.0.0/8", "::1/128"]
+
+# A job reaches the proxy on the runner, which decides what it reaches
+# beyond, and what it starts itself on the loopback. It gets no resolver:
+# the proxy resolves the names.
+[sandbox.ci-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [3128] },
+	{ to = ["@loopback"], ports = ["1024-65535"] },
+]
+unix = []
+secrets = ["ci-secrets"]

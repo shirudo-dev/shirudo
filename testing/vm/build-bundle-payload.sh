@@ -842,6 +842,35 @@ build_policy_exec_graph_fixture()
 		>"$TMP_DIR/fixtures/shirudo-test-policy-exec-graph.unload.upatch"
 }
 
+build_ci_sandbox_fixture()
+{
+	local source_dir="$FIXTURE_WORK/ci-sandbox"
+	local package="$FIXTURE_WORK/ci-sandbox-1.0.0.bee"
+
+	mkdir -p "$source_dir"
+	cp "$REPO_ROOT/upatches/ci-sandbox/ci-sandbox.bpf.c" \
+		"$REPO_ROOT/upatches/ci-sandbox/gen_policy.py" \
+		"$REPO_ROOT/testing/fixtures/ci-sandbox/sandbox.toml" \
+		"$source_dir/"
+	cp "$REPO_ROOT/testing/fixtures/ci-sandbox/probe.Beefile" \
+		"$source_dir/Beefile"
+	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
+	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"
+	(
+		cd "$FIXTURE_WORK"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$source_dir" \
+			--version 1.0.0 --keys-dir "$FIXTURE_WORK/trusted" \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h"
+	)
+	tar -xOf "$package" \
+		ci-sandbox-1.0.0/upatches/ci-sandbox.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-ci-sandbox.upatch"
+	tar -xOf "$package" \
+		ci-sandbox-1.0.0/upatches/ci-sandbox.unload.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-ci-sandbox.unload.upatch"
+}
+
 log "building target-test fixtures"
 mkdir -p "$TMP_DIR/fixtures/decoders" "$FIXTURE_WORK/trusted" \
 	"$FIXTURE_WORK/foreign" "$FIXTURE_WORK/own" "$FIXTURE_WORK/third"
@@ -894,6 +923,7 @@ queue_fixture build_fixture basic.bpf.c shirudo-test-foreign "$FIXTURE_WORK/fore
 queue_fixture build_fixture basic.bpf.c shirudo-test-own-keyring "$FIXTURE_WORK/own"
 queue_fixture build_policy_labels_fixture
 queue_fixture build_policy_exec_graph_fixture
+queue_fixture build_ci_sandbox_fixture
 queue_fixture build_obs_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"

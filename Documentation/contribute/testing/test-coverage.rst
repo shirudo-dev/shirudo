@@ -277,6 +277,15 @@ signed config image.
        that is no jar, a jar without a ``Premain-Class``, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
        refused
+   * - ``t3015-ci-sandbox-policy``
+     - ``gen_policy.py`` of ``upatches/ci-sandbox`` writes the network,
+       port, Unix socket and secret rules of a ``sandbox.toml`` into
+       ``sandbox_policy`` as the programs read them. It refuses a
+       sandbox or a secret without a policy of the Beefile, a sandbox
+       that names its own files as secrets, a key or a table it does
+       not know, a network, a port or a socket address it cannot read,
+       and more rules than the upatch holds. The package builds with
+       the Beefile and the rules it ships
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -394,6 +403,23 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-ci-sandbox``
+     - The ``ci-sandbox`` upatch against a CI job that runs an
+       attacker's steps as an unprivileged user, with the secrets of its
+       CI service in its environment. Without the upatch the job posts
+       them to the attacker's host by IPv4, IPv6 and IPv4-mapped
+       address, on two ports and from a child program, sends them as a
+       DNS name, through an IPv6 routing header whose first hop is the
+       attacker, and on a connection the attacker opens. It has a local
+       daemon act for it over a Unix socket, reads the release key by
+       its name and by a hard link, and reads the environment and the
+       memory of the signing agent and signals it. In the sandbox each
+       of these is refused or gets no answer, and nothing reaches the
+       attacker. The job still gets a token from the CI service, a
+       signature from the agent and its own loopback and Unix sockets,
+       and can still print the secrets of its environment to the job
+       log. A job that an unlabeled program starts, and every job after
+       the unload, is unrestricted
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1382,7 +1408,8 @@ Coverage by area
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
        Unauthorized policy-xattr changes: ``t6111``. Task and socket
-       inheritance: ``t6141``, ``t6142``
+       inheritance: ``t6141``, ``t6142``. A sandbox that enforces by
+       them: ``t3015``, ``t3121``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
        ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,

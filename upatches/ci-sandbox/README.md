@@ -1,0 +1,244 @@
+# ci-sandbox
+
+The `ci-sandbox` package installs the `ci-sandbox` upatch, which puts
+the jobs of a CI runner in a sandbox. A job runs what everyone who can
+push to its repository wrote, a workflow or a test, and runs it with the
+secrets its CI service hands it, on a machine that keeps secrets of its
+own. A sandbox restricts every task that executed one of its files, and
+the tasks those start, in four things:
+
+- where it connects and sends: the networks and ports it names;
+- which Unix sockets it connects and sends to: those of its own tasks
+  and those it names;
+- which files it opens: none labeled as one of its secrets;
+- which tasks it reads: those in the sandbox.
+
+The package ships one sandbox, `ci-job`, for the worker of a GitHub
+Actions runner installed in `/opt/actions-runner`. Its jobs reach a
+proxy on the runner and what they start themselves on the loopback
+device, and they open neither the files of `/etc/ci-secrets` nor the
+runner's own credentials. Replace its paths and rules with those of
+your runner.
+
+The sandbox does not keep an attacker's code out of a job. It keeps
+that code from sending what the job holds to a host of the attacker's,
+from reading a key the runner signs releases with, and from reading the
+memory of the processes around the job. A secret the CI service puts in
+the environment of a job is still the job's to print, and the job log
+goes to the CI service: keep the keys that matter out of the job, as
+"Set up a runner" says, and see "Limits".
+
+A sandbox restricts and never grants: a task in it keeps every limit it
+had. It is no boundary against root, inside the sandbox or outside it.
+
+## Define a sandbox
+
+A sandbox has two parts. The `Beefile` gives it a name, a policy bit and
+the executables that put a task in it, as a `[[upatches.policy]]` table
+(see `Documentation/reference/formats/beefile.rst`), and gives its
+secrets a name, a bit and their paths the same way:
+
+```toml
+[[upatches.policy]]
+id = "ci-job"
+bit = 0x100
+paths = ["/opt/actions-runner/bin/Runner.Worker"]
+
+[[upatches.policy]]
+id = "ci-secrets"
+bit = 0x200
+paths = ["/etc/ci-secrets/*"]
+```
+
+`sandbox.toml` gives the rules of the sandbox of that name:
+
+```toml
+[networks]
+loopback = ["127.0.0.0/8", "::1/128"]
+
+[sandbox.ci-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [3128] },
+	{ to = ["@loopback"], ports = ["1024-65535"] },
+]
+unix = ["/run/sign-agent/agent.sock"]
+secrets = ["ci-secrets"]
+```
+
+| Key | Without it | With it |
+|---|---|---|
+| `network` | The task connects anywhere. | It connects and sends only to the peers listed. An entry is a table: `to` lists networks, IPv4 or IPv6 in CIDR form, or `@<name>` for a list of `[networks]`, and `ports` lists ports and `"<first>-<last>"` ranges. An entry without `ports` covers every port. An IPv4 network also covers its IPv4-mapped IPv6 form. `network = []` allows no IP peer. |
+| `unix` | The task connects to any Unix socket. | It connects and sends only to the Unix sockets that tasks of the sandbox created, and to those bound to an address listed: an absolute path, as the server bound it, or `@<name>` for an abstract address. `unix = []` allows its own alone. |
+| `secrets` | The task opens what its user may. | It opens no file labeled with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile, under any name the file has. |
+
+A task with a `network` rule creates TCP and UDP sockets of IPv4 and
+IPv6, and Unix and netlink sockets. It creates no other socket: no raw
+or packet socket, and none of another protocol or family. The kernel
+also checks every packet that one of its sockets sends, and drops it
+unless its destination is in a network the sandbox lists. That second
+check holds where the address of `connect()` is not where the packet
+goes: a socket with an IPv6 routing header, which a task sets without
+any privilege, sends to the first address of the header.
+
+With `unix = []` a task reaches neither the journal's socket nor a name
+service daemon or a message bus. List the sockets a job needs, and none
+of a service that acts for its clients.
+
+Every sandbox keeps its tasks from the memory of the tasks outside it. A
+task in a sandbox does not read the memory, the environment or the
+descriptors of a task outside, by `/proc/<pid>/mem`,
+`/proc/<pid>/environ`, `/proc/<pid>/fd`, `process_vm_readv()` or
+`ptrace()`, and does not send it a signal with `kill()`. Among the tasks
+of its own sandbox it does all of that.
+
+The package holds up to 32 sandboxes with `secrets`, 128 network rules,
+one for each network and port range of an entry, and 32 Unix socket
+addresses of at most 107 bytes. A task in two sandboxes, one that
+executed files of both, is held to the rules of each.
+
+`gen_policy.py` turns `sandbox.toml` into the `sandbox_policy` variable
+of the upatch when `shirudo bpm build` runs. It fails the build for a
+sandbox or a secret the Beefile declares no policy for, for a sandbox
+that names its own files as secrets, and for a network, a port, an
+address, a key or a table it cannot read. Read back what a build holds
+with:
+
+```sh
+shirudo bpm info data ci-sandbox-<version>.bee upatches/ci-sandbox.upatch
+```
+
+## Set up a runner
+
+The rules hold for a job only on a runner that gives the job no way
+around them:
+
+1. Install the runner so that a job cannot change it. The worker, the
+   programs and the configuration the runner's service reads, and every
+   directory on the way to them belong to root, and the runner does not
+   update itself. A file that replaces a labeled one carries no label,
+   so a job that replaced the worker would start the next job outside
+   the sandbox.
+2. Run the runner and its jobs as a user without privileges, with
+   `NoNewPrivileges=yes` in the unit and no `sudo`. Root in a sandbox
+   changes routes, adds a tunnel and reads a disk.
+3. Leave the job's user nothing that runs its files later, outside the
+   sandbox: no crontab, no user manager that lingers, no login that
+   reads a shell profile. The sandbox does not restrict what a job
+   writes.
+4. Give a job one way out, a proxy that forwards only to the hosts you
+   list, and name the proxy by address in the job's environment. A job
+   then needs no resolver.
+5. Keep the keys that matter out of the job. Put a signing key in a
+   file of a `secrets` policy and have an agent sign with it, one that
+   the service manager starts and not the job. List the agent's socket
+   under `unix`. The job gets its signatures and never the key, so the
+   key leaves neither over the network nor in the job log.
+6. Leave no service within the rules that acts for its clients: a
+   container engine or a message bus on a Unix socket listed, an SSH
+   server, a mail relay or a second proxy on a loopback port allowed.
+
+## Build and publish
+
+Build in a directory that holds shirudo's BPF headers and a `vmlinux.h`
+(see `Documentation/start/guides/publish-package.rst`):
+
+```sh
+shirudo bpm build upatches/ci-sandbox --version 1.0.0 --keys-dir <keys>
+shirudo bpm push ci-sandbox-1.0.0.bee oci://<registry>/<namespace>/ci-sandbox --keys-dir <keys>
+shirudo bpm tree append ci-sandbox-1.0.0.bee oci://<registry>/<tree> --keys-dir <keys>
+```
+
+The Beefile has a tree entry whose selector takes the nodes labeled
+`role=ci-runner`, so a node that syncs the tree loads the upatch only
+when its signed config image gives it that label. `tools/put-shields`,
+and `make shields` with it, publishes the package with the other
+shields of `upatches/`.
+
+`--rodata-input sandbox=<file>` builds with other rules for the
+policies of the Beefile, and `shirudo bpm config update` signs new rules
+into a package already built, without compiling it again.
+
+## What a load does
+
+The load labels each path of the Beefile that exists on the target with
+its policy bit, in the `security.bpf.shirudo.policy` xattr. shirudo
+gives a task the bits of every file it executes, and its children
+inherit them, so a task enters a sandbox at its next `execve()` of a
+labeled file. An unload leaves the labels, which restrict nothing once
+the upatch is gone.
+
+A refused call fails with `EACCES`, an open included when the label of
+its file cannot be read. A datagram the kernel drops as it leaves fails
+its `sendto()` with `EPERM`, and a TCP connection whose packets it
+drops gets no answer.
+
+## Limits
+
+- The sandbox is for a runner you host and run as a shirudo target. A
+  runner that the CI service hosts is no target and loads no upatch.
+- It does not keep an attacker's code out of a job, and does nothing
+  about how the code got there. Who may change a workflow or start a
+  job is for the CI service to restrict.
+- What a job holds leaves with what the job may send. The job log and
+  the artifacts go to the CI service, and a job can print there, in any
+  encoding, a secret of its environment or of a file it may open. Only
+  a secret the job cannot read stays on the runner.
+- The program that starts a job is in the sandbox with the job's steps.
+  The sandbox keeps no step from the memory of that program, and so
+  from whatever the CI service handed it for the job, a secret that no
+  step was given included.
+- Only what the labeled executable starts is in the sandbox. What a
+  service outside it starts for a job, as a container engine starts a
+  container, runs outside. The rules shipped list the socket of no such
+  service, so a job that needs one fails.
+- A peer the rules allow passes on what a job sends it. A proxy that
+  forwards to any host is a way out, and so is a resolver, which
+  carries data in the names a job asks it for.
+- The sandbox does not restrict what a task writes. A file that a
+  program outside the sandbox later executes or reads as its
+  configuration takes the job's code out of the sandbox.
+- Root is not held by it. Root in a sandbox sends a packet for an
+  allowed address somewhere else, with a route or a tunnel, and reads a
+  labeled file from its disk. Root outside starts a task from an
+  unlabeled file, which is in no sandbox.
+- A path that does not exist at the load is not labeled, and a file
+  that replaces a labeled one, as an upgrade does, is a new file without
+  the label, whether a path or a pattern named it. Load the upatch
+  again after the runner is installed or upgraded, and after a key is
+  replaced.
+- A job that runs during the load stays outside the sandbox: a task
+  enters it when it executes a labeled file, not before.
+- The rules cover what a task does itself. A descriptor or a socket
+  that was open before the task entered the sandbox, or that a process
+  outside passes to it, works as before.
+- A task in the sandbox may listen. A peer outside the networks listed
+  gets no answer from its listener, and a port that nothing listens on
+  refuses the connection, so whoever reaches the runner can tell the
+  two apart. Filter what comes in at the runner.
+- The check of a packet that leaves compares its address, not its port.
+- The process rule covers reading a task and `kill()`. A task in the
+  sandbox can still disturb a task of its user outside it, by lowering
+  its resource limits or by having the kernel signal it for a
+  descriptor, with `fcntl(F_SETOWN)`.
+- Tasks in and out of the sandbox that share a user still share that
+  user's files, shared memory and kernel keyrings, and the command line
+  of every task is readable in `/proc/<pid>/cmdline`.
+- The `ci-job` sandbox shipped has run no job of the runner it names.
+  The tests of the package stand in for a runner with an executable
+  under a labeled name, on x86-64 alone. Try the rules on a runner of
+  yours before you rely on them.
+
+## Kernels and cost
+
+The programs keep no state that runs share: they read the policy bits
+of a task or a socket and the rules, which never change after the load,
+so they are right on every preemption model. The open hook reads the
+label into a buffer of the task's own.
+
+A task in no sandbox pays one task-storage lookup at each hook: the LSM
+hooks of `socket()`, `connect()`, `sendmsg()` with an address, a Unix
+socket's `connect()` and datagram send, `open()`, an access to another
+task's memory and `kill()`. Every packet the machine sends from a
+socket pays one socket-storage lookup. A task in a sandbox pays a scan
+of the rules on top, at most 128 network rules or 32 socket addresses
+of 112 bytes, and one read of the file's xattr at each `open()`.

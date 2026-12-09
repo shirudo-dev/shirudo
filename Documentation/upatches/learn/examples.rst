@@ -13,9 +13,10 @@ complete observability package with arena tables, serializers, decoders
 and generated ``.rodata``, in ``kernel-cve`` three small CVE
 detectors exported from a mitigation campaign and one CVE mitigation,
 each a package of its own, ``app-sandbox``, which enforces with
-policy labels and generated ``.rodata``, and ``tls-pqc-kex``, which
-changes what a function of a userspace library answers in the tasks
-its policy labels select.
+policy labels and generated ``.rodata``, ``ci-sandbox``, which does the
+same for the jobs of a CI runner and also rules on the packets they
+send, and ``tls-pqc-kex``, which changes what a function of a userspace
+library answers in the tasks its policy labels select.
 
 Beyond the packages in this tree, third-party projects publish
 registries of upatches, which the `community page
@@ -195,6 +196,86 @@ fails the build for rules without a policy table. The package's
 cover. ``t9114-app-sandbox`` takes the package from its sources to a
 node and back (:ref:`testing-sandbox`), and :src:`tools/put-shields`
 publishes it with the shields of ``kernel-cve``.
+
+ci-sandbox
+----------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Item
+     - Content
+   * - Package
+     - ``ci-sandbox``, from :src:`upatches/ci-sandbox/Beefile`
+   * - upatch
+     - ``ci-sandbox``, built from ``ci-sandbox.bpf.c``: eight ``lsm``
+       programs, a ``cgroup_skb/egress`` program and one task-storage
+       map, which holds a file's label while the open hook reads it
+   * - Policy labels
+     - two ``[[upatches.policy]]`` tables: ``ci-job``, the sandbox, with
+       the executable that starts a job, and ``ci-secrets``, the files
+       no job opens
+   * - Generated data
+     - ``sandbox_policy``, which ``gen_policy.py`` writes from
+       ``sandbox.toml`` and the policy bits of the Beefile
+   * - Tree entry
+     - ``ci-sandbox``, for the nodes labeled ``role=ci-runner``
+
+A job of a CI runner runs what everyone who can push to its repository
+wrote, with the secrets its CI service hands it, on a machine that
+keeps secrets of its own. The sandbox does not keep such code out of a
+job. It keeps the code from sending what the job holds anywhere but to
+the peers listed, from opening a key the runner keeps, and from reading
+the memory of the tasks around the job. The programs read the policy
+bits of the task, or of the socket, and the rules of ``sandbox_policy``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Hook
+     - Refuses, for a task in a sandbox
+   * - ``lsm/socket_connect``, ``lsm/socket_sendmsg``
+     - an IPv4 or IPv6 peer outside the networks and ports of its
+       ``network`` rule, and a peer of a family other than those, Unix
+       and netlink
+   * - ``lsm/socket_create``
+     - a socket other than TCP and UDP over IPv4 and IPv6, Unix and
+       netlink, when it has a ``network`` rule
+   * - ``cgroup_skb/egress``
+     - a packet to a destination outside those networks, from a socket
+       that a task of the sandbox created: the kernel drops it
+   * - ``lsm/unix_stream_connect``, ``lsm/unix_may_send``
+     - a Unix socket that no task of the sandbox created and whose
+       address its ``unix`` rule does not list
+   * - ``lsm.s/file_open``
+     - a file labeled with a policy that its ``secrets`` rule names,
+       under any name
+   * - ``lsm/ptrace_access_check``
+     - reading the memory, the environment or the descriptors of a task
+       outside the sandbox
+   * - ``lsm/task_kill``
+     - a signal to a task outside the sandbox
+
+The address a task gives ``connect()`` is not always where its packets
+go: a socket with an IPv6 routing header, which needs no privilege,
+sends to the first address of the header. The egress program rules on
+the packet for that reason. It runs where the current task may be any
+task, so it takes the sandbox from ``shirudo_sock_policy``, where
+shirudo keeps the policy bits of the task that created the socket.
+
+The ``cred`` argument of ``task_kill`` is ``NULL`` when the current
+task sends the signal, and the program compares it through
+``bpf_rdonly_cast()``, as :ref:`hook-arguments-null` explains.
+
+The package's ``README.md`` describes the rule keys, how to set up a
+runner and what the sandbox does not cover: a job can still print a
+secret of its own environment to the job log, which goes to the CI
+service. ``t3015-ci-sandbox-policy`` checks the generator and builds the
+package as it ships. ``t3121-ci-sandbox`` runs a job whose steps try
+each way out, without the upatch, in the sandbox and after the unload.
+:src:`tools/put-shields` publishes the package with the other shields.
 
 tls-pqc-kex
 -----------
