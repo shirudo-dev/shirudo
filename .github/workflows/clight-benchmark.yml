@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+name: Clight cache benchmark
+
+on:
+  push:
+    branches:
+      - tmp/clight-cache-benchmark
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clight-cache-benchmark-${{ github.ref }}
+  queue: max
+
+jobs:
+  # Seed the branch-local caches with the latest successful advisory inputs.
+  seed:
+    name: Warm cache seed
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: seed
+      source_sha: e0d0ae121fe89af24473202b627c542a3412378e
+      baseline_sha: 56f2bded3feaafb1ba6fdd870048109df9777de6
+
+  # Keep cache writes in historical push order. Proof failures still leave
+  # an artifact and the next job restores the latest successful cache.
+  replay_01:
+    name: 5cf9b43b · CBMC complete
+    needs: seed
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 01-5cf9b43b
+      source_sha: 5cf9b43be5b0eee07cbafb23e64e5b2a482b8334
+      baseline_sha: 55c598e280f708cb764dd1cdccae9ef2c0ceb2dd
+
+  replay_02:
+    name: 0d7e51bc · CBMC complete
+    needs: [seed, replay_01]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 02-0d7e51bc
+      source_sha: 0d7e51bcddd9a2ee6079a808d2800301a282f88c
+      baseline_sha: 55c598e280f708cb764dd1cdccae9ef2c0ceb2dd
+
+  replay_03:
+    name: 2b760199 · CBMC complete
+    needs: [seed, replay_02]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 03-2b760199
+      source_sha: 2b760199084f9a00676fc01880f117bf17768475
+      baseline_sha: 55c598e280f708cb764dd1cdccae9ef2c0ceb2dd
+
+  replay_04:
+    name: 59aaf2bb · CBMC complete
+    needs: [seed, replay_03]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 04-59aaf2bb
+      source_sha: 59aaf2bba02f51676d61bd23291f3ea55c321dc4
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_05:
+    name: 5879ce33 · CBMC complete
+    needs: [seed, replay_04]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 05-5879ce33
+      source_sha: 5879ce330e00dda5fe2482e6b47185bc964094a7
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_06:
+    name: cb8aeaad · CBMC complete
+    needs: [seed, replay_05]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 06-cb8aeaad
+      source_sha: cb8aeaad90b0729a2c4e468d779b015e7378abcf
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_07:
+    name: 25c30411 · CBMC canceled
+    needs: [seed, replay_06]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 07-25c30411
+      source_sha: 25c3041196e16bf6d62540d2b0c975c9e18279da
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_08:
+    name: 56880c40 · CBMC complete
+    needs: [seed, replay_07]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 08-56880c40
+      source_sha: 56880c40c8c97d30043849d321ad21d04fe89f6d
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_09:
+    name: 61421c35 · CBMC complete
+    needs: [seed, replay_08]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 09-61421c35
+      source_sha: 61421c35a0500449fe8e7f85dcfe8f0c770dff71
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_10:
+    name: dbdb125e · CBMC complete
+    needs: [seed, replay_09]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 10-dbdb125e
+      source_sha: dbdb125edbdf2cc83344669cd50f8c07d723668a
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_11:
+    name: 005cecb4 · CBMC complete
+    needs: [seed, replay_10]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 11-005cecb4
+      source_sha: 005cecb43f84841f15e7786f3f90dffbcc4e99c4
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_12:
+    name: cb830aba · CBMC canceled
+    needs: [seed, replay_11]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 12-cb830aba
+      source_sha: cb830aba3945e414f206270fe0f20484149efcb6
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_13:
+    name: d17dc8e3 · CBMC canceled
+    needs: [seed, replay_12]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 13-d17dc8e3
+      source_sha: d17dc8e37d3492e8119569db5a3c8259da69307b
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_14:
+    name: a3d36eea · CBMC canceled
+    needs: [seed, replay_13]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 14-a3d36eea
+      source_sha: a3d36eeaa55c1a7f8e51f01a1d4a2b07d70863f8
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_15:
+    name: 8f94792b · CBMC canceled
+    needs: [seed, replay_14]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 15-8f94792b
+      source_sha: 8f94792b36fa67638cb8b5b67613a0a660a04371
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_16:
+    name: 2e03a272 · CBMC complete
+    needs: [seed, replay_15]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 16-2e03a272
+      source_sha: 2e03a2726e76d5c862a2925c82fc9df7ce59dc24
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_17:
+    name: 91392d9f · CBMC complete
+    needs: [seed, replay_16]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 17-91392d9f
+      source_sha: 91392d9f7f618f46b71dfe310a6a54d3fedf60a1
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_18:
+    name: 36d6243e · CBMC complete
+    needs: [seed, replay_17]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 18-36d6243e
+      source_sha: 36d6243ed7c209044a3da9d81716d1769a456ec9
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_19:
+    name: aba98564 · CBMC complete
+    needs: [seed, replay_18]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 19-aba98564
+      source_sha: aba98564e2d6bceebcbe4b7501a2c939a589976a
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_20:
+    name: 5e0b9094 · CBMC complete
+    needs: [seed, replay_19]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 20-5e0b9094
+      source_sha: 5e0b9094cf9fbf1b25c4078b17f365037e96dfaf
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_21:
+    name: f852db19 · CBMC complete
+    needs: [seed, replay_20]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 21-f852db19
+      source_sha: f852db195f86cb33d3d5ff554a31adec77b98710
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_22:
+    name: ea2ab37b · CBMC complete
+    needs: [seed, replay_21]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 22-ea2ab37b
+      source_sha: ea2ab37b0ece31bfddb9dbbc82cd70e2b7faf761
+      baseline_sha: 315f8c585bc1d8ba32c8708ef714f01d47047992
+
+  replay_23:
+    name: 094919d0 · CBMC complete
+    needs: [seed, replay_22]
+    if: ${{ !cancelled() && needs.seed.result == 'success' }}
+    uses: ./.github/workflows/clight-benchmark-job.yml
+    with:
+      case_name: 23-094919d0
+      source_sha: 094919d03b9ac766a82e6046aacfc4a5edf5a1b7
+      baseline_sha: 73004fa4b128b1c98d3598ee0b7aa09097bd4b19
