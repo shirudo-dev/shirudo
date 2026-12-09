@@ -59,10 +59,19 @@ With ``enroll.url`` set, the summary has an ``Enrollment:`` line:
 ``enrolled as <node>, as reported by <url>`` when
 ``/var/lib/shirudo/enrolled`` names the configured enrollment service,
 the tenant token ``tenant.token_file`` holds and the attestation key of
-this TPM, ``not enrolled`` otherwise, as when the token cannot be read. A
-record that came with a disk image or outlived its TPM names another
-key and counts as not enrolled; when the TPM does not answer, the
-record is taken as it reads. The line repeats what the service answered
+this TPM, ``not enrolled`` otherwise.
+
+- A record that came with a disk image or outlived its TPM names
+  another key and counts as not enrolled.
+- A token file that holds another token, or no valid token, counts as
+  not enrolled: ``attest enroll`` enrolls the target again, or fails on
+  the file.
+- When the TPM does not answer, or the token file cannot be opened or
+  read, the record is taken as it reads. The file is a secret, so that
+  is the case for a user other than root, and for a file that is
+  missing or that others can read.
+
+The line repeats what the service answered
 ``attest enroll`` (:doc:`attest-enroll`) and is no evidence of
 enrollment, which only the backend holds.
 
