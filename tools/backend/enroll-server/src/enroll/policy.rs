@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::hex;
+use crate::limit::check_budget;
 use crate::names::{is_name, is_text};
 use crate::strict::unique_map;
 use crate::tenant::token_sha256;
@@ -382,9 +383,7 @@ impl Policy {
             return Err("challenge_ttl_s is not from 1 to 3600".into());
         }
         let limits = &self.limits;
-        if limits.per_ip_burst == 0 || limits.per_ip_per_minute == 0 {
-            return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
-        }
+        check_budget(limits.per_ip_burst, limits.per_ip_per_minute)?;
         if !(1..=256).contains(&limits.commands) {
             return Err("limits.commands is not from 1 to 256".into());
         }

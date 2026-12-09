@@ -13,6 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
@@ -66,6 +67,21 @@ pub fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result
     let value = object(&mut de)?;
     de.end()?;
     Ok(value)
+}
+
+/// Reads a policy file's bytes, at most `max` of them, as an object
+/// and checks the policy with `check`.
+pub fn parse_policy<T: DeserializeOwned>(
+    bytes: &[u8],
+    max: usize,
+    check: impl FnOnce(&T) -> Result<(), String>,
+) -> Result<T, String> {
+    if bytes.len() > max {
+        return Err(format!("larger than {max} bytes"));
+    }
+    let policy: T = from_slice(bytes).map_err(|e| e.to_string())?;
+    check(&policy)?;
+    Ok(policy)
 }
 
 /// A JSON object read as a map, refusing a key given twice. serde's own

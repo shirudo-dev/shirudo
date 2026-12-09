@@ -26,6 +26,15 @@ pub struct RateLimiter {
     buckets: Mutex<HashMap<IpAddr, Bucket>>,
 }
 
+/// Checks a policy's per-IP budget: a burst and a rate per minute of
+/// at least 1 each.
+pub fn check_budget(burst: u32, per_minute: u32) -> Result<(), String> {
+    if burst == 0 || per_minute == 0 {
+        return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
+    }
+    Ok(())
+}
+
 /// One IPv6 host holds a /64, so the prefix is the source.
 fn source_of(ip: IpAddr) -> IpAddr {
     match ip {

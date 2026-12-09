@@ -9,6 +9,7 @@
 use serde::Deserialize;
 
 use super::proto::LIST_MAX;
+use crate::limit::check_budget;
 use crate::names::is_text;
 use crate::operator::Tokens;
 use crate::strict;
@@ -123,19 +124,12 @@ impl Default for Limits {
 impl Policy {
     /// Reads and checks a policy file's bytes.
     pub fn parse(bytes: &[u8]) -> Result<Policy, String> {
-        if bytes.len() > POLICY_MAX {
-            return Err(format!("larger than {POLICY_MAX} bytes"));
-        }
-        let policy: Policy = strict::from_slice(bytes).map_err(|e| e.to_string())?;
-        policy.check()?;
-        Ok(policy)
+        strict::parse_policy(bytes, POLICY_MAX, Policy::check)
     }
 
     fn check(&self) -> Result<(), String> {
         let limits = &self.limits;
-        if limits.per_ip_burst == 0 || limits.per_ip_per_minute == 0 {
-            return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
-        }
+        check_budget(limits.per_ip_burst, limits.per_ip_per_minute)?;
         if !(1..=LIST_MAX).contains(&limits.list_entries) {
             return Err(format!("limits.list_entries is not from 1 to {LIST_MAX}"));
         }

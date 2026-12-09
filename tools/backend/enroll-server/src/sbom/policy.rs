@@ -9,6 +9,7 @@
 use serde::Deserialize;
 
 use super::proto::{LIST_FINDINGS_MAX, LIST_IMAGES_MAX, SBOM_BYTES_MAX};
+use crate::limit::check_budget;
 use crate::operator::Tokens;
 use crate::strict;
 
@@ -125,19 +126,12 @@ pub fn is_store(s: &str) -> bool {
 impl Policy {
     /// Reads and checks a policy file's bytes.
     pub fn parse(bytes: &[u8]) -> Result<Policy, String> {
-        if bytes.len() > POLICY_MAX {
-            return Err(format!("larger than {POLICY_MAX} bytes"));
-        }
-        let policy: Policy = strict::from_slice(bytes).map_err(|e| e.to_string())?;
-        policy.check()?;
-        Ok(policy)
+        strict::parse_policy(bytes, POLICY_MAX, Policy::check)
     }
 
     fn check(&self) -> Result<(), String> {
         let limits = &self.limits;
-        if limits.per_ip_burst == 0 || limits.per_ip_per_minute == 0 {
-            return Err("limits.per_ip_burst and limits.per_ip_per_minute are at least 1".into());
-        }
+        check_budget(limits.per_ip_burst, limits.per_ip_per_minute)?;
         if !(1..=900).contains(&limits.command_timeout_s) {
             return Err("limits.command_timeout_s is not from 1 to 900".into());
         }
