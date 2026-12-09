@@ -7,6 +7,7 @@
 
 #![no_main]
 
+use enroll_server::names::is_name;
 use enroll_server::server::Reply;
 use enroll_server::tpm;
 use enroll_server::tree::names;
@@ -74,7 +75,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!machine.node_id.chars().any(char::is_control));
     }
     if let Ok(node) = parse_node(AK_NAME, data) {
-        assert!(names::is_name(&node.group));
+        assert!(is_name(&node.group));
         assert!((1..64).contains(&node.group.len()));
     }
 });

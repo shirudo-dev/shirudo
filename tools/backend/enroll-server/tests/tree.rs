@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use common::tree::*;
 use common::{Replied, log_text, refusal, text};
-use enroll_server::tree::issuer::SigningKey;
+use enroll_server::operator;
+use enroll_server::operator::issuer::SigningKey;
 use enroll_server::tree::store;
 use serde_json::{Value, json};
 
@@ -2227,11 +2228,11 @@ async fn a_callers_tenant_is_the_one_its_account_has() {
     );
 
     // The service reads an account's tenants once for many calls.
-    let asked = h.store.count(store::LIST_MEMBERSHIPS);
+    let asked = h.store.count(operator::LIST_MEMBERSHIPS);
     for _ in 0..5 {
         assert_eq!(trees(&alice, None).await.0, 200);
     }
-    assert_eq!(h.store.count(store::LIST_MEMBERSHIPS), asked);
+    assert_eq!(h.store.count(operator::LIST_MEMBERSHIPS), asked);
 
     // A token that names a tenant is not one of this issuer's, and a
     // token is still checked first.
@@ -2277,7 +2278,7 @@ async fn a_tenant_in_the_token_is_not_changed_by_the_header() {
             .0,
         401
     );
-    assert_eq!(h.store.count(store::LIST_MEMBERSHIPS), 0);
+    assert_eq!(h.store.count(operator::LIST_MEMBERSHIPS), 0);
 }
 
 /// The name of an endorsement key from a seed.

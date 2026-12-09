@@ -31,11 +31,11 @@ use super::store::{SBOM_FORMAT, Store};
 use crate::clickhouse::{ChError, ClickHouse, Page};
 use crate::clock::Clock;
 use crate::hex;
+use crate::operator::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use crate::operator::{
     self, Gate, OperatorCall, malformed, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::tree::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 
 /// What a call does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

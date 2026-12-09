@@ -67,7 +67,7 @@ fi
 if [ "$fuzz_seconds" -eq 0 ]; then
 	:
 elif cargo +nightly fuzz --version >/dev/null 2>&1; then
-	for target in request answer policy tree_query tree_token tree_policy \
+	for target in request answer policy tree_query operator_token tree_policy \
 		upatch_record upatch_policy upatch_show sbom_policy sbom_query; do
 		# New inputs go to the scratch corpus, never into the tree.
 		mkdir "$work/$target"

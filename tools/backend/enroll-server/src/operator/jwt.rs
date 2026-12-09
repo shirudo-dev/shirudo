@@ -22,8 +22,9 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use tokio::sync::Notify;
 
-use super::names;
-use super::policy::Tokens;
+use super::names::is_operator;
+use super::tokens::Tokens;
+use crate::names::is_name;
 use crate::strict::{self, Strict};
 
 /// The longest token the service reads.
@@ -356,9 +357,7 @@ pub fn chosen_tenant(headers: &HeaderMap) -> Chosen {
         return Chosen::None;
     };
     match value.to_str() {
-        Ok(name) if values.next().is_none() && names::is_name(name) => {
-            Chosen::Tenant(name.to_string())
-        }
+        Ok(name) if values.next().is_none() && is_name(name) => Chosen::Tenant(name.to_string()),
         _ => Chosen::Malformed,
     }
 }
@@ -554,17 +553,17 @@ impl Verifier {
             Some(life) if life <= self.max_lifetime_s => {}
             _ => return Err(Refusal::Lifetime),
         }
-        if !names::is_operator(&claims.sub) {
+        if !is_operator(&claims.sub) {
             return Err(Refusal::Subject);
         }
-        if claims.tenant.as_deref().is_some_and(|t| !names::is_name(t)) {
+        if claims.tenant.as_deref().is_some_and(|t| !is_name(t)) {
             return Err(Refusal::Tenant);
         }
         let operator = if self.operator_claim == "sub" {
             claims.sub.clone()
         } else {
             string_claim(bytes, &self.operator_claim)
-                .filter(|name| names::is_operator(name))
+                .filter(|name| is_operator(name))
                 .ok_or(Refusal::Operator)?
         };
         // A token without the claim, or with one in another form,
@@ -585,7 +584,7 @@ impl Verifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::issuer::{SigningKey, jwks};
+    use crate::operator::issuer::{SigningKey, jwks};
     use hyper::header::HeaderValue;
     use serde_json::{Value, json};
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The form of every name and value the tree service stores. A tree's
-//! values are held to what bpm tree sync takes, so that a node is never
-//! answered with a tree it would refuse. Each rule accepts no more than
-//! the C it names, and only printable ASCII.
+//! The form of the tree IDs, endpoints and references the tree service
+//! stores. A tree's values are held to what bpm tree sync takes, so
+//! that a node is never answered with a tree it would refuse. Each rule
+//! accepts no more than the C it names, and only printable ASCII.
 
 /// BPM_MAX_NAME of util/bpm_oci.h, less the terminator.
 pub const TREE_ID_MAX: usize = 127;
@@ -12,9 +12,6 @@ pub const TREE_ID_MAX: usize = 127;
 pub const ENDPOINT_MAX: usize = 511;
 /// BPM_MAX_DIGEST of util/bpm_oci.h, less the terminator.
 pub const REFERENCE_MAX: usize = 127;
-/// A tenant's or a deployment group's name.
-pub const NAME_MAX: usize = 63;
-pub const OPERATOR_MAX: usize = 128;
 
 /// A package name, as bpm_package_name_ok() takes it: a letter or a
 /// digit, then letters, digits, `.`, `_` and `-`, 127 bytes at most.
@@ -62,39 +59,6 @@ pub fn is_reference(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_graphic())
         && !s.contains(['/', '?', '#', '\\'])
         && !s.contains("..")
-}
-
-/// A tenant's or a deployment group's name: a lowercase letter or a
-/// digit, then lowercase letters, digits, `.`, `_` and `-`, 63 bytes
-/// at most.
-pub fn is_name(s: &str) -> bool {
-    let lower = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    let bytes = s.as_bytes();
-    bytes.first().is_some_and(lower)
-        && bytes.len() <= NAME_MAX
-        && bytes
-            .iter()
-            .all(|b| lower(b) || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// The name of the tenant made for an account at its first login:
-/// the provider's connector and the account's ID there, `github-583231`
-/// for one. It never changes with the account's name, and no other
-/// account gets it. None when the two do not make a tenant's name.
-pub fn tenant_of(connector_id: &str, user_id: &str) -> Option<String> {
-    let name = format!("{connector_id}-{user_id}");
-    (!connector_id.is_empty() && !user_id.is_empty() && is_name(&name)).then_some(name)
-}
-
-/// An operator's name, the `sub` of a token: 1 to 128 bytes with no
-/// control character.
-pub fn is_operator(s: &str) -> bool {
-    is_text(s, OPERATOR_MAX)
-}
-
-/// 1 to `max` bytes with no control character.
-pub fn is_text(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 
 #[cfg(test)]
@@ -186,36 +150,6 @@ mod tests {
             &"r".repeat(128),
         ] {
             assert!(!is_reference(bad), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn tenant_and_group_names() {
-        for good in ["prod", "0", "prod-eu.west_1", &"g".repeat(63)] {
-            assert!(is_name(good), "{good}");
-        }
-        for bad in [
-            "",
-            "Prod",
-            ".prod",
-            "-prod",
-            "_prod",
-            "pr od",
-            "prod/eu",
-            "pr\u{00f6}d",
-            &"g".repeat(64),
-        ] {
-            assert!(!is_name(bad), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn operators() {
-        assert!(is_operator("alice@example.com"));
-        assert!(is_operator("J\u{00fc}rgen, ops"));
-        assert!(is_operator(&"o".repeat(128)));
-        for bad in ["", "a\nb", "a\u{0007}", "a\u{009b}b", &"o".repeat(129)] {
-            assert!(!is_operator(bad), "{bad:?}");
         }
     }
 }

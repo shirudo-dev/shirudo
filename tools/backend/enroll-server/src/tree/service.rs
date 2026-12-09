@@ -22,7 +22,6 @@ use hyper::body::Bytes;
 use hyper::http::request::Parts;
 use tracing::{info, warn};
 
-use super::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use super::names;
 use super::policy::Policy;
 use super::proto::{
@@ -36,6 +35,9 @@ use super::store::{Failure, Signup, Store};
 use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
+use crate::names::is_name;
+use crate::operator::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
+use crate::operator::names::tenant_of;
 use crate::operator::{
     self, Gate, OperatorCall, Verb, after_name, malformed, malformed_call, not_found, unavailable,
 };
@@ -598,7 +600,7 @@ impl Service {
         let tenant = who
             .federated
             .as_ref()
-            .and_then(|account| names::tenant_of(&account.connector_id, &account.user_id));
+            .and_then(|account| tenant_of(&account.connector_id, &account.user_id));
         let caller = Caller {
             tenant: tenant.clone().unwrap_or_default(),
             operator: who.operator.clone(),
@@ -651,7 +653,7 @@ impl Service {
         let action = op.kind.action(op.verb);
         let is_name: fn(&str) -> bool = match op.kind {
             Kind::Tree => names::is_tree_id,
-            Kind::Group => names::is_name,
+            Kind::Group => is_name,
             Kind::Node => tpm::is_name,
             Kind::Build => proto::is_version_id,
             Kind::Token => is_token_sha256,
@@ -985,8 +987,8 @@ mod tests {
 
     #[test]
     fn where_a_list_goes_on() {
-        let asked = |query| after_name(Some(query), names::is_name);
-        assert_eq!(after_name(None, names::is_name), Some(("", None)));
+        let asked = |query| after_name(Some(query), is_name);
+        assert_eq!(after_name(None, is_name), Some(("", None)));
         assert_eq!(asked("after=prod"), Some(("prod", None)));
         assert_eq!(asked("limit=5"), Some(("", Some(5))));
         assert_eq!(asked("after=prod&limit=5"), Some(("prod", Some(5))));
@@ -1008,7 +1010,7 @@ mod tests {
             "AFTER=prod",
             "LIMIT=5",
         ] {
-            assert_eq!(after_name(Some(bad), names::is_name), None, "{bad}");
+            assert_eq!(after_name(Some(bad), is_name), None, "{bad}");
         }
     }
 }

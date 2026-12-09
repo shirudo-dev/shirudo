@@ -15,14 +15,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
+use enroll_server::operator::issuer::{self, SigningKey};
+use enroll_server::operator::jwt::Keys;
 use enroll_server::sbom::jobs::Jobs;
 use enroll_server::sbom::policy::Policy;
 use enroll_server::sbom::service::{OperatorApi, Service};
 use enroll_server::sbom::store;
 use enroll_server::server;
 use enroll_server::shirudo::{Setup, Shirudo};
-use enroll_server::tree::issuer::{self, SigningKey};
-use enroll_server::tree::jwt::Keys;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;

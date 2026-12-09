@@ -7,9 +7,6 @@
 //! ClickHouse and answers them. It serves no tree and holds no signing
 //! key: a target fetches its tree from the registry and verifies it.
 
-pub mod issuer;
-pub mod jwt;
-pub mod keyset;
 pub mod names;
 pub mod policy;
 pub mod proto;

@@ -26,9 +26,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use enroll_server::clock::system_clock;
+use enroll_server::operator::keyset;
 use enroll_server::options::{self, Usage, read};
 use enroll_server::server;
-use enroll_server::tree::keyset;
 use enroll_server::tree::policy::{POLICY_MAX, Policy};
 use enroll_server::tree::service::{NodeApi, OperatorApi, Service};
 use tokio::net::TcpListener;

@@ -65,7 +65,7 @@ test_expect_success 'a step that fails ends the check and is named' '
 
 test_expect_success 'each fuzz target runs into a scratch corpus' '
 	check none 3 &&
-	for target in request answer policy tree_query tree_token tree_policy \
+	for target in request answer policy tree_query operator_token tree_policy \
 		upatch_record upatch_policy upatch_show sbom_policy sbom_query; do
 		grep -q "^+nightly fuzz run $target /.* fuzz/seeds/$target -- -max_total_time=3 " "$W/log" || exit 1
 	done &&

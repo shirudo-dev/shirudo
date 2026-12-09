@@ -45,7 +45,7 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse};
-use enroll_server::tree::jwt::Caller;
+use enroll_server::operator::jwt::Caller;
 use enroll_server::upatch::proto::{self, After, LIST_MAX, UPATCH_SCHEMA};
 use enroll_server::upatch::store::{Creation, Entry, Failure, Merge, Open, Published, Store};
 

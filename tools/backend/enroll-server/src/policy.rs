@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::hex;
-use crate::tree::names::{is_name, is_text};
+use crate::names::{is_name, is_text};
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
 pub const POLICY_MAX: usize = 32 * 1024 * 1024;

@@ -6,6 +6,12 @@
 //! tenant it acts in, the call that says who a token speaks for, and
 //! the replies that say no more than a status.
 
+pub mod issuer;
+pub mod jwt;
+pub mod keyset;
+pub mod names;
+pub mod tokens;
+
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -16,14 +22,20 @@ use tracing::{info, warn};
 
 use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse, not_ours, parse_rows};
+use crate::names::is_name;
 use crate::server::{Reply, Route};
-use crate::tree::jwt::{self, Caller, Chosen, Keys, Refusal, Verifier};
-use crate::tree::names;
-use crate::tree::policy::{TenantFrom, Tokens};
-use crate::tree::proto::MEMBERSHIPS_MAX;
-use crate::tree::store::LIST_MEMBERSHIPS;
+use jwt::{Caller, Chosen, Keys, Refusal, Verifier};
+use tokens::{TenantFrom, Tokens};
 
 pub const SESSION_SCHEMA: &str = "shirudo.session/1";
+
+/// The tenants one reply to a login names.
+pub const MEMBERSHIPS_MAX: usize = 64;
+
+/// The tenants an account acts in.
+pub const LIST_MEMBERSHIPS: &str = "SELECT tenant, role FROM shirudo.tenant_members FINAL \
+     WHERE sub = {name:String} AND removed = 0 \
+     ORDER BY tenant LIMIT {limit:UInt32} FORMAT JSONEachRow";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
@@ -79,7 +91,7 @@ impl Members {
             .into_iter()
             .map(|row| row.tenant)
             .collect::<Vec<_>>();
-        if tenants.iter().any(|tenant| !names::is_name(tenant)) {
+        if tenants.iter().any(|tenant| !is_name(tenant)) {
             return Err(not_ours("tenant_members"));
         }
         // An account without a tenant may get one at any moment, at

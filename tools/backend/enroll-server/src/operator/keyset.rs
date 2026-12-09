@@ -25,7 +25,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use super::jwt::{KEYS_FILE_MAX, KeyRing, Keys};
-use super::policy::Tokens;
+use super::tokens::Tokens;
 use crate::clickhouse::client_tls;
 
 /// The least time between two fetches, so that tokens under a `kid`
@@ -219,8 +219,8 @@ pub async fn load(tokens: &Tokens) -> Result<(Keys, Option<KeySource>), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::issuer::{SigningKey, jwks};
-    use crate::tree::jwt::{Refusal, Verifier};
+    use crate::operator::issuer::{SigningKey, jwks};
+    use crate::operator::jwt::{Refusal, Verifier};
     use serde_json::json;
     use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

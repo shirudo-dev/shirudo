@@ -49,13 +49,13 @@ use super::store::{
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::hex;
+use crate::operator::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use crate::operator::{
     self, Gate, OperatorCall, Verb, after_name, listing, malformed_call, not_found, unavailable,
 };
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
-use crate::tree::jwt::{self, Caller, Chosen, KeyRing, Keys, Refusal};
 use crate::tree::names::is_tree_id;
 use crate::tree::proto::Tree;
 

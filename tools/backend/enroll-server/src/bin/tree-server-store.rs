@@ -47,9 +47,9 @@
 use std::process::ExitCode;
 
 use enroll_server::clickhouse::{ChError, ClickHouse, Page};
+use enroll_server::operator::jwt::{Caller, Federated, Identity};
+use enroll_server::operator::names::tenant_of;
 use enroll_server::policy::token_sha256;
-use enroll_server::tree::jwt::{Caller, Federated, Identity};
-use enroll_server::tree::names;
 use enroll_server::tree::proto::{
     AwsAccount, Group, LIST_MAX, Machine, Node, Query, TenantToken, Tree,
 };
@@ -118,7 +118,7 @@ async fn login(store: &Store, sub: &str, operator: &str, account: &[&str]) -> Ou
                 connector_id: connector_id.to_string(),
                 user_id: user_id.to_string(),
             }),
-            Some(names::tenant_of(connector_id, user_id)?),
+            Some(tenant_of(connector_id, user_id)?),
             max.parse().ok()?,
         ),
         _ => return None,

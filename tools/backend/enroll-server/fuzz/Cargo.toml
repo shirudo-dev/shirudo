@@ -48,8 +48,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "tree_token"
-path = "fuzz_targets/tree_token.rs"
+name = "operator_token"
+path = "fuzz_targets/operator_token.rs"
 test = false
 doc = false
 bench = false

@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use enroll_server::clickhouse::ClickHouse;
+use enroll_server::operator;
+use enroll_server::operator::issuer::{self, SigningKey};
+use enroll_server::operator::jwt::Keys;
 use enroll_server::server;
-use enroll_server::tree::issuer::{self, SigningKey};
-use enroll_server::tree::jwt::Keys;
 use enroll_server::tree::policy::Policy;
 use enroll_server::tree::service::{NodeApi, OperatorApi, Service};
 use enroll_server::tree::store;
@@ -511,7 +512,7 @@ impl Answers for FakeStore {
                     line(json!({"tenants": self.tenants.lock().unwrap().len()})),
                 );
             }
-            store::LIST_MEMBERSHIPS => {
+            operator::LIST_MEMBERSHIPS => {
                 let limit: usize = q.params["limit"].parse().unwrap();
                 let members = self.members.lock().unwrap();
                 let text = members

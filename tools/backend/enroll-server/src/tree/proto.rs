@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::names;
+use crate::names::{is_name, is_text};
 use crate::policy::{
     is_account, is_image_id, is_node_id, is_region, is_tag, is_tenant_token, token_sha256,
     unique_map,
@@ -35,9 +36,6 @@ pub const AWS_ACCOUNTS_SCHEMA: &str = "shirudo.tree.aws-accounts/1";
 pub const TENANT_TOKEN_SCHEMA: &str = "shirudo.tree.tenant-token/1";
 pub const TENANT_TOKENS_SCHEMA: &str = "shirudo.tree.tenant-tokens/1";
 pub const LOGIN_SCHEMA: &str = "shirudo.tree.login/1";
-
-/// The tenants one reply to a login names.
-pub const MEMBERSHIPS_MAX: usize = 64;
 
 /// The role of the account a tenant was made for.
 pub const ROLE_OWNER: &str = "owner";
@@ -221,7 +219,7 @@ pub const BUILD_NOTE_MAX: usize = 256;
 
 /// A note may be empty, and holds no control character.
 pub fn is_build_note(s: &str) -> bool {
-    s.is_empty() || names::is_text(s, BUILD_NOTE_MAX)
+    s.is_empty() || is_text(s, BUILD_NOTE_MAX)
 }
 
 /// A version_id: a SHA-256 in lowercase hex.
@@ -375,7 +373,7 @@ pub fn parse_group(name: &str, body: &[u8]) -> Result<Group, String> {
     if raw.schema != GROUP_SCHEMA {
         return Err("not a shirudo.tree.group/1".into());
     }
-    if !names::is_name(name) {
+    if !is_name(name) {
         return Err("the group is not a name of at most 63 bytes".into());
     }
     same_name("group", name, raw.group)?;
@@ -478,7 +476,7 @@ pub fn parse_node(ak_name: &str, body: &[u8]) -> Result<Node, String> {
         return Err("the ak_name is not 000b and 64 lowercase hex digits".into());
     }
     same_name("ak_name", ak_name, raw.ak_name)?;
-    if !names::is_name(&raw.group) {
+    if !is_name(&raw.group) {
         return Err("group is not a name of at most 63 bytes".into());
     }
     Ok(Node {

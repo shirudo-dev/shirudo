@@ -18,16 +18,19 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::jwt::{Caller, Federated, Identity};
 use super::names;
 use super::proto::{
-    self, AwsAccount, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, MEMBERSHIPS_MAX, Machine,
-    Membership, Node, NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
+    self, AwsAccount, Build, ENROLLMENT_LABEL_MAX, Enrollment, Group, Machine, Membership, Node,
+    NodeState, OPERATOR_TOKENS_MAX, Query, ROLE_OWNER, Source, TenantToken, Tree,
 };
 use crate::clickhouse::{
     ChError, ClickHouse, Page, array_param, at_most_one, json_of, map_param, not_ours, page,
     parse_rows,
 };
+use crate::names::is_name;
+use crate::operator::jwt::{Caller, Federated, Identity};
+use crate::operator::names::is_operator;
+use crate::operator::{LIST_MEMBERSHIPS, MEMBERSHIPS_MAX};
 use crate::policy::{is_node_id, new_tenant_token, token_sha256, unique_map};
 use crate::{hex, tpm};
 use zeroize::Zeroizing;
@@ -215,11 +218,6 @@ pub const COUNT_TENANTS: &str = "SELECT toUInt32(count()) AS tenants \
 pub const PUT_TENANT: &str = "INSERT INTO shirudo.tenants \
      (tenant, created_by) FORMAT JSONEachRow";
 
-/// The tenants an account acts in.
-pub const LIST_MEMBERSHIPS: &str = "SELECT tenant, role FROM shirudo.tenant_members FINAL \
-     WHERE sub = {name:String} AND removed = 0 \
-     ORDER BY tenant LIMIT {limit:UInt32} FORMAT JSONEachRow";
-
 pub const PUT_MEMBER: &str = "INSERT INTO shirudo.tenant_members \
      (sub, tenant, role, put_by) FORMAT JSONEachRow";
 
@@ -292,10 +290,7 @@ impl TryFrom<MachineRow> for Claimed {
     type Error = ChError;
 
     fn try_from(row: MachineRow) -> Result<Claimed, ChError> {
-        if !tpm::is_ek_name(&row.ek_name)
-            || !names::is_name(&row.tenant)
-            || !is_node_id(&row.node_id)
-        {
+        if !tpm::is_ek_name(&row.ek_name) || !is_name(&row.tenant) || !is_node_id(&row.node_id) {
             return Err(not_ours("tenant_machines"));
         }
         Ok(Claimed {
@@ -346,7 +341,7 @@ impl TryFrom<AwsAccountRow> for Registered {
             image_ids: row.image_ids,
             require_tags: row.require_tags,
         };
-        if !names::is_name(&row.tenant) || record.check().is_err() {
+        if !is_name(&row.tenant) || record.check().is_err() {
             return Err(not_ours("tenant_aws_accounts"));
         }
         Ok(Registered {
@@ -441,7 +436,7 @@ impl TryFrom<MembershipRow> for Membership {
     type Error = ChError;
 
     fn try_from(row: MembershipRow) -> Result<Membership, ChError> {
-        if names::is_name(&row.tenant) && names::is_name(&row.role) {
+        if is_name(&row.tenant) && is_name(&row.role) {
             Ok(Membership {
                 tenant: row.tenant,
                 role: row.role,
@@ -510,7 +505,7 @@ impl TryFrom<TokenRow> for TenantToken {
         // An operator's row names its operator, and tenants-put's
         // names nobody.
         let source = Source::parse(&row.source).filter(|source| match source {
-            Source::Operator => names::is_operator(&row.put_by),
+            Source::Operator => is_operator(&row.put_by),
             Source::Policy => row.put_by.is_empty(),
         });
         match source {
@@ -560,7 +555,7 @@ impl TryFrom<GroupRow> for Group {
     type Error = ChError;
 
     fn try_from(row: GroupRow) -> Result<Group, ChError> {
-        if !names::is_name(&row.name) || !names::is_tree_id(&row.tree_id) {
+        if !is_name(&row.name) || !names::is_tree_id(&row.tree_id) {
             return Err(not_ours("deploy_groups"));
         }
         Ok(Group {
@@ -580,10 +575,7 @@ impl TryFrom<NodeRow> for Bound {
     type Error = ChError;
 
     fn try_from(row: NodeRow) -> Result<Bound, ChError> {
-        if !tpm::is_name(&row.ak_name)
-            || !names::is_name(&row.tenant)
-            || !names::is_name(&row.deploy_group)
-        {
+        if !tpm::is_name(&row.ak_name) || !is_name(&row.tenant) || !is_name(&row.deploy_group) {
             return Err(not_ours("node_groups"));
         }
         Ok(Bound {
@@ -619,7 +611,7 @@ impl TryFrom<EnrolledRow> for Enrolled {
     type Error = ChError;
 
     fn try_from(row: EnrolledRow) -> Result<Enrolled, ChError> {
-        if !names::is_name(&row.tenant) || !is_label(&row.node_id) || !is_label(&row.source) {
+        if !is_name(&row.tenant) || !is_label(&row.node_id) || !is_label(&row.source) {
             return Err(not_ours("enrollments"));
         }
         Ok(Enrolled {

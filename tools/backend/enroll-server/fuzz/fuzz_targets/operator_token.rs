@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! The token check of the tree service's operator API, on bytes anyone
+//! The token check of the services' operator APIs, on bytes anyone
 //! can send as a token, and the two parsers behind it: the claims, as
 //! they are read once a signature holds, and the key file.
 
@@ -9,10 +9,11 @@
 
 use std::sync::OnceLock;
 
-use enroll_server::tree::issuer::{SigningKey, jwks};
-use enroll_server::tree::jwt::{KEYS_MAX, Keys, Verifier};
-use enroll_server::tree::names;
-use enroll_server::tree::policy::Tokens;
+use enroll_server::names::is_name;
+use enroll_server::operator::issuer::{SigningKey, jwks};
+use enroll_server::operator::jwt::{KEYS_MAX, Keys, Verifier};
+use enroll_server::operator::names::is_operator;
+use enroll_server::operator::tokens::Tokens;
 use libfuzzer_sys::fuzz_target;
 
 const NOW: u64 = 1_800_000_000;
@@ -49,8 +50,8 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(caller) = verifier.claims(data, NOW) {
         // What the store and the log are handed.
-        assert!(names::is_name(&caller.tenant));
-        assert!(names::is_operator(&caller.operator));
+        assert!(is_name(&caller.tenant));
+        assert!(is_operator(&caller.operator));
     }
     if let Ok(keys) = Keys::parse(data) {
         assert!((1..=KEYS_MAX).contains(&keys.len()));

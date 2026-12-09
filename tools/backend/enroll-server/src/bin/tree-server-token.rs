@@ -29,8 +29,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use enroll_server::clock::system_clock;
+use enroll_server::operator::issuer::{self, SigningKey};
 use enroll_server::options::{self, Usage, read};
-use enroll_server::tree::issuer::{self, SigningKey};
 
 const USAGE: &str = "usage: tree-server-token jwks --key=<pem> --kid=<kid>
        tree-server-token mint --key=<pem> --kid=<kid> --issuer=<issuer> --audience=<audience> \
@@ -146,8 +146,8 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use enroll_server::tree::jwt::{Keys, Verifier};
-    use enroll_server::tree::policy::Tokens;
+    use enroll_server::operator::jwt::{Keys, Verifier};
+    use enroll_server::operator::tokens::Tokens;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
