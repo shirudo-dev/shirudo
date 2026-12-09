@@ -4,10 +4,9 @@
 //! The order of the crate's areas, the modules at the top of src/: an
 //! area imports only the areas below it, so each could become a crate
 //! of its own that depends on those alone. The test reads every source
-//! file of the library, all of src/ but src/bin/, src/main.rs and
-//! lib.rs, which are programs and the index, and fails on each
-//! reference to an area that is not below the file's own, and on a
-//! file that is in no area.
+//! file of the library, all of src/ but src/bin/ and lib.rs, which are
+//! the programs and the index, and fails on each reference to an area
+//! that is not below the file's own, and on a file that is in no area.
 //!
 //! A reference is a path that starts at the crate's root: crate::<area>,
 //! a use crate::{...} group, and a super:: path that climbs out of the
@@ -153,7 +152,7 @@ fn no_area_imports_one_above_it() {
     let mut imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for path in &files {
         let file = path.strip_prefix(&src).unwrap();
-        if file.starts_with("bin") || file == Path::new("lib.rs") || file == Path::new("main.rs") {
+        if file.starts_with("bin") || file == Path::new("lib.rs") {
             continue;
         }
         let module = module_of(file);

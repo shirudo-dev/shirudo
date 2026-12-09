@@ -10,12 +10,6 @@ license = "BSD-2-Clause"
 description = "shirudo enrollment service, tree service, upatch service and SBOM service"
 publish = false
 
-# The enrollment service keeps its name; the other programs are under
-# src/bin.
-[[bin]]
-name = "enroll-server"
-path = "src/main.rs"
-
 [dependencies]
 aws-config = { version = "1.13", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-lc-rs = "1.19"
