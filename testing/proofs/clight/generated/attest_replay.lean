@@ -126,6 +126,7 @@ def _digest : Ident := identOfString "digest"
 def _digest_hex : Ident := identOfString "digest_hex"
 def _ek_name : Ident := identOfString "ek_name"
 def _ek_name_hex : Ident := identOfString "ek_name_hex"
+def _ek_name_len : Ident := identOfString "ek_name_len"
 def _ek_public_hex : Ident := identOfString "ek_public_hex"
 def _ek_type : Ident := identOfString "ek_type"
 def _event : Ident := identOfString "event"
@@ -1796,9 +1797,9 @@ def composites : List CompositeDef :=
     (Member.Member_plain _pcr_mask tlong),
     (Member.Member_plain _ak_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ak_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _ek_type (tarray tuchar 8)),
+    (Member.Member_plain _ek_type (tarray tuchar 16)),
     (Member.Member_plain _ek_public_hex (tarray tuchar 1025)),
-    (Member.Member_plain _ek_name_hex (tarray tuchar 69)),
+    (Member.Member_plain _ek_name_hex (tarray tuchar 101)),
     (Member.Member_plain _cred_hex (tarray tuchar 65)),
     (Member.Member_plain _reg_index (tarray tuchar 16)),
     (Member.Member_plain _reg_pcr tlong),
@@ -1854,8 +1855,8 @@ def composites : List CompositeDef :=
     (Member.Member_plain _scheme tushort),
     (Member.Member_plain _hash tushort),
     (Member.Member_plain _curve tushort),
-    (Member.Member_plain _x (tarray tuchar 32)),
-    (Member.Member_plain _y (tarray tuchar 32))]
+    (Member.Member_plain _x (tarray tuchar 48)),
+    (Member.Member_plain _y (tarray tuchar 48))]
    noattr),
  (CompositeDef.Composite _tpm_attest SU.Struct
    [(Member.Member_plain _type tushort),
@@ -1916,7 +1917,8 @@ def composites : List CompositeDef :=
     (Member.Member_plain _have_credential tbool),
     (Member.Member_plain _credential (tarray tuchar 32)),
     (Member.Member_plain _have_ek_name tbool),
-    (Member.Member_plain _ek_name (tarray tuchar 34)),
+    (Member.Member_plain _ek_name (tarray tuchar 50)),
+    (Member.Member_plain _ek_name_len tulong),
     (Member.Member_plain _require_initrd tbool),
     (Member.Member_plain _bind_expect_mask tuint),
     (Member.Member_plain _bind_values (tarray (tarray tuchar 32) 24)),

@@ -138,19 +138,19 @@ theorem loadCountStep (m : Mem) (chain p : Block) (po : Ptrofs) (t : TempEnv)
     (hs : s = .Sset reg (.Efield
       (.Ederef (.Etempvar _p (tptr (.Tstruct _parse noattr))) (.Tstruct _parse noattr))
       _n_recs tulong))
-    (read : load m .Mint64 p (off po 23528) = some (.Vlong (idx n)))
+    (read : load m .Mint64 p (off po 23568) = some (.Vlong (idx n)))
     (hp : t.get _p = some (.Vptr p po)) :
     doStep ge (RS s k chain t m) = some (E0, RS .Sskip k chain (set64 t reg (idx n)) m) := by
   subst s
   simp only [doStep, doEvalExpr, hp]
-  change (match load m .Mint64 p (off po 23528) with
+  change (match load m .Mint64 p (off po 23568) with
     | some val => some (E0, RS .Sskip k chain (t.set reg val) m)
     | none => none) = _
   rw [read]
 
 private theorem countGuard (m : Mem) (chain p : Block) (po : Ptrofs) (t : TempEnv)
     (i n : Nat) (hi : i < 2^64) (hn : n < 2^64)
-    (read : load m .Mint64 p (off po 23528) = some (.Vlong (idx n)))
+    (read : load m .Mint64 p (off po 23568) = some (.Vlong (idx n)))
     (hp : t.get _p = some (.Vptr p po)) (hindex : t.get _i = some (.Vlong (idx i))) :
     Run (RS replayLoop replayTail chain t m)
       (RS (if i < n then .Sskip else .Sbreak) (.Kseq batch iterK)
@@ -184,7 +184,7 @@ private theorem countGuard (m : Mem) (chain p : Block) (po : Ptrofs) (t : TempEn
 private theorem enterFold (m : Mem) (chain p records : Block) (po ro : Ptrofs) (t : TempEnv)
     (i : Nat) (hindex : t.get _i = some (.Vlong (idx i)))
     (hp : t.get _p = some (.Vptr p po))
-    (read : load m .Mint64 p (off po 23520) = some (.Vptr records ro)) :
+    (read : load m .Mint64 p (off po 23560) = some (.Vptr records ro)) :
     let tt := t.set _t'8 (.Vptr records ro)
     let k := Cont.Kseq foldBranch (.Kseq tick iterK)
     Run (RS .Sskip (.Kseq batch iterK) chain t m)
@@ -203,7 +203,7 @@ private theorem enterFold (m : Mem) (chain p records : Block) (po ro : Ptrofs) (
       _recs (tptr (.Tstruct _record noattr))
     change doStep ge (RS (.Sset _t'8 exp) kc chain t m) = _
     simp only [doStep, exp, doEvalExpr, hp]
-    change (match load m .Mint64 p (off po 23520) with
+    change (match load m .Mint64 p (off po 23560) with
       | some value => some (E0, RS .Sskip kc chain (t.set _t'8 value) m)
       | none => none) = _
     rw [read]
@@ -336,7 +336,7 @@ private theorem tickRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs
     (i : Nat) (hi : i < 2^64) (ok : Bool) (st : St) (cert : Digest) (failed : BitVec 32)
     (runtime : BitVec 64) (regs : LoopRegs t v p vo po i ok)
     (mem : ReplayMemory m v p records vo po ro st cert failed (runtime + idx (i - 1)))
-    (hp : p ≠ v) (hr : records ≠ v) (layout : vo.unsigned + 936 ≤ 2^64) :
+    (hp : p ≠ v) (hr : records ≠ v) (layout : vo.unsigned + 968 ≤ 2^64) :
     ∃ after t', Run (RS tick iterK chain t m) (RS replayLoop replayTail chain t' after) ∧
       LoopRegs t' v p vo po (i + 1) ok ∧
       ReplayMemory after v p records vo po ro st cert failed (runtime + idx (i + 1 - 1)) ∧
@@ -369,7 +369,7 @@ private theorem tickRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs
       unfold current updated
       rw [← hi', BitVec.add_assoc]
       exact congrArg (runtime + ·) (BitVec.ofNat_add (i - 1) 1).symm
-    have existsStore : ∃ after, Mem.store .Mint64 m v (off vo 928).unsigned
+    have existsStore : ∃ after, Mem.store .Mint64 m v (off vo 960).unsigned
         (.Vlong updated) = some after := by
       unfold Mem.store
       rw [ite_eq_left mem.runtimeWrite]
@@ -401,7 +401,7 @@ private theorem tickRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs
       have hb : doEvalExpr ge (byteStack _chain chain) t1 m
           (.Etempvar _v (tptr verifyTy)) = some (.Vptr v vo) := regs1.verify
       have field : doEvalLvalue ge (byteStack _chain chain) t1 m runtimeField =
-          some (v, off vo 928, .Full) := by
+          some (v, off vo 960, .Full) := by
         have hderef : doEvalExpr ge (byteStack _chain chain) t1 m
             (.Ederef (.Etempvar _v (tptr verifyTy)) verifyTy) = some (.Vptr v vo) := by
           rw [doEvalExpr, hb]
@@ -418,7 +418,7 @@ private theorem tickRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs
         rw [hsum]
       change doStep ge (RS (.Sassign runtimeField src) iterK chain t1 m) = _
       rw [doStep, field, result]
-      change (match Mem.store .Mint64 m v (off vo 928).unsigned (.Vlong updated) with
+      change (match Mem.store .Mint64 m v (off vo 960).unsigned (.Vlong updated) with
         | some m' => some (E0, RS .Sskip iterK chain t1 m')
         | none => none) = _
       rw [store]
@@ -434,15 +434,15 @@ private theorem tickRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs
 
 
 private theorem countBlockExisting (m : Mem) (p : Block) (po : Ptrofs) (n : Nat)
-    (read : load m .Mint64 p (off po 23528) = some (.Vlong (idx n))) :
+    (read : load m .Mint64 p (off po 23568) = some (.Vlong (idx n))) :
     p ≠ m.nextblock := by
-  change Mem.load .Mint64 m p (off po 23528).unsigned = _ at read
+  change Mem.load .Mint64 m p (off po 23568).unsigned = _ at read
   unfold Mem.load at read
   split at read
   · rename_i valid
     simp only [Mem.validAccess, Bool.and_eq_true] at valid
-    have range : Mem.rangePerm m p (off po 23528).unsigned
-        ((off po 23528).unsigned + 8) .Cur .Readable = true :=
+    have range : Mem.rangePerm m p (off po 23568).unsigned
+        ((off po 23568).unsigned + 8) .Cur .Readable = true :=
       valid.1
     exact existing_block_of_perm range (Int.lt_add_of_pos_right _ (by decide))
   · contradiction
@@ -455,7 +455,7 @@ private theorem replayIteration (m : Mem) (chain v p records : Block) (vo po ro 
     (regs : LoopRegs t v p vo po i ok) (stack : ReplayStack m chain d)
     (mem : ReplayMemory m v p records vo po ro st cert failed (runtime + idx (i - 1)))
     (hv : v ≠ chain) (hp : p ≠ chain) (hr : records ≠ chain)
-    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 936 ≤ 2^64) :
+    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 968 ≤ 2^64) :
     let result := replayStep (optionalHash hash) (d, ok) st.recs[i].1
     ∃ after t', Run (RS replayLoop replayTail chain t m) (RS replayLoop replayTail chain t' after) ∧
       LoopRegs t' v p vo po (i + 1) result.2 ∧ ReplayStack after chain result.1 ∧
@@ -527,7 +527,7 @@ theorem replayLoopRun (m : Mem) (chain v p records : Block) (vo po ro : Ptrofs)
     (regs : LoopRegs t v p vo po i ok) (stack : ReplayStack m chain d)
     (mem : ReplayMemory m v p records vo po ro st cert failed (runtime + idx (i - 1)))
     (hv : v ≠ chain) (hp : p ≠ chain) (hr : records ≠ chain)
-    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 936 ≤ 2^64) :
+    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 968 ≤ 2^64) :
     let result := ((st.recs.map Prod.fst).drop i).foldl (replayStep (optionalHash hash)) (d, ok)
     ∃ after t', Run (RS replayLoop replayTail chain t m) (RS replayReport .Kstop chain t' after) ∧
       LoopRegs t' v p vo po st.recs.length result.2 ∧ ReplayStack after chain result.1 ∧

@@ -104,12 +104,12 @@ private theorem fieldEval (m : Mem) (t : TempEnv) (reg owner id : Ident) (ty : T
 
 structure EpochInputs (m : Mem) (b p : Block) (o po : Ptrofs) (st : St) (crc : BitVec 32) (cert : Nat) : Prop where
   parse : Mem.loadv .Mint64 m (ptrAt b o 40) = some (.Vptr p po)
-  epoch : Mem.loadv .Mint32 m (ptrAt p po 23540) = some (wide st.epoch)
-  total : Mem.loadv .Mint32 m (ptrAt p po 23536) = some (wide st.inits)
-  certifyRc : Mem.loadv .Mint32 m (ptrAt b o 844) = some (.Vint crc)
-  haveReset : Mem.loadv .Mbool m (ptrAt p (off po 23544) 385) = some (Val.ofBool st.haveReset)
-  resetCount : Mem.loadv .Mint32 m (ptrAt p (off po 23544) 388) = some (wide st.reset)
-  certified : Mem.loadv .Mint32 m (ptrAt b (off o 640) 72) = some (wide cert)
+  epoch : Mem.loadv .Mint32 m (ptrAt p po 23580) = some (wide st.epoch)
+  total : Mem.loadv .Mint32 m (ptrAt p po 23576) = some (wide st.inits)
+  certifyRc : Mem.loadv .Mint32 m (ptrAt b o 876) = some (.Vint crc)
+  haveReset : Mem.loadv .Mbool m (ptrAt p (off po 23584) 385) = some (Val.ofBool st.haveReset)
+  resetCount : Mem.loadv .Mint32 m (ptrAt p (off po 23584) 388) = some (wide st.reset)
+  certified : Mem.loadv .Mint32 m (ptrAt b (off o 672) 72) = some (wide cert)
 
 private abbrev countTemps (b p : Block) (o po : Ptrofs) (st : St) :=
   (withParsed b o (.Vptr p po) |>.set _t'6 (wide st.epoch)).set _t'7 (wide st.inits)
@@ -133,12 +133,12 @@ private theorem enterCount (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
   let t := withParsed b o (.Vptr p po)
   have run2 : stepRun (S .Sskip k t m) (S readEpoch kp t m) :=
     advance_sound (n := 3) rfl
-  have eEval := (fieldEval m t _p _parse _inits_epoch tuint p po 23540 rfl rfl).trans hm.epoch
+  have eEval := (fieldEval m t _p _parse _inits_epoch tuint p po 23580 rfl rfl).trans hm.epoch
   have run3 := set1 readEpoch _t'6 _ m kp t _ rfl eEval
   let t' := t.set _t'6 (wide st.epoch)
   have run4 : stepRun (S .Sskip kp t' m) (S readInitCount kt t' m) :=
     advance_sound (n := 2) rfl
-  have iEval := (fieldEval m t' _p _parse _inits tuint p po 23536 rfl rfl).trans hm.total
+  have iEval := (fieldEval m t' _p _parse _inits tuint p po 23576 rfl rfl).trans hm.total
   have run5 := set1 readInitCount _t'7 _ m kt t' _ rfl iEval
   let t'' := countTemps b p o po st
   have run6 : stepRun (S .Sskip kt t'' m) (S callCount countK t'' m) :=
@@ -241,7 +241,7 @@ private theorem chooseCertify (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
   let t := before.set _t'2 (.Vint crc)
   have prep : stepRun (.Returnstate .Vundef (countCont b p o po st) m)
       (S (left secondCheck) k before m) := advance_sound (n := 3) rfl
-  have read := (fieldEval m before _v _verify _crc tint b o 844 rfl rfl).trans hm.certifyRc
+  have read := (fieldEval m before _v _verify _crc tint b o 876 rfl rfl).trans hm.certifyRc
   have didRead := set1 (left secondCheck) _t'2 _ m k _ _ rfl read
   have next : stepRun (S .Sskip k t m) (S crcCheck .Kstop t m) := advance_sound (n := 1) rfl
   let e := Expr.Ebinop .Oeq (.Etempvar _t'2 tint) (.Econst_int (Integers.Int.repr 0) tint) tint
@@ -270,7 +270,7 @@ private theorem resetArguments (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
   have prep : stepRun (S resetChecks .Kstop t m) (S a k t m) :=
     advance_sound (n := 2) rfl
   have ev := (nestedEval m t _p _parse _init _init_record _have_reset_count tbool
-    p po 23544 385 rfl rfl rfl).trans hm.haveReset
+    p po 23584 385 rfl rfl rfl).trans hm.haveReset
   have read := set1 a _t'3 _ m k t _ rfl ev
   let t' := t.set _t'3 (Val.ofBool st.haveReset)
   have next : stepRun (S .Sskip k t' m) (S resetGuard resetK t' m) :=
@@ -293,11 +293,11 @@ private theorem resetArguments (m : Mem) (b p : Block) (o po : Ptrofs) (st : St)
     let tb := ta.set _t'5 (wide cert)
     have s0 : stepRun (S arm resetK t' m) (S (left arm) ka t' m) :=
       advance_sound (n := 1) rfl
-    have e1 := (nestedEval m t' _p _parse _init _init_record _reset_count tuint p po 23544 388 rfl rfl rfl).trans hm.resetCount
+    have e1 := (nestedEval m t' _p _parse _init _init_record _reset_count tuint p po 23584 388 rfl rfl rfl).trans hm.resetCount
     have s1 := set1 (left arm) _t'4 _ m ka t' _ rfl e1
     have s2 : stepRun (S .Sskip ka ta m) (S (left (right arm)) kb ta m) :=
       advance_sound (n := 2) rfl
-    have e2 := (nestedEval m ta _v _verify _certify _tpm_attest _reset_count tuint b o 640 72 rfl rfl rfl).trans hm.certified
+    have e2 := (nestedEval m ta _v _verify _certify _tpm_attest _reset_count tuint b o 672 72 rfl rfl rfl).trans hm.certified
     have s3 := set1 (left (right arm)) _t'5 _ m kb ta _ rfl e2
     have s4 : stepRun (S .Sskip kb tb m) (S (right (right arm)) resetK tb m) :=
       advance_sound (n := 1) rfl

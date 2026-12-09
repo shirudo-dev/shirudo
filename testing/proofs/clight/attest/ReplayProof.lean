@@ -25,7 +25,7 @@ private abbrev reportExtra (n : Nat) : List Val := [.Vlong (idx n), tailArg n]
 private theorem compareOrFail (m : Mem) (chain v p : Block) (vo po : Ptrofs)
     (t : TempEnv) (n : Nat) (replayed : Bool) (d certified : Digest)
     (regs : LoopRegs t v p vo po n replayed) (stack : ReplayStack m chain d)
-    (reg : digestAt m v (off vo 882) certified) (compare : CompareContract) :
+    (reg : digestAt m v (off vo 914) certified) (compare : CompareContract) :
     ∃ t', Run (RS replayReport .Kstop chain t m) (RS plural pluralK chain t' m) ∧
       t'.get _v = some (.Vptr v vo) ∧ t'.get _p = some (.Vptr p po) ∧
       t'.get _t'2 = some (Val.ofBool (replayed && digestEq d certified)) := by
@@ -63,7 +63,7 @@ private theorem compareOrFail (m : Mem) (chain v p : Block) (vo po : Ptrofs)
     let args := [Expr.Evar _chain (tarray tuchar 32), addr, .Econst_int 32 tint]
     let tys := [tptr tvoid, tptr tvoid, tulong]
     have aEval : doEvalExpr ge (byteStack _chain chain) t m addr =
-        some (ptr v vo 882) := by
+        some (ptr v vo 914) := by
       have hv : doEvalExpr ge (byteStack _chain chain) t m base = some (.Vptr v vo) :=
         regs.verify
       have hd : doEvalExpr ge (byteStack _chain chain) t m (.Ederef base verifyTy) =
@@ -71,13 +71,13 @@ private theorem compareOrFail (m : Mem) (chain v p : Block) (vo po : Ptrofs)
       rw [doEvalExpr, hd]
       rfl
     have passed : doEvalExprlist ge (byteStack _chain chain) t m args tys =
-        some [.Vptr chain 0, ptr v vo 882, .Vlong 32] := by
+        some [.Vptr chain 0, ptr v vo 914, .Vlong 32] := by
       have chainEval : doEvalExpr ge (byteStack _chain chain) t m
           (.Evar _chain (tarray tuchar 32)) = some (.Vptr chain 0) := rfl
       simp only [args, tys, doEvalExprlist, chainEval, aEval]
       rfl
     have invoke : doStep ge (RS (lhs compareThenSet) (.Kseq (rhs compareThenSet) k) chain t m) =
-        some (E0, .Callstate cmpFd [.Vptr chain 0, ptr v vo 882, .Vlong 32] kc m) := by
+        some (E0, .Callstate cmpFd [.Vptr chain 0, ptr v vo 914, .Vlong 32] kc m) := by
       change doStep ge (RS (.Scall (some _t'3)
         (.Evar _memneq_explicit (.Tfunction tys tint cc_default)) args)
         (.Kseq (rhs compareThenSet) k) chain t m) = _
@@ -90,7 +90,7 @@ private theorem compareOrFail (m : Mem) (chain v p : Block) (vo po : Ptrofs)
         | some values => some (E0, State.Callstate cmpFd values kc m)
         | none => none) = _
       rw [passed]
-    have cmp := compareStep m kc chain v 0 (off vo 882) d certified compare stack.digest reg
+    have cmp := compareStep m kc chain v 0 (off vo 914) d certified compare stack.digest reg
     let t' := t.set _t'3 (Val.ofBool (!digestEq d certified))
     let tf := t'.set _t'2 (Val.ofBool (digestEq d certified))
     have back (ok : Bool) :
@@ -119,7 +119,7 @@ private theorem reachCountReport (m : Mem) (chain v p : Block) (vo po : Ptrofs)
     (t : TempEnv) (n : Nat) (cap : n < 2^64) (ok : Bool)
     (pv : t.get _v = some (.Vptr v vo)) (pp : t.get _p = some (.Vptr p po))
     (flag : t.get _t'2 = some (Val.ofBool ok))
-    (count : load m .Mint64 p (off po 23528) = some (.Vlong (idx n))) :
+    (count : load m .Mint64 p (off po 23568) = some (.Vlong (idx n))) :
     ∃ after : TempEnv, Run (RS plural pluralK chain t m)
       (.Callstate countFd (reportArgs v vo ok fmt (reportExtra n))
         (.Kcall none replayFn (byteStack _chain chain) after .Kstop) m) := by
@@ -237,7 +237,7 @@ theorem verifyReplayRefines (sha : List UInt8 → Digest) (hash : List UInt8 →
     (st : St) (certified : Digest) (runtime : BitVec 64) (failed : BitVec 32)
     (cap : st.recs.length < 2^64)
     (hv : v ≠ m.nextblock) (hp : p ≠ m.nextblock) (hr : records ≠ m.nextblock)
-    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 936 ≤ 2^64)
+    (hpv : p ≠ v) (hrv : records ≠ v) (layout : vo.unsigned + 968 ≤ 2^64)
     (memory : ReplayMemory m v p records vo po ro st certified failed runtime)
     (failedBound : failed.toInt < 2147483647)
     (hashCalls : HashContracts hash) (compare : CompareContract)

@@ -57,7 +57,7 @@ abbrev field (reg owner id : Ident) (ty : Ty) : Expr :=
 
 abbrev pfield := field _p _parse
 abbrev ptemps (t : TempEnv) (b : Block) (o : Ptrofs) := t.set _p (.Vptr b o)
-abbrev countOffset : Int := 23528
+abbrev countOffset : Int := 23568
 
 theorem fieldLvalue (e : Env) (t : TempEnv) (m : Mem) (reg owner id : Ident)
     (ty : Ty) (b : Block) (o : Ptrofs) (n : Int)
@@ -337,15 +337,15 @@ private theorem foldClearLoad (xs : List Clear) (hs : ∀ x ∈ xs, x ∈ clearF
         cases x
         · exact (by decide : (0 : Int) ≤ 1)
         · exact (by decide : (0 : Int) ≤ 8)
-      have before' : x.offset + size ≤ 23528 := before
-      have hb' : base + 23528 + 8 < 18446744073709551616 := hb
+      have before' : x.offset + size ≤ 23568 := before
+      have hb' : base + 23568 + 8 < 18446744073709551616 := hb
       have hoff : base + x.offset < 18446744073709551616 := by omega
       have offset := offsetUnsigned o x.offset nonneg hoff
       change Mem.store x.chunk m b (Ptrofs.unsigned (atOffset o x.offset)) x.out = some m' at hw
       rw [offset] at hw
       exact tail.trans (Mem.load_store_other hw chunk rb ofs
         (hd.imp_right (fun hcount => Or.inr (by
-          have hcount' : base + 23528 ≤ ofs := hcount
+          have hcount' : base + 23568 ≤ ofs := hcount
           have hout : base + x.offset + size ≤ ofs := by omega
           exact hout))))
 
@@ -427,8 +427,8 @@ theorem commit_entries (e : Env) (t : TempEnv) (b rb : Block) (o ro : Ptrofs)
       Mem.loadv .Mint64 final (addr b o countOffset) = some (v64 (xs.length + 1)) ∧
       Entries final rb ro (xs ++ [entry]) := by
   let base : Int := Ptrofs.unsigned o
-  have mainBound : base + 23528 + 8 < 18446744073709551616 := hb
-  have countBound : base + 23528 < 18446744073709551616 := by omega
+  have mainBound : base + 23568 + 8 < 18446744073709551616 := hb
+  have countBound : base + 23568 < 18446744073709551616 := by omega
   have countAt := offsetUnsigned o countOffset (by decide) countBound
   have countload := Mem.load_store_same hw
   change Mem.load .Mint64 counted b (Ptrofs.unsigned (atOffset o countOffset)) = _ at countload

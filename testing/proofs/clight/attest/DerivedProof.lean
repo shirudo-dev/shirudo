@@ -45,11 +45,11 @@ original type and label bytes for each failed record separately. -/
 structure Inputs (m : Mem) (a : Layout) (st : St)
     (recordText : Nat → List UInt8 × List UInt8) : Prop where
   verifyBound : a.verifyOfs.toNat + 48 ≤ 2^64
-  parseBound : a.parseOfs.toNat + 23536 ≤ 2^64
+  parseBound : a.parseOfs.toNat + 23576 ≤ 2^64
   recordsBound : a.recordsOfs.toNat + 369 * st.recs.length ≤ 2^64
   parse : readAt m .Mint64 a.verifyBlock a.verifyOfs 40 = some a.parsePtr
-  count : readAt m .Mint64 a.parseBlock a.parseOfs 23528 = some (word st.recs.length)
-  records : readAt m .Mint64 a.parseBlock a.parseOfs 23520 = some a.recordsPtr
+  count : readAt m .Mint64 a.parseBlock a.parseOfs 23568 = some (word st.recs.length)
+  records : readAt m .Mint64 a.parseBlock a.parseOfs 23560 = some a.recordsPtr
   derived : ∀ i entry, st.recs[i]? = some entry → 0 < i →
     readAt m .Mbool a.recordsBlock (recordOfs a i) 368 = some (Val.ofBool entry.2)
   strings : ∀ i d, st.recs[i]? = some (d, false) → 0 < i →
@@ -234,7 +234,7 @@ private theorem checkCount (m : Mem) (a : Layout) (st : St) (txt) (i : Nat) (t :
   have prep : ReportingRun (S loop .Kstop t m) (S (.Sset _t'5 e) (.Kseq guard k) t m) [] :=
     quiet (n := 3) rfl
   have ev := (fieldEval m t _p _parse _n_recs tulong a.parseBlock a.parseOfs
-    23528 ht.parsed rfl).trans hm.count
+    23568 ht.parsed rfl).trans hm.count
   have rd := setTemp (id := _t'5) (k := .Kseq guard k) ev
   have next : ReportingRun (S .Sskip (.Kseq guard k) t' m) (S guard k t' m) [] := quiet (n := 1) rfl
   have ht' : LoopTemps a i t' := ht.setOther _ _ (by decide) (by decide) (by decide)
@@ -257,7 +257,7 @@ private abbrev recsExpr := field _p _parse _recs (ptrTy _record)
 private theorem loadRecords {m a st txt i t} (hm : Inputs m a st txt) (ht : LoopTemps a i t) :
     doEvalExpr ge emptyEnv t m recsExpr = some a.recordsPtr :=
   (fieldEval m t _p _parse _recs (ptrTy _record) a.parseBlock a.parseOfs
-    23520 ht.parsed rfl).trans hm.records
+    23560 ht.parsed rfl).trans hm.records
 
 private abbrev recordField (reg member : Ident) (ty : Ty) : Expr :=
   .Efield (.Ederef (.Ebinop .Oadd (.Etempvar reg (ptrTy _record)) indexExpr (ptrTy _record))

@@ -76,7 +76,7 @@ abbrev failedAt (m : Mem) (v : Block) (vo : Ptrofs) (n : BitVec 32) :=
   load m .Mint32 v (off vo 24) = some (.Vint n)
 
 abbrev runtimeAt (m : Mem) (v : Block) (vo : Ptrofs) (value : BitVec 64) :=
-  load m .Mint64 v (off vo 928) = some (.Vlong value)
+  load m .Mint64 v (off vo 960) = some (.Vlong value)
 
 abbrev failures (n : BitVec 32) (ok : Bool) := n + (if ok then 0 else 1)
 
@@ -93,7 +93,7 @@ def ReportContract (ext : ExtFun) (fmt : Ident) (args : List Val) : Prop :=
     ∃ after,
       externalCall ext ge.genv_genv.toSenv (reportArgs v vo ok fmt args) m E0 .Vundef after ∧
       failedAt after v vo (failures n ok) ∧
-      load after .Mint64 v (off vo 928) = load m .Mint64 v (off vo 928) ∧
+      load after .Mint64 v (off vo 960) = load m .Mint64 v (off vo 960) ∧
       (∀ b lo hi, Mem.rangePerm after b lo hi .Cur .Freeable =
         Mem.rangePerm m b lo hi .Cur .Freeable)
 

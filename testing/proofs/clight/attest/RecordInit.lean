@@ -25,9 +25,9 @@ private abbrev updateEpoch := lhs afterAdd
 private abbrev epochCondition := lhs updateEpoch
 abbrev afterEpoch := rhs afterAdd
 private abbrev initField := field _in _init_record
-abbrev initsOfs : Int := 23536
-abbrev epochOfs : Int := 23540
-private abbrev initOfs : Int := 23544
+abbrev initsOfs : Int := 23576
+abbrev epochOfs : Int := 23580
+private abbrev initOfs : Int := 23584
 abbrev haveOfs : Int := 385
 abbrev resetOfs : Int := 388
 
@@ -417,7 +417,7 @@ theorem init_counters_refine (sha : List UInt8 → Digest) (st : St) (reset : In
   · decide
   · exact he
 
-private abbrev recResetOfs : Int := 22696
+private abbrev recResetOfs : Int := 22736
 
 private theorem resetLowWord (reset : Int) :
     BitVec.truncate 32 (BitVec.ofInt 64 reset) = BitVec.ofNat 32 (u32 reset) := by

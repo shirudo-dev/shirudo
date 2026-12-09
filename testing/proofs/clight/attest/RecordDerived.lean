@@ -414,7 +414,7 @@ theorem tree_sequence_gate (e : Env) (t : TempEnv) (m : Mem)
     (k : Cont) (b : Block) (o : Ptrofs) (seq : Int)
     (hs : Events.S64 seq)
     (hp : t.get _p = some (.Vptr b o))
-    (hread : Mem.loadv .Mint64 m (addr b o 23376) = some (word seq)) :
+    (hread : Mem.loadv .Mint64 m (addr b o 23416) = some (word seq)) :
     let pending := Cont.Kseq (rhs treeDecodeAndHash) (.Kseq (rhs treeHash) k)
     Run (S treeHash k e t m)
       (S (if 0 < seq then yes treeSeqTest else no treeSeqTest)
@@ -425,7 +425,7 @@ theorem tree_sequence_gate (e : Env) (t : TempEnv) (m : Mem)
   let u := t.set _t'54 (word seq)
   have enter : Run (S treeHash k e t m) (S (lhs readTreeSeq) ks e t m) :=
     advance_sound (n := 3) rfl
-  have rd := (fieldValue e t m _p _parse _tree_seq tlong b o 23376 hp rfl).trans hread
+  have rd := (fieldValue e t m _p _parse _tree_seq tlong b o 23416 hp rfl).trans hread
   have read : doStep ge (S (lhs readTreeSeq) ks e t m) = some (E0, S .Sskip ks e u m) := by
     change doStep ge (S (.Sset _t'54 (pfield _tree_seq tlong)) ks e t m) = _
     simp only [doStep, rd]

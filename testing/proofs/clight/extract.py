@@ -181,6 +181,11 @@ for header, names in (
     (attest, ("RECORDS_MAX",)),
 ):
     attest_prefix.extend(macro(header, name) for name in names)
+wire = "util/tpm_wire.h"
+wire_text = (repo / wire).read_text()
+for name in ("TPM_SHA384_LEN", "TPM_EK_NAME_LEN", "TPM_P384_BYTES"):
+    if re.search(r"^#define\s+" + name + r"\b", wire_text, re.M):
+        attest_prefix.append(macro(wire, name))
 attest_signed = []
 if re.search(block_pattern("struct signed_fields"), (repo / attest).read_text(), re.M | re.S):
     attest_signed = [
@@ -218,7 +223,6 @@ write("attest_record", *attest_prefix, *attest_signed,
       definition(attest, "record_word"), record_callback,
       "int (*retain_record)(void *) = on_record;")
 
-wire = "util/tpm_wire.h"
 attest_checks_prefix = (
     "typedef unsigned short __u16;", macro(wire, "TPM_DIGEST_LEN"), *attest_prefix, *attest_signed,
     *(block(attest, "struct " + name) for name in ("record", "init_record", "parse", "reporter")),

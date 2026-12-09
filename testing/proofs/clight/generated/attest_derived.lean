@@ -450,9 +450,9 @@ def composites : List CompositeDef :=
     (Member.Member_plain _pcr_mask tlong),
     (Member.Member_plain _ak_public_hex (tarray tuchar 1025)),
     (Member.Member_plain _ak_name_hex (tarray tuchar 69)),
-    (Member.Member_plain _ek_type (tarray tuchar 8)),
+    (Member.Member_plain _ek_type (tarray tuchar 16)),
     (Member.Member_plain _ek_public_hex (tarray tuchar 1025)),
-    (Member.Member_plain _ek_name_hex (tarray tuchar 69)),
+    (Member.Member_plain _ek_name_hex (tarray tuchar 101)),
     (Member.Member_plain _cred_hex (tarray tuchar 65)),
     (Member.Member_plain _reg_index (tarray tuchar 16)),
     (Member.Member_plain _reg_pcr tlong),
@@ -508,8 +508,8 @@ def composites : List CompositeDef :=
     (Member.Member_plain _scheme tushort),
     (Member.Member_plain _hash tushort),
     (Member.Member_plain _curve tushort),
-    (Member.Member_plain _x (tarray tuchar 32)),
-    (Member.Member_plain _y (tarray tuchar 32))]
+    (Member.Member_plain _x (tarray tuchar 48)),
+    (Member.Member_plain _y (tarray tuchar 48))]
    noattr),
  (CompositeDef.Composite _tpm_attest SU.Struct
    [(Member.Member_plain _type tushort),

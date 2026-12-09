@@ -40,7 +40,7 @@ structure InitInputs (m : Mem) (v p ex : Block) (vo po eo : Ptrofs)
   expect : load m .Mint64 v (off vo 32) = some (.Vptr ex eo)
   guard : load m .Mbool ex (off eo 84) = some (Val.ofBool haveInit)
   readDigests : haveInit = true →
-    digestAt m p (off (off po 23544) 400) st.initDigest ∧
+    digestAt m p (off (off po 23584) 400) st.initDigest ∧
     digestAt m ex (off eo 85) expected
   failedCount : haveInit = true → failedAt m v vo failed
 
@@ -137,10 +137,10 @@ theorem verifyInitDigestRefines (m : Mem) (v p ex : Block) (vo po eo : Ptrofs)
     let kc := Cont.Kcall (some _t'1) f e t (.Kseq (rhs (yes initGuard)) k)
     let kr := Cont.Kcall none f e (t.set _t'1 (Val.ofBool (!ok))) k
     have hcall : advance ge 3 (S initGuard k e t a) = some
-        (.Callstate cmpFd [ptr p (off po 23544) 400, ptr ex eo 85, .Vlong 32] kc a) := rfl
+        (.Callstate cmpFd [ptr p (off po 23584) 400, ptr ex eo 85, .Vlong 32] kc a) := rfl
     obtain ⟨parsed, wanted⟩ := inputs.readDigests rfl
     have hfresh := existing_block_of_load parsed (by decide)
-    have hap : digestAt a p (off (off po 23544) 400) st.initDigest :=
+    have hap : digestAt a p (off (off po 23584) 400) st.initDigest :=
       (loadbytes_alloc_other m 0 32 _ _ _ hfresh).trans parsed
     have hae : digestAt a ex (off eo 85) expected :=
       (loadbytes_alloc_other m 0 32 _ _ _ inputs.expectFresh).trans wanted
