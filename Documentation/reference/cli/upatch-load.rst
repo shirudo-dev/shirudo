@@ -63,7 +63,8 @@ Description
    directive unloads it.
 #. It parses the artifact: a LOAD artifact, a safe and signed name, a
    payload digest that matches the payload, valid attach metadata
-   (``parser_rejected``). For a uprobe or a usdt program it checks each
+   (``parser_rejected``). A upatch that carries an attach script is
+   refused the same way. For a uprobe or a usdt program it checks each
    target binary against its recorded build ID (``target_verify``
    phase).
 #. It loads the loader with ``BPF_PROG_LOAD`` against the ``.bpf``

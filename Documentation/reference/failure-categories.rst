@@ -157,8 +157,8 @@ Categories
        - An unsigned BPF object from ``shirudo build --bpf``:
          ``ENOEXEC``.
        - Wrong kind (a directive given to ``load`` or the reverse),
-         unsafe or unsigned name, ``payload_sha256`` mismatch, or
-         unsigned attach metadata: no errno.
+         unsafe or unsigned name, ``payload_sha256`` mismatch,
+         unsigned attach metadata, or an attach script: no errno.
        - Invalid attach metadata: the errno of its check.
        - In ``target_verify``, a uprobe offset or a usdt semaphore
          beyond the target file or another target the checks refuse:

@@ -41,11 +41,15 @@ The human output has these parts:
   expected payload digest
 - the decoders: target upatch and map, language and API version, input
   format, export signal (``log`` or ``metric``) and source
+- the attach script: language, API version and the function that
+  returns the plan, then its sources, each with its length, in the order
+  they load, and the programs a plan can name, each with its section
+  name, in the order of the program table
 
-As no signature is checked, the file, the names and the decoder fields
-are printed with each control character, and each byte that starts no
-UTF-8 character, shown as ``?``. ``--json`` writes them as JSON
-strings, with such a byte as U+FFFD.
+As no signature is checked, the file, the names, the decoder fields and
+the attach script's are printed with each control character, and each
+byte that starts no UTF-8 character, shown as ``?``. ``--json`` writes
+them as JSON strings, with such a byte as U+FFFD.
 
 :doc:`/reference/formats/upatch-format` describes each field.
 
@@ -69,11 +73,14 @@ Options
        ``loader_insns_len``, ``log_buffer_size``, ``data_off``,
        ``data_len``, ``signature_off``, ``signature_len``,
        ``signed_name``, ``attach_metadata_len``, ``jar_len`` (0 but for
-       a Java load), ``unload_payload_sha256`` and ``decoders``, each
+       a Java load), ``unload_payload_sha256``, ``decoders``, each
        with ``language``, ``api_version``, ``input_format``,
        ``export_signal``, ``upatch`` (``null`` when the manifest names
        none), ``map``, ``source_file``, ``entrypoint`` and
-       ``source_len``.
+       ``source_len``, and ``attach_script``, which is ``null`` or an
+       object with ``language``, ``api_version``, ``entrypoint``,
+       ``sources``, each a ``source_file`` and its ``source_len``, and
+       ``programs``, each a ``name`` and its ``section``.
 
 Exit status
 -----------
@@ -129,6 +136,9 @@ Describe an artifact:
    Decoders (0):
      none
 
+   Attach script:
+     none
+
 Read the payload digest for ``build --unload --payload-sha256``:
 
 .. code-block:: console
@@ -141,7 +151,7 @@ The JSON form of another artifact:
 .. code-block:: console
 
    operator$ shirudo upatch info --json basic.upatch
-   {"schema":1,"path":"basic.upatch","name":"basic","type":"load","payload_type":"bpf","format_version":1,"payload_sha256":"15a249de073f439e0eb07211fd3f45217a8d19e9c35ed9af3d6d9a1259c236bf","file_size":8597,"loader_insns_off":360,"loader_insns_len":992,"log_buffer_size":1048576,"data_off":6205,"data_len":2392,"signature_off":1352,"signature_len":4853,"signed_name":"basic","attach_metadata_len":176,"jar_len":0,"unload_payload_sha256":null,"decoders":[]}
+   {"schema":1,"path":"basic.upatch","name":"basic","type":"load","payload_type":"bpf","format_version":1,"payload_sha256":"15a249de073f439e0eb07211fd3f45217a8d19e9c35ed9af3d6d9a1259c236bf","file_size":8597,"loader_insns_off":360,"loader_insns_len":992,"log_buffer_size":1048576,"data_off":6205,"data_len":2392,"signature_off":1352,"signature_len":4853,"signed_name":"basic","attach_metadata_len":176,"jar_len":0,"unload_payload_sha256":null,"decoders":[],"attach_script":null}
 
 Related
 -------

@@ -194,6 +194,11 @@ static const char *decoder_language_str(__u32 language)
 	return language == UPATCH_DECODER_LANG_LUA ? "lua" : "unknown";
 }
 
+static const char *attach_language_str(__u32 language)
+{
+	return language == UPATCH_ATTACH_LANG_LUA ? "lua" : "unknown";
+}
+
 static const char *decoder_input_str(__u32 input_format)
 {
 	return input_format == UPATCH_DECODER_INPUT_MAP_V1 ?
@@ -454,6 +459,101 @@ static void print_decoders(const struct upatch *u)
 	}
 }
 
+static void attach_script_json(struct json_emit *e, const struct upatch *u)
+{
+	struct upatch_attach_script_view script;
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_source_view src;
+	__u32 i;
+
+	if (upatch_attach_script_view(u, &script)) {
+		json_kv_null(e, "attach_script");
+		return;
+	}
+	json_obj_open_key(e, "attach_script");
+	json_kv_string(e, "language", attach_language_str(script.language));
+	json_kv_int(e, "api_version", script.api_version);
+	json_kv_string_lossy(e, "entrypoint", script.entrypoint);
+	json_arr_open(e, "sources");
+	for (i = 0; !upatch_attach_source_view(u, i, &src); i++) {
+		json_obj_open(e);
+		json_kv_string_lossy(e, "source_file", src.name);
+		json_kv_int(e, "source_len", src.source_len);
+		json_obj_close(e);
+	}
+	json_arr_close(e);
+	json_arr_open(e, "programs");
+	for (i = 0; !upatch_attach_program_view(u, i, &prog); i++) {
+		json_obj_open(e);
+		json_kv_string_lossy(e, "name", prog.name);
+		json_key(e, "section");
+		json_str_lossy(e, prog.section, prog.section_len);
+		json_obj_close(e);
+	}
+	json_arr_close(e);
+	json_obj_close(e);
+}
+
+static void print_attach_sources(const struct upatch *u, __u32 nr_sources)
+{
+	struct upatch_attach_source_view src;
+	__u32 i;
+
+	printf("\nAttach sources (%u):\n", nr_sources);
+	if (!nr_sources)
+		printf("  none\n");
+	for (i = 0; !upatch_attach_source_view(u, i, &src); i++) {
+		if (i)
+			printf("\n");
+		printf("  %-22s %s\n", "Source file:", printable(src.name));
+		printf("  %-22s %u bytes\n", "Source length:", src.source_len);
+	}
+}
+
+static void print_attach_program(struct upatch_attach_program_view *prog)
+{
+	size_t size = (size_t)prog->section_len + 1;
+	char *section = xmalloc(size);
+
+	if (section && span_to_str(section, size, prog->section, prog->section_len))
+		section[0] = '\0';
+	printf("  %-22s %s\n", "Name:", printable(prog->name));
+	printf("  %-22s %s\n", "Section:",
+	       section && section[0] ? printable(section) : "?");
+	xfree(section, size);
+}
+
+static void print_attach_programs(const struct upatch *u, __u32 nr_programs)
+{
+	struct upatch_attach_program_view prog;
+	__u32 i;
+
+	printf("\nAttach programs (%u):\n", nr_programs);
+	if (!nr_programs)
+		printf("  none\n");
+	for (i = 0; !upatch_attach_program_view(u, i, &prog); i++) {
+		if (i)
+			printf("\n");
+		print_attach_program(&prog);
+	}
+}
+
+static void print_attach_script(const struct upatch *u)
+{
+	struct upatch_attach_script_view script;
+
+	printf("\nAttach script:\n");
+	if (upatch_attach_script_view(u, &script)) {
+		printf("  none\n");
+		return;
+	}
+	printf("  %-22s %s\n", "Language:", attach_language_str(script.language));
+	printf("  %-22s %u\n", "API version:", script.api_version);
+	printf("  %-22s %s\n", "Entrypoint:", printable(script.entrypoint));
+	print_attach_sources(u, script.nr_sources);
+	print_attach_programs(u, script.nr_programs);
+}
+
 static int cmd_upatch_info(int argc, const char **argv)
 {
 	char name[UPATCH_NAME_MAX + 1];	/* not NUL-term on disk */
@@ -571,6 +671,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 			json_obj_close(&e);
 		}
 		json_arr_close(&e);
+		attach_script_json(&e, &u);
 		json_obj_close(&e);
 		if (e.err)
 			pr_err("upatch info: cannot encode the JSON: %s",
@@ -635,6 +736,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 	}
 
 	print_decoders(&u);
+	print_attach_script(&u);
 	ret = 0;
 out:
 	upatch_close(&u);
@@ -3261,6 +3363,13 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 
 	if (u->hdr.type == UPATCH_TYPE_JAVA)
 		return java_apply(u, label, verify_only, rep);
+	if (!verify_only && upatch_has_attach_script(u)) {
+		pr_err("upatch load: %s carries an attach script, which shirudo does not run",
+		       label);
+		rep_fail(rep, "parse", "parser_rejected", 0,
+			 "carries an attach script");
+		return 1;
+	}
 	sl.vlog = xmalloc(VERIFIER_LOG_MAX);
 	if (!sl.vlog) {
 		rep_fail(rep, "parse", "unknown", ENOMEM, "out of memory");

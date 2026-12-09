@@ -400,6 +400,9 @@ VM enrolled its certificate. You sign with that key on the host.
       Decoders (0):
         none
 
+      Attach script:
+        none
+
    ``Payload sha256`` identifies what the upatch loads. The target records
    it with the load, and the register measures it.
 

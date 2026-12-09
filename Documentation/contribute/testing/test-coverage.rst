@@ -294,6 +294,15 @@ signed config image.
        the object's bytes as they were, and refuses ``--keys-dir``,
        ``--key`` and ``--cert``; ``upatch info`` says that the file is
        an unsigned BPF object
+   * - ``t3023-attach-script``
+     - ``build`` signs the Lua sources an attach manifest names, in its
+       order and byte for byte, with the function name and section name
+       of each program, and ``upatch info`` reports them as text and as
+       JSON; a source that is missing, empty, named twice or outside
+       the directory of the program, a gap in the sources, a function
+       name that is no Lua identifier, a program name of more than 63
+       bytes beside a manifest, a second manifest and another language
+       or API version fail the build
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -1571,7 +1580,7 @@ output.
        that starts at a join among them, the record of a leave and of
        the trees a target left
    * - ``upatch``
-     - A ``.upatch`` container and its decoder table
+     - A ``.upatch`` container, its decoder table and its attach script
    * - ``upatch-info``
      - A ``.upatch`` as ``upatch info`` prints it, as text and as JSON
 
@@ -1732,6 +1741,8 @@ Coverage by area
    * - Decoders
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
+   * - Attach scripts
+     - ``t3023``. Fuzz: ``upatch``, ``upatch-info``. Unit: ``upatch``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
