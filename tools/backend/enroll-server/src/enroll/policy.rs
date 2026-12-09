@@ -7,14 +7,12 @@
 //! restriction is never read as no restriction.
 
 use std::collections::BTreeMap;
-use std::fmt;
-use std::marker::PhantomData;
 
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, Visitor};
 
 use crate::hex;
 use crate::names::{is_name, is_text};
+use crate::strict::unique_map;
 use crate::tenant::names::{is_account, is_image_id, is_region, is_tag, is_word};
 use crate::tenant::token::token_sha256;
 
@@ -206,39 +204,6 @@ pub struct Tenant {
     /// The accounts of aws.accounts whose instances are this tenant's.
     #[serde(default)]
     pub aws_accounts: Vec<String>,
-}
-
-/// A JSON object read as a map, refusing a key given twice. serde's own
-/// map would keep the last one in silence.
-pub(crate) fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
-where
-    D: Deserializer<'de>,
-    V: Deserialize<'de>,
-{
-    struct Unique<V>(PhantomData<V>);
-
-    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
-        type Value = BTreeMap<String, V>;
-
-        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("an object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut out = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry::<String, V>()? {
-                if out.contains_key(&key) {
-                    return Err(serde::de::Error::custom(format!(
-                        "the key {key:?} is given twice"
-                    )));
-                }
-                out.insert(key, value);
-            }
-            Ok(out)
-        }
-    }
-
-    d.deserialize_map(Unique(PhantomData))
 }
 
 /// `i-` and 8 to 17 lowercase hex digits.

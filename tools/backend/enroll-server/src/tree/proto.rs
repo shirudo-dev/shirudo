@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use super::names;
 use crate::names::{is_name, is_text};
-use crate::policy::unique_map;
+use crate::strict::unique_map;
 use crate::tenant::names::is_node_id;
 use crate::tenant::proto::{AwsAccount, Machine, Membership, TenantToken};
 use crate::tenant::token::{is_tenant_token, token_sha256};

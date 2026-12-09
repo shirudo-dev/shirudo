@@ -31,20 +31,21 @@ use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
 use zeroize::Zeroizing;
 
-use crate::bindings::{Binding, Bindings, Outcome, Record};
-use crate::cache::Cache;
-use crate::clickhouse::{ChError, ClickHouse};
-use crate::clock::Clock;
-use crate::ec2::{self, Ec2, Ec2Error, Instance, Scope};
-use crate::policy::Policy;
-use crate::proto::{
+use super::ec2::{Ec2, Ec2Error, Instance, Scope};
+use super::policy::Policy;
+use super::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
 };
+use super::session::{Session, TokenError, TokenKey};
+use super::store::{Binding, Bindings, Outcome, Record};
+use crate::cache::Cache;
+use crate::clickhouse::{ChError, ClickHouse};
+use crate::clock::Clock;
+use crate::command::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, report_of};
 use crate::server::{Reply, Route, Routes};
-use crate::shirudo::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, report_of};
+use crate::tenant::proto::external_id;
 use crate::tenant::token::token_sha256;
-use crate::token::{Session, TokenError, TokenKey};
 use crate::{hex, tpm};
 
 /// How long an instance stays allowed without EC2 asked again.
@@ -330,7 +331,7 @@ impl Service {
                     scope: Scope::Role {
                         account: a.account.clone(),
                         role: a.role,
-                        external_id: ec2::external_id(tenant),
+                        external_id: external_id(tenant),
                     },
                     regions: a.regions,
                     source: format!("aws-role:{tenant}:{}", a.account),

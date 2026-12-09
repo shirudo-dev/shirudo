@@ -4,8 +4,8 @@
 //! ClickHouse over its HTTP interface, as tools/xtop reads it. A query
 //! is fixed text: a value goes in as a query parameter (`param_<name>`)
 //! or as a JSONEachRow row in the body, never into the query string.
-//! Each service keeps its statements with the rows they read and
-//! write: the enrollment service in bindings.rs, the tree service in
+//! Each service keeps its statements with the rows they read and write:
+//! the enrollment service in enroll/store.rs, the tree service in
 //! tree/store.rs and tenant/store.rs, the upatch service in
 //! upatch/store.rs and the SBOM service in sbom/store.rs.
 

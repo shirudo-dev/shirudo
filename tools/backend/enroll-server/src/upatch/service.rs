@@ -48,6 +48,7 @@ use super::store::{
 };
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
+use crate::command::{Shirudo, Slot};
 use crate::hex;
 use crate::operator::jwt::{Caller, KeyRing, Keys};
 use crate::operator::{
@@ -55,7 +56,6 @@ use crate::operator::{
     unavailable,
 };
 use crate::server::{Reply, Route, Routes};
-use crate::shirudo::{Shirudo, Slot};
 use crate::tree;
 use crate::tree::names::is_tree_id;
 use crate::tree::proto::Tree;

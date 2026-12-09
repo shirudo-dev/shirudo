@@ -35,13 +35,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use enroll_server::clock::system_clock;
+use enroll_server::command::{Setup, Shirudo};
 use enroll_server::operator::keyset;
 use enroll_server::options::{self, Usage, read};
 use enroll_server::sbom::jobs::Jobs;
 use enroll_server::sbom::policy::{POLICY_MAX, Policy};
 use enroll_server::sbom::service::{OperatorApi, Service};
 use enroll_server::server;
-use enroll_server::shirudo::{Setup, Shirudo};
 use tokio::net::TcpListener;
 use tracing::info;
 

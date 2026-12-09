@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use enroll_server::clickhouse::ClickHouse;
+use enroll_server::command::{Setup, Shirudo};
 use enroll_server::operator::issuer::{self, SigningKey};
 use enroll_server::operator::jwt::Keys;
 use enroll_server::server;
-use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::upatch::policy::Policy;
 use enroll_server::upatch::service::{OperatorApi, Service};
 use enroll_server::upatch::store;

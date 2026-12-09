@@ -8,8 +8,8 @@
 
 use std::sync::OnceLock;
 
-use enroll_server::proto::{SESSION_MAX, parse_answer, peek_evidence};
-use enroll_server::token::TokenKey;
+use enroll_server::enroll::proto::{SESSION_MAX, parse_answer, peek_evidence};
+use enroll_server::enroll::session::TokenKey;
 use libfuzzer_sys::fuzz_target;
 
 static KEY: OnceLock<TokenKey> = OnceLock::new();

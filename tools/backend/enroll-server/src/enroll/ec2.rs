@@ -14,14 +14,6 @@ use aws_sdk_ec2::config::Region;
 use aws_sdk_ec2::error::{DisplayErrorContext, ProvideErrorMetadata, SdkError};
 use aws_sdk_ec2::types::{EkPubKeyFormat, EkPubKeyType};
 
-/// The external ID the service gives when it assumes a role a tenant
-/// made for it. A tenant's name is the backend's to give and comes from
-/// the token of the node that enrolls, never from a request, so one
-/// tenant cannot have the service act under another's.
-pub fn external_id(tenant: &str) -> String {
-    format!("shirudo:{tenant}")
-}
-
 /// Whose credentials a call is made with.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Scope {

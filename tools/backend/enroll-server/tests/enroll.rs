@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use common::*;
-use enroll_server::ec2::{Ec2Error, Instance, Scope};
-use enroll_server::proto;
+use enroll_server::enroll::ec2::{Ec2Error, Instance, Scope};
+use enroll_server::enroll::proto;
 use enroll_server::tpm;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1081,7 +1081,8 @@ async fn aws_refused_instance_is_looked_for_again() {
     h.ec2.put("eu-central-1", late, Ok(good_instance()));
     h.ec2.put_ek(late, Ok(h.node.aws_ek()));
     aws_refused(&h, late).await;
-    tokio::time::sleep(enroll_server::enroll::REFUSAL_TTL + Duration::from_millis(100)).await;
+    tokio::time::sleep(enroll_server::enroll::service::REFUSAL_TTL + Duration::from_millis(100))
+        .await;
     let reply = h.post("/v1/enroll", h.node.aws_request(late)).await;
     assert_eq!(reply.0, 200);
     assert_eq!(h.ec2.describes(), 3);

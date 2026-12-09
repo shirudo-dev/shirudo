@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
 use super::names::Key;
-use crate::shirudo::{Output, RunError, Shirudo, Slot};
+use crate::command::{Output, RunError, Shirudo, Slot};
 
 /// What a job prints is one line that names the image.
 const STDOUT_MAX: u64 = 4096;

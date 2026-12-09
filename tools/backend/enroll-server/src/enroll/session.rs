@@ -17,8 +17,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use zeroize::{Zeroize, Zeroizing};
 
+use super::proto::{Provider, SESSION_MAX};
 use crate::hex;
-use crate::proto::{Provider, SESSION_MAX};
 
 /// Bound into every token, so that a later layout cannot be read as
 /// this one.
@@ -271,7 +271,7 @@ impl TokenKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::SOURCE_MAX;
+    use crate::enroll::policy::SOURCE_MAX;
     use crate::tenant::names::NODE_ID_MAX;
 
     fn session() -> Session {

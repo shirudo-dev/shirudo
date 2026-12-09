@@ -9,7 +9,7 @@ paths:
 
 Start in `tools/backend/enroll-server/src`. The shared listener is in
 `server.rs`, the command runner and scratch directory handling are in
-`shirudo.rs`, and the publication and SBOM job callers are in
+`command.rs`, and the publication and SBOM job callers are in
 `upatch/publisher.rs` and `sbom/jobs.rs`.
 
 ## Cancellation and ownership

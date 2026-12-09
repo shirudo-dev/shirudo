@@ -42,10 +42,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use enroll_server::clock::system_clock;
+use enroll_server::command::{Setup, Shirudo};
 use enroll_server::operator::keyset;
 use enroll_server::options::{self, Usage, env, read};
 use enroll_server::server;
-use enroll_server::shirudo::{Setup, Shirudo};
 use enroll_server::upatch::policy::{POLICY_MAX, Policy};
 use enroll_server::upatch::service::{OperatorApi, Service};
 use tokio::net::TcpListener;

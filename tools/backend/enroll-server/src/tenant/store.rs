@@ -31,7 +31,7 @@ use crate::names::is_name;
 use crate::operator::jwt::{Caller, Federated, Identity};
 use crate::operator::names::is_operator;
 use crate::operator::{LIST_MEMBERSHIPS, MEMBERSHIPS_MAX};
-use crate::policy::unique_map;
+use crate::strict::unique_map;
 use crate::{hex, tpm};
 
 /// A machine by its key, whichever tenant claims it. The table has one

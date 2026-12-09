@@ -52,6 +52,14 @@ pub struct AwsAccount {
     pub require_tags: BTreeMap<String, String>,
 }
 
+/// The external ID the service gives when it assumes a role a tenant
+/// made for it. A tenant's name is the backend's to give and comes from
+/// the token of the node that enrolls, never from a request, so one
+/// tenant cannot have the service act under another's.
+pub fn external_id(tenant: &str) -> String {
+    format!("shirudo:{tenant}")
+}
+
 /// The regions an account names at most.
 pub const AWS_REGIONS_MAX: usize = 16;
 /// The AMIs an account names at most.
@@ -158,6 +166,9 @@ mod tests {
         assert_eq!(Source::parse("Operator"), None);
         assert_eq!(Source::parse(""), None);
         // What the enrollment service asks the table for.
-        assert_eq!(Source::Operator.as_str(), crate::bindings::OPERATOR_SOURCE);
+        assert_eq!(
+            Source::Operator.as_str(),
+            crate::enroll::store::OPERATOR_SOURCE
+        );
     }
 }

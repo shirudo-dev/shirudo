@@ -45,8 +45,8 @@ use crate::operator::{
 use crate::server::{Reply, Route, Routes};
 use crate::tenant;
 use crate::tenant::names::is_account;
-use crate::tenant::proto::{AwsAccount, Machine, TenantToken};
-use crate::{ec2, hex, tpm};
+use crate::tenant::proto::{AwsAccount, Machine, TenantToken, external_id};
+use crate::{hex, tpm};
 
 /// Answers remembered at once. Anyone can name a key, so the number is
 /// capped: a flood of names costs lookups, never memory.
@@ -354,7 +354,7 @@ impl Service {
         body: &[u8],
     ) -> Result<Reply, tenant::store::Failure> {
         let (caller, name) = (call.caller, call.name);
-        let external_id = ec2::external_id(&caller.tenant);
+        let external_id = external_id(&caller.tenant);
         let trust = AwsTrust {
             external_id: &external_id,
             principal: self.policy.aws_principal.as_deref(),

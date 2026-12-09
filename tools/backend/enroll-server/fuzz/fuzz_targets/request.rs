@@ -6,8 +6,9 @@
 
 #![no_main]
 
-use enroll_server::proto::{Claim, REQUEST_MAX, parse_request};
-use enroll_server::{hex, policy, tpm};
+use enroll_server::enroll::proto::{Claim, REQUEST_MAX, parse_request};
+use enroll_server::enroll::policy;
+use enroll_server::{hex, tpm};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
