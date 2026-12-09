@@ -250,7 +250,9 @@ directory lies in, or else from the operator package's
 ``/usr/share/shirudo/bpf/include``, and ``vmlinux.h`` at
 ``--vmlinux``, then at ``./vmlinux.h`` and ``./vendor/linux/vmlinux.h``
 of the directory ``bpm build`` runs in, then of the package directory,
-then at the installed path. ``bpm build`` passes no extra compiler
+then at the installed path. A Lua source of an attach script that the
+package does not carry comes from the directory of the shirudo BPF
+headers it compiles against. ``bpm build`` passes no extra compiler
 flags.
 
 ``[[upatches.rodata]]``

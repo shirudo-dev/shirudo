@@ -70,6 +70,21 @@ static bool checkout_root(const char *start, char root[PATH_MAX])
 	}
 }
 
+/* The checkout source lies in, or the current directory, into root. */
+static bool source_checkout(const char *source, char root[PATH_MAX])
+{
+	char start[PATH_MAX], *slash;
+
+	if (source && strscpy(start, source, sizeof(start)) >= 0) {
+		slash = strrchr(start, '/');
+		if (slash)
+			*slash = '\0';
+		if (checkout_root(slash ? start : ".", root))
+			return true;
+	}
+	return checkout_root(".", root);
+}
+
 /*
  * The -I options for libbpf's headers and shirudo's: those of the
  * checkout the source lies in or the current directory lies in, else the
@@ -79,16 +94,9 @@ static bool checkout_root(const char *start, char root[PATH_MAX])
 static int bpf_includes(const char *source, char *libbpf, char *own,
 			size_t cap)
 {
-	char start[PATH_MAX], root[PATH_MAX], *slash;
-	bool found = false;
+	char root[PATH_MAX];
 
-	if (strscpy(start, source, sizeof(start)) >= 0) {
-		slash = strrchr(start, '/');
-		if (slash)
-			*slash = '\0';
-		found = checkout_root(slash ? start : ".", root);
-	}
-	if (found || checkout_root(".", root)) {
+	if (source_checkout(source, root)) {
 		if (strsprintf(libbpf, cap, "-I%s/vendor/libbpf", root) < 0 ||
 		    strsprintf(own, cap, "-I%s/bpf/lib", root) < 0)
 			return -ENAMETOOLONG;
@@ -103,6 +111,18 @@ static int bpf_includes(const char *source, char *libbpf, char *own,
 	pr_err("%s: no BPF headers for %s: no shirudo checkout holds it or the current directory, and %s has none",
 	       build_cmd, source, BPF_INCDIR);
 	return -ENOENT;
+}
+
+int build_bpf_lib_dir(const char *source, char *dir)
+{
+	char root[PATH_MAX];
+
+	if (source_checkout(source, root))
+		return strsprintf(dir, PATH_MAX, "%s/bpf/lib", root) < 0 ?
+		       -ENAMETOOLONG : 0;
+	if (!readable_under(BPF_INCDIR, "serializer.h"))
+		return -ENOENT;
+	return strscpy(dir, BPF_INCDIR, PATH_MAX) < 0 ? -ENAMETOOLONG : 0;
 }
 
 int build_compile(const char *source, const char *output,

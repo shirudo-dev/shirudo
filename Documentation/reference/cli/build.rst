@@ -93,7 +93,12 @@ Building a upatch
    instructions and the loader's data, which hold the payload and the
    signed sections: the name, the attach metadata, any decoders and the
    attach script of a source that declares one (see
-   :doc:`/reference/formats/upatch-format`).
+   :doc:`/reference/formats/upatch-format`). It reads a Lua source of
+   the attach script from the directory of the input, and one that is
+   not there from the directory of the shirudo BPF headers the input
+   compiles against, which holds the device library ``netdev.lua``:
+   ``bpf/lib/`` of the checkout, else the installed
+   ``/usr/share/shirudo/bpf/include``.
 
 The helper prints ``build: wrote <output>, upatch <name>, <n> programs,
 <n> maps, <n> decoders, <n> loader instructions``, with ``unload

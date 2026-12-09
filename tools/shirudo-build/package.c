@@ -30,6 +30,7 @@
 
 #include "bpf/lib/serializer.h"
 #include "bpm_package.h"
+#include "compile.h"
 #include "elf_target.h"
 #include "io.h"
 #include "jar.h"
@@ -1425,27 +1426,63 @@ static int parse_attach_manifest(const struct attach_manifest *m,
 	return 0;
 }
 
+#define ATTACH_SOURCE_BYTES_MAX	(16u * 1024u * 1024u)
+
+static int read_attach_file(const char *path, struct attach_source *src)
+{
+	size_t len = 0;
+	int err;
+
+	err = read_file(path, ATTACH_SOURCE_BYTES_MAX, &src->source, &len);
+	if (!err && !len)
+		err = -EINVAL;
+	src->source_len = (__u32)len;
+	return err;
+}
+
+/*
+ * A source the package does not carry beside its program comes from
+ * shirudo's library, the order in which the compiler looks for a header
+ * the program includes.
+ */
+static int read_attach_source(struct attach_source *src, const char *src_path)
+{
+	char lib_dir[PATH_MAX], *path, *lib_path = NULL;
+	const char *read_path;
+	int err;
+
+	err = source_sibling_path(src_path, src->name, &path);
+	if (err)
+		return err;
+	read_path = path;
+	err = read_attach_file(path, src);
+	if (err == -ENOENT && !build_bpf_lib_dir(src_path, lib_dir)) {
+		lib_path = xasprintf("%s/%s", lib_dir, src->name);
+		if (lib_path) {
+			read_path = lib_path;
+			err = read_attach_file(lib_path, src);
+		} else {
+			err = -ENOMEM;
+		}
+	}
+	if (err == -ENOENT && lib_path)
+		pr_err("%s: attach source %s is neither at %s nor at %s",
+		       build_cmd, src->name, path, lib_path);
+	else if (err)
+		pr_err("%s: read attach source %s: %s", build_cmd, read_path, strerror(-err));
+	xstrfree(lib_path);
+	xstrfree(path);
+	return err;
+}
+
 static int read_attach_sources(struct attach_script *script,
 			       const char *src_path)
 {
 	__u32 i;
+	int err;
 
 	for (i = 0; i < script->nr_sources; i++) {
-		struct attach_source *src = &script->sources[i];
-		size_t len = 0;
-		char *path;
-		int err;
-
-		err = source_sibling_path(src_path, src->name, &path);
-		if (err)
-			return err;
-		err = read_file(path, 16u * 1024u * 1024u, &src->source, &len);
-		if (!err && !len)
-			err = -EINVAL;
-		if (err)
-			pr_err("%s: read attach source %s: %s", build_cmd, path, strerror(-err));
-		xstrfree(path);
-		src->source_len = (__u32)len;
+		err = read_attach_source(&script->sources[i], src_path);
 		if (err)
 			return err;
 	}
