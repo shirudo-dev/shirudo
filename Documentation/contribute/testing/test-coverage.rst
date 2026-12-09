@@ -289,6 +289,15 @@ signed config image.
        the programs of a upatch; a missing probe, a binary without a build
        ID, a relative path, a probe without provider or name, other
        ``usdt`` forms and a program without ``usdt.bpf.h`` are refused
+   * - ``t3016-attach-devices``
+     - An attach script reads the devices of a private network
+       namespace through :src:`bpf/lib/netdev.lua` and plans links by
+       kind, by name and by alternative name; a record carries the
+       index, flags, MTU, alias, alternative names, kind and peer the
+       kernel reports, and the XDP features come from the netdev
+       family; a device with 240 alternative names hides none after
+       it, 6,000 devices are read within the budget their answers
+       grant, and a rule that fails prints its error and no plan
    * - ``t3022-plain-bpf-build``
      - ``build --bpf`` writes the header of an unsigned BPF object and
        the object's bytes as they were, and refuses ``--keys-dir``,
@@ -1742,8 +1751,8 @@ Coverage by area
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
-     - ``t3023``. Fuzz: ``upatch``, ``upatch-info``. Unit: ``attach``,
-       ``netlink``, ``upatch``
+     - ``t3016``, ``t3023``. Fuzz: ``upatch``, ``upatch-info``. Unit:
+       ``attach``, ``netlink``, ``upatch``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
