@@ -271,7 +271,8 @@ impl TokenKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{NODE_ID_MAX, SOURCE_MAX};
+    use crate::policy::SOURCE_MAX;
+    use crate::tenant::names::NODE_ID_MAX;
 
     fn session() -> Session {
         Session {

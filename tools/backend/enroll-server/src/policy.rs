@@ -13,13 +13,10 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
-
 use crate::hex;
 use crate::names::{is_name, is_text};
+use crate::tenant::names::{is_account, is_image_id, is_region, is_tag, is_word};
+use crate::tenant::token::token_sha256;
 
 /// A policy file is small. An inventory of 100,000 keys is about 10 MiB.
 pub const POLICY_MAX: usize = 32 * 1024 * 1024;
@@ -28,9 +25,6 @@ pub const POLICY_MAX: usize = 32 * 1024 * 1024;
 /// 1 KiB, so it gets less room than the 255 characters jobs/enroll-put
 /// takes.
 pub const SOURCE_MAX: usize = 128;
-
-/// As jobs/enroll-rows.py bounds a node ID, counted in bytes.
-pub const NODE_ID_MAX: usize = 255;
 
 /// As the upatch service bounds its tenants.
 pub const TENANTS_MAX: usize = 1024;
@@ -247,41 +241,9 @@ where
     d.deserialize_map(Unique(PhantomData))
 }
 
-pub fn is_node_id(s: &str) -> bool {
-    is_text(s, NODE_ID_MAX)
-}
-
-fn is_word(s: &str, prefix: &str, min: usize, max: usize) -> bool {
-    s.strip_prefix(prefix).is_some_and(|rest| {
-        (min..=max).contains(&rest.len())
-            && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    })
-}
-
 /// `i-` and 8 to 17 lowercase hex digits.
 pub fn is_instance_id(s: &str) -> bool {
     is_word(s, "i-", 8, 17)
-}
-
-/// `ami-` and 8 to 17 lowercase hex digits.
-pub fn is_image_id(s: &str) -> bool {
-    is_word(s, "ami-", 8, 17)
-}
-
-pub fn is_region(s: &str) -> bool {
-    (1..=32).contains(&s.len())
-        && s.bytes()
-            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-}
-
-/// An AWS account ID: 12 digits.
-pub fn is_account(s: &str) -> bool {
-    s.len() == 12 && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// A tag within the bounds EC2 puts on one.
-pub fn is_tag(key: &str, value: &str) -> bool {
-    is_text(key, 128) && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
 fn check_pcrs(what: &str, pcrs: &BTreeMap<String, String>) -> Result<(), String> {
@@ -551,31 +513,6 @@ fn claim<'a>(
     }
 }
 
-/// A tenant token as a node sends it: 22 to 256 characters of the
-/// token68 alphabet of RFC 9110, which an Authorization header carries
-/// as it is. 22 base64 characters hold 128 bits.
-pub fn is_tenant_token(s: &str) -> bool {
-    (22..=256).contains(&s.len())
-        && s.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/' | b'=')
-        })
-}
-
-/// A new tenant token: 32 bytes from the system's generator in
-/// base64url without padding, 43 characters. None when the generator
-/// gives no bytes. The token is wiped when it is dropped.
-pub fn new_tenant_token() -> Option<Zeroizing<String>> {
-    let mut bytes = Zeroizing::new([0u8; 32]);
-    aws_lc_rs::rand::fill(bytes.as_mut_slice()).ok()?;
-    Some(Zeroizing::new(URL_SAFE_NO_PAD.encode(bytes.as_slice())))
-}
-
-/// The SHA-256 of a tenant token, in lowercase hex, as the policy and
-/// shirudo.tenant_tokens hold it.
-pub fn token_sha256(token: &str) -> String {
-    hex::encode(&Sha256::digest(token.as_bytes()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,21 +698,6 @@ mod tests {
             token_sha256("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-    }
-
-    #[test]
-    fn a_new_token_is_one_a_node_may_send() {
-        let token = new_tenant_token().unwrap();
-        assert_eq!(token.len(), 43);
-        assert!(is_tenant_token(&token));
-        assert!(
-            token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        );
-        // 32 bytes, and not the same ones twice.
-        assert_eq!(URL_SAFE_NO_PAD.decode(token.as_bytes()).unwrap().len(), 32);
-        assert_ne!(*token, *new_tenant_token().unwrap());
     }
 
     #[test]

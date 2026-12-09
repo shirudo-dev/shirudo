@@ -6,8 +6,8 @@
 //! or as a JSONEachRow row in the body, never into the query string.
 //! Each service keeps its statements with the rows they read and
 //! write: the enrollment service in bindings.rs, the tree service in
-//! tree/store.rs, the upatch service in upatch/store.rs and the SBOM
-//! service in sbom/store.rs.
+//! tree/store.rs and tenant/store.rs, the upatch service in
+//! upatch/store.rs and the SBOM service in sbom/store.rs.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -351,6 +351,51 @@ impl ClickHouse {
         body.push(b'\n');
         self.post(query, &[], body).await.map(|_| ())
     }
+
+    /// The rows a statement returns, each held to its form again as a
+    /// `T`.
+    pub async fn select<R, T>(
+        &self,
+        table: &str,
+        query: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Vec<T>, ChError>
+    where
+        R: DeserializeOwned,
+        T: TryFrom<R, Error = ChError>,
+    {
+        let text = self.post(query, params, Vec::new()).await?;
+        parse_rows::<R>(table, &text)?
+            .into_iter()
+            .map(T::try_from)
+            .collect()
+    }
+
+    /// One page of a tenant's list: the rows after `after`, as many as
+    /// `cut` lets an answer hold.
+    pub async fn list<R, T>(
+        &self,
+        table: &str,
+        query: &str,
+        tenant: &str,
+        after: &str,
+        cut: usize,
+    ) -> Result<Page<T>, ChError>
+    where
+        R: DeserializeOwned,
+        T: TryFrom<R, Error = ChError>,
+    {
+        // One more than a reply holds, to know whether more follow.
+        let limit = (cut + 1).to_string();
+        let params = [("tenant", tenant), ("after", after), ("limit", &limit)];
+        Ok(page(self.select::<R, T>(table, query, &params).await?, cut))
+    }
+}
+
+/// The entries an answer holds: what the caller asks for, and at most
+/// `max`, what the policy lets an answer hold.
+pub fn cut(limit: Option<usize>, max: usize) -> usize {
+    limit.map_or(max, |limit| limit.min(max))
 }
 
 /// One reply's worth of a list. `more` says that the tenant has rows

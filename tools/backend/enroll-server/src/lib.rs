@@ -28,6 +28,7 @@ pub mod sbom;
 pub mod server;
 pub mod shirudo;
 pub mod strict;
+pub mod tenant;
 pub mod token;
 pub mod tpm;
 pub mod tree;

@@ -15,7 +15,8 @@ use serde_json::value::RawValue;
 use crate::strict;
 use zeroize::Zeroizing;
 
-use crate::policy::{is_instance_id, is_tenant_token};
+use crate::policy::is_instance_id;
+use crate::tenant::token::is_tenant_token;
 use crate::{hex, tpm};
 
 pub const REQUEST_SCHEMA: &str = "shirudo.enroll.request/1";

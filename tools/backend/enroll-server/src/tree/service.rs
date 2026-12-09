@@ -25,13 +25,13 @@ use tracing::{info, warn};
 use super::names;
 use super::policy::Policy;
 use super::proto::{
-    self, AWS_ACCOUNTS_SCHEMA, Assignment, AwsAccount, AwsAccountsDoc, AwsTrust, BUILD_SCHEMA,
-    BUILDS_SCHEMA, Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, LOGIN_SCHEMA,
-    LoginDoc, MACHINE_SCHEMA, MACHINES_SCHEMA, Machine, MachinesDoc, NODE_SCHEMA, NODES_SCHEMA,
-    Node, NodesDoc, QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA,
-    TREES_SCHEMA, TenantToken, TenantTokensDoc, Tree, TreesDoc,
+    self, AWS_ACCOUNTS_SCHEMA, Assignment, AwsAccountsDoc, AwsTrust, BUILD_SCHEMA, BUILDS_SCHEMA,
+    Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc,
+    MACHINE_SCHEMA, MACHINES_SCHEMA, MachinesDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc,
+    QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA,
+    TenantTokensDoc, Tree, TreesDoc,
 };
-use super::store::{Failure, Signup, Store};
+use super::store::{self, Store};
 use crate::cache::Cache;
 use crate::clickhouse::ClickHouse;
 use crate::clock::Clock;
@@ -42,8 +42,10 @@ use crate::operator::{
     self, Credentials, Gate, OperatorCall, Verb, after_name, malformed, malformed_call, not_found,
     unavailable,
 };
-use crate::policy::is_account;
 use crate::server::{Reply, Route, Routes};
+use crate::tenant;
+use crate::tenant::names::is_account;
+use crate::tenant::proto::{AwsAccount, Machine, TenantToken};
 use crate::{ec2, hex, tpm};
 
 /// Answers remembered at once. Anyone can name a key, so the number is
@@ -121,6 +123,9 @@ pub struct Service {
     policy: Policy,
     gate: Gate,
     store: Store,
+    /// The tenant's own records, which an operator changes here too.
+    /// A change to them forgets the answers as one to a tree does.
+    tenants: tenant::store::Store,
     clock: Clock,
     /// The answer each key last got: its tree, or None when unbound.
     answers: Cache<Option<Tree>>,
@@ -143,7 +148,8 @@ impl Service {
                 Some(Duration::from_secs(policy.assignment_ttl_s)),
                 ANSWERS_MAX,
             ),
-            store: Store::new(clickhouse, policy.limits.list_entries),
+            store: Store::new(clickhouse.clone(), policy.limits.list_entries),
+            tenants: tenant::store::Store::new(clickhouse, policy.limits.list_entries),
             policy,
             clock,
             changes: Mutex::new(0),
@@ -208,76 +214,44 @@ impl Service {
         }
     }
 
-    /// Turns a change the store did not make into its reply.
-    fn refused(&self, caller: &Caller, action: &str, subject: &str, failure: Failure) -> Reply {
+    /// Turns a change a store did not make into its reply.
+    fn refused(&self, caller: &Caller, action: &str, subject: &str, refused: Refused) -> Reply {
         let (tenant, operator) = (caller.tenant.as_str(), caller.operator.as_str());
-        match failure {
-            Failure::Missing => not_found(),
-            Failure::InUse => {
-                info!(tenant, operator, action, subject, "refused: in use");
-                Reply::plain(409, "in use")
-            }
-            Failure::NotEnrolled => {
+        let why = match refused {
+            Refused::Tree(store::Failure::Missing)
+            | Refused::Tenant(tenant::store::Failure::Missing) => return not_found(),
+            Refused::Tree(store::Failure::NotEnrolled) => {
                 // Whether the key enrolled, and where, is not the
                 // caller's to know: it is told what an unknown name is.
                 info!(
                     tenant,
                     operator, action, subject, "refused: the key did not enroll into the tenant"
                 );
-                not_found()
+                return not_found();
             }
-            // A put of the tree service replaces a tree.
-            Failure::Elsewhere => {
-                info!(
-                    tenant,
-                    operator, action, subject, "refused: at another place"
-                );
-                Reply::plain(409, "at another place")
-            }
-            Failure::TooMany => {
-                info!(
-                    tenant,
-                    operator, action, subject, "refused: too many tokens"
-                );
-                Reply::plain(409, "too many tokens")
-            }
-            Failure::TooManyMachines => {
-                info!(
-                    tenant,
-                    operator, action, subject, "refused: too many machines"
-                );
-                Reply::plain(409, "too many machines")
-            }
-            Failure::TooManyAwsAccounts => {
-                info!(
-                    tenant,
-                    operator, action, subject, "refused: too many aws accounts"
-                );
-                Reply::plain(409, "too many aws accounts")
-            }
-            Failure::InPolicy => {
-                info!(tenant, operator, action, subject, "refused: in the policy");
-                Reply::plain(409, "in the policy")
-            }
-            Failure::Full => {
-                info!(
-                    tenant,
-                    operator, action, subject, "refused: too many tenants"
-                );
-                Reply::plain(409, "too many tenants")
-            }
-            Failure::Taken => {
+            Refused::Tenant(tenant::store::Failure::Taken) => {
                 warn!(
                     tenant,
                     operator, action, subject, "refused: the tenant was made for another account"
                 );
-                Reply::plain(409, "in use")
+                return Reply::plain(409, "in use");
             }
-            Failure::Unavailable(e) => {
+            Refused::Tree(store::Failure::Unavailable(e))
+            | Refused::Tenant(tenant::store::Failure::Unavailable(e)) => {
                 warn!(tenant, operator, action, subject, error = %e, "ClickHouse failed");
-                unavailable()
+                return unavailable();
             }
-        }
+            Refused::Tree(store::Failure::InUse) => "in use",
+            // A put of the tree service replaces a tree.
+            Refused::Tree(store::Failure::Elsewhere) => "at another place",
+            Refused::Tenant(tenant::store::Failure::TooMany) => "too many tokens",
+            Refused::Tenant(tenant::store::Failure::TooManyMachines) => "too many machines",
+            Refused::Tenant(tenant::store::Failure::TooManyAwsAccounts) => "too many aws accounts",
+            Refused::Tenant(tenant::store::Failure::InPolicy) => "in the policy",
+            Refused::Tenant(tenant::store::Failure::Full) => "too many tenants",
+        };
+        info!(tenant, operator, action, subject, "refused: {why}");
+        Reply::plain(409, why)
     }
 
     /// Notes a change that was made and forgets the answers it may
@@ -300,7 +274,7 @@ impl Service {
         );
     }
 
-    async fn trees(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn trees(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |tree: &Tree| Reply::document(200, &tree.doc(Some(TREE_SCHEMA)));
         Ok(match call.verb {
@@ -337,7 +311,7 @@ impl Service {
         })
     }
 
-    async fn builds(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn builds(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |build: &Build| Reply::document(200, &build.doc(Some(BUILD_SCHEMA)));
         Ok(match call.verb {
@@ -374,7 +348,11 @@ impl Service {
         })
     }
 
-    async fn aws_accounts(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn aws_accounts(
+        &self,
+        call: &Call<'_>,
+        body: &[u8],
+    ) -> Result<Reply, tenant::store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let external_id = ec2::external_id(&caller.tenant);
         let trust = AwsTrust {
@@ -389,22 +367,22 @@ impl Service {
                     Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
                 };
                 let max = self.policy.limits.tenant_aws_accounts;
-                let changed = self.store.put_aws_account(caller, &record, max).await?;
+                let changed = self.tenants.put_aws_account(caller, &record, max).await?;
                 self.done(call, changed);
                 one(&record)
             }
-            Verb::Get => match self.store.aws_account(&caller.tenant, name).await? {
+            Verb::Get => match self.tenants.aws_account(&caller.tenant, name).await? {
                 Some(record) => one(&record),
                 None => not_found(),
             },
             Verb::Delete => {
-                let record = self.store.delete_aws_account(caller, name).await?;
+                let record = self.tenants.delete_aws_account(caller, name).await?;
                 self.done(call, true);
                 one(&record)
             }
             Verb::List => {
                 let page = self
-                    .store
+                    .tenants
                     .aws_accounts(&caller.tenant, name, call.limit)
                     .await?;
                 let next = page.more.then(|| page.items.last()).flatten();
@@ -420,7 +398,11 @@ impl Service {
         })
     }
 
-    async fn machines(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn machines(
+        &self,
+        call: &Call<'_>,
+        body: &[u8],
+    ) -> Result<Reply, tenant::store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |machine: &Machine| Reply::document(200, &machine.doc(Some(MACHINE_SCHEMA)));
         Ok(match call.verb {
@@ -430,22 +412,22 @@ impl Service {
                     Err(why) => return Ok(malformed_call(caller, call.action, name, &why)),
                 };
                 let max = self.policy.limits.tenant_machines;
-                let changed = self.store.put_machine(caller, &machine, max).await?;
+                let changed = self.tenants.put_machine(caller, &machine, max).await?;
                 self.done(call, changed);
                 one(&machine)
             }
-            Verb::Get => match self.store.machine(&caller.tenant, name).await? {
+            Verb::Get => match self.tenants.machine(&caller.tenant, name).await? {
                 Some(machine) => one(&machine),
                 None => not_found(),
             },
             Verb::Delete => {
-                let machine = self.store.delete_machine(caller, name).await?;
+                let machine = self.tenants.delete_machine(caller, name).await?;
                 self.done(call, true);
                 one(&machine)
             }
             Verb::List => {
                 let page = self
-                    .store
+                    .tenants
                     .machines(&caller.tenant, name, call.limit)
                     .await?;
                 let next = page.more.then(|| page.items.last()).flatten();
@@ -461,7 +443,7 @@ impl Service {
         })
     }
 
-    async fn groups(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn groups(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |group: &Group| Reply::document(200, &group.doc(Some(GROUP_SCHEMA)));
         Ok(match call.verb {
@@ -498,7 +480,7 @@ impl Service {
         })
     }
 
-    async fn nodes(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, Failure> {
+    async fn nodes(&self, call: &Call<'_>, body: &[u8]) -> Result<Reply, store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one = |node: &Node| Reply::document(200, &node.doc(Some(NODE_SCHEMA)));
         Ok(match call.verb {
@@ -540,28 +522,31 @@ impl Service {
     /// token is ever written: the log line, the change log and every
     /// later reply name it by its digest. Making or retiring one
     /// forgets the answers, which are kept per token.
-    async fn tokens(&self, call: &Call<'_>) -> Result<Reply, Failure> {
+    async fn tokens(&self, call: &Call<'_>) -> Result<Reply, tenant::store::Failure> {
         let (caller, name) = (call.caller, call.name);
         let one =
             |token: &TenantToken| Reply::document(200, &token.doc(Some(TENANT_TOKEN_SCHEMA), None));
         Ok(match call.verb {
             Verb::Put => {
-                let minted = self.store.mint_token(caller).await?;
+                let minted = self.tenants.mint_token(caller).await?;
                 self.noted(call, &minted.entry.token_sha256);
                 let token = Some(minted.token.as_str());
                 Reply::document(201, &minted.entry.doc(Some(TENANT_TOKEN_SCHEMA), token))
             }
-            Verb::Get => match self.store.token(&caller.tenant, name).await? {
+            Verb::Get => match self.tenants.token(&caller.tenant, name).await? {
                 Some(token) => one(&token),
                 None => not_found(),
             },
             Verb::Delete => {
-                let token = self.store.retire_token(caller, name).await?;
+                let token = self.tenants.retire_token(caller, name).await?;
                 self.done(call, true);
                 one(&token)
             }
             Verb::List => {
-                let page = self.store.tokens(&caller.tenant, name, call.limit).await?;
+                let page = self
+                    .tenants
+                    .tokens(&caller.tenant, name, call.limit)
+                    .await?;
                 let next = page.items.last().filter(|_| page.more);
                 Reply::document(
                     200,
@@ -608,16 +593,18 @@ impl Service {
         }
         let provision = &self.policy.provision;
         let signup = match (&who.federated, &tenant) {
-            (Some(account), Some(tenant)) if provision.enabled => Some(Signup {
+            (Some(account), Some(tenant)) if provision.enabled => Some(tenant::store::Signup {
                 account,
                 tenant,
                 max_tenants: provision.max_tenants,
             }),
             _ => None,
         };
-        let (tenants, made) = match self.store.login(&who, signup.as_ref()).await {
+        let (tenants, made) = match self.tenants.login(&who, signup.as_ref()).await {
             Ok(answer) => answer,
-            Err(failure) => return self.refused(&caller, "tenant.put", &who.sub, failure),
+            Err(failure) => {
+                return self.refused(&caller, "tenant.put", &who.sub, Refused::Tenant(failure));
+            }
         };
         if made {
             info!(
@@ -690,16 +677,26 @@ impl Service {
             limit,
         };
         let reply = match op.kind {
-            Kind::Tree => self.trees(&call, body).await,
-            Kind::Group => self.groups(&call, body).await,
-            Kind::Node => self.nodes(&call, body).await,
-            Kind::Build => self.builds(&call, body).await,
-            Kind::Token => self.tokens(&call).await,
-            Kind::Machine => self.machines(&call, body).await,
-            Kind::AwsAccount => self.aws_accounts(&call, body).await,
+            Kind::Tree => self.trees(&call, body).await.map_err(Refused::Tree),
+            Kind::Group => self.groups(&call, body).await.map_err(Refused::Tree),
+            Kind::Node => self.nodes(&call, body).await.map_err(Refused::Tree),
+            Kind::Build => self.builds(&call, body).await.map_err(Refused::Tree),
+            Kind::Token => self.tokens(&call).await.map_err(Refused::Tenant),
+            Kind::Machine => self.machines(&call, body).await.map_err(Refused::Tenant),
+            Kind::AwsAccount => self
+                .aws_accounts(&call, body)
+                .await
+                .map_err(Refused::Tenant),
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
+}
+
+/// A change a store did not make, by the store: the tree records' or
+/// the tenant's.
+enum Refused {
+    Tree(store::Failure),
+    Tenant(tenant::store::Failure),
 }
 
 /// `POST /v1/login` as its head gives it.

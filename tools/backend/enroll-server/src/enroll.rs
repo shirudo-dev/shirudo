@@ -36,13 +36,14 @@ use crate::cache::Cache;
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::clock::Clock;
 use crate::ec2::{self, Ec2, Ec2Error, Instance, Scope};
-use crate::policy::{Policy, token_sha256};
+use crate::policy::Policy;
 use crate::proto::{
     self, ANSWER_MAX, CHALLENGE_MAX, CHALLENGE_SCHEMA, Challenge, Claim, EkClaim, EnrollResult,
     Provider, REQUEST_MAX, RESULT_SCHEMA, Reason,
 };
 use crate::server::{Reply, Route, Routes};
 use crate::shirudo::{ATTEST_STDOUT_MAX, RunError, Shirudo, credential_line, report_of};
+use crate::tenant::token::token_sha256;
 use crate::token::{Session, TokenError, TokenKey};
 use crate::{hex, tpm};
 
