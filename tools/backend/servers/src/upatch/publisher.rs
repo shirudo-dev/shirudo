@@ -246,7 +246,7 @@ impl Publisher {
     /// its end.
     pub async fn genkey(&self, slot: &Slot, keys_dir: &str) -> Result<Output, String> {
         let args = ["genkey".to_string(), format!("--keys-dir={keys_dir}")];
-        let scratch = self.shirudo.scratch().map_err(|e| e.to_string())?;
+        let scratch = self.shirudo.scratch().await.map_err(|e| e.to_string())?;
         self.shirudo
             .run(slot, scratch.path(), &args, GENKEY_OUTPUT_MAX)
             .await
@@ -262,7 +262,7 @@ impl Publisher {
         stdout_max: u64,
     ) -> Option<Output> {
         let (tenant, tree_id) = (target.tenant, target.tree_id);
-        let dir = match self.shirudo.scratch() {
+        let dir = match self.shirudo.scratch().await {
             Ok(dir) => dir,
             Err(e) => {
                 warn!(tenant, tree_id, command = what, error = %e, "cannot make a scratch directory");

@@ -22,7 +22,6 @@
 //! upatch for it from an operator.
 
 use std::net::IpAddr;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1087,9 +1086,13 @@ impl Service {
     /// that directory, and the tenant reads the certificate.
     async fn keys(&self, caller: &Caller, tenant: &Tenant) -> Result<(), Reply> {
         let dir = Path::new(&tenant.keys_dir);
-        let held = |file: &str| dir.join(file).is_file();
-        let complete = || held("cert.der") && held("signing_key.pem");
-        if complete() {
+        let held = async |file: &str| {
+            tokio::fs::metadata(dir.join(file))
+                .await
+                .is_ok_and(|m| m.is_file())
+        };
+        let complete = async || held("cert.der").await && held("signing_key.pem").await;
+        if complete().await {
             return Ok(());
         }
         let (name, operator) = (caller.tenant.as_str(), caller.operator.as_str());
@@ -1099,19 +1102,20 @@ impl Service {
         };
         let slot = self.publisher.try_slot().ok_or_else(busy)?;
         let _one_at_a_time = self.making.lock().await;
-        if complete() {
+        if complete().await {
             return Ok(());
         }
-        if held("cert.der") || held("signing_key.pem") {
+        if held("cert.der").await || held("signing_key.pem").await {
             return Err(failed("the keys directory holds one of the two files"));
         }
-        std::fs::DirBuilder::new()
+        tokio::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)
+            .await
             .map_err(|e| failed(&e.to_string()))?;
         match self.publisher.genkey(&slot, &tenant.keys_dir).await {
-            Ok(output) if output.status == Some(0) && complete() => {
+            Ok(output) if output.status == Some(0) && complete().await => {
                 info!(tenant = name, operator, action = "key.make", "changed");
                 Ok(())
             }
@@ -1122,9 +1126,9 @@ impl Service {
 
     /// GET /v1/certificate: the certificate the tenant's trees are
     /// signed under, which its targets take into their signed config.
-    fn certificate(&self, call: &Call) -> Reply {
+    async fn certificate(&self, call: &Call<'_>) -> Reply {
         let path = Path::new(&call.tenant.keys_dir).join("cert.der");
-        match std::fs::read(&path) {
+        match tokio::fs::read(&path).await {
             Ok(der) if !der.is_empty() && der.len() <= CERT_MAX => Reply::document(
                 200,
                 &CertificateDoc {
@@ -1190,7 +1194,7 @@ impl Service {
         };
         let one = |upatch: &Upatch| Reply::document(200, &upatch.doc(Some(UPATCH_SCHEMA)));
         let reply = match (op.kind, op.verb, query) {
-            (Kind::Certificate, _, None) => Ok(self.certificate(&call)),
+            (Kind::Certificate, _, None) => Ok(self.certificate(&call).await),
             (Kind::Certificate, ..) => return self.malformed_call(&call),
             (Kind::Upatch, Verb::List, _) => match after_of(query) {
                 Some((after, limit)) => self.list(&call, &after, limit).await,

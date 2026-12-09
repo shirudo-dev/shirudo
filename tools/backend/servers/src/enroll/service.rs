@@ -576,7 +576,7 @@ impl Service {
         let Some(slot) = self.shirudo.try_slot() else {
             return Err(Reply::busy());
         };
-        let dir = match self.shirudo.scratch() {
+        let dir = match self.shirudo.scratch().await {
             Ok(dir) => dir,
             Err(e) => {
                 error!(error = %e, "cannot make a scratch directory");
