@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <shirudo/string.h>
+
 #include "unit.h"
 #include "upatch.h"
 
@@ -554,6 +556,443 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 	upatch_close(&u);
 }
 
+/* A BPF upatch whose signed data is its name and an attach script. */
+struct attach_fixture {
+	struct upatch_header header;
+	__u8 signature[8];
+	__u8 insns[32];
+	char name[UPATCH_NAME_MAX];
+	__u8 script[sizeof(struct upatch_attach_script)];
+	struct upatch_attach_source sources[2];
+	struct upatch_attach_program programs[2];
+	char first[8];
+	char second[16];
+	char xdp_section[9];
+	char fentry_section[15];
+	struct upatch_signed_section dir[3];
+	struct upatch_signed_trailer trailer;
+};
+
+/* The trailer ends the data, so the fixture ends at its trailer. */
+BUILD_BUG_ON(sizeof(struct attach_fixture) !=
+	     offsetofend(struct attach_fixture, trailer));
+
+#define ATTACH_DATA_OFF		offsetof(struct attach_fixture, name)
+#define ATTACH_SCRIPT_OFF	offsetof(struct attach_fixture, script)
+#define ATTACH_SCRIPT_LEN \
+	(offsetof(struct attach_fixture, dir) - ATTACH_SCRIPT_OFF)
+
+static void attach_header(struct attach_fixture *f,
+			  const struct upatch_attach_script *script)
+{
+	memcpy(f->script, script, sizeof(f->script));
+}
+
+/* The directory is its last two entries; a case that wants three moves it. */
+static void attach_load(struct attach_fixture *f,
+			struct upatch_attach_script *script)
+{
+	memset(f, 0, sizeof(*f));
+	memset(script, 0, sizeof(*script));
+	f->header.magic = cpu_to_le64(UPATCH_MAGIC);
+	f->header.version = cpu_to_le32(UPATCH_VERSION);
+	f->header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	memcpy(f->header.name, "fix", sizeof("fix"));
+	f->header.signature_off =
+		cpu_to_le32(offsetof(struct attach_fixture, signature));
+	f->header.signature_len = cpu_to_le32(sizeof(f->signature));
+	f->header.loader_insns_off =
+		cpu_to_le32(offsetof(struct attach_fixture, insns));
+	f->header.loader_insns_len = cpu_to_le32(sizeof(f->insns));
+	f->header.data_off = cpu_to_le32(ATTACH_DATA_OFF);
+	f->header.data_len = cpu_to_le32(sizeof(*f) - ATTACH_DATA_OFF);
+	memcpy(f->name, "fix", sizeof("fix"));
+	script->magic = cpu_to_le32(UPATCH_ATTACH_SCRIPT_MAGIC);
+	script->version = cpu_to_le32(UPATCH_ATTACH_SCRIPT_VERSION);
+	script->language = cpu_to_le32(UPATCH_ATTACH_LANG_LUA);
+	script->api_version = cpu_to_le32(1);
+	script->nr_sources = cpu_to_le32(2);
+	script->nr_programs = cpu_to_le32(2);
+	strscpy_literal(script->entrypoint, "attach");
+	attach_header(f, script);
+	strscpy_literal(f->sources[0].name, "lib/net.lua");
+	f->sources[0].off = cpu_to_le32(offsetof(struct attach_fixture, first) -
+					ATTACH_SCRIPT_OFF);
+	f->sources[0].len = cpu_to_le32(sizeof(f->first));
+	strscpy_literal(f->sources[1].name, "attach.lua");
+	f->sources[1].off = cpu_to_le32(offsetof(struct attach_fixture, second) -
+					ATTACH_SCRIPT_OFF);
+	f->sources[1].len = cpu_to_le32(sizeof(f->second));
+	memset(f->first, '1', sizeof(f->first));
+	memset(f->second, '2', sizeof(f->second));
+	strscpy_literal(f->programs[0].name, "fw_xdp");
+	f->programs[0].off =
+		cpu_to_le32(offsetof(struct attach_fixture, xdp_section) -
+			    ATTACH_SCRIPT_OFF);
+	f->programs[0].len = cpu_to_le32(sizeof(f->xdp_section));
+	strscpy_literal(f->programs[1].name, "see_open");
+	f->programs[1].off =
+		cpu_to_le32(offsetof(struct attach_fixture, fentry_section) -
+			    ATTACH_SCRIPT_OFF);
+	f->programs[1].len = cpu_to_le32(sizeof(f->fentry_section));
+	memcpy(f->xdp_section, "xdp.frags", sizeof(f->xdp_section));
+	memcpy(f->fentry_section, "fentry/vfs_open", sizeof(f->fentry_section));
+	f->dir[1].tag = cpu_to_le32(UPATCH_SECTION_NAME);
+	f->dir[1].len = cpu_to_le32(sizeof(f->name));
+	f->dir[2].tag = cpu_to_le32(UPATCH_SECTION_ATTACH_SCRIPT);
+	f->dir[2].off = cpu_to_le32(ATTACH_SCRIPT_OFF - ATTACH_DATA_OFF);
+	f->dir[2].len = cpu_to_le32(ATTACH_SCRIPT_LEN);
+	f->trailer.magic = cpu_to_le32(UPATCH_SIGNED_TRAILER_MAGIC);
+	f->trailer.version = cpu_to_le32(UPATCH_SIGNED_VERSION);
+	f->trailer.dir_off = cpu_to_le32(offsetof(struct attach_fixture, dir[1]) -
+					 ATTACH_DATA_OFF);
+	f->trailer.nr_sections = cpu_to_le32(2);
+}
+
+/* A section the reader refuses takes every signed section with it. */
+static bool attach_refused(const struct attach_fixture *f)
+{
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_source_view src;
+	struct upatch_attach_script_view view;
+	struct upatch u;
+	bool refused;
+
+	if (upatch_open_memory(f, sizeof(*f), &u))
+		return false;
+	refused = !upatch_has_attach_script(&u) && !upatch_signed_name(&u) &&
+		  upatch_attach_script_view(&u, &view) == -ENOENT &&
+		  upatch_attach_source_view(&u, 0, &src) == -ENOENT &&
+		  upatch_attach_program_view(&u, 0, &prog) == -ENOENT;
+	upatch_close(&u);
+	return refused;
+}
+
+static void attach_script_opens_with_its_sources_in_order(void)
+{
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_source_view src;
+	struct upatch_attach_script_view view;
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_TRUE(upatch_has_attach_script(&u));
+	EXPECT_TRUE(upatch_name_signed(&u));
+	ASSERT_EQ(upatch_attach_script_view(&u, &view), 0);
+	EXPECT_UEQ(view.language, UPATCH_ATTACH_LANG_LUA);
+	EXPECT_UEQ(view.api_version, 1);
+	EXPECT_UEQ(view.nr_sources, 2);
+	EXPECT_STREQ(view.entrypoint, "attach");
+	ASSERT_EQ(upatch_attach_source_view(&u, 0, &src), 0);
+	EXPECT_STREQ(src.name, "lib/net.lua");
+	EXPECT_UEQ(src.source_len, sizeof(f.first));
+	EXPECT_MEMEQ(src.source, f.first, sizeof(f.first));
+	ASSERT_EQ(upatch_attach_source_view(&u, 1, &src), 0);
+	EXPECT_STREQ(src.name, "attach.lua");
+	EXPECT_UEQ(src.source_len, sizeof(f.second));
+	EXPECT_MEMEQ(src.source, f.second, sizeof(f.second));
+	EXPECT_EQ(upatch_attach_source_view(&u, 2, &src), -ENOENT);
+	EXPECT_EQ(upatch_attach_source_view(&u, UINT32_MAX, &src), -ENOENT);
+	EXPECT_UEQ(view.nr_programs, 2);
+	ASSERT_EQ(upatch_attach_program_view(&u, 0, &prog), 0);
+	EXPECT_STREQ(prog.name, "fw_xdp");
+	EXPECT_UEQ(prog.section_len, sizeof(f.xdp_section));
+	EXPECT_MEMEQ(prog.section, "xdp.frags", sizeof(f.xdp_section));
+	ASSERT_EQ(upatch_attach_program_view(&u, 1, &prog), 0);
+	EXPECT_STREQ(prog.name, "see_open");
+	EXPECT_UEQ(prog.section_len, sizeof(f.fentry_section));
+	EXPECT_MEMEQ(prog.section, "fentry/vfs_open", sizeof(f.fentry_section));
+	EXPECT_EQ(upatch_attach_program_view(&u, 2, &prog), -ENOENT);
+	EXPECT_EQ(upatch_attach_program_view(&u, UINT32_MAX, &prog), -ENOENT);
+	upatch_close(&u);
+}
+
+static void a_upatch_without_a_script_has_none(void)
+{
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_source_view src;
+	struct upatch_attach_script_view view;
+	struct split_fixture f;
+	struct upatch u;
+
+	split_load(&f, 0);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_TRUE(upatch_name_signed(&u));
+	EXPECT_FALSE(upatch_has_attach_script(&u));
+	EXPECT_EQ(upatch_attach_script_view(&u, &view), -ENOENT);
+	EXPECT_EQ(upatch_attach_source_view(&u, 0, &src), -ENOENT);
+	EXPECT_EQ(upatch_attach_program_view(&u, 0, &prog), -ENOENT);
+	upatch_close(&u);
+}
+
+static void attach_script_header_is_checked(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	EXPECT_FALSE(attach_refused(&f));
+
+	script.magic = cpu_to_le32(UPATCH_DECODER_MAGIC);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.version = cpu_to_le32(UPATCH_ATTACH_SCRIPT_VERSION + 1);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.language = 0;
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.api_version = 0;
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+}
+
+static void attach_script_strings_are_set_and_terminated(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	script.entrypoint[0] = '\0';
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	memset(script.entrypoint, 'e', sizeof(script.entrypoint));
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[1].name[0] = '\0';
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	memset(f.sources[0].name, 'n', sizeof(f.sources[0].name));
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[1].name[0] = '\0';
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	memset(f.programs[0].name, 'p', sizeof(f.programs[0].name));
+	EXPECT_TRUE(attach_refused(&f));
+}
+
+static void attach_script_counts_its_sources(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	script.nr_sources = 0;
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.nr_sources = cpu_to_le32(UPATCH_ATTACH_SOURCES_MAX + 1);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	/* One entry, whose source the second entry's bytes would start. */
+	attach_load(&f, &script);
+	script.nr_sources = cpu_to_le32(1);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	/* The same for the programs, and one more than the entries there are. */
+	attach_load(&f, &script);
+	script.nr_programs = cpu_to_le32(1);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.nr_programs = cpu_to_le32(3);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.nr_programs = cpu_to_le32(UINT32_MAX);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	script.nr_sources = cpu_to_le32(UINT32_MAX);
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.dir[2].len = cpu_to_le32(sizeof(f.script) + sizeof(f.sources[0]));
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.dir[2].len = cpu_to_le32(sizeof(f.script) - 1);
+	EXPECT_TRUE(attach_refused(&f));
+}
+
+static void attach_script_sources_tile_the_section(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	f.sources[1].off = cpu_to_le32(le32_to_cpu(f.sources[1].off) + 1);
+	f.sources[1].len = cpu_to_le32(sizeof(f.second) - 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[1].off = cpu_to_le32(le32_to_cpu(f.sources[1].off) - 1);
+	f.sources[1].len = cpu_to_le32(sizeof(f.second) + 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[0].off = cpu_to_le32(sizeof(f.script));
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[0].len = 0;
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[1].len = cpu_to_le32(sizeof(f.second) - 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[1].len = cpu_to_le32(sizeof(f.second) + 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.sources[1].len = cpu_to_le32(UINT32_MAX);
+	EXPECT_TRUE(attach_refused(&f));
+}
+
+/* A script of a upatch without a program names none, and ends at its sources. */
+struct attach_fixture_bare {
+	struct upatch_header header;
+	__u8 signature[8];
+	__u8 insns[32];
+	char name[UPATCH_NAME_MAX];
+	__u8 script[sizeof(struct upatch_attach_script)];
+	struct upatch_attach_source source;
+	char text[8];
+	struct upatch_signed_section dir[2];
+	struct upatch_signed_trailer trailer;
+};
+
+BUILD_BUG_ON(sizeof(struct attach_fixture_bare) !=
+	     offsetofend(struct attach_fixture_bare, trailer));
+
+static void attach_script_names_no_program_of_a_upatch_without_one(void)
+{
+	const size_t data = offsetof(struct attach_fixture_bare, name);
+	const size_t at = offsetof(struct attach_fixture_bare, script);
+	struct upatch_attach_program_view prog;
+	struct upatch_attach_script_view view;
+	struct upatch_attach_script script = {
+		.magic = cpu_to_le32(UPATCH_ATTACH_SCRIPT_MAGIC),
+		.version = cpu_to_le32(UPATCH_ATTACH_SCRIPT_VERSION),
+		.language = cpu_to_le32(UPATCH_ATTACH_LANG_LUA),
+		.api_version = cpu_to_le32(1),
+		.nr_sources = cpu_to_le32(1),
+		.entrypoint = "attach",
+	};
+	struct attach_fixture_bare f = {};
+	struct upatch u;
+
+	f.header.magic = cpu_to_le64(UPATCH_MAGIC);
+	f.header.version = cpu_to_le32(UPATCH_VERSION);
+	f.header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	memcpy(f.header.name, "fix", sizeof("fix"));
+	f.header.signature_off =
+		cpu_to_le32(offsetof(struct attach_fixture_bare, signature));
+	f.header.signature_len = cpu_to_le32(sizeof(f.signature));
+	f.header.loader_insns_off =
+		cpu_to_le32(offsetof(struct attach_fixture_bare, insns));
+	f.header.loader_insns_len = cpu_to_le32(sizeof(f.insns));
+	f.header.data_off = cpu_to_le32(data);
+	f.header.data_len = cpu_to_le32(sizeof(f) - data);
+	memcpy(f.name, "fix", sizeof("fix"));
+	memcpy(f.script, &script, sizeof(f.script));
+	strscpy_literal(f.source.name, "attach.lua");
+	f.source.off = cpu_to_le32(offsetof(struct attach_fixture_bare, text) - at);
+	f.source.len = cpu_to_le32(sizeof(f.text));
+	memset(f.text, 't', sizeof(f.text));
+	f.dir[0].tag = cpu_to_le32(UPATCH_SECTION_NAME);
+	f.dir[0].len = cpu_to_le32(sizeof(f.name));
+	f.dir[1].tag = cpu_to_le32(UPATCH_SECTION_ATTACH_SCRIPT);
+	f.dir[1].off = cpu_to_le32(at - data);
+	f.dir[1].len = cpu_to_le32(offsetof(struct attach_fixture_bare, dir) - at);
+	f.trailer.magic = cpu_to_le32(UPATCH_SIGNED_TRAILER_MAGIC);
+	f.trailer.version = cpu_to_le32(UPATCH_SIGNED_VERSION);
+	f.trailer.dir_off = cpu_to_le32(offsetof(struct attach_fixture_bare, dir) -
+					data);
+	f.trailer.nr_sections = cpu_to_le32(2);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(upatch_attach_script_view(&u, &view), 0);
+	EXPECT_UEQ(view.nr_sources, 1);
+	EXPECT_UEQ(view.nr_programs, 0);
+	EXPECT_EQ(upatch_attach_program_view(&u, 0, &prog), -ENOENT);
+	upatch_close(&u);
+}
+
+static void attach_script_section_names_tile_the_rest(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	f.programs[0].off = cpu_to_le32(le32_to_cpu(f.programs[0].off) + 1);
+	f.programs[0].len = cpu_to_le32(sizeof(f.xdp_section) - 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[0].off = f.sources[1].off;
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[1].len = 0;
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[1].len = cpu_to_le32(sizeof(f.fentry_section) - 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[1].len = cpu_to_le32(sizeof(f.fentry_section) + 1);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	f.programs[1].len = cpu_to_le32(UINT32_MAX);
+	EXPECT_TRUE(attach_refused(&f));
+
+	/* The section names behind the sources, not among them. */
+	attach_load(&f, &script);
+	f.sources[1].len = cpu_to_le32(sizeof(f.second) + sizeof(f.xdp_section));
+	EXPECT_TRUE(attach_refused(&f));
+}
+
+static void attach_script_appears_once(void)
+{
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+
+	attach_load(&f, &script);
+	f.dir[0] = f.dir[2];
+	f.trailer.dir_off = cpu_to_le32(offsetof(struct attach_fixture, dir) -
+					ATTACH_DATA_OFF);
+	f.trailer.nr_sections = cpu_to_le32(3);
+	EXPECT_TRUE(attach_refused(&f));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
@@ -576,6 +1015,15 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
+	UNIT_CASE(attach_script_opens_with_its_sources_in_order),
+	UNIT_CASE(a_upatch_without_a_script_has_none),
+	UNIT_CASE(attach_script_header_is_checked),
+	UNIT_CASE(attach_script_strings_are_set_and_terminated),
+	UNIT_CASE(attach_script_counts_its_sources),
+	UNIT_CASE(attach_script_sources_tile_the_section),
+	UNIT_CASE(attach_script_section_names_tile_the_rest),
+	UNIT_CASE(attach_script_names_no_program_of_a_upatch_without_one),
+	UNIT_CASE(attach_script_appears_once),
 	{}
 };
 

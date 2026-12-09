@@ -223,6 +223,9 @@ Read the artifact back before it leaves the operator host:
    Decoders:
      (none)
 
+   Attach script:
+     (none)
+
 ``Payload sha256`` is the SHA-256 of the signed loader and its data. The
 signed sections hold the name and the attach metadata, one program entry
 for the fentry program. The file carries no decoders, because the source

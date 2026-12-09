@@ -46,6 +46,8 @@ static __u32 tag_bit(__u32 tag)
 		return 32;
 	case UPATCH_SECTION_JAR:
 		return 64;
+	case UPATCH_SECTION_ATTACH_SCRIPT:
+		return 128;
 	default:
 		return 0;
 	}
@@ -72,7 +74,8 @@ static bool kept_any(const struct upatch *u)
 {
 	return u->signed_name || u->signed_attach ||
 	       u->signed_unload_payload || u->signed_policy_labels ||
-	       u->decoder_blob || u->signed_type || u->signed_jar;
+	       u->decoder_blob || u->signed_type || u->signed_jar ||
+	       u->attach_script;
 }
 
 static void forgotten(const struct upatch *u)
@@ -80,6 +83,7 @@ static void forgotten(const struct upatch *u)
 	__CPROVER_assert(!u->signed_attach_len &&
 			 !u->signed_policy_labels_len &&
 			 !u->nr_decoders &&
+			 !u->nr_attach_sources &&
 			 !u->signed_policy_map_idx &&
 			 !u->signed_socket_policy_map_idx &&
 			 !u->signed_jar_len,
@@ -152,4 +156,14 @@ void harness(void)
 				sizeof(struct upatch_decoder_entry),
 				dir_off)),
 			 "decoders below the directory");
+	__CPROVER_assert(!u.attach_script ||
+			 (u.nr_attach_sources &&
+			  below(&u, u.attach_script,
+				sizeof(struct upatch_attach_script) +
+				(size_t)u.nr_attach_sources *
+				sizeof(struct upatch_attach_source) +
+				(size_t)u.nr_attach_programs *
+				sizeof(struct upatch_attach_program),
+				dir_off)),
+			 "an attach script below the directory");
 }

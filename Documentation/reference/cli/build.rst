@@ -84,7 +84,8 @@ Building a upatch
 #. It generates the loader for the object, signs it with the key and
    writes the artifact. The detached CMS signature covers the loader
    instructions and the loader's data, which hold the payload and the
-   signed sections: the name, the attach metadata and any decoders (see
+   signed sections: the name, the attach metadata, any decoders and the
+   attach script of a source that declares one (see
    :doc:`/reference/formats/upatch-format`).
 
 The helper prints ``wrote <output> (insns=<n> sig=<n> data=<n>

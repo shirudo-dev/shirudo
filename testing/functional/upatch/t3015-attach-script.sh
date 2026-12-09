@@ -1,0 +1,231 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t3015 -- signed attach scripts: `shirudo build` embeds the Lua sources an
+# attach manifest names, in its order, with the names of the programs a
+# script can name, `shirudo upatch info` reports them offline, and the
+# build refuses a manifest it cannot embed whole.
+# Needs clang + shirudo-build (skips otherwise).
+
+cd "$(dirname "$0")/../.."
+. ./test-lib.sh
+
+S=../shirudo
+SHB=../tools/shirudo-build/shirudo-build
+
+command -v clang >/dev/null 2>&1 || test_skip_all "no clang"
+command -v openssl >/dev/null 2>&1 || test_skip_all "no openssl"
+[ -x "$S" ] || test_skip_all "shirudo not built"
+[ -x "$SHB" ] || test_skip_all "shirudo-build not built (make shirudo-build)"
+[ -e ../vendor/linux/vmlinux.h ] || test_skip_all "no vendor/linux/vmlinux.h (build the tree)"
+[ -e ../vendor/libbpf/bpf/bpf_helpers.h ] || test_skip_all "no vendored bpf headers"
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+# shirudo signs with ML-DSA-87 only (needs OpenSSL >= 3.5 to mint it).
+openssl req -x509 -newkey ML-DSA-87 -nodes -keyout "$WORK/k.pem" \
+	-outform DER -out "$WORK/c.der" -days 1 -subj "/CN=t3015" \
+	>/dev/null 2>&1 || test_skip_all "openssl ML-DSA keygen failed (needs OpenSSL >= 3.5)"
+
+case "$SHB" in
+/*) B="$SHB" ;;
+*)  B="$(pwd)/$SHB" ;;
+esac
+
+# program <dir> <manifests> [<function>]: an fentry and an fexit program
+# that declare them, the second under <function> when given.
+program() {
+	mkdir -p "$1" &&
+	cat >"$1/t.bpf.c" <<EOF
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+#include "attach.h"
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+
+$2
+
+SEC("fentry/do_nanosleep")
+int BPF_PROG(t3015_marker_fn)
+{
+	return 0;
+}
+
+SEC("fexit/do_nanosleep")
+int BPF_PROG(${3:-t3015_after_fn})
+{
+	return 0;
+}
+EOF
+}
+
+# manifest <name> <sources> <function>
+manifest() {
+	cat <<EOF
+const struct attach_manifest $1 SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { $2 },
+	.entrypoint = "$3",
+};
+EOF
+}
+
+build() {
+	( cd .. && "$B" "$1/t.bpf.c" -o "$1/u.upatch" \
+		--vmlinux vendor/linux/vmlinux.h --name t3015 \
+		--key "$WORK/k.pem" --cert "$WORK/c.der" ) >"$1/build.log" 2>&1
+}
+
+# refused <dir> <message>: the build fails with it and writes nothing.
+refused() {
+	! build "$1" && grep -q "$2" "$1/build.log" && [ ! -e "$1/u.upatch" ]
+}
+
+lua() {
+	mkdir -p "$1/lib" &&
+	printf 'function helper() return {} end\n' >"$1/lib/helper.lua" &&
+	printf 'function attach(input) return helper() end\n' >"$1/attach.lua"
+}
+
+program "$WORK/ok" "$(manifest t3015_attach '"lib/helper.lua", "attach.lua"' attach)"
+lua "$WORK/ok"
+build "$WORK/ok" || test_skip_all "build failed (clang/headers?)"
+
+test_expect_success 'upatch info --json reports the signed attach script' '
+	"$S" upatch info "$WORK/ok/u.upatch" --json 2>/dev/null |
+	python3 -c "
+import json, os, sys
+d = json.load(sys.stdin)
+script = d[\"attach_script\"]
+assert script[\"language\"] == \"lua\", script
+assert script[\"api_version\"] == 1, script
+assert script[\"entrypoint\"] == \"attach\", script
+names = [s[\"source_file\"] for s in script[\"sources\"]]
+assert names == [\"lib/helper.lua\", \"attach.lua\"], names
+for s in script[\"sources\"]:
+    size = os.path.getsize(os.path.join(sys.argv[1], s[\"source_file\"]))
+    assert s[\"source_len\"] == size, s
+assert script[\"programs\"] == [
+    {\"name\": \"t3015_marker_fn\", \"section\": \"fentry/do_nanosleep\"},
+    {\"name\": \"t3015_after_fn\", \"section\": \"fexit/do_nanosleep\"},
+], script
+" "$WORK/ok"
+'
+
+test_expect_success 'upatch info lists the sources in the order they load' '
+	"$S" upatch info "$WORK/ok/u.upatch" >"$WORK/ok/info" 2>/dev/null &&
+	sed -n "/^Attach script:/,\$p" "$WORK/ok/info" >"$WORK/ok/section" &&
+	grep -q "Language: *lua (api=1)" "$WORK/ok/section" &&
+	grep -q "Entrypoint: *attach\$" "$WORK/ok/section" &&
+	[ "$(grep -c "Source:" "$WORK/ok/section")" = 2 ] &&
+	grep "Source:" "$WORK/ok/section" | sed -n 1p | grep -q "lib/helper.lua (32 bytes)" &&
+	grep "Source:" "$WORK/ok/section" | sed -n 2p | grep -q "attach.lua (43 bytes)"
+'
+
+test_expect_success 'upatch info lists the programs a script can name with their sections' '
+	[ "$(grep -c "Program:" "$WORK/ok/section")" = 2 ] &&
+	grep "Program:" "$WORK/ok/section" | sed -n 1p |
+		grep -q "Program: *t3015_marker_fn (fentry/do_nanosleep)\$" &&
+	grep "Program:" "$WORK/ok/section" | sed -n 2p |
+		grep -q "Program: *t3015_after_fn (fexit/do_nanosleep)\$"
+'
+
+test_expect_success 'the signed sources are the bytes of the files' '
+	python3 - "$WORK/ok" <<EOF
+import sys
+blob = open(sys.argv[1] + "/u.upatch", "rb").read()
+for name in ("lib/helper.lua", "attach.lua"):
+    assert open(sys.argv[1] + "/" + name, "rb").read() in blob, name
+EOF
+'
+
+test_expect_success 'a upatch without a manifest carries no attach script' '
+	program "$WORK/none" "" &&
+	build "$WORK/none" &&
+	"$S" upatch info "$WORK/none/u.upatch" --json 2>/dev/null |
+	python3 -c "
+import json, sys
+assert json.load(sys.stdin)[\"attach_script\"] is None
+" &&
+	"$S" upatch info "$WORK/none/u.upatch" 2>/dev/null |
+	sed -n "/^Attach script:/,\$p" | grep -q "^  (none)\$"
+'
+
+test_expect_success 'a source that is missing fails the build' '
+	program "$WORK/missing" "$(manifest m "\"attach.lua\", \"gone.lua\"" attach)" &&
+	lua "$WORK/missing" &&
+	refused "$WORK/missing" "read attach source .*gone.lua"
+'
+
+test_expect_success 'an empty source fails the build' '
+	program "$WORK/empty" "$(manifest m "\"attach.lua\"" attach)" &&
+	true >"$WORK/empty/attach.lua" &&
+	refused "$WORK/empty" "read attach source .*attach.lua"
+'
+
+test_expect_success 'a source outside the directory of the program fails the build' '
+	program "$WORK/up/in" "$(manifest m "\"../attach.lua\"" attach)" &&
+	lua "$WORK/up" &&
+	refused "$WORK/up/in" "attach source path .* is invalid" &&
+	program "$WORK/abs" "$(manifest m "\"/etc/hostname\"" attach)" &&
+	refused "$WORK/abs" "attach source path .* is invalid"
+'
+
+test_expect_success 'a source named twice fails the build' '
+	program "$WORK/twice" "$(manifest m "\"attach.lua\", \"attach.lua\"" attach)" &&
+	lua "$WORK/twice" &&
+	refused "$WORK/twice" "names .attach.lua. twice"
+'
+
+test_expect_success 'a gap in the sources fails the build' '
+	program "$WORK/gap" "$(manifest m "\"\", \"attach.lua\"" attach)" &&
+	lua "$WORK/gap" &&
+	refused "$WORK/gap" "leaves a source empty before .attach.lua." &&
+	program "$WORK/nosrc" "$(manifest m "" attach)" &&
+	refused "$WORK/nosrc" "names no source"
+'
+
+test_expect_success 'a function name that is no Lua identifier fails the build' '
+	program "$WORK/ident" "$(manifest m "\"attach.lua\"" "os.exit")" &&
+	lua "$WORK/ident" &&
+	refused "$WORK/ident" "names no Lua function to call" &&
+	program "$WORK/noname" "$(manifest m "\"attach.lua\"" "")" &&
+	lua "$WORK/noname" &&
+	refused "$WORK/noname" "names no Lua function to call"
+'
+
+# A function name of 64 characters, one more than the section holds.
+long_name=t3015_$(printf '%058d' 0)
+
+test_expect_success 'a program name the script section cannot hold fails the build' '
+	program "$WORK/long" "$(manifest m "\"attach.lua\"" attach)" "$long_name" &&
+	lua "$WORK/long" &&
+	refused "$WORK/long" "program $long_name has a name of more than 63 characters, which an attach script cannot name"
+'
+
+test_expect_success 'a upatch without a script takes a program name of any length' '
+	program "$WORK/long-none" "" "$long_name" &&
+	build "$WORK/long-none"
+'
+
+test_expect_success 'a second manifest fails the build' '
+	program "$WORK/two" "$(manifest one "\"attach.lua\"" attach)
+$(manifest two "\"lib/helper.lua\"" attach)" &&
+	lua "$WORK/two" &&
+	refused "$WORK/two" "more than one attach manifest"
+'
+
+test_expect_success 'another language or API fails the build' '
+	program "$WORK/abi" "$(manifest m "\"attach.lua\"" attach | sed "s/api_version = 1/api_version = 2/")" &&
+	lua "$WORK/abi" &&
+	refused "$WORK/abi" "unsupported attach script ABI"
+'
+
+test_done

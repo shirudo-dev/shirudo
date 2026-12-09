@@ -49,6 +49,9 @@ struct upatch {
 	bool				rodata_offset_in_header;
 	const struct upatch_decoder_blob *decoder_blob;
 	__u32				nr_decoders;
+	const __u8			*attach_script;
+	__u32				nr_attach_sources;
+	__u32				nr_attach_programs;
 	const char			*signed_name;	/* UPATCH_NAME_MAX */
 	const __u8			*signed_attach;
 	__u32				signed_attach_len;
@@ -75,6 +78,27 @@ struct upatch_decoder_view {
 	__u32		source_len;
 };
 
+struct upatch_attach_script_view {
+	__u32		language;
+	__u32		api_version;
+	__u32		nr_sources;
+	__u32		nr_programs;
+	char		entrypoint[32];
+};
+
+struct upatch_attach_source_view {
+	char		name[64];
+	const char	*source;
+	__u32		source_len;
+};
+
+/* section has no NUL behind it. */
+struct upatch_attach_program_view {
+	char		name[64];
+	const char	*section;
+	__u32		section_len;
+};
+
 /*
  * Returns 0 on success, -errno on failure. Logs nothing -- caller
  * decides whether to emit user-facing diagnostics.
@@ -99,6 +123,19 @@ const char *upatch_type_str(const struct upatch *u);
 bool upatch_has_decoders(const struct upatch *u);
 int upatch_decoder_view(const struct upatch *u, __u32 idx,
 			struct upatch_decoder_view *out);
+
+/*
+ * The attach script of a load, -ENOENT where it carries none, its
+ * sources in the order they load and the names of its programs in the
+ * order of the program table, -ENOENT past the last of either.
+ */
+bool upatch_has_attach_script(const struct upatch *u);
+int upatch_attach_script_view(const struct upatch *u,
+			      struct upatch_attach_script_view *out);
+int upatch_attach_source_view(const struct upatch *u, __u32 idx,
+			      struct upatch_attach_source_view *out);
+int upatch_attach_program_view(const struct upatch *u, __u32 idx,
+			       struct upatch_attach_program_view *out);
 
 /*
  * The signed sections, NULL where the data carries none: the name,

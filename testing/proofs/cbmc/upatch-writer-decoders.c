@@ -45,17 +45,27 @@ static void *copy_bytes(void *dst, const void *src, size_t n, bool known)
 #include "../../../util/upatch.c"
 #include "../../../tools/shirudo-build/package.c"
 
-#define NR_MAX		2
-#define ENTRIES_END	(16 + 200 * LEN)
-
-static const __u32 source_len[NR_MAX] = { 3, 1 };
-
 static void short_name(char *name, char first, __u32 idx)
 {
 	name[0] = first;
 	name[1] = (char)('0' + idx);
 	name[2] = '\0';
 }
+
+/* The name the manifest's size bytes spell, padded with zeros. */
+static bool same_name(const char *got, const char *manifest, size_t size)
+{
+	size_t n = strnlen(manifest, size), i;
+
+	__CPROVER_assume(i < size);
+	return got[i] == (i < n ? manifest[i] : '\0');
+}
+
+#ifndef ATTACH_SCRIPT
+#define NR_MAX		2
+#define ENTRIES_END	(16 + 200 * LEN)
+
+static const __u32 source_len[NR_MAX] = { 3, 1 };
 
 /*
  * A manifest of any bytes, which for more than one decoder spells short
@@ -72,15 +82,6 @@ static const struct decoder_manifest *any_manifest(__u32 idx)
 		short_name(m->entrypoint, 'e', idx);
 	}
 	return m;
-}
-
-/* The name the manifest's size bytes spell, padded with zeros. */
-static bool same_name(const char *got, const char *manifest, size_t size)
-{
-	size_t n = strnlen(manifest, size), i;
-
-	__CPROVER_assume(i < size);
-	return got[i] == (i < n ? manifest[i] : '\0');
 }
 
 static void viewed(const struct upatch *u, __u32 idx,
@@ -169,3 +170,4 @@ void harness(void)
 	}
 	xfree(blob, len);
 }
+#endif

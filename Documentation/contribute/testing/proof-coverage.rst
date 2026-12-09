@@ -1165,11 +1165,12 @@ Upatch format, metadata, and writers
        directory; none of a directory with a reserved word set or a tag
        unknown or repeated; nothing kept on refusal
    * - ``upatch-signed-name``
-     - The ``NAME`` and ``DECODERS`` sections of
+     - The ``NAME``, ``DECODERS`` and ``ATTACH_SCRIPT`` sections of
        ``parse_signed_sections()``
      - A one-section directory in 288 bytes
-     - A kept name is terminated within 256 bytes; a refusal keeps
-       neither
+     - A kept name is terminated within 256 bytes, and kept decoders and
+       a kept attach script lie below the directory; a refusal keeps
+       none of them
    * - ``upatch-decoders``
      - ``parse_decoders()``, ``upatch_decoder_view()``,
        ``upatch_has_decoders()``
@@ -1178,6 +1179,19 @@ Upatch format, metadata, and writers
      - Names terminated, each source non-empty and inside the section
        behind the entries, every kind set, nothing kept on refusal,
        ``-ENOENT`` past the last decoder
+   * - ``upatch-attach-script``
+     - ``parse_attach_script()``, ``upatch_attach_script_view()``,
+       ``upatch_attach_source_view()``,
+       ``upatch_attach_program_view()``, ``upatch_has_attach_script()``
+     - Sections of every length naming up to 2 programs, and any count
+       in a section too short for a source entry and 3 program entries
+     - A kept section has 1 to 4 sources and its programs, each with a
+       terminated name that is not empty and at least one byte, the
+       first source starting where the entries end, each other source
+       and then each section name where the bytes before it end, and
+       the last of them ending the section; a function name, a language
+       and an API version set; nothing kept on refusal, ``-ENOENT`` past
+       the last source and past the last program
    * - ``upatch-policy-labels``
      - ``parse_policy_labels()``
      - Sections of 0, 1 and 2 labels and the lengths around them
@@ -1290,7 +1304,8 @@ Upatch format, metadata, and writers
        front and zeros between; a count of 0 or above 8 and data past what
        a length field holds are refused, with nothing written
    * - ``upatch-writer-load``
-     - The four sections of a load, through the same two functions
+     - The sections of a load without an attach script, through the
+       same two functions
      - 1 byte of loader data, 3 of attach metadata, any 217 bytes as
        decoders and any 4188 as policy labels
      - Data of the length the format gives; the reader keeps the sections
@@ -1306,6 +1321,22 @@ Upatch format, metadata, and writers
        each view shows the manifest's values, its names padded with zeros
        and the source's bytes at its offset; no section without a decoder
        and none past what a length field holds
+   * - ``upatch-writer-attach-script``
+     - ``parse_attach_manifest()`` and ``build_attach_script_blob()``,
+       read back by ``parse_attach_script()``,
+       ``upatch_attach_script_view()``,
+       ``upatch_attach_source_view()`` and
+       ``upatch_attach_program_view()``
+     - 0 to 4 sources of 3, 1, 2 and 1 bytes; any manifest the writer
+       takes that names them in 2 bytes each, with any function name;
+       with a source, 2 programs named in 2 bytes each, with section
+       names of 2 and 1 bytes
+     - A section of the length the format gives, which the reader takes;
+       the views show the manifest's language, API version and function
+       name, each source's name padded with zeros and its bytes at its
+       offset, and each program's name padded with zeros and its
+       section name at its offset; no section without a source and none
+       past what a length field holds
    * - ``upatch-writer-prog-specs``
      - ``build_prog_metadata()`` and the section parsers it calls, read
        back by ``prog_specs_parse()``; libbpf's object and the ELF
@@ -2183,8 +2214,8 @@ none.
 
 Within the ``.upatch`` reader, the proofs cover its parts but not their
 composition: ``upatch_parse()`` and ``upatch_open_memory()`` join the
-header, the signed sections, the decoders and the policy labels the
-proofs cover one by one, and a proof of the whole file runs out of
+header, the signed sections, the decoders, the attach script and the
+policy labels the proofs cover one by one, and a proof of the whole file runs out of
 memory. A program table of two or more programs, and with it the rule
 that two XDP programs select disjoint device classes, which the
 ``upatch`` unit cases check, ``find_rodata_data()``

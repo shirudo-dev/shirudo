@@ -1182,8 +1182,8 @@ static bool relpath_unsafe(const char *path)
 	return false;
 }
 
-static int make_decoder_path(const char *src_path, const char *rel,
-			     char **out)
+static int source_sibling_path(const char *src_path, const char *rel,
+			       char **out)
 {
 	const char *slash;
 	size_t dir_len = 0, rel_len = strlen(rel), len;
@@ -1269,7 +1269,7 @@ static int decoder_set_add(struct decoder_set *set,
 	char *source = NULL;
 	int err;
 
-	err = make_decoder_path(src_path, manifest->source, &path);
+	err = source_sibling_path(src_path, manifest->source, &path);
 	if (err) {
 		pr_err("decoder source path '%s' is invalid", manifest->source);
 		return err;
@@ -1439,6 +1439,280 @@ static int build_decoder_blob(const struct decoder_set *set,
 		off += file->source_len;
 	}
 
+	*out = blob;
+	*out_len = (__u32)total;
+	return 0;
+}
+
+struct attach_source {
+	char	name[sizeof_field(struct upatch_attach_source, name)];
+	char	*source;
+	__u32	source_len;
+};
+
+/* section is the object's own string, which outlives the script. */
+struct attach_program_name {
+	char		name[sizeof_field(struct upatch_attach_program, name)];
+	const char	*section;
+	__u32		section_len;
+};
+
+struct attach_script {
+	struct attach_source	sources[UPATCH_ATTACH_SOURCES_MAX];
+	__u32			nr_sources;
+	__u32			language;
+	__u32			api_version;
+	char			entrypoint[sizeof_field(struct upatch_attach_script,
+							entrypoint)];
+	struct attach_program_name *programs;
+	__u32			nr_programs;
+};
+
+static void free_attach_script(struct attach_script *script)
+{
+	__u32 i;
+
+	for (i = 0; i < script->nr_sources; i++)
+		xfree(script->sources[i].source,
+		      (size_t)script->sources[i].source_len + 1);
+	xfree(script->programs,
+	      size_mul(script->nr_programs, sizeof(*script->programs)));
+	memset(script, 0, sizeof(*script));
+}
+
+static bool lua_identifier(const char *s)
+{
+	size_t i;
+
+	if (!s[0] || (s[0] >= '0' && s[0] <= '9'))
+		return false;
+	for (i = 0; s[i]; i++) {
+		char c = s[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '_'))
+			return false;
+	}
+	return true;
+}
+
+static int parse_attach_manifest(const struct attach_manifest *m,
+				 struct attach_script *out)
+{
+	__u32 i, j;
+
+	memset(out, 0, sizeof(*out));
+	out->language = get_le16(&m->language);
+	out->api_version = get_le16(&m->api_version);
+	if (out->language != UPATCH_ATTACH_LANG_LUA || out->api_version != 1 ||
+	    get_le16(&m->reserved)) {
+		pr_err("unsupported attach script ABI");
+		return -EOPNOTSUPP;
+	}
+	if (!fixed_cstr_nonempty(m->entrypoint, sizeof(m->entrypoint)) ||
+	    !lua_identifier(m->entrypoint)) {
+		pr_err("attach manifest names no Lua function to call");
+		return -EINVAL;
+	}
+	copy_fixed_cstr(out->entrypoint, sizeof(out->entrypoint), m->entrypoint,
+			sizeof(m->entrypoint));
+	for (i = 0; i < UPATCH_ATTACH_SOURCES_MAX; i++) {
+		if (!memchr(m->sources[i], '\0', sizeof(m->sources[i]))) {
+			pr_err("attach manifest source %u is not terminated", i);
+			return -EINVAL;
+		}
+		if (!m->sources[i][0])
+			break;
+		if (relpath_unsafe(m->sources[i])) {
+			pr_err("attach source path '%s' is invalid",
+			       m->sources[i]);
+			return -EINVAL;
+		}
+		for (j = 0; j < i; j++) {
+			if (!strcmp(m->sources[j], m->sources[i])) {
+				pr_err("attach manifest names '%s' twice",
+				       m->sources[i]);
+				return -EEXIST;
+			}
+		}
+		copy_fixed_cstr(out->sources[i].name,
+				sizeof(out->sources[i].name), m->sources[i],
+				sizeof(m->sources[i]));
+		out->nr_sources++;
+	}
+	for (; i < UPATCH_ATTACH_SOURCES_MAX; i++) {
+		if (m->sources[i][0]) {
+			pr_err("attach manifest leaves a source empty before '%.63s'",
+			       m->sources[i]);
+			return -EINVAL;
+		}
+	}
+	if (!out->nr_sources) {
+		pr_err("attach manifest names no source");
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int read_attach_sources(struct attach_script *script,
+			       const char *src_path)
+{
+	__u32 i;
+
+	for (i = 0; i < script->nr_sources; i++) {
+		struct attach_source *src = &script->sources[i];
+		size_t len = 0;
+		char *path;
+		int err;
+
+		err = source_sibling_path(src_path, src->name, &path);
+		if (err)
+			return err;
+		err = read_file(path, 16u * 1024u * 1024u, &src->source, &len);
+		if (!err && !len)
+			err = -EINVAL;
+		if (err)
+			pr_err("read attach source %s: %s", path, strerror(-err));
+		xstrfree(path);
+		src->source_len = (__u32)len;
+		if (err)
+			return err;
+	}
+	return 0;
+}
+
+/*
+ * The programs of the object as the loader walks them, which is the order
+ * of the program table. A script names a program by its function.
+ */
+static int collect_attach_programs(struct bpf_object *obj,
+				   struct attach_script *script)
+{
+	struct bpf_program *p;
+	__u32 count = 0, i = 0;
+
+	bpf_object__for_each_program(p, obj)
+		count++;
+	script->programs = xcalloc(count, sizeof(*script->programs));
+	if (count && !script->programs)
+		return -ENOMEM;
+	script->nr_programs = count;
+	bpf_object__for_each_program(p, obj) {
+		struct attach_program_name *prog = &script->programs[i++];
+		const char *section = bpf_program__section_name(p);
+		size_t len = strlen(section);
+
+		if (strscpy(prog->name, bpf_program__name(p),
+			    sizeof(prog->name)) < 0) {
+			pr_err("program %s has a name of more than %zu characters, which an attach script cannot name",
+			       bpf_program__name(p), sizeof(prog->name) - 1);
+			return -ENAMETOOLONG;
+		}
+		if (!prog->name[0] || !len || len > UINT32_MAX)
+			return -EINVAL;
+		prog->section = section;
+		prog->section_len = (__u32)len;
+	}
+	return 0;
+}
+
+/*
+ * A manifest is told by its magic and version alone, so one the build
+ * refuses fails it: passed over, the upatch would ship without the
+ * script its author declared.
+ */
+static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
+				   struct attach_script *out)
+{
+	struct bpf_map *rodata = find_rodata(obj);
+	size_t data_sz = 0, off;
+	const __u8 *data = NULL;
+	bool found = false;
+	int err = 0;
+
+	memset(out, 0, sizeof(*out));
+	if (rodata)
+		data = bpf_map__initial_value(rodata, &data_sz);
+	if (!data)
+		return 0;
+	for (off = 0; off + sizeof(struct attach_manifest) <= data_sz;
+	     off += 4) {
+		const struct attach_manifest *m = (const void *)(data + off);
+
+		if (get_le32(&m->magic) != ATTACH_MANIFEST_MAGIC ||
+		    get_le16(&m->version) != UPATCH_ATTACH_SCRIPT_VERSION)
+			continue;
+		if (found) {
+			pr_err("more than one attach manifest");
+			err = -EEXIST;
+			break;
+		}
+		found = true;
+		err = parse_attach_manifest(m, out);
+		if (err)
+			break;
+	}
+	if (!err && found)
+		err = read_attach_sources(out, src_path);
+	if (!err && found)
+		err = collect_attach_programs(obj, out);
+	if (err)
+		free_attach_script(out);
+	return err;
+}
+
+static int build_attach_script_blob(const struct attach_script *script,
+				    void **out, __u32 *out_len)
+{
+	struct upatch_attach_program *programs;
+	struct upatch_attach_script *blob;
+	__u64 off, total;
+	__u32 i;
+
+	*out = NULL;
+	*out_len = 0;
+	if (!script->nr_sources)
+		return 0;
+	off = sizeof(*blob) +
+	      (__u64)script->nr_sources * sizeof(blob->sources[0]) +
+	      (__u64)script->nr_programs * sizeof(*programs);
+	total = off;
+	for (i = 0; i < script->nr_sources; i++)
+		total += script->sources[i].source_len;
+	for (i = 0; i < script->nr_programs; i++)
+		total += script->programs[i].section_len;
+	if (total > UINT32_MAX)
+		return -EOVERFLOW;
+	blob = xcalloc(1, (size_t)total);
+	if (!blob)
+		return -ENOMEM;
+	blob->magic = cpu_to_le32(UPATCH_ATTACH_SCRIPT_MAGIC);
+	blob->version = cpu_to_le32(UPATCH_ATTACH_SCRIPT_VERSION);
+	blob->language = cpu_to_le32(script->language);
+	blob->api_version = cpu_to_le32(script->api_version);
+	blob->nr_sources = cpu_to_le32(script->nr_sources);
+	blob->nr_programs = cpu_to_le32(script->nr_programs);
+	memcpy(blob->entrypoint, script->entrypoint, sizeof(blob->entrypoint));
+	for (i = 0; i < script->nr_sources; i++) {
+		const struct attach_source *src = &script->sources[i];
+		struct upatch_attach_source *s = &blob->sources[i];
+
+		memcpy(s->name, src->name, sizeof(s->name));
+		s->off = cpu_to_le32((__u32)off);
+		s->len = cpu_to_le32(src->source_len);
+		memcpy((__u8 *)blob + off, src->source, src->source_len);
+		off += src->source_len;
+	}
+	programs = (void *)&blob->sources[script->nr_sources];
+	for (i = 0; i < script->nr_programs; i++) {
+		const struct attach_program_name *prog = &script->programs[i];
+
+		memcpy(programs[i].name, prog->name, sizeof(programs[i].name));
+		programs[i].off = cpu_to_le32((__u32)off);
+		programs[i].len = cpu_to_le32(prog->section_len);
+		memcpy((__u8 *)blob + off, prog->section, prog->section_len);
+		off += prog->section_len;
+	}
 	*out = blob;
 	*out_len = (__u32)total;
 	return 0;
@@ -2008,8 +2282,8 @@ static int write_artifact(const char *out_path, const struct upatch_header *hdr,
 }
 
 /*
- * Takes ownership of obj. src_path anchors relative decoder paths;
- * NULL for a .bpf.o input or an unload directive.
+ * Takes ownership of obj. src_path anchors the relative paths of decoder
+ * and attach sources; NULL for a .bpf.o input or an unload directive.
  */
 static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const char *upatch_name, __u32 flags,
@@ -2028,6 +2302,9 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 	struct upatch_header hdr;
 	struct upatch rodata_upatch = {};
 	struct decoder_set decoders = {};
+	struct attach_script script = {};
+	__u32 script_blob_len = 0;
+	void *script_blob = NULL;
 	struct sign_io sio = {};
 	void *signed_data = NULL;
 	size_t loader_data_len = 0;
@@ -2075,6 +2352,15 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 					 &decoder_blob_len);
 		nr_decoders = decoders.nr_items;
 		free_decoder_set(&decoders);
+		if (err)
+			goto out;
+
+		err = collect_attach_manifest(obj, src_path, &script);
+		if (err)
+			goto out;
+		err = build_attach_script_blob(&script, &script_blob,
+					       &script_blob_len);
+		free_attach_script(&script);
 		if (err)
 			goto out;
 	}
@@ -2138,6 +2424,11 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			sections[nr_sections++] = (struct signed_section){
 				UPATCH_SECTION_POLICY_LABELS,
 				policy_labels, policy_labels_len,
+			};
+		if (script_blob_len)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_ATTACH_SCRIPT, script_blob,
+				script_blob_len,
 			};
 	}
 	err = compose_signed_data(opts.data, (__u32)opts.data_sz, sections,
@@ -2220,6 +2511,7 @@ out:
 	free_decoder_set(&decoders);
 	xfree(signed_data, signed_data_len);
 	xfree(decoder_blob, decoder_blob_len);
+	xfree(script_blob, script_blob_len);
 	xfree(sig_buf, MAX_SIG_SIZE);
 	bpf_object__close(obj);
 	xfree(attach_meta, attach_meta_len);

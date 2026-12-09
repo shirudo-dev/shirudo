@@ -253,10 +253,82 @@ static bool parse_decoders(struct upatch *u, const __u8 *bp,
 	return true;
 }
 
+/* A source and a program have one layout: a name and a run of bytes. */
+BUILD_BUG_ON(offsetof(struct upatch_attach_program, off) !=
+	     offsetof(struct upatch_attach_source, off) ||
+	     offsetof(struct upatch_attach_program, len) !=
+	     offsetof(struct upatch_attach_source, len));
+
+/*
+ * Whether each of the nr entries at entries is named and its bytes start
+ * at *next, which moves behind them.
+ */
+static bool attach_entries_tile(const __u8 *bp, __u32 len, size_t entries,
+				__u32 nr, __u64 *next)
+{
+	__u32 i;
+
+	for (i = 0; i < nr; i++) {
+		struct upatch_attach_source e;
+		__u32 bytes;
+
+		memcpy(&e, bp + entries + (size_t)i * sizeof(e), sizeof(e));
+		bytes = le32_to_cpu(e.len);
+		if (!has_nul(e.name, sizeof(e.name)) || !e.name[0] ||
+		    le32_to_cpu(e.off) != *next || !bytes ||
+		    bytes > len - *next)
+			return false;
+		*next += bytes;
+	}
+	return true;
+}
+
+/*
+ * The ATTACH_SCRIPT section: the sources and then the section names tile
+ * what lies behind the entries, so no byte of the section is outside a
+ * source the state loads or a name the script is given.
+ */
+static bool parse_attach_script(struct upatch *u, const __u8 *bp, __u32 len)
+{
+	struct upatch_attach_script hdr;
+	__u32 nr, nr_programs;
+	size_t programs;
+	__u64 next;
+
+	if (len < sizeof(hdr))
+		return false;
+	memcpy(&hdr, bp, sizeof(hdr));
+	nr = le32_to_cpu(hdr.nr_sources);
+	nr_programs = le32_to_cpu(hdr.nr_programs);
+	if (le32_to_cpu(hdr.magic) != UPATCH_ATTACH_SCRIPT_MAGIC ||
+	    le32_to_cpu(hdr.version) != UPATCH_ATTACH_SCRIPT_VERSION ||
+	    !hdr.language || !hdr.api_version ||
+	    !nr || nr > UPATCH_ATTACH_SOURCES_MAX ||
+	    !has_nul(hdr.entrypoint, sizeof(hdr.entrypoint)) ||
+	    !hdr.entrypoint[0])
+		return false;
+	programs = sizeof(hdr) + nr * sizeof(struct upatch_attach_source);
+	next = programs +
+	       (__u64)nr_programs * sizeof(struct upatch_attach_program);
+	if (next > len)
+		return false;
+	if (!attach_entries_tile(bp, len, sizeof(hdr), nr, &next) ||
+	    !attach_entries_tile(bp, len, programs, nr_programs, &next) ||
+	    next != len)
+		return false;
+	u->attach_script = bp;
+	u->nr_attach_sources = nr;
+	u->nr_attach_programs = nr_programs;
+	return true;
+}
+
 static void forget_signed_sections(struct upatch *u)
 {
 	u->decoder_blob = NULL;
 	u->nr_decoders = 0;
+	u->attach_script = NULL;
+	u->nr_attach_sources = 0;
+	u->nr_attach_programs = 0;
 	u->signed_name = NULL;
 	u->signed_attach = NULL;
 	u->signed_attach_len = 0;
@@ -364,6 +436,11 @@ static void parse_signed_sections(struct upatch *u)
 				goto reject;
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
+			break;
+		case UPATCH_SECTION_ATTACH_SCRIPT:
+			bit = 128;
+			if (!parse_attach_script(u, data + off, len))
+				goto reject;
 			break;
 		default:
 			goto reject;
@@ -614,6 +691,61 @@ int upatch_decoder_view(const struct upatch *u, __u32 idx,
 	memcpy(out->entrypoint, d.entrypoint, sizeof(out->entrypoint));
 	out->source = (const char *)(bp + le32_to_cpu(d.source_off));
 	out->source_len = le32_to_cpu(d.source_len);
+	return 0;
+}
+
+bool upatch_has_attach_script(const struct upatch *u)
+{
+	return u->map && u->attach_script;
+}
+
+int upatch_attach_script_view(const struct upatch *u,
+			      struct upatch_attach_script_view *out)
+{
+	struct upatch_attach_script hdr;
+
+	memset(out, 0, sizeof(*out));
+	if (!upatch_has_attach_script(u))
+		return -ENOENT;
+	memcpy(&hdr, u->attach_script, sizeof(hdr));
+	out->language = le32_to_cpu(hdr.language);
+	out->api_version = le32_to_cpu(hdr.api_version);
+	out->nr_sources = u->nr_attach_sources;
+	out->nr_programs = u->nr_attach_programs;
+	memcpy(out->entrypoint, hdr.entrypoint, sizeof(out->entrypoint));
+	return 0;
+}
+
+int upatch_attach_source_view(const struct upatch *u, __u32 idx,
+			      struct upatch_attach_source_view *out)
+{
+	struct upatch_attach_source s;
+
+	memset(out, 0, sizeof(*out));
+	if (!upatch_has_attach_script(u) || idx >= u->nr_attach_sources)
+		return -ENOENT;
+	memcpy(&s, u->attach_script + sizeof(struct upatch_attach_script) +
+	       (size_t)idx * sizeof(s), sizeof(s));
+	memcpy(out->name, s.name, sizeof(out->name));
+	out->source = (const char *)u->attach_script + le32_to_cpu(s.off);
+	out->source_len = le32_to_cpu(s.len);
+	return 0;
+}
+
+int upatch_attach_program_view(const struct upatch *u, __u32 idx,
+			       struct upatch_attach_program_view *out)
+{
+	struct upatch_attach_program p;
+
+	memset(out, 0, sizeof(*out));
+	if (!upatch_has_attach_script(u) || idx >= u->nr_attach_programs)
+		return -ENOENT;
+	memcpy(&p, u->attach_script + sizeof(struct upatch_attach_script) +
+	       u->nr_attach_sources * sizeof(struct upatch_attach_source) +
+	       (size_t)idx * sizeof(p), sizeof(p));
+	memcpy(out->name, p.name, sizeof(out->name));
+	out->section = (const char *)u->attach_script + le32_to_cpu(p.off);
+	out->section_len = le32_to_cpu(p.len);
 	return 0;
 }
 

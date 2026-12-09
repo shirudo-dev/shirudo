@@ -74,9 +74,9 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * ignores the bytes behind its own.
  * A LOAD carries its name and its attach metadata, an UNLOAD directive
  * the name of its target and the payload digest it expects, and a LOAD
- * carries decoders when its programs declare any. A Java upatch carries
- * its payload type, which the header's type must match, and a Java LOAD
- * its agent .jar.
+ * carries decoders and an attach script when its programs declare any.
+ * A Java upatch carries its payload type, which the header's type must
+ * match, and a Java LOAD its agent .jar.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -90,6 +90,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
+	UPATCH_SECTION_ATTACH_SCRIPT	= 0x43535441u,	/* "ATSC" le */
 };
 
 #define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
@@ -181,6 +182,62 @@ struct upatch_decoder_blob {
 	__le32		reserved;
 	struct upatch_decoder_entry decoders[];
 };
+
+/*
+ * The attach script inside the signature-covered data section. BPF
+ * programs declare one struct attach_manifest in .rodata; shirudo-build
+ * embeds the sources it names, in its order, before signing. They load
+ * into one state, and entrypoint names the function that returns the
+ * plan. The plan names programs, which the program table does not, so
+ * the section holds the function name and the section name of every
+ * program, in the order of the table. The sources follow the entries
+ * without a gap, each where the one before it ends, then the section
+ * names the same way, and the last of them ends the section.
+ */
+#define ATTACH_MANIFEST_MAGIC		0x48435441u	/* "ATCH" le */
+#define UPATCH_ATTACH_SCRIPT_MAGIC	0x43535441u	/* "ATSC" le */
+#define UPATCH_ATTACH_SCRIPT_VERSION	1u
+#define UPATCH_ATTACH_LANG_LUA		1u
+#define UPATCH_ATTACH_SOURCES_MAX	4u
+
+struct attach_manifest {
+	__le32		magic;
+	__le16		version;
+	__le16		language;
+	__le16		api_version;
+	__le16		reserved;
+	char	sources[UPATCH_ATTACH_SOURCES_MAX][64];
+	char	entrypoint[32];
+};
+
+struct upatch_attach_source {
+	char	name[64];
+	__le32		off;		/* from the start of the section */
+	__le32		len;
+};
+
+struct upatch_attach_program {
+	char	name[64];
+	__le32		off;		/* of the section name */
+	__le32		len;
+};
+
+struct upatch_attach_script {
+	__le32		magic;
+	__le32		version;
+	__le32		language;
+	__le32		api_version;
+	__le32		nr_sources;
+	__le32		nr_programs;
+	char	entrypoint[32];
+	/* Then: nr_programs struct upatch_attach_program entries. */
+	struct upatch_attach_source sources[];
+};
+
+BUILD_BUG_ON(sizeof(struct attach_manifest) != 300);
+BUILD_BUG_ON(sizeof(struct upatch_attach_source) != 72);
+BUILD_BUG_ON(sizeof(struct upatch_attach_program) != 72);
+BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 56);
 
 /*
  * The attach metadata of a LOAD upatch, its ATTACH section: how the

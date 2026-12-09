@@ -132,6 +132,11 @@ The sections hold:
     it removes.
 ``DCDB``
     The Lua decoders the source declares, with their source text.
+``ATSC``
+    The attach script the source declares: its Lua sources in the order
+    they load, the name of the function that returns the plan, and the
+    function name and section name of each program, by which a plan
+    names it.
 ``SHPL``
     The policy labels of a load whose programs share the
     ``shirudo_task_policy`` and ``shirudo_sock_policy`` maps: for each

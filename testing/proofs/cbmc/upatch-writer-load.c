@@ -2,9 +2,10 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The four signed sections of a load, as compose_signed_data() lays them
- * behind loader data of LEN bytes: the name, attach metadata that ends off
- * a boundary, and any bytes for one decoder and one policy label. The data
+ * The signed sections of a load without an attach script, as
+ * compose_signed_data() lays them behind loader data of LEN bytes: the
+ * name, attach metadata that ends off a boundary, and any bytes for one
+ * decoder and one policy label. The data
  * has the length the format gives, and the reader keeps the sections, each
  * where it was written, exactly when it takes those decoders and labels.
  */

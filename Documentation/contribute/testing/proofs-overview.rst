@@ -245,8 +245,8 @@ Upatch format, metadata, and writers
 
 shirudo's
 :doc:`/reference/formats/upatch-format` defines which
-header, section, decoder, policy, and attach metadata fields are
-accepted and what the writers and readers must agree on. The
+header, section, decoder, attach script, policy, and attach metadata
+fields are accepted and what the writers and readers must agree on. The
 `BPF instruction set <https://www.rfc-editor.org/rfc/rfc9669.html>`__
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads

@@ -41,9 +41,13 @@ The human output has these parts:
   expected payload digest
 - the decoders: target upatch and map, language and API version, input
   format, export signal (``log`` or ``metric``) and source
+- the attach script: language and API version, the function that returns
+  the plan, each source with its length, in the order they load, and
+  each program a plan can name, with its section name, in the order of
+  the program table
 
-As no signature is checked, the file, the names and the decoder fields
-are printed with each control character, and each byte that starts no
+As no signature is checked, the file, the names, the decoder fields and
+the attach script's are printed with each control character, and each byte that starts no
 UTF-8 character, shown as ``?``. ``--json`` writes them as JSON
 strings, with such a byte as U+FFFD.
 
@@ -68,7 +72,11 @@ Options
        ``loader_insns_len``, ``signature_len``, ``data_len``,
        ``log_buf_sz``, ``file_size``, ``signed_name``,
        ``attach_metadata_len``, ``jar_len`` (0 but for a Java load),
-       ``unload_payload_sha256`` and ``decoders``.
+       ``unload_payload_sha256``, ``decoders`` and ``attach_script``,
+       which is ``null`` or an object with ``language``,
+       ``api_version``, ``entrypoint``, ``sources``, each a
+       ``source_file`` and its ``source_len``, and ``programs``, each a
+       ``name`` and its ``section``.
 
 Exit status
 -----------
@@ -120,6 +128,9 @@ Describe an artifact:
    Decoders:
      (none)
 
+   Attach script:
+     (none)
+
 Read the payload digest for ``build --unload --payload-sha256``:
 
 .. code-block:: console
@@ -132,7 +143,7 @@ The JSON form of another artifact:
 .. code-block:: console
 
    target# shirudo upatch info --json shirudo-test-basic.upatch
-   {"schema":1,"path":"shirudo-test-basic.upatch","name":"shirudo-test-basic","type":"load","payload_type":"bpf","version":1,"payload_sha256":"8aee7072a1a15e4dddc93ad6b253a0e2e70ad6cdf767442aa8a1c1997bc3069f","loader_insns_len":992,"signature_len":4853,"data_len":2400,"log_buf_sz":1048576,"file_size":8605,"signed_name":"shirudo-test-basic","attach_metadata_len":176,"jar_len":0,"unload_payload_sha256":null,"decoders":[]}
+   {"schema":1,"path":"shirudo-test-basic.upatch","name":"shirudo-test-basic","type":"load","payload_type":"bpf","version":1,"payload_sha256":"8aee7072a1a15e4dddc93ad6b253a0e2e70ad6cdf767442aa8a1c1997bc3069f","loader_insns_len":992,"signature_len":4853,"data_len":2400,"log_buf_sz":1048576,"file_size":8605,"signed_name":"shirudo-test-basic","attach_metadata_len":176,"jar_len":0,"unload_payload_sha256":null,"decoders":[],"attach_script":null}
 
 Related
 -------

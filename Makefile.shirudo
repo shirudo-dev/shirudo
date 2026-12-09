@@ -344,7 +344,8 @@ BPF_LIB_HEADERS    := bpf/lib/misc.h \
                       bpf/lib/serializer.h \
                       bpf/lib/policy.h \
                       bpf/lib/xattr.h \
-                      bpf/lib/decoder.h
+                      bpf/lib/decoder.h \
+                      bpf/lib/attach.h
 
 # bpf/*.bpf.c sources compiled with clang -target bpf and embedded via
 # .incbin into util/loader.o. bpf/lib/ is include-only.

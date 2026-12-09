@@ -331,10 +331,15 @@ Section tags
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``ATSC``
+     - ``0x43535441``
+     - variable
+     - The signed attach script, see `ATSC section`_. Present in a load
+       artifact when its programs declare an attach manifest.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
-directive, or ``UPGM`` and optional ``DCDB`` and ``SHPL`` sections for a
-load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
+directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``ATSC``
+sections for a load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
 ``UNLD`` for an unload directive or ``JAVA`` for a load artifact.
 
 Java payloads
@@ -669,6 +674,126 @@ source file, at most 16 MiB. A decoder whose ``language``,
 values above fails the build. :doc:`/upatches/write/decoders` covers the decoder
 API.
 
+ATSC section
+~~~~~~~~~~~~
+
+A 56-byte header, ``nr_sources`` source entries and ``nr_programs``
+program entries of 72 bytes each, then the Lua sources, concatenated
+without terminators in the order they load into one state, then the
+section names of the programs, concatenated the same way.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x43535441``, the bytes ``ATSC``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``language``
+     - ``1``, Lua.
+   * - +12
+     - 4
+     - ``api_version``
+     - ``1``.
+   * - +16
+     - 4
+     - ``nr_sources``
+     - 1 to 4.
+   * - +20
+     - 4
+     - ``nr_programs``
+     - Number of programs of the upatch, the count of its ``UPGM``
+       program table.
+   * - +24
+     - 32
+     - ``entrypoint``
+     - NUL-terminated name of the Lua function that returns the plan.
+
+Each source entry:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 64
+     - ``name``
+     - NUL-terminated relative path of the source, resolved against the
+       directory of the ``.bpf.c`` file. No ``..`` component.
+   * - +64
+     - 4
+     - ``off``
+     - Offset of the source in the section. The first source starts
+       where the entries end, and each other one where the one before
+       it ends.
+   * - +68
+     - 4
+     - ``len``
+     - Length of the source, non-zero.
+
+The program entries follow the source entries, in the order of the
+``UPGM`` program table, which carries no names: entry *i* names program
+*i*, and a plan names a program by its function. Each program entry:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 64
+     - ``name``
+     - NUL-terminated name of the program's function. Not empty.
+   * - +64
+     - 4
+     - ``off``
+     - Offset of the program's ELF section name in the section, such
+       as ``fentry/do_nanosleep``. The first one starts where the last
+       source ends, and each other one where the one before it ends.
+   * - +68
+     - 4
+     - ``len``
+     - Length of the section name, non-zero, without a terminator.
+
+The last section name ends the section, or the last source in a upatch
+without a program.
+
+The writer takes the section from the one ``struct attach_manifest``
+that the BPF program declares in ``.rodata`` (:src:`bpf/lib/attach.h`,
+300 bytes, magic ``0x48435441``, the bytes ``ATCH``, ``u16`` fields
+``version``, ``language``, ``api_version`` and ``reserved``, then
+``sources``, four names of 64 bytes of which the unused ones stay empty,
+and ``entrypoint``, 32 bytes). It scans ``.rodata`` at 4-byte steps and
+reads each source file, at most 16 MiB. The build fails on a second
+manifest, on a ``language`` or ``api_version`` other than the values
+above, on a source name that is empty before a later one, named twice,
+absolute or with a ``..`` component, on a source file that is missing or
+empty, and on an ``entrypoint`` that is not a Lua identifier. It takes
+each program's function name and section name from the object, and the
+build of a source with a manifest fails on a function name of more than
+63 bytes.
+
+``upatch load`` refuses a upatch that carries an ``ATSC`` section with
+``parser_rejected``.
+
 SHPL section
 ~~~~~~~~~~~~
 
@@ -803,14 +928,21 @@ unload later refuses for the section it lacks, and
    ``dir_off`` and end where the trailer begins.
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
-#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``
-   or ``JAVA``, and appears at most once.
+#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
+   ``JAVA`` or ``ATSC``, and appears at most once.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
    ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` is not empty.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
    inside the section behind the entries.
+#. ``ATSC`` has magic ``ATSC``, version 1, non-zero ``language`` and
+   ``api_version``, a NUL-terminated ``entrypoint`` that is not empty,
+   1 to 4 source entries and ``nr_programs`` program entries. Each
+   entry has a NUL-terminated ``name`` that is not empty and a ``len``
+   that is not 0. The first source starts where the entries end, each
+   other source and then each section name where the bytes before it
+   end, and the last of them ends the section.
 
 Last, the reader rejects the file unless the header ``type`` equals the
 ``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java file
@@ -818,13 +950,13 @@ whose directory is malformed is therefore rejected rather than read with
 no sections.
 
 CBMC proves these checks of the reader for every header, of a file of
-any size, and for the signed sections, decoders, policy labels and
-program table within the bounds
+any size, and for the signed sections, decoders, attach script, policy
+labels and program table within the bounds
 :doc:`/contribute/testing/proof-coverage` lists: what the reader accepts
 lies inside the file, and what it refuses leaves nothing behind. Within
 the bounds listed there it also proves that the reader takes what the
 writer lays out, and reads back the header, the signed sections, the
-decoders and the program table as they were written.
+decoders, the attach script and the program table as they were written.
 
 Target admission
 ----------------
@@ -899,7 +1031,13 @@ Versioning
    * - ``SHPL``
      - 1
      - Treats the directory as absent.
+   * - ``ATSC``
+     - 1
+     - Treats the directory as absent.
    * - Decoder manifest in ``.rodata``
+     - 1
+     - The writer skips the candidate.
+   * - Attach manifest in ``.rodata``
      - 1
      - The writer skips the candidate.
 
