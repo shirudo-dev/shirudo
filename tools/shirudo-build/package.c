@@ -29,6 +29,7 @@
 
 #include "bpf/lib/serializer.h"
 #include "bpm_package.h"
+#include "compile.h"
 #include "elf_target.h"
 #include "io.h"
 #include "jar.h"
@@ -1554,27 +1555,64 @@ static int parse_attach_manifest(const struct attach_manifest *m,
 	return 0;
 }
 
+#define ATTACH_SOURCE_BYTES_MAX	(16u * 1024u * 1024u)
+
+static int read_attach_file(const char *path, struct attach_source *src)
+{
+	size_t len = 0;
+	int err;
+
+	err = read_file(path, ATTACH_SOURCE_BYTES_MAX, &src->source, &len);
+	if (!err && !len)
+		err = -EINVAL;
+	src->source_len = (__u32)len;
+	return err;
+}
+
+/*
+ * A source the package does not carry beside its program comes from
+ * shirudo's library, the order in which the compiler looks for a header
+ * the program includes.
+ */
+static int read_attach_source(struct attach_source *src, const char *src_path,
+			      const char *lib_dir)
+{
+	char *path, *lib_path = NULL;
+	const char *read_path;
+	int err;
+
+	err = source_sibling_path(src_path, src->name, &path);
+	if (err)
+		return err;
+	read_path = path;
+	err = read_attach_file(path, src);
+	if (err == -ENOENT && lib_dir) {
+		lib_path = xasprintf("%s/%s", lib_dir, src->name);
+		if (lib_path) {
+			read_path = lib_path;
+			err = read_attach_file(lib_path, src);
+		} else {
+			err = -ENOMEM;
+		}
+	}
+	if (err == -ENOENT && lib_path)
+		pr_err("attach source %s is neither at %s nor at %s",
+		       src->name, path, lib_path);
+	else if (err)
+		pr_err("read attach source %s: %s", read_path, strerror(-err));
+	xstrfree(lib_path);
+	xstrfree(path);
+	return err;
+}
+
 static int read_attach_sources(struct attach_script *script,
-			       const char *src_path)
+			       const char *src_path, const char *lib_dir)
 {
 	__u32 i;
+	int err;
 
 	for (i = 0; i < script->nr_sources; i++) {
-		struct attach_source *src = &script->sources[i];
-		size_t len = 0;
-		char *path;
-		int err;
-
-		err = source_sibling_path(src_path, src->name, &path);
-		if (err)
-			return err;
-		err = read_file(path, 16u * 1024u * 1024u, &src->source, &len);
-		if (!err && !len)
-			err = -EINVAL;
-		if (err)
-			pr_err("read attach source %s: %s", path, strerror(-err));
-		xstrfree(path);
-		src->source_len = (__u32)len;
+		err = read_attach_source(&script->sources[i], src_path, lib_dir);
 		if (err)
 			return err;
 	}
@@ -1622,7 +1660,7 @@ static int collect_attach_programs(struct bpf_object *obj,
  * script its author declared.
  */
 static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
-				   struct attach_script *out)
+				   const char *lib_dir, struct attach_script *out)
 {
 	struct bpf_map *rodata = find_rodata(obj);
 	size_t data_sz = 0, off;
@@ -1653,7 +1691,7 @@ static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
 			break;
 	}
 	if (!err && found)
-		err = read_attach_sources(out, src_path);
+		err = read_attach_sources(out, src_path, lib_dir);
 	if (!err && found)
 		err = collect_attach_programs(obj, out);
 	if (err)
@@ -2284,10 +2322,12 @@ static int write_artifact(const char *out_path, const struct upatch_header *hdr,
 /*
  * Takes ownership of obj. src_path anchors the relative paths of decoder
  * and attach sources; NULL for a .bpf.o input or an unload directive.
+ * lib_dir holds the attach sources that are not beside the program.
  */
 static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const char *upatch_name, __u32 flags,
 			   const __u8 *unload_payload, const char *src_path,
+			   const char *lib_dir,
 			   const void *policy_labels, __u32 policy_labels_len,
 			   struct uprobe_source *uprobe_src,
 			   const char *pkey_path, const char *cert_path)
@@ -2355,7 +2395,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 		if (err)
 			goto out;
 
-		err = collect_attach_manifest(obj, src_path, &script);
+		err = collect_attach_manifest(obj, src_path, lib_dir, &script);
 		if (err)
 			goto out;
 		err = build_attach_script_blob(&script, &script_blob,
@@ -2529,6 +2569,7 @@ static int check_upatch_name(const char *name)
 }
 
 int build_package_load(const char *bpf_o, const char *src_path,
+		       const char *shirudo_bpf_incdir,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
@@ -2627,6 +2668,7 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       label_len - sizeof(*label_blob));
 	}
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
+			      build_shirudo_bpf_dir(shirudo_bpf_incdir),
 			      label_blob, label_len, uprobe_src, pkey_path,
 			      cert_path);
 	obj = NULL;
@@ -2706,7 +2748,7 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, NULL, 0, NULL, pkey_path, cert_path);
 }
 
 /*

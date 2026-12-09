@@ -13,8 +13,14 @@
 struct upatch_policy_label_entry;
 struct uprobe_source;
 
-/* uprobe_src says which file to read for a uprobe's binary; NULL its path. */
+/*
+ * uprobe_src says which file to read for a uprobe's binary; NULL its path.
+ * shirudo_bpf_incdir is the library directory the program was compiled
+ * against, NULL for the one build_shirudo_bpf_dir() finds: an attach
+ * source that is not beside the program is read from there.
+ */
 int build_package_load(const char *bpf_o, const char *src_path,
+		       const char *shirudo_bpf_incdir,
 		       const char *out_upatch, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,

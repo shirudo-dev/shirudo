@@ -49,7 +49,8 @@ Packages
          ``/usr/libexec/shirudo/gen-image/``
        - ``/usr/share/shirudo/vmlinux.h``, the one the package was built
          with
-       - the BPF headers under ``/usr/share/shirudo/bpf/include/``
+       - the BPF headers and the device library ``netdev.lua`` for
+         attach scripts under ``/usr/share/shirudo/bpf/include/``
        - bash completion
 
        It depends on clang 23, LLVM and ``veritysetup``

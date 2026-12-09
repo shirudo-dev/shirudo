@@ -3,9 +3,10 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t3015 -- signed attach scripts: `shirudo build` embeds the Lua sources an
-# attach manifest names, in its order, with the names of the programs a
-# script can name, `shirudo upatch info` reports them offline, and the
-# build refuses a manifest it cannot embed whole.
+# attach manifest names, in its order, from beside the program or else
+# from shirudo's library, with the names of the programs a script can
+# name, `shirudo upatch info` reports them offline, and the build refuses
+# a manifest it cannot embed whole.
 # Needs clang + shirudo-build (skips otherwise).
 
 cd "$(dirname "$0")/../.."
@@ -161,7 +162,63 @@ assert json.load(sys.stdin)[\"attach_script\"] is None
 test_expect_success 'a source that is missing fails the build' '
 	program "$WORK/missing" "$(manifest m "\"attach.lua\", \"gone.lua\"" attach)" &&
 	lua "$WORK/missing" &&
-	refused "$WORK/missing" "read attach source .*gone.lua"
+	refused "$WORK/missing" "attach source gone.lua is neither at .*/missing/gone.lua nor at ./bpf/lib/gone.lua"
+'
+
+# from_library <upatch>: netdev.lua as shirudo's library has it, signed
+# in front of the package's own attach.lua.
+from_library() {
+	"$S" upatch info "$1" --json 2>/dev/null |
+	python3 -c "
+import json, sys
+sources = json.load(sys.stdin)[\"attach_script\"][\"sources\"]
+names = [s[\"source_file\"] for s in sources]
+assert names == [\"netdev.lua\", \"attach.lua\"], names
+library = open(sys.argv[2], \"rb\").read()
+assert sources[0][\"source_len\"] == len(library), sources
+assert library in open(sys.argv[1], \"rb\").read()
+" "$1" ../bpf/lib/netdev.lua
+}
+
+test_expect_success 'a source the package lacks comes from the library' '
+	program "$WORK/lib" "$(manifest m "\"netdev.lua\", \"attach.lua\"" attach)" &&
+	lua "$WORK/lib" &&
+	build "$WORK/lib" &&
+	from_library "$WORK/lib/u.upatch"
+'
+
+test_expect_success 'a source of the package comes before the library one of its name' '
+	program "$WORK/own" "$(manifest m "\"netdev.lua\", \"attach.lua\"" attach)" &&
+	lua "$WORK/own" &&
+	printf "netdev = {}\n" >"$WORK/own/netdev.lua" &&
+	build "$WORK/own" &&
+	"$S" upatch info "$WORK/own/u.upatch" 2>/dev/null |
+	grep -q "Source: *netdev.lua (12 bytes)"
+'
+
+test_expect_success 'bpm build takes a source from the library as well' '
+	program "$WORK/pkg" "$(manifest m "\"netdev.lua\", \"attach.lua\"" attach)" &&
+	lua "$WORK/pkg" &&
+	ln -s "$(cd .. && pwd)/vendor" "$WORK/pkg/vendor" &&
+	ln -s "$(cd .. && pwd)/bpf" "$WORK/pkg/bpf" &&
+	cat >"$WORK/pkg/Beefile" <<-TOML &&
+	[package]
+	name = "attach-library"
+	description = "t3015"
+	license = "BSD-2-Clause"
+
+	[[upatches]]
+	source = "t.bpf.c"
+	TOML
+	mkdir -p "$WORK/keys" &&
+	cp "$WORK/k.pem" "$WORK/keys/signing_key.pem" &&
+	chmod 0600 "$WORK/keys/signing_key.pem" &&
+	cp "$WORK/c.der" "$WORK/keys/cert.der" &&
+	( cd "$WORK" && "$B" bpm build pkg --version 1.0.0 \
+		--keys-dir "$WORK/keys" ) >"$WORK/bpm.log" 2>&1 &&
+	tar -xOf "$WORK/attach-library-1.0.0.bee" \
+		attach-library-1.0.0/upatches/t.upatch >"$WORK/bpm.upatch" &&
+	from_library "$WORK/bpm.upatch"
 '
 
 test_expect_success 'an empty source fails the build' '

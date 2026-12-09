@@ -249,8 +249,12 @@ libbpf's headers in ``./vendor/libbpf`` there, or in the operator
 package's ``/usr/share/shirudo/bpf/include``, and ``vmlinux.h`` at
 ``--vmlinux``, then at ``./vmlinux.h`` and ``./vendor/linux/vmlinux.h``
 of the directory ``bpm build`` runs in, then of the package directory,
-then at the installed path. ``bpm build`` passes no extra compiler
-flags.
+then at the installed path. It takes the shirudo BPF headers, and a
+Lua source of an attach script that the package does not carry, from
+``./bpf/lib`` of the directory ``bpm build`` runs in, then of the
+package directory, then from the installed
+``/usr/share/shirudo/bpf/include``. ``bpm build`` passes no extra
+compiler flags.
 
 ``[[upatches.rodata]]``
 ~~~~~~~~~~~~~~~~~~~~~~~

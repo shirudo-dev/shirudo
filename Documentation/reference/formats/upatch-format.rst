@@ -733,8 +733,8 @@ Each source entry:
    * - +0
      - 64
      - ``name``
-     - NUL-terminated relative path of the source, resolved against the
-       directory of the ``.bpf.c`` file. No ``..`` component.
+     - NUL-terminated relative path of the source, as the manifest
+       names it. No ``..`` component.
    * - +64
      - 4
      - ``off``
@@ -782,10 +782,14 @@ that the BPF program declares in ``.rodata`` (:src:`bpf/lib/attach.h`,
 ``version``, ``language``, ``api_version`` and ``reserved``, then
 ``sources``, four names of 64 bytes of which the unused ones stay empty,
 and ``entrypoint``, 32 bytes). It scans ``.rodata`` at 4-byte steps and
-reads each source file, at most 16 MiB. The build fails on a second
-manifest, on a ``language`` or ``api_version`` other than the values
-above, on a source name that is empty before a later one, named twice,
-absolute or with a ``..`` component, on a source file that is missing or
+reads each source file, at most 16 MiB, from the directory of the
+``.bpf.c`` file. A source that is not there comes from the directory of
+shirudo's BPF headers, which holds :src:`bpf/lib/netdev.lua`, so a
+package names a library source without carrying a copy, and its own file
+of that name comes first. The build fails on a second manifest, on a
+``language`` or ``api_version`` other than the values above, on a source
+name that is empty before a later one, named twice, absolute or with a
+``..`` component, on a source file that is in neither directory or is
 empty, and on an ``entrypoint`` that is not a Lua identifier. It takes
 each program's function name and section name from the object, and the
 build of a source with a manifest fails on a function name of more than

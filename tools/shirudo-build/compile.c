@@ -53,16 +53,16 @@ static const char *locate_bpf_headers(void)
 	return NULL;
 }
 
-static const char *locate_shirudo_bpf_headers(void)
+const char *build_shirudo_bpf_dir(const char *incdir)
 {
-	static const char in_tree[] = "-I./bpf/lib";
-	static const char installed[] = "-I" BPF_INCDIR;
 	struct stat st;
 
+	if (incdir)
+		return incdir;
 	if (stat("./bpf/lib/serializer.h", &st) == 0)
-		return in_tree;
+		return "./bpf/lib";
 	if (stat(BPF_INCDIR "/serializer.h", &st) == 0)
-		return installed;
+		return BPF_INCDIR;
 	return NULL;
 }
 
@@ -138,19 +138,12 @@ int build_compile(const char *source, const char *output,
 		if (inc_bpf)
 			push(argv, &n, inc_bpf);
 	}
-	{
-		const char *inc_shirudo_bpf = locate_shirudo_bpf_headers();
-
-		if (shirudo_bpf_incdir) {
-			if (strsprintf(inc_shirudo_bpf_buf,
-				       sizeof(inc_shirudo_bpf_buf), "-I%s",
-				       shirudo_bpf_incdir) < 0)
-				return -ENAMETOOLONG;
-			inc_shirudo_bpf = inc_shirudo_bpf_buf;
-		}
-
-		if (inc_shirudo_bpf)
-			push(argv, &n, inc_shirudo_bpf);
+	shirudo_bpf_incdir = build_shirudo_bpf_dir(shirudo_bpf_incdir);
+	if (shirudo_bpf_incdir) {
+		if (strsprintf(inc_shirudo_bpf_buf, sizeof(inc_shirudo_bpf_buf),
+			       "-I%s", shirudo_bpf_incdir) < 0)
+			return -ENAMETOOLONG;
+		push(argv, &n, inc_shirudo_bpf_buf);
 	}
 	push(argv, &n, "-c");
 	push(argv, &n, source);

@@ -1510,8 +1510,9 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 				return ret;
 			}
 		}
-		ret = build_package_load(bpf_o, src_path, load, name,
-					 labels, nr_labels, usrc, pkey, cert);
+		ret = build_package_load(bpf_o, src_path, shirudo_bpf_incdir,
+					 load, name, labels, nr_labels, usrc,
+					 pkey, cert);
 		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
 		if (bpf_o == object)
 			unlink(object);

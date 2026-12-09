@@ -348,6 +348,9 @@ BPF_LIB_HEADERS    := bpf/lib/misc.h \
                       bpf/lib/xattr.h \
                       bpf/lib/decoder.h \
                       bpf/lib/attach.h
+# Lua sources an attach manifest may name without carrying them, installed
+# with the headers, where shirudo build looks for them.
+BPF_LIB_SCRIPTS    := bpf/lib/netdev.lua
 
 # bpf/*.bpf.c sources compiled with clang -target bpf and embedded via
 # .incbin into util/loader.o. bpf/lib/ is include-only.
@@ -740,7 +743,8 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS) \
+		  $(BPF_LIB_SCRIPTS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
@@ -774,7 +778,7 @@ install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HE
 	$(Q)install -m 0644 $(BPF_LIBBPF_HEADERS) \
 	    $(DESTDIR)$(SHIRUDO_BPF_INCDIR)/bpf/
 	@printf '  INSTALL $(DESTDIR)$(SHIRUDO_BPF_INCDIR)/\n'
-	$(Q)install -m 0644 $(BPF_LIB_HEADERS) \
+	$(Q)install -m 0644 $(BPF_LIB_HEADERS) $(BPF_LIB_SCRIPTS) \
 	    $(DESTDIR)$(SHIRUDO_BPF_INCDIR)/
 
 # ----- test -------------------------------------------------------

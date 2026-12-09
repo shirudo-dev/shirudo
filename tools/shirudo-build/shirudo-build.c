@@ -480,7 +480,7 @@ static int build_upatch_main(int argc, const char **args,
 	}
 
 	usrc->one_upatch = true;
-	ret = build_package_load(bpf_o, src_path, output, name,
+	ret = build_package_load(bpf_o, src_path, NULL, output, name,
 				 NULL, 0, usrc, pkey, cert);
 
 	if (temp_bpf_o) {
