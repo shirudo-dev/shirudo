@@ -1,6 +1,6 @@
 ---
 name: coding
-description: Writes or changes shirudo's Rust userspace and BPF C in the tree's style. Covers naming, comments, conventions and checks; shape.md covers functions, interfaces, resources, outside data and hot paths, and util.md lists shared Rust helpers. Use for Rust or C changes; commit messages follow the commits skill.
+description: Writes or changes shirudo's Rust userspace and BPF C in the tree's style. Covers naming, comments, conventions and checks; shape.md covers functions, interfaces, resources, outside data and hot paths, util.md the shared Rust helpers and what not to call, layout.md where a module goes and which way its dependencies point, unsafe.md unsafe code and the C it calls, and c.md the rules of the remaining C. Use for Rust or C changes; commit messages follow the commits skill.
 paths:
   - "**/*.rs"
   - "**/*.c"
@@ -42,17 +42,19 @@ the names and the shape of the code, without a comment.
 
 Instead of
 
-```c
-/* Leave out the per-CPU maps. */
-if (type == 5 || type == 6 || type == 10)
-	continue;
+```rust
+// Leave out the per-CPU maps.
+if kind == 5 || kind == 6 || kind == 10 {
+    continue;
+}
 ```
 
 write
 
-```c
-if (upatch_map_is_percpu(type))
-	continue;
+```rust
+if map_is_percpu(kind) {
+    continue;
+}
 ```
 
 ## Shape the code
@@ -64,8 +66,21 @@ covers functions, resources, errors, types, bounds and hot paths.
 ## Use rust/src/util/, and grow it
 
 Read [util.md](util.md) before writing a parser, a check, a path, a
-copy loop or a record format. It lists the shared Rust helpers and
-when code belongs in `rust/src/util/`.
+copy loop or a record format. It lists the shared Rust helpers, when
+code belongs in `rust/src/util/`, and what not to call.
+
+## Lay out the crate
+
+Read [layout.md](layout.md) before adding a module, moving one, or
+adding a `use` of another feature's code. It covers which way a
+dependency points, a module's root and what it re-exports, where a
+helper lives, names, and how a move is committed.
+
+## Unsafe code and C
+
+Read [unsafe.md](unsafe.md) before writing an `unsafe` block or an
+`unsafe fn`, calling into `rust/src/sys/`, wrapping an object a C
+library allocates, or adding process-wide state.
 
 ## Where a file goes
 
@@ -151,12 +166,6 @@ Worth writing:
 
 ## Conventions
 
-- C is plain C, zero-initialised with `= {}`.
-- In C, integers are `__u8` to `__u64` and `__s8` to `__s64`, from
-  `vmlinux.h` in BPF; `__u64` prints with `%llu`. A library interface
-  that takes another type keeps it, and BPF spells hook arguments as the
-  kernel's prototypes do. `check-style.sh` refuses `uint32_t` and its
-  kin.
 - A number from outside is parsed with `parse_u64()` and its kin, which
   take a bound and refuse a blank, a base prefix and the leading `+`
   that `str::parse()` takes.
@@ -164,17 +173,12 @@ Worth writing:
   empty: a path or value is refused, a helper formatting display text
   returns the error, and status shows `"?"`. Constant text is copied,
   not formatted.
-- A C string from outside gets a length bound before `strlen()` or
-  another call that searches for its terminator. Counted bytes stay
-  counted until a checked conversion makes them a C string.
-- In C, `ret` holds a return code and `err` an errno kept beside the
-  value a function returns, and there are no `(void)` casts.
 - Internal names carry no `shirudo_` prefix; it stays only where a name
   leaves the code: include guards, BPF object and pin names, environment
   variables, the entry points a `main()` object calls, a clash with
   libc.
-- In C, locals go in reverse-Christmas-tree order, longest line first,
-  except where an initializer needs an earlier local.
+- The C of `bpf/`, `upatches/` and the remaining helpers follows
+  [c.md](c.md) as well.
 - Never two blank lines in a row. Removing code often brings the blank
   lines around it together: drop one of them. checkpatch checks only
   the lines a patch adds, so it does not see a pair a deletion makes.
@@ -299,34 +303,10 @@ and the C-shaped one goes.
 
 ## Remaining C
 
-These rules apply to BPF C in `bpf/`, C fixtures, and the remaining C
-test and build helpers, including `testing/helper/test-tpm-command.c`
-and `testing/unit/pin_grant.c`. They do not apply to Rust or vendored
-sources. The command and package builder are Rust; new shared userspace
-logic belongs there. Keep C headers, tests and callers in sync when an
-interface changes, and release resources on every error path.
-
-### Coccinelle and sparse
-
-- `testing/coccinelle/banned.cocci` reports C calls to functions shirudo
-does not use, including `rand()` and its kin, `strtok()`, temporary-file
-functions, `vfork()`, `alloca()`, `setjmp()` and `longjmp()`, obsolete
-time and signal functions, user and group database lookups, and
-`abort()` or `assert()` outside tests. Use `getrandom()` for secrets,
-reentrant (`_r`) forms for hidden state, and `nanosleep()` or
-`sigaction()` for obsolete interfaces. Test sources may use functions
-they exercise.
-- Use `strscpy_literal()` to copy a string literal into a fixed array.
-It rejects a literal that does not fit at build time. The
-`literal_strscpy.cocci` rule reports a literal passed to `strscpy()`.
-- Do not cast an unused parameter to `void`. The build disables
-`-Wunused-parameter`; remove unused variables, and check results marked
-`__must_check`.
-- For multi-byte fields in C formats and protocols, use the `__le16`,
-`__le32`, `__le64`, `__be16`, `__be32`, and `__be64` types. Use the
-kernel byte-order helpers in BPF code and Rust byte conversion methods
-in userspace. `make sparse` checks maintained C sources and leaves
-vendored sources out.
+Read [c.md](c.md) before changing BPF C, a C fixture or one of the
+remaining C test and build helpers. It gives the kernel style, the C
+conventions, the C forms of shape.md, and the Coccinelle and sparse
+rules.
 
 ## Check
 

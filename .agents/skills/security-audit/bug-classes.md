@@ -21,6 +21,7 @@ Contents:
 - Hook bypass
 - Unattended availability
 - Text and secrets
+- Unsound safe Rust
 - Environment and exec
 - Linked code
 
@@ -175,6 +176,19 @@ descriptors and `unsafe` blocks rule out neither, so read them as C.
   without `memneq_explicit()`; secrets in logs; what G8 keeps from a
   task without authority leaving in a log line, `status` output, an
   error message or an export.
+- **Unsound safe Rust.** A safe function whose body breaks memory
+  safety for some input its signature admits: a safe generic over
+  `MaybeUninit::zeroed().assume_init()`, a safe function that
+  dereferences a raw pointer it was given, a `static` of `UnsafeCell`
+  with `unsafe impl Sync` that safe functions change, a slice made by
+  `from_raw_parts()` from a length C reported. Judge each `unsafe`
+  block by its `// SAFETY:` comment against the callee's contract and
+  against every caller the safe wrapper admits, not the callers there
+  are today; the coding skill's unsafe.md gives the rules. A panic on
+  outside bytes, an `unwrap()`, an index or an overflow, is an abort of
+  the command: a finding where it stops a timer's run on every boot
+  (Unattended availability) or leaves state half written, not
+  otherwise.
 - **Environment and exec.** The target runs no subprocess. Look for
   variables, search paths and libraries a process with runtime authority
   takes from root (U3, U7), and at what else an exec keeps for it: open
