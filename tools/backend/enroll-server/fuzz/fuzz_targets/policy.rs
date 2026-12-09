@@ -14,7 +14,13 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert!((1..=3600).contains(&policy.challenge_ttl_s));
-    assert!(policy.aws.is_some() || policy.tpm.is_some());
+    assert!(policy.aws.is_some() || policy.aws_roles.is_some() || policy.tpm.is_some());
+    if let Some(roles) = &policy.aws_roles {
+        // Both go into an ARN and a call of STS as they are.
+        assert!(roles.partition.starts_with("aws"));
+        assert!((2..=64).contains(&roles.session_name.len()));
+        assert!(roles.session_name.bytes().all(|b| b.is_ascii_graphic()));
+    }
     if let Some(aws) = &policy.aws {
         assert!(!aws.source.is_empty() && aws.source.len() <= SOURCE_MAX);
         assert!(!aws.accounts.is_empty() && !aws.regions.is_empty());

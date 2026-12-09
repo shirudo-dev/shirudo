@@ -596,6 +596,10 @@ away, and ``aws-account list`` prints the tenant's.
   by it: the role trusts the backend under your external ID alone.
 - ``--region`` names where instances are looked for, ``--image-id``
   and ``--tag`` what an instance must be.
+- An enrollment service whose policy has ``aws_roles`` then enrolls an
+  instance of the account into your tenant, named after its instance
+  ID, once its image carries a tenant token of yours
+  (:doc:`enroll-server`).
 - A tenant registers at most ``limits.tenant_aws_accounts`` accounts.
 
 Move a group to another tree

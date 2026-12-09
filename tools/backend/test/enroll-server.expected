@@ -26,8 +26,18 @@ none
 a token nobody has: status 0
 none
 a digest with a quote: status 0
+111122223333 enroll ["us-west-2"] [] {}
+222233334444 shirudo-enroll ["us-east-1","eu-west-1"] ["ami-0123456789abcdef0"] {"env":"prod","note":"o'neil \\ é"}
+the accounts a tenant registers: status 0
+222233334444 theirs ["ap-south-1"] [] {}
+the same account of another tenant: status 0
+a tenant with none: status 0
+enroll-server-binding: shirudo.tenant_aws_accounts holds a row the tree service did not write
+a row the tree service did not write: status 1
+a tenant with a quote: status 0
 usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
        CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>
+       CLICKHOUSE_URL=<url> enroll-server-binding aws-accounts <tenant>
 no argument: status 2
 aaaa	edge-01	enrolled	2026-11-01 10:00:00.000
 bbbb	core-01	enrolled	\N

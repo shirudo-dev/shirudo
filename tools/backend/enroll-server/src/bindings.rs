@@ -2,10 +2,14 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! What the enrollment service keeps in ClickHouse: it reads
-//! shirudo.enrollments for one key at a time and
-//! shirudo.tenant_tokens for one digest at a time, and inserts into
+//! shirudo.enrollments for one key at a time,
+//! shirudo.tenant_tokens for one digest at a time,
+//! shirudo.tenant_machines for one key of one tenant and
+//! shirudo.tenant_aws_accounts for one tenant, and inserts into
 //! shirudo.enrollment_records, shirudo.nodes and shirudo.enrollments.
 //! It needs no other grant.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -13,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::clickhouse::{ChError, ClickHouse};
 use crate::policy::is_node_id;
+use crate::tree::proto::AwsAccount;
 
 const LOOKUP: &str = "SELECT ak_name, ek_name, node_id, tenant FROM shirudo.enrollments FINAL \
      WHERE ak_name = {ak:String} FORMAT JSONEachRow";
@@ -71,6 +76,23 @@ struct TenantRow {
 pub const CLAIM: &str = "SELECT tenant, node_id FROM shirudo.tenant_machines FINAL \
      WHERE ek_name = {ek:String} AND tenant = {tenant:String} AND removed = 0 \
      FORMAT JSONEachRow";
+
+/// The AWS accounts a tenant registers, in the order of their IDs. No
+/// tenant has more than the tree service's limit lets it, which is at
+/// most this many.
+pub const AWS_ACCOUNTS: &str = "SELECT account, role, regions, image_ids, require_tags \
+     FROM shirudo.tenant_aws_accounts FINAL \
+     WHERE tenant = {tenant:String} AND removed = 0 ORDER BY account LIMIT 64 \
+     FORMAT JSONEachRow";
+
+#[derive(Deserialize)]
+struct AwsAccountRow {
+    account: String,
+    role: String,
+    regions: Vec<String>,
+    image_ids: Vec<String>,
+    require_tags: BTreeMap<String, String>,
+}
 
 /// A machine a tenant claims: whose it is and what the tenant calls it.
 #[derive(Debug, Deserialize, PartialEq)]
@@ -216,6 +238,43 @@ impl Bindings {
             ));
         }
         Ok(Some(claim))
+    }
+
+    /// The AWS accounts shirudo.tenant_aws_accounts holds for a tenant.
+    /// Asked whenever an instance is looked for and never remembered:
+    /// an account its tenant takes away is looked into no more.
+    pub async fn aws_accounts(&self, tenant: &str) -> Result<Vec<AwsAccount>, ChError> {
+        let text = self
+            .clickhouse
+            .post(AWS_ACCOUNTS, &[("tenant", tenant)], Vec::new())
+            .await?;
+        let mut accounts = Vec::new();
+        for line in text.lines().filter(|line| !line.is_empty()) {
+            let row: AwsAccountRow = serde_json::from_str(line).map_err(|e| {
+                ChError(format!(
+                    "unreadable row of shirudo.tenant_aws_accounts: {e}"
+                ))
+            })?;
+            let account = AwsAccount {
+                account: row.account,
+                role: row.role,
+                regions: row.regions,
+                image_ids: row.image_ids,
+                require_tags: row.require_tags,
+            };
+            // What the tree service wrote there has this form, and
+            // FINAL leaves one row for an account and a tenant.
+            let twice = accounts
+                .last()
+                .is_some_and(|last: &AwsAccount| last.account == account.account);
+            if twice || account.check().is_err() {
+                return Err(ChError(
+                    "shirudo.tenant_aws_accounts holds a row the tree service did not write".into(),
+                ));
+            }
+            accounts.push(account);
+        }
+        Ok(accounts)
     }
 
     /// Appends a row to shirudo.enrollment_records.
