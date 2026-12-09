@@ -55,7 +55,10 @@ URL and /idp, and which takes no token:
                   then tokens, or access_denied for the client
                   "denied"; for the refresh token the device code got,
                   tokens with the next refresh token, once, and
-                  invalid_grant for any other
+                  invalid_grant for any other; with the file idp-mode
+                  beside <log-file> and its content "refused", the
+                  refreshed access token has the audience refused,
+                  which /v1/session answers with status 401
 
 Its access token is a JWT nobody signed, of the tenant acme, the
 subject alice@example.com and the audience shirudo, that lasts an hour,
@@ -97,9 +100,16 @@ def encoded(document):
     return base64.urlsafe_b64encode(text).rstrip(b"=").decode()
 
 
-def provider_tokens(client, refresh, seconds):
+def idp_mode():
+    """The content of the file idp-mode beside the log, or nothing."""
+    mode = pathlib.Path(log_file).with_name("idp-mode")
+    return mode.read_text().strip() if mode.exists() else ""
+
+
+def provider_tokens(client, refresh, seconds, refused=False):
     """What the token endpoint answers a grant it takes with."""
-    claims = {"iss": "idp", "aud": "shirudo", "sub": "alice@example.com",
+    claims = {"iss": "idp", "aud": "refused" if refused else "shirudo",
+              "sub": "alice@example.com",
               "tenant": "acme", "client": client,
               "iat": int(time.time()), "exp": int(time.time()) + seconds}
     if client in ("new", "two"):
@@ -167,7 +177,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.document(400, {"error": "invalid_grant"})
             else:
                 self.document(200, provider_tokens(
-                    client, form["refresh_token"] + "+", 3600))
+                    client, form["refresh_token"] + "+", 3600,
+                    idp_mode() == "refused"))
         elif client == "denied":
             self.document(400, {"error": "access_denied"})
         elif polls.setdefault(form.get("device_code"), 0) == 0:

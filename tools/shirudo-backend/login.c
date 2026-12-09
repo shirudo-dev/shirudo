@@ -632,8 +632,8 @@ out:
  * tenant the session names, of --tenant or of an earlier login, is the
  * one asked for.
  */
-static int take_tokens(const char *command, struct session *session,
-		       const struct oidc_tokens *tokens)
+static int try_tokens(const char *command, struct session *session,
+		      const struct oidc_tokens *tokens)
 {
 	struct session_answer answer;
 	bool first = true;
@@ -667,6 +667,26 @@ static int take_tokens(const char *command, struct session *session,
 	}
 	memcpy(session->refresh, tokens->refresh, sizeof(session->refresh));
 	return 0;
+}
+
+/*
+ * try_tokens() on a copy: a session whose new token a service refuses
+ * keeps the token it has, which a command may still make its call with.
+ */
+static int take_tokens(const char *command, struct session *session,
+		       const struct oidc_tokens *tokens)
+{
+	struct session *next = session_new();
+	int ret;
+
+	if (!next)
+		return -ENOMEM;
+	*next = *session;
+	ret = try_tokens(command, next, tokens);
+	if (!ret)
+		*session = *next;
+	session_free(next);
+	return ret;
 }
 
 /*

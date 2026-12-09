@@ -234,6 +234,8 @@ signed config image.
        asked again while the login is pending, the tenant, operator and
        audience kept as the services read them, a command getting the
        next token with the refresh token before its own expires, a
+       next token a service refuses leaving the session and the call
+       the token it has, a
        refresh token the provider takes no longer sending the user to
        ``login``, an account logged in at the tree service, which
        makes its tenant, an account with several tenants refused

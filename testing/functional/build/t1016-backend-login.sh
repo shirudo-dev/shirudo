@@ -393,6 +393,19 @@ test_expect_success 'a command signs in again by itself before a token of the pr
 	! grep -q /idp/ log
 '
 
+test_expect_success 'a new token a service refuses leaves the session the one it has' '
+	provider_login short --tree "$URL" >/dev/null 2>&1 &&
+	cp session.json before.json &&
+	echo refused >idp-mode &&
+	: >log &&
+	"$S" backend tree list >/dev/null 2>err &&
+	rm idp-mode &&
+	grep -q "the service at $URL does not take the token" err &&
+	grep -q "grant_type=refresh_token&refresh_token=refresh-short&client_id=short" log &&
+	grep -q "\"authorization\": \"Bearer $(kept tree token)\", \"body\": \"\", \"method\": \"GET\", \"path\": \"/v1/trees\"" log &&
+	cmp session.json before.json
+'
+
 test_expect_success 'once the provider takes the refresh token no longer, login asks the user again' '
 	keep login refresh_token "\"gone\"" &&
 	keep tree expires 1 &&
