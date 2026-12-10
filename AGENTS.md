@@ -79,13 +79,12 @@ what is present on the machine, never by separate builds:
   connection, every operation is a one-shot CLI invocation run locally,
   by systemd when a network device changes (`upatch reconcile`, started
   from the rtnetlink socket systemd holds, whose reports shirudo drops
-  unread, and by udev for a new device), by the systemd timers that
-  pull packages (`bpm repo update`, `bpm upgrade`, `bpm tree sync`,
-  which first asks a tree service which tree it follows when the signed
-  config names one) and export status (OTLP), or by the unit that
-  enrolls the attestation key at boot (`attest enroll`). The operator
-  verifies that evidence offline (`shirudo attest verify`,
-  `shirudo attest predict`).
+  unread), by the systemd timers that pull packages (`bpm repo update`,
+  `bpm upgrade`, `bpm tree sync`, which first asks a tree service which
+  tree it follows when the signed config names one) and export status
+  (OTLP), or by the unit that enrolls the attestation key at boot
+  (`attest enroll`). The operator verifies that evidence offline
+  (`shirudo attest verify`, `shirudo attest predict`).
 
 Delivery is pull-based: the operator publishes to an OCI registry, the
 target fetches and verifies. shirudo has no push transport, no SSH

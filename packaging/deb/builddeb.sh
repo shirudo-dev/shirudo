@@ -118,7 +118,6 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl enable shirudo-keepalive.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-xdp-reconcile.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-xdp-reconcile.socket >/dev/null 2>&1 || true
-	udevadm control --reload >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-repo-update.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-tree-sync.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-enroll.service >/dev/null 2>&1 || true

@@ -39,8 +39,8 @@ Units
      - ``shirudo-keepalive.timer``
    * - ``shirudo-xdp-reconcile.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo upatch reconcile``
-     - ``shirudo-xdp-reconcile.socket``, ``shirudo-xdp-reconcile.timer``
-       and the udev rule below
+     - ``shirudo-xdp-reconcile.socket`` and
+       ``shirudo-xdp-reconcile.timer``
    * - ``shirudo-map-export.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo upatch map --all``
      - ``shirudo-map-export.timer``
@@ -283,15 +283,11 @@ shirudo-xdp-reconcile.service
    * - ``LimitMEMLOCK``
      - ``infinity``
 
-The rule ``90-shirudo-xdp-reconcile.rules`` in
-``/usr/lib/udev/rules.d`` starts it through ``SYSTEMD_WANTS`` when a
-network device other than ``lo`` appears. It is not ``RUN+=``, because a
-child of ``systemd-udevd`` inherits its seccomp filter and would get no
-task mark. A veth peer moving namespace gives the initial namespace no
-such event; the socket unit below reports it. The timer
-runs a pass 60 seconds after the previous one ends rather than more
-often because a device that keeps refusing costs a full retry on every
-pass. The unit and the rule are not in the initrd. See :doc:`/reference/cli/upatch-reconcile`.
+The socket unit below starts it when a network device changes. The
+timer runs a pass 60 seconds after the previous one ends rather than
+more often because a device that keeps refusing costs a full retry on
+every pass. The unit is not in the initrd. See
+:doc:`/reference/cli/upatch-reconcile`.
 
 shirudo-xdp-reconcile.socket
 ----------------------------
@@ -328,9 +324,9 @@ shirudo-xdp-reconcile.socket
 systemd holds the socket and starts ``shirudo-xdp-reconcile.service`` at
 the first report. No process of shirudo runs between reports. The
 service gets the socket as descriptor 3 whenever it starts, from the
-timer and the udev rule too. systemd does not start the socket unit
-while the service runs. To start both units by hand on a running target,
-start the socket first: the timer starts a pass at once.
+timer too. systemd does not start the socket unit while the service
+runs. To start both units by hand on a running target, start the socket
+first: the timer starts a pass at once.
 
 Before it runs its command, ``shirudo`` drops the reports queued on the
 socket without reading them. When there were any, it waits until none
@@ -502,9 +498,9 @@ Enablement
    * - Target ``.deb`` and ``.rpm``
      - On install: ``systemctl enable`` of ``shirudo.service``, the
        five timers and ``shirudo-xdp-reconcile.socket``, for the next
-       boot, and ``udevadm control --reload``. Nothing is started. On
-       removal: ``disable --now`` of the five timers and the socket
-       unit, and ``disable`` of ``shirudo.service``.
+       boot. Nothing is started. On removal: ``disable --now`` of the
+       five timers and the socket unit, and ``disable`` of
+       ``shirudo.service``.
    * - Target tarball (``install.sh``)
      - ``systemctl daemon-reload`` only.
    * - dracut module ``90shirudo``

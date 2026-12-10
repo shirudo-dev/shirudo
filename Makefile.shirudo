@@ -769,10 +769,6 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-bpm-tree-sync.timer \
 	    systemd/shirudo-enroll.service \
 	    $(DESTDIR)$(systemdunitdir)/
-	@printf '  INSTALL $(DESTDIR)$(udevrulesdir)/90-shirudo-xdp-reconcile.rules\n'
-	$(Q)install -d $(DESTDIR)$(udevrulesdir)
-	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
-	    $(DESTDIR)$(udevrulesdir)/
 
 install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS) \
 		  $(BPF_LIB_SCRIPTS)
