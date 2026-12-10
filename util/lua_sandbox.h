@@ -10,6 +10,8 @@
 
 #include <shirudo/misc.h>
 
+struct json_emit;
+
 /* Bytes a script reads through the methods of the slot type, never writes. */
 struct lua_slot {
 	__u32		len;
@@ -71,5 +73,24 @@ void lua_slot_method(lua_State *L, const char *name, lua_CFunction method);
 /* Raise a Lua error unless argument 1 is a slot, or arg fits an int. */
 struct lua_slot *lua_check_slot(lua_State *L);
 int lua_check_c_int(lua_State *L, int arg);
+
+#ifndef lua_absindex
+static inline int lua_absindex(lua_State *L, int idx)
+{
+	if (idx > 0 || idx <= LUA_REGISTRYINDEX)
+		return idx;
+	return lua_gettop(L) + idx + 1;
+}
+#endif
+
+/*
+ * Writes the value at idx as JSON, or as an OTLP AnyValue, with the keys
+ * of each table sorted by their bytes, and returns e->err: -EINVAL for a
+ * value or a key neither form holds, -E2BIG past 32 tables in one
+ * another or the room of e. Reading a table can raise the memory limit's
+ * error, so the caller is under a protected call.
+ */
+int lua_emit_json(lua_State *L, int idx, struct json_emit *e);
+int lua_emit_otel(lua_State *L, int idx, struct json_emit *e);
 
 #endif /* SHIRUDO_LUA_SANDBOX_H */

@@ -8,6 +8,7 @@
 
 #include <shirudo/string.h>
 
+#include "json.h"
 #include "lua_sandbox.h"
 #include "unit.h"
 
@@ -206,6 +207,92 @@ static void a_slot_reads_only_its_bytes(void)
 	lua_sandbox_close(&sb);
 }
 
+struct emit_call {
+	struct json_emit	*e;
+	bool			otel;
+};
+
+static int emit_top(lua_State *L)
+{
+	struct emit_call *call = lua_touserdata(L, 1);
+
+	lua_pushvalue(L, lua_upvalueindex(1));
+	if (call->otel)
+		lua_emit_otel(L, -1, call->e);
+	else
+		lua_emit_json(L, -1, call->e);
+	return 0;
+}
+
+/* What the chunk returns, written into out: 0 or the emitter's error. */
+static int emitted(const char *source, bool otel, char *out, size_t size)
+{
+	struct json_emit e = { .buf = out, .cap = size };
+	struct emit_call call = { .e = &e, .otel = otel };
+	struct lua_sandbox sb;
+	int ret;
+
+	out[0] = '\0';
+	ret = lua_sandbox_open(&sb, "unit");
+	if (ret)
+		return ret;
+	ret = run(&sb, source);
+	if (!ret) {
+		lua_pushcclosure(sb.L, emit_top, 1);
+		lua_pushlightuserdata(sb.L, &call);
+		ret = lua_pcall(sb.L, 1, 0, 0) ? -EIO : e.err;
+	}
+	lua_sandbox_close(&sb);
+	return ret;
+}
+
+static void a_value_is_written_as_json_with_its_keys_sorted(void)
+{
+	char out[256];
+
+	ASSERT_EQ(emitted("return { b = { 3, 'x', true }, a = 1.5, c = { z = 0, y = 'q' } }",
+			  false, out, sizeof(out)), 0);
+	EXPECT_STREQ(out, "{\"a\":1.5,\"b\":[3,\"x\",true],\"c\":{\"y\":\"q\",\"z\":0}}");
+}
+
+static void a_value_is_written_as_an_otlp_value_with_its_keys_sorted(void)
+{
+	char out[512];
+
+	ASSERT_EQ(emitted("return { b = { 3 }, a = 'x' }", true, out,
+			  sizeof(out)), 0);
+	EXPECT_STREQ(out, "{\"kvlistValue\":{\"values\":["
+		     "{\"key\":\"a\",\"value\":{\"stringValue\":\"x\"}},"
+		     "{\"key\":\"b\",\"value\":{\"arrayValue\":{\"values\":["
+		     "{\"intValue\":\"3\"}]}}}]}}");
+}
+
+static void a_value_neither_form_holds_is_refused(void)
+{
+	char out[256];
+
+	EXPECT_EQ(emitted("return { f = function() end }", false, out, sizeof(out)),
+		  -EINVAL);
+	EXPECT_EQ(emitted("return { f = function() end }", true, out, sizeof(out)),
+		  -EINVAL);
+	EXPECT_EQ(emitted("return { [{}] = 1 }", false, out, sizeof(out)),
+		  -EINVAL);
+	EXPECT_EQ(emitted("return 1 / 0", true, out, sizeof(out)), -EINVAL);
+}
+
+static void tables_nest_to_a_bound(void)
+{
+	static const char nested[] =
+		"local t = {} local top = t "
+		"for i = 1, %d do t.t = {} t = t.t end return top";
+	char source[160], out[4096];
+
+	ASSERT_TRUE(strsprintf(source, sizeof(source), nested, 32) > 0);
+	EXPECT_EQ(emitted(source, false, out, sizeof(out)), 0);
+	ASSERT_TRUE(strsprintf(source, sizeof(source), nested, 33) > 0);
+	EXPECT_EQ(emitted(source, false, out, sizeof(out)), -E2BIG);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_chunk_leaves_its_result),
 	UNIT_CASE(bytecode_is_refused),
@@ -219,6 +306,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_grant_does_not_overflow_the_budget),
 	UNIT_CASE(a_deadline_ends_a_script_within_its_budget),
 	UNIT_CASE(a_slot_reads_only_its_bytes),
+	UNIT_CASE(a_value_is_written_as_json_with_its_keys_sorted),
+	UNIT_CASE(a_value_is_written_as_an_otlp_value_with_its_keys_sorted),
+	UNIT_CASE(a_value_neither_form_holds_is_refused),
+	UNIT_CASE(tables_nest_to_a_bound),
 	{}
 };
 
