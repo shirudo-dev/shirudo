@@ -264,6 +264,34 @@ a persistent index concerns the measurement register and does not
 forbid it, but it adds TPM state that outlives a boot: a handle to
 allocate, to find taken, and to clear on decommission.
 
+No file state in the evidence
+-----------------------------
+
+A uprobe works in the inode its load found at the signed path, and a
+policy label is an xattr of an inode. Whether that path still names
+that inode changes with a rename, and no register event records it (R21
+and R23 of :doc:`/security/threat-model`). ``status`` reports it as
+``BinariesCovered``, and the keepalive carries that condition and the
+verdict in the body the TPM quotes.
+
+The evidence of ``shirudo attest`` does not carry it. ``attest verify``
+checks what the operator can compute or pin: the register from the
+certificate, the artifacts and the eventlog, and the PCR values the
+operator expects. The device and inode of a file, or the build ID read
+from it when the evidence is collected, are values the target reads in
+its own mount namespace and writes about itself. The operator has
+nothing to compute them from, so a line of the verifier that passed on
+them would claim a check that did not happen. The keepalive is no
+different in that: its quote says which node sent the body and when by
+the TPM's clock, and nothing about whether the body is true. The
+backend lists the conditions under the check it calls ``reported``.
+
+The cost is that an operator who reads evidence alone does not learn of
+a replaced file. The next boot probes and labels the file it finds at
+the path, and the evidence changes only when that boot leaves a upatch
+out of the measured set, for a uprobe target that is gone or another
+build.
+
 Related
 -------
 
