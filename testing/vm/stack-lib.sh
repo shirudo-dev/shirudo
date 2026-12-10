@@ -7,6 +7,8 @@
 REGISTRY_IMAGE=docker.io/library/registry@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
 COLLECTOR_IMAGE=docker.io/otel/opentelemetry-collector-contrib@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b
 CLICKHOUSE_IMAGE=docker.io/clickhouse/clickhouse-server@sha256:d426d2f612e1e189c90f9a3f8dcd85a03c6851273833817a296bb327e63aa7a7
+# Dex 2.46.1, the first whose local signer signs ES256.
+DEX_IMAGE=ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
 
 stack_prepare()
 {
@@ -186,13 +188,16 @@ stack_backend()
 
 # Load the schema of the backend in directory $1, with the retention its
 # settings name, into the ClickHouse of container $2, by default the
-# backend's.
+# backend's. Ingest checks tenant tokens loosely: the test targets send
+# none, or one no tenant has.
 stack_backend_schema()
 {
 	into=${2:-$STACK_NAME-backend-clickhouse}
 	for file in "$1"/sql/*.sql; do
 		stack_clickhouse_client "$into" <"$file" || return 1
 	done
+	echo "INSERT INTO shirudo.settings SELECT * REPLACE ('loose' AS tenant_check, now64(3) AS updated) FROM shirudo.settings FINAL" |
+		stack_clickhouse_client "$into" || return 1
 	"$1/sql/apply-retention.sh" docker exec -i "$into" \
 		clickhouse-client >/dev/null
 }

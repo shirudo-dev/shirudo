@@ -20,17 +20,34 @@
 /* Operator-side. */
 int cmd_genkey(int argc, const char **argv);
 int cmd_build(int argc, const char **argv);
+int cmd_backend(int argc, const char **argv);
 
 /*
- * The operator package's helper: whether it is there, and the one exec
- * site, which returns only on failure.
+ * A helper of the operator package: the name PATH is searched for, the
+ * variable that names another one, and where a package installs it.
  */
-bool build_available(void);
-int build_exec(const char *label, const char **argv);
+struct helper {
+	const char	*name;
+	const char	*env;
+	const char	*installed;
+};
+
 /*
- * Run shirudo-build with words, up to their NULL, and then the argc
+ * Whether the helper is there, and the one exec site, which returns
+ * only on failure.
+ */
+bool helper_available(const struct helper *h);
+int helper_exec(const struct helper *h, const char *label, const char **argv);
+/*
+ * Run the helper with words, up to their NULL, and then the argc
  * arguments at argv: the operator half of a command shirudo dispatches.
  */
+int helper_forward(const struct helper *h, const char *label,
+		   const char *const words[], int argc, const char **argv);
+
+/* The same of shirudo-build. */
+bool build_available(void);
+int build_exec(const char *label, const char **argv);
 int build_forward(const char *label, const char *const words[], int argc,
 		  const char **argv);
 

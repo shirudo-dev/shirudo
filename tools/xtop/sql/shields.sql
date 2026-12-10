@@ -1,17 +1,21 @@
 -- SPDX-License-Identifier: BSD-2-Clause
 -- Copyright (c) 2026 Authors of shirudo
 --
--- One row per upatch of every tree for the shields view of tools/xtop:
+-- One row per upatch of every tree of every tenant for the shields view
+-- of tools/xtop, two tenants' trees of one tree_id apart:
 -- its newest operation, the advisories the newest add of it fixes with
 -- their severity and package, the images that carry them, and how the
 -- nodes following the tree came out of the newest operation, from their
 -- history in node_ops. A node whose record has not reached that
--- operation is pending. Times are epoch milliseconds.
+-- operation is pending. An advisory takes its severity and package from
+-- kernel_vulns, which every tenant shares, else from the tenant's own
+-- sbom_vulns. Times are epoch milliseconds.
 
 WITH
 shields AS
 (
     SELECT
+        tenant,
         tree_id,
         id,
         max(o.seq) AS newest_seq,
@@ -22,43 +26,39 @@ shields AS
         argMax(o.repository, o.seq) AS newest_repository,
         argMax(o.selector, o.seq) AS newest_selector
     FROM shirudo.tree_ops AS o FINAL
-    GROUP BY tree_id, id
+    GROUP BY tenant, tree_id, id
 ),
 published AS
 (
-    SELECT s.tree_id AS tree_id, s.id AS id, min(p.published_at) AS published_at
+    SELECT s.tenant AS tenant, s.tree_id AS tree_id, s.id AS id, min(p.published_at) AS published_at
     FROM shields AS s
-    INNER JOIN shirudo.tree_pubs AS p FINAL ON p.tree_id = s.tree_id
+    INNER JOIN shirudo.tree_pubs AS p FINAL ON p.tenant = s.tenant AND p.tree_id = s.tree_id
     WHERE p.head_seq >= s.newest_seq
-    GROUP BY tree_id, id
+    GROUP BY tenant, tree_id, id
 ),
 fixes AS
 (
-    SELECT DISTINCT s.tree_id AS tree_id, s.id AS id, f.advisory AS advisory
+    SELECT DISTINCT s.tenant AS tenant, s.tree_id AS tree_id, s.id AS id, f.advisory AS advisory
     FROM shields AS s
     INNER JOIN shirudo.upatch_fixes AS f FINAL
-        ON f.tree_id = s.tree_id AND f.id = s.id AND f.seq = s.add_seq
+        ON f.tenant = s.tenant AND f.tree_id = s.tree_id AND f.id = s.id AND f.seq = s.add_seq
 ),
-known AS
+kernel AS
 (
-    -- An advisory both tables know is the kernel's.
-    SELECT vuln_id, argMin(severity, rank) AS severity, argMin(package, rank) AS package,
-           argMin(source, rank) AS source
-    FROM
-    (
-        SELECT vuln_id, any(severity) AS severity, 'linux' AS package, 'kernel' AS source, 0 AS rank
-        FROM shirudo.kernel_vulns FINAL
-        GROUP BY vuln_id
-        UNION ALL
-        SELECT vuln_id, any(severity) AS severity, any(package) AS package, 'sbom' AS source, 1 AS rank
-        FROM shirudo.sbom_vulns
-        GROUP BY vuln_id
-    )
+    SELECT vuln_id, any(severity) AS severity
+    FROM shirudo.kernel_vulns FINAL
     GROUP BY vuln_id
+),
+sbom AS
+(
+    SELECT tenant, vuln_id, any(severity) AS severity, any(package) AS package
+    FROM shirudo.sbom_vulns
+    GROUP BY tenant, vuln_id
 ),
 exposure AS
 (
     SELECT
+        tenant,
         upatch_id,
         vuln_id,
         uniqIf(ak_name, exposure = 'shielded') AS shielded,
@@ -66,29 +66,37 @@ exposure AS
         arraySort(groupUniqArrayIf(concat(image_id, ' ', image_version), image_id != '')) AS images
     FROM shirudo.node_vulns
     WHERE vuln_id != ''
-    GROUP BY upatch_id, vuln_id
+    GROUP BY tenant, upatch_id, vuln_id
 ),
 advisories AS
 (
     SELECT
+        fx.tenant AS tenant,
         fx.tree_id AS tree_id,
         fx.id AS id,
-        arraySort(groupArray(tuple(fx.advisory, ifNull(k.severity, ''), ifNull(k.package, ''),
-                                   ifNull(k.source, ''), e.shielded, e.exposed))) AS advisories,
+        -- An advisory both tables know is the kernel's.
+        arraySort(groupArray(tuple(
+            fx.advisory,
+            ifNull(if(k.vuln_id != '', k.severity, sb.severity), ''),
+            ifNull(if(k.vuln_id != '', 'linux', sb.package), ''),
+            ifNull(if(k.vuln_id != '', 'kernel', if(sb.vuln_id != '', 'sbom', '')), ''),
+            e.shielded, e.exposed))) AS advisories,
         arraySort(arrayDistinct(arrayFlatten(groupArray(e.images)))) AS images
     FROM fixes AS fx
-    LEFT JOIN known AS k ON k.vuln_id = fx.advisory
-    LEFT JOIN exposure AS e ON e.upatch_id = fx.id AND e.vuln_id = fx.advisory
-    GROUP BY tree_id, id
+    LEFT JOIN kernel AS k ON k.vuln_id = fx.advisory
+    LEFT JOIN sbom AS sb ON sb.tenant = fx.tenant AND sb.vuln_id = fx.advisory
+    LEFT JOIN exposure AS e ON e.tenant = fx.tenant AND e.upatch_id = fx.id AND e.vuln_id = fx.advisory
+    GROUP BY tenant, tree_id, id
 ),
 history AS
 (
-    SELECT ak_name, tree_id, seq, code
+    SELECT tenant, ak_name, tree_id, seq, code
     FROM shirudo.node_ops FINAL
 ),
 rollout AS
 (
     SELECT
+        s.tenant AS tenant,
         s.tree_id AS tree_id,
         s.id AS id,
         uniq(l.ak_name) AS nodes,
@@ -97,12 +105,15 @@ rollout AS
         uniqIf(l.ak_name, h.code = 3) AS no_target,
         uniqIf(l.ak_name, ifNull(l.last_seq, 0) < s.newest_seq) AS pending
     FROM shields AS s
-    INNER JOIN (SELECT ak_name, assumeNotNull(tree_id) AS tree_id, last_seq
-                FROM shirudo.latest WHERE tree_id IS NOT NULL) AS l ON l.tree_id = s.tree_id
-    LEFT JOIN history AS h ON h.ak_name = l.ak_name AND h.tree_id = s.tree_id AND h.seq = s.newest_seq
-    GROUP BY tree_id, id
+    INNER JOIN (SELECT tenant, ak_name, assumeNotNull(tree_id) AS tree_id, last_seq
+                FROM shirudo.latest WHERE tree_id IS NOT NULL) AS l
+        ON l.tenant = s.tenant AND l.tree_id = s.tree_id
+    LEFT JOIN history AS h
+        ON h.tenant = s.tenant AND h.ak_name = l.ak_name AND h.tree_id = s.tree_id AND h.seq = s.newest_seq
+    GROUP BY tenant, tree_id, id
 )
 SELECT
+    s.tenant AS tenant,
     s.tree_id AS tree_id,
     s.id AS id,
     s.newest_seq AS seq,
@@ -121,7 +132,7 @@ SELECT
     r.no_target AS no_target,
     r.pending AS pending
 FROM shields AS s
-LEFT JOIN published AS p ON p.tree_id = s.tree_id AND p.id = s.id
-LEFT JOIN advisories AS a ON a.tree_id = s.tree_id AND a.id = s.id
-LEFT JOIN rollout AS r ON r.tree_id = s.tree_id AND r.id = s.id
-ORDER BY tree_id, id
+LEFT JOIN published AS p ON p.tenant = s.tenant AND p.tree_id = s.tree_id AND p.id = s.id
+LEFT JOIN advisories AS a ON a.tenant = s.tenant AND a.tree_id = s.tree_id AND a.id = s.id
+LEFT JOIN rollout AS r ON r.tenant = s.tenant AND r.tree_id = s.tree_id AND r.id = s.id
+ORDER BY tenant, tree_id, id

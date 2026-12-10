@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# jobs/tenants-put -- load the digests of the tenant tokens the
+# enrollment service's policy names into shirudo.tenant_tokens, where
+# the tree service and ingest find a token's tenant.
+#
+#   jobs/tenants-put [--check] <policy.json>|-
+#
+# The table's policy rows follow the file's tenants: a digest the file
+# names is put under its tenant, and one loaded before that the file no
+# longer names is put again removed. A token made for an operator has
+# a row whose source is operator, which the job neither removes nor
+# writes: the file may name its digest under the same tenant, and not
+# one an operator retired. A digest is one tenant's for good: one
+# loaded under another tenant, removed or not, refuses the file.
+# --check reads and checks the file against the digests loaded, and
+# loads nothing.
+#
+#   CLICKHOUSE_CLIENT  the client command and its options, split at
+#                      spaces. Default: clickhouse-client, which reads
+#                      CLICKHOUSE_HOST, CLICKHOUSE_USER and
+#                      CLICKHOUSE_PASSWORD itself.
+#
+# Exit status: 0 when the table follows the file, or the file is checked
+# with --check; 1 when the file is refused or the load fails; 2 for
+# wrong usage.
+
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+prog=tenants-put
+# shellcheck source=tools/backend/jobs/job.sh
+. "$here/job.sh"
+check=0
+
+usage()
+{
+	printf '%s\n' 'usage: tenants-put [--check] <policy.json>|-' >&2
+	exit 2
+}
+
+[ "${1:-}" = --check ] && { check=1; shift; }
+[ $# -eq 1 ] || usage
+case "$1" in
+-) ;;
+-*) usage ;;
+esac
+
+make_work
+if [ "$1" = - ]; then
+	cat >"$work/policy.json"
+else
+	cp "$1" "$work/policy.json" 2>/dev/null || die "cannot read $1, nothing loaded"
+fi
+
+# Every put gets a time of its own, after every put before it, so that
+# the newest row of a digest is the one ReplacingMergeTree keeps.
+client --query 'SELECT token_sha256, tenant, removed, source FROM shirudo.tenant_tokens FINAL
+	FORMAT JSONEachRow' </dev/null >"$work/loaded.jsonl" ||
+	die 'cannot read shirudo.tenant_tokens, nothing loaded'
+put_at=$(client --query 'SELECT toUnixTimestamp64Milli(greatest(now64(3),
+	(SELECT max(put_at) FROM shirudo.tenant_tokens) + toIntervalMillisecond(1)))' \
+	</dev/null) || die 'cannot read shirudo.tenant_tokens, nothing loaded'
+python3 "$here/tenants-rows.py" "$work/policy.json" "$work/loaded.jsonl" \
+	"$work/rows.jsonl" "$put_at" >"$work/summary" || exit 1
+[ "$check" -eq 0 ] || { cat "$work/summary"; exit 0; }
+
+# One insert, one block: the digests land together or not at all.
+if [ -s "$work/rows.jsonl" ]; then
+	client --query 'INSERT INTO shirudo.tenant_tokens FORMAT JSONEachRow' \
+		<"$work/rows.jsonl" || die 'cannot insert into shirudo.tenant_tokens, nothing loaded'
+fi
+cat "$work/summary"
+printf 'tenants-put: loaded digests: %d\n' "$(wc -l <"$work/rows.jsonl")"

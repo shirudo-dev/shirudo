@@ -62,8 +62,10 @@ What a put does
 
 A shield is named by its reference and its ``id``. A put of the same pair
 replaces its row, and every other row stays, so each version you push is
-kept: xtop shows the newest put of each ``id``, and how many versions it
-has. The file is loaded in one insert, whole or not at all.
+kept: xtop shows the newest put of each ``id`` of a tenant, and how many
+versions it has. The file is loaded in one insert, whole or not at all. The job
+names no tenant, so its rows have the empty one, apart from the shields
+any tenant holds.
 
 The job refuses a file, and loads nothing, when it is not the form
 above, or when a value is one ``bpm build`` or ``bpm push`` would not

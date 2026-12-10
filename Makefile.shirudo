@@ -272,6 +272,10 @@ UTIL_SRCS := \
     util/bpm_tree_state.c \
     util/bpm_oci.c \
     util/curl.c \
+    util/http.c \
+    util/enroll.c \
+    util/tenant.c \
+    util/tree_service.c \
     util/bpm_cleanup.c \
     util/bpm_install.c \
     util/bpm_package.c \
@@ -330,6 +334,7 @@ BUILTIN_SRCS := \
     builtin-bpm.c \
     builtin-attest.c \
     builtin-build.c \
+    builtin-backend.c \
     builtin-version.c
 
 # BPF-side libbpf headers, used straight from vendor/libbpf (the BPF
@@ -365,8 +370,24 @@ BUILD_SRCS := \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
     tools/shirudo-build/bpm-show.c \
+    tools/shirudo-build/tree-merge.c \
     tools/shirudo-build/vouch.c \
     tools/shirudo-build/image.c
+
+# shirudo-backend is operator-only: the client of the example backend's
+# services, which `shirudo backend` executes. Never linked into shirudo.
+BACKEND_SRCS := \
+    tools/shirudo-backend/shirudo-backend.c \
+    tools/shirudo-backend/call.c \
+    tools/shirudo-backend/issuer.c \
+    tools/shirudo-backend/login.c \
+    tools/shirudo-backend/oidc.c \
+    tools/shirudo-backend/oidc_reply.c \
+    tools/shirudo-backend/sbom.c \
+    tools/shirudo-backend/session.c \
+    tools/shirudo-backend/tenant.c \
+    tools/shirudo-backend/tree.c \
+    tools/shirudo-backend/upatch.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
 # with the TPM parsers of util/ and is never linked into shirudo.
@@ -380,6 +401,7 @@ UTIL_OBJS    := $(foreach s,$(UTIL_SRCS),$(call obj,$(s:.c=.o)))
 BUILTIN_OBJS := $(foreach s,$(BUILTIN_SRCS),$(call obj,$(s:.c=.o)))
 BPF_OBJS     := $(BPF_SRCS:.c=.bpf.o)
 BUILD_OBJS   := $(foreach s,$(BUILD_SRCS),$(call obj,$(s:.c=.o)))
+BACKEND_OBJS := $(foreach s,$(BACKEND_SRCS),$(call obj,$(s:.c=.o)))
 QUOTE_CHECK_OBJS := $(foreach s,$(QUOTE_CHECK_SRCS),$(call obj,$(s:.c=.o)))
 
 MAIN_OBJ     := $(call obj,shirudo.o)
@@ -391,7 +413,7 @@ SIGN_OBJ     := $(call obj,util/sign.o)
 # whose size grew in a header but whose .c was not re-touched, producing
 # an ABI mismatch and memory corruption at runtime.
 DEP_OBJS := $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) \
-            $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS)
+            $(BUILD_OBJS) $(BACKEND_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS)
 DEPS     := $(DEP_OBJS:.o=.d)
 
 # ----- top-level goals --------------------------------------------
@@ -405,6 +427,8 @@ all: shirudo
 # shirudo-build is built only when explicitly requested or on the
 # operator install target.
 shirudo-build: tools/shirudo-build/shirudo-build
+
+shirudo-backend: tools/shirudo-backend/shirudo-backend
 
 quote-check: tools/quote-check/shirudo-quote-check
 
@@ -593,6 +617,23 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
 	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \
 	    $(STATIC_LIBS) $(DYNAMIC_LIBS)
 
+# shirudo-backend links the HTTP client and the TLS policy of util/ and
+# what its options, help and messages need. Not linked into the core
+# shirudo binary.
+tools/shirudo-backend/shirudo-backend: $(BACKEND_OBJS) util/http.o \
+                                       util/curl.o util/tls_openssl.o \
+                                       util/crypto_openssl.o util/config.o \
+                                       util/json.o util/io.o util/seal.o \
+                                       util/log.o util/malloc.o \
+                                       util/string.o util/format.o \
+                                       util/harden.o util/options.o \
+                                       util/help.o util/similar.o \
+                                       util/hex.o util/image_config.o \
+                                       util/timefmt.o
+	@printf '  LD      $@\n'
+	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \
+	    $(STATIC_LIBS) $(DYNAMIC_LIBS)
+
 # A backend runs the checker where it does not choose the libraries, as
 # a function inside a database container for one, so it is a static PIE
 # whatever the profile. The sanitizer runtimes do not link statically.
@@ -677,6 +718,11 @@ systemd/shirudo-bpm-tree-sync.service: systemd/shirudo-bpm-tree-sync.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
+# Self-enrollment is target-only and exits cleanly when enroll.url is unset.
+systemd/shirudo-enroll.service: systemd/shirudo-enroll.service.in
+	@printf '  GEN     $@\n'
+	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
+
 install: shirudo install-common
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
@@ -702,7 +748,8 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 		systemd/shirudo-bpm-repo-update.service \
 		systemd/shirudo-bpm-repo-update.timer \
 		systemd/shirudo-bpm-tree-sync.service \
-		systemd/shirudo-bpm-tree-sync.timer
+		systemd/shirudo-bpm-tree-sync.timer \
+		systemd/shirudo-enroll.service
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo (static PIE)\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
 	$(Q)install -m 0755 shirudo-target $(DESTDIR)$(bindir)/shirudo
@@ -730,17 +777,21 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-bpm-repo-update.timer \
 	    systemd/shirudo-bpm-tree-sync.service \
 	    systemd/shirudo-bpm-tree-sync.timer \
+	    systemd/shirudo-enroll.service \
 	    $(DESTDIR)$(systemdunitdir)/
 	@printf '  INSTALL $(DESTDIR)$(udevrulesdir)/90-shirudo-xdp-reconcile.rules\n'
 	$(Q)install -d $(DESTDIR)$(udevrulesdir)
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build shirudo-backend quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
 	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-build
+	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-backend\n'
+	$(Q)install -m 0755 tools/shirudo-backend/shirudo-backend \
+	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-backend
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-quote-check\n'
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
@@ -1018,7 +1069,7 @@ testing/helper/test-signed-load: testing/helper/test-signed-load.c
 testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o \
                         util/upatch_maps_otel.o util/curl.o util/crypto_openssl.o \
                         util/tls_openssl.o util/serializer.o util/seal.o \
-                        util/config.o util/image_config.o \
+                        util/config.o util/image_config.o util/tenant.o \
                         util/upatch_decode.o util/upatch_pins.o \
                         util/upatch_resolve.o \
                         util/upatch.o util/json.o util/string.o util/log.o \
@@ -1174,6 +1225,10 @@ build/unit/quote_check: tools/quote-check/row.o
 build/unit/jar: UNIT_OBJS := tools/shirudo-build/jar.o
 build/unit/jar: tools/shirudo-build/jar.o
 
+# And for the keys of a merged tree.
+build/unit/tree_merge: UNIT_OBJS := tools/shirudo-build/tree-merge.o
+build/unit/tree_merge: tools/shirudo-build/tree-merge.o
+
 build/unit/image_cache: CFLAGS += -pthread
 
 UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
@@ -1219,6 +1274,7 @@ unit-tests: $(UNIT_TESTS)
 # glibc's <math.h> tests, so -Wundef is the compiler's to check.
 SPARSE_TYPES_H ?= /usr/include/linux/types.h
 SPARSE_SRCS    := shirudo.c $(BUILTIN_SRCS) $(UTIL_SRCS) $(BUILD_SRCS) \
+                  $(BACKEND_SRCS) \
                   $(QUOTE_CHECK_SRCS)
 
 .PHONY: sparse
@@ -1277,6 +1333,10 @@ $(FUZZ_OUT)/fuzz-bpm-index: testing/fuzz/fuzz-bpm-index.c \
 $(FUZZ_OUT)/fuzz-tree: testing/fuzz/fuzz-tree.c $(FUZZ_BASE) \
                         util/bpm_tree.c util/chain_history.c \
                         util/upatch.c $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-tree-merge: testing/fuzz/fuzz-tree-merge.c $(FUZZ_BASE) \
+                              tools/shirudo-build/tree-merge.c \
+                              util/bpm_tree.c util/chain_history.c \
+                              util/upatch.c $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-upatch: testing/fuzz/fuzz-upatch.c $(FUZZ_BASE) \
                           util/upatch.c
 $(FUZZ_OUT)/fuzz-prog-metadata: testing/fuzz/fuzz-prog-metadata.c \
@@ -1304,6 +1364,20 @@ $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
+$(FUZZ_OUT)/fuzz-oidc: testing/fuzz/fuzz-oidc.c $(FUZZ_BASE) \
+                        tools/shirudo-backend/oidc_reply.c
+$(FUZZ_OUT)/fuzz-enroll: testing/fuzz/fuzz-enroll.c $(FUZZ_BASE) \
+                          util/enroll.c \
+                          util/attest.c util/chain.c util/chain_history.c \
+                          util/nv_writer.c util/tpm.c \
+                          util/tpm_wire.c util/eventlog.c util/timefmt.c \
+                          util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
+                          util/config_attest.c util/config_update.c \
+                          util/config_measure.c util/initrd.c util/identity.c \
+                          util/keyring.c util/version_id.c util/upatch.c \
+                          $(LIBBPF_A)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
 $(FUZZ_OUT)/fuzz-eventlog: testing/fuzz/fuzz-eventlog.c $(FUZZ_BASE) \
                             util/eventlog.c util/timefmt.c util/upatch.c \
                             $(FUZZ_SEAL) util/io.c util/crypto_openssl.c \
@@ -1332,7 +1406,7 @@ $(FUZZ_OUT)/fuzz-decoder: FUZZ_CFLAGS += $(LUAJIT_CFLAGS) -DHAVE_LUAJIT \
 $(FUZZ_OUT)/fuzz-decoder: FUZZ_LIBS += $(LUAJIT_LIBS)
 $(FUZZ_OUT)/fuzz-otel: testing/fuzz/fuzz-otel.c $(FUZZ_BASE) \
                         util/upatch_maps_otel.c util/curl.c \
-                        util/crypto_openssl.c \
+                        util/crypto_openssl.c util/tenant.c \
                         util/tls_openssl.c util/io.c util/version_id.c \
                         $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-beefile: testing/fuzz/fuzz-beefile.c $(FUZZ_BASE) \
@@ -1345,6 +1419,8 @@ $(FUZZ_OUT)/fuzz-oci-http: testing/fuzz/fuzz-oci-http.c $(FUZZ_BASE) \
                             $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-oci-ref: testing/fuzz/fuzz-oci-ref.c $(FUZZ_BASE) \
                            $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-tree-service: testing/fuzz/fuzz-tree-service.c \
+                                $(FUZZ_BASE) util/tree_service.c $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-registry-auth: testing/fuzz/fuzz-registry-auth.c \
                                  $(FUZZ_BASE) $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-config: testing/fuzz/fuzz-config.c $(FUZZ_BASE) \
@@ -1387,6 +1463,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/tpm_wire.c util/upatch.c \
                               util/upatch_decode.c util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
+                              util/tenant.c \
                               util/upatch_resolve.c util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \
                               util/xdp.c $(FUZZ_SEAL) $(LIBBPF_A)
@@ -1417,11 +1494,14 @@ $(FUZZ_OUT)/fuzz-attest-report: testing/fuzz/fuzz-attest-report.c \
                                util/chain.c util/chain_history.c \
                                util/config_attest.c util/config_measure.c \
                                util/config_update.c util/crypto_openssl.c \
-                               util/eventlog.c util/help.c util/identity.c \
+                               util/curl.c \
+                               util/enroll.c util/eventlog.c util/help.c \
+                               util/http.c util/identity.c \
                                util/initrd.c util/io.c util/keyring.c \
                                util/keys.c util/measured.c util/nv_writer.c \
                                util/options.c util/paths.c util/similar.c \
-                               util/timefmt.c util/tpm.c util/tpm_wire.c \
+                               util/tenant.c util/timefmt.c \
+                               util/tls_openssl.c util/tpm.c util/tpm_wire.c \
                                util/upatch.c util/version_id.c $(FUZZ_SEAL) \
                                $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest-report: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
@@ -1447,7 +1527,8 @@ $(FUZZ_OUT)/fuzz-jar: FUZZ_INCLUDED := tools/shirudo-build/jar.c
 # built with: a binary built against an older header or by another
 # compiler looks current otherwise.
 FUZZ_HEADERS := testing/fuzz/fuzz.h $(wildcard include/shirudo/*.h util/*.h \
-                tools/shirudo-build/*.h tools/quote-check/*.h)
+                tools/shirudo-build/*.h tools/shirudo-backend/*.h \
+                tools/quote-check/*.h)
 FUZZ_STAMP := $(FUZZ_OUT)/.fuzz-flags
 FUZZ_SIGNATURE := $(FUZZ_CC) $(FUZZ_CFLAGS) $(LDFLAGS) $(FUZZ_LIBS) \
                   $(AFL_LLVM_CMPLOG)
@@ -1473,6 +1554,7 @@ fuzz-targets: $(FUZZ_TARGETS)
 clean:
 	$(Q)rm -f shirudo shirudo-target shirudo-runtime tools/shirudo-build/shirudo-build $(TEST_HELPERS)
 	$(Q)rm -f tools/quote-check/shirudo-quote-check
+	$(Q)rm -f tools/shirudo-backend/shirudo-backend $(BACKEND_OBJS)
 	$(Q)rm -f $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) \
 	          $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS) $(VERSION_OBJ) \
 	          util/version_id.c
@@ -1484,7 +1566,8 @@ clean:
 	          systemd/shirudo-map-export.service \
 	          systemd/shirudo-keepalive.service \
 	          systemd/shirudo-bpm-repo-update.service \
-	          systemd/shirudo-bpm-tree-sync.service
+	          systemd/shirudo-bpm-tree-sync.service \
+	          systemd/shirudo-enroll.service
 
 distclean:
 	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean

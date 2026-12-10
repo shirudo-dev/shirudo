@@ -196,7 +196,7 @@ require-vm-kernel:
 LOCAL_STACK ?= 1
 
 vm: require-vm-kernel test-vm-bundle
-	$(Q)VM_MODE=interactive VM_NAME="$(VM_NAME)" VM_TENANT="$(VM_TENANT)" \
+	$(Q)VM_MODE=interactive VM_NAME="$(VM_NAME)" \
 		TEST_VM_KERNEL="$(abspath $(VM_KERNEL_IMAGE))" \
 		TEST_VM_KERNEL_ARTIFACT_DIR="$(abspath $(VM_KERNEL_ARTIFACT_DIR))" \
 		TEST_VM_WORK_DIR="$(TEST_VM_WORK_DIR)" \
@@ -206,7 +206,6 @@ vm: require-vm-kernel test-vm-bundle
 		TEST_VM_DISK_SIZE="$(TEST_VM_DISK_SIZE)" \
 		TEST_VM_SSH_PORT="$(TEST_VM_SSH_PORT)" \
 		TEST_VM_MAP_EXPORT_ENDPOINT="$(TEST_VM_MAP_EXPORT_ENDPOINT)" \
-		TEST_VM_MAP_EXPORT_TENANT_ID="$(TEST_VM_MAP_EXPORT_TENANT_ID)" \
 		TEST_VM_MAP_EXPORT_INSECURE="$(TEST_VM_MAP_EXPORT_INSECURE)" \
 		TEST_VM_MAP_EXPORT_CA="$(TEST_VM_MAP_EXPORT_CA)" \
 		TEST_VM_OCI_CA="$(TEST_VM_OCI_CA)" \
@@ -217,6 +216,7 @@ vm: require-vm-kernel test-vm-bundle
 		TEST_VM_BPM_OCI_INDEX_CERT="$(TEST_VM_BPM_OCI_INDEX_CERT)" \
 		TEST_VM_MODE="$(TEST_VM_MODE)" TEST_VM_INITRD="$(TEST_VM_INITRD)" \
 		TEST_VM_HOST_BUNDLE="$(abspath $(TEST_VM_BUNDLE_DIR))" \
+		TEST_VM_HOST_PRIVATE_DIR="$(abspath $(TEST_VM_HOST_PRIVATE_DIR))" \
 		$(if $(filter 0,$(LOCAL_STACK)),,$(ROOT)/testing/vm/stack.sh vm) $(ROOT)/testing/vm/run.sh
 vm-console:
 	$(Q)VM_NAME="$(VM_NAME)" \
@@ -246,14 +246,13 @@ shields:
 
 define run-target-vm
 VM_MODE=$(or $(4),$(if $(filter $(1),$(VM_SERVE_SUITES)),serve,test)) \
-		TEST_VM_SUITE="$(1)" VM_VERBOSE="$(TEST_VM_VERBOSE)" VM_NAME="$(2)" VM_TENANT="$(VM_TENANT)" \
+		TEST_VM_SUITE="$(1)" VM_VERBOSE="$(TEST_VM_VERBOSE)" VM_NAME="$(2)" \
 		TEST_VM_INITRD="$(3)" \
 		TEST_VM_KERNEL="$(abspath $(VM_KERNEL_IMAGE))" \
 		TEST_VM_KERNEL_ARTIFACT_DIR="$(abspath $(VM_KERNEL_ARTIFACT_DIR))" \
 		TEST_VM_WORK_DIR="$(TEST_VM_WORK_DIR)" \
 		TEST_VM_RUNTIME_CACHE_DIR="$(TEST_VM_RUNTIME_CACHE_DIR)" \
 		TEST_VM_MAP_EXPORT_ENDPOINT="$(TEST_VM_MAP_EXPORT_ENDPOINT)" \
-		TEST_VM_MAP_EXPORT_TENANT_ID="$(TEST_VM_MAP_EXPORT_TENANT_ID)" \
 		TEST_VM_MAP_EXPORT_INSECURE="$(TEST_VM_MAP_EXPORT_INSECURE)" \
 		TEST_VM_MAP_EXPORT_CA="$(TEST_VM_MAP_EXPORT_CA)" \
 		TEST_VM_OCI_CA="$(TEST_VM_OCI_CA)" \
@@ -393,6 +392,7 @@ BUILD_LOCK := $(ROOT)/build/.testing-build.lock
 
 build-operator: build-host
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) shirudo-build
+	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) shirudo-backend
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) quote-check
 	+$(Q)flock $(BUILD_LOCK) $(MAKE) -C $(ROOT) -f Makefile.shirudo test-helpers
 
@@ -468,7 +468,10 @@ help:
 	  '  VM_KERNEL=bpf-next (default) selects the pinned CI kernel artifact,' \
 	  '  fetched when artifacts/bpf-next-kernel-debs has none' \
 	  '  make -C testing bundle or test-helpers' \
-	  '  make -C testing stack-up, oci, telemetry, xtop or stack-down' \
+	  '  make -C testing stack-up, oci, telemetry, services, xtop or stack-down' \
+	  '  STACK_DEX=1 has services and stack-up run Dex and take its tokens' \
+	  '  GITHUB_DEX=1 is STACK_DEX=1 with GitHub accounts, of the OAuth App' \
+	  '  GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET name' \
 	  '  make -C testing clean'
 
 clean:
@@ -481,11 +484,14 @@ clean:
 			"$(abspath $(TEST_VM_HOST_PRIVATE_DIR))/operator-keys" \
 			$(ROOT)/build/test-vm/end2end
 
-.PHONY: oci telemetry stack-up stack-down xtop shields
-stack-up: oci telemetry
+.PHONY: oci telemetry services stack-up stack-down xtop shields
+stack-up: oci telemetry services
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh env
 
-oci telemetry:
+# The services read the ClickHouse that make telemetry starts.
+services: telemetry
+
+oci telemetry services:
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh $@
 stack-down:
 	$(Q)TEST_VM_HOST_PRIVATE_DIR="$(TEST_VM_HOST_PRIVATE_DIR)" $(ROOT)/testing/vm/stack.sh down

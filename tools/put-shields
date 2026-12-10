@@ -8,8 +8,8 @@
 # `shirudo bpm tree append` takes a package by.
 #
 #   tools/put-shields --version <version> [--keys-dir <dir>] [--new-index]
-#                     [--catalog <file>] oci://<registry>/<namespace>
-#                     [<beefile>|<dir>...]
+#                     [--catalog <file>] [--service <service>]
+#                     oci://<registry>/<namespace> [<beefile>|<dir>...]
 #
 # A shield is a package whose Beefile has an [upatches.tree] entry. The
 # Beefiles are the ones given and, for each directory given, every
@@ -31,13 +31,33 @@
 # them as available. When a build or a push fails it holds the shields
 # pushed before, which the index does not take a second time.
 #
-#   SHIRUDO           the shirudo binary. Default: shirudo.
-#   SHIRUDO_BUILD     its helper, as shirudo reads it.
-#   SHIRUDO_KEYS_DIR  the keys directory when --keys-dir is not given.
-#   BPM_OCI_*         registry access, as for shirudo bpm push.
+# --service puts each shield pushed into the catalog of a upatch
+# service, by running `shirudo backend upatch put` for it. <service> is
+# `upatch`, the upatch service of the session `shirudo backend login`
+# keeps, under that session's token, or https://<host>[:<port>], under
+# the token UPATCH_TOKEN_FILE holds. Either is a token of the tenant
+# whose namespace the shields are pushed to. A shield goes in right
+# after its package is pushed, so a run that fails leaves in the catalog
+# what it pushed before.
 #
-# Exit status: 0 when every package is pushed; 1 when a build or a push
-# fails, with the packages before it pushed; 2 for wrong usage.
+#   SHIRUDO             the shirudo binary. Default: shirudo.
+#   SHIRUDO_BUILD       its helper, as shirudo reads it.
+#   SHIRUDO_BACKEND     with --service, its helper for `shirudo backend`,
+#                       as shirudo reads it.
+#   SHIRUDO_KEYS_DIR    the keys directory when --keys-dir is not given.
+#   BPM_OCI_*           registry access, as for shirudo bpm push.
+#   UPATCH_TOKEN_FILE  with --service, a file that holds the operator's
+#                       token for the upatch service, which `shirudo
+#                       backend` reads: the token is on no command
+#                       line. A URL needs it; with `upatch` it stands in
+#                       for the session's token.
+#   UPATCH_CA_FILE     with --service, a PEM file of an authority of
+#                       the service's certificate, besides the system's
+#                       and the session's.
+#
+# Exit status: 0 when every package is pushed, and put with --service; 1
+# when a build, a push or a put fails, with the packages before it
+# pushed; 2 for wrong usage.
 
 set -eu
 
@@ -47,6 +67,7 @@ keys=${SHIRUDO_KEYS_DIR:-}
 version=
 new_index=
 catalog=
+service=
 work=
 
 die()
@@ -59,7 +80,8 @@ usage()
 {
 	printf '%s\n' \
 		'usage: put-shields --version <version> [--keys-dir <dir>] [--new-index]' \
-		'                   [--catalog <file>] oci://<registry>/<namespace> [<beefile>|<dir>...]' >&2
+		'                   [--catalog <file>] [--service <service>]' \
+		'                   oci://<registry>/<namespace> [<beefile>|<dir>...]' >&2
 	exit 2
 }
 
@@ -84,6 +106,36 @@ fail()
 {
 	write_catalog
 	die "$1"
+}
+
+# put_shield <id> <record>: put a shield into the catalog of the upatch
+# service with `shirudo backend upatch put`, which says itself why a
+# call failed. Its options come from the record, a description or a
+# selector with any byte in it included, so python runs the command.
+put_shield()
+{
+	printf '%s' "$2" >"$work/record"
+	python3 -c '
+import json, os, sys
+shirudo, service, record = sys.argv[1:4]
+record = json.load(open(record, encoding="utf-8"))
+argv = [shirudo, "backend", "upatch", "put", record["id"],
+        "--reference", record["reference"],
+        "--manifest-digest", record["manifest_digest"],
+        "--selector", json.dumps(record["selector"], separators=(",", ":")),
+        "--service", service]
+for advisory in record["fixes"]:
+    argv += ["--fixes", advisory]
+if record["description"]:
+    argv += ["--description", record["description"]]
+for option, name in (("--token-file", "UPATCH_TOKEN_FILE"),
+                     ("--ca", "UPATCH_CA_FILE")):
+    if os.environ.get(name):
+        argv += [option, os.environ[name]]
+os.execvp(shirudo, argv)' "$shirudo" "$service" "$work/record" \
+		>/dev/null </dev/null ||
+		fail "cannot put $1 in the catalog of $where"
+	printf 'put-shields: put %s in the catalog of %s\n' "$1" "$where" >&2
 }
 
 is_shield()
@@ -123,12 +175,30 @@ while [ $# -gt 0 ]; do
 		catalog=$2
 		shift 2
 		;;
+	--service)
+		[ $# -ge 2 ] || usage
+		service=$2
+		shift 2
+		;;
 	-*) usage ;;
 	*) break ;;
 	esac
 done
 [ -n "$version" ] && [ $# -ge 1 ] || usage
 [ -n "$keys" ] || keys=/var/lib/shirudo/keys
+where=$service
+case "$service" in
+'') ;;
+upatch) where="the session's upatch service" ;;
+https://*/* | https://) usage ;;
+https://*)
+	[ -n "${UPATCH_TOKEN_FILE:-}" ] || {
+		printf 'put-shields: --service <url> needs UPATCH_TOKEN_FILE\n' >&2
+		exit 2
+	}
+	;;
+*) usage ;;
+esac
 case "$1" in
 oci://*/?*) namespace=${1%/} ;;
 *) usage ;;
@@ -138,6 +208,16 @@ shift
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 work=$(mktemp -d)
+if [ -n "$service" ]; then
+	# Found out before anything is pushed, not at the first put.
+	[ -z "${UPATCH_TOKEN_FILE:-}" ] ||
+		{ [ -r "$UPATCH_TOKEN_FILE" ] && [ -s "$UPATCH_TOKEN_FILE" ]; } ||
+		die "cannot read a token from $UPATCH_TOKEN_FILE"
+	[ -z "${UPATCH_CA_FILE:-}" ] || [ -r "$UPATCH_CA_FILE" ] ||
+		die "cannot read $UPATCH_CA_FILE"
+	# The python that runs `shirudo backend` reads both.
+	export UPATCH_TOKEN_FILE UPATCH_CA_FILE
+fi
 [ $# -gt 0 ] || set -- "$repo/upatches"
 for shield; do
 	if [ -d "$shield" ]; then
@@ -198,5 +278,12 @@ while read -r beefile; do
 	python3 "$repo/tools/shield-entries.py" "$beefile" "$1" "$2" "$version" \
 		>>"$work/entries" || fail "cannot read the tree entries of $beefile"
 	rm -f "$work/out/$bee"
+	[ -n "$service" ] || continue
+	python3 "$repo/tools/shield-entries.py" --records "$beefile" "$1" "$2" \
+		"$version" >"$work/records" ||
+		fail "cannot read the tree entries of $beefile"
+	while IFS='	' read -r id record; do
+		put_shield "$id" "$record"
+	done <"$work/records"
 done <"$work/beefiles"
 write_catalog

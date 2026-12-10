@@ -10,8 +10,9 @@
  * write the model names, or fail. For every state, pending record, tree
  * eventlog replay and record of the pending operation this boot, every
  * publication of LEN operations that tree_parse() lets through, at any base,
- * with NSEG 2 a sealed segment of LEN operations the registry serves by its
- * digest too, every selector answer and every failure, sync makes the
+ * that accepts nodes from up to two trees or holds a count no publication
+ * may, with NSEG 2 a sealed segment of LEN operations the registry serves
+ * by its digest too, every selector answer and every failure, sync makes the
  * model's writes in the model's order, nothing after a failure or a
  * refusal, all of them when nothing fails, and refuses exactly what the
  * model refuses. Strings are of one byte, as sync only compares them;
@@ -21,7 +22,12 @@
  * prefix checks and run() run, with its walk and loop. An outcome line
  * carries more here than in the Lean model: its code, 1 or 3 by what the
  * install or the pins say, and the history root, a fold the sync starts
- * from the root its record holds at the cursor.
+ * from the root its record holds at the cursor. And run() refuses a
+ * publication of another tree than the subscription names and, for a
+ * node without a state, one from before the node left its tree, both
+ * before any write, which the Lean run leaves out. checked() also holds
+ * a publication to the list of trees it accepts nodes from, which Checked
+ * leaves out.
  */
 
 /* As proof.h, before the system headers can include <ctype.h>. */
@@ -148,6 +154,9 @@ static struct tree_operation tag_ops[SEG_OPS];
 #if NSEG == 2
 static struct tree_operation sealed_ops[SEG_OPS];
 #endif
+/* The trees a publication of the harness accepts nodes from, at most. */
+#define ACCEPTS_MAX	2
+
 static struct tree_publication fetched, sealed;
 static char fetched_manifest[2], sealed_manifest[2];
 static int fetches;
@@ -268,46 +277,36 @@ bool image_config_active(void)
 	return true;
 }
 
-int image_open(enum image_path which, int flags)
-{
-	return 3;
-}
-
-static FILE conf_file;
-
-FILE *fdopen(int fd, const char *mode)
-{
-	return &conf_file;
-}
-
-int fclose(FILE *f)
-{
-	return 0;
-}
-
-static char conf_line[2] = "x";
-
-int read_text_line(FILE *f, char **line, size_t *cap, size_t max)
-{
-	static int calls;
-
-	if (calls++)
-		return 0;
-	*line = conf_line;
-	return 1;
-}
-
-void libc_free(void *p)
-{
-}
-
 void *xcalloc(size_t nmemb, size_t size)
 {
 	static struct trusted_set trusted;
+	static struct tree_left left;
 
-	__CPROVER_assert(nmemb == 1 && size == sizeof(trusted),
-			 "only the active signing set is allocated");
-	return fail_here() ? NULL : &trusted;
+	__CPROVER_assert(nmemb == 1 && (size == sizeof(trusted) ||
+					size == sizeof(left)),
+			 "only the active signing set and the record of the "
+			 "trees the node left are allocated");
+	if (fail_here())
+		return NULL;
+	return size == sizeof(trusted) ? (void *)&trusted : (void *)&left;
+}
+
+/*
+ * The record of the trees the node left, which a node without a state is
+ * held against: it refuses the fetched publication, or not.
+ */
+static bool left_refuses;
+
+int tree_left_read(struct tree_left *out)
+{
+	out->n = 0;
+	return fail_here() ? -EIO : 0;
+}
+
+int tree_left_allows(const struct tree_left *left,
+		     const struct tree_publication *pub)
+{
+	return left_refuses ? -ERANGE : 0;
 }
 
 int image_config_root_fd(void)
@@ -329,16 +328,6 @@ int keys_check_image_set(const struct trusted_set *trusted)
 
 void xfree(void *p, size_t size)
 {
-}
-
-int bpm_parse_tree_line(char *line, char *endpoint, size_t endpoint_sz,
-			char *reference, size_t reference_sz)
-{
-	endpoint[0] = 'e';
-	endpoint[1] = '\0';
-	reference[0] = 'r';
-	reference[1] = '\0';
-	return 0;
 }
 
 int tree_state_read(struct tree_state *out)
@@ -969,15 +958,36 @@ static bool same_write(const struct write *a, int k, int j)
 }
 
 /*
+ * tree_accepts_valid(): as many trees as a publication may hold, each
+ * another tree than its own and named once. Which names are tree IDs is
+ * the stub's answer, and a name it refuses counts as a failure.
+ */
+static bool accepts_pub(const struct tree_publication *p)
+{
+	if (p->n_accepts < 0 || p->n_accepts > TREE_MAX_ACCEPTS)
+		return false;
+	for (int i = 0; i < p->n_accepts; i++) {
+		if (p->accepts[i][0] == p->tree_id[0])
+			return false;
+		for (int j = 0; j < i; j++) {
+			if (p->accepts[i][0] == p->accepts[j][0])
+				return false;
+		}
+	}
+	return true;
+}
+
+/*
  * Checked: the numbers of tree_publication_check() and the base keys,
- * present past base 0 and absent at it. Their form is the decode stubs',
- * which accept any; the generation tree_parse() keeps from 0.
+ * present past base 0 and absent at it, and the trees it accepts nodes
+ * from. Their form is the decode stubs', which accept any; the generation
+ * tree_parse() keeps from 0.
  */
 static bool checked_pub(const struct tree_publication *p)
 {
 	int n = p->n_operations;
 
-	if (p->generation < 0 || p->base_seq < 0)
+	if (p->generation < 0 || p->base_seq < 0 || !accepts_pub(p))
 		return false;
 	if (!p->base_seq && (p->segment_manifest_digest[0] ||
 			     p->history_root[0]))
@@ -1187,6 +1197,12 @@ static void loop(struct mstate *st, const struct tree_publication *p)
 	}
 }
 
+/* The subscription sync is given: it names a tree, or none. */
+static struct bpm_tree_config subscription = {
+	.endpoint = "e",
+	.reference = "r",
+};
+
 static bool run(void)
 {
 	const struct tree_publication *walk[NSEG + 1];
@@ -1213,7 +1229,10 @@ static bool run(void)
 	else
 		memset(st.hist, 0, 32);
 	if (!checked() ||
-	    follows_pub(&fetched, fetched_manifest, have ? &st : NULL) < 0)
+	    (subscription.tree_id[0] &&
+	     subscription.tree_id[0] != fetched.tree_id[0]) ||
+	    follows_pub(&fetched, fetched_manifest, have ? &st : NULL) < 0 ||
+	    (!have && left_refuses))
 		return false;
 	want_write(W_TRUNCATE, 0, st.last_seq, NULL, NULL);
 	/* Back to the segment the cursor lies in. */
@@ -1278,11 +1297,18 @@ static void any_name(char *s, bool may_be_empty)
 static void any_one(struct tree_publication *out, int first, char *manifest)
 {
 	struct tree_publication pub;
+	int accepts;
 
 	pub.operations = op_at(first);
 	pub.operations_capacity = 0;
 	pub.n_operations = LEN;
 	any_name(pub.tree_id, false);
+	/* None, one or two trees, or a count on either side of the limits. */
+	__CPROVER_assume(accepts >= -1 && (accepts <= ACCEPTS_MAX ||
+					   accepts == TREE_MAX_ACCEPTS + 1));
+	pub.n_accepts = accepts;
+	for (int i = 0; i < ACCEPTS_MAX; i++)
+		any_name(pub.accepts[i], false);
 	any_name(pub.parent_manifest_digest, true);
 	any_name(pub.segment_manifest_digest, true);
 	any_name(pub.history_root, true);
@@ -1389,10 +1415,11 @@ static void any_replay_root(void)
 void harness(void)
 {
 	__u32 first_failure;
-	bool accepted;
+	bool accepted, refuses;
 	int ret;
 
 	fail_at = first_failure;
+	left_refuses = refuses;
 	any_node();
 #ifdef TREE_SYNC_APPLICATION_ONLY
 	__CPROVER_assume(!have_pending);
@@ -1401,8 +1428,9 @@ void harness(void)
 #endif
 	any_publication();
 	any_replay_root();
+	any_name(subscription.tree_id, true);
 	accepted = run();
-	ret = cmd_bpm_tree_sync(false, NULL);
+	ret = cmd_bpm_tree_sync(&subscription, false, NULL);
 	__CPROVER_assert(failed || n_got == n_want,
 			 "all of them when nothing fails");
 	__CPROVER_assert(failed || (ret == 0) == accepted,

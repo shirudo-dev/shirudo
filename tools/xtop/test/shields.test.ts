@@ -20,6 +20,7 @@ import {
 
 function row(over: Partial<ShieldRow>): ShieldRow {
   return {
+    tenant: "",
     tree_id: "fleet-base",
     id: "xfs-fix",
     seq: 3,
@@ -129,6 +130,7 @@ describe("helpers", () => {
 
 function available(over: Partial<AvailableRow>): AvailableRow {
   return {
+    tenant: "",
     id: "cve-2026-63984-rpl-detector",
     package: "cve-2026-63984-rpl-detector",
     version: "1.0.1795148004",
@@ -195,7 +197,7 @@ describe("appendCommand", () => {
 });
 
 describe("createTreeCommands", () => {
-  const shield = { reference: "oci://registry.example.com/shields/rpl-detector:1.0.2", manifestDigest: "ab".repeat(32) };
+  const shield = { tenant: "", reference: "oci://registry.example.com/shields/rpl-detector:1.0.2", manifestDigest: "ab".repeat(32) };
   const tree = "oci://registry.example.com/shirudo/fleet-base";
 
   test("appends each shield to the tree under the shields' registry, then loads it", () => {
@@ -218,6 +220,11 @@ describe("createTreeCommands", () => {
     expect(append!.slice(0, 2)).toEqual(["/bin/shirudo", "bpm"]);
     expect(append!.slice(-2)).toEqual(["--keys-dir", "/keys"]);
     expect(ingest).toEqual(["/jobs/tree-ingest", "--shirudo", "/bin/shirudo", "--cert", "/keys/cert.der", tree]);
+  });
+
+  test("loads the tree for the tenant of the shields", () => {
+    const ingest = createTreeCommands("shirudo/fleet-base", [{ ...shield, tenant: "acme" }], null).at(-1)!;
+    expect(ingest).toEqual(["tools/backend/jobs/tree-ingest", "--tenant", "acme", "--cert", "<keys>/cert.der", tree]);
   });
 
   test("xtop runs nothing without XTOP_KEYS_DIR", () => {

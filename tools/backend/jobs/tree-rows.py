@@ -6,22 +6,27 @@
 # read from standard input, into the rows jobs/tree-ingest inserts. It is
 # the part of that job shell does not reach: parsing JSON.
 #
-#   tree-rows.py <directory>
+#   tree-rows.py <directory> <tenant>
 #
 # For the k-th segment, oldest first, writes <k>.pub.jsonl, <k>.ops.jsonl
-# and <k>.fixes.jsonl into the directory, in ClickHouse's JSONEachRow
-# format, and segments.tsv with k, generation, manifest digest and the
-# number of operations and fixes of each, and prints the tree_id. Input
-# that is not in the expected shape is refused with exit status 1 before
-# anything is written. Nothing is verified here: `bpm tree show` has done
-# that.
+# and <k>.fixes.jsonl into the directory, and for a merged tree
+# <k>.sources.jsonl, the operation each of its operations copies, and
+# <k>.cursors.jsonl, how far the segment has copied each source, in
+# ClickHouse's JSONEachRow
+# format, each row with the tenant, empty for none, and segments.tsv
+# with k, generation, manifest digest and the number of operations and
+# fixes of each, and prints the tree_id. Input that is not in the
+# expected shape, or a tenant that is not a tenant's name, is refused with
+# exit status 1 before anything is written. Nothing is verified here:
+# `bpm tree show` has done that.
 
 import json
 import os
 import re
 import sys
 
-from common import Refused, strict_decoder, utf8_text, write_rows
+from common import (TENANT, TENANT_FORM, Refused, strict_decoder,
+                    utf8_text, write_rows)
 
 PROG = "tree-ingest"
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
@@ -69,6 +74,64 @@ def fixes_of(operation, seq):
               "loaded without fixes" % (PROG, seq), file=sys.stderr)
         return []
     return sorted(set(fixes))
+
+
+def merge_cursors(doc, tree_id, generation):
+    """A merged tree's sources, each with the seq it is copied up to."""
+    if "merge" not in doc:
+        return []
+    merge = member(doc, "merge", dict, "the document")
+    cursors = []
+    seen = set()
+    for n, source in enumerate(member(merge, "sources", list, "merge"), 1):
+        where = "source %d of merge" % n
+        typed(source, dict, where)
+        src = member(source, "tree_id", str, where)
+        if not TREE_ID.fullmatch(src) or src == tree_id or src in seen:
+            raise Refused("tree_id of %s is not the ID of another tree, "
+                          "named once" % where)
+        seen.add(src)
+        seq = member(source, "seq", int, where)
+        root = ZERO_ROOT
+        if seq:
+            root = member(source, "history_root", str, where).lower()
+            if not ROOT.fullmatch(root):
+                raise Refused("history_root of %s is not 64 hex digits"
+                              % where)
+        cursors.append({
+            "tree_id": tree_id,
+            "generation": generation,
+            "src_tree_id": src,
+            "src_seq": seq,
+            "src_history_root": root,
+        })
+    if not cursors:
+        raise Refused("merge of the document names no source")
+    return cursors
+
+
+def copy_of(operation, tree_id, seq, cursors, where):
+    """The source operation a merged tree's operation copies, or None."""
+    if not cursors:
+        if "from" in operation:
+            raise Refused("%s has a from, and the document no merge"
+                          % where)
+        return None
+    origin = member(operation, "from", dict, where)
+    src = member(origin, "tree_id", str, "from of " + where)
+    if src not in [cursor["src_tree_id"] for cursor in cursors]:
+        raise Refused("from of %s names no source of merge" % where)
+    src_seq = member(origin, "seq", int, "from of " + where)
+    if src_seq < 1:
+        raise Refused("seq of from of %s is 0" % where)
+    return {
+        "tree_id": tree_id,
+        "seq": seq,
+        "src_tree_id": src,
+        "src_seq": src_seq,
+        "src_operation_digest": digest(origin, "operation_digest",
+                                       "from of " + where),
+    }
 
 
 def segment_base(doc):
@@ -120,8 +183,10 @@ def rows(show):
         "segment_manifest_digest": previous,
         "history_root": history_root,
     }
+    cursors = merge_cursors(doc, tree_id, generation)
     ops = []
     fixes = []
+    sources = []
     seen = set()
     for n, operation in enumerate(member(doc, "operations", list,
                                          "the document"), 1):
@@ -157,6 +222,9 @@ def rows(show):
                                      "artifact of " + where),
             "operation_digest": digest(operation, "operation_digest", where),
         })
+        source = copy_of(operation, tree_id, seq, cursors, where)
+        if source:
+            sources.append(source)
         for advisory in fixes_of(operation, seq):
             fixes.append({
                 "tree_id": tree_id,
@@ -168,7 +236,7 @@ def rows(show):
     if base_seq > 0 and not ops:
         raise Refused("the document has no operations but its base.seq "
                       "is above 0")
-    return pub, ops, fixes
+    return pub, ops, fixes, sources, cursors
 
 
 def follows(pub, prev, k):
@@ -226,9 +294,14 @@ def parse(data):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("usage: tree-rows.py <directory>", file=sys.stderr)
+    if len(sys.argv) != 3:
+        print("usage: tree-rows.py <directory> <tenant>", file=sys.stderr)
         return 2
+    tenant = sys.argv[2]
+    if tenant and not TENANT.fullmatch(tenant):
+        print("%s: the tenant is not %s" % (PROG, TENANT_FORM),
+              file=sys.stderr)
+        return 1
     try:
         segments = walk(parse(sys.stdin.buffer.read()))
     except Refused as reason:
@@ -236,11 +309,17 @@ def main():
         return 1
     with open(os.path.join(sys.argv[1], "segments.tsv"), "w",
               encoding="ascii") as out:
-        for k, (pub, ops, fixes) in enumerate(segments, 1):
+        for k, (pub, ops, fixes, sources, cursors) in enumerate(segments, 1):
             path = os.path.join(sys.argv[1], "%d." % k)
-            write_rows(path + "pub.jsonl", [pub])
-            write_rows(path + "ops.jsonl", ops)
-            write_rows(path + "fixes.jsonl", fixes)
+            write_rows(path + "pub.jsonl", [dict(pub, tenant=tenant)])
+            write_rows(path + "ops.jsonl",
+                       [dict(op, tenant=tenant) for op in ops])
+            write_rows(path + "fixes.jsonl",
+                       [dict(fix, tenant=tenant) for fix in fixes])
+            write_rows(path + "sources.jsonl",
+                       [dict(row, tenant=tenant) for row in sources])
+            write_rows(path + "cursors.jsonl",
+                       [dict(row, tenant=tenant) for row in cursors])
             out.write("%d\t%d\t%s\t%d\t%d\n" % (k, pub["generation"],
                                                  pub["manifest_digest"],
                                                  len(ops), len(fixes)))

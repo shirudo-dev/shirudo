@@ -51,7 +51,7 @@ export prefix exec_prefix bindir libexecdir sharedir libdir mandir completionsdi
        systemdunitdir udevrulesdir dracutmodulesdir SHIRUDO_TARGET_PKG_CONFIG_PATH \
        SHIRUDO_TARGET_STATIC_LIBDIR
 
-.PHONY: all help target runtime target-deps target-deps-clean shirudo-target target-config shirudo-build quote-check quote-check-deps docs bpf-deps install install-target install-operator clean distclean config tests proofs proofs-cbmc proofs-lean4 sparse coccinelle tags cscope
+.PHONY: all help target runtime target-deps target-deps-clean shirudo-target target-config shirudo-build shirudo-backend quote-check quote-check-deps docs bpf-deps install install-target install-operator clean distclean config tests proofs proofs-cbmc proofs-lean4 sparse coccinelle tags cscope
 
 all: config
 	+$(Q)$(MAKE) -f Makefile.shirudo PROFILE=operator CONFIG_MK=config.mk all
@@ -92,7 +92,7 @@ help:
 	@printf '%s\n' \
 	  'shirudo make targets:' \
 	  '  Build: make, make target, make target-deps, make bpf-deps, make install' \
-	  '  Operator tools: make shirudo-build, make quote-check' \
+	  '  Operator tools: make shirudo-build, make shirudo-backend, make quote-check' \
 	  '  Local stack: make stack-up, make oci, make telemetry, make vm, make vm-enroll, make vm-sbom, make shields, make xtop, make stack-down' \
 	  '  Checks: make sparse, make coccinelle' \
 	  '  Source index: make tags (ctags), make cscope' \
@@ -110,6 +110,14 @@ shirudo-build:
 # vendor/linux/vmlinux.h, and would write one while the other's clang reads
 # it. Given with all, as packaging does, the helper waits for all.
 shirudo-build: | $(filter all,$(MAKECMDGOALS))
+
+# The client of the example backend's services, which `shirudo backend`
+# executes. It shares objects with the binary, and waits as the other
+# helper does.
+shirudo-backend:
+	+$(Q)$(MAKE) -C tools/shirudo-backend
+
+shirudo-backend: | $(filter all shirudo-build,$(MAKECMDGOALS))
 
 # shirudo-quote-check is a static PIE. Where the distribution ships no
 # libcrypto.a, as Fedora does not, it links a static OpenSSL built once
@@ -203,9 +211,12 @@ distclean: clean
 	$(Q)rm -rf build/quote-check-deps "$(QUOTE_CHECK_OPENSSL_PREFIX)"
 	$(Q)$(MAKE) -f Makefile.shirudo distclean
 
-.PHONY: vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry stack-up stack-down xtop shields
-vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry stack-up stack-down xtop shields:
+.PHONY: vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry services stack-up stack-down xtop shields
+vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean oci telemetry services stack-up stack-down xtop shields:
 	+$(Q)$(MAKE) -C testing $@
 
 # The stack's ClickHouse is a keepalive backend only with the checker.
-telemetry stack-up: quote-check
+telemetry services stack-up: quote-check
+
+# The services take the tokens of an issuer `shirudo backend issuer` makes.
+services stack-up: shirudo-backend

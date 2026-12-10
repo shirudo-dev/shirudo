@@ -13,6 +13,13 @@ its collector: one OTLP log record that ``shirudo status --otel`` sends
 when ``shirudo-keepalive.timer`` runs it. The transport, the endpoint
 and the resource it shares with the map documents are in :doc:`otlp`.
 
+The JSON Schemas :src:`tools/backend/schema/otlp/keepalive.json` and
+:src:`tools/backend/schema/otlp/keepalive-body.json` give the document and the
+body for a program to check one against. They hold neither the order of
+the body's keys nor its bytes, which the quote covers. This page and
+the code are the reference: where a schema differs from either, the
+schema is wrong, and ``t8008`` holds what the code sends to them.
+
 .. _keepalive-format:
 
 Log record
@@ -88,7 +95,7 @@ malformed UTF-8, is not sent either; the body ``status`` builds is never
 one.
 
 The keepalive uses ``map_export.otel_endpoint``,
-``map_export.tenant_id``, ``map_export.otel_insecure``,
+``map_export.otel_insecure``,
 ``map_export.otel_retries`` and ``map_export.otlp_max_bytes``.
 ``status --otel`` exits ``1`` when the export fails and ``2`` when the
 ``map_export.*`` settings are invalid.
@@ -268,6 +275,11 @@ The bits of ``flags``:
    * - 6
      - ``integrity_unavailable``
      - The integrity counters cannot be read; ``integrity`` is ``null``.
+   * - 7
+     - ``tree_leaving``
+     - The node is leaving its tree: the record of the leave existed
+       before or after the read. The tree keys and the loaded set are
+       then of a node between two trees.
 
 Upatch tree
 ~~~~~~~~~~~

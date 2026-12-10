@@ -51,8 +51,8 @@ Build on the operator host
      - Page
    * - 5
      - Initial config image built and signed. Its
-       ``etc/shirudo/shirudo.conf`` holds only ``eventlog.max_bytes`` and
-       ``map_export.*`` keys.
+       ``etc/shirudo/shirudo.conf`` holds only ``eventlog.max_bytes``,
+       ``map_export.*``, ``enroll.*`` and ``tenant.*`` keys.
      - :doc:`/operate/deploy/boot-integration`
    * - 6
      - Repository definitions, the upatch tree subscription and node

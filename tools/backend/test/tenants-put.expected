@@ -1,0 +1,75 @@
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: loaded
+tenants-put: loaded digests: 2
+first put: status 0
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+again: status 0
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: already loaded
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 1
+a second token: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: acme aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: removed
+tenants-put: loaded digests: 1
+the first dropped: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: acme dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd: loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+check: status 0
+tenants-put: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is acme's, not umbrella's, nothing loaded
+a removed digest in another tenant: status 1
+tenants-put: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is umbrella's, not acme's, nothing loaded
+a digest in another tenant: status 1
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+beside the tokens of operators: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: acme eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+the token of an operator named: status 0
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: already loaded
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: loaded digests: 0
+and no longer named: status 0
+tenants-put: 1111111111111111111111111111111111111111111111111111111111111111 is umbrella's, not acme's, nothing loaded
+the token of an operator of another tenant: status 1
+tenants-put: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff is a token an operator of acme retired, nothing loaded
+a token its operator retired: status 1
+tenants-put: the file is not a JSON value, nothing loaded
+not json: status 1
+tenants-put: the file is not an object with the object "tenants", nothing loaded
+no tenants: status 1
+tenants-put: tenants does not name 1 to 1024 tenants, nothing loaded
+none: status 1
+tenants-put: tenants: "Acme" is not a lowercase letter or digit and up to 62 of a-z, 0-9, ., _ and -, nothing loaded
+tenant upper: status 1
+tenants-put: tenants.acme has the key "namespace", which is not tokens or aws_accounts, nothing loaded
+another key: status 1
+tenants-put: tenants.acme.tokens is not an array of digests, nothing loaded
+tokens not a list: status 1
+tenants-put: tenants.acme.tokens: a digest is not 64 lowercase hex digits, nothing loaded
+not a digest: status 1
+tenants-put: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd is named twice, by acme and other, nothing loaded
+twice: status 1
+tenants-put: cannot read none.json, nothing loaded
+no file: status 1
+tenants-put: umbrella bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: already loaded
+tenants-put: acme cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc: removed
+tenants-put: loaded digests: 1
+tenants without a token: status 0
+usage: tenants-put [--check] <policy.json>|-
+no argument: status 2
+1111	umbrella	0	operator	bob
+aaaa	acme	1	policy	
+bbbb	umbrella	0	policy	
+cccc	acme	1	policy	
+eeee	acme	0	operator	alice
+ffff	acme	1	operator	alice
+operator	3
+policy	5

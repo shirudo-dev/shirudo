@@ -48,6 +48,8 @@ session no longer has them, for example after its context was
 summarized. Work another skill covers loads that skill as well:
 
 - `shell` for shell scripts
+- `rust-backend-async` for async Rust work in `tools/backend/servers/`
+- `rust-backend-layout` for where code goes in `tools/backend/servers/`
 - `testing` to run tests and the test VM, and `unit-tests`,
   `functional-tests` and `end2end-tests` to write them
 - `proofs` for proofs
@@ -64,27 +66,47 @@ a file it matches, never one in another worktree; until then, read
 
 A BPF security platform that locks down the `bpf()` syscall so only signed in-kernel
 BPF loader programs can install BPF code, create maps or attach links,
-even for `CAP_SYS_ADMIN`. One plain-C binary serves two roles, chosen by
-what is present on the machine, never by separate builds:
+even for `CAP_SYS_ADMIN`. One plain-C binary serves three roles, chosen
+by what is present on the machine, never by separate builds:
 
 - the *operator* holds the private ML-DSA-87 signing key and produces
   signed `.upatch` artifacts (`shirudo build`, `shirudo bpm build`), and
-  publishes packages (`shirudo bpm push`, `shirudo bpm tree append`);
+  publishes packages and trees (`shirudo bpm push`, `shirudo bpm tree
+  create`, `shirudo bpm tree append`, `shirudo bpm tree merge`);
 - the *target* holds only the public certificate in a sealed kernel
   keyring plus a per-boot TPM2 measurement register bound from the
   initrd under PCRs 9 and 11 and anchored in PCR 9, verifies every
   load, emits TPM-signed evidence on request
   (`shirudo attest`) and is agentless: no daemon, no listening socket,
   every operation is a one-shot CLI invocation run locally, by systemd
-  when udev reports a new network device (`upatch reconcile`), or by the
+  when udev reports a new network device (`upatch reconcile`), by the
   systemd timers that pull packages (`bpm repo update`, `bpm upgrade`,
-  `bpm tree sync`) and export status (OTLP). The operator verifies that
+  `bpm tree sync`, which first asks a tree service which tree it
+  follows when the signed config names one) and export status (OTLP),
+  or by the unit that enrolls the attestation key at boot
+  (`attest enroll`). The operator verifies that
   evidence offline (`shirudo attest verify`, `shirudo attest predict`).
+- the *backend* role calls the example backend's tree service,
+  upatch service and SBOM service as an operator of one tenant
+  (`shirudo backend`). It
+  holds a token of those services, or the key of the issuer that signs
+  its tokens (`shirudo backend issuer`, `shirudo backend login`), and
+  neither the signing key nor a TPM: what a call may do is the
+  service's to decide, and what a target loads is still decided by the
+  operator's signature. It runs wherever the operator package is
+  installed, never on a target.
 
 Delivery is pull-based: the operator publishes to an OCI registry, the
 target fetches and verifies. shirudo has no push transport, no SSH
 integration and no fleet state; do not reintroduce the removed fleet,
-remote-management or transport layers.
+remote-management or transport layers. Which target follows which tree
+is state of the example backend's tree service, never of the `shirudo`
+binary: a target asks it, the answer is a location and a tree ID, and a
+target that follows a tree leaves it only for one whose signed
+publication accepts that tree. The backend's upatch service is an
+operator: it holds a signing key, publishes trees by running the
+operator's `shirudo bpm tree create` and `append`, keeps what it
+published in its own tables and never runs on a target.
 
 ## Where things are documented
 
@@ -104,7 +126,7 @@ change, and a check of whether a reported issue is real, follow the
 | `Documentation/upatches/` | Authoring and shipping upatches: attach kinds, maps and serializers, decoders, the Beefile, publishing, debugging a failed load. |
 | `Documentation/reference/` | Every command (`reference/cli/`), the formats (`reference/formats/`, including the `.upatch` container), the settings (`configuration.rst`), the eventlog, failure categories and exit status, files, units, environment variables, the cheat sheet. |
 | `Documentation/contribute/` | Developer guide, test tiers and the test VM (read `testing.rst` before adding or moving a test), test coverage, the kernel coding style, commits and sign-off (read `contributing.rst` before crafting a commit), and the documentation style guide `writing-docs.rst`. |
-| `.agents/skills/` | Skills for coding agents in the `SKILL.md` format of agentskills.io, which Codex reads there and Claude Code through the `.claude/skills` link, each a `SKILL.md` with the reference files it links beside it: `coding` writes C in the tree's style and grows `util/`, `commits` writes commit messages and shapes a series, `shell` writes POSIX shell for dash, `testing` runs the test tiers and the test VM, `unit-tests`, `functional-tests` and `end2end-tests` write a test in each tier, `pre-submit` the checks CI runs on a series, `upatch` writes for the target's preemption model and a low cost, builds, packages and publishes an upatch, `bpf-concurrency` checks upatch code whose runs share state, `bpf-coccinelle` runs and extends the Coccinelle rules for it, `docs` finds and checks the pages a change touches, `fuzz-target` adds a libFuzzer target for a parser, `user-experience` keeps command output, JSON, messages, options and help consistent across commands, `writing` keeps the prose of pages, commit messages, comments and help plain and free of generated-text patterns, `proofs` runs and writes the CBMC and Lean 4 proofs, `kernel` moves the bpf-next pin and carries, rebases and drops kernel patches, `security-audit` audits the tree against the threat model, and the threat model and the proofs against the tree. |
+| `.agents/skills/` | Skills for coding agents in the `SKILL.md` format of agentskills.io, which Codex reads there and Claude Code through the `.claude/skills` link, each a `SKILL.md` with the reference files it links beside it: `coding` writes C in the tree's style and grows `util/`, `commits` writes commit messages and shapes a series, `shell` writes POSIX shell for dash, `rust-backend-async` checks task ownership, cancellation and shutdown in the async Rust of the backend services, `rust-backend-layout` keeps the areas of the backend crate in their order and says where its code goes, `testing` runs the test tiers and the test VM, `unit-tests`, `functional-tests` and `end2end-tests` write a test in each tier, `pre-submit` the checks CI runs on a series, `upatch` writes for the target's preemption model and a low cost, builds, packages and publishes an upatch, `bpf-concurrency` checks upatch code whose runs share state, `bpf-coccinelle` runs and extends the Coccinelle rules for it, `docs` finds and checks the pages a change touches, `fuzz-target` adds a libFuzzer target for a parser, `user-experience` keeps command output, JSON, messages, options and help consistent across commands, `writing` keeps the prose of pages, commit messages, comments and help plain and free of generated-text patterns, `proofs` runs and writes the CBMC and Lean 4 proofs, `kernel` moves the bpf-next pin and carries, rebases and drops kernel patches, `security-audit` audits the tree against the threat model, and the threat model and the proofs against the tree. |
 
 The kernel side of the signing design is the kernel's own
 `Documentation/bpf/signing.rst`; `bpf_prog_verify_signature()` runs
@@ -197,7 +219,9 @@ one usually still compiles and passes tests.
   implementation.
 - **Operator code does not ship to targets.** Signing (`util/sign.c`)
   and the package builder and publisher (`tools/shirudo-build/`) are
-  linked only into `shirudo-build`. The core binary only dispatches.
+  linked only into `shirudo-build`, and the client of the example
+  backend's services (`tools/shirudo-backend/`, `shirudo backend`) only
+  into `shirudo-backend`. The core binary only dispatches.
 - **The signature-gated `BPF_PROG_LOAD` is the upatch trust boundary.**
   Every signed load and unload directive goes through the same load path.
   The embedded LSM bootstrap loads during `init`, before its admission
@@ -215,13 +239,20 @@ one usually still compiles and passes tests.
   and signed config, enrolls the initial certificate and vouched boot signer
   set, then seals the ring. No user-keyring staging is supported. The frozen
   record and BPF admission checks enforce that ring. Live signed config can
-  revoke an enrolled key and purge its upatches, but cannot enroll a new key.
+  revoke an enrolled key and purge its upatches, and name another upatch
+  tree, which unloads what the tree the target leaves loaded, but cannot
+  enroll a new key.
   Target-local key changes are refused. BPF upatches always require signed
   loaders; a signed config does not authorize unsigned BPF.
 - **The operator is stateless.** It writes only the keypair (`genkey`)
   and the artifacts or reports the caller names. No hidden caches,
   state files, logs or staging directories; `--expect-chain` comes
-  from the caller or from `shirudo attest predict`.
+  from the caller or from `shirudo attest predict`. The one exception
+  is the client of the example backend: `shirudo backend login` keeps
+  a session file for the user who ran it, with tokens for the backend's
+  services, an identity provider's refresh token where one issued them,
+  and never a signing key. Nothing that builds, signs,
+  publishes or verifies reads it.
 - **upatch state changes extend the TPM measurement register**
   with a domain-separated tag, in deterministic order. Commands refuse
   on drift (`tampered`) rather than retrying. Boot restore is exactly one
@@ -231,7 +262,10 @@ one usually still compiles and passes tests.
   them, or refuses when it cannot, under the register lock, which a
   load or an unload holds from before it touches the pins to its
   append, and a purge from its archive read until its pins and archive
-  are gone. `init` restores only an
+  are gone. A target that leaves its upatch tree measures each unload
+  the same way and then a `tree_leave` event, with a sealed record of
+  the leave that the next sync finishes from; it follows one tree at a
+  time and never unloads for a tree it cannot join. `init` restores only an
   archive whose load the eventlog records without a later unload; a
   labeled archive root brings back is reported and removed, never
   restored. The register follows
@@ -361,6 +395,7 @@ one usually still compiles and passes tests.
 ## Building, testing, packaging
 
 - `make` builds the operator binary, `make shirudo-build` the helper,
+  `make shirudo-backend` the client of the backend's services,
   `make quote-check` the backend's quote checker `shirudo-quote-check`,
   a static PIE in either profile,
   and `make target` the fully static PIE target profile (`make target-deps`
@@ -375,9 +410,15 @@ one usually still compiles and passes tests.
   fuzz target, and a shell test `t<F><K><NN>` lives in its family's
   directory (`Documentation/contribute/testing/testing.rst`). The
   `testing` and `fuzz-target` skills say how to run and add them. Its
-  last tier is the SQL tests of `tools/backend`, which need docker or
-  podman (`BACKEND=0` leaves them out). The tests of xtop are not part
-  of it: `make -C tools/xtop tests`, which needs bun, runs them.
+  last tier is the backend's: the checks of
+  `tools/backend/servers`, the Rust crate of the enrollment
+  service, the tree service, the upatch service and the SBOM service,
+  which run where cargo is found
+  (`.github/scripts/check-backend-servers.sh`; `BACKEND_SERVERS=0` leaves
+  them out), and the SQL tests of `tools/backend`, which need
+  docker or podman (`BACKEND=0` leaves the tier out). The tests of xtop
+  are not part of it: `make -C tools/xtop tests`, which needs bun, runs
+  them.
 - `make proofs` runs the CBMC proofs of `testing/proofs/cbmc/`, which
   check parsers and emitters for every input within a bound, and the Lean
   4 proofs of `testing/proofs/lean4/`, which prove models of algorithms

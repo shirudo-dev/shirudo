@@ -1,0 +1,37 @@
+as acme
+keepalive_latest	['acme']
+enrollments	[]
+node_status	['acme']
+node_vulns	['acme']
+tree_pubs	['acme']
+sbom_images	['acme']
+sbom_vulns	['acme']
+nodes	['000bacme-01']
+node_tenants	['acme-01']
+latest	['acme-01']
+nodes.sql	1
+sbom-images.sql	1
+sbom.sql	1
+shields-available.sql	0
+shields.sql	1
+as globex
+keepalive_latest	['globex','globex']
+enrollments	['globex']
+node_status	['globex','globex']
+node_vulns	['globex','globex']
+tree_pubs	['globex']
+sbom_images	['globex']
+sbom_vulns	['globex']
+nodes	['000bglobex-01','000bglobex-02']
+node_tenants	['globex-01','globex-02']
+latest	['globex-01','globex-02']
+nodes.sql	2
+sbom-images.sql	1
+sbom.sql	1
+shields-available.sql	0
+shields.sql	1
+no SQL_tenant: UNKNOWN_SETTING
+empty SQL_tenant	0
+tenant_tokens: ACCESS_DENIED
+default	['','acme','globex','globex']
+default	4

@@ -4,12 +4,15 @@ shirudo.history_conflicts
 shirudo.history_contradictions
 shirudo.keepalive_latest
 shirudo.latest
+shirudo.merge_conformance
 shirudo.node_ops
 shirudo.node_sets
 shirudo.node_status_mv
 shirudo.nodes
 shirudo.rejected
 shirudo.settings
+shirudo.tree_merge_cursors
+shirudo.tree_op_sources
 shirudo.tree_ops
 shirudo.tree_pubs
 reads shirudo.keepalive	0	1

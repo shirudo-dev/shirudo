@@ -194,15 +194,13 @@ configure_bpm_tree()
 configure_map_export()
 {
 	local endpoint="${TEST_VM_MAP_EXPORT_ENDPOINT:-}"
-	local tenant_id="${TEST_VM_MAP_EXPORT_TENANT_ID:-}"
 	local insecure="${TEST_VM_MAP_EXPORT_INSECURE:-}"
 	local ca_file="${TEST_VM_MAP_EXPORT_CA:-}"
 
-	if [[ -z "$endpoint" && -z "$tenant_id" && -z "$insecure" &&
-	      -z "$ca_file" ]]; then
+	if [[ -z "$endpoint" && -z "$insecure" && -z "$ca_file" ]]; then
 		return 0
 	fi
-	[[ -n "$endpoint" && -n "$tenant_id" &&
+	[[ -n "$endpoint" &&
 	   ("$insecure" == "true" || "$insecure" == "false") ]] || {
 		log "invalid map-export bridge settings"
 		return 1
@@ -244,7 +242,6 @@ configure_map_export()
 	printf '%s\n' \
 		"map_export.otel_endpoint = $endpoint" \
 		"map_export.otel_insecure = $insecure" \
-		"map_export.tenant_id = $tenant_id" \
 		>/etc/shirudo/shirudo.conf
 }
 
@@ -499,6 +496,7 @@ TARGET_UNITS=(
 	shirudo-bpm-repo-update.timer
 	shirudo-bpm-tree-sync.service
 	shirudo-bpm-tree-sync.timer
+	shirudo-enroll.service
 )
 install -d /usr/lib/systemd/system
 for unit in "${TARGET_UNITS[@]}"; do
@@ -631,12 +629,23 @@ if [[ "${TEST_VM_SUITE:-}" == end2end ]]; then
 fi
 
 if [[ "${TEST_VM_LOCAL_STACK:-0}" == 1 ]]; then
-	"$SHIRUDO_BIN" image update /var/lib/shirudo/images/config-local-stack
+	# The stack's own config image names its tree service and carries
+	# its tenant token; without the stack's services the bundle's
+	# names a fixed tree.
+	"$SHIRUDO_BIN" image update \
+		"${TEST_VM_STACK_CONFIG:-/var/lib/shirudo/images/config-local-stack}"
 	install -d /etc/shirudo/bpm
 	printf '%s\n' 'BPM_OCI_CA_FILE=/usr/local/share/ca-certificates/shirudo-oci-ca.crt' \
 		>/etc/shirudo/bpm/environment
 	forward_stack_registry
 	quicken_local_stack_timers
+	# With an enrollment service in its config, the VM enrolls its
+	# attestation key itself. The unit retries behind the boot, so a
+	# service that is away holds nothing up.
+	if grep -q '^enroll\.url = ' /run/shirudo/config/etc/shirudo/shirudo.conf; then
+		systemctl enable shirudo-enroll.service
+		systemctl start --no-block shirudo-enroll.service
+	fi
 fi
 
 if [[ -n "${TEST_VM_BPM_TREE_INPUT:-}" ]]; then

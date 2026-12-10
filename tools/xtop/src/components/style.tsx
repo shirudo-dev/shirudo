@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Authors of shirudo
 
 import { Text } from "ink";
-import type { NodeStatus } from "../lib/fleet.ts";
+import { NO_TENANT, type NodeStatus } from "../lib/fleet.ts";
 import type { FindingStatus, ImageState } from "../lib/sbom.ts";
 import type { ShieldStatus } from "../lib/shields.ts";
+import type { Column } from "./DataTable.tsx";
 
 export const STATUS_STYLE: Record<NodeStatus, { icon: string; color: string }> = {
   unhealthy: { icon: "✗", color: "red" },
@@ -47,5 +48,22 @@ export const IMAGE_STATE_COLOR: Record<ImageState, string> = {
   hash_mismatch: "red",
   parse_error: "red",
   unsupported_format: "red",
+  pending: "yellow",
   no_sbom: "yellow",
 };
+
+export function TenantText({ tenant }: { tenant: string }) {
+  return tenant ? <Text color="blue">{tenant}</Text> : <Text dimColor>{NO_TENANT}</Text>;
+}
+
+/** The TENANT column of a table whose rows are each one tenant's. */
+export function tenantColumn<T extends { tenant: string }>(): Column<T> {
+  return {
+    id: "tenant",
+    title: "TENANT",
+    width: 12,
+    defaultDir: "asc",
+    sortKey: (r) => r.tenant,
+    render: (r) => <TenantText tenant={r.tenant} />,
+  };
+}

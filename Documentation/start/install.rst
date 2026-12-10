@@ -42,6 +42,8 @@ Packages
      - Operator host
      - - ``/usr/bin/shirudo``, linked against the host's shared libraries
        - the helper ``/usr/libexec/shirudo/shirudo-build``
+       - the helper ``/usr/libexec/shirudo/shirudo-backend``, the client
+         of the example backend's services
        - ``/usr/bin/shirudo-quote-check``, a static PIE that checks
          keepalive quotes for a telemetry backend
        - the image generators ``shirudo-gen-image``,
@@ -141,6 +143,7 @@ Install the target package
       shirudo: shirudo-xdp-reconcile.timer enabled for the next boot
       shirudo: shirudo-bpm-repo-update.timer enabled for the next boot
       shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot
+      shirudo: shirudo-enroll.service enabled for the next boot
 
    On an RPM distribution, run
    ``dnf install ./shirudo-target-<version>-<release>.<arch>.rpm``. The RPM

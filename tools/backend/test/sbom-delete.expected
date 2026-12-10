@@ -1,0 +1,68 @@
+./-/fleet-os/2026.11.1/-/image.json
+./-/fleet-os/2026.11.1/-/sbom.cdx.json
+./-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+./-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
+sbom-delete: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: removed
+delete the build with a root: status 0
+./-/fleet-os/2026.11.1/-/image.json
+./-/fleet-os/2026.11.1/-/sbom.cdx.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+./acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
+sbom-scan: -/fleet-os/2026.11.1/-: ok, components: 4, findings: 2, of kernel packages left out: 3
+sbom-scan: acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: ok, components: 4, findings: 2, of kernel packages left out: 3
+sbom-scan: loaded images: 2, findings: 4
+scan what is left: status 0
+sbom-delete: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: not in the store
+delete it again: status 0
+sbom-delete: acme/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: removed
+delete the one of acme: status 0
+sbom-delete: -/fleet-os/2026.11.1/-: removed
+delete the build without a root: status 0
+stub-aws: s3 rm --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+sbom-delete: cannot remove s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+s3 fails: status 1
+./fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+./fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/sbom.cdx.json
+./fleet-images/sboms/-/fleet-os/2026.11.2/-/image.json
+./fleet-images/sboms/-/fleet-os/2026.11.2/-/sbom.cdx.json
+stub-aws: s3 rm --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+stub-aws: s3 rm --recursive --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/
+sbom-delete: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: removed, if the store held it
+s3 delete: status 0
+./fleet-images/sboms/-/fleet-os/2026.11.2/-/image.json
+./fleet-images/sboms/-/fleet-os/2026.11.2/-/sbom.cdx.json
+stub-aws: s3 rm --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/image.json
+stub-aws: s3 rm --recursive --only-show-errors s3://fleet-images/sboms/-/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c/
+sbom-delete: -/fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c: removed, if the store held it
+s3 delete again: status 0
+sbom-delete: the image id is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
+dot id: status 4
+sbom-delete: the image id is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
+slash id: status 4
+sbom-delete: the image version is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
+slash version: status 4
+sbom-delete: the image version is not 1 to 255 of [A-Za-z0-9._~+-] that do not start with a dot
+dot version: status 4
+sbom-delete: the image root is not 64 lowercase hex digits
+short root: status 4
+sbom-delete: the tenant is not a lowercase letter or digit and up to 62 of a-z, 0-9, ., _ and -
+tenant not a name: status 4
+sbom-delete: the store https://example.com/sboms is neither file://<directory> nor s3://<bucket>
+https store: status 1
+sbom-delete: no store directory no-such-store
+no store directory: status 1
+usage: sbom-delete [--store <url>] [--tenant <tenant>] --image-id <id>
+                   --image-version <version> [--image-root <root>]
+no image id: status 2
+usage: sbom-delete [--store <url>] [--tenant <tenant>] --image-id <id>
+                   --image-version <version> [--image-root <root>]
+an argument: status 2
+usage: sbom-delete [--store <url>] [--tenant <tenant>] --image-id <id>
+                   --image-version <version> [--image-root <root>]
+no value: status 2
+./-/fleet-os/keep/file
+./file
+	fleet-os	2026.11.1		ok
+acme	fleet-os	2026.11.1	a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c	ok

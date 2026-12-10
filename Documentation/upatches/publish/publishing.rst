@@ -115,7 +115,10 @@ Append it to the tree
           oci://<registry>/<namespace>/<tree> --tree-id <tree-id> \
           --keys-dir <keys-dir>
 
-   ``<tree>`` is the tree's repository. The command fetches the current
+   ``<tree>`` is the tree's repository. Without a publication there,
+   the append starts the tree; ``shirudo bpm tree create`` publishes one
+   without operations beforehand, where targets are to follow the tree
+   before it holds any. The command fetches the current
    publication at ``<tree>:stable`` and verifies its signature against
    your certificate. For every entry it checks that the artifact is a
    load directive whose upatch name equals the entry's ``id``, pushes the
@@ -216,6 +219,23 @@ and selectors, for the keepalive backend to list as available
 (:doc:`/operate/backend/shields-put`). When a build or a push fails, the
 file holds the shields pushed before it: load it, and push the rest
 under the same version, naming their Beefiles.
+
+``--service <service>`` puts each shield into the catalog of the
+backend's upatch service, right after its package is pushed
+(:doc:`/operate/backend/upatch-server`), by running ``shirudo backend
+upatch put`` (:doc:`/reference/cli/backend`), which needs the operator
+package's ``shirudo-backend``. ``--service upatch`` names the upatch
+service of the session ``shirudo backend login`` keeps and calls under
+that session's token. ``--service https://<host>[:<port>]`` names a
+service by its URL and calls under the token in the file
+``UPATCH_TOKEN_FILE`` names. Either is a token of the tenant whose
+namespace you push to. ``UPATCH_CA_FILE`` names a PEM authority of the
+service's certificate where neither the system's nor the session's
+covers it. A call the service refuses, or one that does not reach it,
+stops the run with the message of ``shirudo backend upatch put`` and
+then ``put-shields: cannot put <id> in the catalog of <service>``: what
+was pushed stays pushed, and the service takes the same shield again
+when you put it by hand or with a later run under a new version.
 
 Segments and registry retention
 -------------------------------

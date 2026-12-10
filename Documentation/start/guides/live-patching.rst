@@ -45,20 +45,29 @@ Before you begin
   or ``cannot read the version_id of the bundle's shirudo``. The limit
   belongs to the shell: set it in each terminal you run the commands of
   this guide in.
+- ``cargo``, with which ``make stack-up`` builds the backend's
+  services: ``.github/scripts/install-rust.sh`` installs it
 - The local stack and the test VM, started from the root of your
-  checkout, the settings of the stack in your operator shell and the
-  target enrolled in the backend:
+  checkout, the settings of the stack in your operator shell, the
+  a session with the backend's services and the target's build
+  allowed in the backend:
 
   .. code-block:: console
 
      operator$ make stack-up && make vm VM_NAME=quickstart
      operator$ . build/test-vm/stack/env
-     operator$ make vm-enroll VM_NAME=quickstart
+     operator$ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+     operator$ shirudo backend build put "$(cat build/test-vm/vms/quickstart/shirudo-build)" --note 'test-vm build'
 
   The :doc:`set up the backend <backend>` guide explains the lines above, including the local Docker registry
   at ``127.0.0.1:15444``. The :doc:`publish and install a package <publish-package>` guide
   describes pushing packages to a standalone registry. To load the stack
   settings in any new operator shell, run ``. build/test-vm/stack/env`` again.
+  The ``login`` line logs you in as an operator of the tenant ``acme``,
+  the one the target enrolled into as it booted, and ``shirudo
+  backend`` keeps the session for the commands below. The last line
+  allows the build the target runs to the tenant's nodes, without
+  which the backend reports the target as unhealthy.
 
 - ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
@@ -115,65 +124,80 @@ Reproduce both flaws
 Publish the shields
 -------------------
 
-1. Build both packages and push them to one namespace of the registry:
+1. Build both packages, push them to one namespace of the registry and
+   put them into the catalog of the upatch service:
 
    .. code-block:: console
 
-      operator$ mkdir -p build/tutorial
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/shields.json --new-index oci://127.0.0.1:15444/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-base64
-      wrote /tmp/shirudo-bpm-build.qTghwI/0.upatch (insns=992 sig=4853 data=39256 sections=2 maps=0 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block)
-      wrote /tmp/shirudo-bpm-build.qTghwI/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block UNLOAD)
-      put-shields: pushed oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 sha256:907fd7f79f14e3d2d869ba5d7bb140cd16dee131ec3b3b1d68aca686a049994f
-      shirudo bpm tree append oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest sha256:907fd7f79f14e3d2d869ba5d7bb140cd16dee131ec3b3b1d68aca686a049994f oci://<registry>/<tree> --tree-id <tree-id>
-      wrote /tmp/shirudo-bpm-build.oQlqSq/0.upatch (java sig=4853 data=7904 name=java-base64)
-      wrote /tmp/shirudo-bpm-build.oQlqSq/0.unload.upatch (java sig=4853 data=360 name=java-base64 UNLOAD)
-      put-shields: pushed oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 sha256:d37ad3d8a345f3a1e5e19a9d85ebe66e076b9a0540f8f17952d3709030aebbb4
-      shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest sha256:d37ad3d8a345f3a1e5e19a9d85ebe66e076b9a0540f8f17952d3709030aebbb4 oci://<registry>/<tree> --tree-id <tree-id>
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --service upatch --new-index oci://127.0.0.1:15444/acme/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-base64
+      wrote /tmp/shirudo-bpm-build.x90rlY/0.upatch (insns=992 sig=4853 data=39256 sections=2 maps=0 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block)
+      wrote /tmp/shirudo-bpm-build.x90rlY/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=cve-2026-31431-alg-splice-block UNLOAD)
+      put-shields: pushed oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0 sha256:3e54deb5d9b452ae384fb6b47df796fb8d9d9f035b705a5971e293e2d317c020
+      shirudo bpm tree append oci://127.0.0.1:15444/acme/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest sha256:3e54deb5d9b452ae384fb6b47df796fb8d9d9f035b705a5971e293e2d317c020 oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put cve-2026-31431-alg-splice-block in the catalog of the session's upatch service
+      wrote /tmp/shirudo-bpm-build.RPEYxO/0.upatch (java sig=4853 data=7904 name=java-base64)
+      wrote /tmp/shirudo-bpm-build.RPEYxO/0.unload.upatch (java sig=4853 data=360 name=java-base64 UNLOAD)
+      put-shields: pushed oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0 sha256:251140a99fbd3d33f09ad8ae6d912bad7a379dcd06438b6896b328594aff7a9b
+      shirudo bpm tree append oci://127.0.0.1:15444/acme/live-patching/java-base64:1.0.0 --package-digest sha256:251140a99fbd3d33f09ad8ae6d912bad7a379dcd06438b6896b328594aff7a9b oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put java-base64 in the catalog of the session's upatch service
 
    :src:`tools/put-shields` runs ``shirudo bpm build`` and ``shirudo bpm
    push`` for each package, which sign the upatches and the namespace's
-   index with the key in ``KEYS``. For each package it prints the
-   ``shirudo bpm tree append`` command that takes it into a tree, by its
-   reference and the digest of its manifest. Your digests differ.
+   index with the key in ``KEYS``. The namespace is under ``acme``, the
+   path of the registry the upatch service gives the tenant. With
+   ``--service upatch`` it then runs ``shirudo backend upatch put`` for
+   each, under your session: the upatch service stores that version of
+   the upatch for your tenant, with where its package is, its selector
+   and the advisories it mitigates
+   (:doc:`/operate/backend/upatch-server`). xtop lists the two in its
+   shields view. For each package the script also prints the ``shirudo
+   bpm tree append`` command that takes it into a tree by hand; this
+   guide has the upatch service append instead. Your digests differ.
+   Nothing runs on the target yet: a published package reaches a target
+   only through the tree.
 
-2. Keep the two digests for the commands below:
+2. Create the tree and put the target on it:
 
    .. code-block:: console
 
-      operator$ CVE_DIGEST=$(jq -r 'first(.shields[] | select(.package == "cve-2026-31431-alg-splice-block")).manifest_digest' build/tutorial/shields.json)
-      operator$ JAVA_DIGEST=$(jq -r 'first(.shields[] | select(.package == "java-base64")).manifest_digest' build/tutorial/shields.json)
+      operator$ shirudo backend publication put local-tree
+      {"schema":"shirudo.upatch.publication/1","tree_id":"local-tree","endpoint":"oci://127.0.0.1:15444/acme/trees/local-tree","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:6927108e6daf37e6b3ad54d2868a6a1ae117c7751790f6cbba257972f504d1c3","upatches":[]}
+      operator$ shirudo backend group put lab --tree local-tree
+      {"schema":"shirudo.tree.group/1","group":"lab","tree_id":"local-tree"}
+      operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
+      operator$ shirudo backend node put "$AK" --group lab
+      {"schema":"shirudo.tree.node/1","ak_name":"000b28d01400ca1d1b588a8835dd930a6b9225b2c428f292432f9e00ef3222161450","group":"lab"}
 
-   The catalog ``put-shields`` wrote holds, for each package, the
-   ``sha256:`` value its command printed after ``--package-digest``.
+   The upatch service runs ``shirudo bpm tree create`` with the key in
+   ``KEYS``, which the stack gave it for the tenant, and publishes the
+   first generation of the tree, without operations, and tells the
+   tree service where it is. Where the tree is there already, after
+   another guide, the call changes nothing.
 
-3. Tell the backend that the shields are available:
-
-   .. code-block:: console
-
-      operator$ tools/backend/jobs/shields-put build/tutorial/shields.json
-      shields-put: oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 cve-2026-31431-alg-splice-block (CVE-2026-31431)
-      shields-put: oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 java-base64 (CVE-2026-114938)
-      shields-put: loaded shields: 2
-
-   ``--catalog`` had ``put-shields`` write what it pushed, with the
-   advisories each shield mitigates, and
-   :doc:`/operate/backend/shields-put` loads that file. xtop lists the
-   two in its shields view. Nothing runs on the target yet: a published
-   package reaches a target only through the tree.
+   The test VM's signed config names no tree. It names the stack's tree
+   service, and carries a tenant token that ``make vm`` got from
+   ``shirudo backend tenant token``, so the target asks the service
+   which tree to follow at every sync and is told none until an
+   operator of its tenant binds it. ``group put`` puts the group
+   ``lab`` on the tree, and ``node put`` puts the target, by the name
+   of its attestation key, into that group
+   (:doc:`/operate/backend/tree-server`). ``make vm`` wrote the key's
+   name to ``enroll.json``.
 
 Block the kernel flaw
 ---------------------
 
-1. Append the kernel shield to the tree:
+1. Add the kernel shield to the tree:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest "$CVE_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:b13473fa4bdff594dd39f948e5d19fc4276fd3363ace67ab80b5ba0849efbebe
+      operator$ shirudo backend publication add local-tree cve-2026-31431-alg-splice-block
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"cve-2026-31431-alg-splice-block","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:8bc273ef9015e5c00f38bb69117f9f0fe094cc8eff202d6932ce03afcb9ef772"}
 
-   The tree is a signed list of operations. This one says ``add`` with
-   the upatch's payload digest and its selector, which reads the kernel
-   configuration: only a target built with
+   The service runs ``shirudo bpm tree append`` for the version the
+   catalog holds. The tree is a signed list of operations. This one
+   says ``add`` with the upatch's payload digest and its selector,
+   which reads the kernel configuration: only a target built with
    ``CONFIG_CRYPTO_USER_API_AEAD`` loads it.
 
 2. Wait for the target's next sync, at most 10 seconds on the test VM,
@@ -206,21 +230,25 @@ Block the kernel flaw
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 1 (operations: 1, fixes: 1)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 2 (operations: 1, fixes: 1)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 1 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +22, build 59400f7e
-      4 chain: pass, root 4de4d83c
-      5 head: pass, seq 1 of 1, generation 1
+      2 fresh: pass, last record 5 s ago
+      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +22, build 99f19dcb
+      4 chain: pass, root a57f3a3e
+      5 head: pass, seq 1 of 1, generation 2
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
-   :doc:`/operate/backend/tree-ingest` reads the tree as a target does.
+   :doc:`/operate/backend/tree-ingest` reads the tree as a target does
+   and loads it for the tenant ``acme``, the one the target enrolled
+   into: the backend holds a node only against a tree of its own tenant,
+   and without ``--tenant`` checks 4 to 7 read ``publication unknown``.
    Checks 4 to 6 then hold the target's keepalive against it: the target
-   is at operation 1 of 1 and runs the one upatch that operation leaves
+   is at operation 1 of 1, in the tree's second generation, the first
+   being the empty tree, and runs the one upatch that operation leaves
    loaded. Check 3 fails here because the target's tamper counters rose
    after its first record; :doc:`/operate/backend/status` says how each
    check reads a record.
@@ -228,12 +256,12 @@ Block the kernel flaw
 Guard the JVM
 -------------
 
-1. Append the Java shield:
+1. Add the Java shield:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest "$JAVA_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:02c6eb7391955e4c95e12883400f8def7c96f5fd79c5e2334c6704c5aafef566
+      operator$ shirudo backend publication add local-tree java-base64
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"java-base64","version":"1.0.0","op":"add","seq":2,"generation":3,"manifest_digest":"sha256:5af0af59dc9440efa6b20481869da71544d889a58c7e8a8f502ffcc31978b1fe"}
 
 2. After the next sync, list the target's upatches:
 
@@ -243,7 +271,7 @@ Guard the JVM
       Archived upatches (/var/lib/shirudo/upatches):
         NAME                             LOADED  TYPE    KIND  PAYLOAD
         cve-2026-31431-alg-splice-block  yes     load    bpf   42dc3be289a0f3d7..
-        java-base64                      yes     load    java  fea9e483dd384ec7..
+        java-base64                      yes     load    java  197cb92c8fdeab97..
 
    A Java upatch is a signed agent jar. The target verified it as it
    verifies a BPF upatch, sealed the jar and named it in
@@ -267,14 +295,14 @@ Guard the JVM
 Take the shields back
 ---------------------
 
-1. Append a delete for each shield:
+1. Remove each shield from the tree:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest "$JAVA_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:21a2aaa16532bb25d310014ec3c32d0cf282b7ead233bb0df911cf05d4942a65
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest "$CVE_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:4817283178193d0ef0c858b701db7e585efbcad153abee015caba0efc67c6f19
+      operator$ shirudo backend publication remove local-tree java-base64
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"java-base64","version":"1.0.0","op":"delete","seq":3,"generation":4,"manifest_digest":"sha256:4eed2a2a0f086c35b4da0707eb20219ffb674dc97b35892f0162394f60c0b5cc"}
+      operator$ shirudo backend publication remove local-tree cve-2026-31431-alg-splice-block
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"cve-2026-31431-alg-splice-block","version":"1.0.0","op":"delete","seq":4,"generation":5,"manifest_digest":"sha256:af080418e9a86c417f3055123e267d786476a30df7306c7681986129666d23ab"}
 
    The tree only grows: a delete is one more signed operation, and the
    adds stay on record before it.
@@ -299,15 +327,15 @@ Take the shields back
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 4 (operations: 4, fixes: 2)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 5 (operations: 4, fixes: 2)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 10 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +50, build 59400f7e
-      4 chain: pass, root 75c9c1c3
-      5 head: pass, seq 4 of 4, generation 4
+      2 fresh: pass, last record 2 s ago
+      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +50, build 99f19dcb
+      4 chain: pass, root 3e3a7a57
+      5 head: pass, seq 4 of 4, generation 5
       6 set: pass, 0 loaded
       7 peers: no peers, 1 in group
 
@@ -320,14 +348,13 @@ Tear down
 The guides share the stack, the VM and the tree: skip this section to
 go on to another one.
 
-1. Remove the VM, the stack and the files of this guide:
+1. Remove the VM and the stack:
 
    .. code-block:: console
 
       operator$ make vm-stop VM_NAME=quickstart
       operator$ make vm-clean VM_NAME=quickstart
       operator$ make stack-down
-      operator$ rm build/tutorial/shields.json
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
    the registry with the tree in it, the backend's tables and the CA

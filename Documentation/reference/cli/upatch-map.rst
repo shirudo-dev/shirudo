@@ -21,9 +21,8 @@ Usage
 
    shirudo upatch map [<upatch>] [--json | --json=<path>]
    shirudo upatch map <upatch> <map> [--json | --json=<path>] [--show-full] [--peek]
-                      [--otel [--otel-endpoint=<url>] [--tenant-id=<id>]
-                              [--otel-insecure] [--otel-retries=<retries>]
-                              [--s3-uri=<uri>]]
+                      [--otel [--otel-endpoint=<url>] [--otel-insecure]
+                              [--otel-retries=<retries>] [--s3-uri=<uri>]]
    shirudo upatch map --all [--json | --json=<path>] [--show-full] [--peek]
                       [--otel [<otlp-options>]]
 
@@ -76,7 +75,8 @@ Every map
 ``map_export.json_path`` turns on JSON output to that file and
 ``map_export.otel_endpoint`` turns on OTLP, together with the tenant,
 TLS, retry, size and S3 settings. Options on the command line take
-precedence.
+precedence. An OTLP export of ``--all`` also sends the tenant token of
+the file ``tenant.token_file`` names, as ``Authorization: Bearer``.
 
 With neither a JSON nor an OTLP destination, ``--all`` prints every map in
 full detail on standard output, draining every serializer-backed map
@@ -122,15 +122,12 @@ Options
      - ``map_export.otel_endpoint`` with ``--all``, else the
        ``OTEL_EXPORTER_OTLP_*`` variables, else ``http://localhost:4318``
      - OTLP base URL. The signal path is appended.
-   * - ``--tenant-id``
-     - ``<id>``, 1 to 128 of ``A-Z a-z 0-9 . _ -``
-     - ``map_export.tenant_id`` with ``--all``
-     - Send an ``X-Tenant-ID`` header.
    * - ``--otel-insecure``
      - none
      - ``map_export.otel_insecure`` with ``--all``
      - Allow cleartext OTLP to a remote host, or turn off HTTPS
-       certificate verification.
+       certificate verification. Refused at the send when
+       ``tenant.token_file`` names a token: the export fails.
    * - ``--otel-retries``
      - ``<retries>``, 0 to 10
      - 3
@@ -157,7 +154,8 @@ Exit status
    * - 1
      - A map could not be read, written as JSON or sent. With ``--all``
        the other maps are still handled. Also, with ``--all``, the
-       configuration cannot be loaded.
+       configuration cannot be loaded, or with ``--otel`` the tenant
+       settings are invalid or the tenant token cannot be read.
    * - 2
      - A usage error: an unknown or repeated option, a value missing,
        empty or invalid, positional arguments with
@@ -196,7 +194,7 @@ Send one map to a collector:
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318 --tenant-id=fleet-eu-1
+   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318
 
 Related
 -------

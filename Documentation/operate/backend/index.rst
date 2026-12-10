@@ -18,7 +18,10 @@ run against, at the scale of many nodes and many upatches, which
 validates the event structure and the workflows with a working backend.
 
 A target only sends its keepalive to the collector it is configured
-with, and nothing on the target depends on the backend. The backend does
+with, and nothing on the target depends on the backend unless its signed
+config names one of the backend's two services: the enrollment service,
+which a target asks once, and the tree service, which a target whose
+tree subscription names it asks at every tree sync. The backend does
 make it possible to test many nodes and to validate resource
 requirements. Start from it and adapt retention, access control, sizing
 and features for your deployment.
@@ -79,23 +82,50 @@ Files
      - The schema, loaded in the order of the file names, and
        ``apply-retention.sh``, which sets how long ``shirudo.keepalive``
        keeps a record and ``shirudo.boot_first`` a boot.
+   * - :src:`tools/backend/schema/openapi/`
+     - OpenAPI 3.1 descriptions of the calls of the enrollment service,
+       the tree service, the upatch service and the SBOM service, for a
+       client generator or an API browser.
+   * - :src:`tools/backend/schema/otlp/`
+     - JSON Schemas of what a target sends the collector: the keepalive
+       document and its body, the map snapshot, the reference to a
+       snapshot in S3 and the map metrics, for a collector or a
+       consumer that checks a document before it reads it.
    * - :src:`tools/backend/jobs/tree-ingest`
      - Loads every segment of a upatch tree into the reference tables.
+   * - :src:`tools/backend/jobs/tree-ingest-all`
+     - Runs ``tree-ingest`` for every tree the tree service knows
+       (:doc:`tree-ingest`).
    * - :src:`tools/backend/jobs/labels-put`
      - Loads the labels the operator gives the nodes, out of band
        (:doc:`labels-put`).
    * - :src:`tools/put-shirudo-build`
-     - Allows builds of shirudo, by ``version_id`` or binary, in
-       ``shirudo.expected_builds`` (:doc:`maintain`).
+     - Allows builds of shirudo to the nodes of every tenant, by
+       ``version_id`` or binary, in ``shirudo.expected_builds``
+       (:doc:`maintain`).
    * - :src:`tools/backend/jobs/enroll-put`
      - Enrolls the attestation keys a builder created in TPMs, from its
        records (:doc:`enroll-put`).
+   * - :src:`tools/backend/jobs/tenants-put`
+     - Loads the digests of the tenant tokens the enrollment service's
+       policy names, by which the backend knows a node's tenant
+       (:doc:`tenants-put`).
+   * - :src:`tools/backend/servers`
+     - The service nodes enroll their attestation keys with
+       (:doc:`enroll-server`), the service that tells a node which
+       upatch tree it follows (:doc:`tree-server`), the service that
+       keeps the catalog of the upatches each tenant has published
+       (:doc:`upatch-server`), and the service that stores the SBOMs of
+       each tenant's images and answers what their scans found
+       (:doc:`sbom-server`).
    * - :src:`tools/backend/jobs/shields-put`
      - Loads the shields that :src:`tools/put-shields` pushed, as
        available to append to a tree (:doc:`shields-put`).
    * - :src:`tools/backend/jobs/sbom-put`
      - Stores the CycloneDX SBOM of an image in the SBOM store, for an
        image pipeline to call (:doc:`sbom-put`).
+   * - :src:`tools/backend/jobs/sbom-delete`
+     - Removes one image from the SBOM store (:doc:`sbom-delete`).
    * - :src:`tools/backend/jobs/sbom-scan`
      - Scans the SBOM of every image in the SBOM store and loads the
        outcome into ``sbom_images`` and ``sbom_vulns``.
@@ -120,8 +150,15 @@ Files
    tree-ingest
    sbom-scan
    sbom-put
+   sbom-delete
    labels-put
    enroll-put
+   tenants-put
+   enroll-server
+   tree-server
+   upatch-server
+   sbom-server
+   login-provider
    shields-put
    maintain
    boot-baselines

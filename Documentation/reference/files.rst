@@ -82,11 +82,23 @@ Operator host
      - ``0700``
      - Staging directory of a package build (``/tmp`` when ``TMPDIR``
        is unset), removed when the build ends.
+   * - ``$XDG_CONFIG_HOME/shirudo/backend-session.json``,
+       ``$HOME/.config/shirudo/backend-session.json``
+     - ``backend login``
+     - ``0600``, in directories it makes with ``0700``
+     - The session of the user with the example backend's services:
+       a token for each, their addresses, and what ``login`` needs to
+       get the next tokens, which with an identity provider is a
+       refresh token. The one file an operator's command keeps
+       without being told where. See :doc:`/reference/cli/backend`.
    * - ``/etc/shirudo/shirudo.conf``
      - administrator
      - none
      - Operator settings, such as ``tls.classical_hosts``. See
        :doc:`/reference/configuration`.
+
+``backend issuer init`` writes the key file the caller names with mode
+``0600``.
 
 Output files the caller names: ``.upatch`` artifacts and ``.vouch``
 files with mode ``0644``, ``.bee`` packages with mode ``0600``.
@@ -201,6 +213,18 @@ the label as foreign. In the initrd, ``init`` binds
      - ``0600``
      - ``skipped: module not loaded`` for an ``add`` operation whose
        target is absent.
+   * - ``bpm/tree-leaving.json``
+     - ``bpm tree sync``
+     - ``0600``
+     - A leave of the upatch tree in progress: the tree being left, the
+       generation, cursor and projection root it is left at, and the
+       tree it is left for. Removed when the leave is over.
+   * - ``bpm/tree-left.json``
+     - ``bpm tree sync``
+     - ``0600``
+     - The trees the target left, at most 64, each with the generation
+       and cursor it was left at. Never pruned: it refuses an older
+       publication when the target joins one of them again.
    * - ``config-update/lock``, ``state``, ``events``
      - ``init``, ``image update``
      - ``0600``
@@ -221,6 +245,16 @@ the label as foreign. In the initrd, ``init`` binds
      - none
      - Staging directory of a fetch. The next fetch removes one that a
        killed fetch left behind.
+   * - ``enrolled``
+     - ``attest enroll``
+     - ``0644``
+     - What an enrollment service enrolled this target as: the
+       attestation key's name, the node ID, the ``enroll.url`` of the
+       service and a digest of the tenant token, one per line, the
+       digest under a tag of its own, never the one
+       ``shirudo.tenant_tokens`` keeps. ``attest enroll`` sends nothing
+       while it names the TPM's attestation key, the configured service
+       and the configured token, and ``status`` reports it. Removing it makes the target enroll again.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 

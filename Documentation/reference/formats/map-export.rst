@@ -14,6 +14,13 @@ map, a reference to a snapshot stored in S3, or a line of JSON. The
 transport, the endpoint and the resource it shares with the keepalive
 are in :doc:`otlp`.
 
+The JSON Schemas :src:`tools/backend/schema/otlp/map-snapshot.json`,
+:src:`tools/backend/schema/otlp/map-snapshot-reference.json` and
+:src:`tools/backend/schema/otlp/map-metrics.json` give the three OTLP
+documents for a program to check one against. This page and the code
+are the reference: where a schema differs from either, the schema is
+wrong.
+
 Map snapshot log
 ----------------
 

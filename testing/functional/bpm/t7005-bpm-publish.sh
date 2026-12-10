@@ -484,6 +484,32 @@ PY
 	grep -q "no \[upatches.tree\] entries" "$WORK/plain.err"
 '
 
+# A registry that serves the manifest of a tree and not its layers is not
+# one without the tree: a first generation signed there would replace the
+# tree's history under its own tag.
+test_expect_success 'tree append starts no tree where a manifest is served without its layers' '
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/torn" \
+		--tree-id torn --keys-dir "$WORK/keys" >/dev/null 2>&1 &&
+	cp "$REG/ns/torn/manifests/stable" "$WORK/torn.manifest" &&
+	for n in 0 1; do
+		layer=$(python3 -c "
+import json, sys
+print(json.load(open(sys.argv[1]))[\"layers\"][int(sys.argv[2])][\"digest\"])" \
+			"$WORK/torn.manifest" "$n") &&
+		mv "$REG/ns/torn/blobs/$layer" "$WORK/torn.layer" &&
+		! "$S" bpm tree append "$WORK/t7005-1.0.0.bee" \
+			"oci://$REGISTRY/ns/torn" --tree-id torn \
+			--keys-dir "$WORK/keys" --op delete \
+			>"$WORK/torn.out" 2>"$WORK/torn.err" &&
+		grep -q "cannot read the publication at oci://$REGISTRY/ns/torn:stable" \
+			"$WORK/torn.err" &&
+		cmp -s "$REG/ns/torn/manifests/stable" "$WORK/torn.manifest" &&
+		mv "$WORK/torn.layer" "$REG/ns/torn/blobs/$layer" || exit 1
+	done &&
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/torn" \
+		--tree-id torn --keys-dir "$WORK/keys" --op delete >/dev/null 2>&1
+'
+
 # A package of one XDP upatch named $1 for the device classes $2, with $3
 # as the rest of its tree entry. A second name $4 adds an upatch for the
 # same classes.
@@ -684,6 +710,147 @@ test_expect_success 'bpm tree append takes --package-digest with an oci:// packa
 	usage_status "oci://$REGISTRY/ns/t7005:1.0.0" "oci://$REGISTRY/ns/tree-oci" \
 		--package-digest sha256:ABC &&
 	grep -q "is not sha256:<64 lowercase hex>" "$WORK/usage.err"
+'
+
+# The trees the publication at ns/tree-accept:stable accepts nodes from,
+# or - without the key.
+accepts_now() {
+	split_layers "$REG/ns/tree-accept/manifests/stable" \
+		"$REG/ns/tree-accept" "$WORK/accept" &&
+		python3 -c '
+import json, sys
+print(" ".join(json.load(open(sys.argv[1])).get("accepts", ["-"])))' \
+			"$WORK/accept.payload"
+}
+
+accept_append() {
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" \
+		"oci://$REGISTRY/ns/tree-accept" --keys-dir "$WORK/keys" "$@" \
+		>/dev/null 2>"$WORK/accept.err"
+}
+
+accept_usage() {
+	accept_append "$@"
+	test $? -eq 2
+}
+
+test_expect_success 'tree append signs the trees a publication accepts nodes from' '
+	accept_append --tree-id moved --accept-from fleet-base \
+		--accept-from fleet-canary &&
+	[ "$(accepts_now)" = "fleet-base fleet-canary" ] &&
+	cms_verify "$WORK/accept.sig" "$WORK/accept.payload"
+'
+
+test_expect_success 'the next generation carries them and takes each tree once' '
+	accept_append --tree-id moved --op delete --accept-from fleet-base \
+		--accept-from fleet-edge &&
+	[ "$(accepts_now)" = "fleet-base fleet-canary fleet-edge" ]
+'
+
+test_expect_success '--accept-none drops them before --accept-from adds' '
+	accept_append --tree-id moved --accept-none --accept-from fleet-edge &&
+	[ "$(accepts_now)" = fleet-edge ] &&
+	accept_append --tree-id moved --op delete --accept-none &&
+	[ "$(accepts_now)" = - ]
+'
+
+test_expect_success 'a tree accepts neither itself nor what is no tree ID nor a seventeenth tree' '
+	cp "$REG/ns/tree-accept/manifests/stable" "$WORK/accept.manifest" &&
+	! accept_append --tree-id moved --accept-from moved &&
+	grep -q "tree moved cannot accept nodes from itself" "$WORK/accept.err" &&
+	accept_usage --tree-id moved --accept-from no/tree &&
+	accept_usage --tree-id moved $(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+		printf " --accept-from tree-%d" "$i"; done) &&
+	cmp -s "$REG/ns/tree-accept/manifests/stable" "$WORK/accept.manifest"
+'
+
+# Run append on the tree ns/pinned with $@; its output lands in
+# $WORK/pinned.out, its errors in $WORK/pinned.err.
+pinned_append() {
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/pinned" \
+		--tree-id pinned --keys-dir "$WORK/keys" "$@" \
+		>"$WORK/pinned.out" 2>"$WORK/pinned.err"
+}
+
+# A registry can serve an older generation the key signed, and the append
+# would sign a second branch of the tree on it.
+test_expect_success 'tree append extends the publication --parent-digest names and no other' '
+	pinned_append &&
+	first=$(cut -d" " -f2 "$WORK/pinned.out") &&
+	pinned_append --op delete --parent-digest "$first" &&
+	second=$(cut -d" " -f2 "$WORK/pinned.out") &&
+	[ "$first" != "$second" ] &&
+	cp "$REG/ns/pinned/manifests/stable" "$WORK/pinned.manifest" &&
+	! pinned_append --parent-digest "$first" &&
+	grep -q "ns/pinned:stable holds publication $second, not $first; refusing to extend another generation" \
+		"$WORK/pinned.err" &&
+	cmp -s "$REG/ns/pinned/manifests/stable" "$WORK/pinned.manifest" &&
+	pinned_append --parent-digest "$second"
+'
+
+test_expect_success '--parent-digest refuses a reference without a publication and what is no digest' '
+	! "$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/unpinned" \
+		--tree-id unpinned --keys-dir "$WORK/keys" \
+		--parent-digest "$(cut -d" " -f2 "$WORK/pinned.out")" \
+		>/dev/null 2>"$WORK/unpinned.err" &&
+	grep -q "ns/unpinned:stable holds no publication, not sha256:" "$WORK/unpinned.err" &&
+	! test -e "$REG/ns/unpinned/manifests/stable" &&
+	rc=0 &&
+	{ pinned_append --parent-digest sha256:abc || rc=$?; } &&
+	[ "$rc" -eq 2 ] &&
+	grep -q -- "--parent-digest sha256:abc is not sha256:<64 lowercase hex>" \
+		"$WORK/pinned.err"
+'
+
+# A package of two upatches, each with a tree entry.
+mkdir -p "$WORK/pair" &&
+ln -s "$REPO/vendor" "$WORK/pair/vendor" &&
+ln -s "$REPO/bpf" "$WORK/pair/bpf" &&
+printf '[package]\nname = "pair"\n' >"$WORK/pair/Beefile" &&
+for name in pair-a pair-b; do
+	printf '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n#include "vmlinux.h"\n#include <bpf/bpf_helpers.h>\n#include <bpf/bpf_tracing.h>\n\nchar _license[] SEC("license") = "Dual BSD/GPL";\n\nSEC("fentry/do_nanosleep")\nint BPF_PROG(pair_fn)\n{\n\treturn 0;\n}\n' \
+		>"$WORK/pair/$name.bpf.c" &&
+	printf '\n[[upatches]]\nsource = "%s.bpf.c"\n\n[upatches.tree]\nid = "%s"\n' \
+		"$name" "$name" >>"$WORK/pair/Beefile" || break
+done
+
+# Run append of the pair package on the tree ns/pair with $@.
+pair_append() {
+	"$S" bpm tree append "$WORK/pair-1.0.0.bee" "oci://$REGISTRY/ns/pair" \
+		--tree-id pair --keys-dir "$WORK/keys" "$@" \
+		>"$WORK/pair.out" 2>"$WORK/pair.err"
+}
+
+# The operations of the tree ns/pair, as "seq op id", on one line.
+pair_ops() {
+	"$S" bpm tree show "oci://$REGISTRY/ns/pair" --cert "$WORK/keys/cert.der" |
+		python3 -c '
+import json, sys
+print(" ".join("%d %s %s" % (o["seq"], o["op"], o["id"])
+               for o in json.load(sys.stdin)["document"]["operations"]))'
+}
+
+test_expect_success 'tree append takes one entry of a package with --entry' '
+	( cd "$WORK" && "$S" bpm build pair --version 1.0.0 \
+		--keys-dir "$WORK/keys" ) >&2 &&
+	pair_append --entry pair-b &&
+	[ "$(pair_ops)" = "1 add pair-b" ] &&
+	pair_append --entry pair-a &&
+	pair_append --op delete --entry pair-b &&
+	[ "$(pair_ops)" = "1 add pair-b 2 add pair-a 3 delete pair-b" ] &&
+	pair_append --op delete &&
+	[ "$(pair_ops)" = "1 add pair-b 2 add pair-a 3 delete pair-b 4 delete pair-a 5 delete pair-b" ]
+'
+
+test_expect_success '--entry refuses an id the package has no tree entry for' '
+	cp "$REG/ns/pair/manifests/stable" "$WORK/pair.manifest" &&
+	! pair_append --entry pair-c &&
+	grep -q "pair-1.0.0.bee has no \[upatches.tree\] entry pair-c" "$WORK/pair.err" &&
+	rc=0 &&
+	{ pair_append --entry "not/a/name" || rc=$?; } &&
+	[ "$rc" -eq 2 ] &&
+	grep -q "invalid --entry not/a/name" "$WORK/pair.err" &&
+	cmp -s "$REG/ns/pair/manifests/stable" "$WORK/pair.manifest"
 '
 
 test_done

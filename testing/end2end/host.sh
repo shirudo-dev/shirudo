@@ -13,8 +13,16 @@
 # t9111 runs against them. On x86-64, which the java-base64 shield
 # selects, a third fresh edge node takes theirs, the registry empty again,
 # and t9113 runs against it. A fourth fresh edge node and an empty
-# registry are for t9114, and on x86-64, which tls-pqc-kex is written
-# for, a last one for t9115.
+# registry are for t9114, on x86-64, which tls-pqc-kex is written for,
+# a fifth one for t9115, a sixth fresh edge node for t9116, which
+# enrolls it through the enrollment service of tools/backend, run on the
+# host, a seventh with an empty registry for t9117, which the tree service
+# of tools/backend, run on the host, assigns its tree, an eighth with an
+# empty registry for t9118, which follows the trees the upatch service
+# of tools/backend publishes there, and a last one with an empty
+# registry for t9119, which follows a tree that service merges from two
+# others, and for t9120 after it, which stores the SBOM of that node's
+# image through the SBOM service of tools/backend.
 
 set -eu
 
@@ -23,6 +31,7 @@ REPO=$PWD
 : "${TEST_VM_HOST_BUNDLE:?the test VM bundle is required}"
 HOST_PRIVATE_DIR="${TEST_VM_HOST_PRIVATE_DIR:-/tmp/shirudo-test-vm-private-$(id -u)}"
 KEYS=$HOST_PRIVATE_DIR/operator-keys/keys
+CONFIG_KEYS=$HOST_PRIVATE_DIR/config-keys/keys
 W=$REPO/build/test-vm/end2end
 TLS_DIR=$HOST_PRIVATE_DIR/end2end-tls
 # The operator's SSH key and disk, which holds its own key, stay out of the
@@ -40,6 +49,8 @@ STACK_PERSIST=0
 S=$REPO/shirudo
 BACKEND=$REPO/tools/backend
 export SHIRUDO_BUILD="$REPO/tools/shirudo-build/shirudo-build"
+export SHIRUDO_BACKEND="$REPO/tools/shirudo-backend/shirudo-backend"
+export SHIRUDO_BACKEND_SESSION="$W/backend-session.json"
 export BPM_OCI_CA_FILE="$W/ca.pem"
 MAKE=${MAKE:-make}
 E2E_VM=${E2E_VM:-${VM_NAME:-end2end-$$}}
@@ -49,6 +60,7 @@ BEE=$W/pkg/kernel-obs-1.0.0.bee
 OPERATOR_SH=/workspace/shirudo/testing/end2end/operator.sh
 OPERATOR_OUT=/mnt/shirudo-out/end2end
 CHECKER=$REPO/tools/quote-check/shirudo-quote-check
+ENROLL_CRATE=$REPO/tools/backend/servers
 KEEPALIVE=$REPO/testing/fixtures/keepalive
 NODES_DIR=$W
 NODES_HOST=127.0.0.1
@@ -159,6 +171,12 @@ host_test() {
 	say "${1%%-*}, on the host, against the nodes of this round"
 	rc=0
 	(cd testing && E2E=$W END2END_BACKEND=$BACKEND END2END_KEYS=$KEYS \
+		END2END_CONFIG_KEYS=$CONFIG_KEYS \
+		END2END_ENROLL_SERVER=$END2END_ENROLL_SERVER \
+		END2END_TREE_SERVER=$END2END_TREE_SERVER \
+		END2END_UPATCH_SERVER=$END2END_UPATCH_SERVER \
+		END2END_SBOM_SERVER=$END2END_SBOM_SERVER \
+		BACKEND_CLICKHOUSE=$BACKEND_CLICKHOUSE \
 		NODES_DIR=$NODES_DIR NODES_HOST=$NODES_HOST \
 		sh "end2end/$1.sh") >"$log" 2>&1 || rc=$?
 	cat "$log"
@@ -305,6 +323,35 @@ fi
 
 command -v docker >/dev/null 2>&1 || die "docker is required"
 [ -x "$CHECKER" ] || die "no quote checker: $CHECKER; run make quote-check"
+# t9116 runs the enrollment service on the host: the binary
+# END2END_ENROLL_SERVER names, or the crate built here. Found out now, not
+# after an hour of other rounds.
+if [ -z "${END2END_ENROLL_SERVER-}" ]; then
+	command -v cargo >/dev/null 2>&1 ||
+		die "no cargo to build the enrollment service; run .github/scripts/install-rust.sh or name a binary with END2END_ENROLL_SERVER"
+	say "the enrollment service, built from $ENROLL_CRATE"
+	(cd "$ENROLL_CRATE" && cargo build --release --locked) ||
+		die "the enrollment service does not build"
+	END2END_ENROLL_SERVER=$ENROLL_CRATE/target/release/enroll-server
+fi
+[ -x "$END2END_ENROLL_SERVER" ] ||
+	die "no enrollment service: $END2END_ENROLL_SERVER"
+# t9117 runs the tree service, a second program of the same crate, with
+# the program that stands in for a token issuer beside it.
+: "${END2END_TREE_SERVER:=${END2END_ENROLL_SERVER%/*}/tree-server}"
+[ -x "$END2END_TREE_SERVER" ] &&
+	[ -x "${END2END_TREE_SERVER%/*}/tree-server-token" ] ||
+	die "no tree service with its tree-server-token: $END2END_TREE_SERVER"
+# t9118 and t9119 run the upatch service, a third program of that
+# crate, beside the tree service.
+: "${END2END_UPATCH_SERVER:=${END2END_ENROLL_SERVER%/*}/upatch-server}"
+[ -x "$END2END_UPATCH_SERVER" ] ||
+	die "no upatch service: $END2END_UPATCH_SERVER"
+# The SBOM service is a fourth program of that crate, for a test that
+# stores an image's SBOM through it.
+: "${END2END_SBOM_SERVER:=${END2END_ENROLL_SERVER%/*}/sbom-server}"
+[ -x "$END2END_SBOM_SERVER" ] ||
+	die "no SBOM service: $END2END_SBOM_SERVER"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
 repo_dir="$(realpath -m "$REPO")"
 [ "$private_dir" != "$repo_dir" ] &&
@@ -313,6 +360,16 @@ repo_dir="$(realpath -m "$REPO")"
 install -d -m 0700 "$HOST_PRIVATE_DIR"
 chmod 0700 "$HOST_PRIVATE_DIR"
 [ -s "$KEYS/signing_key.pem" ] || die "no host-only operator key: $KEYS"
+# t9117 to t9120 build their node a config image with the tenant token
+# the tree service made, signed with the bundle's config key.
+[ -s "$CONFIG_KEYS/signing_key.pem" ] ||
+	die "no host-only config key: $CONFIG_KEYS; build the bundle again"
+[ -d "$TEST_VM_HOST_BUNDLE/verity/config-assign.source" ] ||
+	die "the bundle holds no source of config-assign; build it again"
+for tool in veritysetup mkfs.ext4; do
+	command -v "$tool" >/dev/null 2>&1 ||
+		die "$tool is required to build a node's config image"
+done
 rm -rf "$W"
 mkdir -p "$W/out" "$W/pkg"
 chmod 0777 "$W/out"
@@ -430,5 +487,26 @@ if [ "$(uname -m)" = x86_64 ]; then
 	node_down edge ""
 	node_clean edge
 fi
+
+lone_node -6 sixth
+host_test t9116-enroll
+node_down edge ""
+node_clean edge
+
+lone_node -7 seventh
+host_test t9117-tree-service
+node_down edge ""
+node_clean edge
+
+lone_node -8 eighth
+host_test t9118-upatch-service
+node_down edge ""
+node_clean edge
+
+lone_node -9 ninth
+host_test t9119-merged-tree
+host_test t9120-sbom-service
+node_down edge ""
+node_clean edge
 
 say "ok"

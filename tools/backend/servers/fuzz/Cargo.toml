@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[package]
+name = "backend-servers-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "BSD-2-Clause"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+backend-servers = { path = ".." }
+libfuzzer-sys = "0.4"
+
+# A crate of its own, so that the service's lock file and build do not
+# carry libFuzzer.
+[workspace]
+
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "answer"
+path = "fuzz_targets/answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_query"
+path = "fuzz_targets/tree_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "operator_token"
+path = "fuzz_targets/operator_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tree_policy"
+path = "fuzz_targets/tree_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upatch_record"
+path = "fuzz_targets/upatch_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upatch_policy"
+path = "fuzz_targets/upatch_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upatch_show"
+path = "fuzz_targets/upatch_show.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sbom_policy"
+path = "fuzz_targets/sbom_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sbom_query"
+path = "fuzz_targets/sbom_query.rs"
+test = false
+doc = false
+bench = false

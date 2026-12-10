@@ -41,11 +41,13 @@
 #include "util/bpm_tree.h"
 #include "util/bpm_source_config.h"
 #include "util/chain.h"
+#include "util/config.h"
 #include "util/crypto.h"
 #include "util/eventlog.h"
 #include "util/format.h"
 #include "util/help.h"
 #include "util/hex.h"
+#include "util/http.h"
 #include "util/io.h"
 #include "util/identity.h"
 #include "util/initrd.h"
@@ -57,11 +59,16 @@
 #include "util/log.h"
 #include "util/options.h"
 #include "util/malloc.h"
+#include "util/measured.h"
 #include "util/paths.h"
 #include "util/seal.h"
+#include "util/tenant.h"
+#include "util/tpm.h"
+#include "util/tree_service.h"
 #include "util/upatch.h"
 #include "util/upatch_pins.h"
 #include "util/upatch_rodata.h"
+#include "util/upatch_verify.h"
 
 struct bpm_source {
 	char name[BPM_MAX_NAME];
@@ -1526,10 +1533,51 @@ static int cmd_bpm_config(int argc, const char **argv)
 struct bpm_tree_config {
 	char endpoint[BPM_MAX_ENDPOINT];
 	char reference[BPM_MAX_DIGEST];
+	/* The one tree the node takes publications of, or "" for any. */
+	char tree_id[BPM_MAX_NAME];
+	/* The authority of the tree service an endpoint names, or "". */
+	char ca_file[PATH_MAX];
+	/*
+	 * A tree service named the tree, where the signed config did not:
+	 * the node leaves its tree for it only if that tree accepts it.
+	 */
+	bool assigned;
 };
+
+/*
+ * A subscription names a repository, a reference and maybe the tree, or
+ * a tree service, which names all three, and maybe its authority.
+ */
+static int tree_config_check(const struct bpm_tree_config *cfg)
+{
+	char url[TREE_SERVICE_URL_MAX];
+	const char *ca = cfg->ca_file;
+
+	if (!tree_service_named(cfg->endpoint)) {
+		if (!cfg->endpoint[0] || !cfg->reference[0] || ca[0])
+			return -EINVAL;
+		if (cfg->tree_id[0] && !bpm_package_name_ok(cfg->tree_id))
+			return -EINVAL;
+		return 0;
+	}
+	if (cfg->reference[0] || cfg->tree_id[0] ||
+	    tree_service_url(cfg->endpoint, url, sizeof(url)))
+		return -EINVAL;
+	if (ca[0] && ca[0] != '/') {
+		pr_err("bpm tree sync: ca_file %s is not an absolute path", ca);
+		return -EINVAL;
+	}
+	return 0;
+}
 
 static int load_tree_config(struct bpm_tree_config *cfg)
 {
+	const struct bpm_conf_key keys[] = {
+		{ "endpoint", cfg->endpoint, sizeof(cfg->endpoint) },
+		{ "reference", cfg->reference, sizeof(cfg->reference) },
+		{ "tree_id", cfg->tree_id, sizeof(cfg->tree_id) },
+		{ "ca_file", cfg->ca_file, sizeof(cfg->ca_file) },
+	};
 	size_t capacity = 0;
 	char *line = NULL;
 	int got, ret = 0;
@@ -1542,19 +1590,14 @@ static int load_tree_config(struct bpm_tree_config *cfg)
 	while (!ret && (got = read_text_line(fp, &line, &capacity,
 					     PATH_MAX - 1)) != 0) {
 		if (got < 0 ||
-		    bpm_parse_tree_line(line, cfg->endpoint,
-					sizeof(cfg->endpoint),
-					cfg->reference,
-					sizeof(cfg->reference)))
+		    bpm_parse_tree_line(line, keys, ARRAY_SIZE(keys)))
 			ret = -EINVAL;
 	}
 	libc_free(line);
 	fclose(fp);
 	if (ret)
 		return ret;
-	if (!cfg->endpoint[0] || !cfg->reference[0])
-		return -EINVAL;
-	return 0;
+	return tree_config_check(cfg);
 }
 
 static bool tree_digest_valid(const char *digest)
@@ -1807,33 +1850,43 @@ static int tree_record_close(struct json_emit e, const __u8 chain[32])
 	return e.err;
 }
 
+/*
+ * Extend the register with event and append the record e holds, open at
+ * its end, to the eventlog. The record is written out before the extend,
+ * which nothing takes back, though it ends in the value the extend gives:
+ * ended here with a value of the same length, it ends with the real one
+ * the same way. A record that could fail after the extend would leave the
+ * register ahead of the log.
+ */
+static int tree_record_measure(const struct json_emit *e,
+			       const __u8 event[32])
+{
+	__u8 chain[32] = {};
+	int ret;
+
+	ret = tree_record_close(*e, chain);
+	if (!ret)
+		ret = chain_extend(event, chain);
+	if (ret)
+		return ret;
+	ret = tree_record_close(*e, chain);
+	return ret ? ret : eventlog_append(e->buf);
+}
+
 static int tree_measure_locked(const struct tree_operation *op,
 			       const __u8 operation_digest[32])
 {
-	__u8 event[32], chain[32] = {};
 	struct json_emit e;
 	char line[4096];
+	__u8 event[32];
 	int ret;
 
 	ret = chain_tree_event(op->seq, operation_digest, event);
 	if (ret)
 		return ret;
-	/*
-	 * The record is written out before the extend, which nothing takes
-	 * back, though it ends in the value the extend gives: ended here
-	 * with a value of the same length, it ends with the real one the
-	 * same way. A record that could fail after the extend would leave
-	 * the register ahead of the log.
-	 */
 	e = (struct json_emit){ .buf = line, .cap = sizeof(line) };
 	tree_record_open(&e, op, event);
-	ret = tree_record_close(e, chain);
-	if (!ret)
-		ret = chain_extend(event, chain);
-	if (ret)
-		return ret;
-	ret = tree_record_close(e, chain);
-	return ret ? ret : eventlog_append(line);
+	return tree_record_measure(&e, event);
 }
 
 static int tree_measure_operation(const struct tree_operation *op,
@@ -2443,47 +2496,92 @@ static int tree_walk_forward(struct tree_source *src, struct tree_sync *sync,
 	return tree_apply_segment(sync, tag, tag_digest, w->n == 1);
 }
 
-static int cmd_bpm_tree_sync(bool dry_run, const char *report_path)
+static int tree_left_load(struct tree_left **out)
+{
+	struct tree_left *left = xcalloc(1, sizeof(*left));
+	int ret;
+
+	if (!left)
+		return -ENOMEM;
+	ret = tree_left_read(left);
+	if (ret) {
+		xfree(left, sizeof(*left));
+		return ret;
+	}
+	*out = left;
+	return 0;
+}
+
+/* The publication is of the tree the subscription names, if it names one. */
+static int tree_expected_check(const struct tree_publication *pub,
+			       const struct bpm_tree_config *cfg)
+{
+	int ret = tree_publication_expected(pub, cfg->tree_id);
+
+	if (ret)
+		pr_err("bpm tree sync: the publication is of tree %s, the subscription names %s",
+		       pub->tree_id, cfg->tree_id);
+	return ret;
+}
+
+/*
+ * A node without a state takes a publication from its first operation,
+ * with nothing to hold an older one against. For a tree it left, the
+ * record of that leave is what refuses a publication from before it.
+ */
+static int tree_rejoin_check(const struct tree_publication *pub)
+{
+	struct tree_left *left;
+	int ret;
+
+	ret = tree_left_load(&left);
+	if (ret)
+		return ret;
+	ret = tree_left_allows(left, pub);
+	xfree(left, sizeof(*left));
+	return ret;
+}
+
+static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
+			     const char *report_path)
 {
 	struct tree_source src = {};
 	struct tree_walk walk = {};
 	struct tree_sync sync = { .dry_run = dry_run };
-	struct bpm_tree_config cfg;
 	struct tree_publication pub = {};
 	char manifest_digest[BPM_MAX_DIGEST];
-	char report[PATH_MAX] = {};
 	int ret;
 
-	if (report_path && strscpy(report, report_path, sizeof(report)) < 0) {
-		ret = -ENAMETOOLONG;
-		goto out;
-	}
-	ret = load_tree_config(&cfg);
-	/* Optional integration: manual `shirudo upatch` remains valid. */
-	if (ret == -ENOENT) {
-		ret = 0;
-		goto out;
-	}
-	if (ret)
-		goto out;
 	ret = tree_state_read(&sync.state);
 	if (!ret)
 		sync.have_state = true;
 	else if (ret != -ENOENT)
 		goto out;
-	ret = tree_source_open(&cfg, &src);
+	ret = tree_source_open(cfg, &src);
 	if (ret)
 		goto out;
-	ret = tree_fetch_checked(&src, cfg.reference, &pub, manifest_digest,
+	ret = tree_fetch_checked(&src, cfg->reference, &pub, manifest_digest,
 				 sizeof(manifest_digest));
 	if (ret)
 		goto out;
+	ret = tree_expected_check(&pub, cfg);
+	if (ret) {
+		tree_sync_report_error("tree_identity", NULL, ret);
+		goto out;
+	}
 	ret = tree_publication_follows(&pub, sync.have_state ?
 					     &sync.state : NULL,
 				       manifest_digest);
 	if (ret < 0)
 		goto out;
 	if (!sync.have_state) {
+		ret = tree_rejoin_check(&pub);
+		if (ret) {
+			pr_err("bpm tree sync: the node left tree %s at a later generation or cursor than this publication holds",
+			       pub.tree_id);
+			tree_sync_report_error("tree_rejoin", NULL, ret);
+			goto out;
+		}
 		sync.state.schema = 1;
 		bpm_copy_string(sync.state.tree_id, sizeof(sync.state.tree_id),
 				pub.tree_id);
@@ -2515,9 +2613,10 @@ static int cmd_bpm_tree_sync(bool dry_run, const char *report_path)
 		sync.state.last_seq = sync.dry_seq;
 	}
 	/* "-" is standard output, where the report goes without --report. */
-	ret = tree_write_report(report[0] && strcmp(report, "-") ? report : NULL,
-				&sync.state, sync.selected, sync.skipped,
-				sync.applied, sync.module_skipped,
+	if (report_path && (!report_path[0] || !strcmp(report_path, "-")))
+		report_path = NULL;
+	ret = tree_write_report(report_path, &sync.state, sync.selected,
+				sync.skipped, sync.applied, sync.module_skipped,
 				sync.dry_run, chain_bound());
 out:
 	tree_walk_free(&walk);
@@ -3069,7 +3168,9 @@ static const struct opt_spec bpm_tree_sync_opts[] = {
 
 static const struct help_item bpm_tree_subcmds[] = {
 	{ "sync", "apply the configured tree on a target" },
+	{ "create", "publish a tree without operations (operator)" },
 	{ "append", "publish a package's tree entries (operator)" },
+	{ "merge", "copy what a merged tree's sources published (operator)" },
 	{ "show", "print a verified publication (operator)" },
 };
 
@@ -3080,16 +3181,23 @@ static const struct help_section bpm_tree_sections[] = {
 
 static const struct help bpm_tree_help = {
 	.usage	    = "shirudo bpm tree sync [--dry-run] [--report=<path>]\n"
+		      "       shirudo bpm tree create <repository> "
+		      "--tree-id <id> [options]\n"
 		      "       shirudo bpm tree append <package-file> "
 		      "<repository> [options]\n"
+		      "       shirudo bpm tree merge <repository> "
+		      "--tree-id <id> [options]\n"
 		      "       shirudo bpm tree show <repository> --cert <file> "
 		      "[--reference <ref>] [--walk]",
-	.summary    = "sync applies the configured tree on a target. append "
-		      "and show are\noperator-only and run in shirudo-build: "
-		      "append publishes the\n[upatches.tree] entries of a "
-		      "built package as the next operations of the\nsigned "
-		      "tree, show prints a verified publication; see their "
-		      "--help where\nthe operator package is installed.",
+	.summary    = "sync applies the configured tree on a target. create, "
+		      "append, merge and\nshow are operator-only and run in "
+		      "shirudo-build: create publishes a signed\ntree "
+		      "without operations, append publishes the "
+		      "[upatches.tree] entries of\na built package as the "
+		      "next operations of a signed tree, merge copies\ninto "
+		      "a merged tree what its sources published, show prints "
+		      "a verified\npublication; see their --help where the "
+		      "operator package is installed.",
 	.sections   = bpm_tree_sections,
 	.n_sections = ARRAY_SIZE(bpm_tree_sections),
 };
@@ -3222,6 +3330,689 @@ static int bpm_info_cmd(int argc, const char **argv)
 	return bpm_finish(-1, ret, "info");
 }
 
+/*
+ * Leaving a tree. A node told to follow another tree than the one its
+ * state names takes away what the old tree loaded, measures that it left
+ * and drops the old tree's state, so that the sync after it joins the new
+ * tree as a node without a state does. BPM_TREE_LEAVING_PATH records the
+ * leave before the first of these steps and goes after the last, and a
+ * sync that finds it finishes that leave before anything else, whatever
+ * the node is told to follow by then.
+ */
+struct tree_leave_item {
+	char name[UPATCH_NAME_MAX + 1];
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	__u32 type;
+};
+
+static int tree_leave_item_cmp(const void *a, const void *b)
+{
+	const struct tree_leave_item *x = a, *y = b;
+
+	return strcmp(x->name, y->name);
+}
+
+/* Whether blob is still what the cache fetched under the name file. */
+static bool tree_artifact_intact(const char *file, const void *blob, size_t len)
+{
+	char hex[65];
+
+	return !bpm_sha256_hex(blob, len, hex, sizeof(hex)) &&
+	       strlen(file) == strlen(hex) + strlen(".upatch") &&
+	       !memcmp(file, hex, strlen(hex));
+}
+
+/*
+ * Whether the upatch item names is the tree's to take away: loaded as the
+ * tree loaded it, or archived as it without being loaded, which the next
+ * boot would restore.
+ */
+static int tree_leave_item_held(const struct tree_leave_item *item)
+{
+	int ret;
+
+	if (!upatch_name_valid(item->name))
+		return 0;
+	ret = upatch_loaded_as(item->name, item->type, item->payload);
+	return ret ? ret : upatch_archived_as(item->name, item->payload);
+}
+
+/*
+ * 1 when blob is a upatch the tree loaded that is still loaded as the
+ * tree loaded it, or still archived as it, which item then names, 0 when
+ * it is neither, -errno when what its name holds cannot be read.
+ */
+static int tree_leave_item_parse(const void *blob, size_t len,
+				 struct tree_leave_item *item)
+{
+	struct upatch u;
+	int ret = 0;
+
+	if (len > UPATCH_FILE_MAX || upatch_open_memory(blob, len, &u))
+		return 0;
+	if (!upatch_is_unload(&u)) {
+		upatch_header_name(&u, item->name);
+		memcpy(item->payload, u.hdr.payload_sha256,
+		       sizeof(item->payload));
+		item->type = u.hdr.type;
+		ret = tree_leave_item_held(item);
+	}
+	upatch_close(&u);
+	return ret;
+}
+
+/*
+ * tree_leave_item_parse() of the artifact the cache holds as file. The
+ * node keeps no record of who loaded a upatch: what the tree fetched and
+ * what is loaded under the same name with the same payload stands for it.
+ * An artifact that cannot be read, or is no longer the bytes its name
+ * addresses, may be such a record and fails the leave. One that is intact
+ * and no upatch never loaded: the cache takes a blob before it is checked.
+ */
+static int tree_leave_item_of(const char *file, struct tree_leave_item *item)
+{
+	char path[PATH_MAX];
+	size_t len;
+	__u8 *blob;
+	int ret;
+
+	if (strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_ARTIFACTS_DIR,
+		       file) < 0)
+		return -ENAMETOOLONG;
+	ret = read_file(path, BPM_MAX_PACKAGE_BYTES, &blob, &len);
+	if (!ret) {
+		ret = tree_artifact_intact(file, blob, len) ?
+		      tree_leave_item_parse(blob, len, item) : -EKEYREJECTED;
+		xfree(blob, len + 1);
+	}
+	if (ret < 0)
+		pr_err("bpm tree sync: cannot tell whether cached artifact %s "
+		       "is loaded: %s", path, strerror(-ret));
+	return ret;
+}
+
+/* The upatches a leave unloads, sorted by name, each once. */
+static int tree_leave_items(struct tree_leave_item **out, size_t *n_out)
+{
+	struct tree_leave_item *items, item;
+	struct dirent *entry;
+	size_t n = 0, i, len;
+	int ret = 0, loaded;
+	DIR *dir;
+
+	*out = NULL;
+	*n_out = 0;
+	dir = opendir(BPM_TREE_ARTIFACTS_DIR);
+	if (!dir)
+		return errno == ENOENT ? 0 : -errno;
+	items = xcalloc(MEASURED_MAX, sizeof(*items));
+	if (!items) {
+		closedir(dir);
+		return -ENOMEM;
+	}
+	while (!ret) {
+		errno = 0;
+		entry = readdir(dir);
+		if (!entry) {
+			ret = -errno;
+			break;
+		}
+		len = strlen(entry->d_name);
+		if (len <= strlen(".upatch") ||
+		    strcmp(entry->d_name + len - strlen(".upatch"), ".upatch"))
+			continue;
+		loaded = tree_leave_item_of(entry->d_name, &item);
+		if (loaded < 0)
+			ret = loaded;
+		if (loaded != 1)
+			continue;
+		/* A upatch the tree fetched under two digests is one upatch. */
+		for (i = 0; i < n && strcmp(items[i].name, item.name); i++)
+			;
+		if (i < n)
+			continue;
+		if (n == MEASURED_MAX)
+			ret = -E2BIG;
+		else
+			items[n++] = item;
+	}
+	closedir(dir);
+	if (ret) {
+		xfree(items, MEASURED_MAX * sizeof(*items));
+		return ret;
+	}
+	qsort(items, n, sizeof(*items), tree_leave_item_cmp);
+	*out = items;
+	*n_out = n;
+	return 0;
+}
+
+static int tree_leave_unload(void)
+{
+	struct tree_leave_item *items;
+	size_t n, i;
+	int ret;
+
+	ret = tree_leave_items(&items, &n);
+	if (ret)
+		return ret;
+	for (i = 0; i < n && ret >= 0; i++)
+		ret = upatch_leave(items[i].name, items[i].type,
+				   items[i].payload);
+	xfree(items, MEASURED_MAX * sizeof(*items));
+	return min(ret, 0);
+}
+
+/*
+ * event = SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
+ * tree_id). Measured once for a leave: a run that finds it as this boot's
+ * last tree record has made the extend already. After a reboot the leave
+ * is measured again, in a register that started from the old tree's root.
+ */
+static int tree_leave_measure_locked(const struct tree_leaving *l)
+{
+	__u8 root[32], event[32];
+	struct json_emit e;
+	char line[4096];
+	int ret;
+
+	ret = eventlog_tree_leave_last(l->tree_id, l->last_seq,
+				       l->projection_root);
+	if (ret)
+		return min(ret, 0);
+	if (hex_decode(l->projection_root, root, sizeof(root)))
+		return -EINVAL;
+	ret = chain_tree_leave_event(l->tree_id, l->last_seq, root, event);
+	if (ret)
+		return ret;
+	e = (struct json_emit){ .buf = line, .cap = sizeof(line) };
+	eventlog_record_open(&e, "tree_leave", event);
+	json_obj_open_key(&e, "leave");
+	json_kv_string(&e, "tree_id", l->tree_id);
+	json_kv_int(&e, "last_seq", l->last_seq);
+	json_kv_string(&e, "projection_root", l->projection_root);
+	json_obj_close(&e);
+	return tree_record_measure(&e, event);
+}
+
+static int tree_leave_measure(const struct tree_leaving *l)
+{
+	int lock, ret;
+
+	lock = eventlog_lock();
+	if (lock < 0)
+		return lock;
+	ret = tree_leave_measure_locked(l);
+	eventlog_unlock(lock);
+	return ret;
+}
+
+/* The mark that refuses an older publication of l's tree to a rejoin. */
+static int tree_leave_mark(const struct tree_leaving *l)
+{
+	struct tree_left *left;
+	int ret;
+
+	ret = tree_left_load(&left);
+	if (ret)
+		return ret;
+	ret = tree_left_add(left, l);
+	if (!ret)
+		ret = tree_left_write(left);
+	xfree(left, sizeof(*left));
+	return ret;
+}
+
+static int tree_bpm_dir_open(void)
+{
+	int state, bpm;
+
+	state = state_root_open();
+	if (state < 0)
+		return state;
+	bpm = seal_open_child(state, "bpm", O_RDONLY | O_DIRECTORY);
+	close(state);
+	return bpm;
+}
+
+/*
+ * The rename takes the whole of the tree's state away at once: from it on
+ * the node follows no tree, and a reboot starts from a zero tree root.
+ */
+static int tree_leave_commit(void)
+{
+	int bpm, ret;
+
+	bpm = tree_bpm_dir_open();
+	if (bpm < 0)
+		return bpm;
+	ret = bpm_pkg_remove_at(bpm, BPM_TREE_LEFT_DIR_NAME);
+	if (ret == -ENOENT)
+		ret = 0;
+	if (!ret && renameat(bpm, BPM_TREE_DIR_NAME, bpm,
+			     BPM_TREE_LEFT_DIR_NAME) && errno != ENOENT)
+		ret = -errno;
+	if (!ret && fsync(bpm))
+		ret = -errno;
+	if (!ret) {
+		ret = bpm_pkg_remove_at(bpm, BPM_TREE_LEFT_DIR_NAME);
+		if (ret == -ENOENT)
+			ret = 0;
+	}
+	if (!ret && unlinkat(bpm, BPM_TREE_LEAVING_NAME, 0) && errno != ENOENT)
+		ret = -errno;
+	if (!ret && fsync(bpm))
+		ret = -errno;
+	close(bpm);
+	return ret;
+}
+
+/*
+ * Make, or finish, the leave l. A run that stops leaves l in place, and
+ * the next one makes every step again: an unload finds nothing loaded, the
+ * measurement finds its record, the mark is the same and the commit takes
+ * away what is left. Once the tree's directory is gone only the commit
+ * remains.
+ */
+static int tree_leave_run(const struct tree_leaving *l)
+{
+	const char *phase = "leave_commit";
+	int ret = 0;
+
+	if (!access(BPM_TREE_VAR_DIR, F_OK)) {
+		phase = "leave_unload";
+		ret = tree_leave_unload();
+		if (!ret) {
+			phase = "leave_measure";
+			ret = tree_leave_measure(l);
+		}
+		if (!ret) {
+			phase = "leave_mark";
+			ret = tree_leave_mark(l);
+		}
+		if (!ret)
+			phase = "leave_commit";
+	} else if (errno != ENOENT) {
+		ret = -errno;
+	}
+	if (!ret)
+		ret = tree_leave_commit();
+	if (ret) {
+		tree_sync_report_error(phase, NULL, ret);
+		return ret;
+	}
+	pr_audit("bpm tree sync: left tree %s at seq %lld for tree %s",
+		 l->tree_id, (__s64)l->last_seq, l->to);
+	return 0;
+}
+
+/*
+ * Where the node leaves its tree: at its state, or past an operation a
+ * sync left in flight when that one counts as applied, which it does
+ * with its line in the tree eventlog or its tree_op among this boot's
+ * records. The leave then measures the cursor and the root the log holds.
+ */
+static int tree_leave_point(const struct tree_state *state,
+			    struct tree_leaving *l)
+{
+	__u8 digest[32], previous[32], next[32], replay[32];
+	struct tree_pending pending;
+	bool applied = false;
+	int ret;
+
+	bpm_copy_string(l->tree_id, sizeof(l->tree_id), state->tree_id);
+	bpm_copy_string(l->projection_root, sizeof(l->projection_root),
+			state->projection_root);
+	l->generation = state->generation;
+	l->last_seq = state->last_seq;
+	ret = tree_pending_read(&pending);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		return ret;
+	if (pending.seq <= state->last_seq)
+		return 0;
+	if (sha256_digest_decode(pending.operation_digest, digest) ||
+	    hex_decode(state->projection_root, previous, sizeof(previous)))
+		return -EINVAL;
+	ret = sha256_2(previous, sizeof(previous), digest, sizeof(digest),
+		       next);
+	if (ret)
+		return ret;
+	ret = tree_event_replay(replay);
+	if (!ret) {
+		if (!memcmp(replay, next, sizeof(replay)))
+			applied = true;
+		else if (memcmp(replay, previous, sizeof(replay)))
+			return -EKEYREJECTED;
+	} else if (ret != -ENOENT) {
+		return -EKEYREJECTED;
+	}
+	if (!applied) {
+		ret = eventlog_tree_op_measured(pending.seq,
+						pending.operation_digest);
+		if (ret < 0)
+			return -EKEYREJECTED;
+		applied = ret;
+	}
+	if (applied) {
+		l->last_seq = pending.seq;
+		hex_encode(next, sizeof(next), l->projection_root);
+	}
+	return 0;
+}
+
+/*
+ * The node can join the tree it is told to follow, checked before it
+ * leaves anything: a leave that could not be followed by a join would
+ * end with the node's upatches gone and none in their place.
+ */
+static int tree_leave_check(const struct bpm_tree_config *cfg,
+			    const struct tree_state *state)
+{
+	struct tree_publication pub = {};
+	char digest[BPM_MAX_DIGEST];
+	struct tree_source src = {};
+	struct tree_left *left = NULL;
+	struct tree_walk walk = {};
+	int ret;
+
+	ret = tree_source_open(cfg, &src);
+	if (!ret)
+		ret = tree_fetch_checked(&src, cfg->reference, &pub, digest,
+					 sizeof(digest));
+	if (!ret)
+		ret = tree_expected_check(&pub, cfg);
+	/* A config that names the tree is signed; a service's answer is not. */
+	if (!ret && cfg->assigned &&
+	    !tree_publication_accepts(&pub, state->tree_id)) {
+		pr_err("bpm tree sync: tree %s does not accept nodes from tree %s",
+		       pub.tree_id, state->tree_id);
+		ret = -EPERM;
+	}
+	if (!ret)
+		ret = tree_left_load(&left);
+	if (!ret)
+		ret = tree_left_room(left, state->tree_id);
+	if (!ret)
+		ret = tree_left_allows(left, &pub);
+	if (!ret)
+		ret = tree_walk_back(&src, &pub, digest, 0, &walk);
+	xfree(left, sizeof(*left));
+	tree_walk_free(&walk);
+	tree_publication_free(&pub);
+	tree_source_clear(&src);
+	return ret;
+}
+
+/*
+ * Leave the tree of state for the one cfg names. *due is set when a dry
+ * run finds the leave to make and makes none; its sync then has no tree
+ * to report on.
+ */
+static int tree_leave(const struct bpm_tree_config *cfg,
+		      const struct tree_state *state, bool dry_run, bool *due)
+{
+	struct tree_leaving l = {};
+	int ret;
+
+	ret = tree_leave_check(cfg, state);
+	if (ret) {
+		pr_err("bpm tree sync: the node follows tree %s and cannot join tree %s; it stays",
+		       state->tree_id, cfg->tree_id);
+		tree_sync_report_error("leave_check", NULL, ret);
+		return ret;
+	}
+	ret = tree_leave_point(state, &l);
+	if (ret) {
+		tree_sync_report_error("leave_pending", NULL, ret);
+		return ret;
+	}
+	bpm_copy_string(l.to, sizeof(l.to), cfg->tree_id);
+	if (dry_run) {
+		pr_info("bpm tree sync: would leave tree %s at seq %lld for tree %s",
+			l.tree_id, (__s64)l.last_seq, l.to);
+		*due = true;
+		return 0;
+	}
+	ret = tree_leaving_write(&l);
+	if (ret) {
+		tree_sync_report_error("leave_record", NULL, ret);
+		return ret;
+	}
+	return tree_leave_run(&l);
+}
+
+/* Finish a leave an earlier sync recorded and did not finish. */
+static int tree_leave_resume(bool dry_run, bool *due)
+{
+	struct tree_leaving l;
+	int ret;
+
+	ret = tree_leaving_read(&l);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret) {
+		tree_sync_report_error("leave_record", NULL, ret);
+		return ret;
+	}
+	if (dry_run) {
+		pr_info("bpm tree sync: would finish leaving tree %s for tree %s",
+			l.tree_id, l.to);
+		*due = true;
+		return 0;
+	}
+	return tree_leave_run(&l);
+}
+
+/* Leave the tree the node follows when the subscription names another. */
+static int tree_leave_told(const struct bpm_tree_config *cfg, bool dry_run,
+			   bool *due)
+{
+	struct tree_state state;
+	int ret;
+
+	if (!cfg->tree_id[0])
+		return 0;
+	ret = tree_state_read(&state);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		return ret;
+	if (!strcmp(state.tree_id, cfg->tree_id))
+		return 0;
+	return tree_leave(cfg, &state, dry_run, due);
+}
+
+/* The name of this node's attestation key, which a tree service knows it by. */
+static int tree_node_name(__u8 ak_name[TPM_NAME_LEN])
+{
+	struct tpm *tpm;
+	int ret;
+
+	ret = tpm_open(&tpm);
+	if (ret)
+		return ret;
+	ret = tpm_ak_name(tpm, ak_name);
+	tpm_close(tpm);
+	return ret;
+}
+
+/*
+ * The token of this node's tenant, from the file tenant.token_file of
+ * shirudo.conf names: a tree service answers a node only with it.
+ */
+static int tree_tenant_token(char token[TENANT_TOKEN_SIZE])
+{
+	struct config cfg __cleanup(config_clear);
+	int ret;
+
+	ret = config_load(&cfg);
+	if (ret) {
+		pr_err("bpm tree sync: settings: %s", strerror(-ret));
+		return ret;
+	}
+	if (!cfg.tenant_valid || !cfg.tenant_token_file[0]) {
+		pr_err("bpm tree sync: tenant.token_file is %s; a tree service answers a node only with its tenant's token",
+		       cfg.tenant_valid ? "not set" : "invalid");
+		return -EINVAL;
+	}
+	ret = tenant_token_read(cfg.tenant_token_file, token);
+	if (ret)
+		pr_err("bpm tree sync: tenant.token_file %s cannot be read%s: %s",
+		       cfg.tenant_token_file,
+		       image_config_active() ? " from the config image" : "",
+		       ret == -EINVAL ? "it holds no tenant token" :
+		       strerror(-ret));
+	return ret;
+}
+
+/* The query of this node: the name of its key and its tenant's token. */
+static int tree_query(char query[TREE_QUERY_MAX], size_t *len)
+{
+	char token[TENANT_TOKEN_SIZE] __sensitive;
+	__u8 ak_name[TPM_NAME_LEN];
+	int ret;
+
+	ret = tree_node_name(ak_name);
+	if (!ret)
+		ret = tree_tenant_token(token);
+	if (!ret)
+		ret = tree_query_emit(ak_name, token, query, TREE_QUERY_MAX,
+				      len);
+	memzero_explicit(token, sizeof(token));
+	return ret;
+}
+
+/* One query of the service at url: its answer, parsed. */
+static int tree_assignment_query(const char *url, struct tls_ca *ca,
+				 struct tree_assignment *out)
+{
+	struct http_reply reply = {};
+	char query[TREE_QUERY_MAX] __sensitive;
+	size_t len;
+	int ret;
+
+	ret = tree_query(query, &len);
+	if (ret) {
+		tls_ca_cleanup(ca);
+		tree_sync_report_error("assignment_identity", NULL, ret);
+		return ret;
+	}
+	ret = http_post_json(url, ca, query, len, TREE_ASSIGNMENT_MAX, &reply);
+	memzero_explicit(query, sizeof(query));
+	tls_ca_cleanup(ca);
+	if (!ret && reply.status != 200) {
+		pr_err("bpm tree sync: %s answered HTTP %d", url, reply.status);
+		ret = -EPROTO;
+	}
+	if (ret) {
+		tree_sync_report_error("assignment_fetch", NULL, ret);
+	} else {
+		ret = tree_assignment_parse(reply.body, reply.len, out);
+		if (ret)
+			tree_sync_report_error("assignment_parse", NULL, ret);
+	}
+	http_reply_free(&reply);
+	return ret;
+}
+
+/*
+ * The query under the authority ca_file names, or the system's alone. With
+ * a config image active that authority is read from the image: the image
+ * is signed, and a path is root's to mount over.
+ */
+static int tree_assignment_ask(const char *url, const char *ca_file,
+			       struct tree_assignment *out)
+{
+	struct cert authority = {};
+	struct tls_ca ca = { .cert = &authority };
+	int ret;
+
+	if (!ca_file[0])
+		return tree_assignment_query(url, NULL, out);
+	ret = keys_read_authority(ca_file, &authority);
+	if (ret) {
+		pr_err("bpm tree sync: ca_file %s cannot be read%s: %s", ca_file,
+		       image_config_active() ? " from the config image" : "",
+		       strerror(-ret));
+		return ret;
+	}
+	ret = tree_assignment_query(url, &ca, out);
+	cert_free(&authority);
+	return ret;
+}
+
+/*
+ * Ask the tree service cfg names which tree the node follows, and put its
+ * answer in the subscription's place. The service chooses the tree and no
+ * more: its repository and reference take the checks a subscription of
+ * the config takes, the tree is fetched and verified as any is, and a
+ * node that follows another tree leaves it only for one that accepts it.
+ * *assigned is false for a node the service assigns no tree.
+ */
+static int tree_assignment_fetch(struct bpm_tree_config *cfg, bool *assigned)
+{
+	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
+	char repository[BPM_MAX_ENDPOINT], url[TREE_SERVICE_URL_MAX];
+	struct tree_assignment a;
+	int ret;
+
+	*assigned = false;
+	ret = tree_service_url(cfg->endpoint, url, sizeof(url));
+	if (!ret)
+		ret = tree_assignment_ask(url, cfg->ca_file, &a);
+	if (ret || !a.assigned)
+		return ret;
+	ret = bpm_oci_parse_tree_repo(a.endpoint, &c, repository,
+				      sizeof(repository));
+	if (ret) {
+		tree_sync_report_error("assignment_check", NULL, ret);
+		return ret;
+	}
+	bpm_copy_string(cfg->endpoint, sizeof(cfg->endpoint), a.endpoint);
+	bpm_copy_string(cfg->reference, sizeof(cfg->reference), a.reference);
+	bpm_copy_string(cfg->tree_id, sizeof(cfg->tree_id), a.tree_id);
+	cfg->assigned = true;
+	*assigned = true;
+	return 0;
+}
+
+/*
+ * A sync of the tree the node is told to follow: a leave an earlier sync
+ * recorded first, with or without a subscription by now, then the leave
+ * the subscription or the tree service asks for, then the sync.
+ */
+static int tree_follow(bool dry_run, const char *report_path)
+{
+	struct bpm_tree_config cfg;
+	bool due = false, assigned;
+	int ret;
+
+	/* Before a leave, which a sync refused for its report would follow. */
+	if (report_path && strlen(report_path) >= PATH_MAX)
+		return -ENAMETOOLONG;
+	ret = tree_leave_resume(dry_run, &due);
+	if (ret || due)
+		return ret;
+	ret = load_tree_config(&cfg);
+	/* Optional integration: manual `shirudo upatch` remains valid. */
+	if (ret == -ENOENT)
+		return 0;
+	if (!ret && tree_service_named(cfg.endpoint)) {
+		ret = tree_assignment_fetch(&cfg, &assigned);
+		if (!ret && !assigned) {
+			pr_info("bpm tree sync: the tree service assigns this node no tree; nothing is synced");
+			return 0;
+		}
+	}
+	if (!ret)
+		ret = tree_leave_told(&cfg, dry_run, &due);
+	if (ret || due)
+		return ret;
+	return cmd_bpm_tree_sync(&cfg, dry_run, report_path);
+}
+
 static int bpm_tree_cmd(int argc, const char **argv)
 {
 	const char *values[ARRAY_SIZE(bpm_tree_sync_opts)] = {};
@@ -3238,7 +4029,8 @@ static int bpm_tree_cmd(int argc, const char **argv)
 		print_subcmd_list(bpm_tree_subcmds, ARRAY_SIZE(bpm_tree_subcmds));
 		return 0;
 	}
-	if (!strcmp(argv[2], "append") || !strcmp(argv[2], "show"))
+	if (!strcmp(argv[2], "create") || !strcmp(argv[2], "append") ||
+	    !strcmp(argv[2], "merge") || !strcmp(argv[2], "show"))
 		return bpm_exec_operator("tree", argc, argv);
 	if (strcmp(argv[2], "sync")) {
 		pr_err("bpm tree: '%s' is not a subcommand", argv[2]);
@@ -3251,9 +4043,10 @@ static int bpm_tree_cmd(int argc, const char **argv)
 		return bpm_exit(ret);
 	/*
 	 * The tree is optional. Avoid taking the BPM lock (and avoid
-	 * requiring writable state directories) when it is not configured.
+	 * requiring writable state directories) when it is not configured
+	 * and the node has no leave to finish.
 	 */
-	if (!tree_configured())
+	if (!tree_configured() && access(BPM_TREE_LEAVING_PATH, F_OK))
 		return 0;
 	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
 		return bpm_fail("initialize curl", -EIO);
@@ -3274,7 +4067,7 @@ static int bpm_tree_cmd(int argc, const char **argv)
 		}
 	}
 	if (ret >= 0)
-		ret = cmd_bpm_tree_sync(dry_run, values[TREE_SYNC_REPORT]);
+		ret = tree_follow(dry_run, values[TREE_SYNC_REPORT]);
 	return bpm_finish(lock, ret, "tree sync");
 }
 

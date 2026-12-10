@@ -339,7 +339,6 @@ enum upatch_map_opt {
 	UPATCH_MAP_PEEK,
 	UPATCH_MAP_OTEL,
 	UPATCH_MAP_OTEL_ENDPOINT,
-	UPATCH_MAP_TENANT_ID,
 	UPATCH_MAP_OTEL_INSECURE,
 	UPATCH_MAP_OTEL_RETRIES,
 	UPATCH_MAP_S3_URI,
@@ -358,8 +357,6 @@ static const struct opt_spec upatch_map_opts[] = {
 		"export maps through signed decoders or automatic classification" },
 	[UPATCH_MAP_OTEL_ENDPOINT] = { "--otel-endpoint", 0, 0, "<url>",
 		"OTLP base URL (signal path is appended)" },
-	[UPATCH_MAP_TENANT_ID] = { "--tenant-id", 0, 0, "<id>",
-		"add X-Tenant-ID to OTLP requests" },
 	[UPATCH_MAP_OTEL_INSECURE] = { "--otel-insecure", 0, 0, NULL,
 		"allow cleartext remote OTLP or disable HTTPS verification" },
 	[UPATCH_MAP_OTEL_RETRIES] = { "--otel-retries", 0, 0, "<0-10>",
@@ -4133,6 +4130,47 @@ static int purge_no_signer(const char *name, int err)
 	return UPATCH_PURGE_NO_SIGNER;
 }
 
+/*
+ * Take name away under the register lock: detach it when it is loaded,
+ * then remove its archive. 1 when it detached something. op names what
+ * takes it away in the messages, "purge" or "leave".
+ */
+static int purge_remove_locked(const char *op, const char *name, __u32 type,
+			       const __u8 *payload, bool loaded,
+			       const char *reason)
+{
+	char persisted[PATH_MAX];
+	int ret;
+
+	if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
+		       UPATCHES_DIR, name) < 0)
+		return -ENAMETOOLONG;
+	/* As for unload: the event first, then the detach it describes. */
+	if (loaded) {
+		ret = upatch_chain_event_locked(type, false, op, name,
+						payload, reason, NULL, NULL);
+		if (ret)
+			return ret;
+		ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
+						 remove_pin_dir(name);
+		if (ret) {
+			pr_err("upatch %s: measured, but failed to remove "
+			       "%s: %s", op, name, strerror(-ret));
+			return ret;
+		}
+	}
+	if (unlink(persisted) != 0 && errno != ENOENT) {
+		pr_err("upatch %s: could not remove %s: %s", op, persisted,
+		       strerror(errno));
+		return -errno;
+	}
+	if (type == UPATCH_TYPE_JAVA)
+		java_options_sync(op);
+	pr_audit("upatch %s: name=%s reason=%s %s", op, name, reason,
+		 loaded ? "detached" : "archive_only");
+	return loaded ? 1 : 0;
+}
+
 static int upatch_purge_locked(const char *name, const struct cert *signer,
 			       const char *reason)
 {
@@ -4158,34 +4196,11 @@ static int upatch_purge_locked(const char *name, const struct cert *signer,
 		return purge_no_signer(name, ret);
 	if (ret != 1)
 		return UPATCH_PURGE_OTHER_SIGNER;
-
-	/* As for unload: the event first, then the detach it describes. */
 	loaded = purge_is_loaded(name, type);
 	if (loaded < 0)
 		return loaded;
-	if (loaded) {
-		ret = upatch_chain_event_locked(type, false, "purge", name,
-						payload, reason, NULL, NULL);
-		if (ret)
-			return ret;
-		ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
-						 remove_pin_dir(name);
-		if (ret) {
-			pr_err("upatch purge: measured, but failed to remove "
-			       "%s: %s", name, strerror(-ret));
-			return ret;
-		}
-	}
-	if (unlink(persisted) != 0 && errno != ENOENT) {
-		pr_err("upatch purge: could not remove %s: %s", persisted,
-		       strerror(errno));
-		return -errno;
-	}
-	if (type == UPATCH_TYPE_JAVA)
-		java_options_sync("purge");
-	pr_audit("upatch purge: name=%s reason=%s %s", name, reason,
-		 loaded ? "detached" : "archive_only");
-	return loaded ? 1 : 0;
+	return purge_remove_locked("purge", name, type, payload, loaded,
+				   reason);
 }
 
 /*
@@ -4210,6 +4225,39 @@ int upatch_purge(const char *name, const struct cert *signer,
 		return lock;
 	}
 	ret = upatch_purge_locked(name, signer, reason);
+	eventlog_unlock(lock);
+	return ret;
+}
+
+int upatch_leave(const char *name, __u32 type,
+		 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
+{
+	bool loaded = false;
+	int lock, ret;
+
+	if (!upatch_name_valid(name))
+		return -EINVAL;
+	lock = eventlog_lock();
+	if (lock < 0) {
+		pr_err("upatch leave: cannot take the register lock: %s "
+		       "(category: tpm_error); nothing measured or detached",
+		       strerror(-lock));
+		return lock;
+	}
+	ret = undo_unmeasured(NULL, "leave");
+	if (!ret) {
+		ret = upatch_loaded_as(name, type, payload);
+		loaded = ret == 1;
+	}
+	/*
+	 * An archive the eventlog records as loaded comes back at the next
+	 * boot, on a node that has left the tree by then.
+	 */
+	if (!ret)
+		ret = upatch_archived_as(name, payload);
+	if (ret == 1)
+		ret = purge_remove_locked("leave", name, type, payload, loaded,
+					  "tree_leave");
 	eventlog_unlock(lock);
 	return ret;
 }
@@ -4440,6 +4488,8 @@ static int export_one_map(const char *upatch, const char *map,
 static int cmd_upatch_map(int argc, const char **argv)
 {
 	struct config export_cfg __cleanup(config_clear) = {};
+	char tenant_token[TENANT_TOKEN_SIZE] __sensitive
+		__cleanup(otel_tenant_token_wipe) = {};
 	struct map_summary *list = NULL;
 	struct otel_opts otel_opts = {
 		.retries = 3,
@@ -4474,13 +4524,6 @@ static int cmd_upatch_map(int argc, const char **argv)
 			break;
 		case UPATCH_MAP_OTEL_ENDPOINT:
 			otel_opts.endpoint = p.value;
-			break;
-		case UPATCH_MAP_TENANT_ID:
-			if (!tenant_id_valid(p.value)) {
-				opt_usage(&p, "--tenant-id takes 1..128 characters using A-Z, a-z, 0-9, '.', '_', or '-'");
-				return EXIT_USAGE;
-			}
-			otel_opts.tenant_id = p.value;
 			break;
 		case UPATCH_MAP_OTEL_INSECURE:
 			otel_opts.allow_insecure = true;
@@ -4533,10 +4576,6 @@ static int cmd_upatch_map(int argc, const char **argv)
 			    export_cfg.map_export_otel_endpoint[0])
 				otel_opts.endpoint =
 					export_cfg.map_export_otel_endpoint;
-			if (!otel_opts.tenant_id &&
-			    export_cfg.map_export_tenant_id[0])
-				otel_opts.tenant_id =
-					export_cfg.map_export_tenant_id;
 			if (!opt_given(&p, UPATCH_MAP_OTEL_INSECURE))
 				otel_opts.allow_insecure =
 					export_cfg.map_export_otel_insecure;
@@ -4549,10 +4588,15 @@ static int cmd_upatch_map(int argc, const char **argv)
 				export_cfg.map_export_otlp_max_bytes;
 			if (!otel_opts.s3_uri && export_cfg.map_export_s3_uri[0])
 				otel_opts.s3_uri = export_cfg.map_export_s3_uri;
+			if (otel_tenant_token_load(&export_cfg, "upatch map",
+						   tenant_token))
+				return 1;
+			otel_opts.tenant_token =
+				tenant_token[0] ? tenant_token : NULL;
 		}
 	}
 
-	if ((otel_opts.endpoint || otel_opts.tenant_id || otel_opts.s3_uri ||
+	if ((otel_opts.endpoint || otel_opts.s3_uri ||
 	     opt_given(&p, UPATCH_MAP_OTEL_INSECURE) ||
 	     opt_given(&p, UPATCH_MAP_OTEL_RETRIES)) && !otel) {
 		opt_usage(&p, "OTLP options require --otel");

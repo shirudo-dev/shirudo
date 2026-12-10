@@ -30,7 +30,8 @@ import { ShieldDetail } from "./ShieldDetail.tsx";
 import { AvailableDetail } from "./AvailableDetail.tsx";
 import { operatorFromEnv } from "../lib/operator.ts";
 import { CreateTree } from "./CreateTree.tsx";
-import { SHIELD_STATUS_COLOR, SeverityText } from "./style.tsx";
+import { SHIELD_STATUS_COLOR, SeverityText, tenantColumn } from "./style.tsx";
+import { tenantLabel } from "../lib/fleet.ts";
 
 /** The upatches of the trees, or the shields available to append. */
 export type ShieldsMode = "trees" | "available";
@@ -70,6 +71,7 @@ const COLUMNS: readonly Column<Shield>[] = [
     sortKey: (s) => SHIELD_STATUS_RANK[s.status],
     render: (s) => <Text color={SHIELD_STATUS_COLOR[s.status]}>{s.status}</Text>,
   },
+  tenantColumn<Shield>(),
   {
     id: "name",
     title: "SHIELD",
@@ -138,6 +140,7 @@ const COLUMNS: readonly Column<Shield>[] = [
 
 const shieldFields = (s: Shield) =>
   [
+    tenantLabel(s.tenant),
     s.id,
     s.treeId,
     s.status,
@@ -162,6 +165,7 @@ const AVAILABLE_COLUMNS: readonly Column<AvailableShield>[] = [
     sortKey: (s) => severityRank(s.severity),
     render: (s) => <SeverityText severity={s.severity} />,
   },
+  tenantColumn<AvailableShield>(),
   {
     id: "name",
     title: "SHIELD",
@@ -234,6 +238,7 @@ const AVAILABLE_COLUMNS: readonly Column<AvailableShield>[] = [
 
 const availableFields = (s: AvailableShield) =>
   [
+    tenantLabel(s.tenant),
     s.id,
     s.package,
     s.version,
@@ -257,7 +262,8 @@ export function ShieldsView({ backend, mode, onModeChange, height, active, onClo
   const [searching, setSearching] = useState(false);
   const [onTabs, setOnTabs] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
-  const keyOf = (s: Shield) => `${s.treeId}\0${s.id}`;
+  const keyOf = (s: Shield) => `${s.tenant}\0${s.treeId}\0${s.id}`;
+  const availableKey = (s: AvailableShield) => `${s.tenant}\0${s.id}`;
 
   const showDetail = (key: string | null) => {
     setDetail(key);
@@ -338,7 +344,7 @@ export function ShieldsView({ backend, mode, onModeChange, height, active, onClo
         undefined,
         "no shield in shirudo.shield_catalog: run make shields, or tools/put-shields --catalog and tools/backend/jobs/shields-put",
       );
-    const detailShield = detail ? (report.shields.find((s) => s.id === detail) ?? null) : null;
+    const detailShield = detail ? (report.shields.find((s) => availableKey(s) === detail) ?? null) : null;
     return (
       <Box flexDirection="column">
         {detail && <AvailableDetail shield={detailShield} height={tableHeight} active={active} onClose={() => showDetail(null)} />}
@@ -349,7 +355,7 @@ export function ShieldsView({ backend, mode, onModeChange, height, active, onClo
             footerHint="t in trees · r refresh"
             rows={report.shields}
             columns={AVAILABLE_COLUMNS}
-            rowKey={(s) => s.id}
+            rowKey={availableKey}
             height={tableHeight}
             active={active && !detail}
             initialSort={{ col: "severity", dir: "asc" }}
@@ -357,7 +363,7 @@ export function ShieldsView({ backend, mode, onModeChange, height, active, onClo
             searchFields={availableFields}
             onSearchingChange={reportSearching}
             onClose={onClose}
-            onOpen={(s) => showDetail(s.id)}
+            onOpen={(s) => showDetail(availableKey(s))}
             summary={(rows, sortedBy) => (
               <>
                 {failed}
@@ -377,7 +383,8 @@ export function ShieldsView({ backend, mode, onModeChange, height, active, onClo
   if (report.shields.length === 0)
     return message(undefined, "no upatch in shirudo.tree_ops: press c to create a tree, or load one with jobs/tree-ingest");
   const detailShield = detail ? (report.shields.find((s) => keyOf(s) === detail) ?? null) : null;
-  const treeIds = new Set(report.shields.map((s) => s.treeId));
+  // Two tenants' trees of one tree_id are two trees.
+  const treeIds = new Set(report.shields.map((s) => `${s.tenant}\0${s.treeId}`));
 
   return (
     <Box flexDirection="column">

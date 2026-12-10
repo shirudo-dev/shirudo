@@ -22,6 +22,8 @@
 #define ATTEST_NONCE_MAX	64
 #define ATTEST_MEMBERS_MAX	256
 #define ATTEST_REPORT_MAX	8192
+/* The "type" of the P-384 endorsement key in evidence and in a challenge. */
+#define ATTEST_EK_TYPE		"ecc-p384"
 
 /*
  * A challenge an operator made with `shirudo attest challenge`: the
@@ -42,6 +44,13 @@ struct attest_challenge {
 
 #define ATTEST_CHALLENGE_MAX	(16 * 1024)
 
+/*
+ * -EINVAL for a document that is not a shirudo-credential challenge or
+ * is longer than ATTEST_CHALLENGE_MAX; attest_challenge_read() also
+ * returns what reading the file does.
+ */
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out);
 int attest_challenge_read(const char *path,
 			  struct attest_challenge *out);
 

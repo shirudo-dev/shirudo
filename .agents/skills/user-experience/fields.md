@@ -11,6 +11,7 @@ to that command brings in line.
 - [Measurement](#measurement)
 - [Packages](#packages)
 - [Results](#results)
+- [Backend session](#backend-session)
 
 ## Upatches
 
@@ -38,7 +39,7 @@ to that command brings in line.
 | Field | Label | Column | JSON key | Shown by | Also spelled |
 |---|---|---|---|---|---|
 | SHA-256 of the certificate's SPKI | `Fingerprint:` | FINGERPRINT | `fingerprint` | `keys`, `status`, `bpm key fingerprint`, `bpm key list`, `keys vouch`, `keys revoke` | `SPKI fingerprint:` and `spki_fingerprint` in `keys` cert and signing key; `spki_sha256_fingerprint` in the package format |
-| SHA-256 of the certificate's DER | `Certificate sha256:` | | `cert_sha256` | `keys`, `status`, `init`, `keys revoke`, eventlog | `Fingerprint:` and `fingerprint` in `keys` cert; `sha256` in `keys` trusted set and `status` |
+| SHA-256 of the certificate's DER | `Certificate sha256:` | | `cert_sha256` | `keys`, `status`, `init`, `keys revoke`, `backend upatch certificate`, eventlog | `Fingerprint:` and `fingerprint` in `keys` cert; `sha256` in `keys` trusted set and `status` |
 | Subject | `Subject:` | | `subject` | `keys`, `status` | |
 | Issuer | `Issuer:` | | `issuer` | `keys` | |
 | Key algorithm | `Algorithm:` | | `algorithm` | `keys`, `status` | `Public key:` in `keys` cert |
@@ -78,3 +79,16 @@ to that command brings in line.
 | State of a condition | | STATUS | `status`, `OK`, `WARN` or `ALERT` | `status` | |
 | Outcome of an operation | | | `result`, `ok` or `failed` | `--report` of `upatch load`, `unload`, `reconcile` | none in the `bpm tree sync` report |
 | Format version | | | `schema` | every JSON document | missing in `image status` |
+
+## Backend session
+
+| Field | Label | Column | JSON key | Shown by | Also spelled |
+|---|---|---|---|---|---|
+| File of the session | `Session file:` | | | `backend login`, `backend status` | |
+| File a certificate was written to | `Certificate file:` | | | `backend upatch certificate` | |
+| Issuer of the tokens | `Issuer:` | | | `backend login`, `backend status` | |
+| Tenant the tokens name | `Tenant:` | | `tenant` in the service's session | `backend login`, `backend status`, `backend session` | |
+| Operator the tokens name | `Operator:` | | `operator` in the service's session | `backend login`, `backend status`, `backend session` | |
+| Service of the session | | NAME | | `backend login`, `backend status` | |
+| When a token expires | | EXPIRES | `expires` in the service's session, in seconds | `backend login`, `backend status`, `backend session` | |
+| Address of a service | | URL | | `backend login`, `backend status` | |

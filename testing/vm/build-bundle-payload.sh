@@ -382,11 +382,25 @@ for generation, (reference, head) in enumerate(heads.items(), start=1):
     payloads.with_name(payloads.name + "-" + reference + ".json") \
         .write_bytes(json.dumps(publication, separators=(",", ":"))
                      .encode())
+
+# A second tree, which t7118 has a node leave the first one for: its one
+# operation loads what the first tree loads at seq 3 and nothing else.
+moved = {
+    "schema": 1,
+    "tree_id": "shirudo-test-move",
+    "generation": 1,
+    "base": {"seq": 0},
+    "operations": [operation(1, "shirudo-test-tree-skip", this_node,
+                             skip_artifact)],
+    "head": {"seq": 1},
+}
+payloads.with_name(payloads.name + "-move-stable.json") \
+    .write_bytes(json.dumps(moved, separators=(",", ":")).encode())
 PY
 
 	for reference in stable updated deleted restored kconfig reloaded \
 			 outcomes stopped fetched fixes keepalive unmatched \
-			 java-added java-deleted; do
+			 java-added java-deleted move-stable; do
 		openssl cms -sign -binary -md sha512 \
 			-in "$payloads-$reference.json" \
 			-signer "$FIXTURE_WORK/trusted/cert.der" \
@@ -402,7 +416,6 @@ import pathlib
 import sys
 
 registry, payloads = map(pathlib.Path, sys.argv[1:3])
-repo = registry / "shirudo" / "upatch-tree"
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -414,10 +427,17 @@ def write(path, body):
 # The manifest in the form bpm tree append writes, which a target takes
 # and no other: the same keys in the same order, with the empty config.
 empty_config = b"{}"
-write(repo / "blobs" / digest(empty_config), empty_config)
 for reference in ("stable", "updated", "deleted", "restored", "kconfig",
                   "reloaded", "outcomes", "stopped", "fetched", "fixes",
-                  "keepalive", "unmatched", "java-added", "java-deleted"):
+                  "keepalive", "unmatched", "java-added", "java-deleted",
+                  "move-stable"):
+    # The second tree has a repository of its own.
+    repo = registry / "shirudo" / "upatch-tree"
+    tag = reference
+    if reference.startswith("move-"):
+        repo = registry / "shirudo" / "upatch-tree-move"
+        tag = reference[len("move-"):]
+    write(repo / "blobs" / digest(empty_config), empty_config)
     stem = payloads.name + "-" + reference
     payload = payloads.with_name(stem + ".json").read_bytes()
     signature = payloads.with_name(stem + ".sig").read_bytes()
@@ -439,7 +459,7 @@ for reference in ("stable", "updated", "deleted", "restored", "kconfig",
              "digest": signature_digest, "size": len(signature)},
         ],
     }
-    write(repo / "manifests" / reference,
+    write(repo / "manifests" / tag,
           json.dumps(manifest, separators=(",", ":")).encode())
 PY
 }
@@ -455,7 +475,9 @@ build_tree_segments_registry()
 	local registry="$TMP_DIR/fixtures/segments-oci"
 	local repo="$registry/shirudo/segments"
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local empty="$registry/shirudo/empty"
 	local pid port pkg op k
+	local -a tree
 
 	mkdir -p "$work"
 	for pkg in match other; do
@@ -499,6 +521,28 @@ build_tree_segments_registry()
 			--segment-ops 2 --op "$op" >/dev/null ||
 			{ kill "$pid"; die "bpm tree append $k of the segment tree failed"; }
 		cp "$repo/manifests/stable" "$repo/manifests/g$k"
+	done
+	# The tree t7120 follows, in a repository of its own: bpm tree create
+	# publishes it without operations, and two appends add and delete
+	# the upatch this node takes. Its generations stay as g1 to g3.
+	tree=(env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD
+	      BPM_OCI_SCHEME=http REGISTRY_AUTH_FILE="$work/absent-auth.json"
+	      NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 SHIRUDO_BUILD="$builder"
+	      "$REPO_ROOT/shirudo" bpm tree)
+	"${tree[@]}" create "oci://127.0.0.1:$port/shirudo/empty" \
+		--keys-dir "$FIXTURE_WORK/trusted" \
+		--tree-id shirudo-test-empty >/dev/null ||
+		{ kill "$pid"; die "bpm tree create of the empty tree failed"; }
+	cp "$empty/manifests/stable" "$empty/manifests/g1"
+	k=1
+	for op in add delete; do
+		k=$((k + 1))
+		"${tree[@]}" append "$work/seg-match-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/empty" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-empty --op "$op" >/dev/null ||
+			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
+		cp "$empty/manifests/stable" "$empty/manifests/g$k"
 	done
 	# The guest has no shirudo-build: t7108 checks what bpm tree show
 	# --walk printed of the whole tree here against the copy it serves.

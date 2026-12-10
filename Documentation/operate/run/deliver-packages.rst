@@ -194,9 +194,9 @@ while it runs.
           --keys-dir <config-keys-dir> --kind config
 
    ``<config-root>`` is the source directory. It must contain
-   ``etc/shirudo/shirudo.conf``, which accepts only ``eventlog.max_bytes``
-   and ``map_export.*`` keys, and it must not contain symbolic links or
-   special files. ``<prefix>`` is the output path without a suffix: the
+   ``etc/shirudo/shirudo.conf``, which accepts only ``eventlog.max_bytes``,
+   ``map_export.*``, ``enroll.*`` and ``tenant.*`` keys, and it must not
+   contain symbolic links or special files. ``<prefix>`` is the output path without a suffix: the
    command writes ``<prefix>.img``, ``<prefix>.verity``,
    ``<prefix>.roothash`` and ``<prefix>.p7s`` and refuses to replace an
    existing file. ``<config-keys-dir>`` holds the key whose certificate
@@ -353,7 +353,9 @@ Follow the upatch tree
 
 The upatch tree is a signed, ordered list of ``add`` and ``delete``
 operations that you append on the operator host with
-``shirudo bpm tree append``. Each operation can carry selectors on the
+``shirudo bpm tree append``. ``shirudo bpm tree create`` publishes a
+tree before its first operation, which a target follows and loads
+nothing from. Each operation can carry selectors on the
 kernel release, kernel build ID, architecture, kernel configuration and
 node labels, so one publication serves a mixed fleet.
 
@@ -368,6 +370,12 @@ node labels, so one publication serves a mixed fleet.
    ``<repository>`` is the tree's repository and ``<reference>`` the
    tag ``bpm tree append`` published to, ``stable`` unless you chose
    another.
+
+   Add ``tree_id = <tree-id>`` to make the target take publications of
+   that tree alone. Without it, a target that has followed no tree yet
+   takes the tree of the first publication the registry serves at the
+   reference. The key is also what lets you move the target to another
+   tree later, see `Move a target to another tree`_.
 
 #. If operations select on labels, write the target's labels to
    ``etc/shirudo/node.labels``, one ``<key>=<value>`` per line.
@@ -415,6 +423,56 @@ publication:
 
    Figure 2. One target going through a tree publication. Skipped
    operations stay skipped.
+
+Let a tree service name the tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With many groups of targets, one config image per tree is a lot of
+images. A tree service of the backend
+(:doc:`/operate/backend/tree-server`) says which tree each target
+follows instead. In the config source directory, name the service and
+its certificate authority in ``etc/shirudo/bpm/upatch-tree.conf``:
+
+.. code-block:: text
+
+   endpoint = shirudo://<service-host>:<port>
+   ca_file = /etc/shirudo/tree-ca.pem
+
+and place the authority's PEM file at ``etc/shirudo/tree-ca.pem``. The
+file takes no ``reference`` and no ``tree_id``: the service names both.
+The target then asks the service at every sync and fetches the tree it
+is told from the registry, with the checks of a tree the config names.
+
+Move a target to another tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A target follows one tree at a time. To move it, activate a config whose
+``upatch-tree.conf`` names the other tree:
+
+#. In the config source directory, set ``endpoint`` and ``reference`` to
+   the other tree's repository and tag, and ``tree_id`` to its ID. The
+   ID is required: without it the target refuses the other tree and
+   keeps following its own.
+#. Build, sign and activate the config as in `Change the signed config`_.
+#. Wait for the next ``shirudo-bpm-tree-sync.timer`` run, or run
+   ``shirudo bpm tree sync`` on the target. The sync unloads what the
+   old tree loaded, measures the leave and applies the new tree from its
+   first operation.
+#. Check ``shirudo status --json``: ``upatch_tree.tree_id`` names the
+   new tree and ``upatch_tree.leaving`` is ``null``.
+
+With a tree service, bind the target's group to the other tree in the
+service instead, after you published to the other tree with
+``--accept-from <the-tree-it-leaves>``: a service's answer moves a
+target only to a tree that accepts the one it follows.
+
+A upatch both trees carry is unloaded and then loaded again, so the
+target runs without it for the length of one sync. The target does not
+start the move when it cannot join the other tree, and stays as it was.
+It can come back to a tree it left, at a publication that is not older
+than the one it left the tree at. In the backend, load the other tree
+with ``tree-ingest`` before the move, or the target reads
+``publication unknown``.
 
 Timers and locks
 ----------------

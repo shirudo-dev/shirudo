@@ -559,7 +559,6 @@ test_expect_success 'make -C testing vm and test-vm share named mode support' '
 	grep -Fq "VMS_DIR=\"\${VM_ROOT}/vms\"" vm/run.sh &&
 	grep -Fq "mktemp -d \"\${VMS_DIR}/\${VM_MODE}\${VM_SUITE:+-\$VM_SUITE}-XXXXXX\"" \
 		vm/run.sh &&
-	grep -q "VM_TENANT" vm/run.sh &&
 	grep -q "while :; do sleep 3600; done" vm/run.sh
 '
 
@@ -785,25 +784,23 @@ test_expect_success 'test-vm supports secure and explicit insecure map-export mo
 	grep -q "map_export.otel_endpoint = \$endpoint" vm/guest.sh &&
 	grep -q "map_export.otel_insecure = \$insecure" vm/guest.sh &&
 	grep -q "OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/otel/ca.pem" \
-		vm/guest.sh &&
-	grep -q "map_export.tenant_id = \$tenant_id" vm/guest.sh
+		vm/guest.sh
 '
 
 test_expect_success 'test-vm rejects incomplete map-export bridge settings' '
 	printf kernel >"$WORK/map-export-kernel" &&
 	! TEST_VM_WORK_DIR="$WORK/incomplete-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 \
 		TEST_VM_MAP_EXPORT_INSECURE=true "$RUNNER" \
 		>"$WORK/incomplete-map-export.out" 2>&1 &&
-	grep -q "must be set together" "$WORK/incomplete-map-export.out"
+	grep -q "require TEST_VM_MAP_EXPORT_ENDPOINT" \
+		"$WORK/incomplete-map-export.out"
 '
 
 test_expect_success 'test-vm accepts secure HTTPS export without insecure setting' '
 	! TEST_VM_WORK_DIR="$WORK/secure-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test "$RUNNER" \
+		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 "$RUNNER" \
 		>"$WORK/secure-map-export.out" 2>&1 &&
 	! grep -q "must be exactly true" "$WORK/secure-map-export.out" &&
 	! grep -q "must be true or false" "$WORK/secure-map-export.out"
@@ -812,8 +809,7 @@ test_expect_success 'test-vm accepts secure HTTPS export without insecure settin
 test_expect_success 'test-vm rejects cleartext export without explicit insecure setting' '
 	! TEST_VM_WORK_DIR="$WORK/cleartext-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test "$RUNNER" \
+		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 "$RUNNER" \
 		>"$WORK/cleartext-map-export.out" 2>&1 &&
 	grep -q "HTTP map-export endpoints require TEST_VM_MAP_EXPORT_INSECURE=true" \
 		"$WORK/cleartext-map-export.out"
@@ -823,7 +819,6 @@ test_expect_success 'test-vm validates a custom OTEL CA file before boot' '
 	! TEST_VM_WORK_DIR="$WORK/missing-map-export-ca" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
 		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test \
 		TEST_VM_MAP_EXPORT_CA="$WORK/no-ca.pem" "$RUNNER" \
 		>"$WORK/missing-map-export-ca.out" 2>&1 &&
 	grep -q "TEST_VM_MAP_EXPORT_CA is not a readable regular file" \
@@ -956,7 +951,7 @@ test_expect_success 'the runners split the tests by number' '
 	! grep -q "/t[0-9]1[0-9][0-9]-" "$WORK/operator-tests" &&
 	families=$(make -s -C .. -f testing/Makefile help |
 		sed -n "s/.*families: //p") &&
-	[ "$families" = "build signing upatch upatch-many tpm image image-reboot labels tamperproof bpm bpm-pending bpm-segments otel" ] &&
+	[ "$families" = "build signing upatch upatch-many tpm image image-reboot labels tamperproof bpm bpm-migrate bpm-pending bpm-segments otel" ] &&
 	for d in functional/*/; do
 		f=${d#functional/}
 		case " $families " in *" ${f%/} "*) ;; *) return 1 ;; esac
@@ -970,6 +965,11 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9113-shield-rollout.sh &&
 	test -e end2end/t9114-app-sandbox.sh &&
 	test -e end2end/t9115-tls-pqc-kex.sh &&
+	test -e end2end/t9116-enroll.sh &&
+	test -e end2end/t9117-tree-service.sh &&
+	test -e end2end/t9118-upatch-service.sh &&
+	test -e end2end/t9119-merged-tree.sh &&
+	test -e end2end/t9120-sbom-service.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -983,7 +983,17 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	host_test t9113-shield-rollout" end2end/host.sh &&
 	grep -Fqx "host_test t9114-app-sandbox" end2end/host.sh &&
 	grep -Fqx "	end2end/t9115-tls-pqc-kex.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "	host_test t9115-tls-pqc-kex" end2end/host.sh
+	grep -Fqx "	host_test t9115-tls-pqc-kex" end2end/host.sh &&
+	grep -Fqx "	end2end/t9116-enroll.sh | end2end/t9117-tree-service.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "host_test t9116-enroll" end2end/host.sh &&
+	grep -Fqx "host_test t9117-tree-service" end2end/host.sh &&
+	grep -Fqx "	end2end/t9118-upatch-service.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9118-upatch-service" end2end/host.sh &&
+	grep -Fqx "	end2end/t9119-merged-tree.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9119-merged-tree" end2end/host.sh &&
+	grep -Fqx "	end2end/t9120-sbom-service.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9120-sbom-service" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

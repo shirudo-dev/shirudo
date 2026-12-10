@@ -1,6 +1,6 @@
 ---
 name: end2end-tests
-description: Writes shirudo's end-to-end tests in testing/end2end/, the t90?? self-tests that run first on the host, the t91?? tests node A runs, and the host tests t9109 to t9115 that end2end/host.sh runs against fresh nodes. Covers host.sh and its rounds, node-lib.sh (node_wait, node_sh b and edge), pipeline-lib.sh, the operator VM and operator.sh, the node roles and their config images, the registry and the keepalive backend, wiring a test into the run and into t1007, what the host needs, and the logs to read. Use when adding or changing an end-to-end test, a step of host.sh or operator.sh, or what the nodes are prepared with.
+description: Writes shirudo's end-to-end tests in testing/end2end/, the t90?? self-tests that run first on the host, the t91?? tests node A runs, and the host tests t9109 to t9120 that end2end/host.sh runs against fresh nodes. Covers host.sh and its rounds, node-lib.sh (node_wait, node_sh b and edge), pipeline-lib.sh, the operator VM and operator.sh, the node roles and their config images, the registry and the keepalive backend, wiring a test into the run and into t1007, what the host needs, and the logs to read. Use when adding or changing an end-to-end test, a step of host.sh or operator.sh, or what the nodes are prepared with.
 paths:
   - "testing/end2end/**"
 ---
@@ -11,7 +11,7 @@ The end2end tier shows a flow that crosses the operator, an OCI
 registry, targets and the keepalive backend, which no lower tier can:
 delivery, the keepalive pipeline, a tree's segments, a shield rolled out
 and back. It is the costliest tier: a run builds the operator package
-in a VM and boots up to five targets. A single command or hook goes in
+in a VM and boots up to eight edge nodes beside nodes A and B. A single command or hook goes in
 a family, a function in a unit suite: "Choose a tier" in the `testing`
 skill.
 
@@ -34,7 +34,7 @@ nodes. `<name>` below is `end2end-<pid>`, or `VM_NAME` when set.
 |---|---|---|---|
 | `t90??`, as `t9001` | on the host, before any VM | `test-lib.sh` | `run-tests.sh end2end` |
 | `t9101` to `t9107` | as root in node A, in number order, over SSH from the host | `integration-lib.sh`, `target_guard` | `run-target-tests.sh end2end` |
-| `t9109` to `t9115` | on the host, as the user who runs make, root in CI | `test-lib.sh`, `vm/stack-lib.sh`, `end2end/node-lib.sh`, `end2end/pipeline-lib.sh` | `host_test` in `host.sh`, in the order it names them |
+| `t9109` to `t9120` | on the host, as the user who runs make, root in CI | `test-lib.sh`, `vm/stack-lib.sh`, `end2end/node-lib.sh`, `end2end/pipeline-lib.sh` | `host_test` in `host.sh`, in the order it names them |
 
 | Node | VM | Role | When |
 |---|---|---|---|
@@ -46,6 +46,10 @@ nodes. `<name>` below is `end2end-<pid>`, or `VM_NAME` when set.
 | third edge node | `<name>-3-end2end-edge` | `role=edge` | round 3, x86-64 only: `t9113` |
 | fourth edge node | `<name>-4-end2end-edge` | `role=edge` | round 4: `t9114` |
 | fifth edge node | `<name>-5-end2end-edge` | `role=edge` | round 5, x86-64 only: `t9115` |
+| sixth edge node | `<name>-6-end2end-edge` | `role=edge`, then `config-enroll`, which `t9116` activates | round 6: `t9116` |
+| seventh edge node | `<name>-7-end2end-edge` | `role=edge`, then `config-assign`, which `t9117` activates | round 7: `t9117` |
+| eighth edge node | `<name>-8-end2end-edge` | `role=edge`, then `config-assign`, which `t9118` activates | round 8: `t9118` |
+| ninth edge node | `<name>-9-end2end-edge` | `role=edge`, then `config-assign`, which `t9119` activates | round 9: `t9119`, `t9120` |
 
 The nodes beside node A boot in node mode (`make -C testing
 vm-node-end2end END2END_NODE=b|edge`): prepared like node A, with their
@@ -62,6 +66,10 @@ What runs on the host:
 | Registry, TLS from the throwaway CA `$E2E/ca.pem` | `127.0.0.1:15443`; the operator VM and node A name it `registry.test:15443` |
 | Collector and ClickHouse for node A's exports | `https://127.0.0.1:14318`, `http://127.0.0.1:18123` |
 | Keepalive backend: collector and ClickHouse | `https://127.0.0.1:14320`, `http://127.0.0.1:18125` |
+| Enrollment service, a process `t9116` starts and stops, TLS from the bundle's `verity/enroll-server.pem` | `127.0.0.1:15446`; the node names it `https://10.0.2.2:15446` |
+| Tree service, a process `t9117`, `t9118` and `t9119` start and stop, with the same TLS identity | `127.0.0.1:15447` for the node, which names it `shirudo://10.0.2.2:15447`, and `127.0.0.1:15448` for operator calls |
+| SBOM service, a process `t9120` starts and stops, with the same TLS identity and a store in its own directory | `127.0.0.1:15450`, for operator calls only |
+| upatch service, a process `t9118` and `t9119` start and stop, with the same TLS identity and the host's operator key | `127.0.0.1:15449`, for operator calls only |
 
 The containers are named `shirudo-end2end-*` (`STACK_NAME`). The guests
 reach the host as `10.0.2.2`. A tree names each package by the address
@@ -108,7 +116,15 @@ the registry and the backend, and reaches every node.
      node's records against the backend's rows; `registry_mark` and
      `requests` to read what the registry served between two marks;
      `manifest_status`, `tree_append_pushed`, `tree_ingest`, `sync_to`
-     and `head_report` for a package rolled out to the edge node.
+     and `head_report` for a package rolled out to the edge node;
+     `service_started` and `service_stop` for a service the test runs
+     on the host and a later case stops; `trees_start`, `upatch_start`,
+     `service_token`, `backend_call`, which calls a service with
+     `shirudo backend`, `backend_pages`, `service_call` for a call the
+     command refuses to send, `reply`, `reply_keys` and `list_keys` for the tree service and the upatch service, and `sync_run`, `sync_ok`, `state_field`,
+     `loaded` and `held` for a node that follows the tree they assign, and `sbom_start` for the SBOM service, which `backend_login sbom` logs in to. A case runs in a subshell, so
+     a PID or a token kept in a variable is lost with it: keep it in a
+     file under `$W`.
    - `testing/vm/stack-lib.sh`: `stack_backend_schema`,
      `stack_backend_client`, `stack_oci_log`.
 5. A test that needs an empty backend drops and loads it again, as the
@@ -127,7 +143,7 @@ the registry and the backend, and reaches every node.
    - `host_test t91<NN>-<what>` in `host.sh`, in the round whose nodes it
      needs. A test that needs nodes that ran nothing gets a round of its
      own, `lone_node -<n> <ordinal>` before it and `node_down edge ""`
-     and `node_clean edge` after, as `t9114`'s round has. Update the
+     and `node_clean edge` after, as `t9116`'s round has. Update the
      header comment of `host.sh`, which lists the rounds.
    - The file in the `case` of `testing/run-target-tests.sh` that
      leaves the host tests out, or node A runs it.
@@ -166,7 +182,18 @@ checks. A test there:
 ## What the host needs
 
 Everything a VM goal needs (the `testing` skill, "Before a VM goal" and
-"Run unconfined"), and also: `docker`, which `host.sh` requires;
+"Run unconfined"), and also: `docker`, which `host.sh` requires; cargo
+with the toolchain `tools/backend/servers/rust-toolchain.toml`
+pins, cmake and a C compiler, to build the enrollment service of
+`t9116`, the tree service of `t9117` and the upatch service of
+`t9118` and `t9119`, or a binary of the first named with `END2END_ENROLL_SERVER`
+and `tree-server`, `tree-server-token`, `upatch-server` and
+`sbom-server` beside it, the last handed to a test as
+`END2END_SBOM_SERVER`; `veritysetup` and `mkfs.ext4`, with which
+`node_tenant_token` of `pipeline-lib.sh` builds the node of `t9117` to
+`t9120` a config image that holds the tenant token `shirudo backend
+tenant token` got, signed with the bundle's config key
+(`END2END_CONFIG_KEYS`);
 tpm2-tools, swtpm-tools, the swtpm TCTI `libtss2-tcti-swtpm0t64` and
 `openssl` for the nodes' vTPM builder; network the first time, for the
 operator VM's image (clang 23 from apt.llvm.org, a JDK);

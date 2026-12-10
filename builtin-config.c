@@ -122,7 +122,6 @@ int cmd_config(int argc, const char **argv)
 	printf("map_export.json_path = %s\n", cfg.map_export_json_path);
 	printf("map_export.otel_endpoint = %s\n",
 	       cfg.map_export_otel_endpoint);
-	printf("map_export.tenant_id = %s\n", cfg.map_export_tenant_id);
 	printf("map_export.otel_insecure = %s\n",
 	       cfg.map_export_otel_insecure ? "true" : "false");
 	printf("map_export.otel_retries = %u\n",
@@ -133,5 +132,17 @@ int cmd_config(int argc, const char **argv)
 	printf("map_export.otlp_max_bytes = %u\n",
 	       cfg.map_export_otlp_max_bytes);
 
-	return cfg.map_export_valid && cfg.tls_classical_hosts_valid ? 0 : 1;
+	printf("\n# Self-enrollment of the attestation key through an\n"
+	       "# enrollment service. An empty URL leaves it off. The provider\n"
+	       "# is aws or tpm, and the CA file is the service's trust anchor.\n");
+	printf("enroll.url = %s\n", cfg.enroll_url);
+	printf("enroll.provider = %s\n", cfg.enroll_provider);
+	printf("enroll.ca_file = %s\n", cfg.enroll_ca_file);
+
+	printf("\n# The file of the token the backend's services know the\n"
+	       "# tenant by. Empty sends none.\n");
+	printf("tenant.token_file = %s\n", cfg.tenant_token_file);
+
+	return cfg.map_export_valid && cfg.tls_classical_hosts_valid &&
+	       cfg.enroll_valid && cfg.tenant_valid ? 0 : 1;
 }

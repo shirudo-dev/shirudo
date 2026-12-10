@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: BSD-2-Clause
 -- Copyright (c) 2026 Authors of shirudo
 --
--- One row per node for the nodes view of tools/xtop: the outcome of the
--- checks from node_status, what the newest record says it runs from
--- latest, the labels the operator gave it from node_labels with the keys
--- whose sets disagree from label_conflicts, the builder that enrolled
--- its key from enrollments, and per node the counts of node_vulns. Times are epoch milliseconds, so that no
--- client reads them in the server's time zone.
+-- One row per node for the nodes view of tools/xtop: the tenant and the
+-- outcome of the checks from node_status, what the newest record says it
+-- runs from latest, the labels the operator gave it from node_labels with
+-- the keys whose sets disagree from label_conflicts, the builder that
+-- enrolled its key from enrollments, and per node the counts of
+-- node_vulns. Times are epoch milliseconds, so that no client reads them
+-- in the server's time zone.
 
 WITH
 conflicts AS
@@ -28,6 +29,7 @@ vulns AS
     GROUP BY ak_name
 )
 SELECT
+    s.tenant AS tenant,
     s.node_id AS node_id,
     s.ak_name AS ak_name,
     s.host_name AS host_name,
@@ -62,4 +64,4 @@ LEFT JOIN vulns AS v ON v.ak_name = s.ak_name
 LEFT JOIN shirudo.node_labels AS lb ON lb.ak_name = s.ak_name
 LEFT JOIN conflicts AS lc ON lc.ak_name = s.ak_name
 LEFT JOIN (SELECT * FROM shirudo.enrollments FINAL) AS e ON e.ak_name = s.ak_name
-ORDER BY node_id, ak_name
+ORDER BY tenant, node_id, ak_name

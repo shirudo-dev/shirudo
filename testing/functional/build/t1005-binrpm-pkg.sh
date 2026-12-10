@@ -34,7 +34,7 @@ stage_target() {
 		shirudo-map-export.timer shirudo-keepalive.service \
 		shirudo-keepalive.timer shirudo-bpm-repo-update.service \
 		shirudo-bpm-repo-update.timer shirudo-bpm-tree-sync.service \
-		shirudo-bpm-tree-sync.timer; do
+		shirudo-bpm-tree-sync.timer shirudo-enroll.service; do
 		src=$REPO/systemd/$unit
 		[ -e "$src" ] || src=$REPO/systemd/$unit.in
 		sed 's|@bindir@|/usr/bin|g' "$src" >"$s/usr/lib/systemd/system/$unit"
@@ -49,6 +49,7 @@ stage_operator() {
 		"$s/usr/share/bash-completion/completions"
 	install -m 0755 "$WORK/stub" "$s/usr/bin/shirudo"
 	install -m 0755 "$WORK/stub" "$s/usr/libexec/shirudo/shirudo-build"
+	install -m 0755 "$WORK/stub" "$s/usr/libexec/shirudo/shirudo-backend"
 	printf '/* stub */\n' >"$s/usr/share/shirudo/vmlinux.h"
 	printf '/* stub */\n' >"$s/usr/share/shirudo/bpf/include/bpf/bpf_helpers.h"
 	install -m 0644 "$REPO/completion/shirudo.bash" \
@@ -79,10 +80,11 @@ test_expect_success 'target package lists the binary, every unit and the complet
 	grep -qx /usr/lib/systemd/system/shirudo.service "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-map-export.timer "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-bpm-tree-sync.timer "$WORK/target.files" &&
+	grep -qx /usr/lib/systemd/system/shirudo-enroll.service "$WORK/target.files" &&
 	grep -qx /usr/share/bash-completion/completions/shirudo "$WORK/target.files" &&
 	! grep -qx /usr/bin "$WORK/target.files" &&
 	! grep -q "libexec/shirudo" "$WORK/target.files" &&
-	test "$(wc -l <"$WORK/target.files")" -eq 11
+	test "$(wc -l <"$WORK/target.files")" -eq 12
 '
 
 test_expect_success 'library requirements come from the ELF dependency generator' '
@@ -100,9 +102,11 @@ test_expect_success 'target scriptlets enable units on install and remove them s
 	grep -q "systemctl enable shirudo-keepalive.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl enable shirudo-bpm-repo-update.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl enable shirudo-bpm-tree-sync.timer" "$WORK/target.scripts" &&
+	grep -q "systemctl enable shirudo-enroll.service" "$WORK/target.scripts" &&
 	grep -q "^preuninstall scriptlet" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable --now shirudo-map-export.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer" "$WORK/target.scripts" &&
+	grep -q "systemctl --no-reload disable --now shirudo-enroll.service" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable shirudo.service" "$WORK/target.scripts" &&
 	grep -q "^postuninstall scriptlet" "$WORK/target.scripts" &&
 	! grep -qE "^[[:space:]]*systemctl (start|restart)" "$WORK/target.scripts"
@@ -120,6 +124,7 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo/shirudo-build "$WORK/operator.files" &&
+	grep -qx /usr/libexec/shirudo/shirudo-backend "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/vmlinux.h "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/bpf/include/bpf/bpf_helpers.h "$WORK/operator.files" &&
 	! grep -q "systemd" "$WORK/operator.files" &&

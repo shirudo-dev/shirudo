@@ -223,6 +223,13 @@ update <cli/bpm>`. ``watch`` names the Beefile input ``watch.list``:
 
    operator$ shirudo bpm config update --base-package ./kernel-obs-1.0.0.bee --version 1.0.1 --rodata-input watch=./watch.list --keys-dir ~/shirudo-keys
 
+Publish a signed tree that holds no operation yet with :doc:`bpm tree
+create <cli/bpm>`:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree create oci://quay.io/example/tree --tree-id <tree-id> --keys-dir ~/shirudo-keys
+
 Append a package's tree entries to the signed tree with :doc:`bpm tree
 append <cli/bpm>`. ``<package>`` is a built package whose Beefile has
 ``[upatches.tree]`` entries:
@@ -272,6 +279,23 @@ Preview a tree sync with :doc:`bpm tree sync <cli/bpm>`:
 .. code-block:: console
 
    target# shirudo bpm tree sync --dry-run --report=/tmp/tree.json
+
+Tell a node which tree it follows through the tree service of the
+example backend, with :doc:`cli/backend`:
+
+.. code-block:: console
+
+   operator$ shirudo backend tree put fleet-base --endpoint oci://registry.example.com/shirudo/fleet-base --reference stable --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend group put prod --tree fleet-base --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend node put <ak-name> --group prod --service https://127.0.0.1:8445 --ca ca.pem --token-file operator.token
+
+Have the upatch service publish a tree and add a upatch of its catalog:
+
+.. code-block:: console
+
+   operator$ shirudo backend upatch put xfs-fix --reference oci://registry.example.com/acme/xfs-fix:1.0.0 --manifest-digest sha256:<64-hex> --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend publication put qa-observe --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
+   operator$ shirudo backend publication add qa-observe xfs-fix --service https://127.0.0.1:8446 --ca ca.pem --token-file operator.token
 
 Attestation
 -----------
@@ -405,7 +429,7 @@ Send one map to a collector with :doc:`cli/upatch-map`:
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318 --tenant-id=fleet-eu-1
+   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318
 
 Export every map to the configured destinations, as
 ``shirudo-map-export.timer`` does, with :doc:`cli/upatch-map`:
@@ -433,13 +457,15 @@ Build the operator binary, the helper and the static target binary
 
    $ make
    $ make shirudo-build
+   $ make shirudo-backend
    $ make target
 
-Run ``shirudo`` from the checkout with the checkout's helper:
+Run ``shirudo`` from the checkout with the checkout's helpers:
 
 .. code-block:: console
 
    $ export SHIRUDO_BUILD=$PWD/tools/shirudo-build/shirudo-build
+   $ export SHIRUDO_BACKEND=$PWD/tools/shirudo-backend/shirudo-backend
 
 Run every test (:doc:`/contribute/testing/testing`):
 

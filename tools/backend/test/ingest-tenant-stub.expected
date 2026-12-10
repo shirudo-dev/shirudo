@@ -1,0 +1,13 @@
+keepalive
+strict-acme	acme	1
+strict-lowercase	acme	2
+loose-other-tenant	acme	11
+loose-made-up	acme	12
+loose-not-enrolled	umbrella	13
+loose-not-enrolled-made-up		14
+rejected
+strict-other-tenant	tenant	acme	3
+strict-no-token	tenant_token	acme	4
+strict-made-up	tenant_token	acme	5
+strict-removed	tenant_token	acme	6
+strict-not-enrolled	not_enrolled		7

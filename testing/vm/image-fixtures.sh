@@ -101,23 +101,60 @@ build_image()
 		>"$output/$name-build.log" 2>&1
 }
 
+# The TLS identity of the enrollment service the end2end suite runs on
+# the host, at QEMU's address for it. The config image is built before
+# the run and names its authority, so the authority is made here and not
+# with the run's own. Its server key goes to the bundle, which the guests
+# read: it protects nothing, the service enrolls the suite's own nodes.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/private/enroll-ca.key" -out "$output/public/enroll-ca.pem" \
+	-days 3650 -subj /CN=shirudo-test-enroll-ca \
+	-addext 'basicConstraints=critical,CA:TRUE' \
+	-addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/public/enroll-server.key" \
+	-out "$output/private/enroll-server.csr" \
+	-subj /CN=shirudo-test-enroll 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1,IP:10.0.2.2\n' \
+	>"$output/private/enroll-server.ext"
+openssl x509 -req -in "$output/private/enroll-server.csr" \
+	-CA "$output/public/enroll-ca.pem" -CAkey "$output/private/enroll-ca.key" \
+	-CAcreateserial -out "$output/public/enroll-server.pem" -days 3650 \
+	-extfile "$output/private/enroll-server.ext" 2>/dev/null
+
+# The token of the tenant acme, which config-enroll, config-assign and
+# config-tree-service-down carry, beside the digest the services' policies name it by. It is the
+# suite's own, as the enrollment service's server key is.
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' \
+	>"$output/public/tenant-token"
+sha256sum <"$output/public/tenant-token" | cut -d' ' -f1 \
+	>"$output/public/tenant-token.sha256"
+
 for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa-signer \
 	config-a config-b config-bad config-revoke \
 	config-tree-stable config-tree-updated config-tree-deleted config-tree-restored \
 	config-tree-kconfig config-tree-reloaded config-tree-outcomes \
 	config-tree-stopped config-tree-fetched config-tree-fixes \
 	config-tree-keepalive config-tree-unmatched config-tree-java-added \
-	config-tree-java-deleted config-tree-segments config-tree-segments-other \
-	config-tree-segments-none \
+	config-tree-java-deleted config-tree-pinned config-tree-mispinned \
+	config-tree-nameless config-tree-migrate-a config-tree-migrate-a2 \
+	config-tree-migrate-b config-tree-migrate-b-any \
+	config-tree-service-down config-tree-service-reference \
+	config-tree-service-outside config-tree-oci-ca \
+	config-tree-segments config-tree-segments-other \
+	config-tree-segments-none config-tree-empty \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
-	config-edge config-core config-local-stack config-builtin config-untrusted; do
+	config-edge config-core config-enroll config-assign config-local-stack \
+	config-builtin \
+	config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
-	config-tree-segments*) [ -n "$segments_port" ] || continue ;;
+	config-tree-segments*|config-tree-empty)
+		[ -n "$segments_port" ] || continue ;;
 	esac
 	root="$output/source/$name"
 	mkdir -p "$root/etc/shirudo" "$root/keys/trusted" "$root/keys/revoked"
-	sed "s/@tenant@/$name/g" "$templates/config.conf.in" \
+	sed "s/@name@/$name/g" "$templates/config.conf.in" \
 		>"$root/etc/shirudo/shirudo.conf"
 	case "$name" in
 	config-tree-*)
@@ -138,11 +175,60 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 			esac >"$root/etc/shirudo/node.labels"
 			;;
 		esac
+		# These name the last publication of the fixture tree, and
+		# the tree a node takes: that one, one no fixture holds, and
+		# one that is no tree ID.
+		case $name in
+		config-tree-pinned) tree_id=shirudo-test-tree ;;
+		config-tree-mispinned) tree_id=shirudo-test-other ;;
+		config-tree-nameless) tree_id=not/a/name ;;
+		*) tree_id= ;;
+		esac
+		[ -z "$tree_id" ] || reference=java-deleted
+		# t7118 moves a node between the fixture tree, at two of
+		# its publications, and the second tree of the registry.
+		case $name in
+		config-tree-migrate-a) reference=stable tree_id=shirudo-test-tree ;;
+		config-tree-migrate-a2) reference=updated tree_id=shirudo-test-tree ;;
+		config-tree-migrate-b) reference=stable tree_id=shirudo-test-move ;;
+		config-tree-migrate-b-any) reference=stable ;;
+		# t7120 follows the tree bpm tree create published beside
+		# the segment tree.
+		config-tree-empty) reference=empty tree_id=shirudo-test-empty ;;
+		esac
 		sed "s/@reference@/$reference/g" \
 			"$templates/upatch-tree.conf.in" \
 			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		# t7119: a tree service nothing listens at, and subscriptions
+		# that mix the keys of a service with those of a repository.
+		conf="$root/etc/shirudo/bpm/upatch-tree.conf"
+		case $name in
+		config-tree-service-down)
+			# The node asks with its tenant's token, so it has
+			# one: the test is of a service that does not answer.
+			printf 'endpoint = shirudo://127.0.0.1:9\n' >"$conf"
+			printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+				>"$root/etc/shirudo/shirudo.conf"
+			install -m 0600 "$output/public/tenant-token" \
+				"$root/etc/shirudo/tenant-token" ;;
+		config-tree-service-reference)
+			printf 'endpoint = shirudo://127.0.0.1:9\nreference = stable\n' >"$conf" ;;
+		config-tree-service-outside)
+			printf 'endpoint = shirudo://127.0.0.1:9\nca_file = /etc/ssl/certs/ca-certificates.crt\n' >"$conf" ;;
+		config-tree-oci-ca)
+			printf 'ca_file = /etc/shirudo/ca.pem\n' >>"$conf" ;;
+		esac
+		[ "${name#config-tree-migrate-b}" = "$name" ] ||
+			sed -i "s|/shirudo/upatch-tree\$|/shirudo/upatch-tree-move|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ -z "$tree_id" ] ||
+			printf 'tree_id = %s\n' "$tree_id" \
+				>>"$root/etc/shirudo/bpm/upatch-tree.conf"
 		[ "$reference" != segments ] ||
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/segments|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ "$name" != config-tree-empty ] ||
+			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/empty|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf"
 		;;
 	config-otel)
@@ -170,6 +256,35 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$templates/pipeline-tree.conf" \
 			"$root/etc/shirudo/bpm/upatch-tree.conf"
 		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
+		;;
+	config-enroll)
+		mkdir -p "$root/etc/shirudo/bpm"
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		cp "$templates/pipeline-tree.conf" \
+			"$root/etc/shirudo/bpm/upatch-tree.conf"
+		cp "$templates/enroll.conf" "$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
+		;;
+	config-assign)
+		# t9117: the tree comes from the tree service the host runs,
+		# under the authority that signed the enrollment service's
+		# certificate, which is the tree service's too, and the node
+		# asks with acme's token.
+		mkdir -p "$root/etc/shirudo/bpm"
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		printf '%s\n' 'endpoint = shirudo://10.0.2.2:15447' \
+			'ca_file = /etc/shirudo/enroll-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
+		printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+			>>"$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
 		;;
 	esac
 	cp "$output/public/boot.der" "$root/keys/trusted/$boot_fp.der"

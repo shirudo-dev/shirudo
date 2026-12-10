@@ -23,6 +23,7 @@ capture() {
 		. \
 		util \
 		tools/shirudo-build \
+		tools/shirudo-backend \
 		tools/quote-check \
 		build/unit \
 		build/quote-check/util \

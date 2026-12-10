@@ -13,18 +13,21 @@ upatch tree
 A upatch tree is a signed, append-only list of ``add`` and ``delete``
 operations in one OCI repository, ``oci://<registry>/<repository>``. The
 operator publishes it with ``bpm tree append``, one operation per
-``[upatches.tree]`` entry of a package. Every node reads it with ``bpm
-tree sync``, walks it in order and applies the operations whose selector
-matches. The ``mask`` and ``projection_root`` of the keepalive
-(:ref:`keepalive-body-format`) are a node's account of that walk.
+``[upatches.tree]`` entry of a package or the one ``--entry`` names,
+after ``bpm tree create`` where the tree is to exist before its first
+operation. Every node reads it with ``bpm tree sync``, walks it in order
+and applies the operations whose selector matches. The ``mask`` and
+``projection_root`` of the keepalive (:ref:`keepalive-body-format`) are
+a node's account of that walk.
 
 CBMC proves the target's readers of the tree publication's selectors and
 operations, and the checks that keep a publication from taking a node
 back, within the bounds :doc:`/contribute/testing/proof-coverage` lists.
 Lean 4 proves that across any history of syncs, stops and reboots a
 node's generation, cursor and tree eventlog never go back and each
-operation is applied at most once; CBMC shows that ``bpm tree sync``
-makes exactly the model's writes.
+operation is applied at most once, between two leaves of a tree
+(`Leaving a tree`_); CBMC shows that ``bpm tree sync`` makes exactly the
+model's writes.
 
 Overview
 --------
@@ -98,8 +101,8 @@ Names
      - Rule
    * - ``tree_id``
      - ``--tree-id``, else the package name of the first append
-     - A package name (:doc:`bpm-formats`). Fixed for the life of the
-       tree. Distinct from the operation ``id``.
+     - A package name (:doc:`bpm-formats`) of at most 127 bytes. Fixed
+       for the life of the tree. Distinct from the operation ``id``.
    * - Operation ``id``
      - Beefile ``[upatches.tree] id``
      - Must equal the upatch name of the artifact it publishes, so the
@@ -174,7 +177,8 @@ Publication document
 --------------------
 
 One JSON object per generation. Every append signs a new document that
-holds the segment's operations so far.
+holds the segment's operations so far. ``bpm tree create`` signs a first
+one that holds none.
 
 .. code-block:: text
 
@@ -182,6 +186,12 @@ holds the segment's operations so far.
     "tree_id": "<tree-id>",
     "generation": <n>,
     "parent_manifest_digest": "sha256:<hex>",
+    "accepts": ["<tree-id>", ...],
+    "merge": {"sources": [{"tree_id": "<tree-id>",
+                           "endpoint": "oci://<registry>/<repository>",
+                           "seq": <n>,
+                           "history_root": "<hex>",
+                           "manifest_digest": "sha256:<hex>"}, ...]},
     "base": {"seq": <b>,
              "segment_manifest_digest": "sha256:<hex>",
              "history_root": "<hex>"},
@@ -204,6 +214,20 @@ holds the segment's operations so far.
    * - ``parent_manifest_digest``
      - Digest of the publication manifest this one replaces. Absent in
        the first publication.
+   * - ``accepts``
+     - Optional, and absent when empty. The IDs of the trees this tree
+       accepts nodes from, at most 16, each a tree ID other than
+       ``tree_id`` and named once; a publication with any other list is
+       refused. ``--accept-from`` of ``bpm tree create`` and ``bpm tree
+       append`` writes it and every later generation carries it until
+       ``--accept-none``. A target
+       that a tree service tells to follow this tree leaves the tree it
+       follows only when that tree is in the list, see `Leaving a
+       tree`_.
+   * - ``merge``
+     - Optional: the trees a merged tree takes its operations from, see
+       `Merged trees`_. The CMS signature covers it and the target never
+       reads it.
    * - ``base.seq``
      - Required. 0 for the first segment of the tree, otherwise the
        ``head.seq`` of the sealed segment before it.
@@ -241,6 +265,8 @@ node cannot load a second upatch under a name already loaded.
                  "layer_digest": "sha256:<hex>",
                  "payload_sha256": "sha256:<hex>"},
     "fixes": ["<advisory-id>", ...],
+    "from": {"tree_id": "<tree-id>", "seq": <n>,
+             "operation_digest": "sha256:<hex>"},
     "operation_digest": "sha256:<hex>"}
 
 .. list-table::
@@ -279,6 +305,11 @@ node cannot load a second upatch under a name already loaded.
        empty, carries every earlier operation's list into the next
        generation unchanged, and refuses to append to a publication whose
        list breaks these rules.
+   * - ``from``
+     - In a merged tree, on every operation: the operation of a source
+       this one is a copy of, see `Merged trees`_. The CMS signature
+       covers it, the operation digest does not, and the target never
+       reads it.
    * - ``operation_digest``
      - ``sha256:`` and the SHA-256 of the canonical operation, see
        `Operation digest`_.
@@ -329,7 +360,7 @@ Operation digest
 ----------------
 
 ``operation_digest`` is the SHA-256 of the compact JSON of the operation
-without ``operation_digest`` and ``fixes``, in this form:
+without ``operation_digest``, ``fixes`` and ``from``, in this form:
 
 - Keys in the order ``seq``, ``op``, ``id``, ``selector``, ``artifact``.
 - ``selector`` keys in byte order: ``architecture``, ``kconfig``,
@@ -374,6 +405,85 @@ publishes an operation with this selector:
 
    {"kconfig": {"CONFIG_XFS_FS": ["m", "y"]}, "kernel_release_prefix": ["7.4"]}
 
+Merged trees
+------------
+
+A merged tree takes its operations from other trees, its sources,
+instead of from packages. It is a tree like any other to a target: it
+has its own ``tree_id``, sequence numbers, segments and signature, and
+``tree sync``, the measurement register and attestation treat it as
+they treat every tree. ``merge`` is a key of the publisher: the target's
+parser skips it, so a malformed one never makes a node refuse the
+publication.
+
+``bpm tree create --merge-from <repository>#<tree-id>`` writes
+``merge.sources`` and every later generation carries it:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Key
+     - Value
+   * - ``tree_id``
+     - The source's tree ID, another than the merged tree's, named once.
+       At most 16 sources.
+   * - ``endpoint``
+     - ``oci://<registry>/<repository>`` the source is published at,
+       under the reference of the merged tree.
+   * - ``seq``
+     - The cursor: the ``seq`` of the last operation of the source the
+       merged tree holds a copy of, 0 before the first.
+   * - ``history_root``
+     - 64 hex digits: the source's history root at ``seq``. Absent at 0.
+   * - ``manifest_digest``
+     - Digest of the source's publication manifest the cursor was read
+       from. Absent at 0.
+
+A source is signed by the key that signs the merged tree, and may be a
+merged tree itself, up to 8 deep. No tree merges itself through its
+sources. ``bpm tree append`` refuses a merged tree.
+
+``bpm tree merge`` appends the operations. Each is a copy of one
+operation of a source: the same ``op``, ``id``, ``selector``,
+``artifact`` and ``fixes``, with the merged tree's next ``seq`` and the
+``operation_digest`` that follows from it. ``artifact.repository`` still
+names the source's repository, where the target fetches the artifact.
+``from`` names the original:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Key
+     - Value
+   * - ``tree_id``
+     - A tree of ``merge.sources``.
+   * - ``seq``
+     - The ``seq`` of the operation in that source.
+   * - ``operation_digest``
+     - Its ``operation_digest`` there.
+
+A publication of a merged tree keeps these rules, and ``bpm tree merge``
+refuses to extend one that does not:
+
+- Every operation has a ``from``, and no operation of another tree has
+  one.
+- The copies of one source appear in the source's order without a gap:
+  each ``from.seq`` is one more than that of the copy before it of the
+  same source in the publication.
+- The last copy of a source in a publication is the source's cursor,
+  ``merge.sources[].seq``.
+- An upatch name is held by one source at a time: while an ``add`` of a
+  name may still be loaded, no other source's ``add`` or ``delete`` of
+  that name is copied.
+
+A run finds the operation after a cursor by walking the source back
+from its publication through its sealed segments, under the limits of
+`Walk`_, and refuses a source whose history root at the cursor is not
+``history_root``: that source was rewritten below what the merged tree
+copied. A merged tree lags its sources until the next run.
+
 Target acceptance
 -----------------
 
@@ -386,7 +496,12 @@ Target acceptance
 #. The document parses with the rules above, ``tree_id`` is a package
    name, and every operation has a valid ``id``, ``op`` and digests and a
    correct ``operation_digest``.
-#. ``tree_id`` equals the one the node recorded.
+#. ``tree_id`` equals the one ``upatch-tree.conf`` names, when it names
+   one, and the one the node recorded. A node whose state names another
+   tree than the file leaves that tree first, see `Leaving a tree`_.
+#. A node without a state that left this tree before takes a publication
+   whose ``generation`` is not below the one it left the tree at and
+   whose ``head.seq`` is not below its cursor then.
 #. A publication other than the recorded one has a higher
    ``generation``. A direct successor that names a
    ``parent_manifest_digest`` names the recorded manifest.
@@ -622,6 +737,86 @@ The next sync does this with what a stopped one left:
   operation's, 3 when it is an ``add`` whose upatch is not loaded, with
   its ``status/<id>``, and 1 otherwise.
 
+Leaving a tree
+--------------
+
+A node follows one tree at a time. It leaves the tree its ``state.json``
+names when it is told to follow another one:
+
+- ``upatch-tree.conf`` names the other tree with ``tree_id``, which a
+  new signed config image brings. The config's signature is what allows
+  the leave.
+- A tree service the file names with a ``shirudo://`` endpoint answers
+  with the other tree. The answer is not signed, so the leave needs the
+  operator's word from elsewhere: the publication of the other tree has
+  to list the node's tree in ``accepts``. Otherwise the sync is refused
+  under ``leave_check`` with ``EPERM`` and the node stays.
+
+A file with an ``oci://`` endpoint and no ``tree_id`` never makes a node
+leave: a publication of another tree is then refused, as before.
+
+Before it changes anything, ``bpm tree sync`` checks that it can join the
+tree it is told to follow: the publication verifies, is of that tree,
+accepts the node's tree when a service named it, is
+not older than the node left that tree at if it did, and the walk back
+to its first operation is within the limit and every segment of it is
+served. A check that fails leaves the node on its tree, with what the
+tree loaded still loaded. The sync then makes these steps, in this order:
+
+#. It writes ``/var/lib/shirudo/bpm/tree-leaving.json``: the tree it
+   leaves, the generation, cursor and projection root it leaves it at,
+   and the tree it leaves it for. An operation a stopped sync left in
+   ``pending.json`` counts when the tree eventlog or this boot's eventlog
+   records it; the cursor and the root are then the ones after it.
+#. It unloads every upatch the tree loaded that is still loaded as the
+   tree loaded it, in name order. Each unload is measured as an
+   ``upatch_unload`` or a ``java_unload`` with the reason ``tree_leave``,
+   before the detach, without an unload directive.
+#. It extends the register with a ``tree_leave`` event
+   (:doc:`/reference/eventlog`).
+#. It records the tree, the generation and the cursor in
+   ``/var/lib/shirudo/bpm/tree-left.json``.
+#. It renames ``upatch-tree/`` to ``upatch-tree.left/``, removes that
+   directory and then ``tree-leaving.json``.
+
+The same run then joins the new tree as a node without a state does,
+from its first operation. A upatch both trees carry is unloaded by the
+leave and loaded again by the join.
+
+The node keeps no record of which command loaded a upatch. What the tree
+loaded is taken to be each artifact in ``artifacts/`` that is no unload
+directive and whose name is loaded with the artifact's payload. A upatch
+loaded by hand with the same name and payload as one the tree fetched is
+unloaded with the tree's. An artifact whose name is archived with its
+payload and not loaded, as after a load or an upgrade cut short, loses
+its archive without an unload event, so that the next boot does not
+restore a upatch of a tree the node has left.
+
+A leave whose scan cannot tell what the tree loaded fails under
+``leave_unload`` before it unloads anything, and the node stays on its
+tree: an artifact that cannot be read or whose bytes no longer hash to
+the layer digest in its name (``EKEYREJECTED``), or a pin directory or
+Java archive of an artifact's name that cannot be read. A line before
+the failure names the artifact. An artifact that still hashes to its
+name and is no upatch is passed over, as the cache takes a blob before
+the sync checks it and such a blob never loaded.
+
+A sync that finds ``tree-leaving.json`` finishes that leave before it
+reads ``upatch-tree.conf``, whatever the file names by then. Every step
+can be made again: an unload finds nothing loaded, the ``tree_leave``
+event is not measured twice in one boot when it is the last tree record
+of the eventlog, the mark is the same, and the rename and the removals
+take away what is left. After a reboot in between, the event is measured
+again in the new boot. ``bpm tree sync --dry-run`` reports a leave it
+would make or finish and makes none; it then prints no report.
+
+``tree-left.json`` holds one mark for each tree the node left,
+``tree_id``, ``generation`` and ``last_seq``, the highest of each when it
+left a tree more than once. It holds at most 64 trees, and a node that
+has left 64 other trees does not leave its tree. The node keeps the file
+for good: without the state it dropped, the mark is what refuses a
+publication from before the leave when the node joins the tree again.
+
 :doc:`/reference/files` lists every file shirudo keeps.
 
 .. _upatch-tree-limits:
@@ -639,6 +834,8 @@ Limits
      - 512
    * - Values per selector list
      - 16, of fewer than 256 bytes
+   * - Sources of a merged tree
+     - 16, merged trees among them up to 8 deep
    * - ``kconfig`` and ``labels`` keys
      - 64 each
    * - Walk of a node that has processed an operation,
@@ -747,5 +944,6 @@ Related
 - :doc:`bpm-formats` for packages and the repository index
 - :doc:`keepalive` for what a node reports of its walk
 - :doc:`/upatches/publish/publishing`
-- :doc:`/reference/cli/bpm` for ``bpm tree append``, ``sync`` and ``show``
+- :doc:`/reference/cli/bpm` for ``bpm tree create``, ``append``, ``sync``
+  and ``show``
 - :doc:`/reference/configuration` for the tree settings

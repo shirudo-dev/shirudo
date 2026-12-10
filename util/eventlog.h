@@ -80,10 +80,20 @@ int eventlog_boot_lines(int (*cb)(const char *line, size_t len,
 
 /*
  * Whether this boot's records hold the tree_op of operation seq with
- * operation_digest: 1, 0, or -errno when the log cannot be read. A boot
- * without an init record holds none.
+ * operation_digest since the last tree_leave record, if there is one: 1,
+ * 0, or -errno when the log cannot be read. A boot without an init record
+ * holds none.
  */
 int eventlog_tree_op_measured(__s64 seq, const char *operation_digest);
+
+/*
+ * Whether the last tree record of this boot, a tree_op or a tree_leave,
+ * is the leave of tree_id at last_seq and projection_root, 64 hex digits:
+ * 1, 0, or -errno when the log cannot be read. A leave of the same tree
+ * at the same cursor measured before a later tree record is another one.
+ */
+int eventlog_tree_leave_last(const char *tree_id, __s64 last_seq,
+			     const char *projection_root);
 
 enum eventlog_upatch_event {
 	EVENTLOG_UPATCH_INIT,

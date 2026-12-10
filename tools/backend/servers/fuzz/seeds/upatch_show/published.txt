@@ -1,0 +1,1 @@
+oci://registry.example.com/acme/trees/qa-observe:stable sha256:b736f6a88df9beaa525b516252677c78994da4bf07aebb5713345ea2e07851b1

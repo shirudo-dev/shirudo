@@ -245,7 +245,9 @@ it.
       The role that holds the private ML-DSA-87 signing key, builds and
       signs upatches, publishes packages and verifies evidence. The
       operator is stateless: it writes only the key pair and the files
-      the caller names, and it never opens a TPM or a kernel keyring. See
+      the caller names, and it never opens a TPM or a kernel keyring.
+      The one exception is the session file of ``shirudo backend
+      login``, which is the user's and no part of signing. See
       :doc:`/concepts/operator-and-target`.
 
    operator host
@@ -362,9 +364,9 @@ it.
 
    ``shirudo-build``
       The operator-only helper that the core ``shirudo`` binary executes
-      for ``build``, ``bpm build``, ``bpm push``, ``bpm tree append``,
-      ``bpm tree show``, ``bpm config update``, ``image build``, ``image verify`` and ``keys
-      vouch``. It links the signer, runs clang and runs ``veritysetup``.
+      for ``build``, ``bpm build``, ``bpm push``, ``bpm tree create``,
+      ``bpm tree append``, ``bpm tree show``, ``bpm config update``,
+      ``image build``, ``image verify`` and ``keys vouch``. It links the signer, runs clang and runs ``veritysetup``.
       The operator package installs it and the target package does not.
       See :doc:`/concepts/operator-and-target`.
 

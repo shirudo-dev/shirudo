@@ -1,0 +1,383 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t9119 -- a node follows a merged tree and gets what two other trees
+# publish, as "Give a group the upatches of several trees" of the backend
+# pages has it. The upatch service and the tree service of
+# tools/backend/servers run on the host as in t9118, called with
+# `shirudo backend`, and the backend holds a record only against the
+# tenant its key enrolled into (tenant_check strict). The service
+# publishes fleet-base, fleet-net and fleet-all, which merges the two; the
+# node, enrolled into acme and bound to a group on fleet-all, joins it and
+# loads nothing. A upatch added to fleet-base, then one added to fleet-
+# net, each reach fleet-all as a copy that names its source, and the node
+# loads both. The merged tree takes no upatch from an operator. A upatch
+# of a name fleet-base holds, added to fleet-net, is published there and
+# fails the merge, which publishes nothing; once fleet-base deletes it,
+# the merge copies the delete and then the add, and the node unloads the
+# upatch and loads it again. The node's evidence then verifies offline,
+# the backend loads the three trees for acme and finds the merged tree to
+# hold what its sources published, with check 8 passing for the node, and
+# it has each merge with who ran it. Check 3 fails the node until an
+# operator of acme allows its build with `shirudo backend build put`, and
+# again once the build is deleted. Last, a source is not forgotten before
+# the tree that merges it.
+#
+# end2end/host.sh runs it on the host last, against a fresh edge node of
+# its own and an empty registry.
+
+cd "$(dirname "$0")/.."
+. ./test-lib.sh
+
+REPO=$(cd .. && pwd)
+E2E=${E2E:-$REPO/build/test-vm/end2end}
+FIX=$PWD/fixtures/pipeline
+S=$REPO/shirudo
+STACK_NAME=${STACK_NAME:-shirudo-end2end}
+REGISTRY=${REGISTRY:-127.0.0.1:15443}
+RUNTIME=/usr/local/bin/shirudo-runtime
+TREES=${END2END_TREE_SERVER-}
+UPATCH_SERVER=${END2END_UPATCH_SERVER-}
+TOKEN=${TREES%/*}/tree-server-token
+FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
+PORT=15447
+ADMIN=15448
+UPATCH_PORT=15449
+CLICKHOUSE_URL=http://${BACKEND_CLICKHOUSE:-127.0.0.1:18125}
+STATE=/var/lib/shirudo/bpm/upatch-tree
+UNIT=shirudo-bpm-tree-sync.service
+NAMESPACE=oci://$REGISTRY/upatches
+BASE=$NAMESPACE/trees/fleet-base
+NET=$NAMESPACE/trees/fleet-net
+ALL=$NAMESPACE/trees/fleet-all
+CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
+export CLICKHOUSE_CLIENT
+
+[ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
+	test_skip_all "end2end/host.sh runs it last, with a keepalive backend"
+BACKEND=$END2END_BACKEND
+KEYS=$END2END_KEYS
+[ -n "$TREES" ] && [ -x "$TREES" ] && [ -x "$TOKEN" ] ||
+	test_skip_all "no tree service: END2END_TREE_SERVER names none"
+[ -n "$UPATCH_SERVER" ] && [ -x "$UPATCH_SERVER" ] ||
+	test_skip_all "no upatch service: END2END_UPATCH_SERVER names none"
+[ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
+	test_skip_all "the bundle holds no TLS identity for the services"
+command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
+command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
+[ -x "${SHIRUDO_BACKEND-}" ] ||
+	test_skip_all "no shirudo-backend: SHIRUDO_BACKEND names none"
+[ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
+. ./vm/stack-lib.sh
+. ./end2end/node-lib.sh
+. ./end2end/pipeline-lib.sh
+node_wait edge 0 || test_skip_all "the fresh edge node is not up"
+# The name comes from the builder of the node's vTPM, never from the node.
+AK=$(node_builder_name edge ak)
+RUNTIME=/usr/local/bin/shirudo-runtime
+W=$(mktemp -d)
+
+cleanup() {
+	service_stop "$W/upatch.pid"
+	service_stop "$W/trees.pid"
+	rm -rf "$W"
+}
+trap cleanup EXIT
+
+# `shirudo backend` at the upatch service, and at the tree service, each
+# from the session of `shirudo backend login`, with the words that
+# follow.
+upatches() {
+	backend_call "$UPATCH_PORT" session "$@"
+}
+
+trees() {
+	backend_call "$ADMIN" session "$@"
+}
+
+# Where the service says the merged tree stands: its generation, its
+# head and whether its last merge failed.
+merged_at() {
+	test "$(upatches publication get fleet-all)" = 200 &&
+	python3 -c '
+import json, sys
+tree = json.load(open(sys.argv[1]))
+print(tree["generation"], tree["head_seq"], tree.get("merge_failed", False))' \
+		"$W/reply"
+}
+
+# The copies the merged tree holds, each as <seq>:<op>:<id><<source>:<seq>,
+# and then its cursors, each as <source>=<seq>.
+copies() {
+	"$S" bpm tree show "$ALL" --cert "$KEYS/cert.der" | python3 -c '
+import json, sys
+doc = json.load(sys.stdin)["document"]
+out = ["%d:%s:%s<%s:%d" % (op["seq"], op["op"], op["id"],
+                           op["from"]["tree_id"], op["from"]["seq"])
+       for op in doc["operations"]]
+out += ["%s=%d" % (s["tree_id"], s["seq"]) for s in doc["merge"]["sources"]]
+print(" ".join(out))'
+}
+
+# Add the upatch $2 of the catalog to the tree $1, or delete it there.
+entry_add() {
+	upatches publication add "$1" "$2"
+}
+
+entry_delete() {
+	upatches publication remove "$1" "$2"
+}
+
+test_expect_success 'the backend starts empty, takes no record without its tenant, and the registry holds no tree' '
+	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
+	ch "DROP DATABASE IF EXISTS otel SYNC" &&
+	stack_backend_schema "$BACKEND" &&
+	ch "INSERT INTO shirudo.settings SELECT * REPLACE ('\''strict'\'' AS tenant_check,
+		now64(3) AS updated) FROM shirudo.settings FINAL" &&
+	test "$(ch "SELECT tenant_check FROM shirudo.settings FINAL")" = strict &&
+	test "$(manifest_status upatches/trees/fleet-all/manifests/stable)" = 404
+'
+
+test_expect_success 'the node activates the config that names the tree service' '
+	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign" &&
+	on edge "cat /run/shirudo/config/etc/shirudo/bpm/upatch-tree.conf" \
+		>"$W/subscription" &&
+	grep -qx "endpoint = shirudo://10.0.2.2:$PORT" "$W/subscription" &&
+	node_reach edge &&
+	on edge "test ! -e $STATE/state.json"
+'
+
+test_expect_success 'the services start and an operator logs in to both' '
+	service_issuer &&
+	cat >"$W/trees-policy.json" <<-EOF &&
+	{"tokens": {"issuer": "end2end-issuer", "audience": "tree-server",
+	            "keys_file": "$W/keys.json"}}
+	EOF
+	cat >"$W/upatch-policy.json" <<-EOF &&
+	{"tokens": {"issuer": "end2end-issuer", "audience": "upatch-server",
+	            "keys_file": "$W/keys.json"},
+	 "registry": "$REGISTRY",
+	 "tenants": {"acme": {"namespace": "upatches", "keys_dir": "$KEYS"}}}
+	EOF
+	trees_start && upatch_start &&
+	backend_login tree upatch &&
+	grep -q "^Services (2):$" "$W/login.out" &&
+	session_token tree >"$W/trees.token" &&
+	(umask 077 && session_token upatch >"$W/upatch.token") &&
+	test "$(upatches publication list)" = 200 &&
+	test "$(reply publications)" = "[]"
+'
+
+test_expect_success 'two upatches are pushed and put into the catalog' '
+	mkdir -p "$W/pkg" &&
+	for package in xfs-fix net-guard; do
+		cp -R "$FIX/$package" "$W/pkg/$package" &&
+			ln -s "$REPO/vendor" "$W/pkg/$package/vendor" || exit 1
+	done &&
+	SHIRUDO="$S" UPATCH_TOKEN_FILE="$W/upatch.token" \
+		UPATCH_CA_FILE="$FIXTURES/enroll-ca.pem" \
+		"$REPO/tools/put-shields" --version 1.0.0 --keys-dir "$KEYS" \
+		--new-index --service "https://127.0.0.1:$UPATCH_PORT" "$NAMESPACE" \
+		"$W/pkg/xfs-fix/Beefile" "$W/pkg/net-guard/Beefile" \
+		>"$W/put.out" 2>"$W/put.err" ||
+		{ cat "$W/put.err" >&2; false; } &&
+	test "$(upatches upatch list)" = 200 &&
+	python3 -c "
+import json, sys
+upatches = [(u[\"id\"], u[\"version\"]) for u in json.load(open(sys.argv[1]))[\"upatches\"]]
+assert upatches == [(\"net-guard\", \"1.0.0\"), (\"xfs-fix\", \"1.0.0\")], upatches" "$W/reply"
+'
+
+test_expect_success 'a merged tree takes only trees the service publishes for the tenant' '
+	set -- fleet-all --merge-from fleet-base --merge-from fleet-net &&
+	test "$(upatches publication put "$@")" = 404 &&
+	test "$(manifest_status upatches/trees/fleet-all/manifests/stable)" = 404 &&
+	for tree in fleet-base fleet-net; do
+		test "$(upatches publication put "$tree")" = 200 ||
+			exit 1
+	done &&
+	test "$(upatches publication put "$@")" = 200 &&
+	test "$(reply endpoint)" = "$ALL" &&
+	test "$(reply merge_from)" = "[\"fleet-base\",\"fleet-net\"]" &&
+	test "$(reply generation) $(reply head_seq)" = "1 0" &&
+	held "$ALL" >"$W/all-1" &&
+	test "$(reply manifest_digest)" = "$(cat "$W/all-1")" &&
+	test "$(copies)" = "fleet-base=0 fleet-net=0" &&
+	test "$(trees tree get fleet-all)" = 200 &&
+	test "$(reply endpoint) $(reply reference)" = "$ALL stable"
+'
+
+test_expect_success 'bound to a group on the merged tree, the node joins it and loads nothing' '
+	node_tenant_token trees &&
+	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-edge/enroll.json" >&2 &&
+	test "$(trees group put fleet --tree fleet-all)" = 200 &&
+	test "$(trees node put "$AK" --group fleet)" = 200 &&
+	sync_ok &&
+	test "$(state_field tree_id)" = fleet-all &&
+	test "$(state_field generation) $(state_field last_seq)" = "1 0" &&
+	test -z "$(loaded)"
+'
+
+test_expect_success 'a upatch added to one source reaches the merged tree and the node' '
+	test "$(entry_add fleet-base xfs-fix)" = 200 &&
+	test "$(reply tree_id) $(reply op) $(reply seq)" = "fleet-base add 1" &&
+	test "$(merged_at)" = "2 1 False" &&
+	test "$(copies)" = "1:add:xfs-fix<fleet-base:1 fleet-base=1 fleet-net=0" &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 1 &&
+	test "$(loaded)" = xfs-fix
+'
+
+test_expect_success 'a upatch added to the other source follows it' '
+	test "$(entry_add fleet-net net-guard)" = 200 &&
+	test "$(reply tree_id) $(reply op) $(reply seq)" = "fleet-net add 1" &&
+	test "$(merged_at)" = "3 2 False" &&
+	test "$(copies)" = "1:add:xfs-fix<fleet-base:1 2:add:net-guard<fleet-net:1 fleet-base=1 fleet-net=1" &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 2 &&
+	test "$(loaded)" = "net-guard xfs-fix"
+'
+
+test_expect_success 'the merged tree takes no upatch from an operator' '
+	held "$ALL" >"$W/all-3" &&
+	test "$(entry_add fleet-all net-guard)" = 409 &&
+	grep -qx "a merged tree takes its upatches from the trees it merges" "$W/reply" &&
+	test "$(entry_delete fleet-all xfs-fix)" = 409 &&
+	test "$(held "$ALL")" = "$(cat "$W/all-3")"
+'
+
+test_expect_success 'a name both sources add is published in its tree and fails the merge' '
+	test "$(entry_add fleet-net xfs-fix)" = 200 &&
+	test "$(reply tree_id) $(reply op) $(reply seq)" = "fleet-net add 2" &&
+	test "$(merged_at)" = "3 2 True" &&
+	test "$(held "$ALL")" = "$(cat "$W/all-3")" &&
+	grep -q "holds xfs-fix live" "$W/upatch.log" &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 2 &&
+	test "$(loaded)" = "net-guard xfs-fix"
+'
+
+test_expect_success 'once the tree that holds the name deletes it, the merge copies the delete and the add' '
+	test "$(entry_delete fleet-base xfs-fix)" = 200 &&
+	test "$(reply tree_id) $(reply op) $(reply seq)" = "fleet-base delete 2" &&
+	test "$(merged_at)" = "4 4 False" &&
+	test "$(copies)" = "1:add:xfs-fix<fleet-base:1 2:add:net-guard<fleet-net:1 3:delete:xfs-fix<fleet-base:2 4:add:xfs-fix<fleet-net:2 fleet-base=2 fleet-net=2" &&
+	on edge "wc -l </var/lib/shirudo/eventlog" >"$W/before" &&
+	sync_ok &&
+	test "$(state_field last_seq)" = 4 &&
+	test "$(loaded)" = "net-guard xfs-fix" &&
+	on edge "tail -n +$(($(cat "$W/before") + 1)) /var/lib/shirudo/eventlog" |
+		python3 -c "
+import json, sys
+print(\" \".join(json.loads(line)[\"type\"] for line in sys.stdin))" >"$W/kinds" &&
+	grep -qx "upatch_unload tree_op upatch_load tree_op" "$W/kinds" ||
+		{ cat "$W/kinds" >&2; false; }
+'
+
+test_expect_success 'the merged tree put again merges nothing new' '
+	held "$ALL" >"$W/all-4" &&
+	test "$(upatches publication put fleet-all --merge-from fleet-net \
+		--merge-from fleet-base)" = 200 &&
+	test "$(reply generation) $(reply head_seq)" = "4 4" &&
+	test "$(held "$ALL")" = "$(cat "$W/all-4")" &&
+	test "$(upatches publication put fleet-all --merge-from fleet-base)" = 409 &&
+	grep -qx "the publication merges other trees" "$W/reply"
+'
+
+test_expect_success 'the evidence after the merges verifies offline' '
+	nonce=$(openssl rand -hex 16) &&
+	on edge "$RUNTIME attest --nonce=$nonce" >"$W/evidence.json" &&
+	"$S" attest verify --evidence="$W/evidence.json" --nonce="$nonce" \
+		--ak-name="$AK" --allow-runtime-events >"$W/verify.out" ||
+		{ cat "$W/verify.out" >&2; false; } &&
+	grep -qx "verdict: ok" "$W/verify.out"
+'
+
+test_expect_success 'the backend finds the merged tree to hold what its sources published' '
+	TREE_TENANT=acme &&
+	for TREE in "$BASE" "$NET" "$ALL"; do
+		tree_ingest || exit 1
+	done &&
+	test "$(ch "SELECT src_tree_id, cursor, src_head, copies, unknown, differs_at, conforms,
+			behind_since IS NULL
+		FROM shirudo.merge_conformance
+		WHERE tenant = '\''acme'\'' AND tree_id = '\''fleet-all'\''
+		ORDER BY src_tree_id FORMAT TSV" | tr "\t\n" " ;")" = \
+		"fleet-base 2 2 2 0 0 1 1;fleet-net 2 2 2 0 0 1 1;" &&
+	unit_ok edge shirudo-keepalive.service &&
+	ch_wait "SELECT tenant, tree_id, last_seq FROM shirudo.keepalive_latest FINAL
+		WHERE ak_name = '\''$AK'\'' FORMAT TSV" "$(printf "acme\tfleet-all\t4")" &&
+	test "$(ch "SELECT count() FROM shirudo.rejected")" = 0 &&
+	refresh node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$AK'\''" >"$W/log" &&
+	grep -qx "5 head: pass, seq 4 of 4, generation 4" "$W/log" &&
+	grep -qx "6 set: pass, 2 loaded" "$W/log" &&
+	grep -qx "8 merge: pass, 2 sources" "$W/log" ||
+		{ cat "$W/log" >&2; false; }
+'
+
+test_expect_success 'the node passes check 3 while its tenant allows its build' '
+	version=$(on edge "$RUNTIME version --version-id") &&
+	grep -q "^3 reported: FAIL, .* (not expected)\$" "$W/log" &&
+	test "$(trees build put "$version" --note t9119)" = 200 &&
+	test "$(reply version_id) $(reply note)" = "$version t9119" &&
+	test "$(trees build list)" = 200 &&
+	test "$(reply builds)" = "[{\"version_id\":\"$version\",\"note\":\"t9119\"}]" &&
+	test "$(ch "SELECT tenant, put_by, removed FROM shirudo.expected_builds FINAL
+		WHERE version_id = '\''$version'\'' FORMAT TSV" | tr "\t" " ")" = "acme ci 0" &&
+	refresh node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$AK'\''" >"$W/log" &&
+	grep -q "^3 reported: pass, " "$W/log" &&
+	test "$(trees build delete "$version")" = 200 &&
+	test "$(trees build get "$version")" = 404 &&
+	refresh node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$AK'\''" >"$W/log" &&
+	grep -q "^3 reported: FAIL, .* (not expected)\$" "$W/log" &&
+	test "$(trees build put "$version")" = 200 &&
+	test "$(ch "SELECT action FROM shirudo.tree_changes
+		WHERE tenant = '\''acme'\'' AND subject = '\''$version'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = "build.put build.delete build.put " ||
+		{ cat "$W/log" "$W/refusal" >&2; false; }
+'
+
+test_expect_success 'the backend holds each merge with who ran it' '
+	test "$(ch "SELECT action FROM shirudo.upatch_changes
+		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
+			AND tree_id = '\''fleet-all'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = \
+"tree.create tree.create.done tree.merge tree.merge.done tree.merge tree.merge.done tree.merge tree.merge.done tree.merge tree.merge.failed tree.merge tree.merge.done tree.merge tree.merge.done " &&
+	test "$(ch "SELECT JSONExtractUInt(value, '\''published'\'', '\''head_seq'\'')
+		FROM shirudo.upatch_changes
+		WHERE tenant = '\''acme'\'' AND tree_id = '\''fleet-all'\''
+			AND action = '\''tree.merge.done'\''
+		ORDER BY at FORMAT TSV" | tr "\n" " ")" = "0 1 2 4 4 "
+'
+
+test_expect_success 'a source is forgotten only after the tree that merges it' '
+	test "$(upatches publication delete fleet-base)" = 409 &&
+	grep -qx "a merged tree takes its operations from it" "$W/reply" &&
+	test "$(upatches publication delete fleet-all)" = 409 &&
+	grep -qx "in use" "$W/reply" &&
+	test "$(trees node delete "$AK")" = 200 &&
+	test "$(trees group delete fleet)" = 200 &&
+	for tree in fleet-all fleet-base fleet-net; do
+		test "$(upatches publication delete "$tree")" = 200 || exit 1
+	done &&
+	test "$(upatches publication list)" = 200 &&
+	test "$(reply publications)" = "[]" &&
+	test "$(held "$ALL")" = "$(cat "$W/all-4")"
+'
+
+test_expect_success 'neither service logged a token, and only the merge of the one name failed' '
+	for t in trees upatch; do
+		! grep -qF "$(cat "$W/$t.token")" "$W/trees.log" "$W/upatch.log" ||
+			exit 1
+	done &&
+	test "$(grep -c "the command failed" "$W/upatch.log")" = 1
+'
+
+test_done

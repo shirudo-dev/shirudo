@@ -9,9 +9,20 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+        include_metadata: true
         tls:
           cert_file: /certs/server.pem
           key_file: /certs/server.key
+processors:
+  # The request's Authorization header, the tenant token, as the log
+  # attribute ingest hashes and checks; a record never brings its own.
+  attributes/tenant_token:
+    actions:
+      - key: shirudo.tenant_token
+        action: delete
+      - key: shirudo.tenant_token
+        from_context: metadata.authorization
+        action: insert
 exporters:
   file:
     path: /out/otlp.json
@@ -28,6 +39,7 @@ service:
   pipelines:
     logs:
       receivers: [otlp]
+      processors: [attributes/tenant_token]
       exporters: [file, clickhouse, clickhouse/backend]
     metrics:
       receivers: [otlp]

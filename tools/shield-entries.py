@@ -5,8 +5,12 @@
 # tools/shield-entries.py -- the catalog entries of a pushed package, for
 # tools/put-shields --catalog: one JSON object per line for each
 # [upatches.tree] entry of its Beefile, as jobs/shields-put reads them.
+# With --records, for tools/put-shields --service: each line is the
+# entry's id, a tab and the entry as a shirudo.upatch.record/1, the body
+# the upatch service takes for PUT /v1/upatches/<id>.
 #
-#   shield-entries.py <beefile> <reference> <manifest_digest> <version>
+#   shield-entries.py [--records] <beefile> <reference> <manifest_digest>
+#                     <version>
 
 import json
 import sys
@@ -25,11 +29,15 @@ def selector_of(table):
 
 
 def main():
-    if len(sys.argv) != 5:
-        print("usage: shield-entries.py <beefile> <reference>"
+    args = sys.argv[1:]
+    records = args[:1] == ["--records"]
+    if records:
+        args = args[1:]
+    if len(args) != 4:
+        print("usage: shield-entries.py [--records] <beefile> <reference>"
               " <manifest_digest> <version>", file=sys.stderr)
         return 2
-    path, reference, digest, version = sys.argv[1:]
+    path, reference, digest, version = args
     try:
         with open(path, "rb") as f:
             beefile = tomllib.load(f)
@@ -42,7 +50,7 @@ def main():
         tree = upatch.get("tree")
         if not tree:
             continue
-        print(json.dumps({
+        entry = {
             "id": tree["id"],
             "package": package["name"],
             "version": version,
@@ -51,7 +59,12 @@ def main():
             "fixes": sorted(tree.get("fixes", [])),
             "selector": selector_of(tree.get("selector", {})),
             "description": package.get("description", ""),
-        }, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+        }
+        if records:
+            entry["schema"] = "shirudo.upatch.record/1"
+            print(tree["id"], end="\t")
+        print(json.dumps(entry, ensure_ascii=False, separators=(",", ":"),
+                         sort_keys=True))
     return 0
 
 

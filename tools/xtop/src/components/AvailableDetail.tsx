@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { Box, Text, useInput } from "ink";
 import { appendCommand, type AvailableShield } from "../lib/shields.ts";
 import { ago } from "../lib/format.ts";
-import { SeverityText } from "./style.tsx";
+import { SeverityText, TenantText } from "./style.tsx";
 
 type Props = {
   /** null when the shield left shield_catalog since it was opened. */
@@ -56,6 +56,9 @@ export function AvailableDetail({ shield: s, height, active, onClose }: Props) {
           </Text>
         </Text>
         {s.description && <Text wrap="truncate-end">{s.description}</Text>}
+        <Field name="tenant">
+          <TenantText tenant={s.tenant} />
+        </Field>
         <Field name="reference">{s.reference}</Field>
         <Field name="manifest">sha256:{s.manifestDigest}</Field>
         <Field name="selector">{s.selector}</Field>

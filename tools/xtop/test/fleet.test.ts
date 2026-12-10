@@ -23,6 +23,7 @@ const LOG = [
 
 function row(over: Partial<NodeRow>): NodeRow {
   return {
+    tenant: "",
     node_id: "node-a",
     ak_name: "000b23602ab98bfb",
     host_name: "edge-01",
@@ -178,6 +179,13 @@ describe("toFleetNode", () => {
     expect(failedCheckName(toFleetNode(ROWS[4]!))).toBe("2 fresh");
     expect(failedCheckName(toFleetNode(ROWS[0]!))).toBe("");
   });
+
+  test("names the eighth check of a node of a merged tree", () => {
+    const log = [...LOG, "8 merge: FAIL lagging, fleet-net copied to seq 0 of 1, 2 sources"];
+    const node = toFleetNode({ ...ROWS[0]!, status: "unhealthy", failed_check: 8, log });
+    expect(failedCheckName(node)).toBe("8 merge");
+    expect(node.log).toHaveLength(8);
+  });
 });
 
 describe("health", () => {
@@ -199,6 +207,18 @@ describe("groupByImage", () => {
     expect(groups.map((g) => g.key).sort()).toEqual(["fleet-os 2026.11.1", "—"]);
     expect(fleetOs.nodes).toBe(4);
     expect(none.nodes).toBe(1);
+  });
+
+  test("keeps two tenants' images of one id apart", () => {
+    const tenants = groupByImage([
+      toFleetNode(row({ ak_name: "000b001" })),
+      toFleetNode(row({ ak_name: "000b002", tenant: "acme" })),
+      toFleetNode(row({ ak_name: "000b003", tenant: "acme" })),
+    ]);
+    expect(tenants.map((g) => [g.tenant, g.key, g.nodes])).toEqual([
+      ["", "fleet-os 2026.11.1", 1],
+      ["acme", "acme fleet-os 2026.11.1", 2],
+    ]);
   });
 
   test("takes the worst status and the share healthy", () => {

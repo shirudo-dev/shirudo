@@ -40,11 +40,11 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R25
+   * - R1 to R30
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
-   * - D1 to D10
+   * - D1 to D14
      - Deferred mitigations that are in scope.
 
 Each threat is explained in prose and then summarized in a fact box.
@@ -260,7 +260,9 @@ without the protection.
        ``bpf.keyring_unsealed=1`` leaves.
    * - A12
      - The operator host is trusted: the signing key, clang/LLVM,
-       libbpf, ``veritysetup`` and ``mkfs.ext4``.
+       libbpf, ``veritysetup`` and ``mkfs.ext4``. A host that runs the
+       example backend's upatch service holds a signing key and is an
+       operator host (R30).
      - They produce every signature and every image.
      - No.
    * - A13
@@ -315,6 +317,17 @@ Assets
      - The operator host, ``signing_key.pem`` beside ``cert.der``
      - Operator custody (A12). The signing code refuses a key file whose
        mode is not ``0600``. It never reaches a target.
+   * - Issuer key and session of a backend operator
+     - The host of whoever runs ``shirudo backend``: the key file of
+       ``backend issuer init``, and ``backend-session.json`` under the
+       user's configuration directory
+     - Both are files of that user with mode ``0600``, and ``shirudo
+       backend`` refuses either when anyone else can read it. Whoever
+       reads the key signs tokens for any tenant of the services whose
+       key file names it; whoever reads the session acts as its
+       operator until the tokens expire, and where an identity provider
+       issued them until it ends the session's refresh token (R28).
+       Neither signs BPF.
    * - Enrolled BPF certificates
      - ``.bpf`` keyring
      - Sealed by ``init`` with a reject-all restriction;
@@ -1148,7 +1161,10 @@ leaves, and Figure 3 in :ref:`register-lock` draws it for a load, an
 unload and a purge. A load whose archive copy or extension fails is
 undone, pins and archive. An unload or a purge is measured before it
 detaches, so an interruption leaves a register that claims more than
-happened, never a detach it does not know. A load that root stops
+happened, never a detach it does not know. The unloads of a target that
+leaves its upatch tree are purges of that kind, and the ``tree_leave``
+event follows the last of them; a leave that stops is finished by the
+next sync from the record it wrote first. A load that root stops
 between its pins and its extend, with ``SIGKILL`` say (counted as
 ``SealSignal``), leaves pins the register does not cover and the upatch
 attached: ``shirudo status`` reports them (``UpatchesMeasured``, verdict
@@ -1181,8 +1197,8 @@ counts as this boot's depends on what the caller sees (U9). A load or
 an unload refuses ``eventlog_full`` before it touches the TPM when the
 log would exceed ``eventlog.max_bytes``, and ``init`` checks the limit
 before it binds; each refuses as well when the settings that hold the
-limit cannot be read. The ``tree_op`` and ``key_revoke`` events do not
-check it (U6).
+limit cannot be read. The ``tree_op``, ``tree_leave`` and ``key_revoke``
+events do not check it (U6).
 ``upatch load`` and ``upatch unload`` given ``--expect-chain`` compare
 it with the register before acting. The comparison is not atomic with
 the extend and does not serialize concurrent commands, and package and
@@ -1274,6 +1290,14 @@ certificate in the signed config image. A package installed from a
 repository must match the digests in that index, and the loader in it
 is a signed upatch the kernel verifies at load (T1).
 
+Which tree a target follows comes from its signed config image, or from
+a tree service the image names. The service's answer is a tree ID, a
+repository and a reference, and is not signed. The target fetches and
+verifies that tree as it does one the config names, holds the
+publication to the tree ID, and leaves a tree it already follows only
+for one whose signed publication accepts it, so the service chooses
+among what the operator signed and no more (R28, R29).
+
 ``shirudo bpm tree sync`` fetches a signed tree publication and verifies
 it against the active config's non-revoked BPF signer set. Every
 member must also be present in the sealed ``.bpf`` keyring. A publication
@@ -1300,6 +1324,20 @@ operation's ``fixes``, which the backend reads and the operation digest
 does not cover, the target's parser skips: a malformed one cannot make
 it refuse a publication.
 
+A merged tree is a signed tree like any other to the target: its
+operations are copies ``bpm tree merge`` makes of the operations of its
+source trees, and the target verifies the copy, never the source. The
+publisher of a merged tree therefore signs what its sources published.
+It reads every source with the certificate of the merged tree, so it
+copies only what its own key signed, and it reads the sources and their
+cursors from the merged tree's signed publication, never from the
+registry's listing. A registry that serves another history of a source
+is refused by the history root the merged tree recorded at its cursor,
+and one that serves an older publication of a source can withhold
+operations from the merged tree, as it can from a node (R8), and no
+more. The ``merge`` and ``from`` keys are the publisher's and the
+backend's: the target's parser skips them as it skips ``fixes``.
+
 The transport is TLS 1.3 only, with the hybrid groups
 ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and ``SecP256r1MLKEM768``
 and certificate verification. ``tls.classical_hosts`` in the runtime
@@ -1318,7 +1356,8 @@ environment of the bpm units selects parts of the transport (U3).
 :Refusal: the ``bpm`` command fails and installs nothing
 :Counters: none
 :Tests: ``t7005``, ``t7008``, ``t7101``, ``t7102``, ``t7103``, ``t7104``,
-   ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t8005``
+   ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t7117``,
+   ``t7118``, ``t7119``, ``t8005``, ``t9117``
 :Proofs: ``bpm-tar-header``, ``bpm-tar-octal``, ``bpm-archive-path``,
    ``bpm-oci-challenge``, ``bpm-oci-token``, ``bpm-oci-header``,
    ``bpm-oci-descriptor``, ``bpm-semver-model``, ``Shirudo.SemVer``,
@@ -1326,10 +1365,11 @@ environment of the bpm units selects parts of the transport (U3).
    ``Shirudo.JsonString``, ``Shirudo.TreeSync``, ``bpm-tree-follows``,
    ``bpm-tree-sync-model``, ``bpm-tree-sync-application``,
    ``bpm-tree-sync-pending``, ``bpm-tree-recovery-model``,
+   ``bpm-tree-leave-model``,
    ``bpm-tree-state-pending``, ``bpm-tree-state-replay``,
-   ``bpm-tree-reader``, ``json-string``,
+   ``bpm-tree-reader``, ``tree-service-replies``, ``json-string``,
    ``json-limits``
-:Residual: R8, R9, U3, U15
+:Residual: R8, R9, R28, R29, U3, U15
 
 T8 Quantum and cryptanalytic attacks on the trust anchor
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1706,8 +1746,14 @@ R1 Unload runs in userspace, and directives are reusable
    time. A directive is not bound to the signer of the load either. Any
    key in the ``.bpf`` keyring that signed a directive with the right
    name and payload digest, both visible in ``shirudo status`` and the
-   eventlog, unloads the upatch. Detection: every application is an
-   unload event in the register. Mitigation: D5.
+   eventlog, unloads the upatch. Two paths unload without a directive,
+   both on the word of a signed config: a revocation purges what the
+   revoked key signed, and a config whose ``upatch-tree.conf`` names
+   another tree by ``tree_id`` makes the target leave its tree, which
+   unloads what that tree loaded (``t7118``). Detection: every
+   application is an unload event in the register, with the reason
+   ``key_revoke`` or ``tree_leave`` when no directive was applied, and a
+   leave adds a ``tree_leave`` event. Mitigation: D5.
 
 R2 The command interface of the runtime binary is the boundary
    Root can run any command of the runtime binary. It can load any
@@ -1809,10 +1855,23 @@ R8 Registry withholding and replay
    packages added since; a registry that claims to have none is refused
    unless ``--new-index`` is given. ``bpm tree append`` builds the next
    publication on the one the registry serves the same way, so an older
-   one makes the operator sign a second branch of the tree. It extends
+   one makes the operator sign a second branch of the tree. A registry
+   that serves a tree's manifest and withholds a layer is refused, and
+   not taken for one without the tree, where the operator would sign a
+   first generation in the tree's place (``t7005``). With
+   ``--parent-digest``, the append extends only the generation whose
+   manifest digest the caller names, which a caller that kept the digest
+   of its last publication passes (``t7005``), as the example backend's
+   upatch service does for every operation it signs. The append extends
    only the tree ``--tree-id`` names, which an existing tree requires,
    so a registry that serves another tree the key signs in its place, a
    canary tree at ``stable``, is refused (``t7005``, ``t7008``). A target
+   refuses it as well when its subscription names the tree with
+   ``tree_id`` (``t7117``, ``t7118``); without that key, a target that
+   has recorded no tree takes the first one it is served. A target that
+   left a tree and joins it again has dropped the state that refuses an
+   older publication; the mark it kept of the leave refuses one in its
+   place (``t7118``). A target
    that processed an operation the second branch does not have refuses
    it, as its operations up to the target's cursor do not fold to the
    ``history_root`` the target holds, in a segment and at a segment's
@@ -1858,11 +1917,14 @@ R10 Endorsement key trust
    ``--ek-ca``, the key is pinned with ``--ek-name`` from an inventory,
    or the operator waives the check with ``--trust-presented-ek``,
    which proves only that the same party answers each time. Virtual
-   TPMs usually have no certificate. Which issuers to trust is the
-   operator's decision. Independent of that choice, a chain is refused
-   if it has a key with less than 112 bits of security, such as an RSA
-   key shorter than 2048 bits, or a SHA-1 or MD5 signature on a
-   certificate below the trusted issuer.
+   TPMs usually have no certificate: an operator then needs the name
+   from whoever made the TPM. With ``attest enroll`` an enrollment
+   service supplies it, from the EC2 API for a NitroTPM, or checks the
+   certificate and the claim of a tenant (R26). Which issuers and which
+   service to trust is the operator's decision. Independent of that
+   choice, a chain is refused if it has a key with less than 112 bits
+   of security, such as an RSA key shorter than 2048 bits, or a SHA-1
+   or MD5 signature on a certificate below the trusted issuer.
 
 R11 The anchor shares PCR 9
    PCR 9 also carries the initrd measurements and systemd's NvPCR
@@ -1916,7 +1978,11 @@ R14 Configs roll back
    add a key to ``.bpf`` this boot, but it can roll back every other
    setting: repositories and their certificates, the tree subscription,
    export endpoints, the eventlog limit and revocation records, and the
-   selection persists across reboots. The selection journal under
+   selection persists across reboots. An older config that names another
+   tree by ``tree_id`` takes the target back to that tree: the target
+   leaves the one it follows, unloads what it loaded and joins the older
+   one again, at no publication older than the one it left that tree
+   at. The selection journal under
    ``/var/lib/shirudo/config-update`` is not authenticated, so a change
    to it between boots selects any config in the cache under
    ``/var/lib/shirudo/images``, its trusted set included. The config
@@ -1944,12 +2010,38 @@ R17 Telemetry has no proof of origin
    backend's check 2 does, or a silent node reads as alive. It does not prove
    that the key lives in a genuine TPM: only ``attest challenge`` ties
    the key to an endorsement key, and a backend treats every node as
-   ``untrusted`` until a future workflow does that. Nor does it vouch
+   ``untrusted`` until an operator, a builder's records or an
+   enrollment service (R26) has done that. Nor does it vouch
    for the body: root on the target can have the TPM quote a body of
    its own. ``host.name`` is the target's host name, and the
    credentials come from files root reads. ``map_export.otel_insecure``
    turns certificate verification off. Root can withhold, drain or
    forge telemetry. Only ``attest verify`` is evidence.
+
+   The example backend files a keepalive under the tenant its key
+   enrolled into, never the one its token names. With ``tenant_check``
+   strict it takes the keepalive only with that tenant's token, so a
+   sender without the token, or a node of another tenant, writes no
+   record into the tenant. The token is a bearer secret every target of
+   the tenant holds: it separates tenants, not nodes, and within a
+   tenant only the quote ties a record to its key. ``loose`` takes
+   records with no token and files a key that has not enrolled under the
+   tenant of any token it holds; it is for test backends. A token is
+   one the enrollment service's policy names or one the tree service
+   made for a holder of an operator token of the tenant (R28). Check 7
+   holds a
+   node only against the nodes of its own tenant, so the records of one
+   tenant's nodes do not make another tenant's node an outlier. A tree is
+   loaded for one tenant, and the checks and ``node_vulns`` hold a node
+   only against its own tenant's tree, so another tenant's publication
+   under the same ``tree_id`` moves neither. An image's SBOM is stored
+   for one tenant, and ``node_vulns`` reads a node's packages only from
+   its own tenant's SBOMs, so another tenant's SBOM under the same image
+   key says nothing of the node. A reader for one tenant, a user with the
+   role ``shirudo_tenant_reader``, gets from the row policies only the
+   rows of the tenant its query names in ``SQL_tenant``, so a query that
+   leaves out its ``WHERE tenant`` returns no other tenant's rows; the
+   policies trust the reader to name its caller's tenant.
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
@@ -2115,6 +2207,295 @@ R24 A Java agent reaches only the JVMs its options reach
    which only a BPF upatch is. Detection: a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
 
+R26 An enrollment service is trusted with enrollment
+   The example backend's enrollment service
+   (:doc:`/operate/backend/enroll-server`) decides which attestation
+   keys a backend reads as ``enrolled``. Whoever controls it, its
+   policy file, its ClickHouse user or, on the ``aws`` provider, its
+   AWS credentials can enroll any key, as an operator running
+   ``enroll-put`` can. What the service cannot do is make ``attest verify`` pass for
+   a key that is in no TPM it vouches for: each enrolled row of
+   ``shirudo.enrollment_records`` holds the answer, the nonce and the
+   credential, and verifies again offline.
+
+   A node's request is not authenticated. Anyone who reaches the
+   service can claim any EC2 instance or endorsement key and gets a
+   credential challenge that only the TPM behind that key answers,
+   which costs the service a command run, within its limits, and
+   enrolls nothing. On the ``tpm`` provider the certificate shows that
+   the key is in a genuine TPM and a row of ``shirudo.tenant_machines``
+   that a tenant claims the machine, so a wrong claim enrolls a wrong
+   machine once that machine carries the tenant's token. On the ``aws``
+   provider the EC2 API vouches for the
+   key, and whoever can launch an instance in the account under an
+   allowed AMI with the required tags can enroll it.
+
+   A node names its tenant with the tenant's token, which every target
+   of the tenant holds in its config image, so whoever reads one image
+   holds it. The token only chooses: the service enrolls a key into a
+   tenant only when the instance's account is one the policy gives that
+   tenant or one the tenant registered and gave the service a role in,
+   or the tenant claims the endorsement key, so a token that
+   leaks enrolls no machine of another tenant's. A key stays in the
+   tenant it enrolled into; the service refuses it in another as
+   ``rebound``. The service takes a token whose digest its policy names,
+   and one ``shirudo.tenant_tokens`` holds as an operator's and not
+   removed. Whoever writes that table admits a token for a tenant
+   without touching the policy file, and ends one by removing its row,
+   which the service reads at every request. The tree service writes it
+   for whoever holds an operator token of the tenant (R28), so the
+   holder of such a token, and not only whoever edits the policy file
+   and the table, admits a tenant token. Without ``aws_roles`` the
+   accounts of a tenant still come from the policy alone, so on ``aws``
+   a row in the table enrolls no instance the policy does not give the
+   tenant.
+
+   With ``aws_roles`` in its policy the service also enrolls an
+   instance of an AWS account its tenant registered in
+   ``shirudo.tenant_aws_accounts``, and asks EC2 through a role of that
+   account. No file then says which accounts are whose, and none has
+   to: the service assumes a role with the external ID
+   ``shirudo:<tenant>``, the tenant of the node's token, so the role's
+   trust policy, which only who controls the account writes, says which
+   tenant the account answers for. A tenant that registers an account
+   of somebody else gets no answer through it, and whoever writes the
+   table, the tree service for whoever holds an operator token of the
+   tenant (R28), enrolls nothing a role does not allow. A role that
+   leaves out the external ID condition answers for every tenant of the
+   backend, and then any of them that registers the account enrolls its
+   instances into itself: that condition is the tenant's to write. What
+   the role allows, the two EC2 calls, is all the service gets in the
+   account, and all that whoever holds the service's AWS credentials
+   gets in every registered account: the instances, their tags and the
+   endorsement keys of each, read and no more. Within an account,
+   whoever can launch an instance that passes the registration's AMI
+   and tags enrolls it into the tenant, as on ``aws`` without roles. A
+   call into a tenant's account costs that account's API quota, and a
+   holder of the tenant's token who names instance IDs that do not
+   exist has the service make one call for each region of each
+   registered account, at most 64 accounts of 16 regions, within the
+   service's limit for a source address.
+
+   On ``tpm`` no file says which machines are the operator's. Any TPM
+   whose certificate chains to ``tpm.ek_ca`` enrolls into the tenant of
+   the token its image carries, once an operator of that tenant claimed
+   its key. With tenants made at a login that is anyone's machine into
+   their own tenant, and never into another's: a claim alone enrolls
+   nothing without the tenant's token on the machine, and the token
+   alone nothing without the claim. Whoever writes
+   ``shirudo.tenant_machines`` admits a machine, and the tree service
+   writes it for whoever holds an operator token of the tenant (R28).
+   The name of an endorsement key is no secret, so a claim is the
+   tenant's own and never exclusive: the service reads the claim of the
+   token's tenant alone, and a tenant that claims a key it does not
+   have neither enrolls the machine nor keeps its owner from claiming
+   and enrolling it.
+
+   The service keeps no record of the challenges it issued. An answer
+   can be sent again until its session token expires and is then
+   verified again to the same binding. The token key lives in the
+   service's memory: a restart makes outstanding challenges
+   unanswerable, and nodes start over. Trust only rises, so the
+   service revokes nothing. Detection: the rows of
+   ``shirudo.enrollment_records`` and the service's log.
+
+R27 Self-enrollment takes input from the network with seal authority
+   ``attest enroll`` runs from the runtime image, so it holds the task
+   mark while it reads an enrollment service's replies. A flaw in how
+   it reads them would run with that authority, as one in ``bpm`` or
+   the OTLP export would. What it reads is small: a challenge and a
+   result of bounded size, through ``json_parse()`` and the parser
+   ``attest`` reads a challenge file with, each with a fuzz target and
+   a proof, and on the ``aws`` provider the DMI board asset tag, held
+   to the form of an instance ID. It writes one sealed file,
+   ``/var/lib/shirudo/enrolled``.
+
+   Nothing the target sends is trusted by the service, and nothing the
+   service answers changes what the target enforces. TLS to the
+   service, under the authority ``enroll.ca_file`` names, keeps the
+   evidence private, which carries the eventlog, the measurement logs
+   and the config history, and keeps another party from answering
+   ``enrolled``, after which the target would not ask again until
+   ``attest enroll --force``. It does not protect the binding, which
+   rests on the credential. With a config image active the authority
+   is read from the image's verified root, so that root cannot name its
+   own in the bootstrap file or mount one over the path. ``/var/lib/shirudo/enrolled`` and the line of
+   ``shirudo status`` it feeds are what the service told the target,
+   not evidence of enrollment. Root can remove the file, which only
+   makes the target enroll again. Detection: ``shirudo.nodes`` and
+   ``shirudo.enrollment_records`` in the backend.
+
+R28 A tree service is trusted with the choice of a tree
+   A target whose tree subscription names a tree service asks it which
+   tree to follow. Whoever controls the service, its ClickHouse user,
+   the key of the issuer whose tokens it takes or a token of a tenant
+   decides what each of the tenant's targets is told. What the service
+   cannot do is make a target load anything unsigned: the tree it names
+   is fetched from the registry and verified against the config's signer
+   set as any tree is, the tree ID it names is held against the
+   publication, and a target that follows a tree leaves it only for a
+   tree whose signed publication lists that tree in ``accepts``
+   (``t9117``). Within that, the service decides. A target that follows
+   no tree yet takes whichever signed tree it names, an old or an empty
+   one included. Between trees that accept each other it can move a
+   target back and forth, and each move unloads what the left tree
+   loaded and adds records to the eventlog (U6). It can answer
+   ``unassigned`` or not at all, and the target then stops following
+   its tree, as with a registry that withholds (R8). It names the
+   registry the target fetches the tree from, so a target presents the
+   registry credentials of ``/etc/shirudo/bpm/environment`` to a host of
+   the service's choosing; credentials given for one host in an auth
+   file go to that host alone. A target's query carries its tenant's
+   token and proves no key, so whoever reaches the service, holds the
+   token from any config image of the tenant and knows the name of an
+   attestation key of the tenant learns which tree that target follows;
+   another tenant's token learns nothing. A key is bound only in
+   the tenant ``shirudo.enrollments`` gives it, so a tenant's token
+   binds no key of another tenant's target; whoever writes that table,
+   the enrollment service or ``enroll-put`` (R26), decides a key's
+   tenant. Whoever holds an operator token of a tenant has the service
+   make tenant tokens for it, at most 16 at a time, and retire the
+   made ones; the service gives a token out once, in the reply to that
+   call, and stores and logs its digest only. Such a token is the
+   tenant's for the whole backend, as one of the policy file is. Alone
+   it enrolls nothing, since the instance's account or the endorsement
+   key must be the tenant's (R26), and the holder of an operator token
+   says which are: it claims machines and registers AWS accounts for
+   the tenant, neither of which enrolls anything of another tenant's.
+   It files no enrolled key's
+   records elsewhere; with ``tenant_check`` loose it decides which
+   tenant the records of a key that has not enrolled are filed under
+   (R17). Retiring a token stops the answers to the targets that carry
+   it until their image has another. The operator tokens are signed
+   with Ed25519 or ECDSA, not
+   ML-DSA, and are valid for at most the lifetime the service's policy
+   allows. An operator who is their own issuer keeps that key in a file
+   on their host (``shirudo backend issuer``), and ``shirudo backend
+   login`` keeps the tokens it signs in a session file there: the
+   services cannot tell a token that host signed from one signed with a
+   copy of the key, and they revoke neither. A service whose policy
+   names ``tokens.keys_url`` fetches the issuer's keys from that URL:
+   whoever answers there under a certificate the service accepts, the
+   system's roots unless the policy names a CA, is the issuer, for
+   every tenant. A service whose policy sets ``provision.enabled``
+   makes a tenant for every account the issuer signs a token for, up to
+   ``provision.max_tenants``: who gets a tenant is then the issuer's to
+   decide, and with a public identity provider behind it, anyone's. A
+   tenant made this way is named after the account at the provider's
+   connector, never by the caller, so no account gets the tenant of
+   another or one an operator named in a policy, as long as no policy
+   names a tenant in that form. Where a policy takes a caller's tenant
+   from ``shirudo.tenant_members``, whoever writes that table decides
+   who acts in which tenant, as whoever holds the issuer's key does
+   with a claim; the ``Shirudo-Tenant`` header of a call chooses among
+   the tenants the table gives the token's account and adds none, and
+   a membership that ends is honored for up to 30 seconds more. An
+   operator's token also claims machines for its tenant, by the name of
+   an endorsement key (``shirudo.tenant_machines``). The service checks
+   nothing about the machine, and a key's name is no secret: a tenant
+   can claim a key it does not have, up to ``limits.tenant_machines``
+   keys. Such a claim gives its tenant nothing of the machine and
+   takes nothing from the tenant that has it, whose own claim on the
+   key stands beside it, unseen by the other. An operator who logs in
+   with an identity provider has no such key, and the session file
+   holds the provider's refresh token instead, which gets tokens for
+   that operator until the provider ends it. Detection: ``shirudo.tree_assignments`` holds each target's
+   assigned tree beside the one its keepalive reports,
+   ``shirudo.tree_changes`` who changed what, and a target's evidence
+   carries a ``tree_leave`` event for every tree it left. Mitigation:
+   D13.
+
+R29 Tree sync takes an answer from the network with runtime authority
+   ``bpm tree sync`` runs from the runtime image, so it holds the task
+   mark while it reads a tree service's answer, as it does while it
+   reads a registry. What it reads is one document of at most 4 KiB,
+   through ``json_parse()`` and a parser with a fuzz target and a proof
+   (``tree-service-replies``), which takes a tree ID, an ``oci://``
+   repository and a reference of plain bytes and nothing else. TLS to
+   the service, under the authority ``ca_file`` of ``upatch-tree.conf``
+   names, keeps another party from answering in its place. With a
+   config image active the authority is read from the image's verified
+   root (``t7119``), not through a path, which root can mount over. The
+   sync writes
+   nothing of the answer to the target's state: the tree ID a target
+   records is the one of the signed publication. Detection: the
+   ``assignment_`` phases of a failed sync in the journal.
+
+R30 A upatch service signs with a BPF signing key
+   The example backend's upatch service creates tree publications and
+   appends to them on an operator's call, with a key it holds for each
+   tenant. A target verifies a tree against its BPF signers, and a
+   signer has one role: whatever key signs a tenant's trees is admitted
+   for loaders on every target that admits it. Whoever reads the
+   service's keys directory, as the service's user, as root on its
+   host or through a flaw in the service or in the ``shirudo`` it runs,
+   is ADV-F for those targets until a config revokes the key (R13). The
+   service is a network listener that parses requests and holds that
+   key: it puts a signing key where the operator host of A12 has none,
+   behind a TLS front and a token check.
+
+   A token alone reaches less. Under an operator's token the service
+   signs a first generation at the tenant's place in the registry and
+   operations made from packages that the tenant's catalog names under
+   the tenant's namespace. The catalog is that operator's word, so the
+   bound is the namespace: the token's holder, the issuer's key or the
+   service's ClickHouse user decides which of the packages published
+   there a tree carries, and can withdraw any of them, which unloads
+   them on the tree's targets (R1). It cannot make a target load what
+   no admitted key signed: a target verifies each artifact a tree
+   names, and ``bpm tree append`` takes a package only at the manifest
+   digest the catalog records. It can create a tree that accepts
+   another tree, and with the tree service's records (R28) move that
+   tree's targets to it. The tokens are signed with Ed25519 or ECDSA,
+   not ML-DSA.
+
+   With ``provision`` in its policy the service also makes the key: a
+   tenant the policy does not name gets one at its first call, from
+   ``shirudo genkey`` on the service's host, and reads only its
+   certificate. Such a tenant never held the key its trees are signed
+   with, cannot move it off the service, and trusts the service's host
+   with everything its targets load for as long as its config image
+   names that certificate. One directory, ``provision.keys_root``,
+   then holds the key of every such tenant, each in a directory of the
+   tenant's name with mode 0700. The service makes a key for any tenant
+   an accepted token names, so with open signup at the tree service
+   (R28) the number of keys is bounded by that service's
+   ``provision.max_tenants`` and by nothing here.
+
+   A merged tree stays inside its tenant. A merge across tenants would
+   hand one tenant's upatches, and the names of its trees, to the
+   targets of another, so three places refuse it. The service takes a
+   source by name and looks it up among the caller's tenant's trees
+   only, at that tenant's place in the registry, and answers a name
+   another tenant has as it answers one nobody has. ``bpm tree create``
+   and ``bpm tree merge`` read each source with the certificate of the
+   merged tree, and each tenant has a key of its own, so a source
+   another tenant's key signed does not verify. The backend's status
+   joins a copy to its source on the tenant and the tree ID, never on
+   the tree ID alone. After a change to a tree the service runs the
+   merges of that tenant's trees only. A merge runs under the token of
+   whoever changed the source, with no check of its own: the token that
+   may add an upatch to a source thereby adds it to every tree of the
+   tenant that merges the source, which is what creating the merged
+   tree asked for.
+
+   The service reads a tree's reference before each change and
+   extends the publication it made last and no other
+   (``--parent-digest``, R8), so a registry that replays an older
+   generation gets no second branch signed, and a publication made
+   past the service ends the service's part in that tree. It keeps
+   what it published
+   in ClickHouse: whoever writes ``shirudo.upatch_changes`` past the
+   service can make it refuse to change a tree, or sign an operation
+   on the tree's current publication from a package of the tenant's
+   namespace that the row names. One instance runs one change at a
+   time; a second instance could sign two changes on one publication.
+   Detection: ``shirudo.upatch_changes`` holds every change with its
+   operator, the service's log every command that failed, and a
+   target's evidence the operations it applied. Mitigation: give the
+   service a key of its own that the config vouches for, so that it
+   can be revoked alone, one for each tenant, and D14.
+
 Threats to resolve
 ------------------
 
@@ -2183,8 +2564,9 @@ U6 The eventlog becomes unreadable at 8 MiB
    :Affects: Every reader of the eventlog: replay, ``shirudo status``,
       ``shirudo attest`` and ``init``.
    :Consequence: The readers stop at 8 MiB, ``eventlog.max_bytes`` has
-      no default, the log is never rotated, and the ``tree_op`` and
-      ``key_revoke`` events do not check the limit. Root can grow the log by
+      no default, the log is never rotated, and the ``tree_op``,
+      ``tree_leave`` and ``key_revoke`` events do not check the limit. Root
+      can grow the log by
       applying published load and unload pairs. Past 8 MiB, status,
       replay and attestation fail across reboots. With a limit set,
       measuring commands and ``init`` refuse ``eventlog_full`` instead.
@@ -2362,6 +2744,25 @@ D11 Propagation changes through the new mount API
    both interfaces when testing a kernel with that hook. See the
    `propagation review on PR 213
    <https://github.com/shirudo-dev/shirudo/pull/213#issuecomment-7111496290>`__.
+
+D12 Leave a tree without a gap
+   A target that leaves a tree unloads what that tree loaded and loads
+   the new tree's set, so a upatch both trees carry is gone for the
+   length of one sync (R1). Walk the new tree before the leave and
+   spare what it would load again.
+
+D13 Harden a tree service's operator tokens and outages
+   Take ML-DSA signatures on operator tokens once the token format has
+   them (R28).
+   Let a target that cannot reach the service go on with the
+   assignment it last had.
+
+D14 A signer for trees alone
+   Let a config vouch for a key that signs tree publications and no
+   loader, and have the target hold a tree's signer and a loader's
+   signer to their roles. A service that publishes trees (R30) then
+   holds a key that orders and withdraws what the operator signed and
+   can introduce no code of its own.
 
 Out of scope
 ------------

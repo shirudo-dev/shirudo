@@ -106,6 +106,7 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 "compiles and CMS-signs .upatch artifacts. It is for the machine that holds" \
 "the private signing key and produces artifacts for direct target loading;" \
 "it does not install the target systemd units. It also installs" \
+"shirudo-backend, the client of the example backend's services," \
 "shirudo-quote-check, which checks keepalive quotes for a telemetry backend," \
 "and the ClickHouse function declaration and schema under" \
 "/usr/share/shirudo/backend."
@@ -135,6 +136,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	udevadm control --reload >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-repo-update.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-tree-sync.timer >/dev/null 2>&1 || true
+	systemctl enable shirudo-enroll.service >/dev/null 2>&1 || true
 	echo "shirudo: shirudo.service enabled; it runs 'shirudo init' early on the"
 	echo "shirudo: next boot. To enforce now: systemctl start shirudo.service"
 	echo "shirudo: shirudo-map-export.timer enabled for the next boot"
@@ -142,6 +144,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	echo "shirudo: shirudo-xdp-reconcile.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-repo-update.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot"
+	echo "shirudo: shirudo-enroll.service enabled for the next boot"
 fi
 exit 0
 
@@ -156,6 +159,8 @@ if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl --no-reload disable --now shirudo-bpm-repo-update.timer \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer \
+		>/dev/null 2>&1 || true
+	systemctl --no-reload disable --now shirudo-enroll.service \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable shirudo.service >/dev/null 2>&1 || true
 fi

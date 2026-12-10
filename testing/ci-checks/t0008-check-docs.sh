@@ -36,6 +36,8 @@ good() {
 	put shirudo.c 'int main(void) { return 0; }' &&
 	put builtin-upatch.c 'static const char *option = "--json";' &&
 	put tools/shirudo-build/build.c 'int build;' &&
+	put tools/shirudo-backend/backend.c 'int backend;' &&
+	put tools/shirudo-backend/backend.h 'int backend_main(void);' &&
 	put tools/gen-image/gen '#!/bin/sh' &&
 	put tools/gen-initrd/gen '#!/bin/sh' &&
 	put util/tamper.c 'static const struct point points[] = {' \
@@ -68,6 +70,7 @@ good() {
 		'Files without a proof' '---------------------' '' \
 		'   * - :src:`shirudo.c`, :src:`builtin-upatch.c`,' \
 		'       :src:`tools/shirudo-build/build.c`,' \
+		'       :src:`tools/shirudo-backend/backend.c`,' \
 		'       :src:`util/integrity.c`, :src:`util/tamper.c`,' \
 		'       :src:`util/unread.c`' '' \
 		'Not covered yet' '---------------'

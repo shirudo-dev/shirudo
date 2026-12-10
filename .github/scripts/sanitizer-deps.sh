@@ -32,6 +32,7 @@ apt-get install -y --no-install-recommends \
 	libelf-dev \
 	libluajit-5.1-dev \
 	libpython3-dev \
+	python3-jsonschema \
 	libtpms-dev \
 	libtss2-dev \
 	zlib1g-dev

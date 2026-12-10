@@ -8,11 +8,17 @@
 Ingest
 ======
 
-Keepalives enter otel.otel_logs, where checked_mv verifies each record's
-TPM quote and routes it to the audit store or reject log. Metrics enter
+The collector writes keepalives into otel.otel_logs, with the request's
+``Authorization`` header, the tenant token, in the log attribute
+shirudo.tenant_token. checked_mv verifies each record's TPM quote once and
+decides the record's tenant, and the result is routed either to the audit
+store or to the reject log. Neither otel_logs nor checked keeps a row, and
+no table keeps the token, only checked_mv sees its digest. Metrics enter
 the type-specific tables under otel directly.
 
-Schema: :src:`tools/backend/sql/10-ingest.sql`
+Schema: :src:`tools/backend/sql/10-ingest.sql`, and checked_mv in
+:src:`tools/backend/sql/25-checked.sql`, after the reference tables it
+reads.
 
 Views, functions and jobs
 -------------------------
@@ -22,7 +28,18 @@ Views, functions and jobs
 
    Splits the quote with a regex, calls tpm_quote_check(attest, sig, ak,
    sha256(body)) once per record and writes the parsed JSON answer to
-   checked.
+   checked, with the record's tenant.
+
+   - The tenant is the one the key enrolled into, in enrollments, never
+     the one the token names: a token admits a record, it does not choose
+     where the record goes.
+   - With tenant_check strict in settings, the default, tenant_reject is
+     tenant_token when the token is missing, removed or in no row of
+     tenant_tokens, not_enrolled when the key has no enrollment, and
+     tenant when the token's tenant is not the enrollment's.
+   - With tenant_check loose, tenant_reject is always empty, and a key
+     that has not enrolled is filed under the tenant its token names, or
+     under none. A test backend takes made-up tokens this way.
 
 ``shirudo.keepalive_mv``
    materialized view, on insert.
@@ -241,14 +258,14 @@ shirudo.checked
    One row per keepalive, accepted or not, with the checker's answer and
    every body field split into its own column. The body fields and
    order_key/reject are DEFAULT expressions, so a test can insert just the
-   first eleven columns and get the same row a real record would.
+   first thirteen columns and get the same row a real record would.
 
    - order_key = reset_count << 40 \| clock. That leaves 24 bits for
      reset_count and 40 for clock; a record outside that range is rejected
      as clock_range.
    - reject is computed in order: checker failure (bad_signature,
-     body_mismatch, malformed), then schema, then clock_range. Empty means
-     accepted.
+     body_mismatch, malformed), then tenant_reject, then schema, then
+     clock_range. Empty means accepted.
 
    :received: When the backend received the record. Freshness (check 2) and
       retention count from it.
@@ -265,6 +282,10 @@ shirudo.checked
       nodes.
    :reset_count: TPM reset counter from the quote.
    :clock: TPM clock from the quote.
+   :tenant: The tenant the record is filed under, as checked_mv decides. Empty
+      for a key in no tenant; a test inserting here leaves it empty.
+   :tenant_reject: tenant_token, not_enrolled or tenant when the record's token
+      refuses it, else empty.
    :schema: Body schema. Must be shirudo.keepalive/1 or 1.x, else the record is
       rejected as schema.
    :boot_id: Identifies the boot that sent the record. Tamper baselines in
@@ -285,7 +306,7 @@ shirudo.checked
       to read 0x1555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+      snapshot unsettled. Bit 7: leaving its tree.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
    :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
@@ -339,6 +360,7 @@ shirudo.keepalive
    :ak_name: Name of the TPM attestation key. This is the node's identity
       everywhere in the schema.
    :reset_count: TPM reset counter from the quote. First half of the ordering.
+   :tenant: The tenant the record is filed under: the one its key enrolled into.
    :clock: TPM clock from the quote. Second half of the ordering.
    :schema: Body schema. Must be shirudo.keepalive/1 or 1.x, else the record is
       rejected as schema.
@@ -360,7 +382,7 @@ shirudo.keepalive
       to read 0x1555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+      snapshot unsettled. Bit 7: leaving its tree.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
    :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
@@ -396,10 +418,13 @@ shirudo.rejected
    :received: When it arrived.
    :reason: malformed: quote missing or unparseable. bad_signature: does not
       verify or wrong signer. body_mismatch: quote is over a different body.
-      schema: unknown major version. clock_range: counters too large for
-      order_key.
+      tenant_token: token missing, removed or unknown. not_enrolled: the key
+      has no enrollment. tenant: the token names another tenant than the
+      enrollment. schema: unknown major version. clock_range: counters too
+      large for order_key.
    :host_name: Claimed host name.
    :ak_name: Key name, when the checker got far enough to read one.
+   :tenant: The tenant the key enrolled into, empty when it has none.
    :reset_count: From the quote, if parsed.
    :clock: From the quote, if parsed.
    :quote: As sent, ZSTD(1).

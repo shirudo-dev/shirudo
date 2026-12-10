@@ -147,6 +147,10 @@ determined, as noted.
    * - ``upatch_tree``
      - object
      - The upatch tree, see `upatch_tree`_.
+   * - ``enrollment``
+     - object
+     - What an enrollment service enrolled the target as, see
+       `enrollment`_.
 
 .. _status-json-verdicts:
 
@@ -681,8 +685,52 @@ upatch_tree
      - The replay equals ``projection_root``; ``false`` when the tree
        state cannot be read, as the keepalive's ``tree_log_mismatch``
        has it, and ``null`` when the log cannot be replayed.
+   * - ``leaving``
+     - object or ``null``
+     - The leave ``/var/lib/shirudo/bpm/tree-leaving.json`` records:
+       ``tree_id``, the tree the node is leaving, ``last_seq``, the
+       cursor it left it at, and ``to``, the tree it leaves it for.
+       ``null`` without that file, and an empty object when the file
+       cannot be read.
 
 :doc:`upatch-tree` defines the tree state.
+
+enrollment
+----------
+
+The target's own record of what an enrollment service answered
+(``/var/lib/shirudo/enrolled``). It is not evidence that the target is
+enrolled: the backend's ``shirudo.nodes`` and
+``shirudo.enrollment_records`` are.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 18 54
+
+   * - Field
+     - Type
+     - Value
+   * - ``state``
+     - string
+     - ``not_configured`` when ``enroll.url`` is unset or the
+       ``enroll.*`` settings are invalid; ``enrolled`` when the record
+       names the configured service, the configured tenant token and
+       the attestation key of this TPM. A TPM that does not answer
+       and a token file that cannot be opened or read, as by a user
+       other than root, leave the record as it reads and count as
+       named. ``not_enrolled`` otherwise, as for a token file that
+       holds another token or no valid one.
+   * - ``node_id``
+     - string
+     - With ``enrolled`` only. The name the service gave the node, with
+       U+FFFD for each byte that is no UTF-8.
+   * - ``ak_name``
+     - string
+     - With ``enrolled`` only. The attestation key the service
+       enrolled, 68 hex digits.
+   * - ``service``
+     - string
+     - With ``enrolled`` only. The ``enroll.url`` of the service.
 
 Optional blocks
 ---------------
@@ -1024,7 +1072,11 @@ indented here:
        "pending": false,
        "state": null,
        "eventlog_projection_root": null,
-       "eventlog_matches_state": null
+       "eventlog_matches_state": null,
+       "leaving": null
+     },
+     "enrollment": {
+       "state": "not_configured"
      }
    }
 

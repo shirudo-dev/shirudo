@@ -1,0 +1,50 @@
+new
+seen key: status 0
+new
+unseen key: status 0
+repeat
+again: status 0
+repeat
+again from another source: status 0
+rebound
+another node: status 0
+rebound
+another endorsement key: status 0
+rebound
+another tenant: status 0
+repeat
+again after a rename: status 0
+acme
+a token made for an operator: status 0
+none
+one its operator retired: status 0
+umbrella
+one retired and put back: status 0
+none
+a token of the policy: status 0
+none
+a token nobody has: status 0
+none
+a digest with a quote: status 0
+111122223333 enroll ["us-west-2"] [] {}
+222233334444 shirudo-enroll ["us-east-1","eu-west-1"] ["ami-0123456789abcdef0"] {"env":"prod","note":"o'neil \\ é"}
+the accounts a tenant registers: status 0
+222233334444 theirs ["ap-south-1"] [] {}
+the same account of another tenant: status 0
+a tenant with none: status 0
+enroll-server-binding: shirudo.tenant_aws_accounts holds a row the tree service did not write
+a row the tree service did not write: status 1
+a tenant with a quote: status 0
+usage: CLICKHOUSE_URL=<url> enroll-server-binding <ak_name> <ek_name> <node_id> <source> <tenant>
+       CLICKHOUSE_URL=<url> enroll-server-binding token-tenant <token_sha256>
+       CLICKHOUSE_URL=<url> enroll-server-binding aws-accounts <tenant>
+no argument: status 2
+aaaa	edge-01	enrolled	2026-11-01 10:00:00.000
+bbbb	core-01	enrolled	\N
+aaaa	eeee	edge-01	inventory:dc1	acme
+bbbb	ffff	edge-02	inventory:dc1	acme
+aaaa	refused	rebound	tpm	eeee	edge-01	inventory:dc1	other	eeee			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	refused	rebound	tpm	ffff	edge-01	inventory:dc1	acme	ffff			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	refused	rebound	tpm	eeee	edge-09	inventory:dc1	acme	eeee			0f0e0d0c-0b0a-0908-0706-050403020100				3333	  OK    quote: "signed"\nverdict: ok\n	1
+aaaa	enrolled		tpm	eeee	edge-01	inventory:dc1	acme	eeee	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1
+bbbb	enrolled		tpm	ffff	edge-02	inventory:dc1	acme	ffff	0001000b	QUJD	0f0e0d0c-0b0a-0908-0706-050403020100	1111	2222	tab\there, \\ and é		  OK    quote: "signed"\nverdict: ok\n	1

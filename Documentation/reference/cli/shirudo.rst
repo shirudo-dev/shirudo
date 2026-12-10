@@ -50,13 +50,19 @@ Commands
        :doc:`upatch-info`, :doc:`upatch-get`, :doc:`upatch-map`.
    * - :doc:`bpm`
      - target, and the operator host for ``build``, ``push``,
-       ``tree append``, ``tree show`` and ``config update``
+       ``tree create``, ``tree append``, ``tree show`` and ``config
+       update``
      - Install, upgrade and remove signed packages. Build and publish
        them.
    * - :doc:`image`
      - the operator host for ``build`` and ``verify``, the target for
        ``update`` and ``status``
      - Build, verify and activate signed config images.
+   * - :doc:`backend`
+     - a host in the backend role, through the ``shirudo-backend``
+       helper
+     - Call the example backend's tree service, upatch service and
+       SBOM service, and log in to them.
    * - :doc:`status`
      - any host
      - Readiness and state report.
@@ -121,8 +127,8 @@ An unknown name prints ``'<input>' is not a shirudo command.``, a list of
 similar names, and exits with 1. The subcommands of ``upatch``, ``keys``,
 ``attest``, ``bpm`` and ``bpm key`` resolve the same way. The subcommands
 of ``image``, the actions of ``bpm config register`` and the words
-``repo update``, ``tree sync``, ``tree append`` and ``tree show`` must be
-spelled out.
+``repo update``, ``tree sync``, ``tree create``, ``tree append`` and
+``tree show`` must be spelled out.
 
 ``shirudo --list-cmds`` and ``shirudo help --list-cmds`` print the
 command names one per line. Bash completion reads them from there.
@@ -210,12 +216,14 @@ state of the target:
 
 A refusal prints ``shirudo: image state: <error>`` and exits with 1.
 
-Operator helper
-~~~~~~~~~~~~~~~
+.. _cli-operator-helper:
+
+Operator helpers
+~~~~~~~~~~~~~~~~
 
 ``build``, ``keys vouch``, ``image build``, ``image verify``, ``bpm
-build``, ``bpm push``, ``bpm tree append``, ``bpm tree show`` and ``bpm
-config update`` run
+build``, ``bpm push``, ``bpm tree create``, ``bpm tree append``, ``bpm
+tree show`` and ``bpm config update`` run
 in the separate ``shirudo-build`` binary, which the operator package
 installs. ``shirudo`` executes the first of:
 
@@ -226,7 +234,13 @@ installs. ``shirudo`` executes the first of:
    ``shirudo build --help`` prints the path this binary uses.
 #. ``shirudo-build`` on ``PATH``.
 
-When the helper cannot be executed, ``shirudo`` prints why and exits with
+``backend`` runs in a second helper, ``shirudo-backend``, which
+``shirudo`` finds the same way: ``$SHIRUDO_BACKEND``, then
+``shirudo-backend`` in the same libexec directory, then
+``shirudo-backend`` on ``PATH``. Neither helper is installed on a
+target.
+
+When a helper cannot be executed, ``shirudo`` prints why and exits with
 127. ``shirudo bpm --help`` lists ``build`` and ``push`` only when the
 helper resolves.
 
@@ -259,8 +273,9 @@ from its output, not from the exit status. The failure categories that
 Files and environment
 ---------------------
 
-- ``SHIRUDO_BUILD``: the helper to execute
-- ``PATH``: searched for ``shirudo-build`` last
+- ``SHIRUDO_BUILD``: the helper to execute for the build commands
+- ``SHIRUDO_BACKEND``: the helper to execute for ``backend``
+- ``PATH``: searched for ``shirudo-build`` and ``shirudo-backend`` last
 - ``/run/shirudo/bpffs/identity``: the identity pin the image gate reads
 
 :doc:`/reference/environment` and :doc:`/reference/files` list every

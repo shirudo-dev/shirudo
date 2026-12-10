@@ -92,8 +92,8 @@ Every record carries these fields:
      - The event, 64 hex digits: the value extended into the register.
    * - ``type``
      - string
-     - ``init``, ``upatch_load``, ``upatch_unload``, ``key_revoke`` or
-       ``tree_op``.
+     - ``init``, ``upatch_load``, ``upatch_unload``, ``java_load``,
+       ``java_unload``, ``key_revoke``, ``tree_op`` or ``tree_leave``.
    * - ``boot_id``
      - string
      - ``/proc/sys/kernel/random/boot_id`` at the append.
@@ -119,18 +119,20 @@ Event kinds
    * - ``upatch_unload``
      - ``shirudo upatch unload``, before the detach. A live config
        activation that revokes a key writes one per loaded upatch the
-       key signed.
+       key signed, and a node that leaves its upatch tree one per upatch
+       that tree loaded.
      - ``upatch``: object with ``name`` and ``payload_sha256``.
        ``reason``: ``key_revoke`` for an unload caused by a key
-       revocation, absent otherwise.
+       revocation, ``tree_leave`` for one caused by the leave of a tree,
+       absent otherwise.
    * - ``java_load``
      - ``shirudo upatch load`` of a Java upatch, after the agent is
        installed, before it reports success.
      - As ``upatch_load``.
    * - ``java_unload``
      - ``shirudo upatch unload`` of a Java upatch, before the agent is
-       removed, and a live config activation that revokes the key that
-       signed it.
+       removed, a live config activation that revokes the key that
+       signed it, and a node that leaves the upatch tree that loaded it.
      - As ``upatch_unload``.
    * - ``key_revoke``
      - ``shirudo image update``, when the activated config revokes a
@@ -144,6 +146,14 @@ Event kinds
        ``delete``), ``id`` (the upatch name) and ``operation_digest``
        (``sha256:<hex>``). ``chain``: the register value after the
        event.
+   * - ``tree_leave``
+     - ``shirudo bpm tree sync``, when the node leaves the upatch tree
+       it follows for another one, after the unloads of what the tree
+       loaded. Once for a leave in one boot.
+     - ``leave``: object with ``tree_id``, ``last_seq`` (integer) and
+       ``projection_root`` (64 hex digits), the tree the node left and
+       its cursor and projection root there. ``chain``: the register
+       value after the event.
 
 Fields of an init record
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -247,10 +257,16 @@ document.
      - ``SHA256("shirudo-key-revoke\0" || cert_sha256)``
    * - ``tree_op``
      - ``SHA256("shirudo-tree\0" || seq || operation_digest)``
+   * - ``tree_leave``
+     - ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
+       tree_id)``
 
 - ``name`` is the upatch name's bytes without a terminating NUL, at most
   256 bytes.
-- ``seq`` is the tree sequence number as an 8-byte big-endian integer.
+- ``seq`` and ``last_seq`` are tree sequence numbers as 8-byte
+  big-endian integers.
+- ``tree_id`` is the tree ID's bytes without a terminating NUL, at most
+  127 bytes.
 - ``set_digest`` is the SHA-256 of one line ``<payload_sha256> <name>\n``
   per member of ``set``, prefixed with ``java `` for a member whose
   ``type`` is ``java``, sorted by name, concatenated. An empty set
@@ -341,8 +357,9 @@ Size limits
        eventlog size plus 4096 bytes exceeds it. ``upatch load`` and
        ``upatch unload`` report category ``eventlog_full`` (``ENOSPC``,
        phase ``pre_flight``). ``init`` fails without binding the
-       register. ``tree_op``, ``key_revoke`` and revocation ``upatch_unload``
-       records are appended without this check.
+       register. ``tree_op``, ``tree_leave``, ``key_revoke`` and the
+       ``upatch_unload`` records of a revocation or a leave are appended
+       without this check.
    * - Reader cap, 8 MiB
      - Readers load at most 8388608 bytes: the eventlog alone, and the
        eventlog and the pending record together. Above that the replay

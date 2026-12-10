@@ -22,8 +22,9 @@ Before you begin
 - For the unit and operator tests: ``python3``, ``clang``, OpenSSL 3.5
   or newer and the ``openssl`` command. ``veritysetup`` from
   ``cryptsetup-bin`` and ``mkfs.ext4`` from ``e2fsprogs`` for the image
-  tests, ``libtpms-dev`` for the TPM simulator helper and ``rpmbuild``
-  for the rpm packaging test.
+  tests, ``libtpms-dev`` for the TPM simulator helper, ``rpmbuild``
+  for the rpm packaging test and the Python module ``jsonschema``, from
+  ``python3-jsonschema``, for ``t8008``, which skips without it.
 - For the ``ci-checks`` tests: ``git``, ``jq``, ``pkg-config``,
   ``readelf``, ``spatch`` from Coccinelle with ``libpython3-dev``,
   which its Python rules load, and the kernel's
@@ -50,7 +51,19 @@ Before you begin
 - For the end-to-end tests: Docker on the host, and network access the
   first time, when the runner adds clang 23 from apt.llvm.org and the
   operator's build dependencies, a JDK among them, to the image of the
-  operator VM.
+  operator VM. Also cargo with the toolchain
+  ``tools/backend/servers/rust-toolchain.toml`` pins, CMake and a
+  C compiler, with which ``host.sh`` builds the enrollment service that
+  ``t9116`` starts, the tree service that ``t9117`` starts and the
+  upatch service that ``t9118`` and ``t9119`` start beside it and the
+  SBOM service that ``t9120`` starts;
+  ``END2END_ENROLL_SERVER=<binary>`` names an enrollment service already
+  built in their place, with ``tree-server``, ``tree-server-token``,
+  ``upatch-server`` and ``sbom-server`` beside it, or
+  ``END2END_TREE_SERVER=<binary>``, ``END2END_UPATCH_SERVER=<binary>``
+  and ``END2END_SBOM_SERVER=<binary>`` elsewhere. ``host.sh`` hands a
+  test the SBOM service as ``END2END_SBOM_SERVER``, and no test starts
+  it yet.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -301,12 +314,13 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
        keyrings and the TPM path
    * - 7
      - ``functional/bpm/``, ``functional/bpm-segments/``,
-       ``functional/bpm-pending/``
+       ``functional/bpm-pending/``, ``functional/bpm-migrate/``
      - Package commands, Beefile policy labels, publishing and the
        upatch tree; ``bpm-segments`` boots a VM of its own, whose node
        starts without a tree, for the walk through a tree's segments
-       and the keepalive window over them, and ``bpm-pending`` one for
-       a pending operation a later segment no longer holds
+       and the keepalive window over them, ``bpm-pending`` one for
+       a pending operation a later segment no longer holds, and
+       ``bpm-migrate`` one for a node that leaves its tree for another
    * - 8
      - ``functional/otel/``
      - Map export, the status keepalive, OTLP transport and TLS policy
@@ -328,11 +342,12 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` carry target numbers but run on the host:
+``t9109`` to ``t9120`` carry target numbers but run on the host:
 :src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
-``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114`` and then
-``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
-A's runner leaves them out.
+``t9110``, ``t9112``, ``t9111``, ``t9113``, ``t9114``, ``t9115``,
+``t9116``, ``t9117``, ``t9118``, ``t9119`` and then ``t9120``, against
+other nodes (see :ref:`testing-two-nodes`), and node A's runner leaves
+them out.
 
 Run the tests
 -------------
@@ -860,17 +875,128 @@ From the checkout root, run the following commands in any order:
 container helpers as the end-to-end tests, which use separate ports and
 storage.
 
-``make stack-up`` is shorthand for ``make oci telemetry``. Start the VM
-with ``make vm``.
+``make stack-up`` is shorthand for ``make oci telemetry services``.
+Start the VM with ``make vm``.
 
-Each of the three writes ``build/test-vm/stack/env``, and ``make
+``make services`` builds the tree service, the upatch service and the
+SBOM service of :src:`tools/backend/servers` with ``cargo`` and
+runs them on the host, against the stack's ClickHouse and under the
+stack's certificate:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 30 40
+
+   * - Service
+     - Address
+     - Page
+   * - Enrollment service, once a VM exists
+     - ``https://127.0.0.1:14446``
+     - :doc:`/operate/backend/enroll-server`
+   * - Tree service, what a node asks
+     - ``https://127.0.0.1:14447``
+     - :doc:`/operate/backend/tree-server`
+   * - Tree service, operator API
+     - ``https://127.0.0.1:14448``
+     - :doc:`/operate/backend/tree-server`
+   * - Upatch service
+     - ``https://127.0.0.1:14449``
+     - :doc:`/operate/backend/upatch-server`
+   * - SBOM service
+     - ``https://127.0.0.1:14450``
+     - :doc:`/operate/backend/sbom-server`
+
+They serve the one tenant ``acme``, which every test VM enrolls into.
+The upatch service publishes under ``acme/`` in the stack's registry
+and signs with the operator key of the bundle ``make vm`` builds, so it
+publishes nothing before the first ``make vm``. The SBOM service keeps
+its SBOMs in ``build/test-vm/stack/sbom``, where ``make vm-sbom`` puts
+them. Each service logs to ``build/test-vm/stack/services/<name>.log``,
+with its policy and its PID beside it, and keeps running until ``make
+stack-down``. The target is idempotent: a service that runs is left
+alone. Without ``cargo`` it starts none and says so, and the rest of
+the stack works as before.
+
+The enrollment service enrolls a machine its tenant claims, under an
+endorsement certificate of an authority its policy names. So ``make
+vm`` has ``acme`` claim each VM it booted for the stack, with ``shirudo
+backend machine put`` as the stack's operator, from the ``enroll.json``
+the builder of the VM's vTPM left in ``build/test-vm/vms/<name>/``. It
+writes the authorities of the ``ek-ca.pem`` files there into the
+policy, and starts the service again when they changed, as it reads
+its policy once. No enrollment service runs before the first VM. A VM
+whose config names the service (see below) enrolls its attestation key
+itself at boot, with ``shirudo-enroll.service``, by credential
+activation, and the backend records ``machines:acme`` as what
+vouched. ``make vm-enroll``
+enrolls the same key from the builder's records, with or without the
+service, and tells the backend which build of shirudo to expect, which
+the service does not.
+
+The services take the tokens of an issuer the target makes with
+``shirudo backend issuer``, whose key is
+``/tmp/shirudo-stack-<checkout>/issuer.pem``, outside the checkout and
+removed by ``make stack-down``. ``make services`` and ``make stack-up``
+print the command that logs in with it, as the operator named after
+your user:
+
+.. code-block:: console
+
+   $ . build/test-vm/stack/env
+   $ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+
+With ``STACK_DEX=1``, ``make services`` and ``make stack-up`` start Dex
+on ``https://127.0.0.1:15556/dex`` as well, and the services take its
+tokens instead, as
+:doc:`/operate/backend/login-provider` sets them up for a sign-up: the
+tree service makes a tenant for an account at its first login, and the
+upatch service makes that tenant's signing key under
+``/tmp/shirudo-stack-<checkout>/upatch-keys``. Dex knows one account,
+``dev@example.com`` with the password ``password``, in place of a
+connector to GitHub, and the command the targets print logs in as it
+through the device flow:
+
+.. code-block:: console
+
+   $ STACK_DEX=1 make stack-up
+   $ . build/test-vm/stack/env
+   $ shirudo backend login --client-id shirudo --issuer https://127.0.0.1:15556/dex --scope "openid email profile federated:id offline_access" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE" --issuer-ca "$BPM_OCI_CA_FILE"
+
+There is no tenant ``acme`` then, and the stack cannot log in to Dex
+itself: a VM keeps the config image and the fixed tree of its bundle
+and does not enroll through the enrollment service. Dex keeps its keys
+in memory. The same target without ``STACK_DEX=1`` removes Dex and
+gives the services their first policies back; both start the services
+whose policy changed again.
+
+``GITHUB_DEX=1`` is ``STACK_DEX=1`` with the GitHub connector of
+:doc:`/operate/backend/login-provider` in place of that account, so
+that you log in with a GitHub account and get the tenant
+``github-<id>``. Register an OAuth App at GitHub, not a GitHub App,
+whose redirect URI, which GitHub also calls the authorization callback
+URL, is ``https://127.0.0.1:15556/dex/callback``, and give the target
+its client ID and secret in the environment:
+
+.. code-block:: console
+
+   $ GITHUB_DEX=1 GITHUB_CLIENT_ID=<id> GITHUB_CLIENT_SECRET=<secret> make stack-up
+
+Dex reads the two from its container's environment. The stack writes
+neither into a file, only a digest of both, so that a run with other
+credentials starts another Dex; a run without ``GITHUB_DEX=1`` goes
+back to the one account or to no Dex. Whoever can log in to the OAuth
+App gets a tenant of the stack.
+
+Each of the four writes ``build/test-vm/stack/env``, and ``make
 stack-up`` ends with a ``Shell:`` line that names it. A shell that reads
-the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``
-and ``shirudo-build`` on ``PATH``, the bundle's operator key directory
-in ``KEYS``, the stack's CA in ``BPM_OCI_CA_FILE``, the tree the VM
-follows in ``TREE`` and the stack's ClickHouse client in
-``CLICKHOUSE_CLIENT``, as the commands of :doc:`/start/guides/index`
-use them.
+the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``,
+``shirudo-build`` and ``shirudo-backend`` on ``PATH``, the bundle's
+operator key directory in ``KEYS``, the stack's CA in
+``BPM_OCI_CA_FILE``, the tree the VM follows in ``TREE``, the stack's
+ClickHouse client in ``CLICKHOUSE_CLIENT``, the issuer's key in
+``ISSUER_KEY`` and the operator addresses of the services in
+``TREE_SERVICE``, ``UPATCH_SERVICE`` and ``SBOM_SERVICE``, as the
+commands of :doc:`/start/guides/index` use them.
 
 ``make telemetry`` and ``make stack-up`` first build
 ``tools/quote-check/shirudo-quote-check``, as ``make quote-check`` does,
@@ -894,8 +1020,8 @@ names another.
 Once ``make vm`` has made a bundle, it also gives xtop the bundle's
 operator keys, the checkout's ``shirudo`` and tree ingest job, the
 stack's CA and its ClickHouse client, so that ``c`` in its shields view
-creates a tree in the stack's registry; ``shirudo/local-tree`` is the
-one the VMs follow.
+creates a tree in the stack's registry; ``acme/trees/local-tree`` is
+the one the VMs follow.
 
 Every ``make vm`` acts as the builder of :doc:`/operate/run/attest`:
 before the guest first boots, :src:`testing/vm/tpm-builder.sh` creates
@@ -915,13 +1041,13 @@ it:
 
    $ make vm-enroll
    $ cat build/test-vm/enroll.json
-   {"source": "test-vm", "nodes": [
+   {"source": "test-vm", "tenant": "acme", "nodes": [
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-Xa3k9q"},
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-pL2m7c"}
    ]}
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/enroll.json
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q): already enrolled
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c): enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q, tenant acme): already enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c, tenant acme): enrolled
    enroll-put: loaded bindings: 2
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e…
    put-shirudo-build: 6e52d48e…: allowed
@@ -952,10 +1078,10 @@ it:
 .. code-block:: console
 
    $ make vm-sbom
-   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
-   sbom-put: test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
+   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --tenant - --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
+   sbom-put: -/test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/sbom-scan --store file://build/test-vm/stack/sbom
-   sbom-scan: test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
+   sbom-scan: -/test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
    sbom-scan: loaded images: 1, findings: 2680
    $ docker exec -i shirudo-dev-clickhouse clickhouse-client --query 'SYSTEM REFRESH VIEW shirudo.node_vulns_mv; SYSTEM WAIT VIEW shirudo.node_vulns_mv'
 
@@ -963,6 +1089,9 @@ It needs ``trivy`` and its advisory database on the host, which the scan
 never updates: run ``trivy image --download-db-only`` first and whenever
 you want newer advisories. Run it again to rescan; an image already
 stored is left as it is. ``VM_NAME=<name>`` loads that VM's image alone.
+The images are stored for no tenant, which only nodes of no tenant read;
+``SBOM_TENANT=<tenant>`` stores them for the tenant the VMs enrolled
+into, whose token must be in ``shirudo.tenant_tokens``.
 
 ``make shields`` publishes every shield of :src:`upatches/`, the packages
 whose Beefile has an ``[upatches.tree]`` entry, to the stack's registry
@@ -1003,7 +1132,7 @@ the operator key of a bundle from ``make vm``, the binaries from
 from ``make stack-up``. A stack started before
 ``shirudo.shield_catalog`` was added lacks that table until ``make
 telemetry`` loads the schema again. Appending a shield
-to ``shirudo/local-tree`` with the command it prints and that key
+to ``acme/trees/local-tree`` with the command it prints and that key
 delivers it to the VMs.
 
 ``make -C testing telemetry`` does not build the checker. Without it,
@@ -1012,10 +1141,44 @@ way keeps its collector: run ``make stack-down``, which also removes the
 stack's data, before ``make telemetry`` to add the backend.
 
 ``make vm`` prepares a stable CA even when neither service is running.
-After initialization, it activates the signed ``config-local-stack``
-image. That image points telemetry at ``https://10.0.2.2:14319`` and the
-BPM tree at ``oci://10.0.2.2:15444/shirudo/local-tree``, reference
-``stable``. The guest also forwards its own ``127.0.0.1:15444`` to
+After initialization, the guest activates a signed config image that
+points telemetry at ``https://10.0.2.2:14319``. Which image, and so
+which upatch tree the VM follows, depends on the stack:
+
+- With the stack's tree service running, ``make vm`` builds the image
+  itself, once for a stack. It logs in to the tree service as the
+  operator ``stack`` of ``acme``, in a session of its own, and gets a
+  tenant token with ``shirudo backend tenant token``, which it prints as
+  it runs it. It then builds the bundle's ``config-local-stack`` again
+  with that token as ``tenant.token_file``, the stack's CA, the
+  enrollment service ``https://10.0.2.2:14446`` as ``enroll.url`` and
+  the tree subscription ``shirudo://10.0.2.2:14447``, signed with the config key
+  of the bundle, which the bundle build keeps in
+  ``/tmp/shirudo-test-vm-private-<uid>/config-keys``. The VM asks the
+  tree service at every sync and follows no tree until it is enrolled,
+  which it does itself at boot and ``make vm-enroll`` does as well,
+  and an operator binds it:
+
+  .. code-block:: console
+
+     $ make vm-enroll
+     $ shirudo backend publication put local-tree
+     $ shirudo backend group put lab --tree local-tree
+     $ shirudo backend node put <ak-name> --group lab
+
+  ``<ak-name>`` is the ``ak_name`` of the VM's ``enroll.json``. The
+  token, the session and the image are in the stack's private
+  directory under ``/tmp`` and go with ``make stack-down``. The image
+  holds the token: every VM of the stack shares it.
+- Without the tree service, or where the host lacks ``veritysetup`` or
+  ``mkfs.ext4``, ``make vm`` says so and the guest activates the
+  bundle's ``config-local-stack``, which names the fixed tree
+  ``oci://10.0.2.2:15444/acme/trees/local-tree``, reference ``stable``.
+  That is where the upatch service publishes the tree ``local-tree`` of
+  ``acme``, and ``shirudo bpm tree append`` with the bundle's key
+  appends to the same tree by hand.
+
+The guest also forwards its own ``127.0.0.1:15444`` to
 ``10.0.2.2:15444``, with ``systemd-socket-proxyd``: the host publishes at
 ``127.0.0.1:15444``, a tree operation names its package by the address
 it was appended through, and the registry's certificate covers both.
@@ -1035,10 +1198,11 @@ The public CA and service data live under ``build/test-vm/stack/``;
 collector JSON is ``out/otlp.json`` there. Server private keys live outside
 the checkout in a directory under ``/tmp`` named for the checkout's hash.
 Normal and sudo invocations use the same trust material. The guest
-receives only the public CA. ``make stack-down`` removes the service
+receives only the public CA. ``make stack-down`` stops the backend's
+services and removes the service
 containers and network, then ``build/test-vm/stack/`` and the private
-keys: the registry's and ClickHouse's data, the collector JSON and the
-CA. The next ``make stack-up`` starts empty, with a new CA, which a VM
+keys, the issuer's among them: the registry's and ClickHouse's data, the
+collector JSON and the CA. The next ``make stack-up`` starts empty, with a new CA, which a VM
 booted before does not trust: boot the VMs again after it. It does not
 stop the VMs; use ``make vm-stop`` for that.
 
@@ -1072,9 +1236,14 @@ shows the run in order.
          second pair boots. 8: t9111 on the host. 9, on x86-64 only: the
          registry starts again empty, a third fresh edge node boots and
          t9113 runs on the host. 10: the registry starts again empty, a
-         fourth fresh edge node boots and t9114 runs on the host. 11, on
-         x86-64 only: the registry starts again empty, a fifth fresh edge
-         node boots and t9115 runs on the host, then teardown.
+         fourth fresh edge node boots and t9114 runs on the host. 11: on
+         x86-64 only, the registry starts again empty, a fifth fresh edge
+         node boots and t9115 runs on the host; a sixth boots and t9116
+         runs on the host, the registry starts again empty, a seventh
+         boots and t9117 runs on the host, the registry starts again
+         empty, an eighth boots and t9118 runs on the host, the registry
+         starts again empty, a ninth boots and t9119 and t9120 run on the
+         host, then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1120,7 +1289,24 @@ shows the run in order.
    (:ref:`testing-sandbox`).
 #. On x86-64, the registry starts again without a volume and a fifth
    fresh edge node boots alone; ``t9115`` runs on the host against it
-   (:ref:`testing-tls`). Then the nodes and the containers stop.
+   (:ref:`testing-tls`).
+#. A sixth fresh edge node boots alone; ``t9116`` runs on the host
+   against it, with the enrollment service started on the host
+   (:ref:`testing-enroll`).
+#. The registry starts again without a volume and a seventh fresh edge
+   node boots alone; ``t9117`` runs on the host against it, with the
+   tree service started on the host (:ref:`testing-tree-service`).
+#. The registry starts again without a volume and an eighth fresh edge
+   node boots alone; ``t9118`` runs on the host against it, with the
+   upatch service and the tree service started on the host
+   (:ref:`testing-upatch-service`).
+#. The registry starts again without a volume and a ninth fresh edge
+   node boots alone; ``t9119`` runs on the host against it, with the
+   same two services started on the host
+   (:ref:`testing-merged-tree`), and then ``t9120`` against the same
+   node, with the SBOM service started on the host
+   (:ref:`testing-sbom-service`). Then the nodes and the containers
+   stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
 dependencies of the operator package added, which the runner prepares
@@ -1135,7 +1321,7 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9115``, which
+keepalive backend's example tree and for ``t9109`` to ``t9120``, which
 run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
@@ -1180,10 +1366,13 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9115`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9120`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
-:ref:`testing-sandbox` and :ref:`testing-tls`. ``host.sh`` writes
+:ref:`testing-sandbox`, :ref:`testing-tls`, :ref:`testing-enroll`,
+:ref:`testing-tree-service`, :ref:`testing-upatch-service`,
+:ref:`testing-merged-tree` and :ref:`testing-sbom-service`. ``host.sh``
+writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -1197,7 +1386,7 @@ failing the family on its skip.
 The nodes
 ~~~~~~~~~
 
-The tier boots up to five targets, at most two at once, each with its
+The tier boots up to six targets, at most two at once, each with its
 own software TPM and so its own attestation key. Figure 1 shows when
 each runs. Node A is the family's VM, named ``<name>-end2end``, and runs
 the target tests in number order. Node B is ``<name>-end2end-b``, the
@@ -1244,6 +1433,23 @@ config image, as ``t9105`` configures node A:
      - ``role=core``
      - The same as ``config-edge``. Node B activates it while it is
        prepared.
+   * - ``config-enroll``
+     - ``role=edge``
+     - The same as ``config-edge``, and the enrollment service
+       ``t9116`` starts on the host, with the ``tpm`` provider and the
+       authority of that service's certificate inside the image. The
+       sixth fresh edge node activates it in ``t9116``.
+   * - ``config-assign``
+     - ``role=edge``
+     - The exports of ``config-edge``, and a tree subscription that
+       names the tree service ``t9117`` starts on the host,
+       ``shirudo://10.0.2.2:15447``, with the authority of that
+       service's certificate inside the image. The seventh fresh edge
+       node activates it in ``t9117``, the eighth in ``t9118`` and
+       the ninth in ``t9119``. The bundle keeps what the image was
+       built from, ``verity/config-assign.source``, and each of those
+       tests and ``t9120`` builds it again with a tenant token the tree
+       service made (see below).
 
 ``t9109`` needs a node that has run nothing else. By the time it runs,
 node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
@@ -1644,9 +1850,9 @@ A TLS server held to ML-KEM and released
 ``t9115`` takes the ``tls-pqc-kex`` upatch of :src:`upatches/tls-pqc-kex/`
 through the whole pipeline, built against the node's own ``libssl``, to
 a node that holds a TLS server to TLS 1.3 with ML-KEM, and back.
-``host.sh`` runs it last, on x86-64 alone, whose registers the upatch
-writes, against a fifth fresh edge node, a registry that holds no tree,
-and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
+``host.sh`` runs it after ``t9114``, on x86-64 alone, whose registers
+the upatch writes, against a fifth fresh edge node, a registry that
+holds no tree, and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
 The package it publishes is the shipped source with
 ``probe.Beefile`` of :src:`testing/fixtures/tls-pqc-kex/` as its
 Beefile, which gives it a tree entry and labels one file of the test
@@ -1690,6 +1896,405 @@ offsets of ``tls-pqc-kex.bpf.c`` then have to be read again, as the
 package's ``README.md`` says. Like ``t9113``, it does not check that the
 node is ``healthy``.
 
+.. _testing-enroll:
+
+A node that enrolls itself
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9116`` has a node enroll its attestation key as
+:doc:`/operate/run/attest` describes under "Enroll through an
+enrollment service". It needs a node whose key no earlier test
+enrolled, so ``host.sh`` gives it a sixth fresh edge node, and the same
+backend. Its output is ``build/test-vm/end2end/t9116.log``.
+
+The enrollment service of :src:`tools/backend/servers` runs on
+the host, as the registry and the backend do, and writes to the
+backend's ClickHouse. ``host.sh`` builds it with cargo before the first
+VM boots, or takes the binary ``END2END_ENROLL_SERVER`` names, and stops
+the run without either. The test starts and stops it with one policy
+after another. Its TLS certificate and that certificate's authority are
+fixtures of the bundle (``verity/enroll-server.pem``,
+``enroll-server.key`` and ``enroll-ca.pem``): the config image
+``config-enroll`` is built before the run and has to name the authority.
+The key lies in the bundle, which the guests read; it protects nothing
+but the suite's own nodes.
+
+The service's policy takes the ``tpm`` provider, with the CA of the
+node's vTPM as its issuer bundle. The test claims the node for ``acme``
+with a row in ``shirudo.tenant_machines``, as the tree service writes
+one, under the name the vTPM's builder recorded for the endorsement
+key, so the names come from the builder and never from the node. The
+test:
+
+#. activates ``config-enroll`` on the node, whose ``status`` then reads
+   ``not enrolled``;
+#. starts ``shirudo-enroll.service`` with the service down: the start
+   returns, the unit restarts itself and the journal names
+   ``enroll_unreachable``;
+#. runs ``attest enroll`` before any tenant claims the key, with the
+   key claimed by another tenant than the node's token names, and
+   against a policy whose issuer bundle is another authority's: each ends as
+   ``enroll_refused`` with the service's reason ``policy``, and none
+   issues a challenge;
+#. starts the unit once ``acme`` claims the key: the unit ends
+   ``active (exited)``, ``/var/lib/shirudo/enrolled`` holds the key, the
+   node ID of the claim and the service's URL, and ``status`` and
+   ``status --json`` report them;
+#. checks the backend: ``enrolled`` in ``shirudo.nodes`` under the
+   claim's node ID, the binding in ``shirudo.enrollments`` and one
+   enrolled row in ``shirudo.enrollment_records``;
+#. takes the answer, the nonce and the credential from that row and
+   verifies them again on the host with ``attest verify``, which
+   refuses another credential;
+#. runs ``attest enroll`` and the unit again, which ask the service
+   nothing, and ``attest enroll --force``, which enrolls again without a
+   second record;
+#. checks that the service's log holds no credential.
+
+It does not cover the ``aws`` provider, a service restarted between a
+challenge and its answer, or an ``enroll.ca_file`` the config image
+does not hold.
+
+.. _testing-tree-service:
+
+A node a tree service assigns its tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9117`` has a tree service say which tree a node follows, and move the
+node to another one, as :doc:`/operate/backend/tree-server` describes.
+It needs a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it a seventh fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9117.log``.
+
+The tree service is a second program of the crate
+:src:`tools/backend/servers`, which ``host.sh`` builds or finds
+beside the enrollment service, with ``tree-server-token`` next to it.
+The test starts it on ``127.0.0.1:15447`` for the node, which names it
+``shirudo://10.0.2.2:15447``, and on ``127.0.0.1:15448`` for operator
+calls, with the TLS identity of the enrollment service, whose authority
+``config-assign`` holds. The test is its own issuer: it makes an
+Ed25519 key with ``shirudo backend issuer init``, gives the service the
+key file ``issuer jwks`` prints, and mints tokens for two tenants with
+``tree-server-token``, which also signs the ones the service must
+refuse. It then logs in with ``shirudo backend login``, works from the
+session and logs out. The node syncs through
+``shirudo-bpm-tree-sync.service``, as its timer has it, and the test
+reads what each run logged from the unit's journal. It calls the
+operator API with ``shirudo backend`` (:doc:`/reference/cli/backend`),
+through the helper ``SHIRUDO_BACKEND`` names, and with ``curl`` only
+for what the command refuses to send: a call without a token and a
+query string it does not write.
+
+The node gets its tenant token as an operator's node does. Where a
+test enrolls its node, ``node_tenant_token`` of
+:src:`testing/end2end/pipeline-lib.sh` runs ``shirudo backend tenant
+token``, builds ``config-assign`` again on the host with the token the
+service made in place of the bundle's, signs the image with the config
+key the bundle build keeps in
+``/tmp/shirudo-test-vm-private-<uid>/config-keys``, copies it to the
+node over SSH and activates it there. ``t9118``, ``t9119`` and
+``t9120`` do the same, so the host needs ``veritysetup`` and
+``mkfs.ext4``, which ``host.sh`` checks before the first VM boots. The
+test:
+
+#. publishes two trees with the operator key, ``fleet-a`` with release
+   1.0.0 of ``xfs-fix`` and ``fleet-b`` with 1.1.0;
+#. activates ``config-assign`` on the node and syncs with the service
+   down: the sync fails under ``assignment_fetch``;
+#. starts the service and calls its operator API without a token, with
+   a token another key signed and with one of another issuer: each is
+   status 401, and ``GET /healthz`` is status 200 on both listeners;
+#. syncs the node, which the service knows nothing of: the sync says
+   that no tree is assigned and records nothing;
+#. stores ``fleet-a`` and binds the group ``prod`` to it; the node's
+   key has not enrolled, so binding it is status 404. The test gives
+   the node a tenant token the service makes, enrolls its key with
+   ``enroll-put`` and binds it to the group: the node joins ``fleet-a``
+   and loads release 1.0.0;
+#. as the second tenant, reads the node and the tree, status 404, and
+   binds the node, status 404 too;
+#. lists the nodes and the groups: the tenant's list names the node
+   with its group, the second tenant's list is empty;
+#. binds the node to a group on ``fleet-b``, whose publication does not
+   accept ``fleet-a``: the sync fails under ``leave_check`` with
+   ``EPERM`` and the node keeps its tree and its upatch;
+#. appends to ``fleet-b`` with ``--accept-from fleet-a``: the next sync
+   unloads release 1.0.0 with the reason ``tree_leave``, measures a
+   ``tree_leave`` of ``fleet-a`` and applies ``fleet-b``, and the node's
+   evidence verifies on the host;
+#. reads the backend after a keepalive: ``shirudo.tree_assignments``
+   holds ``fleet-b`` as assigned and as reported, and
+   ``shirudo.tree_changes`` each change with its tenant and operator;
+#. deletes the group ``prod``, which the node left, and is refused the
+   delete of the group the node is in, status 409;
+#. deletes the node's binding: the next sync says that no tree is
+   assigned, and the node keeps ``fleet-b`` and its upatch;
+#. deletes the group, which no node is in now: the tenant has no group
+   left, ``shirudo.tree_changes`` holds the three deletes and
+   ``shirudo.tree_assignments`` no row of the node;
+#. is refused the delete of ``fleet-a`` while a group is on it, status
+   409, and as the second tenant, status 404; deletes the group and
+   then the tree, which a second delete and a get no longer find,
+   status 404: the list holds ``fleet-b`` alone, the registry still
+   holds the publication, and ``shirudo.tree_changes`` the delete;
+#. stores 17 groups under a policy that cuts a list at 8 entries,
+   ``limits.list_entries``: the list comes in three answers, 8, 8 and
+   1, in byte order, each from the ``next`` of the one before; the
+   list after the eighth name is the 8 that are left, without a
+   ``next``, the list after the last is empty; with ``limit=3`` an
+   answer holds three groups and the ``next`` to go on from, with
+   ``after`` beside it the three after that name, with ``limit=500``
+   the 8 of the policy; a ``limit`` of 0, one given twice and a query
+   string of another key are status 400, and the second tenant's list
+   holds its own group alone; then deletes the 17 groups;
+#. stores 17 trees beside ``fleet-b``: the list comes in three
+   answers, 8, 8 and 2, a ``limit`` of 2 gives the first two, the
+   second tenant's holds its own tree alone,
+   and each tree is read, is status 404 to the second tenant, and is
+   deleted;
+#. binds 17 keys, enrolled into ``acme`` by rows the test inserts, to
+   a group: the node list comes in three answers, the group is refused
+   its delete, and each node is read and deleted;
+#. creates ``fleet-all`` with ``bpm tree create --merge-from`` of both
+   trees, accepting ``fleet-b``: ``bpm tree merge`` fails while both
+   hold ``xfs-fix`` and publishes nothing; once ``fleet-a`` deletes the
+   upatch the merge copies the two operations of ``fleet-a`` and the
+   three of ``fleet-b`` into one generation, each naming its source,
+   and a second merge publishes nothing. Every operation of the three
+   trees carries the digest of its canonical form, recomputed here;
+   each copy has the artifact and the selector of the operation it
+   names and that operation's digest, and each cursor the history root
+   of its source there and the manifest it was read from;
+#. stores ``fleet-all`` and binds a group on it and the node to the
+   group: the node leaves ``fleet-b``, measured, follows the merged
+   tree to sequence number 5 with release 1.1.0 loaded, and its
+   evidence verifies on the host. On ``fleet-a``, on ``fleet-b`` and
+   here, the node's records are held against the publication: the
+   manifest digest of its state is the registry's, its
+   ``projection_root`` the fold of the digests it applied, which its
+   tree eventlog holds, and each line of its ``outcomes`` has the
+   ``history_root`` of the operations up to it;
+#. stops the service: the sync fails and the node keeps what it loaded;
+#. checks that the service's log holds no token.
+
+It does not cover a token outside its lifetime, a list cut at the 256
+entries of the default or a ClickHouse that is down, which the crate's
+tests run without a node, a leave that stops midway, which
+``bpm-tree-leave-model`` proves, or a service behind a path prefix.
+
+.. _testing-upatch-service:
+
+A upatch rolled through two trees by the upatch service
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9118`` has the upatch service publish two trees and carry a upatch
+through them, as :doc:`/operate/backend/upatch-server` describes, with
+a node that follows what the service publishes. Like ``t9117`` it needs
+a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it an eighth fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9118.log``.
+
+The upatch service is a third program of the crate
+:src:`tools/backend/servers`, which ``host.sh`` builds or finds
+beside the enrollment service. The test starts it on
+``127.0.0.1:15449`` and the tree service as ``t9117`` does, both with
+the TLS identity of the enrollment service. Its policy names the
+registry of the run, the namespace ``upatches`` and the host's operator
+key for the tenant ``acme``, and the service runs the checkout's
+``shirudo`` with the registry's authority. ``tree-server-token`` mints
+a token for each service, of one issuer and two audiences, in ``t9118``;
+``t9119`` logs in to both with ``shirudo backend login`` and makes every
+call from the session. The node
+activates ``config-assign``, then the image with the tenant token the
+tree service made, and syncs through
+``shirudo-bpm-tree-sync.service``. The test calls both services with
+``shirudo backend``, as ``t9117`` does, and with ``curl`` only for a
+call without a token, a record without its digest and a ``limit`` of
+0. The test:
+
+#. calls each service without a token and with the token of the other:
+   each is status 401, and ``GET /healthz`` of the upatch service is
+   status 200;
+#. builds ``xfs-fix`` with ``bpm build`` and pushes it with ``bpm
+   push``, as an operator does by hand;
+#. puts the upatch into the catalog with a call of the API, ``PUT
+   /v1/upatches/xfs-fix`` with the reference and the digest the push
+   printed, and reads it back; the same record again changes nothing, a
+   record of a package outside the tenant's namespace is status 403 and
+   one without a digest status 400;
+#. puts a second upatch, ``net-guard``, with ``tools/put-shields
+   --service``, and lists both;
+#. creates the tree ``qa-observe``: the registry holds a first
+   generation without operations, and the tree service the tree's
+   record;
+#. binds a group to the tree and the node to the group with the tree
+   service: the node joins the tree at sequence number 0 and loads
+   nothing;
+#. adds the upatch to the tree: the node's next sync loads it;
+#. adds the upatch and creates the tree again: neither publishes, and
+   the tree created again with another list of accepted trees is status
+   409;
+#. creates ``qa-enforce``, which accepts ``qa-observe``, and adds the
+   upatch there;
+#. puts the group on ``qa-enforce`` with the tree service: the node
+   unloads the upatch with the reason ``tree_leave``, measures a
+   ``tree_leave`` of ``qa-observe`` and loads the upatch from
+   ``qa-enforce``;
+#. deletes the upatch from ``qa-enforce``: the node's next sync unloads
+   it;
+#. verifies the node's evidence on the host;
+#. reads the backend: ``shirudo.upatch_changes`` holds each change with
+   its two rows and the operator, ``shirudo.trees`` both trees as the
+   operator's, and ``tree-ingest`` loads the two operations of
+   ``qa-enforce``;
+#. is refused the delete of the upatch's version from the catalog while
+   ``qa-observe`` holds it, status 409;
+#. appends to ``qa-enforce`` by hand with the operator key: the service
+   then refuses to add the upatch there, status 409, and the registry
+   keeps what the hand published;
+#. is refused the forgetting of ``qa-enforce``, which the group is on,
+   forgets ``qa-observe``, whose record leaves the tree service, and
+   creates it again: it is the tree it was, at generation 2 with its
+   upatch, and nothing is published;
+#. is refused the delete of the group while the node is in it, status
+   409, and deletes the node's binding with the tree service: the next
+   sync says that no tree is assigned, and the node keeps the tree it
+   recorded;
+#. deletes the group, which no node is in now;
+#. forgets ``qa-enforce`` and ``qa-observe``, which no group is on now:
+   neither service lists a tree, the registry holds both publications
+   as they were, and ``shirudo.tree_changes`` has each put and each
+   delete in order, with the operator;
+#. puts 15 names for the package into the catalog, under policies
+   that cut each list at 8 entries: the list comes in three answers,
+   each from the ``next`` of the one before, a ``limit`` of 3 gives
+   the first three and one of 500 the 8 of the policy, each upatch is read with
+   and without its version and deleted, by its name or by its
+   version, after which a get and a delete are status 404, and the
+   catalog is what it was;
+#. creates 17 trees: the list of publications and the tree service's
+   list each come in three answers, 8, 8 and 1, a ``limit`` of 3 gives
+   the first three publications, the registry holds the last one, and each tree is read and forgotten;
+#. checks that neither service logged a token and that no command of
+   the upatch service failed.
+
+It does not cover a publish that is killed or times out, a registry
+that is away, two tenants or a second change while one publishes, which
+the crate's tests run with a stand-in for ``shirudo``, or registry
+credentials.
+
+.. _testing-merged-tree:
+
+A node on a tree merged from two others
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9119`` has a node follow a merged tree and get what two other trees
+publish, as "Give a group the upatches of several trees" of
+:doc:`/operate/backend/upatch-server` describes. Like ``t9118`` it
+needs a node that follows no tree and a registry that holds none, so
+``host.sh`` gives it a ninth fresh edge node and starts the registry
+again, with the same backend. Its output is
+``build/test-vm/end2end/t9119.log``.
+
+The test starts the upatch service and the tree service as ``t9118``
+does, with the same policies and tokens, calls them with ``shirudo
+backend`` alone, and the node activates ``config-assign`` and then
+the image with its tenant token, as in ``t9118``. It loads the backend's schema again and sets
+``tenant_check`` to ``strict``, so that the backend files the node's
+records only under the tenant its key enrolled into. The test:
+
+#. puts ``xfs-fix`` and ``net-guard`` into the catalog with
+   ``tools/put-shields --service``;
+#. is refused the merged tree ``fleet-all`` while the service publishes
+   neither of the trees it names, status 404, creates ``fleet-base``
+   and ``fleet-net`` and then ``fleet-all`` with both in ``merge_from``:
+   the registry holds a first generation without operations and a
+   cursor at 0 for each source, and the tree service the tree's record;
+#. enrolls the node into ``acme``, binds a group to ``fleet-all`` and
+   the node to the group: the node joins at sequence number 0 and loads
+   nothing;
+#. adds ``xfs-fix`` to ``fleet-base``: ``fleet-all`` gets a second
+   generation with a copy that names ``fleet-base`` and its sequence
+   number, and the node's next sync loads the upatch;
+#. adds ``net-guard`` to ``fleet-net``: ``fleet-all`` holds both copies
+   and the node both upatches;
+#. is refused an add to and a delete from ``fleet-all`` itself, status
+   409;
+#. adds ``xfs-fix`` to ``fleet-net`` while ``fleet-base`` holds that
+   name: ``fleet-net`` publishes it, the merge fails and publishes
+   nothing, the service reports ``merge_failed`` and the node's sync
+   changes nothing;
+#. deletes ``xfs-fix`` from ``fleet-base``: the merge copies the delete
+   and then the add of ``fleet-net`` into one generation, and the node
+   unloads the upatch and loads it again;
+#. puts ``fleet-all`` again, which publishes nothing, and with another
+   list of sources, which is status 409;
+#. verifies the node's evidence on the host;
+#. loads the three trees for ``acme`` with ``tree-ingest``:
+   ``shirudo.merge_conformance`` has both sources at their heads with
+   two copies each and none that differs, and after a keepalive
+   ``node_status`` has the node at sequence number 4 with two upatches
+   loaded and ``8 merge: pass, 2 sources``;
+#. reads ``shirudo.upatch_changes``: each merge has its two rows, the
+   failed one among them, with the operator;
+#. is refused the forgetting of ``fleet-base`` while ``fleet-all``
+   merges it and of ``fleet-all`` while the group is on it, takes the
+   node and the group away and forgets the merged tree, then its
+   sources;
+#. checks that neither service logged a token and that one command of
+   the upatch service failed, the merge of the name two sources held.
+
+It does not cover a merged tree that lags or differs from a source,
+which the SQL test ``status-merge`` runs, a merge killed midway or a
+merged tree of another tenant's trees, which the crate's tests run, or
+a merged tree that is itself merged.
+
+.. _testing-sbom-service:
+
+An SBOM stored through the service and mapped to a node
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9120`` has an operator store the SBOM of the image a node runs
+through the SBOM service (:doc:`/operate/backend/sbom-server`) and the
+backend map what the scan finds in it to that node. It needs a node
+that sends its keepalives as a node of a tenant, so ``host.sh`` runs it
+after ``t9119`` against the same ninth edge node. Its output is
+``build/test-vm/end2end/t9120.log``.
+
+The test loads the backend's schema again, which drops the token
+``t9119`` gave the node. So it starts a tree service for one call,
+``shirudo backend tenant token``, gives the node a config image with
+the new token, and enrolls the node's key. It then starts the SBOM service on the host with a store
+of its own and the backend's jobs, and logs in to it with ``shirudo
+backend login --sbom``. Every call is a ``shirudo backend sbom``
+command from that session. The test:
+
+#. has the node send a keepalive, which names its image under ``acme``;
+#. is refused without a token and with a token for the tree service,
+   status 401;
+#. puts the SBOM of the node's image: the store holds it as the file
+   has it, the record is ``pending`` and has no finding, and neither
+   has the node;
+#. runs :src:`tools/backend/jobs/sbom-scan` on the store with the Trivy
+   stand-in of ``t9109``: the record is ``ok``, the service answers
+   with the one finding, and ``node_vulns`` holds it against the node;
+#. puts the same SBOM again, which changes nothing, another for the
+   same image, status 409, and one that is not CycloneDX, status 400;
+#. stores two more images and reads the list in two answers, the
+   second from the ``next`` of the first;
+#. as an operator of ``globex``, a tenant the backend has no token of,
+   lists nothing, gets status 404 for the image, its findings, its
+   deletion and a put, and leaves the store as it was;
+#. deletes the image: it leaves the store and ``sbom_images``, and the
+   node has no finding after the next refresh;
+#. checks that the service logged each change with the tenant and the
+   operator, and no token.
+
+It does not cover a store in S3, a put beside a scan that runs, an
+image with a dm-verity root that a node reports, or a real Trivy.
+
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~
 
@@ -1718,7 +2323,62 @@ prerequisite scripts or skip the normal build and VM setup.
 Run the backend tests
 ---------------------
 
-The SQL tests of the backend start a ClickHouse container with docker
+The backend tier first checks :src:`tools/backend/servers`, the
+Rust crate of the enrollment service, the tree service, the upatch
+service and the SBOM service, with
+:src:`.github/scripts/check-backend-servers.sh`: ``cargo fmt --check``,
+clippy with every warning an error, the crate's unit and integration
+tests, ``cargo deny`` over its dependencies and a short run of its fuzz
+targets. CI leaves the fuzz targets out with ``FUZZ_SECONDS=0``: built
+for fuzzing, one dependency takes more than the 16 GB of memory a
+hosted runner has, so they run on a developer's host only, where
+``cargo-fuzz`` and a nightly toolchain are installed. The integration
+tests run each service in-process. The
+enrollment service runs against a stand-in for the EC2 API, one for
+ClickHouse's HTTP interface and ``test/stub-shirudo.sh`` in place of
+``shirudo``. The tree service runs behind both of its listeners against
+a stand-in for ClickHouse that keeps its tables in memory, with tokens
+the tests sign themselves, and the upatch service behind its one
+listener the same way, with ``test/stub-shirudo.sh`` for the ``bpm
+tree`` commands it publishes with and the ``genkey`` it makes a
+tenant's key with, and a directory for a registry. The
+SBOM service runs behind its one listener against a stand-in for
+ClickHouse that keeps the two SBOM tables in memory, with
+``tests/stub-sbom-job.sh`` of the crate for the two jobs it runs and a
+directory for a store, and in one test with the jobs of
+:src:`tools/backend/jobs` themselves, which needs ``python3``. The
+checks need cargo
+with the toolchain ``rust-toolchain.toml`` pins, which
+:src:`.github/scripts/install-rust.sh` installs in CI; a host without
+cargo skips them, and ``BACKEND_SERVERS=0`` leaves them out.
+
+The crate builds five test programs beside the four services, none of
+which is installed. ``enroll-server-binding``, ``tree-server-store``,
+``upatch-server-store`` and ``sbom-server-store`` run one store
+operation of their service against a real ClickHouse, for the SQL tests
+below.
+``tree-server-token`` stands in for the token issuer of the operator
+API of the tree service and of the upatch service, for a test that
+runs a ``tree-server`` or a ``upatch-server``:
+
+.. code-block:: console
+
+   $ openssl genpkey -algorithm ed25519 -out issuer.pem
+   $ tree-server-token jwks --key=issuer.pem --kid=test >keys.json
+   $ tree-server-token mint --key=issuer.pem --kid=test \
+       --issuer=https://issuer.test --audience=shirudo-tree \
+       --tenant=acme --operator=alice --ttl=600
+
+``jwks`` prints the key set that the policy's ``tokens.keys_file``
+names, with the public half of the key under ``--kid``. ``mint`` prints
+a token signed with the key, issued at the time of the call and valid
+for ``--ttl`` seconds, with ``--operator`` as its ``sub``. It checks
+none of the values, so a test can mint a token the service refuses.
+The key is an unencrypted PEM private key, Ed25519 or P-256. The
+program exits with status 1 when it cannot read the key and 2 for wrong
+usage.
+
+The SQL tests of the backend then start a ClickHouse container with docker
 or podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
 :src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``,
 and run every ``test/<name>.sql`` against a freshly loaded schema,
@@ -1735,8 +2395,19 @@ in place when that script runs puts them in ``test/<name>.setup.sql``,
 and so does a test whose script needs rows to read.
 
 A test that has a ``test/<name>.sh`` runs that script before its SQL,
-with ``CLICKHOUSE_CLIENT`` set to the client of the test's server, and
-what the script prints comes first in ``test/<name>.expected``. The
+with ``CLICKHOUSE_CLIENT`` set to the client of the test's server and
+``CLICKHOUSE_URL`` to its HTTP interface, and
+what the script prints comes first in ``test/<name>.expected``.
+``test/enroll-server`` enrolls bindings through the crate's own
+ClickHouse client, with the ``enroll-server-binding`` program the
+crate's tests leave in ``target/debug``, and skips where that program
+is not built. ``test/tree-server`` puts, reads and deletes trees,
+groups and node bindings the same way and logs accounts in for the
+first time, with ``tree-server-store``, and
+``test/upatch-server`` the upatches of a catalog and the rows about a
+tree, with ``upatch-server-store``, and ``test/sbom-server`` the row of
+an image the SBOM service stored, its lists and the findings of a scan,
+with ``sbom-server-store``. The
 tests of ``jobs/tree-ingest`` run the job this way, on
 ``test/tree-show-1.1.0.json``, a ``bpm tree show`` output built from
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up
@@ -1745,7 +2416,9 @@ manifest digest, and on ``test/tree-show-walk.json``, a ``bpm tree show
 segments of two, two and one operation, at generations 2, 4 and 5. Its
 manifest digests and the artifacts of operations 4 and 5 are made up.
 Its operation digests and history roots are computed from them with
-shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
+shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``,
+for ``bpm tree show`` here and for ``attest challenge`` and ``attest
+verify`` in the tests of the enrollment service.
 The tests need ``python3`` on the host.
 
 The tests of ``jobs/sbom-scan`` run the job the same way, on the store
@@ -1756,10 +2429,14 @@ prints the report in ``test/trivy/`` named by the SHA-256 of the SBOM it
 is given. ``test/sbom-put`` stores two of those SBOMs with
 ``jobs/sbom-put`` into a ``file://`` store and through the same AWS stub
 into an ``s3://`` one, runs ``--scan`` on the first, and checks what it
-refuses. ``test/labels-put`` loads label sets with ``jobs/labels-put``
+refuses. ``test/sbom-delete`` stores three images with ``jobs/sbom-put``
+and removes them one by one with ``jobs/sbom-delete``, from a
+``file://`` store and through the AWS stub from an ``s3://`` one, and
+checks that a key out of form removes nothing. ``test/labels-put`` loads label sets with ``jobs/labels-put``
 by ``node_id``, by ``ak_name`` and by ``config_root``, replaces and
 clears some, checks the union each node reads and the conflicts the job
-reports, and checks what it refuses. A script that exits with status 77 skips its test and says
+reports, puts sets of a second tenant under the same names and checks
+that they reach that tenant's node alone, and checks what it refuses. A script that exits with status 77 skips its test and says
 why. ``test/sbom-scan-trivy`` is skipped unless ``trivy`` is on the host
 and ``SBOM_TRIVY_CACHE`` names a Trivy cache directory with a database,
 since its findings would change with every database CI could fetch.

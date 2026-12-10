@@ -1,0 +1,339 @@
+missing
+a group without its tree: status 0
+put
+a tree: status 0
+unchanged
+the tree again: status 0
+put
+the tree at another reference: status 0
+put
+a group: status 0
+missing
+a node without its group: status 0
+put
+a node: status 0
+unchanged
+the node again: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+its assignment: status 0
+unassigned
+its assignment for the token of another tenant: status 0
+unassigned
+its assignment for a token of no tenant: status 0
+unassigned
+the assignment of an unknown key: status 0
+minted 64 43
+a token for an operator: status 0
+minted 64 43
+a second one: status 0
+minted 64 43
+one for another tenant: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the assignment for the new token: status 0
+unassigned
+and for the token of another tenant: status 0
+<first> operator alice
+the token read back: status 0
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the token of the policy read back: status 0
+<first> operator alice
+<second> operator alice
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the tokens of acme: status 0
+the tokens after the last digest there is: status 0
+missing
+read by another tenant: status 0
+missing
+retired by another tenant: status 0
+in the policy
+a token of the policy retired: status 0
+missing
+a digest nobody has retired: status 0
+retired
+the token retired: status 0
+missing
+retired again: status 0
+missing
+read once retired: status 0
+unassigned
+the assignment for the retired token: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the assignment for the token of the policy: status 0
+<second> operator alice
+cdc6633563b40a9f0194bd97ce94150fb3a153ad956aba23c8b20f762c811106 policy
+the tokens of acme now: status 0
+minted 16, too many 1
+17 tokens for one tenant: status 0
+retired
+one of them retired: status 0
+minted 64 43
+and one more made: status 0
+too many
+and no other: status 0
+tree-server-store: shirudo.tenant_tokens holds a row the service did not write
+a token row the service did not write: status 1
+put
+a tree of the same name in another tenant: status 0
+missing
+a group on a tree of another tenant: status 0
+put
+its group: status 0
+not enrolled
+a key of another tenant: status 0
+not enrolled
+a key that enrolled nowhere: status 0
+missing
+unbinding it: status 0
+put
+a key of its own: status 0
+assigned fleet-base oci://registry.example.com/acme/fleet-base stable
+the first assignment still: status 0
+in use
+a tree a group names: status 0
+in use
+a group a node is in: status 0
+fleet-base oci://registry.example.com/acme/fleet-base stable
+the trees of acme: status 0
+prod fleet-base
+the groups of acme: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa prod
+the nodes of acme: status 0
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb prod
+the nodes of umbrella: status 0
+deleted
+the holder lets go: status 0
+unassigned
+unbound: status 0
+not enrolled
+the other tenant binds it: status 0
+unassigned
+still unbound: status 0
+the nodes of acme now: status 0
+000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb prod
+the nodes of umbrella now: status 0
+deleted
+the group, now empty: status 0
+deleted
+the tree, now free: status 0
+missing
+the tree once more: status 0
+the trees of acme now: status 0
+put
+a tree added: status 0
+unchanged
+added again: status 0
+elsewhere
+added at another reference: status 0
+elsewhere
+added at another endpoint: status 0
+put
+a second tree there: status 0
+put
+a tree beside them: status 0
+fleet-core oci://registry.example.com/acme/trees/fleet-core stable
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the trees under one place: status 0
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the rest of them: status 0
+fleet-hand oci://registry.example.com/acme/trees-by-hand/fleet-hand stable
+the trees under another: status 0
+none of another tenant there: status 0
+deleted
+a deleted tree: status 0
+fleet-edge oci://registry.example.com/acme/trees/fleet-edge stable
+the trees under the place now: status 0
+put
+added once more, elsewhere: status 0
+g000 fleet-base
+g255 fleet-base
+more
+a list that is cut: status 0
+257
+its lines: status 0
+g256 fleet-base
+g299 fleet-base
+the rest of it: status 0
+44
+its lines: status 0
+put
+an operator with a quote: status 0
+tree-server-store: shirudo.trees holds a row the service did not write
+a row the service did not write: status 1
+tree-server-store: shirudo.trees holds a row the service did not write
+read by its tenant: status 1
+made
+github-1001 owner
+a first login: status 0
+known
+github-1001 owner
+the same account again: status 0
+known
+an account that gets no tenant: status 0
+made
+github-1002 owner
+a second account: status 0
+full
+a third, past what the service makes: status 0
+taken
+a tenant made for another account: status 0
+put
+a machine claimed: status 0
+unchanged
+the same claim again: status 0
+put
+under another node ID: status 0
+put
+by another tenant: status 0
+put
+a second machine: status 0
+too many machines
+a third, past what the tenant may claim: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa o'neil \ é
+000cdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd rack3-node08
+the machines of the tenant: status 0
+000cdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd rack3-node08
+those after the first: status 0
+000baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa theirs
+the machines of another tenant: status 0
+deleted
+a machine given up by another tenant: status 0
+deleted
+a machine given up: status 0
+missing
+given up again: status 0
+put
+claimed by the other tenant: status 0
+put
+and by the first again: status 0
+tree-server-store: shirudo.tenant_machines holds a row the service did not write
+a machine row the service did not write: status 1
+put
+an account registered: status 0
+unchanged
+the same again: status 0
+put
+with images and tags: status 0
+put
+by another tenant: status 0
+put
+a second account: status 0
+too many aws accounts
+a third, past what the tenant may register: status 0
+111122223333 shirudo-enroll us-east-1 ami-0123456789abcdef0,ami-00000000 {"env":"prod","shirudo":"o'neil \\ é"}
+444455556666 Role+=,.@_- ap-south-1  {}
+the accounts of the tenant: status 0
+444455556666 Role+=,.@_- ap-south-1  {}
+those after the first: status 0
+111122223333 theirs us-west-2  {}
+the accounts of another tenant: status 0
+deleted
+an account taken away by another tenant: status 0
+deleted
+an account taken away: status 0
+missing
+taken away again: status 0
+tree-server-store: shirudo.tenant_aws_accounts holds a row the service did not write
+an account row the service did not write: status 1
+usage: CLICKHOUSE_URL=<url> tree-server-store assignment <ak_name> <tenant_token>
+       CLICKHOUSE_URL=<url> tree-server-store <tenant> <operator> <change> <argument>...
+       CLICKHOUSE_URL=<url> tree-server-store login <sub> <operator> [<connector_id> <user_id> <max_tenants>]
+no argument: status 2
+trees
+acme	fleet-base	oci://registry.example.com/acme/fleet-base	stable	1	alice
+acme	fleet-core	oci://registry.example.com/acme/elsewhere/fleet-core	stable	0	alice
+acme	fleet-edge	oci://registry.example.com/acme/trees/fleet-edge	stable	0	alice
+acme	fleet-hand	oci://registry.example.com/acme/trees-by-hand/fleet-hand	stable	0	alice
+acme	fleet-quote	oci://registry.example.com/acme/quote	v1	0	o\'brien \\ é
+umbrella	fleet-base	https://registry.example.com/fleet-base	stable	0	by hand
+groups
+acme	prod	fleet-base	1	alice
+umbrella	prod	fleet-base	0	bob
+nodes
+aaaa	acme	prod	1	alice
+bbbb	umbrella	prod	0	bob
+assignments
+bbbb	umbrella	prod	fleet-base	https://registry.example.com/fleet-base	stable	fleet-old
+tokens
+acme	operator	0	alice	1
+acme	operator	1	alice	1
+acme	policy	0		1
+byhand	operator	0		1
+capped	operator	0	carol	16
+capped	operator	1	carol	1
+umbrella	operator	0	bob	1
+umbrella	policy	0		1
+changes
+acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"v1"}	1
+acme	alice	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/acme/fleet-base","reference":"stable"}	1
+acme	alice	group.put	prod	{"tree_id":"fleet-base"}	1
+acme	alice	node.put	aaaa	{"group":"prod"}	1
+acme	alice	tenant-token.put	digest	{"source":"operator"}	1
+acme	alice	tenant-token.put	digest	{"source":"operator"}	1
+umbrella	bob	tenant-token.put	digest	{"source":"operator"}	1
+acme	alice	tenant-token.delete	digest		1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+capped	carol	tenant-token.delete	digest		1
+capped	carol	tenant-token.put	digest	{"source":"operator"}	1
+umbrella	bob	tree.put	fleet-base	{"endpoint":"oci://registry.example.com/umbrella/fleet-base","reference":"stable"}	1
+umbrella	bob	group.put	prod	{"tree_id":"fleet-base"}	1
+umbrella	bob	node.put	bbbb	{"group":"prod"}	1
+acme	alice	node.delete	aaaa		1
+acme	alice	group.delete	prod		1
+acme	alice	tree.delete	fleet-base		1
+acme	alice	tree.put	fleet-edge	{"endpoint":"oci://registry.example.com/acme/trees/fleet-edge","reference":"stable"}	1
+acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/trees/fleet-core","reference":"stable"}	1
+acme	alice	tree.put	fleet-hand	{"endpoint":"oci://registry.example.com/acme/trees-by-hand/fleet-hand","reference":"stable"}	1
+acme	alice	tree.delete	fleet-core		1
+acme	alice	tree.put	fleet-core	{"endpoint":"oci://registry.example.com/acme/elsewhere/fleet-core","reference":"stable"}	1
+acme	o\'brien \\ é	tree.put	fleet-quote	{"endpoint":"oci://registry.example.com/acme/quote","reference":"v1"}	1
+github-1001	erin@example.com	tenant.put	sub-erin	{"role":"owner"}	1
+github-1002	o\'grady \\ é	tenant.put	sub-grace	{"role":"owner"}	1
+acme	alice	machine.put	aaaa	{"node_id":"rack3-node07"}	1
+acme	bob	machine.put	aaaa	{"node_id":"o\'neil \\\\ é"}	1
+umbrella	carol	machine.put	aaaa	{"node_id":"theirs"}	1
+acme	alice	machine.put	dddd	{"node_id":"rack3-node08"}	1
+umbrella	carol	machine.delete	aaaa		1
+acme	alice	machine.delete	dddd		1
+umbrella	carol	machine.put	dddd	{"node_id":"theirs"}	1
+acme	alice	machine.put	dddd	{"node_id":"rack3-node08"}	1
+acme	alice	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1","eu-west-1"],"image_ids":[],"require_tags":{}}	1
+acme	bob	aws-account.put	111122223333	{"role":"shirudo-enroll","regions":["us-east-1"],"image_ids":["ami-0123456789abcdef0","ami-00000000"],"require_tags":{"env":"prod","shirudo":"o\'neil \\\\ é"}}	1
+umbrella	carol	aws-account.put	111122223333	{"role":"theirs","regions":["us-west-2"],"image_ids":[],"require_tags":{}}	1
+acme	alice	aws-account.put	444455556666	{"role":"Role+=,.@_-","regions":["ap-south-1"],"image_ids":[],"require_tags":{}}	1
+umbrella	carol	aws-account.delete	111122223333		1
+acme	alice	aws-account.delete	444455556666		1
+machines
+aaaa	acme	o\'neil \\ é	0	bob
+aaaa	umbrella	theirs	1	carol
+cccc	acme		0	by hand
+dddd	acme	rack3-node08	0	alice
+dddd	umbrella	theirs	0	carol
+aws accounts
+111122223333	acme	shirudo-enroll	['us-east-1']	['ami-0123456789abcdef0','ami-00000000']	{'env':'prod','shirudo':'o\'neil \\ é'}	0	bob
+111122223333	umbrella	theirs	['us-west-2']	[]	{}	1	carol
+444455556666	acme	Role+=,.@_-	['ap-south-1']	[]	{}	1	alice
+777788889999	acme	a role	['us-east-1']	[]	{}	0	by hand
+users
+sub-erin	github	1001	erin@example.com
+sub-grace	github	1002	o\'grady \\ é
+tenants
+github-1001	sub-erin
+github-1002	sub-grace
+members
+sub-erin	github-1001	owner	0	erin@example.com
+sub-grace	github-1002	owner	0	o\'grady \\ é

@@ -53,6 +53,9 @@ shirudo.keepalive_latest
    - Same columns as keepalive, minus quote, plus order_key.
 
    :ak_name: Node identity; the sort key.
+   :tenant: The tenant checked_mv filed the newest record under: the one the
+      key enrolled into, or with tenant_check loose and no enrollment the
+      one its token names. Empty for none.
    :order_key: reset_count << 40 \| clock. Highest wins.
    :received: When the backend received the record, or a copy of it. Retention
       counts from it. Freshness (check 2) does not: it reads newest_received
@@ -84,7 +87,7 @@ shirudo.keepalive_latest
       to read 0x1555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+      snapshot unsettled. Bit 7: leaving its tree.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
    :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7

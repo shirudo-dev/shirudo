@@ -39,6 +39,7 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 				   credential, &out, &out_len, &cap,
 				   report, sizeof(report)))
 		xfree(out, cap);
+	attest_challenge_parse((const char *)data, size, &challenge);
 	fd = fuzz_file(data, size, path, sizeof(path));
 	if (fd < 0)
 		return 0;

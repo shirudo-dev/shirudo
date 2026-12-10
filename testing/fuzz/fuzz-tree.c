@@ -50,8 +50,13 @@ static void read_back(const struct tree_publication *pub,
 		   pub->segment_manifest_digest) ||
 	    strcmp(again.history_root, pub->history_root) ||
 	    again.head_seq != pub->head_seq ||
+	    again.n_accepts != pub->n_accepts ||
 	    !tree_publication_check(&again) != !tree_publication_check(pub))
 		abort();
+	for (int i = 0; i < pub->n_accepts; i++) {
+		if (strcmp(again.accepts[i], pub->accepts[i]))
+			abort();
+	}
 	for (int i = 0; i < pub->n_operations; i++) {
 		if (tree_operation_digest(&pub->operations[i], digest) !=
 		    tree_operation_digest(&again.operations[i], back) ||
@@ -79,7 +84,7 @@ static void verify_names_its_failure(const struct tree_publication *pub)
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct tree_publication pub;
-	struct tree_emit_extra extra = { emit_fixes, &pub };
+	struct tree_emit_extra extra = { .operation = emit_fixes, .ctx = &pub };
 
 	if (tree_parse((const char *)data, size, &pub))
 		return 0;

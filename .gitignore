@@ -18,6 +18,7 @@
 /shirudo-operator-*.rpm
 /*.spdx.json
 /tools/shirudo-build/shirudo-build
+/tools/shirudo-backend/shirudo-backend
 /tools/quote-check/shirudo-quote-check
 *.o
 *.d
@@ -46,6 +47,7 @@
 /systemd/shirudo-xdp-reconcile.service
 /systemd/shirudo-bpm-repo-update.service
 /systemd/shirudo-bpm-tree-sync.service
+/systemd/shirudo-enroll.service
 
 # Vendored bpf-next build state (do not commit)
 
@@ -60,8 +62,10 @@
 /testing/end2end/policy-exec
 !/testing/helper/*.c
 !/testing/helper/*.h
+!/testing/helper/backend-mock.py
 !/testing/helper/otel-mock.py
 !/testing/helper/otel-s3-mock.py
+!/testing/helper/schema-check.py
 !/testing/helper/test-bpm-key.py
 !/testing/helper/test-bpm-info.py
 !/testing/helper/test-seal-seccomp.py
@@ -109,3 +113,9 @@ __pycache__/
 /testing/proofs/lean4/.lake/
 # Final runtime is linked separately from the bootstrap target.
 /shirudo-runtime
+
+# The enrollment service's cargo build output, its fuzz crate's too
+/tools/backend/servers/target/
+/tools/backend/servers/fuzz/target/
+/tools/backend/servers/fuzz/corpus/
+/tools/backend/servers/fuzz/artifacts/

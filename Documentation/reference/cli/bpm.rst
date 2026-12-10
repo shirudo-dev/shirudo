@@ -30,7 +30,9 @@ Usage
                              [--rodata-input <name>=<path>]... [--keys-dir <dir>]
    shirudo bpm repo update [<source>]
    shirudo bpm tree sync [--dry-run] [--report <path> | --report=<path>]
+   shirudo bpm tree create oci://<registry>/<repository> --tree-id <id> [<create-options>]
    shirudo bpm tree append <package> oci://<registry>/<repository> [<append-options>]
+   shirudo bpm tree merge oci://<registry>/<repository> --tree-id <id> [<merge-options>]
    shirudo bpm tree show oci://<registry>/<repository> (--cert <certificate> | --cert=<certificate>)
                          [--reference <reference> | --reference=<reference>] [--walk]
    shirudo bpm key (add | fingerprint) <certificate | package | oci-reference>
@@ -84,7 +86,7 @@ Usage
      - target
      - yes
      - yes
-   * - ``tree append``, ``tree show``
+   * - ``tree create``, ``tree append``, ``tree merge``, ``tree show``
      - operator host, helper
      - no
      - no
@@ -118,8 +120,9 @@ whose device and inode init recorded at boot. Before enforcement BPM uses
 ``/var/lib/shirudo/locks/bpm.lock``. A locked subcommand waits for it. The helper subcommands execute ``shirudo-build`` (see
 :doc:`shirudo`). ``shirudo bpm --help`` and ``--list-cmds`` show ``build``
 and ``push`` only where the helper resolves. Elsewhere they are unknown
-subcommands. ``config update``, ``tree append`` and ``tree show`` always
-execute the helper and fail with 127 without it.
+subcommands. ``config update``, ``tree create``, ``tree append``,
+``tree merge`` and ``tree show`` always execute the helper and fail
+with 127 without it.
 
 Subcommand names after ``bpm`` and ``bpm key`` may be abbreviated (see
 :doc:`shirudo`). The words after ``config``, ``repo`` and ``tree`` may
@@ -189,12 +192,38 @@ tree sync
 ``tree sync`` applies the signed upatch tree that
 ``etc/shirudo/bpm/upatch-tree.conf`` of the config image, or
 ``/etc/shirudo/bpm/upatch-tree.conf`` without one, names (``endpoint``
-and ``reference``). Without that file it exits with 0 at once, without
-reading its options.
+and ``reference``), or the one a tree service names when the file's
+``endpoint`` is ``shirudo://``. Without that file it exits with 0 at
+once, without reading its options.
 
-#. It fetches the publication and checks its tree ID, generation, parent
-   and sequence numbers against the state in
-   ``/var/lib/shirudo/bpm/upatch-tree/state.json``.
+#. It finishes a leave that an earlier sync recorded in
+   ``/var/lib/shirudo/bpm/tree-leaving.json`` and did not finish, also
+   without a ``upatch-tree.conf``. When the file's ``tree_id`` names
+   another tree than the state does, it leaves the tree of the state:
+   it unloads what that tree loaded, measures the leave and drops the
+   tree's state, as "Leaving a tree" in
+   :doc:`/reference/formats/upatch-tree` has it. It leaves nothing when
+   it cannot join the tree named.
+
+   With a tree service, it first sends the name of the target's
+   attestation key and the token of its tenant, which
+   ``tenant.token_file`` of ``shirudo.conf`` names
+   (:doc:`/reference/configuration`), to the service and reads the tree
+   ID, the repository
+   and the reference from the answer
+   (:doc:`/reference/formats/tree-service`). They take the place of the
+   file's from there on, with one difference: the target leaves its
+   tree for the one the service names only when that tree's publication
+   lists the target's tree in ``accepts``. A service that answers
+   ``unassigned`` ends the sync with exit status 0 and a message,
+   without a report, and nothing is unloaded. A service that cannot be reached fails the
+   sync, and the target keeps what it has loaded.
+#. It fetches the publication, refuses one of another tree than the
+   file's ``tree_id`` names, when it names one, and checks the
+   publication's tree ID, generation, parent and sequence numbers
+   against the state in ``/var/lib/shirudo/bpm/upatch-tree/state.json``.
+   A node without a state is refused a publication from before it left
+   that tree.
 #. It drops from ``upatch-tree/outcomes`` what a sync that stopped left
    past the recorded ``last_seq`` and refuses a record that does not
    cover it.
@@ -226,9 +255,76 @@ With ``--dry-run``, it reports which operations would apply and applies
 none: it fetches and checks every segment of a walk, but neither
 records a segment nor writes a line for a new operation, and reports
 the recorded ``last_seq``. It still drops the leftovers in ``outcomes``
-and completes an operation left in progress. An ``add`` whose kprobe target
+and completes an operation left in progress. A leave it would make or
+finish it reports in a message, makes none of it and prints no report.
+An ``add`` whose kprobe target
 module is not loaded is skipped and recorded as ``skipped: module not
 loaded``.
+
+tree create
+-----------
+
+``tree create`` publishes the first generation of a signed tree at
+``<repository>:<reference>`` without operations and prints
+``oci://<registry>/<repository>:<reference> <digest>``. A target that
+follows the tree records it and loads nothing. ``tree append`` extends
+it, and the first operation takes sequence number 1. Its options take
+the value as the next argument or after ``=``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 50
+
+   * - Option
+     - Default
+     - Description
+   * - ``--keys-dir``
+     - ``$SHIRUDO_KEYS_DIR``, else ``/var/lib/shirudo/keys``
+     - Keys directory.
+   * - ``--key``, ``--cert``
+     - from the keys directory
+     - Signing key and certificate.
+   * - ``--tree-id``
+     - none
+     - Required. The tree's ID, a package name.
+   * - ``--reference``
+     - ``stable``
+     - Tag of the tree publication.
+   * - ``--accept-from``
+     - none
+     - The ID of a tree whose nodes may leave it for this one, as for
+       ``tree append``. Repeatable, up to 16 trees.
+   * - ``--merge-from``
+     - none
+     - ``<repository>#<tree-id>``: a tree whose operations this one
+       takes, which makes it a merged tree
+       (:doc:`/reference/formats/upatch-tree`). Repeatable, up to 16
+       trees.
+
+With ``--merge-from`` the first generation names its sources in
+``merge``, each with a cursor at 0. Every source is read at
+``--reference`` and has to hold the tree named, in a publication the
+signing certificate verifies: a merged tree copies only what its own
+key signed. A source that is missing, holds another tree or does not
+verify is refused with ``bpm tree create: cannot read tree <id> at
+<repository>:<reference> with the certificate of tree <id>`` or ``bpm
+tree create: <repository>:<reference> holds tree <id>, not <id>``. A
+source may be a merged tree itself, up to 8 deep. One that merges the
+new tree, directly or through its own sources, is refused with ``bpm
+tree create: tree <id> merges tree <id>, which would merge it in
+turn``, as is the tree itself with ``tree <id> cannot merge itself`` and
+a tree named twice. ``tree append`` refuses a merged tree with ``bpm
+tree append: <id> is a merged tree, which takes its operations from the
+trees it merges; append to one of them``, and `tree merge`_ copies them.
+
+A reference that holds a publication is refused with ``bpm tree create:
+<repository>:<reference> already holds tree <id>``. One whose
+publication the signing certificate does not verify, or whose manifest
+the registry serves without one of its layers, is refused with ``bpm
+tree create: cannot read the publication at <repository>:<reference>``.
+Neither writes to the registry. A tree is created once: ``tree append``
+makes every later generation, and nothing publishes a second first
+generation at a reference.
 
 tree append
 -----------
@@ -263,12 +359,28 @@ package as the next operations of the signed tree at
      - Tree ID. Required to extend an existing tree, and it must be that
        tree's: the registry chooses what the reference holds, so only the
        operator can say which tree the new generation belongs to.
+   * - ``--parent-digest``
+     - none
+     - ``sha256:`` and 64 lowercase hex digits, the manifest digest of
+       the publication to extend, as the last append printed it. The
+       append is refused with ``bpm tree append: <repository>:<reference>
+       holds publication <digest>, not <digest>; refusing to extend
+       another generation`` when the reference holds another one, and
+       with ``holds no publication, not <digest>`` when it holds none. A
+       registry can serve an older generation that the key signed, and
+       an append without the option extends whichever it is served.
    * - ``--reference``
      - ``stable``
      - Tag of the tree publication.
    * - ``--op``
      - ``add``
      - ``add`` or ``delete``.
+   * - ``--entry``
+     - every entry
+     - The ``id`` of one ``[upatches.tree]`` entry of the package. The
+       append publishes that entry's operation alone, and refuses a
+       package without it with ``bpm tree append: <package> has no
+       [upatches.tree] entry <id>``.
    * - ``--segment-ops``
      - ``64``
      - Operations after which a segment is sealed, 1 to 512. Any other
@@ -280,6 +392,18 @@ package as the next operations of the signed tree at
        ``oci://`` package, as ``bpm push`` prints it and the repository
        index lists it. Required with an ``oci://`` package and refused
        with a package file.
+   * - ``--accept-from``
+     - none
+     - The ID of a tree whose nodes may leave it for this one, added to
+       the ``accepts`` list of the publication. Repeatable, up to 16
+       trees in the list. A new generation keeps the list of the one
+       before it, so name a tree once. The tree's own ID is refused with
+       ``bpm tree append: tree <id> cannot accept nodes from itself``,
+       and a value that is no tree ID is a usage error.
+   * - ``--accept-none``
+     - off
+     - Drop the list the last generation carried, before
+       ``--accept-from`` adds to it.
 
 ``<package>`` is a ``.bee`` file, or ``oci://<registry>/<repository>:<tag>``
 with ``--package-digest``. The append downloads that package to a file
@@ -293,7 +417,11 @@ The existing publication must pass the checks ``tree sync`` makes before
 it applies anything: the sequence numbers, the ``base`` keys and every
 operation's digest. Otherwise the append is refused with ``bpm tree
 append: the publication at <repository>:<reference> does not verify``
-and nothing is published.
+and nothing is published. A tree is new only where the reference holds
+no manifest. A registry that serves the manifest and not one of its
+layers is refused with ``bpm tree append: cannot read the publication at
+<repository>:<reference>``, as a first generation published there would
+replace the tree under its own tag.
 
 A tree is a chain of segments, each one publication document of at most
 512 operations; :doc:`/reference/formats/upatch-tree` has the ``base``
@@ -382,6 +510,82 @@ published, when the existing publication holds a ``fixes`` list
 the publication at <repository>:<reference> has a fixes list bpm tree
 append would not write, so it cannot carry it into the next
 generation``.
+
+tree merge
+----------
+
+``tree merge`` copies into the merged tree at
+``<repository>:<reference>`` the operations its sources published since
+the last run, signs the next generation and prints
+``oci://<registry>/<repository>:<reference> <digest>``. With nothing
+new it publishes nothing, prints nothing and exits 0.
+:doc:`/reference/formats/upatch-tree` has the keys it writes. Its
+options take the value as the next argument or after ``=``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 50
+
+   * - Option
+     - Default
+     - Description
+   * - ``--keys-dir``
+     - ``$SHIRUDO_KEYS_DIR``, else ``/var/lib/shirudo/keys``
+     - Keys directory.
+   * - ``--key``, ``--cert``
+     - from the keys directory
+     - Signing key and certificate.
+   * - ``--previous-cert``
+     - ``--cert``
+     - Certificate the merged tree and its sources were signed with so
+       far.
+   * - ``--tree-id``
+     - none
+     - Required. The merged tree's ID, which the reference has to hold.
+   * - ``--parent-digest``
+     - none
+     - The manifest digest the reference has to hold, as for ``tree
+       append``.
+   * - ``--reference``
+     - ``stable``
+     - Tag of the merged tree and of every source.
+   * - ``--segment-ops``
+     - ``64``
+     - Operations a segment holds before the run seals it, 1 to 512, as
+       for ``tree append``.
+
+The run reads the sources from the ``merge`` key of the tree's own
+publication, and each source with the certificate of the merged tree. It
+takes them in the order the tree names them. For each it walks back from
+the source's publication to the operation after the cursor, checks that
+the source's history root at the cursor is the one the tree recorded,
+and copies every later operation: the same ``op``, ``id``, ``selector``,
+``artifact`` and ``fixes``, the merged tree's next ``seq``, a digest of
+its own and a ``from`` that names the source's operation. The artifact
+stays in the source's repository. An ``add`` passes the XDP device
+class check of ``tree append`` against the merged tree.
+
+One source holds an upatch name at a time. An ``add`` or a ``delete``
+of a name whose ``add`` from another source may still be loaded stops
+that source, and the run goes on with the others, whose deletes may
+release the name. When no source can go on the run fails with ``bpm
+tree merge: tree <id> publishes an add of <name> at seq <n>, and tree
+<id> holds <name> live, at seq <n> of tree <id>; one source holds an
+upatch name at a time: nothing more of tree <id> is copied until tree
+<id> deletes <name>`` and publishes nothing, the copies it made before
+included. The tree that holds the name has to delete it; the merge
+then copies the delete and the other tree's operations after it.
+
+A generation holds one segment, so a run that fills one, 512
+operations, publishes it and goes on with another generation: a name
+held by two sources then refuses the generation it would land in and
+leaves the ones before it published.
+
+The run also fails, with nothing published, on a reference that holds
+no publication, another tree or a tree that merges none, on a source it
+cannot read or verify, on one that ends before its cursor (``the source
+was replaced``) and on one whose history root at the cursor is another
+(``the source was rewritten``).
 
 tree show
 ---------

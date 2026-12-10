@@ -187,11 +187,6 @@ Settings
      - ``http`` or ``https`` URL, at most 2047 bytes, or empty
      - Empty
      - Config image
-   * - ``map_export.tenant_id``
-     - 1 to 128 characters from ``A-Z``, ``a-z``, ``0-9``, ``.``,
-       ``_``, ``-``, or empty
-     - Empty
-     - Config image
    * - ``map_export.otel_insecure``
      - ``true`` or ``false``
      - ``false``
@@ -211,6 +206,22 @@ Settings
    * - ``map_export.otlp_max_bytes``
      - Decimal integer, 1 to 8388608
      - ``4194304``
+     - Config image
+   * - ``enroll.url``
+     - ``https`` URL, at most 2047 bytes, or empty
+     - Empty
+     - Config image
+   * - ``enroll.provider``
+     - ``aws`` or ``tpm``, or empty
+     - Empty
+     - Config image
+   * - ``enroll.ca_file``
+     - Absolute path, or empty
+     - Empty
+     - Config image
+   * - ``tenant.token_file``
+     - Absolute path, or empty
+     - Empty
      - Config image
 
 .. list-table::
@@ -250,11 +261,11 @@ Settings
        and without ``--otel``, ``upatch map --all`` sends no OTLP. Plain
        ``http`` is accepted for ``localhost``, ``127.0.0.1`` and
        ``[::1]`` only, unless ``map_export.otel_insecure`` is ``true``.
-   * - ``map_export.tenant_id``
-     - Sent as the ``X-Tenant-ID`` header.
    * - ``map_export.otel_insecure``
      - ``true`` allows ``http`` to any host and turns off certificate and
-       host name verification for ``https``.
+       host name verification for ``https``. An OTLP export that would
+       use either with ``tenant.token_file`` set fails instead of
+       sending the token.
    * - ``map_export.otel_retries``
      - Further attempts after a failed OTLP or S3 request.
    * - ``map_export.s3_uri``
@@ -266,12 +277,39 @@ Settings
        ``map_export.otlp_max_bytes``.
    * - ``map_export.otlp_max_bytes``
      - Largest OTLP request body.
+   * - ``enroll.url``
+     - Base URL of the enrollment service the target enrolls its
+       attestation key with. Empty leaves self-enrollment off. Requires
+       ``enroll.provider``.
+   * - ``enroll.provider``
+     - What the target names itself by to the service: ``aws`` for its
+       EC2 instance, ``tpm`` for its endorsement key and certificate.
+   * - ``enroll.ca_file``
+     - PEM certificate of the authority that issued the service's TLS
+       certificate, trusted for that connection in addition to the
+       system's authorities. With a config image active the path names
+       a file under the image root, as ``key_file`` of a package source
+       does: ``/etc/shirudo/enroll-ca.pem`` is the image's
+       ``etc/shirudo/enroll-ca.pem``, and a path with ``..`` or a
+       symbolic link on it is refused.
+   * - ``tenant.token_file``
+     - File of the tenant token, the secret the backend's services know
+       the target's tenant by. ``attest enroll`` sends it with its
+       request, and ``bpm tree sync`` with its query of a tree service;
+       both refuse to run without it. ``status --otel`` and ``upatch map
+       --otel`` send it as ``Authorization: Bearer`` when it is set. The
+       file holds 22 to 256 characters of ``A-Z``,
+       ``a-z``, ``0-9``, ``-``, ``.``, ``_``, ``~``, ``+``, ``/`` and
+       ``=``, and one newline may end it. With a config image active the
+       file is read from the image as ``enroll.ca_file`` is; without one
+       it must be a file nobody but its owner can read.
 
 On a target, the effective settings combine the files as follows:
 
 - ``tpm.owner_auth``, ``tpm.tcti`` and ``tls.classical_hosts`` come from
   the bootstrap. The config image cannot carry them.
-- ``eventlog.max_bytes`` and ``map_export.*`` come from the config image.
+- ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*`` and
+  ``tenant.*`` come from the config image.
   A value in a bootstrap file applies only while no config image is
   active, as for ``status`` during an activation it cannot verify.
 - On a host without a config image, ``SHIRUDO_TPM_TCTI`` and
@@ -309,6 +347,17 @@ How each reader treats a bad value:
      - Warning. Map export is invalid: ``status --otel`` and
        ``upatch map --all`` exit with status 2, ``shirudo config`` with
        status 1.
+   * - Unknown ``enroll.*`` key, an ``enroll.*`` value that is not one
+       of those the settings table allows, or ``enroll.url`` without
+       ``enroll.provider``
+     - Warning. Self-enrollment is invalid: ``shirudo config`` exits
+       with status 1.
+   * - Unknown ``tenant.*`` key, or a ``tenant.token_file`` that is not
+       an absolute path
+     - Warning. The config image is refused, ``attest enroll``, a
+       ``bpm tree sync`` that asks a tree service and an OTLP export of
+       ``status`` or ``upatch map`` refuse to run, and ``shirudo
+       config`` exits with status 1.
    * - Unknown ``tls.*`` key, or an invalid ``tls.classical_hosts``
      - Warning. No host may use classical key exchange. ``shirudo
        config`` exits with status 1.
@@ -327,10 +376,10 @@ image is refused when:
 - the file is missing;
 - a line is longer than 1023 bytes or contains a NUL byte (``E2BIG``);
 - a non-blank line that is not a comment has no ``=`` (``EINVAL``);
-- a key is neither ``eventlog.max_bytes`` nor ``map_export.*``
-  (``EPERM``);
+- a key is none of ``eventlog.max_bytes``, ``map_export.*``,
+  ``enroll.*`` and ``tenant.*`` (``EPERM``);
 - ``eventlog.max_bytes`` is not a decimal integer (``EINVAL``);
-- the map export settings are invalid (``EINVAL``).
+- the map export or the enroll settings are invalid (``EINVAL``).
 
 .. _trusted-files:
 
@@ -380,7 +429,8 @@ links, devices, FIFOs and sockets are refused with ``EPERM``.
    * - Path in the image
      - Content
    * - ``etc/shirudo/shirudo.conf``
-     - Required. ``eventlog.max_bytes`` and ``map_export.*`` only.
+     - Required. ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*``
+       and ``tenant.*`` only.
    * - ``etc/shirudo/bpm/registries.d/<name>.conf``
      - One repository definition each, see `Repository definition`_.
    * - ``etc/shirudo/bpm/keys/<file>``
@@ -525,13 +575,39 @@ file, ``bpm tree sync`` does nothing.
    * - Key
      - Value
    * - ``endpoint``
-     - Required. ``oci://<host>[:<port>]/<repository>``. The repository
-       may not contain ``..``, ``//`` or ``:``.
+     - Required. ``oci://<host>[:<port>]/<repository>``, the repository
+       of the tree, which may not contain ``..``, ``//`` or ``:``. Or
+       ``shirudo://<host>[:<port>][/<prefix>]``, a tree service
+       (:doc:`/operate/backend/tree-server`) that names the tree:
+       ``bpm tree sync`` then asks
+       ``https://<host>[:<port>][/<prefix>]/v1/tree`` on every run which
+       tree the target follows, and takes the tree ID, the repository
+       and the reference from the answer. The service's part may hold
+       no user information, query, fragment or ``..``.
    * - ``reference``
-     - Required. Tag or digest of the tree publication, without ``/``,
+     - Required with an ``oci://`` endpoint and refused with a tree
+       service. Tag or digest of the tree publication, without ``/``,
        ``?``, ``#`` or ``..``.
+   * - ``ca_file``
+     - With a tree service only, and refused with an ``oci://``
+       endpoint. An absolute path to a PEM file of the certificate
+       authority the service's certificate must chain to, beside the
+       system's. With a config image active the path names a file under
+       the image root: ``/etc/shirudo/tree-ca.pem`` is the image's
+       ``etc/shirudo/tree-ca.pem``, and a path with ``..`` or a symbolic
+       link on it is refused.
+   * - ``tree_id``
+     - Optional with an ``oci://`` endpoint and refused with a tree
+       service, which names the tree. The ID of the tree the node
+       follows, a package name of at most 127 bytes. ``bpm tree sync`` then refuses a publication
+       of any other tree, and a node whose state names another tree
+       leaves that tree for this one: it unloads what the old tree
+       loaded and joins the new one from its first operation
+       (:doc:`/reference/formats/upatch-tree`). Without the key, a node
+       that has recorded no tree takes the tree of the first publication
+       it is served, and a node that follows a tree never leaves it.
 
-Either value may be enclosed in double quotes. An opening quote without
+A value may be enclosed in double quotes. An opening quote without
 a closing one is refused with ``EINVAL``. Lines without ``=`` and other
 keys are ignored. See :doc:`/reference/formats/upatch-tree` for the
 publication.

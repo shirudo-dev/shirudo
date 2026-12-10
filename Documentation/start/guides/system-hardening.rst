@@ -43,20 +43,29 @@ Before you begin
   or ``cannot read the version_id of the bundle's shirudo``. The limit
   belongs to the shell: set it in each terminal you run the commands of
   this guide in.
+- ``cargo``, with which ``make stack-up`` builds the backend's
+  services: ``.github/scripts/install-rust.sh`` installs it
 - The local stack and the test VM, started from the root of your
-  checkout, the settings of the stack in your operator shell and the
-  target enrolled in the backend:
+  checkout, the settings of the stack in your operator shell, the
+  a session with the backend's services and the target's build
+  allowed in the backend:
 
   .. code-block:: console
 
      operator$ make stack-up && make vm VM_NAME=quickstart
      operator$ . build/test-vm/stack/env
-     operator$ make vm-enroll VM_NAME=quickstart
+     operator$ shirudo backend login --key "$ISSUER_KEY" --issuer shirudo-dev --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"
+     operator$ shirudo backend build put "$(cat build/test-vm/vms/quickstart/shirudo-build)" --note 'test-vm build'
 
   The :doc:`set up the backend <backend>` guide explains the lines above, including the local Docker
   registry at ``127.0.0.1:15444``. The :doc:`publish and install a package <publish-package>` guide
   describes pushing packages to a standalone registry. To load the stack
   settings in any new operator shell, run ``. build/test-vm/stack/env`` again.
+  The ``login`` line logs you in as an operator of the tenant ``acme``,
+  the one the target enrolled into as it booted, and ``shirudo
+  backend`` keeps the session for the commands below. The last line
+  allows the build the target runs to the tenant's nodes, without
+  which the backend reports the target as unhealthy.
 
 - ``jq`` on the operator host
 - A root shell on the target, in which ``shirudo`` runs the runtime
@@ -102,16 +111,17 @@ Install the web server
 Publish and deliver the sandbox
 -------------------------------
 
-1. Build the package as it ships and push it to a namespace of the
-   registry:
+1. Build the package as it ships, push it to a namespace of the
+   registry and put it into the catalog of the upatch service:
 
    .. code-block:: console
 
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/sandbox.json --new-index oci://127.0.0.1:15444/hardening upatches/app-sandbox
-      wrote /tmp/shirudo-bpm-build.Fr0mUH/0.upatch (insns=9408 sig=4853 data=145888 sections=3 maps=5 progs=12 decoders=0 name=app-sandbox)
-      wrote /tmp/shirudo-bpm-build.Fr0mUH/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=app-sandbox UNLOAD)
-      put-shields: pushed oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 sha256:af1e98233268d1862b6835ed4dcf2d1f3c168198440733d478404d5588841bf7
-      shirudo bpm tree append oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 --package-digest sha256:af1e98233268d1862b6835ed4dcf2d1f3c168198440733d478404d5588841bf7 oci://<registry>/<tree> --tree-id <tree-id>
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --service upatch --new-index oci://127.0.0.1:15444/acme/hardening upatches/app-sandbox
+      wrote /tmp/shirudo-bpm-build.enixbr/0.upatch (insns=9408 sig=4853 data=145888 sections=3 maps=5 progs=12 decoders=0 name=app-sandbox)
+      wrote /tmp/shirudo-bpm-build.enixbr/0.unload.upatch (insns=1320 sig=4853 data=2832 sections=2 maps=1 progs=1 decoders=0 name=app-sandbox UNLOAD)
+      put-shields: pushed oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0 sha256:5c9d7e436a2a53dd62ba809c60b6ef52735ff0181dd306acc5dd4051414414e7
+      shirudo bpm tree append oci://127.0.0.1:15444/acme/hardening/app-sandbox:1.0.0 --package-digest sha256:5c9d7e436a2a53dd62ba809c60b6ef52735ff0181dd306acc5dd4051414414e7 oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: put app-sandbox in the catalog of the session's upatch service
 
    The package has two parts. :src:`upatches/app-sandbox/Beefile` names
    the files of each sandbox by path, ``/usr/sbin/apache2`` among those
@@ -120,35 +130,53 @@ Publish and deliver the sandbox
    own, connect and send only to loopback and private networks, and
    create, rename and open for writing no file whose name ends in
    ``.php``. The build compiles the rules into the signed upatch, so
-   nobody on the target can change them. :src:`tools/put-shields` prints
-   the command that appends the package to a tree. Your digest differs.
+   nobody on the target can change them.
 
-2. Keep the digest and tell the backend that the package is available:
+   The namespace is under ``acme``, the path of the registry the upatch
+   service gives the tenant. With ``--service upatch``,
+   :src:`tools/put-shields` runs ``shirudo backend upatch put`` under
+   your session after the push: the upatch service stores this version
+   of the upatch for your tenant, with where its package is and the two
+   advisories its ``Beefile`` names as the ones it mitigates
+   (:doc:`/operate/backend/upatch-server`), and xtop lists it in its
+   shields view. The script also prints the command that appends the
+   package to a tree by hand; this guide has the upatch service append
+   instead. Your digest differs.
 
-   .. code-block:: console
-
-      operator$ SANDBOX_DIGEST=$(jq -r '.shields[0].manifest_digest' build/tutorial/sandbox.json)
-      operator$ tools/backend/jobs/shields-put build/tutorial/sandbox.json
-      shields-put: oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 app-sandbox (CVE-2026-109618, CVE-2026-109619)
-      shields-put: loaded shields: 1
-
-   The catalog ``put-shields`` wrote holds the ``sha256:`` value its
-   command printed after ``--package-digest``. The backend lists the
-   package with the two advisories its ``Beefile`` names as the ones it
-   mitigates.
-
-3. Append the package to the tree:
+2. Create the tree, put the target on it and add the upatch:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 --package-digest "$SANDBOX_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:cbf0590ad56459e675282d8ed34ea37dd8debd631cac338d6068912cf011505e
+      operator$ shirudo backend publication put local-tree
+      {"schema":"shirudo.upatch.publication/1","tree_id":"local-tree","endpoint":"oci://127.0.0.1:15444/acme/trees/local-tree","reference":"stable","accepts":[],"generation":1,"head_seq":0,"manifest_digest":"sha256:24c1f0234cb8408e5ffecb57d8c75995db415336d8cd7930a6c435fb5e47428d","upatches":[]}
+      operator$ shirudo backend group put lab --tree local-tree
+      {"schema":"shirudo.tree.group/1","group":"lab","tree_id":"local-tree"}
+      operator$ AK=$(jq -r '.nodes[0].ak_name' build/test-vm/vms/quickstart/enroll.json)
+      operator$ shirudo backend node put "$AK" --group lab
+      {"schema":"shirudo.tree.node/1","ak_name":"000b28d01400ca1d1b588a8835dd930a6b9225b2c428f292432f9e00ef3222161450","group":"lab"}
+      operator$ shirudo backend publication add local-tree app-sandbox
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"app-sandbox","version":"1.0.0","op":"add","seq":1,"generation":2,"manifest_digest":"sha256:52dd9dfafb4dd95fc6b6f87eced79eb5e64c21c5fed7c774fe6f0d1aa4bc980f"}
 
-   The tree is a signed list of operations, and this one says ``add``
-   with the upatch's payload digest. The package has no selector, so
-   every target that follows the tree loads it.
+   The first call has the service run ``shirudo bpm tree create`` with
+   the key in ``KEYS``, which the stack gave it for the tenant: it
+   publishes the first generation of the tree, without operations,
+   tells the tree service where it is, and changes nothing where the
+   tree is there already, after another guide. The last has it run
+   ``shirudo bpm tree append`` for the version the catalog holds. The tree is a signed list of operations, and this one says
+   ``add`` with the upatch's payload digest. The package has no
+   selector, so every target that follows the tree loads it.
 
-4. Wait for the target's next sync, at most 10 seconds on the test VM,
+   The test VM's signed config names no tree. It names the stack's tree
+   service, and carries a tenant token that ``make vm`` got from
+   ``shirudo backend tenant token``, so the target asks the service
+   which tree to follow at every sync and is told none until an
+   operator of its tenant binds it. ``group put`` puts the group
+   ``lab`` on the tree, and ``node put`` puts the target, by the name
+   of its attestation key, into that group
+   (:doc:`/operate/backend/tree-server`). ``make vm`` wrote the key's
+   name to ``enroll.json``.
+
+3. Wait for the target's next sync, at most 10 seconds on the test VM,
    and list its upatches:
 
    .. code-block:: console
@@ -158,7 +186,7 @@ Publish and deliver the sandbox
         NAME                      LOADED  TYPE    KIND  PAYLOAD
         app-sandbox               yes     load    bpf   c6d5d7e6214b1f23..
 
-5. Read the label the load put on the server's binary:
+4. Read the label the load put on the server's binary:
 
    .. code-block:: console
 
@@ -223,18 +251,20 @@ Run the server in its sandbox
 
    .. code-block:: console
 
-      operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 1 (operations: 1, fixes: 2)
+      operator$ tools/backend/jobs/tree-ingest --tenant acme --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
+      tree-ingest: loaded local-tree of tenant acme generation 2 (operations: 1, fixes: 2)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 7 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +16, build 59400f7e
-      4 chain: pass, root 2beddd58
-      5 head: pass, seq 1 of 1, generation 1
+      2 fresh: pass, last record 4 s ago
+      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +16, build 99f19dcb
+      4 chain: pass, root 5abfc1ce
+      5 head: pass, seq 1 of 1, generation 2
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
+   ``--tenant acme`` loads the tree for the tenant the target enrolled
+   into: the backend holds a node only against a tree of its own tenant.
    Checks 4 to 6 say that the target is at the head of the tree and runs
    the one upatch it leaves loaded. Check 3 fails here because the
    target's tamper counters rose after its first record;
@@ -243,12 +273,12 @@ Run the server in its sandbox
 Release the server
 ------------------
 
-1. Append a delete for the package:
+1. Remove the upatch from the tree:
 
    .. code-block:: console
 
-      operator$ shirudo bpm tree append oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 --package-digest "$SANDBOX_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:c852a788e10affb3405a5def41e481eada639eb2785fb86846a01e5bfc384d7a
+      operator$ shirudo backend publication remove local-tree app-sandbox
+      {"schema":"shirudo.upatch.change/1","tree_id":"local-tree","upatch":"app-sandbox","version":"1.0.0","op":"delete","seq":2,"generation":3,"manifest_digest":"sha256:ac8c7348569ef4bf70834e1a45bf44d1d9a67964c5a2210c8c9cd6e110ca5624"}
 
 2. After the next sync, request the attacker's script again:
 
@@ -289,7 +319,7 @@ go on to another one.
       operator$ make vm-stop VM_NAME=quickstart
       operator$ make vm-clean VM_NAME=quickstart
       operator$ make stack-down
-      operator$ rm build/tutorial/sandbox.json build/tutorial/apache-php.tar
+      operator$ rm build/tutorial/apache-php.tar
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
    the registry with the tree in it, the backend's tables and the CA

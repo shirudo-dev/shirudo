@@ -1,0 +1,837 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+openapi: 3.1.0
+info:
+  title: shirudo SBOM service
+  version: "1"
+  license:
+    name: BSD-2-Clause
+    identifier: BSD-2-Clause
+  description: |
+    The HTTP API of `sbom-server`, the SBOM service of the example
+    backend (`tools/backend/servers`). Operators, and image
+    pipelines that hold an operator's token, store the CycloneDX SBOM of
+    an image for their tenant, read what the backend knows of the image
+    and the findings of its newest scan, list the tenant's images and
+    remove one. The service has one listener, for operators. No target
+    calls it.
+
+    Transport: HTTPS under TLS 1.3 with a hybrid ML-KEM key exchange
+    (X25519MLKEM768 or SecP256r1MLKEM768), HTTP/1.1. The service does not
+    read the `Content-Type` of a request.
+
+    Authentication: every `/v1/` call carries
+    `Authorization: Bearer <token>`, a JWT (see the `bearerAuth` scheme).
+    The tenant of a call is the token's `tenant` claim. No path and no body
+    names a tenant. A call reads and changes the images of that tenant
+    only, and an image of another tenant is answered as status 404, as an
+    image nobody has.
+
+    An image is named by its id and its version, in the path, and by the
+    root hash of its verity tree, in the query key `root`. A call without
+    `root` names the image built without verity. The same id and version
+    with two roots are two images.
+
+    Replies: a status 200 reply to a `/v1/` call is a JSON document
+    (`application/json`) whose `schema` member names its type. Every other
+    reply, and the reply of `/healthz`, is one line of text
+    (`text/plain; charset=utf-8`), never JSON.
+
+    The service checks a call in this order: path and method (404, 405),
+    the limit of the source address (429), the size of the body (413, 408,
+    400), the token (401), the query string and the image's id and version
+    (400), then the store and the tables (400, 404, 409, 429, 503).
+
+    Statuses that do not belong to one operation:
+
+    - 404 `not found`: the listener has no such path.
+    - 405 `method not allowed`: the path exists and does not take the
+      method. `/healthz`, `/v1/session`, `/v1/sboms` and the findings of an
+      image take `GET`, an image takes `PUT`, `GET` and `DELETE`.
+
+    A query string is `<key>=<value>` pairs joined by `&`, in any order,
+    each key at most once. A key the call does not take is status 400. A
+    path and a query string are read as they are sent, without
+    percent-decoding, except the two names in the `after` of a list of
+    findings.
+
+    One change to an image runs at a time, and `limits.jobs` changes in
+    the whole service. A `PUT` or a `DELETE` beyond that is status 429
+    with `a change is running`. It is not queued.
+servers:
+  - url: https://127.0.0.1:8447
+    description: The listener of `--listen`, for operators (example address).
+tags:
+  - name: session
+    description: Who a token speaks for.
+  - name: images
+    description: The tenant's images, each with its SBOM in the store.
+  - name: findings
+    description: What the newest scan of an image found.
+  - name: health
+    description: Whether the service runs.
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Say that the service runs
+      description: >-
+        Answered without a token and without counting against the limit of
+        the source address. Any other method is status 405.
+      security: []
+      responses:
+        "200":
+          description: The service runs.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: "ok\n"
+              example: "ok\n"
+  /v1/session:
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: Say who the token speaks for
+      description: >-
+        Answers with what the token of the call says, once the service has
+        checked it as it checks the token of every call. The service reads
+        the token and no record. The call takes no query string: one is
+        status 400.
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+              example:
+                schema: shirudo.session/1
+                tenant: acme
+                operator: image-pipeline
+                audience: shirudo-sbom
+                expires: 1796688000
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /v1/sboms:
+    get:
+      tags: [images]
+      operationId: listImages
+      summary: List the tenant's images
+      description: >-
+        The images are in the byte order of `image_id`, then of
+        `image_version`, then of `image_root`, so `1.10` comes before `1.9`
+        and the image without a root before those with one. The query
+        string is `after=<place>`, `limit=<n>`, or both. The call takes no
+        body.
+      parameters:
+        - name: after
+          in: query
+          allowReserved: true
+          description: >-
+            `<image_id>/<image_version>/<root>`, with `-` for no root: the
+            place the list goes on after, which need not be an image. Pass
+            the `next` of a reply. The `/` is sent as it is.
+          schema:
+            $ref: "#/components/schemas/ImagePlace"
+          example: fleet-os/2026.11.1/-
+        - name: limit
+          in: query
+          description: >-
+            The most images the answer holds: 1 to 9999 in decimal digits
+            without a leading zero. The answer never holds more than
+            `limits.list_images` of the policy (1 to 256, default 256). A
+            larger `limit` is not refused.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9999
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageList"
+              example:
+                schema: shirudo.sbom.images/1
+                images:
+                  - image_id: edge-os
+                    image_version: "7"
+                    image_root: ""
+                    sbom_format: cyclonedx-json
+                    sbom_sha256: 0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
+                    built_at: 1793606400
+                    state: ok
+                    scanned_at: 1793610000
+                    db_version: "2026-11-02T00:00:00Z"
+                  - image_id: fleet-os
+                    image_version: 2026.11.1
+                    image_root: a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c
+                    sbom_format: cyclonedx-json
+                    sbom_sha256: fd2407ebf451915ddb23cd4cabd3cee23db62e7f1d7a81c8c3cfb3b1c48596e4
+                    built_at: 1793606400
+                    state: pending
+                    scanned_at: 0
+                    db_version: ""
+                next: fleet-os/2026.11.1/a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/sboms/{image_id}/{image_version}:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+      - $ref: "#/components/parameters/ImageVersion"
+      - $ref: "#/components/parameters/Root"
+    put:
+      tags: [images]
+      operationId: putSbom
+      summary: Store the SBOM of an image
+      description: >-
+        Stores the body as the image's SBOM, by running the backend's job
+        `sbom-put`, and answers with the image. The store is written once:
+        the same SBOM again changes nothing and is status 200 with the
+        image as it is, whatever `built_at` the call names, and another
+        SBOM is status 409. An image that has no row in
+        `shirudo.sbom_images` gets one with the state `pending`, which the
+        next scan replaces. The service does not scan. The query string is
+        `root=<root>`, `built_at=<time>`, or both.
+      parameters:
+        - name: built_at
+          in: query
+          description: >-
+            When the image was built, `YYYY-MM-DDThh:mm:ssZ` in UTC, from
+            1970 to 2106. The `:` is sent as it is. Default: the time of
+            the call.
+          allowReserved: true
+          schema:
+            type: string
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+          example: "2026-11-02T08:00:00Z"
+      requestBody:
+        required: true
+        description: >-
+          The SBOM, a CycloneDX JSON document, as the tool that made it
+          wrote it: JSON with `"bomFormat": "CycloneDX"` and components
+          that have names. At most `limits.sbom_bytes` of the policy (1 to
+          67108864, default 16777216). The service stores the bytes it is
+          sent.
+        content:
+          application/vnd.cyclonedx+json:
+            schema:
+              type: object
+              required: [bomFormat]
+              properties:
+                bomFormat:
+                  const: CycloneDX
+            example:
+              bomFormat: CycloneDX
+              specVersion: "1.6"
+              components:
+                - type: library
+                  name: openssl
+                  version: 3.5.1-1
+      responses:
+        "200":
+          description: The image, stored now or before.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Image"
+              example: &image_example
+                schema: shirudo.sbom.image/1
+                image_id: fleet-os
+                image_version: 2026.11.1
+                image_root: a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c
+                sbom_format: cyclonedx-json
+                sbom_sha256: fd2407ebf451915ddb23cd4cabd3cee23db62e7f1d7a81c8c3cfb3b1c48596e4
+                built_at: 1793606400
+                state: pending
+                scanned_at: 0
+                db_version: ""
+        "400":
+          description: >-
+            The image's id or version is not in its form, the query string
+            is not one the call takes, the call has no body, the
+            `Content-Length` is not a number, or the SBOM is not a
+            CycloneDX JSON document the scan could read. The body is the
+            line `malformed request`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "malformed request\n"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            `shirudo.tenant_tokens` does not name the token's tenant. The
+            body is the line `not found`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "not found\n"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "409":
+          description: >-
+            The store holds the image with another SBOM. The body is the
+            line `another sbom`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "another sbom\n"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrChanging"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [images]
+      operationId: getImage
+      summary: Read what the backend knows of an image
+      description: >-
+        The image's row of `shirudo.sbom_images`. The query string is
+        `root=<root>` and nothing else. The call takes no body.
+      responses:
+        "200":
+          description: The image.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Image"
+              example: *image_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [images]
+      operationId: deleteImage
+      summary: Remove an image
+      description: >-
+        Removes the image from the store, by running the backend's job
+        `sbom-delete`, and then its row from `shirudo.sbom_images`. The
+        findings of its scans stay in `shirudo.sbom_vulns` until that
+        table's retention removes them. The image can be stored again
+        afterwards, with another SBOM too. The query string is
+        `root=<root>` and nothing else. The call takes no body.
+      responses:
+        "200":
+          description: The image as it was.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Image"
+              example: *image_example
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyOrChanging"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/sboms/{image_id}/{image_version}/findings:
+    parameters:
+      - $ref: "#/components/parameters/ImageId"
+      - $ref: "#/components/parameters/ImageVersion"
+      - $ref: "#/components/parameters/Root"
+    get:
+      tags: [findings]
+      operationId: listFindings
+      summary: Read the findings of an image's newest scan
+      description: >-
+        The rows of `shirudo.sbom_vulns` for the tenant, the image's SBOM
+        and the image's newest scan, in the byte order of `vuln_id` and
+        then of `package`. An image whose `state` is not `ok` has a state
+        and no findings. The query string is `root=<root>`,
+        `after=<place>`, `limit=<n>`, or any of them joined by `&`. The
+        call takes no body.
+      parameters:
+        - name: after
+          in: query
+          allowReserved: true
+          description: >-
+            `<vuln_id>/<package>`, the pair the list goes on after, which
+            need not be a finding. Each of the two is percent-encoded,
+            every byte but letters, digits, `-`, `_`, `.` and `~`, and is
+            1 to 1024 bytes of text once decoded. The `/` between them is
+            sent as it is. Pass the `next` of a reply.
+          schema:
+            type: string
+            pattern: "^[^/&]+/[^&]+$"
+          example: CVE-2026-0002/github.com%2Fexample%2Fmodule
+        - name: limit
+          in: query
+          description: >-
+            How many findings the answer holds before those that share
+            the last one's `vuln_id` and `package`: 1 to 9999 in decimal
+            digits without a leading zero. The service counts no more than
+            `limits.list_findings` of the policy (1 to 1024, default
+            1024). A larger `limit` is not refused.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9999
+      responses:
+        "200":
+          description: The findings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Findings"
+              example:
+                schema: shirudo.sbom.findings/1
+                image_id: fleet-os
+                image_version: 2026.11.1
+                image_root: a3c3f1b0e4c2d7f09e3b6b2a8b1d5e7c4f6a9d0b2c8e1f3a5b7d9c0e2f4a6b8c
+                state: ok
+                scanned_at: 1793610000
+                findings:
+                  - vuln_id: CVE-2026-0001
+                    package: openssl
+                    installed: 3.5.1-1
+                    fixed: 3.5.2-1
+                    severity: HIGH
+                  - vuln_id: CVE-2026-0002
+                    package: zlib1g
+                    installed: 1:1.3.dfsg-3
+                    fixed: ""
+                    severity: MEDIUM
+                next: CVE-2026-0002/zlib1g
+        "400":
+          $ref: "#/components/responses/Malformed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTooSlow"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        A JWT in the compact serialization of JWS, at most 4096 bytes,
+        that an issuer outside the service signed, in the form the tree
+        service takes. The call gives it once, as
+        `Authorization: Bearer <token>`.
+
+        Header: `alg` is `EdDSA` (Ed25519) or `ES256` (ECDSA with P-256
+        and SHA-256) and is the algorithm of the key `kid` names in the
+        service's keys, of its key file or the URL its policy names. `kid`
+        is required. `typ` is optional. A
+        `crit` member is refused.
+
+        Claims: `iss` is the `tokens.issuer` of the SBOM service's
+        policy. `aud` is a string or an array of strings that holds its
+        `tokens.audience`. `iat` and `exp` are integers of seconds since
+        the epoch, with `exp` at most `tokens.max_lifetime_s` after `iat`.
+        `nbf` is optional. `sub` is the operator's name, 1 to 128 bytes
+        without a control character. A policy may name another claim for it
+        in `tokens.operator_claim`. `tenant` is the tenant's name, 1 to
+        63 bytes, and decides whose images the call reads and changes.
+        The service compares its clock with `iat`, `exp` and `nbf` with
+        `tokens.leeway_s` seconds to spare.
+
+        A call without a token, or with one the service does not take,
+        is status 401 with `WWW-Authenticate: Bearer`. The reply does
+        not say what was wrong.
+
+        Where the policy's `tokens.tenant_from` is `members`, a token has
+        no `tenant`, and the tenant of a call is one `shirudo.tenant_members`
+        gives the token's `sub`: the one the header `Shirudo-Tenant` names,
+        or the account's only one. Such a call under a good token is
+        status 403 with the line `no tenant: log in first`, `several
+        tenants: name one` or `not a member of the tenant`.
+  parameters:
+    ImageId:
+      name: image_id
+      in: path
+      required: true
+      description: >-
+        The image's id, what a node reports as `image.id`. One that is not
+        in its form is status 400.
+      schema:
+        $ref: "#/components/schemas/Segment"
+      example: fleet-os
+    ImageVersion:
+      name: image_version
+      in: path
+      required: true
+      description: >-
+        The image's version, what a node reports as `image.version`. One
+        that is not in its form is status 400.
+      schema:
+        $ref: "#/components/schemas/Segment"
+      example: 2026.11.1
+    Root:
+      name: root
+      in: query
+      description: >-
+        The root hash of the image's verity tree. Default: the image has
+        none.
+      schema:
+        $ref: "#/components/schemas/Root"
+  responses:
+    Malformed:
+      description: >-
+        The image's id or version is not in its form, the query string is
+        not one the call takes, or the `Content-Length` is not a number.
+        The body is the line `malformed request`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "malformed request\n"
+    Unauthorized:
+      description: >-
+        The call has no token, or one the service does not accept. The
+        body is the line `unauthorized`.
+      headers:
+        WWW-Authenticate:
+          description: The scheme the service asks for.
+          schema:
+            type: string
+            const: Bearer
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "unauthorized\n"
+    NotFound:
+      description: >-
+        The tenant has no such image. An image of another tenant is
+        answered the same way. The body is the line `not found`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "not found\n"
+    MethodNotAllowed:
+      description: >-
+        The path does not take the method. No operation of this document
+        answers it: it is the reply to a method a path does not list. The
+        body is the line `method not allowed`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "method not allowed\n"
+    BodyTooSlow:
+      description: >-
+        The body did not arrive within 30 seconds. The body of the reply
+        is the line `body too slow`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too slow\n"
+    BodyTooLarge:
+      description: >-
+        The SBOM is larger than `limits.sbom_bytes` of the policy. A `GET`
+        or a `DELETE` takes no body, so any body is too large. The body of
+        the reply is the line `body too large`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "body too large\n"
+    TooManyRequests:
+      description: >-
+        The source address is over its limit (`limits.per_ip_burst`,
+        `limits.per_ip_per_minute`). The body is the line
+        `too many requests`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "too many requests\n"
+    TooManyOrChanging:
+      description: |
+        The body is one of these lines:
+
+        - `too many requests`: the source address is over its limit
+          (`limits.per_ip_burst`, `limits.per_ip_per_minute`), or the
+          service is reading as many SBOMs as it reads at once, 32.
+        - `a change is running`: another call is changing the same
+          image, or the service runs as many jobs as `limits.jobs`
+          allows. The call was not queued.
+      content:
+        text/plain:
+          schema:
+            type: string
+            enum:
+              - "too many requests\n"
+              - "a change is running\n"
+          example: "a change is running\n"
+    Unavailable:
+      description: >-
+        The service could not ask ClickHouse, ClickHouse holds a row the
+        jobs did not write, or the job that writes the store failed or ran
+        out of time. The body is the line `try again later`.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "try again later\n"
+  schemas:
+    Session:
+      type: object
+      required: [schema, tenant, operator, audience, expires]
+      properties:
+        schema:
+          const: shirudo.session/1
+        tenant:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9._-]{0,62}$"
+          description: The token's `tenant`, whose images its calls read and change.
+        operator:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The operator's name from the token, `sub` unless the policy names another claim, which the service logs with every change.
+        audience:
+          type: string
+          description: The policy's `tokens.audience`, which says which service answered.
+        expires:
+          type: integer
+          minimum: 0
+          description: >-
+            The token's `exp`, seconds since the epoch. The service takes
+            the token for `tokens.leeway_s` longer.
+    Segment:
+      type: string
+      description: >-
+        An image id or an image version: 1 to 255 characters of letters,
+        digits, `.`, `_`, `~`, `+` and `-` that do not start with `.`.
+      pattern: "^[A-Za-z0-9_~+-][A-Za-z0-9._~+-]{0,254}$"
+    Root:
+      type: string
+      description: The root hash of a verity tree, 64 lowercase hex digits.
+      pattern: "^[0-9a-f]{64}$"
+    ImagePlace:
+      type: string
+      description: "`<image_id>/<image_version>/<root>`, with `-` for no root."
+      pattern: "^[A-Za-z0-9_~+-][A-Za-z0-9._~+-]{0,254}/[A-Za-z0-9_~+-][A-Za-z0-9._~+-]{0,254}/(-|[0-9a-f]{64})$"
+    State:
+      type: string
+      description: >-
+        `pending` for an image the service stored and no scan has read.
+        After a scan: `ok`, or why the scan could not read the image.
+      enum: [ok, missing, hash_mismatch, parse_error, unsupported_format, pending]
+    Image:
+      type: object
+      description: >-
+        The image's row of `shirudo.sbom_images`. A reply has every
+        member, in this order.
+      required:
+        - schema
+        - image_id
+        - image_version
+        - image_root
+        - sbom_format
+        - sbom_sha256
+        - built_at
+        - state
+        - scanned_at
+        - db_version
+      properties:
+        schema:
+          const: shirudo.sbom.image/1
+        image_id:
+          $ref: "#/components/schemas/Segment"
+        image_version:
+          $ref: "#/components/schemas/Segment"
+        image_root:
+          type: string
+          description: The image's root, empty for an image that has none.
+          pattern: "^([0-9a-f]{64})?$"
+        sbom_format:
+          type: string
+          description: The format of the SBOM, `cyclonedx-json`.
+        sbom_sha256:
+          type: string
+          description: >-
+            The SHA-256 of the SBOM. Empty when `state` is neither `ok` nor
+            `pending`.
+          pattern: "^([0-9a-f]{64})?$"
+        built_at:
+          type: integer
+          minimum: 0
+          description: When the image was built, in seconds since the epoch.
+        state:
+          $ref: "#/components/schemas/State"
+        scanned_at:
+          type: integer
+          minimum: 0
+          description: >-
+            When the newest scan read the image, in seconds since the
+            epoch. 0 while `state` is `pending`.
+        db_version:
+          type: string
+          description: >-
+            The vulnerability database of that scan. Empty while `state` is
+            `pending`.
+    ImageEntry:
+      type: object
+      description: An image without `schema`, as a list holds it.
+      required:
+        - image_id
+        - image_version
+        - image_root
+        - sbom_format
+        - sbom_sha256
+        - built_at
+        - state
+        - scanned_at
+        - db_version
+      properties:
+        image_id:
+          $ref: "#/components/schemas/Segment"
+        image_version:
+          $ref: "#/components/schemas/Segment"
+        image_root:
+          type: string
+          pattern: "^([0-9a-f]{64})?$"
+        sbom_format:
+          type: string
+        sbom_sha256:
+          type: string
+          pattern: "^([0-9a-f]{64})?$"
+        built_at:
+          type: integer
+          minimum: 0
+        state:
+          $ref: "#/components/schemas/State"
+        scanned_at:
+          type: integer
+          minimum: 0
+        db_version:
+          type: string
+    ImageList:
+      type: object
+      required: [schema, images]
+      properties:
+        schema:
+          const: shirudo.sbom.images/1
+        images:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/ImageEntry"
+        next:
+          $ref: "#/components/schemas/ImagePlace"
+          description: >-
+            Only when the tenant has more images than the reply holds: the
+            place of the last one, to pass as `after`.
+    Finding:
+      type: object
+      description: One row of `shirudo.sbom_vulns`.
+      required: [vuln_id, package, installed, fixed, severity]
+      properties:
+        vuln_id:
+          type: string
+          description: The advisory.
+        package:
+          type: string
+          description: The package the advisory is in.
+        installed:
+          type: string
+          description: The version of the package the image has.
+        fixed:
+          type: string
+          description: The version that fixes it, empty while there is none.
+        severity:
+          type: string
+          description: The severity the scan's database gives, as `HIGH`.
+    Findings:
+      type: object
+      description: A reply has every member but `next`, in this order.
+      required:
+        - schema
+        - image_id
+        - image_version
+        - image_root
+        - state
+        - scanned_at
+        - findings
+      properties:
+        schema:
+          const: shirudo.sbom.findings/1
+        image_id:
+          $ref: "#/components/schemas/Segment"
+        image_version:
+          $ref: "#/components/schemas/Segment"
+        image_root:
+          type: string
+          pattern: "^([0-9a-f]{64})?$"
+        state:
+          $ref: "#/components/schemas/State"
+        scanned_at:
+          type: integer
+          minimum: 0
+          description: The time of the scan the findings are of, 0 for none.
+        findings:
+          type: array
+          description: >-
+            Empty for an image whose `state` is not `ok`. Two findings may
+            share a `vuln_id` and a `package`, for a package the image has
+            at two versions. A reply never parts them, so it may hold more
+            than the limit by those.
+          items:
+            $ref: "#/components/schemas/Finding"
+        next:
+          type: string
+          description: >-
+            Only when the scan has more findings than the reply holds: the
+            `<vuln_id>/<package>` of the last one, each percent-encoded,
+            to pass as `after`.

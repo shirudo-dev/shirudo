@@ -38,7 +38,7 @@ Signatures
        certificate in the signed config image
    * - Tree publication
      - The publication document
-     - ``shirudo bpm tree append``
+     - ``shirudo bpm tree create`` and ``shirudo bpm tree append``
      - ``shirudo bpm tree sync``, against the active config's trusted
        set, each member also in ``.bpf``
    * - Config root
@@ -144,8 +144,8 @@ Digests
      - SHA-256
      - A domain tag (``shirudo-init``, ``shirudo-upatch``,
        ``shirudo-unload``, ``shirudo-java``, ``shirudo-java-unload``,
-       ``shirudo-key-revoke``, ``shirudo-tree``) followed by the event's
-       fields
+       ``shirudo-key-revoke``, ``shirudo-tree``, ``shirudo-tree-leave``)
+       followed by the event's fields
    * - Register value
      - SHA-256
      - The TPM's NV extend: the old value followed by the event

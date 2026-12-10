@@ -9,7 +9,10 @@ Operator and target
 ===================
 
 Every shirudo deployment has two roles. The operator decides which BPF
-code a target may run, and the target enforces that decision. One binary serves both, and
+code a target may run, and the target enforces that decision. A site
+that runs the example backend has a third, the backend role, which
+tells that backend's services what to publish and which tree each
+target follows. One binary serves them all, and
 what is on a machine decides its role: a machine with the private signing
 key acts as an operator, and a machine whose kernel enrolled shirudo's
 certificates and attached its enforcement acts as a target. ``shirudo
@@ -53,9 +56,9 @@ shirudo-build helper
 The code that signs artifacts is not in the core ``shirudo`` binary.
 Every operator command except ``genkey`` and the offline ``attest``
 commands executes a separate helper, ``shirudo-build``: ``build``, ``bpm
-build``, ``bpm push``, ``bpm tree append``, ``bpm tree show``, ``bpm
-config update``, ``image
-build``, ``image verify`` and ``keys vouch``. The helper links the
+build``, ``bpm push``, ``bpm tree create``, ``bpm tree append``, ``bpm
+tree show``, ``bpm config update``, ``image build``, ``image verify``
+and ``keys vouch``. The helper links the
 signer, runs clang to compile BPF and runs ``veritysetup`` to build and
 check images. The core binary finds it through ``SHIRUDO_BUILD``, then
 the installed path under ``libexec``, then ``PATH``.
@@ -71,6 +74,13 @@ The operator writes only the key pair and the files the caller names:
 artifacts, packages, images, challenges and reports. It keeps no cache, no
 inventory of targets and no record of what it published.
 
+A service that publishes for you keeps that record itself. The example
+backend's upatch service (:doc:`/operate/backend/upatch-server`) runs
+``bpm tree create`` and ``bpm tree append`` with a key it holds, on an
+operator's call, and remembers in its own tables which publication it
+made last. It is an operator in every sense of this page: its host
+holds a signing key, and it never runs on a target.
+
 Everything a check needs comes from the caller. To verify a target, the
 operator names the certificates, the artifacts that should be installed
 and, when events happened after boot, the expected register value, which
@@ -79,6 +89,37 @@ holds what was published, and each target's TPM holds what was installed.
 An operator host can therefore be rebuilt from the key and the artifacts,
 and every expectation a verification applies is on its command line rather
 than in a local file.
+
+Backend role
+------------
+
+The example backend (:doc:`/operate/backend/index`) has three services
+an operator gives orders to: the tree service, which tells each target
+which tree to follow, the upatch service, which publishes trees with a
+signing key of its own, and the SBOM service, which keeps the SBOM of
+each image for the backend's scan. ``shirudo backend`` is their client
+(:doc:`/reference/cli/backend`), and whoever runs it is in the backend
+role.
+
+That role holds a token and nothing shirudo signs with. A token names
+one tenant and one operator, lasts a day at most, and is signed by an
+issuer the services' policies name: an identity provider, or, where one
+person runs the backend, a key that ``shirudo backend issuer init``
+makes on that person's host. ``shirudo backend login`` gets tokens
+from the provider, where the user approves in a browser, or signs them
+with that key, and keeps them in a session file of the user, the one
+file a command on this side keeps without being told where.
+
+The backend role decides less than the operator. It cannot make a
+target load anything: a tree is verified against the signer set of the
+target's signed config whoever named it, and a target leaves a tree
+only for one whose signed publication accepts it. What it decides is
+which of the signed trees a target follows and what the upatch service
+publishes under its own key (R28 in :doc:`/security/threat-model`).
+
+``shirudo backend`` runs in the ``shirudo-backend`` helper, which the
+operator package installs beside ``shirudo-build`` and a target does
+not have. The host needs neither the signing key nor a TPM.
 
 Target
 ------

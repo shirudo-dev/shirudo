@@ -33,9 +33,11 @@ cc --version | head -n 1
 export BPF_VMLINUX_BTF="$btf"
 make -j"$(nproc)"
 make shirudo-build
+make shirudo-backend
 make quote-check
 make -C testing unit
 sh .github/scripts/check-operator-linkage.sh shirudo \
-	tools/shirudo-build/shirudo-build
+	tools/shirudo-build/shirudo-build \
+	tools/shirudo-backend/shirudo-backend
 sh .github/scripts/check-static-target.sh \
 	tools/quote-check/shirudo-quote-check

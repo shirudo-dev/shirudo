@@ -6,6 +6,7 @@
  * the operator.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -45,8 +46,6 @@
 #define QUOTE_ATTEMPTS		3
 #define RECORDS_MAX		4096
 #define EK_CERT_B64_MAX		BASE64_SIZE(EK_CERT_MAX)
-/* The "type" of the endorsement key in evidence and in a challenge. */
-#define EK_TYPE			"ecc-p384"
 /* restricted | sign | fixedTPM | fixedParent | sensitiveDataOrigin */
 #define AK_ATTRS_REQUIRED	0x00050032u
 
@@ -445,7 +444,7 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	emit_hex(&e, "name", ak_copy.name, ak_copy.name_len);
 	json_obj_close(&e);
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", ek_rsa ? "rsa" : EK_TYPE);
+	json_kv_string(&e, "type", ek_rsa ? "rsa" : ATTEST_EK_TYPE);
 	emit_hex(&e, "public", ek_copy.public, ek_copy.public_len);
 	emit_hex(&e, "name", ek_copy.name, ek_copy.name_len);
 	json_obj_close(&e);
@@ -605,6 +604,9 @@ struct parse {
 	char		tree_op[16];
 	char		tree_digest_hex[sizeof("sha256:") + 64];
 	__s64		tree_seq;
+	char		left_tree[CHAIN_TREE_ID_MAX + 1];
+	char		left_root_hex[65];
+	__s64		left_seq;
 	char		key_fingerprint[65];
 	char		key_sha_hex[65];
 	struct record	*recs;
@@ -634,6 +636,17 @@ static bool record_word(const char *s)
 {
 	for (; *s; s++)
 		if ((*s < 'a' || *s > 'z') && *s != '_')
+			return false;
+	return true;
+}
+
+/* A tree ID as the report may print it: the bytes of a package name. */
+static bool tree_id_word(const char *s)
+{
+	if (!*s)
+		return false;
+	for (; *s; s++)
+		if (!isalnum((__u8)*s) && *s != '.' && *s != '_' && *s != '-')
 			return false;
 	return true;
 }
@@ -728,6 +741,19 @@ static int on_record(void *ctx)
 				       p->tree_digest_hex + 7) < 0)
 				return -E2BIG;
 		}
+	} else if (!strcmp(p->type, "tree_leave")) {
+		__u8 root[32], event[32];
+
+		if (tree_id_word(p->left_tree) && p->left_seq >= 0 &&
+		    !hex_decode(p->left_root_hex, root, 32) &&
+		    !chain_tree_leave_event(p->left_tree, p->left_seq, root,
+					    event)) {
+			r->derived = !memneq_explicit(event, r->digest, 32);
+			if (strsprintf(r->label, sizeof(r->label),
+				       "tree %s at seq %lld", p->left_tree,
+				       (__s64)p->left_seq) < 0)
+				return -E2BIG;
+		}
 	} else if (!strcmp(p->type, "key_revoke")) {
 		__u8 sha[32], event[32];
 
@@ -754,12 +780,15 @@ static int on_record(void *ctx)
 	p->tree_id[0] = '\0';
 	p->tree_op[0] = '\0';
 	p->tree_digest_hex[0] = '\0';
+	p->left_tree[0] = '\0';
+	p->left_root_hex[0] = '\0';
 	p->key_fingerprint[0] = '\0';
 	p->key_sha_hex[0] = '\0';
 	p->anchor[0] = '\0';
 	p->writer_public_hex[0] = '\0';
 	p->bound_in[0] = '\0';
 	p->tree_seq = 0;
+	p->left_seq = 0;
 	p->rec_pcr = -1;
 	p->rec_phase_pcr = -1;
 	p->rec_reset = -1;
@@ -982,6 +1011,13 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  p->tree_digest_hex, sizeof(p->tree_digest_hex), 0,
 		  NULL, 0 },
 	};
+	struct json_field leave_sub[] = {
+		{ "tree_id", JSON_T_STRING, p->left_tree,
+		  sizeof(p->left_tree), 0, NULL, 0 },
+		{ "last_seq", JSON_T_INT, &p->left_seq, 0, 0, NULL, 0 },
+		{ "projection_root", JSON_T_STRING, p->left_root_hex,
+		  sizeof(p->left_root_hex), 0, NULL, 0 },
+	};
 	struct json_field rec_sub[] = {
 		{ "type", JSON_T_STRING, p->type,
 		  sizeof(p->type), 0, NULL, 0 },
@@ -1017,6 +1053,8 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  upatch_sub, ARRAY_SIZE(upatch_sub) },
 		{ "tree", JSON_T_OBJECT, NULL, 0, 0, tree_sub,
 		  ARRAY_SIZE(tree_sub) },
+		{ "leave", JSON_T_OBJECT, NULL, 0, 0, leave_sub,
+		  ARRAY_SIZE(leave_sub) },
 		{ "key", JSON_T_OBJECT, NULL, 0, 0, key_sub,
 		  ARRAY_SIZE(key_sub) },
 	};
@@ -1743,8 +1781,8 @@ int attest_verify(const char *evidence, size_t len,
 	return ret;
 }
 
-int attest_challenge_read(const char *path,
-			  struct attest_challenge *out)
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out)
 {
 	char blob_hex[2 * TPM_ID_OBJECT_SHA384_LEN + 1], secret_hex[2 * 256 + 1];
 	char ak_hex[2 * TPM_NAME_LEN + 1], kind[32], type[16];
@@ -1767,8 +1805,6 @@ int attest_challenge_read(const char *path,
 		{ "secret", JSON_T_STRING, secret_hex,
 		  sizeof(secret_hex), 0, NULL, 0 },
 	};
-	size_t len;
-	char *doc;
 	int ret;
 
 	memset(out, 0, sizeof(*out));
@@ -1778,11 +1814,9 @@ int attest_challenge_read(const char *path,
 	ak_hex[0] = '\0';
 	blob_hex[0] = '\0';
 	secret_hex[0] = '\0';
-	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
-	if (ret)
-		return ret;
+	if (len > ATTEST_CHALLENGE_MAX)
+		return -EINVAL;
 	ret = json_parse(doc, len, top, ARRAY_SIZE(top));
-	xfree(doc, len + 1);
 	if (ret || !top[0].seen || strcmp(kind, "shirudo-credential") ||
 	    !ek_sub[0].seen || !ek_sub[1].seen || !top[2].seen ||
 	    !top[3].seen || !top[4].seen ||
@@ -1790,7 +1824,7 @@ int attest_challenge_read(const char *path,
 		return -EINVAL;
 	if (!strcmp(type, "rsa"))
 		out->ek_rsa = true;
-	else if (strcmp(type, EK_TYPE))
+	else if (strcmp(type, ATTEST_EK_TYPE))
 		return -EINVAL;
 	/* Only the key on P-384 has a SHA-384 name, and the longer blob. */
 	if (out->ek_name_len != (out->ek_rsa ? TPM_NAME_LEN :
@@ -1804,6 +1838,22 @@ int attest_challenge_read(const char *path,
 			   &out->secret_len) || !out->secret_len)
 		return -EINVAL;
 	return 0;
+}
+
+int attest_challenge_read(const char *path,
+			  struct attest_challenge *out)
+{
+	size_t len;
+	char *doc;
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
+	if (ret)
+		return ret;
+	ret = attest_challenge_parse(doc, len, out);
+	xfree(doc, len + 1);
+	return ret;
 }
 
 /* The certificate's key must be the endorsement key of the evidence. */
@@ -1914,7 +1964,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 	    attest_parse_ek_name(ek_name_hex, ek_name, &ek_name_len))
 		goto out;
 	rsa = !strcmp(ek_type, "rsa");
-	if ((!rsa && strcmp(ek_type, EK_TYPE)) ||
+	if ((!rsa && strcmp(ek_type, ATTEST_EK_TYPE)) ||
 	    tpm_public_parse(ek_public, ek_public_len, &pub) ||
 	    pub.type != (rsa ? TPM_ALG_RSA : TPM_ALG_ECC))
 		goto out;
@@ -2022,7 +2072,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "kind", "shirudo-credential");
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", rsa ? "rsa" : EK_TYPE);
+	json_kv_string(&e, "type", rsa ? "rsa" : ATTEST_EK_TYPE);
 	json_kv_string(&e, "name", ek_name_hex);
 	json_obj_close(&e);
 	json_kv_string(&e, "ak_name", ak_hex);

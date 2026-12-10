@@ -38,7 +38,9 @@ make -C testing unit|ci-checks|functional|end2end|backend
 make -C testing unit/<suite>                # one unit suite
 make -C testing functional/<family>         # one family, its VM tests too
 make tests VM=0                             # without the target tests
-make tests BACKEND=0                        # without the backend's SQL tests
+make tests BACKEND=0                        # without the backend tier
+make -C tools/backend tests BACKEND_SERVERS=0 # its SQL tests without the backend-servers checks
+.github/scripts/check-backend-servers.sh    # the backend-servers crate alone, enrollment, tree, upatch and SBOM service: fmt, clippy, tests, deny, fuzz (not in CI: the fuzz build needs over 16 GB of memory); needs cargo
 make tests VM=0 BACKEND=0 SANITIZE=address,undefined  # CI: gcc on a PR, clang too on main
 make tests VM=0 BACKEND=0 SANITIZE=thread CC=clang    # CI on main: TSan, for threads and handlers
 sh .github/scripts/msan-deps.sh             # MSan: instrumented libraries once,
@@ -52,7 +54,7 @@ make -C tools/xtop tests                    # xtop: tsc and bun test, needs bun
 ```
 
 The end2end tier runs node A's tests, t9101 to t9107, over SSH, then
-the host tests t9109 to t9115 in rounds on fresh nodes, against the
+the host tests t9109 to t9120 in rounds on fresh nodes, against the
 keepalive backend `host.sh` starts. The `end2end-tests` skill says what
 each round boots, what the host needs and where each log goes;
 "Run the end-to-end tests" in `testing.rst` has the whole run.

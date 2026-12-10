@@ -69,6 +69,15 @@ shirudo.
 The cost is latency: a fix reaches a target at its next update run, not
 when the operator publishes it.
 
+Which tree a target follows is part of its signed config, or the answer
+of a tree service the signed config names. The service is asked, never
+connects in, and chooses among trees the operator signed: what a target
+loads still comes from the registry and is verified as before, and a
+target leaves the tree it follows for another one only when the other
+tree's signed publication accepts it. The record of which target
+follows which tree lives in the backend that runs the service. shirudo
+itself still holds no inventory.
+
 Stateless operator
 ------------------
 
@@ -232,8 +241,9 @@ operation's ``fixes`` into the next generation from a second read of
 its own over the previous publication's bytes, with the JSON reader of
 :src:`util/json.c`, in the operator's helper. The shared emitter,
 ``tree_emit_publication()``, takes an optional callback that adds keys
-after an operation's ``artifact``, which the publisher passes and
-nothing else does.
+after an operation's ``artifact``, and one that adds keys to the
+publication before its ``base``, which the publisher passes and nothing
+else does.
 
 ``tree_parse()`` is the node's parser of registry input. A key it reads
 is a key a malformed document can make the node refuse, and ``fixes`` is
@@ -245,6 +255,28 @@ operation keys that the publisher passes and the node leaves ``NULL``,
 would read it once, at the price of a change to the node's parser and
 to the ``bpm-tree-reader`` and ``bpm-tree-sync-model`` proofs that
 include it.
+
+A merged tree is a tree of copies
+---------------------------------
+
+A tree that follows other trees, such as one for a fleet that takes a
+base tree and a network tree, could be a list of trees the node syncs.
+Every check of a node is computed for one tree and one sequence number:
+the operation digest covers ``seq``, and the history root, the
+projection root, the ``tree_op`` event in the register and the status
+a backend derives from them are keyed by tree and ``seq``. A node on
+several trees would need all of them changed, in the target.
+
+A merged tree is instead an ordinary signed tree whose operations are
+copies of its sources' operations, with its own sequence numbers and
+digests. The publisher does the merge, on the operator's side: the
+target, ``tree sync``, the register and ``attest verify`` do not know a
+merged tree from any other, and the target's code does not grow. The
+two keys that record the merge, ``merge`` and ``from``, are keys
+``tree_parse()`` skips, like ``fixes`` above, and their parser is
+linked into ``shirudo-build`` alone. The cost is that a merged tree
+lags its sources until the publisher copies them, and that its
+artifacts are named in two trees.
 
 A keepalive key for each run
 ----------------------------

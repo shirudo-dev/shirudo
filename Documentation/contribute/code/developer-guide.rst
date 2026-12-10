@@ -209,9 +209,10 @@ Build the shirudo-build helper
 
 The core binary never compiles or signs. ``shirudo build``, ``shirudo
 image build``, ``shirudo image verify``, ``shirudo keys vouch`` and the
-operator ``bpm`` subcommands (``build``, ``push``, ``tree append``,
-``tree show`` and ``config update``) execute the separate ``shirudo-build`` helper, which
-is the only binary that links the signer.
+operator ``bpm`` subcommands (``build``, ``push``, ``tree create``,
+``tree append``, ``tree show`` and ``config update``) execute the
+separate ``shirudo-build`` helper, which is the only binary that links
+the signer.
 
 1. Build the helper:
 
@@ -404,7 +405,8 @@ Project layout
    * - :src:`tools/shirudo-build/`
      - The operator-only helper: compile, sign, unload directives,
        image signing, ``keys vouch``, ``bpm build``, ``push``,
-       ``tree append``, ``tree show`` and ``config update``.
+       ``tree create``, ``tree append``, ``tree show`` and ``config
+       update``.
    * - :src:`tools/quote-check/`
      - ``shirudo-quote-check``, a program of its own that checks
        keepalive quotes with the TPM parsers of :src:`util/tpm_wire.c`.
@@ -421,7 +423,8 @@ Project layout
      - The script that refreshes :src:`vendor/libbpf`.
    * - :src:`tools/put-shields`
      - Builds every shield package under :src:`upatches/` and pushes it
-       to one registry namespace and its index, see
+       to one registry namespace and its index, and with ``--service``
+       puts it into the catalog of a upatch service, see
        :doc:`/upatches/publish/publishing`.
    * - :src:`vendor/libbpf/`
      - Vendored libbpf and BPF UAPI headers.

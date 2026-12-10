@@ -9,8 +9,9 @@ systemd units and timers
 ========================
 
 The units the target package installs, from ``systemd/*.in`` and
-``systemd/*.timer``. Every service is ``Type=oneshot``: shirudo runs no
-daemon. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
+``systemd/*.timer``. Every service runs one command to its end and none
+is a daemon. All are ``Type=oneshot`` but ``shirudo-enroll.service``,
+which is ``Type=exec`` so that its retries do not hold up the boot. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
 to standard output and standard error reaches the journal under the same
 identifier as the messages it sends to syslog, whatever the name of the
 process that runs the binary. A message is in the journal once: under a
@@ -49,6 +50,9 @@ Units
    * - ``shirudo-bpm-tree-sync.service``
      - ``@bindir@/shirudo bpm tree sync``
      - ``shirudo-bpm-tree-sync.timer``
+   * - ``shirudo-enroll.service``
+     - ``@bindir@/shirudo attest enroll``
+     - ``multi-user.target``, once per boot, and itself after a failure
 
 ``@bindir@`` is replaced at build time. It is ``/usr/bin`` in the
 packages that ``make -C packaging`` builds and ``$(prefix)/bin``
@@ -171,6 +175,56 @@ the runtime image is refused with ``shirudo: image state: Permission
 denied`` and exit status 1, so each of these services needs its own
 drop-in whose ``ExecStart=`` runs the runtime image's binary. See
 :doc:`/operate/deploy/boot-integration`.
+
+shirudo-enroll.service
+----------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Setting
+     - Value
+   * - ``Type``
+     - ``exec``, with ``RemainAfterExit=yes``
+   * - ``ExecStart``
+     - ``@bindir@/shirudo attest enroll``
+   * - ``After``
+     - ``network-online.target``, ``shirudo.service``
+   * - ``Wants``
+     - ``network-online.target``
+   * - ``ConditionPathExists``
+     - ``/run/shirudo/bpffs/lsm_link``
+   * - ``RequiresMountsFor``
+     - ``/var/lib/shirudo``
+   * - ``Restart``
+     - ``on-failure``, after ``RestartSec=10s`` growing over
+       ``RestartSteps=3`` to ``RestartMaxDelaySec=1min``
+   * - ``StartLimitIntervalSec``
+     - ``0``
+   * - ``TimeoutStartSec``
+     - ``2min``
+   * - ``LimitMEMLOCK``
+     - ``infinity``
+   * - ``WantedBy``
+     - ``multi-user.target``
+
+The unit enrolls the target's attestation key with the enrollment
+service of ``enroll.url`` (:doc:`/reference/cli/attest-enroll`). It is
+the one unit that retries itself, where the others run from a timer:
+
+- With ``enroll.url`` unset, or with ``/var/lib/shirudo/enrolled``
+  naming this key and service, the command exits 0 at once and the unit
+  stays ``active (exited)`` for the rest of the boot.
+- When the command fails, because the service cannot be reached or
+  refuses, systemd starts it again after 10 seconds, then after longer
+  delays up to one minute, with no limit on how often.
+- ``Type=exec`` ends the start job as soon as the command runs, so a
+  service that cannot be reached delays neither ``multi-user.target``
+  nor a unit ordered after this one.
+
+``systemctl status shirudo-enroll.service`` shows the outcome, and the
+journal the message of each failed attempt.
 
 shirudo-keepalive.service
 -------------------------
@@ -322,7 +376,8 @@ shirudo-bpm-tree-sync.service
      - ``infinity``
 
 ``bpm tree sync`` exits 0 without contacting a registry when no
-``upatch-tree.conf`` is configured.
+``upatch-tree.conf`` is configured. When the file names a tree service,
+each run asks the service first which tree the target follows.
 
 Timers
 ------

@@ -76,8 +76,28 @@ shirudo and shirudo-build
        ``shirudo-build`` on ``PATH``, and the scripts use
        ``shirudo-build`` on ``PATH``. ``shirudo`` fails with exit status
        127 when the value is empty.
+   * - ``SHIRUDO_BACKEND``
+     - ``shirudo`` when it hands ``backend`` to its helper
+     - Path of ``shirudo-backend``. Unset, ``shirudo`` uses
+       ``$(libexecdir)/shirudo/shirudo-backend`` and then
+       ``shirudo-backend`` on ``PATH``. ``shirudo`` fails with exit
+       status 127 when the value is empty.
+   * - ``SHIRUDO_BACKEND_SESSION``
+     - ``shirudo backend login``, ``logout`` and every ``backend``
+       command that reads the session
+     - Path of the session file, in place of
+       ``backend-session.json`` in the directory ``shirudo`` under
+       ``XDG_CONFIG_HOME`` or ``$HOME/.config``. ``login`` makes no
+       directory for a file named this way.
+   * - ``XDG_CONFIG_HOME``, ``HOME``
+     - ``shirudo backend login``, ``logout`` and every ``backend``
+       command that reads the session
+     - Where the session file goes when ``SHIRUDO_BACKEND_SESSION`` is
+       not set: ``$XDG_CONFIG_HOME/shirudo`` when the first is an
+       absolute path, otherwise ``$HOME/.config/shirudo``.
    * - ``PATH``
-     - ``shirudo`` looking up ``shirudo-build``; ``shirudo-build``
+     - ``shirudo`` looking up ``shirudo-build`` and
+       ``shirudo-backend``; ``shirudo-build``
        running ``veritysetup``; the generator scripts
      - Search path. ``shirudo-build`` runs ``clang`` only from the path
        fixed when it was built: ``/usr/bin/clang``, or
@@ -89,7 +109,8 @@ shirudo and shirudo-build
        ``ExecStart=`` and ``EnvironmentFile=``, so the variable has no
        effect with it.
    * - ``JOURNAL_STREAM``
-     - ``shirudo`` and ``shirudo-build``, for their messages
+     - ``shirudo``, ``shirudo-build`` and ``shirudo-backend``, for
+       their messages
      - Set by systemd to the device and inode of the journal stream a
        service's output is connected to. When it names the file that is
        standard error, and ``/dev/log`` exists, messages go to syslog
@@ -108,7 +129,8 @@ Registry access
 ---------------
 
 Read by the target's ``bpm`` commands and by ``shirudo-build bpm push``,
-``shirudo-build bpm tree append`` and ``shirudo-build bpm tree show``.
+``shirudo-build bpm tree create``, ``shirudo-build bpm tree append`` and
+``shirudo-build bpm tree show``.
 Honored on a target.
 
 .. list-table::
@@ -173,8 +195,8 @@ per-signal variable takes precedence over the generic one. See
    * - ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]HEADERS``
      - Comma-separated ``name=value`` pairs, values percent-decoded.
        ``Content-Type``, ``Content-Encoding``, ``Content-Length``,
-       ``Host`` and ``User-Agent`` are refused. An ``X-Tenant-ID`` pair
-       yields to ``map_export.tenant_id`` and ``--tenant-id``.
+       ``Host`` and ``User-Agent`` are refused, and ``Authorization``
+       when ``tenant.token_file`` names a file.
    * - ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]CERTIFICATE``
      - CA file for the collector's certificate.
    * - ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]CLIENT_CERTIFICATE``,

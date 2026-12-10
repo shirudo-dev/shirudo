@@ -127,6 +127,8 @@ struct tpm_attestation {
 };
 
 int tpm_ak_create(struct tpm *t, struct tpm_key *ak);
+/* The name of the key tpm_ak_create() makes, which is flushed again. */
+int tpm_ak_name(struct tpm *t, __u8 name[TPM_NAME_LEN]);
 
 /*
  * The P-384 endorsement key from the TCG EK Credential Profile's

@@ -11,7 +11,9 @@ Failure categories and exit status
 ``shirudo upatch load``, ``unload`` and ``reconcile`` classify every
 refusal by a phase and a category. Both appear in the operation report
 (``--report``) and in the ``upatch unload failed:`` journal line. Other
-commands report failures as messages and exit status only.
+commands report failures as messages and exit status only; ``attest
+enroll`` ends its message with one of four words, which
+:doc:`/reference/cli/attest-enroll` lists.
 
 Phases
 ------
@@ -403,9 +405,14 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        ``bpm tree show``
      - 0; 1 on failure and for a usage error; 127 when the helper is
        missing.
-   * - ``bpm push``
+   * - ``bpm push``, ``bpm tree create``
      - 0; 1 on failure; 2 for a usage error; 127 when the helper is
        missing.
+   * - ``backend`` and its subcommands
+     - 0; 1 when the service refuses the call or gives no reply, or
+       ``issuer`` or ``login`` cannot write or read its key or the
+       session file; 2 for a usage error;
+       127 when the helper is missing.
    * - ``image`` without a subcommand
      - 2.
    * - ``image update``, ``image stage``
@@ -429,6 +436,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``attest challenge``
      - 0; 1 for ``verdict: fail`` or a write error; 2 for a usage error,
        an unreadable evidence file or evidence without an endorsement key.
+   * - ``attest enroll``
+     - 0 when the target is enrolled, was enrolled before or
+       ``enroll.url`` is unset; 1 on failure; 2 for a usage error.
    * - ``keys``
      - 0; 1 when no key material or no ``.bpf`` keyring is found; 2 for a
        usage error.
@@ -438,8 +448,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``keys revoke``
      - 1.
    * - ``config``
-     - 0; 1 when the configuration cannot be loaded or ``map_export`` or
-       ``tls.classical_hosts`` is invalid; 2 for an unknown option.
+     - 0; 1 when the configuration cannot be loaded or ``map_export``,
+       ``enroll`` or ``tls.classical_hosts`` is invalid; 2 for an unknown
+       option.
    * - ``version``
      - 0.
 
@@ -641,6 +652,59 @@ rc=<rc> (<strerror>)`` and exits 1:
 
    * - Phase
      - Failure
+   * - ``tree_identity``
+     - The publication is of another tree than the ``tree_id`` of
+       ``upatch-tree.conf`` names (``EINVAL``). A line before it names
+       both trees. Nothing is recorded or applied.
+   * - ``assignment_identity``
+     - The subscription names a tree service and the name of the
+       target's attestation key cannot be read from the TPM, or
+       ``tenant.token_file`` is unset, invalid or cannot be read, which
+       a line before it names. Nothing is asked or applied.
+   * - ``assignment_fetch``
+     - The tree service cannot be reached (``EHOSTUNREACH``,
+       ``ETIMEDOUT``), answered with more than 4 KiB (``EFBIG``) or with
+       another status than 200 (``EPROTO``), which a line before it
+       names. Nothing is applied and nothing is unloaded.
+   * - ``assignment_parse``
+     - The service's answer is no assignment: another schema or status,
+       an ``assigned`` one without a tree ID, an ``oci://`` endpoint and
+       a reference, or an ``unassigned`` one that names any of them
+       (``EINVAL``).
+   * - ``assignment_check``
+     - The endpoint of the assignment is no repository
+       ``upatch-tree.conf`` could name.
+   * - ``tree_rejoin``
+     - The node has no tree state and left this tree at a later
+       generation or cursor than the publication holds (``ERANGE``).
+       Nothing is recorded or applied.
+   * - ``leave_check``
+     - The node is told to follow another tree and cannot join it: its
+       publication cannot be fetched or does not verify, is of another
+       tree than the one named (``EINVAL``), does not list the node's
+       tree in ``accepts`` when a tree service named it (``EPERM``), is
+       older than the node left that tree at (``ERANGE``), cannot be
+       walked back to its first operation, or the node has left 64
+       other trees (``ENOSPC``). A
+       line before it names both trees. The node stays on its tree and
+       nothing is unloaded.
+   * - ``leave_pending``
+     - An operation a sync left in flight on the tree the node is to
+       leave cannot be reconciled with the tree eventlog
+       (``EKEYREJECTED``), or its record cannot be read. The node stays.
+   * - ``leave_record``
+     - ``tree-leaving.json`` cannot be written, or the one an earlier
+       sync wrote cannot be read.
+   * - ``leave_unload``, ``leave_measure``, ``leave_mark``,
+       ``leave_commit``
+     - A step of a leave failed: an unload of what the tree loaded, the
+       ``tree_leave`` event, the write of ``tree-left.json``, or the
+       removal of the tree's state. ``tree-leaving.json`` stays, and the
+       next sync makes the steps again. Under ``leave_unload`` also
+       when what the tree loaded cannot be told, with nothing unloaded:
+       a cached artifact cannot be read or no longer hashes to its name
+       (``EKEYREJECTED``), or what is loaded under an artifact's name
+       cannot be read. A line before it names the artifact.
    * - ``operation_validate``
      - An operation of the publication is malformed or its digest does
        not match.

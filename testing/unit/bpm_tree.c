@@ -72,6 +72,63 @@ static void operation_takes_no_control_character(void)
 	xfree(op, sizeof(*op));
 }
 
+/*
+ * The trees a publication accepts nodes from: written when there are
+ * any, read back in order, each a tree ID, another tree's, named once.
+ */
+static void accepted_trees_read_back(void)
+{
+	struct tree_publication pub = { .schema = 1, .generation = 1 };
+	struct tree_publication back = {};
+	char *doc = NULL, name[32];
+	size_t len = 0;
+	int i;
+
+	set(pub.tree_id, sizeof(pub.tree_id), "moved");
+	ASSERT_EQ(tree_emit_publication(&pub, NULL, &doc, &len), 0);
+	EXPECT_FALSE(memmem(doc, len, "accepts", strlen("accepts")));
+	xfree(doc, len);
+
+	EXPECT_EQ(tree_accepts_add(&pub, "fleet-base"), 0);
+	EXPECT_EQ(tree_accepts_add(&pub, "fleet-canary"), 0);
+	EXPECT_EQ(tree_accepts_add(&pub, "fleet-base"), 0);
+	EXPECT_EQ(pub.n_accepts, 2);
+	EXPECT_EQ(tree_accepts_add(&pub, "moved"), -EINVAL);
+	EXPECT_EQ(tree_accepts_add(&pub, "no/tree"), -EINVAL);
+	EXPECT_EQ(tree_accepts_add(&pub, ""), -EINVAL);
+	ASSERT_EQ(tree_emit_publication(&pub, NULL, &doc, &len), 0);
+	ASSERT_EQ(tree_parse(doc, len, &back), 0);
+	xfree(doc, len);
+	ASSERT_EQ(back.n_accepts, 2);
+	EXPECT_STREQ(back.accepts[0], "fleet-base");
+	EXPECT_STREQ(back.accepts[1], "fleet-canary");
+	EXPECT_EQ(tree_publication_check(&back), 0);
+
+	set(back.accepts[1], sizeof(back.accepts[1]), "fleet-base");
+	EXPECT_EQ(tree_publication_check(&back), -EINVAL);
+	set(back.accepts[1], sizeof(back.accepts[1]), "moved");
+	EXPECT_EQ(tree_publication_check(&back), -EINVAL);
+	set(back.accepts[1], sizeof(back.accepts[1]), "no/tree");
+	EXPECT_EQ(tree_publication_check(&back), -EINVAL);
+
+	for (i = pub.n_accepts; i < TREE_MAX_ACCEPTS; i++) {
+		ASSERT_TRUE(strsprintf(name, sizeof(name), "tree-%d", i) > 0);
+		EXPECT_EQ(tree_accepts_add(&pub, name), 0);
+	}
+	EXPECT_EQ(tree_accepts_add(&pub, "one-more"), -E2BIG);
+	EXPECT_EQ(tree_accepts_add(&pub, "tree-3"), 0);
+
+	EXPECT_TRUE(tree_publication_accepts(&pub, "fleet-base"));
+	EXPECT_TRUE(tree_publication_accepts(&pub, "tree-15"));
+	EXPECT_FALSE(tree_publication_accepts(&pub, "fleet"));
+	EXPECT_FALSE(tree_publication_accepts(&pub, "moved"));
+	EXPECT_FALSE(tree_publication_accepts(&pub, "one-more"));
+	EXPECT_FALSE(tree_publication_accepts(&pub, ""));
+	pub.n_accepts = 0;
+	EXPECT_FALSE(tree_publication_accepts(&pub, "fleet-base"));
+	tree_publication_free(&back);
+}
+
 /* What the publisher writes, the node reads back to the same digest. */
 static void publication_reads_back(void)
 {
@@ -118,7 +175,7 @@ static int emit_fixes(struct json_emit *e, int index, void *ctx)
 static void publication_carries_keys_outside_the_digest(void)
 {
 	struct tree_publication pub = { .schema = 1, .generation = 1 };
-	struct tree_emit_extra extra = { emit_fixes, NULL };
+	struct tree_emit_extra extra = { .operation = emit_fixes };
 	struct tree_publication back = {};
 	struct tree_operation *op = operation();
 	char *doc = NULL, again[72];
@@ -166,7 +223,7 @@ static int emit_malformed_fixes(struct json_emit *e, int index, void *ctx)
 
 static void publication_reads_past_malformed_fixes(void)
 {
-	struct tree_emit_extra extra = { emit_malformed_fixes, NULL };
+	struct tree_emit_extra extra = { .operation = emit_malformed_fixes };
 	struct tree_publication pub = { .schema = 1, .generation = 1 };
 	struct tree_publication back = {};
 	struct tree_operation *op = operation();
@@ -429,6 +486,20 @@ static void publication_follows_the_recorded_state(void)
 	EXPECT_EQ(tree_publication_follows(&pub, &state, "m7"), -ERANGE);
 }
 
+/* A subscription that names a tree takes publications of that tree alone. */
+static void publication_is_of_the_expected_tree(void)
+{
+	struct tree_publication pub = {};
+
+	set(pub.tree_id, sizeof(pub.tree_id), "fleet-base");
+	EXPECT_EQ(tree_publication_expected(&pub, ""), 0);
+	EXPECT_EQ(tree_publication_expected(&pub, "fleet-base"), 0);
+	EXPECT_EQ(tree_publication_expected(&pub, "fleet"), -EINVAL);
+	EXPECT_EQ(tree_publication_expected(&pub, "fleet-base-canary"),
+		  -EINVAL);
+	EXPECT_EQ(tree_publication_expected(&pub, "Fleet-base"), -EINVAL);
+}
+
 /*
  * A node behind a segment's base walks back to it, once the publication
  * would otherwise follow; a node at or past the base does not.
@@ -592,6 +663,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(publication_verifies_as_sync_does),
 	UNIT_CASE(segment_names_its_base),
 	UNIT_CASE(publication_follows_the_recorded_state),
+	UNIT_CASE(publication_is_of_the_expected_tree),
+	UNIT_CASE(accepted_trees_read_back),
 	UNIT_CASE(segment_asks_for_a_walk),
 	UNIT_CASE(segment_precedes_its_successor),
 	UNIT_CASE(walk_stays_within_its_limit),

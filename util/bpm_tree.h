@@ -91,11 +91,17 @@ struct tree_operation {
 	char operation_digest[128];
 };
 
+/* The trees a publication may name as the ones it accepts nodes from. */
+#define TREE_MAX_ACCEPTS TREE_MAX_SELECTOR_VALUES
+
 struct tree_publication {
 	int schema;
 	char tree_id[TREE_STRING_MAX];
 	__s64 generation;
 	char parent_manifest_digest[128];
+	/* The trees whose nodes may leave them for this one, each once. */
+	char accepts[TREE_MAX_ACCEPTS][TREE_STRING_MAX];
+	int n_accepts;
 	__s64 base_seq;
 	/* Past the first segment: its sealed predecessor, history at base. */
 	char segment_manifest_digest[128];
@@ -132,13 +138,15 @@ void tree_publication_free(struct tree_publication *pub);
  * the publication document. The emitted document is xmalloc'd; release
  * it with xfree(out, out_len).
  *
- * extra, NULL for none, adds keys to the operation at index of
- * pub->operations after its artifact, outside the operation digest: the
- * publisher's fixes, which no node reads.
+ * extra, NULL for none, adds keys no node reads: operation, to the
+ * operation at index of pub->operations after its artifact, outside the
+ * operation digest, as the publisher's fixes, and publication, unless
+ * NULL, to the publication before its base, as a merged tree's sources.
  */
 struct tree_emit_extra {
 	int	(*operation)(struct json_emit *e, int index, void *ctx);
 	void	*ctx;
+	int	(*publication)(struct json_emit *e, void *ctx);
 };
 
 int tree_operation_digest(const struct tree_operation *op,
@@ -170,6 +178,9 @@ int tree_emit_publication(const struct tree_publication *pub,
  * its base lies past the cursor, 0 without a state, and the node must
  * walk back through the sealed segments before it.
  *
+ * tree_publication_expected(): pub is of the tree the node's subscription
+ * names, tree_id, or the subscription names none, "". 0 or -EINVAL.
+ *
  * tree_segment_precedes() is the check of one step of that walk: pred,
  * whose manifest hashed to pred_manifest_digest, is the sealed segment
  * succ names, of the same tree, ending where succ starts and of a lower
@@ -184,6 +195,17 @@ int tree_publication_verify(const struct tree_publication *pub,
 int tree_publication_follows(const struct tree_publication *pub,
 			     const struct tree_state *state,
 			     const char *manifest_digest);
+int tree_publication_expected(const struct tree_publication *pub,
+			      const char *tree_id);
+/*
+ * Add tree_id to the trees pub accepts nodes from: 0, also when it is
+ * there already, -EINVAL for what is no tree ID or pub's own, -E2BIG past
+ * TREE_MAX_ACCEPTS.
+ */
+int tree_accepts_add(struct tree_publication *pub, const char *tree_id);
+/* Whether pub names tree_id among the trees it accepts nodes from. */
+bool tree_publication_accepts(const struct tree_publication *pub,
+			      const char *tree_id);
 int tree_segment_precedes(const struct tree_publication *pred,
 			  const char *pred_manifest_digest,
 			  const struct tree_publication *succ) __must_check;
@@ -227,6 +249,61 @@ int tree_pending_parse(const char *body, size_t len,
 		       struct tree_pending *out);
 int tree_pending_read(struct tree_pending *out);
 int tree_pending_write(const struct tree_operation *op);
+
+/*
+ * A leave in progress, the record of BPM_TREE_LEAVING_PATH: the tree the
+ * node is leaving, with the generation, cursor and projection root it
+ * left it at, and the tree it leaves it for. tree_leaving_read() gives
+ * -ENOENT for a node that is leaving no tree.
+ */
+struct tree_leaving {
+	char tree_id[TREE_STRING_MAX];
+	__s64 generation;
+	__s64 last_seq;
+	char projection_root[65];
+	char to[TREE_STRING_MAX];
+};
+
+int tree_leaving_parse(const char *body, size_t len,
+		       struct tree_leaving *out);
+int tree_leaving_read(struct tree_leaving *out);
+int tree_leaving_write(const struct tree_leaving *l);
+
+/*
+ * The trees a node has left, the record of BPM_TREE_LEFT_PATH: each with
+ * the generation and cursor the node left it at, the latest when it left
+ * a tree more than once. A node that joins a tree again starts it from
+ * the first operation, without the state that refuses an older
+ * publication, so this record refuses one in its place.
+ *
+ * tree_left_read() gives an empty record without the file.
+ * tree_left_room() is 0 when the record can take a leave of tree_id and
+ * -ENOSPC when it holds TREE_LEFT_MAX other trees. tree_left_add() adds
+ * the leave l, or raises the mark of a tree left before. And
+ * tree_left_allows() is 0 for a publication the node may join, and
+ * -ERANGE for one of a tree it left at a later generation or past its
+ * head.
+ */
+#define TREE_LEFT_MAX 64
+
+struct tree_left_mark {
+	char tree_id[TREE_STRING_MAX];
+	__s64 generation;
+	__s64 last_seq;
+};
+
+struct tree_left {
+	struct tree_left_mark marks[TREE_LEFT_MAX];
+	int n;
+};
+
+int tree_left_parse(const char *body, size_t len, struct tree_left *out);
+int tree_left_read(struct tree_left *out);
+int tree_left_write(const struct tree_left *left);
+int tree_left_room(const struct tree_left *left, const char *tree_id);
+int tree_left_add(struct tree_left *left, const struct tree_leaving *l);
+int tree_left_allows(const struct tree_left *left,
+		     const struct tree_publication *pub);
 
 int tree_state_read(struct tree_state *out);
 int tree_state_write(const struct tree_state *state);

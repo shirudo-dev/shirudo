@@ -1,0 +1,42 @@
+stub-shirudo: bpm tree show oci://registry.example.com/acme/trees/fleet-segments --reference stable --cert <work>/certs/acme/cert.der --walk
+tree-ingest: loaded fleet-segments of tenant acme generation 2 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments of tenant acme generation 4 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments of tenant acme generation 5 (operations: 1, fixes: 2)
+tree-ingest-all: trees: 1, failed: 0
+one tenant: status 0
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-segments --reference stable --cert <work>/certs/cert.der --walk
+tree-ingest: loaded fleet-segments generation 2 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments generation 4 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments generation 5 (operations: 1, fixes: 2)
+stub-shirudo: bpm tree show oci://registry.example.com/acme/trees/fleet-segments --reference stable --cert <work>/certs/acme/cert.der --walk
+tree-ingest: fleet-segments of tenant acme: 3 segments up to generation 5 are loaded already
+stub-shirudo: bpm tree show oci://registry.example.com/globex/trees/fleet-segments --reference sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 --cert <work>/certs/globex/cert.der --walk
+tree-ingest: loaded fleet-segments of tenant globex generation 2 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments of tenant globex generation 4 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-segments of tenant globex generation 5 (operations: 1, fixes: 2)
+tree-ingest-all: fleet-segments of tenant initech: no certificate <work>/certs/initech/cert.der, not loaded
+tree-ingest-all: trees: 4, failed: 1
+every tree: status 1
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-segments --reference stable --cert <work>/certs/cert.der --walk
+tree-ingest: fleet-segments: 3 segments up to generation 5 are loaded already
+stub-shirudo: bpm tree show oci://registry.example.com/acme/trees/fleet-segments --reference stable --cert <work>/certs/acme/cert.der --walk
+tree-ingest: fleet-segments of tenant acme: 3 segments up to generation 5 are loaded already
+stub-shirudo: bpm tree show oci://registry.example.com/globex/trees/fleet-segments --reference sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 --cert <work>/certs/globex/cert.der --walk
+tree-ingest: fleet-segments of tenant globex: 3 segments up to generation 5 are loaded already
+tree-ingest-all: fleet-segments of tenant initech: no certificate <work>/certs/initech/cert.der, not loaded
+tree-ingest-all: trees: 4, failed: 1
+every tree again: status 1
+tree-ingest-all: trees: 0, failed: 0
+a tenant without trees: status 0
+usage: tree-ingest-all --certs <dir> [--tenant <tenant>] [--shirudo <path>]
+no certificates named: status 2
+tree-ingest-all: no directory <work>/none
+a directory that is not there: status 1
+tree_pubs
+	fleet-segments	3
+acme	fleet-segments	3
+globex	fleet-segments	3
+tree_ops
+	fleet-segments	5
+acme	fleet-segments	5
+globex	fleet-segments	5

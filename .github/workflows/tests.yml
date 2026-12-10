@@ -179,11 +179,25 @@ jobs:
         if: ${{ github.event_name != 'merge_group' && !cancelled() && steps.setup.outcome == 'success' && matrix.suite == 'host' }}
         run: .github/scripts/tests.sh run functional
 
+      # The suite runs under sudo, where rustup's toolchain is not set
+      # up, so the enrollment service t9116 starts, the tree service
+      # t9117 starts and the upatch service t9118 and t9119 start,
+      # programs of one crate, are built here and the first named to
+      # host.sh, which finds the others beside it.
+      - name: Install the Rust toolchain of the backend's services
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        run: .github/scripts/install-rust.sh
+
+      - name: Build the services of the backend
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        run: .github/scripts/build-backend-servers.sh
+
       - name: Run selected test suite
         if: github.event_name != 'merge_group' && matrix.vm == '1'
         id: suite
         env:
           TEST_SUITE: ${{ matrix.suite }}
+          END2END_ENROLL_SERVER: ${{ matrix.suite == 'end2end' && format('{0}/tools/backend/servers/target/release/enroll-server', github.workspace) || '' }}
         run: .github/scripts/tests.sh run "$TEST_SUITE"
 
       - name: Upload guest logs
@@ -229,6 +243,8 @@ jobs:
           key: ${{ steps.images.outputs.cache-primary-key }}
 
   backend:
+    # The ruleset of main requires this check by name, so the name
+    # changes only together with the ruleset.
     name: Backend SQL tests
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
@@ -237,8 +253,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run the SQL tests in a ClickHouse container
+      - name: Install the Rust toolchain of the enrollment service
+        run: .github/scripts/install-rust.sh
+
+      # Without the crate's fuzz targets: their build needs more memory
+      # than a hosted runner has.
+      - name: Check the enrollment service and run the SQL tests in a ClickHouse container
         run: make -C tools/backend tests
+        env:
+          FUZZ_SECONDS: 0
 
   xtop:
     name: xtop tests
