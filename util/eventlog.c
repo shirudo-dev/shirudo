@@ -573,6 +573,8 @@ static const struct {
 	{ "upatch_unload",	"unload",	UPATCH_TYPE_BPF,	false },
 	{ "java_load",		"java-load",	UPATCH_TYPE_JAVA,	true },
 	{ "java_unload",	"java-unload",	UPATCH_TYPE_JAVA,	false },
+	{ "klp_load",		"klp-load",	UPATCH_TYPE_KLP,	true },
+	{ "klp_unload",		"klp-unload",	UPATCH_TYPE_KLP,	false },
 };
 
 bool eventlog_upatch_kind_parse(const char *kind, size_t len, __u32 *type,

@@ -16,13 +16,15 @@ usage: shirudo-gen-runtime --binary <shirudo-runtime> --bootstrap-binary <shirud
        [--size <MiB>] [--builder <shirudo-build>] [--unit-output <file>]
        [--closure-output <file>]
        [--extra-binary <trusted-ELF>] [--config-cert <additional-cert.der>]
+       [--klp-cert <klp-module-signer.der>]
 
 Package the trusted executable, its complete dynamic-library closure,
 authenticated bootstrap settings and public certificates into a runtime image.
 Build the final ELF with make runtime. The separate bootstrap input must be
 trusted: ldd invokes its dynamic loader on the operator. Final bytes are validated
 and copied unchanged; dynamic extra binaries need the same runtime link flags.
-Repeat --config-cert to allow overlapping keys.
+Repeat --config-cert to allow overlapping keys. --klp-cert, up to 4, pins the
+signers of livepatch modules and turns klp upatches on.
 EOF
 }
 
@@ -36,6 +38,7 @@ parse_args()
 		--bootstrap-conf) conf=${2:?}; shift 2 ;;
 		--cert) cert=${2:?}; shift 2 ;;
 		--config-cert) config_certs+=("${2:?}"); shift 2 ;;
+		--klp-cert) klp_certs+=("${2:?}"); shift 2 ;;
 		--output) output=${2:?}; shift 2 ;;
 		--keys-dir) keys_dir=${2:?}; shift 2 ;;
 		--size) size=${2:?}; shift 2 ;;
@@ -65,6 +68,10 @@ check_inputs()
 			! cmp -s "$file" "${config_certs[j]}" || die 'duplicate config certificate'
 		done
 	done
+	[ "${#klp_certs[@]}" -le 4 ] || die 'at most 4 klp certificates are allowed'
+	for file in "${klp_certs[@]}"; do
+		[ -f "$file" ] || die "klp certificate not found: $file"
+	done
 	check_image_options "$output" "$keys_dir" "$size"
 	require_command "$builder" 'shirudo-build not found; use --builder'
 	check_certificates "$builder" "$cert" "${config_certs[@]}"
@@ -80,7 +87,7 @@ stage_config_certificates()
 	local runtime_conf="$work/root/etc/shirudo/shirudo.conf"
 	local name i
 
-	awk '!/^[[:space:]]*config[.]verification_key[[:space:]]*=/' \
+	awk '!/^[[:space:]]*(config[.]verification_key|klp[.]module_signer)[[:space:]]*=/' \
 		"$conf" >"$runtime_conf"
 	chmod 0644 "$runtime_conf"
 	for ((i = 0; i < ${#config_certs[@]}; i++)); do
@@ -90,6 +97,12 @@ stage_config_certificates()
 		fi
 		install -m 0644 "${config_certs[i]}" "$work/root/etc/shirudo/$name"
 		printf 'config.verification_key=/run/shirudo/runtime/etc/shirudo/%s\n' \
+			"$name" >>"$runtime_conf"
+	done
+	for ((i = 0; i < ${#klp_certs[@]}; i++)); do
+		name="klp-cert-$((i + 1)).der"
+		install -m 0644 "${klp_certs[i]}" "$work/root/keys/$name"
+		printf 'klp.module_signer=/run/shirudo/runtime/keys/%s\n' \
 			"$name" >>"$runtime_conf"
 	done
 }
@@ -143,6 +156,7 @@ closure_output=
 conf=
 cert=
 config_certs=()
+klp_certs=()
 output=
 keys_dir=
 size=128

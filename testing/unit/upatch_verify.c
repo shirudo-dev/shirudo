@@ -207,6 +207,37 @@ static void nothing_pinned_checks_clean(void)
 	EXPECT_EQ(c.coverage_err, 0);
 }
 
+static void a_module_not_loaded_is_missing(void)
+{
+	struct prog_spec specs[2] = {
+		{ .role = UPATCH_PROG_ROLE_ATTACH,
+		  .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
+		{ .role = UPATCH_PROG_ROLE_ATTACH,
+		  .kind = UPATCH_ATTACH_MODULE_TRACING,
+		  .target = "shirudo_unit_no_such_module" },
+	};
+
+	EXPECT_EQ(prog_specs_modules_loaded(specs, 1), 0);
+	EXPECT_EQ(prog_specs_modules_loaded(specs, 2), -ENOENT);
+}
+
+static void an_archive_in_no_module_has_its_modules(void)
+{
+	const char *path = access(FIXTURE, R_OK) ? "testing/" FIXTURE : FIXTURE;
+
+	EXPECT_EQ(upatch_archive_modules_loaded(path), 0);
+	EXPECT_EQ(upatch_archive_modules_loaded("/nonexistent/x.upatch"),
+		  -ESTALE);
+}
+
+static void no_upatch_attaches_in_a_module_never_loaded(void)
+{
+	char name[UPATCH_NAME_MAX + 1];
+
+	EXPECT_EQ(upatch_watching_module("shirudo_unit_no_such_module", name),
+		  0);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_payload_digest_hashes_the_loader_then_the_data),
 	UNIT_CASE(a_payload_without_data_hashes_the_loader_alone),
@@ -218,6 +249,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(links_of_a_missing_archive_are_stale),
 	UNIT_CASE(specs_of_a_missing_archive_are_stale),
 	UNIT_CASE(nothing_pinned_checks_clean),
+	UNIT_CASE(a_module_not_loaded_is_missing),
+	UNIT_CASE(an_archive_in_no_module_has_its_modules),
+	UNIT_CASE(no_upatch_attaches_in_a_module_never_loaded),
 	{}
 };
 

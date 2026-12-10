@@ -281,7 +281,11 @@ The details other than ``OK`` are below, with what each means.
      - What a load stopped between its pins and its extend leaves, or an
        archive root brought back after its unload. The next ``upatch
        load`` or ``upatch unload`` undoes them before it acts. The count
-       includes the jar of a Java agent that no archive backs.
+       includes the jar of a Java agent that no archive backs, and a
+       livepatch in the kernel that no klp upatch's archive names, by its
+       module name: one loaded before ``init``, or by a klp load stopped
+       before its archive. Such a livepatch is reported and left in
+       place until the next boot.
    * - ``UpatchesMeasured``
      - ``ALERT``
      - ``<n> XDP archives differ from the loaded payload: <names>``
@@ -428,8 +432,9 @@ counts skipped runs of, such as ``lsm``, ``xdp`` or a uprobe, and ``?``
 when they cannot be read. A count that grows means the upatch misses
 events it is meant to see; :ref:`runs-the-kernel-skips` says when that
 happens, and ``shirudo upatch get`` splits the count by program. A
-loaded Java agent follows them with the location ``java``, no maps and
-``-`` for ``MISSED``. ``Loaded upatches (0):`` followed by
+loaded Java agent follows them with the location ``java``, and a klp
+upatch whose livepatch is in the kernel with ``klp``, each with no maps
+and ``-`` for ``MISSED``; a dormant klp upatch is not listed. ``Loaded upatches (0):`` followed by
 ``none`` means nothing is loaded.
 
 TPM measurement

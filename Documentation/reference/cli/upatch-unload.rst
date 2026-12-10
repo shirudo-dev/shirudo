@@ -77,6 +77,21 @@ a user manager started before the unload still names it in
 jar is missing. A BPF unload directive that names a Java upatch is
 refused with ``payload_mismatch``.
 
+The directive of a klp upatch is checked the same way (``klp_verify``
+phase) against an archive of a klp upatch. ``unload`` extends the
+register with the ``klp_unload`` event, disables the livepatch of the
+running kernel's build, waits up to 30 seconds for the kernel's
+transition back, removes its module and then the archive. A transition
+that does not end in time reports ``detach_failed``; repeat the
+unload. A BPF upatch that attaches in the livepatch's module, loaded,
+makes the unload refuse as ``module_in_use`` before the event. A
+dormant klp upatch, one with no build for the running kernel,
+has no livepatch to take out, and its archive goes alone. The directive
+of a klp upatch that a later klp load replaced finds no archive and
+reports ``already_unloaded``. A dormant BPF upatch, one ``init`` left
+without links because a module it attaches in is not loaded, extends
+the register with its ``unload`` event, and its archive goes.
+
 An unload moves the register forward. It never returns the register to
 the value it had before the load.
 

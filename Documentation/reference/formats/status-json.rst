@@ -474,7 +474,8 @@ upatches_loaded
    * - ``location``
      - string
      - The attach point, for example ``fentry/do_nanosleep``; ``java``
-       for a Java agent, ``?`` when it cannot be read.
+       for a Java agent, ``klp`` for a klp upatch whose livepatch is in
+       the kernel, ``?`` when it cannot be read.
    * - ``status``
      - string
      - ``success``

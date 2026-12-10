@@ -136,6 +136,26 @@ them only on functions it allows to sleep in: system call entry points
 and, with ``CONFIG_FUNCTION_ERROR_INJECTION``, the functions marked for
 error injection that may sleep.
 
+A function of a module
+~~~~~~~~~~~~~~~~~~~~~~
+
+``shirudo build --attach-module <module>``, or ``attach_module`` in the
+Beefile, puts every ``fentry`` and ``fexit`` program of the upatch in a
+loaded module, a livepatch's for instance, to see whether the code it
+carries runs (:doc:`livepatches`). The signed loader looks the function
+up by its name alone, in vmlinux first and then in each module, so name
+a function vmlinux and the other modules do not have, and build the
+target kernel with ``CONFIG_DEBUG_INFO_BTF_MODULES``. The module's name is
+the one ``/sys/module`` gives it, with ``_`` for a ``-`` of its file name.
+
+The target refuses the load as ``attach_target_missing`` while the
+module has no BTF under ``/sys/kernel/btf``, and as
+``attach_scope_mismatch`` when the link the kernel made attaches in
+vmlinux or another module. While the upatch is loaded the kernel holds
+the module, which cannot be removed until the upatch is unloaded. At
+boot, a upatch whose module is not loaded stays dormant: archived and
+in the ``init`` event's set, not loaded, and no failure.
+
 fmod_ret
 --------
 

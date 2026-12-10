@@ -945,7 +945,8 @@ Attestation, event logs, and TPM
        ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
        name cut at 256 bytes and the sequence number most significant byte
        first; the event, or the next history root, is the digest, or zeros
-       with the error; a BPF or Java load or unload takes the model's tag
+       with the error; a BPF, Java or klp load or unload takes the
+       model's tag
    * - ``measured-fold-model``
      - ``measured_event()``, ``measured_holds()``
      - Every sequence of up to six init, load and unload records over two
@@ -1151,11 +1152,11 @@ Upatch format, metadata, and writers
      - Every file: the header is read from a buffer of exactly its size
        for files of any size
      - Reads nothing past the header; an accepted header has its magic,
-       version, zero reserved fields and a terminated name, a BPF or Java
-       payload, a signature, every section inside the file and behind
-       the header; a BPF payload has a loader of whole aligned
-       instructions and a ``.rodata`` offset inside the data, a Java
-       payload data and none of the loader's fields
+       version, zero reserved fields and a terminated name, a BPF, Java
+       or klp payload, a signature, every section inside the file and
+       behind the header; a BPF payload has a loader of whole aligned
+       instructions and a ``.rodata`` offset inside the data, a Java or
+       klp payload data and none of the loader's fields
    * - ``upatch-signed-sections``
      - ``parse_signed_sections()``
      - Data of 15, 16, 40 and 64 bytes
@@ -1178,6 +1179,24 @@ Upatch format, metadata, and writers
      - Names terminated, each source non-empty and inside the section
        behind the entries, every kind set, nothing kept on refusal,
        ``-ENOENT`` past the last decoder
+   * - ``kmod``
+     - ``kmod_parse()``, ``kmod_release()``, ``kmod_name_valid()``,
+       ``kmod_names_agree()``
+     - Modules of 0, 1, 12, 40, 64, 72 and 80 bytes
+     - Reads nothing outside the module; a signature it takes ends the
+       module behind an object of at least an ELF header, a module
+       without one is all object, the name and the vermagic it takes lie
+       inside the object, as does a terminated struct module name, a
+       release is terminated and not empty, and a refusal keeps
+       nothing
+   * - ``upatch-klp``
+     - ``parse_klp()``, ``upatch_klp_builds()``, ``upatch_klp_build()``
+     - Sections of every length declaring up to 2 builds, and any count
+       in a section too short for 3 entries
+     - The replace flag and a count of at least one; each build ID of 1
+       to 64 bytes inside its entry, each release terminated and not
+       empty, each module non-empty and inside the section behind the
+       table and the module before it, ``-ENOENT`` past the last build
    * - ``upatch-policy-labels``
      - ``parse_policy_labels()``
      - Sections of 0, 1 and 2 labels and the lengths around them
@@ -1207,8 +1226,9 @@ Upatch format, metadata, and writers
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
        uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and device classes, set and within the known
-       mask, only on XDP
+       multi program, device classes, set and within the known mask,
+       only on XDP, and a module name of ``[A-Za-z0-9_]`` of at most 55
+       bytes on an ``fentry`` or ``fexit`` program in a module
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1347,6 +1367,15 @@ Upatch format, metadata, and writers
        refused. The writer's fixed structural fields are asserted and
        stored again as equal constants before the reader runs; target
        block parser loops are unreachable
+   * - ``upatch-writer-modules``
+     - The entries ``build_prog_metadata()`` writes with an attach module
+     - 6 objects from a table: ``fentry`` and ``fexit`` sections,
+       sleepable or not and optional or not, alone, beside an ``lsm``
+       program or behind a kprobe; and an ``lsm`` or a ``tp_btf`` program
+       alone, which the writer must refuse
+     - Each ``fentry`` and ``fexit`` program reads back in the module and
+       every other program as it would without one; an object with no
+       program to attach in the module is refused with nothing written
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
      - 22 objects from a table: each uprobe section form at the path
@@ -1777,8 +1806,9 @@ Attestation, event logs, and TPM
    * - ``Shirudo.Events``, the event encodings of :src:`util/chain.c`
        and the history root's step of :src:`util/chain_history.c`
      - ``bytes_injective``: two admitted events hash the same bytes only
-       when they are the same event, a Java load or unload never a BPF
-       one; ``listing_injective``: the init event's listing spells one set,
+       when they are the same event, a load or unload of one payload
+       type never one of another; ``listing_injective``: the init event's
+       listing spells one set,
        each member's type with it, while no name holds a newline;
        ``sorts_unique``: ``qsort()`` leaves a set of distinct names in one
        order; ``replay_injective_on``, ``replay_collision``: equal
@@ -1989,6 +2019,7 @@ a proof covers.
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
+       :src:`util/klp.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
        :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
@@ -2001,7 +2032,8 @@ a proof covers.
    * - :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
        :src:`util/elf_target.c`, :src:`util/kernel_abi.c`,
        :src:`util/nv_writer.c`, :src:`util/sign.c`,
-       :src:`util/tls_openssl.c`, :src:`util/upatch_decode.c`
+       :src:`util/tls_openssl.c`, :src:`util/upatch_decode.c`,
+       :src:`tools/shirudo-build/klp.c`
      - Mostly calls into a library a harness would have to model whole:
        OpenSSL, libcurl, libelf, the BTF reader of libbpf and LuaJIT
    * - :src:`util/format.c`, :src:`util/help.c`, :src:`util/report.c`,

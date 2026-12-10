@@ -32,8 +32,12 @@ a package may have:
        source, target                 a file shipped as it is
    [[upatches]]                       up to 128
        source                         the BPF program, names the upatch
-       type                           bpf or java
+       type                           bpf, java or klp
+       attach_module                  the module fentry and fexit attach in
+       kernel                         the kernel a klp source is for
        load_target, unload_target     where the artifacts go
+     [[upatches.build]]               up to 15 per klp upatch
+       module, kernel                 a livepatch for another kernel
      [[upatches.rodata]]              up to 16 per upatch
        symbol, input, generator,      generated .rodata
        update
@@ -94,8 +98,8 @@ read the publication.
 Nesting
 ~~~~~~~
 
-``[[upatches.rodata]]``, ``[[upatches.policy]]`` and the
-``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
+``[[upatches.rodata]]``, ``[[upatches.policy]]``, ``[[upatches.build]]``
+and the ``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
 them. Write an entry's own keys before its first sub-table: a key after
 ``[upatches.tree]`` belongs to that table.
 
@@ -208,15 +212,29 @@ from the artifact's payload digest, so a package always ships both.
      - A ``.bpf.c``, ``.bpf.o`` or ``.o`` file inside the package
        directory, or a ``.jar`` for a Java upatch, under the same rules as
        a file ``source``. The upatch name is its base name without
-       ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``. There is no key to set
-       another name.
+       ``.bpf.c``, ``.bpf.o``, ``.o``, ``.jar`` or ``.ko``. There is no
+       key to set another name.
    * - ``type``
      - string
      - no
-     - ``bpf``, the default, or ``java``, in any case. A ``java`` upatch
-       signs its ``.jar`` source as a Java agent (see
+     - ``bpf``, the default, ``java`` or ``klp``, in any case. A ``java``
+       upatch signs its ``.jar`` source as a Java agent (see
        :doc:`/reference/cli/build`) and takes no ``[[upatches.rodata]]``
-       or ``[[upatches.policy]]``.
+       or ``[[upatches.policy]]``. A ``klp`` upatch signs its ``.ko``
+       source, the livepatch module ``klp-build`` wrote for ``kernel``,
+       and one module per ``[[upatches.build]]`` into one klp upatch, and
+       takes neither of those tables nor ``attach_module``.
+   * - ``kernel``
+     - string
+     - for ``klp``
+     - The ``vmlinux`` of the kernel the ``.ko`` source is for, or a copy
+       of its ``/sys/kernel/notes``, inside the package directory.
+   * - ``attach_module``
+     - string
+     - no
+     - For a ``bpf`` upatch, the loaded module its ``fentry`` and
+       ``fexit`` programs attach in, as ``shirudo build
+       --attach-module`` takes it: 1 to 55 of ``[A-Za-z0-9_]``.
    * - ``load_target``
      - string
      - no
@@ -236,9 +254,9 @@ from the artifact's payload digest, so a package always ships both.
 
 Keep both targets directly under ``upatches/``. On a target, ``bpm
 install`` loads every file in the package's ``upatches/`` directory whose
-name contains ``.upatch`` but not ``.unload.upatch``, in name order, and
-``bpm uninstall`` applies every ``upatches/*.unload.upatch`` in reverse
-name order. ``bpm upgrade`` applies the old version's unload directives
+name contains ``.upatch`` but not ``.unload.upatch``, the klp upatches
+first and each kind in name order, and ``bpm uninstall`` applies every
+``upatches/*.unload.upatch`` in reverse, the klp directives last. ``bpm upgrade`` applies the old version's unload directives
 before it loads the new version, and pairs ``<x>.unload.upatch`` with
 ``<x>.upatch`` to restore the old version when the new one fails. An
 artifact elsewhere is shipped but never loaded.
@@ -251,6 +269,43 @@ package's ``/usr/share/shirudo/bpf/include``, and ``vmlinux.h`` at
 of the directory ``bpm build`` runs in, then of the package directory,
 then at the installed path. ``bpm build`` passes no extra compiler
 flags.
+
+``[[upatches.build]]``
+~~~~~~~~~~~~~~~~~~~~~~
+
+One more build of a ``klp`` upatch, up to 15: the livepatch module
+``klp-build`` wrote for another kernel. The target loads the build whose
+kernel's build ID is the running kernel's (see
+:doc:`/upatches/write/livepatches`).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 12 12 58
+
+   * - Key
+     - Type
+     - Required
+     - Rules
+   * - ``module``
+     - string
+     - yes
+     - The ``.ko``, inside the package directory.
+   * - ``kernel``
+     - string
+     - yes
+     - That kernel's ``vmlinux``, or a copy of its ``/sys/kernel/notes``,
+       inside the package directory.
+
+.. code-block:: toml
+
+   [[upatches]]
+   type = "klp"
+   source = "7.3/livepatch-fix.ko"     # upatch name: livepatch-fix
+   kernel = "7.3/vmlinux"
+
+   [[upatches.build]]
+   module = "7.4/livepatch-fix.ko"
+   kernel = "7.4/vmlinux"
 
 ``[[upatches.rodata]]``
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -538,8 +593,8 @@ Unknown keys and tables
    * - Where
      - Result
    * - an unknown key in ``[package]``, ``[[files]]``, ``[[upatches]]``,
-       ``[[upatches.rodata]]``, ``[[upatches.policy]]`` or
-       ``[upatches.tree.selector]``
+       ``[[upatches.rodata]]``, ``[[upatches.policy]]``,
+       ``[[upatches.build]]`` or ``[upatches.tree.selector]``
      - refused
    * - an unknown array of tables, ``[[name]]``
      - refused
@@ -575,6 +630,8 @@ Limits and reserved names
      - 16
    * - ``[[upatches.policy]]`` tables per upatch
      - 64
+   * - ``[[upatches.build]]`` tables per klp upatch
+     - 15
    * - ``paths`` per policy table
      - 16
    * - values per selector key

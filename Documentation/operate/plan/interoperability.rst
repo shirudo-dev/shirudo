@@ -322,23 +322,28 @@ Module loading and kernel live patching
    cannot verify it, and the kernel does not refuse the module itself,
    it asks lockdown, and ``lsm/locked_down`` refuses it from ``init`` on
    (A4 in :doc:`/security/threat-model`). A livepatch module, as kpatch
-   or the kernel's ``klp-build`` produce, is a kernel module like any
-   other.
+   or the kernel's ``klp-build`` produce, is refused whatever key signed
+   it: ``lsm/kernel_post_read_file`` and ``lsm/kernel_post_load_data``
+   let only a task with runtime authority load a module whose
+   ``.modinfo`` has a ``livepatch`` tag.
 :Symptom: ``init_module(2)`` and ``finit_module(2)`` of an unsigned
    module fail with ``EPERM`` (``modprobe`` prints ``Operation not
    permitted``), and the integrity counter ``ModuleSignature`` counts
    it. ``modprobe --force``, which strips the version checks, makes a
-   signed module count as unsigned.
+   signed module count as unsigned. The same calls fail with ``EPERM``
+   for every livepatch module, signed or not, and ``Livepatch`` counts
+   them: ``kpatch load``, ``insmod`` of a ``klp-build`` module and the
+   livepatch services of distributions fail on a target. shirudo itself
+   loads a ``klp-build`` module shipped as a klp upatch.
 :What to do: Build the kernel with ``CONFIG_MODULE_SIG``, as
    :doc:`/operate/plan/hardening` lists and the pre-flight check
    ``module_signatures`` requires, and sign every module the
-   target loads, livepatch modules included, with a key the kernel
-   trusts. A signed module runs as kernel code outside every shirudo
-   check. Unloading a
+   target loads with a key the kernel trusts. A signed module runs as
+   kernel code outside every shirudo check. A target takes live
+   patches only as klp upatches (:doc:`/upatches/write/livepatches`):
+   patch it with one, a BPF upatch or a fixed kernel. Unloading a
    module that a kprobe upatch targets leaves the upatch loaded and
    measured but without effect, a reading of the kernel source (R21).
-   shirudo's tests do not cover a livepatch and a upatch on the same
-   function.
 
 Other LSMs
 ----------

@@ -60,6 +60,8 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_klp;
+	__u32				signed_klp_len;
 };
 
 struct upatch_decoder_view {
@@ -143,6 +145,24 @@ __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
 
+/* One build of a klp load, pointing into the upatch. */
+struct upatch_klp_view {
+	const __u8	*build_id;
+	__u32		build_id_len;
+	const char	*release;	/* terminated */
+	const void	*module;
+	__u32		module_len;
+};
+
+/*
+ * The number of builds of a klp load, 0 where it has no KLPM section, and
+ * its UPATCH_KLP_* flags.
+ */
+__u32 upatch_klp_builds(const struct upatch *u, __u32 *flags);
+/* Build idx of a klp load: 0, or -ENOENT past the last one. */
+int upatch_klp_build(const struct upatch *u, __u32 idx,
+		     struct upatch_klp_view *out);
+
 /*
  * An upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that
  * leaves the bpffs or the archive directory, and short enough for its pin
@@ -214,6 +234,14 @@ const char *policy_path_pattern(const char *path);
  * space or one of the list and glob characters ",*?|".
  */
 bool kprobe_sym_valid(const char *sym, size_t len);
+
+/*
+ * Whether the len bytes at name are a name the kernel loads a module
+ * under, as /sys/module and the module's BTF give it: 1 to
+ * UPATCH_MODULE_NAME_MAX of [A-Za-z0-9_], a '-' of the file name being
+ * '_' there.
+ */
+bool upatch_module_name_valid(const char *name, size_t len);
 
 /*
  * The attach metadata of a load upatch, parsed strictly into one spec

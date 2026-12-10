@@ -161,8 +161,9 @@ Header
    * - 352
      - 4
      - ``type``
-     - ``1`` (``UPATCH_TYPE_BPF``) or ``2`` (``UPATCH_TYPE_JAVA``), see
-       `Java payloads`_. Equal to the signed ``PTYP`` section, or 1 where
+     - ``1`` (``UPATCH_TYPE_BPF``), ``2`` (``UPATCH_TYPE_JAVA``, see
+       `Java payloads`_) or ``3`` (``UPATCH_TYPE_KLP``, see
+       `klp payloads`_). Equal to the signed ``PTYP`` section, or 1 where
        there is none.
    * - 356
      - 4
@@ -194,7 +195,8 @@ Signature
    * - Size
      - At most 16 KiB from the writer. The kernel accepts at most 64 KiB.
    * - Verifier
-     - For a Java payload, the target in userspace, see `Java payloads`_.
+     - For a Java or klp payload, the target in userspace, see
+       `Java payloads`_.
        For a BPF payload, the kernel, during ``BPF_PROG_LOAD`` of the loader, with
        ``attr.keyring_id`` set to ``KEY_SPEC_BPF_KEYRING`` (the ``.bpf``
        keyring). The target passes ``data`` as the frozen value of a
@@ -325,17 +327,24 @@ Section tags
      - ``0x50595450``
      - 4
      - The payload type, a little-endian ``__u32`` equal to the header
-       ``type``. Required in a Java payload, absent from a BPF one.
+       ``type``. Required in a Java or klp payload, absent from a BPF
+       one.
    * - ``JAVA``
      - ``0x4156414a``
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``KLPM``
+     - ``0x4d504c4b``
+     - variable
+     - The livepatch modules, one build for each kernel, see
+       `KLPM section`_. Required in a klp load artifact.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
 directive, or ``UPGM`` and optional ``DCDB`` and ``SHPL`` sections for a
 load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
-``UNLD`` for an unload directive or ``JAVA`` for a load artifact.
+``UNLD`` for an unload directive or ``JAVA`` for a load artifact, and for
+a klp payload ``NAME`` and ``PTYP``, then ``UNLD`` or ``KLPM``.
 
 Java payloads
 ~~~~~~~~~~~~~
@@ -357,6 +366,99 @@ carry no ``PTYP``. A Java payload cannot pass for a BPF one either: its
 ``data`` has no loader, and any split of its signed bytes into a loader and
 data leaves a directory that does not end at the trailer, so the reader
 finds no ``NAME`` and the load refuses.
+
+klp payloads
+~~~~~~~~~~~~
+
+A klp payload (``type`` 3) carries kernel livepatch modules, the ``.ko``
+files ``klp-build`` writes, instead of a BPF loader. Its header and its
+signature follow the rules of a Java payload above: no loader, ``data``
+holding only signed sections, and a signature the target checks in
+userspace. Each module also carries the kernel's own module signature,
+which the kernel checks when the target loads the module.
+
+A livepatch is built for one kernel, so a klp load carries one build of
+the same fix for each kernel it applies to, at most 16, in its ``KLPM``
+section, and the build for a kernel is the one that carries its build ID.
+The target loads the build whose build ID is the running kernel's, and
+keeps an upatch without one dormant, see `Target admission`_.
+
+KLPM section
+~~~~~~~~~~~~
+
+A 16-byte header, ``nr_builds`` build entries of 152 bytes, then the
+modules.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10 8 22 60
+
+   * - Offset
+     - Size
+     - Field
+     - Meaning
+   * - 0
+     - 4
+     - ``magic``
+     - ``0x4d504c4b`` (``KLPM``).
+   * - 4
+     - 4
+     - ``version``
+     - 1.
+   * - 8
+     - 4
+     - ``flags``
+     - Bit 0, ``UPATCH_KLP_REPLACE``: the modules replace every
+       livepatch loaded before them. Version 1 requires exactly this
+       value.
+   * - 12
+     - 4
+     - ``nr_builds``
+     - 1 to 16.
+
+Each build entry:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10 8 22 60
+
+   * - Offset
+     - Size
+     - Field
+     - Meaning
+   * - 0
+     - 64
+     - ``build_id``
+     - The GNU build ID of the kernel the module is built for, as
+       ``/sys/kernel/notes`` gives it, zero-padded.
+   * - 64
+     - 4
+     - ``build_id_len``
+     - 1 to 64. No two entries carry the same build ID.
+   * - 68
+     - 4
+     - ``module_off``
+     - Offset of the module from the start of the section, behind the
+       entries and behind the module of the entry before.
+   * - 72
+     - 4
+     - ``module_len``
+     - Length of the module, not 0, inside the section.
+   * - 76
+     - 4
+     - ``reserved``
+     - 0.
+   * - 80
+     - 72
+     - ``release``
+     - The kernel release the build is for, as ``uname -r`` prints it:
+       printable ASCII without a space, NUL-padded, not empty. It names
+       the build in messages; the build ID selects it.
+
+The writer aligns each module to 8 bytes from the start of the section and
+fills the padding with zeros. A module is a signed ``.ko``, byte for byte
+as ``init_module()`` takes it: the ELF object followed by the kernel's
+appended module signature.
 
 UPGM section
 ~~~~~~~~~~~~
@@ -425,8 +527,9 @@ Each program entry is 160 bytes:
      - NUL-terminated. The kernel symbol for ``kprobe`` and
        ``kretprobe``, the function or the ``0x`` file offset as written for
        ``uprobe`` and ``uretprobe``, the function glob for ``uprobe.multi``
-       and ``uretprobe.multi`` (no ``,`` or ``|``). Empty for every other
-       kind and role.
+       and ``uretprobe.multi`` (no ``,`` or ``|``), the module for kind
+       14, 1 to 55 of ``[A-Za-z0-9_]``. Empty for every other kind and
+       role.
    * - +144
      - 16
      - ``map``
@@ -500,6 +603,17 @@ Each program entry is 160 bytes:
      - ``uretprobe/<absolute-path>:<function>``,
        ``uretprobe/<absolute-path>:0x<file-offset>``, and their
        ``uretprobe.s`` forms
+   * - 12
+     - kprobe.multi
+     - ``kprobe.multi/<symbol>[,<symbol>...]``; ``target`` is empty and
+       the names are in the ``UPKS`` block
+   * - 13
+     - kretprobe.multi
+     - ``kretprobe.multi/<symbol>[,<symbol>...]``, as kind 12
+   * - 14
+     - fentry or fexit in a module
+     - ``fentry/``, ``fentry.s/``, ``fexit/``, ``fexit.s/`` of a upatch
+       built with ``--attach-module``; ``offset`` is 0
 
 :doc:`/upatches/write/attach-kinds` describes how the target attaches each kind.
 XDP retains the 160-byte entry and UPGM version 1; readers that do not
@@ -509,8 +623,9 @@ and a table whose XDP entries share a class.
 :doc:`/upatches/write/attach-kinds` says how a device is classified.
 
 When any entry has kind 7, 9, 10 or 11, one ``UPUT`` block follows the
-program entries and ends the section. Without such an entry the section
-ends after the program entries.
+program entries. When any entry has kind 12 or 13, one ``UPKS`` block
+follows that, or the program entries when there is no ``UPUT`` block.
+The section ends after the last of these.
 
 .. list-table::
    :header-rows: 1
@@ -571,6 +686,61 @@ variable parts:
      - offsets
      - ``nr_offsets`` little-endian ``u64`` ELF file offsets, strictly
        increasing.
+
+The ``UPKS`` block has a 16-byte header:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x534b5055``, the bytes ``UPKS``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``nr_targets``
+     - Number of target records, equal to the number of kind 12 and 13
+       entries.
+   * - +12
+     - 4
+     - ``reserved``
+     - 0.
+
+Each target record is a 12-byte head followed, without padding, by its
+names:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 20 66
+
+   * - Offset
+     - Field
+     - Value
+   * - +0
+     - ``prog_idx``
+     - Index of a kind 12 or 13 program entry. Each such entry has
+       exactly one record.
+   * - +4
+     - ``nr_syms``
+     - Number of functions, 1 to 1048576.
+   * - +8
+     - ``syms_len``
+     - Length of the names, at least twice ``nr_syms``.
+   * - +12
+     - names
+     - ``syms_len`` bytes: ``nr_syms`` NUL-terminated function names of 1
+       to 511 bytes, in strictly ascending ``strcmp()`` order, of
+       printable ASCII without a blank, ``,``, ``*``, ``?`` or ``|``,
+       filling ``syms_len`` exactly.
 
 DCDB section
 ~~~~~~~~~~~~
@@ -784,11 +954,11 @@ file.
 #. ``signature`` and ``data`` each lie inside the file, and each
    non-empty one starts at or after offset 360.
 #. ``signature_len`` is not 0.
-#. ``type`` is 1 or 2.
+#. ``type`` is 1, 2 or 3.
 #. For ``type`` 1: ``loader_insns_off`` is at least 360 and a multiple of
    8, ``loader_insns_len`` is a multiple of 8 and not 0, the region lies
    inside the file, and ``rodata_data_off`` is at most ``data_len``.
-#. For ``type`` 2: ``loader_insns_off``, ``loader_insns_len``,
+#. For ``type`` 2 or 3: ``loader_insns_off``, ``loader_insns_len``,
    ``log_buf_sz``, ``nr_maps``, ``nr_progs`` and ``rodata_data_off`` are
    0, and ``data_len`` is not.
 
@@ -803,23 +973,29 @@ unload later refuses for the section it lacks, and
    ``dir_off`` and end where the trailer begins.
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
-#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``
-   or ``JAVA``, and appears at most once.
+#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
+   ``JAVA`` or ``KLPM``, and appears at most once.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
    ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` is not empty.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
    inside the section behind the entries.
+#. ``KLPM`` has magic ``KLPM``, version 1, ``flags`` 1, 1 to 16 builds,
+   all entries inside the section, and in each entry a build ID of 1 to
+   64 bytes that no entry before carries, ``reserved`` 0, a release
+   that is not empty, holds no space or control byte and ends in a NUL
+   inside its field, and a non-empty module inside the section behind
+   the entries and behind the module before.
 
 Last, the reader rejects the file unless the header ``type`` equals the
-``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java file
-whose directory is malformed is therefore rejected rather than read with
-no sections.
+``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java or
+klp file whose directory is malformed is therefore rejected rather than
+read with no sections.
 
 CBMC proves these checks of the reader for every header, of a file of
-any size, and for the signed sections, decoders, policy labels and
-program table within the bounds
+any size, and for the signed sections, decoders, policy labels, klp
+builds and program table within the bounds
 :doc:`/contribute/testing/proof-coverage` lists: what the reader accepts
 lies inside the file, and what it refuses leaves nothing behind. Within
 the bounds listed there it also proves that the reader takes what the
@@ -843,9 +1019,10 @@ of checks 1 to 7 is reported as ``parser_rejected``, see
 #. ``payload_sha256`` equals SHA-256 of ``loader_insns || data``.
 #. A ``UPGM`` section is present and parses: version 1 (any other version
    is ``EOPNOTSUPP``), ``nr_maps`` and ``nr_progs`` equal to the header's,
-   every entry valid for its role and kind, and a ``UPUT`` block that is
-   present exactly when a kind 7, 9, 10 or 11 entry exists and ends the
-   section.
+   every entry valid for its role and kind, a ``UPUT`` block that is
+   present exactly when a kind 7, 9, 10 or 11 entry exists, and a
+   ``UPKS`` block that is present exactly when a kind 12 or 13 entry
+   exists, the last of them ending the section.
 #. Each ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
    ``uretprobe.multi`` target file is a regular file whose GNU build ID
    equals the recorded one.
@@ -860,6 +1037,29 @@ certificate ``init`` enrolled in the ``.bpf`` keyring
 (``signature_rejected``). A Java unload directive takes the same checks
 with ``UNLD`` in place of ``JAVA`` and bit 0 set. See
 :doc:`/upatches/write/java-agents`.
+
+A klp load artifact takes the checks of a Java one, with ``KLPM`` in
+place of ``JAVA`` and ``PTYP`` 3 (``klp_verify``), then:
+
+#. The runtime's settings pin at least one ``klp.module_signer``
+   (``klp_disabled``).
+#. A build carries the running kernel's build ID, as
+   ``/sys/kernel/notes`` gives it (``kernel_mismatch``).
+#. That build's module is a 64-bit relocatable object with one
+   ``.modinfo``, a ``livepatch`` tag, a ``name`` of 1 to 55 of
+   ``[A-Za-z0-9_-]`` that the ``struct module`` of its
+   ``.gnu.linkonce.this_module`` carries too, a ``vermagic`` and an
+   appended module signature (``parser_rejected``).
+#. A pinned ``klp.module_signer`` verifies that signature over the object
+   (``signature_rejected``).
+#. No livepatch of the module's name is in the kernel
+   (``already_loaded``).
+#. The kernel takes the module in ``init_module()``, checking its
+   signature against its builtin and secondary trusted keys, and its
+   livepatch replaces the ones before it (``klp_load``).
+
+A klp unload directive takes the checks of a Java one, with ``PTYP`` 3.
+See :doc:`/upatches/write/livepatches`.
 
 An unload directive passes the reader, then these checks:
 
@@ -893,6 +1093,9 @@ Versioning
    * - ``UPUT``
      - 1
      - Load refused.
+   * - ``UPKS``
+     - 1
+     - Load refused.
    * - ``DCDB``
      - 1
      - Treats the directory as absent.
@@ -907,7 +1110,7 @@ A section tag the reader does not know makes it treat the directory as
 absent. A new section therefore needs readers that know its tag before
 writers emit it. Reserved fields are 0 in every file a writer emits. The
 reader checks ``reserved1`` to ``reserved3``, the directory entries'
-``reserved`` and the ``UPUT`` ``reserved`` field. It does not check
+``reserved`` and the ``UPUT`` and ``UPKS`` ``reserved`` fields. It does not check
 ``flags`` bits 1 to 31 or the ``DCDB`` ``reserved`` field.
 
 Limits

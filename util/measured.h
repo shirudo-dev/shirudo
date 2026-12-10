@@ -33,9 +33,18 @@ void measured_upatch_of(struct measured_upatch *e, const struct upatch *u);
 
 /*
  * The payload type an init record's member names in its "type": BPF
- * where it names none, Java for "java"; -EINVAL for any other.
+ * where it names none, Java for "java", klp for "klp"; -EINVAL for any
+ * other.
  */
 int measured_member_type(const char *text, __u32 *type);
+/* The "type" an init record gives a member of type, NULL for BPF. */
+const char *measured_member_label(__u32 type);
+/*
+ * The type of a member attest --expect names as [<label>:]<name>=<hex>,
+ * with *rest at the name: BPF without a label, -EINVAL for a label
+ * measured_member_type() does not take.
+ */
+int measured_member_spec(const char *spec, __u32 *type, const char **rest);
 
 /*
  * A member added to the *n of set, which holds at most max: 0, -EINVAL

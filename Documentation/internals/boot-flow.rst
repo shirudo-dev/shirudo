@@ -99,10 +99,15 @@ the switch to the root file system. It needs
    pending, extend the config PCR, read the PCR back, append the event to
    the config log, apply the config's revocations and mount it at
    ``/run/shirudo/config`` with ``ro,nodev,nosuid,noexec``.
-#. Restore the archived upatches from ``/var/lib/shirudo/upatches`` in
-   sorted order through the signed loader path. An entry without the
+#. Restore the archived upatches from ``/var/lib/shirudo/upatches``
+   through the signed loader path, the klp upatches first and each kind
+   in sorted order, so that a BPF upatch that attaches in a livepatch's
+   module finds it loaded. An entry without the
    seal label, one that is not a valid artifact, or one whose load the
-   eventlog does not record as still loaded, is ignored. The
+   eventlog does not record as still loaded, is ignored. A klp upatch
+   without a build for the kernel that booted, and a BPF upatch that
+   attaches in a module that is not loaded, stays archived and in the
+   restored set, dormant, and is no failure. The
    first failure stops the restore; upatches restored before it stay
    loaded.
 #. Bind the measurement register, extend it with one ``init`` event that

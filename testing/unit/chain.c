@@ -55,13 +55,17 @@ static void upatch_tags_are_distinct(void)
 		chain_upatch_tag(UPATCH_TYPE_BPF, false),
 		chain_upatch_tag(UPATCH_TYPE_JAVA, true),
 		chain_upatch_tag(UPATCH_TYPE_JAVA, false),
+		chain_upatch_tag(UPATCH_TYPE_KLP, true),
+		chain_upatch_tag(UPATCH_TYPE_KLP, false),
 	};
 
 	EXPECT_STREQ(tags[0], "shirudo-upatch");
 	EXPECT_STREQ(tags[1], "shirudo-unload");
 	EXPECT_STREQ(tags[2], "shirudo-java");
 	EXPECT_STREQ(tags[3], "shirudo-java-unload");
-	EXPECT_FALSE(chain_upatch_tag(3, true));
+	EXPECT_STREQ(tags[4], "shirudo-klp");
+	EXPECT_STREQ(tags[5], "shirudo-klp-unload");
+	EXPECT_FALSE(chain_upatch_tag(4, true));
 }
 
 /* The longest tag, with its NUL, the digest and a whole name. */

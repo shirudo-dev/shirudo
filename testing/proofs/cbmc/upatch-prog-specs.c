@@ -7,8 +7,9 @@
  * prog_specs_parse() reads nothing outside it, gives every program a known
  * role and kind with terminated names, every uprobe an absolute path and
  * rising offsets, every kprobe multi program terminated, strictly rising
- * names in its buffer, every XDP program known device classes, and frees
- * all it took on refusal, as prog_specs_free() does.
+ * names in its buffer, every XDP program known device classes, every
+ * program in a module a module name, and frees all it took on refusal,
+ * as prog_specs_free() does.
  */
 
 #include "proof.h"
@@ -51,7 +52,22 @@ static bool needs_target(__u32 kind)
 {
 	return kind == UPATCH_ATTACH_KPROBE ||
 	       kind == UPATCH_ATTACH_KRETPROBE ||
+	       kind == UPATCH_ATTACH_MODULE_TRACING ||
 	       kind_has_uprobe_target(kind);
+}
+
+/* The name the kernel loads a module under, as the model states it. */
+static void module_valid(const struct prog_spec *s)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(s->target) && s->target[i]; i++)
+		__CPROVER_assert(i < UPATCH_MODULE_NAME_MAX &&
+				 ((s->target[i] >= 'a' && s->target[i] <= 'z') ||
+				  (s->target[i] >= 'A' && s->target[i] <= 'Z') ||
+				  (s->target[i] >= '0' && s->target[i] <= '9') ||
+				  s->target[i] == '_'),
+				 "a module name of [A-Za-z0-9_]");
 }
 
 static void uprobe_valid(const struct prog_spec *s)
@@ -96,7 +112,7 @@ static void kprobe_multi_valid(const struct prog_spec *s)
 static void attach_valid(const struct prog_spec *s)
 {
 	__CPROVER_assert(!s->map[0], "no map");
-	__CPROVER_assert(s->kind <= UPATCH_ATTACH_KRETPROBE_MULTI, "a known attach kind");
+	__CPROVER_assert(s->kind <= UPATCH_ATTACH_MODULE_TRACING, "a known attach kind");
 	if (s->kind == UPATCH_ATTACH_XDP)
 		__CPROVER_assert(s->device_classes &&
 				 !(s->device_classes & ~(__u32)UPATCH_XDP_ALL),
@@ -113,6 +129,8 @@ static void attach_valid(const struct prog_spec *s)
 			 !s->offset, "an offset for a kprobe or uprobe alone");
 	if (kind_has_uprobe_target(s->kind))
 		uprobe_valid(s);
+	if (s->kind == UPATCH_ATTACH_MODULE_TRACING)
+		module_valid(s);
 }
 
 static void spec_valid(const struct prog_spec *s)

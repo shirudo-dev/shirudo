@@ -611,7 +611,7 @@ static const char * const integrity_order[] = {
 	"IoPort", "Msr", "AcpiTables", "DeviceTree", "PcmciaCis",
 	"Tiocsserial", "ModuleParameters", "Mmiotrace", "Debugfs", "XmonWrite",
 	"BpfWriteUser", "DbgWriteKernel", "RtasErrorInjection",
-	"XenUserActions", "Kcore", "HibernateLocation", "Other",
+	"XenUserActions", "Kcore", "HibernateLocation", "Other", "Livepatch",
 };
 
 static void tamper_counters_keep_their_places(void)
@@ -630,10 +630,10 @@ static void integrity_counters_keep_their_places(void)
 {
 	size_t i;
 
-	ASSERT_EQ(ARRAY_SIZE(integrity_order), 22);
+	ASSERT_EQ(ARRAY_SIZE(integrity_order), 23);
 	ASSERT_EQ(INTEGRITY_MAX, ARRAY_SIZE(integrity_order));
 	EXPECT_EQ(INTEGRITY_MODULE_SIGNATURE, 0);
-	EXPECT_EQ(INTEGRITY_OTHER, INTEGRITY_MAX - 1);
+	EXPECT_EQ(INTEGRITY_LIVEPATCH, INTEGRITY_MAX - 1);
 	for (i = 0; i < ARRAY_SIZE(integrity_order); i++) {
 		EXPECT_STREQ(integrity_name(i), integrity_order[i]);
 		EXPECT_TRUE(strcmp(integrity_meaning(i), "?"));
@@ -661,7 +661,7 @@ static void body_lists_the_counters_in_enum_order(void)
 		      "34,35,36,18446744073709551615,38,39,40,41,42,43],"
 		      "\"integrity\":[100,101,102,103,104,105,106,107,108,109,"
 		      "110,111,112,113,114,115,116,117,118,"
-		      "18446744073709551615,120,121],\"tree_id\":");
+		      "18446744073709551615,120,121,122],\"tree_id\":");
 }
 
 static void body_refuses_a_missing_string(void)
@@ -785,7 +785,7 @@ static void body_of_the_largest_values_fits(void)
 	in.integrity = integrity;
 
 	ASSERT_EQ(keepalive_emit(&in, body, sizeof(body), &whole), 0);
-	EXPECT_EQ(whole, 3900);
+	EXPECT_EQ(whole, 3921);
 	EXPECT_LT(whole, KEEPALIVE_BODY_MAX);
 	EXPECT_EQ(keepalive_emit(&in, body, whole, &len), -ENOSPC);
 	EXPECT_EQ(keepalive_emit(&in, body, whole + 1, &len), 0);

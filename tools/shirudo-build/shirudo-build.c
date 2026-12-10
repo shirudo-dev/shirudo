@@ -24,6 +24,7 @@
 #include "options.h"
 #include "hex.h"
 #include "image.h"
+#include "klp.h"
 #include "malloc.h"
 #include "package.h"
 #include "paths.h"
@@ -47,6 +48,10 @@ enum build_opt {
 	BUILD_UNLOAD,
 	BUILD_PAYLOAD_SHA256,
 	BUILD_JAVA,
+	BUILD_KLP,
+	BUILD_KLP_KEY,
+	BUILD_KLP_CERT,
+	BUILD_ATTACH_MODULE,
 	BUILD_EMIT_ARTIFACTS,
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
@@ -79,6 +84,16 @@ static const struct opt_spec build_opts[] = {
 	[BUILD_JAVA] = { "--java", 0, 0, NULL,
 		"with --unload and --payload-sha256, sign the directive of a "
 		"Java upatch, which the archive tells otherwise" },
+	[BUILD_KLP] = { "--klp", 0, 0, NULL,
+		"with --unload and --payload-sha256, sign the directive of a "
+		"klp upatch, which the archive tells otherwise" },
+	[BUILD_KLP_KEY] = { "--klp-key", 0, 0, "<klp_key.pem>",
+		"the key that signs livepatch modules for the kernel" },
+	[BUILD_KLP_CERT] = { "--klp-cert", 0, 0, "<klp_cert>",
+		"its certificate, one the target kernel trusts for modules" },
+	[BUILD_ATTACH_MODULE] = { "--attach-module", 0, 0, "<module>",
+		"attach the fentry and fexit programs to functions of this "
+		"loaded module, a livepatch's say, and nowhere else" },
 	[BUILD_EMIT_ARTIFACTS] = { "--emit-artifacts", 0, 0, NULL,
 		"keep the compiled .bpf.o beside the .upatch and print each "
 		"path written" },
@@ -97,12 +112,16 @@ static const struct help_section build_sections[] = {
 static const struct help build_help = {
 	.usage	    = "shirudo build <input.bpf.c|.bpf.o|.jar> "
 		      "[-o <output.upatch>] [options]\n"
+		      "       shirudo build <module.ko>=<vmlinux>... "
+		      "--klp-key <key> --klp-cert <cert> [options]\n"
 		      "       shirudo build --unload <upatch-name> "
 		      "[-o <output.upatch>] [options]",
-	.summary    = "Compile a .bpf.c, or take a .bpf.o or a Java agent "
-		      ".jar, and sign it into a\n.upatch, or sign the UNLOAD "
-		      "directive of a loaded upatch.\nfoo/bar.bpf.c becomes "
-		      "foo/bar.bpf.upatch, foo/agent.jar foo/agent.upatch.",
+	.summary    = "Compile a .bpf.c, or take a .bpf.o, a Java agent "
+		      ".jar or livepatch modules,\nand sign it into a "
+		      ".upatch, or sign the UNLOAD directive of a loaded "
+		      "upatch.\nfoo/bar.bpf.c becomes foo/bar.bpf.upatch, "
+		      "foo/agent.jar foo/agent.upatch, and\nmodules "
+		      "<name>.upatch.",
 	.sections   = build_sections,
 	.n_sections = ARRAY_SIZE(build_sections),
 	.footer	    = "The helper also serves shirudo image build and verify, "
@@ -132,6 +151,72 @@ static int derive_output(const char *input, char *buf, size_t buf_sz)
 	if (strsprintf(buf, buf_sz, "%.*s.upatch", (int)stem, input) < 0)
 		return -ENAMETOOLONG;
 	return 0;
+}
+
+/* The livepatch modules of a klp build, each <module.ko>=<kernel>. */
+struct klp_args {
+	struct klp_input	in[UPATCH_KLP_BUILDS_MAX];
+	char			modules[UPATCH_KLP_BUILDS_MAX][PATH_MAX];
+	__u32			n;
+	const char		*key;
+	const char		*cert;
+};
+
+/* 1 when arg names a module and its kernel, 0 when not, or -errno. */
+static int klp_arg_add(struct klp_args *k, const char *arg)
+{
+	const char *eq = span_find(arg, strlen(arg), ".ko=");
+
+	if (!eq)
+		return 0;
+	if (k->n >= UPATCH_KLP_BUILDS_MAX)
+		return -E2BIG;
+	if (strsprintf(k->modules[k->n], sizeof(k->modules[k->n]), "%.*s",
+		       (int)(eq - arg) + 3, arg) < 0)
+		return -ENAMETOOLONG;
+	k->in[k->n].module = k->modules[k->n];
+	k->in[k->n].kernel = eq + 4;
+	k->n++;
+	return 1;
+}
+
+/*
+ * The upatch is named after the first module's file, fix.ko giving fix,
+ * and written to <name>.upatch in the current directory.
+ */
+static int build_klp(const struct klp_args *k, const char *output,
+		     const char *name, const char *pkey, const char *cert)
+{
+	char name_buf[UPATCH_NAME_MAX], output_buf[PATH_MAX];
+	const char *base;
+	int ret;
+
+	if (!k->key || !k->cert) {
+		pr_err("livepatch modules take --klp-key and --klp-cert");
+		return 2;
+	}
+	if (!name) {
+		base = strrchr(k->in[0].module, '/');
+		base = base ? base + 1 : k->in[0].module;
+		if (strsprintf(name_buf, sizeof(name_buf), "%.*s",
+			       (int)(strlen(base) - 3), base) < 0) {
+			pr_err("upatch name from %s too long", base);
+			return 2;
+		}
+		name = name_buf;
+	}
+	if (!output) {
+		if (strsprintf(output_buf, sizeof(output_buf), "%s.upatch",
+			       name) < 0) {
+			pr_err("derived output path too long for '%s'", name);
+			return 1;
+		}
+		output = output_buf;
+		pr_info("writing %s (no -o given)", output);
+	}
+	ret = build_package_klp_load(k->in, k->n, output, name, pkey, cert,
+				     k->key, k->cert);
+	return ret ? 1 : 0;
 }
 
 /* The .bpf.o sits beside the .upatch. */
@@ -215,8 +300,10 @@ static int build_upatch_main(int argc, const char **args,
 	char output_buf[PATH_MAX];
 	char name_buf[256];
 	const char *bpf_o;
+	const char *attach_module = NULL;
 	int emit_artifacts = 0;
-	bool java = false;
+	static struct klp_args klp_args;
+	bool java = false, klp = false;
 	int pkey_explicit = 0;
 	int cert_explicit = 0;
 	struct opt_parser p;
@@ -257,6 +344,18 @@ static int build_upatch_main(int argc, const char **args,
 		case BUILD_JAVA:
 			java = true;
 			break;
+		case BUILD_KLP:
+			klp = true;
+			break;
+		case BUILD_KLP_KEY:
+			klp_args.key = p.value;
+			break;
+		case BUILD_KLP_CERT:
+			klp_args.cert = p.value;
+			break;
+		case BUILD_ATTACH_MODULE:
+			attach_module = p.value;
+			break;
 		case BUILD_EMIT_ARTIFACTS:
 			emit_artifacts = 1;
 			break;
@@ -281,6 +380,15 @@ static int build_upatch_main(int argc, const char **args,
 			}
 			break;
 		case OPT_ARG:
+			ret = klp_arg_add(&klp_args, p.value);
+			if (ret < 0) {
+				opt_usage(&p, "%s: %s", p.value,
+					  ret == -E2BIG ? "more than 16 modules" :
+					  strerror(-ret));
+				return EXIT_USAGE;
+			}
+			if (ret)
+				break;
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
 					  p.value);
@@ -294,21 +402,36 @@ static int build_upatch_main(int argc, const char **args,
 			return EXIT_USAGE;
 		}
 	}
+	if ((unload_name || input) && klp_args.n) {
+		opt_usage(&p, "livepatch modules take no other input");
+		return EXIT_USAGE;
+	}
 	if (unload_name && input) {
 		opt_usage(&p, "--unload takes no input");
 		return EXIT_USAGE;
 	}
-	if (!unload_name && !input) {
-		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar> or --unload <upatch-name>");
+	if (!unload_name && !input && !klp_args.n) {
+		opt_usage(&p, "takes <input.bpf.c|.bpf.o|.jar>, <module.ko>=<vmlinux> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
-	if (java && (!unload_name || !payload_sha256_hex)) {
-		opt_usage(&p, "--java takes --unload and --payload-sha256");
+	if ((java || klp) && (!unload_name || !payload_sha256_hex)) {
+		opt_usage(&p, "--%s takes --unload and --payload-sha256",
+			  java ? "java" : "klp");
+		return EXIT_USAGE;
+	}
+	if (java && klp) {
+		opt_usage(&p, "--java and --klp name two payload types");
 		return EXIT_USAGE;
 	}
 	if ((usrc->nr_files || usrc->sysroot) &&
-	    (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
+	    (unload_name || klp_args.n ||
+	     name_has_suffix(input, strlen(input), ".jar"))) {
 		opt_usage(&p, "--sysroot and --uprobe-file go with a .bpf.c or .bpf.o input");
+		return EXIT_USAGE;
+	}
+	if (attach_module && (unload_name || klp_args.n ||
+			      name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--attach-module takes a .bpf.c or a .bpf.o");
 		return EXIT_USAGE;
 	}
 
@@ -367,6 +490,7 @@ static int build_upatch_main(int argc, const char **args,
 				memcpy(payload_sha256, u.hdr.payload_sha256,
 				       sizeof(payload_sha256));
 				java = u.hdr.type == UPATCH_TYPE_JAVA;
+				klp = u.hdr.type == UPATCH_TYPE_KLP;
 				upatch_close(&u);
 				pr_info("--payload-sha256 derived from archive %s",
 					archive);
@@ -392,6 +516,10 @@ static int build_upatch_main(int argc, const char **args,
 			ret = build_package_java_unload(unload_name,
 							payload_sha256, output,
 							pkey, cert);
+		else if (klp)
+			ret = build_package_klp_unload(unload_name,
+						       payload_sha256, output,
+						       pkey, cert);
 		else
 			ret = build_package_unload(unload_name, payload_sha256,
 						   output, pkey, cert);
@@ -404,6 +532,9 @@ static int build_upatch_main(int argc, const char **args,
 		return ret ? 1 : 0;
 	}
 
+
+	if (klp_args.n)
+		return build_klp(&klp_args, output, name, pkey, cert);
 
 	/*
 	 * Resolve the output path before compiling: --emit-artifacts
@@ -481,7 +612,7 @@ static int build_upatch_main(int argc, const char **args,
 
 	usrc->one_upatch = true;
 	ret = build_package_load(bpf_o, src_path, output, name,
-				 NULL, 0, usrc, pkey, cert);
+				 NULL, 0, usrc, attach_module, pkey, cert);
 
 	if (temp_bpf_o) {
 		unlink(temp_bpf_o);

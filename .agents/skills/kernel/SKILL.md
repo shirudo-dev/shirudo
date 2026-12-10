@@ -34,6 +34,7 @@ it lists every page and file that names a patch, a hook or the pin.
 | `kernel/patches/*.patch` | `build-kernel.sh`, `git am --3way` in file name order, every run |
 | `kernel/kernel-ci.conf`, `kernel-ci.<arch>.conf` | `build-kernel.sh`, the test kernel (`--profile ci`), merged over `allnoconfig` |
 | `kernel/kernel.conf`, `kernel.<arch>.conf`, `blacklist.conf` | `build-kernel.sh --profile full`, the production kernel, merged over the architecture's `defconfig`, the blacklist last |
+| `kernel/klp-test/` | `build-kernel.sh --profile ci`, the test livepatches built with the test kernel into its `klp-test-<release>/`, which the VM tests load as klp upatches |
 | `testing/vm/kernel-artifact.sh` | VM goals and CI: the published run, a SHA-256 per architecture |
 
 A pull request or push that changes `kernel/`,

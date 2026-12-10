@@ -10,14 +10,20 @@
 
 #include <shirudo/misc.h>
 
+struct klp_input;
 struct upatch_policy_label_entry;
 struct uprobe_source;
 
-/* uprobe_src says which file to read for a uprobe's binary; NULL its path. */
+/*
+ * uprobe_src says which file to read for a uprobe's binary; NULL its path.
+ * attach_module, or NULL, names the module every fentry and fexit program
+ * attaches in.
+ */
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_upatch, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       const char *attach_module,
 		       const char *pkey_path, const char *cert_path);
 
 int build_package_unload(const char *name,
@@ -34,6 +40,19 @@ int build_package_java_unload(const char *name,
 			      const __u8 payload_sha256[32],
 			      const char *out_upatch,
 			      const char *pkey_path, const char *cert_path);
+
+/*
+ * A klp upatch of livepatch modules, each signed with the klp key, and
+ * the unload directive of a klp upatch.
+ */
+int build_package_klp_load(const struct klp_input *in, __u32 n,
+			   const char *out_upatch, const char *upatch_name,
+			   const char *pkey_path, const char *cert_path,
+			   const char *klp_key, const char *klp_cert);
+int build_package_klp_unload(const char *name,
+			     const __u8 payload_sha256[32],
+			     const char *out_upatch,
+			     const char *pkey_path, const char *cert_path);
 
 int build_package_patch_rodata(const char *input, const char *output,
 			       const char *symbol, const __u8 *value,

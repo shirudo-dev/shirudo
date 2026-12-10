@@ -106,8 +106,8 @@ static int validate_bpf_bounds(const struct upatch_host_header *h,
 	return 0;
 }
 
-/* A Java payload is all data: none of the loader's fields apply. */
-static int validate_java_bounds(const struct upatch_host_header *h)
+/* A Java or klp payload is all data: none of the loader's fields apply. */
+static int validate_data_bounds(const struct upatch_host_header *h)
 {
 	if (h->loader_insns_off || h->loader_insns_len ||
 	    h->log_buf_sz || h->nr_maps || h->nr_progs ||
@@ -129,7 +129,8 @@ static int validate_bounds(const struct upatch_host_header *h,
 	case UPATCH_TYPE_BPF:
 		return validate_bpf_bounds(h, n);
 	case UPATCH_TYPE_JAVA:
-		return validate_java_bounds(h);
+	case UPATCH_TYPE_KLP:
+		return validate_data_bounds(h);
 	default:
 		return -EINVAL;
 	}
@@ -253,6 +254,83 @@ static bool parse_decoders(struct upatch *u, const __u8 *bp,
 	return true;
 }
 
+static bool klp_release_valid(const char *release)
+{
+	size_t len = strnlen(release, UPATCH_KLP_RELEASE_MAX);
+
+	if (!len || len >= UPATCH_KLP_RELEASE_MAX)
+		return false;
+	for (size_t i = 0; i < len; i++)
+		if ((__u8)release[i] <= ' ' || (__u8)release[i] > '~')
+			return false;
+	return true;
+}
+
+static void klp_build_read(const __u8 *p, __u32 idx,
+			   struct upatch_klp_build *b)
+{
+	memcpy(b, p + sizeof(struct upatch_klp_header) + idx * sizeof(*b),
+	       sizeof(*b));
+}
+
+static bool klp_build_id_seen(const __u8 *p, __u32 idx,
+			      const struct upatch_klp_build *b)
+{
+	struct upatch_klp_build prev;
+
+	for (__u32 i = 0; i < idx; i++) {
+		klp_build_read(p, i, &prev);
+		if (prev.build_id_len == b->build_id_len &&
+		    !memcmp(prev.build_id, b->build_id,
+			    le32_to_cpu(b->build_id_len)))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * The KLPM section: a build for each of up to UPATCH_KLP_BUILDS_MAX
+ * kernels, each with its own build ID, and modules that follow the table
+ * and one another in its order.
+ */
+static bool parse_klp(const __u8 *p, __u32 len)
+{
+	struct upatch_klp_header h;
+	__u32 nr, flags;
+	__u64 end;
+
+	if (len < sizeof(h))
+		return false;
+	memcpy(&h, p, sizeof(h));
+	nr = le32_to_cpu(h.nr_builds);
+	flags = le32_to_cpu(h.flags);
+	if (le32_to_cpu(h.magic) != UPATCH_KLP_MAGIC ||
+	    le32_to_cpu(h.version) != UPATCH_KLP_VERSION ||
+	    flags != UPATCH_KLP_REPLACE ||
+	    !nr || nr > UPATCH_KLP_BUILDS_MAX)
+		return false;
+	end = sizeof(h) + (__u64)nr * sizeof(struct upatch_klp_build);
+	if (end > len)
+		return false;
+	for (__u32 i = 0; i < nr; i++) {
+		struct upatch_klp_build b;
+		__u32 id_len, off, mod_len;
+
+		klp_build_read(p, i, &b);
+		id_len = le32_to_cpu(b.build_id_len);
+		off = le32_to_cpu(b.module_off);
+		mod_len = le32_to_cpu(b.module_len);
+		if (!id_len || id_len > UPATCH_BUILD_ID_MAX ||
+		    le32_to_cpu(b.reserved) || !klp_release_valid(b.release) ||
+		    klp_build_id_seen(p, i, &b))
+			return false;
+		if (off < end || off > len || !mod_len || mod_len > len - off)
+			return false;
+		end = (__u64)off + mod_len;
+	}
+	return true;
+}
+
 static void forget_signed_sections(struct upatch *u)
 {
 	u->decoder_blob = NULL;
@@ -268,6 +346,8 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_type = NULL;
 	u->signed_jar = NULL;
 	u->signed_jar_len = 0;
+	u->signed_klp = NULL;
+	u->signed_klp_len = 0;
 }
 
 /*
@@ -364,6 +444,13 @@ static void parse_signed_sections(struct upatch *u)
 				goto reject;
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
+			break;
+		case UPATCH_SECTION_KLP:
+			bit = 128;
+			if (!parse_klp(data + off, len))
+				goto reject;
+			u->signed_klp = data + off;
+			u->signed_klp_len = len;
 			break;
 		default:
 			goto reject;
@@ -568,7 +655,14 @@ bool upatch_is_unload(const struct upatch *u)
 
 const char *upatch_type_str(const struct upatch *u)
 {
-	return u->hdr.type == UPATCH_TYPE_JAVA ? "java" : "bpf";
+	switch (u->hdr.type) {
+	case UPATCH_TYPE_JAVA:
+		return "java";
+	case UPATCH_TYPE_KLP:
+		return "klp";
+	default:
+		return "bpf";
+	}
 }
 
 __u32 upatch_signed_type(const struct upatch *u)
@@ -582,6 +676,40 @@ const void *upatch_signed_jar(const struct upatch *u, __u32 *len)
 {
 	*len = u->map ? u->signed_jar_len : 0;
 	return u->map ? u->signed_jar : NULL;
+}
+
+__u32 upatch_klp_builds(const struct upatch *u, __u32 *flags)
+{
+	struct upatch_klp_header h;
+
+	*flags = 0;
+	if (!u->map || !u->signed_klp)
+		return 0;
+	memcpy(&h, u->signed_klp, sizeof(h));
+	*flags = le32_to_cpu(h.flags);
+	return le32_to_cpu(h.nr_builds);
+}
+
+int upatch_klp_build(const struct upatch *u, __u32 idx,
+		     struct upatch_klp_view *out)
+{
+	const __u8 *entry;
+	struct upatch_klp_build b;
+	__u32 flags;
+
+	memset(out, 0, sizeof(*out));
+	if (idx >= upatch_klp_builds(u, &flags))
+		return -ENOENT;
+	klp_build_read(u->signed_klp, idx, &b);
+	entry = u->signed_klp + sizeof(struct upatch_klp_header) +
+		idx * sizeof(b);
+	out->build_id = entry + offsetof(struct upatch_klp_build, build_id);
+	out->build_id_len = le32_to_cpu(b.build_id_len);
+	out->release = (const char *)entry +
+		       offsetof(struct upatch_klp_build, release);
+	out->module = u->signed_klp + le32_to_cpu(b.module_off);
+	out->module_len = le32_to_cpu(b.module_len);
+	return 0;
 }
 
 bool upatch_has_decoders(const struct upatch *u)
@@ -690,6 +818,22 @@ bool kprobe_sym_valid(const char *sym, size_t len)
 		__u8 c = (__u8)sym[i];
 
 		if (c <= ' ' || c >= 0x7f || c == ',' || c == '*' || c == '?' || c == '|')
+			return false;
+	}
+	return true;
+}
+
+bool upatch_module_name_valid(const char *name, size_t len)
+{
+	size_t i;
+
+	if (!len || len > UPATCH_MODULE_NAME_MAX)
+		return false;
+	for (i = 0; i < len; i++) {
+		__u8 c = (__u8)name[i];
+
+		if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+		    !(c >= '0' && c <= '9') && c != '_')
 			return false;
 	}
 	return true;
@@ -933,6 +1077,7 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 			continue;
 		case UPATCH_ATTACH_KPROBE:
 		case UPATCH_ATTACH_KRETPROBE:
+		case UPATCH_ATTACH_MODULE_TRACING:
 			break;
 		case UPATCH_ATTACH_UPROBE_MULTI:
 		case UPATCH_ATTACH_URETPROBE_MULTI:
@@ -976,6 +1121,13 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		spec->target[sizeof(spec->target) - 1] = '\0';
 		if ((kind == UPATCH_ATTACH_KRETPROBE || kind == UPATCH_ATTACH_URETPROBE) &&
 		    spec->offset)
+			goto out;
+		if (kind == UPATCH_ATTACH_MODULE_TRACING &&
+		    (spec->offset ||
+		     !upatch_module_name_valid(spec->target,
+					       (size_t)((const char *)memchr(spec->target, '\0',
+									     sizeof(spec->target)) -
+							spec->target))))
 			goto out;
 		if (kind_is_uprobe_multi(kind) &&
 		    (strchr(spec->target, ',') || strchr(spec->target, '|')))

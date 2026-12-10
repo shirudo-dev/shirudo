@@ -185,7 +185,9 @@ without the protection.
        other integrity counters, ``t6154``). The
        kernel's lockdown LSM is not needed for them, and where it runs
        it decides first. A kernel without ``CONFIG_MODULE_SIG`` asks
-       nothing and loads any module.
+       nothing and loads any module. A livepatch module, whatever key
+       signed it, needs runtime authority (``Livepatch``, ``t6160``,
+       T6).
      - Yes. The pre-flight check ``module_signatures`` refuses a
        kernel whose BTF shows modules (``__module_address``) without
        ``mod_verify_sig``, which only ``CONFIG_MODULE_SIG`` builds.
@@ -1244,23 +1246,57 @@ EFI variable, which would have the next boot's initrd resume from a
 device root chose (``HibernateLocation``), and A9 keeps the UKI from
 naming one. :doc:`integrity-counters` lists the counters.
 
+A livepatch module redirects kernel functions to code of its own, and a
+signature from any key the kernel trusts for modules lets it pass the
+kernel's own check. One root loads could replace the livepatches
+already applied, and an older cumulative one would take a fix back
+with them. ``lsm/kernel_post_read_file`` and
+``lsm/kernel_post_load_data`` read the copy of the module the kernel
+goes on to load and refuse one whose ``.modinfo`` has a ``livepatch``
+tag, without which the kernel enables no livepatch, to every task
+without runtime authority, by either system call and before the
+signature check (``Livepatch``). They read every section named
+``.modinfo`` and compare a tag past the end of its section as the
+kernel does, so that they take every tag the kernel would; a module
+whose ``.modinfo`` sections exceed 1 MiB together counts as a
+livepatch.
+
+shirudo loads livepatches itself, as klp upatches, and two signatures
+stand before each. The operator's covers the upatch, checked as a Java
+upatch's is (T1); the module inside carries a module signature that
+shirudo checks against the ``klp.module_signer`` certificates the
+runtime image pins, and the kernel against its own trusted keys in
+``init_module(2)``. A key the kernel trusts for modules that the runtime
+does not pin, a distribution's say, signs no module shirudo loads, and a
+config image cannot pin another (``t3121``). Only a livepatch that
+replaces the ones before it loads, so the measured history names the one
+livepatch in effect: a load measures a ``klp_unload`` for each klp upatch
+it replaced. ``lsm/file_open`` refuses root a write open of
+``/sys/kernel/livepatch/<patch>/enabled``, which would take a livepatch
+out with its fix, and of ``force``, which ends a transition early
+(``Livepatch``, ``t3121``).
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key
 :Enforced at: ``lsm/kernel_load_data``, ``lsm/kernel_read_file``,
-   ``lsm/locked_down``, ``lsm/file_open``
+   ``lsm/locked_down``, ``lsm/file_open``,
+   ``lsm/kernel_post_read_file``, ``lsm/kernel_post_load_data``
 :Refusal: ``EPERM`` from ``kexec_load(2)`` and ``kexec_file_load(2)``,
-   from each lockdown check and from the open of a
-   ``HibernateLocation`` EFI variable for writing
+   from each lockdown check, from the open of a
+   ``HibernateLocation`` EFI variable or a livepatch attribute for
+   writing and from ``finit_module(2)`` and ``init_module(2)`` of a
+   livepatch module
 :Counters: ``Kexec``; the integrity counters ``ModuleSignature``,
    ``DevMem``, ``EfiTest``, ``KexecSignature``, ``PciAccess``,
    ``IoPort``, ``Msr``, ``AcpiTables``, ``DeviceTree``, ``PcmciaCis``,
    ``Tiocsserial``, ``ModuleParameters``, ``Mmiotrace``, ``Debugfs``,
    ``XmonWrite``, ``BpfWriteUser``, ``DbgWriteKernel``,
    ``RtasErrorInjection``, ``XenUserActions``, ``Kcore``,
-   ``HibernateLocation`` and ``Other``
-:Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``
-:Residual: R6, R7, R12, U11, U16
+   ``HibernateLocation``, ``Other`` and ``Livepatch``
+:Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``,
+   ``t6160``, ``t3121``
+:Residual: R6, R7, R12, R25, U11, U16, U21
 
 .. _tm-t7:
 
@@ -2115,6 +2151,17 @@ R24 A Java agent reaches only the JVMs its options reach
    which only a BPF upatch is. Detection: a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
 
+R25 A klp upatch is in effect only on a kernel it has a build for
+   A livepatch is built for one kernel. After a kernel update, a klp
+   upatch without a build for the new kernel stays archived and
+   measured, dormant, and its fix is not in effect until a build for
+   that kernel loads; boot restore does not fail for it, nor for a BPF
+   upatch that attaches in its module, dormant as well. A livepatch
+   whose transition does not end patches only the tasks that left the
+   functions it replaces. Detection: ``upatch list`` and ``status``
+   show a dormant klp upatch as not loaded, and the keepalive set leaves
+   it out.
+
 Threats to resolve
 ------------------
 
@@ -2310,6 +2357,17 @@ U20 The keepalive reports only the last 512 tree operations
    :Meanwhile: Compare such a node with its peers, and attest it with
       ``shirudo attest`` when its set matters: the register measures
       every upatch it loaded. See :doc:`/operate/run/attest`.
+
+U21 A stopped klp load leaves a livepatch no record names
+   :Affects: klp upatches on a running target.
+   :Consequence: A load stopped between ``init_module(2)`` and its
+      archive leaves a livepatch in the kernel that no archive or record
+      names, and no later command takes it out: the undo of an
+      unmeasured load finds a klp upatch by its archive. It stays until
+      the next boot, and blocks a klp load of a module of its name.
+   :Status: Code-path reading, not reproduced.
+   :Meanwhile: ``status`` reports such a livepatch under
+      ``UpatchesMeasured``, by its module name; reboot to take it out.
 
 Deferred mitigations
 --------------------

@@ -32,6 +32,7 @@
 #include "elf_target.h"
 #include "io.h"
 #include "jar.h"
+#include "klp.h"
 #include "loader.h"
 #include "help.h"
 #include "log.h"
@@ -721,6 +722,25 @@ static bool default_attach_section(const char *sec)
 
 	if (!sec)
 		return false;
+	if (sec[0] == '?')
+		sec++;
+	for (i = 0; i < ARRAY_SIZE(prefixes); i++) {
+		target = str_after_prefix(sec, prefixes[i]);
+		if (target && *target)
+			return true;
+	}
+	return false;
+}
+
+/* An fentry or fexit section, which --attach-module puts in a module. */
+static bool module_tracing_section(const char *sec)
+{
+	static const char * const prefixes[] = {
+		"fentry/", "fentry.s/", "fexit/", "fexit.s/",
+	};
+	const char *target;
+	size_t i;
+
 	if (sec[0] == '?')
 		sec++;
 	for (i = 0; i < ARRAY_SIZE(prefixes); i++) {
@@ -1549,8 +1569,13 @@ static int validate_serializer_output_map(struct bpf_object *obj)
 	return -EINVAL;
 }
 
+/*
+ * attach_module, when not NULL, is the module every fentry and fexit
+ * program of obj attaches in.
+ */
 static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			       __u32 nr_progs, struct uprobe_source *uprobe_src,
+			       const char *attach_module,
 			       void **out, __u32 *out_len)
 {
 	struct build_uprobe_target *uprobe_targets = NULL;
@@ -1560,13 +1585,19 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 	struct uprobe_read rd;
 	struct bpf_program *p;
 	__u32 i = 0, n_seen = 0, nr_uprobe_targets = 0, nr_kprobe_targets = 0;
-	__u32 xdp_classes = 0;
+	__u32 xdp_classes = 0, nr_module_progs = 0;
 	size_t len, base_len;
 	bool has_serializer = false, has_test_run = false;
 	int err;
 
 	*out = NULL;
 	*out_len = 0;
+	if (attach_module &&
+	    !upatch_module_name_valid(attach_module, strlen(attach_module))) {
+		pr_err("attach module '%s' is not 1 to %u characters of [A-Za-z0-9_]",
+		       attach_module, UPATCH_MODULE_NAME_MAX);
+		return -EINVAL;
+	}
 	bpf_object__for_each_program(p, obj) {
 		if (serializer_map_name(p)) {
 			has_serializer = true;
@@ -1728,6 +1759,16 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
+		if (attach_module && kind == UPATCH_ATTACH_RAW_TRACEPOINT &&
+		    module_tracing_section(sec)) {
+			kind = UPATCH_ATTACH_MODULE_TRACING;
+			if (strscpy(md->progs[i].target, attach_module,
+				    sizeof(md->progs[i].target)) < 0) {
+				err = -EINVAL;
+				goto err_free;
+			}
+			nr_module_progs++;
+		}
 		md->progs[i].role =
 			cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
 		md->progs[i].kind = cpu_to_le32(kind);
@@ -1843,6 +1884,12 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 		}
 		md->progs[i].offset = cpu_to_le64(offset);
 		i++;
+	}
+	if (attach_module && !nr_module_progs) {
+		pr_err("attach module '%s' given, but no fentry or fexit program attaches there",
+		       attach_module);
+		err = -EINVAL;
+		goto err_free;
 	}
 
 	len = base_len;
@@ -2016,6 +2063,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const __u8 *unload_payload, const char *src_path,
 			   const void *policy_labels, __u32 policy_labels_len,
 			   struct uprobe_source *uprobe_src,
+			   const char *attach_module,
 			   const char *pkey_path, const char *cert_path)
 {
 	LIBBPF_OPTS(gen_loader_opts, opts);
@@ -2061,6 +2109,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			goto out;
 
 		err = build_prog_metadata(obj, nr_maps, nr_progs, uprobe_src,
+					  attach_module,
 					  &attach_meta, &attach_meta_len);
 		if (!err && uprobe_src && uprobe_src->one_upatch)
 			err = uprobe_source_check_used(uprobe_src, "build");
@@ -2240,6 +2289,7 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       const char *attach_module,
 		       const char *pkey_path, const char *cert_path)
 {
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
@@ -2335,7 +2385,8 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       label_len - sizeof(*label_blob));
 	}
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
-			      label_blob, label_len, uprobe_src, pkey_path,
+			      label_blob, label_len, uprobe_src, attach_module,
+			      pkey_path,
 			      cert_path);
 	obj = NULL;
 out:
@@ -2414,19 +2465,22 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, 0, NULL, NULL, pkey_path, cert_path);
 }
 
 /*
- * A Java upatch has no loader: its data is the signed sections alone,
- * NAME and PTYP, then the jar of a load or the digest an unload expects.
- * The target verifies the signature over that data in userspace.
+ * A Java or klp upatch has no loader: its data is the signed sections
+ * alone, NAME and PTYP, then the jar or the modules of a load, or the
+ * digest an unload expects. The target verifies the signature over that
+ * data in userspace.
  */
-static int finalize_java(const char *out_path, const char *upatch_name,
-			 __u32 flags, const struct signed_section *payload,
+static int finalize_data(const char *out_path, const char *upatch_name,
+			 __u32 payload_type, __u32 flags,
+			 const struct signed_section *payload,
 			 const char *pkey_path, const char *cert_path)
 {
-	__le32 type = cpu_to_le32(UPATCH_TYPE_JAVA);
+	const char *label = payload_type == UPATCH_TYPE_KLP ? "klp" : "java";
+	__le32 type = cpu_to_le32(payload_type);
 	char signed_name[UPATCH_NAME_MAX] = {};
 	__u32 signed_data_len = 0, data_off;
 	struct signed_section sections[3];
@@ -2468,12 +2522,12 @@ static int finalize_java(const char *out_path, const char *upatch_name,
 	if (check_add_overflow(sizeof(hdr), sio.signature_sz, &data_off) ||
 	    data_off > UPATCH_FILE_MAX ||
 	    signed_data_len > UPATCH_FILE_MAX - data_off) {
-		pr_err("%s: the jar and its signature do not fit a upatch of %u bytes",
+		pr_err("%s: the payload and its signature do not fit a upatch of %u bytes",
 		       upatch_name, UPATCH_FILE_MAX);
 		err = -E2BIG;
 		goto out;
 	}
-	err = pack_header(&hdr, upatch_name, UPATCH_TYPE_JAVA, flags,
+	err = pack_header(&hdr, upatch_name, payload_type, flags,
 			  sio.payload_sha256, 0, 0,
 			  (__u32)sizeof(hdr), (__u32)sio.signature_sz,
 			  data_off, signed_data_len, 0, 0, 0, 0);
@@ -2482,8 +2536,8 @@ static int finalize_java(const char *out_path, const char *upatch_name,
 				     sio.signature_sz, signed_data,
 				     signed_data_len);
 	if (!err)
-		pr_info("wrote %s (java sig=%zu data=%u name=%s%s)", out_path,
-			sio.signature_sz, signed_data_len, upatch_name,
+		pr_info("wrote %s (%s sig=%zu data=%u name=%s%s)", out_path,
+			label, sio.signature_sz, signed_data_len, upatch_name,
 			(flags & DIRECTIVE_UNLOAD) ? " UNLOAD" : "");
 out:
 	xfree(sig_buf, MAX_SIG_SIZE);
@@ -2533,8 +2587,8 @@ int build_package_java_load(const char *jar_path, const char *out_path,
 	if (err)
 		goto out;
 	jar = (struct signed_section){ UPATCH_SECTION_JAR, buf, (__u32)len };
-	err = finalize_java(out_path, upatch_name, 0, &jar, pkey_path,
-			    cert_path);
+	err = finalize_data(out_path, upatch_name, UPATCH_TYPE_JAVA, 0, &jar,
+			    pkey_path, cert_path);
 out:
 	xfree(buf, len + 1);
 	return err;
@@ -2553,6 +2607,51 @@ int build_package_java_unload(const char *upatch_name,
 	err = check_upatch_name(upatch_name);
 	if (err)
 		return err;
-	return finalize_java(out_path, upatch_name, DIRECTIVE_UNLOAD, &unload,
-			     pkey_path, cert_path);
+	return finalize_data(out_path, upatch_name, UPATCH_TYPE_JAVA,
+			     DIRECTIVE_UNLOAD, &unload, pkey_path, cert_path);
+}
+
+int build_package_klp_load(const struct klp_input *in, __u32 n,
+			   const char *out_path, const char *upatch_name,
+			   const char *pkey_path, const char *cert_path,
+			   const char *klp_key, const char *klp_cert)
+{
+	char module_name[KMOD_NAME_MAX + 1];
+	struct signed_section klp;
+	__u8 *section;
+	__u32 len;
+	int err;
+
+	err = check_upatch_name(upatch_name);
+	if (err)
+		return err;
+	err = klp_section_build(in, n, klp_key, klp_cert, &section, &len,
+				module_name);
+	if (err)
+		return err;
+	klp = (struct signed_section){ UPATCH_SECTION_KLP, section, len };
+	err = finalize_data(out_path, upatch_name, UPATCH_TYPE_KLP, 0, &klp,
+			    pkey_path, cert_path);
+	if (!err)
+		pr_info("%s: livepatch module %s, %u build%s", upatch_name,
+			module_name, n, n == 1 ? "" : "s");
+	xfree(section, len);
+	return err;
+}
+
+int build_package_klp_unload(const char *upatch_name,
+			     const __u8 payload_sha256[32],
+			     const char *out_path,
+			     const char *pkey_path, const char *cert_path)
+{
+	struct signed_section unload = {
+		UPATCH_SECTION_UNLOAD, payload_sha256, UPATCH_PAYLOAD_HASH_LEN,
+	};
+	int err;
+
+	err = check_upatch_name(upatch_name);
+	if (err)
+		return err;
+	return finalize_data(out_path, upatch_name, UPATCH_TYPE_KLP,
+			     DIRECTIVE_UNLOAD, &unload, pkey_path, cert_path);
 }

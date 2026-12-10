@@ -101,6 +101,26 @@ test_expect_success 'config verification certificates must come from the runtime
 	done
 '
 
+test_expect_success 'livepatch module signers come from the runtime image, at most four' '
+	cp "$WORK/runtime.conf" "$WORK/klp.conf" &&
+	for i in 1 2 3 4; do
+		printf "klp.module_signer = /run/shirudo/runtime/keys/klp-cert-%s.der\n" \
+			"$i" >>"$WORK/klp.conf" || exit 1
+	done &&
+	"$H" bootstrap "$WORK/initrd.conf" "$WORK/klp.conf" >"$WORK/result" &&
+	[ "$(grep -c "^klp_signer=/run/shirudo/runtime/keys/klp-cert-" "$WORK/result")" = 4 ] &&
+	cp "$WORK/klp.conf" "$WORK/bad.conf" &&
+	printf "klp.module_signer = /run/shirudo/runtime/keys/klp-cert-5.der\n" \
+		>>"$WORK/bad.conf" &&
+	! "$H" bootstrap "$WORK/initrd.conf" "$WORK/bad.conf" &&
+	for path in /etc/klp.der /run/shirudo/runtime/../klp.der; do
+		printf "klp.module_signer = %s\n" "$path" >"$WORK/bad.conf" &&
+		! "$H" bootstrap "$WORK/initrd.conf" "$WORK/bad.conf" || exit 1
+	done &&
+	printf "klp.enable = 1\n" >"$WORK/bad.conf" &&
+	! "$H" bootstrap "$WORK/initrd.conf" "$WORK/bad.conf"
+'
+
 test_expect_success 'config PCR rejects boot PCRs and resettable PCRs' '
 	for pcr in 9 11 16 23 24 -1 invalid 99999999999999999999999999; do
 		printf "config.pcr = %s\n" "$pcr" >"$WORK/bad.conf" &&

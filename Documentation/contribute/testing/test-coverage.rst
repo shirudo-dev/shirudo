@@ -39,7 +39,8 @@ signed config image.
        match, merge commits
    * - ``t0002-check-spdx``
      - ``check-spdx.sh``: tag form by file type, the two expressions,
-       the dual license of BPF sources and package files, vendored
+       the dual license of BPF sources, package files under their
+       package's license or the dual one, vendored
        licenses, the upstream tag of a carried file, and the tree itself
    * - ``t0003-check-style``
      - ``check-style.sh``: checkpatch at 100 columns, the block-comment
@@ -277,6 +278,22 @@ signed config image.
        that is no jar, a jar without a ``Premain-Class``, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
        refused
+   * - ``t3015-klp-build``
+     - Livepatch modules for two kernels sign into one klp load, each
+       module with a module signature by the klp key and beside its
+       kernel's build ID, and an unload directive of it; a module that
+       is no livepatch or signed already, modules of two names or for
+       one kernel, a kernel without a build ID, a module name sysfs
+       would not take, a module whose ``struct module`` names it
+       otherwise and a build without the klp key are refused; ``bpm
+       build`` packages a ``klp`` upatch of two builds and its unload
+       directive, and refuses one without ``--klp-key`` or its
+       ``kernel``
+   * - ``t3016-module-tracing-metadata``
+     - ``--attach-module`` signs each ``fentry`` and ``fexit`` program,
+       sleepable or not, in the module it names; a module no such
+       program attaches in, a name with a ``-`` and the option on an
+       unload directive are refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -394,6 +411,34 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-klp-livepatch``
+     - A klp load hands the kernel the module of the running kernel's
+       build, which patches ``/proc/cmdline``, and measures a
+       ``klp_load`` that ``upatch list`` and ``status`` show; a second klp
+       load, of a upatch with a build for another kernel as well,
+       replaces it and measures its ``klp_unload`` with the reason
+       ``klp_replace``, removing its module and archive; root cannot
+       open its ``enabled`` or ``force`` for writing, each refusal counted
+       on ``Livepatch``; a re-run of ``init`` adopts the livepatch without
+       an event; a livepatch that
+       does not replace, a upatch without a build for the running
+       kernel and a module another klp key signed are refused with
+       ``parser_rejected``, ``kernel_mismatch`` and
+       ``signature_rejected`` and leave nothing; the directive of the
+       replaced upatch reports ``already_unloaded``; an unload takes the
+       livepatch out and measures a ``klp_unload``. Skipped when the
+       staged kernel carries no ``klp-test`` modules
+   * - ``t3122-klp-observer``
+     - A BPF upatch built with ``--attach-module`` is refused as
+       ``attach_target_missing`` while the test livepatch's module is not
+       loaded; after the klp upatch, its ``fentry`` and ``fexit`` links
+       attach to the livepatch's function in the module, ``upatch get``
+       names it, and each read of ``/proc/cmdline`` the livepatch
+       answers counts at entry and at return; while it is loaded, an
+       unload of the livepatch and a klp load that would replace it are
+       refused as ``module_in_use`` with nothing measured; the observer
+       unloads, then the livepatch. Skipped when the staged kernel
+       carries no ``klp-test`` modules
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -493,7 +538,8 @@ signed config image.
        exact root, the generator scripts and their refusal of a
        certificate that is not ML-DSA-87, and multiple config certificates
    * - ``t5002-image-config``
-     - Settings a config may set, symbolic links and special files
+     - Settings a config may set, bootstrap settings it may not,
+       ``klp.module_signer`` among them, symbolic links and special files
    * - ``t5003-image-keys``
      - Signer set and revocation records in a config; a runtime
        certificate or a vouched signer whose key is not ML-DSA-87
@@ -505,7 +551,8 @@ signed config image.
      - Candidate removal and its ``EBUSY`` retries
    * - ``t5006-image-bootstrap``
      - Bootstrap settings in the initrd, ordered config verification keys,
-       duplicate paths and too many keys
+       duplicate paths and too many keys, livepatch module signers from
+       the runtime image and at most four of them
    * - ``t5007-config-update``
      - Activation events, the pending latch across a resume and a TPM
        restart, interruption, locks, symbolic links in state
@@ -552,6 +599,14 @@ signed config image.
        and after it; the boot that revokes completes ``init`` and leaves
        the file, its upatch is not restored, and ``status`` and the
        keepalive show the smaller loaded set without a condition for it
+   * - ``t5108-klp-restore``
+     - In ``functional/image-reboot/``, with ``t5106``. A klp upatch and
+       a BPF upatch that watches its livepatch, whose name sorts first,
+       loaded before the reboot: the next boot's ``init`` loads the
+       livepatch again from the initrd and then the observer in its
+       module, lists both in the ``init`` event's set, the klp upatch as
+       a ``klp`` member, with no load after it, and their directives
+       unload both
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~
@@ -756,6 +811,13 @@ signed config image.
        renamed or opened, and the second mount is not unmounted,
        remounted or mounted over; each refusal is counted, and nothing
        reaches the namespace of ``init``
+   * - ``t6160-livepatch-admission``
+     - Root's load of the signed livepatch sample, by
+       ``finit_module(2)`` and by ``init_module(2)``, and of a copy
+       without its signature, is refused and counted on ``Livepatch``
+       before the signature check; a module whose license entry became
+       a ``livepatch`` tag is refused too, and one that is no livepatch
+       loads. Skipped on a kernel without the sample
 
 ``bpm`` (7)
 ~~~~~~~~~~~
@@ -948,6 +1010,13 @@ signed config image.
        install refuses: neither the archive nor the version lands in
        what the bind shows, nothing is loaded and no state is written.
        Without a bind it installs again.
+   * - ``t7117-bpm-klp-package``
+     - A package of the test livepatch and a BPF upatch that watches it
+       in its module, the observer's name sorting first: install
+       measures the ``klp_load`` and then the observer's load, the
+       observer sees each read the livepatch answers, and uninstall
+       measures the observer's unload and then the ``klp_unload``.
+       Skipped when the staged kernel carries no ``klp-test`` modules
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1143,14 +1212,14 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 47 of the modules in
+The unit suites in :src:`testing/unit/` cover 49 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
-``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
+``java_agent``, ``json``, ``kconfig``, ``kernel_abi``, ``klp``,
+``keepalive``, ``keepalive_quote``, ``kernel_build_id``, ``kmod``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``tpm``,
@@ -1232,6 +1301,9 @@ output.
      - A kernel configuration and ``node.labels``
    * - ``kernel``
      - The kernel's ELF notes
+   * - ``kmod``
+     - A kernel module of a klp upatch: its ``.modinfo`` and its
+       appended signature
    * - ``oci-http``
      - Registry and token server responses
    * - ``oci-manifest``
@@ -1258,7 +1330,8 @@ output.
    * - ``tree-state``
      - The tree's ``state.json``, eventlog and outcome lines
    * - ``upatch``
-     - A ``.upatch`` container and its decoder table
+     - A ``.upatch`` container, its decoder table and the builds of a
+       klp load
    * - ``upatch-info``
      - A ``.upatch`` as ``upatch info`` prints it, as text and as JSON
 
@@ -1516,7 +1589,8 @@ Coverage of integrity counters
 ``t6003`` checks that every integrity counter has a name and a meaning.
 ``t6154`` asserts that a refusal moves ``ModuleSignature``, ``Kcore``
 and ``PciAccess``, the last two where the kernel has them, and that
-``status``, its JSON and the keepalive report the counters. No test
+``status``, its JSON and the keepalive report the counters. ``t6160``
+and ``t3121`` move ``Livepatch``. No test
 moves the others. The test guest boots without UEFI firmware, so it has
 no efivarfs for ``HibernateLocation``, and ``KexecSignature`` cannot
 move while the ``Kexec`` guard refuses every kexec image first.

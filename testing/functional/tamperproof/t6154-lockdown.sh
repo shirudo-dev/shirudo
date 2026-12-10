@@ -112,7 +112,7 @@ test_expect_success 'the keepalive carries every integrity counter in order' '
 import json, sys
 body = json.load(sys.stdin)
 integrity = body[\"integrity\"]
-assert len(integrity) == 22 and integrity[0] > 0, integrity
+assert len(integrity) == 23 and integrity[0] > 0, integrity
 assert body[\"flags\"] & 64 == 0, body[\"flags\"]
 "
 '

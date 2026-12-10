@@ -83,7 +83,8 @@ between on the CPU under each model:
      - No
      - No
      - No
-   * - ``fentry``, ``fexit``, ``fmod_ret``, ``tp_btf``
+   * - ``fentry``, ``fexit``, ``fmod_ret``, ``tp_btf``, and ``fentry``
+       and ``fexit`` in a module
      - Yes, of the same program
      - No
      - Yes

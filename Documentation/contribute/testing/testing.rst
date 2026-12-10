@@ -97,9 +97,13 @@ shirudo's ``main``, then dispatch ``Publish test kernel`` with the
 successful build run ID. The workflow publishes ``test-kernel-<run-id>``
 with the original x86-64 and arm64 bundle ZIPs and
 ``kernel-ci-source.tar.zst``. The source archive contains the patched
-kernel, the patch series, the CI configuration fragments and the build
+kernel, the patch series, the CI configuration fragments, the test klp
+certificate the kernel trusts for module signatures and the build
 script. The bundles contain the generated configurations and build
-metadata. Use the release's ``SHA256SUMS`` to update both architecture
+metadata, and ``klp-test-<release>/``: the test livepatches of
+:src:`kernel/klp-test` built against the kernel, unsigned, and
+the kernel's ``.notes``, from which the bundle of the test VM builds the
+klp upatch fixtures of ``t3121``. Use the release's ``SHA256SUMS`` to update both architecture
 checksums and the run ID in :src:`testing/vm/kernel-artifact.sh` together.
 Land kernel input changes first. After publishing their bundles, update
 the pin in the same change as any shirudo code that requires the new
@@ -603,7 +607,9 @@ Use a CI kernel artifact
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 The kernel CI artifacts contain the kernel image, BTF, configuration and
-modules. :src:`testing/vm/kernel-artifact.sh` pins the run the tests use.
+modules, and staging puts the test livepatches under
+``artifacts/bpf-next-kernel-debs/klp-test/``. An artifact without them
+leaves the klp fixtures out and ``t3121`` skips. :src:`testing/vm/kernel-artifact.sh` pins the run the tests use.
 A goal of ``make -C testing`` that finds no kernel under
 ``artifacts/bpf-next-kernel-debs/`` downloads and stages the CI artifact
 for the VM architecture. A target VM goal uses its kernel image, and a

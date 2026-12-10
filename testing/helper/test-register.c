@@ -193,6 +193,8 @@ static int append_tree(__s64 seq, const char *op, const char *id,
 int main(int argc, char **argv)
 {
 	__u8 event[32], chain[32];
+	__u32 type;
+	bool load;
 	int ret;
 
 	if (argc < 2)
@@ -237,10 +239,8 @@ int main(int argc, char **argv)
 			return 1;
 		return 0;
 	}
-	if ((strcmp(argv[1], "load") == 0 ||
-	     strcmp(argv[1], "java-load") == 0) && argc == 4) {
-		__u32 type = argv[1][0] == 'j' ? UPATCH_TYPE_JAVA :
-						 UPATCH_TYPE_BPF;
+	if (argc == 4 && eventlog_upatch_kind_parse(argv[1], strlen(argv[1]),
+						    &type, &load) && load) {
 		__u8 payload[32];
 
 		if (hex_decode(argv[3], payload, 32))

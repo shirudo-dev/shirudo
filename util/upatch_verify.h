@@ -28,14 +28,14 @@ int upatch_payload_digest(const struct upatch *u,
 
 /*
  * What the kernel checks of a BPF upatch, checked in userspace for a Java
- * one, which has no loader: the signed type and name, the section its
+ * or klp one, which has no loader: the signed type and name, the section its
  * direction needs, the payload digest, and the signature over the data
  * under a certificate of the runtime's set that the .bpf keyring still
  * holds. -EBADMSG for a malformed or mismatched upatch, -EKEYREJECTED
  * for a signature no such certificate made, or another negative errno
  * when the check could not run.
  */
-int java_upatch_verify(const struct upatch *u) __must_check;
+int data_upatch_verify(const struct upatch *u) __must_check;
 
 /*
  * 0 with the artifact open in *out, -ESTALE when it is not what payload
@@ -54,6 +54,27 @@ int upatch_archive_verify(const char *name,
  * or unusable, or another negative errno when that cannot be told.
  */
 int upatch_links_complete(const char *name, const char *path);
+
+/*
+ * 0 when every module an fentry or fexit program of specs attaches in is
+ * loaded with BTF, -ENOENT when one is not, where the signed loader
+ * would look its function up in vmlinux and every other module instead,
+ * or another negative errno.
+ */
+int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs);
+
+/*
+ * The same for the BPF upatch archived at path; -ESTALE when the archive
+ * is gone or unusable.
+ */
+int upatch_archive_modules_loaded(const char *path);
+
+/*
+ * 1 with its name in name when a loaded BPF upatch attaches in module,
+ * which the kernel then holds; 0 when none does, or -errno.
+ */
+int upatch_watching_module(const char *module,
+			   char name[UPATCH_NAME_MAX + 1]);
 
 /*
  * As upatch_archive_verify(), with the signed attach metadata of every
@@ -81,9 +102,12 @@ struct measured_set;
 
 /*
  * The payload loaded under name: the one its pins record, else the
- * archived one of a Java upatch whose jar is installed as archived.
- * -ENOENT when neither, -ESTALE for a Java load whose jar is missing or
- * another, or another negative errno when that cannot be told.
+ * archived one of a Java upatch whose jar is installed as archived or of
+ * a klp upatch whose livepatch is in the kernel, or that is dormant
+ * without a build for it, or of a BPF upatch that is dormant without the
+ * module it attaches in. -ENOENT when none, -ESTALE for a Java load
+ * whose jar is missing or another, or a klp load whose livepatch is not
+ * in the kernel, or another negative errno when that cannot be told.
  */
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN]) __must_check;

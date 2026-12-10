@@ -88,8 +88,27 @@ archives and extends as above, with the ``java_load`` event, then
 rewrites ``/run/environment.d/shirudo.conf``. A failure to write that
 file is a warning: the upatch is loaded and measured.
 
+A klp upatch (see :doc:`/upatches/write/livepatches`) takes these steps
+in place of loading, running and attaching a loader. ``load`` checks
+its signature as for a Java upatch (``klp_verify`` phase). It refuses
+when the runtime's settings pin no ``klp.module_signer``
+(``klp_disabled``), when the upatch has no build for the running
+kernel's build ID (``kernel_mismatch``), when no pinned signer
+signed that build's module (``signature_rejected``), and when a loaded
+BPF upatch attaches in the module of a livepatch it would replace
+(``module_in_use``). It then hands the
+module to ``init_module()``, where the kernel checks the module's
+signature against its own trusted keys, refuses a livepatch that does
+not replace the ones before it, taking it out again, and waits up to 30
+seconds for the kernel's transition to it (``klp_load`` phase). A
+transition still going on then is a warning: the livepatch is in. It
+archives and extends as above, with the ``klp_load`` event. Every other
+klp upatch is then unloaded, as the livepatch replaced theirs: an
+``klp_unload`` event with the reason ``klp_replace`` each, the removal
+of the module the replace left without a patch, and of the archive.
+
 When the copy to the archive or the register extend fails, ``load``
-removes the pins or the jar and the archive again, so that no upatch runs
+removes the pins, the jar or the livepatch and the archive again, so that no upatch runs
 unmeasured. When the extend succeeded and only the eventlog append failed,
 the upatch stays loaded and the report says ``tpm_error``. A ``load``
 stopped between its pins and its extend leaves the pins: ``status``

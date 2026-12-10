@@ -17,8 +17,9 @@
 /*
  * The PKCS#7 signature covers insns || data (the gen_loader metadata
  * blob), verified by the kernel at load time; payload_sha256 is SHA-256
- * of that same concatenation. A Java payload has no insns, and the target
- * verifies its signature over the data against the sealed certificates.
+ * of that same concatenation. A Java or klp payload has no insns, and the
+ * target verifies its signature over the data against the sealed
+ * certificates.
  * See the kernel's Documentation/bpf/signing.rst and
  * Documentation/reference/formats/upatch-format.rst in this tree.
  */
@@ -30,6 +31,7 @@
 enum upatch_type {
 	UPATCH_TYPE_BPF = 1,
 	UPATCH_TYPE_JAVA = 2,
+	UPATCH_TYPE_KLP = 3,
 };
 
 #define UPATCH_NAME_MAX		256
@@ -74,9 +76,9 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * ignores the bytes behind its own.
  * A LOAD carries its name and its attach metadata, an UNLOAD directive
  * the name of its target and the payload digest it expects, and a LOAD
- * carries decoders when its programs declare any. A Java upatch carries
- * its payload type, which the header's type must match, and a Java LOAD
- * its agent .jar.
+ * carries decoders when its programs declare any. A Java or klp upatch
+ * carries its payload type, which the header's type must match, a Java
+ * LOAD its agent .jar and a klp LOAD its livepatch modules.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -90,6 +92,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
+	UPATCH_SECTION_KLP	= 0x4d504c4bu,	/* "KLPM" le */
 };
 
 #define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
@@ -204,6 +207,7 @@ struct upatch_decoder_blob {
 #define UPATCH_KPROBE_TARGET_VERSION	1u
 #define UPATCH_KPROBE_SYM_MAX		512u		/* KSYM_NAME_LEN */
 #define UPATCH_KPROBE_SYMS_MAX		(1u << 20)	/* MAX_KPROBE_MULTI_CNT */
+#define UPATCH_MODULE_NAME_MAX		55u		/* MODULE_NAME_LEN - 1 */
 
 enum upatch_attach_kind {
 	UPATCH_ATTACH_RAW_TRACEPOINT = 0,
@@ -220,6 +224,12 @@ enum upatch_attach_kind {
 	UPATCH_ATTACH_URETPROBE = 11,
 	UPATCH_ATTACH_KPROBE_MULTI = 12,
 	UPATCH_ATTACH_KRETPROBE_MULTI = 13,
+	/*
+	 * An fentry or fexit program whose target function is in the module
+	 * the entry's target names, which the target checks the link
+	 * against.
+	 */
+	UPATCH_ATTACH_MODULE_TRACING = 14,
 };
 
 /* Bit 4 is not a class: loopback has no native XDP, so nothing selects it. */
@@ -247,7 +257,7 @@ struct upatch_prog_entry {
 			__le32 reserved;
 		} xdp;
 	};
-	char		target[UPATCH_ATTACH_TARGET_MAX]; /* probe symbol or glob */
+	char		target[UPATCH_ATTACH_TARGET_MAX]; /* probe symbol, glob or module */
 	char		map[UPATCH_PROG_MAP_MAX];
 };
 
@@ -303,5 +313,37 @@ struct upatch_kprobe_target {
 	__le32		syms_len;
 };
 
+/*
+ * The livepatch modules of a klp LOAD, its KLPM section: one build of the
+ * same fix for each kernel it applies to, told apart by the GNU build ID
+ * of that kernel's vmlinux. The table follows the header, and each module,
+ * a signed .ko as init_module() takes it, lies behind the table, in table
+ * order, at an offset from the start of the section.
+ */
+#define UPATCH_KLP_MAGIC	0x4d504c4bu	/* "KLPM" le */
+#define UPATCH_KLP_VERSION	1u
+#define UPATCH_KLP_BUILDS_MAX	16u
+#define UPATCH_KLP_RELEASE_MAX	72u		/* > __NEW_UTS_LEN */
+/* The module replaces every livepatch loaded before it. */
+#define UPATCH_KLP_REPLACE	(1u << 0)
+
+struct upatch_klp_header {
+	__le32		magic;		/* UPATCH_KLP_MAGIC */
+	__le32		version;	/* UPATCH_KLP_VERSION */
+	__le32		flags;		/* UPATCH_KLP_* */
+	__le32		nr_builds;
+};
+
+struct upatch_klp_build {
+	__u8		build_id[UPATCH_BUILD_ID_MAX];
+	__le32		build_id_len;
+	__le32		module_off;	/* from the start of the section */
+	__le32		module_len;
+	__le32		reserved;	/* zero */
+	char		release[UPATCH_KLP_RELEASE_MAX]; /* the kernel's uname -r */
+};
+
+BUILD_BUG_ON(sizeof(struct upatch_klp_header) != 16);
+BUILD_BUG_ON(sizeof(struct upatch_klp_build) != 152);
 
 #endif /* SHIRUDO_UPATCH_H */

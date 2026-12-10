@@ -19,12 +19,16 @@ mkdir "$bundle/verity"
 cp -a "$work/verity/public/." "$bundle/verity/"
 sed 's/@config_image@/config-boot-keys/g' "$templates/runtime.conf.in" \
 	>"$work/runtime.conf"
+# The test kernel trusts the test klp certificate for modules.
+openssl x509 -in "$source_dir/testing/fixtures/klp/test-klp-cert.pem" \
+	-outform DER -out "$work/klp-cert.der"
 "$source_dir/tools/gen-image/shirudo-gen-runtime" \
 	--binary "$bundle/root/usr/local/libexec/shirudo/shirudo-runtime" \
 	--bootstrap-binary "$bundle/root/usr/local/bin/shirudo" \
 	--bootstrap-conf "$work/runtime.conf" --cert "$keys/cert.der" \
 	--config-cert "$work/verity/public/config-c.der" \
 	--config-cert "$work/verity/public/config-d.der" --output "$bundle/verity/runtime" \
+	--klp-cert "$work/klp-cert.der" \
 	--keys-dir "$keys" --builder "$source_dir/tools/shirudo-build/shirudo-build" \
 	--size 64 \
 	--extra-binary "$source_dir/build/verity-tests/shirudo-policy-probe" \

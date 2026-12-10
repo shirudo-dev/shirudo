@@ -11,8 +11,8 @@ Integrity counters
 The tamper counters count attempts on shirudo's own state. The
 integrity counters count attempts on the running kernel: each way root
 has to change or read it that ``bpf2`` refuses, what lockdown in
-integrity mode refuses, ``/proc/kcore`` and the resume location, has a
-counter, and the guard adds one to it when it refuses. The counters
+integrity mode refuses, ``/proc/kcore``, the resume location and a
+livepatch module, has a counter, and the guard adds one to it when it refuses. The counters
 live in the array map ``shirudo_integrity``, which ``init`` creates,
 freezes and pins at ``/run/shirudo/bpffs/integrity`` at every boot, so
 they count this boot's refusals. No task resets them from userspace;
@@ -23,9 +23,9 @@ Counters
 --------
 
 The name and the meaning are what ``shirudo status`` prints. Each
-counter but ``HibernateLocation`` is a lockdown reason the kernel asks
-``lsm/locked_down`` about, refused with ``EPERM`` to every caller,
-shirudo's own tasks included.
+counter but ``HibernateLocation`` and ``Livepatch`` is a lockdown
+reason the kernel asks ``lsm/locked_down`` about, refused with ``EPERM``
+to every caller, shirudo's own tasks included.
 
 .. list-table::
    :header-rows: 1
@@ -114,6 +114,14 @@ shirudo's own tasks included.
    * - ``Other``
      - lockdown reason this build does not name
      - A reason of integrity mode that a later kernel adds
+   * - ``Livepatch``
+     - livepatch loaded or changed by a task without authority
+     - ``lsm/kernel_post_read_file`` and ``lsm/kernel_post_load_data``:
+       a module whose ``.modinfo`` has a ``livepatch`` tag, loaded by
+       ``finit_module(2)`` or ``init_module(2)`` by a task without
+       runtime authority, before the kernel checks its signature.
+       ``lsm/file_open``: a file of ``/sys/kernel/livepatch/<patch>/``,
+       ``enabled`` or ``force``, opened for writing by such a task
 
 The hibernation check, ``LOCKDOWN_HIBERNATION``, is refused without a
 count: every read of ``/sys/power/state`` makes it.

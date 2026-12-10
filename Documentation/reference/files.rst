@@ -313,6 +313,9 @@ to ``/run/shirudo/runtime/``.
        all allowed certificates.
    * - ``keys/cert.der``
      - The initial BPF signing certificate.
+   * - ``keys/klp-cert-<n>.der``
+     - The livepatch module signers added with ``--klp-cert``, which
+       the bootstrap's ``klp.module_signer`` entries name.
    * - Library paths
      - The interpreter and shared libraries of a dynamically linked
        binary.
@@ -378,8 +381,10 @@ by ``BPF_OBJ_GET`` (``ObjGet``). Directories stay listable.
        ``inode_rmdir_link``, ``bpf2_inode_rename_link``,
        ``inode_mkdir_link``, ``inode_symlink_link``, ``inode_link_link``,
        ``kernel_load_data_link``, ``kernel_read_file_link``,
+       ``kernel_post_read_file_link``, ``kernel_post_load_data_link``,
        ``locked_down_link``
-     - Links of the exec identity, directory entry and kexec guards.
+     - Links of the exec identity, directory entry, kexec and livepatch
+       guards.
    * - ``file_ioctl_link``, ``file_ioctl_compat_link``,
        ``bdev_integrity_link``, ``bdev_free_link``
      - Links of the ioctl guard and the dm-verity device recorders.
@@ -550,7 +555,12 @@ Kernel and system interfaces
      - Attaching ``cgroup_skb`` programs at the root cgroup.
    * - ``/sys/kernel/notes``, ``/boot/config-<release>``,
        ``/proc/config.gz``
-     - Kernel build ID and configuration, matched by tree selectors.
+     - Kernel build ID and configuration, matched by tree selectors. The
+       build ID also selects the module of a klp upatch.
+   * - ``/sys/kernel/livepatch/<module>/``
+     - The livepatch of a klp upatch: ``replace`` and ``transition``
+       read, ``enabled`` written to take it out, and its directory's
+       change time for ``status``.
    * - ``/etc/os-release``, ``/etc/machine-id``, ``/proc/meminfo``,
        ``/proc/uptime``
      - ``status --include-system``.

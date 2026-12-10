@@ -25,7 +25,10 @@ the kernel, on the call that changes state, and keep the userspace part
 small, short-lived and verified at boot. A Java upatch is the one
 exception: a JVM, not the kernel, loads its jar, so its signature is
 checked in userspace, and it is a mitigation in the JVMs it reaches, not
-a boundary against root (:doc:`/security/threat-model`, R24).
+a boundary against root (:doc:`/security/threat-model`, R24). A klp
+upatch's signature is checked in userspace too, and the kernel checks
+the module signature of the livepatch inside it again when shirudo loads
+it.
 
 The operator side has the opposite problem. It holds the only secret, the
 ML-DSA-87 signing key, and it must not need any state about the targets,
@@ -83,8 +86,8 @@ with ``.incbin`` in :src:`util/loader.c`:
     BPF admission (``lsm/bpf``, ``lsm/bpf_map``, ``lsm/bpf_prog``,
     ``lsm/bpf_prog_load``),
     the guards of the private bpffs and of ``/run/shirudo``, the mount
-    guards, the keyring and TPM command guards, the kexec and lockdown
-    refusals, the secure-exec of runtime files and the refusal of a
+    guards, the keyring and TPM command guards, the kexec, lockdown and
+    livepatch module refusals, the secure-exec of runtime files and the refusal of a
     traced one, the ``PR_SET_MM`` refusal, the device-mapper, perf and
     XFS attribute ioctl guards and the dm-verity device records.
 

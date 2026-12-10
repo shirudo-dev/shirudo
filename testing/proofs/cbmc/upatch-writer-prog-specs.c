@@ -103,6 +103,14 @@ struct shape {
 	PROG(sec, REFUSED, kind, "f", 0, 20, true)
 #define KMULTI(sec, kind, syms) \
 	PROG(sec, TAKEN, kind, "", 0, 0, false, syms)
+/* An fentry or fexit program in the module ATTACH_MODULE names. */
+#define IN_MODULE(sec) \
+	PROG(sec, TAKEN, MODULE_TRACING, ATTACH_MODULE)
+
+/* The module a variant attaches its fentry and fexit programs in. */
+#ifndef ATTACH_MODULE
+#define ATTACH_MODULE	NULL
+#endif
 
 static const struct {
 	__u32		nr_progs;
@@ -137,6 +145,13 @@ static const struct {
 	{ 1, { REFUSE("kprobe/") } },
 	{ 1, { REFUSE("kretprobe") } },
 	{ 1, { REFUSE("kretprobe/") } },
+#elif defined(MODULE_OBJECTS)
+	{ 1, { IN_MODULE("fentry/f") } },
+	{ 1, { IN_MODULE("?fexit.s/f") } },
+	{ 2, { IN_MODULE("fexit/f"), PLAIN("lsm/f", RAW_TRACEPOINT) } },
+	{ 2, { PROBE("kprobe/f", KPROBE, "f", 0), IN_MODULE("fentry.s/g") } },
+	{ 1, { { "lsm/f", "p", TAIL_NONE, REFUSED } } },
+	{ 1, { { "tp_btf/f", "p", TAIL_NONE, REFUSED } } },
 #elif defined(XDP_OBJECTS)
 	{ 1, { XDP("0", EITHER) } },
 	{ 1, { XDP("1", EITHER) } },
@@ -677,7 +692,8 @@ void harness(void)
 	text(obj.maps[2].name, SERIAL_MAP_NAME, false);
 	if (!has_output)
 		obj.maps[2].name[0] = '\0';
-	ret = build_prog_metadata(&obj, nr_maps, NR_PROGS, NULL, &md, &len);
+	ret = build_prog_metadata(&obj, nr_maps, NR_PROGS, NULL, ATTACH_MODULE,
+				  &md, &len);
 	__CPROVER_assert(verdict != TAKEN || !ret, "taken");
 	__CPROVER_assert(verdict != REFUSED || ret, "refused");
 	if (ret) {

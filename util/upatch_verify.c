@@ -20,6 +20,7 @@
 #include "chain.h"
 #include "hex.h"
 #include "java_agent.h"
+#include "klp.h"
 #include "keyring.h"
 #include "keys.h"
 #include "malloc.h"
@@ -44,21 +45,24 @@ int upatch_payload_digest(const struct upatch *u,
 			upatch_data(u), u->hdr.data_len, out);
 }
 
-static bool java_sections_complete(const struct upatch *u)
+static bool data_sections_complete(const struct upatch *u)
 {
-	__u32 len;
+	__u32 len, flags;
 
-	if (u->hdr.type != UPATCH_TYPE_JAVA ||
-	    upatch_signed_type(u) != UPATCH_TYPE_JAVA || !upatch_name_signed(u))
+	if ((u->hdr.type != UPATCH_TYPE_JAVA &&
+	     u->hdr.type != UPATCH_TYPE_KLP) ||
+	    upatch_signed_type(u) != u->hdr.type || !upatch_name_signed(u))
 		return false;
 	if (upatch_is_unload(u))
 		return upatch_signed_unload_payload(u);
+	if (u->hdr.type == UPATCH_TYPE_KLP)
+		return upatch_klp_builds(u, &flags);
 	return upatch_signed_jar(u, &len);
 }
 
 /*
  * The kernel trusts a BPF signer only through the .bpf keyring, so a
- * Java signer has to be there too. Activation already refuses a set the
+ * Java or klp signer has to be there too. Activation already refuses a set the
  * ring does not hold; this keeps the Java check from resting on that.
  */
 static int signer_enrolled(const struct trusted_set *set,
@@ -84,7 +88,7 @@ static int signer_enrolled(const struct trusted_set *set,
 	return ret ? 0 : -EKEYREJECTED;
 }
 
-static int java_signature_verify(const struct upatch *u)
+static int data_signature_verify(const struct upatch *u)
 {
 	struct trusted_set *set;
 	__u8 signer[32];
@@ -107,19 +111,19 @@ static int java_signature_verify(const struct upatch *u)
 	return ret;
 }
 
-int java_upatch_verify(const struct upatch *u)
+int data_upatch_verify(const struct upatch *u)
 {
 	__u8 digest[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
-	if (!java_sections_complete(u))
+	if (!data_sections_complete(u))
 		return -EBADMSG;
 	ret = upatch_payload_digest(u, digest);
 	if (ret)
 		return ret;
 	if (memneq_explicit(digest, u->hdr.payload_sha256, sizeof(digest)))
 		return -EBADMSG;
-	return java_signature_verify(u);
+	return data_signature_verify(u);
 }
 
 int upatch_verify_fd(int fd, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
@@ -253,6 +257,115 @@ out:
 	return ret;
 }
 
+int prog_specs_modules_loaded(const struct prog_spec *specs, __u32 nr_progs)
+{
+	char path[64 + UPATCH_MODULE_NAME_MAX];
+	__u32 i;
+
+	for (i = 0; i < nr_progs; i++) {
+		if (specs[i].kind != UPATCH_ATTACH_MODULE_TRACING)
+			continue;
+		if (strsprintf(path, sizeof(path), "/sys/kernel/btf/%s",
+			       specs[i].target) < 0)
+			return -ENAMETOOLONG;
+		if (access(path, F_OK))
+			return -errno;
+	}
+	return 0;
+}
+
+int upatch_archive_modules_loaded(const char *path)
+{
+	struct prog_spec *specs = NULL;
+	const void *attach;
+	struct upatch u;
+	__u32 len;
+	int ret;
+
+	ret = upatch_open(path, &u);
+	if (ret)
+		return stale_unless_resources(ret);
+	attach = upatch_signed_attach(&u, &len);
+	ret = attach ? prog_specs_parse(attach, len, u.hdr.nr_maps,
+					u.hdr.nr_progs, &specs) : -ESTALE;
+	if (ret) {
+		ret = stale_unless_resources(ret);
+		goto out;
+	}
+	ret = prog_specs_modules_loaded(specs, u.hdr.nr_progs);
+	prog_specs_free(specs, u.hdr.nr_progs);
+out:
+	upatch_close(&u);
+	return ret;
+}
+
+/* 1 when name has its pin directory, 0 when not, or -errno. */
+static int pin_dir_present(const char *name)
+{
+	char dir[PATH_MAX];
+	struct stat st;
+
+	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
+		return -ENAMETOOLONG;
+	if (!stat(dir, &st))
+		return 1;
+	return errno == ENOENT ? 0 : -errno;
+}
+
+/* 1 when the BPF upatch archived at path attaches in module, else 0. */
+static int archive_attaches_in(const char *path, const char *module)
+{
+	struct prog_spec *specs = NULL;
+	const void *attach;
+	struct upatch u;
+	int ret = 0;
+	__u32 len, i;
+
+	if (!seal_owns(path) || upatch_open(path, &u))
+		return 0;
+	attach = upatch_signed_attach(&u, &len);
+	if (u.hdr.type == UPATCH_TYPE_BPF && attach &&
+	    !prog_specs_parse(attach, len, u.hdr.nr_maps, u.hdr.nr_progs,
+			      &specs)) {
+		for (i = 0; i < u.hdr.nr_progs && !ret; i++)
+			ret = specs[i].kind == UPATCH_ATTACH_MODULE_TRACING &&
+			      !strcmp(specs[i].target, module);
+		prog_specs_free(specs, u.hdr.nr_progs);
+	}
+	upatch_close(&u);
+	return ret;
+}
+
+int upatch_watching_module(const char *module,
+			   char name[UPATCH_NAME_MAX + 1])
+{
+	struct dirent **names = NULL;
+	int n, i, ret = 0;
+
+	n = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
+	if (n < 0)
+		return errno == ENOENT ? 0 : -errno;
+	for (i = 0; i < n; i++) {
+		size_t len = strlen(names[i]->d_name) - strlen(".upatch");
+		char path[PATH_MAX];
+
+		if (ret || len > UPATCH_NAME_MAX)
+			continue;
+		memcpy(name, names[i]->d_name, len);
+		name[len] = '\0';
+		if (!upatch_name_valid(name) ||
+		    strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
+			       names[i]->d_name) < 0 ||
+		    !archive_attaches_in(path, module))
+			continue;
+		ret = pin_dir_present(name);
+	}
+	for (i = 0; i < n; i++)
+		libc_free(names[i]);
+	libc_free(names);
+	return ret;
+}
+
 /* -ESTALE for metadata that does not parse, -ENOMEM; u stays open. */
 static int upatch_verified_specs(const struct upatch *u,
 				 struct prog_spec **specs)
@@ -323,12 +436,46 @@ int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
 	return 0;
 }
 
+/*
+ * The payload of a BPF upatch init left dormant, archived without links
+ * because a module it attaches in is not loaded; -ENOENT for any other.
+ */
+static int dormant_payload(const char *name,
+			   __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
+{
+	char path[PATH_MAX];
+	struct upatch u;
+	int ret = 0;
+
+	if (strsprintf(path, sizeof(path), "%s/%s.upatch", UPATCHES_DIR,
+		       name) < 0)
+		return -ENAMETOOLONG;
+	if (!seal_owns(path) || upatch_open(path, &u))
+		return -ENOENT;
+	if (u.hdr.type == UPATCH_TYPE_BPF)
+		ret = upatch_archive_modules_loaded(path);
+	if (ret == -ENOENT)
+		memcpy(payload, u.hdr.payload_sha256, UPATCH_PAYLOAD_HASH_LEN);
+	upatch_close(&u);
+	if (ret == -ENOENT)
+		return 0;
+	return !ret || ret == -ESTALE ? -ENOENT : ret;
+}
+
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
+	int ret;
+
 	if (!upatch_pin_payload(name, payload))
 		return 0;
-	return java_agent_payload(name, payload);
+	ret = java_agent_payload(name, payload);
+	if (ret != -ENOENT)
+		return ret;
+	ret = klp_upatch_payload(name, payload);
+	if (ret == KLP_DORMANT)
+		return 0;
+	return ret == -ENOENT ? dormant_payload(name, payload) : ret;
 }
 
 struct unpinned_walk {

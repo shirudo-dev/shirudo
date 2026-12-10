@@ -218,6 +218,20 @@ Lockdown
     initrd would resume. The kernel's lockdown LSM, where it runs,
     decides first, and covers the boot before ``init``.
 
+Livepatch
+    A livepatch module redirects kernel functions to code of its own,
+    and passes the kernel's signature check with any key the kernel
+    trusts for modules. ``lsm/kernel_post_read_file`` and
+    ``lsm/kernel_post_load_data`` read the copy of a module the kernel
+    goes on to load, and refuse one whose ``.modinfo`` has a
+    ``livepatch`` tag to tasks without authority, before the signature
+    check. ``lsm/file_open`` refuses them a write open of
+    ``/sys/kernel/livepatch/<patch>/enabled``, which would take a
+    livepatch out, and of ``force``, which ends a transition early. It
+    finds the file by its place in sysfs, two levels below the
+    ``livepatch`` directory of sysfs's ``kernel`` directory, wherever
+    sysfs is mounted.
+
 Writable state
     ``seal`` refuses changes to labeled inodes under
     ``/var/lib/shirudo`` to tasks without runtime authority.
@@ -238,7 +252,9 @@ order:
    identity map.
 #. Attach ``task_prctl``, ``bprm_check_security``, ``inode_rmdir``,
    ``inode_rename``, ``inode_mkdir``, ``inode_symlink``, ``inode_link``,
-   ``kernel_load_data``, ``kernel_read_file`` and ``locked_down``.
+   ``kernel_load_data``, ``kernel_read_file``,
+   ``kernel_post_read_file``, ``kernel_post_load_data`` and
+   ``locked_down``.
 #. Attach ``file_ioctl``, ``file_ioctl_compat``, ``bdev_setintegrity``
    and ``bdev_free_security``.
 #. Attach ``inode_unlink``, ``inode_setxattr``, ``inode_removexattr``,
@@ -361,8 +377,10 @@ Hooks in bpf2
        mount of it, to a task without authority. Records the bpffs mount
        when the bootstrap task opens its root. Opening a
        ``HibernateLocation`` EFI variable for writing, to every caller.
+       Opening a file of ``/sys/kernel/livepatch/<patch>/`` for writing,
+       ``enabled`` or ``force``, to a task without authority.
      - ``EACCES``: ``ObjGet``. ``EPERM`` for the EFI variable:
-       ``HibernateLocation``
+       ``HibernateLocation``; for a livepatch attribute: ``Livepatch``
      - Closed.
    * - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``
      - ``PERF_EVENT_IOC_SET_BPF`` on any file,
@@ -484,6 +502,14 @@ Hooks in bpf2
        every caller.
      - ``EPERM``: ``Kexec``
      - Unconditional.
+   * - ``lsm/kernel_post_read_file``, ``lsm/kernel_post_load_data``
+     - A module, by either system call, whose ``.modinfo`` has a
+       ``livepatch`` tag, to a task without authority. Every section
+       named ``.modinfo`` is read, and a tag compared past the end of
+       its section, as the kernel compares it.
+     - ``EPERM``: ``Livepatch``
+     - An ELF the kernel refuses anyway is let through to it; one whose
+       ``.modinfo`` sections exceed 1 MiB together is refused.
    * - ``lsm/locked_down``
      - Every lockdown reason of integrity mode, an unsigned module
        included, and ``LOCKDOWN_KCORE``, to every caller.

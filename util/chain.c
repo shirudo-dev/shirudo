@@ -54,11 +54,18 @@ out:
 
 /*
  * A payload digest is hex alone, so the prefix cannot be read as part of
- * one: a Java member and a BPF member never list alike.
+ * one: members of two payload types never list alike.
  */
 static const char *member_prefix(const struct measured_upatch *m)
 {
-	return m->type == UPATCH_TYPE_JAVA ? "java " : "";
+	switch (m->type) {
+	case UPATCH_TYPE_JAVA:
+		return "java ";
+	case UPATCH_TYPE_KLP:
+		return "klp ";
+	default:
+		return "";
+	}
 }
 
 static int member_cmp(const void *a, const void *b)
@@ -77,7 +84,7 @@ int chain_init_event(const __u8 cert_sha[32],
 	char *listing;
 	int ret;
 
-	/* set_digest = SHA256(sorted "[java ]<payload_hex> <name>\n" listing) */
+	/* set_digest = SHA256(sorted "[java |klp ]<payload_hex> <name>\n" listing) */
 	if (n > 1)
 		qsort(set, n, sizeof(*set), member_cmp);
 	for (i = 0; i < n; i++)
@@ -119,6 +126,8 @@ const char *chain_upatch_tag(__u32 type, bool load)
 		return load ? "shirudo-upatch" : "shirudo-unload";
 	case UPATCH_TYPE_JAVA:
 		return load ? "shirudo-java" : "shirudo-java-unload";
+	case UPATCH_TYPE_KLP:
+		return load ? "shirudo-klp" : "shirudo-klp-unload";
 	default:
 		return NULL;
 	}

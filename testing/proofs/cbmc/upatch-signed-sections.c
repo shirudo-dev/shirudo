@@ -46,6 +46,8 @@ static __u32 tag_bit(__u32 tag)
 		return 32;
 	case UPATCH_SECTION_JAR:
 		return 64;
+	case UPATCH_SECTION_KLP:
+		return 128;
 	default:
 		return 0;
 	}
@@ -72,7 +74,8 @@ static bool kept_any(const struct upatch *u)
 {
 	return u->signed_name || u->signed_attach ||
 	       u->signed_unload_payload || u->signed_policy_labels ||
-	       u->decoder_blob || u->signed_type || u->signed_jar;
+	       u->decoder_blob || u->signed_type || u->signed_jar ||
+	       u->signed_klp;
 }
 
 static void forgotten(const struct upatch *u)
@@ -82,8 +85,25 @@ static void forgotten(const struct upatch *u)
 			 !u->nr_decoders &&
 			 !u->signed_policy_map_idx &&
 			 !u->signed_socket_policy_map_idx &&
-			 !u->signed_jar_len,
+			 !u->signed_jar_len && !u->signed_klp_len,
 			 "no length, count or map without a section");
+}
+
+/*
+ * A klp section fits in data as long as a name, where the directory has
+ * one entry: that entry names no klp section, which upatch-klp.c proves.
+ */
+static void klp_left_out(const struct upatch *u,
+			 const struct upatch_signed_trailer *tr)
+{
+	const struct upatch_signed_section *s;
+	size_t dir_off = get_le32(&tr->dir_off);
+	size_t room = (size_t)((const __u8 *)tr - u->map);
+
+	if (dir_off > room || room - dir_off < sizeof(*s))
+		return;
+	s = (const void *)(u->map + dir_off);
+	__CPROVER_assume(get_le32(&s->tag) != UPATCH_SECTION_KLP);
 }
 
 void harness(void)
@@ -96,8 +116,10 @@ void harness(void)
 	u.map = any_bytes(len);
 	tr = len < sizeof(*tr) ? NULL :
 	     (const void *)(u.map + len - sizeof(*tr));
-	if (len >= NAMED_LEN)
+	if (len >= NAMED_LEN) {
 		__CPROVER_assume(get_le32(&tr->nr_sections) <= 1);
+		klp_left_out(&u, tr);
+	}
 	u.map_size = len;
 	u.hdr.data_len = len;
 	/*
@@ -144,6 +166,7 @@ void harness(void)
 			  below(&u, u.signed_jar, u.signed_jar_len, dir_off)),
 			 "a jar below the directory");
 	__CPROVER_assert(!u.signed_policy_labels, "no policy labels");
+	__CPROVER_assert(!u.signed_klp, "no klp builds");
 	__CPROVER_assert(!u.decoder_blob ||
 			 (u.nr_decoders &&
 			  below(&u, u.decoder_blob,

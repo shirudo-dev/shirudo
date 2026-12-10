@@ -9,7 +9,7 @@ Where a program can attach, how a upatch keeps and exports its state in
 maps, arenas and serializers, how a Lua decoder turns that state into
 telemetry, what a program can miss or cannot rely on, and how to test
 the memory ordering that programs on several CPUs rely on. It also
-covers how a Java agent ships as an upatch.
+covers how a Java agent and a kernel livepatch ship as upatches.
 
 .. toctree::
    :titlesonly:
@@ -19,4 +19,5 @@ covers how a Java agent ships as an upatch.
    decoders
    pitfalls
    java-agents
+   livepatches
    memory-consistency/index

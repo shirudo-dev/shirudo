@@ -80,6 +80,8 @@ bool eventlog_upatch_record_parse(const char *record, __u32 *type,
 		{ "upatch_unload",	UPATCH_TYPE_BPF,	false },
 		{ "java_load",		UPATCH_TYPE_JAVA,	true },
 		{ "java_unload",	UPATCH_TYPE_JAVA,	false },
+		{ "klp_load",		UPATCH_TYPE_KLP,	true },
+		{ "klp_unload",		UPATCH_TYPE_KLP,	false },
 	};
 	size_t i;
 
@@ -100,6 +102,8 @@ const char *chain_upatch_tag(__u32 type, bool load)
 		return load ? "shirudo-upatch" : "shirudo-unload";
 	case UPATCH_TYPE_JAVA:
 		return load ? "shirudo-java" : "shirudo-java-unload";
+	case UPATCH_TYPE_KLP:
+		return load ? "shirudo-klp" : "shirudo-klp-unload";
 	default:
 		return NULL;
 	}

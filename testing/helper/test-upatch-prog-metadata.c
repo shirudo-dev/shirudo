@@ -383,6 +383,8 @@ int main(int argc, char **argv)
 			ret = expect_uprobe(&u, kind, argv[3], argv[4], entry_offset, 1, &first);
 		if (!ret)
 			printf("%llu\n", first);
+	} else if (strcmp(mode, "module") == 0 && argc == 4) {
+		ret = expect_attach(&u, UPATCH_ATTACH_MODULE_TRACING, argv[3], 0);
 	} else if (strcmp(mode, "kprobe-multi") == 0 && argc == 4) {
 		ret = expect_kprobe_multi(&u, UPATCH_ATTACH_KPROBE_MULTI, argv[3]);
 	} else if (strcmp(mode, "kretprobe-multi") == 0 && argc == 4) {

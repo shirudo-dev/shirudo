@@ -33,7 +33,8 @@ void harness(void)
 		path = "/outside/cert.der";
 	if (invalid == 2)
 		path = RUNTIME_DIR "/../cert.der";
-	ret = bootstrap_add_certificate(&boot, path);
+	ret = bootstrap_add_certificate(boot.certificates, KEYS_MAX,
+					&boot.n_certificates, path);
 	if (invalid)
 		__CPROVER_assert(ret == -EPERM,
 				 "certificates cannot escape the runtime");

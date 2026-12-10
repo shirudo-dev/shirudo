@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <shirudo/string.h>
+
 #include "unit.h"
 #include "upatch.h"
 
@@ -53,6 +55,54 @@ static void prog_specs_refuse_another_header_count(void)
 	EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 3, 2, &specs), -EINVAL);
 	EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 3, 0, &specs), -EINVAL);
 	EXPECT_FALSE(specs);
+}
+
+/* Metadata of one fentry or fexit program in the module named target. */
+static void one_module_tracing(__u8 *buf, const char *target, __u64 offset)
+{
+	struct upatch_prog_entry prog;
+
+	one_raw_tracepoint(buf, 0);
+	memcpy(&prog, buf + sizeof(struct upatch_prog_metadata), sizeof(prog));
+	prog.kind = cpu_to_le32(UPATCH_ATTACH_MODULE_TRACING);
+	prog.offset = cpu_to_le64(offset);
+	memcpy(prog.target, target, strlen(target));
+	memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+}
+
+static void module_tracing_names_its_module(void)
+{
+	struct prog_spec *specs = NULL;
+	__u8 buf[ONE_PROG_LEN];
+
+	one_module_tracing(buf, "shirudo_klp_test_a", 0);
+	ASSERT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), 0);
+	EXPECT_UEQ(specs[0].kind, UPATCH_ATTACH_MODULE_TRACING);
+	EXPECT_STREQ(specs[0].target, "shirudo_klp_test_a");
+	prog_specs_free(specs, 1);
+}
+
+static int parse_one(const __u8 *buf, __u32 len);
+
+static void module_tracing_refuses_what_names_no_module(void)
+{
+	char longest[UPATCH_MODULE_NAME_MAX + 2] = {};
+	__u8 buf[ONE_PROG_LEN];
+
+	one_module_tracing(buf, "", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "shirudo-klp-test-a", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "mod:func", 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	one_module_tracing(buf, "shirudo_klp_test_a", 8);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
+	memset(longest, 'm', UPATCH_MODULE_NAME_MAX);
+	one_module_tracing(buf, longest, 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), 0);
+	longest[UPATCH_MODULE_NAME_MAX] = 'm';
+	one_module_tracing(buf, longest, 0);
+	EXPECT_EQ(parse_one(buf, sizeof(buf)), -EINVAL);
 }
 
 #define KPROBE_BLOCK_LEN \
@@ -474,7 +524,7 @@ static void java_header_needs_the_signed_type(void)
 	f.trailer.nr_sections = cpu_to_le32(2);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
-	f.header.type = cpu_to_le32(3);
+	f.header.type = cpu_to_le32(UPATCH_TYPE_KLP);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 }
 
@@ -493,6 +543,273 @@ static void java_header_carries_no_loader(void)
 	java_load(&f, UPATCH_TYPE_JAVA);
 	f.header.signature_len = 0;
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+}
+
+#define KLP_BUILDS	2
+#define KLP_MODULE_LEN	8
+
+struct klp_fixture {
+	struct upatch_header header;
+	__u8 signature[8];
+	struct upatch_klp_header klp;
+	struct upatch_klp_build builds[KLP_BUILDS];
+	__u8 modules[KLP_BUILDS][KLP_MODULE_LEN];
+	char name[UPATCH_NAME_MAX];
+	__le32 type;
+	__u8 pad[4];
+	struct upatch_signed_section dir[3];
+	struct upatch_signed_trailer trailer;
+};
+
+#define KLP_DATA_OFF	offsetof(struct klp_fixture, klp)
+#define KLP_SECTION_LEN	(offsetof(struct klp_fixture, name) - KLP_DATA_OFF)
+#define KLP_MODULE_OFF(i) \
+	(offsetof(struct klp_fixture, modules[i]) - KLP_DATA_OFF)
+
+static void klp_section(struct klp_fixture *f, __u32 i, __u32 tag,
+			size_t off, __u32 len)
+{
+	f->dir[i].tag = cpu_to_le32(tag);
+	f->dir[i].off = cpu_to_le32(off - KLP_DATA_OFF);
+	f->dir[i].len = cpu_to_le32(len);
+}
+
+static void klp_build(struct klp_fixture *f, __u32 i, const char *release)
+{
+	struct upatch_klp_build *b = &f->builds[i];
+
+	memset(b->build_id, 0xb0 + i, 20);
+	b->build_id_len = cpu_to_le32(20);
+	b->module_off = cpu_to_le32(KLP_MODULE_OFF(i));
+	b->module_len = cpu_to_le32(KLP_MODULE_LEN);
+	ASSERT_TRUE(strscpy(b->release, release, sizeof(b->release)) > 0);
+	memset(f->modules[i], 'm' + i, KLP_MODULE_LEN);
+}
+
+static void klp_load(struct klp_fixture *f)
+{
+	memset(f, 0, sizeof(*f));
+	f->header.magic = cpu_to_le64(UPATCH_MAGIC);
+	f->header.version = cpu_to_le32(UPATCH_VERSION);
+	f->header.type = cpu_to_le32(UPATCH_TYPE_KLP);
+	memcpy(f->header.name, "fix", sizeof("fix"));
+	f->header.signature_off =
+		cpu_to_le32(offsetof(struct klp_fixture, signature));
+	f->header.signature_len = cpu_to_le32(sizeof(f->signature));
+	f->header.data_off = cpu_to_le32(KLP_DATA_OFF);
+	f->header.data_len = cpu_to_le32(sizeof(*f) - KLP_DATA_OFF);
+	f->klp.magic = cpu_to_le32(UPATCH_KLP_MAGIC);
+	f->klp.version = cpu_to_le32(UPATCH_KLP_VERSION);
+	f->klp.flags = cpu_to_le32(UPATCH_KLP_REPLACE);
+	f->klp.nr_builds = cpu_to_le32(KLP_BUILDS);
+	klp_build(f, 0, "7.3.0");
+	klp_build(f, 1, "7.4.0-rc1");
+	memcpy(f->name, "fix", sizeof("fix"));
+	f->type = cpu_to_le32(UPATCH_TYPE_KLP);
+	klp_section(f, 0, UPATCH_SECTION_NAME,
+		    offsetof(struct klp_fixture, name), sizeof(f->name));
+	klp_section(f, 1, UPATCH_SECTION_KLP, KLP_DATA_OFF, KLP_SECTION_LEN);
+	klp_section(f, 2, UPATCH_SECTION_TYPE,
+		    offsetof(struct klp_fixture, type), sizeof(f->type));
+	f->trailer.magic = cpu_to_le32(UPATCH_SIGNED_TRAILER_MAGIC);
+	f->trailer.version = cpu_to_le32(UPATCH_SIGNED_VERSION);
+	f->trailer.dir_off =
+		cpu_to_le32(offsetof(struct klp_fixture, dir) - KLP_DATA_OFF);
+	f->trailer.nr_sections = cpu_to_le32(3);
+}
+
+static void klp_load_opens_with_its_builds(void)
+{
+	struct upatch_klp_view b;
+	struct klp_fixture f;
+	struct upatch u;
+	__u32 flags;
+
+	klp_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_STREQ(upatch_type_str(&u), "klp");
+	EXPECT_UEQ(upatch_signed_type(&u), UPATCH_TYPE_KLP);
+	EXPECT_TRUE(upatch_name_signed(&u));
+	EXPECT_UEQ(upatch_klp_builds(&u, &flags), KLP_BUILDS);
+	EXPECT_UEQ(flags, UPATCH_KLP_REPLACE);
+	for (__u32 i = 0; i < KLP_BUILDS; i++) {
+		ASSERT_EQ(upatch_klp_build(&u, i, &b), 0);
+		EXPECT_UEQ(b.build_id_len, 20);
+		EXPECT_TRUE(!memcmp(b.build_id, f.builds[i].build_id, 20));
+		EXPECT_STREQ(b.release, f.builds[i].release);
+		EXPECT_UEQ(b.module_len, KLP_MODULE_LEN);
+		EXPECT_TRUE(!memcmp(b.module, f.modules[i], KLP_MODULE_LEN));
+	}
+	EXPECT_EQ(upatch_klp_build(&u, KLP_BUILDS, &b), -ENOENT);
+	EXPECT_TRUE(!b.module);
+	upatch_close(&u);
+}
+
+/*
+ * A KLPM section the reader refuses takes the directory with it, and the
+ * PTYP section the header's type needs, so the whole file is refused.
+ */
+static int klp_open_changed(void (*change)(struct klp_fixture *))
+{
+	struct klp_fixture f;
+	struct upatch u;
+	int ret;
+
+	klp_load(&f);
+	change(&f);
+	ret = upatch_open_memory(&f, sizeof(f), &u);
+	if (!ret)
+		upatch_close(&u);
+	return ret;
+}
+
+static void klp_bad_magic(struct klp_fixture *f)
+{
+	f->klp.magic = cpu_to_le32(UPATCH_DECODER_MAGIC);
+}
+
+static void klp_bad_version(struct klp_fixture *f)
+{
+	f->klp.version = cpu_to_le32(2);
+}
+
+static void klp_no_replace(struct klp_fixture *f)
+{
+	f->klp.flags = 0;
+}
+
+static void klp_unknown_flag(struct klp_fixture *f)
+{
+	f->klp.flags = cpu_to_le32(UPATCH_KLP_REPLACE | 2);
+}
+
+static void klp_no_builds(struct klp_fixture *f)
+{
+	f->klp.nr_builds = 0;
+}
+
+static void klp_too_many_builds(struct klp_fixture *f)
+{
+	f->klp.nr_builds = cpu_to_le32(UPATCH_KLP_BUILDS_MAX + 1);
+}
+
+static void klp_table_past_section(struct klp_fixture *f)
+{
+	f->klp.nr_builds = cpu_to_le32(KLP_BUILDS + 1);
+}
+
+static void klp_empty_build_id(struct klp_fixture *f)
+{
+	f->builds[1].build_id_len = 0;
+}
+
+static void klp_long_build_id(struct klp_fixture *f)
+{
+	f->builds[1].build_id_len = cpu_to_le32(UPATCH_BUILD_ID_MAX + 1);
+}
+
+static void klp_same_build_id(struct klp_fixture *f)
+{
+	memcpy(f->builds[1].build_id, f->builds[0].build_id, 20);
+}
+
+static void klp_reserved(struct klp_fixture *f)
+{
+	f->builds[0].reserved = cpu_to_le32(1);
+}
+
+static void klp_empty_release(struct klp_fixture *f)
+{
+	memset(f->builds[0].release, 0, sizeof(f->builds[0].release));
+}
+
+static void klp_unterminated_release(struct klp_fixture *f)
+{
+	memset(f->builds[0].release, '7', sizeof(f->builds[0].release));
+}
+
+static void klp_release_with_space(struct klp_fixture *f)
+{
+	f->builds[0].release[1] = ' ';
+}
+
+static void klp_module_in_table(struct klp_fixture *f)
+{
+	f->builds[0].module_off = cpu_to_le32(sizeof(f->klp));
+}
+
+static void klp_modules_overlap(struct klp_fixture *f)
+{
+	f->builds[1].module_off = cpu_to_le32(KLP_MODULE_OFF(0) + 4);
+}
+
+static void klp_modules_out_of_order(struct klp_fixture *f)
+{
+	f->builds[0].module_off = cpu_to_le32(KLP_MODULE_OFF(1));
+	f->builds[1].module_off = cpu_to_le32(KLP_MODULE_OFF(0));
+}
+
+static void klp_empty_module(struct klp_fixture *f)
+{
+	f->builds[0].module_len = 0;
+}
+
+static void klp_module_past_section(struct klp_fixture *f)
+{
+	f->builds[1].module_len = cpu_to_le32(KLP_MODULE_LEN + 1);
+}
+
+static void klp_section_is_strict(void)
+{
+	static void (*const changes[])(struct klp_fixture *) = {
+		klp_bad_magic, klp_bad_version, klp_no_replace,
+		klp_unknown_flag, klp_no_builds, klp_too_many_builds,
+		klp_table_past_section, klp_empty_build_id,
+		klp_long_build_id, klp_same_build_id, klp_reserved,
+		klp_empty_release, klp_unterminated_release,
+		klp_release_with_space, klp_module_in_table,
+		klp_modules_overlap, klp_modules_out_of_order,
+		klp_empty_module, klp_module_past_section,
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(changes); i++)
+		EXPECT_EQ(klp_open_changed(changes[i]), -EINVAL);
+}
+
+static void klp_header_carries_no_loader(void)
+{
+	struct klp_fixture f;
+	struct upatch u;
+
+	klp_load(&f);
+	f.header.loader_insns_off = f.header.signature_off;
+	f.header.loader_insns_len = cpu_to_le32(8);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	klp_load(&f);
+	f.header.nr_maps = cpu_to_le32(1);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+}
+
+static void klp_type_needs_its_section(void)
+{
+	struct klp_fixture f;
+	struct upatch u;
+	__u32 flags;
+
+	/* A BPF header over klp sections names another type than PTYP. */
+	klp_load(&f);
+	f.header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	/* One without a KLPM section, as an unload directive is, has none. */
+	klp_load(&f);
+	f.dir[1] = f.dir[0];
+	f.trailer.dir_off = cpu_to_le32(le32_to_cpu(f.trailer.dir_off) +
+					sizeof(f.dir[0]));
+	f.trailer.nr_sections = cpu_to_le32(2);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_UEQ(upatch_klp_builds(&u, &flags), 0);
+	EXPECT_UEQ(flags, 0);
+	upatch_close(&u);
 }
 
 /*
@@ -557,6 +874,8 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
+	UNIT_CASE(module_tracing_names_its_module),
+	UNIT_CASE(module_tracing_refuses_what_names_no_module),
 	UNIT_CASE(kprobe_multi_names_are_parsed_in_order),
 	UNIT_CASE(kprobe_multi_refuses_a_malformed_list),
 	UNIT_CASE(kprobe_multi_block_is_exact),
@@ -575,6 +894,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_load_opens_with_its_jar),
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
+	UNIT_CASE(klp_load_opens_with_its_builds),
+	UNIT_CASE(klp_section_is_strict),
+	UNIT_CASE(klp_header_carries_no_loader),
+	UNIT_CASE(klp_type_needs_its_section),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
 	{}
 };

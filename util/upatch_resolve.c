@@ -285,6 +285,7 @@ static int link_location(struct btf *vbtf, int link_fd,
 {
 	struct bpf_prog_info info = {};
 	const char *attach_name = NULL;
+	struct btf *mbtf = NULL;
 	__u32 attach_type = 0;
 	const char *prefix;
 	int ret;
@@ -320,6 +321,19 @@ static int link_location(struct btf *vbtf, int link_fd,
 
 		if (t)
 			attach_name = btf__name_by_offset(vbtf, t->name_off);
+	} else if (vbtf && pinfo->attach_btf_id && pinfo->attach_btf_obj_id) {
+		/* A function of a module, in its BTF over vmlinux's. */
+		mbtf = btf__load_from_kernel_by_id_split(pinfo->attach_btf_obj_id,
+							 vbtf);
+		if (libbpf_get_error(mbtf))
+			mbtf = NULL;
+		if (mbtf && pinfo->attach_btf_id < btf__type_cnt(mbtf)) {
+			const struct btf_type *t = btf__type_by_id(mbtf,
+								   pinfo->attach_btf_id);
+
+			if (t)
+				attach_name = btf__name_by_offset(mbtf, t->name_off);
+		}
 	}
 
 	prefix = loc_prefix(pinfo->type, attach_type);
@@ -333,9 +347,12 @@ static int link_location(struct btf *vbtf, int link_fd,
 		attach_name += str_has_prefix(attach_name, "bpf_lsm_");
 
 	if (attach_name && *attach_name)
-		return strsprintf(out, cap, "%s/%s", prefix, attach_name) < 0 ?
-		       -E2BIG : 0;
-	return location_copy(out, cap, prefix);
+		ret = strsprintf(out, cap, "%s/%s", prefix, attach_name) < 0 ?
+		      -E2BIG : 0;
+	else
+		ret = location_copy(out, cap, prefix);
+	btf__free(mbtf);
+	return ret;
 }
 
 int upatch_resolve_location(struct btf *vbtf, const char *name,

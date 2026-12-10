@@ -189,6 +189,20 @@ shirudo build --unload <name> --keys-dir <keys> -o <name>.unload.upatch \
 - A Java agent `.jar` signs the same way, `shirudo build <agent>.jar`,
   with no compiler, and its directive takes `--java` beside
   `--payload-sha256`; in a Beefile it is `type = "java"`.
+- Livepatch modules that `klp-build` wrote sign into a klp upatch,
+  `shirudo build <fix.ko>=<vmlinux>...`, one per kernel, with
+  `--klp-key` and `--klp-cert` beside the signing key: the klp key
+  signs each module for the kernel's module loader. Its directive takes
+  `--klp` beside `--payload-sha256`. A target takes klp upatches once its
+  runtime image pins the klp certificate (`shirudo-gen-runtime
+  --klp-cert`, `klp.module_signer`) and its kernel trusts it for modules
+  (`upatches/write/livepatches.rst`). In a Beefile it is `type = "klp"`
+  with `kernel` and a `[[upatches.build]]` per further kernel, and
+  `bpm build` takes `--klp-key` and `--klp-cert`.
+- `--attach-module <module>` (Beefile `attach_module`) puts every
+  `fentry` and `fexit` program in that loaded module, a livepatch's for
+  one: attach to a function no vmlinux function shares the name of, as
+  the signed loader looks in vmlinux first.
 
 ## Build a package
 

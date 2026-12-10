@@ -35,6 +35,7 @@
 #include "crypto.h"
 #include "io.h"
 #include "json.h"
+#include "klp.h"
 #include "help.h"
 #include "log.h"
 #include "options.h"
@@ -384,16 +385,31 @@ static bool build_version_ok(const char *s)
 }
 
 /*
- * A BPF upatch, or a Java agent jar, which has no maps to rewrite or
- * label and no programs for the tree's device classes.
+ * A BPF upatch, which alone attaches in a module; a Java agent jar; or
+ * livepatch modules, each with its kernel. Neither of the last two has
+ * maps to rewrite or label or programs for the tree's device classes.
  */
 static bool build_upatch_type_ok(const struct bpm_build_upatch *u)
 {
+	bool klp = !strcmp(u->type, "klp");
+
+	if (!klp && (u->kernel[0] || u->n_klp))
+		return false;
 	if (!strcmp(u->type, "bpf"))
-		return true;
+		return !u->attach_module[0] ||
+		       upatch_module_name_valid(u->attach_module,
+						strlen(u->attach_module));
+	if (u->attach_module[0] || u->n_rodata || u->n_policies)
+		return false;
+	if (klp) {
+		for (size_t i = 0; i < u->n_klp; i++)
+			if (!u->klp[i].module[0] || !u->klp[i].kernel[0])
+				return false;
+		return name_has_suffix(u->source, strlen(u->source), ".ko") &&
+		       u->kernel[0];
+	}
 	return !strcmp(u->type, "java") &&
-	       name_has_suffix(u->source, strlen(u->source), ".jar") &&
-	       !u->n_rodata && !u->n_policies;
+	       name_has_suffix(u->source, strlen(u->source), ".jar");
 }
 
 static int build_default_targets(struct bpm_build_upatch *u)
@@ -453,6 +469,7 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 	struct bpm_build_policy *policy = NULL;
 	struct bpm_build_rodata *rodata = NULL;
 	struct bpm_build_file *file = NULL;
+	struct bpm_build_klp *klp = NULL;
 	struct tree_selector *sel = NULL;
 	bool tree_section = false;
 	char section[48] = {};
@@ -494,6 +511,7 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			upatch = NULL;
 			rodata = NULL;
 			policy = NULL;
+			klp = NULL;
 			tree_section = !array &&
 				(!strcmp(section, "upatches.tree") ||
 				 !strcmp(section, "upatches.tree.selector") ||
@@ -532,6 +550,17 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 						return -ENOMEM;
 				}
 				policy = &tree_owner->policies[tree_owner->n_policies++];
+			} else if (array && !strcmp(section, "upatches.build")) {
+				if (!tree_owner ||
+				    tree_owner->n_klp >= BPM_BUILD_MAX_KLP_BUILDS)
+					return -E2BIG;
+				if (!tree_owner->klp) {
+					tree_owner->klp = xcalloc(BPM_BUILD_MAX_KLP_BUILDS,
+								  sizeof(*tree_owner->klp));
+					if (!tree_owner->klp)
+						return -ENOMEM;
+				}
+				klp = &tree_owner->klp[tree_owner->n_klp++];
 			} else if (array) {
 				return -EINVAL;
 			} else if (tree_section) {
@@ -598,6 +627,12 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			} else if (!strcmp(key, "type")) {
 				dst = upatch->type;
 				cap = sizeof(upatch->type);
+			} else if (!strcmp(key, "attach_module")) {
+				dst = upatch->attach_module;
+				cap = sizeof(upatch->attach_module);
+			} else if (!strcmp(key, "kernel")) {
+				dst = upatch->kernel;
+				cap = sizeof(upatch->kernel);
 			} else if (!strcmp(key, "load_target")) {
 				dst = upatch->load_target;
 				cap = sizeof(upatch->load_target);
@@ -636,6 +671,21 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			} else {
 				return -EINVAL;
 			}
+		} else if (klp) {
+			char *dst;
+			size_t cap;
+
+			if (!strcmp(key, "module")) {
+				dst = klp->module;
+				cap = sizeof(klp->module);
+			} else if (!strcmp(key, "kernel")) {
+				dst = klp->kernel;
+				cap = sizeof(klp->kernel);
+			} else {
+				return -EINVAL;
+			}
+			if (build_parse_string(value, dst, cap))
+				return -EINVAL;
 		} else if (rodata) {
 			if (!strcmp(key, "symbol")) {
 				if (build_parse_string(value, rodata->symbol,
@@ -810,6 +860,8 @@ void bpm_build_spec_free(struct bpm_build_spec *spec)
 		xfree(spec->upatches[i].policies,
 		      BPM_BUILD_MAX_POLICIES *
 		      sizeof(*spec->upatches[i].policies));
+		xfree(spec->upatches[i].klp,
+		      BPM_BUILD_MAX_KLP_BUILDS * sizeof(*spec->upatches[i].klp));
 	}
 	xfree(spec->build_file, spec->build_file_len + 1);
 	xfree(spec, sizeof(*spec));
@@ -1248,6 +1300,8 @@ int build_upatch_name(const char *source, char *out, size_t cap)
 		out[n - 2] = '\0';
 	else if (name_has_suffix(out, n, ".jar"))
 		out[n - 4] = '\0';
+	else if (name_has_suffix(out, n, ".ko"))
+		out[n - 3] = '\0';
 	return 0;
 }
 
@@ -1368,7 +1422,7 @@ static int build_upatch_unload(struct bpm_build_upatch *u, const char *load,
 {
 	__u8 payload[CRYPTO_SHA256_LEN];
 	struct upatch parsed = {};
-	bool java;
+	__u32 type;
 	int ret;
 
 	if (upatch_open(load, &parsed))
@@ -1383,13 +1437,16 @@ static int build_upatch_unload(struct bpm_build_upatch *u, const char *load,
 	memcpy(payload, parsed.hdr.payload_sha256, sizeof(payload));
 	ret = strscpy(u->type, upatch_type_str(&parsed), sizeof(u->type)) < 0 ?
 	      -EINVAL : 0;
-	java = parsed.hdr.type == UPATCH_TYPE_JAVA;
+	type = parsed.hdr.type;
 	upatch_close(&parsed);
 	if (ret)
 		return ret;
-	if (java)
+	if (type == UPATCH_TYPE_JAVA)
 		ret = build_package_java_unload(u->name, payload, unload, pkey,
 						cert);
+	else if (type == UPATCH_TYPE_KLP)
+		ret = build_package_klp_unload(u->name, payload, unload, pkey,
+					       cert);
 	else
 		ret = build_package_unload(u->name, payload, unload, pkey,
 					   cert);
@@ -1406,6 +1463,52 @@ static int build_java_upatch(struct bpm_build_upatch *u, const char *source,
 	if (build_upatch_name(source, name, sizeof(name)))
 		return -ENAMETOOLONG;
 	ret = build_package_java_load(source, load, name, pkey, cert);
+	if (ret)
+		return ret < 0 ? ret : -EIO;
+	return build_upatch_unload(u, load, unload, pkey, cert);
+}
+
+/*
+ * The livepatch modules of a klp upatch, source for kernel and one per
+ * [[upatches.build]], each path inside the package directory, signed
+ * with the klp key into one load, and its unload directive.
+ */
+static int build_klp_upatch(const struct bpm_build_spec *spec,
+			    struct bpm_build_upatch *u, const char *source,
+			    const char *load, const char *unload,
+			    const char *pkey, const char *cert)
+{
+	char (*paths)[PATH_MAX], name[UPATCH_NAME_MAX];
+	struct klp_input in[UPATCH_KLP_BUILDS_MAX];
+	__u32 n = (__u32)u->n_klp + 1;
+	int ret = 0;
+
+	if (!spec->klp_key || !spec->klp_cert) {
+		pr_err("bpm build: %s is a klp upatch, which takes --klp-key and --klp-cert",
+		       u->source);
+		return -EINVAL;
+	}
+	if (build_upatch_name(source, name, sizeof(name)))
+		return -ENAMETOOLONG;
+	paths = xcalloc(2 * (size_t)n, sizeof(*paths));
+	if (!paths)
+		return -ENOMEM;
+	for (__u32 i = 0; i < n && !ret; i++) {
+		const char *module = i ? u->klp[i - 1].module : u->source;
+		const char *kernel = i ? u->klp[i - 1].kernel : u->kernel;
+
+		if (build_resolve_source(spec, module, paths[2 * i], PATH_MAX,
+					 &(struct stat){}) ||
+		    build_resolve_source(spec, kernel, paths[2 * i + 1],
+					 PATH_MAX, &(struct stat){}))
+			ret = -EINVAL;
+		in[i].module = paths[2 * i];
+		in[i].kernel = paths[2 * i + 1];
+	}
+	if (!ret)
+		ret = build_package_klp_load(in, n, load, name, pkey, cert,
+					     spec->klp_key, spec->klp_cert);
+	xfree(paths, 2 * (size_t)n * sizeof(*paths));
 	if (ret)
 		return ret < 0 ? ret : -EIO;
 	return build_upatch_unload(u, load, unload, pkey, cert);
@@ -1472,6 +1575,18 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 				return ret;
 			continue;
 		}
+		if (!strcmp(u->type, "klp")) {
+			if (update) {
+				pr_err("bpm config update: %s is a klp upatch, which an update does not rebuild",
+				       u->source);
+				return -EOPNOTSUPP;
+			}
+			ret = build_klp_upatch(spec, u, source, load, unload,
+					       pkey, cert);
+			if (ret)
+				return ret;
+			continue;
+		}
 		if (name_has_suffix(source, strlen(source), ".bpf.c")) {
 			if (!vmlinux_h) {
 				vmlinux_h = build_locate_vmlinux(NULL);
@@ -1511,7 +1626,9 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			}
 		}
 		ret = build_package_load(bpf_o, src_path, load, name,
-					 labels, nr_labels, usrc, pkey, cert);
+					 labels, nr_labels, usrc,
+					 u->attach_module[0] ? u->attach_module : NULL,
+					 pkey, cert);
 		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
 		if (bpf_o == object)
 			unlink(object);
@@ -1803,6 +1920,8 @@ enum bpm_build_opt {
 	BPM_BUILD_RODATA_INPUT,
 	BPM_BUILD_SYSROOT,
 	BPM_BUILD_UPROBE_FILE,
+	BPM_BUILD_KLP_KEY,
+	BPM_BUILD_KLP_CERT,
 };
 
 static const struct opt_spec bpm_build_opts[] = {
@@ -1822,6 +1941,10 @@ static const struct opt_spec bpm_build_opts[] = {
 	[BPM_BUILD_UPROBE_FILE] = { "--uprobe-file", 0, OPT_REPEAT,
 		"<path>=<file>", "read <file> for the uprobe binary <path>, "
 		"over --sysroot (repeatable)" },
+	[BPM_BUILD_KLP_KEY] = { "--klp-key", 0, 0, "<klp_key.pem>",
+		"the key that signs the livepatch modules of klp upatches" },
+	[BPM_BUILD_KLP_CERT] = { "--klp-cert", 0, 0, "<klp_cert>",
+		"its certificate, one the target kernel trusts for modules" },
 };
 
 static const struct help_section bpm_build_sections[] = {
@@ -1835,7 +1958,8 @@ static const struct help bpm_build_help = {
 		      "[--vmlinux <vmlinux.h>]\n"
 		      "                         [--rodata-input <name>=<path>]...\n"
 		      "                         [--sysroot <dir>] "
-		      "[--uprobe-file <path>=<file>]...",
+		      "[--uprobe-file <path>=<file>]...\n"
+		      "                         [--klp-key <key> --klp-cert <cert>]",
 	.summary    = "Build a signed .bee package from a Beefile. Operator-only; "
 		      "needs the\nsigning keys.",
 	.sections   = bpm_build_sections,
@@ -1899,6 +2023,8 @@ static int __build_bpm_build(int argc, const char **argv,
 {
 	const char *context = ".", *file_arg = NULL, *version = NULL;
 	const char *keys_arg = NULL, *vmlinux_arg = NULL;
+	const char *klp_key = NULL, *klp_cert = NULL;
+	char klp_key_abs[PATH_MAX], klp_cert_abs[PATH_MAX];
 	size_t n_overrides = 0;
 	const char *vmlinux_override = NULL;
 	const char *shirudo_bpf_incdir = NULL;
@@ -1962,6 +2088,12 @@ static int __build_bpm_build(int argc, const char **argv,
 				return ret;
 			}
 			break;
+		case BPM_BUILD_KLP_KEY:
+			klp_key = p.value;
+			break;
+		case BPM_BUILD_KLP_CERT:
+			klp_cert = p.value;
+			break;
 		case OPT_ARG:
 			if (++positional > 1) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -1996,6 +2128,17 @@ static int __build_bpm_build(int argc, const char **argv,
 		return ret;
 	if (build_check_keys(pkey, cert_path))
 		return -EACCES;
+	if (!klp_key != !klp_cert) {
+		opt_usage(&p, "--klp-key and --klp-cert go together");
+		return EXIT_USAGE;
+	}
+	/* Resolved now: the build runs in the package directory. */
+	if (klp_key && (!realpath(klp_key, klp_key_abs) ||
+			!realpath(klp_cert, klp_cert_abs))) {
+		pr_err("bpm build: cannot resolve the klp key or certificate: %s",
+		       strerror(errno));
+		return -errno;
+	}
 	if (vmlinux_arg && !realpath(vmlinux_arg, vmlinux_abs)) {
 		pr_err("bpm build: cannot resolve vmlinux.h %s: %s",
 		       vmlinux_arg, strerror(errno));
@@ -2044,6 +2187,8 @@ static int __build_bpm_build(int argc, const char **argv,
 		pr_err("bpm build: %s is not a valid Beefile", resolved_file);
 		goto out;
 	}
+	spec->klp_key = klp_key ? klp_key_abs : NULL;
+	spec->klp_cert = klp_cert ? klp_cert_abs : NULL;
 	ret = build_rodata_overrides_known(spec, overrides, n_overrides);
 	if (ret)
 		goto out;
