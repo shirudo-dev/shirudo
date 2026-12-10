@@ -46,7 +46,6 @@ use backend_servers::command::{Setup, Shirudo};
 use backend_servers::file::read;
 use backend_servers::operator;
 use backend_servers::options::{self, Usage, env};
-use backend_servers::server;
 use backend_servers::upatch::{OperatorApi, Service};
 use backend_servers::upatch::{POLICY_MAX, Policy};
 use tracing::info;
@@ -168,17 +167,8 @@ async fn run(options: Options) -> Result<(), String> {
     }
 
     let listener = options::listen(options.listen).await?;
-    let shutdown = server::terminated()?;
     info!(listen = %options.listen, tenants, "serving");
-    server::serve(
-        listener,
-        tls,
-        Arc::new(OperatorApi(service)),
-        server::Timeouts::default(),
-        shutdown,
-    )
-    .await;
-    Ok(())
+    options::serve(listener, tls, Arc::new(OperatorApi(service))).await
 }
 
 fn main() -> ExitCode {
@@ -188,10 +178,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
+    use backend_servers::options::args;
 
     const ALL: [&str; 5] = [
         "--listen=127.0.0.1:8446",
@@ -279,33 +266,15 @@ mod tests {
 
     #[test]
     fn wrong_usage() {
-        for n in 0..ALL.len() {
-            let mut missing = ALL.to_vec();
-            missing.remove(n);
-            assert!(matches!(
-                parse_options(&args(&missing)),
-                Err(Usage::Wrong(_))
-            ));
-        }
-        for extra in [
+        let extra = [
             "--verbose=1",
             "stray",
             "--listen=127.0.0.1:1",
             "--admin-listen=127.0.0.1:1",
-        ] {
-            let mut list = ALL.to_vec();
-            list.push(extra);
-            assert!(
-                matches!(parse_options(&args(&list)), Err(Usage::Wrong(_))),
-                "{extra}"
-            );
-        }
+        ];
+        assert_eq!(options::check_usage(parse_options, &ALL, &extra), Ok(()));
         let mut bad = ALL.to_vec();
         bad[0] = "--listen=localhost";
         assert!(matches!(parse_options(&args(&bad)), Err(Usage::Wrong(_))));
-        assert!(matches!(
-            parse_options(&args(&["--help"])),
-            Err(Usage::Help)
-        ));
     }
 }

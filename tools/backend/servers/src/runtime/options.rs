@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::runtime::clickhouse::{self, ChError, ClickHouse};
 use crate::runtime::file::read;
-use crate::runtime::server;
+use crate::runtime::server::{self, Routes};
 
 pub enum Usage {
     Help,
@@ -98,6 +98,54 @@ pub async fn listen(addr: SocketAddr) -> Result<TcpListener, String> {
     TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot listen on {addr}: {e}"))
+}
+
+/// Serves `routes` on `listener` until SIGTERM or SIGINT.
+pub async fn serve<R: Routes>(
+    listener: TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    routes: Arc<R>,
+) -> Result<(), String> {
+    let shutdown = server::terminated()?;
+    let timeouts = server::Timeouts::default();
+    server::serve(listener, tls, routes, timeouts, shutdown).await;
+    Ok(())
+}
+
+/// The command line `list` makes.
+pub fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// Checks a service's `parse` against `all`, a command line that gives
+/// each of its options once: `parse` must refuse `all` without any one
+/// of them and `all` with any of `extra`, and give help for `--help`.
+/// It is for the tests of the services' programs, and says which
+/// command line `parse` took.
+pub fn check_usage<O>(
+    parse: impl Fn(&[String]) -> Result<O, Usage>,
+    all: &[&str],
+    extra: &[&str],
+) -> Result<(), String> {
+    let refused = |list: &[&str]| matches!(parse(&args(list)), Err(Usage::Wrong(_)));
+    for n in 0..all.len() {
+        let mut missing = all.to_vec();
+        missing.remove(n);
+        if !refused(&missing) {
+            return Err(format!("took {missing:?}"));
+        }
+    }
+    for option in extra {
+        let mut more = all.to_vec();
+        more.push(option);
+        if !refused(&more) {
+            return Err(format!("took {more:?}"));
+        }
+    }
+    match parse(&args(&["--help"])) {
+        Err(Usage::Help) => Ok(()),
+        _ => Err("gave no help for --help".into()),
+    }
 }
 
 /// A variable that is set and not empty.
@@ -227,10 +275,6 @@ mod tests {
     use super::*;
 
     const NAMES: [&str; 2] = ["--listen", "--policy"];
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
 
     fn wrong(list: &[&str]) -> String {
         match parse(&args(list), &NAMES) {

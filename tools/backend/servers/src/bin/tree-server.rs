@@ -116,10 +116,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
+    use backend_servers::options::args;
 
     const ALL: [&str; 6] = [
         "--listen=10.0.0.5:8444",
@@ -141,28 +138,10 @@ mod tests {
 
     #[test]
     fn wrong_usage() {
-        for n in 0..ALL.len() {
-            let mut missing = ALL.to_vec();
-            missing.remove(n);
-            assert!(matches!(
-                parse_options(&args(&missing)),
-                Err(Usage::Wrong(_))
-            ));
-        }
-        for extra in ["--verbose=1", "stray", "--admin-listen=127.0.0.1:1"] {
-            let mut list = ALL.to_vec();
-            list.push(extra);
-            assert!(
-                matches!(parse_options(&args(&list)), Err(Usage::Wrong(_))),
-                "{extra}"
-            );
-        }
+        let extra = ["--verbose=1", "stray", "--admin-listen=127.0.0.1:1"];
+        assert_eq!(options::check_usage(parse_options, &ALL, &extra), Ok(()));
         let mut bad = ALL.to_vec();
         bad[1] = "--admin-listen=localhost";
         assert!(matches!(parse_options(&args(&bad)), Err(Usage::Wrong(_))));
-        assert!(matches!(
-            parse_options(&args(&["--help"])),
-            Err(Usage::Help)
-        ));
     }
 }
