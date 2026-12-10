@@ -134,6 +134,26 @@ int tcx_order(const struct tcx_node *nodes, __u32 nr,
  */
 int tcx_members_order(const struct tcx_members *members);
 
+/* Adds the programs and rules of from, with copies of their names. */
+int tcx_members_add_all(struct tcx_members *members,
+			const struct tcx_members *from);
+
+/* The orders of at most this many sets are checked in the search of a cycle. */
+#define TCX_CYCLE_CHECKS	4096u
+
+/*
+ * Whether some of the n tables that can be loaded together hold rules
+ * that form a cycle. together() says of two tables, by their indexes,
+ * whether one node can load both, and a set counts when it says so of
+ * each pair in it. 0 for no such set, -ELOOP with in_cycle[i] set for
+ * the tables of one that has a cycle and loses it with any table left
+ * out, -E2BIG when the search takes more than TCX_CYCLE_CHECKS, or
+ * -ENOMEM.
+ */
+int tcx_members_cycle(const struct tcx_members *const *tables, __u32 n,
+		      bool (*together)(__u32 a, __u32 b, void *ctx), void *ctx,
+		      bool *in_cycle);
+
 /*
  * Where the link of a upatch's program goes in a chain: in *anchor the id
  * of the link it is created before, or 0 for the end. The links of

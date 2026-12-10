@@ -565,6 +565,201 @@ static void the_rules_of_each_direction_are_judged_apart(void)
 	tcx_members_free(&members);
 }
 
+/*
+ * Tables of one ingress program each, for the upatches a, b, c and so
+ * on. rules names what each signs as pairs of letters: "ab" is a before
+ * b, and "Ab" a after b.
+ */
+#define CYCLE_TABLES	6
+
+struct cycle_tables {
+	struct tcx_members		members[CYCLE_TABLES];
+	const struct tcx_members	*tables[CYCLE_TABLES];
+	bool				apart[CYCLE_TABLES][CYCLE_TABLES];
+	bool				in_cycle[CYCLE_TABLES];
+	__u32				n;
+};
+
+static void cycle_tables_init(struct cycle_tables *t, __u32 n, const char *rules)
+{
+	char name[2] = {}, other[2] = {};
+	__u32 i, of;
+
+	*t = (struct cycle_tables){ .n = n };
+	for (i = 0; i < n; i++) {
+		name[0] = (char)('a' + i);
+		ASSERT_EQ(tcx_members_add_program(&t->members[i], name, 0,
+						  BPF_TCX_INGRESS), 0);
+		t->tables[i] = &t->members[i];
+	}
+	for (; rules[0]; rules += 2) {
+		bool before = rules[0] >= 'a';
+
+		of = (__u32)(rules[0] - (before ? 'a' : 'A'));
+		name[0] = (char)('a' + of);
+		other[0] = rules[1];
+		ASSERT_EQ(tcx_members_add_rule(&t->members[of], name, 0, before,
+					       other), 0);
+	}
+}
+
+static void cycle_tables_free(struct cycle_tables *t)
+{
+	__u32 i;
+
+	for (i = 0; i < t->n; i++)
+		tcx_members_free(&t->members[i]);
+}
+
+static void set_apart(struct cycle_tables *t, char a, char b)
+{
+	t->apart[a - 'a'][b - 'a'] = true;
+	t->apart[b - 'a'][a - 'a'] = true;
+}
+
+static bool not_apart(__u32 a, __u32 b, void *ctx)
+{
+	const struct cycle_tables *t = ctx;
+
+	return !t->apart[a][b];
+}
+
+/* The letters of the tables a cycle was found in, "none" or the error. */
+static const char *cycle_in(struct cycle_tables *t)
+{
+	static char found[CYCLE_TABLES + 1];
+	__u32 i, nr = 0;
+	int ret;
+
+	ret = tcx_members_cycle(t->tables, t->n, not_apart, t, t->in_cycle);
+	if (!ret)
+		return "none";
+	if (ret != -ELOOP)
+		return ret == -E2BIG ? "too many" : "failed";
+	for (i = 0; i < t->n; i++) {
+		if (t->in_cycle[i])
+			found[nr++] = (char)('a' + i);
+	}
+	found[nr] = '\0';
+	return found;
+}
+
+static void tables_without_rules_or_without_a_cycle_have_none(void)
+{
+	struct cycle_tables t;
+
+	cycle_tables_init(&t, 0, "");
+	EXPECT_STREQ(cycle_in(&t), "none");
+	cycle_tables_free(&t);
+
+	cycle_tables_init(&t, 4, "abbccdDa");
+	EXPECT_STREQ(cycle_in(&t), "none");
+	cycle_tables_free(&t);
+}
+
+static void a_cycle_names_the_tables_it_needs_and_no_other(void)
+{
+	struct cycle_tables t;
+
+	cycle_tables_init(&t, 2, "abba");
+	EXPECT_STREQ(cycle_in(&t), "ab");
+	cycle_tables_free(&t);
+
+	cycle_tables_init(&t, 5, "aebccddb");
+	EXPECT_STREQ(cycle_in(&t), "bcd");
+	cycle_tables_free(&t);
+}
+
+static void tables_that_are_never_loaded_together_form_no_cycle(void)
+{
+	struct cycle_tables t;
+
+	cycle_tables_init(&t, 2, "abba");
+	set_apart(&t, 'a', 'b');
+	EXPECT_STREQ(cycle_in(&t), "none");
+	cycle_tables_free(&t);
+
+	cycle_tables_init(&t, 3, "abbcca");
+	set_apart(&t, 'a', 'c');
+	EXPECT_STREQ(cycle_in(&t), "none");
+	cycle_tables_free(&t);
+}
+
+/* e and f each run before the other and are apart, which hides no cycle of others. */
+static void a_cycle_is_found_past_tables_that_are_apart(void)
+{
+	struct cycle_tables t;
+
+	cycle_tables_init(&t, 6, "effeabbdDa");
+	set_apart(&t, 'e', 'f');
+	EXPECT_STREQ(cycle_in(&t), "none");
+	cycle_tables_free(&t);
+
+	cycle_tables_init(&t, 6, "effeabbdda");
+	set_apart(&t, 'e', 'f');
+	EXPECT_STREQ(cycle_in(&t), "abd");
+	cycle_tables_free(&t);
+
+	cycle_tables_init(&t, 3, "bccb");
+	set_apart(&t, 'a', 'b');
+	EXPECT_STREQ(cycle_in(&t), "bc");
+	cycle_tables_free(&t);
+}
+
+/*
+ * Two programs of one upatch can run around another upatch. Around two
+ * that are never loaded together, they can run in either order.
+ */
+static void two_programs_run_around_tables_that_are_apart(void)
+{
+	struct tcx_members around = {}, b = {}, c = {};
+	const struct tcx_members *tables[] = { &around, &b, &c };
+	struct cycle_tables t = { .n = ARRAY_SIZE(tables) };
+
+	ASSERT_EQ(tcx_members_add_program(&around, "a", 0, BPF_TCX_INGRESS), 0);
+	ASSERT_EQ(tcx_members_add_program(&around, "a", 1, BPF_TCX_INGRESS), 0);
+	ASSERT_EQ(tcx_members_add_rule(&around, "a", 0, true, "b"), 0);
+	ASSERT_EQ(tcx_members_add_rule(&around, "a", 1, false, "b"), 0);
+	ASSERT_EQ(tcx_members_add_rule(&around, "a", 1, true, "c"), 0);
+	ASSERT_EQ(tcx_members_add_rule(&around, "a", 0, false, "c"), 0);
+	ASSERT_EQ(tcx_members_add_program(&b, "b", 0, BPF_TCX_INGRESS), 0);
+	ASSERT_EQ(tcx_members_add_program(&c, "c", 0, BPF_TCX_INGRESS), 0);
+
+	EXPECT_EQ(tcx_members_cycle(tables, t.n, not_apart, &t, t.in_cycle),
+		  -ELOOP);
+	EXPECT_TRUE(t.in_cycle[0] && t.in_cycle[1] && t.in_cycle[2]);
+	set_apart(&t, 'b', 'c');
+	EXPECT_EQ(tcx_members_cycle(tables, t.n, not_apart, &t, t.in_cycle), 0);
+
+	tcx_members_free(&around);
+	tcx_members_free(&b);
+	tcx_members_free(&c);
+}
+
+static void a_copied_table_orders_as_its_source(void)
+{
+	struct tcx_members from = {}, copy = {};
+
+	ASSERT_EQ(tcx_members_add_program(&from, "a", 0, BPF_TCX_INGRESS), 0);
+	ASSERT_EQ(tcx_members_add_program(&from, "b", 3, BPF_TCX_EGRESS), 0);
+	ASSERT_EQ(tcx_members_add_rule(&from, "b", 3, false, "c"), 0);
+	ASSERT_EQ(tcx_members_add_all(&copy, &from), 0);
+	tcx_members_free(&from);
+
+	ASSERT_UEQ(copy.nr_programs, 2);
+	EXPECT_STREQ(copy.programs[0].node.upatch, "a");
+	EXPECT_EQ(copy.programs[0].type, BPF_TCX_INGRESS);
+	EXPECT_STREQ(copy.programs[1].node.upatch, "b");
+	EXPECT_UEQ(copy.programs[1].node.program, 3);
+	EXPECT_EQ(copy.programs[1].type, BPF_TCX_EGRESS);
+	ASSERT_UEQ(copy.nr_rules, 1);
+	EXPECT_STREQ(copy.rules[0].of.upatch, "b");
+	EXPECT_UEQ(copy.rules[0].of.program, 3);
+	EXPECT_FALSE(copy.rules[0].before);
+	EXPECT_STREQ(copy.rules[0].other, "c");
+	tcx_members_free(&copy);
+}
+
 static void rule_is(const struct tcx_rule *rule, __u32 program, bool before,
 		    const char *other)
 {
@@ -642,6 +837,12 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(rules_that_no_order_keeps_are_told),
 	UNIT_CASE(the_rules_of_each_direction_are_judged_apart),
 	UNIT_CASE(the_tcx_programs_and_orders_of_a_upatch_join_the_members),
+	UNIT_CASE(tables_without_rules_or_without_a_cycle_have_none),
+	UNIT_CASE(a_cycle_names_the_tables_it_needs_and_no_other),
+	UNIT_CASE(tables_that_are_never_loaded_together_form_no_cycle),
+	UNIT_CASE(a_cycle_is_found_past_tables_that_are_apart),
+	UNIT_CASE(two_programs_run_around_tables_that_are_apart),
+	UNIT_CASE(a_copied_table_orders_as_its_source),
 	{}
 };
 

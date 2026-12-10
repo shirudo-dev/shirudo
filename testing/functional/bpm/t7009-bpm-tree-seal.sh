@@ -15,7 +15,11 @@
 # is not the one its segment names. An append that would leave a
 # snapshot longer than a node reads is refused, and one that deletes
 # what fills it is taken. An append is never split; fixes and
-# selectors carry across a seal, and an append fetches no sealed segment.
+# selectors carry across a seal. The check of the tcx orders reaches the
+# adds of the sealed segments through the snapshot, an add a later
+# segment deleted no longer counts, and it fetches no sealed segment; on
+# a tree whose segments name no snapshot it fetches each by digest and
+# verifies it as a joining node does.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -75,14 +79,49 @@ package() {
 		--keys-dir "$WORK/keys" ) >&2
 }
 
+# A package of the tcx upatch $1, whose program signs that it runs before
+# the tcx programs of the upatch $2.
+tcx_package() {
+	mkdir -p "$WORK/$1" &&
+	ln -s "$REPO/vendor" "$WORK/$1/vendor" &&
+	ln -s "$REPO/bpf" "$WORK/$1/bpf" &&
+	printf '%s\n' '-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+		'function attach(input)' '	return { links = {} }' 'end' \
+		>"$WORK/$1/devices.lua" &&
+	printf '%s\n' '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+		'#include "vmlinux.h"' '#include <bpf/bpf_helpers.h>' \
+		'#include "attach.h"' '' \
+		'char _license[] SEC("license") = "Dual BSD/GPL";' '' \
+		'const struct attach_manifest manifest SEC(".rodata") = {' \
+		'	.magic = ATTACH_MANIFEST_MAGIC,' \
+		'	.version = UPATCH_ATTACH_SCRIPT_VERSION,' \
+		'	.language = UPATCH_ATTACH_LANG_LUA,' \
+		'	.api_version = 1,' \
+		'	.sources = { "devices.lua" },' \
+		'	.entrypoint = "attach",' \
+		'};' '' \
+		'const struct attach_order order SEC(".rodata") = {' \
+		'	.magic = ATTACH_ORDER_MAGIC,' \
+		'	.version = UPATCH_ATTACH_SCRIPT_VERSION,' \
+		'	.program = "tcx_in",' "	.before = { \"$2\" }," '};' '' \
+		'SEC("tcx/ingress")' 'int tcx_in(struct __sk_buff *skb)' '{' \
+		'	return TCX_NEXT;' '}' >"$WORK/$1/$1.bpf.c" &&
+	printf '[package]\nname = "%s"\n\n[[upatches]]\nsource = "%s.bpf.c"\n\n[upatches.tree]\nid = "%s"\n' \
+		"$1" "$1" "$1" >"$WORK/$1/Beefile" &&
+	( cd "$WORK" && "$S" bpm build "$1" --version 1.0.0 \
+		--keys-dir "$WORK/keys" ) >&2
+}
+
 SITE_A='\n[upatches.tree.selector.labels]\nsite = ["a"]\n'
 test_expect_success 'bpm build packages the upatches the appends publish' '
 	package t7009a \
 		"fixes = [\"EXAMPLE-0102\", \"EXAMPLE-0101\"]$SITE_A" t7009a &&
 	package t7009m "" t7009m1 t7009m2 t7009m3 &&
-	package t7009md "$SITE_A" t7009m1
+	package t7009md "$SITE_A" t7009m1 &&
+	tcx_package t7009ta t7009tb &&
+	tcx_package t7009tb t7009ta
 '
-for p in t7009a t7009m t7009md; do
+for p in t7009a t7009m t7009md t7009ta t7009tb; do
 	[ -s "$WORK/$p-1.0.0.bee" ] || test_done
 done
 
@@ -576,7 +615,7 @@ sealed_requests() {
 	PY
 }
 
-test_expect_success 'an append fetches no sealed segment' '
+test_expect_success 'an add without a tcx program fetches no sealed segment' '
 	append t7009a hand --segment-ops 1 &&
 	append t7009m hand --segment-ops 1 &&
 	cp "$REG/ns/hand/manifests/stable" "$WORK/hand.manifest" &&
@@ -592,6 +631,112 @@ test_expect_success 'an append fetches no sealed segment' '
 	sealed_requests hand "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
 	! grep -q "manifests/segment-" "$LOG"
+'
+
+test_expect_success 'an add whose tcx order forms a cycle with a live add of a sealed segment is refused' '
+	append t7009ta tcx --segment-ops 1 &&
+	append t7009a tcx --segment-ops 1 &&
+	cp "$REG/ns/tcx/manifests/stable" "$WORK/tcx.manifest" &&
+	! append t7009tb tcx --segment-ops 1 &&
+	grep -q "the tcx orders of t7009tb (seq 3) and t7009ta (seq 1) form a cycle" \
+		"$WORK/err" &&
+	cmp -s "$WORK/tcx.manifest" "$REG/ns/tcx/manifests/stable" &&
+	test ! -e "$REG/ns/tcx/manifests/segment-2" &&
+	! ls "$REG/ns/tcx/manifests" | grep -q "upatch-t7009tb"
+'
+
+test_expect_success 'the add is taken once a later segment deleted the earlier add' '
+	append t7009ta tcx --segment-ops 1 --op delete &&
+	append t7009tb tcx --segment-ops 1 &&
+	segments <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	chain = s.walk(pathlib.Path(sys.argv[2]) / "tcx")
+	ops = [(op["seq"], op["op"], op["id"]) for c in chain for op in c["doc"]["operations"]]
+	assert ops == [(1, "add", "t7009ta"), (2, "add", "t7009a"),
+	               (3, "delete", "t7009ta"), (4, "add", "t7009tb")], ops
+	assert len(chain) == 4, chain
+	PY
+'
+
+# Copy ns/tcx to ns/old as a publisher that wrote no snapshot left it:
+# every segment without its snapshot, naming the copy of the one before,
+# signed with the operator key.
+without_snapshots() {
+	cp -R "$REG/ns/tcx" "$REG/ns/old" &&
+	python3 - "$WORK" "$REG/ns" <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import json, pathlib, subprocess, segments as s
+	work, repo = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / "old"
+	chain = s.walk(repo)
+	before = None
+	for k, seg in enumerate(chain):
+	    doc = seg["doc"]
+	    if before:
+	        del doc["base"]["snapshot"]
+	        doc["base"]["segment_manifest_digest"] = before
+	    body = json.dumps(doc, separators=(",", ":")).encode()
+	    (work / "old.json").write_bytes(body)
+	    subprocess.run(["openssl", "cms", "-sign", "-binary", "-md", "sha512",
+	                    "-in", work / "old.json",
+	                    "-signer", work / "keys" / "cert.der",
+	                    "-inkey", work / "keys" / "signing_key.pem",
+	                    "-outform", "DER", "-out", work / "old.sig",
+	                    "-nosmimecap", "-nocerts", "-keyid"], check=True)
+	    manifest = json.loads(seg["manifest"])
+	    for l in manifest["layers"]:
+	        blob = body if l["mediaType"] == s.DOC else (work / "old.sig").read_bytes()
+	        l["digest"], l["size"] = s.sha(blob), len(blob)
+	        (repo / "blobs" / l["digest"]).write_bytes(blob)
+	    raw = json.dumps(manifest, separators=(",", ":")).encode()
+	    before = s.sha(raw)
+	    (repo / "manifests" / before).write_bytes(raw)
+	    last = k + 1 == len(chain)
+	    (repo / "manifests" / ("stable" if last else f"segment-{k + 1}")).write_bytes(raw)
+	s.walk(repo, snapshots=False)
+	PY
+}
+
+# Append package $1 to ns/old, the copy of tree tcx.
+append_old() {
+	"$S" bpm tree append "$WORK/$1-1.0.0.bee" \
+		"oci://127.0.0.1:$PORT/ns/old" --tree-id tcx \
+		--keys-dir "$WORK/keys" >"$WORK/out" 2>"$WORK/err"
+}
+
+test_expect_success 'an add with a tcx program reads the snapshot and fetches no sealed segment' '
+	without_snapshots &&
+	cp "$REG/ns/tcx/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append t7009tb tcx &&
+	sealed_requests tcx "$WORK/hand.manifest" >"$WORK/fetched" &&
+	test ! -s "$WORK/fetched" &&
+	! grep -q "manifests/segment-" "$LOG"
+'
+
+test_expect_success 'on a tree without snapshots an add with a tcx program fetches every sealed segment by digest' '
+	cp "$REG/ns/old/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append_old t7009tb &&
+	sealed_requests old "$WORK/hand.manifest" old >"$WORK/fetched" &&
+	test "$(grep -c "^GET .*/manifests/sha256:" "$WORK/fetched")" -eq 3
+'
+
+test_expect_success 'on a tree without snapshots an add with a tcx program refuses a sealed segment that is not the one named' '
+	first=$(segments <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	print(s.walk(pathlib.Path(sys.argv[2]) / "old", snapshots=False)[0]["digest"])
+	PY
+	) &&
+	cp "$REG/ns/old/manifests/$first" "$WORK/first.manifest" &&
+	cp "$REG/ns/old/manifests/segment-2" "$REG/ns/old/manifests/$first" &&
+	cp "$REG/ns/old/manifests/stable" "$WORK/old.manifest" &&
+	! append_old t7009tb &&
+	grep -qx "bpm tree append: the sealed segment $first, which ends at seq 1, does not verify" \
+		"$WORK/err" &&
+	cmp -s "$WORK/old.manifest" "$REG/ns/old/manifests/stable" &&
+	cp "$WORK/first.manifest" "$REG/ns/old/manifests/$first"
 '
 
 test_done
