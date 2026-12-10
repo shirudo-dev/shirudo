@@ -287,7 +287,7 @@ The details that say more than ``OK`` are below, with what each means.
        includes the jar of a Java agent that no archive backs.
    * - ``UpatchesMeasured``
      - ``ALERT``
-     - ``<n> XDP archives differ from the loaded payload: <names>``
+     - ``<n> archives differ from the loaded payload: <names>``
      - The sealed archive of a loaded XDP upatch changed or is gone, so
        ``upatch reconcile`` refuses to run and new devices stay
        uncovered. Handle it as an incident:
@@ -630,8 +630,7 @@ order ``status`` checks them.
        eventlog record, the eventlog of this boot was altered or hidden,
        or the index is not the one ``init`` bound. The ``TPM
        measurement`` section shows which lines disagree.
-   * - ``the archive of a loaded XDP upatch differs from what was
-       loaded``
+   * - ``the archive of a loaded upatch differs from what was loaded``
      - ``UpatchesMeasured``
      - The sealed archive of a loaded XDP upatch changed or is gone.
        ``upatch reconcile`` refuses to run, so new devices stay

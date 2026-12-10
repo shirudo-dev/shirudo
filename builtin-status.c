@@ -1243,12 +1243,12 @@ struct status_args {
 /* What the checks of the pins against the records found, or -errno. */
 struct status_pins {
 	char	unmeasured_names[UNMEASURED_NAMES];
-	char	xdp_tampered_names[UNMEASURED_NAMES];
+	char	archives_changed_names[UNMEASURED_NAMES];
 	char	links_lost_names[UNMEASURED_NAMES];
 	char	plan_difference_names[UNMEASURED_NAMES];
 	char	plan_exception_names[UNMEASURED_NAMES];
 	int	unmeasured;
-	int	xdp_tampered;
+	int	archives_changed;
 	int	links_lost;
 	int	plan_differences;
 	int	plan_exceptions;
@@ -1449,7 +1449,7 @@ static void status_check_pins(struct status_pins *pins)
 {
 	struct upatch_checks checks = {
 		.changed = note_unmeasured,
-		.changed_ctx = pins->xdp_tampered_names,
+		.changed_ctx = pins->archives_changed_names,
 		.lost = note_unmeasured,
 		.lost_ctx = pins->links_lost_names,
 		.uncovered = note_uncovered,
@@ -1468,7 +1468,7 @@ static void status_check_pins(struct status_pins *pins)
 		pins->unmeasured = count_unmeasured(mset,
 						    pins->unmeasured_names);
 		upatch_checks_run(mset, &checks);
-		pins->xdp_tampered = checks.nr_changed;
+		pins->archives_changed = checks.nr_changed;
 		pins->links_lost = upatch_unpinned(mset, note_unmeasured,
 						   pins->links_lost_names);
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
@@ -1567,8 +1567,8 @@ static void status_cond_input(struct status_view *v)
 		.pins_rc		= min(pins->unmeasured, 0),
 		.pins_unmeasured	= max(pins->unmeasured, 0),
 		.pins_detail		= pins->unmeasured_names,
-		.xdp_tampered		= max(pins->xdp_tampered, 0),
-		.xdp_tampered_detail	= pins->xdp_tampered_names,
+		.archives_changed	= max(pins->archives_changed, 0),
+		.archives_changed_detail = pins->archives_changed_names,
 		.links_lost		= max(pins->links_lost, 0),
 		.links_lost_detail	= pins->links_lost_names,
 		.checks_rc		= pins->checks_rc,

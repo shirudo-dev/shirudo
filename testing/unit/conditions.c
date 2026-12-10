@@ -26,14 +26,14 @@ static const struct condition *upatches_measured(const struct conditions_input *
 	return condition_of(in, c, "UpatchesMeasured");
 }
 
-static void changed_xdp_archive_is_tampered(void)
+static void a_changed_archive_is_tampered(void)
 {
 	struct conditions_input in = {
 		.reachable = true,
 		.parsed = true,
 		.lsm_attached = 1,
-		.xdp_tampered = 1,
-		.xdp_tampered_detail = "fix",
+		.archives_changed = 1,
+		.archives_changed_detail = "fix",
 	};
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
@@ -41,7 +41,7 @@ static void changed_xdp_archive_is_tampered(void)
 	row = upatches_measured(&in, c);
 	ASSERT_TRUE(row);
 	EXPECT_STREQ(row->status, "ALERT");
-	EXPECT_TRUE(str_contains(row->detail, "1 XDP archives differ"));
+	EXPECT_TRUE(str_contains(row->detail, "1 archives differ"));
 	EXPECT_TRUE(str_contains(row->detail, "fix"));
 	EXPECT_STREQ(status_verdict(&in), "tampered");
 }
@@ -52,7 +52,7 @@ static void a_changed_archive_outranks_a_pin_warning(void)
 		.reachable = true,
 		.parsed = true,
 		.pins_rc = -ENOENT,
-		.xdp_tampered = 2,
+		.archives_changed = 2,
 	};
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
@@ -258,7 +258,7 @@ static void a_long_list_is_cut_not_dropped(void)
 }
 
 static const struct unit_case cases[] = {
-	UNIT_CASE(changed_xdp_archive_is_tampered),
+	UNIT_CASE(a_changed_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
 	UNIT_CASE(a_lost_link_is_tampered),
 	UNIT_CASE(records_the_register_does_not_vouch_for_are_tampered),

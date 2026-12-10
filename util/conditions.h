@@ -49,8 +49,8 @@ struct conditions_input {
 	int		pins_rc;	/* 0 when the pins were checked, else -errno */
 	int		pins_unmeasured;	/* pinned or archived without a record this boot */
 	const char	*pins_detail;	/* their names, when any */
-	int		xdp_tampered;	/* loaded XDP upatches whose archive changed */
-	const char	*xdp_tampered_detail;	/* their names, when any */
+	int		archives_changed;	/* loaded upatches whose archive changed */
+	const char	*archives_changed_detail;	/* their names, when any */
 	int		links_lost;	/* loaded upatches missing a link */
 	const char	*links_lost_detail;	/* their names, when any */
 	int		checks_rc;	/* -errno of a link or archive check that could not run */

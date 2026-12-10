@@ -214,10 +214,10 @@ static bool chain_row(const struct conditions_input *in,
 static bool upatches_row(const struct conditions_input *in,
 			 const struct condition *c)
 {
-	if (in->xdp_tampered)
-		return ALERT("# XDP archives differ from the loaded payload: *",
-			     .number = { in->xdp_tampered },
-			     .string = or_unknown(in->xdp_tampered_detail));
+	if (in->archives_changed)
+		return ALERT("# archives differ from the loaded payload: *",
+			     .number = { in->archives_changed },
+			     .string = or_unknown(in->archives_changed_detail));
 	if (in->links_lost)
 		return ALERT("# upatches are missing a link or their archive: *",
 			     .number = { in->links_lost },
@@ -328,7 +328,7 @@ void harness(void)
 	in.nv_index = name_or_none();
 	in.config_root = name_or_none();
 	in.pins_detail = name_or_none();
-	in.xdp_tampered_detail = name_or_none();
+	in.archives_changed_detail = name_or_none();
 	in.links_lost_detail = name_or_none();
 	in.plan_differences_detail = name_or_none();
 	in.plan_exceptions_detail = name_or_none();

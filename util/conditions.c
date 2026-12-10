@@ -154,12 +154,12 @@ size_t conditions(const struct conditions_input *in,
 	}
 	if (n < cap) {
 		c[n].type = "UpatchesMeasured";
-		if (in->xdp_tampered)
+		if (in->archives_changed)
 			set_detail(&c[n], "ALERT",
-				   "%d XDP archives differ from the loaded payload: %s",
-				   in->xdp_tampered,
-				   in->xdp_tampered_detail ?
-				   in->xdp_tampered_detail : "?");
+				   "%d archives differ from the loaded payload: %s",
+				   in->archives_changed,
+				   in->archives_changed_detail ?
+				   in->archives_changed_detail : "?");
 		else if (in->links_lost)
 			set_detail(&c[n], "ALERT",
 				   "%d upatches are missing a link or their archive: %s",
@@ -277,7 +277,7 @@ const char *status_verdict(const struct conditions_input *in)
 	if (!in->parsed)
 		return "unparseable";
 	if ((in->cm_seen && !in->chain_matches) || in->pins_unmeasured ||
-	    in->pins_rc == -EBADMSG || in->xdp_tampered || in->links_lost ||
+	    in->pins_rc == -EBADMSG || in->archives_changed || in->links_lost ||
 	    keyring_tampered(in) || config_untrusted(in))
 		return "tampered";
 	if (!in->lsm_attached)
@@ -295,8 +295,8 @@ static const char *tampered_reason(const struct conditions_input *in)
 {
 	if (in->cm_seen && !in->chain_matches)
 		return "live register differs from the eventlog replay";
-	if (in->xdp_tampered)
-		return "the archive of a loaded XDP upatch differs from what was loaded";
+	if (in->archives_changed)
+		return "the archive of a loaded upatch differs from what was loaded";
 	if (in->links_lost)
 		return "a loaded upatch is missing a link or its archive";
 	if (in->pins_unmeasured)
