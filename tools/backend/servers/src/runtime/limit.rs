@@ -10,8 +10,9 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// The addresses tracked at once. Beyond it a new address is refused
-/// until an old bucket has refilled.
+/// The addresses tracked at once. Beyond it the service forgets the
+/// half of the buckets used longest ago, and their addresses start
+/// again from a full burst.
 const SOURCES_MAX: usize = 65536;
 
 struct Bucket {
@@ -79,7 +80,7 @@ impl RateLimiter {
             // A full bucket says nothing a new one would not.
             buckets.retain(|_, bucket| self.level(bucket, now) < self.burst);
             if buckets.len() >= self.cap {
-                return false;
+                forget_oldest(&mut buckets);
             }
         }
         let bucket = buckets.entry(ip).or_insert(Bucket {
@@ -94,6 +95,23 @@ impl RateLimiter {
         }
         bucket.tokens = level - 1.0;
         true
+    }
+}
+
+/// Forgets the half of the buckets used longest ago. Refusing each new
+/// address instead let one sender lock out every other: a /48 holds
+/// 65536 IPv6 /64s, and a request from each now and then keeps all of
+/// their buckets below full. Half at a time, so that the scan runs once
+/// in `cap / 2` new addresses, not on each of them.
+fn forget_oldest(buckets: &mut HashMap<IpAddr, Bucket>) {
+    let mut ages: Vec<(Instant, IpAddr)> = buckets.iter().map(|(ip, b)| (b.at, *ip)).collect();
+    let half = ages.len().div_ceil(2);
+    if half == 0 {
+        return;
+    }
+    ages.select_nth_unstable_by_key(half - 1, |&(at, _)| at);
+    for (_, ip) in &ages[..half] {
+        buckets.remove(ip);
     }
 }
 
@@ -146,13 +164,18 @@ mod tests {
 
     #[test]
     fn the_table_is_bounded() {
-        let limiter = RateLimiter::with_cap(1, 60, 2);
+        let limiter = RateLimiter::with_cap(1, 1, 4);
         let start = Instant::now();
-        assert!(limiter.allow(ip("10.0.0.1"), start));
-        assert!(limiter.allow(ip("10.0.0.2"), start));
-        // Full of spent buckets: a third address waits.
-        assert!(!limiter.allow(ip("10.0.0.3"), start));
-        // Once they have refilled, they make room.
-        assert!(limiter.allow(ip("10.0.0.3"), start + Duration::from_secs(2)));
+        let at = |s: u64| start + Duration::from_secs(s);
+        for n in 1..=4 {
+            assert!(limiter.allow(ip(&format!("10.0.0.{n}")), at(n)));
+        }
+        // Full of spent buckets: a new address is let in, and the two
+        // used longest ago are forgotten.
+        assert!(limiter.allow(ip("10.0.0.5"), at(5)));
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 3);
+        assert!(limiter.allow(ip("10.0.0.1"), at(5)));
+        assert!(!limiter.allow(ip("10.0.0.3"), at(5)));
+        assert!(!limiter.allow(ip("10.0.0.4"), at(5)));
     }
 }
