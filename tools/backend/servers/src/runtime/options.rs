@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
 use crate::runtime::clickhouse::{self, ChError, ClickHouse};
+use crate::runtime::file::read;
 use crate::runtime::server;
 
 pub enum Usage {
@@ -82,15 +83,6 @@ impl Given {
     pub fn path(&mut self, name: &str) -> Result<PathBuf, Usage> {
         self.need(name).map(PathBuf::from)
     }
-}
-
-/// Reads a file of at most `max` bytes.
-pub fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if bytes.len() > max {
-        return Err(format!("{} is larger than {max} bytes", path.display()));
-    }
-    Ok(bytes)
 }
 
 /// The TLS settings of a service, from the PEM files of its
@@ -284,19 +276,5 @@ mod tests {
         ));
         // A name the parser was not given has no value either.
         assert!(given.take("--key").is_none());
-    }
-
-    #[test]
-    fn a_file_over_its_cap_is_not_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("policy.json");
-        std::fs::write(&path, b"12345").unwrap();
-        assert_eq!(read(&path, 5).unwrap(), b"12345");
-        assert!(read(&path, 4).unwrap_err().contains("larger than 4 bytes"));
-        assert!(
-            read(&dir.path().join("none"), 4)
-                .unwrap_err()
-                .contains("cannot read")
-        );
     }
 }

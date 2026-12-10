@@ -4,12 +4,14 @@
 //! What every service builds on and none owns: the HTTPS server with
 //! its per-source limit, the ClickHouse client, the command runner, the
 //! options and start of a service's program, the clock, and the
-//! readers of hex, names, strict JSON and TPM names.
+//! readers of files of a capped size, hex, names, strict JSON and TPM
+//! names.
 
 pub(crate) mod cache;
 pub mod clickhouse;
 pub mod clock;
 pub mod command;
+pub mod file;
 pub mod hex;
 pub(crate) mod limit;
 pub mod names;

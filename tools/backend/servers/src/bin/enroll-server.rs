@@ -28,7 +28,8 @@ use backend_servers::enroll::Service;
 use backend_servers::enroll::TokenKey;
 use backend_servers::enroll::{Ec2, Roles, SdkEc2};
 use backend_servers::enroll::{POLICY_MAX, Policy};
-use backend_servers::options::{self, Usage, env, read};
+use backend_servers::file::read;
+use backend_servers::options::{self, Usage, env};
 use backend_servers::server;
 use tracing::info;
 

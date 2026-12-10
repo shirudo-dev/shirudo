@@ -19,4 +19,4 @@ pub mod tenant;
 pub mod tree;
 pub mod upatch;
 
-pub use runtime::{clickhouse, clock, command, hex, names, options, server, tpm};
+pub use runtime::{clickhouse, clock, command, file, hex, names, options, server, tpm};

@@ -29,9 +29,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use backend_servers::clock::system_clock;
+use backend_servers::file::read;
 use backend_servers::operator;
 use backend_servers::operator::SigningKey;
-use backend_servers::options::{self, Usage, read};
+use backend_servers::options::{self, Usage};
 
 const USAGE: &str = "usage: tree-server-token jwks --key=<pem> --kid=<kid>
        tree-server-token mint --key=<pem> --kid=<kid> --issuer=<issuer> --audience=<audience> \

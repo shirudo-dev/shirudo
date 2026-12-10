@@ -27,6 +27,7 @@ use tracing::{info, warn};
 use super::jwt::{KEYS_FILE_MAX, KeyRing, Keys};
 use super::tokens::Tokens;
 use crate::runtime::clickhouse::client_tls;
+use crate::runtime::file::read;
 
 /// The least time between two fetches, so that tokens under a `kid`
 /// nobody has cost the issuer one request a minute.
@@ -186,26 +187,18 @@ impl KeySource {
     }
 }
 
-fn read(path: &str, max: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(Path::new(path)).map_err(|e| format!("cannot read {path}: {e}"))?;
-    if bytes.len() > max {
-        return Err(format!("{path} is larger than {max} bytes"));
-    }
-    Ok(bytes)
-}
-
 /// The keys a service starts with, and for a policy with `keys_url`
 /// the source to keep them from. A service that cannot get its keys
 /// does not start.
 pub async fn load(tokens: &Tokens) -> Result<(Keys, Option<KeySource>), String> {
     if let Some(file) = &tokens.keys_file {
-        let keys =
-            Keys::parse(&read(file, KEYS_FILE_MAX)?).map_err(|e| format!("keys {file}: {e}"))?;
+        let keys = Keys::parse(&read(Path::new(file), KEYS_FILE_MAX)?)
+            .map_err(|e| format!("keys {file}: {e}"))?;
         return Ok((keys, None));
     }
     let url = tokens.keys_url.as_deref().unwrap_or_default();
     let ca = match &tokens.keys_ca_file {
-        Some(file) => Some(read(file, 16 << 20)?),
+        Some(file) => Some(read(Path::new(file), 16 << 20)?),
         None => None,
     };
     let tls = client_tls("tokens.keys_ca_file", "the issuer", ca.as_deref())?;
