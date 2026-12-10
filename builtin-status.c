@@ -117,6 +117,17 @@ static int note_skipped(const char *name, const char *dev, const char *why,
 	return note_unmeasured(entry, ctx);
 }
 
+static int note_away(const char *name, __u32 ifindex, void *ctx)
+{
+	char entry[UPATCH_NAME_MAX + 64];
+
+	if (strsprintf(entry, sizeof(entry),
+		       "%s on ifindex %u (kept: its device left the namespace)",
+		       name, ifindex) < 0)
+		return note_unmeasured(name, ctx);
+	return note_unmeasured(entry, ctx);
+}
+
 /* A path too long for the detail leaves the name of its upatch. */
 static int note_uncovered_binary(const char *name, const char *path,
 				 const char *why, void *ctx)
@@ -1608,6 +1619,8 @@ static void status_check_pins(struct status_pins *pins)
 		.uncovered_ctx = pins->plan_difference_names,
 		.skipped = note_skipped,
 		.skipped_ctx = pins->plan_exception_names,
+		.away = note_away,
+		.away_ctx = pins->plan_exception_names,
 		.uncovered_binary = note_uncovered_binary,
 		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
@@ -1626,7 +1639,7 @@ static void status_check_pins(struct status_pins *pins)
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
 				   pins->links_lost + checks.nr_lost;
 		pins->plan_differences = checks.nr_uncovered;
-		pins->plan_exceptions = checks.nr_skipped;
+		pins->plan_exceptions = checks.nr_skipped + checks.nr_away;
 		pins->binaries_uncovered = checks.nr_uncovered_binaries;
 		pins->checks_rc = checks.check_err;
 		pins->plans_rc = checks.coverage_err;

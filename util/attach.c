@@ -635,7 +635,7 @@ void attach_script_close(struct attach_upatch_script *s)
 }
 
 int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
-		    __u32 ifindex)
+		    __u32 ifindex, __u32 away)
 {
 	if (pins->nr_links == pins->room) {
 		struct attach_pinned *grown;
@@ -652,6 +652,7 @@ int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
 	}
 	pins->links[pins->nr_links++] = (struct attach_pinned){
 		.pin = pin, .program = program, .ifindex = ifindex,
+		.away = away,
 	};
 	pins->sorted = false;
 	return 0;
@@ -688,16 +689,47 @@ bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex)
 		       pinned_compare);
 }
 
+bool attach_pin_ambiguous(const struct attach_pins *pins, __u32 i)
+{
+	const struct attach_pinned *pinned = &pins->links[i];
+	__u32 j;
+
+	if (!pinned->ifindex)
+		return false;
+	for (j = 0; j < pins->nr_links; j++) {
+		const struct attach_pinned *other = &pins->links[j];
+
+		if (j != i && other->program == pinned->program &&
+		    other->ifindex == pinned->ifindex)
+			return true;
+	}
+	return false;
+}
+
+bool attach_pin_confirmed(const struct attach_plan *plan,
+			  const struct attach_pins *pins, __u32 i)
+{
+	const struct attach_pinned *pinned = &pins->links[i];
+
+	return pinned->ifindex &&
+	       attach_plan_find(plan, pinned->program, pinned->ifindex) &&
+	       !attach_pin_ambiguous(pins, i);
+}
+
 bool attach_plan_applied(const struct attach_plan *plan,
 			 struct attach_pins *pins)
 {
 	__u32 i;
 
-	for (i = 0; i < pins->nr_links; i++)
-		if (!pins->links[i].ifindex ||
-		    !attach_plan_find(plan, pins->links[i].program,
-				      pins->links[i].ifindex))
+	for (i = 0; i < pins->nr_links; i++) {
+		const struct attach_pinned *pinned = &pins->links[i];
+
+		if (pinned->away)
+			continue;
+		if (!pinned->ifindex ||
+		    !attach_plan_find(plan, pinned->program, pinned->ifindex))
 			return false;
+	}
 	for (i = 0; i < plan->nr_links; i++)
 		if (!attach_pins_hold(pins, plan->links[i].program,
 				      plan->links[i].ifindex))

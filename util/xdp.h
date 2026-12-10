@@ -94,6 +94,27 @@ const char *xdp_attach_strerror(int err);
 /* The negative errno a report carries for err. */
 int xdp_attach_errno(int err);
 
+enum link_place {
+	/* Unregistered: the kernel detached the link. */
+	LINK_GONE,
+	/* In another network namespace, where the link keeps the program on it. */
+	LINK_AWAY,
+	LINK_HERE,
+};
+
+/*
+ * Where the device is that an XDP link reports with ifindex, for the
+ * program the link reports: an enum link_place, with dev read for
+ * LINK_HERE, or a negative errno when the device cannot be read. A link
+ * reports the index its device has in the namespace it is in, and
+ * another device here may have that index. Only the device says whether
+ * the link is on it: the one of this namespace runs the link's program
+ * in driver mode, or the link is not here. A device that is away
+ * therefore reads as here while one here with its index runs the same
+ * program.
+ */
+int xdp_link_place(__u32 ifindex, __u32 prog_id, struct xdp_device *dev);
+
 /*
  * The refusal a device shows before any attach, as an enum
  * xdp_attach_err: another program, no native XDP or no multi-buffer

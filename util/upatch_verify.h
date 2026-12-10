@@ -68,7 +68,8 @@ struct attach_pins;
  * The device links pinned for name: of each the number of its pin, the
  * program of specs it runs, by the id of that program's pin, and the
  * device of this network namespace that runs the program through it, 0
- * when none does: the device is gone or moved to another namespace.
+ * when none does: the device is gone, or it is in another namespace,
+ * with the index it has there.
  * *next is the first number no link pin of name has, a device link or
  * not. -ESTALE for a device link that runs no program of name,
  * -EOVERFLOW when no number is left, or another negative errno when a
@@ -136,6 +137,9 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it
  * is no difference; without either the device counts as uncovered.
+ * away: a link whose device is in another network namespace, with the
+ * index it has there. No plan names that device and the link stays, so
+ * it is no difference either.
  * uncovered_binary: a file a upatch labels or probes that runs without
  * it, and why, a upatch boot restore left out for its file included.
  */
@@ -150,6 +154,9 @@ struct upatch_checks {
 	int			(*skipped)(const char *name, const char *dev,
 					   const char *why, void *ctx);
 	void			*skipped_ctx;
+	int			(*away)(const char *name, __u32 ifindex,
+					void *ctx);
+	void			*away_ctx;
 	int			(*uncovered_binary)(const char *name,
 						    const char *path,
 						    const char *why, void *ctx);
@@ -158,6 +165,7 @@ struct upatch_checks {
 	int			nr_lost;
 	int			nr_uncovered;
 	int			nr_skipped;
+	int			nr_away;
 	int			nr_uncovered_binaries;
 	/* The first changed or lost check that could not run. */
 	int			check_err;

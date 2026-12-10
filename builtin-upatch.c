@@ -3366,9 +3366,10 @@ static int upatch_attach(const struct signed_load *sl)
  * read the node: it stops the command, moves the device away and makes
  * one in its place. The script therefore runs once more after the links
  * are on, and the pins from first on lose each link that the second plan
- * does not name for its program, or that no device here runs the program
- * by. plan is NULL for a second run that gave none, which confirms no
- * link.
+ * does not name for its program, that no device here runs the program
+ * by, or that reads as on the device of another link: root can have sent
+ * its device away under the index of one that has the program. plan is
+ * NULL for a second run that gave none, which confirms no link.
  */
 static int unconfirmed_links_remove(const char *name,
 				    const struct attach_plan *plan,
@@ -3385,8 +3386,7 @@ static int unconfirmed_links_remove(const char *name,
 
 		if (pinned->pin < first)
 			continue;
-		if (plan && pinned->ifindex &&
-		    attach_plan_find(plan, pinned->program, pinned->ifindex))
+		if (plan && attach_pin_confirmed(plan, pins, i))
 			continue;
 		if (grant < 0)
 			grant = pin_grant_open(name);
@@ -3396,7 +3396,11 @@ static int unconfirmed_links_remove(const char *name,
 			return -ENAMETOOLONG;
 		if (unlink(pin))
 			return -errno;
-		if (pinned->ifindex)
+		if (plan && pinned->ifindex &&
+		    attach_plan_find(plan, pinned->program, pinned->ifindex))
+			pr_audit("xdp: %s detached link_%u again: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+				 name, pinned->pin, pinned->ifindex);
+		else if (pinned->ifindex)
 			pr_audit("xdp: %s detached from ifindex %u again, which the second run of its attach script does not name",
 				 name, pinned->ifindex);
 		else
@@ -6472,9 +6476,12 @@ static int reconcile_attach_missing(const struct xdp_work *w,
 }
 
 /*
- * Removes the pin of each link whose device is gone or has left this
- * network namespace, and of each link the plan no longer names. That
- * detaches the program from the device where the link still has one.
+ * Removes the pin of each link whose device is gone and of each link the
+ * plan no longer names, which detaches the program from that device. A
+ * link whose device is in another network namespace stays: no plan can
+ * name that device, and root would otherwise take a program off a device
+ * by moving it. So do two links of one program that read as on one
+ * device, as one of them is on a device that is away.
  */
 static int reconcile_remove(const struct xdp_work *w,
 			    const struct attach_plan *plan,
@@ -6489,9 +6496,16 @@ static int reconcile_remove(const struct xdp_work *w,
 	for (i = 0; i < pins->nr_links; i++) {
 		const struct attach_pinned *pinned = &pins->links[i];
 
+		if (pinned->away)
+			continue;
 		if (pinned->ifindex &&
 		    attach_plan_find(plan, pinned->program, pinned->ifindex))
 			continue;
+		if (attach_pin_ambiguous(pins, i)) {
+			pr_warn("xdp: %s keeps link_%u, which its plan no longer names: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+				w->name, pinned->pin, pinned->ifindex);
+			continue;
+		}
 		if (grant < 0)
 			grant = pin_grant_open(w->name);
 		if (grant < 0)
@@ -6504,8 +6518,7 @@ static int reconcile_remove(const struct xdp_work *w,
 			pr_audit("xdp: %s detached from ifindex %u, which its plan no longer names",
 				 w->name, pinned->ifindex);
 		else
-			pr_info("xdp: removed %s, its device is gone from this network namespace",
-				pin);
+			pr_info("xdp: removed %s, its device is gone", pin);
 	}
 	return 0;
 }

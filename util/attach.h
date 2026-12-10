@@ -108,6 +108,11 @@ struct attach_pinned {
 	__u32	program;
 	/* 0 when no device of this network namespace runs the program by it. */
 	__u32	ifindex;
+	/*
+	 * The index its device has in another network namespace, 0 for a
+	 * device that is here or gone.
+	 */
+	__u32	away;
 };
 
 struct attach_pins {
@@ -118,15 +123,34 @@ struct attach_pins {
 };
 
 int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
-		    __u32 ifindex);
+		    __u32 ifindex, __u32 away);
 void attach_pins_free(struct attach_pins *pins);
 
 /* Whether a pinned link puts the program on the device. */
 bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex);
 
 /*
+ * Whether another pinned link of its program reads as on the device of
+ * the i-th. A device runs one XDP program, so one of the two is on a
+ * device that is away and has that index where it is, and nothing here
+ * tells which.
+ */
+bool attach_pin_ambiguous(const struct attach_pins *pins, __u32 i);
+
+/*
+ * Whether the i-th pinned link, one made since the plan was last read,
+ * is on a device the plan names for its program. An ambiguous one is
+ * not: the device it was made on can be the one that is away, with the
+ * other link as the reason it reads as here.
+ */
+bool attach_pin_confirmed(const struct attach_plan *plan,
+			  const struct attach_pins *pins, __u32 i);
+
+/*
  * Whether the pinned links are those of the plan: each on a device the
- * plan names for its program, and each link of the plan pinned.
+ * plan names for its program, and each link of the plan pinned. A link
+ * whose device is away is no plan's and stays; one whose device is gone
+ * is still to remove.
  */
 bool attach_plan_applied(const struct attach_plan *plan,
 			 struct attach_pins *pins);

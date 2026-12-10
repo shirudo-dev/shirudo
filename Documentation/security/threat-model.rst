@@ -2171,20 +2171,42 @@ R21 upatches can be neutralized by changing their targets
    on what root cannot change on a device that exists, its bus and
    parent device or its kind. A device root moves to another network
    namespace is in no plan either, as the script reads the initial
-   namespace alone: the next pass removes its pin, which detaches the
-   program, and the device runs unfiltered where it is. Until that pass
-   the program runs there. Removing a device, or unbinding its driver,
-   detaches the program as it always did.
+   namespace alone, but its link stays: a pass removes a link only for
+   a device that is gone or that a plan stopped naming, so the move
+   takes no program off the device, and ``status`` lists the link as
+   kept. A link reports the index its device has in the namespace it is
+   in, and only the device here with that index says whether the link
+   is on it: a device that is away reads as here while one here with
+   its index runs the same program. A pass that finds two links of one
+   program that read as on one device cannot tell them apart and
+   removes neither, so the device here keeps a program its plan stopped
+   naming until the other one is removed or comes back.
+   The price is a link no plan accounts for. A device that got a
+   program and then went to a pod keeps it until the device is removed
+   or the upatch is unloaded, and one that comes back under plans that
+   do not name it loses the program at the next pass. Removing a
+   device, or unbinding its driver, detaches the program as it always
+   did.
 
    The plan names each device by its index, and the device at an index
    can be another by the time the link is made: root stops the command,
    moves the device away and makes one in its place. A load and a
    reconcile pass therefore run the script a second time once their
-   links are on, and remove each link the second plan does not name. A
-   program stays on a device the script does not select only while root
-   puts the selected device back for that run and the other one in its
-   place again before shirudo reads the links, and then until a pass
-   reads the node as it is.
+   links are on, and remove each link the second plan does not name.
+   They remove a link that reads as on the same device as another link
+   of its program as well: root can have sent its device away under the
+   index of a device that has the program, and nothing here tells the
+   two apart. A device here whose index a link that is away reports
+   therefore gets no link of its own while that link exists. Root keeps
+   a program off a device that way, by sending one that has the program
+   away and giving the other its index, and ``status`` reports that
+   device under ``PlansApplied`` with the verdict ``degraded`` for as
+   long (``t3112``). A pass that cannot read
+   where its links are removes them unread. A program stays on a device
+   the script does not select only while root puts the selected device
+   back for that run and the other one in its place again before
+   shirudo reads the links, and then until a pass reads the node as it
+   is.
 
    Root also decides whether a script gets through. Enough devices
    make it pass its budget of instructions, memory or answers, and a

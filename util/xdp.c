@@ -280,6 +280,20 @@ int xdp_attach_errno(int err)
 	}
 }
 
+int xdp_link_place(__u32 ifindex, __u32 prog_id, struct xdp_device *dev)
+{
+	int ret;
+
+	if (!ifindex)
+		return LINK_GONE;
+	ret = xdp_device_read(ifindex, dev);
+	if (ret == -ENODEV)
+		return LINK_AWAY;
+	if (ret)
+		return ret;
+	return dev->xdp_drv_id == prog_id ? LINK_HERE : LINK_AWAY;
+}
+
 int xdp_refusal_shown(__u32 attached, int features_err, __u64 features)
 {
 	if (attached)

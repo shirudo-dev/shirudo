@@ -87,7 +87,8 @@ Description
    ``uprobe`` or ``uretprobe`` program in
    ``security.bpf.shirudo.uprobe`` (``link_create`` phase). After the
    device links of a plan it runs the attach script a second time and
-   removes each link the second plan does not name, as another device
+   removes each link the second plan does not name, or that reads as
+   on the same device as another link of its program, as another device
    can have the index of a link by the time the link is made; a script
    that fails then undoes the load (``attach_plan`` phase,
    ``attach_script_failed``).

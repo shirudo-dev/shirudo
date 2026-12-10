@@ -48,15 +48,24 @@ the plan with the device links pinned for the upatch:
        is never replaced.
    * - It is pinned and the plan does not name it
      - Removes the pin, which detaches the program from the device.
-   * - It is pinned and its device is gone, or has moved to another
-       network namespace
+   * - It is pinned and its device is gone
      - Removes the pin.
+   * - It is pinned and its device has moved to another network
+       namespace
+     - Leaves it. The program stays on the device where it is, and
+       ``status`` lists the link as kept.
+   * - It is pinned, the plan does not name it, and a second link of
+       its program reads as on the same device
+     - Leaves both, with a warning. One of the two is on a device that
+       moved away and has that index where it is, and the pass cannot
+       tell which.
 
 A pass that attached a link runs the script a second time under the
 register lock and removes each link of this pass that the second plan
-does not name, or whose device is no longer here: a plan names a device
-by its index, which another device can have by the time the link is
-made. A script that fails in that run confirms none of them.
+does not name, whose device is no longer here, or that reads as on the
+same device as another link of its program: a plan names a device by
+its index, which another device can have by the time the link is made.
+A script that fails in that run confirms none of them.
 
 A pass that cannot read where the links it attached are removes them
 unread and stops in the phase ``link_create``: a link nothing confirmed
