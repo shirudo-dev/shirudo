@@ -8,8 +8,12 @@
 -- XDP, so a veth that refuses the program fails the load; a device of
 -- another kind is left out when it does.
 --
--- Two names are for the tests: a device with the alias left-out is in no
--- plan, and a device named xdpfail makes the script fail.
+-- export() reports each virtual device: whether the rule selects it and
+-- the links shirudo found on it.
+--
+-- Three names are for the tests: a device with the alias left-out is in
+-- no plan, a device named xdpfail makes attach() fail and one named
+-- exportfail export().
 
 local function virtual(dev)
 	return dev.kind ~= "" and dev.bus == "" and not dev.loopback and
@@ -50,4 +54,40 @@ function attach(input)
 		end
 	end
 	return plan
+end
+
+function export(input)
+	local devices = netdev.list()
+	local by_index, found, report = {}, {}, {}
+
+	for _, dev in ipairs(devices) do
+		if dev.name == "exportfail" then
+			error("a device is named exportfail")
+		end
+		by_index[dev.ifindex] = dev
+	end
+	-- The index of a link that is away is another namespace's.
+	for _, link in ipairs(input.attached) do
+		if link.state ~= "away" then
+			local links = found[link.ifindex] or {}
+
+			links[#links + 1] = {
+				program = link.program, state = link.state,
+				reason = link.reason,
+			}
+			found[link.ifindex] = links
+		end
+	end
+	for _, dev in ipairs(devices) do
+		if virtual(dev) or found[dev.ifindex] then
+			report[#report + 1] = {
+				name = dev.name,
+				ifindex = dev.ifindex,
+				kind = dev.kind,
+				selected = selected(dev, by_index),
+				links = found[dev.ifindex] or {},
+			}
+		end
+	end
+	return { devices = report }
 end

@@ -374,7 +374,9 @@ static const struct help upatch_map_help = {
 		      "when it\nhas none: its entries typed from BTF where the "
 		      "build kept it, or the\npages its serializer returns. "
 		      "With --all, show or export every loaded\nmap as the "
-		      "command line and the map_export settings say (target).",
+		      "command line and the map_export settings say, and with "
+		      "--otel\nsend the log record the attach script of a "
+		      "upatch exports about its\nlinks (target).",
 	.sections   = upatch_map_sections,
 	.n_sections = ARRAY_SIZE(upatch_map_sections),
 	.footer     =
@@ -5951,6 +5953,73 @@ static int map_export_config_load(struct config *cfg)
 	return 0;
 }
 
+static const char *device_links_error(int err)
+{
+	switch (err) {
+	case -ENOENT:
+		return "the records of this boot do not hold the upatch";
+	case -ESTALE:
+		return "its archive is not what was loaded";
+	case -EINVAL:
+		return "its attach script failed";
+	case -EXDEV:
+		return "not in the initial network namespace";
+	default:
+		return strerror(-err);
+	}
+}
+
+struct links_export_walk {
+	const struct otel_opts	*opts;
+	bool			failed;
+};
+
+/*
+ * The log record of a upatch whose attach script names an export
+ * function. Pins the records of this boot do not hold are status's to
+ * report: nothing vouches for the script behind them, so it does not run.
+ */
+static int export_links(const char *name, void *ctx)
+{
+	struct links_export_walk *walk = ctx;
+	size_t len = 0;
+	char *body = NULL;
+	int err;
+
+	err = upatch_links_export(name, walk->opts->log_record_max_bytes, &body,
+				  &len);
+	if (err == -ENODATA || err == -ENOENT)
+		return 0;
+	if (err) {
+		pr_err("upatch map: the link record of %s is not exported: %s",
+		       name, device_links_error(err));
+		walk->failed = true;
+		return 0;
+	}
+	err = upatch_links_otel_send(name, body, len, walk->opts);
+	xfree(body, len + 1);
+	if (err) {
+		pr_err("upatch map: OTLP export of the link record of %s: %s",
+		       name, strerror(-err));
+		walk->failed = true;
+	}
+	return 0;
+}
+
+/* After the maps of an export of everything: 0, or 1 when a record failed. */
+static int export_all_links(const struct otel_opts *opts)
+{
+	struct links_export_walk walk = { .opts = opts };
+	int err;
+
+	err = upatch_each_pinned(export_links, &walk);
+	if (err < 0) {
+		pr_err("upatch map: cannot read the loaded upatches: %s", strerror(-err));
+		return 1;
+	}
+	return walk.failed;
+}
+
 static int cmd_upatch_map(int argc, const char **argv)
 {
 	struct config export_cfg __cleanup(config_clear) = {};
@@ -6082,6 +6151,8 @@ static int cmd_upatch_map(int argc, const char **argv)
 				ret = 1;
 		}
 		map_summary_free(list, n);
+		if (otel && export_all_links(&otel_opts))
+			ret = 1;
 		return ret;
 	}
 
@@ -6287,22 +6358,6 @@ static void get_device_links(struct upatch_get_ctx *c)
 	c->device_progs = c->links_ret || pins.nr_dev_progs;
 	if (!c->links_ret && pins.nr_dev_progs)
 		c->links_ret = upatch_device_links(c->upatch, &c->links);
-}
-
-static const char *device_links_error(int err)
-{
-	switch (err) {
-	case -ENOENT:
-		return "the records of this boot do not hold the upatch";
-	case -ESTALE:
-		return "its archive is not what was loaded";
-	case -EINVAL:
-		return "its attach script failed";
-	case -EXDEV:
-		return "not in the initial network namespace";
-	default:
-		return strerror(-err);
-	}
 }
 
 static const char *device_link_name(const struct upatch_device_link *link)
