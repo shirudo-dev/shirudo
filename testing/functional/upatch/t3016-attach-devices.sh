@@ -7,7 +7,9 @@
 # them: by kind, by an alternative name, with the facts of each record,
 # behind a device that outgrew the default buffer of a dump and one
 # whose answer fits no datagram of 64 KiB, and on more devices than the
-# constant instruction budget pays for.
+# constant instruction budget pays for. An export function of the script
+# joins the devices it reads with the links it is given, and returns the
+# same record for the same devices.
 # Needs a private network namespace and dummy and veth devices (skips
 # otherwise).
 
@@ -57,13 +59,17 @@ EOF
 }
 
 # The commands of one case run in a namespace of their own, in which
-# plan <rule> prints the plan of that script and ifindex <device> the
+# plan <rule> prints the plan of that script, record <rule> <links> what
+# its export function returns over those links, and ifindex <device> the
 # index of a device.
 in_netns() {
 	# shellcheck disable=SC2086 # a command with its options, to be split
 	$NS sh -c '
 		plan() {
 			"$H" load attach xdp_main=xdp.frags - "$LIB" "$WORK/$1.lua"
+		}
+		record() {
+			"$H" "export=$2" export xdp_main=xdp.frags - "$LIB" "$WORK/$1.lua"
 		}
 		ifindex() {
 			ip -o link show dev "$1" | cut -d: -f1
@@ -246,6 +252,111 @@ test_expect_success 'each answer of a dump pays for the work of reading it' '
 		plan dummies >\$WORK/many.out &&
 		test \$(wc -l <\$WORK/many.out) -eq 6000
 	"
+'
+
+# The devices of kind dummy and veth with the links shirudo found on
+# each, and whether the rule of the dummies selects the device.
+cat >"$WORK/report.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function export(input)
+	local found, devices = {}, {}
+
+	for _, link in ipairs(input.attached) do
+		local links = found[link.ifindex] or {}
+
+		links[#links + 1] = {
+			program = link.program, state = link.state,
+			reason = link.reason,
+		}
+		found[link.ifindex] = links
+	end
+	for _, dev in ipairs(netdev.list()) do
+		if dev.kind == "dummy" or dev.kind == "veth" then
+			devices[#devices + 1] = {
+				name = dev.name, ifindex = dev.ifindex,
+				selected = dev.kind == "dummy",
+				links = found[dev.ifindex] or {},
+			}
+		end
+	end
+	return { devices = devices, programs = #input.programs }
+end
+EOF
+
+# plain <file>: the OTLP value of a record as the JSON of its table.
+cat >"$WORK/plain.py" <<'EOF'
+import json, sys
+
+def plain(value):
+    if "kvlistValue" in value:
+        return {kv["key"]: plain(kv["value"])
+                for kv in value["kvlistValue"]["values"]}
+    if "arrayValue" in value:
+        return [plain(item) for item in value["arrayValue"]["values"]]
+    if "intValue" in value:
+        return int(value["intValue"])
+    for kind in ("stringValue", "boolValue", "doubleValue"):
+        if kind in value:
+            return value[kind]
+    raise SystemExit("unknown value %r" % value)
+
+print(json.dumps(plain(json.load(open(sys.argv[1]))), sort_keys=True))
+EOF
+
+# want <d0> <v0> <v1>: the record of a dummy with a link and a veth pair
+# of which one end refused its link, by their indexes.
+cat >"$WORK/want.py" <<'EOF'
+import json, sys
+
+d0, v0, v1 = (int(arg) for arg in sys.argv[1:])
+devices = [
+    {"name": "d0", "ifindex": d0, "selected": True,
+     "links": [{"program": "xdp_main", "state": "attached"}]},
+    {"name": "v0", "ifindex": v0, "selected": False,
+     "links": [{"program": "xdp_main", "state": "refused",
+                "reason": "another XDP program attached"}]},
+    {"name": "v1", "ifindex": v1, "selected": False, "links": []},
+]
+devices.sort(key=lambda dev: dev["ifindex"])
+print(json.dumps({"programs": 1, "devices": devices}, sort_keys=True))
+EOF
+
+test_expect_success 'an export function joins the devices it reads with the links it is given' '
+	in_netns "
+		ip link add d0 type dummy &&
+		ip link add v0 type veth peer name v1 &&
+		d0=\$(ifindex d0) && v0=\$(ifindex v0) && v1=\$(ifindex v1) &&
+		record report \"xdp_main:\$d0:attached,xdp_main:\$v0:refused:another XDP program attached\" >\$WORK/record.out &&
+		python3 \$WORK/plain.py \$WORK/record.out >\$WORK/record.got &&
+		python3 \$WORK/want.py \$d0 \$v0 \$v1 >\$WORK/record.want &&
+		cmp \$WORK/record.got \$WORK/record.want
+	"
+'
+
+test_expect_success 'the record of the same devices is the same bytes from run to run' '
+	in_netns "
+		ip link add d0 type dummy &&
+		ip link add v0 type veth peer name v1 &&
+		links=xdp_main:\$(ifindex d0):attached &&
+		record report \$links >\$WORK/same.first &&
+		for run in 1 2 3 4 5 6 7 8; do
+			record report \$links >\$WORK/same.again &&
+			cmp \$WORK/same.first \$WORK/same.again || exit 1
+		done
+	"
+'
+
+test_expect_success 'an export function that fails prints its error and no record' '
+	printf "%s\n" "-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause" \
+		"function export(input) return netdev.list()[1].nothing.here end" \
+		>"$WORK/unreported.lua" &&
+	! in_netns "record unreported \"\"" >"$WORK/unreported.out" 2>"$WORK/unreported.err" &&
+	! test -s "$WORK/unreported.out" &&
+	grep -q "^attach script: .*unreported.lua.*nothing" "$WORK/unreported.err" &&
+	! in_netns "\"\$H\" export missing xdp_main=xdp.frags - \"\$LIB\" \"\$WORK/report.lua\"" \
+		>"$WORK/missing.out" 2>"$WORK/missing.err" &&
+	! test -s "$WORK/missing.out" &&
+	grep -q "^attach script: no function missing" "$WORK/missing.err"
 '
 
 test_expect_success 'a rule that fails prints its error and no plan' '

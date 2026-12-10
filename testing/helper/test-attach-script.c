@@ -4,18 +4,24 @@
 /*
  * Runs an attach script as shirudo does for a upatch and prints the plan
  * it returns, one link a line: the program, the ifindex and what a
- * refusal of the kernel does.
+ * refusal of the kernel does. With export it runs the export function
+ * over the links given and prints the OTLP value of the table it returns.
  *
  *   test-attach-script <load|boot|event> <entrypoint> <device-programs> \
  *                      <other-programs> <source>...
+ *   test-attach-script export[=<links>] <function> <device-programs> \
+ *                      <other-programs> <source>...
  *
  * Each list of programs is <name>=<section>[,...] or - for none; only a
- * program of the first may go on a device. The sources load in the order
- * given. The script reads the devices of the network namespace the helper
- * runs in.
+ * program of the first may go on a device. The links are
+ * <program>:<ifindex>:<state>[:<reason>][,...]. The sources load in the
+ * order given. The script reads the devices of the network namespace the
+ * helper runs in.
  */
 
 #include <errno.h>
+#include <limits.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +35,9 @@
 #define PROGRAMS_MAX	16
 #define SOURCES_MAX	4
 #define SOURCE_MAX	(1u << 20)
+#define LINKS_MAX	16
+/* The default of map_export.log_record_max_bytes. */
+#define BODY_MAX	(1u << 20)
 
 static int add_programs(char *list, bool device, struct attach_program *programs,
 			__u32 *nr)
@@ -71,6 +80,64 @@ static int reason_of(const char *word, enum attach_reason *reason)
 	return -EINVAL;
 }
 
+/* The next field of a link, cut at its colon; NULL after the last. */
+static char *link_field(char **at)
+{
+	char *field = *at, *colon;
+
+	if (!field)
+		return NULL;
+	colon = strchr(field, ':');
+	if (colon)
+		*colon++ = '\0';
+	*at = colon;
+	return field;
+}
+
+/* The links behind the = of the first argument, which may have none. */
+static int add_links(char *arg, struct attach_export_link *links, __u32 *nr)
+{
+	char *list = strchr(arg, '='), *next;
+
+	for (list = list ? list + 1 : NULL; list && *list; list = next) {
+		struct attach_export_link *link = &links[*nr];
+		char *ifindex;
+		__u64 value;
+
+		next = strchr(list, ',');
+		if (next)
+			*next++ = '\0';
+		if (*nr == LINKS_MAX)
+			return -EINVAL;
+		link->program = link_field(&list);
+		ifindex = link_field(&list);
+		link->state = link_field(&list);
+		link->reason = link_field(&list);
+		if (!ifindex || !link->state ||
+		    parse_u64(ifindex, strlen(ifindex), UINT_MAX, &value))
+			return -EINVAL;
+		link->ifindex = (__u32)value;
+		(*nr)++;
+	}
+	return 0;
+}
+
+static int print_export(const struct attach_script *script,
+			const struct attach_export_link *links, __u32 nr_links)
+{
+	size_t len = 0;
+	char *body = NULL;
+	int ret;
+
+	ret = attach_script_export(script, links, nr_links, BODY_MAX, &body,
+				   &len);
+	if (ret)
+		return ret;
+	printf("%s\n", body);
+	xfree(body, len + 1);
+	return 0;
+}
+
 static void print_plan(const struct attach_script *script,
 		       const struct attach_plan *plan)
 {
@@ -111,23 +178,35 @@ int main(int argc, char **argv)
 		.sources = sources,
 		.programs = programs,
 	};
+	struct attach_export_link links[LINKS_MAX] = {};
 	char *texts[SOURCES_MAX] = {};
 	struct attach_plan plan = {};
 	enum attach_reason reason;
+	__u32 nr_links = 0;
+	bool export;
 	int i, ret;
 
-	if (argc < 6 || argc > 5 + SOURCES_MAX || reason_of(argv[1], &reason) ||
+	export = argc > 1 && (!strcmp(argv[1], "export") ||
+			      str_has_prefix(argv[1], "export="));
+	if (argc < 6 || argc > 5 + SOURCES_MAX ||
+	    (export ? add_links(argv[1], links, &nr_links) :
+		      reason_of(argv[1], &reason)) ||
 	    add_programs(argv[3], true, programs, &script.nr_programs) ||
 	    add_programs(argv[4], false, programs, &script.nr_programs)) {
-		fprintf(stderr, "usage: test-attach-script <load|boot|event> <entrypoint> <device-programs> <other-programs> <source>...\n");
+		fprintf(stderr, "usage: test-attach-script <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
 		return 2;
 	}
-	script.entrypoint = argv[2];
+	if (export)
+		script.export = argv[2];
+	else
+		script.entrypoint = argv[2];
 	script.nr_sources = (__u32)(argc - 5);
 	ret = read_sources(argv + 5, argc - 5, sources, texts);
-	if (!ret)
+	if (!ret && export)
+		ret = print_export(&script, links, nr_links);
+	else if (!ret)
 		ret = attach_script_plan(&script, reason, &plan);
-	if (!ret)
+	if (!ret && !export)
 		print_plan(&script, &plan);
 	attach_plan_free(&plan);
 	for (i = 0; i < SOURCES_MAX; i++)
