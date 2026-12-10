@@ -30,37 +30,12 @@ enum xdp_attach_err {
 };
 
 struct xdp_device {
-	char devlink_device[128];
-	char devlink_bus[128];
-	char parent_bus[64];
-	char kind[64];
-	char driver[32];
 	char name[XDP_IFNAME_MAX];
 	__u32 ifindex;
-	__u32 peer_ifindex;
 	/* The driver-mode XDP program it runs, and a generic or offloaded one. */
 	__u32 xdp_drv_id;
 	__u32 xdp_other_id;
-	/* Why the driver or devlink facts could not be read, or 0. */
-	int unclassified_err;
-	__u32 flags;
-	__u32 port_index;
-	__u16 port_flavour;
-	bool peer_other_netns;
-	bool devlink_port;
-	bool unresolved;
 };
-
-enum xdp_reconcile {
-	XDP_RECONCILE_NONE,
-	XDP_RECONCILE_COVERED,
-	XDP_RECONCILE_ATTACH,
-	XDP_RECONCILE_OCCUPIED,
-};
-
-/* attached is what the device runs now, 0 for nothing. */
-enum xdp_reconcile xdp_reconcile_action(bool selected, __u32 attached,
-					__u32 prog_id);
 
 /*
  * Whether err is the kernel's answer about this device and program: no
@@ -78,37 +53,21 @@ bool xdp_attach_refused(int err);
 bool xdp_attach_device_gone(int err, __u32 ifindex);
 
 int xdp_device_parse(const void *data, size_t len, struct xdp_device *out);
-__u32 xdp_device_class(const struct xdp_device *dev);
-
-const struct xdp_device *xdp_device_find(const struct xdp_device *devs,
-					 size_t count, __u32 ifindex);
 
 /*
  * The program the device runs, 0 for none. shirudo attaches in driver
  * mode only, so a generic or offloaded program is another's.
  */
 __u32 xdp_device_attached(const struct xdp_device *dev);
-bool xdp_device_selected(const struct xdp_device *devs, size_t count,
-			 size_t index, __u32 mask);
+
 /*
  * 0 in the initial network namespace, -EXDEV in another. Devices, and the
  * hook of a netfilter link, are the caller's namespace's.
  */
 int netns_initial(void);
 
-/*
- * The device as one RTM_GETLINK answers for it, without the driver and
- * devlink facts xdp_devices_read() adds. -ENODEV when no device has the
- * index.
- */
+/* -ENODEV when no device has the index. */
 int xdp_device_read(__u32 ifindex, struct xdp_device *out);
-
-/*
- * A device whose facts cannot be read sits out, unresolved, rather than
- * failing the read: it need not be one any upatch selects.
- */
-int xdp_devices_read(struct xdp_device **out, size_t *count);
-int xdp_device_verify(const struct xdp_device *expected);
 int xdp_features_parse(const void *data, size_t len, __u64 *features);
 int xdp_device_features(__u32 ifindex, __u64 *features);
 

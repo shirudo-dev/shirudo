@@ -296,7 +296,8 @@ signed config image.
        index, flags, MTU, alias, alternative names, kind and peer the
        kernel reports, and the XDP features come from the netdev
        family; a device with 240 alternative names hides none after
-       it, 6,000 devices are read within the budget their answers
+       it, nor does one with all 496, whose answer fits no datagram of
+       64 KiB; 6,000 devices are read within the budget their answers
        grant, and a rule that fails prints its error and no plan
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
@@ -349,8 +350,8 @@ signed config image.
        which ``status --include-eventlog`` lists, and a second load
        that meets it adds none. Each case cleans up its state
        so a failed assertion does not contaminate later cases. That a
-       script reads a device with 240 alternative names and those after
-       it is covered by ``t3016``, and a dump that ends with
+       script reads a device with 240 or 496 alternative names and
+       those after it is covered by ``t3016``, and a dump that ends with
        ``EMSGSIZE`` and starts over by the ``netlink`` and ``attach``
        unit suites.
    * - ``t3112-xdp-reconcile``

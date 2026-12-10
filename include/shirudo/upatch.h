@@ -280,15 +280,6 @@ enum upatch_attach_kind {
 	UPATCH_ATTACH_KRETPROBE_MULTI = 13,
 };
 
-/* Bit 4 is not a class: loopback has no native XDP, so nothing selects it. */
-enum upatch_xdp_device_class {
-	UPATCH_XDP_NETWORK = 1,
-	UPATCH_XDP_VIRTUAL = 2,
-	UPATCH_XDP_VM = 8,
-	UPATCH_XDP_UNKNOWN = 16,
-	UPATCH_XDP_ALL = 27,
-};
-
 enum upatch_prog_role {
 	UPATCH_PROG_ROLE_ATTACH = 0,
 	UPATCH_PROG_ROLE_SERIALIZER = 1,

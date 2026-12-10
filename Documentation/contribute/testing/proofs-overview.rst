@@ -220,7 +220,7 @@ Config activation and system inputs
 Linux interfaces supply the
 `dm-verity <https://docs.kernel.org/admin-guide/device-mapper/verity.html>`__,
 kernel, and device input formats, including
-`devlink netlink attributes <https://docs.kernel.org/netlink/specs/devlink.html>`__.
+`rtnetlink link attributes <https://docs.kernel.org/netlink/specs/rt-link.html>`__.
 shirudo's :doc:`config and bootstrap rules </internals/config-images>`
 govern boot paths, certificates, authentication
 values, and which hostnames it accepts. Its evidence protocol

@@ -1126,8 +1126,7 @@ Config activation and system inputs
      - An attribute exactly in a run of whole attributes that names its
        type at most once, found where it lies; a string NUL-terminated
        within its room; a number only of its exact size; a device with
-       an index, a name, terminated strings, and the bus and device of a
-       devlink port
+       an index and a name
    * - ``netlink-attr``
      - ``netlink_attr_first()`` of :src:`util/netlink.c`
      - Attributes of 0 to 12, 16, 20 and 24 bytes and every type
@@ -2198,9 +2197,7 @@ of 8 GB on a whole table, and no fuzz target reaches it either; the
 refusal of
 ``measured_event()`` at the set's capacity of ``MEASURED_MAX``, 4096
 entries, whose proof runs past 40 minutes; of :src:`util/xdp.c` the
-requests ``attr_put()``
-builds and the device class and selection that ``xdp_device_class()``,
-``veth_peer()`` and ``xdp_device_selected()`` decide; and of
+requests ``attr_put()`` builds; and of
 :src:`util/netlink.c` the loop of ``netlink_exchange()`` over a reply's
 messages.
 Of :src:`util/tpm.c` the proofs cover ``tpm_pcr_read_mask()`` and what
