@@ -157,8 +157,10 @@ Descriptors and pins
     task the opening of anything but a directory in the private bpffs,
     since a pin opened as a file reads a map's contents; directories stay
     listable. ``BPF_PROG_GET_FD_BY_ID`` stays allowed for types other than
-    XDP. ``lsm/bpf_prog`` keeps XDP descriptors to runtime authority,
-    since netlink can attach them without passing through ``bpf()``.
+    XDP and ``SCHED_CLS``. ``lsm/bpf_prog`` keeps the descriptors of
+    those two to runtime authority, since netlink can attach them
+    without passing through ``bpf()``: an XDP program to a device, a
+    ``SCHED_CLS`` program as a ``cls_bpf`` filter.
     ``BPF_BTF_GET_FD_BY_ID`` stays allowed. Root without authority cannot read
     shirudo's maps or hold one of its links open by pin or by id.
     ``lsm/file_ioctl`` refuses ``PERF_EVENT_IOC_SET_BPF``, which binds a
@@ -352,8 +354,9 @@ Hooks in bpf2
        (read-only)
      - Closed.
    * - ``lsm/bpf_prog``
-     - An XDP program descriptor to a task without authority, including
-       acquisition by program ID. Other program types stay allowed.
+     - An XDP or ``SCHED_CLS`` program descriptor to a task without
+       authority, including acquisition by program ID. Other program
+       types stay allowed.
      - ``EACCES``: ``ObjGet``
      - Closed.
    * - ``lsm/file_open``
@@ -652,8 +655,8 @@ The hooks decide only what reaches them. These paths do not:
 - The ``kernel`` argument is true for every ``bpf()`` call through a
   kernel pointer, including BPF that kernel code loads with
   ``kern_sys_bpf()``, such as a light skeleton in a module.
-- ``BPF_PROG_GET_FD_BY_ID`` stays open except for XDP descriptors,
-  which ``lsm/bpf_prog`` guards. ``lsm/bpf`` and
+- ``BPF_PROG_GET_FD_BY_ID`` stays open except for XDP and
+  ``SCHED_CLS`` descriptors, which ``lsm/bpf_prog`` guards. ``lsm/bpf`` and
   ``lsm/file_ioctl`` refuse the ``bpf()`` attach commands and the perf
   ioctl to tasks without authority; other kernel interfaces that take a
   program descriptor are not hooked here.
