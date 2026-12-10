@@ -44,6 +44,10 @@ pub struct Session {
     pub source: String,
     /// The tenant the node enrolls into.
     pub tenant: String,
+    /// The account and the image EC2 gave for the instance, for the
+    /// record. Empty on `tpm`.
+    pub account: String,
+    pub image_id: String,
     pub nonce: String,
     pub credential: Zeroizing<String>,
     /// Seconds since the epoch.
@@ -62,6 +66,8 @@ impl fmt::Debug for Session {
             .field("node_id", &self.node_id)
             .field("source", &self.source)
             .field("tenant", &self.tenant)
+            .field("account", &self.account)
+            .field("image_id", &self.image_id)
             .field("nonce", &self.nonce)
             .field("expires", &self.expires)
             .finish_non_exhaustive()
@@ -172,6 +178,8 @@ impl TokenKey {
         put_text(&mut plain, "node_id", &session.node_id)?;
         put_text(&mut plain, "source", &session.source)?;
         put_text(&mut plain, "tenant", &session.tenant)?;
+        put_text(&mut plain, "account", &session.account)?;
+        put_text(&mut plain, "image_id", &session.image_id)?;
 
         let sealed_len = NONCE_LEN + plain.len() + TAG_LEN;
         if sealed_len.div_ceil(3) * 4 > SESSION_MAX {
@@ -249,6 +257,8 @@ impl TokenKey {
         let node_id = r.text()?;
         let source = r.text()?;
         let tenant = r.text()?;
+        let account = r.text()?;
+        let image_id = r.text()?;
         if !r.0.is_empty() {
             return Err(TokenError::Unreadable);
         }
@@ -261,6 +271,8 @@ impl TokenKey {
             node_id,
             source,
             tenant,
+            account,
+            image_id,
             nonce,
             credential,
             expires,
@@ -284,6 +296,8 @@ mod tests {
             node_id: "i-0123456789abcdef0".into(),
             source: "aws:123456789012".into(),
             tenant: "acme".into(),
+            account: "123456789012".into(),
+            image_id: "ami-0123456789abcdef0".into(),
             nonce: "11".repeat(32),
             credential: Zeroizing::new("c7".repeat(32)),
             expires: 1000,
@@ -377,7 +391,7 @@ mod tests {
         // The longest of everything a policy and a request can give
         // either provider. EC2 vouches for an RSA key, whose name is
         // the short one, and a P-384 key comes with no region and the
-        // source of its tenant's claim.
+        // source of its tenant's claim, and no account or image.
         let tenant = "t".repeat(crate::runtime::names::NAME_MAX);
         let aws = Session {
             region: "r".repeat(32),
@@ -394,6 +408,8 @@ mod tests {
             node_id: "n".repeat(NODE_ID_MAX),
             source: format!("machines:{tenant}"),
             tenant,
+            account: String::new(),
+            image_id: String::new(),
             ..session()
         };
         for longest in [aws, tpm] {

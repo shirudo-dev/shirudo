@@ -178,6 +178,9 @@ struct Grant {
     node_id: String,
     source: String,
     tenant: String,
+    /// What EC2 gave for the instance, empty on `tpm`.
+    account: String,
+    image_id: String,
 }
 
 #[derive(Serialize)]
@@ -436,13 +439,14 @@ impl Service {
                 verdict
             }
         };
-        let (scope, region, source) = match verdict {
+        let (scope, region, source, account, image_id) = match verdict {
             AwsVerdict::Allowed {
                 scope,
                 region,
                 source,
-                ..
-            } => (scope, region, source),
+                account,
+                image_id,
+            } => (scope, region, source, account, image_id),
             AwsVerdict::Refused(why) => return Err(self.refuse_policy(ak_name, instance_id, why)),
         };
 
@@ -499,6 +503,8 @@ impl Service {
             node_id: instance_id.to_string(),
             source,
             tenant,
+            account,
+            image_id,
         })
     }
 
@@ -559,6 +565,8 @@ impl Service {
             node_id: claim.node_id,
             source: format!("machines:{}", claim.tenant),
             tenant: claim.tenant,
+            account: String::new(),
+            image_id: String::new(),
         })
     }
 
@@ -689,6 +697,8 @@ impl Service {
             node_id: grant.node_id,
             source: grant.source,
             tenant: grant.tenant,
+            account: grant.account,
+            image_id: grant.image_id,
             nonce: nonce.clone(),
             credential,
             expires: (self.clock)().saturating_add(self.policy.challenge_ttl_s),
@@ -802,13 +812,6 @@ impl Service {
         drop(dir);
         let report = report_of(&output.stdout);
 
-        let key = instance_key(&session.tenant, &session.subject);
-        let (account, image_id) = match self.instances.peek(&key) {
-            Some(AwsVerdict::Allowed {
-                account, image_id, ..
-            }) if session.provider == Provider::Aws => (account, image_id),
-            _ => Default::default(),
-        };
         // What every record of this answer says, whatever the verdict.
         let base = Record {
             provider: session.provider.as_str(),
@@ -818,9 +821,9 @@ impl Service {
             source: session.source.clone(),
             tenant: session.tenant.clone(),
             subject: session.subject.clone(),
-            account,
+            account: session.account.clone(),
             region: session.region.clone(),
-            image_id,
+            image_id: session.image_id.clone(),
             boot_id: seen.boot_id,
             report,
             ..Record::default()
