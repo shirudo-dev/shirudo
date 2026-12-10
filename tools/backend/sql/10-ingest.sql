@@ -4,7 +4,9 @@
 -- Ingest: a keepalive enters at otel.otel_logs, is checked once by
 -- tpm_quote_check on its way into shirudo.checked and from there lands
 -- either in shirudo.keepalive or in shirudo.rejected. Neither otel_logs
--- nor checked stores a row; both only feed the views behind them.
+-- nor checked stores a row; both only feed the views behind them. A link
+-- table enters there too and is kept in shirudo.link_tables under the
+-- hash of its bytes.
 
 -- The columns the collector's ClickHouse exporter inserts.
 CREATE TABLE IF NOT EXISTS otel.otel_logs
@@ -69,6 +71,9 @@ CREATE TABLE IF NOT EXISTS shirudo.checked
     set_sha256 String DEFAULT JSONExtractString(body, 'set_sha256'),
     count UInt64 DEFAULT JSONExtractUInt(body, 'count'),
     not_ok UInt64 DEFAULT JSONExtractUInt(body, 'not_ok'),
+    attach_sha256 Nullable(String) DEFAULT JSONExtract(body, 'attach_sha256', 'Nullable(String)'),
+    attach_count UInt64 DEFAULT JSONExtractUInt(body, 'attach_count'),
+    attach_missing UInt64 DEFAULT JSONExtractUInt(body, 'attach_missing'),
 
     -- keepalive_latest orders by this, which leaves 24 bits for
     -- reset_count and 40 for clock: a record beyond either is refused.
@@ -143,7 +148,10 @@ CREATE TABLE IF NOT EXISTS shirudo.keepalive
     mask Nullable(String),
     set_sha256 String,
     count UInt64,
-    not_ok UInt64
+    not_ok UInt64,
+    attach_sha256 Nullable(String),
+    attach_count UInt64,
+    attach_missing UInt64
 )
 ENGINE = ReplacingMergeTree
 ORDER BY (ak_name, reset_count, clock)
@@ -184,3 +192,27 @@ SELECT
     body
 FROM shirudo.checked
 WHERE reject != '';
+
+-- A link table under the SHA-256 of its bytes, the name a keepalive
+-- gives it in attach_sha256. No quote comes with the record that brings
+-- a table, and nothing here trusts it: the hash is computed from the
+-- body, never read from the record, so a table is found only through a
+-- keepalive whose quote covers that hash. A node sends its table again
+-- once an hour, which renews the row, and a table no node sent for a
+-- week leaves.
+CREATE TABLE IF NOT EXISTS shirudo.link_tables
+(
+    sha256 String,
+    received DateTime64(3) DEFAULT now64(3),
+    body String CODEC(ZSTD(1))
+)
+ENGINE = ReplacingMergeTree(received)
+ORDER BY sha256
+TTL toDateTime(received) + INTERVAL 7 DAY;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS shirudo.link_tables_mv TO shirudo.link_tables AS
+SELECT
+    lower(hex(SHA256(Body))) AS sha256,
+    Body AS body
+FROM otel.otel_logs
+WHERE EventName = 'shirudo.upatch.attach.table';

@@ -9,8 +9,10 @@ Ingest
 ======
 
 Keepalives enter otel.otel_logs, where checked_mv verifies each record's
-TPM quote and routes it to the audit store or reject log. Metrics enter
-the type-specific tables under otel directly.
+TPM quote and routes it to the audit store or reject log. The link
+table a keepalive names enters there as a record of its own and is kept
+under the hash of its body. Metrics enter the type-specific tables under
+otel directly.
 
 Schema: :src:`tools/backend/sql/10-ingest.sql`
 
@@ -34,6 +36,13 @@ Views, functions and jobs
 
    checked → rejected for refused rows, with reject as reason.
 
+``shirudo.link_tables_mv``
+   materialized view, on insert.
+
+   otel_logs to link_tables for records with the event name
+   shirudo.upatch.attach.table, under the SHA-256 of the body. The
+   shirudo.attach.sha256 attribute of the record is not read.
+
 ``tpm_quote_check()``
    executable_pool UDF, clickhouse/tpm_quote_check_function.xml.
 
@@ -54,24 +63,27 @@ otel.otel_logs
    :bytes: 0
 
    Landing table for the OpenTelemetry Collector's ClickHouse exporter. It
-   holds nothing; it exists so the exporter has a target and checked_mv has
-   a source.
+   holds nothing; it exists so the exporter has a target and checked_mv
+   and link_tables_mv have a source.
 
    - The columns match what the exporter inserts. Only Timestamp,
      ResourceAttributes['host.name'], LogAttributes['shirudo.quote'], Body
      and EventName are used.
-   - Log records with any other event name are dropped.
+   - Log records with any event name but shirudo.keepalive and
+     shirudo.upatch.attach.table are dropped.
 
    :Timestamp: Becomes checked.time.
    :TraceId, SpanId, TraceFlags: OTLP trace context. Unused.
    :SeverityText, SeverityNumber: Unused.
    :ServiceName: Unused.
-   :Body: The keepalive body: a compact JSON string that the quote signs.
+   :Body: The keepalive body: a compact JSON string that the quote signs. Of
+      a link table record, the table.
    :ResourceSchemaUrl, ScopeSchemaUrl, ScopeName, ScopeVersion: Unused.
    :ResourceAttributes: host.name is taken from here.
    :ScopeAttributes: Unused.
    :LogAttributes: shirudo.quote: attest=…;sig=…;ak=… (base64 TPM structures).
-   :EventName: Must be shirudo.keepalive.
+   :EventName: shirudo.keepalive for a keepalive, shirudo.upatch.attach.table
+      for a link table.
 
 OTLP metric samples
 -------------------
@@ -302,6 +314,11 @@ shirudo.checked
    :set_sha256: Hash of the upatch set the node has loaded. Check 6 recomputes it.
    :count: Number of upatches loaded. Shown as loaded in node_status.
    :not_ok: Reported by the node and stored. No check reads it.
+   :attach_sha256: SHA-256 of the node's link table, the row of link_tables with
+      its device links. NULL when the node could not read the table whole,
+      and for a body without the key.
+   :attach_count: Links a pin holds on the node. No check reads it.
+   :attach_missing: Links a plan names that no pin holds. No check reads it.
    :order_key: reset_count << 40 \| clock. The TPM's own ordering, never a wall
       clock.
    :reject: Empty if accepted, else malformed, bad_signature, body_mismatch,
@@ -377,6 +394,49 @@ shirudo.keepalive
    :set_sha256: Hash of the upatch set the node has loaded. Check 6 recomputes it.
    :count: Number of upatches loaded. Shown as loaded in node_status.
    :not_ok: Reported by the node and stored. No check reads it.
+   :attach_sha256: SHA-256 of the node's link table, the row of link_tables with
+      its device links. NULL when the node could not read the table whole,
+      and for a body without the key.
+   :attach_count: Links a pin holds on the node. No check reads it.
+   :attach_missing: Links a plan names that no pin holds. No check reads it.
+
+shirudo.link_tables
+-------------------
+
+.. clickhouse-table:: shirudo.link_tables
+   :kind: store
+   :queried-by: ad-hoc queries
+   :ttl: Seven days after a node last sent the table. A node sends its
+      table again once an hour, which renews the row.
+   :row-size: About 150 B per link before compression (estimate: the keys
+      repeat in every link, so a table compresses well).
+   :scale: Distinct tables sent in the last seven days. Nodes with the
+      same links on the same devices share a row; a node whose links
+      change adds one with each change.
+   :reference: 10,000 distinct tables of 20 links at about 0.5 KB each
+      compressed (estimate), about 5 MB
+   :bytes: 5e+06
+
+   The link tables of the nodes: which program of which upatch is
+   attached to which device, as ``shirudo status --otel`` sends it after
+   a keepalive that names a table the collector did not take yet.
+
+   - The record that brings a table carries no quote, and anyone who
+     reaches the collector can send one. A table counts for a node only
+     through attach_sha256 of a keepalive, which the quote covers:
+     link_tables_mv computes sha256 from the body and never reads the
+     hash the record claims.
+   - Read with FINAL. A table sent again replaces its row and takes the
+     time of the copy.
+   - A table that left is back within the hour, when the node sends it
+     again. Until then node_links has no rows for the nodes that name it.
+
+   :sha256: SHA-256 of body in lowercase hex; the sort key. What
+      attach_sha256 of a keepalive names.
+   :received: When the backend last received the table. The TTL counts
+      from it.
+   :body: The table as sent, ZSTD(1): a JSON object with schema,
+      shirudo.attach/1, and links, one object per link.
 
 shirudo.rejected
 ----------------

@@ -30,6 +30,9 @@ mask:            VA==
 set_sha256:      74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf
 count:           1
 not_ok:          0
+attach_sha256:   ᴺᵁᴸᴸ
+attach_count:    0
+attach_missing:  0
 
 Row 2:
 ──────
@@ -62,6 +65,9 @@ mask:            ᴺᵁᴸᴸ
 set_sha256:      e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 count:           0
 not_ok:          0
+attach_sha256:   ᴺᵁᴸᴸ
+attach_count:    0
+attach_missing:  0
 000baa	1912e143044b15f804370b52671c134813c07e7933b7251d13ba3424b0f280d4
 000bbb	4ecb6092008ead7a33c0d6194c614db93419350e14f46d4839d2737a6c820167
 nodes

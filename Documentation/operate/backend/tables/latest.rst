@@ -101,6 +101,11 @@ shirudo.keepalive_latest
    :set_sha256: Hash of the upatch set the node has loaded. Check 6 recomputes it.
    :count: Number of upatches loaded. Shown as loaded in node_status.
    :not_ok: Reported by the node and stored. No check reads it.
+   :attach_sha256: SHA-256 of the node's link table, the row of link_tables with
+      its device links. NULL when the node could not read the table whole,
+      and for a body without the key.
+   :attach_count: Links a pin holds on the node. No check reads it.
+   :attach_missing: Links a plan names that no pin holds. No check reads it.
 
 shirudo.boot_first
 ------------------

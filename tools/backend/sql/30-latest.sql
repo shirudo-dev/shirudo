@@ -41,7 +41,10 @@ CREATE TABLE IF NOT EXISTS shirudo.keepalive_latest
     mask Nullable(String),
     set_sha256 String,
     count UInt64,
-    not_ok UInt64
+    not_ok UInt64,
+    attach_sha256 Nullable(String),
+    attach_count UInt64,
+    attach_missing UInt64
 )
 ENGINE = ReplacingMergeTree(order_key)
 ORDER BY ak_name;

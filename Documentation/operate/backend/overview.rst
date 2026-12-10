@@ -37,6 +37,13 @@ build :table:`node_ops`, :table:`history_contradictions` and
 :table:`node_status` every minute and :table:`node_vulns` every five.
 Each box links to its table.
 
+The link table that a keepalive names in ``attach_sha256`` arrives as
+a log record of its own, with the event name
+``shirudo.upatch.attach.table``. It goes from :table:`otel.otel_logs`
+to :table:`link_tables` under the SHA-256 of its body. The record has no
+quote to check: the quote of the keepalive covers the hash, and the
+hash names the table.
+
 Metrics bypass quote checking and land directly in
 ``otel.otel_metrics_sum``, ``otel.otel_metrics_gauge``,
 ``otel.otel_metrics_histogram``,

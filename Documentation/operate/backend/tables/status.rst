@@ -30,6 +30,15 @@ Views, functions and jobs
    keepalive_latest FINAL joined to nodes: the newest record of every node
    with node_id and trust.
 
+``shirudo.node_links``
+   view.
+
+   latest joined to link_tables FINAL on attach_sha256: one row per
+   device link of the table a node's newest record names, with upatch,
+   program, section, ifindex, device, state, position and reason. No
+   rows for a node whose record names no table, a table that did not
+   arrive, or one whose schema is not shirudo.attach/1.
+
 ``shirudo.node_label_items``
    view.
 

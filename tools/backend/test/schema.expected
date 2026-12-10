@@ -22,8 +22,11 @@ shirudo	kernel_vulns	ReplacingMergeTree	vuln_id, introduced
 shirudo	label_conflicts	View	
 shirudo	label_sets	ReplacingMergeTree	by, node
 shirudo	latest	View	
+shirudo	link_tables	ReplacingMergeTree	sha256
+shirudo	link_tables_mv	MaterializedView	
 shirudo	node_label_items	View	
 shirudo	node_labels	View	
+shirudo	node_links	View	
 shirudo	node_ops	ReplacingMergeTree	ak_name, tree_id, seq
 shirudo	node_ops_mv	MaterializedView	
 shirudo	node_sets	ReplacingMergeTree	ak_name, tree_id, id
@@ -46,6 +49,7 @@ shirudo	upatch_fixes	ReplacingMergeTree	tree_id, seq, advisory, source
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192
 keepalive_latest	ReplacingMergeTree(order_key) ORDER BY ak_name SETTINGS index_granularity = 8192
+link_tables	ReplacingMergeTree(received) ORDER BY sha256 TTL toDateTime(received) + toIntervalDay(7) SETTINGS index_granularity = 8192
 node_ops	ReplacingMergeTree ORDER BY (ak_name, tree_id, seq) SETTINGS deduplicate_merge_projection_mode = \'rebuild\', index_granularity = 8192
 node_sets	ReplacingMergeTree(last_seq) ORDER BY (ak_name, tree_id, id) SETTINGS index_granularity = 8192
 rejected	MergeTree ORDER BY received TTL toDateTime(received) + toIntervalDay(7) SETTINGS index_granularity = 8192

@@ -1,0 +1,33 @@
+link_tables
+9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d	1	40	shirudo.attach/1
+2bccedabfb21b43bd348f9d35faeffcd3566db28d7354a7157c83167ff0eb996	1	74	shirudo.attach/2
+a4db58047bbd5c13aa9f6ab8b1f58d139b287687de5d9b77f66af58467283610	1	592	shirudo.attach/1
+keepalive
+edge-01	a4db58047bbd5c13aa9f6ab8b1f58d139b287687de5d9b77f66af58467283610	3	1
+edge-02	a4db58047bbd5c13aa9f6ab8b1f58d139b287687de5d9b77f66af58467283610	3	1
+core-01	9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d	0	0
+core-02	2bccedabfb21b43bd348f9d35faeffcd3566db28d7354a7157c83167ff0eb996	1	0
+late-01	00000000000000000000000000000000000000000000000000000000000000aa	7	2
+none-01	\N	0	0
+old-01	\N	0	0
+keepalive_latest
+edge-01	a4db58047bbd5c13aa9f6ab8b1f58d139b287687de5d9b77f66af58467283610	3	1
+edge-02	a4db58047bbd5c13aa9f6ab8b1f58d139b287687de5d9b77f66af58467283610	3	1
+core-01	9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d	0	0
+core-02	2bccedabfb21b43bd348f9d35faeffcd3566db28d7354a7157c83167ff0eb996	1	0
+late-01	00000000000000000000000000000000000000000000000000000000000000aa	7	2
+none-01	\N	0	0
+old-01	\N	0	0
+node_links
+edge-01	fw	xdp_fw	xdp	2	eth0	attached	\N	\N
+edge-01	fw	xdp_fw	xdp	5	bond0	refused	\N	another XDP program attached
+edge-01	shaper	tcx_in	tcx/ingress	2	eth0	attached	1	\N
+edge-01	shaper	tcx_in	tcx/ingress	9	\N	away	\N	\N
+edge-02	fw	xdp_fw	xdp	2	eth0	attached	\N	\N
+edge-02	fw	xdp_fw	xdp	5	bond0	refused	\N	another XDP program attached
+edge-02	shaper	tcx_in	tcx/ingress	2	eth0	attached	1	\N
+edge-02	shaper	tcx_in	tcx/ingress	9	\N	away	\N	\N
+nodes whose table is not here
+late-01
+a node has the links of its newest record
+edge-01	4

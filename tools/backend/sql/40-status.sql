@@ -27,6 +27,31 @@ INNER JOIN
     GROUP BY ak_name
 ) AS n ON n.ak_name = k.ak_name;
 
+-- The device links of every node, one row per link, from the link table
+-- its newest record names. A node whose record names no table, or one
+-- that did not arrive, has no row here, and latest still has its counts.
+-- The rows are the node's own account, as the rest of its record is.
+CREATE VIEW IF NOT EXISTS shirudo.node_links AS
+SELECT
+    l.node_id AS node_id,
+    l.ak_name AS ak_name,
+    JSONExtractString(link, 'upatch') AS upatch,
+    JSONExtractString(link, 'program') AS program,
+    JSONExtractString(link, 'section') AS section,
+    JSONExtractUInt(link, 'ifindex') AS ifindex,
+    JSONExtract(link, 'device', 'Nullable(String)') AS device,
+    JSONExtractString(link, 'state') AS state,
+    JSONExtract(link, 'position', 'Nullable(UInt64)') AS position,
+    JSONExtract(link, 'reason', 'Nullable(String)') AS reason
+FROM shirudo.latest AS l
+INNER JOIN
+(
+    SELECT sha256, body
+    FROM shirudo.link_tables FINAL
+    WHERE JSONExtractString(body, 'schema') = 'shirudo.attach/1'
+) AS t ON t.sha256 = l.attach_sha256
+ARRAY JOIN JSONExtractArrayRaw(t.body, 'links') AS link;
+
 -- Every label of every node, one row per set it comes from: the set put
 -- under the node's ak_name, the one under its node_id, and the one under
 -- the config_root of its newest record. rank orders them by how specific
