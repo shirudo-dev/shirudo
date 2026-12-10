@@ -1309,6 +1309,56 @@ static const char *link_kind_name(const struct prog_spec *spec, int link_fd)
 	return kind ? kind : attach_kind_name(spec->kind);
 }
 
+static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
+				struct stat *st)
+{
+	char proc_path[64];
+	int path_fd, fd;
+
+	path_fd = open_in_root(root_fd, spec->uprobe_path, O_PATH);
+	if (path_fd < 0)
+		return path_fd;
+	if (fstat(path_fd, st) != 0) {
+		fd = -errno;
+	} else if (!S_ISREG(st->st_mode)) {
+		fd = -ESTALE;
+	} else if (strsprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d",
+			      path_fd) < 0) {
+		fd = -E2BIG;
+	} else {
+		fd = open(proc_path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			fd = -errno;
+	}
+	close(path_fd);
+	return fd;
+}
+
+static int uprobe_target_check(const struct prog_spec *spec, int fd)
+{
+	__u8 build_id[UPATCH_BUILD_ID_MAX];
+	__u32 build_id_len = 0, i;
+	struct stat st;
+	int ret;
+
+	if (fstat(fd, &st) != 0)
+		return -errno;
+	if (st.st_dev != spec->target_stat.st_dev ||
+	    st.st_ino != spec->target_stat.st_ino)
+		return -ESTALE;
+	for (i = 0; i < spec->nr_uprobe_offsets; i++) {
+		if (spec->uprobe_offsets[i] >= (__u64)st.st_size)
+			return -ERANGE;
+	}
+	ret = elf_build_id_fd(fd, build_id, &build_id_len);
+	if (ret)
+		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
+	if (build_id_len != spec->build_id_len ||
+	    memcmp(build_id, spec->build_id, build_id_len) != 0)
+		return -ESTALE;
+	return 0;
+}
+
 static int prepare_uprobe_targets(struct prog_spec *specs,
 				  __u32 nr_progs, int root_fd)
 {
@@ -1316,63 +1366,17 @@ static int prepare_uprobe_targets(struct prog_spec *specs,
 
 	for (i = 0; i < nr_progs; i++) {
 		struct prog_spec *spec = &specs[i];
-		__u8 build_id[UPATCH_BUILD_ID_MAX];
-		__u32 build_id_len = 0;
-		char proc_path[64];
-		struct stat opened_stat;
-		int path_fd, fd, ret;
+		int fd, ret;
 
 		if (!kind_has_uprobe_target(spec->kind))
 			continue;
-		path_fd = open_in_root(root_fd, spec->uprobe_path, O_PATH);
-		if (path_fd < 0)
-			return path_fd;
-		if (fstat(path_fd, &spec->target_stat) != 0) {
-			ret = -errno;
-			close(path_fd);
-			return ret;
-		}
-		if (!S_ISREG(spec->target_stat.st_mode)) {
-			close(path_fd);
-			return -ESTALE;
-		}
-		if (strsprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d",
-			       path_fd) < 0) {
-			close(path_fd);
-			return -E2BIG;
-		}
-		fd = open(proc_path, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) {
-			ret = -errno;
-			close(path_fd);
-			return ret;
-		}
-		close(path_fd);
-		if (fstat(fd, &opened_stat) != 0) {
-			ret = -errno;
-			close(fd);
-			return ret;
-		}
-		if (opened_stat.st_dev != spec->target_stat.st_dev ||
-		    opened_stat.st_ino != spec->target_stat.st_ino) {
-			close(fd);
-			return -ESTALE;
-		}
-		for (__u32 j = 0; j < spec->nr_uprobe_offsets; j++) {
-			if (spec->uprobe_offsets[j] >= (__u64)opened_stat.st_size) {
-				close(fd);
-				return -ERANGE;
-			}
-		}
-		ret = elf_build_id_fd(fd, build_id, &build_id_len);
+		fd = uprobe_target_reopen(spec, root_fd, &spec->target_stat);
+		if (fd < 0)
+			return fd;
+		ret = uprobe_target_check(spec, fd);
 		if (ret) {
 			close(fd);
-			return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
-		}
-		if (build_id_len != spec->build_id_len ||
-		    memcmp(build_id, spec->build_id, build_id_len) != 0) {
-			close(fd);
-			return -ESTALE;
+			return ret;
 		}
 		spec->target_fd = fd;
 	}
