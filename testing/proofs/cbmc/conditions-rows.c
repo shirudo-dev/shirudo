@@ -51,7 +51,7 @@ struct args {
 
 static const char *const row_type[CONDITIONS_MAX] = {
 	"LsmAttached", "KeyringSealed", "ChainIntact", "UpatchesMeasured",
-	"TpmMeasured", "ConfigActive", "XdpCovered",
+	"TpmMeasured", "ConfigActive", "PlansApplied",
 };
 
 static size_t put(char *buf, size_t size, size_t n, char c)
@@ -269,26 +269,26 @@ static bool config_row(const struct conditions_input *in,
 		  .string = or_unknown(in->config_root), .cut = 12);
 }
 
-static bool xdp_row(const struct conditions_input *in,
-		    const struct condition *c)
+static bool plans_row(const struct conditions_input *in,
+		      const struct condition *c)
 {
-	if (in->xdp_uncovered)
+	if (in->plan_differences)
 		return WARN("# differences between device links and attach plans: *",
-			    .number = { in->xdp_uncovered },
-			    .string = or_unknown(in->xdp_uncovered_detail));
-	if (in->xdp_coverage_rc == -EXDEV)
-		return WARN("XDP coverage not checked: *",
+			    .number = { in->plan_differences },
+			    .string = or_unknown(in->plan_differences_detail));
+	if (in->plans_rc == -EXDEV)
+		return WARN("attach plans not checked: *",
 			    .string = "not in the initial network namespace");
-	if (in->xdp_coverage_rc)
-		return WARN("XDP coverage not checked: *",
-			    .string = strerror(-in->xdp_coverage_rc));
-	return OK("every device an XDP upatch selects runs it");
+	if (in->plans_rc)
+		return WARN("attach plans not checked: *",
+			    .string = strerror(-in->plans_rc));
+	return OK("every attach plan is applied");
 }
 
 static bool (*const row_holds[CONDITIONS_MAX])(const struct conditions_input *,
 						const struct condition *) = {
 	lsm_row, keyring_row, chain_row, upatches_row, tpm_row, config_row,
-	xdp_row,
+	plans_row,
 };
 
 /* conditions() hands a name on and reads none: its address is all of it. */
@@ -326,9 +326,9 @@ void harness(void)
 	in.pins_detail = name_or_none();
 	in.xdp_tampered_detail = name_or_none();
 	in.links_lost_detail = name_or_none();
-	in.xdp_uncovered_detail = name_or_none();
+	in.plan_differences_detail = name_or_none();
 	__CPROVER_assume(status_code(in.pins_rc) && status_code(in.checks_rc) &&
-			 status_code(in.xdp_coverage_rc));
+			 status_code(in.plans_rc));
 	__CPROVER_assume(in.chain_seen || !in.cm_seen);
 	__CPROVER_assume(!in.pins_rc || !in.pins_unmeasured);
 	verdict = status_verdict(&in);

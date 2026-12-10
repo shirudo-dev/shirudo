@@ -35,7 +35,7 @@ static const char * const cond_order[] = {
 	"UpatchesMeasured",
 	"TpmMeasured",
 	"ConfigActive",
-	"XdpCovered",
+	"PlansApplied",
 };
 
 int keepalive_mask(const __u8 *codes, size_t n, char *b64, size_t cap)

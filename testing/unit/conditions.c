@@ -143,13 +143,13 @@ static void an_uncovered_device_degrades(void)
 		.lsm_attached = 1,
 		.keyring_present = 1,
 		.chain_seen = 1,
-		.xdp_uncovered = 1,
-		.xdp_uncovered_detail = "fw on eth1 (no multi-buffer XDP)",
+		.plan_differences = 1,
+		.plan_differences_detail = "fw on eth1 (no multi-buffer XDP)",
 	};
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
 
-	row = condition_of(&in, c, "XdpCovered");
+	row = condition_of(&in, c, "PlansApplied");
 	ASSERT_TRUE(row);
 	EXPECT_STREQ(row->status, "WARN");
 	EXPECT_TRUE(str_contains(row->detail, "fw on eth1 (no multi-buffer XDP)"));
@@ -165,20 +165,20 @@ static void unchecked_coverage_warns_without_degrading(void)
 		.lsm_attached = 1,
 		.keyring_present = 1,
 		.chain_seen = 1,
-		.xdp_coverage_rc = -EACCES,
+		.plans_rc = -EACCES,
 	};
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
 
-	row = condition_of(&in, c, "XdpCovered");
+	row = condition_of(&in, c, "PlansApplied");
 	ASSERT_TRUE(row);
 	EXPECT_STREQ(row->status, "WARN");
 	EXPECT_TRUE(str_contains(row->detail, "not checked"));
 	EXPECT_STREQ(status_verdict(&in), "ok");
-	in.xdp_coverage_rc = -EXDEV;
-	row = condition_of(&in, c, "XdpCovered");
+	in.plans_rc = -EXDEV;
+	row = condition_of(&in, c, "PlansApplied");
 	ASSERT_TRUE(row);
-	EXPECT_STREQ(row->detail, "XDP coverage not checked: "
+	EXPECT_STREQ(row->detail, "attach plans not checked: "
 		     "not in the initial network namespace");
 }
 
@@ -194,7 +194,7 @@ static void covered_devices_are_ok(void)
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
 
-	row = condition_of(&in, c, "XdpCovered");
+	row = condition_of(&in, c, "PlansApplied");
 	ASSERT_TRUE(row);
 	EXPECT_STREQ(row->status, "OK");
 	EXPECT_STREQ(status_verdict(&in), "ok");
@@ -209,8 +209,8 @@ static void a_long_list_is_cut_not_dropped(void)
 		.lsm_attached = 1,
 		.keyring_present = 1,
 		.chain_seen = 1,
-		.xdp_uncovered = 20,
-		.xdp_uncovered_detail = names,
+		.plan_differences = 20,
+		.plan_differences_detail = names,
 	};
 	struct condition c[CONDITIONS_MAX];
 	const struct condition *row;
@@ -219,7 +219,7 @@ static void a_long_list_is_cut_not_dropped(void)
 	memset(names, 'x', sizeof(names) - 1);
 	names[sizeof(names) - 1] = '\0';
 	memcpy(names, "fw on eth1", strlen("fw on eth1"));
-	row = condition_of(&in, c, "XdpCovered");
+	row = condition_of(&in, c, "PlansApplied");
 	ASSERT_TRUE(row);
 	len = strlen(row->detail);
 	EXPECT_EQ(len, sizeof(row->detail) - 1);

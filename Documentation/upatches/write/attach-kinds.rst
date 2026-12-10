@@ -426,7 +426,7 @@ verify`` lists it among the events after boot.
 
 ``"skip"`` decides what the operation does, not what ``status`` reports:
 a device the plan names that does not run the program is a difference
-under ``XdpCovered`` either way, and the node is ``degraded``. A script
+under ``PlansApplied`` either way, and the node is ``degraded``. A script
 keeps a device that cannot take the program out of the report by leaving
 it out of the plan.
 
@@ -444,7 +444,7 @@ the eventlog records the refusal either way. When
 the device appears after both loaded, the reconcile pass attaches the
 upatch it reaches first, records the refusal for the other, and
 ``status`` lists the device for the other
-under ``XdpCovered`` as ``another XDP program attached``.
+under ``PlansApplied`` as ``another XDP program attached``.
 
 Attachment
 ~~~~~~~~~~
@@ -701,7 +701,7 @@ No operation reads that as a plan without links:
        on to the other upatches and then exits 1, phase ``attach_plan``,
        category ``attach_script_failed``.
    * - ``status``
-     - ``degraded``: ``XdpCovered`` lists the upatch as ``the attach
+     - ``degraded``: ``PlansApplied`` lists the upatch as ``the attach
        script failed``.
 
 ``status`` reports what it finds itself, not the result of a reconcile
@@ -711,7 +711,7 @@ undone, so it does not change the verdict; the journal, the report and
 the tree sync report carry the failure. A boot restore that fails
 leaves the host ``reboot-pending``. :doc:`/reference/failure-categories`
 has the errno and the remedy of each category, and
-:doc:`/operate/run/read-status` each reason ``XdpCovered`` gives.
+:doc:`/operate/run/read-status` each reason ``PlansApplied`` gives.
 
 Programs that attach nowhere
 ----------------------------

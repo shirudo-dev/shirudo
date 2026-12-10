@@ -58,7 +58,7 @@ lock, checks the archive again and retries it, on each udev event for
 the device and every 60 seconds from the timer. It logs a warning each
 time for a link whose ``on_refusal`` is ``"fail"``, unless the device
 runs another XDP program. ``status`` reports such a device under
-``XdpCovered``, and it is for the operator to end, as
+``PlansApplied``, and it is for the operator to end, as
 :doc:`/operate/run/read-status` describes.
 
 A script that fails gives no plan. The device links of its upatch stay

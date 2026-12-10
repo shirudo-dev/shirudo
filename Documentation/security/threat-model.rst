@@ -2021,7 +2021,7 @@ R21 upatches can be neutralized by changing their targets
    peer moving namespace. A device stays uncovered while its XDP slot is
    occupied, it has no native XDP, its driver refuses the program, or
    root stops the timer and the udev rule. ``status`` lists every such
-   device under ``XdpCovered`` with the reason the device reports and
+   device under ``PlansApplied`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
    At boot restore a device that refuses a link whose ``on_refusal`` is

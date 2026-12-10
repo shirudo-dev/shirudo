@@ -284,7 +284,7 @@ loader whose data holds it, so an edited script never runs.
        plan no longer names.
    * - ``status``
      - Attaches nothing. It lists each difference between the plan and
-       the links under ``XdpCovered``.
+       the links under ``PlansApplied``.
 
 :doc:`/upatches/write/attach-kinds` gives what each refusal of a device
 does and what each operation does with a script that fails.
@@ -296,4 +296,4 @@ Next steps
   device changes.
 - :doc:`/reference/formats/upatch-format` for the signed section that
   holds the script.
-- :doc:`/operate/run/read-status` for the reasons ``XdpCovered`` gives.
+- :doc:`/operate/run/read-status` for the reasons ``PlansApplied`` gives.

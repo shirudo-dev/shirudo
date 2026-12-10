@@ -222,7 +222,7 @@ the condition that is not ``OK`` with it.
      - ``ChainIntact`` and ``TpmMeasured`` ``WARN``
    * -
      - ``device links differ from what an attach script plans``
-     - ``XdpCovered`` ``WARN``
+     - ``PlansApplied`` ``WARN``
    * - ``ok``
      - ``null``: none of the above
      - No condition at ``ALERT``
@@ -356,16 +356,16 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``ALERT``
      - ``the config PCR, activation records and mounted config
        disagree``
-   * - ``XdpCovered``
+   * - ``PlansApplied``
      - ``OK``
-     - ``every device an XDP upatch selects runs it``
+     - ``every attach plan is applied``
    * -
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>), ...``
    * -
      - ``WARN``
-     - ``XDP coverage not checked: <error>``
+     - ``attach plans not checked: <error>``
 
 Keyrings
 --------
@@ -847,9 +847,9 @@ indented here:
          "detail": "config 6d5ed552f448.. is active"
        },
        {
-         "type": "XdpCovered",
+         "type": "PlansApplied",
          "status": "OK",
-         "detail": "every device an XDP upatch selects runs it"
+         "detail": "every attach plan is applied"
        }
      ],
      "lsm_attached": true,

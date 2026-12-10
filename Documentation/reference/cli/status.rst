@@ -39,7 +39,7 @@ report. The roles come from what is present:
 The report shows seven conditions, each ``OK``, ``WARN`` or ``ALERT``:
 ``LsmAttached``, ``KeyringSealed``, ``ChainIntact``,
 ``UpatchesMeasured``, ``TpmMeasured``, ``ConfigActive`` and
-``XdpCovered``. The verdict is the first that applies of ``tampered``,
+``PlansApplied``. The verdict is the first that applies of ``tampered``,
 ``lsm-off``, ``init-pending``, ``reboot-pending``, ``degraded`` and
 ``ok``, and its reason the first cause that applies:
 :ref:`status-json-verdicts` lists them with the condition each raises.
@@ -210,7 +210,7 @@ Show the state of a target:
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
      ConfigActive       OK      config 6d5ed552f448.. is active
-     XdpCovered         OK      every device an XDP upatch selects runs it
+     PlansApplied       OK      every attach plan is applied
 
    Tamper attempts (this boot):
      LoadNotLoader            15  program load that is not a signed loader
@@ -248,7 +248,7 @@ system as well:
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
      ConfigActive       OK      config 6d5ed552f448.. is active
-     XdpCovered         OK      every device an XDP upatch selects runs it
+     PlansApplied       OK      every attach plan is applied
 
    Tamper attempts (this boot):
      LoadNotLoader            15  program load that is not a signed loader

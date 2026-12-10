@@ -99,6 +99,12 @@ you reboot into the new build, remove such upatches as step 3 of
 `Upgrade the kernel`_ describes, and publish them rebuilt
 (:doc:`/upatches/write/attach-scripts`).
 
+The condition that compares device links with attach plans is
+``PlansApplied``, where older builds print ``XdpCovered``. It keeps its
+place in the ``cond`` of a keepalive, the seventh pair. Update
+automation that reads the condition by its name from ``status`` or
+``status --json``.
+
 Build on the operator host
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -335,7 +335,7 @@ signed config image.
      - The plan of an attach script at load: the lower end of a veth
        pair with either index ordering, cross-namespace pairs, a bridge
        without native XDP that a ``"skip"`` link leaves out and
-       ``status`` lists under ``XdpCovered``, a script that names the
+       ``status`` lists under ``PlansApplied``, a script that names the
        virtio bus, rollback, signed unload and descriptor
        and alternate-attachment lockdown; a repeated init adopts the
        archived XDP without another event. A veth with a peer MTU of 9000
@@ -358,7 +358,7 @@ signed config image.
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program
        occupies, without a warning, while ``status`` lists it under
-       ``XdpCovered``, and attaches it once that program is unloaded, does not read a gone device as tampering, removes its
+       ``PlansApplied``, and attaches it once that program is unloaded, does not read a gone device as tampering, removes its
        pin without reusing a live index, does nothing after unload,
        removes the link of a veth end moved to another namespace, and
        attaches a device made with the index of one that moved away. A
@@ -370,7 +370,7 @@ signed config image.
        the ``upatch_verify`` unit cases. An unload racing a pass is not
        reported as tampering, and a veth with too few rx queues, which
        its driver refuses, is warned about without stopping the pass.
-       ``status`` lists a device the plan names under ``XdpCovered``
+       ``status`` lists a device the plan names under ``PlansApplied``
        until a pass attaches it, and the refused veth for good. A
        pass records a link that a bridge refuses as ``link_refused``,
        reports the register it left, and a second pass adds no record

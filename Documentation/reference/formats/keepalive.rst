@@ -227,7 +227,7 @@ carries only the outcomes.
      - ``ConfigActive``
      - 10 and 11
    * - 6
-     - ``XdpCovered``
+     - ``PlansApplied``
      - 12 and 13
 
 Each pair is ``00`` not evaluated, ``01`` ``OK``, ``10`` ``WARN`` or

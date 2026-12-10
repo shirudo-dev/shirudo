@@ -83,11 +83,11 @@ test_xdp_success 'a device added after load is attached, once' '
 	load "$NAME" &&
 	add_pair xdpc 30010 xdpd 30011 &&
 	[ "$("$H" query xdpc)" = 0 ] &&
-	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (not attached)" &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpc (not attached)" &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] &&
 	[ "$("$H" query xdpd)" = 0 ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN" &&
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN" &&
 	[ -e "$B/$NAME/link_1" ] && [ ! -e "$B/$NAME/link_2" ] &&
 	before=$(wc -l </var/lib/shirudo/eventlog) &&
 	pins=$(ls "$B/$NAME" | wc -l) &&
@@ -109,12 +109,12 @@ test_xdp_success 'a device another program occupies is left alone' '
 	! ls "$B/$NAME" | grep -q "^link_" &&
 	[ "$(refusals "$NAME" xdp_device_occupied)" = 1 ] &&
 	"$SHIRUDO_BIN" status |
-		grep -q "XdpCovered *WARN .*$NAME on xdpc (another XDP program attached)" &&
+		grep -q "PlansApplied *WARN .*$NAME on xdpc (another XDP program attached)" &&
 	unload "$CONFLICT" &&
 	reconcile &&
 	[ -e "$B/$NAME/link_0" ] &&
 	[ "$("$H" query xdpc)" -gt 0 ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
 test_xdp_success 'a gone device loses its pin and no live index is reused' '
@@ -154,7 +154,7 @@ test_xdp_success 'a veth end moved away loses its link and the host end attaches
 	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
 	[ "$("$H" query xdpb)" -gt 0 ] &&
 	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/link_1" ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
 # A device made with the index of one that left would pass for the device
@@ -165,11 +165,11 @@ test_xdp_success 'a device with the index of one that moved away is attached' '
 	ip netns add xdp-test-a &&
 	ip link set xdpa netns xdp-test-a &&
 	add_pair xdpc 30000 xdpd 30011 &&
-	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (not attached)" &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpc (not attached)" &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] && [ "$("$H" query xdpb)" -gt 0 ] &&
 	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
 # The fixture's script leaves a device with this alias out of its plan.
@@ -178,11 +178,11 @@ test_xdp_success 'a device the plan stops naming loses the program' '
 	load "$NAME" &&
 	[ "$("$H" query xdpa)" -gt 0 ] &&
 	ip link set xdpa alias left-out &&
-	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpa (not in the plan)" &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpa (not in the plan)" &&
 	reconcile &&
 	[ "$("$H" query xdpa)" = 0 ] &&
 	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/xdp_prog_0" ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
 # The fixture's script fails while a device has this name.
@@ -196,11 +196,11 @@ test_xdp_success 'a script that fails keeps the links, fails the pass and shows 
 	[ "$category" = attach_script_failed ] &&
 	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpc)" = 0 ] &&
 	"$SHIRUDO_BIN" status |
-		grep -q "XdpCovered *WARN .*$NAME (the attach script failed)" &&
+		grep -q "PlansApplied *WARN .*$NAME (the attach script failed)" &&
 	ip link del xdpfail &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] &&
-	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
 test_xdp_success 'a driver refusing one device warns, spares the others and shows in status' '
@@ -214,7 +214,7 @@ test_xdp_success 'a driver refusing one device warns, spares the others and show
 	[ "$("$H" query xdpc)" = 0 ] &&
 	[ "$("$H" query xdpe)" -gt 0 ] &&
 	printf "%s\n" "$out" | grep -q "attach xdpc" &&
-	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (no native XDP)" &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpc (no native XDP)" &&
 	[ "$(refusals "$NAME" xdp_driver_refused)" = 1 ]
 '
 

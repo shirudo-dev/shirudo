@@ -413,7 +413,7 @@ eventlog, is read with ``shirudo status --json`` on the target.
        enforcement. ``ChainIntact`` at ``ALERT`` is a register the
        eventlog does not explain; handle it as in
        :doc:`/operate/troubleshoot/incident-tampered`.
-   * - ``XdpCovered``, the seventh pair of ``cond``, at ``10``, ``WARN``,
+   * - ``PlansApplied``, the seventh pair of ``cond``, at ``10``, ``WARN``,
        in several keepalives
      - The device links of an XDP upatch are not those its attach
        script plans: a device's driver refuses the program, its XDP was

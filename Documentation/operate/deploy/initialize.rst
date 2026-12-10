@@ -88,7 +88,7 @@ Check that init worked
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
         ConfigActive       OK      config 6d5ed552f448.. is active
-        XdpCovered         OK      every device an XDP upatch selects runs it
+        PlansApplied       OK      every attach plan is applied
 
       Tamper attempts (this boot):
         LoadNotLoader            15  program load that is not a signed loader
@@ -110,7 +110,8 @@ Check that init worked
    ``Status: ok`` and every condition ``OK`` mean that enforcement is
    attached, the ``.bpf`` keyring is the one init sealed, the register
    matches the eventlog, every pinned upatch is measured, the config is
-   active and every device an XDP upatch selects runs it.
+   active and the device links of every upatch are those its attach
+   script plans.
 
 2. Read where the register was bound:
 

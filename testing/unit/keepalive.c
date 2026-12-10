@@ -153,10 +153,10 @@ static void cond_of_all_ok(void)
 		{ .type = "UpatchesMeasured", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
-		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "PlansApplied", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
-		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "PlansApplied", .status = "OK" },
 		{ .type = "ChainIntact", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "LsmAttached", .status = "OK" },
@@ -178,11 +178,11 @@ static void cond_of_a_config_warning(void)
 		{ .type = "UpatchesMeasured", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "WARN" },
-		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "PlansApplied", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
 		{ .type = "ConfigActive", .status = "WARN" },
-		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "PlansApplied", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "UpatchesMeasured", .status = "OK" },
 		{ .type = "ChainIntact", .status = "OK" },
@@ -202,7 +202,7 @@ static void cond_leaves_a_missing_condition_at_zero(void)
 		{ .type = "UpatchesMeasured", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
-		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "PlansApplied", .status = "OK" },
 	};
 
 	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 5461 & ~(3 << 4));
@@ -212,7 +212,7 @@ static void cond_leaves_a_missing_condition_at_zero(void)
 static void cond_places_each_status_by_name(void)
 {
 	static const struct condition conds[] = {
-		{ .type = "XdpCovered", .status = "ALERT" },
+		{ .type = "PlansApplied", .status = "ALERT" },
 		{ .type = "Unknown", .status = "ALERT" },
 		{ .type = "LsmAttached", .status = "ALERT" },
 		{ .type = "KeyringSealed", .status = "WARN" },

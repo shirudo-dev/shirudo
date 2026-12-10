@@ -139,7 +139,7 @@ static bool verdict_applies(const struct conditions_input *in, enum verdict v)
 	case REBOOT_PENDING:
 		return in->config_seen && in->config_state == -EINPROGRESS;
 	case DEGRADED:
-		return !in->chain_seen || in->xdp_uncovered;
+		return !in->chain_seen || in->plan_differences;
 	default:
 		return true;
 	}
