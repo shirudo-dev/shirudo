@@ -41,6 +41,17 @@ int open_beneath_same_mount(int dirfd, const char *rel, int flags);
 /* The same for a file that must not be there yet, made with mode. */
 int create_beneath_same_mount(int dirfd, const char *rel, int flags,
 			      mode_t mode);
+/**
+ * open_in_root() - open a regular file inside a directory taken as root
+ * @rootfd: the directory
+ * @path: absolute path of the file inside it
+ *
+ * The file is opened read-only. A link resolves as with @rootfd for root,
+ * so an absolute one does not lead out of it.
+ *
+ * Return: a descriptor, or -errno.
+ */
+int open_in_root(int rootfd, const char *path);
 int read_text_line(FILE *f, char **line, size_t *cap, size_t max);
 
 /*

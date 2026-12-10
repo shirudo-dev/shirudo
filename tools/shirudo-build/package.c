@@ -38,6 +38,7 @@
 #include "options.h"
 #include "malloc.h"
 #include "package.h"
+#include "replace.h"
 #include "paths.h"
 #include "sign.h"
 #include "upatch.h"
@@ -848,6 +849,44 @@ static int split_probe_target(const char *src, char *target,
 }
 
 /*
+ * The file offsets of the functions pattern names in the binary rd gives:
+ * a glob when glob is set, else one function, or none for a bare offset,
+ * to which offset is added. Where the binary has no such function, its
+ * debug file gives them, read inside the sysroot of src or on the host.
+ */
+static int resolve_uprobe_offsets(struct uprobe_source *src, const struct uprobe_read *rd,
+				  const char *pattern, bool glob, __u64 offset,
+				  struct elf_target *elf)
+{
+	struct elf_target_opts opts = {
+		.sysroot_fd = src ? src->sysroot_fd : -1,
+		.sysroot = src ? src->sysroot : NULL,
+	};
+	int ret;
+
+	if (glob)
+		ret = elf_target_resolve(rd->path, pattern, &opts, elf);
+	else
+		ret = elf_target_resolve_func(rd->path, pattern, offset, &opts, elf);
+	if (!ret && elf->debug_file)
+		pr_info("uprobe target: symbols from %s", elf->debug_file);
+	else if (ret == -ENOEXEC)
+		pr_err("%s is a separate debug file; give the binary, whose debug file the builder finds by its build ID",
+		       rd->shown);
+	else if (ret == -ESTALE)
+		pr_err("the debug file for %s is of another build", rd->shown);
+	else if (ret == -ENOTUNIQ)
+		pr_err("the debug file for %s has more than one function %s", rd->shown, pattern);
+	return ret;
+}
+
+/* Whether resolve_uprobe_offsets() said why it failed with err. */
+static bool resolve_reported(int err)
+{
+	return err == -ENOEXEC || err == -ESTALE || err == -ENOTUNIQ;
+}
+
+/*
  * <path>:<function>[+<offset>] or <path>:0x<file offset> of a uprobe or
  * uretprobe section into prog's target and offset and one file offset
  * in elf, read from the file uprobe_src gives for <path>.
@@ -887,13 +926,13 @@ static int resolve_single_uprobe(const char *sec, __u32 kind, const char *src,
 		       rd.shown[0] ? rd.shown : *path, *path, strerror(-err));
 		return err;
 	}
-	err = elf_target_resolve_func(rd.path, func, offset, elf);
+	err = resolve_uprobe_offsets(uprobe_src, &rd, func, false, offset, elf);
 	if (err == -ENOENT)
 		pr_err("uprobe function '%s' not found in %s (or the ELF has no GNU build ID)",
 		       prog->target, rd.shown);
 	else if (err == -ERANGE)
 		pr_err("uprobe offset in section '%s' lies outside %s", sec, rd.shown);
-	else if (err)
+	else if (err && !resolve_reported(err))
 		pr_err("cannot resolve uprobe target %s:%s: %s", rd.shown, prog->target,
 		       strerror(-err));
 	uprobe_read_close(&rd);
@@ -1789,13 +1828,13 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 				       ut->path, strerror(-err));
 				goto err_free;
 			}
-			err = elf_target_resolve(rd.path,
-						 md->progs[i].target, &ut->elf);
+			err = resolve_uprobe_offsets(uprobe_src, &rd, md->progs[i].target, true, 0,
+						     &ut->elf);
 			if (err) {
 				if (err == -ENOENT)
 					pr_err("uprobe multi pattern '%s' matched no functions in %s (or the ELF has no GNU build ID)",
 					       md->progs[i].target, rd.shown);
-				else
+				else if (!resolve_reported(err))
 					pr_err("cannot resolve uprobe multi target %s:%s: %s",
 					       rd.shown, md->progs[i].target,
 					       strerror(-err));
@@ -2016,6 +2055,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const __u8 *unload_payload, const char *src_path,
 			   const void *policy_labels, __u32 policy_labels_len,
 			   struct uprobe_source *uprobe_src,
+			   const struct replace_out *shipped,
 			   const char *pkey_path, const char *cert_path)
 {
 	LIBBPF_OPTS(gen_loader_opts, opts);
@@ -2139,6 +2179,16 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 				UPATCH_SECTION_POLICY_LABELS,
 				policy_labels, policy_labels_len,
 			};
+		if (shipped && shipped->section_len)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_SO, shipped->section,
+				shipped->section_len,
+			};
+		if (shipped && shipped->binary_id_len)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_BINARY_ID, shipped->binary_id,
+				shipped->binary_id_len,
+			};
 	}
 	err = compose_signed_data(opts.data, (__u32)opts.data_sz, sections,
 				  nr_sections, &signed_data, &signed_data_len);
@@ -2240,9 +2290,11 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       const struct replace_func *replace_func, const char *replace_lib,
 		       const char *pkey_path, const char *cert_path)
 {
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
+	struct replace_out shipped = {};
 	struct upatch_policy_label_header *label_blob = NULL;
 	struct bpf_map *map, *task_map, *sock_map;
 	int handler_ids[3] = { -1, -1, -1 };
@@ -2334,12 +2386,19 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		memcpy(label_blob + 1, policies,
 		       label_len - sizeof(*label_blob));
 	}
+	if (replace_func)
+		err = replace_func_prepare(obj, upatch_name, replace_func, uprobe_src, &shipped);
+	else if (replace_lib)
+		err = replace_lib_prepare(obj, upatch_name, replace_lib, &shipped);
+	if (err)
+		goto out;
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
-			      label_blob, label_len, uprobe_src, pkey_path,
-			      cert_path);
+			      label_blob, label_len, uprobe_src, &shipped,
+			      pkey_path, cert_path);
 	obj = NULL;
 out:
 	bpf_object__close(obj);
+	replace_out_free(&shipped);
 	xfree(label_blob, label_len);
 	unregister_target_attach_types(handler_ids);
 	return err;
@@ -2414,7 +2473,8 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, 0, NULL, NULL, pkey_path,
+			       cert_path);
 }
 
 /*

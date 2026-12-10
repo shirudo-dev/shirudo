@@ -28,6 +28,11 @@ if [ "$TEST_VM_ARCH" = aarch64 ]; then
 	TEST_VM_ARCH_DEB=arm64
 	TEST_VM_ARCH_CI_ARTIFACT=kernel-packages-arm64-ci
 	TEST_VM_ARCH_MIRROR=https://ports.ubuntu.com/ubuntu-ports
+	# The uprobe programs of the func-replace and lib-replace fixtures are
+	# for x86-64 only.
+	TEST_VM_ARCH_LIBC=
+	TEST_VM_ARCH_RTLD=
+	TEST_VM_ARCH_LIBCRYPTO=
 else
 	TEST_VM_ARCH_QEMU=qemu-system-x86_64
 	TEST_VM_ARCH_QEMU_DEB=qemu-system-x86
@@ -38,6 +43,9 @@ else
 	TEST_VM_ARCH_DEB=amd64
 	TEST_VM_ARCH_CI_ARTIFACT=kernel-packages-x86-64-ci
 	TEST_VM_ARCH_MIRROR=https://archive.ubuntu.com/ubuntu
+	TEST_VM_ARCH_LIBC=/usr/lib/x86_64-linux-gnu/libc.so.6
+	TEST_VM_ARCH_RTLD=/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+	TEST_VM_ARCH_LIBCRYPTO=/usr/lib/x86_64-linux-gnu/libcrypto.so.3
 fi
 
 # dnf on Fedora, RHEL and their derivatives as os-release names them, apt

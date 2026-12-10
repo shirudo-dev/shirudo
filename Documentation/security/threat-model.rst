@@ -38,9 +38,9 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Assumptions the goals depend on, and whether shirudo checks them.
    * - ADV-A to ADV-G
      - Adversaries.
-   * - T1 to T15
+   * - T1 to T16
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R25
+   * - R1 to R27
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
@@ -1690,6 +1690,67 @@ load and unload are measured as ``java_load`` and
    ``Shirudo.Events``
 :Residual: R2, R24
 
+T16 Redirecting a process into a library the operator did not sign
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A BPF upatch built with ``--replace-func`` carries a shared library in
+its signed ``SLIB`` section. Its uprobe makes the probed process call
+``dlopen()`` of the library and then enter a function in it, for which
+it maps a page for the path with ``bpf_user_anon_mmap()``, writes the
+page and the process's stack with ``bpf_copy_to_user()`` and unmaps the
+page with ``bpf_user_munmap()``. Root who could call those kfuncs from a
+program of its own, swap the installed library, or make the offset land
+in another libc would run code the operator never signed in every
+process the probe reaches.
+
+The verifier asks the lockdown hook for ``LOCKDOWN_BPF_WRITE_USER``
+when it loads a program that calls one of the three kfuncs. Only a
+signed loader loads a program, so ``lsm/locked_down`` lets the reason
+through for a task with runtime authority and refuses it for every
+other task, which ``BpfWriteUser`` counts. The verifier asks for the
+same reason when a program calls ``bpf_probe_write_user()``, and the
+hook cannot tell the two apart, so a signed upatch may call that helper
+as well; func-replace does not, and has no path that works without the
+kfuncs. The library is written sealed to ``/run/shirudo-so/<upatch>.so``
+before the uprobe attaches, in a directory ``init`` makes and labels
+like the Java directory, and unload and purge remove it. The section
+holds the library alone, and the target names the file after the
+upatch, so no artifact places a file anywhere else. The builder
+resolves ``dlopen()`` in the libc the operator names and records its
+path and build ID in the signed ``UPBI`` section; the target refuses
+the load with ``binary_mismatch`` when the libc at that path differs.
+The uprobe finds libc in the process by file name, so a process that
+maps another file of that name, as one in a container does, is
+redirected into it (R26).
+
+A BPF upatch built with ``--replace-lib`` carries a library the same way
+and requires no build of libc. Its uprobe on the dynamic
+linker's ``_dl_map_new_object()`` replaces the name a process asks for
+with the installed path, which it writes to a read-only page with the
+same kfuncs, and its uprobe on ``_dl_new_object()`` has the linker
+record the library under the name the process asked for; neither calls
+anything in the process or enters code. The
+path and the ``DT_SONAME`` it matches are in the program's signed
+``.rodata``, and the path names the sealed file, so root can neither aim
+the uprobe at another file nor change the one it opens. The uprobe's
+build ID ties the offset to one build of ``ld.so``: the target refuses
+the load with ``binary_mismatch`` on another (R27).
+
+.. rst-class:: facts
+
+:Adversary: ADV-B, root on the target without the signing key
+:Enforced at: ``lsm/locked_down`` for the kfuncs and the helper;
+   ``lsm.s/file_open`` and the seal's inode hooks for the library; the
+   build ID check of the ``UPBI`` section in userspace
+:Refusal: ``EPERM`` for the kfuncs and the helper outside the signed
+   loader;
+   ``binary_mismatch`` for another libc; ``EACCES`` on the library
+:Counters: ``BpfWriteUser``; ``SealWrite``, ``SealUnlink``,
+   ``SealRename``, ``SealSetattr``, ``SealXattr`` for the library
+:Tests: ``t3121``, ``t3122``, ``t3123``, ``t3124``
+:Proofs: ``upatch-signed-sections``, ``upatch-binary-id``
+:Residual: R26, R27
+
 Residual risks
 --------------
 
@@ -2142,6 +2203,44 @@ R25 ML-DSA-87 and SHA-2 as single points of failure
    told to require two. A move to another algorithm needs a shirudo
    release that accepts it, a kernel that verifies it and a new runtime
    image on every target. A signed config cannot switch the algorithm.
+
+R26 A replaced function trusts the process's own mappings
+   The uprobe of a function-replacing upatch looks for libc by the file
+   name of a mapping, checks only the libc build ID at the path the
+   build named, and takes the address of ``dlopen()`` from the start of
+   the first mapping it finds. A process that maps a different
+   ``libc.so.6``, such as one in a container, enters code at an offset
+   meant for another file. The uprobe reads where the library loaded
+   from the handle ``dlopen()`` returns, which is a ``struct link_map``
+   in glibc, so a process that changes that memory chooses where its
+   own calls go. The
+   library stays mapped in every process that loaded it after an
+   unload, though the probe that called it is gone. Only the integer
+   argument registers survive the detour through ``dlopen()``: a
+   function that takes floating-point or vector arguments gets them
+   clobbered on its first call on a thread. ``upatch get`` shows the
+   resolutions that failed in the ``replace_errors`` map.
+
+R27 A replacement library takes the original's place in every new process
+   The uprobe of a ``--replace-lib`` upatch sends every process that
+   asks for the ``DT_SONAME`` to the shipped library, and the builder
+   checks no more than that the library has one. A library whose symbols
+   or versions differ from the original's fails in each process at
+   relocation time, on every program of the host that links it. The
+   uprobe reaches only loads after it attaches: a process that
+   already mapped the original keeps it, and static binaries and a
+   dynamic linker of another build, as one in a container image, never
+   see it. Each process keeps the one page the uprobe mapped for the
+   path, and the library stays mapped after an unload. A new glibc
+   build changes the build ID of ``ld.so``, after which the target
+   refuses to load the upatch until it is rebuilt against the new
+   build's debug file. The dynamic linker maps the library from
+   ``/run/shirudo-so``, which it cannot on a host that mounts ``/run``
+   ``noexec``, and no load checks for that: every program that asks for
+   the ``DT_SONAME`` then fails to start until the unload, and the
+   ``dlopen()`` of a function-replacing upatch fails, which leaves the
+   function as it is. ``upatch get`` shows the loads given the library
+   and the ones that failed in the ``replace_counts`` map.
 
 U1 Verification passes without a pinned key or an expected state
    :Affects: ``shirudo attest verify``.

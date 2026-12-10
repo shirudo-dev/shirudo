@@ -246,6 +246,7 @@ UTIL_SRCS := \
     util/xdp.c \
     util/measured.c \
     util/java_agent.c \
+    util/upatch_so.c \
     util/keyring.c \
     util/keys.c \
     util/identity.c \
@@ -361,6 +362,7 @@ BUILD_SRCS := \
     tools/shirudo-build/package.c \
     tools/shirudo-build/uprobe-source.c \
     tools/shirudo-build/jar.c \
+    tools/shirudo-build/replace.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
@@ -1313,7 +1315,7 @@ $(FUZZ_OUT)/fuzz-eventlog: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
 $(FUZZ_OUT)/fuzz-kernel: testing/fuzz/fuzz-kernel.c $(FUZZ_BASE) \
                           util/kernel_build_id.c
 $(FUZZ_OUT)/fuzz-elf: testing/fuzz/fuzz-elf.c $(FUZZ_BASE) \
-                       util/elf_target.c $(LIBBPF_A)
+                       util/elf_target.c util/io.c $(FUZZ_SEAL) $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-elf: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-elf: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-serializer: testing/fuzz/fuzz-serializer.c $(FUZZ_BASE) \
@@ -1387,9 +1389,10 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/tpm_wire.c util/upatch.c \
                               util/upatch_decode.c util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
-                              util/upatch_resolve.c util/upatch_table.c \
-                              util/upatch_verify.c util/version_id.c \
-                              util/xdp.c $(FUZZ_SEAL) $(LIBBPF_A)
+                              util/upatch_resolve.c util/upatch_so.c \
+                              util/upatch_table.c util/upatch_verify.c \
+                              util/version_id.c util/xdp.c $(FUZZ_SEAL) \
+                              $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which
 # builtin-upatch.c calls, with LuaJIT alone; upatch info runs no Lua.
 $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS) \

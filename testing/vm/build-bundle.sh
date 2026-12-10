@@ -419,6 +419,40 @@ build_payload_in_container()
 		"$FIXTURE_WORK/inputs/source-files" "$TMP_DIR" "$FIXTURE_WORK"
 }
 
+# The func-replace fixtures bake the offsets of the libc their targets run,
+# the one for OpenSSL the offset of the function it probes in libcrypto,
+# and the lib-replace fixture the offset of a function inside its dynamic
+# linker, from the debug file libc6-dbg installs: the runtime image's, not
+# the build host's. arch.sh names the three, and none where the fixtures
+# are not built.
+copy_runtime_libc()
+{
+	local libc=$TEST_VM_ARCH_LIBC
+	local ld=$TEST_VM_ARCH_RTLD
+	local libcrypto=$TEST_VM_ARCH_LIBCRYPTO
+	local id debug
+
+	[[ -n "$libc" ]] || return 0
+	# shellcheck source=testing/vm/guestfs.sh
+	. "$REPO_ROOT/testing/vm/guestfs.sh"
+	guestfs_setup
+	mkdir -p "$FIXTURE_WORK/sysroot${libc%/*}"
+	guestfs_run guestfish --ro -a "$RUNTIME_IMAGE" -i \
+		download "$libc" "$FIXTURE_WORK/sysroot$libc" : \
+		download "$ld" "$FIXTURE_WORK/sysroot$ld" : \
+		download "$libcrypto" "$FIXTURE_WORK/sysroot$libcrypto" ||
+		die "cannot read $libc, $ld and $libcrypto of $RUNTIME_IMAGE"
+	id="$(readelf -n "$FIXTURE_WORK/sysroot$ld" |
+		awk '/Build ID:/ { print $3; exit }')" ||
+		die "cannot read the build ID of $ld"
+	[[ ${#id} -gt 2 ]] || die "$ld of $RUNTIME_IMAGE has no build ID"
+	debug="/usr/lib/debug/.build-id/${id:0:2}/${id:2}.debug"
+	mkdir -p "$FIXTURE_WORK/sysroot${debug%/*}"
+	guestfs_run guestfish --ro -a "$RUNTIME_IMAGE" -i \
+		download "$debug" "$FIXTURE_WORK/sysroot$debug" ||
+		die "cannot read $debug, the debug file of $ld, of $RUNTIME_IMAGE"
+}
+
 command -v flock >/dev/null 2>&1 ||
 	die "flock is required; install it with: $(test_vm_install_cmd util-linux)"
 
@@ -454,6 +488,7 @@ cleanup()
 	rm -rf -- "$TMP_DIR" "$FIXTURE_WORK"
 }
 trap cleanup EXIT
+copy_runtime_libc
 if [[ "$BUILD_CONTAINER" == 0 ]]; then
 	"$REPO_ROOT/testing/vm/build-bundle-payload.sh" "$TMP_DIR" "$FIXTURE_WORK"
 else

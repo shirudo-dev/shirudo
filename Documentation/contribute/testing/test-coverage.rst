@@ -252,7 +252,15 @@ signed config image.
        build ID, and the uprobe forms the builder refuses; ``build`` and
        ``bpm build`` read the binary from ``--uprobe-file`` or inside
        ``--sysroot``, an absolute link resolved there, and refuse a
-       ``--uprobe-file`` no section reads
+       ``--uprobe-file`` no section reads; the functions of a stripped
+       binary come from its debug file, and a debug file of another
+       build or given as the binary is refused; ``--replace-lib`` ships
+       a library in the ``SLIB`` section, without a ``UPBI`` section,
+       writes its ``DT_SONAME`` and installed path to rodata, and refuses
+       a library without a ``DT_SONAME`` or with one the rodata does not
+       hold and a upatch name the rodata does not hold; ``--replace-func``
+       without its three parts or with ``--replace-lib``, and either of
+       the two with ``--unload`` or a ``.jar`` input, is a usage error
    * - ``t3008-override-metadata``
      - kprobe override and ``fmod_ret`` attach metadata
    * - ``t3009-netfilter-metadata``
@@ -394,6 +402,36 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-func-replace``
+     - A ``uprobe`` upatch built with ``--replace-func`` installs its
+       library sealed in ``/run/shirudo-so``, a program then runs the
+       library's ``fooFunc`` in place of its own on the main thread and
+       on a second one, and after the unload it runs its own again and
+       the library is gone
+   * - ``t3122-lib-replace``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` installs its library sealed in
+       ``/run/shirudo-so``. A program then loads it in place of the
+       original for its ``DT_NEEDED`` entry and for ``dlopen()`` of the
+       soname and of an absolute path, with ``LD_LIBRARY_PATH`` or
+       ``LD_PRELOAD`` naming the original too, and after the unload it
+       loads the original again and the library is gone
+   * - ``t3123-func-replace-openssl``
+     - A ``uprobe.multi.s`` upatch built with ``--replace-func`` on
+       ``OpenSSL_version`` of the runtime image's ``libcrypto.so.3``
+       installs its library sealed in ``/run/shirudo-so``. ``ssh -V``,
+       ``openssl version`` and ``ssl.OPENSSL_VERSION`` of ``python3``
+       then print the string of the library's function, and after the
+       unload the version of libcrypto again and the library is gone
+   * - ``t3124-lib-replace-zlib``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` ships a zlib linked from the distribution's
+       ``libz.a`` whose ``zlibVersion()`` returns its own string.
+       ``python3`` then maps ``/run/shirudo-so`` in place of the runtime
+       image's ``libz.so.1``, reports that string and compresses and
+       decompresses with the library, ``git`` commits and checks a
+       repository and ``ssh`` starts, and after the unload ``python3``
+       loads the zlib of the distribution again
 
 ``tpm`` (4)
 ~~~~~~~~~~~

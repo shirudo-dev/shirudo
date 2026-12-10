@@ -790,6 +790,161 @@ build_copyfail_detector_fixture()
 	)
 }
 
+# The libc it names is the runtime image's, which build-bundle.sh copies
+# into the sysroot, since the build host's can be another build.
+build_func_replace_fixture()
+{
+	local source_dir="$REPO_ROOT/upatches/func-replace"
+	local libc=/usr/lib/x86_64-linux-gnu/libc.so.6
+	local keys_dir="$1"
+
+	[ -s "$FIXTURE_WORK/sysroot$libc" ] || return 0
+	"${CC:-cc}" -O2 -fPIC -shared -Wl,--build-id=sha1 \
+		-o "$FIXTURE_WORK/foo-replacement.so" \
+		"$source_dir/foo-replacement.c"
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$source_dir/func-replace.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace.upatch" \
+			--name shirudo-test-func-replace \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--replace-func "$FIXTURE_WORK/foo-replacement.so:fooFunc:$libc" \
+			--uprobe-file "$libc=$FIXTURE_WORK/sysroot$libc" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" &&
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			--unload shirudo-test-func-replace \
+			--payload-sha256 "$("$REPO_ROOT/shirudo" upatch info \
+				"$TMP_DIR/fixtures/shirudo-test-func-replace.upatch" \
+				--json | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace.unload.upatch" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der"
+	)
+}
+
+# The libcrypto it probes and the libc it names are the runtime image's,
+# which build-bundle.sh copies into the sysroot.
+build_func_replace_openssl_fixture()
+{
+	local libcrypto=/usr/lib/x86_64-linux-gnu/libcrypto.so.3
+	local libc=/usr/lib/x86_64-linux-gnu/libc.so.6
+	local keys_dir="$1"
+
+	[ -s "$FIXTURE_WORK/sysroot$libcrypto" ] || return 0
+	"${CC:-cc}" -O2 -fPIC -shared -Wl,--build-id=sha1 \
+		-o "$FIXTURE_WORK/openssl-version-replacement.so" \
+		"$REPO_ROOT/testing/fixtures/openssl-version-replacement.c"
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/testing/fixtures/func-replace-openssl.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace-openssl.upatch" \
+			--name shirudo-test-func-replace-openssl \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf -I$REPO_ROOT/upatches/func-replace" \
+			--replace-func "$FIXTURE_WORK/openssl-version-replacement.so:OpenSSL_version:$libc" \
+			--sysroot "$FIXTURE_WORK/sysroot" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" &&
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			--unload shirudo-test-func-replace-openssl \
+			--payload-sha256 "$("$REPO_ROOT/shirudo" upatch info \
+				"$TMP_DIR/fixtures/shirudo-test-func-replace-openssl.upatch" \
+				--json | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace-openssl.unload.upatch" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der"
+	)
+}
+
+# The dynamic linker it probes is the runtime image's, which build-bundle.sh
+# copies into the sysroot with its debug file, where the builder finds the
+# function it probes.
+build_lib_replace_fixture()
+{
+	local ld=/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+	local keys_dir="$1"
+
+	[ -s "$FIXTURE_WORK/sysroot$ld" ] || return 0
+	"${CC:-cc}" -O2 -fPIC -shared -DLIB_REPLACE_VALUE=2 \
+		-Wl,-soname,libshirudo-test-replace.so.1 \
+		-o "$FIXTURE_WORK/lib-replace-replacement.so" \
+		"$REPO_ROOT/testing/fixtures/lib-replace-lib.c"
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/upatches/lib-replace/lib-replace.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-lib-replace.upatch" \
+			--name shirudo-test-lib-replace \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--replace-lib "$FIXTURE_WORK/lib-replace-replacement.so" \
+			--sysroot "$FIXTURE_WORK/sysroot" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" &&
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			--unload shirudo-test-lib-replace \
+			--payload-sha256 "$("$REPO_ROOT/shirudo" upatch info \
+				"$TMP_DIR/fixtures/shirudo-test-lib-replace.upatch" \
+				--json | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')" \
+			-o "$TMP_DIR/fixtures/shirudo-test-lib-replace.unload.upatch" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der"
+	)
+}
+
+# The zlib it ships is the build environment's libz.a linked as libz.so.1,
+# with the symbol versions of the distribution's library, which the
+# programs that link it require, and the fixture's zlibVersion() in place
+# of the archive's. The archive is not built as position-independent code:
+# -Bsymbolic binds its references to its own data inside the library.
+build_lib_replace_zlib_fixture()
+{
+	local ld=/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+	local libz=/usr/lib/x86_64-linux-gnu/libz
+	local keys_dir="$1"
+
+	[ -s "$FIXTURE_WORK/sysroot$ld" ] || return 0
+	[ -s "$libz.a" ] && [ -s "$libz.so.1" ] || return 0
+	readelf --dyn-syms -W "$libz.so.1" |
+		awk '$7 != "UND" && $8 ~ /@@ZLIB_/ {
+			split($8, a, "@@")
+			syms[a[2]] = syms[a[2]] " " a[1] ";"
+		}
+		END { for (v in syms) printf "%s {%s };\n", v, syms[v] }' |
+		LC_ALL=C sort >"$FIXTURE_WORK/zlib-replacement.map"
+	"${CC:-cc}" -O2 -fPIC -shared -Wl,-Bsymbolic -Wl,-soname,libz.so.1 \
+		-Wl,--version-script="$FIXTURE_WORK/zlib-replacement.map" \
+		-Wl,--allow-multiple-definition \
+		-o "$FIXTURE_WORK/zlib-replacement.so" \
+		"$REPO_ROOT/testing/fixtures/zlib-version-replacement.c" \
+		-Wl,--whole-archive "$libz.a" -Wl,--no-whole-archive
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/upatches/lib-replace/lib-replace.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-lib-replace-zlib.upatch" \
+			--name shirudo-test-lib-replace-zlib \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--replace-lib "$FIXTURE_WORK/zlib-replacement.so" \
+			--sysroot "$FIXTURE_WORK/sysroot" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" &&
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			--unload shirudo-test-lib-replace-zlib \
+			--payload-sha256 "$("$REPO_ROOT/shirudo" upatch info \
+				"$TMP_DIR/fixtures/shirudo-test-lib-replace-zlib.upatch" \
+				--json | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')" \
+			-o "$TMP_DIR/fixtures/shirudo-test-lib-replace-zlib.unload.upatch" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der"
+	)
+}
+
 build_policy_labels_fixture()
 {
 	local source_dir="$FIXTURE_WORK/policy-labels"
@@ -855,6 +1010,17 @@ mkdir -p "$TMP_DIR/fixtures/decoders" "$FIXTURE_WORK/trusted" \
 "${CC:-cc}" -O0 -g -Wl,--build-id=sha1 \
 	-o /tmp/shirudo-test-uprobe-target \
 	"$REPO_ROOT/testing/fixtures/uprobe-target.c"
+"${CC:-cc}" -O0 -g -pthread -Wl,--build-id=sha1 \
+	-o /tmp/shirudo-test-func-replace-target \
+	"$REPO_ROOT/testing/fixtures/func-replace-target.c"
+"${CC:-cc}" -O2 -fPIC -shared -DLIB_REPLACE_VALUE=1 \
+	-Wl,-soname,libshirudo-test-replace.so.1 \
+	-o /tmp/libshirudo-test-replace.so.1 \
+	"$REPO_ROOT/testing/fixtures/lib-replace-lib.c"
+"${CC:-cc}" -O0 -g -Wl,--build-id=sha1 -Wl,-rpath,'$ORIGIN' \
+	-o /tmp/shirudo-test-lib-replace-target \
+	"$REPO_ROOT/testing/fixtures/lib-replace-target.c" \
+	/tmp/libshirudo-test-replace.so.1
 
 pids=()
 queue_fixture build_fixture basic.bpf.c shirudo-test-basic "$FIXTURE_WORK/trusted"
@@ -899,6 +1065,10 @@ queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
+queue_fixture build_func_replace_fixture "$FIXTURE_WORK/trusted"
+queue_fixture build_func_replace_openssl_fixture "$FIXTURE_WORK/trusted"
+queue_fixture build_lib_replace_fixture "$FIXTURE_WORK/trusted"
+queue_fixture build_lib_replace_zlib_fixture "$FIXTURE_WORK/trusted"
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
@@ -1056,6 +1226,12 @@ build_tree_segments_registry
 
 mv /tmp/shirudo-test-uprobe-target \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe-target"
+mv /tmp/shirudo-test-func-replace-target \
+	"$TMP_DIR/fixtures/shirudo-test-func-replace-target"
+mv /tmp/shirudo-test-lib-replace-target \
+	"$TMP_DIR/fixtures/shirudo-test-lib-replace-target"
+mv /tmp/libshirudo-test-replace.so.1 \
+	"$TMP_DIR/fixtures/libshirudo-test-replace.so.1"
 
 cp "$REPO_ROOT/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/reproducer/cve-2026-31431-repro.py" \
 	"$TMP_DIR/fixtures/cve-2026-31431-repro.py"

@@ -326,6 +326,53 @@ read. They take the same attach kinds, 7 and 9: ``BPF_F_SLEEPABLE`` is a
 load flag the signed loader sets, so the signature covers it, and the
 target attaches them as it does the others.
 
+A ``uprobe.multi.s`` whose glob names one function can replace it with
+one in a shared library the upatch ships: ``shirudo build --replace-func
+<library.so>:<function>:<libc.so.6>`` puts the library in the signed
+``SLIB`` section and the addresses the program needs in its ``.rodata``,
+and the target installs the library as ``/run/shirudo-so/<upatch>.so``
+before the probe attaches. The address of ``dlopen()`` is that of one
+build of libc, which the ``UPBI`` section records and the target checks
+on load. :src:`upatches/func-replace/func_replace.h` holds the program
+side, which takes each thread through ``dlopen()`` of the library on its
+first call and enters the replacement on every later one. It maps the
+page for the path with ``bpf_user_anon_mmap()``, writes the page and the
+user stack with ``bpf_copy_to_user()`` and unmaps the page with
+``bpf_user_munmap()``, sleepable kfuncs, hence the ``.s``, which
+shirudo allows only inside a signed loader. A glob that matches several
+functions sends each of them to the one replacement. Only the integer
+argument registers survive the first call (R26 in
+:doc:`/security/threat-model`).
+
+A ``uprobe.multi.s`` on glibc's dynamic linker can make it load a
+library the upatch ships wherever a process asks for the library's
+``DT_SONAME``, in place of the build on disk: ``shirudo build
+--replace-lib <library.so>`` puts the library in the ``SLIB`` section,
+and its ``DT_SONAME`` and installed path in ``.rodata``. The program
+calls nothing of libc, so the upatch requires no build of it.
+:src:`upatches/lib-replace/lib_replace.h` holds the program side. At the
+entry of ``_dl_map_new_object()``, which the linker calls for every
+library it has not loaded yet (a ``DT_NEEDED`` entry, ``dlopen()``,
+``LD_PRELOAD``) before it searches its paths, the program reads the name
+in ``rsi``. When the last component of the name is the ``DT_SONAME``, it
+writes the installed path to a read-only page it maps once per process
+with ``bpf_user_anon_mmap()`` and ``bpf_copy_to_user()``, and points
+``rsi`` at that page. The linker then opens that file, and a later
+request for the soname finds the loaded library by its ``DT_SONAME``.
+The linker also records the name as the one it knows the library by,
+and looks the library up by the name in a program's ``DT_VERNEED`` when
+it checks the symbol versions the program requires. A second program
+of the upatch, at the entry of ``_dl_new_object()``, therefore points
+``rsi``, the name to record, back at the name the process asked for
+when it holds the page. Both functions are internal to ``ld.so``, so the
+builder takes their offsets from the debug file of a stripped linker
+(see "Reading the binary of a uprobe" in :doc:`/reference/cli/build`),
+and the uprobes' build ID pins the upatch to that one build of
+``ld.so``.
+Processes that are already running, static binaries and other dynamic
+linkers keep the library they have (R27 in
+:doc:`/security/threat-model`).
+
 .. list-table::
    :header-rows: 1
    :widths: 40 60

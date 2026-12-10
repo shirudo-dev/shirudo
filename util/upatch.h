@@ -41,6 +41,14 @@ struct upatch_host_header {
 	__u32		reserved1;
 };
 
+/* The binary a UPBI section requires at one build. */
+struct binary_id {
+	const char	*path;		/* path_len bytes, without NUL */
+	__u32		path_len;
+	const __u8	*build_id;
+	__u32		build_id_len;
+};
+
 struct upatch {
 	struct upatch_host_header	hdr;
 	const __u8			*map;
@@ -60,6 +68,9 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_so;
+	__u32				signed_so_len;
+	struct binary_id		signed_binary_id;
 };
 
 struct upatch_decoder_view {
@@ -142,6 +153,21 @@ const void *upatch_signed_policy_labels(const struct upatch *u,
 __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
+/**
+ * upatch_signed_so() - the shared library of a BPF load
+ * @u: the upatch
+ * @len: size of the library
+ *
+ * Return: the library, or NULL where the upatch carries none.
+ */
+const void *upatch_signed_so(const struct upatch *u, __u32 *len);
+/**
+ * upatch_signed_binary_id() - the binary a BPF load requires at one build
+ * @u: the upatch
+ *
+ * Return: the binary, or NULL where the upatch names none.
+ */
+const struct binary_id *upatch_signed_binary_id(const struct upatch *u);
 
 /*
  * An upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that

@@ -268,6 +268,34 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_type = NULL;
 	u->signed_jar = NULL;
 	u->signed_jar_len = 0;
+	u->signed_so = NULL;
+	u->signed_so_len = 0;
+	u->signed_binary_id = (struct binary_id){};
+}
+
+/* One binary's path and build ID, which end the section. */
+static bool parse_binary_id(const __u8 *sec, __u32 len, struct binary_id *id)
+{
+	__u32 path_len, build_id_len;
+	struct upatch_binary_id h;
+
+	if (len < sizeof(h))
+		return false;
+	memcpy(&h, sec, sizeof(h));
+	path_len = le32_to_cpu(h.path_len);
+	build_id_len = le32_to_cpu(h.build_id_len);
+	sec += sizeof(h);
+	len -= sizeof(h);
+	if (path_len == 0 || path_len >= UPATCH_UPROBE_PATH_MAX || build_id_len == 0 ||
+	    build_id_len > UPATCH_BUILD_ID_MAX || path_len > len || build_id_len != len - path_len)
+		return false;
+	if (sec[0] != '/' || memchr(sec, '\0', path_len))
+		return false;
+	id->path = (const char *)sec;
+	id->path_len = path_len;
+	id->build_id = sec + path_len;
+	id->build_id_len = build_id_len;
+	return true;
 }
 
 /*
@@ -364,6 +392,18 @@ static void parse_signed_sections(struct upatch *u)
 				goto reject;
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
+			break;
+		case UPATCH_SECTION_SO:
+			bit = 128;
+			if (len == 0)
+				goto reject;
+			u->signed_so = data + off;
+			u->signed_so_len = len;
+			break;
+		case UPATCH_SECTION_BINARY_ID:
+			bit = 256;
+			if (!parse_binary_id(data + off, len, &u->signed_binary_id))
+				goto reject;
 			break;
 		default:
 			goto reject;
@@ -582,6 +622,21 @@ const void *upatch_signed_jar(const struct upatch *u, __u32 *len)
 {
 	*len = u->map ? u->signed_jar_len : 0;
 	return u->map ? u->signed_jar : NULL;
+}
+
+const void *upatch_signed_so(const struct upatch *u, __u32 *len)
+{
+	bool bpf = u->map && u->hdr.type == UPATCH_TYPE_BPF;
+
+	*len = bpf ? u->signed_so_len : 0;
+	return bpf ? u->signed_so : NULL;
+}
+
+const struct binary_id *upatch_signed_binary_id(const struct upatch *u)
+{
+	if (!u->map || u->hdr.type != UPATCH_TYPE_BPF || !u->signed_binary_id.path)
+		return NULL;
+	return &u->signed_binary_id;
 }
 
 bool upatch_has_decoders(const struct upatch *u)
