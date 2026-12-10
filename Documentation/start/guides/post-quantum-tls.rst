@@ -144,12 +144,14 @@ Build the package for the target's libssl
       Without the library copy step, the load on the target machine
       fails with ``binary_mismatch`` in phase ``target_verify``.
 
-2. Copy the package and give it a tree entry for x86-64:
+2. Copy the package, link the checkout's vendored headers into the copy
+   and give it a tree entry for x86-64:
 
    .. code-block:: console
 
       operator$ mkdir -p build/tutorial
       operator$ cp -R upatches/tls-pqc-kex build/tutorial/
+      operator$ ln -s "$PWD/vendor" build/tutorial/tls-pqc-kex/vendor
       operator$ cat >>build/tutorial/tls-pqc-kex/Beefile <<'EOF'
 
       [upatches.tree]
@@ -158,6 +160,12 @@ Build the package for the target's libssl
       [upatches.tree.selector]
       architecture = ["x86_64"]
       EOF
+
+   The helper compiles in the package directory and looks for the libbpf
+   headers under :src:`vendor/` there. Without the link the build stops
+   with ``'bpf/bpf_endian.h' file not found``. An installed operator
+   package uses its own copies under ``/usr/share/shirudo`` and needs no
+   link.
 
    :src:`upatches/tls-pqc-kex/Beefile` ships without a tree entry, so
    that no tool publishes it to a tree built against whatever
@@ -168,7 +176,7 @@ Build the package for the target's libssl
    each target at the load.
 
 3. Build the package against the copy, from the root of your checkout,
-   which holds the BPF headers:
+   where the helper finds ``vmlinux.h`` and shirudo's own BPF headers:
 
    .. code-block:: console
 
