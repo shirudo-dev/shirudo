@@ -635,9 +635,9 @@ Status verdicts
    A config activation is pending. Reboot.
 
 ``degraded``
-   Enforcement is up, but there is no register to check, or a device an
-   XDP upatch selects does not run it. Read the reason on the ``Status``
-   line, see :ref:`status-degraded`.
+   Enforcement is up, but there is no register to check, or the device
+   links of an XDP upatch are not those its attach script plans. Read
+   the reason on the ``Status`` line, see :ref:`status-degraded`.
 
 ``lsm-off``
    Enforcement did not come up this boot and the target is unprotected.

@@ -60,6 +60,10 @@ the rest of the artifact in ``parse``, and then goes from
        name, type and payload digest, and its signature over the signed
        data against the certificates of the runtime that the ``.bpf``
        keyring holds.
+   * - ``attach_plan``
+     - A upatch with an attach script only: running the script for its
+       plan, once the kernel has verified the signature over it. A
+       reconcile pass runs it here for each upatch.
    * - ``java_install``
      - A Java load only, in place of ``payload_load`` and
        ``link_create``: writing the jar to
@@ -146,8 +150,12 @@ Categories
          read.
        - Wrong kind (a directive given to ``load`` or the reverse),
          unsafe or unsigned name, ``payload_sha256`` mismatch,
-         unsigned attach metadata, or an attach script: no errno.
-       - Invalid attach metadata: the errno of its check.
+         unsigned attach metadata, or an XDP program without an attach
+         script: no errno.
+       - An attach script section that does not name the programs of
+         the program table: ``EINVAL``.
+       - Invalid attach metadata, an XDP entry with a nonzero ``offset``
+         included: the errno of its check.
        - In ``target_verify``, a uprobe offset beyond the target file or
          another target the checks refuse: ``ERANGE``, ``EINVAL`` or
          ``E2BIG``.
@@ -160,35 +168,54 @@ Categories
        records the operation as ``skipped: module not loaded`` and
        continues.
      - Load the module or install the binary, then load again.
+   * - ``attach_script_failed``
+     - ``attach_plan``
+     - ``EINVAL``. The attach script of the upatch gave no plan: it
+       raised an error, passed its instruction budget, its memory limit
+       or its deadline, or returned a plan shirudo refuses. The journal
+       has the reason after ``attach script:``. A load was refused
+       before the loader ran. A reconcile pass left the device links of
+       that upatch as they were and went on to the other upatches.
+     - Fix the script and rebuild the upatch. See
+       :doc:`/upatches/write/attach-scripts`.
+   * - ``xdp_native_unsupported``
+     - ``link_create``
+     - ``EOPNOTSUPP``. The driver of a device the plan names has no
+       native XDP, as a bridge has none, and the link's ``on_refusal``
+       is ``"fail"``. The load was undone.
+     - Leave the device out of the plan, or give its link
+       ``on_refusal = "skip"``. See :doc:`/upatches/write/attach-kinds`.
    * - ``xdp_multibuf_unsupported``
      - ``link_create``
-     - ``EMEDIUMTYPE``. A selected device has native XDP but does not
-       report multi-buffer support (``NETDEV_XDP_ACT_RX_SG``). The load was
-       undone.
-     - Narrow the signed device-class mask, or configure or change the
-       device so that it reports multi-buffer XDP. See
-       :doc:`/upatches/write/attach-kinds`.
+     - ``EMEDIUMTYPE``. A device the plan names has native XDP but does
+       not report multi-buffer support (``NETDEV_XDP_ACT_RX_SG``), and
+       the link's ``on_refusal`` is ``"fail"``. The load was undone.
+     - Leave the device out of the plan, give its link ``on_refusal =
+       "skip"``, or configure or change the device so that it reports
+       multi-buffer XDP. See :doc:`/upatches/write/attach-kinds`.
    * - ``xdp_driver_refused``
      - ``link_create``
-     - ``ENOPROTOOPT``. The driver of a selected device refused the program
-       in its current settings: ``EOPNOTSUPP`` while it reports native XDP,
-       from ``virtio_net`` while the host does GRO_HW or checksum offload
-       or from ``bnxt`` with header-data split or with rx and tx channels
-       not combined; ``EINVAL`` from ``mlx5`` with LRO or hardware GRO on;
-       ``ENOSPC`` from a veth with fewer rx queues than its peer has tx
-       queues; ``ERANGE`` for an MTU the driver cannot take. The journal
-       names the driver's errno. The load was undone.
+     - ``ENOPROTOOPT``. The driver of a device the plan names refused the
+       program in its current settings, and the link's ``on_refusal`` is
+       ``"fail"``: ``EOPNOTSUPP`` while it reports native XDP, from
+       ``virtio_net`` while the host does GRO_HW or checksum offload or
+       from ``bnxt`` with header-data split or with rx and tx channels
+       not combined; ``EINVAL`` from ``mlx5`` with LRO or hardware GRO
+       on; ``ENOSPC`` from a veth with fewer rx queues than its peer has
+       tx queues; ``ERANGE`` for an MTU the driver cannot take. The
+       journal names the driver's errno. The load was undone.
      - Change the setting that rules XDP out, which ``bnxt`` names in the
-       kernel log, or narrow the signed device-class mask. See
+       kernel log, or change what the script plans for the device. See
        :doc:`/upatches/write/attach-kinds`.
    * - ``xdp_device_occupied``
      - ``link_create``
-     - ``EBUSY``. A selected device already runs another XDP program, in
-       any mode: another upatch's, or one shirudo did not attach, generic
-       and offloaded programs included. The kernel holds one XDP program
-       per device. The load was undone.
+     - ``EBUSY``. A device the plan names already runs another XDP
+       program, in any mode, and the link's ``on_refusal`` is
+       ``"fail"``: another upatch's, or one shirudo did not attach,
+       generic and offloaded programs included. The kernel holds one XDP
+       program per device. The load was undone.
      - Unload the upatch that holds the device, detach the other
-       program, or narrow the signed device-class mask. See
+       program, or change what the script plans for the device. See
        :doc:`/upatches/write/attach-kinds`.
    * - ``binary_mismatch``
      - ``target_verify``, ``link_create``
@@ -224,14 +251,15 @@ Categories
      - Read ``verifier_log`` and rebuild against the target kernel. See
        :doc:`/upatches/test/debugging`.
    * - ``attach_scope_mismatch``
-     - ``link_create``
+     - ``attach_plan``, ``link_create``
      - - The link the kernel reports is not at the site the attach
          metadata names: a cgroup link not at the root cgroup, a
          netfilter link outside the initial network namespace or at
          another hook or priority, a kprobe at another function or
          offset: ``EXDEV``.
-       - For XDP, a load outside the initial network namespace, where a
-         device's name no longer gives its index: ``EXDEV``.
+       - A load of a upatch with an attach script outside the initial
+         network namespace, whose devices the script would read in place
+         of the node's, in the ``attach_plan`` phase: ``EXDEV``.
        - For XDP, a link the kernel made for another device:
          ``EREMOTE``.
 
@@ -380,7 +408,7 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        usage error.
    * - ``upatch reconcile``
      - 0 when the pass finishes, whatever each device's outcome; 1 when it
-       stops; 2 for a usage error.
+       stops or an attach script failed; 2 for a usage error.
    * - ``upatch list``, ``upatch info``
      - 0; 1 on failure; 2 for a usage error.
    * - ``upatch get``

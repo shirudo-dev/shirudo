@@ -221,7 +221,7 @@ the condition that is not ``OK`` with it.
        is not written
      - ``ChainIntact`` and ``TpmMeasured`` ``WARN``
    * -
-     - ``a device an XDP upatch selects does not run it``
+     - ``device links differ from what an attach script plans``
      - ``XdpCovered`` ``WARN``
    * - ``ok``
      - ``null``: none of the above
@@ -361,8 +361,8 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``every device an XDP upatch selects runs it``
    * -
      - ``WARN``
-     - ``<n> selected devices run without their XDP upatch: <upatch>
-       on <device> (<why>), ...``
+     - ``<n> differences between device links and attach plans:
+       <upatch> on <device> (<why>), ...``
    * -
      - ``WARN``
      - ``XDP coverage not checked: <error>``

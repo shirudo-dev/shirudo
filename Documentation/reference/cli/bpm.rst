@@ -340,40 +340,12 @@ take, one with a control character in its id or in a selector value,
 fails with ``bpm tree append: the tree entry of <id> makes an operation
 no target takes``.
 
-An ``add`` is refused when an XDP program of the upatch selects a device
-class that an XDP program of another upatch in the tree selects, and the
-selectors of the two operations do not exclude each other. A device runs
-one native XDP program, so the second upatch would fail its load on every
-node with such a device and ``tree sync`` would stop there. The message
-names both upatches, the sequence number of the earlier operation and the
-shared classes, and nothing is published. A Java upatch selects no class.
-
-- Only an ``add`` that no later ``delete`` withdrew counts. A ``delete``
-  withdraws it when its selector reaches every node the ``add`` reaches:
-  it is empty, or it constrains nothing the ``add`` leaves open and
-  allows every value the ``add`` allows.
-- Two selectors exclude each other when both name architectures, kernel
-  build IDs or kernel release prefixes and have none in common, or when
-  both name the same label or kernel option and share no value for it.
-  Selectors that name different labels do not: one node can carry both.
-- The classes of the earlier upatches are read from their artifacts in
-  the registry, so the append fails when one of them cannot be fetched.
-  Two upatches of the package being appended are compared as well.
-- The earlier upatches are those of every segment back to ``seq`` 1. For
-  an ``add`` whose XDP programs select a class, the append fetches each
-  sealed segment by its digest, as a target that joins the tree does, and
-  checks that it verifies against ``--previous-cert``, that it is the
-  segment its successor names, ends where the successor starts and has a
-  lower generation, and it passes the checks of the current publication
-  above. A segment that fails is refused with ``bpm tree append: the
-  sealed segment <digest>, which ends at seq <n>, does not verify``.
-  A ``delete`` in any later segment withdraws an ``add`` as one in its
-  own segment does. The walk covers at most 1,048,576 operations, the
-  limit of a joining target; past it the append is refused with ``bpm
-  tree append: a joining node walks back <n> operations, past the limit
-  of 1048576, so the XDP device classes of the sealed segments cannot be
-  checked``. An ``add`` without XDP classes and a ``delete`` fetch no
-  sealed segment.
+``tree append`` does not compare the devices of XDP upatches. The
+attach script of each decides on the target which devices its programs
+go on, and a device that already runs an XDP program refuses the second
+one there (``xdp_device_occupied``,
+:doc:`/upatches/write/attach-kinds`). An append fetches no sealed
+segment.
 
 An ``add`` carries the entry's ``fixes``, a ``delete`` none, and every
 earlier operation keeps its own. The append is refused, and nothing is

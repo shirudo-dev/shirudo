@@ -17,7 +17,6 @@
 static void entry_kept(const struct prog_spec *s, const struct prog_spec *e)
 {
 	__CPROVER_assert(s->role == e->role && s->kind == e->kind &&
-			 s->device_classes == e->device_classes &&
 			 s->offset == e->offset && s->target_fd == e->target_fd &&
 			 !memcmp(s->target, e->target, sizeof(s->target)) &&
 			 !memcmp(s->map, e->map, sizeof(s->map)),

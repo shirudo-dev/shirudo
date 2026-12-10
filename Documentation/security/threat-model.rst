@@ -164,7 +164,7 @@ without the protection.
        target kernel build.
      - T1 needs the ABI, T5 the hook, T3 the label read, the sleepable
        hooks, the trusted parent and the read-only mm access hook, and
-       the XDP discovery of T2 the link dump's error.
+       the device reads of T2's attach scripts the link dump's error.
      - Partly. The pre-flight checks ``signed_loader_kernel_abi`` and
        ``kernel_lsm_hooks`` test the ABI and every LSM hook the
        programs attach to, ``tpm_command`` and ``mm_read_access``
@@ -173,8 +173,9 @@ without the protection.
        ``init`` fails either way. Without the
        label read, the seal falls back to its marks where a read fails
        for the caller (T3). Nothing tests the link dump's error:
-       without it root can hide devices from one pass of XDP discovery
-       by adding alternative names to a device while the dump runs.
+       without it root can hide devices from one run of an attach
+       script by adding alternative names to a device while the dump
+       runs.
    * - A4
      - The kernel checks module signatures (``CONFIG_MODULE_SIG``), or
        loads no modules (``CONFIG_MODULES=n``).
@@ -443,7 +444,8 @@ objects, ``bpf2`` and ``seal``, the libraries it links (OpenSSL,
 libcurl, tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library),
 every other executable on the image (A14), the certificates
 and the bootstrap settings. The memory of every task with runtime
-authority is in the TCB too, the Lua decoders it runs included.
+authority is in the TCB too, the Lua decoders and attach scripts it
+runs included.
 
 Every other process on the target, root with every capability among
 them, is outside the TCB and constrained by it. Root is not trusted
@@ -742,10 +744,13 @@ caller's network namespace, and a kprobe through the PMU that sysfs
 names. The load compares the link the kernel reports with the signed
 attach metadata before it pins the link, and refuses
 ``attach_scope_mismatch``.
-XDP discovery requires the initial network namespace, classifies devices
-from kernel interfaces and expands the signed device-class mask there.
-It selects one endpoint per veth pair and checks device class, peer scope
-and the returned link's ifindex around attachment.
+An XDP program goes on the devices that the signed attach script of its
+upatch names. The script runs in the initial network namespace alone,
+which the load checks before the script reads the devices over netlink,
+and names each device by its ifindex. The load compares the ifindex of
+the link the kernel reports with the one the plan names before it pins
+the link. The devices themselves are root's to shape, which R21
+covers.
 
 .. rst-class:: facts
 
@@ -765,7 +770,7 @@ and the returned link's ifindex around attachment.
 :Tests: ``t6105``, ``t6106``, ``t6107``, ``t6108``, ``t6109``,
    ``t6116``, ``t6119``, ``t6120``, ``t6121``, ``t6138``, ``t6155``,
    ``t6158``, ``t3111``
-:Residual: R1, R2, R3, U17
+:Residual: R1, R2, R3, R21, U17
 
 .. _tm-t3:
 
@@ -1087,6 +1092,17 @@ when its bytes hash to the payload digest on the pin directory, so a
 decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
+The attach script that says which devices an XDP program goes on rides
+in a signed section as well, and runs with runtime authority. A load
+runs it only once the kernel has verified the signature over the data
+that holds it, so an edited script is refused before it runs
+(``t6117``). ``upatch reconcile`` and ``status`` read it from the
+archived artifact under the same payload comparison as a decoder. The
+state it runs in has no file, process or library access and no
+compiler, takes source text only, and reads the node through netlink
+dumps alone, which change nothing. What it reads is root's to shape,
+unlike the map bytes a decoder reads: R21 says what that leaves open.
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key
@@ -1101,8 +1117,8 @@ test makes the two differ, which takes runtime authority.
    ``upatch-signed-name``, ``upatch-name``, ``upatch-prog-specs``,
    ``upatch-prog-uprobes``, ``upatch-uprobe-targets``,
    ``upatch-prog-kprobes``, ``upatch-decoders``,
-   ``upatch-policy-labels``
-:Residual: R1, R16
+   ``upatch-attach-script``, ``upatch-policy-labels``
+:Residual: R1, R16, R21
 
 .. _tm-t5:
 
@@ -2008,28 +2024,60 @@ R21 upatches can be neutralized by changing their targets
    device under ``XdpCovered`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
-   At boot restore a device whose driver refuses, or that a upatch
-   restored before holds, fails ``init``: the register stays unbound, so
-   attestation fails, and that upatch and every archive after it in name
-   order stay unloaded that boot. Neither a setting that survives a
-   reboot, in the NIC's firmware or the hypervisor, nor a second upatch
-   that selects the device can therefore take it out of a upatch
-   unseen, at the price of a host that boots without those upatches. A
-   device whose driver name or devlink port cannot be read is the
-   exception: no class can be given to it, and any device's failing
-   lookup would otherwise stop ``init``, so it sits out with a warning
-   and ``status`` lists it as ``not classified`` under every XDP
-   upatch. A veth end moved to another namespace
-   keeps its link, so a pair can hold two attachments, one of them running
-   in that namespace. Reconcile adds no register event: TPM evidence covers
-   the signed class mask and loaded artifact, not the device inventory or
-   which devices are covered. ``t3111`` and ``t3112`` exercise selection,
-   reconcile and unload; driver behavior across a namespace move is
-   tested only for veth.
+   At boot restore a device that refuses a link whose ``on_refusal`` is
+   ``"fail"``, by its driver or because a upatch restored before holds
+   it, fails ``init``: the register stays unbound, so attestation fails,
+   and that upatch and every archive after it in name order stay
+   unloaded that boot. A link that says ``"skip"`` is left out and the
+   boot goes on, with the device listed by ``status``. Neither a setting
+   that survives a reboot, in the NIC's firmware or the hypervisor, nor
+   a second upatch that names the device can therefore take it out of a
+   upatch unseen, at the price, for ``"fail"``, of a host that boots
+   without those upatches.
 
-   Every XDP program is loaded with multi-buffer support and a selected
-   device must report it. At boot restore one that does not fails
-   ``init``. After boot it stays uncovered, with a warning, and ``status``
+   The signed script decides which devices a program goes on from what
+   netlink reports, and root with ``CAP_NET_ADMIN`` sets much of that:
+   a device's name, alternative names, alias, flags and master, and
+   which devices exist. A device the plan stops naming loses the
+   program at the next reconcile pass, and ``status`` then reports
+   ``ok``, since the links are those of the plan. A script that selects
+   by a name is therefore only as strong as the name: root renames the
+   device and the filter goes. A script holds against that by selecting
+   on what root cannot change on a device that exists, its bus and
+   parent device or its kind. A device root moves to another network
+   namespace is in no plan either, as the script reads the initial
+   namespace alone: the next pass removes its pin, which detaches the
+   program, and the device runs unfiltered where it is. Until that pass
+   the program runs there. Removing a device, or unbinding its driver,
+   detaches the program as it always did.
+
+   Root also decides whether a script gets through. Enough devices
+   make it pass its budget of instructions, memory or answers, and a
+   busy node gets there without an attacker. A script that fails gives
+   no plan, and no operation reads that as a plan without links:
+   nothing is detached, a load is refused, ``status`` reports the
+   upatch as ``the attach script failed`` and no newer device gets the
+   program while the count stays up. The script runs in shirudo's own
+   process with runtime authority, so a memory error in LuaJIT or in
+   the attribute walk that crafted netlink answers reach would run with
+   that authority; the state takes source text only and its compiler is
+   off, so root supplies data and no code.
+
+   Nothing compares the devices two XDP upatches name before both are
+   published. A device runs one native XDP program, so the second gets
+   ``xdp_device_occupied`` on each node where both name one device, and
+   the operator learns it from the nodes.
+
+   Reconcile adds no register event: TPM evidence covers the signed
+   attach script and loaded artifact, not the device inventory, the
+   plan or which devices are covered. ``t3111`` and ``t3112`` exercise
+   plans, reconcile and unload; driver behavior across a namespace move
+   is tested only for veth.
+
+   Every XDP program is loaded with multi-buffer support and a device
+   the plan names must report it. At boot restore one that does not
+   fails ``init`` for a link that says ``"fail"``. After boot it stays
+   uncovered, with a warning, and ``status``
    lists it. The check is made at attach only: a device that later
    stops reporting it keeps its link, as a bond that later enslaves such a
    device does, and what happens to a frame too large for one buffer is
@@ -2037,9 +2085,10 @@ R21 upatches can be neutralized by changing their targets
    program on it.
 
    No record says which per-device XDP link pins should exist, because
-   they come and go with devices. A pin that disappears while its device
-   remains looks like a device not yet attached: ``init`` and ``status``
-   do not report it, and the next reconcile attaches again. This assumes
+   they come and go with devices: the plan of the script says which
+   should exist now. A pin that disappears while the plan names its
+   device looks like a device not yet attached: ``status`` lists it as
+   ``not attached`` and the next reconcile attaches again. This assumes
    the private bpffs guards hold: removing or renaming a pin needs runtime
    authority, and an attempt without it is refused and counted as
    ``PinUnlink`` or ``PinRename``. A task that has that authority, or gets

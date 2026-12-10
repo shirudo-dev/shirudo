@@ -3,8 +3,18 @@
 
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
+#include "attach.h"
 
-SEC("xdp/8")
+const struct attach_manifest xdp_vm_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "netdev.lua", "xdp-vm.lua" },
+	.entrypoint = "attach",
+};
+
+SEC("xdp.frags")
 int xdp_vm(struct xdp_md *ctx)
 {
 	return XDP_PASS;

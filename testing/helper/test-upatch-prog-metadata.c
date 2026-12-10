@@ -343,23 +343,8 @@ int main(int argc, char **argv)
 		ret = expect_attach(&u,
 				    UPATCH_ATTACH_NETFILTER_IPV6_PRE_ROUTING,
 				    NULL, 0);
-	} else if (strcmp(mode, "xdp") == 0 && argc == 4) {
-		struct prog_spec *specs = NULL;
-		const void *attach;
-		__u32 len;
-		__u64 mask;
-
-		attach = upatch_signed_attach(&u, &len);
-		ret = parse_u64(argv[3], strlen(argv[3]), UPATCH_XDP_ALL, &mask);
-		if (!ret)
-			ret = prog_specs_parse(attach, len, u.hdr.nr_maps,
-					       u.hdr.nr_progs, &specs);
-		if (!ret) {
-			if (u.hdr.nr_progs != 1 || specs[0].kind != UPATCH_ATTACH_XDP ||
-			    specs[0].device_classes != mask)
-				ret = fail("XDP metadata mismatch");
-			prog_specs_free(specs, u.hdr.nr_progs);
-		}
+	} else if (strcmp(mode, "xdp") == 0) {
+		ret = expect_attach(&u, UPATCH_ATTACH_XDP, NULL, 0);
 	} else if ((strcmp(mode, "uprobe-multi") == 0 ||
 		    strcmp(mode, "uretprobe-multi") == 0) && argc == 6) {
 		__u32 kind = strcmp(mode, "uretprobe-multi") == 0 ?

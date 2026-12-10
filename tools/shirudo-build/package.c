@@ -732,6 +732,22 @@ static bool default_attach_section(const char *sec)
 	return false;
 }
 
+static bool is_xdp_section(const char *sec)
+{
+	if (sec[0] == '?')
+		sec++;
+	return !strcmp(sec, "xdp.frags");
+}
+
+/* Every XDP program is loaded with multi-buffer support, and no section names a device. */
+static bool unsupported_xdp_section(const char *sec)
+{
+	if (sec[0] == '?')
+		sec++;
+	return !strcmp(sec, "xdp") || str_has_prefix(sec, "xdp/") ||
+	       str_has_prefix(sec, "xdp.frags/");
+}
+
 static __u32 attach_kind_from_section(const char *sec,
 				      const char **target)
 {
@@ -771,11 +787,6 @@ static __u32 attach_kind_from_section(const char *sec,
 		return UPATCH_ATTACH_FMOD_RET;
 	if (strcmp(sec, "netfilter") == 0)
 		return UPATCH_ATTACH_NETFILTER_IPV6_PRE_ROUTING;
-	n = str_has_prefix(sec, "xdp/");
-	if (n && sec[n]) {
-		*target = sec + n;
-		return UPATCH_ATTACH_XDP;
-	}
 	return UPATCH_ATTACH_RAW_TRACEPOINT;
 }
 
@@ -1699,6 +1710,24 @@ static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
 	return err;
 }
 
+/* The plan of the script is all that puts a device program on a device. */
+static int device_programs_have_script(struct bpf_object *obj,
+				       const struct attach_script *script)
+{
+	struct bpf_program *p;
+
+	if (script->nr_sources)
+		return 0;
+	bpf_object__for_each_program(p, obj) {
+		if (!is_xdp_section(bpf_program__section_name(p)))
+			continue;
+		pr_err("XDP program %s has no attach script to say which devices it goes on; declare a struct attach_manifest (attach.h) in the source",
+		       bpf_program__name(p));
+		return -EINVAL;
+	}
+	return 0;
+}
+
 static int build_attach_script_blob(const struct attach_script *script,
 				    void **out, __u32 *out_len)
 {
@@ -1872,7 +1901,6 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 	struct uprobe_read rd;
 	struct bpf_program *p;
 	__u32 i = 0, n_seen = 0, nr_uprobe_targets = 0, nr_kprobe_targets = 0;
-	__u32 xdp_classes = 0;
 	size_t len, base_len;
 	bool has_serializer = false, has_test_run = false;
 	int err;
@@ -2032,10 +2060,23 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
+		if (is_xdp_section(sec)) {
+			md->progs[i].role =
+				cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
+			md->progs[i].kind = cpu_to_le32(UPATCH_ATTACH_XDP);
+			i++;
+			continue;
+		}
+		if (unsupported_xdp_section(sec)) {
+			pr_err("unsupported section '%s'; an XDP program takes the section xdp.frags, and the attach script of its upatch says which devices it goes on",
+			       sec);
+			err = -EOPNOTSUPP;
+			goto err_free;
+		}
 		kind = attach_kind_from_section(sec, &target);
 		if (kind == UPATCH_ATTACH_RAW_TRACEPOINT &&
 		    !default_attach_section(sec)) {
-			pr_err("unsupported section '%s'; supported are fentry, fexit, fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi, kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s], uretprobe.multi[.s], cgroup_skb, netfilter and xdp/<mask>",
+			pr_err("unsupported section '%s'; supported are fentry, fexit, fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi, kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s], uretprobe.multi[.s], cgroup_skb, netfilter and xdp.frags",
 			       sec);
 			err = -EOPNOTSUPP;
 			goto err_free;
@@ -2043,29 +2084,7 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 		md->progs[i].role =
 			cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
 		md->progs[i].kind = cpu_to_le32(kind);
-		if (kind == UPATCH_ATTACH_XDP) {
-			__u64 mask;
-
-			err = parse_u64(target, strlen(target), UPATCH_XDP_ALL,
-					&mask);
-			if (err || !mask || (mask & ~(__u64)UPATCH_XDP_ALL)) {
-				pr_err("invalid XDP device class mask in section '%s'; use xdp/<decimal-mask>, a sum of 1, 2, 8 and 16",
-				       sec);
-				err = -EINVAL;
-				goto err_free;
-			}
-			/* A device takes one native XDP program at a time. */
-			if (mask & xdp_classes) {
-				pr_err("XDP section '%s' selects a device class another XDP program of this upatch selects; give each class to one program",
-				       sec);
-				err = -EINVAL;
-				goto err_free;
-			}
-			xdp_classes |= (__u32)mask;
-			md->progs[i].xdp.device_classes = cpu_to_le32((__u32)mask);
-			i++;
-			continue;
-		} else if (kind_is_uprobe_single(kind)) {
+		if (kind_is_uprobe_single(kind)) {
 			struct build_uprobe_target *ut = &uprobe_targets[nr_uprobe_targets++];
 
 			ut->prog_idx = i;
@@ -2225,7 +2244,7 @@ static int set_target_attach_types(struct bpf_object *obj)
 			type = BPF_CGROUP_INET_INGRESS;
 		else if (strcmp(sec, "cgroup_skb/egress") == 0)
 			type = BPF_CGROUP_INET_EGRESS;
-		else if (str_has_prefix(sec, "xdp/")) {
+		else if (strcmp(sec, "xdp.frags") == 0) {
 			type = BPF_XDP;
 			if (bpf_program__set_flags(p, bpf_program__flags(p) |
 						   BPF_F_XDP_HAS_FRAGS) != 0) {
@@ -2246,7 +2265,7 @@ static int set_target_attach_types(struct bpf_object *obj)
 	return 0;
 }
 
-static int register_target_attach_types(int handler_ids[3])
+static int register_target_attach_types(int handler_ids[2])
 {
 	handler_ids[0] = libbpf_register_prog_handler("cgroup_skb/ingress",
 						      BPF_PROG_TYPE_CGROUP_SKB,
@@ -2264,29 +2283,17 @@ static int register_target_attach_types(int handler_ids[3])
 		handler_ids[0] = -1;
 		return handler_ids[1];
 	}
-	handler_ids[2] = libbpf_register_prog_handler("xdp/", BPF_PROG_TYPE_XDP,
-						      BPF_XDP, NULL);
-	if (handler_ids[2] < 0) {
-		libbpf_unregister_prog_handler(handler_ids[1]);
-		libbpf_unregister_prog_handler(handler_ids[0]);
-		handler_ids[1] = -1;
-		handler_ids[0] = -1;
-		return handler_ids[2];
-	}
 	return 0;
 }
 
-static void unregister_target_attach_types(int handler_ids[3])
+static void unregister_target_attach_types(int handler_ids[2])
 {
-	if (handler_ids[2] >= 0)
-		libbpf_unregister_prog_handler(handler_ids[2]);
 	if (handler_ids[1] >= 0)
 		libbpf_unregister_prog_handler(handler_ids[1]);
 	if (handler_ids[0] >= 0)
 		libbpf_unregister_prog_handler(handler_ids[0]);
 	handler_ids[0] = -1;
 	handler_ids[1] = -1;
-	handler_ids[2] = -1;
 }
 
 /* Header, loader, signature and data, in the order the header names them. */
@@ -2398,6 +2405,11 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 		err = collect_attach_manifest(obj, src_path, lib_dir, &script);
 		if (err)
 			goto out;
+		err = device_programs_have_script(obj, &script);
+		if (err) {
+			free_attach_script(&script);
+			goto out;
+		}
 		err = build_attach_script_blob(&script, &script_blob,
 					       &script_blob_len);
 		free_attach_script(&script);
@@ -2578,7 +2590,7 @@ int build_package_load(const char *bpf_o, const char *src_path,
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
 	struct upatch_policy_label_header *label_blob = NULL;
 	struct bpf_map *map, *task_map, *sock_map;
-	int handler_ids[3] = { -1, -1, -1 };
+	int handler_ids[2] = { -1, -1 };
 	struct bpf_object *obj;
 	__u32 map_idx = 0;
 	int err;

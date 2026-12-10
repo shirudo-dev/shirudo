@@ -1,6 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
+#
+# t3112 -- `upatch reconcile` runs the attach script of each loaded upatch
+# with an XDP program again and makes the device links those of its plan:
+# it attaches what is missing and removes the links of devices that are
+# gone, that left the namespace or that the plan no longer names.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -38,7 +43,7 @@ cleanup() {
 	for name in "$NAME" "$CONFLICT"; do
 		unload "$name" >/dev/null 2>&1 || true
 	done
-	for dev in xdpa xdpb xdpc xdpd xdpe xdpf; do
+	for dev in xdpa xdpb xdpc xdpd xdpe xdpf xdpfail; do
 		ip link del "$dev" >/dev/null 2>&1 || true
 	done
 	ip netns del xdp-test-a >/dev/null 2>&1 || true
@@ -128,15 +133,65 @@ test_xdp_success 'a pass after unload leaves nothing behind' '
 	[ "$("$H" query xdpa)" = 0 ]
 '
 
-test_xdp_success 'a veth end moved away keeps its link and the host end attaches' '
+# The link of xdpa still names index 30000 after the move. The plan then
+# names xdpb alone, and no device here has that index.
+test_xdp_success 'a veth end moved away loses its link and the host end attaches' '
 	add_pair xdpa 30000 xdpb 30001 &&
 	load "$NAME" &&
 	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpb)" = 0 ] &&
 	ip netns add xdp-test-a &&
 	ip link set xdpa netns xdp-test-a &&
 	reconcile &&
-	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" -gt 0 ] &&
-	[ "$("$H" query xdpb)" -gt 0 ]
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	[ "$("$H" query xdpb)" -gt 0 ] &&
+	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/link_1" ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# A device made with the index of one that left would pass for the device
+# the old link is on. Only xdpc itself says that it runs no program.
+test_xdp_success 'a device with the index of one that moved away is attached' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	ip netns add xdp-test-a &&
+	ip link set xdpa netns xdp-test-a &&
+	add_pair xdpc 30000 xdpd 30011 &&
+	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (not attached)" &&
+	reconcile &&
+	[ "$("$H" query xdpc)" -gt 0 ] && [ "$("$H" query xdpb)" -gt 0 ] &&
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# The fixture's script leaves a device with this alias out of its plan.
+test_xdp_success 'a device the plan stops naming loses the program' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	[ "$("$H" query xdpa)" -gt 0 ] &&
+	ip link set xdpa alias left-out &&
+	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpa (not in the plan)" &&
+	reconcile &&
+	[ "$("$H" query xdpa)" = 0 ] &&
+	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/xdp_prog_0" ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# The fixture's script fails while a device has this name.
+test_xdp_success 'a script that fails keeps the links, fails the pass and shows in status' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	ip link add xdpfail type bridge &&
+	add_pair xdpc 30010 xdpd 30011 &&
+	category=$("$SHIRUDO_BIN" upatch reconcile --report=- 2>/dev/null |
+		report_field category) &&
+	[ "$category" = attach_script_failed ] &&
+	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpc)" = 0 ] &&
+	"$SHIRUDO_BIN" status |
+		grep -q "XdpCovered *WARN .*$NAME (the attach script failed)" &&
+	ip link del xdpfail &&
+	reconcile &&
+	[ "$("$H" query xdpc)" -gt 0 ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
 '
 
 test_xdp_success 'a driver refusing one device warns, spares the others and shows in status' '

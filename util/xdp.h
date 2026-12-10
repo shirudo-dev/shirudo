@@ -62,8 +62,20 @@ enum xdp_reconcile {
 enum xdp_reconcile xdp_reconcile_action(bool selected, __u32 attached,
 					__u32 prog_id);
 
-/* Whether a failed attach is left for a later pass rather than fatal. */
-bool xdp_attach_skippable(int err, const struct xdp_device *dev);
+/*
+ * Whether err is the kernel's answer about this device and program: no
+ * native XDP, no multi-buffer support, a driver setting, another program.
+ * A link whose on_refusal is "skip" is left out for these alone.
+ */
+bool xdp_attach_refused(int err);
+
+/*
+ * Whether a failed attach is the device having gone since a plan named
+ * it. The kernel reports a vanished ifindex as EINVAL, so ask, and take
+ * only the answer that no device has the index: a lookup that itself
+ * fails says nothing about the refusal.
+ */
+bool xdp_attach_device_gone(int err, __u32 ifindex);
 
 int xdp_device_parse(const void *data, size_t len, struct xdp_device *out);
 __u32 xdp_device_class(const struct xdp_device *dev);
@@ -85,12 +97,17 @@ bool xdp_device_selected(const struct xdp_device *devs, size_t count,
 int netns_initial(void);
 
 /*
+ * The device as one RTM_GETLINK answers for it, without the driver and
+ * devlink facts xdp_devices_read() adds. -ENODEV when no device has the
+ * index.
+ */
+int xdp_device_read(__u32 ifindex, struct xdp_device *out);
+
+/*
  * A device whose facts cannot be read sits out, unresolved, rather than
  * failing the read: it need not be one any upatch selects.
  */
 int xdp_devices_read(struct xdp_device **out, size_t *count);
-void xdp_devices_warn_unclassified(const struct xdp_device *devs,
-				   size_t count);
 int xdp_device_verify(const struct xdp_device *expected);
 int xdp_features_parse(const void *data, size_t len, __u64 *features);
 int xdp_device_features(__u32 ifindex, __u64 *features);

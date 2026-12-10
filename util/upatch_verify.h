@@ -16,7 +16,6 @@
 
 struct prog_spec;
 struct upatch;
-struct xdp_device;
 
 /*
  * SHA-256 of the loader's instructions, then the data: what a header's
@@ -63,30 +62,21 @@ int upatch_archive_specs(const char *name,
 			 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			 struct upatch *u, struct prog_spec **specs);
 
-struct attach_plan;
+struct attach_pins;
 
 /*
- * The links the signed classes want: one for each XDP program of specs and
- * device it selects, by program, the devices in the order they were read.
- * attach_plan_free() releases them.
+ * The device links pinned for name: of each the number of its pin, the
+ * program of specs it runs, by the id of that program's pin, and the
+ * device of this network namespace that runs the program through it, 0
+ * when none does: the device is gone or moved to another namespace.
+ * *next is the first number no link pin of name has, a device link or
+ * not. -ESTALE for a device link that runs no program of name,
+ * -EOVERFLOW when no number is left, or another negative errno when a
+ * pin or a device cannot be read. attach_pins_free() releases the links
+ * either way.
  */
-int upatch_xdp_wanted(const struct prog_spec *specs, __u32 nr_progs,
-		      const struct xdp_device *devices, size_t count,
-		      struct attach_plan *wanted);
-
-/*
- * Calls cb for each link of wanted whose device does not run the program
- * of name the link names, with what the device runs instead as devices were
- * read, 0 for nothing. A non-zero return of cb ends the walk with that
- * value, and a program pin that cannot be opened ends it with its -errno.
- */
-int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
-			      __u32 nr_progs, const struct attach_plan *wanted,
-			      const struct xdp_device *devices, size_t count,
-			      int (*cb)(int prog_fd, const struct prog_spec *spec,
-					const struct xdp_device *dev,
-					__u32 attached, void *ctx),
-			      void *ctx);
+int upatch_device_pins(const char *name, const struct prog_spec *specs,
+		       __u32 nr_progs, struct attach_pins *pins, __u32 *next);
 
 struct measured_set;
 
@@ -121,7 +111,11 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * runs for a hit, and a non-zero return ends the walk.
  * changed: an XDP upatch whose archive is not what was loaded.
  * lost: an upatch missing a link, or whose archive is gone or unusable.
- * uncovered: a device an XDP upatch selects that does not run it, and why.
+ * uncovered: a difference between the plan of a upatch's attach script,
+ * which the check runs, and its pinned device links: a device the plan
+ * names that does not run the program, and why; a device that runs it
+ * and that the plan does not name; with dev NULL, a script that failed,
+ * so that there is no plan to compare.
  */
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);

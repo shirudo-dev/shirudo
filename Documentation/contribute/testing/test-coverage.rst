@@ -262,9 +262,10 @@ signed config image.
    * - ``t3011-string-bounds``
      - Names and the tree repository are refused rather than cut
    * - ``t3012-xdp-metadata``
-     - Signed XDP device-class masks, object inputs and invalid sections;
-       two XDP programs of one upatch build with disjoint classes and are
-       refused when they share one
+     - An ``xdp.frags`` program builds with its attach script and signs
+       no device, from a source and from an object; one without a
+       script, single-buffer ``xdp`` and a section with anything behind
+       either name are refused; two XDP programs of one upatch build
    * - ``t3013-kprobe-multi-metadata``
      - ``kprobe.multi`` and ``kretprobe.multi`` sign their function list
        sorted, with the return kind, beside a uprobe target block; a
@@ -330,37 +331,45 @@ signed config image.
    * - ``t3110-double-load``
      - A second load of a loaded upatch is refused as ``already_loaded``
    * - ``t3111-xdp``
-     - Native XDP class selection, veth pair deduplication with both
-       endpoint index orderings, cross-namespace pairs, a bridge without
-       native XDP skipped and listed under ``XdpCovered``, rollback, signed unload and descriptor
+     - The plan of an attach script at load: the lower end of a veth
+       pair with either index ordering, cross-namespace pairs, a bridge
+       without native XDP that a ``"skip"`` link leaves out and
+       ``status`` lists under ``XdpCovered``, a script that names the
+       virtio bus, rollback, signed unload and descriptor
        and alternate-attachment lockdown; a repeated init adopts the
        archived XDP without another event. A veth with a peer MTU of 9000
        and the ``virtio_net`` guest adapter at MTU 9000 attach, which only a
        multi-buffer program can. A veth with too few rx queues, which its
-       driver refuses with ``ENOSPC``, fails the load as
-       ``xdp_driver_refused`` and leaves nothing, and an occupied device
-       fails it as ``xdp_device_occupied``. Each case cleans up its state
-       so a failed assertion does not contaminate later cases. That
-       discovery reads a device with 496 alternative names, whose answer
-       takes 66292 bytes, is covered by a case of the ``xdp`` unit suite that
-       runs as root in a network namespace of its own. Two more cases
-       hand it a dump that ends with ``EMSGSIZE``, in place of the
-       kernel's answer: discovery starts over, and fails after five
-       such dumps.
+       driver refuses with ``ENOSPC``, fails the load of a ``"fail"``
+       link as ``xdp_driver_refused`` and leaves nothing, an occupied
+       device fails it as ``xdp_device_occupied``, and a script that
+       fails refuses it as ``attach_script_failed`` before anything is
+       pinned. Each case cleans up its state
+       so a failed assertion does not contaminate later cases. That a
+       script reads a device with 240 alternative names and those after
+       it is covered by ``t3016``, and a dump that ends with
+       ``EMSGSIZE`` and starts over by the ``netlink`` and ``attach``
+       unit suites.
    * - ``t3112-xdp-reconcile``
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program
        occupies, without a warning, while ``status`` lists it under
        ``XdpCovered``, and attaches it once that program is unloaded, does not read a gone device as tampering, removes its
-       pin without reusing a live index, does nothing after unload, and leaves the link on a veth
-       end moved to another namespace. A changed archive is covered by
+       pin without reusing a live index, does nothing after unload,
+       removes the link of a veth end moved to another namespace, and
+       attaches a device made with the index of one that moved away. A
+       device the plan stops naming loses the program, and ``status``
+       lists it as ``not in the plan`` until the pass. A script that
+       fails keeps the links, fails the pass as
+       ``attach_script_failed`` and shows in ``status`` until it gives
+       a plan again. A changed archive is covered by
        the ``upatch_verify`` unit cases. An unload racing a pass is not
        reported as tampering, and a veth with too few rx queues, which
        its driver refuses, is warned about without stopping the pass.
-       ``status`` lists a selected device under ``XdpCovered`` until a
-       pass attaches it, and the refused veth for good. The reasons and
-       the verdict are covered by the ``xdp`` and ``conditions`` unit
-       cases.
+       ``status`` lists a device the plan names under ``XdpCovered``
+       until a pass attaches it, and the refused veth for good. The
+       reasons and the verdict are covered by the ``xdp`` and
+       ``conditions`` unit cases.
    * - ``t3113-kprobe-multi``
      - Live ``kprobe.multi`` and ``kretprobe.multi`` links attach to two
        functions, run on entry and return, report their kind and count,
@@ -648,7 +657,8 @@ signed config image.
      - ``attach_scope_mismatch`` in a foreign network or cgroup
        namespace, and through a substituted PMU
    * - ``t6117-signed-metadata``
-     - Edited attach metadata, name, map count and unload target
+     - Edited attach metadata, attach script, name, map count and unload
+       target
    * - ``t6118-foreign-entries``
      - Entries root brings into sealed directories
    * - ``t6119-perf-attach``
@@ -818,10 +828,10 @@ signed config image.
      - ``bpm build``, the ``fixes`` lists it takes and refuses, and its
        refusal of a target below another member and of members a target
        could not unpack together, ``bpm push`` with a signed index,
-       ``bpm tree append`` and its refusal of an XDP device class two
-       upatches of a tree select, which a Java upatch beside them does
-       not trip, and of an entry no target would take,
-       each before anything is uploaded, its refusal to extend a tree
+       ``bpm tree append``, which takes XDP upatches whose selectors
+       share nodes, two of one package and a Java upatch beside them,
+       and its refusal of an entry no target would take,
+       before anything is uploaded, its refusal to extend a tree
        without ``--tree-id`` or with another tree's id, A-to-B tree
        signing-key rotation with explicit predecessor verification, and
        an ``oci://`` package taken by its tag and ``--package-digest``,
@@ -856,10 +866,7 @@ signed config image.
        run left, starts the next segment with the sealed head, digest and
        a ``history_root`` recomputed independently, carries ``fixes`` and
        selectors across a seal, refuses a current segment that does not
-       verify, refuses an XDP ``add`` whose class a live ``add`` of a
-       sealed segment selects and takes it once a later segment deleted
-       that ``add``, and fetches no sealed segment for an ``add`` without
-       XDP classes
+       verify, and fetches no sealed segment
    * - ``t7010-bpm-slow-registry``
      - A registry that trickles a package fast enough for the low-speed
        limit is cut off at the transfer's total deadline
@@ -1580,8 +1587,10 @@ Most of these attacks are open threats in
 - ``bpm config update --base-package`` running commands from a package
   fetched from a registry.
 - A boot restore that fails part way, among them one that finds a
-  device another XDP program holds: only a reboot runs the restore.
-  ``t3111`` covers the load, which attaches through the same code.
+  device another XDP program holds, and one whose attach script fails,
+  which restores the upatch without device links: only a reboot runs
+  the restore. ``t3111`` covers the load, which attaches through the
+  same code.
 - Loading an older artifact signed by the same key, and an unload
   directive signed by another trusted key than the load.
 - Stopping a running shirudo with ``SIGSTOP``, ``mount_setattr(2)``,

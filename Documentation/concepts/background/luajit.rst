@@ -158,6 +158,33 @@ inside a process that holds it. ``--all`` decodes the maps one after the
 other in that one process. :doc:`opentelemetry` explains what happens to
 the records afterwards, and :doc:`/operate/run/telemetry` sets up the export.
 
+Attach scripts
+--------------
+
+A upatch with an XDP program ships a second kind of Lua program, the
+attach script, which says which devices the program goes on. The BPF
+source declares it with a ``struct attach_manifest`` from
+:src:`bpf/lib/attach.h`, the build embeds its sources in the ``ATSC``
+section of the signed data, and shirudo runs it in a state made the same
+way as a decoder's: the same globals removed, source text only, the
+compiler off and 32 MiB of memory, in a process with runtime authority.
+Three things differ.
+
+- Its input is the node. A host function, ``shirudo.nl_dump()``, sends
+  one netlink dump request and returns the kernel's answers, which root
+  with ``CAP_NET_ADMIN`` shapes. A decoder reads bytes that a signed
+  program wrote.
+- Its budget grows with that input, by 1000 instructions for each
+  answer on top of the million, so a rule that looks at every device
+  does not fail on a node for having many.
+- It has a deadline of 30 seconds, as the instruction budget does not
+  count the time a dump takes.
+
+shirudo runs it in ``upatch load``, at boot restore, in ``upatch
+reconcile`` and in ``status``, and checks the plan it returns before it
+acts on it. :doc:`/upatches/write/attach-scripts` describes the input,
+the device library and the plan.
+
 Limits
 ------
 
@@ -165,8 +192,8 @@ Limits
   of ``table.sort`` or one of the ``shirudo`` helpers, does not count
   against the budget. Each is bounded by the size of its arguments, which
   the memory limit bounds in turn.
-- There is no wall-clock deadline. The instruction budget and the memory
-  limit are what bound a decoder.
+- A decoder has no wall-clock deadline. The instruction budget and the
+  memory limit are what bound it.
 - The global list is a denylist. Every function of the standard library
   that the list does not name stays available.
 - A decoder runs inside a process with runtime authority, not in a
@@ -186,6 +213,7 @@ Related
 -------
 
 - :doc:`/upatches/write/decoders` for writing a decoder
+- :doc:`/upatches/write/attach-scripts` for writing an attach script
 - :doc:`/upatches/write/maps-arenas-serializers` for the records a decoder
   reads
 - :doc:`opentelemetry` for the records a decoder produces

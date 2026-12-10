@@ -1,0 +1,299 @@
+..
+   SPDX-License-Identifier: BSD-2-Clause
+   Copyright (c) 2026 Authors of shirudo
+
+:page-type: How-to
+:audience: upatch authors
+
+Write an attach script
+======================
+
+An attach script says which devices the XDP programs of a upatch go on.
+It is a Lua function that the BPF source declares and the build signs
+into the upatch, so the choice of devices has the same signer as the
+programs. The target runs it at load, at boot restore and at each
+``upatch reconcile`` pass, and attaches what its plan names. This page
+shows how to declare a script, write it, and what the target does with
+its plan.
+
+Before you begin
+----------------
+
+- A upatch source with a ``SEC("xdp.frags")`` program.
+  :doc:`/upatches/write/attach-kinds` covers the section and what a
+  device can refuse.
+- The rule the upatch selects devices by: a name, a driver's kind, a
+  bus, a master device.
+- Familiarity with Lua 5.1, the language LuaJIT runs.
+  :doc:`/concepts/background/luajit` covers what shirudo uses it for.
+
+Declare the script
+------------------
+
+#. Include ``attach.h`` and declare one ``struct attach_manifest`` in
+   ``.rodata``:
+
+   .. code-block:: c
+
+      #include "vmlinux.h"
+      #include <bpf/bpf_helpers.h>
+      #include "attach.h"
+
+      const struct attach_manifest uplink_attach SEC(".rodata") = {
+      	.magic = ATTACH_MANIFEST_MAGIC,
+      	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+      	.language = UPATCH_ATTACH_LANG_LUA,
+      	.api_version = 1,
+      	.sources = { "netdev.lua", "uplink.lua" },
+      	.entrypoint = "attach",
+      };
+
+      SEC("xdp.frags")
+      int uplink_filter(struct xdp_md *ctx)
+      {
+      	return XDP_PASS;
+      }
+
+      char _license[] SEC("license") = "Dual BSD/GPL";
+
+#. Name up to four Lua sources in ``sources``, each a relative path of
+   at most 63 bytes. The target loads them into one Lua state in that
+   order, so a library comes before the file that calls it.
+#. Name in ``entrypoint`` the global function that returns the plan.
+
+``shirudo build`` reads each source from the directory of the BPF source
+and, when it is not there, from the directory of shirudo's BPF headers,
+which holds the device library :src:`bpf/lib/netdev.lua`. A source
+starts with ``-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause``.
+
+Write the function
+------------------
+
+The function takes one table and returns the plan:
+
+.. code-block:: lua
+
+   -- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+   -- uplink_filter on the device named uplink0, by its name or an
+   -- alternative one.
+
+   function attach(input)
+   	local plan = { links = {} }
+
+   	for _, dev in ipairs(netdev.list()) do
+   		if netdev.known_as(dev, "uplink0") then
+   			plan.links[#plan.links + 1] = {
+   				program = "uplink_filter",
+   				ifindex = dev.ifindex,
+   			}
+   		end
+   	end
+   	return plan
+   end
+
+``input`` has these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Field
+     - Value
+   * - ``input.schema``
+     - ``1``
+   * - ``input.reason``
+     - ``"load"``, ``"boot"`` or ``"event"``: a ``upatch load``, a boot
+       restore, or a reconcile pass or ``status``.
+   * - ``input.programs``
+     - A list of the upatch's programs in the order of its program
+       table, each with ``name``, the function name, and ``section``.
+
+The plan is a table with one field, ``links``, a list. A plan without
+links is ``{ links = {} }``. Each link is a table of these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Field
+     - Value
+   * - ``program``
+     - The function name of an XDP program of the upatch.
+   * - ``ifindex``
+     - The device, in the initial network namespace, a whole number
+       from 1.
+   * - ``on_refusal``
+     - ``"fail"`` or ``"skip"``, ``"fail"`` when left out: what a device
+       that refuses the program means, see
+       :doc:`/upatches/write/attach-kinds`.
+
+shirudo refuses a plan with another field, a link with another field, a
+program that is not one XDP program of the upatch, the same program on
+one device twice, and more than 65536 links. A refused plan is a script
+that failed.
+
+Read the devices
+----------------
+
+``netdev.lua`` reads the devices over netlink:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Function
+     - Returns
+   * - ``netdev.list()``
+     - One record for each device of the initial network namespace.
+   * - ``netdev.known_as(dev, name)``
+     - Whether the device has the name or an alternative name
+       (``altname``) equal to it.
+   * - ``netdev.l2_len(dev)``
+     - The bytes before the network header of a packet on the device:
+       14 on Ethernet, else 0.
+   * - ``netdev.xdp_features()``
+     - A table by ifindex of the XDP features the device reports, the
+       bits of ``enum netdev_xdp_act`` as a decimal string, ``"0"`` for
+       a device that reports none.
+
+A device record has these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Field
+     - Value
+   * - ``ifindex``, ``name``
+     - The device's index and name.
+   * - ``altnames``
+     - A list of its alternative names.
+   * - ``alias``
+     - Its alias, ``""`` without one.
+   * - ``type``, ``flags``, ``mtu``
+     - The ``ARPHRD_`` type, the ``IFF_`` flags and the MTU.
+   * - ``up``, ``loopback``
+     - Whether ``IFF_UP`` and ``IFF_LOOPBACK`` are set.
+   * - ``kind``
+     - The link kind, such as ``"veth"``, ``"bridge"`` or ``"bond"``,
+       ``""`` for a device without one, as hardware has none.
+   * - ``slave_kind``
+     - The kind of the master the device is enslaved to, ``""`` without
+       one.
+   * - ``data``
+     - The attributes of the kind as a slot, or ``nil``.
+   * - ``bus``, ``parent``
+     - The bus and the name of the parent device, such as ``"pci"`` and
+       ``"0000:01:00.0"``, ``""`` for a device without one.
+   * - ``link``
+     - The ifindex of the device below, or of the other end of a pair,
+       0 without one.
+   * - ``master``
+     - The ifindex of the device above, 0 without one.
+   * - ``link_netns``
+     - The id this namespace has for the namespace that holds the device
+       ``link`` names, ``nil`` while that device is in this namespace.
+
+A script reads what the library leaves out with the host function
+``shirudo.nl_dump(protocol, type, request)``. It sends one netlink dump
+request and returns a list of slots, one for each answer, each over the
+bytes behind the answer's netlink header. ``slot:attr(type, off)``
+returns the first attribute of a type behind ``off`` bytes as a slot, or
+nothing, ``slot:len()`` the slot's length, and ``slot:u8(off)`` to
+``slot:u64(off)`` and ``slot:cstring(off, len)`` read as in a decoder
+(:doc:`/upatches/write/decoders`). ``shirudo.u16le(n)`` and
+``shirudo.u32le(n)`` give the bytes of a number for a request.
+
+A dump reads and never changes anything: shirudo sets the flags of a
+dump whatever the request holds, and offers ``NETLINK_ROUTE`` with
+``GET`` message types and ``NETLINK_GENERIC`` alone.
+
+Know the limits
+---------------
+
+A script runs with shirudo's authority in a Lua state without ``io``,
+``os``, ``package``, ``require``, ``module``, ``debug``, ``jit``,
+``ffi``, ``load``, ``loadstring``, ``dofile``, ``loadfile``,
+``collectgarbage``, ``newproxy``, ``xpcall``, ``print`` and the pattern
+functions of ``string``. It gets these budgets for one run:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Limit
+     - Value
+   * - Instructions
+     - 1000000, and 1000 more for each answer a dump returned
+   * - Memory
+     - 32 MiB
+   * - Time
+     - 30 seconds
+   * - Dumps
+     - 16, with 16 MiB of answers in all
+
+A script that runs out of instructions, memory or time fails, and a
+dump past the limit raises an error. A script that raises an error
+fails, with the error in the journal after ``attach script:``.
+
+Write the script so that every run on the same devices returns the same
+plan: ``status`` runs it too, and compares the plan with the links the
+upatch has. A plan that changes from run to run shows as a difference
+there, and makes each reconcile pass detach and attach.
+
+Build and check it
+------------------
+
+#. Build the upatch:
+
+   .. code-block:: console
+
+      operator$ shirudo build uplink.bpf.c --keys-dir keys -o uplink.upatch
+
+   The build fails when a source is missing, and when an XDP program
+   has no script.
+
+#. Read the script back from the artifact:
+
+   .. code-block:: console
+
+      operator$ shirudo upatch info uplink.upatch
+
+   The ``Attach script:`` section lists the language, the function, each
+   source with its size and each program with its section.
+
+What the target does with the plan
+----------------------------------
+
+The script runs once the kernel has verified the signature over the
+loader whose data holds it, so an edited script never runs.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Operation
+     - With the plan
+   * - ``upatch load``
+     - Attaches each link, in the order of the programs and then of the
+       ifindex, and pins it.
+   * - Boot restore
+     - The same.
+   * - ``upatch reconcile``
+     - Attaches the links the upatch lacks and removes the links the
+       plan no longer names.
+   * - ``status``
+     - Attaches nothing. It lists each difference between the plan and
+       the links under ``XdpCovered``.
+
+:doc:`/upatches/write/attach-kinds` gives what each refusal of a device
+does and what each operation does with a script that fails.
+
+Next steps
+----------
+
+- :doc:`/reference/cli/upatch-reconcile` for the pass that follows
+  device changes.
+- :doc:`/reference/formats/upatch-format` for the signed section that
+  holds the script.
+- :doc:`/operate/run/read-status` for the reasons ``XdpCovered`` gives.

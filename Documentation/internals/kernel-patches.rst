@@ -272,25 +272,26 @@ What it changes
     ``-EMSGSIZE`` for an empty buffer, and ``NLMSG_DONE`` carries it.
 
 Why shirudo needs it
-    XDP discovery reads the devices from a link dump whose request
-    carries ``IFLA_EXT_MASK``, so the kernel sizes the buffers for the
-    largest device when the dump starts. Root can add up to 496
-    alternative names of 127 bytes to a device after that, with
-    ``CAP_NET_ADMIN``. A device that outgrew the buffers ended the dump
-    early and unreported, so discovery missed it and every device with
-    a higher ifindex: in a test with 403 devices, 393 were dumped after
-    the device with ifindex 394 gained 300 names. With the patch that
-    dump ends with ``EMSGSIZE``, and discovery starts it over where it
-    returned a short list: the kernel sizes the next dump for that
-    device. After five dumps in a row that end this way, discovery
-    fails.
+    An attach script reads the devices from a link dump whose request
+    carries ``IFLA_EXT_MASK``, as ``netdev.lua`` sends it, so the kernel
+    sizes the buffers for the largest device when the dump starts. Root
+    can add up to 496 alternative names of 127 bytes to a device after
+    that, with ``CAP_NET_ADMIN``. A device that outgrew the buffers
+    ended the dump early and unreported, so the script missed it and
+    every device with a higher ifindex: in a test with 403 devices, 393
+    were dumped after the device with ifindex 394 gained 300 names. With
+    the patch that dump ends with ``EMSGSIZE``, and shirudo starts it
+    over where the script would have got a short list: the kernel sizes
+    the next dump for that device. After five dumps in a row that end
+    this way, the dump fails, and with it the script unless it catches
+    the error.
 
 Without it
     No pre-flight check finds the patch missing, as it changes no type
-    in the kernel's BTF. Discovery works, and root can hide devices
-    from one pass of it by adding names to a device while the dump
-    runs. A load, a reconcile pass or the coverage check of ``status``
-    then does not see them.
+    in the kernel's BTF. A script gets its devices, and root can hide
+    devices from one run of it by adding names to a device while the
+    dump runs. The plan of a load, a reconcile pass or the coverage
+    check of ``status`` then does not name them.
 
 Related
 -------

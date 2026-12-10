@@ -273,7 +273,7 @@ static bool xdp_row(const struct conditions_input *in,
 		    const struct condition *c)
 {
 	if (in->xdp_uncovered)
-		return WARN("# selected devices run without their XDP upatch: *",
+		return WARN("# differences between device links and attach plans: *",
 			    .number = { in->xdp_uncovered },
 			    .string = or_unknown(in->xdp_uncovered_detail));
 	if (in->xdp_coverage_rc == -EXDEV)

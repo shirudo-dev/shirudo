@@ -484,19 +484,33 @@ PY
 	grep -q "no \[upatches.tree\] entries" "$WORK/plain.err"
 '
 
-# A package of one XDP upatch named $1 for the device classes $2, with $3
-# as the rest of its tree entry. A second name $4 adds an upatch for the
-# same classes.
+# A package of one XDP upatch named $1, with $2 as the rest of its tree
+# entry. A second name $3 adds a upatch of the same source.
 xdp_package() {
 	mkdir -p "$WORK/$1" &&
 	ln -s "$REPO/vendor" "$WORK/$1/vendor" &&
 	ln -s "$REPO/bpf" "$WORK/$1/bpf" &&
+	printf '%s\n' '-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+		'function attach(input)' '	return { links = {} }' 'end' \
+		>"$WORK/$1/devices.lua" &&
 	printf '[package]\nname = "%s"\n' "$1" >"$WORK/$1/Beefile" &&
-	for name in $1 ${4:-}; do
-		printf '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n#include "vmlinux.h"\n#include <bpf/bpf_helpers.h>\n\nchar _license[] SEC("license") = "Dual BSD/GPL";\n\nSEC("xdp/%s")\nint xdp_pass(struct xdp_md *ctx)\n{\n\treturn XDP_PASS;\n}\n' \
-			"$2" >"$WORK/$1/$name.bpf.c" &&
+	for name in $1 ${3:-}; do
+		printf '%s\n' '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+			'#include "vmlinux.h"' '#include <bpf/bpf_helpers.h>' \
+			'#include "attach.h"' '' \
+			'char _license[] SEC("license") = "Dual BSD/GPL";' '' \
+			'const struct attach_manifest manifest SEC(".rodata") = {' \
+			'	.magic = ATTACH_MANIFEST_MAGIC,' \
+			'	.version = UPATCH_ATTACH_SCRIPT_VERSION,' \
+			'	.language = UPATCH_ATTACH_LANG_LUA,' \
+			'	.api_version = 1,' \
+			'	.sources = { "devices.lua" },' \
+			'	.entrypoint = "attach",' \
+			'};' '' \
+			'SEC("xdp.frags")' 'int xdp_pass(struct xdp_md *ctx)' '{' \
+			'	return XDP_PASS;' '}' >"$WORK/$1/$name.bpf.c" &&
 		printf '\n[[upatches]]\nsource = "%s.bpf.c"\n\n[upatches.tree]\nid = "%s"\n%b' \
-			"$name" "$name" "$3" >>"$WORK/$1/Beefile" || return 1
+			"$name" "$name" "$2" >>"$WORK/$1/Beefile" || return 1
 	done &&
 	( cd "$WORK" && "$S" bpm build "$1" --version 1.0.0 \
 		--keys-dir "$WORK/keys" ) >&2
@@ -509,44 +523,30 @@ xdp_append() {
 		--keys-dir "$WORK/keys" --tree-id xdp "${2:---op=add}" \
 		>/dev/null 2>"$WORK/$1.err"
 }
-xdp_refused() {
-	if xdp_append "$1"; then
-		return 1
-	fi
-	grep -q "$1 and $2 both select XDP device classes $3 " "$WORK/$1.err"
-}
 
-# A device runs one native XDP program, so the second of two upatches that
-# select a class fails its load wherever such a device is, and tree sync
-# stops there on every node the two reach.
-test_expect_success 'tree append refuses an XDP device class another upatch of the tree selects' '
-	xdp_package t7005xa 3 "$(site \"a\")" &&
-	xdp_package t7005xb 2 "$(site "\"a\", \"b\"")" &&
+# The attach script of an XDP upatch names its devices on the node, so
+# append has nothing to compare between two of them. A device two want is
+# refused there, to the one that attaches second.
+test_expect_success 'tree append takes XDP upatches whose selectors share nodes' '
+	xdp_package t7005xa "$(site \"a\")" &&
+	xdp_package t7005xb "$(site "\"a\", \"b\"")" &&
+	xdp_package t7005xc "" &&
 	xdp_append t7005xa &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/xdp1.manifest" &&
-	xdp_refused t7005xb "t7005xa (seq 1)" 2 &&
-	cmp -s "$WORK/xdp1.manifest" "$REG/ns/xdp/manifests/stable" &&
-	! ls "$REG/ns/xdp/manifests" | grep -q "upatch-t7005xb"
-'
-
-test_expect_success 'tree append takes the class once the upatch that held it is deleted' '
-	xdp_append t7005xa --op=delete &&
 	xdp_append t7005xb &&
-	xdp_package t7005xc 1 "$(site \"a\")" &&
-	xdp_append t7005xc
+	xdp_append t7005xc &&
+	for name in t7005xa t7005xb t7005xc; do
+		ls "$REG/ns/xdp/manifests" | grep -q "^upatch-$name-" || exit 1
+	done
 '
 
-test_expect_success 'tree append takes a shared class on selectors that exclude each other, and another class' '
-	xdp_package t7005xd 2 "$(site \"c\")" &&
-	xdp_append t7005xd &&
-	xdp_package t7005xe 8 "" &&
-	xdp_append t7005xe &&
-	xdp_package t7005xf 2 "" &&
-	xdp_refused t7005xf "t7005xb (seq 3)" 2
+test_expect_success 'tree append takes two XDP upatches of one package' '
+	xdp_package t7005xg "" t7005xh &&
+	"$S" bpm tree append "$WORK/t7005xg-1.0.0.bee" "oci://$REGISTRY/ns/xdp2" \
+		--keys-dir "$WORK/keys" >/dev/null 2>"$WORK/t7005xg.err" &&
+	ls "$REG/ns/xdp2/manifests" | grep -q "^upatch-t7005xg-" &&
+	ls "$REG/ns/xdp2/manifests" | grep -q "^upatch-t7005xh-"
 '
 
-# A Java upatch has no XDP program: its add selects no class, and an XDP
-# add whose selector meets it reads it without refusing either.
 test_expect_success 'tree append takes a Java upatch beside the XDP upatches' '
 	mkdir -p "$WORK/t7005ja" &&
 	python3 -I -c "
@@ -560,24 +560,13 @@ with zipfile.ZipFile(sys.argv[1], \"w\") as z:
 		--keys-dir "$WORK/keys" ) >&2 &&
 	xdp_append t7005ja &&
 	ls "$REG/ns/xdp/manifests" | grep -q "^upatch-t7005ja-" &&
-	xdp_package t7005xj 1 "$(site \"z\")" &&
-	xdp_append t7005xj &&
 	xdp_append t7005ja --op=delete
-'
-
-test_expect_success 'tree append refuses two upatches of one package that select a class' '
-	xdp_package t7005xg 16 "" t7005xh &&
-	! "$S" bpm tree append "$WORK/t7005xg-1.0.0.bee" "oci://$REGISTRY/ns/xdp2" \
-		--keys-dir "$WORK/keys" >/dev/null 2>"$WORK/t7005xg.err" &&
-	grep -q "t7005xh and t7005xg (seq 1) both select XDP device classes 16 " \
-		"$WORK/t7005xg.err" &&
-	! test -e "$REG/ns/xdp2"
 '
 
 # No node can digest an operation with a control character in it, so the
 # entry is refused, and before its artifact reaches the registry.
 test_expect_success 'tree append uploads nothing for an entry no target would take' '
-	xdp_package t7005ct 16 "$(site "\"a\\\\tb\"")" &&
+	xdp_package t7005ct "$(site "\"a\\\\tb\"")" &&
 	grep -q "^site = \[\"a.tb\"\]\$" "$WORK/t7005ct/Beefile" &&
 	! "$S" bpm tree append "$WORK/t7005ct-1.0.0.bee" "oci://$REGISTRY/ns/ctl" \
 		--keys-dir "$WORK/keys" >/dev/null 2>"$WORK/t7005ct.err" &&

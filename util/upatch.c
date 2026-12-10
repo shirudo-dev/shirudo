@@ -802,16 +802,6 @@ void prog_specs_free(struct prog_spec *specs, __u32 nr_progs)
 	xfree(specs, (size_t)nr_progs * sizeof(*specs));
 }
 
-__u32 prog_specs_xdp_classes(const struct prog_spec *specs, __u32 nr_progs)
-{
-	__u32 i, classes = 0;
-
-	for (i = 0; i < nr_progs; i++)
-		if (specs[i].kind == UPATCH_ATTACH_XDP)
-			classes |= specs[i].device_classes;
-	return classes;
-}
-
 bool kprobe_sym_valid(const char *sym, size_t len)
 {
 	size_t i;
@@ -977,7 +967,6 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		     __u32 nr_maps, __u32 nr_progs, struct prog_spec **out)
 {
 	__u32 magic, version, count, i, nr_uprobes = 0, nr_kprobe_multis = 0;
-	__u32 xdp_classes = 0;
 	const struct upatch_prog_entry empty = {};
 	struct upatch_prog_metadata md;
 	struct prog_spec *specs = NULL;
@@ -1077,16 +1066,10 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 			nr_uprobes++;
 			break;
 		case UPATCH_ATTACH_XDP:
-			spec->device_classes = le32_to_cpu(prog.xdp.device_classes);
-			/* A device runs one native XDP program at a time. */
-			if (!spec->device_classes ||
-			    (spec->device_classes & ~(__u32)UPATCH_XDP_ALL) ||
-			    (spec->device_classes & xdp_classes) ||
-			    prog.xdp.reserved ||
+			if (prog.offset ||
 			    memcmp(prog.target, empty.target, sizeof(prog.target)) ||
 			    memcmp(prog.map, empty.map, sizeof(prog.map)))
 				goto out;
-			xdp_classes |= spec->device_classes;
 			spec->kind = kind;
 			continue;
 		case UPATCH_ATTACH_KPROBE_MULTI:

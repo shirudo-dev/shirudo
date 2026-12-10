@@ -236,7 +236,7 @@ size_t conditions(const struct conditions_input *in,
 		c[n].type = "XdpCovered";
 		if (in->xdp_uncovered)
 			set_detail(&c[n], "WARN",
-				   "%d selected devices run without their XDP upatch: %s",
+				   "%d differences between device links and attach plans: %s",
 				   in->xdp_uncovered,
 				   in->xdp_uncovered_detail ?
 				   in->xdp_uncovered_detail : "?");
@@ -330,7 +330,7 @@ const char *status_reason(const struct conditions_input *in)
 	if (strcmp(v, "reboot-pending") == 0)
 		return "a config activation is pending until the next reboot";
 	if (strcmp(v, "degraded") == 0 && in->chain_seen)
-		return "a device an XDP upatch selects does not run it";
+		return "device links differ from what an attach script plans";
 	if (strcmp(v, "degraded") == 0)
 		return in->tpm_reachable ? "no register bound this boot" :
 		       "no TPM answered";

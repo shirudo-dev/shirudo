@@ -671,18 +671,6 @@ static int devices_read_once(struct device_list *list)
 	return 0;
 }
 
-void xdp_devices_warn_unclassified(const struct xdp_device *devs,
-				   size_t count)
-{
-	size_t i;
-
-	for (i = 0; i < count; i++)
-		if (devs[i].unclassified_err)
-			pr_warn("XDP: cannot classify %s (ifindex %u), it sits out: %s",
-				devs[i].name, devs[i].ifindex,
-				strerror(-devs[i].unclassified_err));
-}
-
 int xdp_devices_read(struct xdp_device **out, size_t *count)
 {
 	struct device_list list = {};
@@ -706,23 +694,55 @@ int xdp_devices_read(struct xdp_device **out, size_t *count)
 	return 0;
 }
 
-/*
- * A driver refusal or an occupied device fails a restore as it fails a
- * load: neither a setting that survives a reboot nor another program
- * may take a device out of the upatch unreported. The kernel reports a
- * vanished ifindex as EINVAL, so ask, and take only an answer that the
- * device is gone or changed: a lookup that itself fails says nothing
- * about the refusal.
- */
-bool xdp_attach_skippable(int err, const struct xdp_device *dev)
+bool xdp_attach_refused(int err)
 {
+	return err == XDP_ERR_NO_NATIVE || err == XDP_ERR_NO_MULTIBUF ||
+	       err == XDP_ERR_DRIVER_SETTINGS || err == XDP_ERR_OCCUPIED;
+}
+
+bool xdp_attach_device_gone(int err, __u32 ifindex)
+{
+	struct xdp_device dev;
+
 	if (!err || err == -EACCES || err == -EPERM ||
 	    err == XDP_ERR_LINK_SCOPE || err == XDP_ERR_OCCUPIED)
 		return false;
-	if (err == -EXDEV || err == -ENODEV)
-		return true;
-	err = xdp_device_verify(dev);
-	return err == -EXDEV || err == -ENODEV;
+	return err == -ENODEV || xdp_device_read(ifindex, &dev) == -ENODEV;
+}
+
+struct one_device {
+	struct xdp_device	*dev;
+	__u32			answers;
+};
+
+static int receive_one_device(const void *data, size_t len, void *ctx)
+{
+	struct one_device *one = ctx;
+
+	if (one->answers++)
+		return -EBADMSG;
+	return xdp_device_parse(data, len, one->dev);
+}
+
+int xdp_device_read(__u32 ifindex, struct xdp_device *out)
+{
+	struct nl_request req = {
+		.hdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg)),
+		.hdr.nlmsg_type = RTM_GETLINK,
+		.hdr.nlmsg_flags = NLM_F_REQUEST,
+	};
+	struct ifinfomsg info = { .ifi_index = (int)ifindex };
+	struct one_device one = { .dev = out };
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	if (!ifindex || ifindex > INT_MAX)
+		return -ENODEV;
+	memcpy(req.data, &info, sizeof(info));
+	ret = netlink_exchange(NETLINK_ROUTE, &req, receive_one_device, &one);
+	if (ret)
+		return ret;
+	return one.answers == 1 && out->ifindex == ifindex ? 0 : -ENODEV;
 }
 
 int xdp_device_verify(const struct xdp_device *expected)

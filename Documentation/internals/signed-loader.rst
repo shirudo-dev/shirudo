@@ -183,15 +183,17 @@ there. The directory carries the
 ``security.bpf.shirudo.payload`` extended attribute with the payload
 digest, which only a task with runtime authority can set.
 :doc:`kernel-interfaces` lists the attributes each call sets.
-XDP expands each program's signed class mask into links on matching
-interfaces in the initial network namespace, with one endpoint per veth
-pair, using native driver mode only.
+XDP turns the plan of the upatch's attach script into links on the
+devices it names in the initial network namespace, using native driver
+mode only. The script is signed with the loader and runs once the
+kernel has verified that signature, before the loader runs.
 Artifacts containing XDP always use ``link_<n>`` pins, including when only
 one link is created, and pin each XDP program at ``xdp_prog_<n>``, which
-keeps it loaded while no device matches its class mask. A load that finds
-no matching device succeeds and attaches nothing until ``upatch
-reconcile`` finds one. Devices without native XDP, and devices that
-vanish or change during the attach, are skipped; any other attachment
+keeps it loaded while the plan names no device for it. A load whose plan
+names no device succeeds and attaches nothing until a ``upatch
+reconcile`` pass gets a plan that names one. A device that vanished
+since the script read it is skipped, and so is one that refuses the
+program when its link says ``on_refusal = "skip"``; any other attachment
 failure removes all links the load created.
 
 Telling the loader apart from root

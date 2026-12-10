@@ -127,6 +127,17 @@ Find the cause
       * - ``signed_loader_load``
         - ``verifier_rejected``
         - The verifier refused the loader itself. Read the verifier log.
+      * - ``attach_plan``
+        - ``attach_script_failed``
+        - The attach script of the upatch gave no plan, so nothing was
+          loaded. The journal has the reason after ``attach script:``.
+          Fix the script and rebuild
+          (:doc:`/upatches/write/attach-scripts`).
+      * - ``attach_plan``
+        - ``attach_scope_mismatch``
+        - The command ran outside the node's initial network namespace,
+          where the script would read other devices. Load from the
+          host's initial namespaces.
       * - ``payload_load``
         - ``verifier_rejected``
         - The loader ran and failed: the verifier refused a payload
@@ -148,6 +159,13 @@ Find the cause
         - ``kernel_abi_unsupported``, ``lsm_denied``, ``binary_mismatch``
         - The kernel does not support the attachment, the LSM refused it,
           or the uprobe binary changed.
+      * - ``link_create``
+        - ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
+          ``xdp_driver_refused``, ``xdp_device_occupied``
+        - A device the plan names refused the XDP program, and its link
+          says ``on_refusal = "fail"``. The load was undone.
+          :doc:`/upatches/write/attach-kinds` says what each category
+          means and what to change.
       * - ``link_create``
         - ``unknown``
         - Any other error. ``EEXIST``: a upatch of the same name is

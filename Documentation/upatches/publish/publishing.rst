@@ -150,13 +150,15 @@ Append it to the tree
    target cannot load a second upatch under a name that is already
    loaded.
 
-``tree append`` refuses an ``add`` whose XDP programs select a device
-class that another upatch of the tree selects on the same nodes, since a
-device runs one native XDP program and the second load would stop every
-such node's ``tree sync``. Give each class to one upatch, give the two
-entries selectors that exclude each other, such as different values of
-one label, or append the ``delete`` of the earlier upatch first.
-:doc:`/reference/cli/bpm` has the exact rule.
+``tree append`` does not compare the devices that the attach scripts of
+two XDP upatches name. A device runs one native XDP program, so on a
+node where both name one device the second load gets the refusal
+``xdp_device_occupied``. When its link says ``on_refusal = "fail"`` the
+load fails and stops that node's ``tree sync`` at the operation. Give
+the two entries selectors that exclude each other, such as different
+values of one label, write the scripts so that they name different
+devices, or append the ``delete`` of the earlier upatch first.
+:doc:`/upatches/write/attach-kinds` says what each refusal does.
 
 Publish every shield at once
 ----------------------------
@@ -252,11 +254,6 @@ object a target may still have to fetch: ``bpm tree sync`` then refuses
 rather than skip it, and an install or upgrade fails. A superseded
 generation of a segment or of the index, which the next append or push
 took the tag from, may be collected.
-
-An ``add`` whose XDP programs select a device class makes ``tree
-append`` fetch every sealed segment, so its class check covers the whole
-tree. Expect three fetches per sealed segment for such an ``add``, its
-manifest, document and signature; any other operation fetches none.
 
 What a target does with them
 ----------------------------

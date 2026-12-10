@@ -83,9 +83,9 @@ struct shape {
 	PROG(sec, TAKEN, kind, target, offset)
 #define REFUSE(sec) \
 	{ sec, "p", TAIL_NONE, REFUSED }
-#define XDP(digit, verdict) \
-	{ "xdp/" digit, "p", TAIL_SEC, verdict, UPATCH_PROG_ROLE_ATTACH, \
-	  UPATCH_ATTACH_XDP }
+#define XDP(sec, tail, verdict) \
+	{ sec, "p", tail, verdict, UPATCH_PROG_ROLE_ATTACH, \
+	  UPATCH_ATTACH_XDP, "" }
 #define SERIALIZER(map, tail, verdict) \
 	{ "syscall", SERIALIZER_PREFIX map, tail, verdict, \
 	  UPATCH_PROG_ROLE_SERIALIZER }
@@ -138,15 +138,17 @@ static const struct {
 	{ 1, { REFUSE("kretprobe") } },
 	{ 1, { REFUSE("kretprobe/") } },
 #elif defined(XDP_OBJECTS)
-	{ 1, { XDP("0", EITHER) } },
-	{ 1, { XDP("1", EITHER) } },
-	{ 1, { XDP("2", EITHER) } },
-	{ 1, { XDP("3", EITHER) } },
-	{ 1, { XDP("4", REFUSED) } },
-	{ 1, { XDP("8", EITHER) } },
-	{ 1, { XDP("9", EITHER) } },
-	{ 2, { XDP("1", EITHER), XDP("2", EITHER) } },
-	{ 2, { XDP("1", EITHER), XDP("1", EITHER) } },
+	{ 1, { XDP("xdp.frags", TAIL_NONE, TAKEN) } },
+	{ 1, { XDP("?xdp.frags", TAIL_NONE, TAKEN) } },
+	{ 1, { XDP("xdp.frags", TAIL_SEC, EITHER) } },
+	{ 2, { XDP("xdp.frags", TAIL_NONE, TAKEN),
+	       XDP("xdp.frags", TAIL_NONE, TAKEN) } },
+	{ 2, { PLAIN("fentry/f", RAW_TRACEPOINT),
+	       XDP("xdp.frags", TAIL_NONE, TAKEN) } },
+	{ 1, { { "xdp", "p", TAIL_SEC, REFUSED } } },
+	{ 1, { REFUSE("?xdp") } },
+	{ 1, { REFUSE("xdp/2") } },
+	{ 1, { REFUSE("xdp.frags/devmap") } },
 #elif defined(UPROBE_OBJECTS)
 	{ 1, { UPROBE(AT("uprobe", "f"), UPROBE, "f", 0, 20) } },
 	{ 1, { UPROBE(AT("uprobe.s", "fn+0x1f"), UPROBE, "fn", 31, 1) } },
@@ -618,18 +620,8 @@ static void kprobe_syms(const struct prog_spec *s, const char *syms)
 	__CPROVER_assert(s->nr_kprobe_syms && !*want, "every name the section lists");
 }
 
-static __u32 decimal(const char *digits)
-{
-	__u32 value = 0;
-
-	for (; *digits; digits++)
-		value = value * 10 + (__u32)(*digits - '0');
-	return value;
-}
-
-static void read_back(const struct prog_spec *s, const char *sec,
-		      const char *name, const struct shape *shape,
-		      __u32 nth_uprobe)
+static void read_back(const struct prog_spec *s, const char *name,
+		      const struct shape *shape, __u32 nth_uprobe)
 {
 	__CPROVER_assert(s->role == shape->role && s->kind == shape->kind,
 			 "the role and kind of the section");
@@ -637,10 +629,6 @@ static void read_back(const struct prog_spec *s, const char *sec,
 		__CPROVER_assert(!strcmp(s->map, name +
 					 strlen(SERIALIZER_PREFIX)),
 				 "the map the serializer names");
-	else if (s->kind == UPATCH_ATTACH_XDP)
-		__CPROVER_assert(s->device_classes ==
-				 decimal(sec + strlen("xdp/")),
-				 "the device classes the section names");
 	else
 		__CPROVER_assert(!strcmp(s->target, shape->target) &&
 				 s->offset == shape->offset,
@@ -653,7 +641,7 @@ static void read_back(const struct prog_spec *s, const char *sec,
 
 void harness(void)
 {
-	__u32 nr_maps, len = 0xdeadbeef, classes = 0, nr_uprobes = 0, i;
+	__u32 nr_maps, len = 0xdeadbeef, nr_uprobes = 0, i;
 	const struct shape *shape = objects[LEN].progs;
 	struct prog_spec *specs;
 	__u32 verdict = TAKEN;
@@ -697,12 +685,8 @@ void harness(void)
 	if (ret)
 		return;
 	for (i = 0; i < NR_PROGS; i++) {
-		read_back(&specs[i], obj.progs[i].sec, obj.progs[i].name,
-			  &shape[i], nr_uprobes);
+		read_back(&specs[i], obj.progs[i].name, &shape[i], nr_uprobes);
 		nr_uprobes += kind_has_uprobe_target(shape[i].kind);
-		__CPROVER_assert(!(classes & specs[i].device_classes),
-				 "no device class for two programs");
-		classes |= specs[i].device_classes;
 	}
 	prog_specs_free(specs, NR_PROGS);
 	xfree(md, len);

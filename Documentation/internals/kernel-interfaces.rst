@@ -67,28 +67,34 @@ XDP attachment
 --------------
 
 XDP uses ``BPF_LINK_CREATE`` with ``attach_type=BPF_XDP``,
-``target_ifindex`` from runtime discovery and ``flags=XDP_FLAGS_DRV_MODE``.
-shirudo verifies ``BPF_LINK_TYPE_XDP`` and the returned ``xdp.ifindex``
-before pinning. Discovery uses kernel ``RTM_GETLINK`` replies,
-``ETHTOOL_GDRVINFO`` and devlink ``DEVLINK_CMD_PORT_GET``; it does not
-read sysfs to classify devices. The dump carries ``IFLA_EXT_MASK`` with
-``RTEXT_FILTER_SKIP_STATS``, since the kernel sizes the buffers of a link
-dump for the largest device only when the request has a mask. Without
-one a buffer has at most 32 KiB, and the kernel ends the dump, with no
-error, at the first device whose answer does not fit an empty one, which
-235 alternative names of 127 bytes bring about. shirudo sizes its own
-buffer from each datagram, up to 1 MiB, as a device with 496 such names
-answers with 66292 bytes. A device whose answer outgrows the buffers
-while the dump runs ends the dump with ``EMSGSIZE``. shirudo then starts
-the dump over, which the kernel sizes for that device, and fails the
-discovery with ``EAGAIN`` after five dumps in a row; on a kernel without
-carried patch 0025 such a device ends the dump early and unreported. The
-program a device runs, in any mode,
-comes from the ``IFLA_XDP`` attributes of the same dump:
+``target_ifindex`` from the plan of the upatch's attach script and
+``flags=XDP_FLAGS_DRV_MODE``. shirudo verifies ``BPF_LINK_TYPE_XDP`` and
+the returned ``xdp.ifindex`` before pinning.
+
+The script reads the devices with netlink dumps, which shirudo sends for
+it on ``NETLINK_ROUTE``, for ``GET`` message types alone, and on
+``NETLINK_GENERIC``, always with ``NLM_F_REQUEST | NLM_F_DUMP``. It
+reads no sysfs. The device library ``netdev.lua`` sends ``RTM_GETLINK``
+with ``IFLA_EXT_MASK`` and ``RTEXT_FILTER_SKIP_STATS``, since the kernel
+sizes the buffers of a link dump for the largest device only when the
+request has a mask. Without one a buffer has at most 32 KiB, and the
+kernel ends the dump, with no error, at the first device whose answer
+does not fit an empty one, which 235 alternative names of 127 bytes
+bring about. shirudo sizes its own buffer from each datagram, up to
+1 MiB, as a device with 496 such names answers with 66292 bytes. A
+device whose answer outgrows the buffers while the dump runs ends the
+dump with ``EMSGSIZE``. shirudo then starts the dump over, which the
+kernel sizes for that device, and fails the script with ``EAGAIN`` after
+five dumps in a row; on a kernel without carried patch 0025 such a
+device ends the dump early and unreported.
+
+Before attaching a link, shirudo reads its device with one
+``RTM_GETLINK`` request for the ifindex. The program the device runs, in
+any mode, comes from the ``IFLA_XDP`` attributes of the answer:
 ``IFLA_XDP_DRV_PROG_ID``, and ``IFLA_XDP_SKB_PROG_ID`` or
-``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. Before attaching, shirudo reads
-``NETDEV_A_DEV_XDP_FEATURES`` with ``NETDEV_CMD_DEV_GET`` on the ``netdev``
-generic netlink family and refuses a device that reports
+``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. It then
+reads ``NETDEV_A_DEV_XDP_FEATURES`` with ``NETDEV_CMD_DEV_GET`` on the
+``netdev`` generic netlink family and refuses a device that reports
 ``NETDEV_XDP_ACT_BASIC`` without ``NETDEV_XDP_ACT_RX_SG``, as the kernel
 never compares a program's multi-buffer flag with the device's. The
 ``lsm/bpf_prog`` guard refuses XDP
@@ -274,12 +280,11 @@ numbered as in the signed attach metadata. Every call is
      - Offset count and the return flag.
    * - 8: XDP
      - ``BPF_XDP``
-     - ``target_ifindex`` a selected device, ``flags``
-       ``XDP_FLAGS_DRV_MODE``.
-     - ``BPF_LINK_TYPE_XDP`` and ``xdp.ifindex`` of the selected device.
-       The device class and peer scope are checked again after the
-       attach, and the initial network namespace once before the
-       devices are read.
+     - ``target_ifindex`` a device of the attach script's plan,
+       ``flags`` ``XDP_FLAGS_DRV_MODE``.
+     - ``BPF_LINK_TYPE_XDP`` and ``xdp.ifindex`` of that device, and the
+       initial network namespace once before the script reads the
+       devices.
    * - 10, 11: uprobe, uretprobe and their ``.s`` forms
      - ``BPF_PERF_EVENT``
      - ``target_fd`` a perf event of the uprobe PMU, below.

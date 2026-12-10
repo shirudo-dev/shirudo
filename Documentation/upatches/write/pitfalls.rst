@@ -121,7 +121,7 @@ What an xdp program does not see
   is many runs.
 - A VLAN tag the NIC stripped is not in the packet.
 - Direct packet access reaches only a packet's first buffer. Every
-  ``xdp/<mask>`` program is loaded with multi-buffer support, so on a large
+  ``xdp.frags`` program is loaded with multi-buffer support, so on a large
   MTU the rest of a frame is in fragments and ``ctx->data_end`` stops at the
   first one. Read past it with ``bpf_xdp_load_bytes()``, and take the frame's
   length from ``bpf_xdp_get_buff_len()``.

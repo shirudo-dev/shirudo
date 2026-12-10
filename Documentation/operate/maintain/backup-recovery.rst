@@ -273,9 +273,9 @@ same way. These do not work:
   it.
 
 For an XDP device, undo the setting or remove the device, and reboot. A
-device that cannot take XDP needs a upatch signed with a class mask
-that leaves it out. Otherwise remove the upatch from a boot on which it
-loads:
+device that cannot take XDP needs a upatch whose attach script leaves it
+out of the plan or gives its link ``on_refusal = "skip"``. Otherwise
+remove the upatch from a boot on which it loads:
 
 #. Before you reboot, read the name of the failed upatch:
 

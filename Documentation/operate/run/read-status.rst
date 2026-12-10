@@ -234,8 +234,8 @@ verdict is derived from them.
      - The config PCR, the activation records and the mounted config
        image agree.
    * - ``XdpCovered``
-     - Every device the signed class mask of a loaded XDP upatch selects
-       runs that upatch.
+     - The device links of every loaded XDP upatch are those its attach
+       script plans. ``status`` runs each script to compare.
 
 The details other than ``OK`` are below, with what each means.
 :doc:`/reference/formats/status-json` lists every detail string.
@@ -331,20 +331,22 @@ The details other than ``OK`` are below, with what each means.
      - See :ref:`status-tampered`.
    * - ``XdpCovered``
      - ``WARN``
-     - ``<n> selected devices run without their XDP upatch: <upatch>
-       on <device> (<why>)``
-     - Each device that does not run it, with what it reports: ``no
-       native XDP``, ``no multi-buffer XDP``, ``another XDP program
-       attached``, generic or offloaded included, which shirudo never
-       attaches, or ``not attached``. ``not classified: <error>`` is a
-       device whose driver or devlink port could not be read, listed
-       under every XDP upatch, since any might select it. A device added
-       in the last seconds shows ``not attached`` until ``upatch
-       reconcile`` attaches it, and one udev does not announce, such as
-       a veth peer moving namespace, for up to a minute. One that stays
-       listed is unfiltered: its driver refused the program, a setting
-       such as LRO turned its XDP off, or the reconcile units are
-       stopped. See :ref:`status-degraded`.
+     - ``<n> differences between device links and attach plans:
+       <upatch> on <device> (<why>)``
+     - Each device a plan names that does not run the upatch, with what
+       it reports: ``no native XDP``, ``no multi-buffer XDP``, ``another
+       XDP program attached``, generic or offloaded included, which
+       shirudo never attaches, or ``not attached``. A link with
+       ``on_refusal = "skip"`` is listed like any other. ``not in the
+       plan`` is a device that runs the upatch and that the plan no
+       longer names. ``<upatch> (the attach script failed)`` is a upatch
+       whose script gave no plan, so its links could not be compared. A
+       device added in the last seconds shows ``not attached`` until
+       ``upatch reconcile`` attaches it, and one udev does not announce,
+       such as a veth peer moving namespace, for up to a minute. One
+       that stays listed is unfiltered: its driver refused the program,
+       a setting such as LRO turned its XDP off, or the reconcile units
+       are stopped. See :ref:`status-degraded`.
    * - ``XdpCovered``
      - ``WARN``
      - ``XDP coverage not checked: <error>``
@@ -552,7 +554,8 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
        :doc:`/operate/run/attest`.
    * - ``degraded``
      - Enforcement is up, but this report has no register to check, or
-       a device an XDP upatch selects runs without it.
+       the device links of an XDP upatch are not those its attach
+       script plans.
      - Read the reason. See :ref:`status-degraded`.
    * - ``reboot-pending``
      - A config activation is pending until the next reboot. Every
@@ -765,32 +768,37 @@ the index takes TPM owner authorization, which root has on a TPM whose
 owner authorization is empty. Collect the evidence as for ``tampered``,
 see :doc:`/operate/troubleshoot/incident-tampered`, then reboot.
 
-The reason ``a device an XDP upatch selects does not run it`` comes with
-an ``XdpCovered`` warning that names each device and why. A device
-listed in one report and gone from the next was new and has been
+The reason ``device links differ from what an attach script plans``
+comes with an ``XdpCovered`` warning that names each device and why. A
+device listed in one report and gone from the next was new and has been
 attached since. One that stays has no filter. Restore what took its XDP
 away, such as an LRO setting, a smaller queue count or another XDP
 program, and the next ``upatch reconcile`` attaches it. Where the
-device cannot run XDP at all, sign the upatch with a class mask that
-leaves the device out.
+device cannot run XDP at all, ship the upatch with an attach script
+that leaves the device out of its plan. A device listed as ``not in the
+plan`` loses the upatch at the next reconcile pass. A upatch listed as
+``the attach script failed`` keeps the links it has: the journal has
+the script's error after ``attach script:``.
 
 A device listed as ``another XDP program attached`` because a second
-loaded upatch holds it does not wait for a reconcile pass alone: the
-next boot restore fails on it, ``init`` stops with the register unbound
-and the host comes up ``reboot-pending``. Unload one of the two upatches
-before the next reboot.
+loaded upatch holds it does not wait for a reconcile pass alone when its
+link says ``on_refusal = "fail"``: the next boot restore fails on it,
+``init`` stops with the register unbound and the host comes up
+``reboot-pending``. Unload one of the two upatches before the next
+reboot.
 
 A device that stays listed also costs the target work on every
 reconcile pass. The pass takes the register lock, checks the archive
-again, retries the attach and logs a warning, every 60 seconds and on
-each udev event for the device, for as long as the device stays as it
-is. shirudo does not stop retrying on its own, because a pass has no
-memory of the last one. Treat a lasting ``XdpCovered`` warning as an
-alert. End it by undoing what makes the device refuse, or, if the device
-is meant to stay that way, by unloading the upatch (``upatch unload``
-with its unload directive, ``bpm uninstall``, or retracting it from the
-upatch tree) and loading one signed with a class mask that leaves the
-device out.
+again and retries the attach, every 60 seconds and on each udev event
+for the device, for as long as the device stays as it is, and logs a
+warning each time for a link that says ``"fail"`` on a device that runs
+no other XDP program. shirudo does not stop retrying on its own, because
+a pass has no memory of the last one. Treat a lasting ``XdpCovered``
+warning as an alert. End it by undoing what makes the device refuse, or,
+if the device is meant to stay that way, by unloading the upatch
+(``upatch unload`` with its unload directive, ``bpm uninstall``, or
+retracting it from the upatch tree) and loading one whose attach script
+leaves the device out of its plan.
 
 The reason ``no TPM answered`` means the TPM stopped answering while
 ``status`` ran. On a production target every command first checks that

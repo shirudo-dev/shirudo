@@ -22,6 +22,14 @@ walk through every command below.
   and `fexit` observe a function with typed arguments, `fexit` with the
   arguments as passed and the result
   (`Documentation/concepts/background/fentry-fexit.rst`).
+- An XDP program is `SEC("xdp.frags")` and names no device. The upatch
+  declares a `struct attach_manifest` (`bpf/lib/attach.h`) that names a
+  Lua attach script, which reads the node's devices with
+  `bpf/lib/netdev.lua` and returns the plan of links
+  (`write/attach-scripts.rst`). Select devices by what root cannot
+  change on one that exists, its bus, parent device or kind, not by a
+  name or an alias: a device the plan stops naming loses the program at
+  the next reconcile pass.
 - Refuse an operation in an `lsm` program wherever a hook covers it:
   the kernel can skip a run of an `fmod_ret` program, and the call then
   goes through (`write/pitfalls.rst`). `fmod_ret` is for the functions
@@ -220,10 +228,11 @@ shirudo bpm tree show oci://<registry>/<repository> --cert <keys>/cert.der [--re
 `BPM_OCI_SCHEME=http` is for a registry on the loopback only. `tree
 append` adds a load or delete operation to a signed upatch tree that
 targets sync; `Documentation/reference/cli/bpm.rst` lists its options.
-It refuses an `add` whose XDP programs select a device class another
-upatch of the tree selects on the same nodes, in any segment: give each
-class to one upatch, or the two entries selectors that exclude each
-other. A segment that holds `--segment-ops` operations (64 by default,
+It does not compare the devices the attach scripts of two XDP upatches
+name: where both name one device of a node, the second load there gets
+`xdp_device_occupied`, so give the two entries selectors that exclude
+each other or scripts that name different devices. A segment that holds
+`--segment-ops` operations (64 by default,
 1 to 512) is sealed and tagged `segment-<k>`, and the append starts the
 next one; keep the `segment-*` tags in the registry, since targets walk
 back through the sealed segments by digest: up to 65,536 operations from

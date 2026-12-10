@@ -54,7 +54,7 @@ struct conditions_input {
 	int		links_lost;	/* loaded upatches missing a link */
 	const char	*links_lost_detail;	/* their names, when any */
 	int		checks_rc;	/* -errno of a link or archive check that could not run */
-	int		xdp_uncovered;	/* selected devices an XDP upatch does not run on */
+	int		xdp_uncovered;	/* device links that differ from their script's plan */
 	const char	*xdp_uncovered_detail;	/* upatch, device and why, when any */
 	int		xdp_coverage_rc;	/* -errno when that could not be checked */
 };

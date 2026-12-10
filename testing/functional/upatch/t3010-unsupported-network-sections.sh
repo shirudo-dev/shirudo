@@ -113,13 +113,14 @@ test_expect_success 'generic cgroup skb sections require ingress or egress' '
 		"$WORK/cgroup-skb-generic.out"
 '
 
-test_expect_success 'XDP without an explicit signed device class mask is rejected' '
+test_expect_success 'single-buffer XDP is rejected with the section to use' '
 	! ( cd .. && "$B" "$WORK/xdp.bpf.c" \
 		-o "$WORK/xdp.upatch" \
 		--vmlinux vendor/linux/vmlinux.h --name xdp \
 		--key "$WORK/k.pem" --cert "$WORK/c.der" ) \
 		>"$WORK/xdp.out" 2>&1 &&
-	grep -q "unsupported section .xdp." "$WORK/xdp.out" &&
+	grep -q "unsupported section .xdp.; an XDP program takes the section xdp.frags" \
+		"$WORK/xdp.out" &&
 	! test -e "$WORK/xdp.upatch"
 '
 

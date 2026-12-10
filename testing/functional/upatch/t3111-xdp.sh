@@ -1,6 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
+#
+# t3111 -- a load attaches an XDP program to the devices the plan of its
+# attach script names. The script of testing/fixtures/xdp-virtual.lua
+# names veth ends and other devices without hardware, and leaves out a
+# device that is no veth when the kernel refuses it; that of xdp-vm.lua
+# names the adapters on the virtio bus.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -41,7 +47,7 @@ cleanup() {
 		ip link set "$adapter" mtu "$adapter_mtu" >/dev/null 2>&1 || true
 		adapter_mtu=
 	fi
-	for dev in xdph0 xdph1 xdpa xdpc xdpbr; do
+	for dev in xdph0 xdph1 xdpa xdpc xdpbr xdpfail; do
 		ip link del "$dev" >/dev/null 2>&1 || true
 	done
 	for ns in xdp-test-a xdp-test-b; do
@@ -95,7 +101,7 @@ test_xdp_success 'a device without native XDP is skipped beside supported ones' 
 	unload "$NAME"
 '
 
-test_xdp_success 'the VM class selects the guest adapter' '
+test_xdp_success 'a script that names the virtio bus attaches the guest adapter' '
 	adapter=$(ip -o route show default | awk "{print \$5; exit}") &&
 	[ -n "$adapter" ] && load "$VM_PATCH" &&
 	[ "$("$H" query "$adapter")" -gt 0 ] &&
@@ -131,6 +137,16 @@ test_xdp_success 'a driver refusing the program fails the load as xdp_driver_ref
 	category=$("$SHIRUDO_BIN" upatch load "$FIXTURES/$NAME.upatch" \
 		--no-precheck --report=- 2>/dev/null | report_field category) &&
 	[ "$category" = xdp_driver_refused ] &&
+	[ ! -e "$B/$NAME" ] &&
+	[ "$("$H" query xdpa)" = 0 ]
+'
+
+test_xdp_success 'a script that fails refuses the load before anything is pinned' '
+	ip link add xdpa index 30000 type veth peer name xdpc index 30001 &&
+	ip link add xdpfail type bridge &&
+	category=$("$SHIRUDO_BIN" upatch load "$FIXTURES/$NAME.upatch" \
+		--no-precheck --report=- 2>/dev/null | report_field category) &&
+	[ "$category" = attach_script_failed ] &&
 	[ ! -e "$B/$NAME" ] &&
 	[ "$("$H" query xdpa)" = 0 ]
 '

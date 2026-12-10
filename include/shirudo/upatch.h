@@ -245,8 +245,9 @@ BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 56);
  * Programs without a special attach kind use RAW_TRACEPOINT, preserving
  * the original attach_btf_id behavior. The program bytes are hash-locked
  * by the signed loader; the site a kprobe, uprobe, cgroup or netfilter
- * program attaches at, and the classes XDP may attach to, come from
- * here, which is why it is signed.
+ * program attaches at comes from here, which is why it is signed. An
+ * XDP program names no site: the plan of the attach script, signed in
+ * its own section, says which devices it goes on.
  */
 #define UPATCH_ATTACH_TARGET_MAX	128u
 #define UPATCH_PROG_MAGIC	0x4d475055u	/* "UPGM" le */
@@ -297,13 +298,7 @@ enum upatch_prog_role {
 struct upatch_prog_entry {
 	__le32		role;		/* enum upatch_prog_role */
 	__le32		kind;		/* enum upatch_attach_kind */
-	union {
-		__le64 offset;		/* kprobe or uprobe offset in the function */
-		struct {
-			__le32 device_classes;
-			__le32 reserved;
-		} xdp;
-	};
+	__le64		offset;		/* kprobe or uprobe offset in the function */
 	char		target[UPATCH_ATTACH_TARGET_MAX]; /* probe symbol or glob */
 	char		map[UPATCH_PROG_MAP_MAX];
 };

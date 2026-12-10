@@ -1228,8 +1228,7 @@ Upatch format, metadata, and writers
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
        uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and device classes, set and within the known
-       mask, only on XDP
+       multi program, and no target or offset on XDP
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1377,12 +1376,14 @@ Upatch format, metadata, and writers
        asserted before equivalent fixed-size allocations and path copying
    * - ``upatch-writer-xdp``
      - The XDP entries of ``build_prog_metadata()``
-     - ``xdp/`` with a first digit of 0 to 4, 8 or 9 and any 3 bytes
-       behind it; one program, or two that start with 1 and 2 or both
-       with 1
-     - The device classes read back are the decimal mask of the section;
-       a mask the reader refuses, and a class two programs select, are
-       refused. The writer's fixed structural fields are asserted and
+     - 9 objects from a table: ``xdp.frags``, alone, behind a ``?``,
+       twice, beside an ``fentry`` program and with any 3 bytes behind
+       it; single-buffer ``xdp`` with any 3 bytes behind it, ``?xdp``,
+       ``xdp/2`` and ``xdp.frags/devmap``
+     - An ``xdp.frags`` program reads back with the XDP kind and no
+       target, offset or map; every other XDP section is refused, the
+       ones with bytes behind the name included. The writer's fixed
+       structural fields are asserted and
        stored again as equal constants before the reader runs; target
        block parser loops are unreachable
    * - ``upatch-writer-uprobes``
@@ -1769,7 +1770,7 @@ Package tree
        ``/proc/config.gz`` and ``/boot/config-<release>`` give an option
        the same value; a match that returns an error is no answer
      - CBMC, ``bpm-tree-overlap-model`` and ``bpm-tree-overlap-live`` for
-       the publisher's checks, ``bpm-tree-state-match``,
+       what a publisher tells from selectors, ``bpm-tree-state-match``,
        ``bpm-tree-state-pairs`` and ``bpm-tree-state-options`` for the
        node's match, each on short selectors; the match of a kernel
        option against the config by review
@@ -2157,8 +2158,8 @@ proof: ``dns_name_valid()`` of :src:`util/string.c` at its limits of a
 round-trips; ``upatch_rodata_symbol_range()`` of
 :src:`util/upatch_rodata.c`, the range of ``.rodata`` the builder
 rewrites; ``chain_init_event()`` of :src:`util/chain.c` on a set that is
-not empty; ``upatch_name_signed()``, ``upatch_member_valid()`` and
-``prog_specs_xdp_classes()`` of :src:`util/upatch.c`; the reading of
+not empty; ``upatch_name_signed()`` and ``upatch_member_valid()`` of
+:src:`util/upatch.c`; the reading of
 the eventlog behind boot restore in :src:`util/measured.c`,
 ``init_of_live()``, ``record_event()`` and the walk of
 ``verified_upatches()``, and that ``upatches_line()`` of
@@ -2229,9 +2230,7 @@ Within the ``.upatch`` reader, the proofs cover its parts but not their
 composition: ``upatch_parse()`` and ``upatch_open_memory()`` join the
 header, the signed sections, the decoders, the attach script and the
 policy labels the proofs cover one by one, and a proof of the whole file runs out of
-memory. A program table of two or more programs, and with it the rule
-that two XDP programs select disjoint device classes, which the
-``upatch`` unit cases check, ``find_rodata_data()``
+memory. A program table of two or more programs, ``find_rodata_data()``
 on loaders of other shapes, ``btf_dump_cost()``, the ``.rodata`` printers
 and the libbpf calls behind ``btf_rodata_btf()`` have no proof.
 

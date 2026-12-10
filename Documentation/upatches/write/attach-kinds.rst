@@ -91,10 +91,11 @@ the link against the metadata and pins it.
      - netfilter
      - ``BPF_LINK_CREATE``, ``BPF_NETFILTER``, IPv6 pre-routing
      - ``CONFIG_NETFILTER``, ``CONFIG_NETFILTER_BPF_LINK``
-   * - ``xdp/<decimal-mask>``
+   * - ``xdp.frags``
      - XDP
-     - ``BPF_LINK_CREATE``, ``BPF_XDP``, native driver mode
-     - native XDP and multi-buffer support on selected devices
+     - ``BPF_LINK_CREATE``, ``BPF_XDP``, native driver mode, on the
+       devices the attach script names
+     - native XDP and multi-buffer support on those devices
    * - ``syscall``, named ``shirudo_serialize__<map>``
      - syscall
      - not attached, run by ``shirudo upatch map``
@@ -369,137 +370,70 @@ none of them. A shield that needs another family or hook is written as a
 XDP
 ---
 
-``xdp/<decimal-mask>`` signs a selection of device classes, not a device
-name or an ifindex. The target attaches the program to every device of
-those classes in the initial network namespace, at load, at boot restore
-and whenever a device appears.
+``xdp.frags`` is the section of every XDP program. The section names no
+device: the attach script of the upatch reads the devices of the node
+and returns a plan, and the target attaches the program to the devices
+the plan names for it, in the initial network namespace, at load, at
+boot restore and at each ``upatch reconcile`` pass.
+:doc:`/upatches/write/attach-scripts` says how to write the script.
 
-Mask and classes
-~~~~~~~~~~~~~~~~
+Section and script
+~~~~~~~~~~~~~~~~~~
 
-The mask is mandatory, nonzero and contains only the bits below. For
-example, ``SEC("xdp/3")`` selects network ports and virtual devices;
-``SEC("xdp/27")`` selects all classes. Bare ``xdp``, ``xdp.frags``,
-devmap and cpumap sections are refused; ``xdp/<decimal-mask>`` already
-means multi-buffer.
+An XDP program is ``SEC("xdp.frags")``, loaded with
+``BPF_F_XDP_HAS_FRAGS``, so it can run on a device whose MTU does not
+fit one buffer. ``shirudo build`` refuses single-buffer ``xdp``, and a
+section with anything behind either name, such as ``xdp/2``,
+``xdp/devmap`` or ``xdp.frags/cpumap``.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 12 22 66
+A upatch with an XDP program carries an attach script. The build refuses
+a source without one, and ``upatch load`` refuses an artifact without
+one as ``parser_rejected``. A upatch may hold several XDP programs: the
+plan names each link's program by its function name.
 
-   * - Bit
-     - Class
-     - Devices
-   * - 1
-     - Network-facing
-     - Hardware-backed NICs and physical devlink ports.
-   * - 2
-     - Virtual
-     - Software interfaces, host tap devices, devlink representors and
-       Xen netback interfaces in dom0.
-   * - 8
-     - VM
-     - Guest adapters using virtio-net, vmxnet3, Hyper-V netvsc or Xen
-       netfront. Emulated hardware and passthrough NICs use their
-       hardware class.
-   * - 16
-     - Unknown
-     - Devices without sufficient classification evidence. This bit is
-       a catchall class, not a wildcard; 27 selects every class.
-
-Bit 4 is not a class, and a mask with it is refused. Loopback has no
-native XDP, so it has no class and no mask selects it. Every other
-interface has exactly one class.
-
-How a device is classified
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The first rule that matches decides:
-
-#. Loopback has no class.
-#. A device whose parent bus is ``xen-backend``, Xen's netback in dom0,
-   is virtual: it is the host end of a guest's link, though its driver
-   is named ``vif`` as netfront's is.
-#. A device whose driver is ``virtio_net``, ``vmxnet3``, ``hv_netvsc``,
-   ``xen-netfront`` or ``vif`` is a VM adapter.
-#. A device whose driver is ``netdevsim`` is virtual, whatever its
-   devlink port says.
-#. A device with a devlink port takes its class from the port's
-   flavour: physical is network-facing; CPU, DSA, PCI PF, PCI VF, PCI SF
-   and virtual are virtual; any other flavour is unknown.
-#. A device with a parent bus, a hardware bus, is network-facing.
-#. A device with a link kind, a kernel software link, is virtual.
-#. Any other device is unknown.
-
-The parent bus and the link kind come from rtnetlink, the driver name
-from ethtool and the port flavour from devlink, without interface-name or
-sysfs heuristics.
-
-Classes two upatches share
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A device runs one native XDP program at a time, so the XDP programs of
-one upatch must select disjoint classes, and so should two upatches. A
-shared class is checked at these places:
+The plan of the script is all that puts an XDP program on a device. Each
+of its links names a program, the ifindex of a device and what a refusal
+by the device means, ``on_refusal``:
 
 .. list-table::
    :header-rows: 1
-   :widths: 24 46 30
+   :widths: 16 84
 
-   * - Place
-     - Check
-     - Result
-   * - ``shirudo build``
-     - Two XDP programs of one upatch select the same class, as
-       ``SEC("xdp/3")`` beside ``SEC("xdp/2")``.
-     - The build is refused.
-   * - ``upatch load``
-     - The same, when the target reads the signed attach metadata of
-       the artifact.
-     - ``parser_rejected``
-   * - ``bpm tree append``
-     - A upatch selects a class another upatch of the tree selects on
-       the same nodes.
-     - The append is refused and nothing is published.
-   * - ``upatch load``
-     - None across loaded upatches. The kernel refuses the second link
-       on a device both select.
-     - ``xdp_device_occupied``, and the load is undone.
+   * - ``on_refusal``
+     - A device that refuses the program
+   * - ``"fail"``, the default
+     - fails the load, which is undone, and fails a boot restore. A
+       reconcile pass leaves the device without the program and warns
+       on every pass.
+   * - ``"skip"``
+     - is left without the program, and the load, the boot restore or
+       the pass goes on with the other links.
 
-``upatch load`` does not compare the classes of the loaded upatches. It
-would have to read and verify every loaded archive on each load, and the
-checks above and the kernel's refusal already cover the case. So two
-upatches loaded another way than through one tree can still select the
-same device. While such a device is there, the second one's ``upatch
-load`` fails with ``xdp_device_occupied``. When the device appears after
-both loaded, reconcile attaches the first, ``status`` lists the device
-for the second under ``XdpCovered`` as ``another XDP program attached``,
-and the next boot restore fails on it.
+A refusal is one of four answers of the device: it has no native XDP, it
+does not report multi-buffer support, its driver refuses the program in
+its current settings, or it runs another XDP program. `Outcomes`_ lists
+them. Anything else that stops an attach fails it whatever ``on_refusal``
+says.
 
-Device discovery
-~~~~~~~~~~~~~~~~
+``"skip"`` decides what the operation does, not what ``status`` reports:
+a device the plan names that does not run the program is a difference
+under ``XdpCovered`` either way, and the node is ``degraded``. A script
+keeps a device that cannot take the program out of the report by leaving
+it out of the plan.
 
-Load and boot restore each take one snapshot of the interfaces in the
-initial network namespace, select the matching classes and attach in
-increasing ifindex order. A veth pair gets one attachment: the endpoint
-in the initial namespace when its peer is elsewhere, or the lower
-ifindex when both ends are in that namespace. Peer namespace information
-prevents equal ifindexes in separate namespaces from being mistaken for
-a pair. Pairs entirely outside the initial namespace are excluded.
+Devices two upatches name
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Discovery tolerates interfaces changing under it: a snapshot the kernel
-reports as interrupted is retried, and an interface renamed or removed
-during the snapshot, or a veth whose peer is not in it, is left out
-rather than failing the load. So is a device whose driver name or
-devlink port cannot be read, with a warning naming it: it need not be
-one the upatch selects, so it does not fail the load or the boot
-restore, and ``status`` lists it under ``XdpCovered`` as ``not
-classified`` until a later read succeeds, unless it runs the upatch. A
-lookup that cannot be made at all, out of memory or descriptors, timed
-out, refused with ``EPERM`` or ``EACCES``, still fails the load: it would
-leave every device out. A kernel that does not answer a netlink request
-within 5 seconds fails the load with ``ETIMEDOUT``, and is not asked
-again.
+A device runs one native XDP program at a time, so the kernel refuses
+the second link on a device that two upatches name. Nothing compares the
+plans beforehand: ``bpm tree append`` cannot run a script for the nodes
+it publishes to, and ``upatch load`` does not run the scripts of the
+upatches already loaded. The upatch that attaches second gets the
+refusal ``xdp_device_occupied``: its load fails when its link says
+``"fail"`` and goes on without the device when it says ``"skip"``. When
+the device appears after both loaded, the reconcile pass attaches the
+upatch it reaches first, and ``status`` lists the device for the other
+under ``XdpCovered`` as ``another XDP program attached``.
 
 Attachment
 ~~~~~~~~~~
@@ -525,33 +459,34 @@ from a veth with fewer rx queues than its peer has tx queues, and
 ``ERANGE`` from a driver whose MTU is too large. The journal names the
 driver's own errno.
 
-An XDP program with no device to attach to still loads: a pin of its
+An XDP program whose plan names no device still loads: a pin of its
 own, ``xdp_prog_<i>``, keeps it. Boot restore attaches the same way:
 it skips what a load skips and fails where a load fails, and ``init``
 then stops with the register unbound. A device that a upatch restored
-before this one holds fails the restore like any other, also one that
-reconcile only warned about before the reboot.
-A setting root makes after boot is the reconcile pass's to meet, which
-leaves the device unattached, warns, and lets ``status`` list it.
+before this one holds fails the restore of a ``"fail"`` link like any
+other refusal, also one that reconcile only warned about before the
+reboot. A setting root makes after boot is the reconcile pass's to
+meet, which leaves the device unattached, warns, and lets ``status``
+list it.
 
-Device classification and peer identity are rechecked around
-attachment, and the returned link's ifindex is checked before pinning.
-The link reports no namespace, so the load checks its own before it
-reads the devices.
+A plan names a device by its ifindex, which names it for a moment: the
+device can go, and another can take the number, between the script's
+read and the attach. A device that is gone by then is passed over
+whatever ``on_refusal`` says, as the next plan does not name it. The
+ifindex the kernel reports for the new link is checked before the link
+is pinned. The link reports no namespace, so the load checks its own
+before the script reads the devices.
 
 Multi-buffer drivers
 ~~~~~~~~~~~~~~~~~~~~
 
-Every XDP program is loaded with ``BPF_F_XDP_HAS_FRAGS``, so it can run on
-a device whose MTU does not fit one buffer, and a selected device with
-native XDP must report multi-buffer support, ``NETDEV_XDP_ACT_RX_SG``.
-One that does not fails ``upatch load`` with
-``xdp_multibuf_unsupported``, and the load is undone, so a single such
-device under the signed mask stops it: narrow the mask. Boot restore
-fails on such a device too. Reconcile leaves it unattached, logs a
-warning, and ``status`` lists it under ``XdpCovered``. In a tree, a
-failed ``add`` stops ``bpm tree sync`` at that operation, so scope it
-with a node label.
+A device the plan names must report multi-buffer support,
+``NETDEV_XDP_ACT_RX_SG``, beside native XDP. One that does not is the
+refusal ``xdp_multibuf_unsupported``. A script that names only devices
+that can take the program reads what each reports with
+``netdev.xdp_features()`` and leaves the others out of its plan. In a
+tree, a failed ``add`` stops ``bpm tree sync`` at that operation, so
+scope a upatch whose links say ``"fail"`` with a node label.
 
 These drivers report multi-buffer XDP in Linux bpf-next at 53435562a725:
 
@@ -593,28 +528,36 @@ rx queues than its peer has tx queues reports nothing. ``ena``, ``gve``,
 Reconcile
 ~~~~~~~~~
 
-The signed artifact and the TPM measurement cover the class policy, not
-a fixed device inventory, so the devices a upatch runs on change after
-its load. :doc:`/reference/cli/upatch-reconcile` repeats the discovery
-of load and restore later: it attaches a loaded upatch to any selected
-device it does not run on yet and removes the pin of a link whose device
-has gone. Removing a device detaches its XDP link, so ``init`` and
-``status`` do not count XDP link pins as they do other links: they
-require the ``xdp_prog_<i>`` pin of each XDP program and a link for each
-other attach program of the upatch. The location ``status`` and
-``upatch get`` report names the first device still attached and how
-many more there are, as in ``xdp/eth0 (+1)``, or ``xdp (waiting for a
-device)`` when there is none.
+The signed artifact and the TPM measurement cover the script, not a
+fixed device inventory, so the devices a upatch runs on change after its
+load. :doc:`/reference/cli/upatch-reconcile` runs the script of each
+loaded upatch again and makes its device links those of the plan: it
+attaches a link the plan names and the upatch lacks, and removes the pin
+of a link the plan no longer names, which detaches the program from
+that device. A link whose device is gone, or has moved to another
+network namespace, loses its pin the same way. Removing a device
+detaches its XDP link, so ``init`` and ``status`` do not count XDP link
+pins as they do other links: they require the ``xdp_prog_<i>`` pin of
+each XDP program and a link for each other attach program of the
+upatch. The location ``status`` and ``upatch get`` report names the
+first device still attached and how many more there are, as in
+``xdp/eth0 (+1)``, or ``xdp (waiting for a device)`` when there is
+none.
+
+A script that fails gives no plan, which is not a plan without links.
+`A script that fails`_ in the outcomes says what each operation then
+does; none of them detaches a program.
 
 Outcomes
 ~~~~~~~~
 
 The table sums up what each condition does at load and boot restore, at
 reconcile and in ``status``. Skipped means the program is not attached
-to that device and the operation carries on with the others; reconcile
-tries the device again on its next pass. Failed means the operation
-stops: a load is undone, ``init`` stops with the register unbound, and
-a reconcile pass exits 1.
+to that device and the operation carries on with the other links;
+reconcile tries the device again on its next pass. Failed means the
+operation stops: a load is undone, ``init`` stops with the register
+unbound, and a reconcile pass exits 1. The first four conditions are the
+refusals ``on_refusal`` decides on.
 
 .. list-table::
    :header-rows: 1
@@ -627,30 +570,29 @@ a reconcile pass exits 1.
      - Reconcile
      - ``status``
    * - No native XDP, such as a bridge
-     - none
-     - ``XDP: skipping <device> (ifindex <n>, class <c>): native XDP
-       unsupported``
-     - Skipped
-     - Skipped
+     - ``xdp_native_unsupported``
+     - ``XDP: attach <device> (ifindex <n>): the driver has no native
+       XDP``, or ``XDP: skipping ...`` with the same reason
+     - Failed for ``"fail"``, skipped for ``"skip"``
+     - Skipped, with a warning on every pass for ``"fail"``
      - ``degraded``, ``no native XDP``
    * - No multi-buffer support
      - ``xdp_multibuf_unsupported``
-     - ``XDP: attach <device> (ifindex <n>): the device does not report
-       multi-buffer XDP support``
-     - Failed
-     - Skipped, with a warning on every pass
+     - ``... the device does not report multi-buffer XDP support``
+     - Failed for ``"fail"``, skipped for ``"skip"``
+     - Skipped, with a warning on every pass for ``"fail"``
      - ``degraded``, ``no multi-buffer XDP``
    * - The driver refuses in its current settings
      - ``xdp_driver_refused``
-     - ``XDP: the driver of <device> refused the program: <error>``
-     - Failed
-     - Skipped, with a warning on every pass
+     - ``XDP: the driver of <device> refused the program: <error>``,
+       then ``... the driver refuses XDP in its current settings``
+     - Failed for ``"fail"``, skipped for ``"skip"``
+     - Skipped, with a warning on every pass for ``"fail"``
      - ``degraded``, ``not attached``
    * - Another XDP program on the device, in any mode
      - ``xdp_device_occupied``
-     - ``XDP: attach <device> (ifindex <n>): the device runs another XDP
-       program``
-     - Failed
+     - ``... the device runs another XDP program``
+     - Failed for ``"fail"``, skipped for ``"skip"``
      - Skipped, without a warning
      - ``degraded``, ``another XDP program attached``
    * - A link on another device, or a run outside the initial network
@@ -661,25 +603,32 @@ a reconcile pass exits 1.
      - Failed
      - Failed
      - No condition of its own
-   * - The device changed or went away during the attach
+   * - The device went away after the script read it
      - none
-     - ``XDP: skipping <device> (ifindex <n>): <reason>``
+     - ``XDP: skipping ifindex <n>, a device that is gone``
      - Skipped
      - Skipped
      - None
-   * - The driver name or devlink port cannot be read
+   * - The plan names no device for a program
      - none
-     - ``XDP: cannot classify <device> (ifindex <n>), it sits out:
-       <error>``
-     - Skipped
-     - Skipped
-     - ``degraded``, ``not classified: <error>``
-   * - No device matches the mask
-     - none
-     - ``XDP: no attachable interface matches signed class mask <n> yet``
+     - ``XDP: the plan names no device for program <i> yet``
      - Loads and waits
-     - Attaches when a device appears
+     - Attaches when a plan names one
      - ``ok``, location ``xdp (waiting for a device)``
+   * - A link the plan no longer names
+     - not a load failure
+     - ``XDP: upatch=<name> detached ifindex=<n>, which its plan no
+       longer names``
+     - Not checked
+     - The pin is removed
+     - ``degraded``, ``not in the plan``, until the pass
+   * - A link whose device is gone or left the namespace
+     - not a load failure
+     - ``XDP: removed <pin>, its device is gone from this network
+       namespace``
+     - Not checked
+     - The pin is removed
+     - None
    * - The archive differs from the loaded payload
      - not a load failure
      - ``upatch reconcile: the archive of <name> is not what was loaded
@@ -714,11 +663,42 @@ a reconcile pass exits 1.
      - Failed, ``unknown``
      - None
 
+A script that fails
+~~~~~~~~~~~~~~~~~~~
+
+A script fails by an error it raises, by its instruction budget, its
+memory limit or its deadline, or by returning a plan shirudo refuses.
+No operation reads that as a plan without links:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Operation
+     - With a script that fails
+   * - ``upatch load``
+     - The load is refused, phase ``attach_plan``, category
+       ``attach_script_failed``, before the loader makes a map or a
+       program.
+   * - Boot restore
+     - The upatch is restored without device links, with the warning
+       ``upatch restore: the attach script of <name> failed, so it is
+       restored without device links``. The next reconcile pass runs
+       the script again.
+   * - ``upatch reconcile``
+     - The device links of that upatch stay as they are, the pass goes
+       on to the other upatches and then exits 1, phase ``attach_plan``,
+       category ``attach_script_failed``.
+   * - ``status``
+     - ``degraded``: ``XdpCovered`` lists the upatch as ``the attach
+       script failed``.
+
 ``status`` reports what it finds itself, not the result of a reconcile
-pass, and the keepalive carries the verdict of ``status``. A load that
-fails is undone, so it does not change the verdict; the journal, the
-report and the tree sync report carry the failure. A boot restore that
-fails leaves the host ``reboot-pending``. :doc:`/reference/failure-categories`
+pass: it runs each script and compares the plan with the pinned links.
+The keepalive carries the verdict of ``status``. A load that fails is
+undone, so it does not change the verdict; the journal, the report and
+the tree sync report carry the failure. A boot restore that fails
+leaves the host ``reboot-pending``. :doc:`/reference/failure-categories`
 has the errno and the remedy of each category, and
 :doc:`/operate/run/read-status` each reason ``XdpCovered`` gives.
 
@@ -802,12 +782,15 @@ it generates a loader.
    * - ``fmod_ret``, ``fmod_ret.s`` without a function
      - ``unsupported fmod_ret section '<section>'; use fmod_ret/<symbol> or
        fmod_ret.s/<symbol>``
-   * - every other section, ``tp/``, ``raw_tp/``, ``xdp`` and ``tc`` among
-       them
+   * - ``xdp``, ``xdp/*``, ``xdp.frags/*``
+     - ``unsupported section '<section>'; an XDP program takes the
+       section xdp.frags, and the attach script of its upatch says which
+       devices it goes on``
+   * - every other section, ``tp/``, ``raw_tp/`` and ``tc`` among them
      - ``unsupported section '<section>'; supported are fentry, fexit,
        fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi,
        kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s],
-       uretprobe.multi[.s], cgroup_skb, netfilter and xdp/<mask>``
+       uretprobe.multi[.s], cgroup_skb, netfilter and xdp.frags``
    * - ``syscall`` with another program name
      - ``SEC("syscall") program '<name>' must be named shirudo_test__<id>``
 

@@ -90,6 +90,15 @@ automation passes.
 Upgrade shirudo
 ---------------
 
+Init restores every archived upatch at boot with the new binary, and a
+upatch it does not read stops the restore, as one that does not load on
+a new kernel does. A upatch whose XDP program was built with an
+``xdp/<mask>`` section is one: shirudo takes ``xdp.frags`` programs with
+an attach script and refuses the other as ``parser_rejected``. Before
+you reboot into the new build, remove such upatches as step 3 of
+`Upgrade the kernel`_ describes, and publish them rebuilt
+(:doc:`/upatches/write/attach-scripts`).
+
 Build on the operator host
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 

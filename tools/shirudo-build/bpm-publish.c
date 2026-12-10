@@ -828,11 +828,8 @@ static int tree_upload_artifact(struct bpm_oci_client *c, const char *repository
 	return ret;
 }
 
-/*
- * The classes of a load upatch, none for one without an XDP program or
- * one that is not BPF.
- */
-static int upatch_xdp_classes(const void *body, size_t len, __u32 *classes)
+/* Whether a target reads the load upatch and, of a BPF one, its attach metadata. */
+static int upatch_load_readable(const void *body, size_t len)
 {
 	struct prog_spec *specs = NULL;
 	const void *attach;
@@ -844,228 +841,15 @@ static int upatch_xdp_classes(const void *body, size_t len, __u32 *classes)
 	if (ret)
 		return ret;
 	if (upatch_signed_type(&u) != UPATCH_TYPE_BPF) {
-		*classes = 0;
 		upatch_close(&u);
 		return 0;
 	}
 	attach = upatch_signed_attach(&u, &attach_len);
 	ret = attach ? prog_specs_parse(attach, attach_len, u.hdr.nr_maps,
 					u.hdr.nr_progs, &specs) : -EINVAL;
-	if (!ret) {
-		*classes = prog_specs_xdp_classes(specs, u.hdr.nr_progs);
+	if (!ret)
 		prog_specs_free(specs, u.hdr.nr_progs);
-	}
 	upatch_close(&u);
-	return ret;
-}
-
-static int tree_fetch_xdp_classes(struct bpm_oci_client *c,
-				  const char *repository, const char *repo_ref,
-				  const struct tree_operation *op,
-				  __u32 *classes)
-{
-	struct bpm_oci_client elsewhere __cleanup(bpm_oci_client_clear) = {};
-	char other_repository[BPM_MAX_ENDPOINT], url[PATH_MAX], hex[65];
-	struct bpm_buffer blob = {};
-	__u8 digest[32];
-	int ret;
-
-	if (sha256_digest_decode(op->artifact.layer_digest, digest))
-		return -EINVAL;
-	if (strcmp(op->artifact.repository, repo_ref)) {
-		ret = bpm_oci_parse_tree_repo(op->artifact.repository,
-					      &elsewhere, other_repository,
-					      sizeof(other_repository));
-		if (ret)
-			return ret;
-		c = &elsewhere;
-		repository = other_repository;
-	}
-	ret = bpm_oci_url(c, repository, "blobs", op->artifact.layer_digest,
-			  url, sizeof(url));
-	if (!ret)
-		ret = bpm_oci_get_blob(c, url, BPM_UPATCH_MEDIA, &blob);
-	if (!ret && (bpm_sha256_hex(blob.data, blob.len, hex, sizeof(hex)) ||
-		     !bpm_digest_matches(op->artifact.layer_digest, hex)))
-		ret = -EKEYREJECTED;
-	if (!ret)
-		ret = upatch_xdp_classes(blob.data, blob.len, classes);
-	bpm_buffer_free(&blob);
-	return ret;
-}
-
-/* The classes of the publication's operations, read once each. */
-struct tree_xdp_classes {
-	__u32	classes[TREE_MAX_OPS];
-	bool	known[TREE_MAX_OPS];
-};
-
-/* The deletes of the segments after the one being checked. */
-struct tree_later {
-	struct tree_operation	*deletes;
-	int			n;
-	int			cap;
-};
-
-static void tree_later_free(struct tree_later *later)
-{
-	for (int i = 0; i < later->n; i++)
-		tree_selector_free(&later->deletes[i].selector);
-	xfree(later->deletes, (size_t)later->cap * sizeof(*later->deletes));
-	*later = (struct tree_later){};
-}
-
-static int tree_later_take(struct tree_later *later,
-			   const struct tree_publication *pub)
-{
-	for (int i = 0; i < pub->n_operations; i++) {
-		const struct tree_operation *op = &pub->operations[i];
-		struct tree_operation *deletes, *d;
-		int cap;
-
-		if (strcmp(op->op, "delete"))
-			continue;
-		if (later->n == later->cap) {
-			if (check_mul_overflow(later->cap ? later->cap : 8, 2,
-					       &cap))
-				return -E2BIG;
-			deletes = xreallocarray(later->deletes,
-						(size_t)later->cap, (size_t)cap,
-						sizeof(*deletes));
-			if (!deletes)
-				return -ENOMEM;
-			later->deletes = deletes;
-			later->cap = cap;
-		}
-		d = &later->deletes[later->n];
-		*d = (struct tree_operation){ .seq = op->seq };
-		if (tree_selector_copy(&d->selector, &op->selector))
-			return -ENOMEM;
-		bpm_copy_string(d->op, sizeof(d->op), op->op);
-		bpm_copy_string(d->id, sizeof(d->id), op->id);
-		later->n++;
-	}
-	return 0;
-}
-
-/*
- * A device runs one native XDP program. The second of two upatches that
- * select a class fails its load on every node with such a device, and
- * tree sync stops at the first operation that fails. later, NULL for
- * none, holds the deletes published after pub.
- */
-static int tree_refuse_shared_xdp_class(struct bpm_oci_client *c,
-					const char *repository,
-					const char *repo_ref,
-					const struct tree_publication *pub,
-					const struct tree_later *later,
-					struct tree_xdp_classes *seen,
-					const struct tree_operation *op,
-					__u32 classes)
-{
-	for (int i = 0; classes && i < pub->n_operations; i++) {
-		const struct tree_operation *other = &pub->operations[i];
-		int ret;
-
-		if (strcmp(other->op, "add") || !strcmp(other->id, op->id) ||
-		    !tree_add_live(pub, i) ||
-		    (later && tree_add_withdrawn(other, later->deletes,
-						 later->n)) ||
-		    tree_selectors_disjoint(&other->selector, &op->selector))
-			continue;
-		if (!seen->known[i]) {
-			ret = tree_fetch_xdp_classes(c, repository, repo_ref,
-						     other, &seen->classes[i]);
-			if (ret) {
-				pr_err("bpm tree append: cannot read the artifact of %s (seq %lld) to compare its XDP device classes",
-				       other->id, (long long)other->seq);
-				return ret;
-			}
-			seen->known[i] = true;
-		}
-		if (!(seen->classes[i] & classes))
-			continue;
-		pr_err("bpm tree append: %s and %s (seq %lld) both select XDP device classes %u on nodes their selectors share; a device runs one XDP program, so give each class to one upatch or the two selectors that exclude each other",
-		       op->id, other->id, (long long)other->seq,
-		       seen->classes[i] & classes);
-		return -EBUSY;
-	}
-	return 0;
-}
-
-/* The sealed segment succ names, as a node walking back fetches it. */
-static int tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
-			     const char *cert,
-			     const struct tree_publication *succ,
-			     struct tree_publication *pred)
-{
-	char digest[BPM_MAX_DIGEST];
-	int ret;
-
-	ret = build_tree_fetch_sealed(c, repository, cert, NULL, succ, pred,
-				      digest, sizeof(digest));
-	if (ret)
-		pr_err("bpm tree append: the sealed segment %s, which ends at seq %lld, does not verify",
-		       succ->segment_manifest_digest,
-		       (long long)succ->base_seq);
-	return ret;
-}
-
-/*
- * The shared class check of an add over the sealed segments before cur,
- * back to seq 0: sealed when this append seals it, the others fetched
- * by digest. An add stays live until a delete of any later segment
- * withdraws it, so the deletes of every segment walked are kept.
- */
-static int tree_refuse_sealed_xdp_class(struct bpm_oci_client *c,
-					const char *repository,
-					const char *repo_ref, const char *cert,
-					const struct tree_publication *cur,
-					const struct tree_publication *sealed,
-					const struct tree_operation *op,
-					__u32 classes)
-{
-	const struct tree_publication *succ = cur, *segment = sealed;
-	struct tree_publication fetched[2] = {};
-	struct tree_xdp_classes *seen;
-	struct tree_later later = {};
-	int next = 0, ret;
-
-	ret = tree_walk_within(cur->base_seq, 0);
-	if (ret) {
-		pr_err("bpm tree append: a joining node walks back %lld operations, past the limit of %d, so the XDP device classes of the sealed segments cannot be checked",
-		       (long long)cur->base_seq, TREE_MAX_JOIN_OPS);
-		return ret;
-	}
-	seen = xmalloc(sizeof(*seen));
-	if (!seen)
-		return -ENOMEM;
-	ret = tree_later_take(&later, cur);
-	while (!ret) {
-		if (!segment) {
-			if (!succ->base_seq)
-				break;
-			tree_publication_free(&fetched[next]);
-			ret = tree_fetch_sealed(c, repository, cert, succ,
-						&fetched[next]);
-			if (ret)
-				break;
-			segment = &fetched[next];
-			next ^= 1;
-		}
-		memset(seen, 0, sizeof(*seen));
-		ret = tree_refuse_shared_xdp_class(c, repository, repo_ref,
-						   segment, &later, seen, op,
-						   classes);
-		if (!ret)
-			ret = tree_later_take(&later, segment);
-		succ = segment;
-		segment = NULL;
-	}
-	tree_later_free(&later);
-	tree_publication_free(&fetched[0]);
-	tree_publication_free(&fetched[1]);
-	xfree(seen, sizeof(*seen));
 	return ret;
 }
 
@@ -1253,7 +1037,6 @@ struct tree_append {
 	struct bpm_fixes	*fixes;
 	size_t			n_fixes;
 	struct tree_operation	*op;
-	struct tree_xdp_classes	*seen;
 	struct tree_upload	*uploads;
 	int			appended;
 	char			*payload;
@@ -1563,31 +1346,8 @@ static int tree_operation_start(struct tree_append *ta,
 	return 0;
 }
 
-static int tree_refuse_xdp_classes(struct tree_append *ta, const char *id,
-				   const __u8 *body, size_t body_len,
-				   __u32 *classes)
-{
-	int ret;
-
-	ret = upatch_xdp_classes(body, body_len, classes);
-	if (ret)
-		pr_err("bpm tree append: %s is not a valid upatch", id);
-	else
-		ret = tree_refuse_shared_xdp_class(&ta->c, ta->repository,
-						   ta->repo_ref, &ta->pub,
-						   NULL, ta->seen, ta->op,
-						   *classes);
-	if (!ret && *classes)
-		ret = tree_refuse_sealed_xdp_class(&ta->c, ta->repository,
-						   ta->repo_ref,
-						   ta->previous_cert,
-						   &ta->pub, ta->sealed,
-						   ta->op, *classes);
-	return ret;
-}
-
 static int tree_append_commit(struct tree_append *ta,
-			      const struct bpm_build_upatch *u, __u32 classes)
+			      const struct bpm_build_upatch *u)
 {
 	struct tree_publication *pub = &ta->pub;
 	struct tree_operation *op = ta->op;
@@ -1604,8 +1364,6 @@ static int tree_append_commit(struct tree_append *ta,
 	ret = tree_publication_append(pub, op);
 	if (ret)
 		return ret;
-	ta->seen->classes[pub->n_operations - 1] = classes;
-	ta->seen->known[pub->n_operations - 1] = true;
 	if (!ta->unload)
 		ta->fixes[pub->n_operations - 1] = u->tree.fixes;
 	pub->head_seq = op->seq;
@@ -1619,7 +1377,6 @@ static int tree_append_entry(struct tree_append *ta,
 	struct tree_upload *up = &ta->uploads[ta->appended];
 	const char *member;
 	__u8 *body = NULL;
-	__u32 classes = 0;
 	size_t body_len;
 	__s64 seq;
 	int ret;
@@ -1638,9 +1395,12 @@ static int tree_append_entry(struct tree_append *ta,
 		return ret;
 	}
 	ret = tree_operation_start(ta, u, seq);
-	if (!ret && !ta->unload)
-		ret = tree_refuse_xdp_classes(ta, u->tree.id, body, body_len,
-					      &classes);
+	if (!ret && !ta->unload) {
+		ret = upatch_load_readable(body, body_len);
+		if (ret)
+			pr_err("bpm tree append: %s is not a valid upatch",
+			       u->tree.id);
+	}
 	if (!ret)
 		ret = tree_describe_artifact(ta->repo_ref, body, body_len,
 					     u->tree.id, ta->unload,
@@ -1651,7 +1411,7 @@ static int tree_append_entry(struct tree_append *ta,
 	}
 	up->body = body;
 	up->body_len = body_len;
-	return tree_append_commit(ta, u, classes);
+	return tree_append_commit(ta, u);
 }
 
 static int tree_append_operations(struct tree_append *ta)
@@ -1659,9 +1419,8 @@ static int tree_append_operations(struct tree_append *ta)
 	int ret;
 
 	ta->op = xmalloc(sizeof(*ta->op));
-	ta->seen = xcalloc(1, sizeof(*ta->seen));
 	ta->uploads = xcalloc(BPM_BUILD_MAX_ENTRIES, sizeof(*ta->uploads));
-	if (!ta->op || !ta->seen || !ta->uploads)
+	if (!ta->op || !ta->uploads)
 		return -ENOMEM;
 	for (size_t i = 0; i < ta->spec->n_upatches; i++) {
 		if (!ta->spec->upatches[i].tree.present)
@@ -1787,7 +1546,6 @@ static void tree_append_free(struct tree_append *ta)
 	if (ta->op)
 		tree_selector_free(&ta->op->selector);
 	xfree(ta->op, sizeof(*ta->op));
-	xfree(ta->seen, sizeof(*ta->seen));
 	for (size_t i = 0; ta->uploads && i < BPM_BUILD_MAX_ENTRIES; i++) {
 		xfree(ta->uploads[i].manifest, BPM_MANIFEST_CAP);
 		xfree(ta->uploads[i].body, ta->uploads[i].body_len + 1);

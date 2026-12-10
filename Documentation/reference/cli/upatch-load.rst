@@ -59,12 +59,16 @@ Description
    is missing or another, until its signed directive unloads it.
 #. It parses the artifact: a LOAD artifact, a safe and signed name, a
    payload digest that matches the payload, valid attach metadata
-   (``parser_rejected``). A upatch that carries an attach script is
-   refused the same way. For a uprobe it checks each target binary
-   against its recorded build ID (``target_verify`` phase).
+   (``parser_rejected``). A upatch with an XDP program and no attach
+   script is refused the same way. For a uprobe it checks each target
+   binary against its recorded build ID (``target_verify`` phase).
 #. It loads the loader with ``BPF_PROG_LOAD`` against the ``.bpf``
    keyring. The kernel checks the signature before the verifier runs
    (``signed_loader_load`` phase).
+#. It runs the attach script of a upatch that has one, for the plan
+   that says which device each XDP program goes on (``attach_plan``
+   phase). A script that fails refuses the load
+   (``attach_script_failed``).
 #. It runs the loader, which loads the payload programs and maps
    (``payload_load`` phase).
 #. It attaches every program and pins the links under
@@ -101,16 +105,15 @@ them before it acts.
 LSM still apply. ``bpm`` passes it when it loads the upatches of a
 package.
 
-For XDP, the signed device-class mask selects interfaces present in the
-initial network namespace at load time, with one endpoint per veth pair.
-Each program can produce several ``link_<n>`` pins. Native XDP is
-required: a device without it is logged and skipped. A device that has
-native XDP but refuses it in its current settings is an error. A upatch with no
-attachable device yet still loads, and
-:doc:`/reference/cli/upatch-reconcile` attaches it when one appears. A
-device that is occupied or does not report multi-buffer XDP, and any other
-error, undoes all links the load
-created. :doc:`/upatches/write/attach-kinds` defines the classes and limits.
+For XDP, the plan of the attach script names the devices of the initial
+network namespace each program goes on, so each program can produce
+several ``link_<n>`` pins. A device that refuses the program fails the
+load, which undoes all links it created, unless the link's
+``on_refusal`` is ``"skip"``: the load then goes on without that
+device. A upatch whose plan names no device yet still loads, and
+:doc:`/reference/cli/upatch-reconcile` attaches it when a plan names
+one. :doc:`/upatches/write/attach-kinds` lists the refusals and
+:doc:`/upatches/write/attach-scripts` says how to write the script.
 
 Options
 -------
@@ -169,8 +172,8 @@ Report
      - ``upatch_load`` or ``upatch_unload``
    * - ``phase``
      - ``pre_flight``, ``parse``, ``target_verify``,
-       ``signed_loader_load``, ``payload_load``, ``link_create``, ``pin``,
-       ``persist``, ``tpm_extend`` or ``done``
+       ``signed_loader_load``, ``attach_plan``, ``payload_load``,
+       ``link_create``, ``pin``, ``persist``, ``tpm_extend`` or ``done``
    * - ``errno``, ``errno_name``
      - the error number and its name, or ``null``
    * - ``category``
@@ -213,7 +216,8 @@ Exit status and failure categories
 ``eventlog_full``, ``already_loaded``, ``parser_rejected``,
 ``signature_rejected``, ``signature_unsupported``, ``lsm_denied``,
 ``verifier_rejected``, ``attach_target_missing``, ``binary_mismatch``,
-``attach_scope_mismatch``, ``xdp_multibuf_unsupported``,
+``attach_scope_mismatch``, ``attach_script_failed``,
+``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
 ``xdp_driver_refused``, ``xdp_device_occupied``, ``tpm_error`` and
 ``unknown``.
 :doc:`/reference/failure-categories` gives the cause and the action for

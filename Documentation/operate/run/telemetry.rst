@@ -415,10 +415,11 @@ eventlog, is read with ``shirudo status --json`` on the target.
        :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``XdpCovered``, the seventh pair of ``cond``, at ``10``, ``WARN``,
        in several keepalives
-     - A device an XDP upatch selects runs without it: its driver
-       refuses the program or its XDP was turned off. Each reconcile
-       pass retries it at a cost to the target until the device changes
-       or the upatch is unloaded. Alert on it, and end it as
+     - The device links of an XDP upatch are not those its attach
+       script plans: a device's driver refuses the program, its XDP was
+       turned off, or the script fails. Each reconcile pass retries it
+       at a cost to the target until the device changes or the upatch
+       is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes.
    * - A counter of ``tamper`` rises
      - Something on the target tried an operation the guards refused.

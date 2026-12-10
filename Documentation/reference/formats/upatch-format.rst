@@ -416,13 +416,9 @@ Each program entry is 160 bytes:
        roles.
    * - +8
      - 8
-     - ``offset`` / ``xdp``
+     - ``offset``
      - Byte offset into the function for ``kprobe`` and for ``uprobe`` at a
        function; the file offset the target uses is in the ``UPUT`` record.
-       For XDP, a
-       little-endian ``u32 device_classes`` followed by ``u32 reserved``
-       (0). The mask is nonzero and uses only bits 1 (network-facing),
-       2 (virtual), 8 (VM) and 16 (unknown); 27 selects all classes.
        0 for every other kind and role.
    * - +16
      - 128
@@ -489,8 +485,8 @@ Each program entry is 160 bytes:
      - ``uprobe.multi/<absolute-path>:<function-glob>``,
        ``uprobe.multi.s/<absolute-path>:<function-glob>``
    * - 8
-     - native XDP device classes
-     - ``xdp/<decimal-mask>``
+     - native XDP
+     - ``xdp.frags``
    * - 9
      - uretprobe.multi
      - ``uretprobe.multi/<absolute-path>:<function-glob>``,
@@ -508,10 +504,10 @@ Each program entry is 160 bytes:
 
 :doc:`/upatches/write/attach-kinds` describes how the target attaches each kind.
 XDP retains the 160-byte entry and UPGM version 1; readers that do not
-know kind 8 refuse it. Its ``target`` and ``map`` are empty. A reader
-refuses a device-class mask that sets a bit outside 27, which bit 4 is,
-and a table whose XDP entries share a class.
-:doc:`/upatches/write/attach-kinds` says how a device is classified.
+know kind 8 refuse it. Its ``offset`` is 0 and its ``target`` and
+``map`` are empty, and a reader refuses an XDP entry with anything
+else: the entry names no device. The plan of the attach script in the
+`ATSC section`_ does, as :doc:`/upatches/write/attach-kinds` says.
 
 When any entry has kind 7, 9, 10 or 11, one ``UPUT`` block follows the
 program entries and ends the section. Without such an entry the section
@@ -795,8 +791,10 @@ each program's function name and section name from the object, and the
 build of a source with a manifest fails on a function name of more than
 63 bytes.
 
-``upatch load`` refuses a upatch that carries an ``ATSC`` section with
-``parser_rejected``.
+``upatch load`` refuses with ``parser_rejected`` a section whose number
+of programs is not that of the program table, and a upatch with an XDP
+program and no ``ATSC`` section. It runs the script in the
+``attach_plan`` phase (:doc:`/upatches/write/attach-scripts`).
 
 SHPL section
 ~~~~~~~~~~~~

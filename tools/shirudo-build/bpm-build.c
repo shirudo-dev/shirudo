@@ -383,10 +383,7 @@ static bool build_version_ok(const char *s)
 	return s && strlen(s) < 128 && bpm_semver_valid(s);
 }
 
-/*
- * A BPF upatch, or a Java agent jar, which has no maps to rewrite or
- * label and no programs for the tree's device classes.
- */
+/* A BPF upatch, or a Java agent jar, which has no maps to rewrite or label. */
 static bool build_upatch_type_ok(const struct bpm_build_upatch *u)
 {
 	if (!strcmp(u->type, "bpf"))

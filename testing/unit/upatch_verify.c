@@ -9,17 +9,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <net/if.h>
-
 #include "attach.h"
 #include "crypto.h"
 #include "paths.h"
 #include "unit.h"
 #include "upatch.h"
 #include "upatch_verify.h"
-#include "xdp.h"
 
-#define FIXTURE "fuzz/corpus/upatch/xdp-virtual"
+#define FIXTURE "fuzz/corpus/upatch/xdp"
 
 /* make -C testing runs from testing/, and by hand from the top of the tree. */
 static __u8 *read_fixture(size_t *len)
@@ -212,63 +209,23 @@ static void nothing_pinned_checks_clean(void)
 	EXPECT_EQ(c.coverage_err, 0);
 }
 
-/* A physical port, two veth ends of one pair, a loopback, in that order. */
-static void four_devices(struct xdp_device *devs)
-{
-	memset(devs, 0, 4 * sizeof(*devs));
-	devs[0].ifindex = 5;
-	memcpy(devs[0].parent_bus, "pci", sizeof("pci"));
-	devs[1].ifindex = 8;
-	devs[1].peer_ifindex = 6;
-	memcpy(devs[1].kind, "veth", sizeof("veth"));
-	devs[2].ifindex = 6;
-	devs[2].peer_ifindex = 8;
-	memcpy(devs[2].kind, "veth", sizeof("veth"));
-	devs[3].ifindex = 1;
-	devs[3].flags = IFF_LOOPBACK;
-}
-
-static void the_classes_want_a_link_on_every_device_they_select(void)
+static void an_upatch_that_is_not_pinned_has_no_device_pins(void)
 {
 	const struct prog_spec specs[] = {
-		{ .kind = UPATCH_ATTACH_XDP, .device_classes = UPATCH_XDP_VIRTUAL },
-		{ .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
-		{ .kind = UPATCH_ATTACH_XDP,
-		  .device_classes = UPATCH_XDP_NETWORK | UPATCH_XDP_VIRTUAL },
-	};
-	struct attach_plan wanted = {};
-	struct xdp_device devs[4];
-
-	four_devices(devs);
-	ASSERT_EQ(upatch_xdp_wanted(specs, 3, devs, 4, &wanted), 0);
-	ASSERT_UEQ(wanted.nr_links, 3);
-	EXPECT_UEQ(wanted.links[0].program, 0);
-	EXPECT_UEQ(wanted.links[0].ifindex, 6);
-	EXPECT_UEQ(wanted.links[1].program, 2);
-	EXPECT_UEQ(wanted.links[1].ifindex, 5);
-	EXPECT_UEQ(wanted.links[2].program, 2);
-	EXPECT_UEQ(wanted.links[2].ifindex, 6);
-	EXPECT_FALSE(wanted.links[0].skip_refused);
-	attach_plan_free(&wanted);
-}
-
-static void classes_that_select_no_device_want_no_link(void)
-{
-	const struct prog_spec specs[] = {
-		{ .kind = UPATCH_ATTACH_XDP, .device_classes = UPATCH_XDP_VM },
+		{ .kind = UPATCH_ATTACH_XDP },
 		{ .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
 	};
-	struct attach_plan wanted = { .nr_links = 7 };
-	struct xdp_device devs[4];
+	struct attach_pins pins = { .nr_links = 7 };
+	__u32 next = 9;
 
-	four_devices(devs);
-	ASSERT_EQ(upatch_xdp_wanted(specs, 2, devs, 4, &wanted), 0);
-	EXPECT_UEQ(wanted.nr_links, 0);
-	EXPECT_TRUE(!wanted.links);
-	ASSERT_EQ(upatch_xdp_wanted(specs, 2, NULL, 0, &wanted), 0);
-	EXPECT_UEQ(wanted.nr_links, 0);
-	ASSERT_EQ(upatch_xdp_wanted(specs + 1, 1, devs, 4, &wanted), 0);
-	EXPECT_UEQ(wanted.nr_links, 0);
+	if (access(BPFFS_UPATCHES_DIR, F_OK) == 0)
+		unit_skip("upatches are pinned on this host");
+	EXPECT_TRUE(upatch_device_pins("unit-not-loaded", specs, 2, &pins,
+				       &next) < 0);
+	EXPECT_UEQ(pins.nr_links, 0);
+	EXPECT_TRUE(!pins.links);
+	EXPECT_UEQ(next, 0);
+	attach_pins_free(&pins);
 }
 
 static const struct unit_case cases[] = {
@@ -282,8 +239,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(links_of_a_missing_archive_are_stale),
 	UNIT_CASE(specs_of_a_missing_archive_are_stale),
 	UNIT_CASE(nothing_pinned_checks_clean),
-	UNIT_CASE(the_classes_want_a_link_on_every_device_they_select),
-	UNIT_CASE(classes_that_select_no_device_want_no_link),
+	UNIT_CASE(an_upatch_that_is_not_pinned_has_no_device_pins),
 	{}
 };
 

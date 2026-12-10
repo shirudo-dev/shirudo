@@ -95,11 +95,14 @@ static int note_uncovered(const char *name, const char *dev, const char *why,
 			  void *ctx)
 {
 	char entry[UPATCH_NAME_MAX + XDP_IFNAME_MAX + 64];
+	int ret;
 
-	if (strsprintf(entry, sizeof(entry), "%s on %s (%s)", name, dev,
-		       why) < 0)
-		return note_unmeasured(name, ctx);
-	return note_unmeasured(entry, ctx);
+	if (dev)
+		ret = strsprintf(entry, sizeof(entry), "%s on %s (%s)", name,
+				 dev, why);
+	else
+		ret = strsprintf(entry, sizeof(entry), "%s (%s)", name, why);
+	return note_unmeasured(ret < 0 ? name : entry, ctx);
 }
 
 static int notdot(const struct dirent *e)

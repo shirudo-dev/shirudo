@@ -7,10 +7,7 @@
 # manifest segment-<k> with its bytes unchanged, and starts the next
 # segment at the sealed head with the sealed digest and the history root
 # there, recomputed here. An append is never split; fixes and selectors
-# carry across a seal. The XDP class check reaches the adds of the sealed
-# segments, fetched by digest and verified as a joining node verifies
-# them, an add a later segment deleted no longer counts, and an add
-# without XDP classes fetches no sealed segment.
+# carry across a seal, and an append reads no segment but the one in hand.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -50,17 +47,12 @@ export SHIRUDO_BUILD="$B" BPM_OCI_SCHEME=http
 export REGISTRY_AUTH_FILE="$WORK/absent-auth.json" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 unset BPM_OCI_CA_FILE BPM_OCI_USERNAME BPM_OCI_PASSWORD
 
-# A package named $1 of one upatch per further name, each an XDP program
-# for the device classes $2 or, when $2 is empty, an fentry program, with
-# the tree entry lines $3.
+# A package named $1 of one upatch per further name, each an fentry
+# program, with the tree entry lines $2.
 package() {
-	name=$1 classes=$2 entry=$3
-	shift 3
-	if [ -n "$classes" ]; then
-		program="SEC(\"xdp/$classes\")\nint xdp_pass(struct xdp_md *ctx)\n{\n\treturn XDP_PASS;\n}"
-	else
-		program="SEC(\"fentry/do_nanosleep\")\nint BPF_PROG(fn)\n{\n\treturn 0;\n}"
-	fi
+	name=$1 entry=$2
+	shift 2
+	program="SEC(\"fentry/do_nanosleep\")\nint BPF_PROG(fn)\n{\n\treturn 0;\n}"
 	mkdir -p "$WORK/$name" &&
 	ln -s "$REPO/vendor" "$WORK/$name/vendor" &&
 	ln -s "$REPO/bpf" "$WORK/$name/bpf" &&
@@ -77,13 +69,11 @@ package() {
 
 SITE_A='\n[upatches.tree.selector.labels]\nsite = ["a"]\n'
 test_expect_success 'bpm build packages the upatches the appends publish' '
-	package t7009a "" \
+	package t7009a \
 		"fixes = [\"EXAMPLE-0102\", \"EXAMPLE-0101\"]$SITE_A" t7009a &&
-	package t7009m "" "" t7009m1 t7009m2 t7009m3 &&
-	package t7009xa 2 "$SITE_A" t7009xa &&
-	package t7009xb 2 "$SITE_A" t7009xb
+	package t7009m "" t7009m1 t7009m2 t7009m3
 '
-for p in t7009a t7009m t7009xa t7009xb; do
+for p in t7009a t7009m; do
 	[ -s "$WORK/$p-1.0.0.bee" ] || test_done
 done
 
@@ -406,71 +396,22 @@ sealed_requests() {
 	PY
 }
 
-test_expect_success 'an XDP add whose class a live add of a sealed segment selects is refused' '
-	append t7009xa xdp --segment-ops 1 &&
-	append t7009a xdp --segment-ops 1 &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/xdp.manifest" &&
-	! append t7009xb xdp --segment-ops 1 &&
-	grep -q "t7009xb and t7009xa (seq 1) both select XDP device classes 2 " \
-		"$WORK/err" &&
-	cmp -s "$WORK/xdp.manifest" "$REG/ns/xdp/manifests/stable" &&
-	test ! -e "$REG/ns/xdp/manifests/segment-2" &&
-	! ls "$REG/ns/xdp/manifests" | grep -q "upatch-t7009xb"
-'
-
-test_expect_success 'an XDP add is taken once a later segment deleted the earlier add' '
-	append t7009xa xdp --segment-ops 1 --op delete &&
-	append t7009xb xdp --segment-ops 1 &&
-	segments <<-\PY
-	import sys; sys.path.insert(0, sys.argv[1])
-	import pathlib, segments as s
-	chain = s.walk(pathlib.Path(sys.argv[2]) / "xdp")
-	ops = [(op["seq"], op["op"], op["id"]) for c in chain for op in c["doc"]["operations"]]
-	assert ops == [(1, "add", "t7009xa"), (2, "add", "t7009a"),
-	               (3, "delete", "t7009xa"), (4, "add", "t7009xb")], ops
-	assert len(chain) == 4, chain
-	PY
-'
-
-test_expect_success 'an add without XDP classes fetches no sealed segment' '
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009a xdp --segment-ops 1 &&
-	test -e "$REG/ns/xdp/manifests/segment-4" &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
+test_expect_success 'an append fetches no sealed segment' '
+	append t7009a hand --segment-ops 1 &&
+	append t7009m hand --segment-ops 1 &&
+	cp "$REG/ns/hand/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append t7009a hand --segment-ops 1 &&
+	test -e "$REG/ns/hand/manifests/segment-2" &&
+	sealed_requests hand "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009a xdp --segment-ops 64 &&
-	test ! -e "$REG/ns/xdp/manifests/segment-5" &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
+	cp "$REG/ns/hand/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append t7009a hand --segment-ops 64 &&
+	test ! -e "$REG/ns/hand/manifests/segment-3" &&
+	sealed_requests hand "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
 	! grep -q "manifests/segment-" "$LOG"
-'
-
-test_expect_success 'an XDP add fetches every sealed segment by digest' '
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009xb xdp &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
-	test "$(grep -c "^GET .*/manifests/sha256:" "$WORK/fetched")" -eq 4
-'
-
-test_expect_success 'an XDP add refuses a sealed segment that is not the one named' '
-	first=$(segments <<-\PY
-	import sys; sys.path.insert(0, sys.argv[1])
-	import pathlib, segments as s
-	print(s.walk(pathlib.Path(sys.argv[2]) / "xdp")[0]["digest"])
-	PY
-	) &&
-	cp "$REG/ns/xdp/manifests/$first" "$WORK/first.manifest" &&
-	cp "$REG/ns/xdp/manifests/segment-2" "$REG/ns/xdp/manifests/$first" &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/xdp.manifest" &&
-	! append t7009xb xdp &&
-	grep -qx "bpm tree append: the sealed segment $first, which ends at seq 1, does not verify" \
-		"$WORK/err" &&
-	cmp -s "$WORK/xdp.manifest" "$REG/ns/xdp/manifests/stable" &&
-	cp "$WORK/first.manifest" "$REG/ns/xdp/manifests/$first"
 '
 
 test_done
