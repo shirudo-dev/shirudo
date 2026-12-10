@@ -20,16 +20,16 @@ use std::time::{Duration, Instant};
 use hyper::Method;
 use hyper::body::Bytes;
 use hyper::http::request::Parts;
+use serde::Serialize;
 use tracing::{info, warn};
 
 use super::names;
 use super::policy::Policy;
 use super::proto::{
-    self, AWS_ACCOUNTS_SCHEMA, Assignment, AwsAccountsDoc, AwsTrust, BUILD_SCHEMA, BUILDS_SCHEMA,
-    Build, BuildsDoc, GROUP_SCHEMA, GROUPS_SCHEMA, Group, GroupsDoc, LOGIN_SCHEMA, LoginDoc,
-    MACHINE_SCHEMA, MACHINES_SCHEMA, MachinesDoc, NODE_SCHEMA, NODES_SCHEMA, Node, NodesDoc,
-    QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA, TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA,
-    TenantTokensDoc, Tree, TreesDoc,
+    self, AWS_ACCOUNTS_SCHEMA, Assignment, AwsTrust, BUILD_SCHEMA, BUILDS_SCHEMA, Build,
+    GROUP_SCHEMA, GROUPS_SCHEMA, Group, LOGIN_SCHEMA, ListDoc, LoginDoc, MACHINE_SCHEMA,
+    MACHINES_SCHEMA, NODE_SCHEMA, NODES_SCHEMA, Node, QUERY_MAX, RECORD_MAX, TENANT_TOKEN_SCHEMA,
+    TENANT_TOKENS_SCHEMA, TREE_SCHEMA, TREES_SCHEMA, Tree,
 };
 use super::store::{self, Store};
 use crate::operator::tenant_of;
@@ -39,7 +39,7 @@ use crate::operator::{
 };
 use crate::operator::{Caller, KeyRing, Keys, Refusal};
 use crate::runtime::cache::Cache;
-use crate::runtime::clickhouse::ClickHouse;
+use crate::runtime::clickhouse::{ClickHouse, Page};
 use crate::runtime::clock::Clock;
 use crate::runtime::names::is_name;
 use crate::runtime::server::{Reply, Route, Routes};
@@ -299,14 +299,12 @@ impl Service {
             }
             Verb::List => {
                 let page = self.store.trees(&caller.tenant, name, call.limit).await?;
-                let next = page.items.last().filter(|_| page.more);
-                Reply::document(
-                    200,
-                    &TreesDoc {
-                        schema: TREES_SCHEMA,
-                        trees: page.items.iter().map(|tree| tree.doc(None)).collect(),
-                        next: next.map(|tree| tree.tree_id.as_str()),
-                    },
+                list_reply(
+                    TREES_SCHEMA,
+                    "trees",
+                    &page,
+                    |r| r.doc(None),
+                    |r| &r.tree_id,
                 )
             }
         })
@@ -336,14 +334,12 @@ impl Service {
             }
             Verb::List => {
                 let page = self.store.builds(&caller.tenant, name, call.limit).await?;
-                let next = page.items.last().filter(|_| page.more);
-                Reply::document(
-                    200,
-                    &BuildsDoc {
-                        schema: BUILDS_SCHEMA,
-                        builds: page.items.iter().map(|build| build.doc(None)).collect(),
-                        next: next.map(|build| build.version_id.as_str()),
-                    },
+                list_reply(
+                    BUILDS_SCHEMA,
+                    "builds",
+                    &page,
+                    |r| r.doc(None),
+                    |r| &r.version_id,
                 )
             }
         })
@@ -382,14 +378,12 @@ impl Service {
                     .tenants
                     .aws_accounts(&caller.tenant, name, call.limit)
                     .await?;
-                let next = page.more.then(|| page.items.last()).flatten();
-                Reply::document(
-                    200,
-                    &AwsAccountsDoc {
-                        schema: AWS_ACCOUNTS_SCHEMA,
-                        accounts: page.items.iter().map(|record| record.doc(None)).collect(),
-                        next: next.map(|record| record.account.as_str()),
-                    },
+                list_reply(
+                    AWS_ACCOUNTS_SCHEMA,
+                    "accounts",
+                    &page,
+                    |r| r.doc(None),
+                    |r| &r.account,
                 )
             }
         })
@@ -423,14 +417,12 @@ impl Service {
                     .tenants
                     .machines(&caller.tenant, name, call.limit)
                     .await?;
-                let next = page.more.then(|| page.items.last()).flatten();
-                Reply::document(
-                    200,
-                    &MachinesDoc {
-                        schema: MACHINES_SCHEMA,
-                        machines: page.items.iter().map(|machine| machine.doc(None)).collect(),
-                        next: next.map(|machine| machine.ek_name.as_str()),
-                    },
+                list_reply(
+                    MACHINES_SCHEMA,
+                    "machines",
+                    &page,
+                    |r| r.doc(None),
+                    |r| &r.ek_name,
                 )
             }
         })
@@ -460,15 +452,7 @@ impl Service {
             }
             Verb::List => {
                 let page = self.store.groups(&caller.tenant, name, call.limit).await?;
-                let next = page.items.last().filter(|_| page.more);
-                Reply::document(
-                    200,
-                    &GroupsDoc {
-                        schema: GROUPS_SCHEMA,
-                        groups: page.items.iter().map(|group| group.doc(None)).collect(),
-                        next: next.map(|group| group.name.as_str()),
-                    },
-                )
+                list_reply(GROUPS_SCHEMA, "groups", &page, |r| r.doc(None), |r| &r.name)
             }
         })
     }
@@ -497,14 +481,12 @@ impl Service {
             }
             Verb::List => {
                 let page = self.store.nodes(&caller.tenant, name, call.limit).await?;
-                let next = page.items.last().filter(|_| page.more);
-                Reply::document(
-                    200,
-                    &NodesDoc {
-                        schema: NODES_SCHEMA,
-                        nodes: page.items.iter().map(|node| node.doc(None)).collect(),
-                        next: next.map(|node| node.ak_name.as_str()),
-                    },
+                list_reply(
+                    NODES_SCHEMA,
+                    "nodes",
+                    &page,
+                    |r| r.doc(None),
+                    |r| &r.ak_name,
                 )
             }
         })
@@ -540,18 +522,12 @@ impl Service {
                     .tenants
                     .tokens(&caller.tenant, name, call.limit)
                     .await?;
-                let next = page.items.last().filter(|_| page.more);
-                Reply::document(
-                    200,
-                    &TenantTokensDoc {
-                        schema: TENANT_TOKENS_SCHEMA,
-                        tokens: page
-                            .items
-                            .iter()
-                            .map(|token| token.doc(None, None))
-                            .collect(),
-                        next: next.map(|token| token.token_sha256.as_str()),
-                    },
+                list_reply(
+                    TENANT_TOKENS_SCHEMA,
+                    "tokens",
+                    &page,
+                    |r| r.doc(None, None),
+                    |r| &r.token_sha256,
                 )
             }
         })
@@ -683,6 +659,28 @@ impl Service {
         };
         reply.unwrap_or_else(|failure| self.refused(&caller, action, name, failure))
     }
+}
+
+/// The reply to a list: each entry of `page` as `entry` writes it,
+/// under `member`, and the name of the last as `next` when more follow.
+fn list_reply<'a, T, D: Serialize>(
+    schema: &'static str,
+    member: &'static str,
+    page: &'a Page<T>,
+    entry: impl Fn(&'a T) -> D,
+    name: impl Fn(&'a T) -> &'a str,
+) -> Reply {
+    let next = page.items.last().filter(|_| page.more).map(name);
+    let entries = page.items.iter().map(entry).collect();
+    Reply::document(
+        200,
+        &ListDoc {
+            schema,
+            member,
+            entries,
+            next,
+        },
+    )
 }
 
 /// A change a store did not make, by the store: the tree records' or

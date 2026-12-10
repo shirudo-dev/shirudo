@@ -423,11 +423,9 @@ impl Store {
 
     pub async fn tree(&self, tenant: &str, tree_id: &str) -> Result<Option<Tree>, ChError> {
         let params = [("tenant", tenant), ("name", tree_id)];
-        let rows = self
-            .clickhouse
-            .select::<TreeRow, Tree>("trees", GET_TREE, &params)
-            .await?;
-        at_most_one("trees", rows)
+        self.clickhouse
+            .one::<TreeRow, Tree>("trees", GET_TREE, &params)
+            .await
     }
 
     /// The tenant's trees after the name `after`, in the order of
@@ -521,11 +519,9 @@ impl Store {
 
     pub async fn group(&self, tenant: &str, name: &str) -> Result<Option<Group>, ChError> {
         let params = [("tenant", tenant), ("name", name)];
-        let rows = self
-            .clickhouse
-            .select::<GroupRow, Group>("deploy_groups", GET_GROUP, &params)
-            .await?;
-        at_most_one("deploy_groups", rows)
+        self.clickhouse
+            .one::<GroupRow, Group>("deploy_groups", GET_GROUP, &params)
+            .await
     }
 
     pub async fn groups(
@@ -581,11 +577,9 @@ impl Store {
 
     pub async fn build(&self, tenant: &str, version_id: &str) -> Result<Option<Build>, ChError> {
         let params = [("tenant", tenant), ("name", version_id)];
-        let rows = self
-            .clickhouse
-            .select::<BuildRow, Build>("expected_builds", GET_BUILD, &params)
-            .await?;
-        at_most_one("expected_builds", rows)
+        self.clickhouse
+            .one::<BuildRow, Build>("expected_builds", GET_BUILD, &params)
+            .await
     }
 
     pub async fn builds(
@@ -638,11 +632,9 @@ impl Store {
 
     /// A key's binding, whichever tenant holds it.
     async fn bound(&self, ak_name: &str) -> Result<Option<Bound>, ChError> {
-        let rows = self
-            .clickhouse
-            .select::<NodeRow, Bound>("node_groups", GET_NODE, &[("name", ak_name)])
-            .await?;
-        at_most_one("node_groups", rows)
+        self.clickhouse
+            .one::<NodeRow, Bound>("node_groups", GET_NODE, &[("name", ak_name)])
+            .await
     }
 
     /// A node's binding, when the tenant holds its key.
@@ -678,11 +670,9 @@ impl Store {
 
     /// A key's enrollment, in whichever tenant it enrolled into.
     async fn enrolled_in(&self, ak_name: &str) -> Result<Option<Enrolled>, ChError> {
-        let rows = self
-            .clickhouse
-            .select::<EnrolledRow, Enrolled>("enrollments", ENROLLED_IN, &[("name", ak_name)])
-            .await?;
-        at_most_one("enrollments", rows)
+        self.clickhouse
+            .one::<EnrolledRow, Enrolled>("enrollments", ENROLLED_IN, &[("name", ak_name)])
+            .await
     }
 
     /// What the tenant has of a key: its enrollment into the tenant and

@@ -8,7 +8,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use super::names;
@@ -477,14 +478,6 @@ pub struct MachineDoc<'a> {
     pub node_id: &'a str,
 }
 
-#[derive(Serialize)]
-pub struct MachinesDoc<'a> {
-    pub schema: &'static str,
-    pub machines: Vec<MachineDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
-}
-
 /// What the tenant puts in the trust policy of its role: who assumes
 /// it and under which external ID.
 #[derive(Clone, Copy)]
@@ -507,14 +500,6 @@ pub struct AwsAccountDoc<'a> {
     pub external_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub principal: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct AwsAccountsDoc<'a> {
-    pub schema: &'static str,
-    pub accounts: Vec<AwsAccountDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
 }
 
 impl AwsAccount {
@@ -593,46 +578,26 @@ impl TenantToken {
     }
 }
 
-#[derive(Serialize)]
-pub struct TenantTokensDoc<'a> {
+/// A list reply: the entries under `member`, and `next`, the name to
+/// ask for the rest after, there only when the list was cut at
+/// LIST_MAX entries.
+pub struct ListDoc<'a, D> {
     pub schema: &'static str,
-    pub tokens: Vec<TenantTokenDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: &'static str,
+    pub entries: Vec<D>,
     pub next: Option<&'a str>,
 }
 
-/// A list reply. `next` is the name to ask for the rest after, and is
-/// there only when the list was cut at LIST_MAX entries.
-#[derive(Serialize)]
-pub struct TreesDoc<'a> {
-    pub schema: &'static str,
-    pub trees: Vec<TreeDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct GroupsDoc<'a> {
-    pub schema: &'static str,
-    pub groups: Vec<GroupDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct BuildsDoc<'a> {
-    pub schema: &'static str,
-    pub builds: Vec<BuildDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-pub struct NodesDoc<'a> {
-    pub schema: &'static str,
-    pub nodes: Vec<NodeDoc<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next: Option<&'a str>,
+impl<D: Serialize> Serialize for ListDoc<'_, D> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(2 + usize::from(self.next.is_some())))?;
+        map.serialize_entry("schema", self.schema)?;
+        map.serialize_entry(self.member, &self.entries)?;
+        if let Some(next) = self.next {
+            map.serialize_entry("next", next)?;
+        }
+        map.end()
+    }
 }
 
 #[cfg(test)]
@@ -943,9 +908,10 @@ mod tests {
             put_by: String::new(),
             ..entry.clone()
         };
-        let list = TenantTokensDoc {
+        let list = ListDoc {
             schema: TENANT_TOKENS_SCHEMA,
-            tokens: vec![loaded.doc(None, None)],
+            member: "tokens",
+            entries: vec![loaded.doc(None, None)],
             next: Some(&loaded.token_sha256),
         };
         assert_eq!(
@@ -967,9 +933,10 @@ mod tests {
             endpoint: "oci://h/r".into(),
             reference: "stable".into(),
         };
-        let cut = TreesDoc {
+        let cut = ListDoc {
             schema: TREES_SCHEMA,
-            trees: vec![tree.doc(None)],
+            member: "trees",
+            entries: vec![tree.doc(None)],
             next: Some("fleet-base"),
         };
         assert_eq!(
@@ -979,9 +946,10 @@ mod tests {
                 r#""endpoint":"oci://h/r","reference":"stable"}],"next":"fleet-base"}"#
             )
         );
-        let whole = NodesDoc {
+        let whole = ListDoc::<NodeDoc> {
             schema: NODES_SCHEMA,
-            nodes: Vec::new(),
+            member: "nodes",
+            entries: Vec::new(),
             next: None,
         };
         assert_eq!(

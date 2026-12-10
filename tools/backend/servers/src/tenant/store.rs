@@ -461,11 +461,10 @@ impl Store {
     /// key: the claims of one are nothing to the other.
     pub async fn machine(&self, tenant: &str, ek_name: &str) -> Result<Option<Machine>, ChError> {
         let params = [("name", ek_name), ("tenant", tenant)];
-        let rows = self
+        Ok(self
             .clickhouse
-            .select::<MachineRow, Claimed>("tenant_machines", GET_MACHINE, &params)
-            .await?;
-        Ok(at_most_one("tenant_machines", rows)?
+            .one::<MachineRow, Claimed>("tenant_machines", GET_MACHINE, &params)
+            .await?
             .filter(|claimed| claimed.tenant == tenant)
             .map(|claimed| claimed.machine))
     }
@@ -584,11 +583,10 @@ impl Store {
         account: &str,
     ) -> Result<Option<AwsAccount>, ChError> {
         let params = [("name", account), ("tenant", tenant)];
-        let rows = self
+        Ok(self
             .clickhouse
-            .select::<AwsAccountRow, Registered>("tenant_aws_accounts", GET_AWS_ACCOUNT, &params)
-            .await?;
-        Ok(at_most_one("tenant_aws_accounts", rows)?
+            .one::<AwsAccountRow, Registered>("tenant_aws_accounts", GET_AWS_ACCOUNT, &params)
+            .await?
             .filter(|registered| registered.tenant == tenant)
             .map(|registered| registered.record))
     }
@@ -683,11 +681,9 @@ impl Store {
     /// operators' alike.
     pub async fn token(&self, tenant: &str, digest: &str) -> Result<Option<TenantToken>, ChError> {
         let params = [("tenant", tenant), ("name", digest)];
-        let rows = self
-            .clickhouse
-            .select::<TokenRow, TenantToken>("tenant_tokens", GET_TOKEN, &params)
-            .await?;
-        at_most_one("tenant_tokens", rows)
+        self.clickhouse
+            .one::<TokenRow, TenantToken>("tenant_tokens", GET_TOKEN, &params)
+            .await
     }
 
     /// The tenant's tokens after the digest `after`, in the order of

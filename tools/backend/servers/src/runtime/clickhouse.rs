@@ -371,6 +371,21 @@ impl ClickHouse {
             .collect()
     }
 
+    /// The one row a statement returns for a name, if any, held to
+    /// its form again as a `T`.
+    pub async fn one<R, T>(
+        &self,
+        table: &str,
+        query: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Option<T>, ChError>
+    where
+        R: DeserializeOwned,
+        T: TryFrom<R, Error = ChError>,
+    {
+        at_most_one(table, self.select::<R, T>(table, query, params).await?)
+    }
+
     /// One page of a tenant's list: the rows after `after`, as many as
     /// `cut` lets an answer hold.
     pub async fn list<R, T>(
