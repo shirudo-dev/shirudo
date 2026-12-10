@@ -86,6 +86,8 @@ struct upatch_attach_script_view {
 	__u32		nr_programs;
 	__u32		nr_orders;
 	char		entrypoint[32];
+	/* Empty for a script that exports nothing. */
+	char		export[32];
 };
 
 struct upatch_attach_source_view {

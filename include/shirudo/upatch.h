@@ -188,7 +188,9 @@ struct upatch_decoder_blob {
  * programs declare one struct attach_manifest in .rodata; shirudo-build
  * embeds the sources it names, in its order, before signing. They load
  * into one state, and entrypoint names the function that returns the
- * plan. The plan names programs, which the program table does not, so
+ * plan. export, when it is not empty, names the function that returns
+ * the body of the log record the upatch exports about its links. The
+ * plan names programs, which the program table does not, so
  * the section holds the function name and the section name of every
  * program, in the order of the table. A tcx program may declare a
  * struct attach_order, which names upatches whose tcx programs run after
@@ -217,6 +219,7 @@ struct attach_manifest {
 	__le16		reserved;
 	char	sources[UPATCH_ATTACH_SOURCES_MAX][64];
 	char	entrypoint[32];
+	char	export[32];
 };
 
 struct attach_order {
@@ -257,6 +260,7 @@ struct upatch_attach_script {
 	__le32		nr_orders;
 	__le32		reserved;
 	char	entrypoint[32];
+	char	export[32];
 	/*
 	 * Then: nr_programs struct upatch_attach_program entries and
 	 * nr_orders struct upatch_attach_order entries.
@@ -264,12 +268,12 @@ struct upatch_attach_script {
 	struct upatch_attach_source sources[];
 };
 
-BUILD_BUG_ON(sizeof(struct attach_manifest) != 300);
+BUILD_BUG_ON(sizeof(struct attach_manifest) != 332);
 BUILD_BUG_ON(sizeof(struct attach_order) != 2120);
 BUILD_BUG_ON(sizeof(struct upatch_attach_source) != 72);
 BUILD_BUG_ON(sizeof(struct upatch_attach_program) != 72);
 BUILD_BUG_ON(sizeof(struct upatch_attach_order) != 16);
-BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 64);
+BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 96);
 
 /*
  * The attach metadata of a LOAD upatch, its ATTACH section: how the

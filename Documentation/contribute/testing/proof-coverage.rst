@@ -1206,7 +1206,8 @@ Upatch format, metadata, and writers
        first source starting where the entries end, each other source
        and then each section name where the bytes before it end, and
        the last of them ending the section; a function name, a language
-       and an API version set and the reserved field zero; nothing kept
+       and an API version set, the name of an export function that ends
+       and the reserved field zero; nothing kept
        on refusal, ``-ENOENT`` past the last source and past the last
        program, and for an order
    * - ``upatch-attach-orders``
@@ -1359,13 +1360,15 @@ Upatch format, metadata, and writers
        ``upatch_attach_program_view()`` and
        ``upatch_attach_order_view()``
      - 0 to 4 sources of 3, 1, 2 and 1 bytes; any manifest the writer
-       takes that names them in 2 bytes each, with any function name;
+       takes that names them in 2 bytes each, with any function name and
+       any export function name or none;
        with a source, 2 programs named in 2 bytes each, with section
        names of 2 and 1 bytes, and an order of each program, either
        way, against a upatch named in 2 bytes
      - A section of the length the format gives, which the reader takes;
-       the views show the manifest's language, API version and function
-       name, each source's name padded with zeros and its bytes at its
+       the views show the manifest's language, API version, function
+       name and export function name, each source's name padded with
+       zeros and its bytes at its
        offset, each program's name padded with zeros and its section
        name at its offset, and each order's program, its way and its
        upatch name with its NUL at its offset; no section without a

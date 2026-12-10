@@ -64,7 +64,7 @@ int BPF_PROG(${3:-t3015_after_fn})
 EOF
 }
 
-# manifest <name> <sources> <function>
+# manifest <name> <sources> <function> [<export function>]
 manifest() {
 	cat <<EOF
 const struct attach_manifest $1 SEC(".rodata") = {
@@ -74,6 +74,7 @@ const struct attach_manifest $1 SEC(".rodata") = {
 	.api_version = 1,
 	.sources = { $2 },
 	.entrypoint = "$3",
+	.export = "${4:-}",
 };
 EOF
 }
@@ -108,6 +109,7 @@ script = d[\"attach_script\"]
 assert script[\"language\"] == \"lua\", script
 assert script[\"api_version\"] == 1, script
 assert script[\"entrypoint\"] == \"attach\", script
+assert script[\"export\"] is None, script
 names = [s[\"source_file\"] for s in script[\"sources\"]]
 assert names == [\"lib/helper.lua\", \"attach.lua\"], names
 for s in script[\"sources\"]:
@@ -127,6 +129,7 @@ test_expect_success 'upatch info lists the sources in the order they load' '
 	sed -n "/^Attach script:/,\$p" "$WORK/ok/info" >"$WORK/ok/section" &&
 	grep -q "Language: *lua (api=1)" "$WORK/ok/section" &&
 	grep -q "Entrypoint: *attach\$" "$WORK/ok/section" &&
+	grep -q "Export: *none\$" "$WORK/ok/section" &&
 	[ "$(grep -c "Source:" "$WORK/ok/section")" = 2 ] &&
 	grep "Source:" "$WORK/ok/section" | sed -n 1p | grep -q "lib/helper.lua (32 bytes)" &&
 	grep "Source:" "$WORK/ok/section" | sed -n 2p | grep -q "attach.lua (43 bytes)"
@@ -258,6 +261,27 @@ test_expect_success 'a function name that is no Lua identifier fails the build' 
 	program "$WORK/noname" "$(manifest m "\"attach.lua\"" "")" &&
 	lua "$WORK/noname" &&
 	refused "$WORK/noname" "names no Lua function to call"
+'
+
+test_expect_success 'a manifest can name the function that returns a log record' '
+	program "$WORK/export" "$(manifest m "\"attach.lua\"" attach report)" &&
+	lua "$WORK/export" &&
+	build "$WORK/export" &&
+	"$S" upatch info "$WORK/export/u.upatch" --json 2>/dev/null |
+	python3 -c "
+import json, sys
+script = json.load(sys.stdin)[\"attach_script\"]
+assert script[\"entrypoint\"] == \"attach\", script
+assert script[\"export\"] == \"report\", script
+" &&
+	"$S" upatch info "$WORK/export/u.upatch" 2>/dev/null |
+	grep -q "^  Export: *report\$"
+'
+
+test_expect_success 'an export function name that is no Lua identifier fails the build' '
+	program "$WORK/export-ident" "$(manifest m "\"attach.lua\"" attach "os.exit")" &&
+	lua "$WORK/export-ident" &&
+	refused "$WORK/export-ident" "names an export function whose name is no Lua identifier"
 '
 
 # A function name of 64 characters, one more than the section holds.

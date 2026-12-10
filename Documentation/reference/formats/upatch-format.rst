@@ -680,7 +680,7 @@ API.
 ATSC section
 ~~~~~~~~~~~~
 
-A 64-byte header, ``nr_sources`` source entries and ``nr_programs``
+A 96-byte header, ``nr_sources`` source entries and ``nr_programs``
 program entries of 72 bytes each and ``nr_orders`` order entries of 16
 bytes each, then the Lua sources, concatenated without terminators in
 the order they load into one state, then the section names of the
@@ -732,6 +732,12 @@ orders, each with its NUL.
      - 32
      - ``entrypoint``
      - NUL-terminated name of the Lua function that returns the plan.
+   * - +64
+     - 32
+     - ``export``
+     - NUL-terminated name of the Lua function that returns the body of
+       the upatch's log record about its links, or empty for a upatch
+       that exports none.
 
 Each source entry:
 
@@ -830,10 +836,11 @@ upatch without an order, or the last source in one without a program.
 
 The writer takes the section from the one ``struct attach_manifest``
 that the BPF program declares in ``.rodata`` (:src:`bpf/lib/attach.h`,
-300 bytes, magic ``0x48435441``, the bytes ``ATCH``, ``u16`` fields
+332 bytes, magic ``0x48435441``, the bytes ``ATCH``, ``u16`` fields
 ``version``, ``language``, ``api_version`` and ``reserved``, then
 ``sources``, four names of 64 bytes of which the unused ones stay empty,
-and ``entrypoint``, 32 bytes). It scans ``.rodata`` at 4-byte steps and
+``entrypoint``, 32 bytes, and ``export``, 32 bytes, which stays empty
+without an export function). It scans ``.rodata`` at 4-byte steps and
 reads each source file, at most 16 MiB, from the directory of the
 ``.bpf.c`` file. A source that is not there comes from the directory of
 shirudo's BPF headers, which holds :src:`bpf/lib/netdev.lua`, so a
@@ -842,7 +849,8 @@ of that name comes first. The build fails on a second manifest, on a
 ``language`` or ``api_version`` other than the values above, on a source
 name that is empty before a later one, named twice, absolute or with a
 ``..`` component, on a source file that is in neither directory or is
-empty, and on an ``entrypoint`` that is not a Lua identifier. It takes
+empty, on an ``entrypoint`` that is not a Lua identifier and on an
+``export`` that is neither empty nor one. It takes
 each program's function name and section name from the object, and the
 build of a source with a manifest fails on a function name of more than
 63 bytes.
@@ -1010,6 +1018,7 @@ unload later refuses for the section it lacks, and
    inside the section behind the entries.
 #. ``ATSC`` has magic ``ATSC``, version 1, non-zero ``language`` and
    ``api_version``, a NUL-terminated ``entrypoint`` that is not empty,
+   a NUL-terminated ``export``,
    1 to 4 source entries, ``nr_programs`` program entries, at most 64
    order entries and a ``reserved`` of 0. Each source and program
    entry has a NUL-terminated ``name`` that is not empty and a ``len``

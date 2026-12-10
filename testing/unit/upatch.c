@@ -612,6 +612,7 @@ static void attach_script_opens_with_its_sources_in_order(void)
 	EXPECT_UEQ(view.api_version, 1);
 	EXPECT_UEQ(view.nr_sources, 2);
 	EXPECT_STREQ(view.entrypoint, "attach");
+	EXPECT_STREQ(view.export, "");
 	ASSERT_EQ(upatch_attach_source_view(&u, 0, &src), 0);
 	EXPECT_STREQ(src.name, "lib/net.lua");
 	EXPECT_UEQ(src.source_len, sizeof(f.first));
@@ -682,6 +683,23 @@ static void attach_script_header_is_checked(void)
 	EXPECT_TRUE(attach_refused(&f));
 }
 
+static void an_attach_script_names_the_function_it_exports_with(void)
+{
+	struct upatch_attach_script_view view;
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	strscpy_literal(script.export, "export");
+	attach_header(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(upatch_attach_script_view(&u, &view), 0);
+	EXPECT_STREQ(view.entrypoint, "attach");
+	EXPECT_STREQ(view.export, "export");
+	upatch_close(&u);
+}
+
 static void attach_script_strings_are_set_and_terminated(void)
 {
 	struct upatch_attach_script script;
@@ -694,6 +712,11 @@ static void attach_script_strings_are_set_and_terminated(void)
 
 	attach_load(&f, &script);
 	memset(script.entrypoint, 'e', sizeof(script.entrypoint));
+	attach_header(&f, &script);
+	EXPECT_TRUE(attach_refused(&f));
+
+	attach_load(&f, &script);
+	memset(script.export, 'e', sizeof(script.export));
 	attach_header(&f, &script);
 	EXPECT_TRUE(attach_refused(&f));
 
@@ -1149,6 +1172,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(attach_script_opens_with_its_sources_in_order),
 	UNIT_CASE(a_upatch_without_a_script_has_none),
 	UNIT_CASE(attach_script_header_is_checked),
+	UNIT_CASE(an_attach_script_names_the_function_it_exports_with),
 	UNIT_CASE(attach_script_strings_are_set_and_terminated),
 	UNIT_CASE(attach_script_counts_its_sources),
 	UNIT_CASE(attach_script_sources_tile_the_section),

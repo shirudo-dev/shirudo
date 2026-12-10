@@ -355,7 +355,7 @@ static bool parse_attach_script(struct upatch *u, const __u8 *bp, __u32 len)
 	    !nr || nr > UPATCH_ATTACH_SOURCES_MAX ||
 	    nr_orders > UPATCH_ATTACH_ORDERS_MAX ||
 	    !has_nul(hdr.entrypoint, sizeof(hdr.entrypoint)) ||
-	    !hdr.entrypoint[0])
+	    !hdr.entrypoint[0] || !has_nul(hdr.export, sizeof(hdr.export)))
 		return false;
 	programs = sizeof(hdr) + nr * sizeof(struct upatch_attach_source);
 	next = programs +
@@ -772,6 +772,7 @@ int upatch_attach_script_view(const struct upatch *u,
 	out->nr_programs = u->nr_attach_programs;
 	out->nr_orders = u->nr_attach_orders;
 	memcpy(out->entrypoint, hdr.entrypoint, sizeof(out->entrypoint));
+	memcpy(out->export, hdr.export, sizeof(out->export));
 	return 0;
 }
 

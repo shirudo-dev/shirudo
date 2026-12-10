@@ -281,12 +281,14 @@ signed config image.
    * - ``t3015-attach-script``
      - ``build`` signs the Lua sources an attach manifest names, in its
        order and byte for byte, with the function name and section name
-       of each program, and ``upatch info`` reports them as text and as
+       of each program and the name of an export function, and ``upatch
+       info`` reports them as text and as
        JSON; ``build`` and ``bpm build`` take a source the package lacks
        from shirudo's library, and the package's own file of a name
        first; a source that is missing, empty, named twice or outside
        the directory of the program, a gap in the sources, a function
-       name that is no Lua identifier, a program name of more than 63
+       name or an export function name that is no Lua identifier, a
+       program name of more than 63
        bytes beside a manifest, a second manifest and another language
        or API version fail the build
    * - ``t3016-attach-devices``

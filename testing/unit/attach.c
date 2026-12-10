@@ -515,6 +515,7 @@ static void a_upatch_script_opens_with_its_sources_and_programs(void)
 	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
 	ASSERT_EQ(attach_script_open(&u, fixture_specs, 2, &s), 0);
 	EXPECT_STREQ(s.script.entrypoint, "attach");
+	EXPECT_TRUE(!s.script.export);
 	ASSERT_UEQ(s.script.nr_sources, 2);
 	EXPECT_STREQ(s.script.sources[0].name, "lib/net.lua");
 	EXPECT_UEQ(s.script.sources[0].len, sizeof(f.first));
@@ -531,6 +532,26 @@ static void a_upatch_script_opens_with_its_sources_and_programs(void)
 	EXPECT_FALSE(s.script.programs[1].device);
 	attach_script_close(&s);
 	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);
+	upatch_close(&u);
+}
+
+static void a_upatch_script_opens_with_the_function_it_exports_with(void)
+{
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	strscpy_literal(script.export, "export");
+	attach_header(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(attach_script_open(&u, fixture_specs, 2, &s), 0);
+	EXPECT_STREQ(s.script.entrypoint, "attach");
+	EXPECT_STREQ(s.script.export, "export");
+	EXPECT_STREQ(s.script.sources[0].name, "lib/net.lua");
+	EXPECT_STREQ(s.script.programs[1].section, "fentry/vfs_open");
+	attach_script_close(&s);
 	upatch_close(&u);
 }
 
@@ -805,6 +826,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_script_reaches_the_kernel_through_dumps_alone),
 	UNIT_CASE(a_decoder_slot_has_no_attribute_methods),
 	UNIT_CASE(a_upatch_script_opens_with_its_sources_and_programs),
+	UNIT_CASE(a_upatch_script_opens_with_the_function_it_exports_with),
 	UNIT_CASE(a_serializer_of_the_xdp_kind_is_no_device_program),
 	UNIT_CASE(a_script_names_the_programs_of_the_table_or_is_refused),
 	UNIT_CASE(a_script_orders_tcx_programs_or_is_refused),
