@@ -18,6 +18,8 @@
 #include "netlink_test.h"
 #include "upatch.h"
 #include "upatch_test.h"
+/* After netlink_test.h, whose kernel takes the allocator of libc. */
+#include "malloc.h"
 
 #define ONE_LINK	"{ links = { { program = 'xdp_main', ifindex = 7 } } }"
 
@@ -454,6 +456,170 @@ static void a_dump_pays_for_the_work_on_its_answers(void)
 			     &plan), -EINVAL);
 }
 
+static const struct attach_export_link found[] = {
+	{ .program = "xdp_main", .ifindex = 3, .state = "attached" },
+	{ .program = "xdp_main", .ifindex = 7, .state = "refused",
+	  .reason = "Device or resource busy" },
+};
+
+/* What the export function of the text returns over the links, in out. */
+static int export_of(const char *text, const struct attach_export_link *links,
+		     __u32 nr_links, size_t max_bytes, char *out, size_t size)
+{
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = strlen(text),
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.export = "export",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+	char *body = NULL;
+	size_t len = 0;
+	int ret;
+
+	ret = attach_script_export(&script, links, nr_links, max_bytes, &body,
+				   &len);
+	if (ret)
+		return ret;
+	if (strlen(body) != len || strscpy(out, body, size) < 0)
+		ret = -E2BIG;
+	xfree(body, len + 1);
+	return ret;
+}
+
+#define EXPORT(body)	"function export(input) " body " end"
+#define ANY_VALUE(key, value)						\
+	"{\"kvlistValue\":{\"values\":[{\"key\":\"" key "\",\"value\":" value "}]}}"
+
+static void an_export_function_reads_its_programs_and_the_links_found(void)
+{
+	char out[256];
+
+	ASSERT_EQ(export_of(EXPORT("local a, p = input.attached, input.programs "
+				   "assert(input.schema == 1 and input.reason == nil) "
+				   "assert(#p == 2 and p[1].name == 'xdp_main') "
+				   "assert(p[2].section == 'kprobe' and #a == 2) "
+				   "assert(a[1].program == 'xdp_main' and a[1].ifindex == 3) "
+				   "assert(a[1].state == 'attached' and a[1].reason == nil) "
+				   "assert(a[2].ifindex == 7 and a[2].state == 'refused') "
+				   "assert(a[2].reason == 'Device or resource busy') "
+				   "return { links = #a }"),
+			    found, ARRAY_SIZE(found), 4096, out, sizeof(out)), 0);
+	EXPECT_STREQ(out, ANY_VALUE("links", "{\"intValue\":\"2\"}"));
+
+	ASSERT_EQ(export_of(EXPORT("return { links = #input.attached }"), NULL, 0,
+			    4096, out, sizeof(out)), 0);
+	EXPECT_STREQ(out, ANY_VALUE("links", "{\"intValue\":\"0\"}"));
+}
+
+static void an_export_function_dumps_as_the_plan_does(void)
+{
+	char out[256];
+
+	fake_link(4, "eth0");
+	fake_link(2, "bond0");
+	fake_done(0);
+	ASSERT_EQ(export_of(EXPORT("local n = 0 "
+				   "for _, msg in ipairs(shirudo.nl_dump(0, 18, '')) do "
+				   "n = n + msg:u32(4) end "
+				   "return { sum = n }"),
+			    NULL, 0, 4096, out, sizeof(out)), 0);
+	EXPECT_STREQ(out, ANY_VALUE("sum", "{\"intValue\":\"6\"}"));
+}
+
+static void a_script_that_names_no_export_function_exports_nothing(void)
+{
+	static const char text[] = EXPORT("return {}");
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = sizeof(text) - 1,
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+	char *body = NULL;
+	size_t len = 0;
+
+	EXPECT_EQ(attach_script_export(&script, found, ARRAY_SIZE(found), 4096,
+				       &body, &len), -ENODATA);
+	EXPECT_TRUE(!body && !len);
+}
+
+static void an_export_function_that_fails_exports_nothing(void)
+{
+	char out[256] = "untouched";
+
+	EXPECT_EQ(export_of(BODY("return { links = {} }"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("error('no')"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("while true do end"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("return 'text'"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("return nil"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("return { f = function() end }"), NULL, 0,
+			    4096, out, sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(EXPORT("return { [{}] = 1 }"), NULL, 0, 4096, out,
+			    sizeof(out)), -EINVAL);
+	EXPECT_STREQ(out, "untouched");
+}
+
+static void a_table_past_the_size_of_a_record_is_refused(void)
+{
+	static const char text[] = EXPORT("return { text = string.rep('x', 200) }");
+	char out[512];
+
+	EXPECT_EQ(export_of(text, NULL, 0, 128, out, sizeof(out)), -EINVAL);
+	EXPECT_EQ(export_of(text, NULL, 0, 512, out, sizeof(out)), 0);
+}
+
+static void the_same_table_is_the_same_bytes_in_every_run(void)
+{
+	static const char text[] =
+		EXPORT("local t = {} "
+		       "for i = 1, 40 do t['k' .. (i * 37) % 101] = i end "
+		       "return t");
+	char first[4096], again[4096];
+	int i;
+
+	ASSERT_EQ(export_of(text, NULL, 0, 8192, first, sizeof(first)), 0);
+	for (i = 0; i < 4; i++) {
+		ASSERT_EQ(export_of(text, NULL, 0, 8192, again, sizeof(again)), 0);
+		EXPECT_STREQ(again, first);
+	}
+}
+
+#define LINKS_PAID	20000
+
+/* Each link takes 70 instructions and more, 1.4 million in all. */
+static void a_link_pays_for_the_work_of_reading_it(void)
+{
+	static const char text[] =
+		EXPORT("for _, link in ipairs(input.attached) do "
+		       "for i = 1, 70 do end; end "
+		       "return {}");
+	static struct attach_export_link links[LINKS_PAID];
+	char out[64];
+	int i;
+
+	for (i = 0; i < LINKS_PAID; i++)
+		links[i] = found[0];
+	EXPECT_EQ(export_of(text, links, LINKS_PAID, 4096, out, sizeof(out)), 0);
+
+	EXPECT_EQ(export_of(EXPORT("for n = 1, 20000 do for i = 1, 70 do end; end "
+				   "return {}"),
+			    NULL, 0, 4096, out, sizeof(out)), -EINVAL);
+}
+
 static void numbers_become_little_endian_bytes(void)
 {
 	struct attach_plan plan = {};
@@ -822,6 +988,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(an_interrupted_dump_starts_over),
 	UNIT_CASE(a_run_takes_sixteen_megabytes_of_answers),
 	UNIT_CASE(a_dump_pays_for_the_work_on_its_answers),
+	UNIT_CASE(an_export_function_reads_its_programs_and_the_links_found),
+	UNIT_CASE(an_export_function_dumps_as_the_plan_does),
+	UNIT_CASE(a_script_that_names_no_export_function_exports_nothing),
+	UNIT_CASE(an_export_function_that_fails_exports_nothing),
+	UNIT_CASE(a_table_past_the_size_of_a_record_is_refused),
+	UNIT_CASE(the_same_table_is_the_same_bytes_in_every_run),
+	UNIT_CASE(a_link_pays_for_the_work_of_reading_it),
 	UNIT_CASE(numbers_become_little_endian_bytes),
 	UNIT_CASE(a_script_reaches_the_kernel_through_dumps_alone),
 	UNIT_CASE(a_decoder_slot_has_no_attribute_methods),

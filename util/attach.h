@@ -81,6 +81,26 @@ void attach_plan_free(struct attach_plan *plan);
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 					   __u32 program, __u32 ifindex);
 
+/* A link as shirudo found it, a row of the export function's input.attached. */
+struct attach_export_link {
+	const char	*program;
+	__u32		ifindex;
+	const char	*state;
+	/* NULL for a link without one. */
+	const char	*reason;
+};
+
+/*
+ * Runs the script's export function over the links and writes the table
+ * it returns as an OTLP AnyValue of at most max_bytes, which the caller
+ * frees with xfree(*out, *out_len + 1). -ENODATA for a script that names
+ * no export function, -EINVAL, after a message, for one that fails as a
+ * plan's run does or returns what a log record cannot hold, or -ENOMEM.
+ */
+int attach_script_export(const struct attach_script *script,
+			 const struct attach_export_link *links, __u32 nr_links,
+			 size_t max_bytes, char **out, size_t *out_len);
+
 /* The script a upatch carries, with what its struct attach_script points at. */
 struct attach_upatch_script {
 	struct attach_script	script;

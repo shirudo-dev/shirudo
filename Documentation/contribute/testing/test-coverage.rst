@@ -300,7 +300,10 @@ signed config image.
        family; a device with 240 alternative names hides none after
        it, nor does one with all 496, whose answer fits no datagram of
        64 KiB; 6,000 devices are read within the budget their answers
-       grant, and a rule that fails prints its error and no plan
+       grant, and a rule that fails prints its error and no plan; an
+       export function joins the devices it reads with the links it is
+       given, returns the same bytes for the same devices, and prints
+       its error and no record when it fails or is not there
    * - ``t3017-tcx-metadata``
      - A ``tcx/ingress`` and a ``tcx/egress`` program build with their
        attach script and sign their direction and no device, each alone

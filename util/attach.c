@@ -22,6 +22,7 @@
 #include <shirudo/string.h>
 
 #include "attach.h"
+#include "json.h"
 #include "lua_sandbox.h"
 #include "malloc.h"
 #include "netlink.h"
@@ -33,6 +34,7 @@
 #define ATTACH_ANSWER_BYTES_MAX		(16u << 20)
 #define ATTACH_DUMP_ATTEMPTS		5u
 #define ATTACH_INSNS_PER_ANSWER		1000u
+#define ATTACH_INSNS_PER_LINK		100u
 #define ANSWERS_ROOM_MIN		65536u
 
 struct attach_run {
@@ -40,6 +42,10 @@ struct attach_run {
 	enum attach_reason		reason;
 	struct lua_sandbox		*sb;
 	struct attach_plan		*plan;
+	/* Of an export run: the rows it reads and where its table goes. */
+	const struct attach_export_link	*attached;
+	__u32				nr_attached;
+	struct json_emit		*body;
 	__u32				dumps;
 	/* Bytes of answers the run may still take, netlink headers included. */
 	size_t				answer_room;
@@ -272,21 +278,14 @@ static int install_host_api(lua_State *L)
 	return 0;
 }
 
-static void push_input(lua_State *L, const struct attach_run *run)
+/* The input table with what both functions read, left on the stack. */
+static void push_input(lua_State *L, const struct attach_script *script)
 {
-	static const char *const reasons[] = {
-		[ATTACH_REASON_LOAD] = "load",
-		[ATTACH_REASON_BOOT] = "boot",
-		[ATTACH_REASON_EVENT] = "event",
-	};
-	const struct attach_script *script = run->script;
 	__u32 i;
 
 	lua_createtable(L, 0, 3);
 	lua_pushinteger(L, ATTACH_INPUT_SCHEMA);
 	lua_setfield(L, -2, "schema");
-	lua_pushstring(L, reasons[run->reason]);
-	lua_setfield(L, -2, "reason");
 	lua_createtable(L, (int)script->nr_programs, 0);
 	for (i = 0; i < script->nr_programs; i++) {
 		lua_createtable(L, 0, 2);
@@ -297,6 +296,42 @@ static void push_input(lua_State *L, const struct attach_run *run)
 		lua_rawseti(L, -2, (int)i + 1);
 	}
 	lua_setfield(L, -2, "programs");
+}
+
+static void push_reason(lua_State *L, enum attach_reason reason)
+{
+	static const char *const reasons[] = {
+		[ATTACH_REASON_LOAD] = "load",
+		[ATTACH_REASON_BOOT] = "boot",
+		[ATTACH_REASON_EVENT] = "event",
+	};
+
+	lua_pushstring(L, reasons[reason]);
+	lua_setfield(L, -2, "reason");
+}
+
+static void push_attached(lua_State *L, const struct attach_run *run)
+{
+	__u32 i;
+
+	lua_createtable(L, (int)run->nr_attached, 0);
+	for (i = 0; i < run->nr_attached; i++) {
+		const struct attach_export_link *link = &run->attached[i];
+
+		lua_createtable(L, 0, 4);
+		lua_pushstring(L, link->program);
+		lua_setfield(L, -2, "program");
+		lua_pushnumber(L, link->ifindex);
+		lua_setfield(L, -2, "ifindex");
+		lua_pushstring(L, link->state);
+		lua_setfield(L, -2, "state");
+		if (link->reason) {
+			lua_pushstring(L, link->reason);
+			lua_setfield(L, -2, "reason");
+		}
+		lua_rawseti(L, -2, (int)i + 1);
+	}
+	lua_setfield(L, -2, "attached");
 }
 
 /*
@@ -492,9 +527,46 @@ static int call_entrypoint(lua_State *L)
 	lua_getglobal(L, run->script->entrypoint);
 	if (!lua_isfunction(L, -1))
 		return luaL_error(L, "no function %s", run->script->entrypoint);
-	push_input(L, run);
+	push_input(L, run->script);
+	push_reason(L, run->reason);
 	lua_call(L, 1, 1);
 	read_plan(L, run->script, run->plan);
+	return 0;
+}
+
+static const char *body_refusal(int err)
+{
+	switch (err) {
+	case -E2BIG:
+		return "is larger than a log record may be, or nests more tables than one holds";
+	case -EINVAL:
+		return "holds a value or a key that a log record cannot";
+	default:
+		return "could not be written for lack of memory";
+	}
+}
+
+/*
+ * Called protected with the run. The table is written under the same
+ * call, as reading it can raise the memory limit's error.
+ */
+static int call_export(lua_State *L)
+{
+	struct attach_run *run = lua_touserdata(L, 1);
+	const char *export = run->script->export;
+
+	lua_getglobal(L, export);
+	if (!lua_isfunction(L, -1))
+		return luaL_error(L, "no function %s", export);
+	push_input(L, run->script);
+	push_attached(L, run);
+	lua_sandbox_grant(run->sb, (__u64)run->nr_attached * ATTACH_INSNS_PER_LINK);
+	lua_call(L, 1, 1);
+	if (!lua_istable(L, -1))
+		return luaL_error(L, "%s returned no table", export);
+	if (lua_emit_otel(L, -1, run->body))
+		return luaL_error(L, "the table %s returned %s", export,
+				  body_refusal(run->body->err));
 	return 0;
 }
 
@@ -729,6 +801,30 @@ bool attach_plan_applied(const struct attach_plan *plan,
 	return true;
 }
 
+/* The sources in a state of their own, then call, protected, with the run. */
+static int run_script(struct attach_run *run, lua_CFunction call)
+{
+	struct lua_sandbox sb;
+	int ret;
+
+	ret = lua_sandbox_open(&sb, "attach script");
+	if (ret)
+		return ret;
+	run->sb = &sb;
+	run->answer_room = ATTACH_ANSWER_BYTES_MAX;
+	lua_sandbox_deadline(&sb, ATTACH_RUN_SECONDS);
+	if (lua_cpcall(sb.L, install_host_api, run))
+		ret = -EINVAL;
+	if (!ret)
+		ret = load_sources(&sb, run->script);
+	if (!ret && lua_cpcall(sb.L, call, run))
+		ret = -EINVAL;
+	if (ret)
+		lua_sandbox_report(sb.L, "attach script");
+	lua_sandbox_close(&sb);
+	return ret;
+}
+
 int attach_script_plan(const struct attach_script *script,
 		       enum attach_reason reason, struct attach_plan *plan)
 {
@@ -737,30 +833,40 @@ int attach_script_plan(const struct attach_script *script,
 		.script = script,
 		.reason = reason,
 		.plan = &returned,
-		.answer_room = ATTACH_ANSWER_BYTES_MAX,
 	};
-	struct lua_sandbox sb;
 	int ret;
 
-	ret = lua_sandbox_open(&sb, "attach script");
-	if (ret)
-		return ret;
-	run.sb = &sb;
-	lua_sandbox_deadline(&sb, ATTACH_RUN_SECONDS);
-	if (lua_cpcall(sb.L, install_host_api, &run))
-		ret = -EINVAL;
-	if (!ret)
-		ret = load_sources(&sb, script);
-	if (!ret && lua_cpcall(sb.L, call_entrypoint, &run))
-		ret = -EINVAL;
-	if (ret)
-		lua_sandbox_report(sb.L, "attach script");
-	lua_sandbox_close(&sb);
+	ret = run_script(&run, call_entrypoint);
 	if (ret) {
 		attach_plan_free(&returned);
 		return ret;
 	}
 	*plan = returned;
+	return 0;
+}
+
+int attach_script_export(const struct attach_script *script,
+			 const struct attach_export_link *links, __u32 nr_links,
+			 size_t max_bytes, char **out, size_t *out_len)
+{
+	struct json_emit body = { .max = max_bytes };
+	struct attach_run run = {
+		.script = script,
+		.attached = links,
+		.nr_attached = nr_links,
+		.body = &body,
+	};
+	int ret;
+
+	if (!script->export)
+		return -ENODATA;
+	ret = run_script(&run, call_export);
+	if (ret) {
+		xfree(body.buf, body.cap);
+		return ret;
+	}
+	*out = body.buf;
+	*out_len = body.len;
 	return 0;
 }
 
