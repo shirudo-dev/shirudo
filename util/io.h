@@ -41,6 +41,13 @@ int open_beneath_same_mount(int dirfd, const char *rel, int flags);
 /* The same for a file that must not be there yet, made with mode. */
 int create_beneath_same_mount(int dirfd, const char *rel, int flags,
 			      mode_t mode);
+/*
+ * The file an absolute path names in the tree under root_fd, as a process
+ * with that directory as its root resolves it: an absolute symbolic link
+ * and ".." stay inside. With root_fd -1 the tree is the caller's own. The
+ * initrd reads the root file system's files this way before the switch.
+ */
+int open_in_root(int root_fd, const char *path, int flags);
 int read_text_line(FILE *f, char **line, size_t *cap, size_t max);
 
 /*

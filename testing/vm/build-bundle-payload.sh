@@ -850,6 +850,34 @@ build_policy_labels_fixture()
 		>"$TMP_DIR/fixtures/shirudo-test-policy-labels.unload.upatch"
 }
 
+# The uprobe target lies on the root disk, where a reboot keeps it.
+build_root_targets_fixture()
+{
+	local source_dir="$FIXTURE_WORK/root-targets"
+	local package="$FIXTURE_WORK/root-targets-1.0.0.bee"
+
+	mkdir -p "$source_dir"
+	cp "$REPO_ROOT/testing/fixtures/root-targets/Beefile" \
+		"$REPO_ROOT/testing/fixtures/root-targets/root-targets.bpf.c" \
+		"$source_dir/"
+	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
+	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"
+	(
+		cd "$FIXTURE_WORK"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$source_dir" \
+			--version 1.0.0 --keys-dir "$FIXTURE_WORK/trusted" \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--uprobe-file /usr/local/lib/shirudo-test/uprobe-target=/tmp/shirudo-test-uprobe-target
+	)
+	tar -xOf "$package" \
+		root-targets-1.0.0/upatches/root-targets.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-root-targets.upatch"
+	tar -xOf "$package" \
+		root-targets-1.0.0/upatches/root-targets.unload.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-root-targets.unload.upatch"
+}
+
 build_policy_exec_graph_fixture()
 {
 	local source_dir="$FIXTURE_WORK/policy-exec-graph"
@@ -928,6 +956,7 @@ queue_fixture build_fixture basic.bpf.c shirudo-test-foreign "$FIXTURE_WORK/fore
 queue_fixture build_fixture basic.bpf.c shirudo-test-own-keyring "$FIXTURE_WORK/own"
 queue_fixture build_policy_labels_fixture
 queue_fixture build_policy_exec_graph_fixture
+queue_fixture build_root_targets_fixture
 queue_fixture build_obs_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"

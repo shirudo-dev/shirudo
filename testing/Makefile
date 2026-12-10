@@ -114,6 +114,7 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 	$(ROOT)/testing/fixtures/*.h \
 	$(ROOT)/testing/fixtures/policy-labels/* \
 	$(ROOT)/testing/fixtures/policy-exec-graph/* \
+	$(ROOT)/testing/fixtures/root-targets/* \
 	$(ROOT)/testing/fixtures/segments/*/* \
 	$(ROOT)/testing/fixtures/decoders/* \
 	$(ROOT)/upatches/kernel-obs/*.c $(ROOT)/upatches/kernel-obs/*.h $(ROOT)/upatches/kernel-obs/*.list \

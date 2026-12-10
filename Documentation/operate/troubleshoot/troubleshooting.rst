@@ -616,7 +616,11 @@ Causes
    it names a device whose driver refused the program: a NIC added since
    the load, or a setting that survived the reboot, in the NIC's firmware
    or the hypervisor, such as LRO, header-data split or a device without
-   multi-buffer XDP.
+   multi-buffer XDP. For a upatch with a uprobe, a line ``uprobe target
+   verification failed`` before it names the category:
+   ``binary_mismatch`` after a package upgrade replaced the probed
+   binary with another build, ``attach_target_missing`` when the binary
+   is gone or on a file system the initrd does not mount.
 
 Action
    A reboot restores the same archive and fails the same way.

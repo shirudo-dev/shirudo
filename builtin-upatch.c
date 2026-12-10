@@ -1310,7 +1310,7 @@ static const char *link_kind_name(const struct prog_spec *spec, int link_fd)
 }
 
 static int prepare_uprobe_targets(struct prog_spec *specs,
-				  __u32 nr_progs)
+				  __u32 nr_progs, int root_fd)
 {
 	__u32 i;
 
@@ -1324,9 +1324,9 @@ static int prepare_uprobe_targets(struct prog_spec *specs,
 
 		if (!kind_has_uprobe_target(spec->kind))
 			continue;
-		path_fd = open(spec->uprobe_path, O_PATH | O_CLOEXEC);
+		path_fd = open_in_root(root_fd, spec->uprobe_path, O_PATH);
 		if (path_fd < 0)
-			return -errno;
+			return path_fd;
 		if (fstat(path_fd, &spec->target_stat) != 0) {
 			ret = -errno;
 			close(path_fd);
@@ -2235,14 +2235,15 @@ static void label_fd(int fd, const char *path,
 			strerror(errno));
 }
 
-static void label_path(const struct upatch_policy_label_entry *entry)
+static void label_path(const struct upatch_policy_label_entry *entry,
+		       int root_fd)
 {
 	int fd;
 
-	fd = open(entry->path, O_RDONLY | O_CLOEXEC);
+	fd = open_in_root(root_fd, entry->path, O_RDONLY);
 	if (fd < 0) {
 		pr_warn("upatch: cannot label %s for policy %s: %s",
-			entry->path, entry->policy, strerror(errno));
+			entry->path, entry->policy, strerror(-fd));
 		return;
 	}
 	label_fd(fd, entry->path, entry);
@@ -2294,7 +2295,7 @@ static int label_matches(DIR *dir, int dir_fd, const char *pattern,
 }
 
 static void label_pattern(const struct upatch_policy_label_entry *entry,
-			  const char *pattern)
+			  const char *pattern, int root_fd)
 {
 	char dir_path[UPATCH_POLICY_PATH_MAX];
 	int dir_fd, nr_labeled;
@@ -2303,13 +2304,17 @@ static void label_pattern(const struct upatch_policy_label_entry *entry,
 	/* The directory with its '/', which a pattern in the root keeps. */
 	memcpy(dir_path, entry->path, pattern - entry->path);
 	dir_path[pattern - entry->path] = '\0';
-	dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	dir = dir_fd < 0 ? NULL : fdopendir(dir_fd);
+	dir_fd = open_in_root(root_fd, dir_path, O_RDONLY | O_DIRECTORY);
+	if (dir_fd < 0) {
+		pr_warn("upatch: cannot label %s for policy %s: %s",
+			entry->path, entry->policy, strerror(-dir_fd));
+		return;
+	}
+	dir = fdopendir(dir_fd);
 	if (!dir) {
 		pr_warn("upatch: cannot label %s for policy %s: %s",
 			entry->path, entry->policy, strerror(errno));
-		if (dir_fd >= 0)
-			close(dir_fd);
+		close(dir_fd);
 		return;
 	}
 	nr_labeled = label_matches(dir, dir_fd, pattern, entry);
@@ -2326,7 +2331,7 @@ static void label_pattern(const struct upatch_policy_label_entry *entry,
  * From the copy the kernel's signature check covered, not from the file
  * again, which may hold other labels by now.
  */
-static void apply_policy_labels(const struct upatch *u)
+static void apply_policy_labels(const struct upatch *u, int root_fd)
 {
 	struct upatch_policy_label_header header;
 	struct upatch_policy_label_entry entry;
@@ -2344,9 +2349,9 @@ static void apply_policy_labels(const struct upatch *u)
 		       sizeof(entry));
 		pattern = policy_path_pattern(entry.path);
 		if (pattern)
-			label_pattern(&entry, pattern);
+			label_pattern(&entry, pattern, root_fd);
 		else
-			label_path(&entry);
+			label_path(&entry, root_fd);
 	}
 }
 
@@ -2356,6 +2361,7 @@ struct signed_load {
 	const char		*label;
 	struct op_report	*rep;		/* NULL for boot restore */
 	bool			verify_only;
+	int			root_fd;	/* open_in_root() of its signed paths */
 	char			upatch_name[UPATCH_NAME_MAX + 1];
 	key_serial_t		keyring;
 	key_serial_t		serial;
@@ -2488,7 +2494,8 @@ static int upatch_attach_prepare(struct signed_load *sl)
 			 "invalid program attach metadata");
 		return 1;
 	}
-	ret = prepare_uprobe_targets(sl->prog_specs, u->hdr.nr_progs);
+	ret = prepare_uprobe_targets(sl->prog_specs, u->hdr.nr_progs,
+				     sl->root_fd);
 	if (ret) {
 		const char *cat = cat_from_target_errno(-ret);
 
@@ -2793,7 +2800,7 @@ static int signed_load_run(struct signed_load *sl)
 			 "cannot record the payload on the pin directory; the load was undone");
 		return 1;
 	}
-	apply_policy_labels(u);
+	apply_policy_labels(u, sl->root_fd);
 
 	pr_audit("upatch load: %s loaded, %u programs, keyring %d",
 		 sl->upatch_name, u->hdr.nr_progs, (int)sl->serial);
@@ -2888,13 +2895,14 @@ static int java_apply(const struct upatch *u, const char *label,
  * label names them in messages. A Java upatch takes java_apply().
  */
 static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
-			struct op_report *rep)
+			struct op_report *rep, int root_fd)
 {
 	struct signed_load sl = {
 		.u				= u,
 		.label				= label,
 		.rep				= rep,
 		.verify_only			= verify_only,
+		.root_fd			= root_fd,
 		.map_fd				= -1,
 		.prog_fd			= -1,
 		.policy_map_fd			= -1,
@@ -2918,7 +2926,7 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 }
 
 static int __upatch_apply(const char *path, bool verify_only,
-			  struct op_report *rep)
+			  struct op_report *rep, int root_fd)
 {
 	struct upatch u;
 	int ret;
@@ -2930,14 +2938,14 @@ static int __upatch_apply(const char *path, bool verify_only,
 			 "cannot open .upatch");
 		return 1;
 	}
-	ret = upatch_apply(&u, path, verify_only, rep);
+	ret = upatch_apply(&u, path, verify_only, rep, root_fd);
 	upatch_close(&u);
 	return ret;
 }
 
-int upatch_restore(const char *path)
+int upatch_restore(const char *path, int root_fd)
 {
-	return __upatch_apply(path, false, NULL);
+	return __upatch_apply(path, false, NULL, root_fd);
 }
 
 static int preflight_lsm_pin_failed(int err, struct op_report *rep)
@@ -3661,7 +3669,7 @@ static int upatch_load(const struct load_args *args, int fd)
 		goto done;
 	}
 
-	if (upatch_apply(&u, file, false, &rep) != 0)
+	if (upatch_apply(&u, file, false, &rep, -1) != 0)
 		goto done;
 
 	/*
@@ -3887,7 +3895,7 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 	if (undo_unmeasured(&rep, "unload"))
 		goto done;
 	/* A bad signature fails here, before anything is removed. */
-	if (upatch_apply(&u, file, true, &rep) != 0) {
+	if (upatch_apply(&u, file, true, &rep, -1) != 0) {
 		pr_err("upatch unload: signature verification failed; refusing");
 		goto done;
 	}

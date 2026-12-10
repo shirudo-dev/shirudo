@@ -104,7 +104,11 @@ the switch to the root file system. It needs
    seal label, one that is not a valid artifact, or one whose load the
    eventlog does not record as still loaded, is ignored. The
    first failure stops the restore; upatches restored before it stay
-   loaded.
+   loaded. A path the signed metadata of a upatch names, the binary of
+   a uprobe or a file that takes a policy label, is opened in the root
+   file system below ``/sysroot``, where a symbolic link resolves as it
+   does after the switch. The initrd has no file at such a path, or a
+   copy that no process of the root file system runs.
 #. Bind the measurement register, extend it with one ``init`` event that
    covers the trust set, the restored set and the tree root, extend
    PCR 9 with the anchor, and write the record to

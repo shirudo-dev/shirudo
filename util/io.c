@@ -164,6 +164,23 @@ int create_beneath_same_mount(int dirfd, const char *rel, int flags,
 			     RESOLVE_NO_XDEV);
 }
 
+int open_in_root(int root_fd, const char *path, int flags)
+{
+	struct open_how how = {
+		.flags = (__u64)flags | O_CLOEXEC,
+		.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS,
+	};
+	long fd;
+
+	if (!path || *path != '/')
+		return -EINVAL;
+	if (root_fd < 0)
+		fd = open(path, flags | O_CLOEXEC);
+	else
+		fd = syscall(SYS_openat2, root_fd, path, &how, sizeof(how));
+	return fd < 0 ? -errno : (int)fd;
+}
+
 /* The whole regular file behind the descriptor, from its start, xmalloc'd. */
 static int read_whole(int fd, size_t max, void *out, size_t *len)
 {

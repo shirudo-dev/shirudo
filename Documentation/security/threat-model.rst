@@ -1990,9 +1990,12 @@ R21 upatches can be neutralized by changing their targets
    A upatch stays loaded and measured while root makes it ineffective:
    by unloading the module a kprobe targets, by replacing the binary a
    ``uprobe``, ``uretprobe``, ``uprobe.multi`` or ``uretprobe.multi``
-   target names with a new inode. Disabling kprobes through debugfs is
-   a debugfs write, which ``bpf2``'s lockdown refuses (A4). These
-   are readings of the kernel source and are not tested.
+   target names with a new inode. The next boot restore probes the
+   file the path names then, and fails ``init`` when it has another
+   build ID. Disabling kprobes through debugfs is
+   a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
+   and debugfs cases are readings of the kernel source and are not
+   tested; ``t5108`` replaces a probed binary.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is

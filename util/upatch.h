@@ -227,9 +227,11 @@ __u32 prog_specs_xdp_classes(const struct prog_spec *specs, __u32 nr_progs);
 
 /*
  * The target's upatch lifecycle, which builtin-upatch.c implements for
- * init, bpm and keys: boot restore, install, unload.
+ * init, bpm and keys: boot restore, install, unload. A restore takes
+ * the directory open_in_root() resolves the upatch's uprobe targets and
+ * policy label paths in, -1 for the caller's root.
  */
-int upatch_restore(const char *path);
+int upatch_restore(const char *path, int root_fd);
 int upatch_install(const char *path);
 int upatch_remove(const char *path);
 /*

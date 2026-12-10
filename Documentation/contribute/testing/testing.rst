@@ -293,7 +293,8 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
      - ``functional/image/``, ``functional/image-reboot/``
      - Runtime and config images, settings, keys, activation,
        revocation and interruption; ``image-reboot`` boots a VM of its
-       own twice, for what only the next boot does with a config
+       own twice, for what only the next boot does with a config and
+       with the archived upatches
    * - 6
      - ``functional/tamperproof/``, ``functional/labels/``
      - Attacks on the admission and BPF command policy, bpffs, the

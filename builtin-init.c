@@ -1021,7 +1021,8 @@ static int init_lsm(void)
  * BPF upatch without its pins is: JVMs may have started without the agent
  * meanwhile, which writing the jar again would hide.
  */
-static int java_restore(const char *name, const char *path, bool recorded)
+static int java_restore(const char *name, const char *path, bool recorded,
+			int root_fd)
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
@@ -1042,7 +1043,7 @@ static int java_restore(const char *name, const char *path, bool recorded)
 		       "unload it or reboot", name);
 		return -EPERM;
 	}
-	if (upatch_restore(path) != 0) {
+	if (upatch_restore(path, root_fd) != 0) {
 		pr_err("boot-restore: failed to install %s", name);
 		return -EINVAL;
 	}
@@ -1064,7 +1065,7 @@ static int java_restore(const char *name, const char *path, bool recorded)
  * into the archive since, or left behind by an unload cut short, and
  * either is for the operator to resolve.
  */
-static int boot_restore_locked(bool recorded,
+static int boot_restore_locked(bool recorded, int root_fd,
 			       struct measured_upatch **out_set, size_t *out_n)
 {
 	struct measured_upatch *set = NULL;
@@ -1147,7 +1148,8 @@ static int boot_restore_locked(bool recorded,
 			goto next;
 		}
 		if (set[cnt].type == UPATCH_TYPE_JAVA) {
-			ret = java_restore(set[cnt].name, path, recorded);
+			ret = java_restore(set[cnt].name, path, recorded,
+					   root_fd);
 			if (!ret)
 				cnt++;
 			goto next;
@@ -1190,7 +1192,7 @@ static int boot_restore_locked(bool recorded,
 			ret = -EPERM;
 			goto next;
 		}
-		if (upatch_restore(path) != 0) {
+		if (upatch_restore(path, root_fd) != 0) {
 			pr_err("boot-restore: failed to apply %s",
 			       names[i]->d_name);
 			ret = -EINVAL;
@@ -1237,22 +1239,39 @@ static void java_restore_options(void)
 static int boot_restore(bool recorded,
 			struct measured_upatch **out_set, size_t *out_n)
 {
-	int lock = -1, ret;
+	int lock = -1, root_fd = -1, ret;
 
+	*out_set = NULL;
+	*out_n = 0;
+	/*
+	 * The files a upatch probes or labels are the root file system's,
+	 * which the initrd has below it until the switch.
+	 */
+	if (initrd_mode) {
+		root_fd = open(sysroot(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+		if (root_fd < 0) {
+			ret = -errno;
+			pr_err("boot-restore: cannot open %s: %s", sysroot(),
+			       strerror(-ret));
+			return ret;
+		}
+	}
 	if (recorded) {
 		lock = eventlog_lock();
 		if (lock < 0) {
 			pr_err("boot-restore: cannot take the register lock: %s",
 			       strerror(-lock));
-			*out_set = NULL;
-			*out_n = 0;
+			if (root_fd >= 0)
+				close(root_fd);
 			return lock;
 		}
 	}
-	ret = boot_restore_locked(recorded, out_set, out_n);
+	ret = boot_restore_locked(recorded, root_fd, out_set, out_n);
 	if (!ret)
 		java_restore_options();
 	eventlog_unlock(lock);
+	if (root_fd >= 0)
+		close(root_fd);
 	return ret;
 }
 

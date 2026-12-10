@@ -564,6 +564,12 @@ signed config image.
        and after it; the boot that revokes completes ``init`` and leaves
        the file, its upatch is not restored, and ``status`` and the
        keepalive show the smaller loaded set without a condition for it
+   * - ``t5108-restore-root-targets``
+     - In ``functional/image-reboot/``, with ``t5106``. A upatch with a
+       uprobe and a policy label on a file of the root disk: the next
+       boot restores it from the initrd, which has no file at that
+       path, ``init`` completes, and the probe and the label are in the
+       file the boot finds, a copy renamed over the loaded one
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~
@@ -1345,7 +1351,8 @@ Coverage by area
        ``t3010``. Loaded on a target: fentry (fixtures), ``lsm``
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
-       ``uprobe.multi.s`` (``t3107``)
+       ``uprobe.multi.s`` (``t3107``), a ``uprobe`` restored at boot
+       (``t5108``)
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -1399,8 +1406,9 @@ Coverage by area
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
-       Unauthorized policy-xattr changes: ``t6111``. Task and socket
-       inheritance: ``t6141``, ``t6142``
+       Labels at boot restore: ``t5108``. Unauthorized policy-xattr
+       changes: ``t6111``. Task and socket inheritance: ``t6141``,
+       ``t6142``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
        ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,

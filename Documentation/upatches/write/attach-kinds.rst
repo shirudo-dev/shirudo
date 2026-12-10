@@ -320,6 +320,14 @@ any BPF is loaded. shirudo keeps that descriptor open and attaches with
 ``uretprobe.multi``, so the probes land in the inode it checked, not in
 whatever the path names later. There is no path fallback.
 
+Boot restore runs in the initrd and opens ``<path>`` in the root file
+system below ``/sysroot``, with the same checks. The restore fails, and
+``init`` with it, when the binary is gone, lies on a file system the
+initrd does not mount, or has another build ID than at the load, as
+after a package upgrade. Unload a upatch before you upgrade a binary it
+probes, and load one built for the new binary afterwards.
+:ref:`boot-restore-lockout` describes the state and the way out.
+
 ``uprobe.multi.s`` and ``uretprobe.multi.s`` declare sleepable programs,
 which may call ``bpf_copy_from_user()`` and fault in the user memory they
 read. They take the same attach kinds, 7 and 9: ``BPF_F_SLEEPABLE`` is a
