@@ -1025,10 +1025,11 @@ testing/helper/test-xdp: testing/helper/test-xdp.c $(LIBBPF_A)
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LIBELF_LIBS) $(ZLIB_LIBS)
 
-testing/helper/test-tcx: testing/helper/test-tcx.c util/tcx.o util/netlink.o \
-		util/upatch.o util/hex.o util/string.o util/malloc.o $(LIBBPF_A)
+testing/helper/test-tcx: testing/helper/test-tcx.c testing/helper/netdev.h \
+		util/tcx.o util/netlink.o util/upatch.o util/hex.o \
+		util/string.o util/malloc.o $(LIBBPF_A)
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LIBELF_LIBS) $(ZLIB_LIBS)
+	$(Q)$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LIBELF_LIBS) $(ZLIB_LIBS)
 
 # Needs the vendored uapi bpf.h (excl_prog_hash / fd_array_cnt / keyring_id
 # are newer than a stock system header) and libcrypto for SHA-256.
