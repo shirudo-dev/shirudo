@@ -193,7 +193,11 @@ Categories
    * - ``binary_mismatch``
      - ``target_verify``, ``link_create``
      - ``ESTALE``. The uprobe target is not a regular file, was replaced
-       while it was opened, or its build ID differs from the recorded one.
+       while it was opened, has no build ID shirudo can read, or its
+       build ID differs from the recorded one. The line ``upatch: uprobe
+       target <path> ...`` before the failure names the file and says
+       which, with the build ID of the file and the one the upatch was
+       built for.
      - Rebuild the upatch against the installed binary.
    * - ``signature_rejected``
      - ``signed_loader_load``, ``java_verify``

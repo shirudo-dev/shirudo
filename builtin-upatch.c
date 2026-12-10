@@ -1309,18 +1309,30 @@ static const char *link_kind_name(const struct prog_spec *spec, int link_fd)
 	return kind ? kind : attach_kind_name(spec->kind);
 }
 
+static int uprobe_target_unread(const char *path, int err)
+{
+	pr_err("upatch: uprobe target %s cannot be read: %s", path,
+	       strerror(err));
+	return -err;
+}
+
 static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 				struct stat *st)
 {
+	const char *path = spec->uprobe_path;
 	char proc_path[64];
 	int path_fd, fd;
 
-	path_fd = open_in_root(root_fd, spec->uprobe_path, O_PATH);
-	if (path_fd < 0)
+	path_fd = open_in_root(root_fd, path, O_PATH);
+	if (path_fd < 0) {
+		pr_err("upatch: uprobe target %s cannot be opened: %s", path,
+		       strerror(-path_fd));
 		return path_fd;
+	}
 	if (fstat(path_fd, st) != 0) {
-		fd = -errno;
+		fd = uprobe_target_unread(path, errno);
 	} else if (!S_ISREG(st->st_mode)) {
+		pr_err("upatch: uprobe target %s is not a regular file", path);
 		fd = -ESTALE;
 	} else if (strsprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d",
 			      path_fd) < 0) {
@@ -1328,7 +1340,7 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 	} else {
 		fd = open(proc_path, O_RDONLY | O_CLOEXEC);
 		if (fd < 0)
-			fd = -errno;
+			fd = uprobe_target_unread(path, errno);
 	}
 	close(path_fd);
 	return fd;
@@ -1336,27 +1348,43 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 
 static int uprobe_target_check(const struct prog_spec *spec, int fd)
 {
+	char have[2 * UPATCH_BUILD_ID_MAX + 1];
+	char want[2 * UPATCH_BUILD_ID_MAX + 1];
+	const char *path = spec->uprobe_path;
 	__u8 build_id[UPATCH_BUILD_ID_MAX];
 	__u32 build_id_len = 0, i;
 	struct stat st;
 	int ret;
 
 	if (fstat(fd, &st) != 0)
-		return -errno;
+		return uprobe_target_unread(path, errno);
 	if (st.st_dev != spec->target_stat.st_dev ||
-	    st.st_ino != spec->target_stat.st_ino)
+	    st.st_ino != spec->target_stat.st_ino) {
+		pr_err("upatch: uprobe target %s was replaced while it was opened",
+		       path);
 		return -ESTALE;
+	}
 	for (i = 0; i < spec->nr_uprobe_offsets; i++) {
-		if (spec->uprobe_offsets[i] >= (__u64)st.st_size)
-			return -ERANGE;
+		if (spec->uprobe_offsets[i] < (__u64)st.st_size)
+			continue;
+		pr_err("upatch: uprobe target %s has %lld bytes, the upatch probes offset 0x%llx",
+		       path, (__s64)st.st_size, spec->uprobe_offsets[i]);
+		return -ERANGE;
 	}
 	ret = elf_build_id_fd(fd, build_id, &build_id_len);
-	if (ret)
+	if (ret) {
+		pr_err("upatch: uprobe target %s has no build ID shirudo can read",
+		       path);
 		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
-	if (build_id_len != spec->build_id_len ||
-	    memcmp(build_id, spec->build_id, build_id_len) != 0)
-		return -ESTALE;
-	return 0;
+	}
+	if (build_id_len == spec->build_id_len &&
+	    !memcmp(build_id, spec->build_id, build_id_len))
+		return 0;
+	hex_encode(build_id, build_id_len, have);
+	hex_encode(spec->build_id, spec->build_id_len, want);
+	pr_err("upatch: uprobe target %s has build ID %s, the upatch was built for %s",
+	       path, have, want);
+	return -ESTALE;
 }
 
 static int prepare_uprobe_targets(struct prog_spec *specs,

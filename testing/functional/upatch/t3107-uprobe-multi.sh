@@ -60,8 +60,10 @@ cp "$RUNTIME" "$WORK/target.original"
 cp /bin/true "$RUNTIME"
 test_expect_success 'a changed target build ID is rejected before BPF load' '
 	cat=$("$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck \
-		--report=- 2>/dev/null | report_field category) &&
+		--report=- 2>"$WORK/mismatch.err" | report_field category) &&
 	[ "$cat" = binary_mismatch ] &&
+	grep -Eq "uprobe target $RUNTIME has build ID [0-9a-f]+, the upatch was built for [0-9a-f]+\$" \
+		"$WORK/mismatch.err" &&
 	[ ! -e "$PIN" ]
 '
 cp "$WORK/target.original" "$RUNTIME"

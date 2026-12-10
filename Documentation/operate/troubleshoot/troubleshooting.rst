@@ -445,7 +445,8 @@ Meaning
    The kernel has no attach point where the upatch's metadata names one:
    a kprobe function, a module, or the binary of a uprobe. The journal
    shows ``attach prog <n> (<kind> <target>): No such file or
-   directory``, or ``uprobe target verification failed
+   directory``, or ``upatch: uprobe target <path> cannot be opened: No
+   such file or directory`` and ``uprobe target verification failed
    (attach_target_missing)``. Nothing stays loaded. ``upatch load`` exits
    2 for this category.
 
@@ -616,11 +617,13 @@ Causes
    it names a device whose driver refused the program: a NIC added since
    the load, or a setting that survived the reboot, in the NIC's firmware
    or the hypervisor, such as LRO, header-data split or a device without
-   multi-buffer XDP. For a upatch with a uprobe, a line ``uprobe target
-   verification failed`` before it names the category:
-   ``binary_mismatch`` after a package upgrade replaced the probed
-   binary with another build, ``attach_target_missing`` when the binary
-   is gone or on a file system the initrd does not mount.
+   multi-buffer XDP. For a upatch with a uprobe, a line ``upatch: uprobe
+   target <path> ...`` before it names the binary and what the check
+   found, and the line ``uprobe target verification failed`` the
+   category: ``binary_mismatch`` after a package upgrade replaced the
+   probed binary with another build, with both build IDs in the first
+   line, ``attach_target_missing`` when the binary is gone or on a file
+   system the initrd does not mount.
 
 Action
    A reboot restores the same archive and fails the same way.

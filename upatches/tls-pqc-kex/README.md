@@ -136,11 +136,11 @@ the sections give file offsets.
 The builder reads a copy of that library, signs its build ID into the
 upatch and checks the offsets against it. A target loads the upatch
 only when its own `LIBSSL` has that build ID, and fails with
-`binary_mismatch` otherwise. By default the builder reads `LIBSSL` on
-the machine it runs on. `--uprobe-file` names another copy, the
-targets' library copied to the operator host for instance, and
-`--sysroot` a copy of the targets' root. Check the build ID of the copy
-first:
+`binary_mismatch` otherwise, in a message that gives both build IDs.
+By default the builder reads `LIBSSL` on the machine it runs on.
+`--uprobe-file` names another copy, the targets' library copied to the
+operator host for instance, and `--sysroot` a copy of the targets'
+root. Check the build ID of the copy first:
 
 ```console
 operator$ readelf -n <libssl.so.3> | grep 'Build ID'
