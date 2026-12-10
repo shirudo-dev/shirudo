@@ -178,7 +178,12 @@ Write the function
 4. Return the record. A log decoder returns a table. With ``--otel`` it
    becomes the log record's body: a table whose keys are 1 to n becomes
    an array, any other table a key-value list, a whole number up to 2^53
-   an ``intValue`` and any other number a ``doubleValue``. A metric
+   an ``intValue`` and any other number a ``doubleValue``. The keys of
+   a key-value list, and of an object of the ``--json`` form, are
+   written sorted by their bytes, a key that starts another one first,
+   so a table gives the same bytes on every run and a collector can
+   compare or hash two bodies. A number or a boolean used as a key is
+   written as its text. A metric
    decoder returns an array of OTLP ``Metric`` objects, exactly as they
    appear in the ``metrics`` array of a ``scopeMetrics`` entry. A string
    or a key that is not valid UTF-8 is exported with U+FFFD in place of

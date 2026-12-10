@@ -66,6 +66,7 @@ int upatch_decode_map_file_otel(const char *path,
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -103,14 +104,17 @@ static int lua_absindex(lua_State *L, int idx)
 }
 #endif
 
-static int lua_table_is_array(lua_State *L, int idx, size_t *len_out)
+/* Whether the keys are 1 to *len_out; *nr_out is how many keys there are. */
+static int lua_table_is_array(lua_State *L, int idx, size_t *len_out,
+			      size_t *nr_out)
 {
-	size_t count = 0, max = 0;
+	size_t count = 0, max = 0, nr = 0;
 	int is_array = 1;
 
 	idx = lua_absindex(L, idx);
 	lua_pushnil(L);
 	while (lua_next(L, idx) != 0) {
+		nr++;
 		if (lua_type(L, -2) == LUA_TNUMBER) {
 			lua_Number n = lua_tonumber(L, -2);
 			size_t k;
@@ -133,6 +137,7 @@ static int lua_table_is_array(lua_State *L, int idx, size_t *len_out)
 		}
 		lua_pop(L, 1);
 	}
+	*nr_out = nr;
 	if (is_array && count == max) {
 		*len_out = max;
 		return 1;
@@ -141,48 +146,138 @@ static int lua_table_is_array(lua_State *L, int idx, size_t *len_out)
 	return 0;
 }
 
-/*
- * A table key as text: a string as it is, a number and a boolean
- * spelled out. Names the kernel hands over are raw bytes, cut at a fixed
- * length mid-character as often as not, and one bad byte must not cost
- * the whole snapshot, which the serializer has already drained: the
- * lossy writers export it as U+FFFD.
- */
-static void lua_json_emit_key(lua_State *L, int idx, struct json_emit *e,
-			      bool as_key)
-{
-	const char *s = "unsupported_key";
-	size_t n = strlen(s);
-	char num[64];
+#define TABLE_KEYS_INLINE	16u
 
-	switch (lua_type(L, idx)) {
+/* A key of a table the encoders write, read off the stack. */
+struct table_key {
+	/* Of a string key. The table keeps it alive. */
+	const char	*text;
+	size_t		len;
+	lua_Number	number;
+	int		type;
+};
+
+static bool table_key_read(lua_State *L, int idx, struct table_key *key)
+{
+	key->type = lua_type(L, idx);
+	key->text = NULL;
+	key->len = 0;
+	key->number = 0;
+	switch (key->type) {
 	case LUA_TSTRING:
-		s = lua_tolstring(L, idx, &n);
-		if (!s) {
-			s = "";
-			n = 0;
-		}
-		break;
+		key->text = lua_tolstring(L, idx, &key->len);
+		return key->text;
 	case LUA_TNUMBER:
-		if (strsprintf(num, sizeof(num), "%.17g",
-			       (double)lua_tonumber(L, idx)) < 0) {
-			e->err = -E2BIG;
-			return;
-		}
-		s = num;
-		n = strlen(num);
-		break;
+		key->number = lua_tonumber(L, idx);
+		return true;
 	case LUA_TBOOLEAN:
-		s = lua_toboolean(L, idx) ? "true" : "false";
-		n = strlen(s);
-		break;
+		key->number = lua_toboolean(L, idx);
+		return true;
 	default:
-		break;
+		return false;
 	}
-	if (as_key)
-		json_key_lossy(e, s, n);
+}
+
+static void table_key_push(lua_State *L, const struct table_key *key)
+{
+	if (key->type == LUA_TSTRING)
+		lua_pushlstring(L, key->text, key->len);
+	else if (key->type == LUA_TNUMBER)
+		lua_pushnumber(L, key->number);
 	else
-		json_str_lossy(e, s, n);
+		lua_pushboolean(L, key->number != 0);
+}
+
+/* A string as it is, a number and a boolean spelled out in num. */
+static const char *table_key_text(const struct table_key *key, char num[64],
+				  size_t *len)
+{
+	const char *text = key->number != 0 ? "true" : "false";
+
+	if (key->type == LUA_TSTRING) {
+		*len = key->len;
+		return key->text;
+	}
+	if (key->type == LUA_TNUMBER) {
+		if (strsprintf(num, 64, "%.17g", (double)key->number) < 0)
+			num[0] = '\0';
+		text = num;
+	}
+	*len = strlen(text);
+	return text;
+}
+
+/*
+ * By the bytes of the text, the shorter of two that start alike first.
+ * A number and a string can spell the same text, and then the type
+ * decides.
+ */
+static int table_key_compare(const void *a, const void *b)
+{
+	const struct table_key *x = a, *y = b;
+	char num_x[64], num_y[64];
+	size_t len_x, len_y;
+	const char *text_x = table_key_text(x, num_x, &len_x);
+	const char *text_y = table_key_text(y, num_y, &len_y);
+	int diff = memcmp(text_x, text_y, min(len_x, len_y));
+
+	if (diff)
+		return diff;
+	if (len_x != len_y)
+		return len_x < len_y ? -1 : 1;
+	return x->type - y->type;
+}
+
+/*
+ * The nr keys of the table at idx, sorted: LuaJIT seeds its string hash
+ * for each state, so the order lua_next() gives differs from run to run,
+ * and a body that is hashed or compared with the one before it needs the
+ * same bytes for the same table. Leaves one value on the stack, which
+ * holds the keys when few[] cannot: the collector frees it should the
+ * encoder raise an error.
+ */
+static struct table_key *table_keys_sorted(lua_State *L, int idx, size_t nr,
+					   struct table_key *few,
+					   struct json_emit *e)
+{
+	struct table_key *keys = few;
+	size_t n = 0;
+
+	if (nr > TABLE_KEYS_INLINE)
+		keys = lua_newuserdata(L, nr * sizeof(*keys));
+	else
+		lua_pushnil(L);
+	lua_pushnil(L);
+	while (lua_next(L, idx) != 0) {
+		if (n == nr || !table_key_read(L, -2, &keys[n])) {
+			e->err = -EINVAL;
+			lua_pop(L, 2);
+			return keys;
+		}
+		n++;
+		lua_pop(L, 1);
+	}
+	qsort(keys, n, sizeof(*keys), table_key_compare);
+	return keys;
+}
+
+/*
+ * Names the kernel hands over are raw bytes, cut at a fixed length
+ * mid-character as often as not, and one bad byte must not cost the
+ * whole snapshot, which the serializer has already drained: the lossy
+ * writers export it as U+FFFD.
+ */
+static void emit_table_key(struct json_emit *e, const struct table_key *key,
+			   bool as_key)
+{
+	char num[64];
+	size_t len;
+	const char *text = table_key_text(key, num, &len);
+
+	if (as_key)
+		json_key_lossy(e, text, len);
+	else
+		json_str_lossy(e, text, len);
 }
 
 static int lua_json_emit_value(lua_State *L, int idx, struct json_emit *e,
@@ -191,10 +286,11 @@ static int lua_json_emit_value(lua_State *L, int idx, struct json_emit *e,
 static int lua_json_emit_table(lua_State *L, int idx, struct json_emit *e,
 			       int depth)
 {
-	size_t len = 0, i;
+	struct table_key few[TABLE_KEYS_INLINE], *keys;
+	size_t len = 0, nr = 0, i;
 
 	idx = lua_absindex(L, idx);
-	if (lua_table_is_array(L, idx, &len)) {
+	if (lua_table_is_array(L, idx, &len, &nr)) {
 		json_arr_open_value(e);
 		for (i = 1; i <= len && !e->err; i++) {
 			lua_rawgeti(L, idx, (int)i);
@@ -206,24 +302,15 @@ static int lua_json_emit_table(lua_State *L, int idx, struct json_emit *e,
 	}
 
 	json_obj_value_open(e);
-	lua_pushnil(L);
-	while (lua_next(L, idx) != 0) {
-		int key_type = lua_type(L, -2);
-
-		if (key_type != LUA_TSTRING && key_type != LUA_TNUMBER &&
-		    key_type != LUA_TBOOLEAN) {
-			e->err = -EINVAL;
-			lua_pop(L, 2);
-			break;
-		}
-		lua_json_emit_key(L, -2, e, true);
+	keys = table_keys_sorted(L, idx, nr, few, e);
+	for (i = 0; i < nr && !e->err; i++) {
+		table_key_push(L, &keys[i]);
+		lua_rawget(L, idx);
+		emit_table_key(e, &keys[i], true);
 		lua_json_emit_value(L, -1, e, depth + 1);
 		lua_pop(L, 1);
-		if (e->err) {
-			lua_pop(L, 1);
-			break;
-		}
 	}
+	lua_pop(L, 1);
 	json_obj_close(e);
 	return e->err;
 }
@@ -234,11 +321,12 @@ static int lua_otel_emit_value(lua_State *L, int idx, struct json_emit *e,
 static int lua_otel_emit_table(lua_State *L, int idx, struct json_emit *e,
 			       int depth)
 {
-	size_t len = 0, i;
+	struct table_key few[TABLE_KEYS_INLINE], *keys;
+	size_t len = 0, nr = 0, i;
 
 	idx = lua_absindex(L, idx);
 	json_obj_value_open(e);
-	if (lua_table_is_array(L, idx, &len)) {
+	if (lua_table_is_array(L, idx, &len, &nr)) {
 		json_obj_open_key(e, "arrayValue");
 		json_arr_open(e, "values");
 		for (i = 1; i <= len && !e->err; i++) {
@@ -254,28 +342,19 @@ static int lua_otel_emit_table(lua_State *L, int idx, struct json_emit *e,
 
 	json_obj_open_key(e, "kvlistValue");
 	json_arr_open(e, "values");
-	lua_pushnil(L);
-	while (lua_next(L, idx) != 0) {
-		int key_type = lua_type(L, -2);
-
-		if (key_type != LUA_TSTRING && key_type != LUA_TNUMBER &&
-		    key_type != LUA_TBOOLEAN) {
-			e->err = -EINVAL;
-			lua_pop(L, 2);
-			break;
-		}
+	keys = table_keys_sorted(L, idx, nr, few, e);
+	for (i = 0; i < nr && !e->err; i++) {
+		table_key_push(L, &keys[i]);
+		lua_rawget(L, idx);
 		json_obj_value_open(e);
 		json_key(e, "key");
-		lua_json_emit_key(L, -2, e, false);
+		emit_table_key(e, &keys[i], false);
 		json_key(e, "value");
 		lua_otel_emit_value(L, -1, e, depth + 1);
 		json_obj_close(e);
 		lua_pop(L, 1);
-		if (e->err) {
-			lua_pop(L, 1);
-			break;
-		}
 	}
+	lua_pop(L, 1);
 	json_arr_close(e);
 	json_obj_close(e);
 	json_obj_close(e);

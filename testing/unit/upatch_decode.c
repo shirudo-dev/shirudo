@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,10 +33,12 @@ struct decoder_fixture {
 
 /*
  * Runs source as the decoder of map records of upatch, from an artifact
- * whose decoder entry names decoder_upatch.
+ * whose decoder entry names decoder_upatch, for a log record's body when
+ * otel is set.
  */
 static void decode_named(const char *upatch, const char *decoder_upatch,
-			 const char *source, int expected, const char *json)
+			 const char *source, bool otel, int expected,
+			 const char *json)
 {
 	const size_t data_off = offsetof(struct decoder_fixture, blob);
 	char path[] = "/tmp/shirudo-unit-decoder-XXXXXX";
@@ -91,7 +94,8 @@ static void decode_named(const char *upatch, const char *decoder_upatch,
 	ASSERT_TRUE(fd >= 0);
 	ASSERT_EQ(write_complete(fd, &f, sizeof(f)), 0);
 	ASSERT_EQ(close(fd), 0);
-	ret = upatch_decode_map_file_json(path, &view, &out, &out_len);
+	ret = otel ? upatch_decode_map_file_otel(path, &view, &out, &out_len) :
+		upatch_decode_map_file_json(path, &view, &out, &out_len);
 	EXPECT_EQ(unlink(path), 0);
 	EXPECT_EQ(ret, expected);
 	if (!ret) {
@@ -105,7 +109,14 @@ static void decode_named(const char *upatch, const char *decoder_upatch,
 
 static void decode(const char *source, int expected, const char *json)
 {
-	decode_named("unit-decoder", "unit-decoder", source, expected, json);
+	decode_named("unit-decoder", "unit-decoder", source, false, expected,
+		     json);
+}
+
+static void decode_otel(const char *source, int expected, const char *json)
+{
+	decode_named("unit-decoder", "unit-decoder", source, true, expected,
+		     json);
 }
 
 static void decoder_initializes_and_returns_json(void)
@@ -126,7 +137,123 @@ static void decoder_of_a_upatch_with_the_longest_name_runs(void)
 	name[sizeof(name) - 1] = '\0';
 	decode_named(name, "", "function decode(input) "
 		     "return {len = #input.upatch} end",
-		     0, "{\"len\":255}");
+		     false, 0, "{\"len\":255}");
+}
+
+#define MANY_KEYS	40
+
+struct numbered_key {
+	char	name[8];
+	int	value;
+};
+
+static int numbered_key_compare(const void *a, const void *b)
+{
+	const struct numbered_key *x = a, *y = b;
+
+	return strcmp(x->name, y->name);
+}
+
+/* More keys than the encoder sorts in place, in an order no hash gives. */
+static const char many_keys_source[] =
+	"function decode(input) local t = {} for i = 1, 40 do "
+	"t['k' .. (i * 37) % 101] = i end return t end";
+
+static void many_keys_sorted(struct numbered_key keys[MANY_KEYS])
+{
+	int i;
+
+	for (i = 1; i <= MANY_KEYS; i++) {
+		ASSERT_TRUE(strsprintf(keys[i - 1].name, sizeof(keys[i - 1].name),
+				       "k%d", i * 37 % 101) >= 0);
+		keys[i - 1].value = i;
+	}
+	qsort(keys, MANY_KEYS, sizeof(*keys), numbered_key_compare);
+}
+
+static void a_table_is_written_with_its_keys_sorted(void)
+{
+	struct numbered_key keys[MANY_KEYS];
+	char json[1024] = "{";
+	size_t len = 1;
+	int i, n;
+
+	many_keys_sorted(keys);
+	for (i = 0; i < MANY_KEYS; i++) {
+		n = strsprintf(json + len, sizeof(json) - len, "%s\"%s\":%d",
+			       i ? "," : "", keys[i].name, keys[i].value);
+		ASSERT_TRUE(n >= 0);
+		len += n;
+	}
+	ASSERT_TRUE(strsprintf(json + len, sizeof(json) - len, "}") >= 0);
+	/* Each run is a state of its own, with a hash seed of its own. */
+	for (i = 0; i < 4; i++)
+		decode(many_keys_source, 0, json);
+}
+
+static void a_log_body_is_written_with_its_keys_sorted(void)
+{
+	struct numbered_key keys[MANY_KEYS];
+	char json[4096];
+	size_t len;
+	int i, n;
+
+	many_keys_sorted(keys);
+	n = strsprintf(json, sizeof(json), "{\"kvlistValue\":{\"values\":[");
+	ASSERT_TRUE(n >= 0);
+	len = n;
+	for (i = 0; i < MANY_KEYS; i++) {
+		n = strsprintf(json + len, sizeof(json) - len,
+			       "%s{\"key\":\"%s\",\"value\":{\"intValue\":\"%d\"}}",
+			       i ? "," : "", keys[i].name, keys[i].value);
+		ASSERT_TRUE(n >= 0);
+		len += n;
+	}
+	ASSERT_TRUE(strsprintf(json + len, sizeof(json) - len, "]}}") >= 0);
+	decode_otel(many_keys_source, 0, json);
+}
+
+static void nested_tables_are_sorted_each_by_itself(void)
+{
+	decode("function decode(input) return {zeta = {b = 1, a = {y = 2, x = 3}}, "
+	       "alpha = {{d = 4, c = 5}, 'e'}} end",
+	       0, "{\"alpha\":[{\"c\":5,\"d\":4},\"e\"],"
+	       "\"zeta\":{\"a\":{\"x\":3,\"y\":2},\"b\":1}}");
+	decode_otel("function decode(input) return {b = true, a = {d = 'x', c = 2}} end",
+		    0, "{\"kvlistValue\":{\"values\":["
+		    "{\"key\":\"a\",\"value\":{\"kvlistValue\":{\"values\":["
+		    "{\"key\":\"c\",\"value\":{\"intValue\":\"2\"}},"
+		    "{\"key\":\"d\",\"value\":{\"stringValue\":\"x\"}}]}}},"
+		    "{\"key\":\"b\",\"value\":{\"boolValue\":true}}]}}");
+}
+
+/* A key that is a prefix of another comes first, and bytes compare unsigned. */
+static void keys_sort_by_the_bytes_of_their_text(void)
+{
+	decode("function decode(input) return {[true] = 1, [false] = 2, [10] = 3, "
+	       "[9] = 4, [2.5] = 5, x = 6, xa = 7, ['\\200'] = 8, [''] = 9} end",
+	       0, "{\"\":9,\"10\":3,\"2.5\":5,\"9\":4,\"false\":2,"
+	       "\"true\":1,\"x\":6,\"xa\":7,\"\\ufffd\":8}");
+}
+
+static void a_number_comes_before_a_string_of_its_text(void)
+{
+	int i;
+
+	for (i = 0; i < 4; i++)
+		decode("function decode(input) return {['7'] = 's', [7] = 'n', "
+		       "['true'] = 't', [true] = 'b'} end",
+		       0, "{\"7\":\"n\",\"7\":\"s\",\"true\":\"b\",\"true\":\"t\"}");
+}
+
+static void a_key_that_is_neither_text_nor_number_is_refused(void)
+{
+	decode("function decode(input) return {[{}] = 1} end", -EINVAL, NULL);
+	decode("function decode(input) local t = {[{}] = 1} "
+	       "for i = 1, 20 do t['k' .. i] = i end return t end",
+	       -EINVAL, NULL);
+	decode_otel("function decode(input) return {[{}] = 1} end", -EINVAL,
+		    NULL);
 }
 
 static void decoder_instruction_limit_is_enforced(void)
@@ -201,6 +328,12 @@ static void decoder_error_is_sanitized(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(decoder_initializes_and_returns_json),
 	UNIT_CASE(decoder_of_a_upatch_with_the_longest_name_runs),
+	UNIT_CASE(a_table_is_written_with_its_keys_sorted),
+	UNIT_CASE(a_log_body_is_written_with_its_keys_sorted),
+	UNIT_CASE(nested_tables_are_sorted_each_by_itself),
+	UNIT_CASE(keys_sort_by_the_bytes_of_their_text),
+	UNIT_CASE(a_number_comes_before_a_string_of_its_text),
+	UNIT_CASE(a_key_that_is_neither_text_nor_number_is_refused),
 	UNIT_CASE(decoder_instruction_limit_is_enforced),
 	UNIT_CASE(decoder_memory_limit_is_enforced),
 	UNIT_CASE(decoder_protected_loops_hit_the_limit),
