@@ -2526,7 +2526,8 @@ entries, whose proof runs past 40 minutes, and ``measured_room()``,
 which reads that capacity and a unit case checks at it; of
 :src:`util/xdp.c` the requests ``attr_put()`` builds; and of
 :src:`util/netlink.c` the loop of ``netlink_exchange()`` over a reply's
-messages.
+messages, and ``netlink_activation_socket()`` and ``netlink_drain()``,
+which read the environment and a socket and have unit cases.
 Of :src:`util/tpm.c` the proofs cover ``tpm_pcr_read_mask()`` and what
 it calls, against a model of ``Esys_PCR_Read()``, on the masks the table
 names rather than on every mask. The rest of the file

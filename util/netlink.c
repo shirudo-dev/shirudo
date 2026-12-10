@@ -2,11 +2,19 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
+
+#include <shirudo/string.h>
 
 #include "malloc.h"
 #include "netlink.h"
@@ -184,4 +192,98 @@ const __u8 *netlink_attr_first(const __u8 *attrs, size_t len, __u16 type,
 		off += step;
 	}
 	return NULL;
+}
+
+/* The first descriptor systemd passes, SD_LISTEN_FDS_START of sd_listen_fds(3). */
+#define LISTEN_FDS_START	3
+
+static bool env_is_number(const char *name, __u64 number)
+{
+	const char *value = getenv(name);
+	__u64 n;
+
+	return value && !parse_u64(value, strlen(value), UINT64_MAX, &n) &&
+	       n == number;
+}
+
+static bool is_netlink_socket(int fd, int protocol)
+{
+	socklen_t len = sizeof(int);
+	int domain, proto;
+
+	if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) ||
+	    domain != AF_NETLINK)
+		return false;
+	len = sizeof(int);
+	return !getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &proto, &len) &&
+	       proto == protocol;
+}
+
+int netlink_activation_socket(int protocol)
+{
+	if (!env_is_number("LISTEN_PID", (__u64)getpid()) ||
+	    !env_is_number("LISTEN_FDS", 1))
+		return -ENOENT;
+	if (!is_netlink_socket(LISTEN_FDS_START, protocol))
+		return -ENOTSOCK;
+	if (fcntl(LISTEN_FDS_START, F_SETFD, FD_CLOEXEC))
+		return -errno;
+	return LISTEN_FDS_START;
+}
+
+static __s64 monotonic_ms(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (__s64)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* Ends at the deadline under a sender that fills the queue as fast as it empties. */
+static int drop_queued(int fd, __s64 deadline)
+{
+	int dropped = 0;
+	char byte;
+
+	while (monotonic_ms() < deadline) {
+		if (recv(fd, &byte, sizeof(byte), MSG_DONTWAIT | MSG_TRUNC) < 0) {
+			if (errno == EAGAIN)
+				break;
+			if (errno == EINTR)
+				continue;
+			if (errno != ENOBUFS)
+				return -errno;
+		}
+		if (dropped < INT_MAX)
+			dropped++;
+	}
+	return dropped;
+}
+
+int netlink_drain(int fd, int quiet_ms, int max_ms)
+{
+	struct pollfd queue = { .fd = fd, .events = POLLIN };
+	__s64 deadline = monotonic_ms() + max_ms, left;
+	int dropped, ret;
+
+	dropped = drop_queued(fd, deadline);
+	if (dropped <= 0)
+		return dropped;
+	for (;;) {
+		left = deadline - monotonic_ms();
+		if (left <= 0)
+			return dropped;
+		ret = poll(&queue, 1, left < quiet_ms ? (int)left : quiet_ms);
+		if (!ret)
+			return dropped;
+		if (ret < 0) {
+			if (errno == EINTR)
+				continue;
+			return -errno;
+		}
+		ret = drop_queued(fd, deadline);
+		if (ret < 0)
+			return ret;
+		dropped = ret > INT_MAX - dropped ? INT_MAX : dropped + ret;
+	}
 }

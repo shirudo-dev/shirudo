@@ -41,4 +41,23 @@ int netlink_exchange(int protocol, struct nl_request *req,
 const __u8 *netlink_attr_first(const __u8 *attrs, size_t len, __u16 type,
 			       size_t *payload_len);
 
+/*
+ * The netlink socket of the protocol that systemd passed this process for
+ * a socket unit, as sd_listen_fds(3) describes: descriptor 3, close-on-exec
+ * from here on. -ENOENT when the environment names no descriptor for this
+ * process or more than one, -ENOTSOCK when the descriptor is not such a
+ * socket, or another negative errno.
+ */
+int netlink_activation_socket(int protocol);
+
+/*
+ * Drops what is queued on the socket, then waits and drops until nothing
+ * arrived for quiet_ms or max_ms passed since the call, and does not wait
+ * at all when nothing was queued at the call. Returns how many datagrams
+ * it dropped, an overflow, which the kernel reports once as ENOBUFS,
+ * counted as one, or a negative errno when the socket cannot be read.
+ * Works on a blocking socket too.
+ */
+int netlink_drain(int fd, int quiet_ms, int max_ms);
+
 #endif /* SHIRUDO_NETLINK_H */
