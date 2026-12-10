@@ -3,30 +3,20 @@
 
 #include <errno.h>
 #include <limits.h>
-#include <net/if.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <linux/devlink.h>
-#include <linux/ethtool.h>
 #include <linux/genetlink.h>
 #include <linux/netdev.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
-#include <linux/sockios.h>
 
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
-#include <shirudo/upatch.h>
 
-#include "log.h"
-#include "malloc.h"
 #include "netlink.h"
 #include "xdp.h"
-
-#define DEVICES_READ_ATTEMPTS 5U
 
 static int attr_find(const void *data, size_t len, __u16 type,
 		     const struct nlattr **out)
@@ -128,234 +118,32 @@ static int xdp_ids_parse(const struct nlattr *xdp, struct xdp_device *out)
 
 int xdp_device_parse(const void *data, size_t len, struct xdp_device *out)
 {
-	const struct nlattr *linkinfo, *port, *xdp;
-	bool port_present = false;
+	const struct nlattr *xdp;
 	struct ifinfomsg info;
-	__s32 peer_netns = 0;
 	const __u8 *attrs;
 	int ret;
 
 	memset(out, 0, sizeof(*out));
-	out->port_flavour = UINT16_MAX;
 	if (len < sizeof(info))
 		return -EINVAL;
 	memcpy(&info, data, sizeof(info));
 	if (info.ifi_index <= 0)
 		return -EINVAL;
 	out->ifindex = (__u32)info.ifi_index;
-	out->flags = info.ifi_flags;
 	attrs = (const __u8 *)data + sizeof(info);
 	len -= sizeof(info);
 	ret = attr_string(attrs, len, IFLA_IFNAME, out->name, sizeof(out->name));
 	if (ret || !out->name[0])
 		return ret ? ret : -EINVAL;
-	ret = attr_number(attrs, len, IFLA_LINK, &out->peer_ifindex,
-			  sizeof(out->peer_ifindex), NULL);
-	if (ret)
-		return ret;
-	ret = attr_number(attrs, len, IFLA_LINK_NETNSID, &peer_netns,
-			  sizeof(peer_netns), &out->peer_other_netns);
-	if (ret)
-		return ret;
-	ret = attr_string(attrs, len, IFLA_PARENT_DEV_BUS_NAME, out->parent_bus,
-			  sizeof(out->parent_bus));
-	if (ret)
-		return ret;
-	ret = attr_find(attrs, len, IFLA_LINKINFO, &linkinfo);
-	if (ret)
-		return ret;
-	if (linkinfo) {
-		ret = attr_string((const __u8 *)linkinfo + NLA_HDRLEN,
-				  linkinfo->nla_len - NLA_HDRLEN, IFLA_INFO_KIND,
-				  out->kind, sizeof(out->kind));
-		if (ret)
-			return ret;
-	}
 	ret = attr_find(attrs, len, IFLA_XDP, &xdp);
 	if (!ret && xdp)
 		ret = xdp_ids_parse(xdp, out);
-	if (ret)
-		return ret;
-	ret = attr_find(attrs, len, IFLA_DEVLINK_PORT, &port);
-	if (ret || !port || port->nla_len == NLA_HDRLEN)
-		return ret;
-	attrs = (const __u8 *)port + NLA_HDRLEN;
-	len = port->nla_len - NLA_HDRLEN;
-	out->devlink_port = true;
-	ret = attr_string(attrs, len, DEVLINK_ATTR_BUS_NAME, out->devlink_bus,
-			  sizeof(out->devlink_bus));
-	if (ret)
-		return ret;
-	ret = attr_string(attrs, len, DEVLINK_ATTR_DEV_NAME, out->devlink_device,
-			  sizeof(out->devlink_device));
-	if (ret || !out->devlink_bus[0] || !out->devlink_device[0])
-		return ret ? ret : -EINVAL;
-	ret = attr_number(attrs, len, DEVLINK_ATTR_PORT_INDEX, &out->port_index,
-			  sizeof(out->port_index), &port_present);
-	return ret ? ret : port_present ? 0 : -EINVAL;
-}
-
-__u32 xdp_device_class(const struct xdp_device *dev)
-{
-	static const char * const vm_drivers[] = {
-		"virtio_net", "vmxnet3", "hv_netvsc", "xen-netfront", "vif",
-	};
-	size_t i;
-
-	if (dev->flags & IFF_LOOPBACK)
-		return 0;
-	/* netback is "vif" too: in dom0 it is the host end of a guest's link. */
-	if (!strcmp(dev->parent_bus, "xen-backend"))
-		return UPATCH_XDP_VIRTUAL;
-	for (i = 0; i < ARRAY_SIZE(vm_drivers); i++)
-		if (!strcmp(dev->driver, vm_drivers[i]))
-			return UPATCH_XDP_VM;
-	/* Its ports are simulated, whatever flavour they claim. */
-	if (!strcmp(dev->driver, "netdevsim"))
-		return UPATCH_XDP_VIRTUAL;
-	if (dev->devlink_port) {
-		switch (dev->port_flavour) {
-		case DEVLINK_PORT_FLAVOUR_PHYSICAL:
-			return UPATCH_XDP_NETWORK;
-		case DEVLINK_PORT_FLAVOUR_CPU:
-		case DEVLINK_PORT_FLAVOUR_DSA:
-		case DEVLINK_PORT_FLAVOUR_PCI_PF:
-		case DEVLINK_PORT_FLAVOUR_PCI_VF:
-		case DEVLINK_PORT_FLAVOUR_VIRTUAL:
-		case DEVLINK_PORT_FLAVOUR_PCI_SF:
-			return UPATCH_XDP_VIRTUAL;
-		default:
-			return UPATCH_XDP_UNKNOWN;
-		}
-	}
-	if (dev->parent_bus[0])
-		return UPATCH_XDP_NETWORK;
-	if (dev->kind[0])
-		return UPATCH_XDP_VIRTUAL;
-	return UPATCH_XDP_UNKNOWN;
-}
-
-const struct xdp_device *xdp_device_find(const struct xdp_device *devs,
-					 size_t count, __u32 ifindex)
-{
-	size_t i;
-
-	for (i = 0; i < count; i++)
-		if (devs[i].ifindex == ifindex)
-			return &devs[i];
-	return NULL;
+	return ret;
 }
 
 __u32 xdp_device_attached(const struct xdp_device *dev)
 {
 	return dev->xdp_drv_id ? dev->xdp_drv_id : dev->xdp_other_id;
-}
-
-static const struct xdp_device *veth_peer(const struct xdp_device *devs,
-					  size_t count,
-					  const struct xdp_device *dev)
-{
-	size_t i;
-
-	for (i = 0; i < count; i++) {
-		const struct xdp_device *peer = &devs[i];
-
-		if (peer->ifindex != dev->ifindex &&
-		    peer->ifindex == dev->peer_ifindex &&
-		    peer->peer_ifindex == dev->ifindex &&
-		    !peer->peer_other_netns && !peer->unresolved &&
-		    !strcmp(peer->kind, "veth"))
-			return peer;
-	}
-	return NULL;
-}
-
-bool xdp_device_selected(const struct xdp_device *devs, size_t count,
-			 size_t index, __u32 mask)
-{
-	const struct xdp_device *dev = &devs[index];
-	const struct xdp_device *peer;
-
-	if (dev->unresolved || !(xdp_device_class(dev) & mask))
-		return false;
-	if (strcmp(dev->kind, "veth") || dev->peer_other_netns)
-		return true;
-	peer = veth_peer(devs, count, dev);
-	return peer && dev->ifindex < peer->ifindex;
-}
-
-enum xdp_reconcile xdp_reconcile_action(bool selected, __u32 attached,
-					__u32 prog_id)
-{
-	if (!selected)
-		return XDP_RECONCILE_NONE;
-	if (!attached)
-		return XDP_RECONCILE_ATTACH;
-	return attached == prog_id ? XDP_RECONCILE_COVERED : XDP_RECONCILE_OCCUPIED;
-}
-
-struct device_list {
-	struct xdp_device *devices;
-	size_t count;
-	size_t cap;
-	/* The first allocation, 16 when 0: a dump, not one device's answer. */
-	size_t first_cap;
-};
-
-static void device_list_free(struct device_list *list)
-{
-	xfree(list->devices, size_mul(list->cap, sizeof(*list->devices)));
-	*list = (struct device_list){};
-}
-
-/* Doubling keeps a dump of n devices to O(n) copies. */
-static int receive_device(const void *data, size_t len, void *ctx)
-{
-	struct device_list *list = ctx;
-	struct xdp_device dev, *grown;
-	size_t cap;
-	int ret;
-
-	ret = xdp_device_parse(data, len, &dev);
-	if (ret)
-		return ret;
-	if (list->count == list->cap) {
-		cap = list->cap ? list->cap :
-		      list->first_cap ? list->first_cap : 16;
-		if (list->cap && check_mul_overflow(list->cap, 2, &cap))
-			return -EOVERFLOW;
-		grown = xreallocarray(list->devices, list->cap, cap,
-				      sizeof(dev));
-		if (!grown)
-			return -ENOMEM;
-		list->devices = grown;
-		list->cap = cap;
-	}
-	list->devices[list->count++] = dev;
-	return 0;
-}
-
-/*
- * Callers free count elements, so the spare capacity goes. Without the
- * memory to shrink it stays: freeing fewer bytes than were allocated
- * only scrubs less of what is not secret, and a good read is kept.
- */
-static void device_list_trim(struct device_list *list)
-{
-	struct xdp_device *trimmed;
-
-	if (list->count == list->cap)
-		return;
-	if (!list->count) {
-		device_list_free(list);
-		return;
-	}
-	trimmed = xreallocarray(list->devices, list->cap, list->count,
-				sizeof(*trimmed));
-	if (!trimmed)
-		return;
-	list->devices = trimmed;
-	list->cap = list->count;
 }
 
 static int receive_family(const void *data, size_t len, void *ctx)
@@ -366,12 +154,11 @@ static int receive_family(const void *data, size_t len, void *ctx)
 			   CTRL_ATTR_FAMILY_ID, ctx, sizeof(__u16), NULL);
 }
 
-static __u16 devlink_family;
 static __u16 netdev_family;
 
 /*
- * A family keeps its id while it is registered, and devlink and netdev
- * are built in, so one lookup serves every device and attach of a run.
+ * A family keeps its id while it is registered, and netdev is built in,
+ * so one lookup serves every attach of a run.
  */
 static int genl_family(const char *name, __u16 *cached, __u16 *id)
 {
@@ -394,80 +181,6 @@ static int genl_family(const char *name, __u16 *cached, __u16 *id)
 	if (!ret)
 		*cached = *id;
 	return ret;
-}
-
-static int receive_port(const void *data, size_t len, void *ctx)
-{
-	struct xdp_device *dev = ctx;
-
-	if (len < GENL_HDRLEN)
-		return -EINVAL;
-	return attr_number((const __u8 *)data + GENL_HDRLEN, len - GENL_HDRLEN,
-			   DEVLINK_ATTR_PORT_FLAVOUR, &dev->port_flavour,
-			   sizeof(dev->port_flavour), NULL);
-}
-
-static int device_details(struct xdp_device *dev)
-{
-	struct ethtool_drvinfo driver = { .cmd = ETHTOOL_GDRVINFO };
-	struct ifreq identity = {};
-	struct ifreq ifr = {};
-	int fd, ret;
-
-	if (strscpy(ifr.ifr_name, dev->name, sizeof(ifr.ifr_name)) < 0)
-		return -EINVAL;
-	identity = ifr;
-	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	if (fd < 0)
-		return -errno;
-	if (ioctl(fd, SIOCGIFINDEX, &identity) ||
-	    identity.ifr_ifindex != (int)dev->ifindex) {
-		close(fd);
-		return -EXDEV;
-	}
-	ifr.ifr_data = (void *)&driver;
-	ret = ioctl(fd, SIOCETHTOOL, &ifr) ? -errno : 0;
-	if (ioctl(fd, SIOCGIFINDEX, &identity) ||
-	    identity.ifr_ifindex != (int)dev->ifindex)
-		ret = -EXDEV;
-	close(fd);
-	if (ret && ret != -EOPNOTSUPP && ret != -ENOTTY)
-		return ret;
-	if (!ret) {
-		if (!memchr(driver.driver, '\0', sizeof(driver.driver)))
-			return -EINVAL;
-		memcpy(dev->driver, driver.driver, sizeof(dev->driver));
-	}
-	if (dev->devlink_port) {
-		struct nl_request req = {
-			.hdr.nlmsg_len = NLMSG_LENGTH(GENL_HDRLEN),
-			.hdr.nlmsg_flags = NLM_F_REQUEST,
-		};
-		struct genlmsghdr genl = {
-			.cmd = DEVLINK_CMD_PORT_GET,
-			.version = DEVLINK_GENL_VERSION,
-		};
-		__u16 family = 0;
-
-		ret = genl_family(DEVLINK_GENL_NAME, &devlink_family, &family);
-		if (ret || !family)
-			return ret ? ret : -EINVAL;
-		req.hdr.nlmsg_type = family;
-		memcpy(req.data, &genl, sizeof(genl));
-		ret = attr_put(&req, DEVLINK_ATTR_BUS_NAME, dev->devlink_bus,
-			       strlen(dev->devlink_bus) + 1);
-		if (!ret)
-			ret = attr_put(&req, DEVLINK_ATTR_DEV_NAME,
-				       dev->devlink_device,
-				       strlen(dev->devlink_device) + 1);
-		if (!ret)
-			ret = attr_put(&req, DEVLINK_ATTR_PORT_INDEX,
-				       &dev->port_index, sizeof(dev->port_index));
-		if (ret)
-			return ret;
-		return netlink_exchange(NETLINK_GENERIC, &req, receive_port, dev);
-	}
-	return 0;
 }
 
 int xdp_features_parse(const void *data, size_t len, __u64 *features)
@@ -605,95 +318,6 @@ int netns_initial(void)
 	return cookie == NET_NS_INIT_COOKIE ? 0 : -EXDEV;
 }
 
-static int device_compare(const void *a, const void *b)
-{
-	const struct xdp_device *left = a, *right = b;
-
-	return (left->ifindex > right->ifindex) -
-	       (left->ifindex < right->ifindex);
-}
-
-static bool lookup_failed(int err)
-{
-	return err == -ENOMEM || err == -ENOBUFS || err == -EMFILE ||
-	       err == -ENFILE || err == -ETIMEDOUT || err == -EPERM ||
-	       err == -EACCES || err == -EBADMSG || err == -EMSGSIZE;
-}
-
-static int devices_read_once(struct device_list *list)
-{
-	struct nl_request req = {
-		.hdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg)),
-		.hdr.nlmsg_type = RTM_GETLINK,
-		.hdr.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP,
-	};
-	__u32 mask = RTEXT_FILTER_SKIP_STATS;
-	size_t i;
-	int ret;
-
-	/*
-	 * Any mask makes the kernel size the buffers of the dump for the
-	 * largest device. Without one a buffer has at most 32 KiB, and the
-	 * kernel ends the dump, with no error, at the first device whose
-	 * answer does not fit an empty one: 235 alternative names do that,
-	 * and every device after it goes unseen.
-	 */
-	ret = attr_put(&req, IFLA_EXT_MASK, &mask, sizeof(mask));
-	if (ret)
-		return ret;
-	ret = netlink_exchange(NETLINK_ROUTE, &req, receive_device, list);
-	if (ret)
-		return ret;
-	qsort(list->devices, list->count, sizeof(*list->devices),
-	      device_compare);
-	for (i = 0; i < list->count; i++) {
-		struct xdp_device *dev = &list->devices[i];
-
-		if (i && list->devices[i - 1].ifindex == dev->ifindex)
-			return -EAGAIN;
-		/*
-		 * A rename or removal racing the dump, or a driver or devlink
-		 * answer about this device alone, says nothing about the
-		 * others; without its facts this one can't be classified, so
-		 * it sits out this discovery. Only a failure is shown to the
-		 * operator. A lookup that could not be made at all would leave
-		 * every device out, so it fails the discovery.
-		 */
-		ret = device_details(dev);
-		if (ret && lookup_failed(ret))
-			return ret;
-		if (ret) {
-			dev->unresolved = true;
-			if (ret != -EXDEV && ret != -ENODEV)
-				dev->unclassified_err = ret;
-		}
-	}
-	return 0;
-}
-
-int xdp_devices_read(struct xdp_device **out, size_t *count)
-{
-	struct device_list list = {};
-	int ret = -EAGAIN;
-	__u32 attempt;
-
-	*out = NULL;
-	*count = 0;
-	for (attempt = 0; attempt < DEVICES_READ_ATTEMPTS && ret == -EAGAIN;
-	     attempt++) {
-		ret = devices_read_once(&list);
-		if (ret)
-			device_list_free(&list);
-		else
-			device_list_trim(&list);
-	}
-	if (ret)
-		return ret;
-	*out = list.devices;
-	*count = list.count;
-	return 0;
-}
-
 bool xdp_attach_refused(int err)
 {
 	return err == XDP_ERR_NO_NATIVE || err == XDP_ERR_NO_MULTIBUF ||
@@ -743,39 +367,4 @@ int xdp_device_read(__u32 ifindex, struct xdp_device *out)
 	if (ret)
 		return ret;
 	return one.answers == 1 && out->ifindex == ifindex ? 0 : -ENODEV;
-}
-
-int xdp_device_verify(const struct xdp_device *expected)
-{
-	struct nl_request req = {
-		.hdr.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifinfomsg)),
-		.hdr.nlmsg_type = RTM_GETLINK,
-		.hdr.nlmsg_flags = NLM_F_REQUEST,
-	};
-	struct ifinfomsg info = { .ifi_index = (int)expected->ifindex };
-	struct device_list list = { .first_cap = 1 };
-	struct xdp_device *dev;
-	int ret;
-
-	memcpy(req.data, &info, sizeof(info));
-	ret = netlink_exchange(NETLINK_ROUTE, &req, receive_device, &list);
-	if (ret)
-		goto out;
-	if (list.count != 1) {
-		ret = -EXDEV;
-		goto out;
-	}
-	dev = list.devices;
-	ret = device_details(dev);
-	if (ret)
-		goto out;
-	if (dev->ifindex != expected->ifindex ||
-	    dev->peer_ifindex != expected->peer_ifindex ||
-	    dev->peer_other_netns != expected->peer_other_netns ||
-	    strcmp(dev->kind, expected->kind) ||
-	    xdp_device_class(dev) != xdp_device_class(expected))
-		ret = -EXDEV;
-out:
-	device_list_free(&list);
-	return ret;
 }

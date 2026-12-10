@@ -5,8 +5,9 @@
 # t3016 -- an attach script reads the devices of a network namespace from
 # the kernel through bpf/lib/netdev.lua, and the plan it returns names
 # them: by kind, by an alternative name, with the facts of each record,
-# behind a device that outgrew the default buffer of a dump, and on more
-# devices than the constant instruction budget pays for.
+# behind a device that outgrew the default buffer of a dump and one
+# whose answer fits no datagram of 64 KiB, and on more devices than the
+# constant instruction budget pays for.
 # Needs a private network namespace and dummy and veth devices (skips
 # otherwise).
 
@@ -207,6 +208,27 @@ test_expect_success 'a device with 240 alternative names hides no device after i
 		cmp \$WORK/late.out \$WORK/late.want &&
 		plan dummies >\$WORK/both.out &&
 		test \$(wc -l <\$WORK/both.out) -eq 2
+	"
+'
+
+# A device takes 496 names, and its answer of 66 KiB then outgrows a
+# datagram of 64 KiB.
+while [ "$i" -lt 496 ]; do
+	printf 'link property add dev d0 altname n%03d%0123d\n' "$i" 0
+	i=$((i + 1))
+done >"$WORK/more-names.batch"
+
+test_expect_success 'a device with every alternative name it takes is read, and those after it' '
+	in_netns "
+		ip link add d0 type dummy &&
+		ip -batch \$WORK/names.batch &&
+		ip -batch \$WORK/more-names.batch &&
+		ip link add late type dummy &&
+		plan late >\$WORK/all.out &&
+		echo \"link xdp_main \$(ifindex late) fail\" >\$WORK/all.want &&
+		cmp \$WORK/all.out \$WORK/all.want &&
+		plan dummies >\$WORK/all-dummies.out &&
+		test \$(wc -l <\$WORK/all-dummies.out) -eq 2
 	"
 '
 

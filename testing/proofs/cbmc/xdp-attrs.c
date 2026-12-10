@@ -6,8 +6,7 @@
  * replies about network devices, on every buffer of LEN bytes: an
  * attribute found lies inside the buffer with its header, a string is
  * NUL-terminated within its room and a number of its exact size, and a
- * device parsed has an index, a name, terminated strings and, with a
- * devlink port, its bus and device.
+ * device parsed has an index and a name.
  */
 
 /* util/string.c is included behind a file that includes its header. */
@@ -122,15 +121,6 @@ static void device(const __u8 *data)
 	__CPROVER_assert(dev.ifindex > 0 && dev.name[0] &&
 			 terminated(dev.name, sizeof(dev.name)),
 			 "an index and a name");
-	__CPROVER_assert(terminated(dev.kind, sizeof(dev.kind)) &&
-			 terminated(dev.parent_bus, sizeof(dev.parent_bus)) &&
-			 terminated(dev.devlink_bus, sizeof(dev.devlink_bus)) &&
-			 terminated(dev.devlink_device,
-				    sizeof(dev.devlink_device)),
-			 "terminated strings");
-	__CPROVER_assert(!dev.devlink_port ||
-			 (dev.devlink_bus[0] && dev.devlink_device[0]),
-			 "a devlink port with its bus and device");
 }
 
 void harness(void)
