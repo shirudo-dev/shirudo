@@ -316,6 +316,10 @@ Extended attributes
    * - ``security.bpf.shirudo.ancestor``
      - The mark on each directory between the state root and the root
        of its file system, which the seal guards against a rename.
+   * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
+     - On the directory boot restore leaves in the private bpffs for a
+       upatch it left out: the path of the uprobe target and what it
+       found there.
 
 LSM hooks
 ---------

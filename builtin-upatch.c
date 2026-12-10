@@ -1388,8 +1388,9 @@ static int uprobe_target_check(const struct prog_spec *spec, int fd)
 	return -ESTALE;
 }
 
-static int prepare_uprobe_targets(struct prog_spec *specs,
-				  __u32 nr_progs, int root_fd)
+/* 0, or the -errno of the first target that fails, which *failed names. */
+static int prepare_uprobe_targets(struct prog_spec *specs, __u32 nr_progs,
+				  int root_fd, const char **failed)
 {
 	__u32 i;
 
@@ -1399,6 +1400,7 @@ static int prepare_uprobe_targets(struct prog_spec *specs,
 
 		if (!kind_has_uprobe_target(spec->kind))
 			continue;
+		*failed = spec->uprobe_path;
 		fd = uprobe_target_reopen(spec, root_fd, &spec->target_stat);
 		if (fd < 0)
 			return fd;
@@ -2439,6 +2441,7 @@ struct signed_load {
 	struct op_report	*rep;		/* NULL for boot restore */
 	bool			verify_only;
 	int			root_fd;	/* open_in_root() of its signed paths */
+	struct upatch_target_err *target_err;	/* boot restore's, or NULL */
 	char			upatch_name[UPATCH_NAME_MAX + 1];
 	key_serial_t		keyring;
 	key_serial_t		serial;
@@ -2534,6 +2537,14 @@ static int upatch_payload_check(const struct signed_load *sl)
 	return 0;
 }
 
+/* A path too long for the note leaves it empty: no target is named. */
+static void target_err_note(struct upatch_target_err *target, const char *path,
+			    int err)
+{
+	if (target && strscpy(target->path, path, sizeof(target->path)) >= 0)
+		target->err = err;
+}
+
 /*
  * The attach metadata is signed with the data, which the kernel has
  * not verified yet at this point: parsing it strictly here keeps a
@@ -2547,6 +2558,7 @@ static int upatch_attach_prepare(struct signed_load *sl)
 {
 	struct op_report *rep = sl->rep;
 	const struct upatch *u = sl->u;
+	const char *failed = NULL;
 	const void *attach;
 	__u32 attach_len;
 	int ret;
@@ -2572,7 +2584,7 @@ static int upatch_attach_prepare(struct signed_load *sl)
 		return 1;
 	}
 	ret = prepare_uprobe_targets(sl->prog_specs, u->hdr.nr_progs,
-				     sl->root_fd);
+				     sl->root_fd, &failed);
 	if (ret) {
 		const char *cat = cat_from_target_errno(-ret);
 
@@ -2580,6 +2592,7 @@ static int upatch_attach_prepare(struct signed_load *sl)
 		       cat, strerror(-ret));
 		rep_fail(rep, "target_verify", cat, -ret,
 			 "uprobe target verification failed");
+		target_err_note(sl->target_err, failed, -ret);
 		return 1;
 	}
 	return 0;
@@ -2978,7 +2991,8 @@ static int java_apply(const struct upatch *u, const char *label,
  * label names them in messages. A Java upatch takes java_apply().
  */
 static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
-			struct op_report *rep, int root_fd)
+			struct op_report *rep, int root_fd,
+			struct upatch_target_err *target_err)
 {
 	struct signed_load sl = {
 		.u				= u,
@@ -2986,6 +3000,7 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 		.rep				= rep,
 		.verify_only			= verify_only,
 		.root_fd			= root_fd,
+		.target_err			= target_err,
 		.map_fd				= -1,
 		.prog_fd			= -1,
 		.policy_map_fd			= -1,
@@ -3008,8 +3023,8 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 	return ret;
 }
 
-static int __upatch_apply(const char *path, bool verify_only,
-			  struct op_report *rep, int root_fd)
+int upatch_restore(const char *path, int root_fd,
+		   struct upatch_target_err *target)
 {
 	struct upatch u;
 	int ret;
@@ -3017,18 +3032,11 @@ static int __upatch_apply(const char *path, bool verify_only,
 	ret = upatch_open(path, &u);
 	if (ret) {
 		pr_err("open %s: %s", path, strerror(-ret));
-		rep_fail(rep, "parse", "parser_rejected", -ret,
-			 "cannot open .upatch");
 		return 1;
 	}
-	ret = upatch_apply(&u, path, verify_only, rep, root_fd);
+	ret = upatch_apply(&u, path, false, NULL, root_fd, target);
 	upatch_close(&u);
 	return ret;
-}
-
-int upatch_restore(const char *path, int root_fd)
-{
-	return __upatch_apply(path, false, NULL, root_fd);
 }
 
 static int preflight_lsm_pin_failed(int err, struct op_report *rep)
@@ -3659,6 +3667,19 @@ struct load_args {
 	bool		loaded_is_done;
 };
 
+/*
+ * The mark of a upatch boot restore left out goes once it is loaded
+ * again, or once its signer's directive says that it is to stay unloaded.
+ */
+static void unrestored_forget(const char *op, const char *name)
+{
+	int ret = upatch_unrestored_clear(name);
+
+	if (ret)
+		pr_warn("upatch %s: cannot remove the mark boot restore left for %s: %s",
+			op, name, strerror(-ret));
+}
+
 /* fd, when it is one, is the file to read; args->file then only names it. */
 static int upatch_load(const struct load_args *args, int fd)
 {
@@ -3752,7 +3773,7 @@ static int upatch_load(const struct load_args *args, int fd)
 		goto done;
 	}
 
-	if (upatch_apply(&u, file, false, &rep, -1) != 0)
+	if (upatch_apply(&u, file, false, &rep, -1, NULL) != 0)
 		goto done;
 
 	/*
@@ -3789,6 +3810,7 @@ static int upatch_load(const struct load_args *args, int fd)
 	}
 	if (u.hdr.type == UPATCH_TYPE_JAVA)
 		java_options_sync("load");
+	unrestored_forget("load", name);
 	rep.ok = true;
 	rep.phase = "done";
 	rep.tpm_present = rep.chain_after[0] != '\0';
@@ -3978,7 +4000,7 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 	if (undo_unmeasured(&rep, "unload"))
 		goto done;
 	/* A bad signature fails here, before anything is removed. */
-	if (upatch_apply(&u, file, true, &rep, -1) != 0) {
+	if (upatch_apply(&u, file, true, &rep, -1, NULL) != 0) {
 		pr_err("upatch unload: signature verification failed; refusing");
 		goto done;
 	}
@@ -4055,6 +4077,7 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 				 "archived payload does not match directive");
 			goto done;
 		}
+		unrestored_forget("unload", name);
 		pr_info("upatch unload: %s already unloaded (no pin)", name);
 		pr_audit("upatch unload: name=%s already_unloaded", name);
 		rep.ok = true;

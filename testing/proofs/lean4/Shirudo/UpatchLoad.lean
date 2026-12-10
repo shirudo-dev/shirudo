@@ -37,9 +37,10 @@ an archive another key signed, changes nothing and is left out: the
 model's purge takes what it finds. After a reboot the pins are gone and
 `init` restores every labeled archive file the whole log's fold holds
 and the revocations of the config it activates left
-(`boot_restore()`, `measured_set_log()`, `measured_holds()`), binds the
-register with one init event and appends its record, which carries the
-restored set.
+(`boot_restore()`, `measured_set_log()`, `measured_holds()`), but for a
+upatch whose uprobe target is missing or another build, whose archive it
+removes instead (`restore_or_leave_out()`), binds the register with one
+init event and appends its record, which carries the restored set.
 
 The model keeps what those steps read and write: the pin directories, a
 table from name to the payloads whose links it holds and its xattr; the
@@ -72,11 +73,14 @@ every move. The assumptions, each a step or the absence of one:
 - No TPM Restart comes without a reboot, as no hibernation does (A9):
   one clears the register and keeps the pins, a state the model has no
   step to, in which every later command refuses at `chain_live()`.
-- The archive `init` restores from is the one the revocations of the
-  config it activates left: `image_boot()` runs `purge_signed_by()`
-  before `boot_restore()`, with no record. `init_restores_exactly` holds
-  of that archive, and only of a run whose every restore succeeds; one
-  that fails is `rebootFail`.
+- A boot takes files out of the archive before it restores, with no
+  record: `image_boot()` runs `purge_signed_by()` for the revocations of
+  the config it activates, and `boot_restore()` removes the archive of a
+  upatch whose uprobe target is missing or another build. Either is
+  `bootDrop`, which the model lets happen at any time and to any file.
+  `init_restores_exactly` holds of the archive those removals left, and
+  only of a run whose every restore succeeds; one that fails is
+  `rebootFail`.
 - Root starts and kills commands at will, adds, replaces and deletes
   unlabeled archive files and brings back a file of any content under a
   free name. The seal stops every other change to the archive, the
@@ -107,7 +111,7 @@ For every sequence of steps from a fresh install, in the C's protocol
   link of the payload they hold, under the xattr that names it.
 - `init_restores_exactly`: after a reboot whose `init` completes with
   every restore, the upatches loaded are exactly the labeled archive
-  files, of those the boot's revocations left, whose last record in the
+  files, of those the boot left (`bootDrop`), whose last record in the
   log is a load of that name and payload, each once with its xattr, and
   the new boot's measured set is exactly what was loaded.
 - `log_sublist_register`: this boot's records are always a sublist of the
@@ -631,6 +635,11 @@ inductive Step (V : Variant) :
   /-- Root brings a file back under a free name, labeled or not. -/
   | rootBring (s) (k) (e : Entry Name Payload) : s.arch k = none →
       e.byRoot = true → Step V s { s with arch := upd s.arch k (some e) }
+  /-- A boot takes a file out of the archive before it restores, with no
+  record: `purge_signed_by()` the upatch of a key its config revokes, and
+  `boot_restore()` one whose uprobe target is missing or another build
+  (`restore_or_leave_out()`). The model lets the file go at any time. -/
+  | bootDrop (s) (k) : Step V s { s with arch := upd s.arch k none }
   /-- A reboot, and `init` restores, binds the register and appends its
   record. -/
   | rebootOk (s) (ks : List Name) (pins set) : (∀ k, s.arch k ≠ none → k ∈ ks) →
@@ -895,6 +904,7 @@ theorem lockInv_step {s s' : State Name Payload} (h : LockInv s.procs s.lock)
   | rootAdd => exact h
   | rootDel => exact h
   | rootBring => exact h
+  | bootDrop => exact h
   | rebootOk => exact LockInv.empty
   | rebootFail => exact LockInv.empty
 
@@ -1283,6 +1293,8 @@ theorem regInv_step {s s' : State Name Payload} (hl : LockInv s.procs s.lock)
   | rootDel k e =>
     exact h.quiet rfl rfl rfl rfl (fun j c hj => Or.inr hj) (fun j c hj _ => hj)
   | rootBring k e =>
+    exact h.quiet rfl rfl rfl rfl (fun j c hj => Or.inr hj) (fun j c hj _ => hj)
+  | bootDrop k =>
     exact h.quiet rfl rfl rfl rfl (fun j c hj => Or.inr hj) (fun j c hj _ => hj)
   | rebootOk ks pins set hks hr =>
     obtain ⟨hbound, -⟩ := h
@@ -2134,6 +2146,9 @@ theorem wf_step {s s' : State Name Payload} (hl : LockInv s.procs s.lock)
     by_cases hkk : k' = k
     · subst hkk; simp at he'; subst he'; rw [hr] at hr'; cases hr'
     · rwa [upd_ne _ _ hkk] at he'
+  | bootDrop k =>
+    exact hw.of_shrink_all
+      ⟨rfl, rfl, rfl, asub_of_sub (sub_upd_none _ _)⟩ rfl
   | rebootOk ks pins set hks hr =>
     obtain ⟨hp, hset⟩ := restore_exact (measuredLog s) s.arch ks hks hr
     refine ⟨I1_of_restore hr, ?_, fun j c hj => by simp [booted] at hj⟩
@@ -2206,6 +2221,7 @@ theorem gateInv_step {s s' : State Name Payload} (h : GateInv s)
   | rootAdd => exact h
   | rootDel => exact h
   | rootBring => exact h
+  | bootDrop => exact h
   | rebootOk => intro j c hj; simp [booted] at hj
   | rebootFail => intro j c hj; simp [booted] at hj
   | undoAbort i c m todo f hi =>
@@ -2315,8 +2331,8 @@ theorem recorded_runs {s : State Name Payload} (h : Reach C s) :
 upatches are exactly the labeled archive files whose last record in the
 log is a load of that name with that payload, each loaded once with its
 xattr, and the new boot's measured set is exactly what was loaded. The
-archive is the one the boot's revocations left, which the model leaves
-out. -/
+archive is the one the boot left: what its revocations and its restore
+took out went in `bootDrop` steps before this one. -/
 theorem init_restores_exactly {s : State Name Payload} (h : Reach C s)
     {ks : List Name}
     (hks : ∀ k, s.arch k ≠ none → k ∈ ks) {pins : Pins Name Payload}

@@ -59,6 +59,7 @@
 #include "util/seal.h"
 #include "util/tpm.h"
 #include "util/upatch.h"
+#include "util/upatch_files.h"
 #include "util/upatch_pins.h"
 #include "util/upatch_resolve.h"
 #include "util/upatch_verify.h"
@@ -1043,11 +1044,67 @@ static int java_restore(const char *name, const char *path, bool recorded,
 		       "unload it or reboot", name);
 		return -EPERM;
 	}
-	if (upatch_restore(path, root_fd) != 0) {
+	if (upatch_restore(path, root_fd, NULL) != 0) {
 		pr_err("boot-restore: failed to install %s", name);
 		return -EINVAL;
 	}
 	return 0;
+}
+
+/* What a uprobe target whose check failed with err is, or NULL. */
+static const char *target_left_out(int err)
+{
+	switch (err) {
+	case ENOENT:
+	case ENOTDIR:
+		return "missing";
+	case ESTALE:
+	case ERANGE:
+		return "another build";
+	default:
+		return NULL;
+	}
+}
+
+/*
+ * A upatch whose uprobe target is gone or another build than it was
+ * made for loads at no boot until the old file is back, and a restore
+ * that fails on it every time leaves a host no command can take the
+ * upatch from. It is left out of the set this boot measures and its
+ * archive removed, as a later boot would find an archive without a
+ * record of its load; the mark tells status until then. The mark comes
+ * first: a run stopped after it tries the restore again.
+ * 0 when the upatch name in file was restored, 1 when it was left out,
+ * or -errno.
+ */
+static int restore_or_leave_out(const char *name, const char *file,
+				const char *path, int root_fd)
+{
+	struct upatch_target_err target = {};
+	const char *found;
+	char why[64];
+	int ret;
+
+	if (!upatch_restore(path, root_fd, &target))
+		return 0;
+	found = target_left_out(target.err);
+	if (!found) {
+		pr_err("boot-restore: failed to apply %s", file);
+		return -EINVAL;
+	}
+	ret = strsprintf(why, sizeof(why), "not restored at boot: %s", found);
+	if (ret >= 0)
+		ret = upatch_unrestored_note(name, target.path, why);
+	if (!ret && unlink(path))
+		ret = -errno;
+	if (ret) {
+		pr_err("boot-restore: cannot leave out %s, whose uprobe target %s is %s: %s",
+		       file, target.path, found, strerror(-ret));
+		return ret;
+	}
+	pr_audit("boot-restore: %s is not restored and its archive is removed, its uprobe target %s is %s",
+		 name, target.path, found);
+	return 1;
 }
 
 /*
@@ -1063,7 +1120,8 @@ static int java_restore(const char *name, const char *path, bool recorded,
  * covers what it loaded, so an archived artifact that is not loaded
  * cannot be applied any more: nothing would measure it. It was renamed
  * into the archive since, or left behind by an unload cut short, and
- * either is for the operator to resolve.
+ * either is for the operator to resolve. A upatch
+ * restore_or_leave_out() leaves out is no failure.
  */
 static int boot_restore_locked(bool recorded, int root_fd,
 			       struct measured_upatch **out_set, size_t *out_n)
@@ -1192,13 +1250,11 @@ static int boot_restore_locked(bool recorded, int root_fd,
 			ret = -EPERM;
 			goto next;
 		}
-		if (upatch_restore(path, root_fd) != 0) {
-			pr_err("boot-restore: failed to apply %s",
-			       names[i]->d_name);
-			ret = -EINVAL;
-			goto next;
-		}
-		cnt++;
+		ret = restore_or_leave_out(set[cnt].name, names[i]->d_name,
+					   path, root_fd);
+		if (!ret)
+			cnt++;
+		ret = min(ret, 0);
 next:
 		libc_free(names[i]);
 	}

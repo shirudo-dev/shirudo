@@ -370,7 +370,11 @@ The details other than ``OK`` are below, with what each means.
        label was never applied, the file came to the path after the
        load, or it took the place of the labeled one. A replaced file
        is listed once, for its probes. A path that names no file is not
-       listed. See :ref:`status-degraded`.
+       listed. ``not restored at boot: missing`` and ``not restored at
+       boot: another build`` are a upatch this boot's restore left out
+       and unarchived, because the file its uprobe names was gone or
+       not the build it was made for: the upatch is not loaded. See
+       :ref:`status-degraded`.
    * - ``BinariesCovered``
      - ``WARN``
      - ``file coverage not checked: <error>``
@@ -835,6 +839,21 @@ the old binary back and load it again. A process started before the
 file was replaced keeps the old inode and its probes until it exits. A
 labeled file that was replaced had its label on the old inode, so a
 task that runs the new one takes no policy bit from it.
+
+A reboot in that state does not stop on the upatch. With the file gone
+or another build, the boot's restore leaves the upatch out, removes its
+archive and writes ``boot-restore: <name> is not restored and its
+archive is removed, its uprobe target <path> is another build``, or
+``is missing``, to the journal. ``status`` lists it as ``not restored
+at boot`` from then on: the upatch is not loaded, the ``Loaded
+upatches`` section and the evidence are without it, and ``attest
+verify`` fails when you name the upatch among the artifacts you expect
+(``--upatch``). Load a upatch built for the binary that is there, which
+takes the entry away, or run ``upatch unload`` with the unload
+directive of the old one to say that it is to stay unloaded. The entry
+lasts for the boot at most: after the next reboot ``status`` reads
+``ok`` without the upatch, and only the loaded set says that it is
+missing.
 
 ``status`` looks at the paths as its own mount namespace has them. Run
 in a container or a chroot with another file at a path, it reports that

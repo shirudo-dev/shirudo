@@ -226,12 +226,23 @@ void prog_specs_free(struct prog_spec *specs, __u32 nr_progs);
 __u32 prog_specs_xdp_classes(const struct prog_spec *specs, __u32 nr_progs);
 
 /*
+ * The uprobe target whose check stopped a load before it loaded
+ * anything: err is the errno of the check, 0 when no target stopped it.
+ */
+struct upatch_target_err {
+	int	err;
+	char	path[UPATCH_UPROBE_PATH_MAX];
+};
+
+/*
  * The target's upatch lifecycle, which builtin-upatch.c implements for
  * init, bpm and keys: boot restore, install, unload. A restore takes
  * the directory open_in_root() resolves the upatch's uprobe targets and
- * policy label paths in, -1 for the caller's root.
+ * policy label paths in, -1 for the caller's root, and says in *target,
+ * where that is not NULL, whether a uprobe target stopped it.
  */
-int upatch_restore(const char *path, int root_fd);
+int upatch_restore(const char *path, int root_fd,
+		   struct upatch_target_err *target);
 int upatch_install(const char *path);
 int upatch_remove(const char *path);
 /*

@@ -878,6 +878,23 @@ build_root_targets_fixture()
 		>"$TMP_DIR/fixtures/shirudo-test-root-targets.unload.upatch"
 }
 
+# Its uprobe target lies on the root disk as well, at a path of its own.
+build_uprobe_root_fixture()
+{
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/testing/fixtures/uprobe-root.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-uprobe-root.upatch" \
+			--name shirudo-test-uprobe-root \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$FIXTURE_WORK/trusted/signing_key.pem" \
+			--cert "$FIXTURE_WORK/trusted/cert.der" \
+			--uprobe-file /usr/local/lib/shirudo-test-other/uprobe-target=/tmp/shirudo-test-uprobe-target
+	)
+}
+
 build_policy_exec_graph_fixture()
 {
 	local source_dir="$FIXTURE_WORK/policy-exec-graph"
@@ -957,6 +974,7 @@ queue_fixture build_fixture basic.bpf.c shirudo-test-own-keyring "$FIXTURE_WORK/
 queue_fixture build_policy_labels_fixture
 queue_fixture build_policy_exec_graph_fixture
 queue_fixture build_root_targets_fixture
+queue_fixture build_uprobe_root_fixture
 queue_fixture build_obs_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
@@ -994,6 +1012,9 @@ uprobe_sleepable_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uprobe_single_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+uprobe_root_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-uprobe-root.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uretprobe_single_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uretprobe.upatch" --json |
@@ -1094,6 +1115,7 @@ shirudo-test-uprobe-multi $uprobe_payload shirudo-test-uprobe-multi.unload.upatc
 shirudo-test-uretprobe-multi $uretprobe_payload shirudo-test-uretprobe-multi.unload.upatch
 shirudo-test-uprobe-multi-sleepable $uprobe_sleepable_payload shirudo-test-uprobe-multi-sleepable.unload.upatch
 shirudo-test-uprobe $uprobe_single_payload shirudo-test-uprobe.unload.upatch
+shirudo-test-uprobe-root $uprobe_root_payload shirudo-test-uprobe-root.unload.upatch
 shirudo-test-uretprobe $uretprobe_single_payload shirudo-test-uretprobe.unload.upatch
 shirudo-test-kprobe-multi $kprobe_multi_payload shirudo-test-kprobe-multi.unload.upatch
 shirudo-test-fentry-fexit $fentry_fexit_payload shirudo-test-fentry-fexit.unload.upatch

@@ -1992,8 +1992,21 @@ R21 upatches can be neutralized by changing their targets
    by unloading the module a kprobe targets, by replacing the binary a
    ``uprobe``, ``uretprobe``, ``uprobe.multi`` or ``uretprobe.multi``
    target names with a new inode. The next boot restore probes the
-   file the path names then, and fails ``init`` when it has another
-   build ID. Until then the evidence does not show it: the register
+   file the path names then. When that file is gone or has another
+   build ID, the restore leaves the upatch out and removes its archive
+   instead of failing ``init``, which would lock the host out of every
+   command for a file root can replace at will. A reboot onto a
+   replaced binary therefore takes the upatch off the target, and
+   nothing on the target refuses it: the ``init`` event's set, the
+   keepalive's digest and count of the loaded upatches and the evidence
+   are without it, so ``attest verify`` fails for an operator who names
+   the upatch among the artifacts expected, and ``status`` lists the
+   upatch as not restored under ``BinariesCovered`` with the verdict
+   ``degraded``.
+   That entry lasts for the boot; from the next boot on only the loaded
+   set shows that the upatch is missing, so an operator who reads the
+   verdict alone does not see it. Before a reboot the evidence does not
+   show a replaced file: the register
    records the load, not the file its probes are in, and ``attest
    verify`` gives the verdict it gave before. ``status`` does:
    ``BinariesCovered`` compares the file the path names with the device
@@ -2007,8 +2020,9 @@ R21 upatches can be neutralized by changing their targets
    Disabling kprobes through debugfs is
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
    and debugfs cases are readings of the kernel source and are not
-   tested; ``t5108`` replaces a probed binary and ``t3122`` reads the
-   condition.
+   tested; ``t5108`` replaces a probed binary, ``t3122`` reads the
+   condition and ``t5109`` reboots with one probed binary gone and
+   another replaced by another build.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -2299,7 +2313,9 @@ U15 Certificates are fetched without a pin
 U16 Boot restore is not all or nothing
    :Affects: ``init`` (T6).
    :Consequence: ``init`` restores archived upatches in name order and
-      stops at the first failure. The upatches it already restored stay
+      stops at the first failure, other than a uprobe target that is
+      missing or another build, for which it leaves the upatch out. The
+      upatches it already restored stay
       attached and pinned while no register is bound, so they run
       unmeasured.
    :Status: Confirmed in code.

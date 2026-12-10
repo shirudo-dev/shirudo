@@ -262,13 +262,7 @@ usual cause is a new kernel on which the upatch fails with
 <device>`` before it names a device whose driver refused the program: a
 NIC added since the load, or a setting that survived the reboot, in the
 NIC's firmware or the hypervisor, such as LRO, header-data split or a
-device without multi-buffer XDP. For a upatch with a uprobe, two lines
-before it name the binary or library and the category. ``upatch: uprobe
-target <path> has build ID <hex>, the upatch was built for <hex>`` and
-``binary_mismatch`` stand for a file that a package upgrade replaced
-with another build since the load. ``upatch: uprobe target <path> cannot
-be opened`` and ``attach_target_missing`` stand for a file that is gone
-or lies on a file system the initrd does not mount below ``/sysroot``.
+device without multi-buffer XDP.
 
 ``init`` restores the same archive at every boot, so a reboot fails the
 same way. These do not work:
@@ -281,10 +275,8 @@ same way. These do not work:
 
 For an XDP device, undo the setting or remove the device, and reboot. A
 device that cannot take XDP needs a upatch signed with a class mask
-that leaves it out. For a uprobe, install the package version the
-upatch was built for again and reboot; then unload the upatch, upgrade
-the package and load a upatch built for the new binary. Otherwise
-remove the upatch from a boot on which it loads:
+that leaves it out. Otherwise remove the upatch from a boot on which it
+loads:
 
 #. Before you reboot, read the name of the failed upatch:
 
@@ -309,11 +301,21 @@ remove the upatch from a boot on which it loads:
 #. Boot the new kernel's UKI and check init as described in
    :doc:`/operate/deploy/initialize`.
 
-If no kernel loads the upatch and no earlier build of a probed binary
-does, shirudo offers no recovery in place.
+If no kernel loads the upatch, shirudo offers no recovery in place.
 Decommission the target and provision it again. To avoid the state,
 make sure every archived upatch loads on a new kernel before you reboot
 into it (:doc:`/operate/maintain/upgrade`).
+
+A uprobe target does not bring this state about. When the binary or
+library a upatch probes is gone, lies on a file system the initrd does
+not mount below ``/sysroot``, or was replaced with another build by a
+package upgrade, no boot loads the upatch until the old file is back.
+The restore leaves it out, removes its archive and goes on, and the
+journal has ``boot-restore: <name> is not restored and its archive is
+removed, its uprobe target <path> is missing`` or ``is another build``.
+The target comes up without that upatch, and ``status`` says so until
+the next boot, see :ref:`status-degraded`. Load a upatch built for the
+binary that is there.
 
 TPM reset or restarted without a reboot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

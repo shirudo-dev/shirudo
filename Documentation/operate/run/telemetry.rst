@@ -425,7 +425,9 @@ eventlog, is read with ``shirudo status --json`` on the target.
      - A file a loaded upatch labels or probes runs without it, most
        often because an upgrade replaced the binary, or the check could
        not run. The upatch stays loaded and its evidence unchanged, so
-       this pair and the ``degraded`` verdict are what shows it. Run
+       this pair and the ``degraded`` verdict are what shows it. After
+       a reboot in that state the pair stands for a upatch the boot's
+       restore left out, until the boot after. Run
        ``shirudo status`` on the target for the file and the reason,
        and load the upatch again as :doc:`/operate/run/read-status`
        describes.

@@ -1938,7 +1938,7 @@ Upatch format, metadata, and writers
        active, every command runs in a boot whose init record is on the
        log; ``init_restores_exactly``: an ``init`` whose every restore
        succeeds loads exactly the labeled archive files, of those the
-       boot's revocations left, whose last record is a load of that
+       boot left, whose last record is a load of that
        payload, and the new boot's records hold exactly those;
        ``log_sublist_register``, ``register_length``,
        ``register_eq_log_iff``, ``replay_differs``: this boot's upatch
@@ -1952,13 +1952,16 @@ Upatch format, metadata, and writers
        whole; a reboot clears pins and register and ``init`` runs as one
        step; no TPM Restart without a reboot, as hibernation is refused
        (A9 of :doc:`/security/threat-model`); root changes only unlabeled
-       archive files and brings files back. For
+       archive files and brings files back; an archive file a boot
+       removes without a record, for a revoked key before the restore or
+       for a uprobe target that is missing or another build during it,
+       goes in a step of its own, at any time. For
        ``replay_differs`` the idealized hash of ``register_injective``;
        for the undo pass, which reads the set only when this boot's
        records fold to the register's value, those records taken as the
        register's events. Left out: the boot in which enforcement never
        came up, where ``image_enter()`` admits commands without an init
-       record; the revocation purge ``init`` runs before the restore; a
+       record; a
        restore that fails, which is ``rebootFail``; key revocations and
        tree operations, which extend the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and

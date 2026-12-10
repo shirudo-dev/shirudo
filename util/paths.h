@@ -155,6 +155,16 @@
 #define XATTR_PROBED		"security.bpf.shirudo.probed"
 
 /*
+ * Boot restore's marks, kept until the next boot: a directory for each
+ * upatch it left out, with the uprobe target it did not find as built
+ * and what it found there, which is the mark. The bpffs guards make them
+ * unforgeable.
+ */
+#define BPFFS_UNRESTORED_DIR	BPFFS_DIR "/unrestored"
+#define XATTR_UNRESTORED_TARGET	"security.bpf.shirudo.target"
+#define XATTR_UNRESTORED_WHY	"security.bpf.shirudo.why"
+
+/*
  * TPM2 NV index of the measurement register (owner-defined range).
  * Override at build time if it collides with site policy. An NV
  * extend index rather than a PCR, as systemd's NvPCRs: no free PCR

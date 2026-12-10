@@ -3,7 +3,8 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * Whether the files a loaded upatch labels or probes still carry its
- * label or its probes.
+ * label or its probes, and the mark boot restore leaves for a upatch
+ * whose file it did not find as built.
  */
 
 #ifndef SHIRUDO_UTIL_UPATCH_FILES_H
@@ -59,5 +60,28 @@ typedef int (*upatch_file_cb)(const char *path, const char *why, void *ctx);
  */
 int upatch_files_each_uncovered(const struct upatch_files *files,
 				upatch_file_cb cb, void *ctx) __must_check;
+
+/*
+ * Boot restore's mark, kept in the private bpffs until the next boot,
+ * for the upatch name it left out: the uprobe target at path, and in why
+ * what it found there. 0, or -errno with no mark left.
+ */
+int upatch_unrestored_note(const char *name, const char *path,
+			   const char *why) __must_check;
+
+/*
+ * 0 when the mark of name is gone or was never there, or -errno. Its
+ * directory stays, without the reason that makes it a mark.
+ */
+int upatch_unrestored_clear(const char *name) __must_check;
+
+/*
+ * Calls cb for each mark with the upatch it names, and stops at the
+ * first non-zero return, which it returns; -errno when the marks cannot
+ * be read.
+ */
+int upatch_each_unrestored(int (*cb)(const char *name, const char *path,
+				     const char *why, void *ctx),
+			   void *ctx) __must_check;
 
 #endif /* SHIRUDO_UTIL_UPATCH_FILES_H */

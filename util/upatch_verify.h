@@ -112,7 +112,7 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * lost: an upatch missing a link, or whose archive is gone or unusable.
  * uncovered: a device an XDP upatch selects that does not run it, and why.
  * uncovered_binary: a file a upatch labels or probes that runs without
- * it, and why.
+ * it, and why, a upatch boot restore left out for its file included.
  */
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);

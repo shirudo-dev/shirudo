@@ -438,6 +438,11 @@ written as ``~d``.
      - The upatch's maps, less those whose name contains ``.`` or starts
        with ``obs_i_``.
 
+A upatch that boot restore left out, because its uprobe target was
+missing or another build, has an empty directory
+``unrestored/<bpffs-name>/`` instead, whose extended attributes say
+which file and why. It holds no pin and lasts until the next boot.
+
 Extended attributes
 -------------------
 
@@ -484,6 +489,14 @@ Extended attributes
        ``__u64`` in the target's byte order. Set after attach and pin,
        before the payload, read by ``status`` for ``BinariesCovered``.
        Guarded as the payload is (``PinXattr``).
+   * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
+     - Each ``unrestored/<bpffs-name>/`` directory in the private bpffs.
+     - The path of the uprobe target boot restore left the upatch out
+       for, and ``not restored at boot: missing`` or ``not restored at
+       boot: another build``. Set by ``init``, read by ``status`` for
+       ``BinariesCovered``, guarded the same way. A load of the upatch
+       or its unload directive removes the second, and the directory
+       stays until the next boot.
 
 Host configuration
 ------------------

@@ -60,6 +60,13 @@ Description
    payload and every link its signed metadata implies is kept; one
    missing a link is refused as tampered. An archived upatch that is not
    loaded after this boot's register was bound is refused as tampered.
+   A upatch whose uprobe target is missing, or another build than the
+   one it was made for, is the exception to all or nothing: the restore
+   leaves it out, removes its archive, writes ``boot-restore: <name> is
+   not restored and its archive is removed, its uprobe target <path> is
+   missing`` or ``is another build`` to the journal and goes on.
+   ``status`` lists the upatch under ``BinariesCovered`` until the next
+   boot, see :doc:`/operate/run/read-status`.
 #. It binds the measurement register under PCRs 9 and 11 and records one
    init event that covers the certificate set, the restored upatches and
    the upatch tree root. Without tree state the root is 64 zeros; tree

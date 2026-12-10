@@ -234,7 +234,11 @@ one usually still compiles and passes tests.
   are gone. `init` restores only an
   archive whose load the eventlog records without a later unload; a
   labeled archive root brings back is reported and removed, never
-  restored. The register follows
+  restored. A upatch whose uprobe target is missing or another build
+  at boot is left out of the restore and of the init event, its archive
+  removed, and `status` reports it until the next boot from a mark in
+  the private bpffs; any other restore failure fails `init`. The
+  register follows
   systemd's NvPCR construction (`util/chain.c`): an NV extend index that
   clears at TPM reset, a first write only possible while PCRs 9 and 11
   hold the values the policy was computed from, which is why `init`

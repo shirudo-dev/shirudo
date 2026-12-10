@@ -635,6 +635,15 @@ static int check_one(const char *name, void *ctx)
 	return ret;
 }
 
+static int note_unrestored(const char *name, const char *path,
+			   const char *why, void *ctx)
+{
+	struct upatch_checks *c = ctx;
+
+	c->nr_uncovered_binaries++;
+	return c->uncovered_binary(name, path, why, c->uncovered_binary_ctx);
+}
+
 void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 {
 	struct checks_walk w = { .s = s, .c = c };
@@ -656,5 +665,8 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 		note_err(&c->coverage_err, ret);
 		note_err(&c->binary_coverage_err, ret);
 	}
+	if (!ret && c->uncovered_binary)
+		note_err(&c->binary_coverage_err,
+			 upatch_each_unrestored(note_unrestored, c));
 	xfree(w.devices, size_mul(w.count, sizeof(*w.devices)));
 }

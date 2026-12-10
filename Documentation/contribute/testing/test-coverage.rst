@@ -579,6 +579,15 @@ signed config image.
        boot restores it from the initrd, which has no file at that
        path, ``init`` completes, and the probe and the label are in the
        file the boot finds, a copy renamed over the loaded one
+   * - ``t5109-restore-leaves-out``
+     - In ``functional/image-reboot/``, with ``t5106``. Two upatches
+       whose uprobe target the next boot does not find as built, one
+       gone with the guest's ``/tmp`` and one on the root disk replaced
+       by another build: ``init`` completes in the initrd without them,
+       their archives are gone, the journal names each with its reason,
+       and ``status`` lists both as not restored under
+       ``BinariesCovered`` with the verdict ``degraded``; the unload
+       directive of one and a load of the other take their entries away
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~
@@ -1361,8 +1370,9 @@ Coverage by area
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
        ``uprobe.multi.s`` (``t3107``), a ``uprobe`` restored at boot
-       (``t5108``), a probed file replaced under a loaded upatch
-       (``t3122``). Unit: ``upatch_files``
+       (``t5108``) and left out at one (``t5109``), a probed file
+       replaced under a loaded upatch (``t3122``). Unit:
+       ``upatch_files``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``

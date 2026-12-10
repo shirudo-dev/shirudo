@@ -286,7 +286,9 @@ own event. A live revocation extends ``key_revoke`` after it unlinks the
 key and before it purges what the key signed; each loaded upatch it
 purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
-``init`` event's trust set reflects them.
+``init`` event's trust set reflects them. A upatch boot restore leaves
+out, because its uprobe target is missing or another build, is no event
+either: the ``init`` event's set is without it.
 
 Lean 4 proves that these encodings tell every two events apart, a Java
 event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, load and
@@ -416,7 +418,8 @@ holds two links, every name the records hold runs with that payload,
 this boot's upatch records are the register's upatch events in order
 but for appends that failed after their extension, and an ``init`` whose
 every restore succeeds restores exactly the archives, of those its
-config's revocations left, whose last record is their load. The model
+config's revocations and its restore left, whose last record is their
+load. The model
 takes the lock to exclude and ``init`` to run as one step, which the
 gate that refuses every command until ``init`` completes justifies. It
 leaves out the boot in which enforcement never came up, where the gate

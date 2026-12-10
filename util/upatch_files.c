@@ -3,7 +3,8 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * Whether the files a loaded upatch labels or probes still carry its
- * label or its probes.
+ * label or its probes, and the mark boot restore leaves for a upatch
+ * whose file it did not find as built.
  */
 
 #include <dirent.h>
@@ -288,4 +289,112 @@ int upatch_files_each_uncovered(const struct upatch_files *files,
 		return probed;
 	labels = each_label_missing(&w);
 	return labels > 0 || !probed ? labels : probed;
+}
+
+#define WHY_MAX	64
+
+static int unrestored_dir(char *out, size_t cap, const char *name)
+{
+	char bpffs_name[UPATCH_BPFFS_NAME_MAX + 1];
+
+	if (upatch_bpffs_name(bpffs_name, sizeof(bpffs_name), name))
+		return -ENAMETOOLONG;
+	return path_join(out, cap, BPFFS_UNRESTORED_DIR, bpffs_name);
+}
+
+/* The reason is the mark, so it goes on last. */
+int upatch_unrestored_note(const char *name, const char *path,
+			   const char *why)
+{
+	char dir[PATH_MAX];
+	int ret;
+
+	ret = unrestored_dir(dir, sizeof(dir), name);
+	if (ret)
+		return ret;
+	if (mkdir(BPFFS_UNRESTORED_DIR, 0700) && errno != EEXIST)
+		return -errno;
+	if (mkdir(dir, 0700) && errno != EEXIST)
+		return -errno;
+	if (setxattr(dir, XATTR_UNRESTORED_TARGET, path, strlen(path), 0) ||
+	    setxattr(dir, XATTR_UNRESTORED_WHY, why, strlen(why), 0))
+		return -errno;
+	return 0;
+}
+
+/*
+ * The directory stays: the bpffs guards let one go only with the pins
+ * of a upatch, under a grant for its pin directory.
+ */
+int upatch_unrestored_clear(const char *name)
+{
+	char dir[PATH_MAX];
+	int ret;
+
+	ret = unrestored_dir(dir, sizeof(dir), name);
+	if (ret)
+		return ret;
+	if (removexattr(dir, XATTR_UNRESTORED_WHY) && errno != ENODATA &&
+	    errno != ENOENT)
+		return -errno;
+	return 0;
+}
+
+/* The value of xattr on dir, a string of at most cap - 1 bytes. */
+static int mark_text(const char *dir, const char *xattr, char *out,
+		     size_t cap)
+{
+	ssize_t n = getxattr(dir, xattr, out, cap - 1);
+
+	if (n < 0)
+		return -errno;
+	return span_to_str(out, cap, out, (size_t)n);
+}
+
+static int unrestored_one(const char *entry,
+			  int (*cb)(const char *name, const char *path,
+				    const char *why, void *ctx),
+			  void *ctx)
+{
+	char path[UPATCH_UPROBE_PATH_MAX], why[WHY_MAX];
+	char name[UPATCH_NAME_MAX + 1];
+	char dir[PATH_MAX];
+	int ret;
+
+	ret = upatch_name_from_bpffs(name, sizeof(name), entry);
+	if (!ret)
+		ret = path_join(dir, sizeof(dir), BPFFS_UNRESTORED_DIR, entry);
+	if (!ret)
+		ret = mark_text(dir, XATTR_UNRESTORED_WHY, why, sizeof(why));
+	if (ret == -ENODATA)
+		return 0;
+	if (!ret)
+		ret = mark_text(dir, XATTR_UNRESTORED_TARGET, path,
+				sizeof(path));
+	return ret ? ret : cb(name, path, why, ctx);
+}
+
+int upatch_each_unrestored(int (*cb)(const char *name, const char *path,
+				     const char *why, void *ctx),
+			   void *ctx)
+{
+	struct dirent *de;
+	int ret = 0;
+	DIR *dir;
+
+	dir = opendir(BPFFS_UNRESTORED_DIR);
+	if (!dir)
+		return errno == ENOENT ? 0 : -errno;
+	while (!ret) {
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			ret = -errno;
+			break;
+		}
+		if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+			ret = unrestored_one(de->d_name, cb, ctx);
+	}
+	closedir(dir);
+	return ret;
 }
