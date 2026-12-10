@@ -21,6 +21,7 @@
 
 #include "malloc.h"
 #include "tcx.h"
+#include "upatch.h"
 #include "xdp.h"
 
 #define TCX_ATTACH_TRIES	4u
@@ -173,6 +174,25 @@ int tcx_members_add_rule(struct tcx_members *members, const char *upatch,
 		.before = before, .other = other_name,
 	};
 	return 0;
+}
+
+int tcx_members_add_upatch(struct tcx_members *members, const char *name,
+			   const struct upatch *u, const struct prog_spec *specs)
+{
+	struct upatch_attach_order_view order;
+	int ret = 0;
+	__u32 i;
+
+	for (i = 0; i < u->hdr.nr_progs && !ret; i++) {
+		if (!kind_is_tcx(specs[i].kind))
+			continue;
+		ret = tcx_members_add_program(members, name, i,
+					      tcx_attach_type(specs[i].kind));
+	}
+	for (i = 0; !ret && !upatch_attach_order_view(u, i, &order); i++)
+		ret = tcx_members_add_rule(members, name, order.program,
+					   order.before, order.upatch);
+	return ret;
 }
 
 void tcx_members_free(struct tcx_members *members)
