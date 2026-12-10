@@ -19,7 +19,9 @@
 
 #define FIXTURES	"fixtures/keepalive/"
 #define FIXTURE_BODY_MAX	1200
-#define ALL_OK		5461
+#define ALL_OK		21845
+/* The bodies under FIXTURES carry seven conditions. */
+#define FIXTURE_COND	5461
 #define STRING_MAX	255
 
 #define VERSION_ID \
@@ -154,19 +156,21 @@ static void cond_of_all_ok(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
 		{ .type = "XdpCovered", .status = "OK" },
 		{ .type = "ChainIntact", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "LsmAttached", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "KeyringSealed", .status = "OK" },
 		{ .type = "UpatchesMeasured", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 5461);
-	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 5461);
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK);
+	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), ALL_OK);
 }
 
 static void cond_of_a_config_warning(void)
@@ -179,9 +183,11 @@ static void cond_of_a_config_warning(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "WARN" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
 		{ .type = "ConfigActive", .status = "WARN" },
+		{ .type = "BinariesCovered", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "UpatchesMeasured", .status = "OK" },
@@ -190,8 +196,8 @@ static void cond_of_a_config_warning(void)
 		{ .type = "LsmAttached", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 6485);
-	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 6485);
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 22869);
+	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 22869);
 }
 
 static void cond_leaves_a_missing_condition_at_zero(void)
@@ -203,9 +209,10 @@ static void cond_leaves_a_missing_condition_at_zero(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 5461 & ~(3 << 4));
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK & ~(3 << 4));
 	EXPECT_EQ(keepalive_cond(conds, 0), 0);
 }
 
@@ -215,11 +222,12 @@ static void cond_places_each_status_by_name(void)
 		{ .type = "XdpCovered", .status = "ALERT" },
 		{ .type = "Unknown", .status = "ALERT" },
 		{ .type = "LsmAttached", .status = "ALERT" },
+		{ .type = "BinariesCovered", .status = "WARN" },
 		{ .type = "KeyringSealed", .status = "WARN" },
 	};
 
 	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)),
-		  (3 << 12) | (2 << 2) | 3);
+		  (2 << 14) | (3 << 12) | (2 << 2) | 3);
 }
 
 static void cond_follows_the_order_conditions_returns(void)
@@ -312,7 +320,7 @@ static struct keepalive_input node_a(void)
 		.image_version = "2026.11.1",
 		.image_root = IMAGE_ROOT,
 		.verdict = "ok",
-		.cond = ALL_OK,
+		.cond = FIXTURE_COND,
 		.tamper = no_tamper,
 		.integrity = no_integrity,
 		.tree = true,

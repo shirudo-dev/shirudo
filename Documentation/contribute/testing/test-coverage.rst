@@ -406,6 +406,15 @@ signed config image.
        jar outside the sealed directory with none. A read without
        ``--peek`` takes nothing away, and a JVM that exits leaves the
        list through ``tp_btf/sched_process_exit``
+   * - ``t3122-binaries-covered``
+     - ``status`` lists under ``BinariesCovered`` a file that lost its
+       policy label, a copy renamed over a probed file and another
+       build in its place, each once with what happened to it, gives
+       the verdict ``degraded`` and sets the condition's pair in the
+       keepalive body; a load of the upatch again clears it, and a path
+       that names no file is not listed. The file rewritten in place,
+       the patterns and the reasons a check cannot run are covered by
+       the ``upatch_files`` and ``conditions`` unit cases
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1161,7 +1170,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 47 of the modules in
+The unit suites in :src:`testing/unit/` cover 48 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1173,8 +1182,8 @@ The unit suites in :src:`testing/unit/` cover 47 of the modules in
 ``options``,
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``tpm``,
 ``upatch``,
-``upatch_decode``, ``upatch_pins``, ``upatch_resolve``, ``upatch_verify``
-and ``xdp``, and
+``upatch_decode``, ``upatch_files``, ``upatch_pins``, ``upatch_resolve``,
+``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1352,7 +1361,8 @@ Coverage by area
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
        ``uprobe.multi.s`` (``t3107``), a ``uprobe`` restored at boot
-       (``t5108``)
+       (``t5108``), a probed file replaced under a loaded upatch
+       (``t3122``). Unit: ``upatch_files``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -1406,9 +1416,10 @@ Coverage by area
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
-       Labels at boot restore: ``t5108``. Unauthorized policy-xattr
+       Labels at boot restore: ``t5108``. A labeled file without its
+       label in ``status``: ``t3122``. Unauthorized policy-xattr
        changes: ``t6111``. Task and socket inheritance: ``t6141``,
-       ``t6142``
+       ``t6142``. Unit: ``upatch_files``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
        ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,

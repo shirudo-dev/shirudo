@@ -152,7 +152,7 @@ bpm-index-writer	--unwind 26 --unwindset strlen.0:64,strnlen.0:64,memcpy.0:64,pu
 bpm-index-append	--unwind 26 --unwindset strlen.0:260,strcmp.0:64,strnlen.0:64,memcpy.0:64,put_string_n.1:64 --max-field-sensitivity-array-size 512 LEN=0-2
 bpm-tree-writer		--unwind 80 --max-field-sensitivity-array-size 512 LEN=0-4
 conditions-verdict	--unwind 66
-conditions-rows		--object-bits 12 --max-field-sensitivity-array-size 192 --unwind 1 --unwindset vsnprintf.0:3,vsnprintf.1:67,memcpy.0:65,strnlen.0:65,strcmp.0:18,spells.0:65,harness.0:8,harness.1:8,conditions_print.0:8 LEN=0-8
+conditions-rows		--object-bits 12 --max-field-sensitivity-array-size 192 --unwind 1 --unwindset vsnprintf.0:3,vsnprintf.1:67,memcpy.0:65,strnlen.0:65,strcmp.0:18,spells.0:65,harness.0:9,harness.1:9,conditions_print.0:9 LEN=0-9
 conditions-detail	--object-bits 12 --unwind 195 --unwindset vsnprintf.2:836 LEN=193,1024
 bpm-state-entry		--unwind 1 --unwindset vsnprintf.1:31,vsnprintf.2:7,strcmp.0:42,memcmp.0:32,strlen.0:130,bpm_component_ok.0:130 LEN=0,1
 bpm-state-emit		--object-bits 12 --unwind 1 --unwindset bpm_state_emit.0:3,put_string_n.1:54,put_raw.0:3,vsnprintf.2:3,format_number.0:3,format_number.3:3,strlen.0:250,strcmp.0:250 LEN=0,26,27,123,124,247,248

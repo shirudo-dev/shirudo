@@ -78,25 +78,23 @@ Check that init worked
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+      Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+        KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 6d5ed552f448.. is active
+        ConfigActive       OK      config 30c34af1c7e9.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
 
       Tamper attempts (this boot):
-        LoadNotLoader            15  program load that is not a signed loader
+        LoadNotLoader            21  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
-        BpfCommand                8  detach, update, delete or unclassified bpf() command
-        BpffsUmount               1  unmount of the private bpffs
-        SealWrite                 1  write open of a sealed file
-        SealEntry                 2  entry into a sealed directory, or a sealed inode linked
+        BpfCommand               10  detach, update, delete or unclassified bpf() command
 
       Integrity attempts (this boot):
         none
@@ -121,8 +119,8 @@ Check that init worked
       TPM measurement:
         TPM:                   reachable (device:/dev/tpmrm0)
         NV index:              0x01818E00 (anchored in PCR 9)
-        Chain:                 7f63313a31ac8ddd3a6a16fce2038322c9c782d5787155d2dc18dfa582dff548
-        Register name:         000b21eb0d45ac9ee1bb0a87dbb069120e3b8cb251b3d40cc2a86a307ab73f728789
+        Chain:                 b9a64c1536a7a6fe3de9e245d0637aacccf1efbb0eea5b1b8ded063e98d6ad51
+        Register name:         000b29ae68257aa6e7effed9c5e16e975364f28412310086806090eeb9c9935d7da7
         Anchored:              yes, name on record
         PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
         Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)

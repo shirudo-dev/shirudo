@@ -349,7 +349,9 @@ the first key share and 100 under `TLS 1.2 or older`.
 - The probes are in the file the load found at `LIBSSL`. A package
   upgrade that replaces the file leaves them in the old one: a server
   restarted onto the new file runs without the policy, while `shirudo
-  status` still lists the upatch as loaded. After an upgrade of
+  status` still lists the upatch as loaded. Its `BinariesCovered`
+  condition names the file as `replaced by another build` and the
+  verdict is `degraded`. After an upgrade of
   libssl, read the constants of the new build, build the package for
   it and load that. Do it before the next reboot: the boot restores
   the upatch into the libssl it finds, refuses one with another build
@@ -358,7 +360,8 @@ the first key share and 100 under `TLS 1.2 or older`.
   The load labels the paths of the Beefile that exist then. A file that
   replaces a labeled one, as an upgrade of the server's package does,
   is a new file without the label. A server restarted onto it runs
-  without the policy, and nothing reports it. After such an upgrade,
+  without the policy, and `shirudo status` names the file under
+  `BinariesCovered` as `no policy label`. After such an upgrade,
   unload the upatch, load it again and restart the server.
 - A server at another path, `/usr/sbin/httpd` for instance, is not
   labeled until the path is in its table. A server with a table of its

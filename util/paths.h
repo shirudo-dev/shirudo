@@ -149,6 +149,12 @@
 #define XATTR_PAYLOAD		"security.bpf.shirudo.payload"
 
 /*
+ * On the pin directory beside the payload: the file each uprobe program
+ * of the upatch probes. The same guard makes it unforgeable.
+ */
+#define XATTR_PROBED		"security.bpf.shirudo.probed"
+
+/*
  * TPM2 NV index of the measurement register (owner-defined range).
  * Override at build time if it collides with site policy. An NV
  * extend index rather than a PCR, as systemd's NvPCRs: no free PCR

@@ -300,9 +300,9 @@ Run the JVMs under the policy
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 6 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +52, build dff123f1
-      4 chain: pass, root 762fa29f
+      2 fresh: pass, last record 1 s ago
+      3 reported: FAIL, verdict ok, cond 0x5555, flags 0, tamper +58, build 63e9e230
+      4 chain: pass, root 18dabaaa
       5 head: pass, seq 1 of 1, generation 1
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group

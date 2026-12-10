@@ -314,6 +314,7 @@ UTIL_SRCS := \
     util/elf_target.c \
     util/upatch_pins.c \
     util/upatch_verify.c \
+    util/upatch_files.c \
     util/upatch_resolve.c \
     util/upatch_table.c
 
@@ -1385,7 +1386,8 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/serializer.c util/similar.c \
                               util/timefmt.c util/tls_openssl.c util/tpm.c \
                               util/tpm_wire.c util/upatch.c \
-                              util/upatch_decode.c util/upatch_maps.c \
+                              util/upatch_decode.c util/upatch_files.c \
+                              util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/upatch_resolve.c util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \

@@ -65,6 +65,7 @@
 #include "util/timefmt.h"
 #include "util/upatch.h"
 #include "util/upatch_decode.h"
+#include "util/upatch_files.h"
 #include "util/upatch_maps.h"
 #include "util/upatch_maps_otel.h"
 #include "util/upatch_pins.h"
@@ -2172,27 +2173,71 @@ err:
 static int remove_pin_dir(const char *name);
 
 /*
- * The value `upatch unload` checks and every undo pass compares with the
- * records, unforgeable behind bpf2's xattr guard. Pins without it are
- * ones no record covers, which the next upatch command would take out
- * after this load's own record: the load is taken out here, before it.
+ * A load that cannot write a record on its pin directory is taken out
+ * here: pins without their payload are ones no record covers, which the
+ * next upatch command would take out after this load's own record.
  */
-static int set_pin_payload(const char *name, const __u8 payload[32])
+static int pin_record_failed(const char *name, const char *what, int err)
 {
-	char dir[PATH_MAX];
-	int ret;
-
-	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
-		return -ENAMETOOLONG;
-	if (!setxattr(dir, XATTR_PAYLOAD, payload, 32, 0))
-		return 0;
-	ret = -errno;
-	pr_err("upatch: cannot record the payload on %s: %s; undoing the load",
-	       dir, strerror(-ret));
+	pr_err("upatch: cannot record the %s of %s: %s; undoing the load",
+	       what, name, strerror(-err));
 	if (remove_pin_dir(name))
 		pr_err("upatch: %s could not be undone; the next upatch command takes it out",
 		       name);
+	return err;
+}
+
+/* On the pin directory, unforgeable behind bpf2's xattr guard. */
+static int set_pin_record(const char *name, const char *xattr,
+			  const void *value, size_t len, const char *what)
+{
+	char dir[PATH_MAX];
+
+	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
+		return pin_record_failed(name, what, -ENAMETOOLONG);
+	if (setxattr(dir, xattr, value, len, 0))
+		return pin_record_failed(name, what, -errno);
+	return 0;
+}
+
+/*
+ * The file each uprobe program probes, in program order: the inode
+ * prepare_uprobe_targets() checked, which the links keep, so that status
+ * can tell when the path names another.
+ */
+static int set_pin_probed(const char *name, const struct prog_spec *specs,
+			  __u32 nr_progs)
+{
+	struct upatch_probed *probed;
+	size_t nr_probed = 0;
+	int ret = 0;
+	__u32 i;
+
+	probed = xcalloc(nr_progs, sizeof(*probed));
+	if (!probed)
+		return pin_record_failed(name, "probed files", -ENOMEM);
+	for (i = 0; i < nr_progs; i++) {
+		if (!kind_has_uprobe_target(specs[i].kind))
+			continue;
+		probed[nr_probed].dev = specs[i].target_stat.st_dev;
+		probed[nr_probed].ino = specs[i].target_stat.st_ino;
+		nr_probed++;
+	}
+	if (nr_probed)
+		ret = set_pin_record(name, XATTR_PROBED, probed,
+				     nr_probed * sizeof(*probed),
+				     "probed files");
+	xfree(probed, size_mul(nr_progs, sizeof(*probed)));
 	return ret;
+}
+
+/*
+ * The value `upatch unload` checks and every undo pass compares with the
+ * records.
+ */
+static int set_pin_payload(const char *name, const __u8 payload[32])
+{
+	return set_pin_record(name, XATTR_PAYLOAD, payload, 32, "payload");
 }
 
 /* Resolve the kernel BPF keyring and compare it with the frozen record. */
@@ -2825,11 +2870,17 @@ static int signed_load_run(struct signed_load *sl)
 	pin_upatch_maps(sl->cx, u->hdr.nr_maps, sl->shared_policy_map_idx,
 			sl->shared_socket_policy_map_idx, sl->upatch_name);
 
-	/* After attach and pin, so the value records a loaded upatch. */
-	ret = set_pin_payload(sl->upatch_name, u->hdr.payload_sha256);
+	/*
+	 * After attach and pin, so the payload records a loaded upatch, and
+	 * the probed files before it, so that it records one whose files
+	 * status can check.
+	 */
+	ret = set_pin_probed(sl->upatch_name, sl->prog_specs, u->hdr.nr_progs);
+	if (!ret)
+		ret = set_pin_payload(sl->upatch_name, u->hdr.payload_sha256);
 	if (ret) {
 		rep_fail(sl->rep, "link_create", "unknown", ret,
-			 "cannot record the payload on the pin directory; the load was undone");
+			 "cannot record the payload or the probed files on the pin directory; the load was undone");
 		return 1;
 	}
 	apply_policy_labels(u, sl->root_fd);

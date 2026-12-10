@@ -327,6 +327,12 @@ shirudo keeps that descriptor open and attaches with
 ``uretprobe.multi``, so the probes land in the inode it checked, not in
 whatever the path names later. There is no path fallback.
 
+A binary that a package upgrade or a reinstall replaces after the load
+is another inode, without the probes: what starts from the path runs
+unprobed while the upatch stays loaded. ``status`` names the file under
+``BinariesCovered`` and gives the verdict ``degraded`` until the upatch
+is loaded again; :doc:`/operate/run/read-status` gives each reason.
+
 Boot restore runs in the initrd and opens ``<path>`` in the root file
 system below ``/sysroot``, with the same checks. The restore fails, and
 ``init`` with it, when the binary is gone, lies on a file system the

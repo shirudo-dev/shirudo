@@ -57,6 +57,9 @@ struct conditions_input {
 	int		xdp_uncovered;	/* selected devices an XDP upatch does not run on */
 	const char	*xdp_uncovered_detail;	/* upatch, device and why, when any */
 	int		xdp_coverage_rc;	/* -errno when that could not be checked */
+	int		binaries_uncovered;	/* labeled or probed files without their upatch */
+	const char	*binaries_uncovered_detail;	/* upatch, path and why, when any */
+	int		binaries_coverage_rc;	/* -errno when that could not be checked */
 };
 
 struct condition {
@@ -68,9 +71,10 @@ struct condition {
 /*
  * Maximum number of conditions returned today (LsmAttached,
  * KeyringSealed, ChainIntact, UpatchesMeasured, TpmMeasured,
- * ConfigActive, XdpCovered); callers can size their stack array off this.
+ * ConfigActive, XdpCovered, BinariesCovered); callers can size their
+ * stack array off this.
  */
-#define CONDITIONS_MAX	7
+#define CONDITIONS_MAX	8
 
 size_t conditions(const struct conditions_input *in,
 		  struct condition *out, size_t cap);

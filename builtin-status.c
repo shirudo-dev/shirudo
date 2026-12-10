@@ -102,6 +102,18 @@ static int note_uncovered(const char *name, const char *dev, const char *why,
 	return note_unmeasured(entry, ctx);
 }
 
+/* A path too long for the detail leaves the name of its upatch. */
+static int note_uncovered_binary(const char *name, const char *path,
+				 const char *why, void *ctx)
+{
+	char entry[UNMEASURED_NAMES / 2];
+
+	if (strsprintf(entry, sizeof(entry), "%s on %s (%s)", name, path,
+		       why) < 0)
+		return note_unmeasured(name, ctx);
+	return note_unmeasured(entry, ctx);
+}
+
 static int notdot(const struct dirent *e)
 {
 	return strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0;
@@ -1193,12 +1205,15 @@ struct status_pins {
 	char	xdp_tampered_names[UNMEASURED_NAMES];
 	char	links_lost_names[UNMEASURED_NAMES];
 	char	xdp_uncovered_names[UNMEASURED_NAMES];
+	char	binaries_uncovered_names[UNMEASURED_NAMES];
 	int	unmeasured;
 	int	xdp_tampered;
 	int	links_lost;
 	int	xdp_uncovered;
+	int	binaries_uncovered;
 	int	checks_rc;
 	int	xdp_coverage_rc;
+	int	binaries_coverage_rc;
 };
 
 /* The measurement register and the eventlog it must match. */
@@ -1399,6 +1414,8 @@ static void status_check_pins(struct status_pins *pins)
 		.lost_ctx = pins->links_lost_names,
 		.uncovered = note_uncovered,
 		.uncovered_ctx = pins->xdp_uncovered_names,
+		.uncovered_binary = note_uncovered_binary,
+		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
 	struct measured_set *mset = NULL;
 	int lock;
@@ -1415,8 +1432,10 @@ static void status_check_pins(struct status_pins *pins)
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
 				   pins->links_lost + checks.nr_lost;
 		pins->xdp_uncovered = checks.nr_uncovered;
+		pins->binaries_uncovered = checks.nr_uncovered_binaries;
 		pins->checks_rc = checks.check_err;
 		pins->xdp_coverage_rc = checks.coverage_err;
+		pins->binaries_coverage_rc = checks.binary_coverage_err;
 		measured_set_free(mset);
 	}
 	eventlog_unlock(lock);
@@ -1515,6 +1534,9 @@ static void status_cond_input(struct status_view *v)
 		.xdp_uncovered		= max(pins->xdp_uncovered, 0),
 		.xdp_uncovered_detail	= pins->xdp_uncovered_names,
 		.xdp_coverage_rc	= pins->xdp_coverage_rc,
+		.binaries_uncovered	= max(pins->binaries_uncovered, 0),
+		.binaries_uncovered_detail = pins->binaries_uncovered_names,
+		.binaries_coverage_rc	= pins->binaries_coverage_rc,
 	};
 	keyring_cond_input(&v->cin, &v->bpf, &v->dmv);
 }

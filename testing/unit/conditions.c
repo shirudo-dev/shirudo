@@ -227,6 +227,82 @@ static void a_long_list_is_cut_not_dropped(void)
 	EXPECT_STREQ(row->detail + len - 3, "...");
 }
 
+static void an_uncovered_file_degrades(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_uncovered = 1,
+		.binaries_uncovered_detail =
+			"tls on /usr/lib/libssl.so.3 (replaced by another build)",
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_STREQ(row->detail, "1 files run without their upatch: "
+		     "tls on /usr/lib/libssl.so.3 (replaced by another build)");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	EXPECT_STREQ(status_reason(&in),
+		     "a file a upatch labels or probes runs without it");
+	in.xdp_uncovered = 1;
+	EXPECT_TRUE(str_contains(status_reason(&in), "XDP upatch selects"));
+}
+
+static void unchecked_file_coverage_warns_without_degrading(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_coverage_rc = -EACCES,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail, "file coverage not checked: "));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+	in.binaries_coverage_rc = -ESTALE;
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail, "file coverage not checked: "
+		     "an archive differs from the loaded payload");
+	in.binaries_coverage_rc = -ENODATA;
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail, "file coverage not checked: "
+		     "a load left no record of the files it probes");
+}
+
+static void covered_files_are_ok(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(status_verdict(&in), "ok");
+	EXPECT_STREQ(status_reason(&in), "");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(changed_xdp_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
@@ -238,6 +314,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(unchecked_coverage_warns_without_degrading),
 	UNIT_CASE(covered_devices_are_ok),
 	UNIT_CASE(a_long_list_is_cut_not_dropped),
+	UNIT_CASE(an_uncovered_file_degrades),
+	UNIT_CASE(unchecked_file_coverage_warns_without_degrading),
+	UNIT_CASE(covered_files_are_ok),
 	{}
 };
 

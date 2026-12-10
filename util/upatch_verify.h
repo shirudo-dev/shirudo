@@ -106,11 +106,13 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
 
 /*
  * The checks status makes of the upatches the set holds, in one walk that
- * reads and hashes each XDP archive once. Each callback that is not NULL
+ * reads and hashes each archive once. Each callback that is not NULL
  * runs for a hit, and a non-zero return ends the walk.
  * changed: an XDP upatch whose archive is not what was loaded.
  * lost: an upatch missing a link, or whose archive is gone or unusable.
  * uncovered: a device an XDP upatch selects that does not run it, and why.
+ * uncovered_binary: a file a upatch labels or probes that runs without
+ * it, and why.
  */
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);
@@ -120,13 +122,20 @@ struct upatch_checks {
 	int			(*uncovered)(const char *name, const char *dev,
 					     const char *why, void *ctx);
 	void			*uncovered_ctx;
+	int			(*uncovered_binary)(const char *name,
+						    const char *path,
+						    const char *why, void *ctx);
+	void			*uncovered_binary_ctx;
 	int			nr_changed;
 	int			nr_lost;
 	int			nr_uncovered;
+	int			nr_uncovered_binaries;
 	/* The first changed or lost check that could not run. */
 	int			check_err;
 	/* The first coverage check that could not run. */
 	int			coverage_err;
+	/* The first check of a labeled or probed file that could not run. */
+	int			binary_coverage_err;
 };
 
 /* The counts hold what was found even when a callback ends the walk. */

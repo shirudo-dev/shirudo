@@ -27,6 +27,7 @@
 #include "paths.h"
 #include "seal.h"
 #include "upatch.h"
+#include "upatch_files.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
 #include "upatch_verify.h"
@@ -529,9 +530,52 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	return ret;
 }
 
+static int note_uncovered_binary(const char *path, const char *why, void *ctx)
+{
+	struct checks_walk *w = ctx;
+
+	w->c->nr_uncovered_binaries++;
+	return w->c->uncovered_binary(w->name, path, why,
+				      w->c->uncovered_binary_ctx);
+}
+
+/* The files u probes and labels, against what its load recorded. */
+static int check_binaries(struct checks_walk *w, const char *name,
+			  const struct upatch *u, const struct prog_spec *specs)
+{
+	struct upatch_files files = {
+		.specs = specs,
+		.nr_progs = u->hdr.nr_progs,
+	};
+	struct upatch_probed *probed;
+	int ret;
+
+	if (!w->c->uncovered_binary)
+		return 0;
+	probed = xcalloc(files.nr_progs, sizeof(*probed));
+	if (!probed) {
+		note_err(&w->c->binary_coverage_err, -ENOMEM);
+		return 0;
+	}
+	w->name = name;
+	ret = upatch_pin_probed(name, probed, files.nr_progs);
+	if (ret >= 0) {
+		files.probed = probed;
+		files.nr_probed = (size_t)ret;
+		files.labels = upatch_signed_policy_labels(u,
+							   &files.labels_len);
+		ret = upatch_files_each_uncovered(&files, note_uncovered_binary,
+						  w);
+	}
+	xfree(probed, size_mul(files.nr_progs, sizeof(*probed)));
+	note_err(&w->c->binary_coverage_err, ret);
+	return max(ret, 0);
+}
+
 /*
- * One verified read of an XDP upatch's archive serves the three checks:
- * its hash, the links its metadata implies and the devices it selects.
+ * One verified read of a upatch's archive serves the checks: its hash
+ * and the devices it selects where it has XDP programs, the links its
+ * metadata implies, and the files it labels or probes.
  */
 static int check_one(const char *name, void *ctx)
 {
@@ -540,6 +584,7 @@ static int check_one(const char *name, void *ctx)
 	struct prog_spec *specs = NULL;
 	struct upatch_pins pins;
 	struct upatch u;
+	bool xdp;
 	int ret;
 
 	if (!upatch_pin_measured(w->s, name, payload))
@@ -548,17 +593,22 @@ static int check_one(const char *name, void *ctx)
 	if (ret && ret != -ENOENT) {
 		note_err(&w->c->check_err, ret);
 		note_err(&w->c->coverage_err, ret);
+		note_err(&w->c->binary_coverage_err, ret);
 	}
-	if (ret || !pins.nr_xdp_progs)
+	if (ret)
 		return note_links_unverified(w, name);
+	xdp = pins.nr_xdp_progs;
 	ret = upatch_archive_verify(name, payload, &u);
-	if (ret == -ESTALE) {
+	if (ret == -ESTALE && xdp) {
 		ret = note_changed(w, name);
 		return ret ? ret : note_links_unverified(w, name);
 	}
 	if (ret) {
-		note_err(&w->c->check_err, ret);
-		note_err(&w->c->coverage_err, ret);
+		if (xdp) {
+			note_err(&w->c->check_err, ret);
+			note_err(&w->c->coverage_err, ret);
+		}
+		note_err(&w->c->binary_coverage_err, ret);
 		return note_links_unverified(w, name);
 	}
 	/* The bytes are what was loaded; metadata it cannot parse is a lost link. */
@@ -567,15 +617,19 @@ static int check_one(const char *name, void *ctx)
 		upatch_close(&u);
 		if (ret != -ESTALE) {
 			note_err(&w->c->check_err, ret);
-			note_err(&w->c->coverage_err, ret);
+			if (xdp)
+				note_err(&w->c->coverage_err, ret);
+			note_err(&w->c->binary_coverage_err, ret);
 			return 0;
 		}
 		return note_links(w, name, ret);
 	}
 	ret = note_links(w, name, links_complete_specs(name, specs,
 						       u.hdr.nr_progs));
-	if (!ret)
+	if (!ret && xdp)
 		ret = check_coverage(w, name, specs, u.hdr.nr_progs);
+	if (!ret)
+		ret = check_binaries(w, name, &u, specs);
 	prog_specs_free(specs, u.hdr.nr_progs);
 	upatch_close(&u);
 	return ret;
@@ -600,6 +654,7 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 	if (ret < 0) {
 		note_err(&c->check_err, ret);
 		note_err(&c->coverage_err, ret);
+		note_err(&c->binary_coverage_err, ret);
 	}
 	xfree(w.devices, size_mul(w.count, sizeof(*w.devices)));
 }

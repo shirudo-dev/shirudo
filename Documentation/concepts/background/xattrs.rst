@@ -291,7 +291,10 @@ directory in the private bpffs, ``/run/shirudo/bpffs/upatches/<name>``.
 when it differs from the digest the signed unload directive names, or
 cannot be read. shirudo's ``lsm/inode_setxattr`` and
 ``lsm/inode_removexattr`` programs refuse xattr changes in the private
-bpffs to every task without runtime authority (``PinXattr``). See
+bpffs to every task without runtime authority (``PinXattr``). The same
+directory carries ``security.bpf.shirudo.probed`` for a upatch with a
+uprobe: the device and inode of the file each program probes, which
+``shirudo status`` compares with the file the path names now. See
 :doc:`/reference/files` for the paths.
 
 Limits

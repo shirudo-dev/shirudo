@@ -36,6 +36,7 @@ static const char * const cond_order[] = {
 	"TpmMeasured",
 	"ConfigActive",
 	"XdpCovered",
+	"BinariesCovered",
 };
 
 int keepalive_mask(const __u8 *codes, size_t n, char *b64, size_t cap)

@@ -389,7 +389,9 @@ and each target matches it against its own directory at every load:
      - a warning in the journal; the load goes on
 
 A file that appears in the directory after the load carries no label
-until the upatch is loaded again.
+until the upatch is loaded again, and neither does one that takes the
+place of a labeled file. ``status`` lists both under
+``BinariesCovered``, see :doc:`/operate/run/read-status`.
 
 A policy table opts the upatch into shirudo's shared task
 ``shirudo_task_policy`` and socket ``shirudo_sock_policy`` maps. The

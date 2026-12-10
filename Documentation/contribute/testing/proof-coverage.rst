@@ -1483,7 +1483,7 @@ CLI, status, logging, and telemetry
      - ``conditions()``, ``keyring_condition()``, ``conditions_print()``
      - Every input ``status`` can build: status codes of 0 or a negated
        errno, a replay result only with a register, pins counted or not
-       checked; room for 0 to 8 rows; ``vsnprintf()`` modelled to keep
+       checked; room for 0 to 9 rows; ``vsnprintf()`` modelled to keep
        its arguments
      - As many rows as there is room for, in the report's order; with
        room for all, each the first state of its row that applies, the
@@ -1499,7 +1499,7 @@ CLI, status, logging, and telemetry
    * - ``keepalive-pack``
      - ``keepalive_mask()``, ``keepalive_cond()``
      - Masks of 0 to 9, 512 and 513 codes, every code and buffer size;
-       0 to 7 conditions of every known type, one unknown, and every
+       0 to 8 conditions of every known type, one unknown, and every
        status. OpenSSL's encoder is a stub that keeps its input
      - A window past 512 or a code past two bits is ``-EINVAL``, a
        buffer too small ``-E2BIG``; else each code in its two bits, the
@@ -1991,7 +1991,8 @@ a proof covers.
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
-       :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
+       :src:`util/tamper.c`, :src:`util/upatch_files.c`,
+       :src:`util/upatch_maps.c`,
        :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
        :src:`util/upatch_verify.c`,
        :src:`tools/shirudo-build/uprobe-source.c`

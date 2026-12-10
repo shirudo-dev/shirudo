@@ -365,8 +365,9 @@ Assets
    * - Integrity counters
      - ``shirudo_integrity``, pinned as ``integrity``
      - Frozen; only the hooks add to it (T6, T10).
-   * - Payload binding of a pin
-     - The ``security.bpf.shirudo.payload`` xattr on each upatch pin
+   * - Payload binding of a pin and the files it probes
+     - The ``security.bpf.shirudo.payload`` and
+       ``security.bpf.shirudo.probed`` xattrs on each upatch pin
        directory
      - ``lsm/inode_setxattr`` and ``lsm/inode_removexattr`` in the
        private bpffs (T4).
@@ -1992,13 +1993,22 @@ R21 upatches can be neutralized by changing their targets
    ``uprobe``, ``uretprobe``, ``uprobe.multi`` or ``uretprobe.multi``
    target names with a new inode. The next boot restore probes the
    file the path names then, and fails ``init`` when it has another
-   build ID. Until then neither ``status`` nor the evidence shows it:
-   the register records the load, not the file its probes are in, and
-   ``attest verify`` gives the verdict it gave before.
+   build ID. Until then the evidence does not show it: the register
+   records the load, not the file its probes are in, and ``attest
+   verify`` gives the verdict it gave before. ``status`` does:
+   ``BinariesCovered`` compares the file the path names with the device
+   and inode the load recorded on the pin directory, lists a file that
+   was replaced or rewritten and gives the verdict ``degraded``, which
+   the keepalive carries in its TPM-quoted body. A file root moves away
+   from the path is not listed, and a process root starts from the copy
+   it kept elsewhere runs without the probes: the condition says what
+   the signed path names, not what runs. Root can stop the keepalive,
+   which its collector sees as silence.
    Disabling kprobes through debugfs is
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
    and debugfs cases are readings of the kernel source and are not
-   tested; ``t5108`` replaces a probed binary.
+   tested; ``t5108`` replaces a probed binary and ``t3122`` reads the
+   condition.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -2103,10 +2113,15 @@ R23 Policy labels follow the inode
    bits. Root can therefore give its own processes any bits: an
    enforcement upatch decides what an execution without policy bits
    may do, lets a bit restrict rather than exempt, and the operator
-   reloads after a change to a labeled path. Detection: none on the
-   target, and none in its evidence: the register records the load,
-   not the inodes that carry its labels, and ``attest verify`` gives
-   the same verdict with and without them.
+   reloads after a change to a labeled path. Detection: ``status``
+   lists under ``BinariesCovered`` each file a signed label names, or a
+   regular file its pattern matches, that does not carry the label's
+   bit, and gives the verdict ``degraded``, which the keepalive
+   carries (``t3122``). It reads the signed paths only: a labeled copy
+   under another name and the bits a task already holds are not
+   listed. None in the evidence: the register records the load, not
+   the inodes that carry its labels, and ``attest verify`` gives the
+   same verdict with and without them.
 
 R24 A Java agent reaches only the JVMs its options reach
    The options that name the agents are

@@ -476,6 +476,14 @@ Extended attributes
        attach and pin, read by ``upatch unload`` for the
        ``payload_mismatch`` check. The bpffs guards refuse setting or
        removing it to any other task (``PinXattr``).
+   * - ``security.bpf.shirudo.probed``
+     - Each ``upatches/<bpffs-name>/`` directory of a upatch with a
+       uprobe program.
+     - 16 bytes for each such program, in program order: the device and
+       the inode number of the file the load put its probes in, each a
+       ``__u64`` in the target's byte order. Set after attach and pin,
+       before the payload, read by ``status`` for ``BinariesCovered``.
+       Guarded as the payload is (``PinXattr``).
 
 Host configuration
 ------------------
