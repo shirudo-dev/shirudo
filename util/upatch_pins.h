@@ -112,9 +112,10 @@ int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN]);
 int upatch_pin_uprobe_path(const char *name, char *out, size_t cap);
 
 /*
- * Calls cb with the name of each upatch that has a pin directory and stops
- * at the first nonzero return, which it returns. No directory at all is 0,
- * any other failure to read it -errno.
+ * Calls cb with the name of each upatch that has a pin directory, in the
+ * order of the names, and stops at the first nonzero return, which it
+ * returns. No directory at all is 0, any other failure to read it -errno,
+ * before any call.
  */
 int upatch_each_pinned(int (*cb)(const char *name, void *ctx), void *ctx);
 
