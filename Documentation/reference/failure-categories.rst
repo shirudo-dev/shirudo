@@ -432,9 +432,10 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        ``--check-only`` exits 0 when every check passes, else 1.
    * - ``status``
      - 0 for every verdict; 1 when memory runs out, the configuration
-       cannot be loaded for ``--otel`` or the OTLP send fails; 2 for a
-       usage error or an invalid ``map_export`` configuration with
-       ``--otel``.
+       cannot be loaded for ``--otel``, the OTLP send of the keepalive
+       or of the link table fails, or the link table is larger than
+       ``map_export.log_record_max_bytes``; 2 for a usage error or an
+       invalid ``map_export`` configuration with ``--otel``.
    * - ``upatch`` without a subcommand
      - 2.
    * - ``upatch load``

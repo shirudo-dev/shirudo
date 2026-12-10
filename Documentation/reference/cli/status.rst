@@ -62,7 +62,10 @@ is configured: ``map_export.otel_endpoint``, else
 below, has the TPM's attestation key quote the SHA-256 of the body, and
 sends one OTLP log record named ``shirudo.keepalive`` with the body as a
 string and the quote as its one attribute, ``shirudo.quote``
-(:doc:`/reference/formats/keepalive`). The attestation key is the one
+(:doc:`/reference/formats/keepalive`). After a keepalive that names a
+link table no collector took yet this boot, it sends that table as a
+second log record, named ``shirudo.upatch.attach.table``, in a request
+of its own (:ref:`keepalive-link-table-record`). The attestation key is the one
 :doc:`attest` uses, created for the quote and flushed after it. When no
 TPM answers or the quote fails, ``status`` sends nothing, says why on
 standard error and exits 1: a keepalive without a quote is worth nothing
@@ -120,7 +123,7 @@ Options
      - none
      - off
      - Quote the keepalive body with the TPM and send it as an OTLP log
-       record.
+       record, and after it the link table when its hash is new.
    * - ``--keepalive``
      - none
      - off
@@ -165,7 +168,9 @@ reads ``.status`` and the conditions from the JSON document.
    * - 1
      - With ``--check``: the verdict is ``tampered``. With ``--otel``:
        the configuration cannot be loaded, the body cannot be built, no
-       TPM answered, the quote failed or the OTLP request failed.
+       TPM answered, the quote failed or an OTLP request failed, that
+       of the keepalive or that of the link table after it, or the link
+       table is larger than ``map_export.log_record_max_bytes``.
        With ``--json``: the document does not fit the output buffer.
        With ``--keepalive``: the body cannot be built. Also an allocation
        failure.
@@ -192,6 +197,8 @@ Files and environment
   ``OTEL_EXPORTER_OTLP_*`` variables (see :doc:`/reference/environment`).
   ``shirudo-keepalive.service`` reads them from
   ``/etc/shirudo/map-export.env``
+- With ``--otel``, reads and writes ``/run/shirudo/link-table.sent``,
+  the hash of the link table a collector took last this boot
 
 Examples
 --------

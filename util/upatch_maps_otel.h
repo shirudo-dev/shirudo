@@ -78,6 +78,14 @@ int otel_send_log_string(const struct otel_opts *opts,
 int upatch_links_otel_send(const char *upatch, const char *body,
 			   size_t body_len,
 			   const struct otel_opts *opts) __must_check;
+/*
+ * The link table of a node, table_len bytes whose SHA-256 in hex is
+ * sha256, as the string body of one OTLP log that names the hash in its
+ * one attribute.
+ */
+int upatch_link_table_otel_send(const char *table, size_t table_len,
+				const char *sha256,
+				const struct otel_opts *opts) __must_check;
 int otel_retry_after(const char *value, time_t now, __u64 *seconds);
 int status_otel_severity(const char *status, const char **text);
 

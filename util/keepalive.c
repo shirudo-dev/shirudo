@@ -242,6 +242,12 @@ int keepalive_snapshot(const struct keepalive_snapshot_ops *ops, void *ctx,
 	return 0;
 }
 
+bool keepalive_link_table_due(const char *sha256, const char *sent, __s64 age)
+{
+	return !sent || strcmp(sent, sha256) || age < 0 ||
+	       age >= KEEPALIVE_LINK_TABLE_RESEND_SECONDS;
+}
+
 int keepalive_emit(const struct keepalive_input *in, char *buf, size_t cap,
 		   size_t *len)
 {

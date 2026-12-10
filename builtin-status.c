@@ -52,6 +52,7 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/paths.h"
+#include "util/seal.h"
 #include "util/initrd.h"
 #include "util/integrity.h"
 #include "util/format.h"
@@ -773,9 +774,12 @@ static __u32 keepalive_flags(const struct chain_status *cst,
 	return flags;
 }
 
-/* What the keepalive says of the link table. */
+/* The link table as it is sent, and what the keepalive says of it. */
 struct link_table_view {
-	/* Empty for a table that could not be read or written. */
+	/* NULL, with no hash, for a table that could not be read or written. */
+	char	*doc;
+	size_t	len;
+	size_t	cap;
 	char	sha256[2 * CRYPTO_SHA256_LEN + 1];
 	__u64	attached;
 	__u64	missing;
@@ -794,14 +798,22 @@ static void link_table_view_make(const struct upatch_link_table *links,
 		return;
 	upatch_link_table_emit(&e, links, &t->attached, &t->missing);
 	err = e.err ? e.err : sha256_buffer(e.buf, e.len, digest);
-	xfree(e.buf, e.cap);
 	if (err) {
 		pr_warn("status: write the link table: %s; the keepalive names no link table",
 			strerror(-err));
+		xfree(e.buf, e.cap);
 		*t = (struct link_table_view){};
 		return;
 	}
 	hex_encode(digest, sizeof(digest), t->sha256);
+	t->doc = e.buf;
+	t->len = e.len;
+	t->cap = e.cap;
+}
+
+static void link_table_view_free(struct link_table_view *t)
+{
+	xfree(t->doc, t->cap);
 }
 
 /* A tree state that cannot be read is a node that follows no tree. */
@@ -898,7 +910,61 @@ static int send_keepalive(const struct otel_opts *opts, const char *verdict,
 	return ret;
 }
 
-/* Prints the body, or with opts quotes it and sends it there. */
+static bool link_table_due(const char *sha256)
+{
+	char *sent = NULL;
+	bool due = true;
+	struct stat st;
+	size_t len = 0;
+	int fd;
+
+	fd = seal_open_sealed(LINK_TABLE_SENT_PATH);
+	if (fd < 0)
+		return true;
+	if (!fstat(fd, &st) &&
+	    !read_fd(fd, LINK_TABLE_SENT_PATH, 2 * CRYPTO_SHA256_LEN, &sent,
+		     &len)) {
+		due = keepalive_link_table_due(sha256, sent,
+					       (__s64)time(NULL) - st.st_mtime);
+		xfree(sent, len + 1);
+	}
+	close(fd);
+	return due;
+}
+
+/*
+ * After the keepalive that names its hash, and in a request of its own:
+ * a table the collector does not take must not cost the keepalive.
+ */
+static int send_link_table(const struct otel_opts *opts,
+			   const struct link_table_view *t)
+{
+	int ret;
+
+	if (!t->doc || !link_table_due(t->sha256))
+		return 0;
+	if (t->len > opts->log_record_max_bytes) {
+		pr_err("status: the link table of %zu bytes is not sent: map_export.log_record_max_bytes is %u",
+		       t->len, opts->log_record_max_bytes);
+		return -E2BIG;
+	}
+	ret = upatch_link_table_otel_send(t->doc, t->len, t->sha256, opts);
+	if (ret) {
+		pr_err("status: send the link table: %s", strerror(-ret));
+		return ret;
+	}
+	ret = seal_write_file(LINK_TABLE_SENT_PATH, t->sha256,
+			      strlen(t->sha256), 0600);
+	if (ret)
+		pr_warn("status: write %s: %s; the next keepalive sends the link table again",
+			LINK_TABLE_SENT_PATH, strerror(-ret));
+	return 0;
+}
+
+/*
+ * Prints the body, or with opts quotes it and sends it there, and after
+ * it the link table when that is due.
+ */
 static noinline_for_stack int
 status_keepalive(const struct conditions_input *cin,
 		 const struct chain_status *cst,
@@ -910,16 +976,19 @@ status_keepalive(const struct conditions_input *cin,
 	char body[KEEPALIVE_BODY_MAX];
 	struct link_table_view table;
 	size_t len;
+	int ret;
 
 	link_table_view_make(links, &table);
-	if (keepalive_body(cin, cst, counts, config_root_hex, &table, body,
-			   &len))
-		return 1;
-	if (!opts) {
+	ret = keepalive_body(cin, cst, counts, config_root_hex, &table, body,
+			     &len);
+	if (!ret && !opts)
 		printf("%s\n", body);
-		return 0;
-	}
-	return send_keepalive(opts, status_verdict(cin), body, len) ? 1 : 0;
+	if (!ret && opts)
+		ret = send_keepalive(opts, status_verdict(cin), body, len);
+	if (!ret && opts)
+		ret = send_link_table(opts, &table);
+	link_table_view_free(&table);
+	return ret ? 1 : 0;
 }
 
 #define STATUS_SUBJECT_MAX	256
@@ -1417,6 +1486,7 @@ static int status_otel_load(struct config *cfg, struct otel_opts *opts)
 		cfg->map_export_tenant_id : NULL;
 	opts->allow_insecure = cfg->map_export_otel_insecure;
 	opts->retries = cfg->map_export_otel_retries;
+	opts->log_record_max_bytes = cfg->map_export_log_record_max_bytes;
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
 	return 0;
 }

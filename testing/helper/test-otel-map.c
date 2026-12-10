@@ -18,6 +18,8 @@
 #include <shirudo/misc.h>
 #include <shirudo/upatch.h>
 
+#include "crypto.h"
+#include "hex.h"
 #include "json.h"
 #include "io.h"
 #include "malloc.h"
@@ -445,6 +447,28 @@ static int send_links(const char *url, const char *upatch,
 	return ret != 0;
 }
 
+static int send_link_table(const char *url, const char *table_path)
+{
+	struct otel_opts opts = {
+		.endpoint = url,
+		.retries = 0,
+	};
+	char sha256[2 * CRYPTO_SHA256_LEN + 1];
+	__u8 digest[CRYPTO_SHA256_LEN];
+	char *table = NULL;
+	size_t len = 0;
+	int ret;
+
+	if (read_file(table_path, LINKS_BODY_FILE_MAX, &table, &len))
+		return 1;
+	ret = sha256_buffer(table, len, digest);
+	hex_encode(digest, sizeof(digest), sha256);
+	if (!ret)
+		ret = upatch_link_table_otel_send(table, len, sha256, &opts);
+	xfree(table, len + 1);
+	return ret != 0;
+}
+
 static int send_metric_env(void)
 {
 	struct otel_opts opts = {
@@ -689,6 +713,8 @@ int main(int argc, char **argv)
 		return send_keepalive(argv[2], argv[3], argv[4], argv[5]);
 	if (argc == 5 && strcmp(argv[1], "send-links") == 0)
 		return send_links(argv[2], argv[3], argv[4]);
+	if (argc == 4 && strcmp(argv[1], "send-link-table") == 0)
+		return send_link_table(argv[2], argv[3]);
 	if (argc == 4 && strcmp(argv[1], "retry-after") == 0) {
 		__u64 seconds;
 		time_t now = (time_t)strtoll(argv[3], NULL, 10);

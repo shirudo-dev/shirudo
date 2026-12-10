@@ -262,7 +262,8 @@ Settings
        ``map_export.otlp_max_bytes``. The OTLP endpoint receives a
        reference event instead. Requires ``map_export.otel_endpoint``.
    * - ``map_export.log_record_max_bytes``
-     - Largest OTLP log record. Must not exceed
+     - Largest OTLP log record: a decoded map, the link record of a
+       upatch and the link table of a keepalive. Must not exceed
        ``map_export.otlp_max_bytes``.
    * - ``map_export.otlp_max_bytes``
      - Largest OTLP request body.

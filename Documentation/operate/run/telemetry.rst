@@ -36,6 +36,9 @@ What a target sends
      - ``shirudo status --otel``
      - One log record, ``shirudo.keepalive``: the keepalive body and its
        TPM quote, when an OTLP endpoint is configured. Nothing otherwise.
+       After a keepalive that names a link table the collector did not
+       take yet, one more record, ``shirudo.upatch.attach.table``: that
+       table.
    * - ``shirudo-map-export.timer``
      - ``shirudo upatch map --all``
      - One record per pinned map to every destination the config names:
@@ -67,7 +70,17 @@ the tree the target follows and the upatches it has loaded
 (:doc:`/reference/cli/status`). Its one attribute, ``shirudo.quote``, is
 the TPM quote of the SHA-256 of the body by the attestation key of
 ``shirudo attest``. A target whose TPM does not answer sends no
-keepalive. Its severity follows the verdict:
+keepalive.
+
+The body names the device links of the loaded upatches by a hash and
+two counts. The links themselves, the link table, follow in a record of
+their own, ``shirudo.upatch.attach.table``, whose string body hashes to
+the ``attach_sha256`` of the keepalive. The target sends it when that
+hash changes, and once an hour for a collector that lost it, so keep
+the table under its hash and look it up for each keepalive
+(:ref:`keepalive-link-table-record`).
+
+The severity of the keepalive follows the verdict:
 
 .. list-table::
    :header-rows: 1
@@ -176,7 +189,9 @@ The config image accepts these keys:
        object. Requires ``map_export.otel_endpoint``. Default: empty.
    * - ``map_export.log_record_max_bytes``
      - Largest log record, 1 to 8388608 bytes, at most
-       ``map_export.otlp_max_bytes``. Default: 1048576.
+       ``map_export.otlp_max_bytes``. A link table larger than this is
+       not sent, and the keepalive service then fails after each
+       keepalive. Default: 1048576.
    * - ``map_export.otlp_max_bytes``
      - Largest request body before compression, 1 to 8388608 bytes.
        Default: 4194304.
@@ -319,12 +334,17 @@ Check the pipeline
    The command prints nothing. When no TPM answers or the quote fails,
    it prints ``status: quote the keepalive: <reason>; nothing is sent``
    and exits 1. When the send fails, it prints ``status: send the
-   keepalive: <reason>`` and exits 1. When no endpoint is configured, it
-   sends nothing and exits 0.
+   keepalive: <reason>`` and exits 1, or ``status: send the link
+   table: <reason>`` when the keepalive went out and the table after it
+   did not. A table larger than ``map_export.log_record_max_bytes`` is
+   not sent, and the command says ``status: the link table of <n> bytes
+   is not sent: map_export.log_record_max_bytes is <limit>`` and exits
+   1. When no endpoint is configured, it sends nothing and exits 0.
 
 #. Check that the collector printed a record with the event name
    ``shirudo.keepalive``, a ``stringValue`` body and the one attribute
-   ``shirudo.quote``.
+   ``shirudo.quote``. The first keepalive of a boot is followed by a
+   record with the event name ``shirudo.upatch.attach.table``.
 
 #. List the maps the loaded upatches pin:
 

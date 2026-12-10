@@ -1471,6 +1471,15 @@ int otel_send_log_string(const struct otel_opts *opts,
 			attr_value);
 }
 
+int upatch_link_table_otel_send(const char *table, size_t table_len,
+				const char *sha256,
+				const struct otel_opts *opts)
+{
+	return send_log(opts, "shirudo.upatch.attach",
+			"shirudo.upatch.attach.table", 9, "INFO", true, table,
+			table_len, "shirudo.attach.sha256", sha256);
+}
+
 int upatch_links_otel_send(const char *upatch, const char *body,
 			   size_t body_len, const struct otel_opts *opts)
 {

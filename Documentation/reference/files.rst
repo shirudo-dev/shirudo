@@ -246,6 +246,13 @@ carries ``/run`` from the initrd into the root file system.
      - The initrd's eventlog record. The next append on the root file
        system adopts it into ``/var/lib/shirudo/eventlog`` and removes
        it.
+   * - ``/run/shirudo/link-table.sent``
+     - ``status --otel``
+     - seal, ``0600``
+     - The hash of the link table a collector took last this boot, 64
+       hex digits. ``status --otel`` sends the table after a keepalive
+       when its hash is another, or when this file is an hour old
+       (:ref:`keepalive-link-table-record`).
    * - ``/run/shirudo/bpffs/``
      - ``init``
      - bpffs

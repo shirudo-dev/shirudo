@@ -21,6 +21,10 @@ one ``POST`` from a one-shot command:
    * - :doc:`Status keepalive <keepalive>`
      - ``shirudo status --otel``
      - One log record
+   * - :ref:`Link table <keepalive-link-table-record>`
+     - ``shirudo status --otel``, after a keepalive that names a link
+       table no collector took yet
+     - One log record
    * - :doc:`Map snapshot <map-export>`
      - ``shirudo upatch map --otel``, ``shirudo upatch map --all``
      - One log record or the decoder's metrics, per map
@@ -196,7 +200,7 @@ Every document has one resource and one scope.
    * - Scope ``name``
      - ``shirudo.keepalive`` for the keepalive,
        ``shirudo.upatch.maps`` for map documents,
-       ``shirudo.upatch.attach`` for link records.
+       ``shirudo.upatch.attach`` for link records and the link table.
    * - Scope ``version``
      - Same as ``service.version``.
 

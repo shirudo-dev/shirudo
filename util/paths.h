@@ -54,6 +54,8 @@
 #define LINK_PIN_PREFIX		"link_"
 /* The init record written from the initrd, until the root adopts it. */
 #define EVENTLOG_PENDING_PATH	RUN_DIR "/eventlog.pending"
+/* The hash of the link table a collector took last this boot. */
+#define LINK_TABLE_SENT_PATH	RUN_DIR "/link-table.sent"
 /* On a target with a config image these are the image's, opened from its root. */
 #define BPM_ETC_DIR		"/etc/shirudo/bpm"
 #define BPM_REGISTRIES_DIR	BPM_ETC_DIR "/registries.d"

@@ -522,6 +522,17 @@ static void body_gives_each_nullable_key_as_null(void)
 		      "\"attach_count\":0,");
 }
 
+static void a_link_table_goes_out_when_its_hash_is_new_or_an_hour_old(void)
+{
+	EXPECT_TRUE(keepalive_link_table_due(NO_LINKS, NULL, 0));
+	EXPECT_TRUE(keepalive_link_table_due(NO_LINKS, "", 0));
+	EXPECT_TRUE(keepalive_link_table_due(NO_LINKS, ONES, 0));
+	EXPECT_FALSE(keepalive_link_table_due(NO_LINKS, NO_LINKS, 0));
+	EXPECT_FALSE(keepalive_link_table_due(NO_LINKS, NO_LINKS, 3599));
+	EXPECT_TRUE(keepalive_link_table_due(NO_LINKS, NO_LINKS, 3600));
+	EXPECT_TRUE(keepalive_link_table_due(NO_LINKS, NO_LINKS, -1));
+}
+
 static void body_ends_with_the_link_table(void)
 {
 	struct keepalive_input in = node_a_at_1_0_0();
@@ -999,6 +1010,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(body_without_a_tree_ignores_the_tree_values),
 	UNIT_CASE(body_gives_each_nullable_key_as_null),
 	UNIT_CASE(body_ends_with_the_link_table),
+	UNIT_CASE(a_link_table_goes_out_when_its_hash_is_new_or_an_hour_old),
 	UNIT_CASE(body_tells_an_empty_mask_from_none),
 	UNIT_CASE(body_has_every_key_in_order),
 	UNIT_CASE(tamper_counters_keep_their_places),

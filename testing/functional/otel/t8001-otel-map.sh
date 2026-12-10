@@ -349,6 +349,30 @@ assert record["attributes"] == [{"key": "shirudo.upatch.name",
 '\''
 '
 
+test_expect_success 'the link table is one log record whose string body is the table' '
+	rm -f otel.port otel.body otel.meta;
+	printf "%s" "{\"schema\":\"shirudo.attach/1\",\"links\":[{\"upatch\":\"fw\",\"device\":\"br\\ufffd0\"}]}" >links.table &&
+	python3 "$M"/otel-mock.py success otel.port otel.body otel.meta &
+	server=$!;
+	i=0; while test ! -s otel.port && test $i -lt 50; do i=$((i+1)); sleep .02; done &&
+	port=$(cat otel.port) &&
+	"$H" send-link-table "http://127.0.0.1:$port" links.table &&
+	wait $server &&
+	python3 -c '\''
+import hashlib, json
+table = open("links.table", "rb").read()
+assert json.load(open("otel.meta"))["path"] == "/v1/logs"
+scope, = json.load(open("otel.body"))["resourceLogs"][0]["scopeLogs"]
+assert scope["scope"]["name"] == "shirudo.upatch.attach", scope
+record, = scope["logRecords"]
+assert record["eventName"] == "shirudo.upatch.attach.table", record
+assert record["severityNumber"] == 9 and record["severityText"] == "INFO", record
+assert record["body"] == {"stringValue": table.decode()}, record
+assert record["attributes"] == [{"key": "shirudo.attach.sha256",
+                                 "value": {"stringValue": hashlib.sha256(table).hexdigest()}}], record
+'\''
+'
+
 test_expect_success 'OTLP request and decoded-record limits reject only oversized payloads' '
 	bytes=$("$H" record-size) &&
 	for max in "$bytes" "$((bytes + 1))"

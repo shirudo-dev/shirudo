@@ -2148,7 +2148,12 @@ R21 upatches can be neutralized by changing their targets
    ``attach_missing``. They come from the same reads, and the quote
    covers them as it covers the rest of the body: it shows that the
    body is unchanged since the node's key signed it, not that the links
-   are what the body says (R17).
+   are what the body says (R17). The table that hash is of follows a
+   keepalive without a quote of its own; a collector accepts it by its
+   hash (``t8107``). Which hash a collector took last is kept in sealed
+   state under ``/run/shirudo``. Root, who cannot write there, can
+   still stop the service or drop the request, and the keepalive then
+   names a table the collector does not have.
 
    Reconcile adds no register event for the links it attaches and
    removes: TPM evidence covers the signed attach script and loaded

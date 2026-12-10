@@ -89,6 +89,17 @@ struct keepalive_input {
 	__u64		attach_missing;
 };
 
+/* A collector that lost a link table gets it again after this long. */
+#define KEEPALIVE_LINK_TABLE_RESEND_SECONDS	3600
+
+/*
+ * Whether the link table with the hash sha256 goes out after a keepalive
+ * that names it: sent is the hash a collector took last this boot, NULL
+ * for none, and age the seconds since, negative after the clock went
+ * back.
+ */
+bool keepalive_link_table_due(const char *sha256, const char *sent, __s64 age);
+
 /*
  * Writes the body as one compact JSON object with its terminator and no
  * newline, and its length without the terminator in *len: the bytes to
