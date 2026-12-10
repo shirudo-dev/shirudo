@@ -9,9 +9,9 @@
 # as descriptor 3. shirudo drops the reports before it runs its command,
 # an overflow of the socket included, waits until none arrived for 100 ms
 # and no longer than a second, and leaves a socket alone that systemd
-# passed to another process. The unit is in the group of device changes,
-# has no limit that churn could fail it at, and the target install and
-# packages carry it.
+# passed to another process. The unit is in the groups of device and
+# address changes, has no limit that churn could fail it at, and the
+# target install and packages carry it.
 # Needs root and dummy devices for the cases that run shirudo.
 
 cd "$(dirname "$0")/../.."
@@ -31,8 +31,9 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 work=$(mktemp -d)
 
-test_expect_success 'the socket unit hears device changes and starts the pass of its name' '
-	grep -q "^ListenNetlink=route 1$" "$U" &&
+test_expect_success 'the socket unit hears device and address changes and starts the pass of its name' '
+	grep -q "^ListenNetlink=route 273$" "$U" &&
+	[ "$((1 | 16 | 256))" = 273 ] &&
 	! grep -q "^Service=" "$U" &&
 	grep -q "^ExecStart=@bindir@/shirudo upatch reconcile$" \
 		../systemd/shirudo-xdp-reconcile.service.in &&

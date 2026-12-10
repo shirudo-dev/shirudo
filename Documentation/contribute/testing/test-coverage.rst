@@ -330,7 +330,7 @@ signed config image.
        and one without an attach manifest
    * - ``t3020-device-events``
      - ``shirudo-xdp-reconcile.socket`` is an rtnetlink socket in the
-       group of device changes, has no trigger limit and a polling
+       groups of device and address changes, has no trigger limit and a polling
        limit, waits for ``shirudo.service`` and asks for a pass when it
        starts; the target install stages it and the packages enable and
        disable it. Run with such a socket as descriptor 3, in a network
@@ -508,7 +508,8 @@ signed config image.
    * - ``t3123-device-events``
      - With ``shirudo-xdp-reconcile.socket`` started and the timer off,
        a veth end made after a load gets its links and one that goes
-       loses its pins without a pass run by hand, and a burst of 100
+       loses its pins without a pass run by hand, an address added to a
+       device starts a pass, and a burst of 100
        veth pairs made and removed leaves the socket unit listening, no
        unit failed and a device made after it linked
 

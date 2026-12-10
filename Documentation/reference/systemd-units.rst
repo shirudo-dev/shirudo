@@ -231,7 +231,8 @@ shirudo-xdp-reconcile.service
    * - ``LimitMEMLOCK``
      - ``infinity``
 
-The socket unit below starts it when a network device changes. The
+The socket unit below starts it when a network device or one of its
+addresses changes. The
 timer runs a pass 60 seconds after the previous one ends rather than
 more often because a device that keeps refusing costs a full retry on
 every pass. The unit is not in the initrd. See
@@ -247,9 +248,12 @@ shirudo-xdp-reconcile.socket
    * - Setting
      - Value
    * - ``ListenNetlink``
-     - ``route 1``: an rtnetlink socket in the group ``RTMGRP_LINK``,
-       to which the kernel reports each network device that appears,
-       changes, goes or leaves the network namespace
+     - ``route 273``: an rtnetlink socket in three groups. To
+       ``RTMGRP_LINK``, 1, the kernel reports each network device that
+       appears, changes, goes or leaves the network namespace, and to
+       ``RTMGRP_IPV4_IFADDR``, 16, and ``RTMGRP_IPV6_IFADDR``, 256, each
+       address a device gains or loses, and each one a lease or a router
+       advertisement renews
    * - ``After``
      - ``shirudo.service``
    * - ``ConditionPathExists``

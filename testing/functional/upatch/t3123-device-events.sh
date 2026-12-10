@@ -3,10 +3,11 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t3123 -- shirudo-xdp-reconcile.socket starts a pass of `upatch
-# reconcile` when a device changes. With the timer off and no pass run by
-# hand, a veth end made after a load gets its links and one that goes
-# loses its pins, and a burst of devices made and removed leaves the
-# socket unit listening, no unit failed and the last device linked. The
+# reconcile` when a device or an address changes. With the timer off and
+# no pass run by hand, a veth end made after a load gets its links and one
+# that goes loses its pins, an address added to a device starts a pass,
+# and a burst of devices made and removed leaves the socket unit
+# listening, no unit failed and the last device linked. The
 # upatch is the first of t3121, whose script names the veth ends called
 # tcxt and a digit and plans two links for each.
 
@@ -41,6 +42,21 @@ links() {
 wait_pass() {
 	tries=0
 	while [ "$(state "$SERVICE")" = activating ]; do
+		tries=$((tries + 1))
+		[ "$tries" -le 300 ] || return 1
+		sleep 0.1
+	done
+}
+
+# When the last pass ended, which no two passes share.
+last_pass() {
+	systemctl show -p ExecMainExitTimestampMonotonic --value "$SERVICE"
+}
+
+# Up to 30 seconds for a pass that ended after the one of $1.
+wait_pass_after() {
+	tries=0
+	while [ "$(state "$SERVICE")" = activating ] || [ "$(last_pass)" = "$1" ]; do
 		tries=$((tries + 1))
 		[ "$tries" -le 300 ] || return 1
 		sleep 0.1
@@ -95,9 +111,9 @@ test_events_success() {
 	cleanup
 }
 
-test_events_success 'the socket unit listens in the group of device changes, without the timer' '
+test_events_success 'the socket unit listens in the groups of device and address changes, without the timer' '
 	[ "$(state "$SOCKET")" = active ] &&
-	systemctl show -p Listen "$SOCKET" | grep -q "^Listen=route 1 (Netlink)$" &&
+	systemctl show -p Listen "$SOCKET" | grep -q "^Listen=route 273 (Netlink)$" &&
 	[ "$(state "$TIMER")" != active ]
 '
 
@@ -107,6 +123,15 @@ test_events_success 'a device made after a load gets its links, and one that goe
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *OK" &&
 	ip link del tcxt0 &&
 	wait_links 0 && wait_pass &&
+	[ "$(result "$SERVICE")" = success ]
+'
+
+test_events_success 'an address added to a device starts a pass' '
+	veth tcxt0 tcxp0 &&
+	wait_links 2 && wait_pass &&
+	before=$(last_pass) &&
+	ip addr add 192.0.2.1/32 dev tcxt0 &&
+	wait_pass_after "$before" &&
 	[ "$(result "$SERVICE")" = success ]
 '
 

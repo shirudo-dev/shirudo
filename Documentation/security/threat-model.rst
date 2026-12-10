@@ -2032,7 +2032,9 @@ R21 upatches can be neutralized by changing their targets
    unread, and only the kernel and a task with ``CAP_NET_ADMIN`` can
    send one. A device that goes on changing from outside, such as one
    whose carrier flaps, starts passes for as long as it does, 15 in
-   2 seconds at most. A device stays uncovered while its XDP slot is
+   2 seconds at most, and so does an address that is renewed, as an
+   attach script can read addresses. A device stays uncovered while its
+   XDP slot is
    occupied, it has no native XDP, its driver refuses the program, its
    tcx chain is full, or root stops the socket unit and the timer.
    ``status`` lists every such

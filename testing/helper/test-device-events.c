@@ -63,12 +63,12 @@ static __s64 now_ms(void)
 	return (__s64)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-/* A socket as ListenNetlink=route 1 makes it, with room for one report when small. */
+/* A socket as ListenNetlink=route 273 makes it, with room for one report when small. */
 static int reports_open(bool small)
 {
 	struct sockaddr_nl group = {
 		.nl_family = AF_NETLINK,
-		.nl_groups = RTMGRP_LINK,
+		.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR,
 	};
 	int fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE), room = 1;
 
