@@ -104,6 +104,7 @@ given twice.
    * - ``limits.command_timeout_s``
      - How long one run of a job may take, 1 to 900 seconds. Default
        120. A put reads the SBOM and writes it to the store within it.
+       A run that takes longer is killed with every process it started.
    * - ``limits.jobs``
      - How many jobs run at once, 1 to 32. Default 4. A put or a delete
        beyond them gets status 429.

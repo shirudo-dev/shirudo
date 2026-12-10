@@ -196,7 +196,11 @@ impl Shirudo {
             } else {
                 Stdio::piped()
             })
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // A group of its own, so that what the command starts can
+            // be killed with it: shirudo-build runs clang and scripts,
+            // and a job runs what it needs.
+            .process_group(0);
         if let Some(path) = std::env::var_os("PATH") {
             command.env("PATH", path);
         }
@@ -216,8 +220,7 @@ impl Shirudo {
             // other is being read would never end.
             let (stdout, stderr) = tokio::try_join!(read_out, drained(err, stderr_max))?;
             if stdout.len() as u64 > stdout_max {
-                // The command may be writing still. Dropping the child
-                // kills it.
+                // The command may be writing still.
                 return Err(std::io::Error::other(
                     "the command printed more than it may",
                 ));
@@ -225,8 +228,13 @@ impl Shirudo {
             let status = child.wait().await?;
             Ok((status, stdout, stderr))
         };
-        match tokio::time::timeout(self.setup.timeout, finish).await {
-            // Dropping the child kills it.
+        let finished = tokio::time::timeout(self.setup.timeout, finish).await;
+        if !matches!(finished, Ok(Ok(_))) {
+            kill_group(&child);
+        }
+        // Dropping the child kills it, if it still runs.
+        drop(child);
+        match finished {
             Err(_) => Err(RunError::Timeout),
             Ok(Err(e)) => Err(RunError::Io(e)),
             Ok(Ok((status, stdout, stderr))) => Ok(Output {
@@ -235,6 +243,20 @@ impl Shirudo {
                 stderr: said(&stderr),
             }),
         }
+    }
+}
+
+/// Kills the process group of a command that has not been waited for.
+/// Until it is, its ID cannot name another process, nor its group
+/// another group. A command that ends by itself leaves what it started
+/// running.
+fn kill_group(child: &tokio::process::Child) {
+    let Some(pid) = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()) else {
+        return;
+    };
+    // SAFETY: kill takes no pointer.
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
     }
 }
 
@@ -378,6 +400,29 @@ mod tests {
         assert_eq!(other.status, Some(5));
         assert_eq!(other.stdout.as_slice(), b"/opt/shirudo-build\n");
         assert_eq!(missing.runs(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_timeout_kills_what_the_command_started() {
+        let shirudo = sh(1, Duration::from_millis(500));
+        let mut slot = shirudo.try_slot().unwrap();
+        let dir = shirudo.scratch().await.unwrap();
+        // The background sleep holds neither pipe, so only the kill of the
+        // group ends it.
+        let script = "sleep 30 </dev/null >/dev/null 2>&1 & echo $! >started; sleep 30";
+        let slow = slot.run(dir.path(), &["-c", script], 1024).await;
+        assert!(matches!(slow, Err(RunError::Timeout)));
+        let pid = std::fs::read_to_string(dir.path().join("started")).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        // Killed, then reaped by whoever it was handed to.
+        for _ in 0..200 {
+            match std::fs::read_to_string(&stat) {
+                Err(_) => return,
+                Ok(text) if text.rsplit(") ").next().unwrap().starts_with('Z') => return,
+                Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+        panic!("process {} still runs", pid.trim());
     }
 
     #[tokio::test]

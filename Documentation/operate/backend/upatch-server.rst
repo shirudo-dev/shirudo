@@ -220,7 +220,8 @@ given twice.
    * - ``limits.command_timeout_s``
      - How long one run of ``shirudo`` may take, 1 to 900 seconds.
        Default 120. An append fetches a package and pushes a
-       publication within it.
+       publication within it. A run that takes longer is killed with
+       every process it started.
    * - ``limits.list_upatches``, ``limits.list_publications``
      - How many upatches, 1 to 64, and how many publications, 1 to 256,
        one answer to a list holds. Default 64 and 256. A caller reads a
