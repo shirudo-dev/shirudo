@@ -33,7 +33,7 @@ impl<V: Clone> Cache<V> {
 
     /// The entry, unless it has outlived the lifetime.
     pub fn get(&self, key: &str, now: Instant) -> Option<V> {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self.entries.lock().unwrap();
         let (value, stored) = entries.get(key)?;
         self.fresh(*stored, now).then(|| value.clone())
     }
@@ -41,12 +41,12 @@ impl<V: Clone> Cache<V> {
     /// The entry whatever its age. For a record, which says what was
     /// decided, where a stale answer is still the answer that was given.
     pub fn peek(&self, key: &str) -> Option<V> {
-        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = self.entries.lock().unwrap();
         entries.get(key).map(|(value, _)| value.clone())
     }
 
     pub fn insert(&self, key: &str, value: V, now: Instant) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = self.entries.lock().unwrap();
         if entries.len() >= self.cap && !entries.contains_key(key) {
             entries.retain(|_, (_, stored)| self.fresh(*stored, now));
             // Still full of live entries: start over. Every entry can
@@ -60,15 +60,12 @@ impl<V: Clone> Cache<V> {
 
     /// Forgets every entry.
     pub fn clear(&self) {
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.entries.lock().unwrap().clear();
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.entries.lock().unwrap().len()
     }
 
     #[cfg(test)]

@@ -381,18 +381,12 @@ impl KeyRing {
     }
 
     fn keys(&self) -> Arc<Keys> {
-        match self.0.keys.read() {
-            Ok(keys) => keys.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+        self.0.keys.read().unwrap().clone()
     }
 
     pub fn replace(&self, keys: Keys) {
         let keys = Arc::new(keys);
-        match self.0.keys.write() {
-            Ok(mut held) => *held = keys,
-            Err(poisoned) => *poisoned.into_inner() = keys,
-        }
+        *self.0.keys.write().unwrap() = keys;
     }
 
     /// Returns once a token has named a key the ring lacks.

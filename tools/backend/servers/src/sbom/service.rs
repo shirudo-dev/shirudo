@@ -107,7 +107,7 @@ struct Changing<'a> {
 
 impl Drop for Changing<'_> {
     fn drop(&mut self) {
-        let mut images = self.images.lock().unwrap_or_else(|e| e.into_inner());
+        let mut images = self.images.lock().unwrap();
         images.remove(&self.image);
     }
 }
@@ -207,7 +207,7 @@ impl Service {
     /// Marks a tenant's image as being changed, unless it is.
     fn change(&self, tenant: &str, key: &Key) -> Option<Changing<'_>> {
         let image = format!("{tenant}/{}", key.place());
-        let mut images = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut images = self.changing.lock().unwrap();
         // A Changing is made only for the call that marked the image:
         // one that is dropped unmarks it.
         if !images.insert(image.clone()) {

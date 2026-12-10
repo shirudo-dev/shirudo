@@ -161,13 +161,13 @@ impl Service {
     }
 
     fn changes(&self) -> u64 {
-        *self.changes.lock().unwrap_or_else(|e| e.into_inner())
+        *self.changes.lock().unwrap()
     }
 
     /// Forgets every answer. One call may have changed the tree of any
     /// number of nodes.
     fn changed(&self) {
-        let mut changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changes = self.changes.lock().unwrap();
         *changes += 1;
         self.answers.clear();
     }
@@ -195,7 +195,7 @@ impl Service {
             Ok(tree) => {
                 // Under the lock a change takes to forget the answers,
                 // so that one looked up before it is not kept after.
-                let changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+                let changes = self.changes.lock().unwrap();
                 if *changes == before {
                     self.answers.insert(&key, tree.clone(), now);
                 }

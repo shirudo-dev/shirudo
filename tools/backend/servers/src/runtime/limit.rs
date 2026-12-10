@@ -75,7 +75,7 @@ impl RateLimiter {
     /// none left.
     pub fn allow(&self, ip: IpAddr, now: Instant) -> bool {
         let ip = source_of(ip);
-        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buckets = self.buckets.lock().unwrap();
         if !buckets.contains_key(&ip) && buckets.len() >= self.cap {
             // A full bucket says nothing a new one would not.
             buckets.retain(|_, bucket| self.level(bucket, now) < self.burst);
