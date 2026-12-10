@@ -1992,7 +1992,10 @@ R21 upatches can be neutralized by changing their targets
    ``uprobe``, ``uretprobe``, ``uprobe.multi`` or ``uretprobe.multi``
    target names with a new inode. The next boot restore probes the
    file the path names then, and fails ``init`` when it has another
-   build ID. Disabling kprobes through debugfs is
+   build ID. Until then neither ``status`` nor the evidence shows it:
+   the register records the load, not the file its probes are in, and
+   ``attest verify`` gives the verdict it gave before.
+   Disabling kprobes through debugfs is
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
    and debugfs cases are readings of the kernel source and are not
    tested; ``t5108`` replaces a probed binary.
@@ -2101,7 +2104,9 @@ R23 Policy labels follow the inode
    enforcement upatch decides what an execution without policy bits
    may do, lets a bit restrict rather than exempt, and the operator
    reloads after a change to a labeled path. Detection: none on the
-   target.
+   target, and none in its evidence: the register records the load,
+   not the inodes that carry its labels, and ``attest verify`` gives
+   the same verdict with and without them.
 
 R24 A Java agent reaches only the JVMs its options reach
    The options that name the agents are
