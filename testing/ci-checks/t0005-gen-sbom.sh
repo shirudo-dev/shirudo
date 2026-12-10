@@ -28,7 +28,7 @@ echo zlib >"$W/sys/libz.a"
 for archive in libc.a libm.a libgcc.a libgcc_eh.a rcrt1.o; do
 	printf '%s\n' "$archive" >"$W/sys/$archive"
 done
-pc "$W/openssl/lib" openssl 3.5.9
+pc "$W/openssl/lib" openssl 3.5.10
 echo ssl >"$W/openssl/lib/libssl.a"
 echo crypto >"$W/openssl/lib/libcrypto.a"
 pc "$W/curl/lib" libcurl 8.18.0
@@ -96,7 +96,7 @@ test_expect_success 'a target package lists its static closure and libbpf' '
 	run sh "$S" "$W/out/$T" &&
 	doc $T "[.packages[].name] | sort == [\"adler2\", \"bitflags\", \"cfg-if\", \"curl\", \"foreign-types\", \"foreign-types-shared\", \"libbpf\", \"libc\", \"libc6-dev\", \"libelf-dev\", \"libgcc-14-dev\", \"miniz_oxide\", \"openssl\", \"openssl\", \"openssl-sys\", \"shirudo-target\", \"tpm2-tss\", \"tss-esapi-sys\", \"zlib1g-dev\"]" &&
 	doc $T ".packages[] | select(.name == \"foreign-types\") | .licenseDeclared == \"MIT OR Apache-2.0\"" &&
-	doc $T ".packages[] | select(.SPDXID == \"SPDXRef-Package-openssl\") | .versionInfo == \"3.5.9\"" &&
+	doc $T ".packages[] | select(.SPDXID == \"SPDXRef-Package-openssl\") | .versionInfo == \"3.5.10\"" &&
 	doc $T ".packages[] | select(.SPDXID == \"SPDXRef-Package-crate-openssl\") | .externalRefs[0].referenceLocator | startswith(\"pkg:cargo/openssl@\")" &&
 	doc $T ".packages[] | select(.name == \"tpm2-tss\") | .versionInfo == \"4.1.3\"" &&
 	doc $T "[.relationships[] | select(.relationshipType == \"CONTAINS\")] | length == 18"
