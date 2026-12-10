@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <shirudo/misc.h>
 #include <shirudo/upatch.h>
 
 #include "tcx.h"
@@ -168,6 +169,150 @@ static void attach_errors_alias_neither_an_errno_nor_an_xdp_error(void)
 	EXPECT_STREQ(tcx_attach_strerror(-ENODEV), strerror(ENODEV));
 }
 
+/* The upatch and program of each node in the order they run, as "a0 b1". */
+static const char *run_order(const struct tcx_node *nodes, __u32 nr,
+			     const struct tcx_rule *rules, __u32 nr_rules)
+{
+	static char text[64];
+	__u32 order[8], i;
+	size_t len = 0;
+	int ret;
+
+	if (nr > ARRAY_SIZE(order) || nr * 3 > sizeof(text))
+		return "too many nodes";
+	ret = tcx_order(nodes, nr, rules, nr_rules, order);
+	if (ret)
+		return ret == -ELOOP ? "no order" : "failed";
+	for (i = 0; i < nr; i++) {
+		const struct tcx_node *node = &nodes[order[i]];
+
+		if (order[i] >= nr || node->program > 9 || node->upatch[1])
+			return "not a node";
+		text[len++] = node->upatch[0];
+		text[len++] = (char)('0' + node->program);
+		text[len++] = i + 1 < nr ? ' ' : '\0';
+	}
+	if (!nr)
+		text[0] = '\0';
+	return text;
+}
+
+static void nodes_without_a_rule_run_by_name_then_program(void)
+{
+	const struct tcx_node nodes[] = {
+		{ "b", 1 }, { "a", 7 }, { "b", 0 }, { "a", 2 },
+	};
+
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), NULL, 0),
+		     "a2 a7 b0 b1");
+	EXPECT_STREQ(run_order(nodes, 0, NULL, 0), "");
+}
+
+static void a_rule_is_of_one_program_about_every_program_of_a_upatch(void)
+{
+	const struct tcx_node nodes[] = {
+		{ "a", 0 }, { "a", 1 }, { "z", 0 }, { "z", 1 },
+	};
+	const struct tcx_rule before[] = { { { "z", 1 }, true, "a" } };
+	const struct tcx_rule after[] = { { { "a", 0 }, false, "z" } };
+
+	/* z0 is free and sorts before z1, which a0 and a1 wait for. */
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), before, ARRAY_SIZE(before)),
+		     "z0 z1 a0 a1");
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), after, ARRAY_SIZE(after)),
+		     "a1 z0 z1 a0");
+}
+
+static void two_programs_of_a_upatch_can_run_around_another(void)
+{
+	const struct tcx_node nodes[] = { { "a", 0 }, { "b", 0 }, { "b", 1 } };
+	const struct tcx_rule rules[] = {
+		{ { "b", 0 }, true, "a" },
+		{ { "b", 1 }, false, "a" },
+	};
+
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), rules, ARRAY_SIZE(rules)),
+		     "b0 a0 b1");
+}
+
+static void the_free_node_that_sorts_first_runs_next(void)
+{
+	const struct tcx_node nodes[] = { { "a", 0 }, { "b", 0 }, { "c", 0 } };
+	const struct tcx_rule rules[] = { { { "c", 0 }, true, "a" } };
+
+	/* a waits for c, so b runs first: a and b swap when c joins them. */
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), rules, ARRAY_SIZE(rules)),
+		     "b0 c0 a0");
+	EXPECT_STREQ(run_order(nodes, 2, rules, ARRAY_SIZE(rules)), "a0 b0");
+}
+
+static void two_rules_about_one_pair_count_once(void)
+{
+	const struct tcx_node nodes[] = { { "a", 0 }, { "b", 0 } };
+	const struct tcx_rule rules[] = {
+		{ { "b", 0 }, true, "a" },
+		{ { "a", 0 }, false, "b" },
+		{ { "b", 0 }, true, "a" },
+	};
+
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), rules, ARRAY_SIZE(rules)),
+		     "b0 a0");
+}
+
+static void a_rule_without_its_program_or_its_upatch_says_nothing(void)
+{
+	const struct tcx_node nodes[] = { { "a", 0 }, { "b", 0 } };
+	const struct tcx_rule rules[] = {
+		{ { "b", 3 }, true, "a" },
+		{ { "a", 0 }, false, "c" },
+		{ { "c", 0 }, true, "a" },
+	};
+
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), rules, ARRAY_SIZE(rules)),
+		     "a0 b0");
+}
+
+static void rules_that_no_order_keeps_are_told(void)
+{
+	const struct tcx_node nodes[] = {
+		{ "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 },
+	};
+	const struct tcx_rule two[] = {
+		{ { "a", 0 }, true, "b" },
+		{ { "b", 0 }, true, "a" },
+	};
+	const struct tcx_rule three[] = {
+		{ { "a", 0 }, true, "b" },
+		{ { "b", 0 }, true, "c" },
+		{ { "a", 0 }, false, "c" },
+	};
+
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), two, ARRAY_SIZE(two)),
+		     "no order");
+	EXPECT_STREQ(run_order(nodes, ARRAY_SIZE(nodes), three, ARRAY_SIZE(three)),
+		     "no order");
+	/* Without c, the three rules bind a and b alone. */
+	EXPECT_STREQ(run_order(nodes, 2, three, ARRAY_SIZE(three)), "a0 b0");
+}
+
+static void the_rules_of_each_direction_are_judged_apart(void)
+{
+	struct tcx_members members = {};
+
+	EXPECT_EQ(tcx_members_order(&members), 0);
+	ASSERT_EQ(tcx_members_add_program(&members, "a", 0, BPF_TCX_INGRESS), 0);
+	ASSERT_EQ(tcx_members_add_program(&members, "b", 0, BPF_TCX_EGRESS), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "a", 0, true, "b"), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "b", 0, true, "a"), 0);
+	EXPECT_EQ(tcx_members_order(&members), 0);
+
+	ASSERT_EQ(tcx_members_add_program(&members, "b", 1, BPF_TCX_INGRESS), 0);
+	EXPECT_EQ(tcx_members_order(&members), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "b", 1, true, "a"), 0);
+	EXPECT_EQ(tcx_members_order(&members), -ELOOP);
+	tcx_members_free(&members);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_kind_names_its_direction),
 	UNIT_CASE(a_link_goes_before_the_first_that_sorts_after_it),
@@ -180,6 +325,14 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_without_a_device_is_gone),
 	UNIT_CASE(only_a_full_chain_is_a_refusal),
 	UNIT_CASE(attach_errors_alias_neither_an_errno_nor_an_xdp_error),
+	UNIT_CASE(nodes_without_a_rule_run_by_name_then_program),
+	UNIT_CASE(a_rule_is_of_one_program_about_every_program_of_a_upatch),
+	UNIT_CASE(two_programs_of_a_upatch_can_run_around_another),
+	UNIT_CASE(the_free_node_that_sorts_first_runs_next),
+	UNIT_CASE(two_rules_about_one_pair_count_once),
+	UNIT_CASE(a_rule_without_its_program_or_its_upatch_says_nothing),
+	UNIT_CASE(rules_that_no_order_keeps_are_told),
+	UNIT_CASE(the_rules_of_each_direction_are_judged_apart),
 	{}
 };
 

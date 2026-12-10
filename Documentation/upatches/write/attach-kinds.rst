@@ -804,6 +804,17 @@ Only a task with runtime authority creates a link on a target, so the
 entries of a chain are the links of loaded upatches. shirudo passes over
 an entry that is none of them and leaves it where it is.
 
+A tcx program can also sign that it runs before the tcx programs of
+other upatches, or after them, as the order entries of
+:doc:`/reference/formats/upatch-format` record and ``upatch info``
+prints. ``upatch load`` holds those of a upatch against those of every
+loaded upatch, direction by direction, and refuses the upatch with the
+failure category ``tcx_order_cycle`` when they form a cycle, where a
+program would have to run before one that runs before it. It does so
+whatever devices the plans name, since a later plan can put any two
+programs of a direction into one chain. An order that names a upatch
+which is not loaded refuses nothing.
+
 A full chain
 ~~~~~~~~~~~~
 

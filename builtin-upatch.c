@@ -1908,11 +1908,14 @@ static int link_refusals_add(struct link_refusals *refused,
 	return 0;
 }
 
+struct tcx_links;
+
 /* What a load attaches its device programs by. */
 struct device_plan {
 	const struct attach_plan	*plan;		/* NULL without one */
 	const struct attach_program	*programs;	/* of the script */
 	struct link_refusals		*refused;	/* NULL at boot restore */
+	struct tcx_links		*tcx;
 };
 
 /*
@@ -1960,28 +1963,35 @@ static int xdp_attach_one(int prog_fd, const struct prog_spec *spec,
 	return ret;
 }
 
-/* The tcx links of every loaded upatch, read when the first one is made. */
+/*
+ * The tcx links, programs and orders of every loaded upatch, read when
+ * the first of them is needed.
+ */
 struct tcx_links {
 	struct tcx_members	members;
 	bool			read;
+	int			err;
 };
 
+/* A failed read is not tried again: every later link gets its error. */
 static int tcx_links_read(struct tcx_links *links)
 {
-	int ret;
+	char stale[UPATCH_NAME_MAX + 1];
 
 	if (links->read)
-		return 0;
-	ret = upatch_tcx_members(&links->members);
-	if (!ret)
-		links->read = true;
-	return ret;
+		return links->err;
+	links->read = true;
+	links->err = upatch_tcx_members(&links->members, stale);
+	if (links->err == -ESTALE)
+		pr_err("tcx: the archive of %s is not what was loaded (tampered)",
+		       stale);
+	return links->err;
 }
 
 static void tcx_links_free(struct tcx_links *links)
 {
 	tcx_members_free(&links->members);
-	links->read = false;
+	*links = (struct tcx_links){};
 }
 
 /* A link to make: a program of a upatch on a device. */
@@ -2133,7 +2143,6 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	bool made_dir = false, made_serializers = false;
 	__u32 i, attach_count = 0, attach_seen = 0;
 	char pin[PATH_MAX + 32];
-	struct tcx_links tcx = {};
 	__u32 pinned_links = 0;
 	bool has_device = false;
 	bool *made = NULL;
@@ -2228,7 +2237,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 		if (kind_is_device(spec->kind)) {
 			struct device_attach a = {
 				.upatch = name, .program = i, .spec = spec,
-				.prog_fd = inner_fd, .tcx = &tcx,
+				.prog_fd = inner_fd, .tcx = by->tcx,
 			};
 
 			ret = pin_device_prog(inner_fd, name, spec->kind, i);
@@ -2346,7 +2355,6 @@ out:
 		if (made_dir)
 			rmdir(dir);
 	}
-	tcx_links_free(&tcx);
 	xfree(made, nr_progs * sizeof(*made));
 	return ret;
 }
@@ -2682,6 +2690,7 @@ struct signed_load {
 	struct attach_upatch_script script;	/* without sources when u has none */
 	struct attach_plan	plan;
 	bool			planned;
+	struct tcx_links	tcx;
 	struct link_refusals	*refused;	/* NULL for boot restore */
 	char			*vlog;		/* shared PROG_LOAD / TEST_RUN log_buf */
 	int			map_fd;
@@ -3149,16 +3158,69 @@ static int upatch_attach_plan(struct signed_load *sl)
 	return 1;
 }
 
+static bool has_tcx_program(const struct prog_spec *specs, __u32 nr_progs)
+{
+	__u32 i;
+
+	for (i = 0; i < nr_progs; i++) {
+		if (kind_is_tcx(specs[i].kind))
+			return true;
+	}
+	return false;
+}
+
+static int tcx_orders_failed(const struct signed_load *sl, int err)
+{
+	if (err == -ELOOP) {
+		pr_err("upatch load: the tcx orders of %s and of the loaded upatches form a cycle, so no chain can keep them all",
+		       sl->upatch_name);
+		rep_fail(sl->rep, "attach_plan", "tcx_order_cycle", ELOOP,
+			 "the signed tcx orders form a cycle");
+	} else if (err == -ESTALE) {
+		rep_fail(sl->rep, "attach_plan", "tampered", 0,
+			 "archive of a loaded upatch differs from its payload");
+	} else {
+		pr_err("upatch load: cannot read the tcx orders of the loaded upatches: %s",
+		       strerror(-err));
+		rep_fail(sl->rep, "attach_plan", "unknown", err,
+			 "cannot read the tcx orders of the loaded upatches");
+	}
+	return 1;
+}
+
+/*
+ * The orders count once the kernel has verified the signature over
+ * them, like the script. They are held against those of every loaded
+ * upatch, on a device or not: a plan can put any two tcx programs of a
+ * direction into one chain.
+ */
+static int upatch_tcx_orders_check(struct signed_load *sl)
+{
+	int ret;
+
+	if (sl->verify_only ||
+	    !has_tcx_program(sl->prog_specs, sl->u->hdr.nr_progs))
+		return 0;
+	ret = tcx_links_read(&sl->tcx);
+	if (!ret)
+		ret = upatch_tcx_orders(&sl->tcx.members, sl->upatch_name,
+					sl->u, sl->prog_specs);
+	if (!ret)
+		ret = tcx_members_order(&sl->tcx.members);
+	return ret ? tcx_orders_failed(sl, ret) : 0;
+}
+
 /*
  * Without a pinned link a program detaches when this one-shot CLI
  * exits.
  */
-static int upatch_attach(const struct signed_load *sl)
+static int upatch_attach(struct signed_load *sl)
 {
 	struct device_plan by = {
 		.plan		= sl->planned ? &sl->plan : NULL,
 		.programs	= sl->script.script.programs,
 		.refused	= sl->refused,
+		.tcx		= &sl->tcx,
 	};
 	int ret;
 
@@ -3181,7 +3243,8 @@ static int signed_load_run(struct signed_load *sl)
 	    trust_anchor_keyring(&sl->keyring, &sl->serial, sl->rep) ||
 	    upatch_signed_name_check(sl) || upatch_payload_check(sl) ||
 	    upatch_attach_prepare(sl) || loader_map_prepare(sl) ||
-	    loader_prog_load(sl) || upatch_attach_plan(sl))
+	    loader_prog_load(sl) || upatch_attach_plan(sl) ||
+	    upatch_tcx_orders_check(sl))
 		return 1;
 	if (sl->verify_only)
 		return 0;
@@ -3212,6 +3275,7 @@ static void signed_load_release(struct signed_load *sl)
 {
 	const struct upatch *u = sl->u;
 
+	tcx_links_free(&sl->tcx);
 	attach_plan_free(&sl->plan);
 	attach_script_close(&sl->script);
 	prog_specs_free(sl->prog_specs, u->hdr.nr_progs);

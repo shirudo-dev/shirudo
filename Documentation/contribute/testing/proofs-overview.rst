@@ -250,7 +250,8 @@ fields are accepted and what the writers and readers must agree on. The
 `BPF instruction set <https://www.rfc-editor.org/rfc/rfc9669.html>`__
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads
-and results, including serializer chunks. shirudo's lifecycle
+and results, including serializer chunks, and say in which order the
+tcx programs of a chain run under the orders upatches sign. shirudo's lifecycle
 requirements relate pinned
 links, archived payloads, boot restore, and recorded measurements.
 ``undo_pass_needs_lock`` in

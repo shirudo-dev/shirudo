@@ -1387,6 +1387,17 @@ Upatch format, metadata, and writers
        place and one name at least, and then has one entry for each
        name, of that program and the way of its list, none the name
        of the upatch being built, ascending by name, so each once
+   * - ``tcx-order``
+     - ``tcx_order()`` of :src:`util/tcx.c` with ``rule_pairs()``,
+       ``order_nodes()`` and ``next_node()``
+     - 1 to 4 tcx programs of the upatches ``a``, ``b`` and ``c``, each
+       the first or the second program of its upatch and none twice,
+       under 3 rules of any program, way and upatch, and 4 programs
+       under 2
+     - An order or none; in an order every program once, each rule
+       kept, and at each place the first by upatch name and index of
+       the programs that wait for none still to run; no order only
+       where no order of the programs keeps every rule
    * - ``upatch-writer-prog-specs``
      - ``build_prog_metadata()`` and the section parsers it calls, read
        back by ``prog_specs_parse()``; libbpf's object and the ELF
@@ -2104,7 +2115,7 @@ a proof covers.
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
-       :src:`util/tamper.c`, :src:`util/tcx.c`,
+       :src:`util/tamper.c`,
        :src:`util/upatch_maps.c`,
        :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
        :src:`util/upatch_verify.c`,
@@ -2193,6 +2204,11 @@ Of :src:`util/io.c` the proofs cover ``lines_len()``,
 in them, so the retry of ``last_line_end()`` after ``EINTR`` and its
 refusal of a short read have no proof, nor have the readers of whole
 files, which go to the kernel.
+
+Of :src:`util/tcx.c` the proof covers ``tcx_order()``. The place
+``tcx_chain_anchor()`` gives a link among the links of a chain has the
+``tcx`` unit cases and no proof, and the readers of a chain and
+``tcx_link_attach()`` go to the kernel.
 
 Of :src:`util/paths.c` and :src:`util/serializer.c` the proofs cover the
 functions the table names. ``key_paths()``, which calls

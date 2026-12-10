@@ -476,6 +476,12 @@ signed config image.
        ``status`` lists as kept; a task without runtime authority gets
        no descriptor of the program or the link and cannot create a
        link, attach or detach on the chain, which moves ``ObjGet``
+   * - ``t3122-tcx-order``
+     - Of two upatches whose tcx programs each sign that they run
+       before those of the other, either loads alone and the second is
+       refused as ``tcx_order_cycle`` in the ``attach_plan`` phase,
+       whichever it is and with no device in a plan, before anything is
+       pinned or recorded; it loads once the first is unloaded
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1481,7 +1487,8 @@ Coverage by area
      - ``t3015``, ``t3016``. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``netlink``, ``upatch``
    * - tcx chains
-     - ``t3017`` to ``t3019``, ``t3121``. Unit: ``tcx``
+     - ``t3017`` to ``t3019``, ``t3121``, ``t3122``. Unit: ``tcx``,
+       ``upatch_verify``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,

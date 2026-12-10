@@ -116,6 +116,50 @@ int tcx_members_add(struct tcx_members *members, const char *upatch,
 	return 0;
 }
 
+int tcx_members_add_program(struct tcx_members *members, const char *upatch,
+			    __u32 program, enum bpf_attach_type type)
+{
+	const char *name = members_name(members, upatch);
+	struct tcx_program *grown;
+
+	if (!name)
+		return -ENOMEM;
+	if (members->nr_programs == UINT32_MAX)
+		return -EOVERFLOW;
+	grown = xreallocarray(members->programs, members->nr_programs,
+			      members->nr_programs + 1, sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	members->programs = grown;
+	grown[members->nr_programs++] = (struct tcx_program){
+		.node = { .upatch = name, .program = program }, .type = type,
+	};
+	return 0;
+}
+
+int tcx_members_add_rule(struct tcx_members *members, const char *upatch,
+			 __u32 program, bool before, const char *other)
+{
+	const char *name = members_name(members, upatch);
+	const char *other_name = members_name(members, other);
+	struct tcx_rule *grown;
+
+	if (!name || !other_name)
+		return -ENOMEM;
+	if (members->nr_rules == UINT32_MAX)
+		return -EOVERFLOW;
+	grown = xreallocarray(members->rules, members->nr_rules,
+			      members->nr_rules + 1, sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	members->rules = grown;
+	grown[members->nr_rules++] = (struct tcx_rule){
+		.of = { .upatch = name, .program = program },
+		.before = before, .other = other_name,
+	};
+	return 0;
+}
+
 void tcx_members_free(struct tcx_members *members)
 {
 	__u32 i;
@@ -125,7 +169,138 @@ void tcx_members_free(struct tcx_members *members)
 	xfree(members->upatches,
 	      size_mul(members->nr_upatches, sizeof(*members->upatches)));
 	xfree(members->list, size_mul(members->room, sizeof(*members->list)));
+	xfree(members->programs,
+	      size_mul(members->nr_programs, sizeof(*members->programs)));
+	xfree(members->rules,
+	      size_mul(members->nr_rules, sizeof(*members->rules)));
 	*members = (struct tcx_members){};
+}
+
+static int node_compare(const struct tcx_node *a, const struct tcx_node *b)
+{
+	int order = strcmp(a->upatch, b->upatch);
+
+	if (order)
+		return order;
+	if (a->program != b->program)
+		return a->program < b->program ? -1 : 1;
+	return 0;
+}
+
+/* The pairs a rule puts in order: first[a * nr + b] for a that runs before b. */
+static void rule_pairs(const struct tcx_node *nodes, __u32 nr,
+		       const struct tcx_rule *rule, bool *first)
+{
+	__u32 of, other;
+
+	for (of = 0; of < nr; of++) {
+		if (node_compare(&nodes[of], &rule->of))
+			continue;
+		for (other = 0; other < nr; other++) {
+			if (other == of ||
+			    strcmp(nodes[other].upatch, rule->other))
+				continue;
+			if (rule->before)
+				first[(size_t)of * nr + other] = true;
+			else
+				first[(size_t)other * nr + of] = true;
+		}
+	}
+}
+
+/* The node to run next: the first by name and program that waits for none. */
+static __u32 next_node(const struct tcx_node *nodes, __u32 nr,
+		       const __u32 *waits, const bool *placed)
+{
+	__u32 pick = nr, i;
+
+	for (i = 0; i < nr; i++) {
+		if (placed[i] || waits[i])
+			continue;
+		if (pick == nr || node_compare(&nodes[i], &nodes[pick]) < 0)
+			pick = i;
+	}
+	return pick;
+}
+
+/* waits[b] counts the nodes not placed yet that run before b. */
+static int order_nodes(const struct tcx_node *nodes, __u32 nr,
+		       const bool *first, __u32 *waits, bool *placed,
+		       __u32 *order)
+{
+	__u32 a, b, i;
+
+	for (a = 0; a < nr; a++) {
+		for (b = 0; b < nr; b++)
+			waits[b] += first[(size_t)a * nr + b];
+	}
+	for (i = 0; i < nr; i++) {
+		a = next_node(nodes, nr, waits, placed);
+		if (a == nr)
+			return -ELOOP;
+		order[i] = a;
+		placed[a] = true;
+		for (b = 0; b < nr; b++)
+			waits[b] -= first[(size_t)a * nr + b];
+	}
+	return 0;
+}
+
+int tcx_order(const struct tcx_node *nodes, __u32 nr,
+	      const struct tcx_rule *rules, __u32 nr_rules, __u32 *order)
+{
+	bool *first, *placed;
+	__u32 *waits, i;
+	int ret = -ENOMEM;
+
+	if (!nr)
+		return 0;
+	first = xcalloc(nr, size_mul(nr, sizeof(*first)));
+	placed = xcalloc(nr, sizeof(*placed));
+	waits = xcalloc(nr, sizeof(*waits));
+	if (first && placed && waits) {
+		for (i = 0; i < nr_rules; i++)
+			rule_pairs(nodes, nr, &rules[i], first);
+		ret = order_nodes(nodes, nr, first, waits, placed, order);
+	}
+	xfree(waits, size_mul(nr, sizeof(*waits)));
+	xfree(placed, size_mul(nr, sizeof(*placed)));
+	xfree(first, size_mul(nr, size_mul(nr, sizeof(*first))));
+	return ret;
+}
+
+static int direction_order(const struct tcx_members *members,
+			   enum bpf_attach_type type)
+{
+	struct tcx_node *nodes;
+	__u32 *order, nr = 0, i;
+	int ret = -ENOMEM;
+
+	nodes = xcalloc(members->nr_programs, sizeof(*nodes));
+	order = xcalloc(members->nr_programs, sizeof(*order));
+	if (nodes && order) {
+		for (i = 0; i < members->nr_programs; i++) {
+			if (members->programs[i].type == type)
+				nodes[nr++] = members->programs[i].node;
+		}
+		ret = tcx_order(nodes, nr, members->rules, members->nr_rules,
+				order);
+	}
+	xfree(order, size_mul(members->nr_programs, sizeof(*order)));
+	xfree(nodes, size_mul(members->nr_programs, sizeof(*nodes)));
+	return ret;
+}
+
+int tcx_members_order(const struct tcx_members *members)
+{
+	int ret;
+
+	if (!members->nr_programs)
+		return 0;
+	ret = direction_order(members, BPF_TCX_INGRESS);
+	if (!ret)
+		ret = direction_order(members, BPF_TCX_EGRESS);
+	return ret;
 }
 
 static int member_compare(const void *a, const void *b)

@@ -134,6 +134,14 @@ Find the cause
           Fix the script and rebuild
           (:doc:`/upatches/write/attach-scripts`).
       * - ``attach_plan``
+        - ``tcx_order_cycle``
+        - A tcx program of the upatch signs that it runs before or after
+          the tcx programs of a loaded upatch, and that one signs the
+          opposite, directly or through others, so nothing was loaded.
+          ``upatch info`` prints the orders of each as ``Runs before:``
+          and ``Runs after:``. Drop the order that closes the cycle and
+          rebuild.
+      * - ``attach_plan``
         - ``attach_scope_mismatch``
         - The command ran outside the node's initial network namespace,
           where the script would read other devices. Load from the

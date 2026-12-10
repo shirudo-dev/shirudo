@@ -45,12 +45,35 @@ struct tcx_member {
 	const char	*upatch;
 };
 
+/* A tcx program of a upatch, by its index among the upatch's programs. */
+struct tcx_node {
+	const char	*upatch;
+	__u32		program;
+};
+
+/* What a program signed: it runs before the tcx programs of other, or after. */
+struct tcx_rule {
+	struct tcx_node	of;
+	bool		before;
+	const char	*other;
+};
+
+/* A tcx program of a loaded upatch, on a device or not. */
+struct tcx_program {
+	struct tcx_node		node;
+	enum bpf_attach_type	type;
+};
+
 struct tcx_members {
 	struct tcx_member	*list;
 	__u32			nr;
 	__u32			room;
 	bool			sorted;
-	/* Each name once, which the members point at. */
+	struct tcx_program	*programs;
+	__u32			nr_programs;
+	struct tcx_rule		*rules;
+	__u32			nr_rules;
+	/* Each name once, which the members, programs and rules point at. */
 	char			**upatches;
 	__u32			nr_upatches;
 };
@@ -69,7 +92,31 @@ bool tcx_chain_full(const struct tcx_chain *chain);
 
 int tcx_members_add(struct tcx_members *members, const char *upatch,
 		    __u32 program, __u32 link_id);
+int tcx_members_add_program(struct tcx_members *members, const char *upatch,
+			    __u32 program, enum bpf_attach_type type);
+int tcx_members_add_rule(struct tcx_members *members, const char *upatch,
+			 __u32 program, bool before, const char *other);
 void tcx_members_free(struct tcx_members *members);
+
+/*
+ * The order the nodes run in: order[i] is the index of the node that runs
+ * i-th. A node runs before every node of a upatch a rule says it runs
+ * before, and after every node of one it runs after. Of the nodes the
+ * rules leave free to run next, the first by upatch name and then by
+ * program index does, so the order depends on nothing but the nodes and
+ * the rules. A rule about a upatch without a node says nothing. 0, -ELOOP
+ * when no order keeps every rule, or -ENOMEM.
+ */
+int tcx_order(const struct tcx_node *nodes, __u32 nr,
+	      const struct tcx_rule *rules, __u32 nr_rules, __u32 *order);
+
+/*
+ * Whether the rules of members can hold in every chain: 0, -ELOOP when
+ * the programs of one direction have no order that keeps them all, or
+ * -ENOMEM. A plan can put any of them on one device, so every program
+ * counts, wherever it is attached.
+ */
+int tcx_members_order(const struct tcx_members *members);
 
 /*
  * Where the link of a upatch's program goes in a chain: the id of the

@@ -893,6 +893,9 @@ queue_fixture build_fixture xdp-virtual.bpf.c shirudo-test-xdp-conflict "$FIXTUR
 queue_fixture build_fixture xdp-vm.bpf.c shirudo-test-xdp-vm "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture tcx-chain.bpf.c shirudo-test-tcx-a "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture tcx-chain.bpf.c shirudo-test-tcx-b "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture tcx-order.bpf.c shirudo-test-tcx-order-a "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture tcx-order.bpf.c shirudo-test-tcx-order-b "$FIXTURE_WORK/trusted" \
+	"-DTCX_ORDER_B"
 queue_fixture build_fixture basic.bpf.c shirudo-test-foreign "$FIXTURE_WORK/foreign"
 queue_fixture build_fixture basic.bpf.c shirudo-test-own-keyring "$FIXTURE_WORK/own"
 queue_fixture build_policy_labels_fixture
@@ -976,7 +979,8 @@ observability_payload="$($REPO_ROOT/shirudo upatch info \
 observability_anomaly_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/kernel-obs-cred-anomaly.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
-for device_fixture in xdp-virtual xdp-conflict xdp-vm tcx-a tcx-b; do
+for device_fixture in xdp-virtual xdp-conflict xdp-vm tcx-a tcx-b \
+		tcx-order-a tcx-order-b; do
 	device_name="shirudo-test-$device_fixture"
 	device_payload="$($REPO_ROOT/shirudo upatch info \
 		"$TMP_DIR/fixtures/$device_name.upatch" --json | \

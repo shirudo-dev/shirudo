@@ -62,8 +62,9 @@ the rest of the artifact in ``parse``, and then goes from
        keyring holds.
    * - ``attach_plan``
      - A upatch with an attach script only: running the script for its
-       plan, once the kernel has verified the signature over it. A
-       reconcile pass runs it here for each upatch.
+       plan, once the kernel has verified the signature over it, and for
+       a load the check of the orders its tcx programs sign. A
+       reconcile pass runs the script here for each upatch.
    * - ``java_install``
      - A Java load only, in place of ``payload_load`` and
        ``link_create``: writing the jar to
@@ -181,6 +182,18 @@ Categories
        that upatch as they were and went on to the other upatches.
      - Fix the script and rebuild the upatch. See
        :doc:`/upatches/write/attach-scripts`.
+   * - ``tcx_order_cycle``
+     - ``attach_plan``
+     - ``ELOOP``. The orders that the tcx programs of the upatch sign
+       and those of the loaded upatches form a cycle: a program would
+       have to run before one that runs before it. The load holds them
+       against the tcx programs of every loaded upatch in the same
+       direction, on a device or not, because a plan can put any two of
+       them into one chain. The load was refused before the loader ran.
+     - Compare the ``Runs before:`` and ``Runs after:`` lines that
+       ``upatch info`` prints for the upatch with those of the loaded
+       upatches they name, drop the order that closes the cycle and
+       rebuild that upatch. See :doc:`/upatches/write/attach-kinds`.
    * - ``xdp_native_unsupported``
      - ``link_create``
      - ``EOPNOTSUPP``. The driver of a device the plan names has no

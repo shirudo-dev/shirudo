@@ -12,24 +12,32 @@
 #include "attach.h"
 #include "crypto.h"
 #include "paths.h"
+#include "tcx.h"
 #include "unit.h"
 #include "upatch.h"
 #include "upatch_verify.h"
 
 #define FIXTURE "fuzz/corpus/upatch/xdp"
+/* Two tcx programs: tcx_in with three orders and tcx_out with one. */
+#define ORDER_FIXTURE "fuzz/corpus/upatch/tcx-order"
 
 /* make -C testing runs from testing/, and by hand from the top of the tree. */
-static __u8 *read_fixture(size_t *len)
+static __u8 *read_file(const char *path, const char *from_top, size_t *len)
 {
 	static __u8 buf[1 << 16];
-	FILE *f = fopen(FIXTURE, "r");
+	FILE *f = fopen(path, "r");
 
 	if (!f)
-		f = fopen("testing/" FIXTURE, "r");
+		f = fopen(from_top, "r");
 	ASSERT_TRUE(f);
 	*len = fread(buf, 1, sizeof(buf), f);
 	fclose(f);
 	return buf;
+}
+
+static __u8 *read_fixture(size_t *len)
+{
+	return read_file(FIXTURE, "testing/" FIXTURE, len);
 }
 
 static int memfd_of(const __u8 *buf, size_t len)
@@ -228,6 +236,54 @@ static void an_upatch_that_is_not_pinned_has_no_device_pins(void)
 	attach_pins_free(&pins);
 }
 
+static void rule_is(const struct tcx_rule *rule, __u32 program, bool before,
+		    const char *other)
+{
+	EXPECT_STREQ(rule->of.upatch, "tcx-order");
+	EXPECT_UEQ(rule->of.program, program);
+	EXPECT_EQ(rule->before, before);
+	EXPECT_STREQ(rule->other, other);
+}
+
+static void the_tcx_programs_and_orders_of_a_upatch_join_the_members(void)
+{
+	struct tcx_members members = {};
+	struct prog_spec *specs;
+	const void *attach;
+	size_t len = 0;
+	const __u8 *buf;
+	struct upatch u;
+	__u32 attach_len;
+	int fd;
+
+	buf = read_file(ORDER_FIXTURE, "testing/" ORDER_FIXTURE, &len);
+	fd = memfd_of(buf, len);
+	ASSERT_EQ(upatch_open_fd(fd, &u), 0);
+	close(fd);
+	attach = upatch_signed_attach(&u, &attach_len);
+	ASSERT_TRUE(attach);
+	ASSERT_EQ(prog_specs_parse(attach, attach_len, u.hdr.nr_maps,
+				   u.hdr.nr_progs, &specs), 0);
+
+	ASSERT_EQ(upatch_tcx_orders(&members, "tcx-order", &u, specs), 0);
+	ASSERT_UEQ(members.nr_programs, 2);
+	EXPECT_STREQ(members.programs[0].node.upatch, "tcx-order");
+	EXPECT_UEQ(members.programs[0].node.program, 0);
+	EXPECT_EQ(members.programs[0].type, BPF_TCX_INGRESS);
+	EXPECT_UEQ(members.programs[1].node.program, 1);
+	EXPECT_EQ(members.programs[1].type, BPF_TCX_EGRESS);
+	ASSERT_UEQ(members.nr_rules, 4);
+	rule_is(&members.rules[0], 0, false, "a.b-c_d");
+	rule_is(&members.rules[1], 0, false, "decap");
+	rule_is(&members.rules[2], 0, true, "observe");
+	rule_is(&members.rules[3], 1, true, "decap");
+	EXPECT_EQ(tcx_members_order(&members), 0);
+
+	tcx_members_free(&members);
+	prog_specs_free(specs, u.hdr.nr_progs);
+	upatch_close(&u);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_payload_digest_hashes_the_loader_then_the_data),
 	UNIT_CASE(a_payload_without_data_hashes_the_loader_alone),
@@ -240,6 +296,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(specs_of_a_missing_archive_are_stale),
 	UNIT_CASE(nothing_pinned_checks_clean),
 	UNIT_CASE(an_upatch_that_is_not_pinned_has_no_device_pins),
+	UNIT_CASE(the_tcx_programs_and_orders_of_a_upatch_join_the_members),
 	{}
 };
 

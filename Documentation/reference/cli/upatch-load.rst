@@ -69,7 +69,9 @@ Description
 #. It runs the attach script of a upatch that has one, for the plan
    that says which device each XDP and tcx program goes on
    (``attach_plan`` phase). A script that fails refuses the load
-   (``attach_script_failed``).
+   (``attach_script_failed``), and so do orders of its tcx programs
+   that form a cycle with those of the loaded upatches
+   (``tcx_order_cycle``).
 #. It runs the loader, which loads the payload programs and maps
    (``payload_load`` phase).
 #. It attaches every program and pins the links under
@@ -229,6 +231,7 @@ Exit status and failure categories
 ``signature_rejected``, ``signature_unsupported``, ``lsm_denied``,
 ``verifier_rejected``, ``attach_target_missing``, ``binary_mismatch``,
 ``attach_scope_mismatch``, ``attach_script_failed``,
+``tcx_order_cycle``,
 ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
 ``xdp_driver_refused``, ``xdp_device_occupied``, ``tcx_chain_full``,
 ``tpm_error`` and ``unknown``.

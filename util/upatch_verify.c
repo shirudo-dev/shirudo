@@ -427,24 +427,86 @@ static int scan_tcx_link(__u32 index, const char *pin,
 	return 0;
 }
 
+int upatch_tcx_orders(struct tcx_members *members, const char *name,
+		      const struct upatch *u, const struct prog_spec *specs)
+{
+	struct upatch_attach_order_view order;
+	int ret = 0;
+	__u32 i;
+
+	for (i = 0; i < u->hdr.nr_progs && !ret; i++) {
+		if (!kind_is_tcx(specs[i].kind))
+			continue;
+		ret = tcx_members_add_program(members, name, i,
+					      tcx_attach_type(specs[i].kind));
+	}
+	for (i = 0; !ret && !upatch_attach_order_view(u, i, &order); i++)
+		ret = tcx_members_add_rule(members, name, order.program,
+					   order.before, order.upatch);
+	return ret;
+}
+
+/* -ENODATA for pins without a payload, which are of no finished load. */
+static int scan_tcx_orders(const struct tcx_scan *scan)
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	struct prog_spec *specs;
+	struct upatch u;
+	int ret;
+
+	if (upatch_pin_payload(scan->name, payload))
+		return -ENODATA;
+	ret = upatch_archive_specs(scan->name, payload, &u, &specs);
+	if (ret)
+		return ret;
+	ret = upatch_tcx_orders(scan->members, scan->name, &u, specs);
+	prog_specs_free(specs, u.hdr.nr_progs);
+	upatch_close(&u);
+	return ret;
+}
+
+struct tcx_members_scan {
+	struct tcx_members	*members;
+	char			*stale;
+};
+
+/* What members hold of one upatch with tcx programs. */
+static int scan_tcx_members(struct tcx_scan *scan, char *stale)
+{
+	int ret = scan_tcx_orders(scan);
+
+	if (ret == -ENODATA)
+		return 0;
+	if (ret == -ESTALE &&
+	    strscpy(stale, scan->name, UPATCH_NAME_MAX + 1) < 0)
+		return -ENAMETOOLONG;
+	if (ret)
+		return ret;
+	return upatch_each_link_info(scan->name, scan_tcx_link, scan);
+}
+
 static int scan_tcx_upatch(const char *name, void *ctx)
 {
-	struct tcx_scan scan = { .members = ctx, .name = name };
+	struct tcx_members_scan *all = ctx;
+	struct tcx_scan scan = { .members = all->members, .name = name };
 	int ret;
 
 	ret = upatch_each_dev_prog(name, scan_tcx_prog, &scan);
 	if (!ret && scan.nr_progs)
-		ret = upatch_each_link_info(name, scan_tcx_link, &scan);
+		ret = scan_tcx_members(&scan, all->stale);
 	xfree(scan.progs, size_mul(scan.nr_progs, sizeof(*scan.progs)));
 	return ret;
 }
 
-int upatch_tcx_members(struct tcx_members *members)
+int upatch_tcx_members(struct tcx_members *members,
+		       char stale[UPATCH_NAME_MAX + 1])
 {
+	struct tcx_members_scan all = { .members = members, .stale = stale };
 	int ret;
 
 	*members = (struct tcx_members){};
-	ret = upatch_each_pinned(scan_tcx_upatch, members);
+	stale[0] = '\0';
+	ret = upatch_each_pinned(scan_tcx_upatch, &all);
 	if (ret)
 		tcx_members_free(members);
 	return ret;
