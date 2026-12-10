@@ -20,6 +20,7 @@
 #include <shirudo/upatch.h>
 
 #include "paths.h"
+#include "upatch.h"
 #include "upatch_pins.h"
 
 static bool pin_index(const char *entry, const char *prefix, __u32 *out)
@@ -47,13 +48,19 @@ static const struct dev_prog_pin xdp_prog_pin = {
 	XDP_PROG_PIN_PREFIX, BPF_PROG_TYPE_XDP,
 };
 
+static const struct dev_prog_pin tcx_prog_pin = {
+	TCX_PROG_PIN_PREFIX, BPF_PROG_TYPE_SCHED_CLS,
+};
+
 static const struct dev_prog_pin * const dev_prog_pins[] = {
-	&xdp_prog_pin,
+	&xdp_prog_pin, &tcx_prog_pin,
 };
 
 static const struct dev_prog_pin *dev_prog_pin_of(__u32 kind)
 {
-	return kind == UPATCH_ATTACH_XDP ? &xdp_prog_pin : NULL;
+	if (kind == UPATCH_ATTACH_XDP)
+		return &xdp_prog_pin;
+	return kind_is_tcx(kind) ? &tcx_prog_pin : NULL;
 }
 
 static const struct dev_prog_pin *dev_prog_pin_named(const char *entry,
@@ -98,10 +105,10 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 }
 
 /*
- * Only link_0 stands for the numbered links: a non-XDP upatch that has
- * lost it must still read as not loaded, where restore calls that
- * tampering. XDP link pins come and go with devices, so its program pin
- * says it is loaded.
+ * Only link_0 stands for the numbered links: a upatch without a device
+ * program that has lost it must still read as not loaded, where restore
+ * calls that tampering. The link pins of a device program come and go
+ * with devices, so its program pin says it is loaded.
  */
 bool upatch_pins_loaded(const struct upatch_pins *pins)
 {
@@ -159,9 +166,10 @@ int upatch_loaded_pins(const char *name)
 	return upatch_pins_loaded(&pins);
 }
 
-int upatch_each_link(const char *name,
-		     int (*cb)(__u32 index, const char *pin, void *ctx),
-		     void *ctx)
+/* Calls cb for each entry of the pin directory until one returns nonzero. */
+static int each_entry(const char *name,
+		      int (*cb)(const char *entry, const char *pin, void *ctx),
+		      void *ctx)
 {
 	char dir[PATH_MAX], pin[PATH_MAX + NAME_MAX + 2];
 	struct dirent *e;
@@ -175,20 +183,65 @@ int upatch_each_link(const char *name,
 		return -errno;
 	errno = 0;
 	while (!ret && (e = readdir(d))) {
-		__u32 index;
-
-		if (!pin_index(e->d_name, LINK_PIN_PREFIX, &index))
-			continue;
 		if (strsprintf(pin, sizeof(pin), "%s/%s", dir, e->d_name) < 0)
 			ret = -ENAMETOOLONG;
 		else
-			ret = cb(index, pin, ctx);
+			ret = cb(e->d_name, pin, ctx);
 		errno = 0;
 	}
 	if (!e && errno && !ret)
 		ret = -errno;
 	closedir(d);
 	return ret;
+}
+
+struct link_walk {
+	int	(*cb)(__u32 index, const char *pin, void *ctx);
+	void	*ctx;
+};
+
+static int link_entry(const char *entry, const char *pin, void *ctx)
+{
+	struct link_walk *w = ctx;
+	__u32 index;
+
+	if (!pin_index(entry, LINK_PIN_PREFIX, &index))
+		return 0;
+	return w->cb(index, pin, w->ctx);
+}
+
+int upatch_each_link(const char *name,
+		     int (*cb)(__u32 index, const char *pin, void *ctx),
+		     void *ctx)
+{
+	struct link_walk w = { .cb = cb, .ctx = ctx };
+
+	return each_entry(name, link_entry, &w);
+}
+
+struct dev_prog_walk {
+	int	(*cb)(__u32 index, __u32 type, const char *pin, void *ctx);
+	void	*ctx;
+};
+
+static int dev_prog_entry(const char *entry, const char *pin, void *ctx)
+{
+	const struct dev_prog_pin *named;
+	struct dev_prog_walk *w = ctx;
+	__u32 index;
+
+	named = dev_prog_pin_named(entry, &index);
+	return named ? w->cb(index, named->type, pin, w->ctx) : 0;
+}
+
+int upatch_each_dev_prog(const char *name,
+			 int (*cb)(__u32 index, __u32 type, const char *pin,
+				   void *ctx),
+			 void *ctx)
+{
+	struct dev_prog_walk w = { .cb = cb, .ctx = ctx };
+
+	return each_entry(name, dev_prog_entry, &w);
 }
 
 int upatch_link_pin(char *out, size_t cap, const char *dir, __u32 index)

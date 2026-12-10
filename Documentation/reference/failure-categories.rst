@@ -127,10 +127,12 @@ Categories
          link that a device refused, and stops.
        - This boot's eventlog records do not fold to the register:
          ``EBADMSG``. Nothing changed.
-       - From ``upatch reconcile``, the archive of a loaded XDP upatch
-         differs from what the records say was loaded: no errno.
-       - From ``upatch reconcile``, the XDP program pin is missing
-         (``ENOENT``) or holds no XDP program (``ESTALE``).
+       - From ``upatch reconcile``, the archive of a loaded upatch with
+         an XDP or a tcx program differs from what the records say was
+         loaded: no errno.
+       - From ``upatch reconcile``, the pin of an XDP or a tcx program
+         is missing (``ENOENT``) or holds no program of that type
+         (``ESTALE``).
      - Do not retry. Keep the eventlog and the journal and handle the
        target as an incident: :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``not_initialized``
@@ -151,12 +153,12 @@ Categories
          read.
        - Wrong kind (a directive given to ``load`` or the reverse),
          unsafe or unsigned name, ``payload_sha256`` mismatch,
-         unsigned attach metadata, or an XDP program without an attach
-         script: no errno.
+         unsigned attach metadata, or an XDP or a tcx program without
+         an attach script: no errno.
        - An attach script section that does not name the programs of
          the program table: ``EINVAL``.
-       - Invalid attach metadata, an XDP entry with a nonzero ``offset``
-         included: the errno of its check.
+       - Invalid attach metadata, an XDP or a tcx entry with a nonzero
+         ``offset`` included: the errno of its check.
        - In ``target_verify``, a uprobe offset beyond the target file or
          another target the checks refuse: ``ERANGE``, ``EINVAL`` or
          ``E2BIG``.
@@ -218,6 +220,15 @@ Categories
      - Unload the upatch that holds the device, detach the other
        program, or change what the script plans for the device. See
        :doc:`/upatches/write/attach-kinds`.
+   * - ``tcx_chain_full``
+     - ``link_create``
+     - ``ERANGE``. The tcx chain of a device the plan names, in the
+       direction of the program, already holds 63 programs, which is all
+       the kernel takes, and the link's ``on_refusal`` is ``"fail"``.
+       The load was undone.
+     - Unload a upatch that has a program in that chain, or change what
+       the script plans for the device. See
+       :doc:`/upatches/write/attach-kinds`.
    * - ``binary_mismatch``
      - ``target_verify``, ``link_create``
      - ``ESTALE``. The uprobe target is not a regular file, was replaced
@@ -240,7 +251,7 @@ Categories
      - ``EACCES`` or ``EPERM``. The kernel refused an operation with
        ``EACCES`` or ``EPERM``, normally an LSM, shirudo's own or another
        one. In ``pre_flight`` it refused to open the ``lsm_link`` pin or,
-       from ``upatch reconcile``, an XDP program pin.
+       from ``upatch reconcile``, the pin of an XDP or a tcx program.
      - Check the tamper counters in ``shirudo status`` and the other
        LSMs' audit records.
    * - ``verifier_rejected``
@@ -261,11 +272,11 @@ Categories
        - A load of a upatch with an attach script outside the initial
          network namespace, whose devices the script would read in place
          of the node's, in the ``attach_plan`` phase: ``EXDEV``.
-       - For XDP, a link the kernel made for another device:
-         ``EREMOTE``.
+       - For XDP and tcx, a link the kernel made for another device,
+         and for tcx in the other direction: ``EREMOTE``.
 
-       An XDP mismatch also fails boot restore, and stops an
-       ``upatch reconcile`` pass.
+       A mismatch of a device link also fails boot restore, and stops
+       an ``upatch reconcile`` pass.
      - Run the load in the host's initial cgroup and network namespaces
        and with the host's sysfs.
    * - ``already_loaded``
@@ -319,11 +330,11 @@ Categories
        a pin directory that cannot be looked at for a reason other than
        its absence: nothing is detached. In ``pre_flight``, settings that
        cannot be read, which leave ``eventlog.max_bytes`` unknown, or the
-       ``lsm_link`` pin or, from ``upatch reconcile``, an XDP program pin
-       that cannot be opened for a reason that says nothing about the pin,
-       such as ``EMFILE`` or ``ENOMEM``, or the pin directory of a upatch
-       that cannot be read for a reason other than its absence: the pass
-       stops before it attaches anything.
+       ``lsm_link`` pin or, from ``upatch reconcile``, the pin of an XDP
+       or a tcx program that cannot be opened for a reason that says
+       nothing about the pin, such as ``EMFILE`` or ``ENOMEM``, or the
+       pin directory of a upatch that cannot be read for a reason other
+       than its absence: the pass stops before it attaches anything.
      - Read ``message`` and the journal. For ``persist``, check the space
        on the file system that holds ``/var/lib/shirudo``.
 
@@ -332,12 +343,13 @@ upatch that has no pins reports ``already_unloaded``, exits 0 and
 records no event, after removing an archive of the directive's payload.
 
 A link that its device refuses with ``xdp_native_unsupported``,
-``xdp_multibuf_unsupported``, ``xdp_driver_refused`` or
-``xdp_device_occupied`` is also recorded. ``upatch load`` and ``upatch
-reconcile`` extend the register with a ``link_refused`` event and append
-its record, once per boot for each upatch, program and category, see
-:doc:`eventlog`. That holds for a link whose ``on_refusal`` is
-``"skip"`` too, which fails nothing and reports ``ok``.
+``xdp_multibuf_unsupported``, ``xdp_driver_refused``,
+``xdp_device_occupied`` or ``tcx_chain_full`` is also recorded.
+``upatch load`` and ``upatch reconcile`` extend the register with a
+``link_refused`` event and append its record, once per boot for each
+upatch, program and category, see :doc:`eventlog`. That holds for a link
+whose ``on_refusal`` is ``"skip"`` too, which fails nothing and reports
+``ok``.
 
 Refusals before a command runs
 ------------------------------

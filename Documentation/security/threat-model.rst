@@ -747,13 +747,15 @@ caller's network namespace, and a kprobe through the PMU that sysfs
 names. The load compares the link the kernel reports with the signed
 attach metadata before it pins the link, and refuses
 ``attach_scope_mismatch``.
-An XDP program goes on the devices that the signed attach script of its
-upatch names. The script runs in the initial network namespace alone,
-which the load checks before the script reads the devices over netlink,
-and names each device by its ifindex. The load compares the ifindex of
-the link the kernel reports with the one the plan names before it pins
-the link. The devices themselves are root's to shape, which R21
-covers.
+An XDP or a tcx program goes on the devices that the signed attach
+script of its upatch names. The script runs in the initial network
+namespace alone, which the load checks before the script reads the
+devices over netlink, and names each device by its ifindex. The load
+compares the ifindex of the link the kernel reports with the one the
+plan names before it pins the link, and for tcx the direction with the
+one the signed section of the program names. A tcx link goes into the
+chain of its device at the place the signed name of its upatch gives
+it. The devices themselves are root's to shape, which R21 covers.
 
 .. rst-class:: facts
 
@@ -772,7 +774,7 @@ covers.
    ``PinXattr``, ``BpffsUmount``, ``BpffsUmountAbove``, ``BpffsMount``
 :Tests: ``t6105``, ``t6106``, ``t6107``, ``t6108``, ``t6109``,
    ``t6116``, ``t6119``, ``t6120``, ``t6121``, ``t6138``, ``t6155``,
-   ``t6158``, ``t3111``
+   ``t6158``, ``t3111``, ``t3121``
 :Residual: R1, R2, R3, R21, U17
 
 .. _tm-t3:
@@ -1095,8 +1097,9 @@ when its bytes hash to the payload digest on the pin directory, so a
 decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
-The attach script that says which devices an XDP program goes on rides
-in a signed section as well, and runs with runtime authority. A load
+The attach script that says which devices an XDP or a tcx program goes
+on rides in a signed section as well, and runs with runtime authority.
+A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
 (``t6117``). ``upatch reconcile`` and ``status`` read it from the
@@ -1980,12 +1983,13 @@ R18 BPF outside the gates
    loaded through ``kern_sys_bpf()``, such as the ``bpf_preload`` module,
    which a signed module can bring in (A4). Classic BPF, for seccomp
    filters and ``SO_ATTACH_FILTER``, does not use ``bpf()``. Program
-   descriptors other than XDP stay open to root, and the attach paths outside
-   ``bpf()`` that take one, socket options and netlink among them,
-   accept only program types those paths support. The operator's build
-   refuses sections of those types except XDP, whose descriptors
-   ``lsm/bpf_prog`` guards; the kernel does not refuse these types in a
-   signed loader.
+   descriptors other than XDP and ``SCHED_CLS`` ones stay open to root,
+   and the attach paths outside ``bpf()`` that take one, socket options
+   and netlink among them, accept only program types those paths
+   support. The operator's build refuses sections of those types except
+   XDP and tcx, whose program type is ``SCHED_CLS`` and whose
+   descriptors ``lsm/bpf_prog`` guards; the kernel does not refuse these
+   types in a signed loader.
 
 R19 Raw device and offline writes bypass the seal
    The seal guards file operations. A write to the block device under
@@ -2017,13 +2021,14 @@ R21 upatches can be neutralized by changing their targets
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). These
    are readings of the kernel source and are not tested.
 
-   XDP coverage is reconciled, not continuous. A device added after load
+   Device coverage, of XDP and of tcx programs, is reconciled, not
+   continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
    unfiltered until then: normally seconds after its udev event, and up to
    one pass plus 60 seconds when udev gives no signal, as for a veth
    peer moving namespace. A device stays uncovered while its XDP slot is
-   occupied, it has no native XDP, its driver refuses the program, or
-   root stops the timer and the udev rule. ``status`` lists every such
+   occupied, it has no native XDP, its driver refuses the program, its
+   tcx chain is full, or root stops the timer and the udev rule. ``status`` lists every such
    device under ``PlansApplied`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
@@ -2091,6 +2096,17 @@ R21 upatches can be neutralized by changing their targets
    the operator learns it from the nodes: from ``status``, and from the
    ``link_refused`` record of each.
 
+   A tcx chain takes 63 programs, and the tcx programs of every loaded
+   upatch that names a device run there, in the order of the upatch
+   names. A program that drops or redirects a packet ends the chain for
+   those after it, so what a later upatch sees depends on the names of
+   the ones before it, which their signers chose. Only a load or a
+   reconcile pass puts a program in a chain while the guards hold:
+   ``lsm/bpf`` refuses the link and the attach to a task without
+   runtime authority, and ``lsm/bpf_prog`` the program descriptor
+   (``t3121``). ``t3121`` does not fill a chain; ``t3018`` does, in a
+   network namespace of the build host.
+
    Reconcile adds no register event for the links it attaches and
    removes: TPM evidence covers the signed attach script and loaded
    artifact, not the device inventory, the plan or which devices are
@@ -2101,8 +2117,8 @@ R21 upatches can be neutralized by changing their targets
    one about with a program of its own on a device, and cannot take the
    event back. The device's name in the record is root's text and
    outside the digest. ``t3111`` and ``t3112`` exercise plans, reconcile
-   and unload; driver behavior across a namespace move is tested only
-   for veth.
+   and unload for XDP and ``t3121`` for tcx; driver behavior across a
+   namespace move is tested only for veth.
 
    Every XDP program is loaded with multi-buffer support and a device
    the plan names must report it. At boot restore one that does not
@@ -2114,16 +2130,17 @@ R21 upatches can be neutralized by changing their targets
    then the driver's choice. It may drop the frame or never run the
    program on it.
 
-   No record says which per-device XDP link pins should exist, because
-   they come and go with devices: the plan of the script says which
-   should exist now. A pin that disappears while the plan names its
-   device looks like a device not yet attached: ``status`` lists it as
-   ``not attached`` and the next reconcile attaches again. This assumes
-   the private bpffs guards hold: removing or renaming a pin needs runtime
-   authority, and an attempt without it is refused and counted as
-   ``PinUnlink`` or ``PinRename``. A task that has that authority, or gets
-   past the guards, can detach an XDP link unreported until the next pass.
-   Every other pin a upatch must hold is checked.
+   No record says which per-device link pins of an XDP or a tcx program
+   should exist, because they come and go with devices: the plan of the
+   script says which should exist now. A pin that disappears while the
+   plan names its device looks like a device not yet attached:
+   ``status`` lists it as ``not attached`` and the next reconcile
+   attaches again. This assumes the private bpffs guards hold: removing
+   or renaming a pin needs runtime authority, and an attempt without it
+   is refused and counted as ``PinUnlink`` or ``PinRename``. A task that
+   has that authority, or gets past the guards, can detach such a link
+   unreported until the next pass. Every other pin a upatch must hold is
+   checked.
 
 R22 Labeled inodes are interchangeable
    The label carries no identity. Any labeled inode passes shirudo's

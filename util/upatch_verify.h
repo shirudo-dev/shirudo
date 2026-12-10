@@ -79,6 +79,17 @@ struct attach_pins;
 int upatch_device_pins(const char *name, const struct prog_spec *specs,
 		       __u32 nr_progs, struct attach_pins *pins, __u32 *next);
 
+struct tcx_members;
+
+/*
+ * The tcx links of every loaded upatch, each with its upatch and the
+ * index of the program it runs, by the id of that program's pin. A chain
+ * is read against them: a link of a chain that is none of them is no
+ * upatch's. 0, or a negative errno with no members; tcx_members_free()
+ * releases them.
+ */
+int upatch_tcx_members(struct tcx_members *members);
+
 struct measured_set;
 
 /*
@@ -108,9 +119,10 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
 
 /*
  * The checks status makes of the upatches the set holds, in one walk that
- * reads and hashes each XDP archive once. Each callback that is not NULL
- * runs for a hit, and a non-zero return ends the walk.
- * changed: an XDP upatch whose archive is not what was loaded.
+ * reads and hashes the archive of each upatch with a device program once.
+ * Each callback that is not NULL runs for a hit, and a non-zero return
+ * ends the walk.
+ * changed: such a upatch whose archive is not what was loaded.
  * lost: an upatch missing a link, or whose archive is gone or unusable.
  * uncovered: a difference between the plan of a upatch's attach script,
  * which the check runs, and its pinned device links: a device the plan

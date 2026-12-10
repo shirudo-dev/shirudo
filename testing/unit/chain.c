@@ -115,6 +115,7 @@ static void link_refused_event_takes_its_writers_words_alone(void)
 	EXPECT_TRUE(chain_link_refusal("xdp_multibuf_unsupported"));
 	EXPECT_TRUE(chain_link_refusal("xdp_driver_refused"));
 	EXPECT_TRUE(chain_link_refusal("xdp_device_occupied"));
+	EXPECT_TRUE(chain_link_refusal("tcx_chain_full"));
 	EXPECT_FALSE(chain_link_refusal("attach_scope_mismatch"));
 	EXPECT_FALSE(chain_link_refusal(""));
 

@@ -422,14 +422,18 @@ written as ``~d``.
    * - Pin
      - Content
    * - ``link``
-     - The link of the only attached program, when the artifact has no XDP.
+     - The link of the only attached program, when the artifact has no
+       XDP and no tcx program.
    * - ``link_<n>``
      - Attachment ``<n>`` when there are several programs or the artifact
-       contains XDP. XDP can produce multiple links per program, ordered
-       by program and then ifindex; skipped devices consume no pin number.
+       contains an XDP or a tcx program. Such a program can produce
+       multiple links, ordered by program and then ifindex; skipped
+       devices consume no pin number.
    * - ``xdp_prog_<i>``
      - XDP program ``<i>`` of the artifact's signed metadata. It holds the
        program loaded whatever devices it is attached to.
+   * - ``tcx_prog_<i>``
+     - The same for tcx program ``<i>``.
    * - ``test``
      - A program with the test-run role.
    * - ``serializers/<map>``

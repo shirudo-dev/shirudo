@@ -57,6 +57,15 @@ int upatch_each_link(const char *name,
 		     int (*cb)(__u32 index, const char *pin, void *ctx),
 		     void *ctx);
 
+/*
+ * The same for each pin of a device program, with the program's index and
+ * the enum bpf_prog_type of the program a pin of that name holds.
+ */
+int upatch_each_dev_prog(const char *name,
+			 int (*cb)(__u32 index, __u32 type, const char *pin,
+				   void *ctx),
+			 void *ctx);
+
 /* Numbered link index in the pin directory dir: 0 or -ENAMETOOLONG. */
 int upatch_link_pin(char *out, size_t cap, const char *dir, __u32 index);
 

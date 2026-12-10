@@ -1236,7 +1236,8 @@ Upatch format, metadata, and writers
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
        uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and no target or offset on XDP
+       multi program, and no target or offset on XDP and tcx, whose
+       entry was signed without target, offset or map
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1394,6 +1395,21 @@ Upatch format, metadata, and writers
        structural fields are asserted and
        stored again as equal constants before the reader runs; target
        block parser loops are unreachable
+   * - ``upatch-writer-tcx``
+     - The tcx entries of ``build_prog_metadata()``
+     - 12 objects from a table: ``tcx/ingress`` and ``tcx/egress``,
+       alone, behind a ``?``, both in one object, beside an
+       ``xdp.frags`` program and with any 3 bytes behind either;
+       ``tcx`` and ``tc`` with any 3 bytes behind them,
+       ``tcx/ingress/2``, ``classifier`` and ``action``
+     - A ``tcx/ingress`` or a ``tcx/egress`` program reads back with
+       the kind of its direction and no target, offset or map, and so
+       does one the writer takes with bytes behind the name; ``tcx``,
+       ``tc`` and what 3 bytes make of either, ``tcx/ingress/2``,
+       ``classifier`` and ``action`` are refused. The writer's fixed
+       structural fields are asserted and stored again as equal
+       constants before the reader runs; target block parser loops are
+       unreachable
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
      - 22 objects from a table: each uprobe section form at the path
@@ -2053,7 +2069,8 @@ a proof covers.
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
-       :src:`util/tamper.c`, :src:`util/upatch_maps.c`,
+       :src:`util/tamper.c`, :src:`util/tcx.c`,
+       :src:`util/upatch_maps.c`,
        :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
        :src:`util/upatch_verify.c`,
        :src:`tools/shirudo-build/uprobe-source.c`

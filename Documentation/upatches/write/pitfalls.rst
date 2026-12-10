@@ -52,7 +52,7 @@ the link, which ``struct bpf_link_info`` reports:
   case, rate-limited, and counts neither.
 
 A detector built on these kinds can therefore miss the event it looks
-for, and a count it keeps is a lower bound. ``lsm``, ``xdp``,
+for, and a count it keeps is a lower bound. ``lsm``, ``xdp``, ``tcx``,
 ``cgroup_skb`` and ``netfilter`` programs are never skipped.
 
 ``shirudo status`` shows, in its ``MISSED`` column and ``missed_runs``,
@@ -95,15 +95,19 @@ kernel calls afterwards, such as ``socket_post_create`` or
 The current task in a softirq
 -----------------------------
 
-``cgroup_skb`` ingress, ``netfilter`` and the socket hooks the network
-stack calls on receive run in a softirq, on top of whatever task the CPU
-was running. There ``bpf_get_current_pid_tgid()``,
+``cgroup_skb`` ingress, ``tcx/ingress``, ``netfilter`` and the socket
+hooks the network stack calls on receive run in a softirq, on top of
+whatever task the CPU was running. There ``bpf_get_current_pid_tgid()``,
 ``bpf_get_current_task_btf()``, ``bpf_get_current_comm()`` and
 ``bpf_get_current_cgroup_id()`` describe that task, not the packet.
 Attribute a packet by its socket, with ``bpf_skb_cgroup_id()`` or
 socket storage, and keep such programs off task storage. An ``xdp``
 program runs there too, before the packet has a socket, so nothing
-attributes it: decide on the packet alone.
+attributes it: decide on the packet alone. A ``tcx/egress`` program runs
+in the task that sends only for a packet the task's own call transmits.
+A retransmission, a packet sent when an acknowledgment arrives and a
+forwarded packet leave from a softirq, so attribute by the socket there
+as well.
 
 What an xdp program does not see
 --------------------------------
@@ -125,6 +129,41 @@ What an xdp program does not see
   MTU the rest of a frame is in fragments and ``ctx->data_end`` stops at the
   first one. Read past it with ``bpf_xdp_load_bytes()``, and take the frame's
   length from ``bpf_xdp_get_buff_len()``.
+
+What a tcx program does not see
+-------------------------------
+
+``tcx`` runs in the network stack, on the socket buffer, at the device:
+ingress before the protocols see a received packet, egress before the
+queueing discipline of the device takes a sent one.
+
+- An ingress program does not see what XDP took first: a frame an
+  ``xdp`` program dropped, sent back out of the device (``XDP_TX``) or
+  redirected never gets a socket buffer.
+- An egress program sees what the stack hands to the device, not every
+  frame that leaves it. A frame XDP transmits (``XDP_TX``,
+  ``XDP_REDIRECT``), an ``AF_XDP`` socket sends or an ``AF_PACKET``
+  socket sends with ``PACKET_QDISC_BYPASS`` goes to the driver past the
+  chain.
+- It runs once for each device of a stack that the plan names. A packet
+  through a VLAN device on a bond passes the chain of the VLAN device,
+  of the bond and of the port, so a count kept on all three counts it
+  three times.
+- It sees packets as the stack holds them: after GRO has joined
+  received segments and before a sent packet is segmented, so one run
+  can stand for many frames on the wire, and ``skb->len`` can exceed
+  the MTU. ``skb->gso_segs`` has the number of segments.
+- Direct packet access reaches the linear part of the buffer. Read the
+  rest with ``bpf_skb_load_bytes()``, or pull it in with
+  ``bpf_skb_pull_data()``.
+- It runs only for packets that reach it in the chain. A program earlier
+  in the chain that returns a verdict, ``TCX_PASS``, ``TCX_DROP`` or
+  ``TCX_REDIRECT``, ends the chain for that packet. Return ``TCX_NEXT``
+  for a packet the program does not decide on, and do not rely on being
+  first: the programs of loaded upatches run in the order of the upatch
+  names (:doc:`attach-kinds`).
+- It sees only the devices it is attached to, in the initial network
+  namespace, like an ``xdp`` program.
 
 RCU pointers in sleepable programs
 ----------------------------------

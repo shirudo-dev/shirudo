@@ -415,11 +415,11 @@ eventlog, is read with ``shirudo status --json`` on the target.
        :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``PlansApplied``, the seventh pair of ``cond``, at ``10``, ``WARN``,
        in several keepalives
-     - The device links of an XDP upatch are not those its attach
-       script plans: a device's driver refuses the program, its XDP was
-       turned off, or the script fails. Each reconcile pass retries it
-       at a cost to the target until the device changes or the upatch
-       is unloaded. Alert on it, and end it as
+     - The device links of a upatch are not those its attach script
+       plans: a device's driver refuses the program, its XDP was turned
+       off, its tcx chain is full, or the script fails. Each reconcile
+       pass retries it at a cost to the target until the device changes
+       or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes. A link with
        ``on_refusal = "skip"`` that its device refuses does not raise
        it: the pair stays ``01``, and only the detail in ``status``

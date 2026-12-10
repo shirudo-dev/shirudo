@@ -183,12 +183,14 @@ there. The directory carries the
 ``security.bpf.shirudo.payload`` extended attribute with the payload
 digest, which only a task with runtime authority can set.
 :doc:`kernel-interfaces` lists the attributes each call sets.
-XDP turns the plan of the upatch's attach script into links on the
-devices it names in the initial network namespace, using native driver
-mode only. The script is signed with the loader and runs once the
+XDP and tcx turn the plan of the upatch's attach script into links on
+the devices it names in the initial network namespace, XDP in native
+driver mode only and tcx at the place the name of the upatch gives the
+link in the chain of the device. The script is signed with the loader and runs once the
 kernel has verified that signature, before the loader runs.
-Artifacts containing XDP always use ``link_<n>`` pins, including when only
-one link is created, and pin each XDP program at ``xdp_prog_<n>``, which
+Artifacts containing XDP or tcx always use ``link_<n>`` pins, including
+when only one link is created, and pin each such program at
+``xdp_prog_<n>`` or ``tcx_prog_<n>``, which
 keeps it loaded while the plan names no device for it. A load whose plan
 names no device succeeds and attaches nothing until a ``upatch
 reconcile`` pass gets a plan that names one. A device that vanished

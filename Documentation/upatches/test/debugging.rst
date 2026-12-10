@@ -161,9 +161,10 @@ Find the cause
           or the uprobe binary changed.
       * - ``link_create``
         - ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
-          ``xdp_driver_refused``, ``xdp_device_occupied``
-        - A device the plan names refused the XDP program, and its link
-          says ``on_refusal = "fail"``. The load was undone.
+          ``xdp_driver_refused``, ``xdp_device_occupied``,
+          ``tcx_chain_full``
+        - A device the plan names refused the XDP or tcx program, and
+          its link says ``on_refusal = "fail"``. The load was undone.
           :doc:`/upatches/write/attach-kinds` says what each category
           means and what to change.
       * - ``link_create``

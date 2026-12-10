@@ -96,6 +96,11 @@ the link against the metadata and pins it.
      - ``BPF_LINK_CREATE``, ``BPF_XDP``, native driver mode, on the
        devices the attach script names
      - native XDP and multi-buffer support on those devices
+   * - ``tcx/ingress``, ``tcx/egress``
+     - classifier
+     - ``BPF_LINK_CREATE``, ``BPF_TCX_INGRESS`` or ``BPF_TCX_EGRESS``, at
+       its place in the chain of each device the attach script names
+     - the base requirements
    * - ``syscall``, named ``shirudo_serialize__<map>``
      - syscall
      - not attached, run by ``shirudo upatch map``
@@ -113,8 +118,8 @@ Every attached program becomes one link pinned at
 ``/run/shirudo/bpffs/upatches/<name>/link`` when the upatch has one attach
 program, and at ``link_0``, ``link_1`` and so on, in the order of the
 object, when it has several. ``<name>`` has every ``.`` written as ``~d``.
-A upatch containing XDP always uses ``link_0``, ``link_1`` and so on,
-because one program can attach to several interfaces.
+A upatch with an XDP or a tcx program always uses ``link_0``, ``link_1``
+and so on, because one program can attach to several interfaces.
 
 fentry and fexit
 ----------------
@@ -676,7 +681,7 @@ conditions are the refusals ``on_refusal`` decides on.
      - ``tampered``, ``UpatchesMeasured``
    * - An ``xdp_prog_<i>`` pin is missing
      - not a load failure
-     - ``upatch reconcile: an XDP program of <name>: <error>``
+     - ``upatch reconcile: a device program of <name>: <error>``
      - Not checked
      - Failed, ``tampered``
      - ``tampered``, ``UpatchesMeasured``
@@ -688,8 +693,8 @@ conditions are the refusals ``on_refusal`` decides on.
      - None: ``status`` checks that the pin exists, not what it holds
    * - The guards refuse the pin or the link
      - not a load failure
-     - The same line, or the report message ``the guards refused the XDP
-       link``
+     - The same line, or the report message ``the guards refused a
+       device link``
      - Not checked
      - Failed, ``lsm_denied``
      - The verdict does not change. The tamper counters count a refusal
@@ -739,6 +744,135 @@ the tree sync report carry the failure. A boot restore that fails
 leaves the host ``reboot-pending``. :doc:`/reference/failure-categories`
 has the errno and the remedy of each category, and
 :doc:`/operate/run/read-status` each reason ``PlansApplied`` gives.
+
+tcx
+---
+
+``tcx/ingress`` and ``tcx/egress`` are the sections of a tcx program, a
+classifier that runs on every packet a device receives or sends, once
+the kernel has built the socket buffer. As with `XDP`_, the section
+names no device: the attach script of the upatch returns a plan, and the
+target attaches the program to the devices the plan names for it, in
+the initial network namespace, at load, at boot restore and at each
+``upatch reconcile`` pass. The script, ``on_refusal``, the record of a
+refusal, reconcile, a device that left the namespace and a script that
+fails work as the XDP section describes. This section gives what
+differs.
+
+Direction
+~~~~~~~~~
+
+The section is where the direction comes from, and a plan has no field
+for it. The kernel binds no classifier to a direction: a program loaded
+for ``tcx/ingress`` attaches to egress as well. shirudo creates each
+link with the attach type of the signed section, and before it pins the
+link it checks that the kernel reports a tcx link on the device the
+plan names, in that direction.
+
+``shirudo build`` refuses every other section name of a classifier, as
+`Refused sections`_ lists: ``tc`` and ``classifier`` say no direction,
+``tc/ingress`` and ``tc/egress`` are the names of programs for a
+``cls_bpf`` filter, which shirudo does not attach, and a ``netkit``
+program goes on a device type of its own.
+
+A upatch with a tcx program carries an attach script, as one with an XDP
+program does, and may hold programs of both directions and XDP programs
+beside them. A program whose plan names no device still loads: a pin of
+its own, ``tcx_prog_<i>``, keeps it.
+
+Place in the chain
+~~~~~~~~~~~~~~~~~~
+
+A device runs up to 63 tcx programs in each direction, one after the
+other: the chain of that device and direction. The programs of loaded
+upatches run in the order of the upatch names, compared byte by byte,
+and the programs of one upatch in the order of the object. The order
+does not depend on which upatch loaded first or which device appeared
+when. shirudo reads the chain and creates each link before the first
+link of the chain that comes after it in that order, or at the end. The
+kernel takes the link only into the chain that was read, by its
+revision, so a chain that changed in between is read again, up to four
+times.
+
+A program hands the packet to the next one by returning ``TCX_NEXT``.
+Any other return value is the verdict and ends the chain for that
+packet: a program that returns ``TCX_PASS`` hides the packet from every
+program after it. :doc:`/upatches/write/pitfalls` says what else a tcx
+program does not see.
+
+Only a task with runtime authority creates a link on a target, so the
+entries of a chain are the links of loaded upatches. shirudo passes over
+an entry that is none of them and leaves it where it is.
+
+A full chain
+~~~~~~~~~~~~
+
+A tcx attach has one refusal, a chain that already holds 63 programs,
+with the failure category ``tcx_chain_full``. ``on_refusal`` decides on
+it as on the refusals of an XDP device, and the measurement register
+and the eventlog record it as a ``link_refused`` event either way.
+
+``status`` attaches nothing, so it takes a ``"skip"`` link as refused
+only while it reads a full chain on the device. A device that lacks the
+link with room in its chain is a difference until a pass attaches it.
+
+Pins and location
+~~~~~~~~~~~~~~~~~
+
+``init`` and ``status`` require the ``tcx_prog_<i>`` pin of each tcx
+program and count none of its link pins, as for XDP. The location names
+the direction and the device of the first link, as in
+``tcx/ingress/eth0 (+3)``, or ``tcx (waiting for a device)`` when there
+is none. A upatch that holds XDP programs too reports the hook of its
+first link.
+
+A tcx link follows its device into another network namespace and
+reports the index the device has there, which another device can have
+here. The chain tells where the link is: the device of this namespace
+with that index runs the program when its chain holds the link, and a
+link that no chain here holds is on a device that left, and is kept.
+
+What differs from the XDP outcomes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The rows of `Outcomes`_ that are not about an XDP refusal hold for tcx,
+with ``tcx/ingress:`` or ``tcx/egress:`` in place of ``XDP:`` in the
+journal and ``tcx_prog_<i>`` in place of ``xdp_prog_<i>``. These are
+its own:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 17 15 24 12 12 20
+
+   * - Condition
+     - Load category
+     - Journal
+     - Load and boot restore
+     - Reconcile
+     - ``status``
+   * - The chain holds 63 programs
+     - ``tcx_chain_full``
+     - ``tcx/ingress: attach <device> (ifindex <n>): the chain of the
+       device takes no more programs``, or ``tcx/ingress: skipping ...``
+       with the same reason
+     - Failed for ``"fail"``, skipped for ``"skip"``
+     - Skipped, without a warning
+     - ``its chain is full``: ``degraded`` for ``"fail"``, skipped for
+       ``"skip"``
+   * - A link on another device or in the other direction, or a run
+       outside the initial network namespace
+     - ``attach_scope_mismatch``
+     - ``... the link is not on the device and direction it was made
+       for``
+     - Failed
+     - Failed
+     - No condition of its own
+   * - The chain changed at each of four tries
+     - ``unknown``
+     - ``... Device or resource busy``
+     - Failed
+     - Skipped, with a warning
+     - ``not attached`` and ``degraded`` until a pass attaches it
 
 Programs that attach nowhere
 ----------------------------
@@ -810,7 +944,8 @@ it generates a loader.
      - ``uretprobe offsets are unsupported in section '<section>'``
    * - ``sk_skb``, ``sk_skb/*``
      - ``unsupported sk_skb section '<section>'; supported network packet
-       sections are cgroup_skb/ingress, cgroup_skb/egress, and netfilter``
+       sections are cgroup_skb/ingress, cgroup_skb/egress, netfilter,
+       xdp.frags, tcx/ingress and tcx/egress``
    * - ``socket``, ``socket_filter`` and their ``/`` forms
      - ``unsupported socket filter section '<section>'; shirudo upatches
        require a pinnable bpf_link lifecycle``
@@ -824,11 +959,18 @@ it generates a loader.
      - ``unsupported section '<section>'; an XDP program takes the
        section xdp.frags, and the attach script of its upatch says which
        devices it goes on``
-   * - every other section, ``tp/``, ``raw_tp/`` and ``tc`` among them
+   * - ``tc``, ``tc/*``, ``tcx``, other ``tcx/*``, ``classifier``,
+       ``action``
+     - ``unsupported section '<section>'; a tcx program takes the
+       section tcx/ingress or tcx/egress, and the attach script of its
+       upatch says which devices it goes on``
+   * - every other section, ``tp/``, ``raw_tp/`` and ``netkit/`` among
+       them
      - ``unsupported section '<section>'; supported are fentry, fexit,
        fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi,
        kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s],
-       uretprobe.multi[.s], cgroup_skb, netfilter and xdp.frags``
+       uretprobe.multi[.s], cgroup_skb, netfilter, xdp.frags,
+       tcx/ingress and tcx/egress``
    * - ``syscall`` with another program name
      - ``SEC("syscall") program '<name>' must be named shirudo_test__<id>``
 
@@ -840,7 +982,7 @@ on state that root can arrange on the target: the mount of
 ``/sys/fs/cgroup``, the network namespace of the loading process, the
 sysfs files that name the kprobe and uprobe PMUs. Before shirudo pins a
 link, it asks the kernel about the link and compares the answer with the
-signed metadata:
+signed metadata, and for a device link with the device its plan names:
 
 .. list-table::
    :header-rows: 1
@@ -867,6 +1009,11 @@ signed metadata:
    * - ``uprobe.multi``, ``uretprobe.multi``
      - a uprobe multi link with as many offsets as recorded and the same
        direction
+   * - ``xdp.frags``
+     - an XDP link on the device the plan names
+   * - ``tcx/ingress``, ``tcx/egress``
+     - a tcx link on the device the plan names, with the attach type of
+       the section
    * - ``fmod_ret``
      - a tracing link with attach type ``BPF_MODIFY_RETURN``
    * - ``fentry``, ``fexit``, ``lsm``, ``tp_btf``

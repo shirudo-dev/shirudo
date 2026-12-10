@@ -288,18 +288,19 @@ The details that say more than ``OK`` are below, with what each means.
    * - ``UpatchesMeasured``
      - ``ALERT``
      - ``<n> archives differ from the loaded payload: <names>``
-     - The sealed archive of a loaded XDP upatch changed or is gone, so
-       ``upatch reconcile`` refuses to run and new devices stay
-       uncovered. Handle it as an incident:
+     - The sealed archive of a loaded upatch that has an XDP or a tcx
+       program changed or is gone, so ``upatch reconcile`` refuses to
+       run and new devices stay uncovered. Handle it as an incident:
        :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``UpatchesMeasured``
      - ``ALERT``
      - ``<n> upatches are missing a link or their archive: <names>``
      - A loaded upatch has fewer link pins than its signed metadata
        implies, so part of it is detached, or its sealed archive is gone
-       or unusable. For XDP that is an ``xdp_prog_<i>`` pin or the link
-       of another attach program: a device going away is not a missing
-       link, but a loaded upatch whose whole pin directory is gone is.
+       or unusable. For a upatch with an XDP or a tcx program that is an
+       ``xdp_prog_<i>`` or ``tcx_prog_<i>`` pin or the link of another
+       attach program: a device going away is not a missing link, but a
+       loaded upatch whose whole pin directory is gone is.
        Handle it as an incident.
    * - ``UpatchesMeasured``
      - ``ALERT``
@@ -347,8 +348,10 @@ The details that say more than ``OK`` are below, with what each means.
        ``xdp_driver_refused`` for the program, which reads ``skipped:
        refused by its driver``. That record is one for each program,
        not for each device, so a second device that lacks the link and
-       shows no reason reads the same. Each reconcile pass tries a
-       skipped link again.
+       shows no reason reads the same. A tcx link reads ``skipped: its
+       chain is full`` while the chain of its device and direction
+       holds 63 programs. Each reconcile pass tries a skipped link
+       again.
 
        A kept entry is a link whose device was moved to another network
        namespace, with the index the device has there. No plan names
@@ -363,7 +366,8 @@ The details that say more than ``OK`` are below, with what each means.
      - Each device a plan names that does not run the upatch, with what
        it reports: ``no native XDP``, ``no multi-buffer XDP``, ``another
        XDP program attached``, generic or offloaded included, which
-       shirudo never attaches, or ``not attached``. A link with
+       shirudo never attaches, ``its chain is full`` for a tcx link, or
+       ``not attached``. A link with
        ``on_refusal = "skip"`` is listed here only while nothing says
        that its device refuses it, and as skipped once something does.
        ``not in the plan`` is a device that runs the upatch and that
@@ -374,8 +378,8 @@ The details that say more than ``OK`` are below, with what each means.
        udev does not announce, such as a veth peer moving namespace,
        for up to a minute. One that stays listed is unfiltered: its
        driver refused the program, a setting such as LRO turned its XDP
-       off, or the reconcile units are stopped. See
-       :ref:`status-degraded`.
+       off, its tcx chain is full, or the reconcile units are stopped.
+       See :ref:`status-degraded`.
    * - ``PlansApplied``
      - ``WARN``
      - ``attach plans not checked: <error>``
@@ -585,8 +589,8 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
        :doc:`/operate/run/attest`.
    * - ``degraded``
      - Enforcement is up, but this report has no register to check, or
-       the device links of an XDP upatch are not those its attach
-       script plans.
+       the device links of a upatch are not those its attach script
+       plans.
      - Read the reason. See :ref:`status-degraded`.
    * - ``reboot-pending``
      - A config activation is pending until the next reboot. Every
@@ -632,9 +636,9 @@ order ``status`` checks them.
        measurement`` section shows which lines disagree.
    * - ``the archive of a loaded upatch differs from what was loaded``
      - ``UpatchesMeasured``
-     - The sealed archive of a loaded XDP upatch changed or is gone.
-       ``upatch reconcile`` refuses to run, so new devices stay
-       uncovered.
+     - The sealed archive of a loaded upatch that has an XDP or a tcx
+       program changed or is gone. ``upatch reconcile`` refuses to run,
+       so new devices stay uncovered.
    * - ``a loaded upatch is missing a link or its archive``
      - ``UpatchesMeasured``
      - A loaded upatch has fewer link pins than its signed metadata
@@ -809,8 +813,9 @@ away, such as an LRO setting, a smaller queue count or another XDP
 program, and the next ``upatch reconcile`` attaches it. Where the
 device cannot run XDP at all, ship the upatch with an attach script
 that leaves the device out of its plan or gives its link ``on_refusal =
-"skip"``. A device listed as ``not in the plan`` loses the upatch at the
-next reconcile pass. A upatch listed as
+"skip"``. For a tcx link listed as ``its chain is full``, unload a
+upatch that has a program on that device and direction. A device listed
+as ``not in the plan`` loses the upatch at the next reconcile pass. A upatch listed as
 ``the attach script failed`` keeps the links it has: the journal has
 the script's error after ``attach script:``.
 
@@ -825,9 +830,9 @@ A device that stays listed also costs the target work on every
 reconcile pass. The pass takes the register lock, checks the archive
 again and retries the attach, every 60 seconds and on each udev event
 for the device, for as long as the device stays as it is, and logs a
-warning each time for a link that says ``"fail"`` on a device that runs
-no other XDP program. A link listed as skipped is retried the same
-way, without the warning. shirudo does not stop retrying on its own,
+warning each time for a link that says ``"fail"``, unless the device
+runs another XDP program or its tcx chain is full. A link listed as
+skipped is retried the same way, without the warning. shirudo does not stop retrying on its own,
 because a pass has no memory of the last one. Treat a lasting
 ``PlansApplied`` warning as an alert. End it by undoing what makes the
 device refuse, or, if the device is meant to stay that way, by unloading

@@ -25,6 +25,8 @@
 #include "malloc.h"
 #include "paths.h"
 #include "hex.h"
+#include "paths.h"
+#include "tcx.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
 #include "xdp.h"
@@ -124,11 +126,13 @@ int upatch_first_prog_id(const char *name, __u32 *out)
 	return *out ? 0 : -EINVAL;
 }
 
-struct xdp_links {
-	char	device[XDP_IFNAME_MAX];
-	__u32	lowest;
-	__u32	live;
-	__u32	away;
+struct device_links {
+	/* Of the link with the lowest number that is on a device here. */
+	char		device[XDP_IFNAME_MAX];
+	const char	*hook;
+	__u32		lowest;
+	__u32		live;
+	__u32		away;
 };
 
 struct link_info_walk {
@@ -162,16 +166,46 @@ int upatch_each_link_info(const char *name,
 	return upatch_each_link(name, read_link_info, &w);
 }
 
-static int note_xdp_link(__u32 index, const char *pin,
-			 const struct bpf_link_info *info, void *ctx)
+bool upatch_link_on_device(const struct bpf_link_info *info)
 {
-	struct xdp_links *l = ctx;
+	return info->type == BPF_LINK_TYPE_XDP ||
+	       info->type == BPF_LINK_TYPE_TCX;
+}
+
+/* An enum link_place, with the device read for LINK_HERE. */
+static int tcx_link_device(const struct bpf_link_info *info,
+			   struct xdp_device *dev)
+{
+	int place, ret;
+
+	place = tcx_link_place(info->tcx.ifindex, info->tcx.attach_type,
+			       info->id);
+	if (place != LINK_HERE)
+		return place;
+	ret = xdp_device_read(info->tcx.ifindex, dev);
+	if (ret == -ENODEV)
+		return LINK_GONE;
+	return ret ? ret : LINK_HERE;
+}
+
+static int note_device_link(__u32 index, const char *pin,
+			    const struct bpf_link_info *info, void *ctx)
+{
+	struct device_links *l = ctx;
 	struct xdp_device dev;
+	const char *hook;
 	int place;
 
-	if (info->type != BPF_LINK_TYPE_XDP)
+	if (info->type == BPF_LINK_TYPE_XDP) {
+		hook = "xdp";
+		place = xdp_link_place(info->xdp.ifindex, info->prog_id, &dev);
+	} else if (info->type == BPF_LINK_TYPE_TCX) {
+		hook = info->tcx.attach_type == BPF_TCX_EGRESS ?
+		       "tcx/egress" : "tcx/ingress";
+		place = tcx_link_device(info, &dev);
+	} else {
 		return 0;
-	place = xdp_link_place(info->xdp.ifindex, info->prog_id, &dev);
+	}
 	if (place < 0)
 		return place;
 	if (place == LINK_AWAY)
@@ -180,6 +214,7 @@ static int note_xdp_link(__u32 index, const char *pin,
 		return 0;
 	if (!l->live || index < l->lowest) {
 		l->lowest = index;
+		l->hook = hook;
 		if (strscpy(l->device, dev.name, sizeof(l->device)) < 0)
 			return -E2BIG;
 	}
@@ -188,16 +223,19 @@ static int note_xdp_link(__u32 index, const char *pin,
 }
 
 /*
- * The first device of this network namespace and how many more there
- * are, then how many links are on a device that is away.
+ * The hook and device of the first link on a device of this network
+ * namespace and how many more such links there are, then how many links
+ * are on a device that is away. Without a link here, the hook is what
+ * the first program pin is named for.
  */
-static int xdp_location(const char *name, char *out, size_t cap)
+static int device_location(const char *name, const struct upatch_pins *pins,
+			   char *out, size_t cap)
 {
-	struct xdp_links links = {};
+	struct device_links links = {};
 	char rest[48] = "";
 	int ret, n = 0;
 
-	ret = upatch_each_link_info(name, note_xdp_link, &links);
+	ret = upatch_each_link_info(name, note_device_link, &links);
 	if (ret)
 		return ret;
 	if (links.live > 1 && links.away)
@@ -212,9 +250,13 @@ static int xdp_location(const char *name, char *out, size_t cap)
 	if (n < 0)
 		return -E2BIG;
 	if (links.live)
-		n = strsprintf(out, cap, "xdp/%s%s", links.device, rest);
+		n = strsprintf(out, cap, "%s/%s%s", links.hook, links.device,
+			       rest);
 	else
-		n = strsprintf(out, cap, "xdp%s", rest);
+		n = strsprintf(out, cap, "%s%s",
+			       str_has_prefix(pins->first_dev_pin,
+					      TCX_PROG_PIN_PREFIX) ? "tcx" : "xdp",
+			       rest);
 	return n < 0 ? -E2BIG : 0;
 }
 
@@ -365,7 +407,7 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 	if (ret)
 		return ret;
 	if (pins.nr_dev_progs)
-		return xdp_location(name, out, cap);
+		return device_location(name, &pins, out, cap);
 	link_fd = upatch_open_first_link(name);
 	if (link_fd < 0)
 		return link_fd;
@@ -529,7 +571,7 @@ void upatch_loaded_at(const char *name, char *out, size_t cap)
 	out[0] = '\0';
 	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
 		return;
-	/* Later XDP links change the directory's ctime; a program pin stays. */
+	/* Later device links change the directory's ctime; a program pin stays. */
 	if (upatch_pins_read(name, &pins))
 		return;
 	if (pins.nr_dev_progs &&

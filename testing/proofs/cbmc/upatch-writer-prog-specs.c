@@ -83,9 +83,11 @@ struct shape {
 	PROG(sec, TAKEN, kind, target, offset)
 #define REFUSE(sec) \
 	{ sec, "p", TAIL_NONE, REFUSED }
-#define XDP(sec, tail, verdict) \
+#define DEVICE(sec, kind, tail, verdict) \
 	{ sec, "p", tail, verdict, UPATCH_PROG_ROLE_ATTACH, \
-	  UPATCH_ATTACH_XDP, "" }
+	  UPATCH_ATTACH_##kind, "" }
+#define XDP(sec, tail, verdict) \
+	DEVICE(sec, XDP, tail, verdict)
 #define SERIALIZER(map, tail, verdict) \
 	{ "syscall", SERIALIZER_PREFIX map, tail, verdict, \
 	  UPATCH_PROG_ROLE_SERIALIZER }
@@ -149,6 +151,21 @@ static const struct {
 	{ 1, { REFUSE("?xdp") } },
 	{ 1, { REFUSE("xdp/2") } },
 	{ 1, { REFUSE("xdp.frags/devmap") } },
+#elif defined(TCX_OBJECTS)
+	{ 1, { PLAIN("tcx/ingress", TCX_INGRESS) } },
+	{ 1, { PLAIN("tcx/egress", TCX_EGRESS) } },
+	{ 1, { PLAIN("?tcx/ingress", TCX_INGRESS) } },
+	{ 1, { DEVICE("tcx/ingress", TCX_INGRESS, TAIL_SEC, EITHER) } },
+	{ 1, { DEVICE("tcx/egress", TCX_EGRESS, TAIL_SEC, EITHER) } },
+	{ 2, { PLAIN("tcx/egress", TCX_EGRESS),
+	       PLAIN("tcx/ingress", TCX_INGRESS) } },
+	{ 2, { XDP("xdp.frags", TAIL_NONE, TAKEN),
+	       PLAIN("tcx/egress", TCX_EGRESS) } },
+	{ 1, { { "tcx", "p", TAIL_SEC, REFUSED } } },
+	{ 1, { { "tc", "p", TAIL_SEC, REFUSED } } },
+	{ 1, { REFUSE("tcx/ingress/2") } },
+	{ 1, { REFUSE("classifier") } },
+	{ 1, { REFUSE("action") } },
 #elif defined(UPROBE_OBJECTS)
 	{ 1, { UPROBE(AT("uprobe", "f"), UPROBE, "f", 0, 20) } },
 	{ 1, { UPROBE(AT("uprobe.s", "fn+0x1f"), UPROBE, "fn", 31, 1) } },
@@ -480,7 +497,7 @@ static void *metadata_realloc(void *ptr, size_t old_nmemb, size_t new_nmemb,
 }
 #endif
 
-#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS)
+#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS) || defined(TCX_OBJECTS)
 /*
  * Re-store only a value proved equal, so the reader's attach branches and
  * allocation sizes depend on constants rather than reads of heap bytes.
@@ -677,7 +694,7 @@ void harness(void)
 			 "a table of the length the format gives");
 	/* As just shown, so that CBMC takes both for the constants they are. */
 	__CPROVER_assume(md && len == table_len());
-#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS)
+#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS) || defined(TCX_OBJECTS)
 	constant_metadata(md, nr_maps, len);
 #endif
 	ret = prog_specs_parse(md, len, nr_maps, NR_PROGS, &specs);

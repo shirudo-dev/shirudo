@@ -255,7 +255,8 @@ def programValid (g : List UInt8) : Bool :=
 `chain_link_refusal()` knows. -/
 def refusals : List (List UInt8) :=
   [ascii "xdp_native_unsupported", ascii "xdp_multibuf_unsupported",
-    ascii "xdp_driver_refused", ascii "xdp_device_occupied"]
+    ascii "xdp_driver_refused", ascii "xdp_device_occupied",
+    ascii "tcx_chain_full"]
 
 /-- What the encoding needs of a refused link: its name as `NameFits`,
 its program and category C strings, and its index a `__u32`. -/

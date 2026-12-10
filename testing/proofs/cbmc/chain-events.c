@@ -441,6 +441,7 @@ void harness(void)
 		link_refused_category("xdp_native_unsupported", true);
 		link_refused_category("xdp_multibuf_unsupported", true);
 		link_refused_category("xdp_driver_refused", true);
+		link_refused_category("tcx_chain_full", true);
 		link_refused_category("attach_scope_mismatch", false);
 		link_refused_category("", false);
 	}

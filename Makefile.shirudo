@@ -244,6 +244,7 @@ UTIL_SRCS := \
     util/loader.c \
     util/upatch.c \
     util/xdp.c \
+    util/tcx.c \
     util/netlink.c \
     util/attach.c \
     util/measured.c \
@@ -865,6 +866,7 @@ TEST_HELPERS := $(VERITY_TEST_HELPERS) \
                 testing/helper/test-signed-load \
                 testing/helper/test-upatch-link-lockdown \
                 testing/helper/test-xdp \
+                testing/helper/test-tcx \
                 testing/helper/test-exec-churn \
 		testing/end2end/exec-paths \
 		testing/end2end/policy-exec
@@ -1023,6 +1025,11 @@ testing/helper/test-xdp: testing/helper/test-xdp.c $(LIBBPF_A)
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LIBELF_LIBS) $(ZLIB_LIBS)
 
+testing/helper/test-tcx: testing/helper/test-tcx.c util/tcx.o util/netlink.o \
+		util/string.o util/malloc.o $(LIBBPF_A)
+	@printf '  CC      $@\n'
+	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LIBELF_LIBS) $(ZLIB_LIBS)
+
 # Needs the vendored uapi bpf.h (excl_prog_hash / fd_array_cnt / keyring_id
 # are newer than a stock system header) and libcrypto for SHA-256.
 testing/helper/test-signed-load: testing/helper/test-signed-load.c
@@ -1035,7 +1042,7 @@ testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o 
                         util/tls_openssl.o util/serializer.o util/seal.o \
                         util/config.o util/image_config.o \
                         util/upatch_decode.o util/lua_sandbox.o util/upatch_pins.o \
-                        util/upatch_resolve.o util/xdp.o util/netlink.o \
+                        util/upatch_resolve.o util/xdp.o util/tcx.o util/netlink.o \
                         util/upatch.o util/json.o util/string.o util/log.o \
                         util/paths.o \
                         util/io.o util/malloc.o $(LIBBPF_A) util/hex.o util/timefmt.o
@@ -1054,7 +1061,7 @@ testing/helper/test-upatch-prog-metadata: testing/helper/test-upatch-prog-metada
 
 testing/helper/test-upatch-serializer-pages: testing/helper/test-upatch-serializer-pages.c \
                                        util/upatch_maps.o util/upatch_pins.o util/upatch_resolve.o \
-                                       util/xdp.o util/netlink.o \
+                                       util/xdp.o util/tcx.o util/netlink.o \
                                        util/serializer.o util/seal.o \
                                        util/json.o util/string.o \
                                        util/config.o util/image_config.o \
@@ -1344,7 +1351,7 @@ $(FUZZ_OUT)/fuzz-elf: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-serializer: testing/fuzz/fuzz-serializer.c $(FUZZ_BASE) \
                               util/upatch_maps.c util/upatch_pins.c \
                               util/upatch_resolve.c util/serializer.c $(FUZZ_SEAL) util/io.c util/paths.c \
-                              util/timefmt.c util/xdp.c util/netlink.c $(LIBBPF_A)
+                              util/timefmt.c util/xdp.c util/tcx.c util/netlink.c $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-serializer: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-serializer: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-cms: testing/fuzz/fuzz-cms.c $(FUZZ_BASE) util/keys.c \
@@ -1415,7 +1422,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/upatch_resolve.c util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \
-                              util/xdp.c util/netlink.c $(FUZZ_SEAL) $(LIBBPF_A)
+                              util/xdp.c util/tcx.c util/netlink.c $(FUZZ_SEAL) $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which
 # builtin-upatch.c calls, with LuaJIT alone; upatch info runs no Lua.
 $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS) \

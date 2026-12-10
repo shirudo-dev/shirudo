@@ -27,6 +27,7 @@
 #include "measured.h"
 #include "paths.h"
 #include "seal.h"
+#include "tcx.h"
 #include "upatch.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
@@ -168,26 +169,27 @@ int upatch_archive_verify(const char *name,
 	return 0;
 }
 
-static int count_non_xdp_link(__u32 index, const char *pin,
-			      const struct bpf_link_info *info, void *ctx)
+static int count_other_link(__u32 index, const char *pin,
+			    const struct bpf_link_info *info, void *ctx)
 {
 	__u32 *found = ctx;
 
-	if (info->type != BPF_LINK_TYPE_XDP)
+	if (!upatch_link_on_device(info))
 		(*found)++;
 	return 0;
 }
 
 /*
- * XDP links come and go with devices, so their number says nothing. What
- * cannot change is a program pin for each XDP program and a link for each
- * other attach program. Link numbers are shared and shift with the devices,
- * so the kernel says which links are which.
+ * Device links come and go with devices, so their number says nothing.
+ * What cannot change is a program pin for each device program and a link
+ * for each other attach program. Link numbers are shared and shift with
+ * the devices, so the kernel says which links are which.
  */
-static int xdp_upatch_complete(const char *name, const struct prog_spec *specs,
-			       __u32 nr_progs, __u32 nr_attach)
+static int device_upatch_complete(const char *name,
+				  const struct prog_spec *specs,
+				  __u32 nr_progs, __u32 nr_attach)
 {
-	__u32 i, nr_xdp = 0, found = 0;
+	__u32 i, nr_device = 0, found = 0;
 	char pin[PATH_MAX];
 	struct stat st;
 	int ret;
@@ -195,18 +197,18 @@ static int xdp_upatch_complete(const char *name, const struct prog_spec *specs,
 	for (i = 0; i < nr_progs; i++) {
 		if (!kind_is_device(specs[i].kind))
 			continue;
-		nr_xdp++;
+		nr_device++;
 		if (upatch_dev_prog_pin(pin, sizeof(pin), name, specs[i].kind, i))
 			return -ENAMETOOLONG;
 		if (stat(pin, &st))
 			return errno == ENOENT ? 0 : -errno;
 	}
-	if (nr_attach == nr_xdp)
+	if (nr_attach == nr_device)
 		return 1;
-	ret = upatch_each_link_info(name, count_non_xdp_link, &found);
+	ret = upatch_each_link_info(name, count_other_link, &found);
 	if (ret)
 		return ret;
-	return found == nr_attach - nr_xdp;
+	return found == nr_attach - nr_device;
 }
 
 static int links_complete_specs(const char *name,
@@ -224,7 +226,7 @@ static int links_complete_specs(const char *name,
 			has_device = true;
 	}
 	if (has_device)
-		return xdp_upatch_complete(name, specs, nr_progs, nr_attach);
+		return device_upatch_complete(name, specs, nr_progs, nr_attach);
 	ret = upatch_pins_read(name, &pins);
 	return ret ? ret : upatch_pins_complete(&pins, nr_attach);
 }
@@ -285,43 +287,68 @@ int upatch_archive_specs(const char *name,
 
 struct device_pins_scan {
 	struct attach_pins	*pins;
+	const struct prog_spec	*specs;
 	/* By program, 0 for one that attaches to no device. */
 	__u32			*prog_ids;
 	__u32			nr_progs;
 	__u32			next;
 };
 
+/*
+ * Where the device of a link is, as an enum link_place, with the index
+ * the link reports in *ifindex. -ESTALE for a link of another hook than
+ * the signed section of its program names.
+ */
+static int device_link_place(const struct bpf_link_info *info, __u32 kind,
+			     __u32 *ifindex)
+{
+	struct xdp_device dev;
+
+	if (kind_is_tcx(kind)) {
+		if (info->type != BPF_LINK_TYPE_TCX ||
+		    info->tcx.attach_type != (__u32)tcx_attach_type(kind))
+			return -ESTALE;
+		*ifindex = info->tcx.ifindex;
+		return tcx_link_place(*ifindex, tcx_attach_type(kind), info->id);
+	}
+	if (info->type != BPF_LINK_TYPE_XDP)
+		return -ESTALE;
+	*ifindex = info->xdp.ifindex;
+	return xdp_link_place(*ifindex, info->prog_id, &dev);
+}
+
 static int scan_device_pin(__u32 index, const char *pin,
 			   const struct bpf_link_info *info, void *ctx)
 {
 	struct device_pins_scan *scan = ctx;
-	struct xdp_device dev;
+	__u32 ifindex = 0, i;
 	int place;
-	__u32 i;
 
 	if (index == UINT32_MAX)
 		return -EOVERFLOW;
 	if (index >= scan->next)
 		scan->next = index + 1;
-	if (info->type != BPF_LINK_TYPE_XDP)
+	if (!upatch_link_on_device(info))
 		return 0;
 	for (i = 0; i < scan->nr_progs; i++)
 		if (scan->prog_ids[i] && scan->prog_ids[i] == info->prog_id)
 			break;
 	if (i == scan->nr_progs)
 		return -ESTALE;
-	place = xdp_link_place(info->xdp.ifindex, info->prog_id, &dev);
+	place = device_link_place(info, scan->specs[i].kind, &ifindex);
 	if (place < 0)
 		return place;
 	return attach_pins_add(scan->pins, index, i,
-			       place == LINK_HERE ? info->xdp.ifindex : 0,
-			       place == LINK_AWAY ? info->xdp.ifindex : 0);
+			       place == LINK_HERE ? ifindex : 0,
+			       place == LINK_AWAY ? ifindex : 0);
 }
 
 int upatch_device_pins(const char *name, const struct prog_spec *specs,
 		       __u32 nr_progs, struct attach_pins *pins, __u32 *next)
 {
-	struct device_pins_scan scan = { .pins = pins, .nr_progs = nr_progs };
+	struct device_pins_scan scan = {
+		.pins = pins, .specs = specs, .nr_progs = nr_progs,
+	};
 	int ret = 0;
 	__u32 i;
 
@@ -346,6 +373,80 @@ int upatch_device_pins(const char *name, const struct prog_spec *specs,
 		ret = upatch_each_link_info(name, scan_device_pin, &scan);
 	xfree(scan.prog_ids, size_mul(nr_progs, sizeof(*scan.prog_ids)));
 	*next = scan.next;
+	return ret;
+}
+
+struct tcx_prog {
+	__u32	index;
+	__u32	id;
+};
+
+struct tcx_scan {
+	struct tcx_members	*members;
+	const char		*name;
+	struct tcx_prog		*progs;
+	__u32			nr_progs;
+};
+
+static int scan_tcx_prog(__u32 index, __u32 type, const char *pin, void *ctx)
+{
+	struct tcx_scan *scan = ctx;
+	struct tcx_prog *grown;
+	__u32 id;
+	int fd;
+
+	if (type != BPF_PROG_TYPE_SCHED_CLS)
+		return 0;
+	fd = upatch_dev_prog_open(scan->name, UPATCH_ATTACH_TCX_INGRESS, index,
+				  &id);
+	if (fd < 0)
+		return fd;
+	close(fd);
+	grown = xreallocarray(scan->progs, scan->nr_progs, scan->nr_progs + 1,
+			      sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	scan->progs = grown;
+	grown[scan->nr_progs++] = (struct tcx_prog){ .index = index, .id = id };
+	return 0;
+}
+
+static int scan_tcx_link(__u32 index, const char *pin,
+			 const struct bpf_link_info *info, void *ctx)
+{
+	struct tcx_scan *scan = ctx;
+	__u32 i;
+
+	if (info->type != BPF_LINK_TYPE_TCX)
+		return 0;
+	for (i = 0; i < scan->nr_progs; i++) {
+		if (scan->progs[i].id == info->prog_id)
+			return tcx_members_add(scan->members, scan->name,
+					       scan->progs[i].index, info->id);
+	}
+	return 0;
+}
+
+static int scan_tcx_upatch(const char *name, void *ctx)
+{
+	struct tcx_scan scan = { .members = ctx, .name = name };
+	int ret;
+
+	ret = upatch_each_dev_prog(name, scan_tcx_prog, &scan);
+	if (!ret && scan.nr_progs)
+		ret = upatch_each_link_info(name, scan_tcx_link, &scan);
+	xfree(scan.progs, size_mul(scan.nr_progs, sizeof(*scan.progs)));
+	return ret;
+}
+
+int upatch_tcx_members(struct tcx_members *members)
+{
+	int ret;
+
+	*members = (struct tcx_members){};
+	ret = upatch_each_pinned(scan_tcx_upatch, members);
+	if (ret)
+		tcx_members_free(members);
 	return ret;
 }
 
@@ -419,6 +520,7 @@ struct planned_upatch {
 	const char			*name;
 	char				payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 	const struct attach_script	*script;
+	const struct prog_spec		*specs;
 };
 
 static void note_err(int *slot, int err)
@@ -484,6 +586,32 @@ static bool driver_refusal_noted(const struct checks_walk *w,
 				     "xdp_driver_refused");
 }
 
+/* A chain that is full shows why a link is not in it. */
+static int note_missing_tcx_link(struct checks_walk *w,
+				 const struct planned_upatch *planned,
+				 const struct attach_link *link,
+				 const struct xdp_device *dev)
+{
+	__u32 kind = planned->specs[link->program].kind;
+	struct tcx_chain chain;
+	int err;
+
+	err = tcx_chain_read(link->ifindex, tcx_attach_type(kind), &chain);
+	if (err == -ENODEV)
+		return 0;
+	if (err) {
+		note_err(&w->c->coverage_err, err);
+		return 0;
+	}
+	if (!tcx_chain_full(&chain))
+		return note_uncovered(w, planned->name, dev->name,
+				      "not attached");
+	if (link->skip_refused)
+		return note_skipped(w, planned->name, dev->name,
+				    "its chain is full");
+	return note_uncovered(w, planned->name, dev->name, "its chain is full");
+}
+
 static int note_missing_link(struct checks_walk *w,
 			     const struct planned_upatch *planned,
 			     const struct attach_link *link)
@@ -503,6 +631,8 @@ static int note_missing_link(struct checks_walk *w,
 		note_err(&w->c->coverage_err, err);
 		return 0;
 	}
+	if (kind_is_tcx(planned->specs[link->program].kind))
+		return note_missing_tcx_link(w, planned, link, &dev);
 	attached = xdp_device_attached(&dev);
 	if (!attached)
 		err = xdp_device_features(link->ifindex, &features);
@@ -575,7 +705,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 			  const struct upatch *u,
 			  const struct prog_spec *specs)
 {
-	struct planned_upatch planned = { .name = name };
+	struct planned_upatch planned = { .name = name, .specs = specs };
 	struct attach_upatch_script script;
 	struct attach_plan plan = {};
 	struct attach_pins pins = {};
@@ -613,7 +743,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 }
 
 /*
- * One verified read of an XDP upatch's archive serves the three checks:
+ * One verified read of the archive of a upatch with a device program
+ * serves the three checks:
  * its hash, the links its metadata implies and the device links its
  * attach script plans.
  */
@@ -671,8 +802,8 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 	int ret;
 
 	/*
-	 * Elsewhere the devices are another namespace's, whether or not an
-	 * XDP upatch is found to check them against.
+	 * Elsewhere the devices are another namespace's, whether or not a
+	 * upatch with a device program is found to check them against.
 	 */
 	if (c->uncovered) {
 		ret = netns_initial();

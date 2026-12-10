@@ -166,6 +166,7 @@ static const char link_refusals[][CHAIN_LINK_CATEGORY_MAX + 1] = {
 	"xdp_multibuf_unsupported",
 	"xdp_driver_refused",
 	"xdp_device_occupied",
+	"tcx_chain_full",
 };
 
 bool chain_link_refusal(const char *category)

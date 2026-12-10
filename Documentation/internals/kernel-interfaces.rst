@@ -71,6 +71,32 @@ XDP uses ``BPF_LINK_CREATE`` with ``attach_type=BPF_XDP``,
 ``flags=XDP_FLAGS_DRV_MODE``. shirudo verifies ``BPF_LINK_TYPE_XDP`` and
 the returned ``xdp.ifindex`` before pinning.
 
+tcx attachment
+--------------
+
+tcx uses ``BPF_LINK_CREATE`` with ``attach_type=BPF_TCX_INGRESS`` or
+``BPF_TCX_EGRESS``, from the signed section of the program, and
+``target_ifindex`` from the plan of the upatch's attach script. shirudo
+first reads the chain of that device and direction with
+``BPF_PROG_QUERY``, which returns the link ids in the order the programs
+run and the revision of the chain. A link that goes before another is
+created with ``flags=BPF_F_BEFORE | BPF_F_LINK | BPF_F_ID`` and
+``tcx.relative_id`` the id of that link, a link that goes last with no
+flag, and each with ``tcx.expected_revision`` the revision read, so the
+kernel answers ``ESTALE`` for a chain that changed since. shirudo
+verifies ``BPF_LINK_TYPE_TCX``, the returned ``tcx.ifindex`` and
+``tcx.attach_type`` before pinning. The kernel answers ``ERANGE`` when
+the chain holds 63 programs, one less than ``BPF_MPROG_MAX``.
+
+A tcx link stays on its device when the device moves to another network
+namespace, and its ``tcx.ifindex`` is then the index the device has
+there; the kernel clears it only when the device is unregistered.
+``BPF_PROG_QUERY`` looks the index up in the caller's namespace, so the
+chain of the device with that index here says whether the link is on it.
+
+Device facts for the script
+---------------------------
+
 The script reads the devices with netlink dumps, which shirudo sends for
 it on ``NETLINK_ROUTE``, for ``GET`` message types alone, and on
 ``NETLINK_GENERIC``, always with ``NLM_F_REQUEST | NLM_F_DUMP``. It
@@ -89,8 +115,8 @@ five dumps in a row; on a kernel without carried patch 0025 such a
 device ends the dump early and unreported.
 
 Before attaching a link, shirudo reads its device with one
-``RTM_GETLINK`` request for the ifindex. The program the device runs, in
-any mode, comes from the ``IFLA_XDP`` attributes of the answer:
+``RTM_GETLINK`` request for the ifindex. For XDP, the program the device
+runs, in any mode, comes from the ``IFLA_XDP`` attributes of the answer:
 ``IFLA_XDP_DRV_PROG_ID``, and ``IFLA_XDP_SKB_PROG_ID`` or
 ``IFLA_XDP_HW_PROG_ID`` for a program shirudo did not attach. It then
 reads ``NETDEV_A_DEV_XDP_FEATURES`` with ``NETDEV_CMD_DEV_GET`` on the
@@ -223,8 +249,9 @@ where the caller is the loader.
    * - ``BPF_OBJ_PIN``
      - Links at ``upatches/<name>/link`` or ``link_<n>``, serializer
        programs at ``serializers/<map>``, the test-run program at
-       ``test``, each XDP program at ``xdp_prog_<n>``, maps at
-       ``maps/<map>``, under ``/run/shirudo/bpffs``.
+       ``test``, each XDP program at ``xdp_prog_<n>`` and each tcx
+       program at ``tcx_prog_<n>``, maps at ``maps/<map>``, under
+       ``/run/shirudo/bpffs``.
 
 The attach kinds are those of :doc:`/upatches/write/attach-kinds`,
 numbered as in the signed attach metadata. Every call is
@@ -287,6 +314,15 @@ numbered as in the signed attach metadata. Every call is
      - ``BPF_LINK_TYPE_XDP`` and ``xdp.ifindex`` of that device, and the
        initial network namespace once before the script reads the
        devices.
+   * - 14, 15: tcx ingress, tcx egress
+     - ``BPF_TCX_INGRESS``, ``BPF_TCX_EGRESS``
+     - ``target_ifindex`` a device of the attach script's plan,
+       ``tcx.expected_revision`` the revision of the chain as read, and
+       for a link that goes before another ``flags`` ``BPF_F_BEFORE |
+       BPF_F_LINK | BPF_F_ID`` with ``tcx.relative_id``.
+     - ``BPF_LINK_TYPE_TCX``, ``tcx.ifindex`` of that device and
+       ``tcx.attach_type`` of the kind, and the initial network
+       namespace once before the script reads the devices.
    * - 10, 11: uprobe, uretprobe and their ``.s`` forms
      - ``BPF_PERF_EVENT``
      - ``target_fd`` a perf event of the uprobe PMU, below.

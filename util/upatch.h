@@ -209,10 +209,15 @@ struct prog_spec {
 	struct stat target_stat;
 };
 
+static inline bool kind_is_tcx(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_TCX_INGRESS || kind == UPATCH_ATTACH_TCX_EGRESS;
+}
+
 /* The kinds a link puts on a network device, one link for each device. */
 static inline bool kind_is_device(__u32 kind)
 {
-	return kind == UPATCH_ATTACH_XDP;
+	return kind == UPATCH_ATTACH_XDP || kind_is_tcx(kind);
 }
 
 static inline bool kind_is_uprobe_multi(__u32 kind)

@@ -345,6 +345,48 @@ static void an_xdp_program_names_no_site(void)
 	}
 }
 
+static void a_tcx_program_names_a_direction_and_no_site(void)
+{
+	static const __u32 kinds[] = {
+		UPATCH_ATTACH_TCX_INGRESS, UPATCH_ATTACH_TCX_EGRESS,
+	};
+	struct upatch_prog_entry prog = {};
+	struct prog_spec *specs = NULL;
+	__u8 buf[ONE_PROG_LEN];
+	__u32 field, i;
+
+	one_raw_tracepoint(buf, 0);
+	for (i = 0; i < ARRAY_SIZE(kinds); i++) {
+		memset(&prog, 0, sizeof(prog));
+		prog.kind = cpu_to_le32(kinds[i]);
+		memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+		ASSERT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), 0);
+		EXPECT_UEQ(specs[0].kind, kinds[i]);
+		EXPECT_UEQ(specs[0].offset, 0);
+		EXPECT_STREQ(specs[0].target, "");
+		prog_specs_free(specs, 1);
+		specs = NULL;
+		for (field = 0; field < 3; field++) {
+			memset(&prog, 0, sizeof(prog));
+			prog.kind = cpu_to_le32(kinds[i]);
+			if (field == 0)
+				prog.offset = cpu_to_le64(1);
+			else if (field == 1)
+				prog.target[0] = 'x';
+			else
+				prog.map[0] = 'x';
+			memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+			EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), -EINVAL);
+			EXPECT_FALSE(specs);
+		}
+	}
+	memset(&prog, 0, sizeof(prog));
+	prog.kind = cpu_to_le32(UPATCH_ATTACH_TCX_EGRESS + 1);
+	memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+	EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), -EINVAL);
+	EXPECT_FALSE(specs);
+}
+
 static void two_xdp_programs_share_a_upatch(void)
 {
 	__u8 buf[sizeof(struct upatch_prog_metadata) +
@@ -886,6 +928,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(member_is_a_name_and_a_payload),
 	UNIT_CASE(name_fits_its_pin_directory),
 	UNIT_CASE(an_xdp_program_names_no_site),
+	UNIT_CASE(a_tcx_program_names_a_direction_and_no_site),
 	UNIT_CASE(two_xdp_programs_share_a_upatch),
 	UNIT_CASE(java_load_opens_with_its_jar),
 	UNIT_CASE(java_header_needs_the_signed_type),

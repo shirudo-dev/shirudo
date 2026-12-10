@@ -34,7 +34,7 @@ int upatch_each_link_info(const char *name,
 				    const struct bpf_link_info *info, void *ctx),
 			  void *ctx);
 
-/* From the first link, or from an XDP program pin when it has none. */
+/* From the first link, or from a device program pin when it has none. */
 int upatch_first_prog_id(const char *name, __u32 *out);
 
 /*
@@ -66,6 +66,9 @@ const char *upatch_tracing_link_kind(const struct bpf_link_info *info);
  * and counts none it skips of the uprobe kinds.
  */
 bool upatch_link_counts_misses(const struct bpf_link_info *info);
+
+/* Whether the link puts a device program on a network device. */
+bool upatch_link_on_device(const struct bpf_link_info *info);
 
 /* What the link counts itself, beside its program's recursion_misses. */
 __u64 upatch_link_missed(const struct bpf_link_info *info);

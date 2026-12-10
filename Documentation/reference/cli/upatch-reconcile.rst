@@ -8,8 +8,8 @@
 shirudo upatch reconcile
 ========================
 
-Run the attach script of each loaded upatch that has an XDP program and
-make its device links those of the plan.
+Run the attach script of each loaded upatch that has an XDP or a tcx
+program and make its device links those of the plan.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -27,8 +27,8 @@ Usage
 Description
 -----------
 
-``reconcile`` runs one pass and exits. For every upatch with an XDP
-program pinned under ``/run/shirudo/bpffs/upatches/``, it hashes the
+``reconcile`` runs one pass and exits. For every upatch with an XDP or a
+tcx program pinned under ``/run/shirudo/bpffs/upatches/``, it hashes the
 sealed archive, compares the result with the pinned payload, and runs
 the attach script of that archive for its plan
 (:doc:`/upatches/write/attach-scripts`). It then compares the links of
@@ -43,9 +43,11 @@ the plan with the device links pinned for the upatch:
    * - The plan names it and it is pinned
      - Leaves it.
    * - The plan names it and it is not pinned
-     - Attaches it and pins it as the next ``link_<n>``. A device that
-       runs another XDP program is left as it is: a program on a device
-       is never replaced.
+     - Attaches it and pins it as the next ``link_<n>``, a tcx link at
+       the place the name of its upatch gives it in the chain of the
+       device. A device that runs another XDP program is left as it is,
+       and so is a tcx chain that is full: a program on a device is
+       never replaced.
    * - It is pinned and the plan does not name it
      - Removes the pin, which detaches the program from the device.
    * - It is pinned and its device is gone
@@ -60,7 +62,7 @@ whose device keeps refusing is not nothing to do: every pass takes the
 lock, checks the archive again and retries it, on each udev event for
 the device and every 60 seconds from the timer. It logs a warning each
 time for a link whose ``on_refusal`` is ``"fail"``, unless the device
-runs another XDP program. ``status`` reports such a device under
+runs another XDP program or its tcx chain is full. ``status`` reports such a device under
 ``PlansApplied``, and it is for the operator to end, as
 :doc:`/operate/run/read-status` describes.
 

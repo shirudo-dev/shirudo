@@ -48,7 +48,7 @@ kernel enforces without a helper, and the TPM keeps the record.
 The cost is that nothing on the target watches continuously. Package
 updates and telemetry run on timer periods, and a target reports its
 state only when a command runs. A new network device is the one event a
-command starts on, because a device left without its XDP upatch for a
+command starts on, because a device left without its upatch for a
 whole period is exposed for that long; the command still does one pass
 and exits.
 

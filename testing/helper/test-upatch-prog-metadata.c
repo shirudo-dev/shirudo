@@ -345,6 +345,10 @@ int main(int argc, char **argv)
 				    NULL, 0);
 	} else if (strcmp(mode, "xdp") == 0) {
 		ret = expect_attach(&u, UPATCH_ATTACH_XDP, NULL, 0);
+	} else if (strcmp(mode, "tcx-ingress") == 0) {
+		ret = expect_attach(&u, UPATCH_ATTACH_TCX_INGRESS, NULL, 0);
+	} else if (strcmp(mode, "tcx-egress") == 0) {
+		ret = expect_attach(&u, UPATCH_ATTACH_TCX_EGRESS, NULL, 0);
 	} else if ((strcmp(mode, "uprobe-multi") == 0 ||
 		    strcmp(mode, "uretprobe-multi") == 0) && argc == 6) {
 		__u32 kind = strcmp(mode, "uretprobe-multi") == 0 ?

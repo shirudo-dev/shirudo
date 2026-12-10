@@ -156,8 +156,9 @@ Event kinds
        ``link``: object with ``program`` (the program's name),
        ``ifindex`` (integer), ``device`` (the device's name at the
        attach) and ``category``: ``xdp_device_occupied``,
-       ``xdp_native_unsupported``, ``xdp_multibuf_unsupported`` or
-       ``xdp_driver_refused``, see :doc:`failure-categories`.
+       ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
+       ``xdp_driver_refused`` or ``tcx_chain_full``, see
+       :doc:`failure-categories`.
 
 Fields of an init record
 ~~~~~~~~~~~~~~~~~~~~~~~~
