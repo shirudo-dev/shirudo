@@ -394,6 +394,16 @@ signed config image.
        call. The ``fmod_ret.s`` program fails the one call it is written
        for, the caller gets its error, the other two programs see that
        call, another call runs, and the unload detaches all three
+   * - ``t3121-rpl-detector``
+     - The CVE-2026-63984 RPL detector of ``upatches/kernel-cve``, built
+       from its shipped source, at ``fentry/ipv6_rpl_srh_decompress``.
+       The shipped probe sends RPL routing headers over a veth pair: one
+       sent while the receiver's ``rpl_seg_enabled`` is off moves neither
+       counter, an ordinary header and one with ``n = 126``, the most the
+       fix lets through, move ``activity`` only, and a header with
+       ``n = 127`` moves ``hits`` with ``activity`` or neither, the latter
+       on a kernel whose fix drops it before the call. The unload removes
+       it
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1639,6 +1649,12 @@ Attach kinds
   no other function takes them there.
 - kprobe loads run only on a kernel with a kprobe PMU. The test kernel
   has none, so ``t6116`` leaves out its kprobe case.
+- ``t3121`` cannot show the RPL detector's ``hits`` moving on the test
+  kernel, which carries the fix and drops a header with ``n = 127``
+  before ``ipv6_rpl_srh_decompress()``. The e1000 and netem detectors
+  of ``upatches/kernel-cve`` have no target test: they attach with
+  ``kprobe``, and the test kernel has neither kprobes nor the e1000
+  driver or ``CONFIG_NET_SCHED``.
 
 Platforms
 ~~~~~~~~~

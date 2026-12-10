@@ -83,12 +83,12 @@ hook that can change the outcome:
 
 So this upatch records. ``ipv6_rpl_srh_decompress()`` is a global function
 that is present in the kernel's BTF, and ``n`` is its fourth argument. The
-shipped detector, ``cve-2026-63984-rpl-detector.bpf.c``, attaches a
-``kprobe`` there. This tutorial uses ``fentry`` instead, for three
-reasons: the program receives the arguments with their BTF types instead
-of raw registers, the verifier checks the program's prototype against the
-kernel's, and the test VM's kernel is built without kprobes.
-:doc:`/upatches/write/attach-kinds` compares the kinds.
+upatch attaches an ``fentry`` program there, as the shipped detector,
+``cve-2026-63984-rpl-detector.bpf.c``, does, rather than a ``kprobe``,
+for three reasons: the program receives the arguments with their BTF
+types instead of raw registers, the verifier checks the program's
+prototype against the kernel's, and the test VM's kernel is built
+without kprobes. :doc:`/upatches/write/attach-kinds` compares the kinds.
 
 Write the program
 -----------------
@@ -165,12 +165,12 @@ Write ``cve-2026-63984-rpl.bpf.c``:
            return 0;
    }
 
-The maps and the predicate are the shipped detector's. ``activity`` counts
-every call, which shows that the upatch is attached and the path is in
-use. ``hits`` counts the calls the fix rejects. Per-CPU counters need no
-locking. The section name and the ``BPF_PROG`` prototype are what changed
-from the ``kprobe`` version, which also needs a ``__TARGET_ARCH_*`` define
-to read arguments from registers.
+The program is the shipped detector's. ``activity`` counts every call,
+which shows that the upatch is attached and the path is in use. ``hits``
+counts the calls the fix rejects. Per-CPU counters need no locking. A
+``kprobe`` version would differ in its section name and a
+``BPF_KPROBE`` prototype, and would need a ``__TARGET_ARCH_*`` define to
+read the arguments from registers.
 
 Build and sign it
 -----------------
