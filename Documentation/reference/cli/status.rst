@@ -112,6 +112,10 @@ neither quotes nor sends it and needs no TPM, so an operator can see
 what a node reports. Its keys, their order and their encoding are in
 :ref:`keepalive-body-format`.
 
+For the three link table keys of the body, ``status`` reads more than
+for its report: the name of each device a link of a loaded upatch is
+on, and the chain of each tcx link for its position.
+
 ``status`` holds the config operation lock for its whole run, as every
 target command does, a ``bpm tree sync`` included. It therefore never
 reads a tree a sync is changing: while one runs, ``status`` waits up to
@@ -385,7 +389,7 @@ Print the keepalive body of the same target, which follows no tree:
 .. code-block:: console
 
    target# shirudo status --keepalive
-   {"schema":"shirudo.keepalive/1","boot_id":"fe726ff4-b0dc-456f-bbc8-3b084ca0b823","version_id":"f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3","config_root":"0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0}
+   {"schema":"shirudo.keepalive/1","boot_id":"fe726ff4-b0dc-456f-bbc8-3b084ca0b823","version_id":"f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3","config_root":"0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0,"attach_sha256":"9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d","attach_count":0,"attach_missing":0}
 
 List the records of every boot in place of this boot's last 10:
 

@@ -16,12 +16,17 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ZEROS = "0" * 64
 EMPTY_SET = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+# The link table of a node whose upatches attach to no device.
+NO_LINKS = {"schema": "shirudo.attach/1", "links": []}
+NO_LINKS_SHA256 = \
+    "9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d"
 
 BODY_KEYS = [
     "schema", "boot_id", "version_id", "config_root", "kernel_release",
     "image_id", "image_version", "image_root", "verdict", "cond", "flags",
     "tamper", "integrity", "tree_id", "generation", "base_seq", "last_seq",
     "base_root", "projection_root", "mask", "set_sha256", "count", "not_ok",
+    "attach_sha256", "attach_count", "attach_missing",
 ]
 CANONICAL_KEYS = ["seq", "op", "id", "selector", "artifact"]
 TAMPER_COUNTERS = 43
@@ -52,9 +57,9 @@ MASKS = [
 
 # The body the example pages print for node A after release 1.1.0: six
 # conditions and no image keys.
-PAGE_BODY_LEN = 802
+PAGE_BODY_LEN = 921
 PAGE_BODY_SHA256 = \
-    "2e2a4ae6919b10ab71ac0f11857dadca0eb1dcc2f6c280c0c70f1a72fbf5ce59"
+    "48d05e33ba69e2d8dd29ac8d90de8e11347a5c091a0e3a48fe35760ee1bd48ab"
 PAGE_COND = 0x555
 
 VERSION_ID = "d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f"
@@ -217,6 +222,11 @@ def check_sets(tree):
     check("set_sha256 of the empty set", set_sha256({}), EMPTY_SET)
 
 
+def check_links():
+    check("attach_sha256 of a table without links",
+          sha256_hex(compact(NO_LINKS)), NO_LINKS_SHA256)
+
+
 def check_masks():
     for mask, codes in MASKS:
         check(f"mask {mask}", mask_encode(codes), mask)
@@ -230,6 +240,9 @@ def check_health(name, body):
     check(f"{name}: flags", body["flags"], 0)
     check(f"{name}: tamper", body["tamper"], [0] * TAMPER_COUNTERS)
     check(f"{name}: integrity", body["integrity"], [0] * INTEGRITY_COUNTERS)
+    check(f"{name}: link table",
+          [body["attach_sha256"], body["attach_count"],
+           body["attach_missing"]], [NO_LINKS_SHA256, 0, 0])
 
 
 def check_node(tree, node, release, generation, head_seq):
@@ -288,6 +301,7 @@ def main():
 
     check_tree(tree)
     check_sets(tree)
+    check_links()
     check_masks()
     for release, generation, head_seq in RELEASES:
         for node in NODES:

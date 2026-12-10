@@ -57,7 +57,8 @@ KEYS = ["schema", "boot_id", "version_id", "config_root", "kernel_release",
         "image_id", "image_version", "image_root", "verdict", "cond",
         "flags", "tamper", "integrity", "tree_id", "generation",
         "base_seq", "last_seq", "base_root", "projection_root", "mask",
-        "set_sha256", "count", "not_ok"]
+        "set_sha256", "count", "not_ok", "attach_sha256", "attach_count",
+        "attach_missing"]
 SEVERITY = {"ok": (9, "INFO"), "degraded": (13, "WARN"),
             "init-pending": (13, "WARN"), "reboot-pending": (13, "WARN"),
             "tampered": (17, "ERROR"), "lsm-off": (17, "ERROR")}

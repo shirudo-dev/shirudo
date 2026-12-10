@@ -879,13 +879,44 @@ static __u32 keepalive_flags(const struct chain_status *cst,
 	return flags;
 }
 
+/* What the keepalive says of the link table. */
+struct link_table_view {
+	/* Empty for a table that could not be read or written. */
+	char	sha256[2 * CRYPTO_SHA256_LEN + 1];
+	__u64	attached;
+	__u64	missing;
+};
+
+/* links is NULL when the links of the node could not be read. */
+static void link_table_view_make(const struct upatch_link_table *links,
+				 struct link_table_view *t)
+{
+	struct json_emit e = { .max = JSON_MAX_BYTES };
+	__u8 digest[CRYPTO_SHA256_LEN];
+	int err;
+
+	*t = (struct link_table_view){};
+	if (!links)
+		return;
+	upatch_link_table_emit(&e, links, &t->attached, &t->missing);
+	err = e.err ? e.err : sha256_buffer(e.buf, e.len, digest);
+	xfree(e.buf, e.cap);
+	if (err) {
+		pr_warn("status: write the link table: %s; the keepalive names no link table",
+			strerror(-err));
+		*t = (struct link_table_view){};
+		return;
+	}
+	hex_encode(digest, sizeof(digest), t->sha256);
+}
+
 /* A tree state that cannot be read is a node that follows no tree. */
 static noinline_for_stack int
 keepalive_body(const struct conditions_input *cin,
 	       const struct chain_status *cst,
 	       const struct guard_counts *counts,
-	       const char *config_root_hex, char body[KEEPALIVE_BODY_MAX],
-	       size_t *len)
+	       const char *config_root_hex, const struct link_table_view *table,
+	       char body[KEEPALIVE_BODY_MAX], size_t *len)
 {
 	struct condition conds[CONDITIONS_MAX];
 	struct keepalive_input in = {};
@@ -925,6 +956,9 @@ keepalive_body(const struct conditions_input *cin,
 		.set_sha256		= v.set_sha256,
 		.count			= v.count,
 		.not_ok			= v.not_ok,
+		.attach_sha256		= table->sha256[0] ? table->sha256 : NULL,
+		.attach_count		= table->attached,
+		.attach_missing		= table->missing,
 	};
 	if (!state_rc) {
 		in.tree = true;
@@ -976,12 +1010,17 @@ static noinline_for_stack int
 status_keepalive(const struct conditions_input *cin,
 		 const struct chain_status *cst,
 		 const struct guard_counts *counts,
-		 const char *config_root_hex, const struct otel_opts *opts)
+		 const char *config_root_hex,
+		 const struct upatch_link_table *links,
+		 const struct otel_opts *opts)
 {
 	char body[KEEPALIVE_BODY_MAX];
+	struct link_table_view table;
 	size_t len;
 
-	if (keepalive_body(cin, cst, counts, config_root_hex, body, &len))
+	link_table_view_make(links, &table);
+	if (keepalive_body(cin, cst, counts, config_root_hex, &table, body,
+			   &len))
 		return 1;
 	if (!opts) {
 		printf("%s\n", body);
@@ -1376,6 +1415,9 @@ struct status_pins {
 	int	checks_rc;
 	int	plans_rc;
 	int	binaries_coverage_rc;
+	/* The rows of every loaded upatch, of a view that asked for them. */
+	struct upatch_link_table	links;
+	bool	links_read;
 };
 
 /* The measurement register and the eventlog it must match. */
@@ -1608,7 +1650,7 @@ static int count_unmeasured(const struct measured_set *mset, char *names)
 	return unmeasured;
 }
 
-static void status_check_pins(struct status_pins *pins)
+static void status_check_pins(struct status_pins *pins, bool want_links)
 {
 	struct upatch_checks checks = {
 		.changed = note_unmeasured,
@@ -1621,6 +1663,8 @@ static void status_check_pins(struct status_pins *pins)
 		.skipped_ctx = pins->plan_exception_names,
 		.away = note_away,
 		.away_ctx = pins->plan_exception_names,
+		.link = want_links ? upatch_link_table_add : NULL,
+		.link_ctx = &pins->links,
 		.uncovered_binary = note_uncovered_binary,
 		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
@@ -1644,6 +1688,9 @@ static void status_check_pins(struct status_pins *pins)
 		pins->checks_rc = checks.check_err;
 		pins->plans_rc = checks.coverage_err;
 		pins->binaries_coverage_rc = checks.binary_coverage_err;
+		/* Without the plan of one upatch the table is not whole. */
+		pins->links_read = want_links && !checks.coverage_err &&
+				   !checks.nr_failed_scripts;
 		measured_set_free(mset);
 	}
 	eventlog_unlock(lock);
@@ -1891,7 +1938,8 @@ static void status_cond_input(struct status_view *v)
 	keyring_cond_input(&v->cin, &v->bpf, &v->dmv);
 }
 
-static void status_gather(struct status_view *v, bool include_system)
+static void status_gather(struct status_view *v, bool include_system,
+			  bool want_links)
 {
 	if (include_system)
 		sysinfo_gather(&v->sysi);
@@ -1908,7 +1956,7 @@ static void status_gather(struct status_view *v, bool include_system)
 		v->n_ups = 0;
 	if (java_agents_each_loaded(java_row, &v->java))
 		pr_warn("status: the Java agents could not all be read");
-	status_check_pins(&v->pins);
+	status_check_pins(&v->pins, want_links);
 	gather_assets(&v->assets);
 	v->counts.tamper_rc = tamper_read(&v->counts.tamper);
 	v->counts.integrity_rc = integrity_read(&v->counts.integrity);
@@ -1932,6 +1980,7 @@ static void status_view_free(struct status_view *v)
 		libc_free(v->ups[i]);
 	libc_free(v->ups);
 	xfree(v->java.rows, v->java.n * sizeof(*v->java.rows));
+	upatch_link_table_free(&v->pins.links);
 	xfree(v->tree_leaving, sizeof(*v->tree_leaving));
 	xfree(v, sizeof(*v));
 }
@@ -2616,6 +2665,7 @@ int cmd_status(int argc, const char **argv)
 	struct otel_opts otel_opts = {};
 	struct status_args a = {};
 	struct status_view *v;
+	bool keepalive;
 	int ret;
 
 	ret = status_parse_args(&a, argc, argv);
@@ -2634,11 +2684,13 @@ int cmd_status(int argc, const char **argv)
 		pr_err("status: %s", strerror(ENOMEM));
 		return 1;
 	}
-	status_gather(v, a.include_system);
-	if (a.keepalive || (a.otel && otel_endpoint_configured))
+	keepalive = a.keepalive || (a.otel && otel_endpoint_configured);
+	status_gather(v, a.include_system, keepalive);
+	if (keepalive)
 		ret = status_keepalive(&v->cin, &v->tpm.cst, &v->counts,
 				       v->config_state ? NULL :
 				       v->config_root_hex,
+				       v->pins.links_read ? &v->pins.links : NULL,
 				       a.otel ? &otel_opts : NULL);
 	if (a.otel && !otel_endpoint_configured && v->config_state &&
 	    v->config_state != -ENODEV)

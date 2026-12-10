@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * keepalive_emit() of util/keepalive.c: three bodies, each one JSON
- * object of 23 members; a last number of up to LEN + 1 digits in a room
+ * object of 26 members; a last number of up to LEN + 1 digits in a room
  * for LEN changes only its digits, or is -ENOSPC exactly when too long;
  * a bad input, a room cut short or a string not UTF-8 leaves no body.
  */
@@ -18,9 +18,9 @@
 #define HASH \
 	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define NOT_A_HASH	"sha256:0123456789abcdef"
-#define MEMBERS		23
+#define MEMBERS		26
 /* Past the longest of these bodies, and a room inside the shortest. */
-#define ROOM		960
+#define ROOM		1080
 #define CUT_SHORT	(ROOM / 4)
 
 enum state { START, KEY, STRING, COLON, VALUE, ELEMENT, ZERO, DIGITS, WORD,
@@ -156,6 +156,7 @@ static struct keepalive_input with_a_tree_alone(void)
 	in.base_root = "";
 	in.projection_root = HASH;
 	in.mask = "";
+	in.attach_sha256 = "";
 	return in;
 }
 
@@ -183,6 +184,8 @@ static struct keepalive_input with_every_value(void)
 		.mask = "WdlZAA==",
 		.set_sha256 = HASH,
 		.count = 7,
+		.attach_sha256 = HASH,
+		.attach_count = 3,
 	};
 }
 
@@ -208,7 +211,7 @@ static void is_an_object(const struct keepalive_input *in)
 	__CPROVER_assert(!keepalive_emit(in, buf, ROOM, &len) && len < ROOM &&
 			 !buf[len], "the body fits, terminated");
 	__CPROVER_assert(json_members(buf, len) == MEMBERS,
-			 "one JSON object of 23 members");
+			 "one JSON object of 26 members");
 }
 
 /*
@@ -224,7 +227,7 @@ static void ends_in_any_number(struct keepalive_input in)
 	char *buf;
 	int ret;
 
-	in.not_ok = 0;
+	in.attach_missing = 0;
 	__CPROVER_assert(!keepalive_emit(&in, reference, ROOM, &len),
 			 "the reference fits");
 	prefix = len - 2;
@@ -232,7 +235,7 @@ static void ends_in_any_number(struct keepalive_input in)
 	__CPROVER_assume(number < power_of_ten(LEN + 1));
 	for (digits = 1; number >= power_of_ten(digits); digits++)
 		;
-	in.not_ok = number;
+	in.attach_missing = number;
 	buf = any_bytes(cap);
 	ret = keepalive_emit(&in, buf, cap, &len);
 	__CPROVER_assert((ret == -ENOSPC) == (digits > LEN),
