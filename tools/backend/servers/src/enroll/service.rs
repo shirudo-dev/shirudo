@@ -44,7 +44,7 @@ use crate::runtime::clickhouse::{ChError, ClickHouse};
 use crate::runtime::clock::Clock;
 use crate::runtime::command::{RunError, Scratch, Shirudo, Slot};
 use crate::runtime::server::{Reply, Route, Routes};
-use crate::runtime::{hex, tpm};
+use crate::runtime::{file, hex, tpm};
 use crate::tenant::external_id;
 use crate::tenant::token_sha256;
 
@@ -661,10 +661,10 @@ impl Service {
             return Reply::unavailable();
         };
         drop(output);
-        let document = match tokio::fs::read(dir.path().join("challenge.json")).await {
-            Ok(bytes) if bytes.len() <= CHALLENGE_MAX => String::from_utf8(bytes).ok(),
-            _ => None,
-        };
+        let document = file::read_async(&dir.path().join("challenge.json"), CHALLENGE_MAX)
+            .await
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
         let Some(document) = document
             .filter(|text| text.trim_start().starts_with('{'))
             .and_then(|text| RawValue::from_string(text.trim().to_string()).ok())

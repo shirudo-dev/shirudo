@@ -53,8 +53,8 @@ use crate::operator::{Caller, KeyRing, Keys};
 use crate::runtime::clickhouse::{ChError, ClickHouse};
 use crate::runtime::clock::Clock;
 use crate::runtime::command::{Shirudo, Slot};
-use crate::runtime::hex;
 use crate::runtime::server::{Reply, Route, Routes};
+use crate::runtime::{file, hex};
 use crate::tree;
 use crate::tree::Tree;
 use crate::tree::is_tree_id;
@@ -1128,8 +1128,8 @@ impl Service {
     /// signed under, which its targets take into their signed config.
     async fn certificate(&self, call: &Call<'_>) -> Reply {
         let path = Path::new(&call.tenant.keys_dir).join("cert.der");
-        match tokio::fs::read(&path).await {
-            Ok(der) if !der.is_empty() && der.len() <= CERT_MAX => Reply::document(
+        match file::read_async(&path, CERT_MAX).await {
+            Ok(der) if !der.is_empty() => Reply::document(
                 200,
                 &CertificateDoc {
                     schema: CERTIFICATE_SCHEMA,

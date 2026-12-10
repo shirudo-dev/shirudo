@@ -3,11 +3,50 @@
 
 //! Reads of a file whose size the reader caps.
 
+use std::fs::Metadata;
+use std::io::Read;
 use std::path::Path;
 
-/// Reads a file of at most `max` bytes.
+use tokio::io::AsyncReadExt;
+
+/// Reads the regular file at `path`, of at most `max` bytes. Of a
+/// larger file it reads `max + 1` bytes and refuses it. It refuses a
+/// FIFO, a device or a directory before opening it: reading a FIFO
+/// waits for a writer, and a device such as /dev/zero never ends.
 pub fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    regular(path, &std::fs::metadata(path).map_err(cannot)?)?;
+    let file = std::fs::File::open(path).map_err(cannot)?;
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(cannot)?;
+    capped(path, bytes, max)
+}
+
+/// `read` for a request handler: the file system calls run on
+/// Tokio's blocking threads, not on the thread that serves requests.
+pub async fn read_async(path: &Path, max: usize) -> Result<Vec<u8>, String> {
+    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    regular(path, &tokio::fs::metadata(path).await.map_err(cannot)?)?;
+    let file = tokio::fs::File::open(path).await.map_err(cannot)?;
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(cannot)?;
+    capped(path, bytes, max)
+}
+
+fn regular(path: &Path, metadata: &Metadata) -> Result<(), String> {
+    if metadata.is_file() {
+        Ok(())
+    } else {
+        Err(format!("{} is not a regular file", path.display()))
+    }
+}
+
+fn capped(path: &Path, bytes: Vec<u8>, max: usize) -> Result<Vec<u8>, String> {
     if bytes.len() > max {
         return Err(format!("{} is larger than {max} bytes", path.display()));
     }
@@ -29,6 +68,41 @@ mod tests {
             read(&dir.path().join("none"), 4)
                 .unwrap_err()
                 .contains("cannot read")
+        );
+    }
+
+    #[test]
+    fn only_a_regular_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            read(dir.path(), 4)
+                .unwrap_err()
+                .contains("is not a regular file")
+        );
+        assert!(
+            read(Path::new("/dev/zero"), 4)
+                .unwrap_err()
+                .contains("is not a regular file")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_async_read_keeps_the_same_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cert.der");
+        std::fs::write(&path, b"12345").unwrap();
+        assert_eq!(read_async(&path, 5).await.unwrap(), b"12345");
+        assert!(
+            read_async(&path, 4)
+                .await
+                .unwrap_err()
+                .contains("larger than 4 bytes")
+        );
+        assert!(
+            read_async(Path::new("/dev/zero"), 4)
+                .await
+                .unwrap_err()
+                .contains("is not a regular file")
         );
     }
 }

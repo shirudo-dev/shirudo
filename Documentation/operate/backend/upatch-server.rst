@@ -661,7 +661,7 @@ ClickHouse. It never logs a token.
        The tenant's calls get status 503 until then.
    * - ``cannot read the certificate``, ``the certificate is not one``
      - ``cert.der`` in the tenant's keys directory cannot be read, is
-       empty or is larger than 16 KiB.
+       not a regular file, is empty or is larger than 16 KiB.
    * - ``refused: the reference is outside the tenant's namespace``
      - The record names another registry than ``registry``, or a
        package that is not under ``tenants.<name>.namespace``.
