@@ -109,7 +109,8 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 	$(ROOT)/tools/gen-image/*.in \
 	$(ROOT)/testing/vm/files/* \
 	$(ROOT)/testing/end2end/*.c $(ROOT)/completion/* $(ROOT)/systemd/*.in \
-	$(ROOT)/systemd/*.timer $(ROOT)/testing/fixtures/*.c $(ROOT)/testing/fixtures/*.lua \
+	$(ROOT)/systemd/*.timer $(ROOT)/systemd/*.socket \
+	$(ROOT)/testing/fixtures/*.c $(ROOT)/testing/fixtures/*.lua \
 	$(ROOT)/testing/fixtures/*.conf $(ROOT)/testing/fixtures/*.sh \
 	$(ROOT)/testing/fixtures/*.h \
 	$(ROOT)/testing/fixtures/policy-labels/* \

@@ -375,6 +375,21 @@ static void the_activation_socket_is_the_one_systemd_names_for_this_process(void
 	EXPECT_EQ(fcntl(ACTIVATION_FD, F_GETFD), FD_CLOEXEC);
 }
 
+static void the_activation_socket_reports_no_overflow_from_then_on(void)
+{
+	socklen_t len = sizeof(int);
+	int on = 0;
+
+	activation_env(getpid(), "1");
+	activation_fd(AF_NETLINK, NETLINK_ROUTE);
+	ASSERT_EQ(getsockopt(ACTIVATION_FD, SOL_NETLINK, NETLINK_NO_ENOBUFS, &on, &len), 0);
+	EXPECT_EQ(on, 0);
+	ASSERT_EQ(netlink_activation_socket(NETLINK_ROUTE), ACTIVATION_FD);
+	ASSERT_EQ(getsockopt(ACTIVATION_FD, SOL_NETLINK, NETLINK_NO_ENOBUFS, &on, &len), 0);
+	EXPECT_EQ(on, 1);
+	close(ACTIVATION_FD);
+}
+
 static void no_activation_fd(void)
 {
 	close(ACTIVATION_FD);
@@ -601,6 +616,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_first_attribute_of_a_type_is_found),
 	UNIT_CASE(the_walk_ends_at_an_attribute_that_does_not_fit),
 	UNIT_CASE(the_activation_socket_is_the_one_systemd_names_for_this_process),
+	UNIT_CASE(the_activation_socket_reports_no_overflow_from_then_on),
 	UNIT_CASE(the_activation_socket_is_a_netlink_socket_of_the_protocol),
 	UNIT_CASE(a_drain_drops_what_is_queued),
 	UNIT_CASE(a_drain_of_an_empty_socket_does_not_wait),

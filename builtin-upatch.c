@@ -6599,7 +6599,8 @@ static const struct help upatch_reconcile_help = {
 		   "programs and\nmake its device links those of the plan: "
 		   "attach the ones that are missing,\nremove the ones the "
 		   "plan no longer names or whose device is gone. One pass;\n"
-		   "udev and a timer run it (target).",
+		   "systemd runs it when a network device changes and from a timer "
+		   "(target).",
 	.sections   = upatch_reconcile_sections,
 	.n_sections = ARRAY_SIZE(upatch_reconcile_sections),
 	.footer  =

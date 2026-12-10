@@ -491,6 +491,7 @@ TARGET_UNITS=(
 	shirudo-keepalive.service
 	shirudo-keepalive.timer
 	shirudo-xdp-reconcile.service
+	shirudo-xdp-reconcile.socket
 	shirudo-xdp-reconcile.timer
 	shirudo-bpm-repo-update.service
 	shirudo-bpm-repo-update.timer
@@ -667,6 +668,9 @@ if [[ "$VM_MODE" == interactive ]]; then
 	install -D -m 0644 "$BUNDLE/root/usr/lib/udev/rules.d/90-shirudo-xdp-reconcile.rules" \
 		/usr/lib/udev/rules.d/90-shirudo-xdp-reconcile.rules
 	udevadm control --reload
+	# systemd refuses to start a socket while its service runs, and the
+	# timer starts a pass at once.
+	systemctl enable --now shirudo-xdp-reconcile.socket
 	systemctl enable --now shirudo-xdp-reconcile.timer
 	systemctl enable --now shirudo-bpm-repo-update.timer
 	systemctl enable --now shirudo-bpm-tree-sync.timer

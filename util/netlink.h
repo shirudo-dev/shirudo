@@ -44,9 +44,10 @@ const __u8 *netlink_attr_first(const __u8 *attrs, size_t len, __u16 type,
 /*
  * The netlink socket of the protocol that systemd passed this process for
  * a socket unit, as sd_listen_fds(3) describes: descriptor 3, close-on-exec
- * from here on. -ENOENT when the environment names no descriptor for this
- * process or more than one, -ENOTSOCK when the descriptor is not such a
- * socket, or another negative errno.
+ * from here on, and with NETLINK_NO_ENOBUFS set, so that a queue that
+ * overflows later is no error on it. -ENOENT when the environment names no
+ * descriptor for this process or more than one, -ENOTSOCK when the
+ * descriptor is not such a socket, or another negative errno.
  */
 int netlink_activation_socket(int protocol);
 

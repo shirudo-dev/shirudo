@@ -219,8 +219,22 @@ static bool is_netlink_socket(int fd, int protocol)
 	       proto == protocol;
 }
 
+/*
+ * The kernel reports a queue that overflowed as an error pending on the
+ * socket, and systemd fails a socket unit for good when it finds one
+ * there. With the option the kernel only drops what does not fit.
+ */
+static int ignore_overflow(int fd)
+{
+	int on = 1;
+
+	return setsockopt(fd, SOL_NETLINK, NETLINK_NO_ENOBUFS, &on, sizeof(on)) ? -errno : 0;
+}
+
 int netlink_activation_socket(int protocol)
 {
+	int ret;
+
 	if (!env_is_number("LISTEN_PID", (__u64)getpid()) ||
 	    !env_is_number("LISTEN_FDS", 1))
 		return -ENOENT;
@@ -228,7 +242,8 @@ int netlink_activation_socket(int protocol)
 		return -ENOTSOCK;
 	if (fcntl(LISTEN_FDS_START, F_SETFD, FD_CLOEXEC))
 		return -errno;
-	return LISTEN_FDS_START;
+	ret = ignore_overflow(LISTEN_FDS_START);
+	return ret ? ret : LISTEN_FDS_START;
 }
 
 static __s64 monotonic_ms(void)
