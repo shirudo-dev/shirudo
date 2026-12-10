@@ -9,8 +9,8 @@ shirudo upatch get
 ==================
 
 Describe a loaded upatch as the kernel holds it: when it was loaded,
-its payload, its programs with where they attach, and its pinned maps,
-with the program source from BTF line info on request.
+its payload, its programs with where they attach, its device links and
+its pinned maps, with the program source from BTF line info on request.
 
 Runs on: target, as root with the runtime binary. Requires: the upatch is
 loaded. Changes measured state: no.
@@ -43,6 +43,11 @@ the test ``upatch list`` and ``status`` take for loaded:
   :ref:`runs-the-kernel-skips` says which kinds count and what.
 - ``Programs``: a table of every link, with LOCATION, PROGRAM ID and
   MISSED, ``none`` in MISSED for a link of a kind that does not count.
+- ``Device links``, for a upatch with a device program: a table with
+  one row for each link the plan of its attach script names and each
+  device link it holds. ``get`` runs the script for the plan, as
+  ``status`` does, and changes no link. `Device links`_ lists the
+  columns and the states.
 - ``Maps``: a table of every pinned map, with NAME, TYPE, MAX ENTRIES and
   ENTRIES. ENTRIES counts the entries read, at most 256 unless
   ``--show-full``, with ``+`` when there are more; ``none`` for a map read
@@ -55,6 +60,81 @@ the test ``upatch list`` and ``status`` take for loaded:
 ``get`` reads serializer-backed maps without draining them, so it does not
 take records from the export timer. It uses only reads the LSM allows to
 the runtime binary.
+
+Device links
+------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 18 64
+
+   * - Column
+     - JSON key
+     - Content
+   * - ``PROGRAM``
+     - ``program``
+     - The function of the program.
+   * - ``SECTION``
+     - ``section``
+     - Its signed section name, which says the hook and the direction:
+       ``tcx/ingress``, ``tcx/egress``, ``xdp`` or ``xdp.frags``.
+   * - ``DEVICE``
+     - ``device``
+     - The name of the device. ``none``, in JSON ``null``, for a device
+       in another network namespace, ``?`` for one whose name cannot be
+       read.
+   * - ``IFINDEX``
+     - ``ifindex``
+     - The index of the device, in the namespace it is in.
+   * - ``STATE``
+     - ``state``
+     - One of the states below.
+   * - ``POSITION``
+     - ``position``
+     - The place of an attached tcx link in the chain of its device and
+       direction, from 1. ``none``, in JSON ``null``, for any other
+       link.
+   * - ``REASON``
+     - ``reason``
+     - Why a link is not attached or not in the plan, in the words
+       ``status`` gives under ``PlansApplied``. ``none``, in JSON
+       ``null``, for a link that is attached or away.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - State
+     - Meaning
+   * - ``attached``
+     - The upatch holds the link, and the plan names the device for the
+       program.
+   * - ``pending``
+     - The plan names the device, the upatch holds no link on it, and
+       the device shows no reason. The next pass of
+       ``upatch reconcile`` attaches it.
+   * - ``refused``
+     - The plan names the device, the upatch holds no link on it, and
+       the device shows why: another XDP program is attached, it has no
+       native or no multi-buffer XDP, or its tcx chain is full.
+   * - ``skipped``
+     - As ``refused``, for a link the plan gives ``on_refusal = "skip"``,
+       also when the records of the boot hold its driver's refusal. The
+       plan is applied without it.
+   * - ``unplanned``
+     - The upatch holds a link on a device the plan does not name for
+       the program. The next pass removes it.
+   * - ``away``
+     - The upatch holds the link, and its device is in another network
+       namespace. The link stays until the device is gone.
+
+The rows come pinned links first, by program and then by device index,
+then the links no pin holds, in the order of the plan. A link whose
+device is gone has no row. ``Device links (0):`` with
+``unavailable: <reason>`` stands in place of the table when the links
+cannot be read: the records of the boot do not hold the upatch, its
+archive is not what was loaded, its attach script failed, or the command
+does not run in the initial network namespace.
 
 Options
 -------
@@ -76,8 +156,11 @@ Options
        unknown), ``payload_sha256``, ``missed_runs`` (the total, or
        ``null`` when no program counts them or they cannot be read),
        ``programs`` (one object per link, with its ``location``,
-       ``program_id`` and ``missed_runs``), ``source``, whether or not
-       ``--source`` is given, and ``maps``, one object per map as
+       ``program_id`` and ``missed_runs``), ``links`` (one object per
+       row of `Device links`_, empty for a upatch without a device
+       program, or ``null`` with the reason in ``links_error``, which
+       is ``null`` otherwise), ``source``, whether or not ``--source``
+       is given, and ``maps``, one object per map as
        ``upatch map --json`` prints it, with its entries, or with
        ``name``, ``type``, ``max_entries`` and ``error`` when the read
        fails.

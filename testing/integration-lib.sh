@@ -83,6 +83,21 @@ print(d)
 ' "$1"
 }
 
+# The device links `upatch get` shows of upatch $1, a line for each:
+# program, device, state, position and reason, None for what a link lacks.
+# One line, "unavailable" and the reason, when they cannot be read.
+device_links() {
+	"$SHIRUDO_BIN" upatch get "$1" --json | python3 -c '
+import json, sys
+upatch = json.load(sys.stdin)["upatch"]
+if upatch["links"] is None:
+    print("unavailable", upatch["links_error"])
+for link in upatch["links"] or []:
+    print(link["program"], link["device"], link["state"], link["position"],
+          link["reason"])
+'
+}
+
 # The BPM tree tests (t7101-t7103) walk one append-only tree in order:
 # the state a sync writes under /var/lib/shirudo is sealed, so a test
 # cannot remove it and each one continues from where the previous one

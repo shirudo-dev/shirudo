@@ -104,7 +104,8 @@ The function takes one table and returns the plan:
      - ``1``
    * - ``input.reason``
      - ``"load"``, ``"boot"`` or ``"event"``: a ``upatch load``, a boot
-       restore, or a reconcile pass or ``status``.
+       restore, or any other run, which is a reconcile pass, ``status``
+       or ``upatch get``.
    * - ``input.programs``
      - A list of the upatch's programs in the order of its program
        table, each with ``name``, the function name, and ``section``.
@@ -294,6 +295,9 @@ loader whose data holds it, so an edited script never runs.
      - Attaches nothing. Under ``PlansApplied`` it lists each
        difference between the plan and the links, and each ``"skip"``
        link a device refuses.
+   * - ``upatch get``
+     - Attaches nothing. Under ``Device links`` it lists each link the
+       plan names and each link the upatch has, with its state.
 
 A plan names a device by its index, and another device can have that
 index by the time the link is made. The second run tells: a link whose

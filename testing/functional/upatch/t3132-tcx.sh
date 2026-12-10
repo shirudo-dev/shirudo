@@ -115,10 +115,19 @@ test_tcx_success 'a device that appears is attached at its place, once' '
 	"$SHIRUDO_BIN" status | grep -q "tcx (waiting for a device)" &&
 	veth tcxt0 tcxp0 && ip link set tcxt0 up &&
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN" &&
+	[ "$(device_links "$FIRST")" = "tcx_in tcxt0 pending None not attached
+tcx_out tcxt0 pending None not attached" ] &&
 	reconcile &&
 	a=$(first_program "$FIRST") && b=$(first_program "$SECOND") &&
 	[ "$("$H" chain tcxt0 ingress)" = "$a $b" ] &&
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *OK" &&
+	[ "$(device_links "$FIRST")" = "tcx_in tcxt0 attached 1 None
+tcx_out tcxt0 attached 1 None" ] &&
+	[ "$(device_links "$SECOND")" = "tcx_in tcxt0 attached 2 None
+tcx_out tcxt0 attached 2 None" ] &&
+	"$SHIRUDO_BIN" upatch get "$FIRST" | grep -q "^Device links (2):$" &&
+	"$SHIRUDO_BIN" upatch get "$FIRST" |
+		grep -q "^  tcx_in  *tcx/ingress  *tcxt0  *[0-9]*  *attached  *1  *none$" &&
 	reconcile &&
 	[ "$("$H" chain tcxt0 ingress)" = "$a $b" ] &&
 	[ -e "$B/$FIRST/link_1" ] && [ ! -e "$B/$FIRST/link_2" ]
@@ -138,6 +147,8 @@ test_tcx_success 'a gone device loses its pins and one that left keeps them' '
 	[ -n "$(ip netns exec tcx-test-a "$H" chain tcxt0 ingress)" ] &&
 	"$SHIRUDO_BIN" status |
 		grep -q "PlansApplied *OK .*$FIRST on ifindex $index (kept: its device left the namespace)" &&
+	[ "$(device_links "$FIRST")" = "tcx_in None away None None
+tcx_out None away None None" ] &&
 	ip netns exec tcx-test-a ip link del tcxt0 &&
 	reconcile &&
 	[ "$(ls "$B/$FIRST" | grep -c "^link_")" = 0 ] &&

@@ -48,9 +48,14 @@ last column, never aligned with the names here.
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | |
 | Entries a read returned | `Entries read:` | | `n_entries` | `upatch map` | |
 | CPUs of a per-CPU map | `CPUs:` | | `n_cpus` | `upatch map` | |
-| Program a link of a plan names | | | `program` | an attach plan, the eventlog, `status` eventlog | |
-| Index of a device | | | `ifindex` | an attach plan, the eventlog, `status` eventlog | `(ifindex %u)` in messages |
-| Name of a device | | | `device` | the eventlog, `status` eventlog | |
+| Program a link of a plan names | | PROGRAM | `program` | an attach plan, the eventlog, `status` eventlog, `upatch get` | |
+| Signed section of that program | | SECTION | `section` in a link object | `upatch get` | |
+| Index of a device | | IFINDEX | `ifindex` | an attach plan, the eventlog, `status` eventlog, `upatch get` | `(ifindex %u)` in messages |
+| Name of a device | | DEVICE | `device` | the eventlog, `status` eventlog, `upatch get` | |
+| Device links of a upatch | `Device links (<n>):` | | `links`, an array of link objects | `upatch get` | `null` with the reason in `links_error` when they cannot be read |
+| State of a device link | | STATE | `state`: `attached`, `pending`, `refused`, `skipped`, `unplanned` or `away` | `upatch get` | |
+| Place of an attached tcx link in the chain of its device, from 1 | | POSITION | `position` | `upatch get` | |
+| Why a device link is not attached | | REASON | `reason` | `upatch get` | the words `status` gives under `PlansApplied` |
 
 ## Certificates and keys
 
