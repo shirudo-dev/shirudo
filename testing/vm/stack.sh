@@ -23,7 +23,9 @@ UPATCH_SERVICE=127.0.0.1:14449
 SBOM_SERVICE=127.0.0.1:14450
 ISSUER=shirudo-dev
 # With STACK_DEX=1 the services take the tokens of a Dex of the stack
-# instead, and make the tenant of whoever logs in.
+# instead, and make the tenant of whoever logs in. GITHUB_DEX=1 is
+# STACK_DEX=1 with GitHub accounts in place of the one Dex knows.
+[ "${GITHUB_DEX:-0}" != 1 ] || STACK_DEX=1
 DEX=127.0.0.1:15556
 DEX_ISSUER=https://$DEX/dex
 DEX_CLIENT=shirudo
@@ -160,6 +162,13 @@ policy_put()
 # starts again signs with new keys. A service refuses the first token
 # under a key it has not fetched, so the services stop here and start
 # again below. Without STACK_DEX=1 a Dex of an earlier run goes.
+#
+# With GITHUB_DEX=1 it connects GitHub instead of knowing an account,
+# as the OAuth App whose client ID and secret GITHUB_CLIENT_ID and
+# GITHUB_CLIENT_SECRET hold and whose redirect URI is $DEX_ISSUER/callback.
+# Dex reads the two from its environment: the file names the variables
+# and a digest, so that other credentials start another Dex, and the
+# secret is in no file.
 stack_dex()
 {
 	if [ "${STACK_DEX:-0}" != 1 ]; then
@@ -167,7 +176,37 @@ stack_dex()
 		rm -f "$SERVICES/dex.yaml"
 		return 0
 	fi
-	# The hash is Dex's own example, of "password".
+	if [ "${GITHUB_DEX:-0}" = 1 ]; then
+		[ -n "${GITHUB_CLIENT_ID:-}" ] && [ -n "${GITHUB_CLIENT_SECRET:-}" ] ||
+			{ echo "GITHUB_DEX=1 needs GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, of a GitHub OAuth App whose redirect URI is $DEX_ISSUER/callback" >&2
+			  return 1; }
+		export GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET
+		dex_accounts=$(cat <<-EOF
+		# credentials $(printf '%s:%s' "$GITHUB_CLIENT_ID" "$GITHUB_CLIENT_SECRET" | sha256sum | cut -d ' ' -f 1)
+		connectors:
+		  - type: github
+		    id: github
+		    name: GitHub
+		    config:
+		      clientID: \$GITHUB_CLIENT_ID
+		      clientSecret: \$GITHUB_CLIENT_SECRET
+		      redirectURI: $DEX_ISSUER/callback
+		EOF
+		)
+		set -- -e GITHUB_CLIENT_ID -e GITHUB_CLIENT_SECRET
+	else
+		# The hash is Dex's own example, of "password".
+		dex_accounts=$(cat <<-EOF
+		enablePasswordDB: true
+		staticPasswords:
+		  - email: $DEX_USER
+		    hash: "\$2a\$10\$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+		    username: dev
+		    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+		EOF
+		)
+		set --
+	fi
 	cat >"$SERVICES/dex.yaml.tmp" <<-EOF
 	issuer: $DEX_ISSUER
 	storage:
@@ -191,12 +230,7 @@ stack_dex()
 	    public: true
 	    redirectURIs:
 	      - /dex/device/callback
-	enablePasswordDB: true
-	staticPasswords:
-	  - email: $DEX_USER
-	    hash: "\$2a\$10\$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
-	    username: dev
-	    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+	$dex_accounts
 	EOF
 	if ! cmp -s "$SERVICES/dex.yaml.tmp" "$SERVICES/dex.yaml"; then
 		docker rm -fv "$STACK_NAME-dex" >/dev/null 2>&1 || :
@@ -207,7 +241,7 @@ stack_dex()
 			service_stop "$service"
 		done
 	fi
-	stack_run "$STACK_NAME-dex" -p "$DEX:5556" -v "$TLS_DIR:/certs:ro" \
+	stack_run "$STACK_NAME-dex" "$@" -p "$DEX:5556" -v "$TLS_DIR:/certs:ro" \
 		-v "$SERVICES/dex.yaml:/etc/dex/stack.yaml:ro" \
 		"$DEX_IMAGE" dex serve /etc/dex/stack.yaml
 	stack_wait_https --tlsv1.3 --curves X25519MLKEM768 "$DEX_ISSUER/keys" ||
@@ -276,8 +310,13 @@ services()
 	printf 'Services: tree https://%s, upatch https://%s, SBOM https://%s\n' \
 		"$TREE_SERVICE" "$UPATCH_SERVICE" "$SBOM_SERVICE"
 	if with_dex; then
-		printf 'Log in as %s, password "password": shirudo backend login --client-id %s --issuer %s --scope "openid email profile federated:id offline_access" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE" --issuer-ca "$BPM_OCI_CA_FILE"\n' \
-			"$DEX_USER" "$DEX_CLIENT" "$DEX_ISSUER"
+		if [ "${GITHUB_DEX:-0}" = 1 ]; then
+			dex_account='with a GitHub account'
+		else
+			dex_account="as $DEX_USER, password \"password\""
+		fi
+		printf 'Log in %s: shirudo backend login --client-id %s --issuer %s --scope "openid email profile federated:id offline_access" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE" --issuer-ca "$BPM_OCI_CA_FILE"\n' \
+			"$dex_account" "$DEX_CLIENT" "$DEX_ISSUER"
 		return 0
 	fi
 	printf 'Log in: shirudo backend login --key "$ISSUER_KEY" --issuer %s --tenant acme --operator "$USER" --tree "$TREE_SERVICE" --upatch "$UPATCH_SERVICE" --sbom "$SBOM_SERVICE" --ca "$BPM_OCI_CA_FILE"\n' \

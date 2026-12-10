@@ -969,6 +969,24 @@ in memory. The same target without ``STACK_DEX=1`` removes Dex and
 gives the services their first policies back; both start the services
 whose policy changed again.
 
+``GITHUB_DEX=1`` is ``STACK_DEX=1`` with the GitHub connector of
+:doc:`/operate/backend/login-provider` in place of that account, so
+that you log in with a GitHub account and get the tenant
+``github-<id>``. Register an OAuth App at GitHub, not a GitHub App,
+whose redirect URI, which GitHub also calls the authorization callback
+URL, is ``https://127.0.0.1:15556/dex/callback``, and give the target
+its client ID and secret in the environment:
+
+.. code-block:: console
+
+   $ GITHUB_DEX=1 GITHUB_CLIENT_ID=<id> GITHUB_CLIENT_SECRET=<secret> make stack-up
+
+Dex reads the two from its container's environment. The stack writes
+neither into a file, only a digest of both, so that a run with other
+credentials starts another Dex; a run without ``GITHUB_DEX=1`` goes
+back to the one account or to no Dex. Whoever can log in to the OAuth
+App gets a tenant of the stack.
+
 Each of the four writes ``build/test-vm/stack/env``, and ``make
 stack-up`` ends with a ``Shell:`` line that names it. A shell that reads
 the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``,

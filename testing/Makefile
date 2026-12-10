@@ -470,6 +470,8 @@ help:
 	  '  make -C testing bundle or test-helpers' \
 	  '  make -C testing stack-up, oci, telemetry, services, xtop or stack-down' \
 	  '  STACK_DEX=1 has services and stack-up run Dex and take its tokens' \
+	  '  GITHUB_DEX=1 is STACK_DEX=1 with GitHub accounts, of the OAuth App' \
+	  '  GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET name' \
 	  '  make -C testing clean'
 
 clean:

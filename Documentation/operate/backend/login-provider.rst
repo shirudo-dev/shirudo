@@ -184,8 +184,8 @@ does so once after a new key, unless its fetch every
 ``tokens.keys_refresh_s`` seconds came first.
 
 ``STACK_DEX=1 make stack-up`` runs this setup in the local stack, with
-one account of Dex's own in place of GitHub
-(:doc:`/contribute/testing/testing`).
+one account of Dex's own in place of GitHub, and ``GITHUB_DEX=1`` with
+GitHub and an OAuth App of yours (:doc:`/contribute/testing/testing`).
 
 .. code-block:: console
 
