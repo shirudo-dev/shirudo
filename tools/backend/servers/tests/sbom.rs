@@ -953,27 +953,23 @@ async fn a_body_over_its_cap_is_refused() {
         h.stored("acme/fleet-os/1.0/-", "sbom.cdx.json"),
         Some(largest.into_bytes())
     );
-    let over = call(
-        "PUT",
-        "/v1/sboms/fleet-os/1.1",
-        padded[..cap + 1].to_string(),
-    )
-    .await;
-    assert_eq!(
-        (over.status, text(&over.body).as_str()),
-        (413, "body too large\n")
-    );
+    let over = |method: &'static str, path: &'static str, length: usize| {
+        let (h, token) = (&h, &token);
+        async move { h.operators.declared(token, method, path, length).await }
+    };
+    let refused = over("PUT", "/v1/sboms/fleet-os/1.1", cap + 1).await;
+    assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+    assert!(refused.ends_with("\r\n\r\nbody too large\n"), "{refused}");
     assert_eq!(h.runs().len(), 1);
     // No other call takes a body.
-    assert_eq!(call("GET", path, "{}".into()).await.status, 413);
-    assert_eq!(call("DELETE", path, sbom(1)).await.status, 413);
-    assert_eq!(call("GET", "/v1/sboms", "x".into()).await.status, 413);
-    assert_eq!(
-        call("GET", "/v1/sboms/fleet-os/1.0/findings", "x".into())
-            .await
-            .status,
-        413
-    );
+    for (method, path) in [
+        ("GET", path),
+        ("DELETE", path),
+        ("GET", "/v1/sboms"),
+        ("GET", "/v1/sboms/fleet-os/1.0/findings"),
+    ] {
+        assert!(over(method, path, 1).await.starts_with("HTTP/1.1 413 "));
+    }
     assert_eq!(call("GET", path, String::new()).await.status, 200);
 }
 

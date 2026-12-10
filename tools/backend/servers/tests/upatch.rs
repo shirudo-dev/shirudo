@@ -787,9 +787,13 @@ async fn a_body_over_its_cap_is_refused() {
         }
     };
     assert_eq!(call("PUT", padded[..16 * 1024].to_string()).await, 200);
-    assert_eq!(call("PUT", padded[..16 * 1024 + 1].to_string()).await, 413);
-    assert_eq!(call("GET", "{}".to_string()).await, 413);
-    assert_eq!(call("DELETE", record).await, 413);
+    for (method, length) in [("PUT", 16 * 1024 + 1), ("GET", 1), ("DELETE", 1)] {
+        let reply = h
+            .operators
+            .declared(&token, method, "/v1/upatches/xfs-fix", length)
+            .await;
+        assert!(reply.starts_with("HTTP/1.1 413 "), "{method}: {reply}");
+    }
     assert_eq!(call("GET", String::new()).await, 200);
 
     // The largest record the form allows fits in a body and in a row.

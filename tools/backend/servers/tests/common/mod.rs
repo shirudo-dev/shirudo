@@ -685,6 +685,20 @@ impl Client {
             .collect();
         self.request(method, path, &headers, body).await
     }
+
+    /// An operator's call that declares a body of `length` bytes and
+    /// sends none of it. A service refuses a declared length over the
+    /// cap before it reads the body, so the reply comes all the same.
+    /// Sending the body instead races the service's close: the client
+    /// may see the connection reset before it reads the reply.
+    pub async fn declared(&self, token: &str, method: &str, path: &str, length: usize) -> String {
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Length: {length}\r\n\r\n",
+            self.name
+        );
+        self.raw(head.as_bytes()).await
+    }
 }
 
 /// A TLS client of one listener, which trusts the listener's

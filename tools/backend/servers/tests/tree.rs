@@ -1165,11 +1165,10 @@ async fn a_body_over_its_cap_is_refused() {
         query_body(&key, &h.token_of(&key)),
         " ".repeat(1024)
     );
-    let (most, over) = (&fits[..1024], &fits[..1025]);
+    let most = &fits[..1024];
     assert_eq!(h.nodes.send("POST", "/v1/tree", most).await.0, 200);
-    assert_eq!(h.nodes.send("POST", "/v1/tree", over).await.0, 413);
-    // A declared length over the cap is refused before the body: none
-    // is sent here, and the reply comes all the same.
+    // A length over the cap is refused before the body, so none is
+    // sent: a client that sends it may see the reset of the close.
     let head = "POST /v1/tree HTTP/1.1\r\nHost: tree.test\r\nContent-Length: 1025\r\n\r\n";
     assert!(
         h.nodes
@@ -1190,9 +1189,13 @@ async fn a_body_over_its_cap_is_refused() {
         }
     };
     assert_eq!(call("PUT", padded[..4096].to_string()).await, 200);
-    assert_eq!(call("PUT", padded[..4097].to_string()).await, 413);
-    assert_eq!(call("GET", "{}".to_string()).await, 413);
-    assert_eq!(call("DELETE", record).await, 413);
+    for (method, length) in [("PUT", 4097), ("GET", 1), ("DELETE", 1)] {
+        let reply = h
+            .operators
+            .declared(&token, method, "/v1/trees/fleet-base", length)
+            .await;
+        assert!(reply.starts_with("HTTP/1.1 413 "), "{method}: {reply}");
+    }
     assert_eq!(call("GET", String::new()).await, 200);
 }
 
