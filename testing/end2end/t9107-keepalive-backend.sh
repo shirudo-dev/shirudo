@@ -184,14 +184,14 @@ test_expect_success 'node_status shows node A and node B as the example has them
 	cat >"$W/log" <<-\EOF &&
 	core-01	1 signed: pass, untrusted, 0 rejected in the last hour
 	core-01	2 fresh: pass, last record N s ago
-	core-01	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
+	core-01	3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
 	core-01	4 chain: pass, root 00000000
 	core-01	5 head: pass, seq 3 of 3, generation 3
 	core-01	6 set: pass, 0 loaded
 	core-01	7 peers: no peers, 1 in group
 	edge-01	1 signed: pass, untrusted, 0 rejected in the last hour
 	edge-01	2 fresh: pass, last record N s ago
-	edge-01	3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
+	edge-01	3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
 	edge-01	4 chain: pass, root 15452248
 	edge-01	5 head: pass, seq 3 of 3, generation 3
 	edge-01	6 set: pass, 1 loaded

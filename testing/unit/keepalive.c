@@ -20,8 +20,6 @@
 #define FIXTURES	"fixtures/keepalive/"
 #define FIXTURE_BODY_MAX	1200
 #define ALL_OK		21845
-/* The bodies under FIXTURES carry seven conditions. */
-#define FIXTURE_COND	5461
 #define STRING_MAX	255
 
 #define VERSION_ID \
@@ -320,7 +318,7 @@ static struct keepalive_input node_a(void)
 		.image_version = "2026.11.1",
 		.image_root = IMAGE_ROOT,
 		.verdict = "ok",
-		.cond = FIXTURE_COND,
+		.cond = ALL_OK,
 		.tamper = no_tamper,
 		.integrity = no_integrity,
 		.tree = true,

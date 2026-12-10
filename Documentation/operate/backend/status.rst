@@ -203,7 +203,7 @@ their tree carries, with :src:`tools/backend/test/status-fixtures.sql` showing t
    failed_check: 0
    log:          1 signed: pass, untrusted, 0 rejected in the last hour
                  2 fresh: pass, last record 21 s ago
-                 3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
+                 3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
                  4 chain: pass, root 15452248
                  5 head: pass, seq 3 of 3, generation 3
                  6 set: pass, 1 loaded
@@ -215,7 +215,7 @@ their tree carries, with :src:`tools/backend/test/status-fixtures.sql` showing t
    failed_check: 0
    log:          1 signed: pass, untrusted, 0 rejected in the last hour
                  2 fresh: pass, last record 21 s ago
-                 3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad
+                 3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
                  4 chain: pass, root 00000000
                  5 head: pass, seq 3 of 3, generation 3
                  6 set: pass, 0 loaded
@@ -227,8 +227,8 @@ Check 3
 Check 3 passes when all of these hold:
 
 - ``verdict`` is ``ok``;
-- each of the seven condition pairs of ``cond`` is OK, ``0x1555``; pairs
-  above the seventh are not read;
+- each of the eight condition pairs of ``cond`` is OK, ``0x5555``; bits
+  above the eighth pair are not read;
 - bits 0 to 3 of ``flags`` are clear;
 - the total of ``tamper`` is what it was in the first record of this
   boot that could read the counters;
