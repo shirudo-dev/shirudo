@@ -523,8 +523,10 @@ unload:
    ...
 
 The ``init`` record comes from the initrd run. Every later record is a
-state change that extended the register. :doc:`/reference/eventlog`
-describes the records. A line that does not parse as a record, one
+state change that extended the register, or a ``link_refused`` record:
+a device refused a link that the attach script of a upatch planned, and
+the detail names the program, the device and the failure category.
+:doc:`/reference/eventlog` describes the records. A line that does not parse as a record, one
 that holds a NUL byte among them, is listed as ``unparseable`` in its
 place, and the records after it follow: the section shows the file line
 by line, where the replay behind ``ChainIntact`` refuses such a log as a
@@ -771,7 +773,10 @@ see :doc:`/operate/troubleshoot/incident-tampered`, then reboot.
 The reason ``device links differ from what an attach script plans``
 comes with an ``XdpCovered`` warning that names each device and why. A
 device listed in one report and gone from the next was new and has been
-attached since. One that stays has no filter. Restore what took its XDP
+attached since. One that stays has no filter. The eventlog holds a
+``link_refused`` record for the first device that refused each program
+of a upatch for one reason this boot, also when the device runs the
+program by now. Restore what took its XDP
 away, such as an LRO setting, a smaller queue count or another XDP
 program, and the next ``upatch reconcile`` attaches it. Where the
 device cannot run XDP at all, ship the upatch with an attach script

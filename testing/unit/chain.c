@@ -83,6 +83,86 @@ static void java_unload_event_hashes_its_documented_input(void)
 	EXPECT_MEMEQ(event, want, sizeof(want));
 }
 
+/*
+ * The ifindex most significant byte first, then the category and the
+ * program, each with its NUL, and the name to the end.
+ */
+static void link_refused_event_hashes_its_documented_input(void)
+{
+	static const __u8 fields[] =
+		"shirudo-link-refused\0"
+		"PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+		"\1\2\3\4"
+		"xdp_device_occupied\0"
+		"xdp_main\0"
+		"uplink-filter";
+	__u8 payload[32], want[32], event[32];
+
+	memset(payload, 'P', sizeof(payload));
+	ASSERT_EQ(sha256_buffer(fields, sizeof(fields) - 1, want), 0);
+	ASSERT_EQ(chain_link_refused_event("uplink-filter", payload, "xdp_main",
+					   0x01020304, "xdp_device_occupied",
+					   event), 0);
+	EXPECT_MEMEQ(event, want, sizeof(want));
+}
+
+static void link_refused_event_takes_its_writers_words_alone(void)
+{
+	char program[CHAIN_LINK_PROGRAM_MAX + 2];
+	__u8 payload[32] = {}, event[32], zero[32] = {};
+
+	EXPECT_TRUE(chain_link_refusal("xdp_native_unsupported"));
+	EXPECT_TRUE(chain_link_refusal("xdp_multibuf_unsupported"));
+	EXPECT_TRUE(chain_link_refusal("xdp_driver_refused"));
+	EXPECT_TRUE(chain_link_refusal("xdp_device_occupied"));
+	EXPECT_FALSE(chain_link_refusal("attach_scope_mismatch"));
+	EXPECT_FALSE(chain_link_refusal(""));
+
+	memset(event, 0xff, sizeof(event));
+	EXPECT_EQ(chain_link_refused_event("u", payload, "p", 1, "unknown",
+					   event), -EINVAL);
+	EXPECT_MEMEQ(event, zero, sizeof(zero));
+	EXPECT_EQ(chain_link_refused_event("u", payload, "p", 0,
+					   "xdp_device_occupied", event),
+		  -EINVAL);
+	EXPECT_EQ(chain_link_refused_event("u", payload, "", 1,
+					   "xdp_device_occupied", event),
+		  -EINVAL);
+	EXPECT_EQ(chain_link_refused_event("u", payload, "p q", 1,
+					   "xdp_device_occupied", event),
+		  -EINVAL);
+	EXPECT_EQ(chain_link_refused_event("u", payload, "p\x1b[31m", 1,
+					   "xdp_device_occupied", event),
+		  -EINVAL);
+
+	memset(program, 'p', sizeof(program) - 1);
+	program[sizeof(program) - 1] = '\0';
+	EXPECT_EQ(chain_link_refused_event("u", payload, program, 1,
+					   "xdp_device_occupied", event),
+		  -EINVAL);
+	program[CHAIN_LINK_PROGRAM_MAX] = '\0';
+	EXPECT_EQ(chain_link_refused_event("u", payload, program, 1,
+					   "xdp_device_occupied", event), 0);
+}
+
+/* A field that moves from one string to the next changes the event. */
+static void link_refused_event_keeps_its_fields_apart(void)
+{
+	__u8 payload[32] = {}, one[32], two[32];
+
+	ASSERT_EQ(chain_link_refused_event("ab", payload, "c", 1,
+					   "xdp_device_occupied", one), 0);
+	ASSERT_EQ(chain_link_refused_event("b", payload, "ca", 1,
+					   "xdp_device_occupied", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+	ASSERT_EQ(chain_link_refused_event("ab", payload, "c", 2,
+					   "xdp_device_occupied", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+	ASSERT_EQ(chain_link_refused_event("ab", payload, "c", 1,
+					   "xdp_driver_refused", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+}
+
 static void chain_fold_extends_like_the_register(void)
 {
 	__u8 chain[32] = {}, event[32], cat[64] = {}, want[32];
@@ -151,6 +231,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(chain_events_hash_their_documented_input),
 	UNIT_CASE(upatch_tags_are_distinct),
 	UNIT_CASE(java_unload_event_hashes_its_documented_input),
+	UNIT_CASE(link_refused_event_hashes_its_documented_input),
+	UNIT_CASE(link_refused_event_takes_its_writers_words_alone),
+	UNIT_CASE(link_refused_event_keeps_its_fields_apart),
 	UNIT_CASE(chain_fold_extends_like_the_register),
 	UNIT_CASE(chain_log_anchor_appends_a_systemd_record),
 	{}

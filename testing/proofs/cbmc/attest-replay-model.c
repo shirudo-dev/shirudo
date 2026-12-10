@@ -5,15 +5,16 @@
  * on_record() of util/attest.c against step of the Lean model
  * Shirudo.AttestReplay, on every eventlog of up to LEN records: an init
  * record of any reset count, the load of a BPF upatch, the unload of a
- * Java one, a tree operation or a type the verifier does not read, each
- * with or without a word for its type, a digest, fields that decode and a
- * name upatch_name_valid() takes. After each record, on_record() refuses
- * exactly where step does, and keeps the records of the last init, their
- * digests, which of them are derived, inits_epoch and the last init's
- * reset count and digest as step does. Digests and decoded fields are one
- * byte each; hex_decode() and the event digests are stubs, as util/hex.c
- * and util/chain.c have proofs of their own, and the record types and
- * their tags copies of those of util/eventlog.c and util/chain.c.
+ * Java one, a tree operation, a link a device refused or a type the
+ * verifier does not read, each with or without a word for its type, a
+ * digest, fields that decode and a name upatch_name_valid() takes. After
+ * each record, on_record() refuses exactly where step does, and keeps
+ * the records of the last init, their digests, which of them are
+ * derived, inits_epoch and the last init's reset count and digest as
+ * step does. Digests and decoded fields are one byte each; hex_decode()
+ * and the event digests are stubs, as util/hex.c and util/chain.c have
+ * proofs of their own, and the record types and their tags copies of
+ * those of util/eventlog.c and util/chain.c.
  */
 
 #include "proof.h"
@@ -147,7 +148,20 @@ int chain_key_event(const char *tag, const __u8 cert[32], __u8 event[32])
 	return 0;
 }
 
-enum kind { K_INIT, K_LOAD, K_JAVA_UNLOAD, K_TREE, K_OTHER };
+/* A refused link under a device index, which a record without one lacks. */
+int chain_link_refused_event(const char *name, const __u8 payload[32],
+			     const char *program, __u32 ifindex,
+			     const char *category, __u8 event[32])
+{
+	if (!ifindex) {
+		memset(event, 0, 32);
+		return -EINVAL;
+	}
+	memset(event, (__u8)(payload[0] ^ (name[0] ^ 'n')), 32);
+	return 0;
+}
+
+enum kind { K_INIT, K_LOAD, K_JAVA_UNLOAD, K_TREE, K_LINK, K_OTHER };
 
 /* step's state, each digest its byte. */
 struct model {
@@ -170,13 +184,14 @@ static void fill(char *s, size_t len, char c)
 static void any_record(struct parse *p, enum kind k, bool word, char digest,
 		       char field, bool fields_ok, bool name_ok, __s64 reset)
 {
-	static const char types[6][16] = {
-		"init", "upatch_load", "java_unload", "tree_op", "zz", "Init",
+	static const char types[7][16] = {
+		"init", "upatch_load", "java_unload", "tree_op", "link_refused",
+		"zz", "Init",
 	};
 	size_t i;
 
 	for (i = 0; i < sizeof(p->type); i++)
-		p->type[i] = types[word ? k : 5][i];
+		p->type[i] = types[word ? k : 6][i];
 	if (digest)
 		fill(p->digest_hex, 64, digest);
 	if (k == K_INIT) {
@@ -189,12 +204,17 @@ static void any_record(struct parse *p, enum kind k, bool word, char digest,
 		fill(p->anchor_digest_hex, 64, 'a');
 		fill(p->chain_hex, 64, 'a');
 		fill(p->writer_public_hex, 2, 'a');
-	} else if (k == K_LOAD || k == K_JAVA_UNLOAD) {
+	} else if (k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK) {
 		if (name_ok)
 			strscpy_literal(p->upatch_name, "n");
 		else
 			strscpy_literal(p->upatch_name, "!");
 		fill(p->upatch_payload_hex, 64, field);
+		if (k == K_LINK) {
+			strscpy_literal(p->link_program, "p");
+			strscpy_literal(p->link_category, "c");
+			p->link_ifindex = fields_ok ? 1 : 0;
+		}
 	} else if (k == K_TREE) {
 		p->tree_seq = 1;
 		memcpy(p->tree_digest_hex, "sha256:", 7);
@@ -228,14 +248,16 @@ static bool model_step(struct model *m, enum kind k, bool word, char digest,
 		m->n = 1;
 		return true;
 	}
-	if ((k == K_LOAD || k == K_JAVA_UNLOAD) && !name_ok)
+	if ((k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK) && !name_ok)
 		return false;
-	if (k == K_LOAD || k == K_TREE)
+	if (k == K_LOAD || k == K_TREE || k == K_LINK)
 		event = (__u8)field;
 	else if (k == K_JAVA_UNLOAD)
 		event = (__u8)(field ^ 3);
 	m->d[m->n] = (__u8)digest;
-	m->derived[m->n] = k != K_OTHER && event == (__u8)digest;
+	/* A link without its device index names no event. */
+	m->derived[m->n] = k != K_OTHER && !(k == K_LINK && !fields_ok) &&
+			   event == (__u8)digest;
 	m->n++;
 	return true;
 }

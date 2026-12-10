@@ -9,7 +9,8 @@ How `attest verify` chooses the records it replays, in util/attest.c.
 a type that is no record word, a digest that does not decode and, past
 `RECORDS_MAX` records of the current register, any record; an init record
 whose other fields do not decode or whose reset count passes a `__u32`;
-and a load or an unload of a name `upatch_name_valid()` refuses. An init
+and a load, an unload or a refused link of a name `upatch_name_valid()`
+refuses. An init
 record starts the register over: the records before it are dropped, it
 becomes the first, and it counts towards `inits_epoch`, which starts at 1
 on the first init record and on one whose reset count differs from the
@@ -50,7 +51,8 @@ inductive Kind where
   /-- An init record: its `tpm_reset_count`, negative when it has none,
   and whether its other fields decode. -/
   | init (reset : Int) (fieldsOk : Bool)
-  /-- A load or an unload: whether `upatch_name_valid()` takes its name,
+  /-- A load, an unload or a link a device refused, which
+  `on_link_refused()` reads: whether `upatch_name_valid()` takes its name,
   and the event its fields name if they decode. -/
   | upatch (nameOk : Bool) (event : Option Event)
   /-- A tree operation, a key revocation or a type `on_record()` does not

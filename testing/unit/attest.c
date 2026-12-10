@@ -11,6 +11,7 @@
 #include <shirudo/string.h>
 
 #include "attest.h"
+#include "chain.h"
 #include "hex.h"
 #include "io.h"
 #include "json.h"
@@ -293,6 +294,95 @@ static void record_without_digest_is_refused(void)
 		  -EINVAL);
 }
 
+#define REFUSED_PAYLOAD "4fdb179e6358b88ab55c81ca31643eff13435fc74b12a1178c3612aefcf9374a"
+
+#define REFUSAL_NOTED	"  NOTE  event after boot: link_refused foo program xdp_main ifindex 7 xdp_device_occupied\n"
+#define OTHER_DEVICE	"  FAIL  eventlog: event 2 (link_refused foo program xdp_main ifindex 8 xdp_device_occupied) digest does not derive from its fields\n"
+#define OTHER_CATEGORY	"  FAIL  eventlog: event 2 (link_refused foo program xdp_main ifindex 7 xdp_driver_refused) digest does not derive from its fields\n"
+#define NO_CATEGORY	"  FAIL  eventlog: event 2 (link_refused foo) digest does not derive from its fields\n"
+
+/*
+ * The evidence with a link_refused record after its last, whose digest
+ * is the event of measured_ifindex and "xdp_device_occupied".
+ */
+static size_t evidence_with_refusal(char *doc, size_t cap, __u32 ifindex,
+				    __u32 measured_ifindex,
+				    const char *category)
+{
+	static const char end[] = "}],\"config\":";
+	char record[1024], digest_hex[65];
+	__u8 payload[32], event[32];
+	const char *full, *tail;
+	size_t len, at;
+	int n;
+
+	full = read_evidence(&len);
+	ASSERT_EQ(hex_decode(REFUSED_PAYLOAD, payload, sizeof(payload)), 0);
+	ASSERT_EQ(chain_link_refused_event("foo", payload, "xdp_main",
+					   measured_ifindex,
+					   "xdp_device_occupied", event), 0);
+	hex_encode(event, sizeof(event), digest_hex);
+	n = strsprintf(record, sizeof(record),
+		       ",{\"schema\":1,\"digest\":\"%s\",\"type\":\"link_refused\",\"upatch\":{\"name\":\"foo\",\"payload_sha256\":\"%s\"},\"link\":{\"program\":\"xdp_main\",\"ifindex\":%u,\"device\":\"eth0\",\"category\":\"%s\"}}",
+		       digest_hex, REFUSED_PAYLOAD, ifindex, category);
+	ASSERT_TRUE(n > 0);
+	tail = span_find(full, len, end);
+	ASSERT_TRUE(tail);
+	at = (size_t)(tail - full) + 1;
+	ASSERT_TRUE(len + (size_t)n < cap);
+	memcpy(doc, full, at);
+	memcpy(doc + at, record, (size_t)n);
+	memcpy(doc + at + (size_t)n, full + at, len - at);
+	return len + (size_t)n;
+}
+
+/*
+ * The register no longer replays, as no TPM took the event; what the
+ * report says of the record is what a case reads.
+ */
+static void a_refused_link_derives_from_what_its_digest_covers(void)
+{
+	static char doc[16384], report[ATTEST_REPORT_MAX];
+	static struct attest_expect expect;
+	size_t len;
+
+	expect_seed(&expect);
+	len = evidence_with_refusal(doc, sizeof(doc), 7, 7,
+				    "xdp_device_occupied");
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, REFUSAL_NOTED));
+	EXPECT_FALSE(str_contains(report, "does not derive"));
+
+	len = evidence_with_refusal(doc, sizeof(doc), 8, 7,
+				    "xdp_device_occupied");
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, OTHER_DEVICE));
+
+	len = evidence_with_refusal(doc, sizeof(doc), 7, 7,
+				    "xdp_driver_refused");
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, OTHER_CATEGORY));
+}
+
+/* A category that is none of the writer's is not printed back. */
+static void a_refused_link_names_only_the_writers_words(void)
+{
+	static char doc[16384], report[ATTEST_REPORT_MAX];
+	static struct attest_expect expect;
+	size_t len;
+
+	expect_seed(&expect);
+	len = evidence_with_refusal(doc, sizeof(doc), 7, 7, "\\u001b[31m");
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, NO_CATEGORY));
+	EXPECT_TRUE(str_contains(report, "  NOTE  event after boot: link_refused foo\n"));
+	EXPECT_FALSE(str_contains(report, "[31m"));
+}
+
 /* What attest challenge writes, attest --challenge on the target reads. */
 static void a_challenge_reads_back_as_the_target_takes_it(void)
 {
@@ -485,6 +575,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(verify_notes_an_endorsement_key_on_rsa_or_fails_on_request),
 	UNIT_CASE(verify_wants_an_endorsement_key_once_p384_is_required),
 	UNIT_CASE(record_without_digest_is_refused),
+	UNIT_CASE(a_refused_link_derives_from_what_its_digest_covers),
+	UNIT_CASE(a_refused_link_names_only_the_writers_words),
 	UNIT_CASE(a_challenge_reads_back_as_the_target_takes_it),
 	UNIT_CASE(a_challenge_names_its_endorsement_key),
 	UNIT_CASE(challenge_notes_an_endorsement_key_on_rsa_or_refuses_on_request),

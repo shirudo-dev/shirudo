@@ -921,7 +921,8 @@ Attestation, event logs, and TPM
    * - ``attest-replay-model``
      - ``on_record()``
      - Eventlogs of 1 to 3 records: an init of any reset count, the load
-       of a BPF upatch, the unload of a Java one, a tree operation or
+       of a BPF upatch, the unload of a Java one, a tree operation, a
+       link that a device refused or
        another type, each with or without a record word, a digest, fields
        that decode and a valid name; hex decoding and event digests as
        stubs, the record types and their tags as copies
@@ -937,15 +938,23 @@ Attestation, event logs, and TPM
        were; a refusal marks nothing
    * - ``chain-events``
      - ``chain_upatch_tag()``, ``chain_upatch_event()``,
-       ``chain_key_event()``, ``chain_tree_event()``, ``chain_fold()``,
+       ``chain_key_event()``, ``chain_tree_event()``,
+       ``chain_link_refused_event()``, ``chain_fold()``,
        ``chain_history_step()``, ``chain_init_event()`` of an empty set
      - Names of 0 to 8 and 255 to 257 bytes; every payload, digest,
-       sequence number, register and history root
+       sequence number, register and history root; of a refused link
+       each category with every device index, a category outside the
+       four, and before a name of one byte every program of up to 3
+       bytes
      - SHA-256 is given exactly the bytes of the Lean model
        ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
        name cut at 256 bytes and the sequence number most significant byte
        first; the event, or the next history root, is the digest, or zeros
-       with the error; a BPF or Java load or unload takes the model's tag
+       with the error; a BPF or Java load or unload takes the model's tag;
+       a refused link's device index goes most significant byte first
+       and its category and program each with a NUL, and a category
+       outside the four, the index 0, a program that is no identifier
+       and one of 64 bytes hash nothing and give ``-EINVAL`` and zeros
    * - ``measured-fold-model``
      - ``measured_event()``, ``measured_holds()``
      - Every sequence of up to six init, load and unload records over two
@@ -1833,24 +1842,38 @@ Attestation, event logs, and TPM
        digest and none to 32 zero bytes, for ``verify_sound`` only the
        64-byte strings of the folds; names ``upatch_name_valid()``
        accepts, and for a load or an unload ``attest predict`` expects
-       any name of 1 to 256 bytes; sequence numbers of a ``__s64``
-     - CBMC, ``chain-events``, names of up to 8 and of 255 to 257 bytes;
+       any name of 1 to 256 bytes; sequence numbers of a ``__s64``; of a
+       refused link the categories, programs and device indices
+       ``chain_link_refused_event()`` hashes
+     - CBMC, ``chain-events``, names of up to 8 and of 255 to 257 bytes
+       and a refused link's programs of up to 3 bytes;
        the listing of a non-empty set and the NV extend by review
-   * - ``Shirudo.Measured``, ``measured_event()`` of :src:`util/measured.c`
+   * - ``Shirudo.Measured``, ``measured_event()`` of
+       :src:`util/measured.c` and the refused links
+       ``verified_upatches()`` keeps
      - ``holds_iff``: ``measured_holds()`` finds a name and payload exactly
        when the last init, load or unload bearing on the name is its load
        with that payload; ``measuredSet_nodup``: each name once;
        ``measuredSet_init``: an init record starts the set over;
-       ``holds_last_load``, ``not_holds_after_unload``
-     - None
-     - Review
+       ``holds_last_load``, ``not_holds_after_unload``;
+       ``refused_noted``: ``measured_link_refused()`` answers for every
+       refusal a record names after the last init record, however full
+       the set is; ``noted_refused``: the set holds only those;
+       ``noted_length``: never more than 4096; ``full_drops``: without
+       the answer of a full set, a refusal past 4096 is recorded on
+       every pass
+     - None; an allocation that fails ends the walk and is left out
+     - Review; the ``measured`` unit suite folds refusals of each kind,
+       one before an init record and one whose digest does not derive
    * - ``Shirudo.EventlogRecord``, ``walk_lines()`` and
        ``upatches_line()`` of :src:`util/eventlog.c` on the records
        :src:`builtin-upatch.c`, :src:`builtin-init.c`,
        :src:`builtin-keys.c` and :src:`builtin-bpm.c` write
-     - ``read_upatch``, ``read_init``, ``read_key``, ``read_tree``: every
+     - ``read_upatch``, ``read_init``, ``read_key``, ``read_tree``,
+       ``read_link``: every
        record the writers give reads back as exactly the events
-       ``Shirudo.Measured`` folds, whatever its other fields hold;
+       ``Shirudo.Measured`` folds, whatever its other fields hold, and
+       the record of a refused link as none;
        ``load_from_fields``, ``unload_from_fields``, ``init_from_type``:
        from any line, a load or an unload comes only from that line's
        ``type`` and ``upatch`` member, or from an entry of an init
@@ -1998,8 +2021,9 @@ Upatch format, metadata, and writers
        register's events. Left out: the boot in which enforcement never
        came up, where ``image_enter()`` admits commands without an init
        record; the revocation purge ``init`` runs before the restore; a
-       restore that fails, which is ``rebootFail``; key revocations and
-       tree operations, which extend the same register
+       restore that fails, which is ``rebootFail``; key revocations,
+       tree operations and the records of refused links, which extend
+       the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and
        ``measured_holds()`` up to six records; review for the rest
 

@@ -77,7 +77,9 @@ Events
        revoked certificate. ``<label>`` is required and not used.
 
 The eventlog entry of each event (:doc:`/reference/eventlog`)
-carries the values.
+carries the values. No ``--event`` stands for a ``link_refused`` record,
+a link that a device refused: ``predict`` cannot give the register of a
+target that recorded one.
 
 Output
 ~~~~~~

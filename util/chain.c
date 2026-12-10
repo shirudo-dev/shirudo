@@ -160,6 +160,72 @@ int chain_tree_event(__s64 seq, const __u8 operation_digest[32],
 	return sha256_buffer(buf, taglen + 40, event);
 }
 
+/* A word longer than a record's reader takes fails the build here. */
+static const char link_refusals[][CHAIN_LINK_CATEGORY_MAX + 1] = {
+	"xdp_native_unsupported",
+	"xdp_multibuf_unsupported",
+	"xdp_driver_refused",
+	"xdp_device_occupied",
+};
+
+bool chain_link_refusal(const char *category)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(link_refusals); i++) {
+		if (!strcmp(category, link_refusals[i]))
+			return true;
+	}
+	return false;
+}
+
+static bool link_program_valid(const char *program)
+{
+	size_t i;
+
+	for (i = 0; program[i]; i++) {
+		char c = program[i];
+
+		if (i == CHAIN_LINK_PROGRAM_MAX ||
+		    !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '_'))
+			return false;
+	}
+	return i > 0;
+}
+
+int chain_link_refused_event(const char *name, const __u8 payload[32],
+			     const char *program, __u32 ifindex,
+			     const char *category, __u8 event[32])
+{
+	__u8 buf[sizeof("shirudo-link-refused") + 32 + sizeof(__be32) +
+		 CHAIN_LINK_CATEGORY_MAX + 1 + CHAIN_LINK_PROGRAM_MAX + 1 +
+		 UPATCH_NAME_MAX];
+	size_t taglen = sizeof("shirudo-link-refused"), off = taglen, len;
+	size_t namelen = strnlen(name, UPATCH_NAME_MAX);
+
+	if (!ifindex || !chain_link_refusal(category) ||
+	    !link_program_valid(program)) {
+		memset(event, 0, 32);
+		return -EINVAL;
+	}
+	memcpy(buf, "shirudo-link-refused", taglen);
+	memcpy(buf + off, payload, 32);
+	off += 32;
+	put_be32(buf + off, ifindex);
+	off += sizeof(__be32);
+	/* Neither holds a NUL, so its own ends each: the name takes the rest. */
+	len = strlen(category) + 1;
+	memcpy(buf + off, category, len);
+	off += len;
+	len = strlen(program) + 1;
+	memcpy(buf + off, program, len);
+	off += len;
+	memcpy(buf + off, name, namelen);
+	off += namelen;
+	return sha256_buffer(buf, off, event);
+}
+
 int chain_fold(__u8 chain[32], const __u8 event[32])
 {
 	__u8 cat[64];

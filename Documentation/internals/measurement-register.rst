@@ -270,6 +270,12 @@ the formulas, ``\0`` is the NUL that ends the tag.
    * - ``key_revoke``
      - ``SHA256("shirudo-key-revoke\0" || cert_sha256)``
      - live config activation that revokes an enrolled key
+   * - ``link_refused``
+     - ``SHA256("shirudo-link-refused\0" || payload_sha256 || ifindex ||
+       category || "\0" || program || "\0" || name)``, ``ifindex`` as
+       four big-endian bytes
+     - ``upatch load`` and ``upatch reconcile``, for a link of an attach
+       script's plan that its device refuses
 
 ``cert_sha256`` in the ``init`` event covers the BPF trust set in effect:
 the SHA-256 of the certificate's DER when the set has one member, else
@@ -288,10 +294,25 @@ purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
 ``init`` event's trust set reflects them.
 
+The links a load or a reconcile pass attaches are no events: the
+register measures the upatch, whose signed attach script decides them,
+not the devices of the node. A link that its device refuses is one,
+``link_refused``, so that evidence shows a program that does not run
+where its script wanted it. Its digest covers the upatch, the program,
+the device's index and the failure category, and each upatch, program
+and category gives one event a boot, with the first device that refused:
+a standing refusal would otherwise add an event on every pass. The
+commands find what this boot recorded in the fold of its records, under
+the register lock. Boot restore records none, which keeps it one event,
+and the first reconcile pass after ``init`` records what still stands.
+The device's name is in the record for the reader and not in the digest.
+
 Lean 4 proves that these encodings tell every two events apart, a Java
 event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, load and
-unload names of 1 to 256 bytes as ``attest predict`` takes them, and
-every sequence number, and that the ``init`` listing spells one set of
+unload names of 1 to 256 bytes as ``attest predict`` takes them,
+every sequence number, and every program, device index and category of
+a refused link that ``chain_link_refused_event()`` hashes, and that the
+``init`` listing spells one set of
 distinct names whatever order ``qsort()`` leaves. With the register's
 fold, equal registers then come from the same events in the same order
 unless SHA-256 collides among the strings the two histories hash. For
@@ -330,7 +351,8 @@ unload``, and the installs and removals of ``bpm`` and of a tree
 operation, refuse with ``eventlog_full`` before they load anything or
 touch the TPM. ``init`` checks it only when it binds the register, after
 it has extended the config PCR and restored the archived upatches. The
-``key_revoke`` and ``tree_op`` events do not check it.
+``key_revoke`` and ``tree_op`` events do not check it. A ``link_refused``
+event that would pass it is left out, with a warning, and fails nothing.
 
 .. _register-lock:
 

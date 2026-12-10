@@ -1791,6 +1791,52 @@ static const char *xdp_device_name(const struct xdp_device *dev)
 	return dev->name[0] ? dev->name : "?";
 }
 
+/* A link of a plan that its device refused, as the eventlog records it. */
+struct link_refusal {
+	char	program[CHAIN_LINK_PROGRAM_MAX + 1];
+	char	device[XDP_IFNAME_MAX];
+	__u32	ifindex;
+	int	err;		/* an enum xdp_attach_err */
+};
+
+struct link_refusals {
+	struct link_refusal	*list;
+	size_t			nr;
+};
+
+static void link_refusals_free(struct link_refusals *refused)
+{
+	xfree(refused->list, size_mul(refused->nr, sizeof(*refused->list)));
+	*refused = (struct link_refusals){};
+}
+
+static int link_refusals_add(struct link_refusals *refused,
+			     const char *program, const struct xdp_device *dev,
+			     __u32 ifindex, int err)
+{
+	struct link_refusal *grown, *r;
+
+	grown = xreallocarray(refused->list, refused->nr, refused->nr + 1,
+			      sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	refused->list = grown;
+	r = &grown[refused->nr];
+	*r = (struct link_refusal){ .ifindex = ifindex, .err = err };
+	if (strscpy(r->program, program, sizeof(r->program)) < 0 ||
+	    strscpy(r->device, dev->name, sizeof(r->device)) < 0)
+		return -EINVAL;
+	refused->nr++;
+	return 0;
+}
+
+/* What a load attaches its device programs by. */
+struct device_plan {
+	const struct attach_plan	*plan;		/* NULL without one */
+	const struct attach_program	*programs;	/* of the script */
+	struct link_refusals		*refused;	/* NULL at boot restore */
+};
+
 /*
  * 0 with the link pinned at pin, an enum xdp_attach_err or a negative errno,
  * and in *dev the device as it was before the attach, without a name when it
@@ -1837,15 +1883,16 @@ static int xdp_attach_one(int prog_fd, const struct prog_spec *spec,
 }
 
 /*
- * Attaches the links of plan that name program, each pinned in dir. A
+ * Attaches the links of the plan that name program, each pinned in dir. A
  * device that is gone since the script read it is passed over: it is in
  * no plan the next run makes.
  */
 static int attach_xdp_links(int prog_fd, __u32 program,
 			    const struct prog_spec *spec,
-			    const struct attach_plan *plan, const char *dir,
+			    const struct device_plan *by, const char *dir,
 			    __u32 *pinned)
 {
+	const struct attach_plan *plan = by->plan;
 	__u32 named = 0, i;
 
 	for (i = 0; i < plan->nr_links; i++) {
@@ -1873,6 +1920,14 @@ static int attach_xdp_links(int prog_fd, __u32 program,
 				link->ifindex);
 			continue;
 		}
+		if (by->refused && xdp_attach_refused(ret)) {
+			int err = link_refusals_add(by->refused,
+						    by->programs[program].name,
+						    &dev, link->ifindex, ret);
+
+			if (err)
+				return err;
+		}
 		if (link->skip_refused && xdp_attach_refused(ret)) {
 			pr_warn("XDP: skipping %s (ifindex %u): %s",
 				xdp_device_name(&dev), link->ifindex,
@@ -1891,16 +1946,16 @@ static int attach_xdp_links(int prog_fd, __u32 program,
 
 /*
  * Serializers are pinned as programs for `upatch map`; the rest as links,
- * a device program by one link for each device plan names for it, and by
- * none without a plan. A failure unpins what this call pinned: the upatch
- * is then neither archived nor measured, so none of its programs may stay
- * attached.
+ * a device program by one link for each device the plan names for it, and
+ * by none without a plan. A failure unpins what this call pinned: the
+ * upatch is then neither archived nor measured, so none of its programs
+ * may stay attached.
  */
 static int attach_and_pin_progs(const struct loader_ctx *cx,
 				size_t prog_desc_off, __u32 nr_progs,
 				const char *name,
 				const struct prog_spec *specs,
-				const struct attach_plan *plan)
+				const struct device_plan *by)
 {
 	char dir[PATH_MAX], serializers_dir[PATH_MAX + 16];
 	int grant __cleanup(pin_grant_close) = -1;
@@ -2003,9 +2058,9 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 			if (ret)
 				goto out;
 			made[i] = true;
-			if (!plan)
+			if (!by->plan)
 				continue;
-			ret = attach_xdp_links(inner_fd, i, spec, plan, dir,
+			ret = attach_xdp_links(inner_fd, i, spec, by, dir,
 					       &pinned_links);
 			if (ret)
 				goto out;
@@ -2449,6 +2504,7 @@ struct signed_load {
 	struct attach_upatch_script script;	/* without sources when u has none */
 	struct attach_plan	plan;
 	bool			planned;
+	struct link_refusals	*refused;	/* NULL for boot restore */
 	char			*vlog;		/* shared PROG_LOAD / TEST_RUN log_buf */
 	int			map_fd;
 	int			prog_fd;
@@ -2920,12 +2976,16 @@ static int upatch_attach_plan(struct signed_load *sl)
  */
 static int upatch_attach(const struct signed_load *sl)
 {
+	struct device_plan by = {
+		.plan		= sl->planned ? &sl->plan : NULL,
+		.programs	= sl->script.script.programs,
+		.refused	= sl->refused,
+	};
 	int ret;
 
 	ret = attach_and_pin_progs(sl->cx, sl->prog_desc_off,
 				   sl->u->hdr.nr_progs, sl->upatch_name,
-				   sl->prog_specs,
-				   sl->planned ? &sl->plan : NULL);
+				   sl->prog_specs, &by);
 	if (!ret)
 		return 0;
 	rep_fail(sl->rep, "link_create", cat_from_attach_err(ret),
@@ -3055,15 +3115,18 @@ static int java_apply(const struct upatch *u, const char *label,
  * closes: the name the signature covers, the loader the kernel verifies
  * and what the caller then measures and archives are all those bytes.
  * label names them in messages. A Java upatch takes java_apply().
+ * refused, unless it is NULL, takes each link of the plan that its device
+ * refused, whether or not that failed the load.
  */
 static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
-			struct op_report *rep)
+			struct op_report *rep, struct link_refusals *refused)
 {
 	struct signed_load sl = {
 		.u				= u,
 		.label				= label,
 		.rep				= rep,
 		.verify_only			= verify_only,
+		.refused			= refused,
 		.map_fd				= -1,
 		.prog_fd			= -1,
 		.policy_map_fd			= -1,
@@ -3099,7 +3162,7 @@ static int __upatch_apply(const char *path, bool verify_only,
 			 "cannot open .upatch");
 		return 1;
 	}
-	ret = upatch_apply(&u, path, verify_only, rep);
+	ret = upatch_apply(&u, path, verify_only, rep, NULL);
 	upatch_close(&u);
 	return ret;
 }
@@ -3334,6 +3397,174 @@ static int upatch_chain_event_locked(__u32 payload_type, bool load,
 static const char *chain_event_category(int ret, bool measured)
 {
 	return !measured && ret == -EACCES ? "tampered" : "tpm_error";
+}
+
+static int format_link_refused(const char *name, const __u8 payload[32],
+			       const struct link_refusal *r,
+			       const char *category, const __u8 event[32],
+			       char *buf, size_t size)
+{
+	struct json_emit e = { .buf = buf, .cap = size };
+	char payload_hex[65], device[sizeof(r->device)];
+
+	hex_encode(payload, 32, payload_hex);
+	/* Root names a device, with any byte but a slash, a colon and a space. */
+	memcpy(device, r->device, sizeof(device));
+	text_sanitize(device, strlen(device), false);
+	eventlog_record_open(&e, "link_refused", event);
+	json_obj_open_key(&e, "upatch");
+	json_kv_string(&e, "name", name);
+	json_kv_string(&e, "payload_sha256", payload_hex);
+	json_obj_close(&e);
+	json_obj_open_key(&e, "link");
+	json_kv_string(&e, "program", r->program);
+	json_kv_int(&e, "ifindex", r->ifindex);
+	json_kv_string(&e, "device", device);
+	json_kv_string(&e, "category", category);
+	json_obj_close(&e);
+	json_obj_close(&e);
+	return e.err;
+}
+
+/*
+ * As for a upatch event, the record is written out before the extend,
+ * which nothing takes back, and a missing register is an error.
+ * chain_hex takes the register value the event leaves.
+ */
+static int measure_link_refused(const char *op, const char *name,
+				const __u8 payload[32],
+				const struct link_refusal *r,
+				char chain_hex[65])
+{
+	const char *category = cat_from_attach_err(r->err);
+	char record[EVENTLOG_LINE_MAX];
+	__u8 event[32], chain[32];
+	int ret;
+
+	ret = chain_link_refused_event(name, payload, r->program, r->ifindex,
+				       category, event);
+	if (!ret)
+		ret = format_link_refused(name, payload, r, category, event,
+					  record, sizeof(record));
+	if (ret) {
+		pr_err("upatch %s: cannot write the record of a link of %s that its device refused: %s",
+		       op, name, strerror(-ret));
+		return ret;
+	}
+	ret = chain_extend(event, chain);
+	if (ret == -ENODEV) {
+		pr_err("upatch %s: TPM register unavailable (category: tpm_error): a link of %s that its device refused is not recorded",
+		       op, name);
+		return ret;
+	}
+	if (ret == -EACCES) {
+		pr_err("upatch %s: register is not the one init bound (category: tampered): a link of %s that its device refused is not recorded",
+		       op, name);
+		return ret;
+	}
+	if (ret) {
+		pr_err("upatch %s: register extend failed (category: tpm_error): the TPM may have taken the event of a refused link of %s without its record; the operator must reconcile",
+		       op, name);
+		return ret;
+	}
+	ret = eventlog_append(record);
+	if (ret) {
+		pr_err("upatch %s: eventlog append failed after the extend of a refused link of %s: %s; register and log disagree; the operator must reconcile",
+		       op, name, strerror(-ret));
+		/* Not the EACCES of a register that is another's. */
+		return -EIO;
+	}
+	hex_encode(chain, 32, chain_hex);
+	pr_audit("upatch %s: %s program %s refused on %s (ifindex %u), %s; measured, register %s",
+		 op, name, r->program, r->device[0] ? r->device : "?",
+		 r->ifindex, category, chain_hex);
+	return 0;
+}
+
+/* A refusal is a note: one the log has no room for is left out. */
+static bool link_refused_fits(const char *op, const char *name)
+{
+	struct config cfg __cleanup(config_clear);
+
+	if (!config_load(&cfg) &&
+	    !eventlog_would_exceed(cfg.eventlog_max_bytes))
+		return true;
+	pr_warn("upatch %s: eventlog %s has no room below eventlog.max_bytes, so the links of %s that devices refused are not recorded",
+		op, eventlog_path(), name);
+	return false;
+}
+
+/* Whether no refusal before the i-th is of its program and its kind. */
+static bool link_refusal_first(const struct link_refusals *refused, size_t i)
+{
+	const struct link_refusal *r = &refused->list[i];
+	size_t j;
+
+	for (j = 0; j < i; j++) {
+		if (refused->list[j].err == r->err &&
+		    !strcmp(refused->list[j].program, r->program))
+			return false;
+	}
+	return true;
+}
+
+/*
+ * One record a boot for each program of the upatch and each kind of
+ * refusal, with the first device that gave it: a program can meet one
+ * refusal on many devices, and each pass meets a standing one again.
+ * noted holds this boot's records, and the caller the register lock.
+ * 0, or the negative errno of the first refusal that was not recorded.
+ * chain_hex takes the register value after each record, and stays as it
+ * is without one.
+ */
+static int note_link_refusals(const char *op, const char *name,
+			      const __u8 payload[32],
+			      const struct link_refusals *refused,
+			      const struct measured_set *noted,
+			      char chain_hex[65])
+{
+	char payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	size_t i;
+	int ret;
+
+	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, payload_hex);
+	for (i = 0; i < refused->nr; i++) {
+		const struct link_refusal *r = &refused->list[i];
+
+		if (!link_refusal_first(refused, i) ||
+		    measured_link_refused(noted, name, payload_hex, r->program,
+					  cat_from_attach_err(r->err)))
+			continue;
+		if (!link_refused_fits(op, name))
+			return 0;
+		ret = measure_link_refused(op, name, payload, r, chain_hex);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/*
+ * The load keeps its result: it is measured or undone by now, and the
+ * journal has what kept a refusal out of the eventlog.
+ */
+static void note_load_refusals(const char *name, const __u8 payload[32],
+			       const struct link_refusals *refused,
+			       char chain_hex[65])
+{
+	struct measured_set *noted;
+	int ret;
+
+	if (!refused->nr)
+		return;
+	ret = measured_set_boot(&noted);
+	if (ret) {
+		pr_err("upatch load: cannot read this boot's records: %s; the links of %s that devices refused are not recorded",
+		       strerror(-ret), name);
+		return;
+	}
+	note_link_refusals("load", name, payload, refused, noted, chain_hex);
+	measured_set_free(noted);
 }
 
 static int append_json_record(const char *path, const char *json, size_t len)
@@ -3744,6 +3975,7 @@ static int upatch_load(const struct load_args *args, int fd)
 	char name[UPATCH_NAME_MAX + 1] = {};
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN], live[UPATCH_PAYLOAD_HASH_LEN];
 	struct op_report rep = { .op = "upatch_load", .phase = "done" };
+	struct link_refusals refused = {};
 	struct upatch u = {};
 	bool measured;
 	int err, lock = -1, ret = 1;
@@ -3830,8 +4062,10 @@ static int upatch_load(const struct load_args *args, int fd)
 		goto done;
 	}
 
-	if (upatch_apply(&u, file, false, &rep) != 0)
+	if (upatch_apply(&u, file, false, &rep, &refused) != 0) {
+		note_load_refusals(name, payload, &refused, rep.chain_after);
 		goto done;
+	}
 
 	/*
 	 * Persist before measuring: the archive is the intent boot restore
@@ -3865,6 +4099,7 @@ static int upatch_load(const struct load_args *args, int fd)
 			 "chain extend failed; the load was undone");
 		goto done;
 	}
+	note_load_refusals(name, payload, &refused, rep.chain_after);
 	if (u.hdr.type == UPATCH_TYPE_JAVA)
 		java_options_sync("load");
 	rep.ok = true;
@@ -3873,6 +4108,7 @@ static int upatch_load(const struct load_args *args, int fd)
 	ret = 0;
 done:
 	eventlog_unlock(lock);
+	link_refusals_free(&refused);
 	if (ret == 1 && rep.category &&
 	    !strcmp(rep.category, "attach_target_missing"))
 		ret = UPATCH_INSTALL_TARGET_MISSING;
@@ -4056,7 +4292,7 @@ static int cmd_upatch_unload(int argc, const char **argv, int fd)
 	if (undo_unmeasured(&rep, "unload"))
 		goto done;
 	/* A bad signature fails here, before anything is removed. */
-	if (upatch_apply(&u, file, true, &rep) != 0) {
+	if (upatch_apply(&u, file, true, &rep, NULL) != 0) {
 		pr_err("upatch unload: signature verification failed; refusing");
 		goto done;
 	}
@@ -5407,8 +5643,10 @@ static int reconcile_collect(struct xdp_work **out, size_t *count,
  */
 static int reconcile_attach(const struct xdp_work *w, int prog_fd,
 			    const struct attach_link *link, __u32 *next,
+			    struct link_refusals *refused,
 			    struct op_report *rep)
 {
+	const char *program = w->script.script.programs[link->program].name;
 	char dir[PATH_MAX], pin[PATH_MAX + 32];
 	struct xdp_device dev;
 	int ret;
@@ -5426,21 +5664,35 @@ static int reconcile_attach(const struct xdp_work *w, int prog_fd,
 		(*next)++;
 		pr_audit("XDP: upatch=%s attached device=%s ifindex=%u",
 			 w->name, xdp_device_name(&dev), link->ifindex);
-	} else if (ret == -EACCES || ret == -EPERM) {
+		return 0;
+	}
+	if (ret == -EACCES || ret == -EPERM) {
 		rep_fail(rep, "link_create", "lsm_denied", ret,
 			 "the guards refused the XDP link");
 		return 1;
-	} else if (ret == XDP_ERR_LINK_SCOPE) {
+	}
+	if (ret == XDP_ERR_LINK_SCOPE) {
 		rep_fail(rep, "link_create", "attach_scope_mismatch",
 			 xdp_attach_errno(ret), xdp_attach_strerror(ret));
 		return 1;
-	} else if (ret != XDP_ERR_OCCUPIED &&
-		   !xdp_attach_device_gone(ret, link->ifindex) &&
-		   !(link->skip_refused && xdp_attach_refused(ret))) {
+	}
+	if (xdp_attach_device_gone(ret, link->ifindex))
+		return 0;
+	if (xdp_attach_refused(ret)) {
+		int err = link_refusals_add(refused, program, &dev,
+					    link->ifindex, ret);
+
+		if (err) {
+			rep_fail(rep, "link_create", "unknown", err,
+				 "cannot keep a refused link for the eventlog");
+			return 1;
+		}
+	}
+	if (ret != XDP_ERR_OCCUPIED &&
+	    !(link->skip_refused && xdp_attach_refused(ret)))
 		pr_warn("XDP: upatch %s: attach %s (ifindex %u): %s", w->name,
 			xdp_device_name(&dev), link->ifindex,
 			xdp_attach_strerror(ret));
-	}
 	return 0;
 }
 
@@ -5458,6 +5710,7 @@ static int reconcile_prog_failed(const char *name, int err,
 static int reconcile_attach_missing(const struct xdp_work *w,
 				    const struct attach_plan *plan,
 				    struct attach_pins *pins, __u32 *next,
+				    struct link_refusals *refused,
 				    struct op_report *rep)
 {
 	__u32 program = UINT32_MAX, id, i;
@@ -5477,7 +5730,7 @@ static int reconcile_attach_missing(const struct xdp_work *w,
 				return reconcile_prog_failed(w->name, prog_fd,
 							     rep);
 		}
-		ret = reconcile_attach(w, prog_fd, link, next, rep);
+		ret = reconcile_attach(w, prog_fd, link, next, refused, rep);
 	}
 	if (prog_fd >= 0)
 		close(prog_fd);
@@ -5533,16 +5786,33 @@ static int reconcile_pins_failed(const char *name, int err,
 	return 1;
 }
 
+static int reconcile_note_refused(const struct xdp_work *w,
+				  const struct link_refusals *refused,
+				  const struct measured_set *noted,
+				  struct op_report *rep)
+{
+	int ret;
+
+	ret = note_link_refusals("reconcile", w->name, w->payload, refused,
+				 noted, rep->chain_after);
+	if (!ret)
+		return 0;
+	rep_fail(rep, "tpm_extend", ret == -EACCES ? "tampered" : "tpm_error",
+		 ret, "cannot record a link that its device refused");
+	return 1;
+}
+
 static int reconcile_apply(const struct xdp_work *w,
 			   const struct attach_plan *plan,
 			   struct op_report *rep)
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	struct measured_set *noted = NULL;
+	struct link_refusals refused = {};
 	struct attach_pins pins = {};
 	struct upatch again;
 	int lock, ret;
 	__u32 next;
-	bool held;
 
 	lock = eventlog_lock();
 	if (lock < 0) {
@@ -5550,12 +5820,13 @@ static int reconcile_apply(const struct xdp_work *w,
 			 "cannot take the register lock");
 		return 1;
 	}
-	ret = pin_is_measured(w->name, payload, &held);
+	ret = measured_set_boot(&noted);
 	if (ret) {
 		ret = reconcile_records_failed(ret, rep);
 		goto out;
 	}
-	if (!held || memneq_explicit(payload, w->payload, sizeof(payload)))
+	if (!upatch_pin_measured(noted, w->name, payload) ||
+	    memneq_explicit(payload, w->payload, sizeof(payload)))
 		goto out;
 	ret = upatch_archive_verify(w->name, payload, &again);
 	if (ret) {
@@ -5577,8 +5848,12 @@ static int reconcile_apply(const struct xdp_work *w,
 		ret = 1;
 		goto out;
 	}
-	ret = reconcile_attach_missing(w, plan, &pins, &next, rep);
+	ret = reconcile_attach_missing(w, plan, &pins, &next, &refused, rep);
+	if (!ret)
+		ret = reconcile_note_refused(w, &refused, noted, rep);
 out:
+	link_refusals_free(&refused);
+	measured_set_free(noted);
 	attach_pins_free(&pins);
 	eventlog_unlock(lock);
 	return ret;
@@ -5691,6 +5966,7 @@ static int cmd_upatch_reconcile(int argc, const char **argv)
 		goto done;
 	}
 	rep.ok = true;
+	rep.tpm_present = rep.chain_after[0] != '\0';
 	ret = 0;
 done:
 	xdp_work_free(work, nr_work);

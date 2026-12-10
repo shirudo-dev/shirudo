@@ -32,6 +32,13 @@ unload() {
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$1.unload.upatch" --no-precheck
 }
 
+# The link_refused records of upatch $1 with the category $2: one a boot,
+# whichever load or pass met the refusal first.
+refusals() {
+	grep "\"type\":\"link_refused\"" /var/lib/shirudo/eventlog |
+		grep "\"name\":\"$1\"" | grep -c "\"category\":\"$2\""
+}
+
 objget_counter() {
 	"$SHIRUDO_BIN" status --json | python3 -c '
 import json, sys
@@ -67,6 +74,10 @@ test_xdp_success 'a device without native XDP alone loads and waits for a device
 	load "$NAME" &&
 	[ -e "$B/$NAME/xdp_prog_0" ] && [ ! -e "$B/$NAME/link_0" ] &&
 	"$SHIRUDO_BIN" status | grep -q "waiting for a device" &&
+	[ "$(refusals "$NAME" xdp_native_unsupported)" = 1 ] &&
+	"$SHIRUDO_BIN" status --include-eventlog |
+		grep -q "link_refused .*$NAME program=xdp_virtual device=xdpbr ifindex=[0-9]* category=xdp_native_unsupported" &&
+	"$SHIRUDO_BIN" status --check &&
 	before=$(wc -l </var/lib/shirudo/eventlog) &&
 	"$SHIRUDO_BIN" init &&
 	[ "$(wc -l </var/lib/shirudo/eventlog)" = "$before" ] &&
@@ -98,6 +109,7 @@ test_xdp_success 'a device without native XDP is skipped beside supported ones' 
 	load "$NAME" &&
 	[ "$("$H" query xdph0)" -gt 0 ] && [ "$("$H" query xdpbr)" = 0 ] &&
 	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpbr (no native XDP)" &&
+	[ "$(refusals "$NAME" xdp_native_unsupported)" = 1 ] &&
 	unload "$NAME"
 '
 
@@ -138,7 +150,11 @@ test_xdp_success 'a driver refusing the program fails the load as xdp_driver_ref
 		--no-precheck --report=- 2>/dev/null | report_field category) &&
 	[ "$category" = xdp_driver_refused ] &&
 	[ ! -e "$B/$NAME" ] &&
-	[ "$("$H" query xdpa)" = 0 ]
+	[ "$("$H" query xdpa)" = 0 ] &&
+	[ "$(refusals "$NAME" xdp_driver_refused)" = 1 ] &&
+	! load "$NAME" 2>/dev/null &&
+	[ "$(refusals "$NAME" xdp_driver_refused)" = 1 ] &&
+	"$SHIRUDO_BIN" status --check
 '
 
 test_xdp_success 'a script that fails refuses the load before anything is pinned' '
@@ -187,6 +203,7 @@ test_xdp_success 'a later occupied device rolls back earlier successful links' '
 	[ ! -e "$B/$NAME" ] &&
 	[ "$("$H" query xdpa)" = 0 ] &&
 	[ "$("$H" query xdph0)" -gt 0 ] &&
+	[ "$(refusals "$NAME" xdp_device_occupied)" = 1 ] &&
 	unload "$CONFLICT"
 '
 

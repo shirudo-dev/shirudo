@@ -123,7 +123,8 @@ Categories
        - The register differs from ``--expect-chain`` or cannot be
          read: ``EPERM``.
        - The register is not the one ``init`` bound: ``EACCES``. The
-         load is undone.
+         load is undone. A reconcile pass meets it when it records a
+         link that a device refused, and stops.
        - This boot's eventlog records do not fold to the register:
          ``EBADMSG``. Nothing changed.
        - From ``upatch reconcile``, the archive of a loaded XDP upatch
@@ -292,7 +293,8 @@ Categories
        pins failed.
      - Repeat the unload. Each attempt records another unload event.
    * - ``tpm_error``
-     - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``
+     - ``tpm_extend``; ``pre_flight`` and ``tpm_extend`` from ``upatch
+       reconcile``
      - The errno of the call. The register lock could not be taken, or this
        boot's records could not be read or what they do not cover could not
        be undone, in which case nothing was loaded or detached, or the TPM
@@ -301,7 +303,9 @@ Categories
        moved, and the message then reads ``the TPM may have taken the event
        without its record``. When the extend succeeded and the eventlog
        append failed, the message reads ``eventlog append failed after the
-       extend`` and the load stays.
+       extend`` and the load stays. From ``upatch reconcile`` in
+       ``tpm_extend``, the event or the record of a link that a device
+       refused could not be written, and the pass stops.
      - Check ``shirudo status``. A register ahead of the eventlog shows as
        ``tampered``; handle that as an incident.
    * - ``unknown``
@@ -326,6 +330,14 @@ Categories
 A successful operation reports the category ``ok``. An unload of a
 upatch that has no pins reports ``already_unloaded``, exits 0 and
 records no event, after removing an archive of the directive's payload.
+
+A link that its device refuses with ``xdp_native_unsupported``,
+``xdp_multibuf_unsupported``, ``xdp_driver_refused`` or
+``xdp_device_occupied`` is also recorded. ``upatch load`` and ``upatch
+reconcile`` extend the register with a ``link_refused`` event and append
+its record, once per boot for each upatch, program and category, see
+:doc:`eventlog`. That holds for a link whose ``on_refusal`` is
+``"skip"`` too, which fails nothing and reports ``ok``.
 
 Refusals before a command runs
 ------------------------------

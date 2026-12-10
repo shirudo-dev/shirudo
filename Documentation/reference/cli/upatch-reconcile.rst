@@ -13,7 +13,9 @@ make its device links those of the plan.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
-Changes measured state: no.
+Changes measured state: only for a link that a device refuses, by one
+``link_refused`` event per boot for each program and failure category of
+a upatch.
 
 Usage
 -----
@@ -64,8 +66,24 @@ as they are, the pass goes on to the other upatches and then exits 1,
 with the phase ``attach_plan`` and the category
 ``attach_script_failed``.
 
-``reconcile`` adds no event to the register: the measured state is the
-upatch, not the devices it reaches.
+The links a pass attaches and removes add no event to the register: the
+measured state is the upatch, not the devices it reaches. A link that
+its device refuses is recorded, whatever its ``on_refusal``. The pass
+extends the register with a ``link_refused`` event and appends its
+record (:doc:`/reference/eventlog`), once per boot for each upatch,
+program and failure category, with the first device that refused. A
+refusal that the load or an earlier pass recorded adds nothing, so a
+device that keeps refusing costs one record a boot. Boot restore
+records none, so the first pass after ``init`` records a refusal that
+still stands. A record that ``eventlog.max_bytes`` leaves no room for is
+left out with a warning, and the pass goes on. A record that cannot be
+extended or appended stops the pass in the phase ``tpm_extend``, with
+``tampered`` when the register is not the one ``init`` bound and
+``tpm_error`` otherwise.
+
+The ``tpm`` object of the report (:ref:`upatch-report`) is ``null``
+unless the pass finished and recorded a refused link. It then carries
+the register value after the last such record.
 
 Every upatch is checked before any is attached. An archive that differs
 from what the records say was loaded stops the pass with ``tampered``,

@@ -9,7 +9,11 @@
  * chain_key_event(), chain_tree_event(), chain_fold(),
  * chain_history_step() and chain_init_event() of an empty set hand SHA-256
  * exactly the bytes of the model, and give its digest, or zeros and its
- * error.
+ * error. So does chain_link_refused_event() for each of its categories
+ * with every device index, and before a name of one byte for every program
+ * of up to PROGRAM bytes, and it hashes nothing and gives -EINVAL and zeros
+ * for a program that is no identifier of up to 63 bytes, the index 0 and
+ * any other category.
  */
 
 #include "proof.h"
@@ -22,8 +26,13 @@
 #include "../../../util/chain_history.c"
 #pragma CPROVER check pop
 
-/* The longest string an event hashes: a upatch of a 256-byte name. */
-#define HASHED_MAX	(sizeof("shirudo-java-unload") + 32 + UPATCH_NAME_MAX)
+/* The longest string an event hashes: a refused link of a 256-byte name. */
+#define HASHED_MAX	(sizeof("shirudo-link-refused") + 32 + sizeof(__be32) + \
+			 CHAIN_LINK_CATEGORY_MAX + 1 + CHAIN_LINK_PROGRAM_MAX + 1 + \
+			 UPATCH_NAME_MAX)
+
+/* The longest program a symbolic one is; the bound is checked on constants. */
+#define PROGRAM		3
 
 /* What the last hash was given and gave, and the one before it. */
 static __u8 hashed[HASHED_MAX];
@@ -237,6 +246,120 @@ static void tree_event(void)
 	check_result(ret, 1, event);
 }
 
+static bool program_char(char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+	       (c >= '0' && c <= '9') || c == '_';
+}
+
+/*
+ * linkBytes: the tag and its NUL, the payload, be32 ifindex, the category
+ * and the program each with its NUL, and the name up to
+ * strnlen(name, UPATCH_NAME_MAX).
+ */
+static void check_link(const __u8 *payload, __u32 ifindex, const char *category,
+		       const char *program, const char *name)
+{
+	size_t cut = min_t(size_t, LEN, UPATCH_NAME_MAX), at = 0, i;
+	__u32 v = 0;
+
+	check_tag("shirudo-link-refused", &at);
+	check_bytes(payload, 32, &at);
+	for (i = 0; i < 4; i++)
+		v = v * 256 + hashed[at + i];
+	__CPROVER_assert(v == ifindex, "ifindex, most significant first");
+	at += 4;
+	check_tag(category, &at);
+	check_tag(program, &at);
+	check_bytes(name, cut, &at);
+	check_end(at);
+}
+
+static void check_link_refusal(int ret, const __u8 event[32])
+{
+	size_t i;
+
+	__CPROVER_assert(ret == -EINVAL && !calls,
+			 "refuses what it cannot spell, and hashes nothing");
+	for (i = 0; i < 32; i++)
+		__CPROVER_assert(!event[i], "zeros for a refusal");
+}
+
+/*
+ * One category and any device index, with a program whose length is a
+ * constant, which keeps every offset behind it one. category is a literal,
+ * one call each: CBMC 5.95 copies wrong bytes from a literal the data
+ * chooses.
+ */
+static void link_refused_category(const char *category, bool known)
+{
+	__u8 *payload = any_bytes(32), event[32];
+	char *name = any_name();
+	__u32 ifindex;
+	int ret;
+
+	start();
+	ret = chain_link_refused_event(name, payload, "p", ifindex, category,
+				       event);
+	if (!known || !ifindex) {
+		check_link_refusal(ret, event);
+		return;
+	}
+	if (!ret)
+		check_link(payload, ifindex, category, "p", name);
+	check_result(ret, 1, event);
+}
+
+/* Any program of up to PROGRAM bytes, under one category. */
+static void link_refused_program(void)
+{
+	__u8 *payload = any_bytes(32), event[32];
+	char *program = any_bytes(PROGRAM + 1);
+	char *name = any_name();
+	bool valid = true;
+	size_t n;
+	int ret;
+
+	__CPROVER_assume(!program[PROGRAM]);
+	for (n = 0; n < PROGRAM && program[n]; n++)
+		valid = valid && program_char(program[n]);
+	start();
+	ret = chain_link_refused_event(name, payload, program, 1,
+				       "xdp_device_occupied", event);
+	if (!valid || !n) {
+		check_link_refusal(ret, event);
+		return;
+	}
+	if (!ret)
+		check_link(payload, 1, "xdp_device_occupied", program, name);
+	check_result(ret, 1, event);
+}
+
+/* A program of CHAIN_LINK_PROGRAM_MAX bytes is the longest. */
+static void link_refused_program_bound(void)
+{
+	static const char longest[] =
+		"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp";
+	static const char longer[] =
+		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp";
+	__u8 *payload = any_bytes(32), event[32];
+	char *name = any_name();
+	int ret;
+
+	__CPROVER_assert(sizeof(longest) == CHAIN_LINK_PROGRAM_MAX + 1 &&
+			 sizeof(longer) == CHAIN_LINK_PROGRAM_MAX + 2,
+			 "63 and 64 bytes");
+	start();
+	ret = chain_link_refused_event(name, payload, longer, 1,
+				       "xdp_device_occupied", event);
+	__CPROVER_assert(ret == -EINVAL && !calls, "a 64-byte program");
+	start();
+	ret = chain_link_refused_event(name, payload, longest, 1,
+				       "xdp_device_occupied", event);
+	__CPROVER_assert(ret || calls == 1, "a 63-byte program is hashed");
+	check_result(ret, 1, event);
+}
+
 /* fold: the register and the event. */
 static void fold(void)
 {
@@ -312,6 +435,19 @@ void harness(void)
 	upatch_event("shirudo-java-unload");
 	key_event();
 	tree_event();
+	link_refused_category("xdp_device_occupied", true);
+	/* The name's cut needs one category; the rest go with short names. */
+	if (LEN + 1 < UPATCH_NAME_MAX) {
+		link_refused_category("xdp_native_unsupported", true);
+		link_refused_category("xdp_multibuf_unsupported", true);
+		link_refused_category("xdp_driver_refused", true);
+		link_refused_category("attach_scope_mismatch", false);
+		link_refused_category("", false);
+	}
+	/* A program's length moves the name behind it, which one byte of name shows. */
+	if (LEN == 1)
+		link_refused_program();
+	link_refused_program_bound();
 	fold();
 	history_step();
 	init_event();

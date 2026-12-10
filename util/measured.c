@@ -8,6 +8,7 @@
 #include <sys/xattr.h>
 
 #include <shirudo/misc.h>
+#include <shirudo/overflow.h>
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
@@ -26,10 +27,26 @@ struct measured_entry {
 	char	payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 };
 
+struct measured_refusal {
+	char	name[UPATCH_NAME_MAX + 1];
+	char	payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	char	program[CHAIN_LINK_PROGRAM_MAX + 1];
+	char	category[CHAIN_LINK_CATEGORY_MAX + 1];
+};
+
 struct measured_set {
 	struct measured_entry	*entries;
 	size_t			n;
+	struct measured_refusal	*refusals;
+	size_t			nr_refusals;
 };
+
+static void refusals_free(struct measured_set *s)
+{
+	xfree(s->refusals, size_mul(s->nr_refusals, sizeof(*s->refusals)));
+	s->refusals = NULL;
+	s->nr_refusals = 0;
+}
 
 static int measured_event(enum eventlog_upatch_event event, const char *name,
 			  const char *payload_hex, void *ctx)
@@ -39,6 +56,7 @@ static int measured_event(enum eventlog_upatch_event event, const char *name,
 
 	if (event == EVENTLOG_UPATCH_INIT) {
 		s->n = 0;
+		refusals_free(s);
 		return 0;
 	}
 	for (i = 0; i < s->n; i++) {
@@ -96,10 +114,13 @@ struct record_fields {
 	char			name[UPATCH_NAME_MAX + 1];
 	char			payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 	char			member_type[8];
+	char			program[CHAIN_LINK_PROGRAM_MAX + 1];
+	char			category[CHAIN_LINK_CATEGORY_MAX + 1];
 	__s64			seq;
+	__s64			ifindex;
 	struct measured_upatch	*set;
 	size_t			n;
-	bool			init, upatch, key, tree;
+	bool			init, upatch, key, tree, link;
 };
 
 /* The fields one record's set entries are parsed into, for that record only. */
@@ -152,6 +173,13 @@ static int record_parse(const char *line, size_t len, struct record_fields *r)
 		{ "operation_digest", JSON_T_STRING, r->operation,
 		  sizeof(r->operation), 0, NULL, 0 },
 	};
+	struct json_field link[] = {
+		{ "program", JSON_T_STRING, r->program, sizeof(r->program), 0,
+		  NULL, 0 },
+		{ "ifindex", JSON_T_INT, &r->ifindex, 0, 0, NULL, 0 },
+		{ "category", JSON_T_STRING, r->category, sizeof(r->category),
+		  0, NULL, 0 },
+	};
 	struct record_set entries = { r, entry };
 	struct json_array set = { record_set_entry, &entries };
 	struct json_field f[] = {
@@ -167,6 +195,7 @@ static int record_parse(const char *line, size_t len, struct record_fields *r)
 		  ARRAY_SIZE(upatch) },
 		{ "key", JSON_T_OBJECT, NULL, 0, 0, key, ARRAY_SIZE(key) },
 		{ "tree", JSON_T_OBJECT, NULL, 0, 0, tree, ARRAY_SIZE(tree) },
+		{ "link", JSON_T_OBJECT, NULL, 0, 0, link, ARRAY_SIZE(link) },
 	};
 
 	if (json_parse(line, len, f, ARRAY_SIZE(f)) || !f[0].seen ||
@@ -176,6 +205,8 @@ static int record_parse(const char *line, size_t len, struct record_fields *r)
 	r->upatch = f[5].seen;
 	r->key = key[0].seen;
 	r->tree = tree[0].seen && tree[1].seen && r->seq > 0;
+	r->link = link[0].seen && link[1].seen && link[2].seen &&
+		  r->ifindex > 0 && r->ifindex <= UINT32_MAX;
 	return 0;
 }
 
@@ -220,6 +251,18 @@ static int tree_event_of(struct record_fields *r, __u8 event[32])
 	return chain_tree_event(r->seq, operation, event);
 }
 
+static int link_event_of(struct record_fields *r, __u8 event[32])
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+
+	if (!r->upatch || !r->link ||
+	    !upatch_member_valid(r->name, r->payload_hex) ||
+	    hex_decode(r->payload_hex, payload, sizeof(payload)))
+		return -EINVAL;
+	return chain_link_refused_event(r->name, payload, r->program,
+					(__u32)r->ifindex, r->category, event);
+}
+
 static int record_event_of(struct record_fields *r, __u8 event[32])
 {
 	__u32 type;
@@ -233,7 +276,28 @@ static int record_event_of(struct record_fields *r, __u8 event[32])
 		return key_event_of(r, event);
 	if (!strcmp(r->type, "tree_op"))
 		return tree_event_of(r, event);
+	if (!strcmp(r->type, "link_refused"))
+		return link_event_of(r, event);
 	return -EINVAL;
+}
+
+/*
+ * What a link_refused record notes, once its event is derived, with the
+ * payload spelled as a pin's is; no name for a record of another type.
+ */
+static void record_refusal(const struct record_fields *r,
+			   struct measured_refusal *out)
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+
+	*out = (struct measured_refusal){};
+	if (strcmp(r->type, "link_refused") ||
+	    hex_decode(r->payload_hex, payload, sizeof(payload)))
+		return;
+	hex_encode(payload, sizeof(payload), out->payload_hex);
+	memcpy(out->name, r->name, sizeof(out->name));
+	memcpy(out->program, r->program, sizeof(out->program));
+	memcpy(out->category, r->category, sizeof(out->category));
 }
 
 /*
@@ -243,7 +307,7 @@ static int record_event_of(struct record_fields *r, __u8 event[32])
  * refused.
  */
 static int record_event(const char *line, size_t len, __u8 event[32],
-			__u8 digest[32])
+			__u8 digest[32], struct measured_refusal *refusal)
 {
 	struct record_fields *r;
 	int ret;
@@ -261,27 +325,50 @@ static int record_event(const char *line, size_t len, __u8 event[32],
 		ret = -EINVAL;
 	if (!ret)
 		ret = record_event_of(r, event);
+	if (!ret)
+		record_refusal(r, refusal);
 	xfree(r->set, MEASURED_MAX * sizeof(*r->set));
 	xfree(r, sizeof(*r));
 	return ret;
 }
 
 /*
+ * A set that is full takes no more, and measured_link_refused() then
+ * answers for every refusal: the fold of a log must not fail for what a
+ * boot may note.
+ */
+static int refusal_add(struct measured_set *s,
+		       const struct measured_refusal *r)
+{
+	struct measured_refusal *grown;
+
+	if (!r->name[0] ||
+	    measured_link_refused(s, r->name, r->payload_hex, r->program,
+				  r->category))
+		return 0;
+	grown = xreallocarray(s->refusals, s->nr_refusals, s->nr_refusals + 1,
+			      sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	grown[s->nr_refusals++] = *r;
+	s->refusals = grown;
+	return 0;
+}
+
+/*
  * eventlog_boot_upatches() for the records the TPM vouches for: the boot
  * starts at the last init record that names the live index and the
  * TPM's reset count, every record's digest is derived from its fields,
- * and the records fold to the value the TPM reports. cb sees the events
+ * and the records fold to the value the TPM reports. s takes the events
  * as the walk goes; only a return of 0 makes them this boot's. -ENOENT
  * without such an init record, -EBADMSG when a record or the fold does
  * not match, -ENODEV without a register this reset.
  */
-static int verified_upatches(int (*cb)(enum eventlog_upatch_event event,
-				       const char *name,
-				       const char *payload_hex, void *ctx),
-			     void *ctx)
+static int verified_upatches(struct measured_set *s)
 {
 	__u8 chain[32] = {}, event[32], digest[32];
 	const char *anchor = NULL, *line, *end;
+	struct measured_refusal refusal;
 	struct chain_live live;
 	char *buf = NULL;
 	size_t len = 0;
@@ -301,7 +388,8 @@ static int verified_upatches(int (*cb)(enum eventlog_upatch_event event,
 		ret = -ENOENT;
 	for (line = anchor; !ret && (end = strchr(line, '\n'));
 	     line = end + 1) {
-		ret = record_event(line, (size_t)(end - line), event, digest);
+		ret = record_event(line, (size_t)(end - line), event, digest,
+				   &refusal);
 		if (!ret && memneq_explicit(event, digest, sizeof(event)))
 			ret = -EBADMSG;
 		if (!ret)
@@ -309,8 +397,10 @@ static int verified_upatches(int (*cb)(enum eventlog_upatch_event event,
 		if (!ret)
 			ret = eventlog_upatches_record(line,
 						       (size_t)(end - line),
-						       line == anchor, cb,
-						       ctx);
+						       line == anchor,
+						       measured_event, s);
+		if (!ret)
+			ret = refusal_add(s, &refusal);
 	}
 	if (!ret && memneq_explicit(chain, live.value, sizeof(chain)))
 		ret = -EBADMSG;
@@ -324,17 +414,16 @@ static int measured_set_fold(struct measured_set **out, bool all)
 	int ret;
 
 	*out = NULL;
-	s = xmalloc(sizeof(*s));
+	s = xcalloc(1, sizeof(*s));
 	if (!s)
 		return -ENOMEM;
-	s->n = 0;
 	s->entries = xcalloc(MEASURED_MAX, sizeof(*s->entries));
 	if (!s->entries) {
 		xfree(s, sizeof(*s));
 		return -ENOMEM;
 	}
 	ret = all ? eventlog_upatches(measured_event, s) :
-	      verified_upatches(measured_event, s);
+	      verified_upatches(s);
 	if (ret == -ENOENT && all)
 		ret = 0;
 	if (ret) {
@@ -414,10 +503,31 @@ bool measured_holds(const struct measured_set *s, const char *name,
 	return false;
 }
 
+bool measured_link_refused(const struct measured_set *s, const char *name,
+			   const char *payload_hex, const char *program,
+			   const char *category)
+{
+	size_t i;
+
+	if (s->nr_refusals == MEASURED_REFUSALS_MAX)
+		return true;
+	for (i = 0; i < s->nr_refusals; i++) {
+		const struct measured_refusal *r = &s->refusals[i];
+
+		if (!strcmp(r->name, name) &&
+		    !strcmp(r->payload_hex, payload_hex) &&
+		    !strcmp(r->program, program) &&
+		    !strcmp(r->category, category))
+			return true;
+	}
+	return false;
+}
+
 void measured_set_free(struct measured_set *s)
 {
 	if (!s)
 		return;
+	refusals_free(s);
 	xfree(s->entries, MEASURED_MAX * sizeof(*s->entries));
 	xfree(s, sizeof(*s));
 }

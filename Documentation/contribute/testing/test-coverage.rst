@@ -344,7 +344,10 @@ signed config image.
        link as ``xdp_driver_refused`` and leaves nothing, an occupied
        device fails it as ``xdp_device_occupied``, and a script that
        fails refuses it as ``attach_script_failed`` before anything is
-       pinned. Each case cleans up its state
+       pinned. Each of the three refusals, the skipped bridge and the
+       two that fail the load, leaves one ``link_refused`` record,
+       which ``status --include-eventlog`` lists, and a second load
+       that meets it adds none. Each case cleans up its state
        so a failed assertion does not contaminate later cases. That a
        script reads a device with 240 alternative names and those after
        it is covered by ``t3016``, and a dump that ends with
@@ -367,7 +370,11 @@ signed config image.
        reported as tampering, and a veth with too few rx queues, which
        its driver refuses, is warned about without stopping the pass.
        ``status`` lists a device the plan names under ``XdpCovered``
-       until a pass attaches it, and the refused veth for good. The
+       until a pass attaches it, and the refused veth for good. A
+       pass records a link that a bridge refuses as ``link_refused``,
+       reports the register it left, and a second pass adds no record
+       and reports none; a refusal that a load recorded this boot gets
+       no second record from a pass. The
        reasons and the verdict are covered by the ``xdp`` and
        ``conditions`` unit cases.
    * - ``t3113-kprobe-multi``
@@ -486,7 +493,9 @@ signed config image.
      - ``status --include-eventlog`` lists the eventlog line by line: a
        NUL in the log hides no record behind it and its line reads as
        ``unparseable``, an append that did not finish is no entry, and
-       the entries counted are the entries listed
+       the entries counted are the entries listed. A ``link_refused``
+       record is listed with its program, device and category, in the
+       table and as a ``link`` object
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
        messages in the journal once, adoption, PCR 11 after the binding,

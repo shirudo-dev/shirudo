@@ -21,6 +21,12 @@ record() {
 		"$1" "$2" "$1" "$3" "$1"
 }
 
+# A link a device refused; $4 is the device's name as the record holds it.
+refused() {
+	printf '{"schema":1,"ts":"2026-11-20T00:00:0%sZ","type":"link_refused","digest":"%064d","upatch":{"name":"%s","payload_sha256":"%064d"},"link":{"program":"%s","ifindex":7,"device":"%s","category":"xdp_device_occupied"}}' \
+		"$1" "$1" "$2" "$1" "$3" "$4"
+}
+
 # How many events of the JSON report have type $1.
 events() {
 	"$SHIRUDO" status --json --include-eventlog 2>/dev/null |
@@ -62,6 +68,20 @@ test_expect_success 'an append that did not finish is no entry' '
 	[ "$(events upatch_unload)" = 0 ] &&
 	"$SHIRUDO" status --include-eventlog >"$W/table" 2>/dev/null &&
 	! grep -q "upatch_unload" "$W/table"
+'
+
+test_expect_success 'a link a device refused is listed with its program, device and category' '
+	{ record 1 upatch_load one; echo; refused 2 one xdp_main eth7; echo; } \
+		>"$SHIRUDO_EVENTLOG_PATH" &&
+	[ "$(entries)" = 2 ] &&
+	[ "$(events link_refused)" = 1 ] &&
+	"$SHIRUDO" status --json --include-eventlog >"$W/json" 2>/dev/null &&
+	grep -q "\"link\":{\"program\":\"xdp_main\",\"ifindex\":7,\"device\":\"eth7\",\"category\":\"xdp_device_occupied\"}" \
+		"$W/json" &&
+	"$SHIRUDO" status --include-eventlog >"$W/table" 2>/dev/null &&
+	grep -q "link_refused .* one program=xdp_main device=eth7 ifindex=7 category=xdp_device_occupied" \
+		"$W/table" &&
+	! grep -q "upatch_load .* program=" "$W/table"
 '
 
 test_done

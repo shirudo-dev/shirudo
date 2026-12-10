@@ -67,6 +67,28 @@ int chain_upatch_event(const char *tag, const char *name,
 		       const __u8 payload[32], __u8 event[32]) __must_check;
 int chain_tree_event(__s64 seq, const __u8 operation_digest[32],
 		     __u8 event[32]) __must_check;
+
+#define CHAIN_LINK_PROGRAM_MAX \
+	(sizeof_field(struct upatch_attach_program, name) - 1)
+#define CHAIN_LINK_CATEGORY_MAX	31
+
+/*
+ * Whether category is a failure category a link_refused event names:
+ * xdp_native_unsupported, xdp_multibuf_unsupported, xdp_driver_refused
+ * or xdp_device_occupied.
+ */
+bool chain_link_refusal(const char *category);
+/*
+ * SHA256(tag || NUL || payload || ifindex || category || NUL ||
+ * program || NUL || name), tag "shirudo-link-refused", the ifindex in 4
+ * bytes, most significant first. -EINVAL for a category
+ * chain_link_refusal() does not take, a program that is not 1 to
+ * CHAIN_LINK_PROGRAM_MAX bytes of [A-Za-z0-9_], or ifindex 0: no writer
+ * gives one, so a record with one derives no event.
+ */
+int chain_link_refused_event(const char *name, const __u8 payload[32],
+			     const char *program, __u32 ifindex,
+			     const char *category, __u8 event[32]) __must_check;
 int chain_fold(__u8 chain[32], const __u8 event[32]) __must_check;
 /* A step for every operation, whatever its outcome here; out may be prev. */
 int chain_history_step(const __u8 prev[32], const __u8 operation_digest[32],

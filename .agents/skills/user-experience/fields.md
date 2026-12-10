@@ -33,6 +33,9 @@ to that command brings in line.
 | Upatch a map belongs to | `Upatch:` | UPATCH | `upatch` | `upatch map` | `Name:` in the map dump, whose JSON `name` is the map |
 | Name of a map | `Map:` | MAP | `name` in a map object | `upatch map`, `upatch get` | |
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | ENTRIES with `max=<n>` cells in the map list |
+| Program a link of a plan names | | | `program` | an attach plan, the eventlog, `status` eventlog | `program=<name>` in the DETAIL cell of `status` |
+| Index of a device | | | `ifindex` | an attach plan, the eventlog, `status` eventlog | `ifindex=<n>` in the DETAIL cell of `status`, `(ifindex %u)` in messages |
+| Name of a device | | | `device` | the eventlog, `status` eventlog | `device=<name>` in the DETAIL cell of `status` |
 
 ## Certificates and keys
 
@@ -78,4 +81,5 @@ to that command brings in line.
 | Verdict on the host | `Status:` | | `status` | `status` | `verdict` in the keepalive |
 | State of a condition | | STATUS | `status`, `OK`, `WARN` or `ALERT` | `status` | |
 | Outcome of an operation | | | `result`, `ok` or `failed` | `--report` of `upatch load`, `unload`, `reconcile` | none in the `bpm tree sync` report |
+| Failure category | | | `category` | `--report` of `upatch load`, `unload`, `reconcile`, the eventlog, `status` eventlog | `category=<word>` in the DETAIL cell of `status`, `(category: %s)` in messages |
 | Format version | | | `schema` | every JSON document | missing in `image status` |

@@ -2066,13 +2066,21 @@ R21 upatches can be neutralized by changing their targets
    Nothing compares the devices two XDP upatches name before both are
    published. A device runs one native XDP program, so the second gets
    ``xdp_device_occupied`` on each node where both name one device, and
-   the operator learns it from the nodes.
+   the operator learns it from the nodes: from ``status``, and from the
+   ``link_refused`` record of each.
 
-   Reconcile adds no register event: TPM evidence covers the signed
-   attach script and loaded artifact, not the device inventory, the
-   plan or which devices are covered. ``t3111`` and ``t3112`` exercise
-   plans, reconcile and unload; driver behavior across a namespace move
-   is tested only for veth.
+   Reconcile adds no register event for the links it attaches and
+   removes: TPM evidence covers the signed attach script and loaded
+   artifact, not the device inventory, the plan or which devices are
+   covered. It covers that a device refused a program, once per boot
+   for each upatch, program and failure category and with the first
+   device alone, so a ``link_refused`` event says a refusal happened
+   and its absence says nothing about the other devices. Root brings
+   one about with a program of its own on a device, and cannot take the
+   event back. The device's name in the record is root's text and
+   outside the digest. ``t3111`` and ``t3112`` exercise plans, reconcile
+   and unload; driver behavior across a namespace move is tested only
+   for veth.
 
    Every XDP program is loaded with multi-buffer support and a device
    the plan names must report it. At boot restore one that does not

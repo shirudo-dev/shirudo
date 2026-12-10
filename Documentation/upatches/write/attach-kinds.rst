@@ -415,6 +415,15 @@ its current settings, or it runs another XDP program. `Outcomes`_ lists
 them. Anything else that stops an attach fails it whatever ``on_refusal``
 says.
 
+A refusal is recorded whatever ``on_refusal`` says. A load and a
+reconcile pass extend the measurement register with a ``link_refused``
+event and append its record to the eventlog, which names the upatch, the
+program, the device and the failure category
+(:doc:`/reference/eventlog`). Each upatch, program and category gives
+one record per boot, with the first device that refused, so a program
+that many devices refuse for one reason has one record. ``attest
+verify`` lists it among the events after boot.
+
 ``"skip"`` decides what the operation does, not what ``status`` reports:
 a device the plan names that does not run the program is a difference
 under ``XdpCovered`` either way, and the node is ``degraded``. A script
@@ -430,9 +439,11 @@ plans beforehand: ``bpm tree append`` cannot run a script for the nodes
 it publishes to, and ``upatch load`` does not run the scripts of the
 upatches already loaded. The upatch that attaches second gets the
 refusal ``xdp_device_occupied``: its load fails when its link says
-``"fail"`` and goes on without the device when it says ``"skip"``. When
+``"fail"`` and goes on without the device when it says ``"skip"``, and
+the eventlog records the refusal either way. When
 the device appears after both loaded, the reconcile pass attaches the
-upatch it reaches first, and ``status`` lists the device for the other
+upatch it reaches first, records the refusal for the other, and
+``status`` lists the device for the other
 under ``XdpCovered`` as ``another XDP program attached``.
 
 Attachment

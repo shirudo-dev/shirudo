@@ -225,7 +225,11 @@ one usually still compiles and passes tests.
 - **upatch state changes extend the TPM measurement register**
   with a domain-separated tag, in deterministic order. Commands refuse
   on drift (`tampered`) rather than retrying. Boot restore is exactly one
-  register event and a re-run of `init` adds none. A load stopped
+  register event and a re-run of `init` adds none. A link of an attach
+  script's plan that its device refuses is an event too (`link_refused`),
+  one per boot for each upatch, program and failure category, from a
+  load or a reconcile pass, never from boot restore; the links a pass
+  attaches and removes are none. A load stopped
   between its pins and its extend leaves pins without a record: `status`
   reports them (`UpatchesMeasured`) and the next upatch load or unload undoes
   them, or refuses when it cannot, under the register lock, which a

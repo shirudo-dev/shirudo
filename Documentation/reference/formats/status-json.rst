@@ -713,8 +713,10 @@ Optional blocks
    * - ``--include-eventlog``
      - ``tpm.eventlog.events``: one object per line of
        ``/var/lib/shirudo/eventlog``, all boots, with ``ts``, ``type``
-       and ``digest``, plus ``set_digest`` for ``init`` and ``upatch``
-       (``name``, ``payload_sha256``) for upatch events. A line that
+       and ``digest``, plus ``set_digest`` for ``init``, ``upatch``
+       (``name``, ``payload_sha256``) for upatch events and for a
+       refused link, and ``link`` (``program``, ``ifindex``, ``device``,
+       ``category``) for a refused link. A line that
        does not parse, one that holds a NUL byte among them, gives
        ``{"type": "unparseable"}``, and the lines after it follow. A
        last line without its newline, an append that did not finish,
