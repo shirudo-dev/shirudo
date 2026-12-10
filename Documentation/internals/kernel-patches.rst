@@ -23,6 +23,14 @@ Summary
      - Author
      - In bpf-next
      - Architectures
+   * - ``0002-kbuild-drop-a-.0-sublevel-and-the-rc-suffix-from-the.patch``
+     - Daniel Borkmann
+     - No
+     - All
+   * - ``0018-riscv-build-without-LLVM-s-GlobalMerge-pass.patch``
+     - Daniel Borkmann
+     - No
+     - riscv64
    * - ``0020-tpm-Let-LSMs-inspect-userspace-commands.patch``
      - KP Singh
      - No
@@ -45,7 +53,10 @@ Summary
      - All
 
 "In bpf-next" was checked against the bpf-next tree at commit
-``57fae4059380``: ``include/linux/lsm_hook_defs.h`` there has no
+``57fae4059380``: the top-level ``Makefile`` there puts the sublevel and
+``EXTRAVERSION`` into ``KERNELVERSION`` whatever their value,
+``arch/riscv/Makefile`` leaves the GlobalMerge pass on,
+``include/linux/lsm_hook_defs.h`` has no
 ``tpm_command`` hook, ``fs/bpf_fs_kfuncs.c`` checks the calling task's
 read permission before it returns a ``security.bpf.`` xattr to an LSM
 program, the sleepable hook set of ``kernel/bpf/bpf_lsm.c`` lacks
@@ -69,6 +80,69 @@ bpf-next commit and builds the kernel package with the configuration in
 profile with ``--profile full``. Both profiles apply every patch on every
 architecture. CI checks the BTF ABI and LSM hooks of the test kernel
 before it stages the image for the test VM.
+
+Kernel release without a zero sublevel and an rc suffix
+-------------------------------------------------------
+
+Subject
+    kbuild: drop a .0 sublevel and the -rc suffix from the kernel
+    release
+
+Files
+    ``Makefile``.
+
+What it changes
+    ``KERNELVERSION`` leaves out a sublevel of 0 and ``EXTRAVERSION``,
+    so a kernel built from ``7.4.0-rc7`` reports
+    ``7.4-<localversion>``. A sublevel that is not 0 stays, as in
+    ``7.4.5-<localversion>``. ``LINUX_VERSION_CODE`` does not change:
+    the kernel computes it from the version, patch level and sublevel,
+    not from ``KERNELVERSION``.
+
+Why shirudo needs it
+    The kernels of :src:`kernel/build-kernel.sh` are built from a
+    bpf-next commit, whose rc number moves with every pin. The release
+    names the packages and the module directory, which keep one name
+    for a base this way, and the commit in the package version and in
+    ``BUILD-INFO`` says what a kernel was built from.
+
+Without it
+    The kernels build and run. Their release carries ``.0`` and the rc
+    suffix of the pin, and the packages and ``/lib/modules/<release>``
+    change their names with every rc the pin moves to. With it,
+    libbpf's ``LINUX_KERNEL_VERSION`` extern reads 0 on these kernels,
+    since libbpf wants three numbers in the release, and an object that
+    uses it does not load.
+
+riscv64 build without GlobalMerge
+---------------------------------
+
+Subject
+    riscv: build without LLVM's GlobalMerge pass
+
+Files
+    ``arch/riscv/Makefile``.
+
+What it changes
+    The riscv64 build passes ``-mllvm -riscv-enable-global-merge=false``
+    to a compiler that takes the option.
+
+Why shirudo needs it
+    LLVM 20 and later run the GlobalMerge pass on RISC-V by default. It
+    folds static globals that are used together into one object and
+    keeps their names as aliases into it, per-CPU variables included.
+    pahole then emits a variable for the alias and for the merged
+    object at one offset, the ``.data..percpu`` section of the vmlinux
+    BTF gets overlapping entries, and the kernel rejects its own BTF at
+    boot with ``BPF: Invalid offset``. :src:`kernel/build-kernel.sh`
+    builds with the newest complete LLVM install of the host.
+
+Without it
+    A riscv64 kernel built with LLVM 20 or later has no vmlinux BTF.
+    No ``lsm``, ``fentry``, ``fexit`` or ``fmod_ret`` program loads on
+    it, and the pre-flight checks that read the BTF fail, so ``init``
+    stops before it loads anything. x86-64 and arm64 builds are not
+    affected.
 
 TPM command LSM hook
 --------------------
