@@ -622,9 +622,9 @@ static void pinned_links_are_found_by_program_and_device(void)
 	__u32 i;
 
 	EXPECT_FALSE(attach_pins_hold(&pins, 0, 7));
-	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 4, 0, 3), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 2, 1, 9), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 4, 0, 3, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 1, 9, 0), 0);
 	EXPECT_TRUE(attach_pins_hold(&pins, 0, 3));
 	EXPECT_TRUE(attach_pins_hold(&pins, 0, 7));
 	EXPECT_TRUE(attach_pins_hold(&pins, 1, 9));
@@ -632,7 +632,7 @@ static void pinned_links_are_found_by_program_and_device(void)
 	EXPECT_FALSE(attach_pins_hold(&pins, 1, 7));
 	/* One added after a lookup sorted the others is found as well. */
 	for (i = 0; i < 40; i++)
-		ASSERT_EQ(attach_pins_add(&pins, 10 + i, 2, 100 - i), 0);
+		ASSERT_EQ(attach_pins_add(&pins, 10 + i, 2, 100 - i, 0), 0);
 	EXPECT_TRUE(attach_pins_hold(&pins, 2, 61));
 	EXPECT_TRUE(attach_pins_hold(&pins, 0, 3));
 	EXPECT_FALSE(attach_pins_hold(&pins, 2, 60));
@@ -651,9 +651,9 @@ static void a_plan_is_applied_when_the_pins_are_its_links(void)
 	EXPECT_TRUE(attach_plan_applied(&none, &pins));
 	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
 	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
-	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7, 0), 0);
 	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
-	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3, 0), 0);
 	EXPECT_TRUE(attach_plan_applied(&plan, &pins));
 	EXPECT_FALSE(attach_plan_applied(&none, &pins));
 	attach_pins_free(&pins);
@@ -666,15 +666,15 @@ static void a_plan_is_not_applied_with_a_link_it_does_not_name(void)
 	struct attach_pins pins = {};
 
 	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 5), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 5, 0), 0);
 	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
 	attach_pins_free(&pins);
 
 	/* The same device under another program is another link. */
-	ASSERT_EQ(attach_pins_add(&pins, 0, 1, 7), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 1, 7, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3, 0), 0);
 	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
 	attach_pins_free(&pins);
 	attach_plan_free(&plan);
@@ -686,10 +686,27 @@ static void a_plan_is_not_applied_with_the_link_of_a_gone_device(void)
 	struct attach_pins pins = {};
 
 	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3), 0);
-	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 7, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 3, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 0, 0), 0);
 	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	attach_pins_free(&pins);
+	attach_plan_free(&plan);
+}
+
+static void a_plan_is_applied_beside_the_link_of_a_device_that_is_away(void)
+{
+	struct attach_plan plan = {}, none = {};
+	struct attach_pins pins = {};
+
+	ASSERT_EQ(attach_pins_add(&pins, 0, 0, 0, 7), 0);
+	EXPECT_TRUE(attach_plan_applied(&none, &pins));
+	EXPECT_FALSE(attach_pins_hold(&pins, 0, 7));
+	ASSERT_EQ(plan_returned(TWO_LINKS, &plan), 0);
+	EXPECT_FALSE(attach_plan_applied(&plan, &pins));
+	ASSERT_EQ(attach_pins_add(&pins, 1, 0, 7, 0), 0);
+	ASSERT_EQ(attach_pins_add(&pins, 2, 0, 3, 0), 0);
+	EXPECT_TRUE(attach_plan_applied(&plan, &pins));
 	attach_pins_free(&pins);
 	attach_plan_free(&plan);
 }
@@ -722,6 +739,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_plan_is_applied_when_the_pins_are_its_links),
 	UNIT_CASE(a_plan_is_not_applied_with_a_link_it_does_not_name),
 	UNIT_CASE(a_plan_is_not_applied_with_the_link_of_a_gone_device),
+	UNIT_CASE(a_plan_is_applied_beside_the_link_of_a_device_that_is_away),
 	{}
 };
 

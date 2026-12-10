@@ -2060,10 +2060,15 @@ R21 upatches can be neutralized by changing their targets
    on what root cannot change on a device that exists, its bus and
    parent device or its kind. A device root moves to another network
    namespace is in no plan either, as the script reads the initial
-   namespace alone: the next pass removes its pin, which detaches the
-   program, and the device runs unfiltered where it is. Until that pass
-   the program runs there. Removing a device, or unbinding its driver,
-   detaches the program as it always did.
+   namespace alone, but its link stays: a pass removes a link only for
+   a device that is gone or that a plan stopped naming, so the move
+   takes no program off the device, and ``status`` lists the link as
+   kept. The price is a link no plan accounts for. A device that got a
+   program and then went to a pod keeps it until the device is removed
+   or the upatch is unloaded, and one that comes back under plans that
+   do not name it loses the program at the next pass. Removing a
+   device, or unbinding its driver, detaches the program as it always
+   did.
 
    Root also decides whether a script gets through. Enough devices
    make it pass its budget of instructions, memory or answers, and a

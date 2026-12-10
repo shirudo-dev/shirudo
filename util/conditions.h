@@ -57,7 +57,8 @@ struct conditions_input {
 	int		plan_differences;	/* device links that differ from their plan */
 	const char	*plan_differences_detail;	/* upatch, device and why, when any */
 	int		plans_rc;	/* -errno when that could not be checked */
-	int		plan_exceptions;	/* links a device refuses as its plan allows */
+	/* Links a device refuses as its plan allows, or kept on a device that left. */
+	int		plan_exceptions;
 	const char	*plan_exceptions_detail;	/* upatch, device and why, when any */
 };
 

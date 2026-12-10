@@ -7,7 +7,6 @@
 
 #include <errno.h>
 #include <limits.h>
-#include <net/if.h>
 #include <linux/bpf.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +27,7 @@
 #include "hex.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
+#include "xdp.h"
 #include "timefmt.h"
 
 #ifndef NFPROTO_IPV6
@@ -127,9 +127,10 @@ int upatch_first_prog_id(const char *name, __u32 *out)
 }
 
 struct xdp_links {
-	char	device[IF_NAMESIZE + 16];
+	char	device[XDP_IFNAME_MAX];
 	__u32	lowest;
 	__u32	live;
+	__u32	away;
 };
 
 struct link_info_walk {
@@ -167,40 +168,55 @@ static int note_xdp_link(__u32 index, const char *pin,
 			 const struct bpf_link_info *info, void *ctx)
 {
 	struct xdp_links *l = ctx;
-	char name[IF_NAMESIZE];
+	struct xdp_device dev;
+	int place;
 
-	/* The kernel clears the ifindex when the device goes away. */
-	if (info->type != BPF_LINK_TYPE_XDP || !info->xdp.ifindex)
+	if (info->type != BPF_LINK_TYPE_XDP)
+		return 0;
+	place = xdp_link_place(info->xdp.ifindex, info->prog_id, &dev);
+	if (place < 0)
+		return place;
+	if (place == LINK_AWAY)
+		l->away++;
+	if (place != LINK_HERE)
 		return 0;
 	if (!l->live || index < l->lowest) {
 		l->lowest = index;
-		if (if_indextoname(info->xdp.ifindex, name)) {
-			if (strscpy(l->device, name, sizeof(l->device)) < 0)
-				return -E2BIG;
-		} else if (strsprintf(l->device, sizeof(l->device), "ifindex:%u",
-				      info->xdp.ifindex) < 0) {
+		if (strscpy(l->device, dev.name, sizeof(l->device)) < 0)
 			return -E2BIG;
-		}
 	}
 	l->live++;
 	return 0;
 }
 
+/*
+ * The first device of this network namespace and how many more there
+ * are, then how many links are on a device that is away.
+ */
 static int xdp_location(const char *name, char *out, size_t cap)
 {
 	struct xdp_links links = {};
-	int ret, n;
+	char rest[48] = "";
+	int ret, n = 0;
 
 	ret = upatch_each_link_info(name, note_xdp_link, &links);
 	if (ret)
 		return ret;
-	if (!links.live)
-		n = strsprintf(out, cap, "xdp (waiting for a device)");
-	else if (links.live == 1)
-		n = strsprintf(out, cap, "xdp/%s", links.device);
+	if (links.live > 1 && links.away)
+		n = strsprintf(rest, sizeof(rest), " (+%u, %u away)",
+			       links.live - 1, links.away);
+	else if (links.live > 1)
+		n = strsprintf(rest, sizeof(rest), " (+%u)", links.live - 1);
+	else if (links.away)
+		n = strsprintf(rest, sizeof(rest), " (%u away)", links.away);
+	else if (!links.live)
+		strscpy_literal(rest, " (waiting for a device)");
+	if (n < 0)
+		return -E2BIG;
+	if (links.live)
+		n = strsprintf(out, cap, "xdp/%s%s", links.device, rest);
 	else
-		n = strsprintf(out, cap, "xdp/%s (+%u)", links.device,
-			       links.live - 1);
+		n = strsprintf(out, cap, "xdp%s", rest);
 	return n < 0 ? -E2BIG : 0;
 }
 

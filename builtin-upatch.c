@@ -5738,9 +5738,11 @@ static int reconcile_attach_missing(const struct xdp_work *w,
 }
 
 /*
- * Removes the pin of each link whose device is gone or has left this
- * network namespace, and of each link the plan no longer names. That
- * detaches the program from the device where the link still has one.
+ * Removes the pin of each link whose device is gone and of each link the
+ * plan no longer names, which detaches the program from that device. A
+ * link whose device is in another network namespace stays: no plan can
+ * name that device, and root would otherwise take a program off a device
+ * by moving it.
  */
 static int reconcile_remove(const struct xdp_work *w,
 			    const struct attach_plan *plan,
@@ -5755,6 +5757,8 @@ static int reconcile_remove(const struct xdp_work *w,
 	for (i = 0; i < pins->nr_links; i++) {
 		const struct attach_pinned *pinned = &pins->links[i];
 
+		if (pinned->away)
+			continue;
 		if (pinned->ifindex &&
 		    attach_plan_find(plan, pinned->program, pinned->ifindex))
 			continue;
@@ -5770,8 +5774,7 @@ static int reconcile_remove(const struct xdp_work *w,
 			pr_audit("XDP: upatch=%s detached ifindex=%u, which its plan no longer names",
 				 w->name, pinned->ifindex);
 		else
-			pr_info("XDP: removed %s, its device is gone from this network namespace",
-				pin);
+			pr_info("XDP: removed %s, its device is gone", pin);
 	}
 	return 0;
 }

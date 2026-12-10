@@ -75,6 +75,25 @@ static void no_device_is_read_for_an_index_none_has(void)
 	EXPECT_EQ(ret, -ENODEV);
 }
 
+static void a_link_is_placed_by_the_device_that_runs_its_program(void)
+{
+	__u32 lo = if_nametoindex("lo");
+	struct xdp_device dev, placed;
+	int ret;
+
+	EXPECT_EQ(xdp_link_place(0, 5, &placed), LINK_GONE);
+	ret = xdp_link_place(0x7ffffff0, 5, &placed);
+	if (ret == -EPERM || ret == -EACCES || ret == -EAFNOSUPPORT)
+		unit_skip("kernel network discovery unavailable");
+	EXPECT_EQ(ret, LINK_AWAY);
+	if (!lo)
+		unit_skip("no loopback device");
+	ASSERT_EQ(xdp_device_read(lo, &dev), 0);
+	EXPECT_EQ(xdp_link_place(lo, ~dev.xdp_drv_id, &placed), LINK_AWAY);
+	ASSERT_EQ(xdp_link_place(lo, dev.xdp_drv_id, &placed), LINK_HERE);
+	EXPECT_STREQ(placed.name, "lo");
+}
+
 static void multibuf_is_required_of_native_xdp_alone(void)
 {
 	const __u64 basic = NETDEV_XDP_ACT_BASIC;
@@ -258,6 +277,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_refusal_is_the_kernels_answer_about_the_device),
 	UNIT_CASE(a_failed_attach_asks_whether_the_device_is_gone),
 	UNIT_CASE(no_device_is_read_for_an_index_none_has),
+	UNIT_CASE(a_link_is_placed_by_the_device_that_runs_its_program),
 	UNIT_CASE(multibuf_is_required_of_native_xdp_alone),
 	UNIT_CASE(uncovered_devices_say_why),
 	UNIT_CASE(a_device_shows_only_some_refusals),

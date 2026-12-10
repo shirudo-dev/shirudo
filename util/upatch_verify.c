@@ -291,34 +291,13 @@ struct device_pins_scan {
 	__u32			next;
 };
 
-/*
- * A link keeps the index of a device that moved to another network
- * namespace, where another device here may have that index. Only the
- * device says whether a link is on it: the one of this namespace runs
- * the link's program in driver mode, or the link is not here.
- */
-static int link_device_here(const struct bpf_link_info *info, __u32 *ifindex)
-{
-	struct xdp_device dev;
-	int ret;
-
-	*ifindex = 0;
-	if (!info->xdp.ifindex)
-		return 0;
-	ret = xdp_device_read(info->xdp.ifindex, &dev);
-	if (ret)
-		return ret == -ENODEV ? 0 : ret;
-	if (dev.xdp_drv_id == info->prog_id)
-		*ifindex = info->xdp.ifindex;
-	return 0;
-}
-
 static int scan_device_pin(__u32 index, const char *pin,
 			   const struct bpf_link_info *info, void *ctx)
 {
 	struct device_pins_scan *scan = ctx;
-	__u32 ifindex, i;
-	int ret;
+	struct xdp_device dev;
+	int place;
+	__u32 i;
 
 	if (index == UINT32_MAX)
 		return -EOVERFLOW;
@@ -331,8 +310,12 @@ static int scan_device_pin(__u32 index, const char *pin,
 			break;
 	if (i == scan->nr_progs)
 		return -ESTALE;
-	ret = link_device_here(info, &ifindex);
-	return ret ? ret : attach_pins_add(scan->pins, index, i, ifindex);
+	place = xdp_link_place(info->xdp.ifindex, info->prog_id, &dev);
+	if (place < 0)
+		return place;
+	return attach_pins_add(scan->pins, index, i,
+			       place == LINK_HERE ? info->xdp.ifindex : 0,
+			       place == LINK_AWAY ? info->xdp.ifindex : 0);
 }
 
 int upatch_device_pins(const char *name, const struct prog_spec *specs,
@@ -547,6 +530,12 @@ static int note_surplus_link(struct checks_walk *w, const char *name,
 	return note_uncovered(w, name, dev.name, "not in the plan");
 }
 
+static int note_away(struct checks_walk *w, const char *name, __u32 ifindex)
+{
+	w->c->nr_away++;
+	return w->c->away ? w->c->away(name, ifindex, w->c->away_ctx) : 0;
+}
+
 static int note_plan_differences(struct checks_walk *w,
 				 const struct planned_upatch *planned,
 				 const struct attach_plan *plan,
@@ -556,12 +545,14 @@ static int note_plan_differences(struct checks_walk *w,
 	int ret = 0;
 	__u32 i;
 
-	/* A link whose device is not here stays until reconcile removes it. */
+	/* A link whose device is gone stays until reconcile removes it. */
 	for (i = 0; i < pins->nr_links && !ret; i++) {
 		const struct attach_pinned *pinned = &pins->links[i];
 
-		if (pinned->ifindex &&
-		    !attach_plan_find(plan, pinned->program, pinned->ifindex))
+		if (pinned->away)
+			ret = note_away(w, name, pinned->away);
+		else if (pinned->ifindex &&
+			 !attach_plan_find(plan, pinned->program, pinned->ifindex))
 			ret = note_surplus_link(w, name, pinned->ifindex);
 	}
 	for (i = 0; i < plan->nr_links && !ret; i++) {

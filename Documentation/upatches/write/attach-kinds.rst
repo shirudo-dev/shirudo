@@ -551,15 +551,26 @@ load. :doc:`/reference/cli/upatch-reconcile` runs the script of each
 loaded upatch again and makes its device links those of the plan: it
 attaches a link the plan names and the upatch lacks, and removes the pin
 of a link the plan no longer names, which detaches the program from
-that device. A link whose device is gone, or has moved to another
-network namespace, loses its pin the same way. Removing a device
-detaches its XDP link, so ``init`` and ``status`` do not count XDP link
-pins as they do other links: they require the ``xdp_prog_<i>`` pin of
-each XDP program and a link for each other attach program of the
-upatch. The location ``status`` and ``upatch get`` report names the
-first device still attached and how many more there are, as in
-``xdp/eth0 (+1)``, or ``xdp (waiting for a device)`` when there is
-none.
+that device. A link whose device is gone loses its pin the same way.
+
+A link whose device has moved to another network namespace stays, and
+the program with it. The script reads the initial namespace alone, so
+no plan names that device any more, and a pass that removed the link
+would let root take a program off a device by moving it. ``status``
+lists the link under ``PlansApplied`` as kept, with the index the
+device has where it is, and the node stays ``ok``. The link goes when
+the device is removed or the upatch is unloaded. A device that comes
+back is in the plans again, and loses the program if they do not name
+it.
+
+Removing a device detaches its XDP link, so ``init`` and ``status`` do
+not count XDP link pins as they do other links: they require the
+``xdp_prog_<i>`` pin of each XDP program and a link for each other
+attach program of the upatch. The location ``status`` and ``upatch
+get`` report names the first device still attached and how many more
+there are, as in ``xdp/eth0 (+1)``, or ``xdp (waiting for a device)``
+when there is none. Links on devices in another network namespace are
+counted apart, as in ``xdp/eth0 (+1, 2 away)`` or ``xdp (1 away)``.
 
 A script that fails gives no plan, which is not a plan without links.
 `A script that fails`_ in the outcomes says what each operation then
@@ -644,13 +655,18 @@ conditions are the refusals ``on_refusal`` decides on.
      - Not checked
      - The pin is removed
      - ``degraded``, ``not in the plan``, until the pass
-   * - A link whose device is gone or left the namespace
+   * - A link whose device is gone
      - not a load failure
-     - ``XDP: removed <pin>, its device is gone from this network
-       namespace``
+     - ``XDP: removed <pin>, its device is gone``
      - Not checked
      - The pin is removed
      - None
+   * - A link whose device is in another network namespace
+     - not a load failure
+     - none
+     - Not checked
+     - The link stays
+     - ``ok``, ``kept: its device left the namespace``
    * - The archive differs from the loaded payload
      - not a load failure
      - ``upatch reconcile: the archive of <name> is not what was loaded

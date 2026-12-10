@@ -4,9 +4,9 @@
 #
 # t3112 -- `upatch reconcile` runs the attach script of each loaded upatch
 # with an XDP program again and makes the device links those of its plan:
-# it attaches what is missing and removes the links of devices that are
-# gone, that left the namespace or that the plan no longer names, and it
-# records a link that a device refuses once a boot.
+# it attaches what is missing, removes the links of devices that are gone
+# or that the plan no longer names, keeps the link of a device that left
+# the namespace, and records a link that a device refuses once a boot.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -143,18 +143,26 @@ test_xdp_success 'a pass after unload leaves nothing behind' '
 '
 
 # The link of xdpa still names index 30000 after the move. The plan then
-# names xdpb alone, and no device here has that index.
-test_xdp_success 'a veth end moved away loses its link and the host end attaches' '
+# names xdpb alone, and no device here has that index. Removing one end of
+# the pair removes both.
+test_xdp_success 'a veth end moved away keeps its link until it is gone' '
 	add_pair xdpa 30000 xdpb 30001 &&
 	load "$NAME" &&
 	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpb)" = 0 ] &&
 	ip netns add xdp-test-a &&
 	ip link set xdpa netns xdp-test-a &&
 	reconcile &&
-	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" -gt 0 ] &&
 	[ "$("$H" query xdpb)" -gt 0 ] &&
-	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/link_1" ] &&
-	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
+	[ -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/link_1" ] &&
+	out=$("$SHIRUDO_BIN" status) &&
+	printf "%s\n" "$out" |
+		grep -q "PlansApplied *OK .*$NAME on ifindex 30000 (kept: its device left the namespace)" &&
+	printf "%s\n" "$out" | grep -q "xdp/xdpb (1 away)" &&
+	ip netns exec xdp-test-a ip link del xdpa &&
+	reconcile &&
+	[ ! -e "$B/$NAME/link_0" ] && [ ! -e "$B/$NAME/link_1" ] &&
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied .*kept"
 '
 
 # A device made with the index of one that left would pass for the device
@@ -168,7 +176,7 @@ test_xdp_success 'a device with the index of one that moved away is attached' '
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpc (not attached)" &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] && [ "$("$H" query xdpb)" -gt 0 ] &&
-	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" -gt 0 ] &&
 	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 

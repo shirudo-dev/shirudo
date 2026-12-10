@@ -358,10 +358,12 @@ signed config image.
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program
        occupies, without a warning, while ``status`` lists it under
-       ``PlansApplied``, and attaches it once that program is unloaded, does not read a gone device as tampering, removes its
-       pin without reusing a live index, does nothing after unload,
-       removes the link of a veth end moved to another namespace, and
-       attaches a device made with the index of one that moved away. A
+       ``PlansApplied``, and attaches it once that program is unloaded,
+       does not read a gone device as tampering, removes its pin without
+       reusing a live index, does nothing after unload, keeps the link
+       of a veth end moved to another namespace, which ``status`` lists
+       as kept, until that device is gone, and attaches a device made
+       with the index of one that moved away. A
        device the plan stops naming loses the program, and ``status``
        lists it as ``not in the plan`` until the pass. A script that
        fails keeps the links, fails the pass as

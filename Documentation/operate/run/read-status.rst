@@ -334,19 +334,28 @@ The details that say more than ``OK`` are below, with what each means.
      - See :ref:`status-tampered`.
    * - ``PlansApplied``
      - ``OK``
-     - ``every attach plan is applied, with exceptions (<n>): <upatch>
-       on <device> (skipped: <why>)``
-     - Each device that refuses a link whose ``on_refusal`` is
-       ``"skip"``. The plan allows that, so the verdict stays ``ok``,
-       and the device runs without the upatch. ``status`` attaches
-       nothing and goes by what it can read. Either the device shows
-       why, as ``no native XDP``, ``no multi-buffer XDP`` or ``another
-       XDP program attached``, or this boot's eventlog holds a
-       ``link_refused`` record with ``xdp_driver_refused`` for the
-       program, which reads ``skipped: refused by its driver``. That
-       record is one for each program, not for each device, so a second
-       device that lacks the link and shows no reason reads the same.
-       Each reconcile pass tries a skipped link again.
+     - ``every attach plan is applied, with exceptions (<n>):``, then
+       ``<upatch> on <device> (skipped: <why>)`` or ``<upatch> on
+       ifindex <n> (kept: its device left the namespace)`` for each
+     - A skipped entry is a device that refuses a link whose
+       ``on_refusal`` is ``"skip"``. The plan allows that, so the
+       verdict stays ``ok``, and the device runs without the upatch.
+       ``status`` attaches nothing and goes by what it can read. Either
+       the device shows why, as ``no native XDP``, ``no multi-buffer
+       XDP`` or ``another XDP program attached``, or this boot's
+       eventlog holds a ``link_refused`` record with
+       ``xdp_driver_refused`` for the program, which reads ``skipped:
+       refused by its driver``. That record is one for each program,
+       not for each device, so a second device that lacks the link and
+       shows no reason reads the same. Each reconcile pass tries a
+       skipped link again.
+
+       A kept entry is a link whose device was moved to another network
+       namespace, with the index the device has there. No plan names
+       that device, and shirudo leaves the link, so the device runs the
+       upatch where it is until it is removed or the upatch is
+       unloaded. The ``LOCATION`` of the upatch counts such links as
+       ``away``.
    * - ``PlansApplied``
      - ``WARN``
      - ``<n> differences between device links and attach plans:

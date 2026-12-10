@@ -48,9 +48,12 @@ the plan with the device links pinned for the upatch:
        is never replaced.
    * - It is pinned and the plan does not name it
      - Removes the pin, which detaches the program from the device.
-   * - It is pinned and its device is gone, or has moved to another
-       network namespace
+   * - It is pinned and its device is gone
      - Removes the pin.
+   * - It is pinned and its device has moved to another network
+       namespace
+     - Leaves it. The program stays on the device where it is, and
+       ``status`` lists the link as kept.
 
 A pass that has nothing to do does not take the register lock. A link
 whose device keeps refusing is not nothing to do: every pass takes the
