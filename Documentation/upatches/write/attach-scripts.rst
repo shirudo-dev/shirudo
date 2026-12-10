@@ -286,8 +286,9 @@ loader whose data holds it, so an edited script never runs.
        plan no longer names. After it attached a link, it runs the
        script a second time for the links of this pass, as a load does.
    * - ``status``
-     - Attaches nothing. It lists each difference between the plan and
-       the links under ``PlansApplied``.
+     - Attaches nothing. Under ``PlansApplied`` it lists each
+       difference between the plan and the links, and each ``"skip"``
+       link a device refuses.
 
 A plan names a device by its index, and another device can have that
 index by the time the link is made. The second run tells: a link whose

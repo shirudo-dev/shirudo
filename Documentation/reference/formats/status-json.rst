@@ -351,6 +351,10 @@ written as U+FFFD, and a control character as its JSON escape.
      - ``OK``
      - ``every attach plan is applied``
    * -
+     - ``OK``
+     - ``every attach plan is applied, with exceptions (<n>): <upatch>
+       on <device> (skipped: <why>), ...``
+   * -
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>), ...``

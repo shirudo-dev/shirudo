@@ -280,18 +280,32 @@ int xdp_attach_errno(int err)
 	}
 }
 
+int xdp_refusal_shown(__u32 attached, int features_err, __u64 features)
+{
+	if (attached)
+		return XDP_ERR_OCCUPIED;
+	if (features_err)
+		return 0;
+	if (!(features & NETDEV_XDP_ACT_BASIC))
+		return XDP_ERR_NO_NATIVE;
+	if (xdp_multibuf_refused(features))
+		return XDP_ERR_NO_MULTIBUF;
+	return 0;
+}
+
 const char *xdp_uncovered_reason(__u32 attached, int features_err,
 				 __u64 features)
 {
-	if (attached)
+	switch (xdp_refusal_shown(attached, features_err, features)) {
+	case XDP_ERR_OCCUPIED:
 		return "another XDP program attached";
-	if (features_err)
-		return "not attached";
-	if (!(features & NETDEV_XDP_ACT_BASIC))
+	case XDP_ERR_NO_NATIVE:
 		return "no native XDP";
-	if (xdp_multibuf_refused(features))
+	case XDP_ERR_NO_MULTIBUF:
 		return "no multi-buffer XDP";
-	return "not attached";
+	default:
+		return "not attached";
+	}
 }
 
 /* The initial network namespace's cookie, NET_NS_INIT_ID in linux/nsfs.h. */

@@ -261,7 +261,10 @@ verdict is derived from them.
        image agree.
    * - ``PlansApplied``
      - The device links of every loaded upatch are those its attach
-       script plans. ``status`` runs each script to compare.
+       script plans. ``status`` runs each script to compare. A link
+       with ``on_refusal = "skip"`` that its device refuses is the plan
+       applied: the condition stays ``OK`` and its detail names the
+       link.
    * - ``BinariesCovered``
      - Every file a loaded upatch probes is the inode its load put the
        probes in and still the build they were made for, and every file
@@ -270,7 +273,7 @@ verdict is derived from them.
      - No ``bpm tree sync`` left an operation of the upatch tree
        unfinished: there is no ``pending.json``.
 
-The details other than ``OK`` are below, with what each means.
+The details that say more than ``OK`` are below, with what each means.
 :doc:`/reference/formats/status-json` lists every detail string.
 
 .. list-table::
@@ -363,6 +366,21 @@ The details other than ``OK`` are below, with what each means.
      - One of three details
      - See :ref:`status-tampered`.
    * - ``PlansApplied``
+     - ``OK``
+     - ``every attach plan is applied, with exceptions (<n>): <upatch>
+       on <device> (skipped: <why>)``
+     - Each device that refuses a link whose ``on_refusal`` is
+       ``"skip"``. The plan allows that, so the verdict stays ``ok``,
+       and the device runs without the upatch. ``status`` attaches
+       nothing and goes by what it can read. Either the device shows
+       why, as ``no native XDP``, ``no multi-buffer XDP`` or ``another
+       XDP program attached``, or this boot's eventlog holds a
+       ``link_refused`` record with ``xdp_driver_refused`` for the
+       program, which reads ``skipped: refused by its driver``. That
+       record is one for each program, not for each device, so a second
+       device that lacks the link and shows no reason reads the same.
+       Each reconcile pass tries a skipped link again.
+   * - ``PlansApplied``
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>)``
@@ -370,16 +388,18 @@ The details other than ``OK`` are below, with what each means.
        it reports: ``no native XDP``, ``no multi-buffer XDP``, ``another
        XDP program attached``, generic or offloaded included, which
        shirudo never attaches, or ``not attached``. A link with
-       ``on_refusal = "skip"`` is listed like any other. ``not in the
-       plan`` is a device that runs the upatch and that the plan no
-       longer names. ``<upatch> (the attach script failed)`` is a upatch
-       whose script gave no plan, so its links could not be compared. A
-       device added in the last seconds shows ``not attached`` until
-       ``upatch reconcile`` attaches it, and one udev does not announce,
-       such as a veth peer moving namespace, for up to a minute. One
-       that stays listed is unfiltered: its driver refused the program,
-       a setting such as LRO turned its XDP off, or the reconcile units
-       are stopped. See :ref:`status-degraded`.
+       ``on_refusal = "skip"`` is listed here only while nothing says
+       that its device refuses it, and as skipped once something does.
+       ``not in the plan`` is a device that runs the upatch and that
+       the plan no longer names. ``<upatch> (the attach script
+       failed)`` is a upatch whose script gave no plan, so its links
+       could not be compared. A device added in the last seconds shows
+       ``not attached`` until ``upatch reconcile`` attaches it, and one
+       udev does not announce, such as a veth peer moving namespace,
+       for up to a minute. One that stays listed is unfiltered: its
+       driver refused the program, a setting such as LRO turned its XDP
+       off, or the reconcile units are stopped. See
+       :ref:`status-degraded`.
    * - ``PlansApplied``
      - ``WARN``
      - ``attach plans not checked: <error>``
@@ -907,8 +927,9 @@ program by now. Restore what took its XDP
 away, such as an LRO setting, a smaller queue count or another XDP
 program, and the next ``upatch reconcile`` attaches it. Where the
 device cannot run XDP at all, ship the upatch with an attach script
-that leaves the device out of its plan. A device listed as ``not in the
-plan`` loses the upatch at the next reconcile pass. A upatch listed as
+that leaves the device out of its plan or gives its link ``on_refusal =
+"skip"``. A device listed as ``not in the plan`` loses the upatch at the
+next reconcile pass. A upatch listed as
 ``the attach script failed`` keeps the links it has: the journal has
 the script's error after ``attach script:``.
 
@@ -924,13 +945,14 @@ reconcile pass. The pass takes the register lock, checks the archive
 again and retries the attach, every 60 seconds and on each udev event
 for the device, for as long as the device stays as it is, and logs a
 warning each time for a link that says ``"fail"`` on a device that runs
-no other XDP program. shirudo does not stop retrying on its own, because
-a pass has no memory of the last one. Treat a lasting ``PlansApplied``
-warning as an alert. End it by undoing what makes the device refuse, or,
-if the device is meant to stay that way, by unloading the upatch
-(``upatch unload`` with its unload directive, ``bpm uninstall``, or
-retracting it from the upatch tree) and loading one whose attach script
-leaves the device out of its plan.
+no other XDP program. A link listed as skipped is retried the same
+way, without the warning. shirudo does not stop retrying on its own,
+because a pass has no memory of the last one. Treat a lasting
+``PlansApplied`` warning as an alert. End it by undoing what makes the
+device refuse, or, if the device is meant to stay that way, by unloading
+the upatch (``upatch unload`` with its unload directive, ``bpm
+uninstall``, or retracting it from the upatch tree) and loading one
+whose attach script leaves the device out of its plan or lets it refuse.
 
 The reason ``a file a upatch labels or probes runs without it`` comes
 with a ``BinariesCovered`` warning that names each file and why. The

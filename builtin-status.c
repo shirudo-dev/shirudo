@@ -106,6 +106,17 @@ static int note_uncovered(const char *name, const char *dev, const char *why,
 	return note_unmeasured(ret < 0 ? name : entry, ctx);
 }
 
+static int note_skipped(const char *name, const char *dev, const char *why,
+			void *ctx)
+{
+	char entry[UPATCH_NAME_MAX + XDP_IFNAME_MAX + 64];
+
+	if (strsprintf(entry, sizeof(entry), "%s on %s (skipped: %s)", name,
+		       dev, why) < 0)
+		return note_unmeasured(name, ctx);
+	return note_unmeasured(entry, ctx);
+}
+
 /* A path too long for the detail leaves the name of its upatch. */
 static int note_uncovered_binary(const char *name, const char *path,
 				 const char *why, void *ctx)
@@ -1343,11 +1354,13 @@ struct status_pins {
 	char	xdp_tampered_names[UNMEASURED_NAMES];
 	char	links_lost_names[UNMEASURED_NAMES];
 	char	plan_difference_names[UNMEASURED_NAMES];
+	char	plan_exception_names[UNMEASURED_NAMES];
 	char	binaries_uncovered_names[UNMEASURED_NAMES];
 	int	unmeasured;
 	int	xdp_tampered;
 	int	links_lost;
 	int	plan_differences;
+	int	plan_exceptions;
 	int	binaries_uncovered;
 	int	checks_rc;
 	int	plans_rc;
@@ -1593,6 +1606,8 @@ static void status_check_pins(struct status_pins *pins)
 		.lost_ctx = pins->links_lost_names,
 		.uncovered = note_uncovered,
 		.uncovered_ctx = pins->plan_difference_names,
+		.skipped = note_skipped,
+		.skipped_ctx = pins->plan_exception_names,
 		.uncovered_binary = note_uncovered_binary,
 		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
@@ -1611,6 +1626,7 @@ static void status_check_pins(struct status_pins *pins)
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
 				   pins->links_lost + checks.nr_lost;
 		pins->plan_differences = checks.nr_uncovered;
+		pins->plan_exceptions = checks.nr_skipped;
 		pins->binaries_uncovered = checks.nr_uncovered_binaries;
 		pins->checks_rc = checks.check_err;
 		pins->plans_rc = checks.coverage_err;
@@ -1847,6 +1863,8 @@ static void status_cond_input(struct status_view *v)
 		.plan_differences	= max(pins->plan_differences, 0),
 		.plan_differences_detail = pins->plan_difference_names,
 		.plans_rc		= pins->plans_rc,
+		.plan_exceptions	= max(pins->plan_exceptions, 0),
+		.plan_exceptions_detail	= pins->plan_exception_names,
 		.binaries_uncovered	= max(pins->binaries_uncovered, 0),
 		.binaries_uncovered_detail = pins->binaries_uncovered_names,
 		.binaries_coverage_rc	= pins->binaries_coverage_rc,
