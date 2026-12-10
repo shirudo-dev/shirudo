@@ -83,6 +83,10 @@ struct keepalive_input {
 	const char	*set_sha256;		/* hash */
 	__u64		count;
 	__u64		not_ok;
+	/* Of the link table: null for a table that could not be read. */
+	const char	*attach_sha256;		/* hash or null */
+	__u64		attach_count;
+	__u64		attach_missing;
 };
 
 /*

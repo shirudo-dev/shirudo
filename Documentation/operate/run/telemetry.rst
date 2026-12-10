@@ -423,8 +423,21 @@ eventlog, is read with ``shirudo status --json`` on the target.
        or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes. A link with
        ``on_refusal = "skip"`` that its device refuses does not raise
-       it: the pair stays ``01``, and only the detail in ``status``
-       names the link.
+       it: the pair stays ``01``, ``attach_missing`` counts the link and
+       only the detail in ``status`` names it.
+   * - ``attach_missing`` above ``0`` while ``PlansApplied`` is ``01``
+     - A device refuses a link whose ``on_refusal`` is ``"skip"``. The
+       signer of the upatch chose to leave such a device out, so the
+       verdict stays ``ok``; whether a node may run without the link is
+       the operator's to decide.
+   * - ``attach_sha256`` changes
+     - A link of a loaded upatch was attached, removed, refused or
+       moved in its tcx chain, or a device it is on was renamed. A node
+       whose devices come and go, such as one that runs pods, changes
+       it often.
+   * - ``attach_sha256`` is ``null``
+     - The link table could not be read whole. With ``PlansApplied``
+       at ``10`` an attach script failed.
    * - A counter of ``tamper`` rises
      - Something on the target tried an operation the guards refused.
        The counters start at zero each boot. See

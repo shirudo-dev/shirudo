@@ -44,6 +44,9 @@
 	"74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf"
 #define SET_EMPTY \
 	"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+/* Of {"schema":"shirudo.attach/1","links":[]}. */
+#define NO_LINKS \
+	"9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d"
 
 static const __u64 no_tamper[TAMPER_MAX];
 static const __u64 no_integrity[INTEGRITY_MAX];
@@ -318,6 +321,7 @@ static struct keepalive_input node_a(void)
 		.tree = true,
 		.tree_id = "fleet-base",
 		.base_root = ZEROS,
+		.attach_sha256 = NO_LINKS,
 	};
 }
 
@@ -434,7 +438,8 @@ static void body_with_every_nullable_key_null(void)
 		    "\"base_root\":null,"
 		    "\"projection_root\":null,\"mask\":null,"
 		    "\"set_sha256\":\"" SET_EMPTY "\",\"count\":0,"
-		    "\"not_ok\":0}");
+		    "\"not_ok\":0,\"attach_sha256\":null,"
+		    "\"attach_count\":0,\"attach_missing\":0}");
 }
 
 static void body_without_a_tree_ignores_the_tree_values(void)
@@ -509,6 +514,23 @@ static void body_gives_each_nullable_key_as_null(void)
 	expect_member(&in, ",\"tree_id\":\"fleet-base\",\"generation\":1,"
 		      "\"base_seq\":0,\"last_seq\":1,\"base_root\":null,"
 		      "\"projection_root\":\"" ROOT_AFTER_1 "\",\"mask\":null,");
+	in.attach_sha256 = NULL;
+	expect_member(&in, ",\"not_ok\":0,\"attach_sha256\":null,"
+		      "\"attach_count\":0,");
+	in.attach_sha256 = "";
+	expect_member(&in, ",\"not_ok\":0,\"attach_sha256\":null,"
+		      "\"attach_count\":0,");
+}
+
+static void body_ends_with_the_link_table(void)
+{
+	struct keepalive_input in = node_a_at_1_0_0();
+
+	in.attach_sha256 = ONES;
+	in.attach_count = 3;
+	in.attach_missing = 2;
+	expect_member(&in, ",\"not_ok\":0,\"attach_sha256\":\"" ONES "\","
+		      "\"attach_count\":3,\"attach_missing\":2}");
 }
 
 static void body_tells_an_empty_mask_from_none(void)
@@ -532,6 +554,7 @@ static const char * const body_keys[] = {
 	"image_id", "image_version", "image_root", "verdict", "cond", "flags",
 	"tamper", "integrity", "tree_id", "generation", "base_seq", "last_seq",
 	"base_root", "projection_root", "mask", "set_sha256", "count", "not_ok",
+	"attach_sha256", "attach_count", "attach_missing",
 };
 
 static int walk_open(void *ctx, bool array)
@@ -574,7 +597,7 @@ static void expect_the_keys_in_order(const struct keepalive_input *in)
 
 	ASSERT_EQ(keepalive_emit(in, body, sizeof(body), &len), 0);
 	ASSERT_EQ(json_walk(body, len, &visitor, &walk), 0);
-	EXPECT_EQ(walk.n, 23);
+	EXPECT_EQ(walk.n, 26);
 	EXPECT_EQ(walk.n, ARRAY_SIZE(body_keys));
 	EXPECT_TRUE(walk.in_order);
 }
@@ -713,6 +736,9 @@ static void body_refuses_what_is_no_hash(void)
 	in = node_a_at_1_0_0();
 	in.set_sha256 = NULL;
 	expect_refused(&in, -EINVAL);
+	in = node_a_at_1_0_0();
+	in.attach_sha256 = "9d051b68";
+	expect_refused(&in, -EINVAL);
 }
 
 static void body_refuses_a_string_that_is_not_utf8(void)
@@ -767,6 +793,9 @@ static void body_of_the_largest_values_fits(void)
 		.set_sha256 = ONES,
 		.count = ~0ULL,
 		.not_ok = ~0ULL,
+		.attach_sha256 = ONES,
+		.attach_count = ~0ULL,
+		.attach_missing = ~0ULL,
 	};
 	__u64 integrity[INTEGRITY_MAX];
 	__u64 tamper[TAMPER_MAX];
@@ -785,7 +814,7 @@ static void body_of_the_largest_values_fits(void)
 	in.integrity = integrity;
 
 	ASSERT_EQ(keepalive_emit(&in, body, sizeof(body), &whole), 0);
-	EXPECT_EQ(whole, 3900);
+	EXPECT_EQ(whole, 4057);
 	EXPECT_LT(whole, KEEPALIVE_BODY_MAX);
 	EXPECT_EQ(keepalive_emit(&in, body, whole, &len), -ENOSPC);
 	EXPECT_EQ(keepalive_emit(&in, body, whole + 1, &len), 0);
@@ -969,6 +998,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(body_with_every_nullable_key_null),
 	UNIT_CASE(body_without_a_tree_ignores_the_tree_values),
 	UNIT_CASE(body_gives_each_nullable_key_as_null),
+	UNIT_CASE(body_ends_with_the_link_table),
 	UNIT_CASE(body_tells_an_empty_mask_from_none),
 	UNIT_CASE(body_has_every_key_in_order),
 	UNIT_CASE(tamper_counters_keep_their_places),

@@ -120,7 +120,8 @@ static bool input_is_valid(const struct keepalive_input *in)
 	return in->boot_id && is_hash(in->version_id) &&
 	       is_hash_or_absent(in->config_root) && in->kernel_release &&
 	       is_hash_or_absent(in->image_root) && in->verdict &&
-	       tree_is_valid(in) && is_hash(in->set_sha256);
+	       tree_is_valid(in) && is_hash(in->set_sha256) &&
+	       is_hash_or_absent(in->attach_sha256);
 }
 
 static void kv_string_or_null(struct json_emit *e, const char *key,
@@ -197,6 +198,9 @@ static void body(struct json_emit *e, const struct keepalive_input *in)
 	json_kv_string(e, "set_sha256", in->set_sha256);
 	json_kv_u64(e, "count", in->count);
 	json_kv_u64(e, "not_ok", in->not_ok);
+	kv_string_or_null(e, "attach_sha256", in->attach_sha256);
+	json_kv_u64(e, "attach_count", in->attach_count);
+	json_kv_u64(e, "attach_missing", in->attach_missing);
 	json_obj_close(e);
 }
 

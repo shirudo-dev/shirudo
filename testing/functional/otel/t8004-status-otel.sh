@@ -29,18 +29,24 @@ test_expect_success 'status --keepalive prints the body with its keys in order' 
 	work=$(mktemp -d) &&
 	"$S" status --keepalive >"$work/body" 2>"$work/stderr" &&
 	python3 - "$work/body" <<"PY" &&
-import json, sys
+import json, re, sys
 
 KEYS = ["schema", "boot_id", "version_id", "config_root", "kernel_release",
         "image_id", "image_version", "image_root", "verdict", "cond",
         "flags", "tamper", "integrity", "tree_id", "generation",
         "base_seq", "last_seq", "base_root", "projection_root", "mask",
-        "set_sha256", "count", "not_ok"]
+        "set_sha256", "count", "not_ok", "attach_sha256", "attach_count",
+        "attach_missing"]
 text = open(sys.argv[1]).read()
 assert text.endswith("}\n") and text.count("\n") == 1, text
 pairs = json.loads(text, object_pairs_hook=list)
 assert [k for k, _ in pairs] == KEYS, pairs
-assert dict(pairs)["schema"] == "shirudo.keepalive/1"
+body = dict(pairs)
+assert body["schema"] == "shirudo.keepalive/1"
+table = body["attach_sha256"]
+assert table is None or re.fullmatch("[0-9a-f]{64}", table), table
+assert table is not None or \
+    (body["attach_count"], body["attach_missing"]) == (0, 0), body
 PY
 	rm -rf "$work"
 '

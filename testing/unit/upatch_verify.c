@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <shirudo/string.h>
+
 #include "attach.h"
 #include "crypto.h"
 #include "json.h"
@@ -322,6 +324,52 @@ static void a_link_row_is_written_with_null_for_what_it_lacks(void)
 		     "\"position\":null,\"reason\":\"no native XDP\"}]");
 }
 
+static void a_link_table_is_one_document_that_counts_its_rows(void)
+{
+	static const enum upatch_link_state states[] = {
+		UPATCH_LINK_ATTACHED, UPATCH_LINK_PENDING, UPATCH_LINK_REFUSED,
+		UPATCH_LINK_SKIPPED, UPATCH_LINK_UNPLANNED, UPATCH_LINK_AWAY,
+	};
+	struct upatch_device_link link = {
+		.upatch = "fw", .program = "fw_in", .section = "tcx/ingress",
+	};
+	struct upatch_link_table table = {};
+	__u64 attached = 9, missing = 9;
+	struct json_emit e;
+	char buf[2048];
+	__u32 i;
+
+	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
+	upatch_link_table_emit(&e, &table, &attached, &missing);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_STREQ(buf, "{\"schema\":\"shirudo.attach/1\",\"links\":[]}");
+	EXPECT_UEQ(attached, 0);
+	EXPECT_UEQ(missing, 0);
+
+	for (i = 0; i < ARRAY_SIZE(states); i++) {
+		link.ifindex = i + 1;
+		link.state = states[i];
+		ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	}
+	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
+	upatch_link_table_emit(&e, &table, &attached, &missing);
+	upatch_link_table_free(&table);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_UEQ(attached, 3);
+	EXPECT_UEQ(missing, 3);
+	EXPECT_TRUE(str_has_prefix(buf,
+				   "{\"schema\":\"shirudo.attach/1\",\"links\":["
+				   "{\"upatch\":\"fw\",\"program\":\"fw_in\","
+				   "\"section\":\"tcx/ingress\",\"ifindex\":1,"
+				   "\"device\":null,\"state\":\"attached\","
+				   "\"position\":null,\"reason\":null},"
+				   "{\"upatch\":\"fw\","));
+	EXPECT_TRUE(name_has_suffix(buf, e.len,
+				    "\"ifindex\":6,\"device\":null,"
+				    "\"state\":\"away\",\"position\":null,"
+				    "\"reason\":null}]}"));
+}
+
 static void the_links_of_what_is_not_loaded_are_not_read(void)
 {
 	struct upatch_link_table table = { .nr = 3 };
@@ -348,6 +396,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(each_link_state_has_its_word),
 	UNIT_CASE(a_link_table_keeps_copies_of_its_rows),
 	UNIT_CASE(a_link_row_is_written_with_null_for_what_it_lacks),
+	UNIT_CASE(a_link_table_is_one_document_that_counts_its_rows),
 	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
 	{}
 };

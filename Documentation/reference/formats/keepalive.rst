@@ -101,9 +101,9 @@ Keepalive body
 The body is the record the quote covers, the bytes that ``status
 --keepalive`` prints. It is one compact JSON object in UTF-8: no blank
 or newline between tokens, no trailing newline, at most 4095 bytes. Its
-23 keys are always present and come in the order of the tables below,
-which group them as identity, health, upatch tree and loaded set; a key
-that does not apply is ``null``, never left out. A hash is 64 lowercase
+26 keys are always present and come in the order of the tables below,
+which group them as identity, health, upatch tree, loaded set and link
+table; a key that does not apply is ``null``, never left out. A hash is 64 lowercase
 hex digits. An integer is a JSON number with no sign, fraction or
 exponent.
 
@@ -115,9 +115,14 @@ exponent.
    Upatch tree   tree_id generation base_seq last_seq base_root
                  projection_root mask
    Loaded set    set_sha256 count not_ok
+   Link table    attach_sha256 attach_count attach_missing
 
 A collector reads a condition, a tamper counter and an integrity counter
 by its place. A new one is added after the last, never put between two.
+A key is added after the last one as well, and the schema stays
+``shirudo.keepalive/1`` while a reader of the earlier keys still reads
+them as before: a collector takes a key by its name and reads one that
+a body lacks as ``null``.
 
 Identity
 ~~~~~~~~
@@ -349,6 +354,50 @@ upatch or a thousand.
      - integer
      - The loaded upatches the tree holds a status file for.
 
+Link table
+~~~~~~~~~~
+
+Which devices run the programs of the loaded upatches, as one hash and
+two counts, the same size for two devices or two thousand. The link
+table is the document below: every device link a pin holds or the plan
+of an attach script names, for every loaded upatch, as ``status`` finds
+them when it runs each script and compares its plan with the pins
+(:doc:`/upatches/write/attach-scripts`).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 16 66
+
+   * - Key
+     - Type
+     - Value
+   * - ``attach_sha256``
+     - hash or ``null``
+     - SHA-256 of the link table's bytes. ``null`` when the table could
+       not be read whole: the devices are another network namespace's,
+       an attach script failed, or the pins or the records of this boot
+       could not be read. Both counts are ``0`` then.
+   * - ``attach_count``
+     - integer
+     - The links a pin holds: those in state ``attached``,
+       ``unplanned`` and ``away``.
+   * - ``attach_missing``
+     - integer
+     - The links a plan names that no pin holds: those in state
+       ``pending``, ``refused`` and ``skipped``.
+
+The link table is one compact JSON object with two keys, ``schema``,
+which is ``shirudo.attach/1``, and ``links``, an array with one object
+for each link. Its keys are ``upatch``, ``program``, ``section``,
+``ifindex``, ``device``, ``state``, ``position`` and ``reason``, in that
+order, with the values a row of ``links`` has in
+:doc:`/reference/cli/upatch-get`. The upatches come in the order of
+their names, the pinned links of each first, by program and device,
+then the links its plan names and no pin holds, in the plan's order.
+The same links give the same bytes, and so the same hash, whatever the
+order of the loads was. A target whose upatches attach to no device has the table
+``{"schema":"shirudo.attach/1","links":[]}``.
+
 Example
 ~~~~~~~
 
@@ -356,7 +405,7 @@ The body of a target with verdict ``ok`` that follows no tree:
 
 .. code-block:: json
 
-   {"schema":"shirudo.keepalive/1","boot_id":"82639935-1127-4dab-91b5-f818eabc7f13","version_id":"d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9","config_root":"6d5ed552f448a1c07e3b9d24f5a86c1e0b7d93f2c4e5a6b7180c9d2e3f4a5b6c","kernel_release":"7.3.0-bpf-next+","image_id":null,"image_version":null,"image_root":null,"verdict":"ok","cond":5461,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,1,0,0,1,0,0,0,0,0,7,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"5f0c2e8b7a1d4c3f9e6b2a0d8c7f1e3b5a9d4c2e6f8b0a1d3c5e7f9b2d4a6c8e","count":1,"not_ok":0}
+   {"schema":"shirudo.keepalive/1","boot_id":"82639935-1127-4dab-91b5-f818eabc7f13","version_id":"d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9","config_root":"6d5ed552f448a1c07e3b9d24f5a86c1e0b7d93f2c4e5a6b7180c9d2e3f4a5b6c","kernel_release":"7.3.0-bpf-next+","image_id":null,"image_version":null,"image_root":null,"verdict":"ok","cond":5461,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,1,0,0,1,0,0,0,0,0,7,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"5f0c2e8b7a1d4c3f9e6b2a0d8c7f1e3b5a9d4c2e6f8b0a1d3c5e7f9b2d4a6c8e","count":1,"not_ok":0,"attach_sha256":"9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d","attach_count":0,"attach_missing":0}
 
 Keepalive document
 ------------------

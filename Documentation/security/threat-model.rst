@@ -2046,10 +2046,10 @@ R21 upatches can be neutralized by changing their targets
    A link whose ``on_refusal`` is ``"skip"`` is the exception its
    signer chose: a device that refuses it leaves ``PlansApplied`` at
    ``OK`` with the link in its detail and the verdict at ``ok``, and
-   the keepalive says nothing of it. Root brings such a refusal about
-   with a program of its own on the device, so a ``"skip"`` link is one
-   root can take off a device with only the ``link_refused`` event as a
-   trace. ``status`` takes a ``"skip"`` link as refused from what the
+   the keepalive only counts it, in ``attach_missing``. Root brings such
+   a refusal about with a program of its own on the device, so a
+   ``"skip"`` link is one root can take off a device with only the
+   ``link_refused`` event and that count as a trace. ``status`` takes a ``"skip"`` link as refused from what the
    device shows, or from a ``link_refused`` record of this boot with
    ``xdp_driver_refused`` for the program. That record is one for each
    program, not for each device: once one driver refused the program, a
@@ -2142,6 +2142,13 @@ R21 upatches can be neutralized by changing their targets
    what it says of a device and stops the timer that sends it. It
    serves an operator who writes or checks a rule, and is no evidence
    of which devices run a program (``t3124``).
+
+   The keepalive names the device links of every loaded upatch by a
+   hash and two counts, ``attach_sha256``, ``attach_count`` and
+   ``attach_missing``. They come from the same reads, and the quote
+   covers them as it covers the rest of the body: it shows that the
+   body is unchanged since the node's key signed it, not that the links
+   are what the body says (R17).
 
    Reconcile adds no register event for the links it attaches and
    removes: TPM evidence covers the signed attach script and loaded

@@ -1512,9 +1512,9 @@ CLI, status, logging, and telemetry
        that may be null, and with every value, counters of 20, 2 and 1
        digits among them; the last of these with a last number of up to
        4 digits in a buffer that holds 0 to 3 of them; rooms of 0, 1 and
-       240 bytes; a missing string, a bad hash and a byte that is not
+       270 bytes; a missing string, a bad hash and a byte that is not
        UTF-8
-     - Each body one JSON object of 23 members by a byte-level
+     - Each body one JSON object of 26 members by a byte-level
        recognizer, terminated in the buffer; another last number
        changes only its digits, without a leading zero, or is
        ``-ENOSPC`` exactly when it does not fit; ``-EINVAL`` and

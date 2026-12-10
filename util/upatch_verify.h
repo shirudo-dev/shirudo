@@ -265,4 +265,14 @@ void upatch_link_emit_json(struct json_emit *e,
 			   const struct upatch_device_link *link,
 			   bool with_upatch);
 
+/*
+ * The link table of a node as the one document a keepalive's digest is
+ * over: the schema shirudo.attach/1 and, under links, each row with its
+ * upatch, in the order of the walk. *attached counts the rows a pin
+ * holds and *missing the rows a plan names without one.
+ */
+void upatch_link_table_emit(struct json_emit *e,
+			    const struct upatch_link_table *table,
+			    __u64 *attached, __u64 *missing);
+
 #endif /* SHIRUDO_UTIL_UPATCH_VERIFY_H */

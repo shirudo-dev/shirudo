@@ -1145,6 +1145,34 @@ void upatch_link_emit_json(struct json_emit *e,
 	json_obj_close(e);
 }
 
+static bool link_is_pinned(enum upatch_link_state state)
+{
+	return state == UPATCH_LINK_ATTACHED ||
+	       state == UPATCH_LINK_UNPLANNED || state == UPATCH_LINK_AWAY;
+}
+
+void upatch_link_table_emit(struct json_emit *e,
+			    const struct upatch_link_table *table,
+			    __u64 *attached, __u64 *missing)
+{
+	__u32 i;
+
+	*attached = 0;
+	*missing = 0;
+	json_obj_open(e);
+	json_kv_string(e, "schema", "shirudo.attach/1");
+	json_arr_open(e, "links");
+	for (i = 0; i < table->nr; i++) {
+		upatch_link_emit_json(e, &table->rows[i], true);
+		if (link_is_pinned(table->rows[i].state))
+			(*attached)++;
+		else
+			(*missing)++;
+	}
+	json_arr_close(e);
+	json_obj_close(e);
+}
+
 static void walk_run(struct checks_walk *w)
 {
 	struct upatch_checks *c = w->c;
