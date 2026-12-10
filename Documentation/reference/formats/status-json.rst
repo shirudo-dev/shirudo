@@ -151,8 +151,7 @@ the condition that is not ``OK`` with it.
      - ``live register differs from the eventlog replay``
      - ``ChainIntact`` ``ALERT``
    * -
-     - ``the archive of a loaded XDP upatch differs from what was
-       loaded``
+     - ``the archive of a loaded upatch differs from what was loaded``
      - ``UpatchesMeasured`` ``ALERT``
    * -
      - ``a loaded upatch is missing a link or its archive``
@@ -307,7 +306,7 @@ written as U+FFFD, and a control character as its JSON escape.
      - ``links or archives not checked: <error>``
    * -
      - ``ALERT``
-     - ``<n> XDP archives differ from the loaded payload: <names>``
+     - ``<n> archives differ from the loaded payload: <names>``
    * -
      - ``ALERT``
      - ``<n> upatches are missing a link or their archive: <names>``

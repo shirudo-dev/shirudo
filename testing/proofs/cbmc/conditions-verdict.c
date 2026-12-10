@@ -50,7 +50,7 @@ static const char *const verdict_reason[] = {
 /* What makes a host tampered, in the order its reason is taken from. */
 enum cause {
 	REGISTER_DIFFERS,
-	XDP_ARCHIVE_CHANGED,
+	ARCHIVE_CHANGED,
 	LINK_LOST,
 	PIN_UNMEASURED,
 	RECORDS_DIFFER,
@@ -66,7 +66,7 @@ enum cause {
 
 static const char *const cause_reason[NR_CAUSES] = {
 	[REGISTER_DIFFERS]	= "live register differs from the eventlog replay",
-	[XDP_ARCHIVE_CHANGED]	= "the archive of a loaded XDP upatch differs from what was loaded",
+	[ARCHIVE_CHANGED]	= "the archive of a loaded upatch differs from what was loaded",
 	[LINK_LOST]		= "a loaded upatch is missing a link or its archive",
 	[PIN_UNMEASURED]	= "a upatch is pinned or archived without a record of this boot",
 	[RECORDS_DIFFER]	= "this boot's records do not fold to the measurement register",
@@ -84,8 +84,8 @@ static bool cause_holds(const struct conditions_input *in, enum cause cause)
 	switch (cause) {
 	case REGISTER_DIFFERS:
 		return in->cm_seen && !in->chain_matches;
-	case XDP_ARCHIVE_CHANGED:
-		return in->xdp_tampered;
+	case ARCHIVE_CHANGED:
+		return in->archives_changed;
 	case LINK_LOST:
 		return in->links_lost;
 	case PIN_UNMEASURED:
