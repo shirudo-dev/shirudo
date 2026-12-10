@@ -2223,8 +2223,12 @@ order, which links of a chain stay and where one more goes.
 look each link of a chain up among the links of the loaded upatches
 with ``qsort()`` and ``bsearch()`` and call ``tcx_order()``, have the
 ``tcx`` unit cases and no proof, one of which moves the links of every
-order of five until none is out of place. The readers of a chain,
-``tcx_link_attach()`` and ``tcx_link_released()`` go to the kernel.
+order of five until none is out of place. So has
+``tcx_members_cycle()``, which looks for a cycle among the tables that
+can be loaded together by calling ``tcx_members_order()`` on sets of
+them, and six mutants of it each fail the unit cases. The readers of a
+chain, ``tcx_link_attach()`` and ``tcx_link_released()`` go to the
+kernel.
 
 Of :src:`util/paths.c` and :src:`util/serializer.c` the proofs cover the
 functions the table names. ``key_paths()``, which calls

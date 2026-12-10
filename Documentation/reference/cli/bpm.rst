@@ -344,8 +344,55 @@ no target takes``.
 attach script of each decides on the target which devices its programs
 go on, and a device that already runs an XDP program refuses the second
 one there (``xdp_device_occupied``,
-:doc:`/upatches/write/attach-kinds`). An append fetches no sealed
-segment.
+:doc:`/upatches/write/attach-kinds`).
+
+An ``add`` is refused when the orders that the tcx programs of its
+upatch sign form a cycle with the orders of other upatches in the tree
+that a node can load beside it. A target refuses the load of the upatch
+that closes such a cycle (``tcx_order_cycle``), and ``tree sync`` would
+stop there. The message is ``bpm tree append: the tcx orders of <id>
+(seq <n>), <id> (seq <n>) and <id> (seq <n>) form a cycle, and a node
+their selectors share refuses the last of them it loads; change an
+order one of them signs, or give two of them selectors that exclude
+each other``. It names the upatches of one cycle and no other, each
+with the sequence number of its ``add`` and the entry being appended
+first, and nothing is published.
+
+- Only an ``add`` that no later ``delete`` withdrew counts. A ``delete``
+  withdraws it when its selector reaches every node the ``add`` reaches:
+  it is empty, or it constrains nothing the ``add`` leaves open and
+  allows every value the ``add`` allows.
+- A node can load a set of upatches when no two of their selectors
+  exclude each other, and it loads one upatch of a name. Two selectors
+  exclude each other when both name architectures, kernel build IDs or
+  kernel release prefixes and have none in common, or when both name the
+  same label or kernel option and share no value for it. Selectors that
+  name different labels do not: one node can carry both. Orders that
+  form a cycle only across upatches no node loads together are taken.
+- The orders of the earlier upatches are read from their artifacts in
+  the registry, so the append fails when one of them cannot be fetched.
+  The upatches of the package being appended are compared with each
+  other as well.
+- The earlier upatches are those of every segment back to ``seq`` 1. For
+  an ``add`` whose upatch has a tcx program, the append fetches each
+  sealed segment by its digest, as a target that joins the tree does, and
+  checks that it verifies against ``--previous-cert``, that it is the
+  segment its successor names, ends where the successor starts and has a
+  lower generation, and it passes the checks of the current publication
+  above. A segment that fails is refused with ``bpm tree append: the
+  sealed segment <digest>, which ends at seq <n>, does not verify``.
+  A ``delete`` in any later segment withdraws an ``add`` as one in its
+  own segment does. The walk covers at most 1,048,576 operations, the
+  limit of a joining target; past it the append is refused with ``bpm
+  tree append: a joining node walks back <n> operations, past the limit
+  of 1048576, so the tcx orders of the sealed segments cannot be
+  checked``. An ``add`` without a tcx program and a ``delete`` fetch no
+  sealed segment and no artifact.
+- The append looks at the orders of at most 4,096 sets of upatches,
+  where one is enough unless orders form a cycle across upatches that
+  no node loads together. Past that it is refused with ``bpm tree
+  append: 4096 checks do not tell whether the tcx orders of <id> and of
+  the <n> upatches that share nodes with it form a cycle``.
 
 An ``add`` carries the entry's ``fixes``, a ``delete`` none, and every
 earlier operation keeps its own. The append is refused, and nothing is

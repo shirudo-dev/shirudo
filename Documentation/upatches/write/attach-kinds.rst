@@ -839,7 +839,9 @@ loaded upatch, direction by direction, and refuses the upatch with the
 failure category ``tcx_order_cycle`` when they form a cycle, where a
 program would have to run before one that runs before it. It does so
 whatever devices the plans name, since a later plan can put any two
-programs of a direction into one chain.
+programs of a direction into one chain. ``bpm tree append`` refuses the
+same cycle when the upatch is published, among the upatches of the tree
+that a node can load together (:doc:`/reference/cli/bpm`).
 
 Links that change place
 ~~~~~~~~~~~~~~~~~~~~~~~

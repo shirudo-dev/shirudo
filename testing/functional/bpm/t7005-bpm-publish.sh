@@ -563,6 +563,100 @@ with zipfile.ZipFile(sys.argv[1], \"w\") as z:
 	xdp_append t7005ja --op=delete
 '
 
+# A package named $1 with the tree entry lines $2 and one tcx upatch per
+# pair that follows: its name and what its program signs about its order,
+# such as '.before = { "t7005tb" },'.
+tcx_package() {
+	pkg=$1 entry=$2
+	shift 2
+	mkdir -p "$WORK/$pkg" &&
+	ln -s "$REPO/vendor" "$WORK/$pkg/vendor" &&
+	ln -s "$REPO/bpf" "$WORK/$pkg/bpf" &&
+	printf '%s\n' '-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+		'function attach(input)' '	return { links = {} }' 'end' \
+		>"$WORK/$pkg/devices.lua" &&
+	printf '[package]\nname = "%s"\n' "$pkg" >"$WORK/$pkg/Beefile" &&
+	while [ $# -gt 1 ]; do
+		printf '%s\n' '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+			'#include "vmlinux.h"' '#include <bpf/bpf_helpers.h>' \
+			'#include "attach.h"' '' \
+			'char _license[] SEC("license") = "Dual BSD/GPL";' '' \
+			'const struct attach_manifest manifest SEC(".rodata") = {' \
+			'	.magic = ATTACH_MANIFEST_MAGIC,' \
+			'	.version = UPATCH_ATTACH_SCRIPT_VERSION,' \
+			'	.language = UPATCH_ATTACH_LANG_LUA,' \
+			'	.api_version = 1,' \
+			'	.sources = { "devices.lua" },' \
+			'	.entrypoint = "attach",' \
+			'};' '' \
+			'const struct attach_order order SEC(".rodata") = {' \
+			'	.magic = ATTACH_ORDER_MAGIC,' \
+			'	.version = UPATCH_ATTACH_SCRIPT_VERSION,' \
+			'	.program = "tcx_in",' "	$2" '};' '' \
+			'SEC("tcx/ingress")' 'int tcx_in(struct __sk_buff *skb)' '{' \
+			'	return TCX_NEXT;' '}' >"$WORK/$pkg/$1.bpf.c" &&
+		printf '\n[[upatches]]\nsource = "%s.bpf.c"\n\n[upatches.tree]\nid = "%s"\n%b' \
+			"$1" "$1" "$entry" >>"$WORK/$pkg/Beefile" || return 1
+		shift 2
+	done &&
+	( cd "$WORK" && "$S" bpm build "$pkg" --version 1.0.0 \
+		--keys-dir "$WORK/keys" ) >&2
+}
+tcx_append() {
+	"$S" bpm tree append "$WORK/$1-1.0.0.bee" "oci://$REGISTRY/ns/tcx" \
+		--keys-dir "$WORK/keys" --tree-id tcx "${2:---op=add}" \
+		>/dev/null 2>"$WORK/$1.err"
+}
+
+# A node that loads two upatches whose tcx programs each sign to run
+# before the other's refuses the second, and tree sync stops there.
+test_expect_success 'tree append refuses a tcx order that forms a cycle with that of another upatch of the tree' '
+	tcx_package t7005ta "" t7005ta ".before = { \"t7005tb\" }," &&
+	tcx_package t7005tb "" t7005tb ".before = { \"t7005ta\" }," &&
+	tcx_append t7005ta &&
+	cp "$REG/ns/tcx/manifests/stable" "$WORK/tcx.manifest" &&
+	! tcx_append t7005tb &&
+	grep -q "the tcx orders of t7005tb (seq 2) and t7005ta (seq 1) form a cycle" \
+		"$WORK/t7005tb.err" &&
+	cmp -s "$WORK/tcx.manifest" "$REG/ns/tcx/manifests/stable" &&
+	! ls "$REG/ns/tcx/manifests" | grep -q "upatch-t7005tb"
+'
+
+test_expect_success 'tree append takes the order once the upatch it formed a cycle with is deleted' '
+	tcx_append t7005ta --op=delete &&
+	tcx_append t7005tb
+'
+
+# t7005te reaches the nodes of both, and no node holds the two together.
+test_expect_success 'tree append takes a cycle on selectors that exclude each other, and orders that hold together' '
+	tcx_package t7005tc "$(site \"c\")" t7005tc ".before = { \"t7005td\" }," &&
+	tcx_package t7005td "$(site \"d\")" t7005td ".before = { \"t7005tc\" }," &&
+	tcx_package t7005te "" t7005te ".after = { \"t7005tb\", \"t7005tc\" }," &&
+	tcx_append t7005tc &&
+	tcx_append t7005td &&
+	tcx_append t7005te
+'
+
+test_expect_success 'tree append refuses an order that closes a cycle of three upatches, and names them alone' '
+	tcx_package t7005tf "" t7005tf \
+		".after = { \"t7005te\" }, .before = { \"t7005tb\" }," &&
+	cp "$REG/ns/tcx/manifests/stable" "$WORK/tcx.manifest" &&
+	! tcx_append t7005tf &&
+	grep -q "the tcx orders of t7005tf (seq 7), t7005tb (seq 3) and t7005te (seq 6) form a cycle" \
+		"$WORK/t7005tf.err" &&
+	cmp -s "$WORK/tcx.manifest" "$REG/ns/tcx/manifests/stable"
+'
+
+test_expect_success 'tree append refuses two upatches of one package whose tcx orders form a cycle' '
+	tcx_package t7005tg "" t7005tg ".after = { \"t7005th\" }," \
+		t7005th ".after = { \"t7005tg\" }," &&
+	! "$S" bpm tree append "$WORK/t7005tg-1.0.0.bee" "oci://$REGISTRY/ns/tcx2" \
+		--keys-dir "$WORK/keys" >/dev/null 2>"$WORK/t7005tg.err" &&
+	grep -q "the tcx orders of t7005th (seq 2) and t7005tg (seq 1) form a cycle" \
+		"$WORK/t7005tg.err" &&
+	! test -e "$REG/ns/tcx2"
+'
+
 # No node can digest an operation with a control character in it, so the
 # entry is refused, and before its artifact reaches the registry.
 test_expect_success 'tree append uploads nothing for an entry no target would take' '

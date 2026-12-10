@@ -17,6 +17,8 @@
 #include <unistd.h>
 #include <curl/curl.h>
 
+#include <linux/bpf.h>
+
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
@@ -36,6 +38,7 @@
 #include "malloc.h"
 #include "paths.h"
 #include "sign.h"
+#include "tcx.h"
 #include "timefmt.h"
 #include "upatch.h"
 
@@ -828,8 +831,12 @@ static int tree_upload_artifact(struct bpm_oci_client *c, const char *repository
 	return ret;
 }
 
-/* Whether a target reads the load upatch and, of a BPF one, its attach metadata. */
-static int upatch_load_readable(const void *body, size_t len)
+/*
+ * The tcx programs of the load upatch id with the orders they sign, none
+ * for one that is not BPF. An error is a upatch no target reads.
+ */
+static int upatch_load_tcx(const void *body, size_t len, const char *id,
+			   struct tcx_members *tcx)
 {
 	struct prog_spec *specs = NULL;
 	const void *attach;
@@ -847,9 +854,369 @@ static int upatch_load_readable(const void *body, size_t len)
 	attach = upatch_signed_attach(&u, &attach_len);
 	ret = attach ? prog_specs_parse(attach, attach_len, u.hdr.nr_maps,
 					u.hdr.nr_progs, &specs) : -EINVAL;
-	if (!ret)
+	if (!ret) {
+		ret = upatch_attach_orders_fit(&u, specs) ?
+		      tcx_members_add_upatch(tcx, id, &u, specs) : -EINVAL;
 		prog_specs_free(specs, u.hdr.nr_progs);
+	}
 	upatch_close(&u);
+	return ret;
+}
+
+static int tree_fetch_tcx(struct bpm_oci_client *c, const char *repository,
+			  const char *repo_ref,
+			  const struct tree_operation *op,
+			  struct tcx_members *tcx)
+{
+	struct bpm_oci_client elsewhere __cleanup(bpm_oci_client_clear) = {};
+	char other_repository[BPM_MAX_ENDPOINT], url[PATH_MAX], hex[65];
+	struct bpm_buffer blob = {};
+	__u8 digest[32];
+	int ret;
+
+	if (sha256_digest_decode(op->artifact.layer_digest, digest))
+		return -EINVAL;
+	if (strcmp(op->artifact.repository, repo_ref)) {
+		ret = bpm_oci_parse_tree_repo(op->artifact.repository,
+					      &elsewhere, other_repository,
+					      sizeof(other_repository));
+		if (ret)
+			return ret;
+		c = &elsewhere;
+		repository = other_repository;
+	}
+	ret = bpm_oci_url(c, repository, "blobs", op->artifact.layer_digest,
+			  url, sizeof(url));
+	if (!ret)
+		ret = bpm_oci_get_blob(c, url, BPM_UPATCH_MEDIA, &blob);
+	if (!ret && (bpm_sha256_hex(blob.data, blob.len, hex, sizeof(hex)) ||
+		     !bpm_digest_matches(op->artifact.layer_digest, hex)))
+		ret = -EKEYREJECTED;
+	if (!ret)
+		ret = upatch_load_tcx(blob.data, blob.len, op->id, tcx);
+	if (ret)
+		tcx_members_free(tcx);
+	bpm_buffer_free(&blob);
+	return ret;
+}
+
+/* The tcx programs and orders of the publication's adds, read once each. */
+struct tree_tcx {
+	struct tcx_members	of[TREE_MAX_OPS];
+	bool			known[TREE_MAX_OPS];
+};
+
+static void tree_tcx_free(struct tree_tcx *seen)
+{
+	for (int i = 0; seen && i < TREE_MAX_OPS; i++)
+		tcx_members_free(&seen->of[i]);
+	xfree(seen, sizeof(*seen));
+}
+
+/* The deletes of the segments after the one being checked. */
+struct tree_later {
+	struct tree_operation	*deletes;
+	int			n;
+	int			cap;
+};
+
+static void tree_later_free(struct tree_later *later)
+{
+	for (int i = 0; i < later->n; i++)
+		tree_selector_free(&later->deletes[i].selector);
+	xfree(later->deletes, (size_t)later->cap * sizeof(*later->deletes));
+	*later = (struct tree_later){};
+}
+
+static int tree_later_take(struct tree_later *later,
+			   const struct tree_publication *pub)
+{
+	for (int i = 0; i < pub->n_operations; i++) {
+		const struct tree_operation *op = &pub->operations[i];
+		struct tree_operation *deletes, *d;
+		int cap;
+
+		if (strcmp(op->op, "delete"))
+			continue;
+		if (later->n == later->cap) {
+			if (check_mul_overflow(later->cap ? later->cap : 8, 2,
+					       &cap))
+				return -E2BIG;
+			deletes = xreallocarray(later->deletes,
+						(size_t)later->cap, (size_t)cap,
+						sizeof(*deletes));
+			if (!deletes)
+				return -ENOMEM;
+			later->deletes = deletes;
+			later->cap = cap;
+		}
+		d = &later->deletes[later->n];
+		*d = (struct tree_operation){ .seq = op->seq };
+		if (tree_selector_copy(&d->selector, &op->selector))
+			return -ENOMEM;
+		bpm_copy_string(d->op, sizeof(d->op), op->op);
+		bpm_copy_string(d->id, sizeof(d->id), op->id);
+		later->n++;
+	}
+	return 0;
+}
+
+/*
+ * A live add that a node can hold beside the entry, and the tcx programs
+ * and orders of its upatch. Of the add, seq, id and selector are kept.
+ */
+struct tree_tcx_peer {
+	struct tree_operation	add;
+	struct tcx_members	tcx;
+};
+
+struct tree_tcx_peers {
+	struct tree_tcx_peer	*list;
+	int			n;
+	int			cap;
+};
+
+static void tree_tcx_peers_free(struct tree_tcx_peers *peers)
+{
+	for (int i = 0; i < peers->n; i++) {
+		tree_selector_free(&peers->list[i].add.selector);
+		tcx_members_free(&peers->list[i].tcx);
+	}
+	xfree(peers->list, (size_t)peers->cap * sizeof(*peers->list));
+	*peers = (struct tree_tcx_peers){};
+}
+
+static int tree_tcx_peers_add(struct tree_tcx_peers *peers,
+			      const struct tree_operation *add,
+			      const struct tcx_members *tcx)
+{
+	struct tree_tcx_peer *list, *peer;
+	int cap, ret;
+
+	if (peers->n == peers->cap) {
+		if (check_mul_overflow(peers->cap ? peers->cap : 8, 2, &cap))
+			return -E2BIG;
+		list = xreallocarray(peers->list, (size_t)peers->cap,
+				     (size_t)cap, sizeof(*list));
+		if (!list)
+			return -ENOMEM;
+		peers->list = list;
+		peers->cap = cap;
+	}
+	peer = &peers->list[peers->n];
+	*peer = (struct tree_tcx_peer){ .add.seq = add->seq };
+	bpm_copy_string(peer->add.id, sizeof(peer->add.id), add->id);
+	ret = tree_selector_copy(&peer->add.selector, &add->selector);
+	if (!ret)
+		ret = tcx_members_add_all(&peer->tcx, tcx);
+	if (ret) {
+		tree_selector_free(&peer->add.selector);
+		tcx_members_free(&peer->tcx);
+		return ret;
+	}
+	peers->n++;
+	return 0;
+}
+
+/*
+ * Keeps as peers the live adds of pub that share nodes with op and whose
+ * upatches have a tcx program. later, NULL for none, holds the deletes
+ * published after pub, and seen, NULL for none, what earlier entries of
+ * this append read of pub's artifacts.
+ */
+static int tree_tcx_peers_take(struct bpm_oci_client *c,
+			       const char *repository, const char *repo_ref,
+			       const struct tree_publication *pub,
+			       const struct tree_later *later,
+			       struct tree_tcx *seen,
+			       const struct tree_operation *op,
+			       struct tree_tcx_peers *peers)
+{
+	for (int i = 0; i < pub->n_operations; i++) {
+		const struct tree_operation *other = &pub->operations[i];
+		struct tcx_members fetched = {}, *tcx = &fetched;
+		int ret = 0;
+
+		if (strcmp(other->op, "add") || !strcmp(other->id, op->id) ||
+		    !tree_add_live(pub, i) ||
+		    (later && tree_add_withdrawn(other, later->deletes,
+						 later->n)) ||
+		    tree_selectors_disjoint(&other->selector, &op->selector))
+			continue;
+		if (seen)
+			tcx = &seen->of[i];
+		if (!seen || !seen->known[i]) {
+			ret = tree_fetch_tcx(c, repository, repo_ref, other,
+					     tcx);
+			if (ret) {
+				pr_err("bpm tree append: cannot read the artifact of %s (seq %lld) to compare its tcx orders",
+				       other->id, (long long)other->seq);
+				return ret;
+			}
+			if (seen)
+				seen->known[i] = true;
+		}
+		if (tcx->nr_programs)
+			ret = tree_tcx_peers_add(peers, other, tcx);
+		tcx_members_free(&fetched);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* The sealed segment succ names, as a node walking back fetches it. */
+static int tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
+			     const char *cert,
+			     const struct tree_publication *succ,
+			     struct tree_publication *pred)
+{
+	char digest[BPM_MAX_DIGEST];
+	int ret;
+
+	ret = build_tree_fetch_sealed(c, repository, cert, NULL, succ, pred,
+				      digest, sizeof(digest));
+	if (ret)
+		pr_err("bpm tree append: the sealed segment %s, which ends at seq %lld, does not verify",
+		       succ->segment_manifest_digest,
+		       (long long)succ->base_seq);
+	return ret;
+}
+
+/*
+ * The peers of an add in the sealed segments before cur, back to seq 0:
+ * sealed when this append seals it, the others fetched by digest. An add
+ * stays live until a delete of any later segment withdraws it, so the
+ * deletes of every segment walked are kept.
+ */
+static int tree_tcx_sealed_peers_take(struct bpm_oci_client *c,
+				      const char *repository,
+				      const char *repo_ref, const char *cert,
+				      const struct tree_publication *cur,
+				      const struct tree_publication *sealed,
+				      const struct tree_operation *op,
+				      struct tree_tcx_peers *peers)
+{
+	const struct tree_publication *succ = cur, *segment = sealed;
+	struct tree_publication fetched[2] = {};
+	struct tree_later later = {};
+	int next = 0, ret;
+
+	ret = tree_walk_within(cur->base_seq, 0);
+	if (ret) {
+		pr_err("bpm tree append: a joining node walks back %lld operations, past the limit of %d, so the tcx orders of the sealed segments cannot be checked",
+		       (long long)cur->base_seq, TREE_MAX_JOIN_OPS);
+		return ret;
+	}
+	ret = tree_later_take(&later, cur);
+	while (!ret) {
+		if (!segment) {
+			if (!succ->base_seq)
+				break;
+			tree_publication_free(&fetched[next]);
+			ret = tree_fetch_sealed(c, repository, cert, succ,
+						&fetched[next]);
+			if (ret)
+				break;
+			segment = &fetched[next];
+			next ^= 1;
+		}
+		ret = tree_tcx_peers_take(c, repository, repo_ref, segment,
+					  &later, NULL, op, peers);
+		if (!ret)
+			ret = tree_later_take(&later, segment);
+		succ = segment;
+		segment = NULL;
+	}
+	tree_later_free(&later);
+	tree_publication_free(&fetched[0]);
+	tree_publication_free(&fetched[1]);
+	return ret;
+}
+
+/* The entry, which has index 0, and its peers after it. */
+struct tree_tcx_adds {
+	const struct tree_operation	*op;
+	const struct tree_tcx_peers	*peers;
+};
+
+static const struct tree_operation *tree_tcx_add(const struct tree_tcx_adds *adds,
+						 __u32 i)
+{
+	return i ? &adds->peers->list[i - 1].add : adds->op;
+}
+
+/* A node loads one upatch of a name, and two adds where both selectors match it. */
+static bool tree_adds_together(__u32 a, __u32 b, void *ctx)
+{
+	const struct tree_operation *x = tree_tcx_add(ctx, a);
+	const struct tree_operation *y = tree_tcx_add(ctx, b);
+
+	return strcmp(x->id, y->id) &&
+	       !tree_selectors_disjoint(&x->selector, &y->selector);
+}
+
+static void tree_tcx_cycle_say(const struct tree_tcx_adds *adds,
+			       const bool *in_cycle, __u32 n)
+{
+	__u32 nr = 0, left, i;
+	char names[4096];
+	size_t len = 0;
+	int ret = 0;
+
+	for (i = 0; i < n; i++)
+		nr += in_cycle[i];
+	left = nr;
+	for (i = 0; i < n && ret >= 0; i++) {
+		const struct tree_operation *add = tree_tcx_add(adds, i);
+
+		if (!in_cycle[i])
+			continue;
+		left--;
+		ret = strsprintf(names + len, sizeof(names) - len,
+				 "%s (seq %lld)%s", add->id, (long long)add->seq,
+				 left > 1 ? ", " : left ? " and " : "");
+		len += ret > 0 ? (size_t)ret : 0;
+	}
+	if (ret < 0)
+		pr_err("bpm tree append: the tcx orders of %u upatches form a cycle, and a node their selectors share refuses the last of them it loads; change an order one of them signs, or give two of them selectors that exclude each other",
+		       nr);
+	else
+		pr_err("bpm tree append: the tcx orders of %s form a cycle, and a node their selectors share refuses the last of them it loads; change an order one of them signs, or give two of them selectors that exclude each other",
+		       names);
+}
+
+/*
+ * A node cannot load upatches whose tcx orders leave no order for a chain
+ * that holds programs of them all: the load of the last one fails there,
+ * and tree sync stops at the first operation that fails.
+ */
+static int tree_refuse_tcx_cycle(const struct tree_operation *op,
+				 const struct tcx_members *tcx,
+				 const struct tree_tcx_peers *peers)
+{
+	struct tree_tcx_adds adds = { .op = op, .peers = peers };
+	__u32 n = (__u32)peers->n + 1, i;
+	const struct tcx_members **tables;
+	int ret = -ENOMEM;
+	bool *in_cycle;
+
+	tables = xcalloc(n, sizeof(*tables));
+	in_cycle = xcalloc(n, sizeof(*in_cycle));
+	if (tables && in_cycle) {
+		tables[0] = tcx;
+		for (i = 1; i < n; i++)
+			tables[i] = &peers->list[i - 1].tcx;
+		ret = tcx_members_cycle(tables, n, tree_adds_together, &adds,
+					in_cycle);
+	}
+	if (ret == -ELOOP)
+		tree_tcx_cycle_say(&adds, in_cycle, n);
+	else if (ret == -E2BIG)
+		pr_err("bpm tree append: %u checks do not tell whether the tcx orders of %s and of the %d upatches that share nodes with it form a cycle",
+		       TCX_CYCLE_CHECKS, op->id, peers->n);
+	xfree(in_cycle, size_mul(n, sizeof(*in_cycle)));
+	xfree(tables, size_mul(n, sizeof(*tables)));
 	return ret;
 }
 
@@ -1037,6 +1404,7 @@ struct tree_append {
 	struct bpm_fixes	*fixes;
 	size_t			n_fixes;
 	struct tree_operation	*op;
+	struct tree_tcx		*seen;
 	struct tree_upload	*uploads;
 	int			appended;
 	char			*payload;
@@ -1346,8 +1714,37 @@ static int tree_operation_start(struct tree_append *ta,
 	return 0;
 }
 
+static int tree_refuse_tcx_orders(struct tree_append *ta, const char *id,
+				  const __u8 *body, size_t body_len,
+				  struct tcx_members *tcx)
+{
+	struct tree_tcx_peers peers = {};
+	int ret;
+
+	ret = upatch_load_tcx(body, body_len, id, tcx);
+	if (ret) {
+		pr_err("bpm tree append: %s is not a valid upatch", id);
+		return ret;
+	}
+	if (!tcx->nr_programs)
+		return 0;
+	ret = tree_tcx_peers_take(&ta->c, ta->repository, ta->repo_ref,
+				  &ta->pub, NULL, ta->seen, ta->op, &peers);
+	if (!ret)
+		ret = tree_tcx_sealed_peers_take(&ta->c, ta->repository,
+						 ta->repo_ref,
+						 ta->previous_cert, &ta->pub,
+						 ta->sealed, ta->op, &peers);
+	if (!ret)
+		ret = tree_refuse_tcx_cycle(ta->op, tcx, &peers);
+	tree_tcx_peers_free(&peers);
+	return ret;
+}
+
+/* On success the publication's table of tcx orders owns those of tcx. */
 static int tree_append_commit(struct tree_append *ta,
-			      const struct bpm_build_upatch *u)
+			      const struct bpm_build_upatch *u,
+			      struct tcx_members *tcx)
 {
 	struct tree_publication *pub = &ta->pub;
 	struct tree_operation *op = ta->op;
@@ -1364,6 +1761,9 @@ static int tree_append_commit(struct tree_append *ta,
 	ret = tree_publication_append(pub, op);
 	if (ret)
 		return ret;
+	ta->seen->of[pub->n_operations - 1] = *tcx;
+	ta->seen->known[pub->n_operations - 1] = true;
+	*tcx = (struct tcx_members){};
 	if (!ta->unload)
 		ta->fixes[pub->n_operations - 1] = u->tree.fixes;
 	pub->head_seq = op->seq;
@@ -1375,6 +1775,7 @@ static int tree_append_entry(struct tree_append *ta,
 			     const struct bpm_build_upatch *u)
 {
 	struct tree_upload *up = &ta->uploads[ta->appended];
+	struct tcx_members tcx = {};
 	const char *member;
 	__u8 *body = NULL;
 	size_t body_len;
@@ -1395,23 +1796,23 @@ static int tree_append_entry(struct tree_append *ta,
 		return ret;
 	}
 	ret = tree_operation_start(ta, u, seq);
-	if (!ret && !ta->unload) {
-		ret = upatch_load_readable(body, body_len);
-		if (ret)
-			pr_err("bpm tree append: %s is not a valid upatch",
-			       u->tree.id);
-	}
+	if (!ret && !ta->unload)
+		ret = tree_refuse_tcx_orders(ta, u->tree.id, body, body_len,
+					     &tcx);
 	if (!ret)
 		ret = tree_describe_artifact(ta->repo_ref, body, body_len,
 					     u->tree.id, ta->unload,
 					     &ta->op->artifact, up);
 	if (ret) {
+		tcx_members_free(&tcx);
 		xfree(body, body_len + 1);
 		return ret;
 	}
 	up->body = body;
 	up->body_len = body_len;
-	return tree_append_commit(ta, u);
+	ret = tree_append_commit(ta, u, &tcx);
+	tcx_members_free(&tcx);
+	return ret;
 }
 
 static int tree_append_operations(struct tree_append *ta)
@@ -1419,8 +1820,9 @@ static int tree_append_operations(struct tree_append *ta)
 	int ret;
 
 	ta->op = xmalloc(sizeof(*ta->op));
+	ta->seen = xcalloc(1, sizeof(*ta->seen));
 	ta->uploads = xcalloc(BPM_BUILD_MAX_ENTRIES, sizeof(*ta->uploads));
-	if (!ta->op || !ta->uploads)
+	if (!ta->op || !ta->seen || !ta->uploads)
 		return -ENOMEM;
 	for (size_t i = 0; i < ta->spec->n_upatches; i++) {
 		if (!ta->spec->upatches[i].tree.present)
@@ -1546,6 +1948,7 @@ static void tree_append_free(struct tree_append *ta)
 	if (ta->op)
 		tree_selector_free(&ta->op->selector);
 	xfree(ta->op, sizeof(*ta->op));
+	tree_tcx_free(ta->seen);
 	for (size_t i = 0; ta->uploads && i < BPM_BUILD_MAX_ENTRIES; i++) {
 		xfree(ta->uploads[i].manifest, BPM_MANIFEST_CAP);
 		xfree(ta->uploads[i].body, ta->uploads[i].body_len + 1);

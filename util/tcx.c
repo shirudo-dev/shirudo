@@ -338,6 +338,159 @@ int tcx_members_order(const struct tcx_members *members)
 	return ret;
 }
 
+int tcx_members_add_all(struct tcx_members *members,
+			const struct tcx_members *from)
+{
+	int ret = 0;
+	__u32 i;
+
+	for (i = 0; !ret && i < from->nr_programs; i++)
+		ret = tcx_members_add_program(members,
+					      from->programs[i].node.upatch,
+					      from->programs[i].node.program,
+					      from->programs[i].type);
+	for (i = 0; !ret && i < from->nr_rules; i++)
+		ret = tcx_members_add_rule(members, from->rules[i].of.upatch,
+					   from->rules[i].of.program,
+					   from->rules[i].before,
+					   from->rules[i].other);
+	return ret;
+}
+
+struct cycle_search {
+	const struct tcx_members *const	*tables;
+	__u32				n;
+	bool				(*together)(__u32 a, __u32 b, void *ctx);
+	void				*ctx;
+	bool				*chosen;
+	__u32				checks;
+};
+
+/* tcx_members_order() of the tables chosen and, unless NULL, of the open ones. */
+static int search_order(const struct cycle_search *s, const bool *open)
+{
+	struct tcx_members all = {};
+	int ret = 0;
+	__u32 i;
+
+	for (i = 0; !ret && i < s->n; i++) {
+		if (s->chosen[i] || (open && open[i]))
+			ret = tcx_members_add_all(&all, s->tables[i]);
+	}
+	if (!ret)
+		ret = tcx_members_order(&all);
+	tcx_members_free(&all);
+	return ret;
+}
+
+static bool open_all_together(const struct cycle_search *s, const bool *open)
+{
+	__u32 a, b;
+
+	for (a = 0; a < s->n; a++) {
+		for (b = a + 1; open[a] && b < s->n; b++) {
+			if (open[b] && !s->together(a, b, s->ctx))
+				return false;
+		}
+	}
+	return true;
+}
+
+static __u32 first_open(const struct cycle_search *s, const bool *open)
+{
+	__u32 i;
+
+	for (i = 0; i < s->n && !open[i]; i++)
+		;
+	return i;
+}
+
+/*
+ * Looks for a cycle among the chosen tables and any of the open ones that
+ * can be loaded together: each open table can be loaded with each chosen
+ * one. Rules that hold for a set hold for every part of it, so a set
+ * without a cycle is not taken apart. One with a cycle whose open tables
+ * do not all go together is: into the sets with its first open table,
+ * and those without.
+ */
+static int search_cycle(struct cycle_search *s, bool *open)
+{
+	bool *with;
+	__u32 v, i;
+	int ret;
+
+	for (;;) {
+		if (s->checks == TCX_CYCLE_CHECKS)
+			return -E2BIG;
+		s->checks++;
+		ret = search_order(s, open);
+		if (ret != -ELOOP)
+			return ret;
+		if (open_all_together(s, open))
+			break;
+		v = first_open(s, open);
+		with = xcalloc(s->n, sizeof(*with));
+		if (!with)
+			return -ENOMEM;
+		for (i = 0; i < s->n; i++)
+			with[i] = open[i] && i != v && s->together(v, i, s->ctx);
+		s->chosen[v] = true;
+		ret = search_cycle(s, with);
+		xfree(with, size_mul(s->n, sizeof(*with)));
+		if (ret)
+			return ret;
+		s->chosen[v] = false;
+		open[v] = false;
+	}
+	for (i = 0; i < s->n; i++)
+		s->chosen[i] = s->chosen[i] || open[i];
+	return -ELOOP;
+}
+
+/* Leaves out of the chosen tables each one the cycle does not need. */
+static int cycle_shrink(const struct cycle_search *s)
+{
+	__u32 i;
+	int ret;
+
+	for (i = 0; i < s->n; i++) {
+		if (!s->chosen[i])
+			continue;
+		s->chosen[i] = false;
+		ret = search_order(s, NULL);
+		if (ret == -ELOOP)
+			continue;
+		if (ret)
+			return ret;
+		s->chosen[i] = true;
+	}
+	return -ELOOP;
+}
+
+int tcx_members_cycle(const struct tcx_members *const *tables, __u32 n,
+		      bool (*together)(__u32 a, __u32 b, void *ctx), void *ctx,
+		      bool *in_cycle)
+{
+	struct cycle_search s = {
+		.tables = tables, .n = n, .together = together, .ctx = ctx,
+		.chosen = in_cycle,
+	};
+	bool *open;
+	__u32 i;
+	int ret;
+
+	open = xcalloc(n, sizeof(*open));
+	if (!open)
+		return -ENOMEM;
+	for (i = 0; i < n; i++) {
+		in_cycle[i] = false;
+		open[i] = true;
+	}
+	ret = search_cycle(&s, open);
+	xfree(open, size_mul(n, sizeof(*open)));
+	return ret == -ELOOP ? cycle_shrink(&s) : ret;
+}
+
 static int member_compare(const void *a, const void *b)
 {
 	const struct tcx_member *x = a, *y = b;

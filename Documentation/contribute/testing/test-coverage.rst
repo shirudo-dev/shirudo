@@ -896,6 +896,10 @@ signed config image.
        could not unpack together, ``bpm push`` with a signed index,
        ``bpm tree append``, which takes XDP upatches whose selectors
        share nodes, two of one package and a Java upatch beside them,
+       its refusal of tcx orders that form a cycle of two or three
+       upatches of the tree or of one package, which names the upatches
+       of the cycle alone, and is gone once a ``delete`` withdrew one of
+       them or their selectors exclude each other,
        and its refusal of an entry no target would take,
        before anything is uploaded, its refusal to extend a tree
        without ``--tree-id`` or with another tree's id, A-to-B tree
@@ -932,7 +936,12 @@ signed config image.
        run left, starts the next segment with the sealed head, digest and
        a ``history_root`` recomputed independently, carries ``fixes`` and
        selectors across a seal, refuses a current segment that does not
-       verify, and fetches no sealed segment
+       verify, and fetches no sealed segment for an ``add`` without a
+       tcx program. For one with a tcx program it fetches every sealed
+       segment by digest, refuses one that is not the segment its
+       successor names, refuses tcx orders that form a cycle with a
+       live ``add`` of a sealed segment, and takes them once a later
+       segment deleted that ``add``
    * - ``t7010-bpm-slow-registry``
      - A registry that trickles a package fast enough for the low-speed
        limit is cut off at the transfer's total deadline
@@ -1498,7 +1507,8 @@ Coverage by area
      - ``t3015``, ``t3016``. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``netlink``, ``upatch``
    * - tcx chains
-     - ``t3017`` to ``t3019``, ``t3121``, ``t3122``. Unit: ``tcx``,
+     - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
+       ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,
        ``upatch_verify``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
@@ -1685,6 +1695,9 @@ Commands and procedures
   unit files, ``t7001`` checks argument validation and the
   ``bpm-index`` fuzz target the index parser.
 - ``bpm config update``.
+- ``bpm tree append`` giving up its search for a cycle of tcx orders at
+  4,096 sets, and a cycle whose upatches are in artifacts of another
+  repository than the tree's.
 - ``upatch load`` or ``upatch unload`` refusing ``tampered`` for a
   stale ``--expect-chain``. Only ``attest verify`` is tested with that
   option.

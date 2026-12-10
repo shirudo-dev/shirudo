@@ -244,7 +244,11 @@ targets sync; `Documentation/reference/cli/bpm.rst` lists its options.
 It does not compare the devices the attach scripts of two XDP upatches
 name: where both name one device of a node, the second load there gets
 `xdp_device_occupied`, so give the two entries selectors that exclude
-each other or scripts that name different devices. A segment that holds
+each other or scripts that name different devices. It refuses an `add`
+whose tcx orders form a cycle with those of other upatches of the tree
+that a node can load beside it, in any segment, and names them: change
+an order one of them signs, or give two of them selectors that exclude
+each other. A segment that holds
 `--segment-ops` operations (64 by default,
 1 to 512) is sealed and tagged `segment-<k>`, and the append starts the
 next one; keep the `segment-*` tags in the registry, since targets walk

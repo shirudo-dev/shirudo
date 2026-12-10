@@ -160,6 +160,15 @@ values of one label, write the scripts so that they name different
 devices, or append the ``delete`` of the earlier upatch first.
 :doc:`/upatches/write/attach-kinds` says what each refusal does.
 
+``tree append`` does compare the orders that tcx programs sign. It
+refuses an ``add`` whose orders form a cycle with those of other
+upatches of the tree that a node can load beside it, since the node
+would refuse the load of the last of them (``tcx_order_cycle``) and its
+``tree sync`` would stop there. The message names the upatches of the
+cycle. Change the order one of them signs, give two of them selectors
+that exclude each other, or append the ``delete`` of one first.
+:doc:`/reference/cli/bpm` says which upatches the append compares.
+
 Publish every shield at once
 ----------------------------
 
