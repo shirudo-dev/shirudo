@@ -11,6 +11,7 @@
 
 #include "attach.h"
 #include "crypto.h"
+#include "json.h"
 #include "paths.h"
 #include "unit.h"
 #include "upatch.h"
@@ -228,6 +229,110 @@ static void an_upatch_that_is_not_pinned_has_no_device_pins(void)
 	attach_pins_free(&pins);
 }
 
+static void each_link_state_has_its_word(void)
+{
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_ATTACHED), "attached");
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_PENDING), "pending");
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_REFUSED), "refused");
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_SKIPPED), "skipped");
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_UNPLANNED), "unplanned");
+	EXPECT_STREQ(upatch_link_state_name(UPATCH_LINK_AWAY), "away");
+}
+
+/* The strings a walk hands over are gone when it returns. */
+static void a_link_table_keeps_copies_of_its_rows(void)
+{
+	char upatch[] = "fw", program[] = "fw_in", section[] = "tcx/ingress";
+	char device[] = "bond0", reason[] = "its chain is full";
+	struct upatch_device_link link = {
+		.upatch = upatch, .program = program, .section = section,
+		.ifindex = 2, .device = device,
+		.state = UPATCH_LINK_REFUSED, .reason = reason,
+	};
+	struct upatch_link_table table = {};
+	__u32 i;
+
+	for (i = 0; i < 40; i++) {
+		link.ifindex = i + 1;
+		link.position = i;
+		ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	}
+	memset(upatch, 'x', sizeof(upatch) - 1);
+	memset(program, 'x', sizeof(program) - 1);
+	memset(section, 'x', sizeof(section) - 1);
+	memset(device, 'x', sizeof(device) - 1);
+	memset(reason, 'x', sizeof(reason) - 1);
+	ASSERT_UEQ(table.nr, 40);
+	EXPECT_STREQ(table.rows[39].upatch, "fw");
+	EXPECT_STREQ(table.rows[39].program, "fw_in");
+	EXPECT_STREQ(table.rows[39].section, "tcx/ingress");
+	EXPECT_STREQ(table.rows[39].device, "bond0");
+	EXPECT_STREQ(table.rows[39].reason, "its chain is full");
+	EXPECT_UEQ(table.rows[39].ifindex, 40);
+	EXPECT_UEQ(table.rows[39].position, 39);
+	EXPECT_EQ(table.rows[0].state, UPATCH_LINK_REFUSED);
+
+	link = (struct upatch_device_link){
+		.upatch = upatch, .program = program, .section = section,
+		.ifindex = 9, .state = UPATCH_LINK_AWAY,
+	};
+	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	EXPECT_TRUE(!table.rows[40].device);
+	EXPECT_TRUE(!table.rows[40].reason);
+	upatch_link_table_free(&table);
+	EXPECT_UEQ(table.nr, 0);
+	EXPECT_TRUE(!table.rows);
+}
+
+static void a_link_row_is_written_with_null_for_what_it_lacks(void)
+{
+	const struct upatch_device_link attached = {
+		.upatch = "fw", .program = "fw_in", .section = "tcx/ingress",
+		.ifindex = 2, .device = "bond0",
+		.state = UPATCH_LINK_ATTACHED, .position = 3,
+	};
+	const struct upatch_device_link away = {
+		.upatch = "fw", .program = "fw_x", .section = "xdp.frags",
+		.ifindex = 30000, .state = UPATCH_LINK_AWAY,
+	};
+	const struct upatch_device_link skipped = {
+		.upatch = "fw", .program = "fw_x", .section = "xdp",
+		.ifindex = 4, .device = "br\3770",
+		.state = UPATCH_LINK_SKIPPED, .reason = "no native XDP",
+	};
+	char buf[1024];
+	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
+
+	json_arr_open_value(&e);
+	upatch_link_emit_json(&e, &attached, true);
+	upatch_link_emit_json(&e, &away, false);
+	upatch_link_emit_json(&e, &skipped, false);
+	json_arr_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_STREQ(buf,
+		     "[{\"upatch\":\"fw\",\"program\":\"fw_in\","
+		     "\"section\":\"tcx/ingress\",\"ifindex\":2,"
+		     "\"device\":\"bond0\",\"state\":\"attached\","
+		     "\"position\":3,\"reason\":null},"
+		     "{\"program\":\"fw_x\",\"section\":\"xdp.frags\","
+		     "\"ifindex\":30000,\"device\":null,\"state\":\"away\","
+		     "\"position\":null,\"reason\":null},"
+		     "{\"program\":\"fw_x\",\"section\":\"xdp\",\"ifindex\":4,"
+		     "\"device\":\"br\\ufffd0\",\"state\":\"skipped\","
+		     "\"position\":null,\"reason\":\"no native XDP\"}]");
+}
+
+static void the_links_of_what_is_not_loaded_are_not_read(void)
+{
+	struct upatch_link_table table = { .nr = 3 };
+
+	if (access(BPFFS_UPATCHES_DIR, F_OK) == 0)
+		unit_skip("upatches are pinned on this host");
+	EXPECT_TRUE(upatch_device_links("unit-not-loaded", &table) < 0);
+	EXPECT_UEQ(table.nr, 0);
+	upatch_link_table_free(&table);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_payload_digest_hashes_the_loader_then_the_data),
 	UNIT_CASE(a_payload_without_data_hashes_the_loader_alone),
@@ -240,6 +345,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(specs_of_a_missing_archive_are_stale),
 	UNIT_CASE(nothing_pinned_checks_clean),
 	UNIT_CASE(an_upatch_that_is_not_pinned_has_no_device_pins),
+	UNIT_CASE(each_link_state_has_its_word),
+	UNIT_CASE(a_link_table_keeps_copies_of_its_rows),
+	UNIT_CASE(a_link_row_is_written_with_null_for_what_it_lacks),
+	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
 	{}
 };
 

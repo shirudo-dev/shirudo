@@ -19,8 +19,10 @@
 
 #include "attach.h"
 #include "chain.h"
+#include "eventlog.h"
 #include "hex.h"
 #include "java_agent.h"
+#include "json.h"
 #include "keyring.h"
 #include "keys.h"
 #include "malloc.h"
@@ -633,6 +635,8 @@ static int note_uncovered(struct checks_walk *w, const char *name,
 			  const char *dev, const char *why)
 {
 	w->c->nr_uncovered++;
+	if (!w->c->uncovered)
+		return 0;
 	return w->c->uncovered(name, dev, why, w->c->uncovered_ctx);
 }
 
@@ -643,6 +647,74 @@ static int note_skipped(struct checks_walk *w, const char *name,
 	if (!w->c->skipped)
 		return 0;
 	return w->c->skipped(name, dev, why, w->c->skipped_ctx);
+}
+
+const char *upatch_link_state_name(enum upatch_link_state state)
+{
+	switch (state) {
+	case UPATCH_LINK_ATTACHED:
+		return "attached";
+	case UPATCH_LINK_PENDING:
+		return "pending";
+	case UPATCH_LINK_REFUSED:
+		return "refused";
+	case UPATCH_LINK_SKIPPED:
+		return "skipped";
+	case UPATCH_LINK_UNPLANNED:
+		return "unplanned";
+	case UPATCH_LINK_AWAY:
+		return "away";
+	default:
+		return "?";
+	}
+}
+
+/* From 1, or 0 for a link the chain does not hold or that cannot be read. */
+static __u32 tcx_link_position(__u32 ifindex, enum bpf_attach_type type,
+			       __u32 link_id)
+{
+	struct tcx_chain chain;
+	__u32 i;
+
+	if (tcx_chain_read(ifindex, type, &chain))
+		return 0;
+	for (i = 0; i < chain.count; i++)
+		if (chain.link_ids[i] == link_id)
+			return i + 1;
+	return 0;
+}
+
+static int note_link(struct checks_walk *w, const struct planned_upatch *planned,
+		     __u32 program, const struct upatch_device_link *at)
+{
+	struct upatch_device_link link = *at;
+
+	if (!w->c->link)
+		return 0;
+	link.upatch = planned->name;
+	link.program = planned->script->programs[program].name;
+	link.section = planned->script->programs[program].section;
+	return w->c->link(&link, w->c->link_ctx);
+}
+
+/* A link the plan names and no pin holds: what status says of it, and its row. */
+static int note_unattached(struct checks_walk *w,
+			   const struct planned_upatch *planned,
+			   const struct attach_link *link, const char *device,
+			   enum upatch_link_state state, const char *why)
+{
+	int ret;
+
+	if (state == UPATCH_LINK_SKIPPED)
+		ret = note_skipped(w, planned->name, device, why);
+	else
+		ret = note_uncovered(w, planned->name, device, why);
+	if (ret)
+		return ret;
+	return note_link(w, planned, link->program, &(struct upatch_device_link){
+		.ifindex = link->ifindex, .device = device, .state = state,
+		.reason = why,
+	});
 }
 
 static bool driver_refusal_noted(const struct checks_walk *w,
@@ -672,23 +744,22 @@ static int note_missing_tcx_link(struct checks_walk *w,
 		return 0;
 	}
 	if (!tcx_chain_full(&chain))
-		return note_uncovered(w, planned->name, dev->name,
-				      "not attached");
-	if (link->skip_refused)
-		return note_skipped(w, planned->name, dev->name,
-				    "its chain is full");
-	return note_uncovered(w, planned->name, dev->name, "its chain is full");
+		return note_unattached(w, planned, link, dev->name,
+				       UPATCH_LINK_PENDING, "not attached");
+	return note_unattached(w, planned, link, dev->name,
+			       link->skip_refused ? UPATCH_LINK_SKIPPED :
+			       UPATCH_LINK_REFUSED, "its chain is full");
 }
 
 static int note_missing_link(struct checks_walk *w,
 			     const struct planned_upatch *planned,
 			     const struct attach_link *link)
 {
-	const char *name = planned->name;
 	struct xdp_device dev;
 	__u64 features = 0;
 	const char *why;
 	__u32 attached;
+	bool shown;
 	int err;
 
 	err = xdp_device_read(link->ifindex, &dev);
@@ -705,34 +776,70 @@ static int note_missing_link(struct checks_walk *w,
 	if (!attached)
 		err = xdp_device_features(link->ifindex, &features);
 	why = xdp_uncovered_reason(attached, err, features);
+	shown = xdp_refusal_shown(attached, err, features);
 	if (!link->skip_refused)
-		return note_uncovered(w, name, dev.name, why);
-	if (xdp_refusal_shown(attached, err, features))
-		return note_skipped(w, name, dev.name, why);
+		return note_unattached(w, planned, link, dev.name,
+				       shown ? UPATCH_LINK_REFUSED :
+				       UPATCH_LINK_PENDING, why);
+	if (shown)
+		return note_unattached(w, planned, link, dev.name,
+				       UPATCH_LINK_SKIPPED, why);
 	/*
 	 * A device that shows no reason refuses only if its driver said so
 	 * to a load or a pass, which the records keep by program. Without
 	 * that record, no pass may have reached the device yet.
 	 */
 	if (driver_refusal_noted(w, planned, link->program))
-		return note_skipped(w, name, dev.name, "refused by its driver");
-	return note_uncovered(w, name, dev.name, why);
+		return note_unattached(w, planned, link, dev.name,
+				       UPATCH_LINK_SKIPPED,
+				       "refused by its driver");
+	return note_unattached(w, planned, link, dev.name, UPATCH_LINK_PENDING,
+			       why);
 }
 
-static int note_surplus_link(struct checks_walk *w, const char *name,
-			     __u32 ifindex)
+/* A pinned link on a device of this namespace, in the plan or not. */
+static int note_pinned_link(struct checks_walk *w,
+			    const struct planned_upatch *planned,
+			    const struct attach_pinned *pinned, bool planned_here)
 {
+	__u32 kind = planned->specs[pinned->program].kind;
+	struct upatch_device_link link = {
+		.ifindex = pinned->ifindex,
+		.state = UPATCH_LINK_ATTACHED,
+	};
 	struct xdp_device dev;
+	int ret = 0;
 
-	if (xdp_device_read(ifindex, &dev))
-		return note_uncovered(w, name, "?", "not in the plan");
-	return note_uncovered(w, name, dev.name, "not in the plan");
+	if ((!planned_here || w->c->link) &&
+	    !xdp_device_read(pinned->ifindex, &dev))
+		link.device = dev.name;
+	if (!planned_here) {
+		link.state = UPATCH_LINK_UNPLANNED;
+		link.reason = "not in the plan";
+		ret = note_uncovered(w, planned->name,
+				     link.device ? link.device : "?",
+				     link.reason);
+	} else if (w->c->link && kind_is_tcx(kind)) {
+		link.position = tcx_link_position(pinned->ifindex,
+						  tcx_attach_type(kind),
+						  pinned->link_id);
+	}
+	return ret ? ret : note_link(w, planned, pinned->program, &link);
 }
 
-static int note_away(struct checks_walk *w, const char *name, __u32 ifindex)
+static int note_away(struct checks_walk *w, const struct planned_upatch *planned,
+		     const struct attach_pinned *pinned)
 {
+	int ret = 0;
+
 	w->c->nr_away++;
-	return w->c->away ? w->c->away(name, ifindex, w->c->away_ctx) : 0;
+	if (w->c->away)
+		ret = w->c->away(planned->name, pinned->away, w->c->away_ctx);
+	if (ret)
+		return ret;
+	return note_link(w, planned, pinned->program, &(struct upatch_device_link){
+		.ifindex = pinned->away, .state = UPATCH_LINK_AWAY,
+	});
 }
 
 static int note_plan_differences(struct checks_walk *w,
@@ -740,19 +847,21 @@ static int note_plan_differences(struct checks_walk *w,
 				 const struct attach_plan *plan,
 				 struct attach_pins *pins)
 {
-	const char *name = planned->name;
 	int ret = 0;
 	__u32 i;
 
+	/* The same links give the same rows in the same order. */
+	attach_pins_sort(pins);
 	/* A link whose device is gone stays until reconcile removes it. */
 	for (i = 0; i < pins->nr_links && !ret; i++) {
 		const struct attach_pinned *pinned = &pins->links[i];
 
 		if (pinned->away)
-			ret = note_away(w, name, pinned->away);
-		else if (pinned->ifindex &&
-			 !attach_plan_find(plan, pinned->program, pinned->ifindex))
-			ret = note_surplus_link(w, name, pinned->ifindex);
+			ret = note_away(w, planned, pinned);
+		else if (pinned->ifindex)
+			ret = note_pinned_link(w, planned, pinned,
+					       attach_plan_find(plan, pinned->program,
+								pinned->ifindex));
 	}
 	for (i = 0; i < plan->nr_links && !ret; i++) {
 		const struct attach_link *link = &plan->links[i];
@@ -780,7 +889,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	__u32 next;
 	int ret;
 
-	if (!w->c->uncovered || w->devices_foreign)
+	if ((!w->c->uncovered && !w->c->link) || w->devices_foreign)
 		return 0;
 	ret = attach_script_open(u, specs, u->hdr.nr_progs, &script);
 	if (ret) {
@@ -790,6 +899,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	ret = attach_script_plan(&script.script, ATTACH_REASON_EVENT, &plan);
 	if (ret == -EINVAL) {
 		attach_script_close(&script);
+		w->c->nr_failed_scripts++;
 		return note_uncovered(w, name, NULL, "the attach script failed");
 	}
 	if (!ret)
@@ -798,6 +908,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	if (!ret) {
 		hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, planned.payload_hex);
 		planned.script = &script.script;
+		w->c->nr_plans++;
 		ret = note_plan_differences(w, &planned, &plan, &pins);
 	}
 	attach_pins_free(&pins);
@@ -825,6 +936,8 @@ static int check_one(const char *name, void *ctx)
 	struct upatch u;
 	int ret;
 
+	if (w->c->only && strcmp(name, w->c->only))
+		return 0;
 	if (!upatch_pin_measured(w->s, name, payload))
 		return 0;
 	ret = upatch_pins_read(name, &pins);
@@ -886,7 +999,7 @@ static void check_tcx_order(struct checks_walk *w)
 	struct tcx_members members;
 	int ret;
 
-	if (!w->c->uncovered || w->devices_foreign)
+	if (!w->c->uncovered || w->c->only || w->devices_foreign)
 		return;
 	ret = upatch_tcx_members(&members, stale);
 	if (!ret)
@@ -894,6 +1007,89 @@ static void check_tcx_order(struct checks_walk *w)
 	tcx_members_free(&members);
 	if (ret != -ESTALE)
 		note_err(&w->c->coverage_err, ret);
+}
+
+static void link_row_free(struct upatch_device_link *row)
+{
+	xstrfree((char *)row->upatch);
+	xstrfree((char *)row->program);
+	xstrfree((char *)row->section);
+	xstrfree((char *)row->device);
+	xstrfree((char *)row->reason);
+}
+
+static bool copied(const char **to, const char *from)
+{
+	*to = from ? xstrdup(from) : NULL;
+	return !from || *to;
+}
+
+int upatch_link_table_add(const struct upatch_device_link *link, void *ctx)
+{
+	struct upatch_link_table *table = ctx;
+	struct upatch_device_link *row;
+
+	if (table->nr == table->room) {
+		__u32 room = table->room ? table->room * 2 : 16;
+		struct upatch_device_link *grown;
+
+		if (table->room > UINT32_MAX / 2)
+			return -EOVERFLOW;
+		grown = xreallocarray(table->rows, table->room, room,
+				      sizeof(*grown));
+		if (!grown)
+			return -ENOMEM;
+		table->rows = grown;
+		table->room = room;
+	}
+	row = &table->rows[table->nr];
+	*row = *link;
+	if (!copied(&row->upatch, link->upatch) ||
+	    !copied(&row->program, link->program) ||
+	    !copied(&row->section, link->section) ||
+	    !copied(&row->device, link->device) ||
+	    !copied(&row->reason, link->reason)) {
+		link_row_free(row);
+		return -ENOMEM;
+	}
+	table->nr++;
+	return 0;
+}
+
+void upatch_link_table_free(struct upatch_link_table *table)
+{
+	__u32 i;
+
+	for (i = 0; i < table->nr; i++)
+		link_row_free(&table->rows[i]);
+	xfree(table->rows, size_mul(table->room, sizeof(*table->rows)));
+	*table = (struct upatch_link_table){};
+}
+
+void upatch_link_emit_json(struct json_emit *e,
+			   const struct upatch_device_link *link,
+			   bool with_upatch)
+{
+	json_obj_open(e);
+	if (with_upatch)
+		json_kv_string(e, "upatch", link->upatch);
+	json_kv_string(e, "program", link->program);
+	json_kv_string_lossy(e, "section", link->section);
+	json_kv_u64(e, "ifindex", link->ifindex);
+	if (link->device)
+		json_kv_string_lossy(e, "device", link->device);
+	else
+		json_kv_null(e, "device");
+	json_kv_string(e, "state", upatch_link_state_name(link->state));
+	if (link->position)
+		json_kv_u64(e, "position", link->position);
+	else
+		json_kv_null(e, "position");
+	if (link->reason)
+		json_kv_string(e, "reason", link->reason);
+	else
+		json_kv_null(e, "reason");
+	json_obj_close(e);
 }
 
 void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
@@ -905,7 +1101,7 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 	 * Elsewhere the devices are another namespace's, whether or not a
 	 * upatch with a device program is found to check them against.
 	 */
-	if (c->uncovered) {
+	if (c->uncovered || c->link) {
 		ret = netns_initial();
 		note_err(&c->coverage_err, ret);
 		w.devices_foreign = ret != 0;
@@ -918,4 +1114,38 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 	}
 	if (!ret)
 		check_tcx_order(&w);
+}
+
+int upatch_device_links(const char *name, struct upatch_link_table *table)
+{
+	struct upatch_checks checks = {
+		.link = upatch_link_table_add,
+		.link_ctx = table,
+		.only = name,
+	};
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	struct measured_set *mset = NULL;
+	struct upatch_pins pins;
+	int lock, ret;
+
+	*table = (struct upatch_link_table){};
+	lock = eventlog_lock();
+	if (lock < 0)
+		return lock;
+	ret = measured_set_boot(&mset);
+	if (!ret && !upatch_pin_measured(mset, name, payload))
+		ret = -ENOENT;
+	if (!ret)
+		ret = upatch_pins_read(name, &pins);
+	if (!ret && pins.nr_dev_progs) {
+		upatch_checks_run(mset, &checks);
+		ret = checks.coverage_err;
+		if (!ret && checks.nr_failed_scripts)
+			ret = -EINVAL;
+		if (!ret && !checks.nr_plans)
+			ret = -ESTALE;
+	}
+	measured_set_free(mset);
+	eventlog_unlock(lock);
+	return ret;
 }

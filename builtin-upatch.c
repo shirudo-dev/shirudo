@@ -5483,10 +5483,14 @@ struct upatch_get_ctx {
 	__u32		n_ents;
 	__u32		n_recs;	/* raw line_info record count, for free() */
 	struct btf	*btf;
+	bool		device_progs;
+	int		links_ret;	/* of upatch_device_links() */
+	struct upatch_link_table links;
 };
 
 static void upatch_get_ctx_free(struct upatch_get_ctx *c)
 {
+	upatch_link_table_free(&c->links);
 	xfree(c->progs, (size_t)c->progs_cap * sizeof(*c->progs));
 	c->progs = NULL;
 	c->nr_progs = 0;
@@ -5599,6 +5603,102 @@ static int upatch_get_collect(const char *want, struct upatch_get_ctx *c)
 	return 0;
 }
 
+static void get_device_links(struct upatch_get_ctx *c)
+{
+	struct upatch_pins pins;
+
+	c->links_ret = upatch_pins_read(c->upatch, &pins);
+	c->device_progs = c->links_ret || pins.nr_dev_progs;
+	if (!c->links_ret && pins.nr_dev_progs)
+		c->links_ret = upatch_device_links(c->upatch, &c->links);
+}
+
+static const char *device_links_error(int err)
+{
+	switch (err) {
+	case -ENOENT:
+		return "the records of this boot do not hold the upatch";
+	case -ESTALE:
+		return "its archive is not what was loaded";
+	case -EINVAL:
+		return "its attach script failed";
+	case -EXDEV:
+		return "not in the initial network namespace";
+	default:
+		return strerror(-err);
+	}
+}
+
+static const char *device_link_name(const struct upatch_device_link *link)
+{
+	if (link->device)
+		return link->device;
+	return link->state == UPATCH_LINK_AWAY ? "none" : "?";
+}
+
+static void render_device_links_text(const struct upatch_get_ctx *c)
+{
+	size_t program = NAME_COLUMN_MIN, section = strlen("SECTION");
+	size_t device = strlen("DEVICE");
+	char position[16];
+	__u32 i;
+
+	if (!c->device_progs)
+		return;
+	if (c->links_ret) {
+		printf("\nDevice links:\n  unavailable: %s\n",
+		       device_links_error(c->links_ret));
+		return;
+	}
+	printf("\nDevice links (%u):\n", c->links.nr);
+	if (!c->links.nr) {
+		printf("  none\n");
+		return;
+	}
+	for (i = 0; i < c->links.nr; i++) {
+		const struct upatch_device_link *link = &c->links.rows[i];
+
+		program = max(program, strlen(link->program));
+		section = max(section, strlen(link->section));
+		device = max(device, strlen(device_link_name(link)));
+	}
+	printf("  %-*s  %-*s  %-*s  %-10s  %-9s  %-8s  %s\n", (int)program,
+	       "PROGRAM", (int)section, "SECTION", (int)device, "DEVICE",
+	       "IFINDEX", "STATE", "POSITION", "REASON");
+	for (i = 0; i < c->links.nr; i++) {
+		const struct upatch_device_link *link = &c->links.rows[i];
+
+		if (!link->position ||
+		    strsprintf(position, sizeof(position), "%u", link->position) < 0)
+			strscpy_literal(position, "none");
+		printf("  %-*s  ", (int)program, link->program);
+		fputs_sanitized(link->section, stdout);
+		printf("%*s  ", (int)(section - strlen(link->section)), "");
+		fputs_sanitized(device_link_name(link), stdout);
+		printf("%*s  %-10u  %-9s  %-8s  %s\n",
+		       (int)(device - strlen(device_link_name(link))), "",
+		       link->ifindex, upatch_link_state_name(link->state),
+		       position, link->reason ? link->reason : "none");
+	}
+}
+
+static void emit_device_links_json(struct json_emit *e,
+				   const struct upatch_get_ctx *c)
+{
+	__u32 i;
+
+	if (c->links_ret) {
+		json_kv_null(e, "links");
+		json_kv_string(e, "links_error", device_links_error(c->links_ret));
+		return;
+	}
+	json_arr_open(e, "links");
+	for (i = 0; i < c->links.nr; i++)
+		upatch_link_emit_json(e, &c->links.rows[i], false);
+	json_arr_close(e);
+	json_kv_null(e, "links_error");
+}
+
 static void age_from_ts(const char *ts, char *out, size_t cap)
 {
 	__s64 age = upatch_age_sec(ts);
@@ -5689,6 +5789,7 @@ static void render_get_text(const struct upatch_get_ctx *c,
 	for (k = 0; k < nm; k++)
 		printf("%s%s", maps[k].name, k + 1 < nm ? ", " : "");
 	printf("\n");
+	render_device_links_text(c);
 
 	printf("\nSource (kernel BTF line_info):\n\n");
 	if (c->n_ents == 0)
@@ -5705,7 +5806,7 @@ static int render_get_json(const struct upatch_get_ctx *c,
 			   __u32 map_cap)
 {
 	struct json_emit e = {};
-	size_t cap = 64 * 1024 + 1024 * nm;
+	size_t cap = 64 * 1024 + 1024 * nm + 512 * (size_t)c->links.nr;
 	char age[16] = "";
 	char *buf;
 	size_t k;
@@ -5734,6 +5835,7 @@ static int render_get_json(const struct upatch_get_ctx *c,
 	else
 		json_kv_null(&e, "payload_sha256");
 	emit_missed_json(&e, c);
+	emit_device_links_json(&e, c);
 	json_obj_open_key(&e, "source");
 	emit_line_info_json(&e, c->ents, c->n_ents);
 	json_obj_close(&e);
@@ -5822,6 +5924,7 @@ static int cmd_upatch_get(int argc, const char **argv)
 		upatch_get_ctx_free(&ctx);
 		return 1;
 	}
+	get_device_links(&ctx);
 	upatch_maps_list_one(want, &maps, &nm);
 	map_cap = show_full ? 0 : MAP_ENTRIES_DEFAULT;
 

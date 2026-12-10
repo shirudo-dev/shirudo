@@ -181,9 +181,9 @@ Three things differ.
   count the time a dump takes.
 
 shirudo runs it in ``upatch load``, at boot restore, in ``upatch
-reconcile`` and in ``status``, and checks the plan it returns before it
-acts on it. :doc:`/upatches/write/attach-scripts` describes the input,
-the device library and the plan.
+reconcile``, in ``status`` and in ``upatch get``, and checks the plan it
+returns before it acts on it. :doc:`/upatches/write/attach-scripts`
+describes the input, the device library and the plan.
 
 Limits
 ------

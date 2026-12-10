@@ -84,10 +84,14 @@ test_xdp_success 'a device added after load is attached, once' '
 	add_pair xdpc 30010 xdpd 30011 &&
 	[ "$("$H" query xdpc)" = 0 ] &&
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpc (not attached)" &&
+	[ "$(device_links "$NAME")" = "xdp_virtual xdpa attached None None
+xdp_virtual xdpc pending None not attached" ] &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] &&
 	[ "$("$H" query xdpd)" = 0 ] &&
 	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN" &&
+	[ "$(device_links "$NAME")" = "xdp_virtual xdpa attached None None
+xdp_virtual xdpc attached None None" ] &&
 	[ -e "$B/$NAME/link_1" ] && [ ! -e "$B/$NAME/link_2" ] &&
 	before=$(wc -l </var/lib/shirudo/eventlog) &&
 	pins=$(ls "$B/$NAME" | wc -l) &&
@@ -110,6 +114,7 @@ test_xdp_success 'a device another program occupies is left alone' '
 	[ "$(refusals "$NAME" xdp_device_occupied)" = 1 ] &&
 	"$SHIRUDO_BIN" status |
 		grep -q "PlansApplied *WARN .*$NAME on xdpc (another XDP program attached)" &&
+	[ "$(device_links "$NAME")" = "xdp_virtual xdpc refused None another XDP program attached" ] &&
 	unload "$CONFLICT" &&
 	reconcile &&
 	[ -e "$B/$NAME/link_0" ] &&
@@ -187,6 +192,7 @@ test_xdp_success 'a device the plan stops naming loses the program' '
 	[ "$("$H" query xdpa)" -gt 0 ] &&
 	ip link set xdpa alias left-out &&
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpa (not in the plan)" &&
+	[ "$(device_links "$NAME")" = "xdp_virtual xdpa unplanned None not in the plan" ] &&
 	reconcile &&
 	[ "$("$H" query xdpa)" = 0 ] &&
 	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/xdp_prog_0" ] &&
@@ -205,6 +211,9 @@ test_xdp_success 'a script that fails keeps the links, fails the pass and shows 
 	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpc)" = 0 ] &&
 	"$SHIRUDO_BIN" status |
 		grep -q "PlansApplied *WARN .*$NAME (the attach script failed)" &&
+	[ "$(device_links "$NAME")" = "unavailable its attach script failed" ] &&
+	"$SHIRUDO_BIN" upatch get "$NAME" |
+		grep -q "^  unavailable: its attach script failed$" &&
 	ip link del xdpfail &&
 	reconcile &&
 	[ "$("$H" query xdpc)" -gt 0 ] &&

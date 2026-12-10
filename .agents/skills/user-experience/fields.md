@@ -35,9 +35,14 @@ to that command brings in line.
 | Upatch a map belongs to | `Upatch:` | UPATCH | `upatch` | `upatch map` | `Name:` in the map dump, whose JSON `name` is the map |
 | Name of a map | `Map:` | MAP | `name` in a map object | `upatch map`, `upatch get` | |
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | ENTRIES with `max=<n>` cells in the map list |
-| Program a link of a plan names | | | `program` | an attach plan, the eventlog, `status` eventlog | `program=<name>` in the DETAIL cell of `status` |
-| Index of a device | | | `ifindex` | an attach plan, the eventlog, `status` eventlog | `ifindex=<n>` in the DETAIL cell of `status`, `(ifindex %u)` in messages |
-| Name of a device | | | `device` | the eventlog, `status` eventlog | `device=<name>` in the DETAIL cell of `status` |
+| Program a link of a plan names | | PROGRAM | `program` | an attach plan, the eventlog, `status` eventlog, `upatch get` | `program=<name>` in the DETAIL cell of `status` |
+| Signed section of that program | | SECTION | `section` in a link object | `upatch get` | |
+| Index of a device | | IFINDEX | `ifindex` | an attach plan, the eventlog, `status` eventlog, `upatch get` | `ifindex=<n>` in the DETAIL cell of `status`, `(ifindex %u)` in messages |
+| Name of a device | | DEVICE | `device` | the eventlog, `status` eventlog, `upatch get` | `device=<name>` in the DETAIL cell of `status` |
+| Device links of a upatch | `Device links (<n>):` | | `links`, an array of link objects | `upatch get` | `null` with the reason in `links_error` when they cannot be read |
+| State of a device link | | STATE | `state`: `attached`, `pending`, `refused`, `skipped`, `unplanned` or `away` | `upatch get` | |
+| Place of an attached tcx link in the chain of its device, from 1 | | POSITION | `position` | `upatch get` | |
+| Why a device link is not attached | | REASON | `reason` | `upatch get` | the words `status` gives under `PlansApplied` |
 
 ## Certificates and keys
 

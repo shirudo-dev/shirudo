@@ -143,7 +143,47 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * away: a link whose device is in another network namespace, with the
  * index it has there. No plan names that device and the link stays, so
  * it is no difference either.
+ * link: each device link a plan names or a pin holds, for every upatch
+ * in the order of the walk: the pinned ones by program and device, then
+ * the ones the plan names and no pin holds, in the plan's order. A link
+ * whose device is gone has no row.
+ * With only set, the walk checks that upatch alone, and not the order of
+ * the chains, which is of all of them.
  */
+enum upatch_link_state {
+	/* Pinned, on a device the plan names for its program. */
+	UPATCH_LINK_ATTACHED,
+	/* In the plan and not pinned, and the device shows no reason. */
+	UPATCH_LINK_PENDING,
+	/* In the plan and not pinned, for the reason the device shows. */
+	UPATCH_LINK_REFUSED,
+	/* The same, of a link the plan leaves out when it is refused. */
+	UPATCH_LINK_SKIPPED,
+	/* Pinned, on a device the plan does not name for its program. */
+	UPATCH_LINK_UNPLANNED,
+	/* Pinned, and its device is in another network namespace. */
+	UPATCH_LINK_AWAY,
+};
+
+struct upatch_device_link {
+	const char		*upatch;
+	/* The function, and its signed section name. */
+	const char		*program;
+	const char		*section;
+	/* Of a device that is away, the index it has there. */
+	__u32			ifindex;
+	/* NULL for a device that is away or whose name cannot be read. */
+	const char		*device;
+	enum upatch_link_state	state;
+	/* NULL for a link that is attached or away. */
+	const char		*reason;
+	/* The place of an attached tcx link in its chain, from 1; else 0. */
+	__u32			position;
+};
+
+/* The word for a state in reports: attached, pending, and so on. */
+const char *upatch_link_state_name(enum upatch_link_state state);
+
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);
 	void			*changed_ctx;
@@ -158,11 +198,19 @@ struct upatch_checks {
 	int			(*away)(const char *name, __u32 ifindex,
 					void *ctx);
 	void			*away_ctx;
+	int			(*link)(const struct upatch_device_link *link,
+					void *ctx);
+	void			*link_ctx;
+	const char		*only;
 	int			nr_changed;
 	int			nr_lost;
 	int			nr_uncovered;
 	int			nr_skipped;
 	int			nr_away;
+	/* The upatches whose plan was compared with their pins. */
+	int			nr_plans;
+	/* The upatches whose attach script failed. */
+	int			nr_failed_scripts;
 	/* The first changed or lost check that could not run. */
 	int			check_err;
 	/* The first coverage check that could not run. */
@@ -171,5 +219,38 @@ struct upatch_checks {
 
 /* The counts hold what was found even when a callback ends the walk. */
 void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c);
+
+struct json_emit;
+
+/* The rows a walk gave, kept. Each row owns what it points at. */
+struct upatch_link_table {
+	struct upatch_device_link	*rows;
+	__u32				nr;
+	__u32				room;
+};
+
+/* The link callback of a walk whose ctx is the table. */
+int upatch_link_table_add(const struct upatch_device_link *link, void *ctx);
+void upatch_link_table_free(struct upatch_link_table *table);
+
+/*
+ * The device links of the loaded upatch name, read under the register
+ * lock: 0 with its rows in table, none for a upatch without a device
+ * program. -ENOENT when the records of this boot do not hold what is
+ * pinned under name, so that nothing vouches for its script, -ESTALE
+ * when its archive is not what was loaded, -EINVAL when the script
+ * failed, -EXDEV outside the initial network namespace, or another
+ * negative errno. upatch_link_table_free() releases the rows either way.
+ */
+int upatch_device_links(const char *name, struct upatch_link_table *table);
+
+/*
+ * One object of a row: program, section, ifindex, device, state,
+ * position and reason, after upatch when with_upatch is set. What a row
+ * lacks is null.
+ */
+void upatch_link_emit_json(struct json_emit *e,
+			   const struct upatch_device_link *link,
+			   bool with_upatch);
 
 #endif /* SHIRUDO_UTIL_UPATCH_VERIFY_H */

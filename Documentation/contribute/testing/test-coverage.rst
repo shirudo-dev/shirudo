@@ -406,7 +406,9 @@ signed config image.
        as kept, until that device is gone, and attaches a device made
        with the index of one that moved away. A
        device the plan stops naming loses the program, and ``status``
-       lists it as ``not in the plan`` until the pass. A script that
+       lists it as ``not in the plan`` until the pass. ``upatch get``
+       shows each of these links as ``attached``, ``pending``,
+       ``refused`` or ``unplanned``. A script that
        fails keeps the links, fails the pass as
        ``attach_script_failed`` and shows in ``status`` until it gives
        a plan again. A changed archive is covered by
@@ -489,7 +491,9 @@ signed config image.
        and loaded again; ``upatch reconcile`` attaches a device that
        appears at its place, once, removes the links of a device that
        is gone and keeps those of one that left the namespace, which
-       ``status`` lists as kept; a task without runtime authority gets
+       ``status`` lists as kept; ``upatch get`` shows the links as
+       ``pending`` before the pass, as ``attached`` with their place in
+       the chain after it, and as ``away``; a task without runtime authority gets
        no descriptor of the program or the link and cannot create a
        link, attach or detach on the chain, which moves ``ObjGet``
    * - ``t3122-tcx-order``

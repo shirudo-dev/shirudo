@@ -1102,8 +1102,9 @@ on rides in a signed section as well, and runs with runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
-(``t6117``). ``upatch reconcile`` and ``status`` read it from the
-archived artifact under the same payload comparison as a decoder. The
+(``t6117``). ``upatch reconcile``, ``status`` and ``upatch get`` read it
+from the archived artifact under the same payload comparison as a
+decoder. The
 state it runs in has no file, process or library access and no
 compiler, takes source text only, and reads the node through netlink
 dumps alone, which change nothing. What it reads is root's to shape,

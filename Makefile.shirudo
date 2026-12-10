@@ -1417,6 +1417,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               builtin.h util/attach.c util/chain.c \
                               util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
+                              util/format.c \
                               util/help.c util/identity.c util/initrd.c \
                               util/io.c util/java_agent.c util/kernel_abi.c \
                               util/keyring.c util/keys.c util/measured.c \
