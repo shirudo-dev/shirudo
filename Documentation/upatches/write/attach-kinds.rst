@@ -784,12 +784,42 @@ Place in the chain
 ~~~~~~~~~~~~~~~~~~
 
 A device runs up to 63 tcx programs in each direction, one after the
-other: the chain of that device and direction. The programs of loaded
-upatches run in the order of the upatch names, compared byte by byte,
-and the programs of one upatch in the order of the object. The order
-does not depend on which upatch loaded first or which device appeared
-when. shirudo reads the chain and creates each link before the first
-link of the chain that comes after it in that order, or at the end. The
+other: the chain of that device and direction. The programs that loaded
+upatches have in a chain run in one order. It follows from those
+programs alone and does not depend on which upatch loaded first or
+which device appeared when:
+
+- A program runs before every tcx program of a upatch it signs that it
+  runs before, and after every tcx program of one it signs that it runs
+  after.
+- Of the programs those orders leave free to run next, the one whose
+  upatch name sorts first does, the names compared byte by byte, and of
+  two programs of one upatch the one that comes first in the object.
+
+Without a signed order that is the order of the upatch names. To sign
+one, declare a ``struct attach_order`` of ``attach.h`` beside the
+manifest, with the function of the tcx program and up to four upatch
+names in ``before``, in ``after`` or in both:
+
+.. code-block:: c
+
+   const struct attach_order filter_order SEC(".rodata") = {
+           .magic = ATTACH_ORDER_MAGIC,
+           .version = UPATCH_ATTACH_SCRIPT_VERSION,
+           .program = "filter",
+           .before = { "edge-meter" },
+   };
+
+``filter`` then runs before every tcx program of the upatch
+``edge-meter`` in each chain that holds both. An order is of one
+program, and the other programs of its upatch keep the place the name
+gives them. An order that names a upatch without a program in the
+chain says nothing there. :doc:`/reference/formats/upatch-format` has what the build
+refuses in a declaration, and ``upatch info`` prints the orders of a
+file as ``Runs before:`` and ``Runs after:``.
+
+shirudo reads the chain and creates each link at its place in that
+order among the links of loaded upatches that the chain holds. The
 kernel takes the link only into the chain that was read, by its
 revision, so a chain that changed in between is read again, up to four
 times.
@@ -804,16 +834,50 @@ Only a task with runtime authority creates a link on a target, so the
 entries of a chain are the links of loaded upatches. shirudo passes over
 an entry that is none of them and leaves it where it is.
 
-A tcx program can also sign that it runs before the tcx programs of
-other upatches, or after them, as the order entries of
-:doc:`/reference/formats/upatch-format` record and ``upatch info``
-prints. ``upatch load`` holds those of a upatch against those of every
+``upatch load`` holds the orders of a upatch against those of every
 loaded upatch, direction by direction, and refuses the upatch with the
 failure category ``tcx_order_cycle`` when they form a cycle, where a
 program would have to run before one that runs before it. It does so
 whatever devices the plans name, since a later plan can put any two
-programs of a direction into one chain. An order that names a upatch
-which is not loaded refuses nothing.
+programs of a direction into one chain.
+
+Links that change place
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A link that joins or leaves a chain can change the place of the links
+of other upatches there: a upatch is loaded or unloaded, or a plan
+starts or stops naming the device. The program that sorts first among
+those free to run can be another one with a program in the chain than
+without it. In a chain with a program of each of ``a``, ``b`` and
+``c``, where ``c`` signs that it runs before ``a``, the order is ``b``,
+``c``, ``a``, and without ``c`` it is ``a``, ``b``.
+
+The kernel moves no link within a chain and takes no program into a
+chain twice. shirudo therefore removes the pin of a link that is out of
+place, waits up to two seconds until the kernel has taken the link out
+of the chain, and creates and pins it again at its place, as
+``link_<n>`` with the number it had. In between the device runs the
+chain without that program, and the packets of that time pass the other
+programs alone. The longest run of links that are in order already
+stays where it is, so that the fewest links are created again, one
+after the other. The journal has a line for each:
+``tcx/ingress: upatch=<name> moved to its place in the chain of
+device=<device> ifindex=<n>, which ran without the program in
+between``.
+
+``upatch load``, ``upatch unload`` and the purge of a revoked signer's
+upatches do so once the register holds their event, when the upatch has
+a tcx program. Boot restore does so after the last upatch, and every
+``upatch reconcile`` pass after the links it attached and removed. A
+link created again is no event of the measurement register, as the
+links a pass attaches and removes are none.
+
+A link that could not be created again is missing until a reconcile
+pass attaches it, which the journal says and ``status`` reports as
+``not attached``: its chain filled up in between, or the kernel did not
+release the old link in time. A chain that is still out of order is a
+difference ``status`` reports as ``out of order in its chain``, and the
+next pass tries again.
 
 A full chain
 ~~~~~~~~~~~~
@@ -884,6 +948,16 @@ its own:
      - Failed
      - Skipped, with a warning
      - ``not attached`` and ``degraded`` until a pass attaches it
+   * - A link is not at its place in the chain
+     - None: the load, unload, purge or boot restore that found it is
+       done
+     - ``tcx/ingress: upatch=<name> moved to its place in the chain of
+       device=<device> ifindex=<n>, which ran without the program in
+       between``, or a warning that says why it could not be
+     - Created again at its place
+     - Created again at its place
+     - ``out of order in its chain`` and ``degraded`` until a pass
+       moves it
 
 Programs that attach nowhere
 ----------------------------

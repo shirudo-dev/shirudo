@@ -420,11 +420,32 @@ static int scan_tcx_link(__u32 index, const char *pin,
 	if (info->type != BPF_LINK_TYPE_TCX)
 		return 0;
 	for (i = 0; i < scan->nr_progs; i++) {
+		struct tcx_member link = {
+			.link_id = info->id, .program = scan->progs[i].index,
+			.pin = index, .ifindex = info->tcx.ifindex,
+			.type = info->tcx.attach_type, .upatch = scan->name,
+		};
+
 		if (scan->progs[i].id == info->prog_id)
-			return tcx_members_add(scan->members, scan->name,
-					       scan->progs[i].index, info->id);
+			return tcx_members_add(scan->members, &link);
 	}
 	return 0;
+}
+
+static int count_tcx_prog(__u32 index, __u32 type, const char *pin, void *ctx)
+{
+	__u32 *nr = ctx;
+
+	if (type == BPF_PROG_TYPE_SCHED_CLS)
+		(*nr)++;
+	return 0;
+}
+
+bool upatch_tcx_pinned(const char *name)
+{
+	__u32 nr = 0;
+
+	return !upatch_each_dev_prog(name, count_tcx_prog, &nr) && nr;
 }
 
 int upatch_tcx_orders(struct tcx_members *members, const char *name,
@@ -858,6 +879,38 @@ static int check_one(const char *name, void *ctx)
 	return ret;
 }
 
+static int note_out_of_order(const struct tcx_member *link, void *ctx)
+{
+	static const char why[] = "out of order in its chain";
+	struct checks_walk *w = ctx;
+	struct xdp_device dev;
+
+	if (xdp_device_read(link->ifindex, &dev))
+		return note_uncovered(w, link->upatch, "?", why);
+	return note_uncovered(w, link->upatch, dev.name, why);
+}
+
+/*
+ * The order of a chain is of all its upatches at once, so their archives
+ * are read once more, after the walk that checked each. One that changed
+ * is the hash check's to report.
+ */
+static void check_tcx_order(struct checks_walk *w)
+{
+	char stale[UPATCH_NAME_MAX + 1];
+	struct tcx_members members;
+	int ret;
+
+	if (!w->c->uncovered || w->devices_foreign)
+		return;
+	ret = upatch_tcx_members(&members, stale);
+	if (!ret)
+		ret = tcx_members_misplaced(&members, note_out_of_order, w);
+	tcx_members_free(&members);
+	if (ret != -ESTALE)
+		note_err(&w->c->coverage_err, ret);
+}
+
 void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 {
 	struct checks_walk w = { .s = s, .c = c };
@@ -878,4 +931,6 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 		note_err(&c->check_err, ret);
 		note_err(&c->coverage_err, ret);
 	}
+	if (!ret)
+		check_tcx_order(&w);
 }

@@ -5,7 +5,8 @@
 # t3018 -- the place of a tcx link in the chain of its device, against
 # the kernel: helper/test-tcx attaches classifier programs to a dummy
 # device in a network namespace of its own, each at the place util/tcx.c
-# gives the program of a upatch, and reads the chain back.
+# gives the program of a upatch, moves the links that rules put out of
+# place, and reads the chain back.
 # Needs root, a kernel with tcx and dummy devices (skips otherwise).
 
 cd "$(dirname "$0")/../.."
@@ -17,6 +18,14 @@ H=helper/test-tcx
 
 test_expect_success 'links land in the order of upatch name, then program index' '
 	"$H" order
+'
+
+test_expect_success 'a rule places a link before or after the links of the upatch it names' '
+	"$H" rules
+'
+
+test_expect_success 'links out of place are created again where the rules put them' '
+	"$H" reorder
 '
 
 test_expect_success 'a program that is no upatch'"'"'s keeps its place and is passed over' '

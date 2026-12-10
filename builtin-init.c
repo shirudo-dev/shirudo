@@ -1250,8 +1250,11 @@ static int boot_restore(bool recorded,
 		}
 	}
 	ret = boot_restore_locked(recorded, out_set, out_n);
-	if (!ret)
+	if (!ret) {
 		java_restore_options();
+		/* Each restored link was placed against the ones before it only. */
+		upatch_tcx_arrange();
+	}
 	eventlog_unlock(lock);
 	return ret;
 }

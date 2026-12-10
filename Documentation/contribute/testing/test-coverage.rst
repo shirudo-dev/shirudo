@@ -310,7 +310,11 @@ signed config image.
      - In a private network namespace on the build host: a link goes
        into the chain of a device before the first link of a upatch
        whose name sorts after its own, and after the links of the
-       programs before it in one upatch; a link of no upatch in the
+       programs before it in one upatch; a rule puts a link before or
+       after the links of the upatch it names; rules that put two of
+       four links out of place have each closed and, once the kernel
+       has released it, its program attached again at its place, the
+       other two untouched; a link of no upatch in the
        chain is passed over; the kernel refuses the 64th program of a
        chain and the attach reports a full chain; a link reads as here,
        away or gone as its device stays, leaves the namespace or is
@@ -481,7 +485,14 @@ signed config image.
        before those of the other, either loads alone and the second is
        refused as ``tcx_order_cycle`` in the ``attach_plan`` phase,
        whichever it is and with no device in a plan, before anything is
-       pinned or recorded; it loads once the first is unloaded
+       pinned or recorded; it loads once the first is unloaded. A
+       program that signs it runs before a upatch whose name sorts
+       first has its link before that upatch's, whichever loads first,
+       and moves no link. Loaded beside two upatches whose place it
+       changes, it has the link of one created again under its pin
+       number, which the journal says, with one event for the load, a
+       pass after it moves nothing, and its unload has a link created
+       again to bring back the order of the names
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1731,6 +1742,12 @@ Attach kinds
   of 63 programs on the build host, through the attach the load uses,
   and nothing runs the load, the ``link_refused`` record or ``status``
   against a full chain. ``t3121`` uses veth devices alone.
+- No test has a tcx link that could not be created again at its place,
+  nor the chain a failed move leaves out of order: the ``out of order in
+  its chain`` difference of ``status`` and the pass that repairs it have
+  the ``tcx`` unit cases and ``t3018``, which run the same functions on
+  the build host, and no target test. Boot restore and the purge of a
+  revoked signer's upatches have no test with signed orders.
 - ``t3120`` covers the sleepable forms on a system call entry point
   only. The test kernel has no ``CONFIG_FUNCTION_ERROR_INJECTION``, so
   no other function takes them there.

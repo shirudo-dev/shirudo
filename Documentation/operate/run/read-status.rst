@@ -367,7 +367,9 @@ The details that say more than ``OK`` are below, with what each means.
        it reports: ``no native XDP``, ``no multi-buffer XDP``, ``another
        XDP program attached``, generic or offloaded included, which
        shirudo never attaches, ``its chain is full`` for a tcx link, or
-       ``not attached``. A link with
+       ``not attached``. ``out of order in its chain`` is a tcx link
+       that runs on the device, at another place than the signed orders
+       and the upatch names give it. A link with
        ``on_refusal = "skip"`` is listed here only while nothing says
        that its device refuses it, and as skipped once something does.
        ``not in the plan`` is a device that runs the upatch and that
@@ -814,7 +816,10 @@ program, and the next ``upatch reconcile`` attaches it. Where the
 device cannot run XDP at all, ship the upatch with an attach script
 that leaves the device out of its plan or gives its link ``on_refusal =
 "skip"``. For a tcx link listed as ``its chain is full``, unload a
-upatch that has a program on that device and direction. A device listed
+upatch that has a program on that device and direction. A tcx link
+listed as ``out of order in its chain`` is created again at its place
+by the next reconcile pass; the journal of the load, unload or pass
+that left it there says why it could not be moved. A device listed
 as ``not in the plan`` loses the upatch at the next reconcile pass. A upatch listed as
 ``the attach script failed`` keeps the links it has: the journal has
 the script's error after ``attach script:``.

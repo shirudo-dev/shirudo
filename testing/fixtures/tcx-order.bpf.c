@@ -6,11 +6,15 @@
 #include "attach.h"
 
 /*
- * Built twice: shirudo-test-tcx-order-a runs tcx_in before the tcx
+ * Built three times: shirudo-test-tcx-order-a runs tcx_in before the tcx
  * programs of shirudo-test-tcx-order-b, and with TCX_ORDER_B that one
- * runs its tcx_in before those of the first. No chain keeps both.
+ * runs its tcx_in before those of the first. No chain keeps both. With
+ * TCX_ORDER_C, shirudo-test-tcx-order-c runs tcx_in before the programs
+ * of shirudo-test-tcx-a, whose name sorts before its own.
  */
-#ifdef TCX_ORDER_B
+#if defined(TCX_ORDER_C)
+#define TCX_ORDER_OTHER	"shirudo-test-tcx-a"
+#elif defined(TCX_ORDER_B)
 #define TCX_ORDER_OTHER	"shirudo-test-tcx-order-a"
 #else
 #define TCX_ORDER_OTHER	"shirudo-test-tcx-order-b"

@@ -2,10 +2,10 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The tcx chain of a device against the kernel. order, foreign, full and
- * place run util/tcx.c on a dummy device in a network namespace of their
- * own and exit 77 where that cannot be had; chain and denied read the
- * chain of a device of the caller's namespace on a target.
+ * The tcx chain of a device against the kernel. order, rules, reorder,
+ * foreign, full and place run util/tcx.c on a dummy device in a network
+ * namespace of their own and exit 77 where that cannot be had; chain and
+ * denied read the chain of a device of the caller's namespace on a target.
  */
 
 #include <errno.h>
@@ -151,6 +151,34 @@ static int foreign_attach(__u32 ifindex, __u32 flags, __u32 relative_id,
 	return ret;
 }
 
+static int member_add(struct tcx_members *members, const char *upatch,
+		      __u32 program, const struct bpf_link_info *info)
+{
+	const struct tcx_member link = {
+		.link_id = info->id, .program = program,
+		.ifindex = info->tcx.ifindex, .type = info->tcx.attach_type,
+		.upatch = upatch,
+	};
+
+	return tcx_members_add(members, &link);
+}
+
+static int prog_attach(struct tcx_members *members, __u32 ifindex,
+		       int prog_fd, const char *upatch, __u32 program,
+		       struct bpf_link_info *info, int *link_fd)
+{
+	int ret;
+
+	ret = tcx_link_attach(prog_fd, ifindex, BPF_TCX_INGRESS, members,
+			      upatch, program, link_fd);
+	if (ret)
+		return ret;
+	ret = link_info(*link_fd, info);
+	if (!ret)
+		ret = member_add(members, upatch, program, info);
+	return ret;
+}
+
 /* The same at the place util/tcx.c gives the program of a upatch. */
 static int member_attach(struct tcx_members *members, __u32 ifindex,
 			 const char *upatch, __u32 program,
@@ -161,14 +189,9 @@ static int member_attach(struct tcx_members *members, __u32 ifindex,
 	prog_fd = cls_prog_load();
 	if (prog_fd < 0)
 		return prog_fd;
-	ret = tcx_link_attach(prog_fd, ifindex, BPF_TCX_INGRESS, members,
-			      upatch, program, link_fd);
+	ret = prog_attach(members, ifindex, prog_fd, upatch, program, info,
+			  link_fd);
 	close(prog_fd);
-	if (ret)
-		return ret;
-	ret = link_info(*link_fd, info);
-	if (!ret)
-		ret = tcx_members_add(members, upatch, program, info->id);
 	return ret;
 }
 
@@ -250,6 +273,177 @@ static int check_order(__u32 ifindex)
 		ret = fail("attach a program of a upatch", ret);
 	else
 		ret = expect_chain(ifindex, (__u32[]){ a0, a1, b0, c0 }, 4);
+	tcx_members_free(&members);
+	return ret;
+}
+
+static int check_rules(__u32 ifindex)
+{
+	struct tcx_members members = {};
+	__u32 a0, b0, c0, z0;
+	int ret;
+
+	ret = member_id(&members, ifindex, "b", 0, &b0);
+	if (!ret)
+		ret = member_id(&members, ifindex, "c", 0, &c0);
+	if (!ret)
+		ret = tcx_members_add_rule(&members, "z", 0, true, "c");
+	if (!ret)
+		ret = member_id(&members, ifindex, "z", 0, &z0);
+	if (!ret)
+		ret = tcx_members_add_rule(&members, "a", 0, false, "c");
+	if (!ret)
+		ret = member_id(&members, ifindex, "a", 0, &a0);
+	if (ret)
+		ret = fail("attach a program of a upatch", ret);
+	else
+		ret = expect_chain(ifindex, (__u32[]){ b0, z0, c0, a0 }, 4);
+	tcx_members_free(&members);
+	return ret;
+}
+
+/* A link of a upatch with its program, which is attached again. */
+struct held_link {
+	const char	*upatch;
+	int		prog_fd;
+	int		link_fd;
+	__u32		id;
+};
+
+static int held_attach(struct tcx_members *members, __u32 ifindex,
+		       struct held_link *held)
+{
+	struct bpf_link_info info;
+	int ret;
+
+	ret = prog_attach(members, ifindex, held->prog_fd, held->upatch, 0,
+			  &info, &held->link_fd);
+	held->id = info.id;
+	return ret;
+}
+
+/*
+ * What a command does with a link out of place, with the close of the
+ * last descriptor for the removal of the pin: the kernel takes the link
+ * out of the chain some time later, and refuses its program until then.
+ */
+static int held_move(struct tcx_members *members, __u32 ifindex,
+		     struct held_link *held)
+{
+	int ret;
+
+	close(held->link_fd);
+	tcx_members_remove(members, held->id);
+	ret = tcx_link_released(ifindex, BPF_TCX_INGRESS, held->id);
+	if (ret)
+		return ret;
+	return held_attach(members, ifindex, held);
+}
+
+static struct held_link *held_find(struct held_link *held, __u32 nr, __u32 id)
+{
+	__u32 i;
+
+	for (i = 0; i < nr; i++) {
+		if (held[i].id == id)
+			return &held[i];
+	}
+	return NULL;
+}
+
+static int held_arrange(struct tcx_members *members, __u32 ifindex,
+			struct held_link *held, __u32 nr, __u32 *moves)
+{
+	const struct tcx_member *misplaced[TCX_CHAIN_ROOM];
+	struct held_link *link;
+	struct tcx_chain chain;
+	__u32 out;
+	int ret;
+
+	for (*moves = 0; *moves <= nr; (*moves)++) {
+		ret = tcx_chain_read(ifindex, BPF_TCX_INGRESS, &chain);
+		if (!ret)
+			ret = tcx_chain_misplaced(&chain, members, misplaced, &out);
+		if (ret || !out)
+			return ret;
+		link = held_find(held, nr, misplaced[0]->link_id);
+		if (!link)
+			return -ENOENT;
+		ret = held_move(members, ifindex, link);
+		if (ret)
+			return ret;
+	}
+	return -EBUSY;
+}
+
+static int count_link(const struct tcx_member *link, void *ctx)
+{
+	__u32 *nr = ctx;
+
+	(*nr)++;
+	return 0;
+}
+
+static int expect_misplaced(struct tcx_members *members, __u32 want)
+{
+	__u32 nr = 0;
+	int ret;
+
+	ret = tcx_members_misplaced(members, count_link, &nr);
+	if (ret)
+		return fail("look for links out of place", ret);
+	if (nr == want)
+		return 0;
+	fprintf(stderr, "test-tcx: %u links out of place, wanted %u\n", nr, want);
+	return 1;
+}
+
+/* Rules that come with a later upatch put two of four links out of place. */
+static int check_reorder(__u32 ifindex)
+{
+	struct held_link held[] = {
+		{ .upatch = "a" }, { .upatch = "b" }, { .upatch = "c" },
+		{ .upatch = "d" },
+	};
+	__u32 before[ARRAY_SIZE(held)], after[ARRAY_SIZE(held)], moves, i;
+	struct tcx_members members = {};
+	int ret = 0;
+
+	for (i = 0; !ret && i < ARRAY_SIZE(held); i++) {
+		held[i].prog_fd = cls_prog_load();
+		ret = held[i].prog_fd < 0 ? held[i].prog_fd :
+		      held_attach(&members, ifindex, &held[i]);
+		before[i] = held[i].id;
+	}
+	if (ret)
+		return fail("attach a program of a upatch", ret);
+	if (expect_chain(ifindex, before, ARRAY_SIZE(before)) ||
+	    expect_misplaced(&members, 0))
+		return 1;
+
+	/* a and c wait for d, so the links run as b d a c. */
+	ret = tcx_members_add_rule(&members, "d", 0, true, "a");
+	if (!ret)
+		ret = tcx_members_add_rule(&members, "c", 0, false, "d");
+	if (ret)
+		return fail("add a rule", ret);
+	if (expect_misplaced(&members, 2))
+		return 1;
+	ret = held_arrange(&members, ifindex, held, ARRAY_SIZE(held), &moves);
+	if (ret)
+		return fail("put the chain in order", ret);
+	if (expect_misplaced(&members, 0))
+		return 1;
+	if (moves != 2 || held[0].id != before[0] || held[2].id != before[2]) {
+		fprintf(stderr, "test-tcx: %u links moved, a or c among them\n",
+			moves);
+		return 1;
+	}
+	after[0] = held[1].id;
+	after[1] = held[3].id;
+	after[2] = held[0].id;
+	after[3] = held[2].id;
+	ret = expect_chain(ifindex, after, ARRAY_SIZE(after));
 	tcx_members_free(&members);
 	return ret;
 }
@@ -511,6 +705,8 @@ int main(int argc, char **argv)
 		int		(*check)(__u32 ifindex);
 	} checks[] = {
 		{ "order", check_order },
+		{ "rules", check_rules },
+		{ "reorder", check_reorder },
 		{ "foreign", check_foreign },
 		{ "full", check_full },
 		{ "place", check_place },

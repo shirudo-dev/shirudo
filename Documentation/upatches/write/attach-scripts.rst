@@ -133,7 +133,8 @@ program that is not one XDP or tcx program of the upatch, the same
 program on one device twice, and more than 65536 links. A link has no
 field for the direction of a tcx program or for its place in the chain
 of the device: the first is the program's section, the second follows
-from the name of the upatch. A refused plan is a script
+from the orders the loaded upatches sign and from their names
+(:doc:`/upatches/write/attach-kinds`). A refused plan is a script
 that failed.
 
 Read the devices

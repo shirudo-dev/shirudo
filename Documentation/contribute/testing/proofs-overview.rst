@@ -251,7 +251,8 @@ fields are accepted and what the writers and readers must agree on. The
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads
 and results, including serializer chunks, and say in which order the
-tcx programs of a chain run under the orders upatches sign. shirudo's lifecycle
+tcx programs of a chain run under the orders upatches sign and which
+links of a chain stay when that order changes. shirudo's lifecycle
 requirements relate pinned
 links, archived payloads, boot restore, and recorded measurements.
 ``undo_pass_needs_lock`` in

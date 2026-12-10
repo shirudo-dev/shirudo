@@ -81,6 +81,9 @@ int upatch_device_pins(const char *name, const struct prog_spec *specs,
 
 struct tcx_members;
 
+/* Whether a tcx program is pinned for name. */
+bool upatch_tcx_pinned(const char *name);
+
 /*
  * Adds the tcx programs of the upatch name to members, with what each
  * signed about its order: u is open and verified, and specs are its

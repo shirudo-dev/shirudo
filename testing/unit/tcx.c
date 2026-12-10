@@ -19,6 +19,25 @@ static struct tcx_chain chain_of(const __u32 *link_ids, __u32 count)
 	return chain;
 }
 
+static int add(struct tcx_members *members, const char *upatch, __u32 program,
+	       __u32 link_id)
+{
+	const struct tcx_member link = {
+		.link_id = link_id, .program = program, .upatch = upatch,
+	};
+
+	return tcx_members_add(members, &link);
+}
+
+static __u32 anchor(const struct tcx_chain *chain, struct tcx_members *members,
+		    const char *upatch, __u32 program)
+{
+	__u32 id = UINT32_MAX;
+
+	ASSERT_EQ(tcx_chain_anchor(chain, members, upatch, program, &id), 0);
+	return id;
+}
+
 static void a_kind_names_its_direction(void)
 {
 	EXPECT_EQ(tcx_attach_type(UPATCH_ATTACH_TCX_INGRESS), BPF_TCX_INGRESS);
@@ -30,15 +49,15 @@ static void a_link_goes_before_the_first_that_sorts_after_it(void)
 	struct tcx_chain chain = chain_of((__u32[]){ 11, 12, 13 }, 3);
 	struct tcx_members members = {};
 
-	ASSERT_EQ(tcx_members_add(&members, "b", 0, 11), 0);
-	ASSERT_EQ(tcx_members_add(&members, "b", 2, 12), 0);
-	ASSERT_EQ(tcx_members_add(&members, "d", 0, 13), 0);
+	ASSERT_EQ(add(&members, "b", 0, 11), 0);
+	ASSERT_EQ(add(&members, "b", 2, 12), 0);
+	ASSERT_EQ(add(&members, "d", 0, 13), 0);
 
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "a", 5), 11);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "b", 1), 12);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "c", 0), 13);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "b", 3), 13);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "e", 0), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "a", 5), 11);
+	EXPECT_UEQ(anchor(&chain, &members, "b", 1), 12);
+	EXPECT_UEQ(anchor(&chain, &members, "c", 0), 13);
+	EXPECT_UEQ(anchor(&chain, &members, "b", 3), 13);
+	EXPECT_UEQ(anchor(&chain, &members, "e", 0), 0);
 	tcx_members_free(&members);
 }
 
@@ -47,12 +66,12 @@ static void names_order_as_bytes_not_as_numbers(void)
 	struct tcx_chain chain = chain_of((__u32[]){ 7, 8 }, 2);
 	struct tcx_members members = {};
 
-	ASSERT_EQ(tcx_members_add(&members, "fw-10", 0, 7), 0);
-	ASSERT_EQ(tcx_members_add(&members, "fw-9", 0, 8), 0);
+	ASSERT_EQ(add(&members, "fw-10", 0, 7), 0);
+	ASSERT_EQ(add(&members, "fw-9", 0, 8), 0);
 
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "fw-2", 0), 8);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "fw", 0), 7);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "fw-90", 0), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "fw-2", 0), 8);
+	EXPECT_UEQ(anchor(&chain, &members, "fw", 0), 7);
+	EXPECT_UEQ(anchor(&chain, &members, "fw-90", 0), 0);
 	tcx_members_free(&members);
 }
 
@@ -61,10 +80,10 @@ static void a_link_of_no_upatch_is_passed_over(void)
 	struct tcx_chain chain = chain_of((__u32[]){ 40, 0, 41, 42 }, 4);
 	struct tcx_members members = {};
 
-	ASSERT_EQ(tcx_members_add(&members, "m", 0, 41), 0);
+	ASSERT_EQ(add(&members, "m", 0, 41), 0);
 
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "a", 0), 41);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "z", 0), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "a", 0), 41);
+	EXPECT_UEQ(anchor(&chain, &members, "z", 0), 0);
 	tcx_members_free(&members);
 }
 
@@ -74,9 +93,9 @@ static void an_empty_chain_or_table_takes_the_link_at_the_end(void)
 	struct tcx_chain empty = { .revision = 1 };
 	struct tcx_members members = {};
 
-	EXPECT_UEQ(tcx_chain_anchor(&held, &members, "a", 0), 0);
-	ASSERT_EQ(tcx_members_add(&members, "b", 0, 3), 0);
-	EXPECT_UEQ(tcx_chain_anchor(&empty, &members, "a", 0), 0);
+	EXPECT_UEQ(anchor(&held, &members, "a", 0), 0);
+	ASSERT_EQ(add(&members, "b", 0, 3), 0);
+	EXPECT_UEQ(anchor(&empty, &members, "a", 0), 0);
 	tcx_members_free(&members);
 }
 
@@ -89,15 +108,14 @@ static void members_added_after_a_lookup_are_found(void)
 	/* In falling order, so that every lookup sorts what was added. */
 	for (i = 0; i < ARRAY_SIZE(ids); i++) {
 		ids[i] = 1000 - i;
-		ASSERT_EQ(tcx_members_add(&members, i % 2 ? "odd" : "even", i,
-					  ids[i]), 0);
+		ASSERT_EQ(add(&members, i % 2 ? "odd" : "even", i, ids[i]), 0);
 		chain = chain_of(&ids[i], 1);
-		EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "a", 0), ids[i]);
+		EXPECT_UEQ(anchor(&chain, &members, "a", 0), ids[i]);
 	}
 	chain = chain_of(ids, ARRAY_SIZE(ids));
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "even", 3), ids[1]);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "odd", 2), ids[3]);
-	EXPECT_UEQ(tcx_chain_anchor(&chain, &members, "p", 0), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "even", 3), ids[1]);
+	EXPECT_UEQ(anchor(&chain, &members, "odd", 2), ids[3]);
+	EXPECT_UEQ(anchor(&chain, &members, "p", 0), 0);
 	EXPECT_UEQ(members.nr_upatches, 2);
 	tcx_members_free(&members);
 	EXPECT_UEQ(members.nr, 0);
@@ -167,6 +185,234 @@ static void attach_errors_alias_neither_an_errno_nor_an_xdp_error(void)
 	EXPECT_STREQ(tcx_attach_strerror(TCX_ERR_LINK_SCOPE),
 		     "the link is not on the device and direction it was made for");
 	EXPECT_STREQ(tcx_attach_strerror(-ENODEV), strerror(ENODEV));
+}
+
+static void a_rule_places_a_link_against_the_names(void)
+{
+	struct tcx_chain chain = chain_of((__u32[]){ 11, 12 }, 2);
+	struct tcx_members members = {};
+
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(add(&members, "b", 0, 12), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "c", 0), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "c", 0, true, "b"), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "c", 0), 12);
+	ASSERT_EQ(tcx_members_add_rule(&members, "b", 0, false, "z"), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "z", 0), 12);
+	EXPECT_UEQ(anchor(&chain, &members, "y", 0), 0);
+	tcx_members_free(&members);
+}
+
+static void rules_without_an_order_place_no_link(void)
+{
+	struct tcx_chain chain = chain_of((__u32[]){ 11 }, 1);
+	struct tcx_members members = {};
+	__u32 id = 7;
+
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "a", 0, true, "b"), 0);
+	ASSERT_EQ(tcx_members_add_rule(&members, "b", 0, true, "a"), 0);
+	EXPECT_EQ(tcx_chain_anchor(&chain, &members, "b", 0, &id), -ELOOP);
+	EXPECT_UEQ(id, 0);
+	tcx_members_free(&members);
+}
+
+/* The ids of the links out of place, as "12 14", in the order of the chain. */
+static const char *out_of_place(const struct tcx_chain *chain,
+				struct tcx_members *members)
+{
+	const struct tcx_member *links[TCX_CHAIN_ROOM];
+	static char text[TCX_CHAIN_ROOM * 4];
+	__u32 nr = UINT32_MAX, i;
+	size_t len = 0;
+
+	if (tcx_chain_misplaced(chain, members, links, &nr))
+		return "failed";
+	text[0] = '\0';
+	for (i = 0; i < nr; i++) {
+		if (links[i]->link_id > 99)
+			return "not a link of the case";
+		if (i)
+			text[len++] = ' ';
+		text[len++] = (char)('0' + links[i]->link_id / 10);
+		text[len++] = (char)('0' + links[i]->link_id % 10);
+		text[len] = '\0';
+	}
+	return text;
+}
+
+static void a_chain_in_order_has_no_link_out_of_place(void)
+{
+	struct tcx_chain chain = chain_of((__u32[]){ 11, 50, 12, 13 }, 4);
+	struct tcx_chain empty = { .revision = 1 };
+	struct tcx_members members = {};
+
+	EXPECT_STREQ(out_of_place(&chain, &members), "");
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(add(&members, "a", 1, 12), 0);
+	ASSERT_EQ(add(&members, "b", 0, 13), 0);
+	EXPECT_STREQ(out_of_place(&chain, &members), "");
+	EXPECT_STREQ(out_of_place(&empty, &members), "");
+	tcx_members_free(&members);
+}
+
+static void the_fewest_links_are_out_of_place(void)
+{
+	struct tcx_members members = {};
+	struct tcx_chain chain;
+
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(add(&members, "b", 0, 12), 0);
+	ASSERT_EQ(add(&members, "c", 0, 13), 0);
+	ASSERT_EQ(add(&members, "d", 0, 14), 0);
+	ASSERT_EQ(add(&members, "e", 0, 15), 0);
+
+	chain = chain_of((__u32[]){ 12, 13, 14, 15, 11 }, 5);
+	EXPECT_STREQ(out_of_place(&chain, &members), "11");
+	chain = chain_of((__u32[]){ 15, 11, 12, 13, 14 }, 5);
+	EXPECT_STREQ(out_of_place(&chain, &members), "15");
+	chain = chain_of((__u32[]){ 11, 14, 12, 13, 15 }, 5);
+	EXPECT_STREQ(out_of_place(&chain, &members), "14");
+	/* Two of the five either way: the run kept is the one found first. */
+	chain = chain_of((__u32[]){ 12, 11, 77, 14, 13, 15 }, 6);
+	EXPECT_STREQ(out_of_place(&chain, &members), "11 13");
+	chain = chain_of((__u32[]){ 15, 14, 13, 12, 11 }, 5);
+	EXPECT_STREQ(out_of_place(&chain, &members), "14 13 12 11");
+	tcx_members_free(&members);
+}
+
+static void a_rule_puts_links_out_of_place(void)
+{
+	struct tcx_chain chain = chain_of((__u32[]){ 11, 12, 13 }, 3);
+	struct tcx_members members = {};
+
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(add(&members, "b", 0, 12), 0);
+	ASSERT_EQ(add(&members, "c", 0, 13), 0);
+	EXPECT_STREQ(out_of_place(&chain, &members), "");
+	/* a waits for c, so b runs first: b c a. */
+	ASSERT_EQ(tcx_members_add_rule(&members, "c", 0, true, "a"), 0);
+	EXPECT_STREQ(out_of_place(&chain, &members), "11");
+	ASSERT_EQ(tcx_members_add_rule(&members, "a", 0, true, "c"), 0);
+	EXPECT_STREQ(out_of_place(&chain, &members), "failed");
+	tcx_members_free(&members);
+}
+
+static void a_removed_link_is_no_upatchs(void)
+{
+	struct tcx_chain chain = chain_of((__u32[]){ 13, 11, 12 }, 3);
+	struct tcx_members members = {};
+
+	ASSERT_EQ(add(&members, "a", 0, 11), 0);
+	ASSERT_EQ(add(&members, "b", 0, 12), 0);
+	ASSERT_EQ(add(&members, "c", 0, 13), 0);
+	EXPECT_STREQ(out_of_place(&chain, &members), "13");
+	tcx_members_remove(&members, 13);
+	tcx_members_remove(&members, 99);
+	EXPECT_UEQ(members.nr, 2);
+	EXPECT_STREQ(out_of_place(&chain, &members), "");
+	EXPECT_UEQ(anchor(&chain, &members, "c", 0), 0);
+	EXPECT_UEQ(anchor(&chain, &members, "a", 1), 12);
+	tcx_members_free(&members);
+}
+
+#define MOVED	5u
+
+static void chain_remove(struct tcx_chain *chain, __u32 link_id)
+{
+	__u32 i, kept = 0;
+
+	for (i = 0; i < chain->count; i++) {
+		if (chain->link_ids[i] != link_id)
+			chain->link_ids[kept++] = chain->link_ids[i];
+	}
+	chain->count = kept;
+}
+
+static void chain_insert(struct tcx_chain *chain, __u32 link_id, __u32 before)
+{
+	__u32 at = chain->count, i;
+
+	for (i = 0; before && i < chain->count; i++) {
+		if (chain->link_ids[i] == before) {
+			at = i;
+			break;
+		}
+	}
+	memmove(&chain->link_ids[at + 1], &chain->link_ids[at],
+		(chain->count - at) * sizeof(chain->link_ids[0]));
+	chain->link_ids[at] = link_id;
+	chain->count++;
+}
+
+/* Moves one link out of place as the commands do, until none is. */
+static __u32 moves_until_in_order(struct tcx_chain *chain,
+				  struct tcx_members *members)
+{
+	const struct tcx_member *links[TCX_CHAIN_ROOM];
+	__u32 moves, nr = 0;
+
+	for (moves = 0; moves <= MOVED; moves++) {
+		struct tcx_member link;
+		__u32 before;
+
+		ASSERT_EQ(tcx_chain_misplaced(chain, members, links, &nr), 0);
+		if (!nr)
+			break;
+		link = *links[0];
+		tcx_members_remove(members, link.link_id);
+		chain_remove(chain, link.link_id);
+		ASSERT_EQ(tcx_chain_anchor(chain, members, link.upatch,
+					   link.program, &before), 0);
+		chain_insert(chain, link.link_id, before);
+		ASSERT_EQ(tcx_members_add(members, &link), 0);
+	}
+	return moves;
+}
+
+/* Every order of five links, as the digits of n in base five. */
+static bool chain_of_order(__u32 n, struct tcx_chain *chain)
+{
+	bool seen[MOVED] = {};
+	__u32 i;
+
+	*chain = (struct tcx_chain){ .count = MOVED, .revision = 1 };
+	for (i = 0; i < MOVED; i++, n /= MOVED) {
+		if (seen[n % MOVED])
+			return false;
+		seen[n % MOVED] = true;
+		chain->link_ids[i] = 11 + n % MOVED;
+	}
+	return true;
+}
+
+static void moving_the_links_out_of_place_puts_a_chain_in_order(void)
+{
+	/* e runs before b, and a after d: c d a e b. */
+	static const __u32 want[] = { 13, 14, 11, 15, 12 };
+	static const char *const names[] = { "a", "b", "c", "d", "e" };
+	const struct tcx_member *links[TCX_CHAIN_ROOM];
+	__u32 n, i, chains = 0;
+
+	for (n = 0; n < MOVED * MOVED * MOVED * MOVED * MOVED; n++) {
+		struct tcx_members members = {};
+		struct tcx_chain chain;
+		__u32 nr = 0;
+
+		if (!chain_of_order(n, &chain))
+			continue;
+		chains++;
+		for (i = 0; i < MOVED; i++)
+			ASSERT_EQ(add(&members, names[i], 0, 11 + i), 0);
+		ASSERT_EQ(tcx_members_add_rule(&members, "e", 0, true, "b"), 0);
+		ASSERT_EQ(tcx_members_add_rule(&members, "a", 0, false, "d"), 0);
+		ASSERT_EQ(tcx_chain_misplaced(&chain, &members, links, &nr), 0);
+		EXPECT_UEQ(moves_until_in_order(&chain, &members), nr);
+		ASSERT_UEQ(chain.count, MOVED);
+		EXPECT_MEMEQ(chain.link_ids, want, sizeof(want));
+		tcx_members_free(&members);
+	}
+	EXPECT_UEQ(chains, 120);
 }
 
 /* The upatch and program of each node in the order they run, as "a0 b1". */
@@ -325,6 +571,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_without_a_device_is_gone),
 	UNIT_CASE(only_a_full_chain_is_a_refusal),
 	UNIT_CASE(attach_errors_alias_neither_an_errno_nor_an_xdp_error),
+	UNIT_CASE(a_rule_places_a_link_against_the_names),
+	UNIT_CASE(rules_without_an_order_place_no_link),
+	UNIT_CASE(a_chain_in_order_has_no_link_out_of_place),
+	UNIT_CASE(the_fewest_links_are_out_of_place),
+	UNIT_CASE(a_rule_puts_links_out_of_place),
+	UNIT_CASE(a_removed_link_is_no_upatchs),
+	UNIT_CASE(moving_the_links_out_of_place_puts_a_chain_in_order),
 	UNIT_CASE(nodes_without_a_rule_run_by_name_then_program),
 	UNIT_CASE(a_rule_is_of_one_program_about_every_program_of_a_upatch),
 	UNIT_CASE(two_programs_of_a_upatch_can_run_around_another),

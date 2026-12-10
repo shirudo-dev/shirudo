@@ -791,8 +791,9 @@ program that it runs before the tcx programs of a upatch, or after
 them, in the chain of a device and direction that holds both.
 ``upatch info`` prints the entries, and ``upatch load`` refuses a
 upatch whose entries form a cycle with those of the loaded upatches
-(``tcx_order_cycle``). No chain is ordered by them: a link takes the
-place :doc:`/upatches/write/attach-kinds` gives it. The entries ascend by
+(``tcx_order_cycle``). The entries of the loaded upatches and the names
+of those upatches give each link its place in a chain, as
+:doc:`/upatches/write/attach-kinds` describes. The entries ascend by
 ``program`` and then by the name in ``strcmp()`` order, so a program
 names a upatch once. Each order entry:
 

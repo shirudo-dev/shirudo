@@ -33,9 +33,14 @@ walk through every command below.
 - A tcx program is `SEC("tcx/ingress")` or `SEC("tcx/egress")` and gets
   its devices from the same plan. It runs in the chain of the device
   after the tcx programs of every loaded upatch whose name sorts before
-  its own: return `TCX_NEXT` for a packet the program lets through, as
-  `TCX_PASS`, `TCX_DROP` and `TCX_REDIRECT` end the chain for the
-  programs after it (`write/attach-kinds.rst`, `write/pitfalls.rst`).
+  its own, unless a `struct attach_order` of `attach.h` signs that it
+  runs before or after the programs of the upatches it names: return
+  `TCX_NEXT` for a packet the program lets through, as `TCX_PASS`,
+  `TCX_DROP` and `TCX_REDIRECT` end the chain for the programs after
+  it. A link of another upatch that joins or leaves the chain can
+  change the place of the program, and shirudo then removes its link
+  and attaches it again: the program misses the packets of that moment
+  (`write/attach-kinds.rst`, `write/pitfalls.rst`).
 - Refuse an operation in an `lsm` program wherever a hook covers it:
   the kernel can skip a run of an `fmod_ret` program, and the call then
   goes through (`write/pitfalls.rst`). `fmod_ret` is for the functions

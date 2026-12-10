@@ -60,6 +60,9 @@ Description
    payload and every link its signed metadata implies is kept; one
    missing a link is refused as tampered. An archived upatch that is not
    loaded after this boot's register was bound is refused as tampered.
+   After the last one, it creates again each tcx link that a upatch
+   restored later left out of place in its chain
+   (:doc:`/upatches/write/attach-kinds`).
 #. It binds the measurement register under PCRs 9 and 11 and records one
    init event that covers the certificate set, the restored upatches and
    the upatch tree root. Without tree state the root is 64 zeros; tree

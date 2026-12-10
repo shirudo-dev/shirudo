@@ -92,6 +92,12 @@ Description
    written is an error in the journal and leaves the result of the load
    as it is, and one that ``eventlog.max_bytes`` leaves no room for is
    left out with a warning.
+#. For a upatch with a tcx program, it creates again each tcx link of a
+   loaded upatch that the load left out of place in its chain, which the
+   journal says for each link. The device runs without that program in
+   between (:doc:`/upatches/write/attach-kinds`). A link it cannot move
+   is a warning in the journal and leaves the result of the load as it
+   is.
 
 A Java upatch (see :doc:`/upatches/write/java-agents`) takes these steps
 in place of loading, running and attaching a loader: ``load`` checks its

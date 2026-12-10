@@ -160,8 +160,15 @@ queueing discipline of the device takes a sent one.
   in the chain that returns a verdict, ``TCX_PASS``, ``TCX_DROP`` or
   ``TCX_REDIRECT``, ends the chain for that packet. Return ``TCX_NEXT``
   for a packet the program does not decide on, and do not rely on being
-  first: the programs of loaded upatches run in the order of the upatch
-  names (:doc:`attach-kinds`).
+  first: the programs of loaded upatches run in the order their signed
+  orders and their upatch names give (:doc:`attach-kinds`).
+- It misses the packets of the moment in which shirudo creates its link
+  again. A link of another upatch that joins or leaves the chain can
+  change the place of the program, and the kernel moves no link:
+  shirudo removes the link and attaches the program again at its place,
+  and the device runs the rest of the chain meanwhile. A program that
+  refuses packets lets those of that moment through, and a count it
+  keeps misses them.
 - It sees only the devices it is attached to, in the initial network
   namespace, like an ``xdp`` program.
 

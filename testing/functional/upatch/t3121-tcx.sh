@@ -4,8 +4,9 @@
 #
 # t3121 -- a load attaches a tcx program to the devices the plan of its
 # attach script names, in the direction its section names, and at its
-# place in the chain of each device: the programs of loaded upatches run
-# in the order of the upatch names. `upatch reconcile` attaches a device
+# place in the chain of each device: without a signed order, the programs
+# of loaded upatches run in the order of the upatch names; t3122 has the
+# signed orders. `upatch reconcile` attaches a device
 # that appears, removes the link of one that is gone and keeps the link
 # of one that left the namespace. The script of
 # testing/fixtures/tcx-chain.lua names the veth ends called tcxt and a

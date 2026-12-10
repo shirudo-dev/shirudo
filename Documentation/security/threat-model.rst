@@ -2097,15 +2097,33 @@ R21 upatches can be neutralized by changing their targets
    ``link_refused`` record of each.
 
    A tcx chain takes 63 programs, and the tcx programs of every loaded
-   upatch that names a device run there, in the order of the upatch
-   names. A program that drops or redirects a packet ends the chain for
-   those after it, so what a later upatch sees depends on the names of
-   the ones before it, which their signers chose. Only a load or a
+   upatch that names a device run there, in the order the signed orders
+   of those upatches and then their names give. A program that drops or
+   redirects a packet ends the chain for those after it, so what a
+   upatch sees depends on the orders and the names of the others, which
+   their signers chose: a signer puts a program before those of another
+   upatch by naming it. Only a load or a
    reconcile pass puts a program in a chain while the guards hold:
    ``lsm/bpf`` refuses the link and the attach to a task without
    runtime authority, and ``lsm/bpf_prog`` the program descriptor
    (``t3121``). ``t3121`` does not fill a chain; ``t3018`` does, in a
    network namespace of the build host.
+
+   The kernel moves no link within a chain. A link that joins or
+   leaves a chain can change the place of another upatch's link there,
+   and shirudo then removes that link and creates it again: the device
+   runs without the program in between. The register holds the load,
+   unload or purge that led to it and nothing for the link, and nothing
+   at all when a reconcile pass attached or removed the link that led
+   to it. Root brings such a move about with a signed upatch or
+   directive it holds, or with a device attribute that makes a plan
+   name a device or stop naming it, and by stopping the command between
+   the two steps leaves the link missing until a reconcile pass
+   attaches it, which it can stop as well: ``status`` then reports the
+   upatch as ``not attached``, and the evidence still names it as
+   loaded, as for any device a plan names that does not run the
+   program. ``t3122`` covers the move at a load and an unload, not a
+   command stopped in between.
 
    Reconcile adds no register event for the links it attaches and
    removes: TPM evidence covers the signed attach script and loaded

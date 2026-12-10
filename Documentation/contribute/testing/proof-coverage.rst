@@ -1387,6 +1387,18 @@ Upatch format, metadata, and writers
        place and one name at least, and then has one entry for each
        name, of that program and the way of its list, none the name
        of the upatch being built, ascending by name, so each once
+   * - ``tcx-chain``
+     - ``chain_settle()`` and ``chain_next_settled()`` of
+       :src:`util/tcx.c`
+     - 1 to 8 links of a chain and one more to place, in any order of
+       the places ``tcx_order()`` gives them
+     - The links left at their place are in order, and no links of the
+       chain that are in order are more than those; the place for the
+       link is before a link left at its place or at the end, behind
+       every such link that runs before it and before every one that
+       runs after it. A link created there therefore joins the links
+       left at their place, so each link created again leaves one link
+       fewer out of place
    * - ``tcx-order``
      - ``tcx_order()`` of :src:`util/tcx.c` with ``rule_pairs()``,
        ``order_nodes()`` and ``next_node()``
@@ -2205,10 +2217,14 @@ in them, so the retry of ``last_line_end()`` after ``EINTR`` and its
 refusal of a short read have no proof, nor have the readers of whole
 files, which go to the kernel.
 
-Of :src:`util/tcx.c` the proof covers ``tcx_order()``. The place
-``tcx_chain_anchor()`` gives a link among the links of a chain has the
-``tcx`` unit cases and no proof, and the readers of a chain and
-``tcx_link_attach()`` go to the kernel.
+Of :src:`util/tcx.c` the proofs cover ``tcx_order()`` and, on any
+order, which links of a chain stay and where one more goes.
+``tcx_chain_anchor()`` and ``tcx_chain_misplaced()`` as a whole, which
+look each link of a chain up among the links of the loaded upatches
+with ``qsort()`` and ``bsearch()`` and call ``tcx_order()``, have the
+``tcx`` unit cases and no proof, one of which moves the links of every
+order of five until none is out of place. The readers of a chain,
+``tcx_link_attach()`` and ``tcx_link_released()`` go to the kernel.
 
 Of :src:`util/paths.c` and :src:`util/serializer.c` the proofs cover the
 functions the table names. ``key_paths()``, which calls

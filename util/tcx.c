@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <bpf/bpf.h>
 
@@ -23,6 +24,9 @@
 #include "xdp.h"
 
 #define TCX_ATTACH_TRIES	4u
+/* Two seconds for the kernel to release a link whose pin is gone. */
+#define TCX_RELEASE_TRIES	2000u
+#define TCX_RELEASE_PAUSE_NS	1000000
 
 enum bpf_attach_type tcx_attach_type(__u32 kind)
 {
@@ -89,10 +93,9 @@ static const char *members_name(struct tcx_members *members,
 	return grown[members->nr_upatches++];
 }
 
-int tcx_members_add(struct tcx_members *members, const char *upatch,
-		    __u32 program, __u32 link_id)
+int tcx_members_add(struct tcx_members *members, const struct tcx_member *link)
 {
-	const char *name = members_name(members, upatch);
+	const char *name = members_name(members, link->upatch);
 
 	if (!name)
 		return -ENOMEM;
@@ -109,11 +112,23 @@ int tcx_members_add(struct tcx_members *members, const char *upatch,
 		members->list = grown;
 		members->room = room;
 	}
-	members->list[members->nr++] = (struct tcx_member){
-		.link_id = link_id, .program = program, .upatch = name,
-	};
+	members->list[members->nr] = *link;
+	members->list[members->nr++].upatch = name;
 	members->sorted = false;
 	return 0;
+}
+
+void tcx_members_remove(struct tcx_members *members, __u32 link_id)
+{
+	__u32 i;
+
+	for (i = 0; i < members->nr; i++) {
+		if (members->list[i].link_id != link_id)
+			continue;
+		members->list[i] = members->list[--members->nr];
+		members->sorted = false;
+		return;
+	}
 }
 
 int tcx_members_add_program(struct tcx_members *members, const char *upatch,
@@ -327,26 +342,125 @@ static const struct tcx_member *members_find(struct tcx_members *members,
 		       member_compare);
 }
 
-static bool runs_before(const char *upatch, __u32 program,
-			const struct tcx_member *other)
-{
-	int order = strcmp(upatch, other->upatch);
+/* The links of members in a chain, as the chain has them. */
+struct chain_order {
+	const struct tcx_member	*links[TCX_CHAIN_ROOM];
+	__u32			nr;
+	/* The program of each link, and behind them one to place. */
+	struct tcx_node		nodes[TCX_CHAIN_ROOM + 1];
+	/* The place the order gives each node. */
+	__u32			rank[TCX_CHAIN_ROOM + 1];
+	/* The links of a longest run that is in order already. */
+	bool			settled[TCX_CHAIN_ROOM];
+};
 
-	return order < 0 || (!order && program < other->program);
+static void chain_links(const struct tcx_chain *chain,
+			struct tcx_members *members, struct chain_order *o)
+{
+	__u32 count = min(chain->count, TCX_CHAIN_ROOM), i;
+
+	o->nr = 0;
+	for (i = 0; i < count; i++) {
+		const struct tcx_member *link;
+
+		link = members_find(members, chain->link_ids[i]);
+		if (!link)
+			continue;
+		o->links[o->nr] = link;
+		o->nodes[o->nr++] = (struct tcx_node){
+			.upatch = link->upatch, .program = link->program,
+		};
+	}
 }
 
-__u32 tcx_chain_anchor(const struct tcx_chain *chain,
-		       struct tcx_members *members, const char *upatch,
-		       __u32 program)
+static int chain_ranks(const struct tcx_members *members,
+		       struct chain_order *o, __u32 nr)
+{
+	__u32 order[TCX_CHAIN_ROOM + 1], i;
+	int ret;
+
+	ret = tcx_order(o->nodes, nr, members->rules, members->nr_rules, order);
+	if (ret)
+		return ret;
+	for (i = 0; i < nr; i++)
+		o->rank[order[i]] = i;
+	return 0;
+}
+
+/* Against a longest run in order, the fewest links are out of place. */
+static void chain_settle(struct chain_order *o)
+{
+	__u32 len[TCX_CHAIN_ROOM], prev[TCX_CHAIN_ROOM], last = 0, i, j;
+
+	for (i = 0; i < o->nr; i++) {
+		len[i] = 1;
+		prev[i] = o->nr;
+		o->settled[i] = false;
+		for (j = 0; j < i; j++) {
+			if (o->rank[j] < o->rank[i] && len[j] >= len[i]) {
+				len[i] = len[j] + 1;
+				prev[i] = j;
+			}
+		}
+		if (len[i] > len[last])
+			last = i;
+	}
+	for (i = last; i < o->nr; i = prev[i])
+		o->settled[i] = true;
+}
+
+/*
+ * The first link of the run that the order puts after the node to place,
+ * or nr: the run stays in order with the node before that link.
+ */
+static __u32 chain_next_settled(const struct chain_order *o)
 {
 	__u32 i;
 
-	for (i = 0; i < chain->count; i++) {
-		const struct tcx_member *other;
+	for (i = 0; i < o->nr; i++) {
+		if (o->settled[i] && o->rank[i] > o->rank[o->nr])
+			break;
+	}
+	return i;
+}
 
-		other = members_find(members, chain->link_ids[i]);
-		if (other && runs_before(upatch, program, other))
-			return chain->link_ids[i];
+int tcx_chain_anchor(const struct tcx_chain *chain, struct tcx_members *members,
+		     const char *upatch, __u32 program, __u32 *anchor)
+{
+	struct chain_order o;
+	__u32 next;
+	int ret;
+
+	*anchor = 0;
+	chain_links(chain, members, &o);
+	o.nodes[o.nr] = (struct tcx_node){ .upatch = upatch, .program = program };
+	ret = chain_ranks(members, &o, o.nr + 1);
+	if (ret)
+		return ret;
+	chain_settle(&o);
+	next = chain_next_settled(&o);
+	if (next < o.nr)
+		*anchor = o.links[next]->link_id;
+	return 0;
+}
+
+int tcx_chain_misplaced(const struct tcx_chain *chain,
+			struct tcx_members *members,
+			const struct tcx_member *out[TCX_CHAIN_ROOM], __u32 *nr)
+{
+	struct chain_order o;
+	__u32 i;
+	int ret;
+
+	*nr = 0;
+	chain_links(chain, members, &o);
+	ret = chain_ranks(members, &o, o.nr);
+	if (ret)
+		return ret;
+	chain_settle(&o);
+	for (i = 0; i < o.nr; i++) {
+		if (!o.settled[i])
+			out[(*nr)++] = o.links[i];
 	}
 	return 0;
 }
@@ -365,8 +479,10 @@ int tcx_link_attach(int prog_fd, __u32 ifindex, enum bpf_attach_type type,
 		ret = tcx_chain_read(ifindex, type, &chain);
 		if (ret)
 			return ret;
-		opts.tcx.relative_id = tcx_chain_anchor(&chain, members, upatch,
-							program);
+		ret = tcx_chain_anchor(&chain, members, upatch, program,
+				       &opts.tcx.relative_id);
+		if (ret)
+			return ret;
 		opts.tcx.expected_revision = chain.revision;
 		if (opts.tcx.relative_id)
 			opts.flags = BPF_F_BEFORE | BPF_F_LINK;
@@ -383,6 +499,102 @@ int tcx_link_attach(int prog_fd, __u32 ifindex, enum bpf_attach_type type,
 			return fd == -ERANGE ? TCX_ERR_CHAIN_FULL : fd;
 	}
 	return -EBUSY;
+}
+
+static int chain_id_compare(const void *a, const void *b)
+{
+	const struct tcx_chain_id *x = a, *y = b;
+
+	if (x->ifindex != y->ifindex)
+		return x->ifindex < y->ifindex ? -1 : 1;
+	if (x->type != y->type)
+		return x->type < y->type ? -1 : 1;
+	return 0;
+}
+
+int tcx_members_chains(const struct tcx_members *members,
+		       struct tcx_chain_ids *out)
+{
+	__u32 i;
+
+	*out = (struct tcx_chain_ids){};
+	if (!members->nr)
+		return 0;
+	out->list = xcalloc(members->nr, sizeof(*out->list));
+	if (!out->list)
+		return -ENOMEM;
+	out->room = members->nr;
+	for (i = 0; i < out->room; i++) {
+		out->list[i] = (struct tcx_chain_id){
+			.ifindex = members->list[i].ifindex,
+			.type = members->list[i].type,
+		};
+	}
+	qsort(out->list, out->room, sizeof(*out->list), chain_id_compare);
+	for (i = 0; i < out->room; i++) {
+		if (!out->nr ||
+		    chain_id_compare(&out->list[out->nr - 1], &out->list[i]))
+			out->list[out->nr++] = out->list[i];
+	}
+	return 0;
+}
+
+void tcx_chain_ids_free(struct tcx_chain_ids *ids)
+{
+	xfree(ids->list, size_mul(ids->room, sizeof(*ids->list)));
+	*ids = (struct tcx_chain_ids){};
+}
+
+static int chain_misplaced(const struct tcx_chain_id *id,
+			   struct tcx_members *members,
+			   int (*cb)(const struct tcx_member *link, void *ctx),
+			   void *ctx)
+{
+	const struct tcx_member *misplaced[TCX_CHAIN_ROOM];
+	struct tcx_chain chain;
+	__u32 nr, i;
+	int ret;
+
+	ret = tcx_chain_read(id->ifindex, id->type, &chain);
+	if (ret)
+		return ret == -ENODEV ? 0 : ret;
+	ret = tcx_chain_misplaced(&chain, members, misplaced, &nr);
+	for (i = 0; !ret && i < nr; i++)
+		ret = cb(misplaced[i], ctx);
+	return ret;
+}
+
+int tcx_members_misplaced(struct tcx_members *members,
+			  int (*cb)(const struct tcx_member *link, void *ctx),
+			  void *ctx)
+{
+	struct tcx_chain_ids ids;
+	__u32 i;
+	int ret;
+
+	ret = tcx_members_chains(members, &ids);
+	for (i = 0; !ret && i < ids.nr; i++)
+		ret = chain_misplaced(&ids.list[i], members, cb, ctx);
+	tcx_chain_ids_free(&ids);
+	return ret;
+}
+
+int tcx_link_released(__u32 ifindex, enum bpf_attach_type type, __u32 link_id)
+{
+	const struct timespec pause = { .tv_nsec = TCX_RELEASE_PAUSE_NS };
+	struct tcx_chain chain;
+	__u32 tries;
+	int ret;
+
+	for (tries = 0; tries < TCX_RELEASE_TRIES; tries++) {
+		ret = tcx_chain_read(ifindex, type, &chain);
+		if (ret)
+			return ret;
+		if (!tcx_chain_holds(&chain, link_id))
+			return 0;
+		nanosleep(&pause, NULL);
+	}
+	return -ETIMEDOUT;
 }
 
 int tcx_link_place(__u32 ifindex, enum bpf_attach_type type, __u32 link_id)

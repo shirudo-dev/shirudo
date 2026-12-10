@@ -297,6 +297,14 @@ int upatch_restore(const char *path);
 int upatch_install(const char *path);
 int upatch_remove(const char *path);
 /*
+ * Creates again, at its place, each tcx link that is out of the order the
+ * loaded upatches signed, which the caller does under the register lock
+ * once it has restored, loaded or removed a upatch with tcx programs.
+ * What it cannot move it says in the journal and leaves to the next
+ * reconcile pass.
+ */
+void upatch_tcx_arrange(void);
+/*
  * The same from a file the caller holds open: fd is read, and path only
  * names it in messages and reports.
  */

@@ -62,6 +62,9 @@ both in signed sections (see :doc:`build`). ``unload``:
    ``/var/lib/shirudo/upatches/<name>.upatch``. When the pin cannot be
    removed after the event was measured, the report says
    ``detach_failed``. Repeat the unload.
+#. For a upatch that had a tcx program, it creates again each tcx link
+   of a loaded upatch that is out of place in its chain without the
+   upatch, as ``load`` does.
 
 The directive of a Java upatch (see :doc:`/upatches/write/java-agents`)
 has no loader. ``unload`` checks its signature over the signed data
