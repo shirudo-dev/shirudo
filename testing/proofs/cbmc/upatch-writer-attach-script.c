@@ -9,7 +9,8 @@
  * for ORDERS orders, one of each program, either way, against upatches
  * named in 2 bytes: the section has the length the format gives,
  * parse_attach_script() of util/upatch.c takes it, and the views show
- * the manifest's language, API version and function name, each source
+ * the manifest's language, API version, function name and export
+ * function name, each source
  * under its name, each program under its own with its section name and
  * each order with its program, its way and its upatch.
  * upatch-writer-attach-orders.c has how the orders come to be.
@@ -212,6 +213,8 @@ void harness(void)
 	__CPROVER_assert(same_name(view.entrypoint, m->entrypoint,
 				   sizeof(m->entrypoint)),
 			 "the function name of the manifest");
+	__CPROVER_assert(same_name(view.export, m->export, sizeof(m->export)),
+			 "the export function name of the manifest, or none");
 	off = ENTRIES_END;
 	for (i = 0; i < LEN; i++) {
 		viewed(&u, i, m->sources[i], script.sources[i].source, off);

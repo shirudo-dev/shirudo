@@ -497,6 +497,10 @@ static void attach_script_json(struct json_emit *e, const struct upatch *u)
 	json_kv_string(e, "language", attach_language_str(script.language));
 	json_kv_int(e, "api_version", script.api_version);
 	json_kv_string_lossy(e, "entrypoint", script.entrypoint);
+	if (script.export[0])
+		json_kv_string_lossy(e, "export", script.export);
+	else
+		json_kv_null(e, "export");
 	json_arr_open(e, "sources");
 	for (i = 0; !upatch_attach_source_view(u, i, &src); i++) {
 		json_obj_open(e);
@@ -593,6 +597,7 @@ static void print_attach_script(const struct upatch *u)
 	printf("  %-22s %s\n", "Language:", attach_language_str(script.language));
 	printf("  %-22s %u\n", "API version:", script.api_version);
 	printf("  %-22s %s\n", "Entrypoint:", printable(script.entrypoint));
+	printf("  %-22s %s\n", "Export:", script.export[0] ? printable(script.export) : "none");
 	print_attach_sources(u, script.nr_sources);
 	print_attach_programs(u, script.nr_programs);
 }

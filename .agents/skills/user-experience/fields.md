@@ -41,6 +41,7 @@ last column, never aligned with the names here.
 | When a upatch was loaded | `Loaded at:` | | `loaded_at` | `upatch get`, `status` | |
 | Time since the load | `Age:` | AGE | `age_sec`, seconds | `upatch get`, `status` | |
 | upatch a map belongs to | `upatch:` | UPATCH | `upatch` | `upatch map`, `upatch info` | |
+| Function of an attach script that returns the body of its log record | `Export:` under `Attach script`, `none` without one | | `export` in the attach script object, `null` without one | `upatch info` | |
 | Function of a program an attach script places, and its ELF section | `Name:`, `Section:` under `Attach programs` | | `name` and `section` in a program object | `upatch info` | |
 | Names of the upatches whose tcx programs a tcx program runs before | `Runs before:` under `Attach programs`, a line for each | | `runs_before` in a program object, an array | `upatch info` | |
 | Names of the upatches whose tcx programs a tcx program runs after | `Runs after:` under `Attach programs`, a line for each | | `runs_after` in a program object, an array | `upatch info` | |

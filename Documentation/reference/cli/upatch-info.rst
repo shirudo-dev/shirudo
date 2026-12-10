@@ -81,10 +81,12 @@ Options
        none), ``map``, ``source_file``, ``entrypoint`` and
        ``source_len``, and ``attach_script``, which is ``null`` or an
        object with ``language``, ``api_version``, ``entrypoint``,
-       ``sources``, each a ``source_file`` and its ``source_len``, and
-       ``programs``, each a ``name``, its ``section`` and the upatch
-       names of its orders in ``runs_before`` and ``runs_after``, two
-       arrays that are empty for a program without an order.
+       ``export``, which is ``null`` for a script without an export
+       function, ``sources``, each a ``source_file`` and its
+       ``source_len``, and ``programs``, each a ``name``, its
+       ``section`` and the upatch names of its orders in
+       ``runs_before`` and ``runs_after``, two arrays that are empty
+       for a program without an order.
 
 Exit status
 -----------

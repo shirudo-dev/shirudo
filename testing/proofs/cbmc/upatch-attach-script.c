@@ -7,8 +7,9 @@
  * util/upatch.c keeps one only with 1 to UPATCH_ATTACH_SOURCES_MAX
  * sources and its programs, each named and with at least one byte, the
  * sources and then the section names end to end from where the entries
- * end to where the section does, under a function name, a language and
- * an API version. upatch-attach-orders.c has the sections with orders,
+ * end to where the section does, under a function name, a language, an
+ * API version and the name of an export function, which ends and may be
+ * empty. upatch-attach-orders.c has the sections with orders,
  * whose names CBMC scans only at a length it knows.
  */
 
@@ -71,8 +72,9 @@ void harness(void)
 			 script.nr_programs == u.nr_attach_programs &&
 			 !script.nr_orders &&
 			 script.language && script.api_version &&
-			 named(script.entrypoint, sizeof(script.entrypoint)),
-			 "a language, an API and a function name");
+			 named(script.entrypoint, sizeof(script.entrypoint)) &&
+			 memchr(script.export, '\0', sizeof(script.export)),
+			 "a language, an API, a function name and an export name that ends");
 	next = bp + sizeof(struct upatch_attach_script) +
 	       u.nr_attach_sources * sizeof(struct upatch_attach_source) +
 	       u.nr_attach_programs * sizeof(struct upatch_attach_program);

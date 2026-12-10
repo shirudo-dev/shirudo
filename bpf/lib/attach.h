@@ -24,6 +24,8 @@ struct attach_manifest {
 	/* Loaded into one state in this order; the unused ones stay empty. */
 	char	sources[UPATCH_ATTACH_SOURCES_MAX][64];
 	char	entrypoint[32];	/* the function that returns the plan */
+	/* The function that returns the body of its log record, or empty. */
+	char	export[32];
 };
 
 /*

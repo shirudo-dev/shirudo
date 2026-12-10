@@ -538,7 +538,7 @@ static size_t script_strings_size(const struct upatch *u,
 {
 	struct upatch_attach_program_view prog;
 	struct upatch_attach_source_view src;
-	size_t size = sizeof(view->entrypoint);
+	size_t size = sizeof(view->entrypoint) + sizeof(view->export);
 	__u32 i;
 
 	size = size_add(size, size_mul(view->nr_sources, sizeof(src.name)));
@@ -607,6 +607,9 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 	at = out->strings;
 	out->script.entrypoint = keep_field(&at, view.entrypoint,
 					    sizeof(view.entrypoint));
+	if (view.export[0])
+		out->script.export = keep_field(&at, view.export,
+						sizeof(view.export));
 	for (i = 0; !upatch_attach_source_view(u, i, &src); i++) {
 		out->sources[i].name = keep_field(&at, src.name,
 						  sizeof(src.name));

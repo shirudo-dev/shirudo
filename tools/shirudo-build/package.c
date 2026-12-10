@@ -1380,6 +1380,8 @@ struct attach_script {
 	__u32			api_version;
 	char			entrypoint[sizeof_field(struct upatch_attach_script,
 							entrypoint)];
+	char			export[sizeof_field(struct upatch_attach_script,
+						    export)];
 	struct attach_program_name *programs;
 	__u32			nr_programs;
 	/* Room for UPATCH_ATTACH_ORDERS_MAX, by program and then by name. */
@@ -1437,6 +1439,14 @@ static int parse_attach_manifest(const struct attach_manifest *m,
 	}
 	copy_fixed_cstr(out->entrypoint, sizeof(out->entrypoint), m->entrypoint,
 			sizeof(m->entrypoint));
+	if (!memchr(m->export, '\0', sizeof(m->export)) ||
+	    (m->export[0] && !lua_identifier(m->export))) {
+		pr_err("%s: attach manifest names an export function whose name is no Lua identifier",
+		       build_cmd);
+		return -EINVAL;
+	}
+	copy_fixed_cstr(out->export, sizeof(out->export), m->export,
+			sizeof(m->export));
 	for (i = 0; i < UPATCH_ATTACH_SOURCES_MAX; i++) {
 		if (!memchr(m->sources[i], '\0', sizeof(m->sources[i]))) {
 			pr_err("%s: attach manifest source %u is not terminated", build_cmd, i);
@@ -1855,6 +1865,7 @@ static int build_attach_script_blob(const struct attach_script *script,
 	blob->nr_programs = cpu_to_le32(script->nr_programs);
 	blob->nr_orders = cpu_to_le32(script->nr_orders);
 	memcpy(blob->entrypoint, script->entrypoint, sizeof(blob->entrypoint));
+	memcpy(blob->export, script->export, sizeof(blob->export));
 	for (i = 0; i < script->nr_sources; i++) {
 		const struct attach_source *src = &script->sources[i];
 		struct upatch_attach_source *s = &blob->sources[i];

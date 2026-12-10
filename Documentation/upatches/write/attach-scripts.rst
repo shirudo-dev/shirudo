@@ -265,8 +265,9 @@ Build and check it
 
       operator$ shirudo upatch info uplink.upatch
 
-   The ``Attach script:`` section lists the language, the function, each
-   source with its size and each program with its section.
+   The ``Attach script:`` section lists the language, the function, the
+   export function or ``none``, each source with its size and each
+   program with its section.
 
 What the target does with the plan
 ----------------------------------

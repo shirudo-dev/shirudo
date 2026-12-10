@@ -45,6 +45,8 @@ struct attach_script {
 	__u32				nr_sources;
 	/* The global function that returns the plan. */
 	const char			*entrypoint;
+	/* The one that returns the body of a log record, or NULL. */
+	const char			*export;
 	const struct attach_program	*programs;
 	__u32				nr_programs;
 };
