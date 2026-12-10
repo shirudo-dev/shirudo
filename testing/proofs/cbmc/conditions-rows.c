@@ -353,8 +353,13 @@ void harness(void)
 	if (n < CONDITIONS_MAX)
 		return;
 	for (i = 0; i < n; i++) {
-		__CPROVER_assert(row_holds[i](&in, &c[i]),
-				 "the first state of the row that applies");
+		/*
+		 * Called outside the assertion: run.sh -r takes the check CBMC
+		 * adds for the pointer as an assertion of the line it is on.
+		 */
+		bool holds = row_holds[i](&in, &c[i]);
+
+		__CPROVER_assert(holds, "the first state of the row that applies");
 		__CPROVER_assert(strcmp(c[i].status, "ALERT") ||
 				 verdict_says(verdict, i),
 				 "no ALERT under a verdict that does not say so");
