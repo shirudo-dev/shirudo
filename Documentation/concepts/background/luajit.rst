@@ -182,8 +182,11 @@ Three things differ.
 
 shirudo runs it in ``upatch load``, at boot restore, in ``upatch
 reconcile``, in ``status`` and in ``upatch get``, and checks the plan it
-returns before it acts on it. :doc:`/upatches/write/attach-scripts`
-describes the input, the device library and the plan.
+returns before it acts on it. A script can name a second function, which
+``upatch map --all`` runs the same way for the table it sends as a log
+record.
+:doc:`/upatches/write/attach-scripts` describes the input, the device
+library, the plan and that record.
 
 Limits
 ------

@@ -1419,26 +1419,25 @@ static int otel_close(void *state)
 	return 0;
 }
 
-/*
- * The body goes out as a string, so that no collector can re-encode it
- * and the bytes a signature covers arrive as they were signed.
- */
-int otel_send_log_string(const struct otel_opts *opts,
-			 const char *scope_name,
-			 const char *event_name,
-			 int severity_number,
-			 const char *severity_text,
-			 const char *body, size_t body_len,
-			 const char *attr_key, const char *attr_value)
+/* One log record whose body is a string, or a value already written. */
+static int send_log(const struct otel_opts *opts, const char *scope_name,
+		    const char *event_name, int severity_number,
+		    const char *severity_text, bool string,
+		    const char *body, size_t body_len,
+		    const char *attr_key, const char *attr_value)
 {
 	struct json_emit e = { .max = JSON_MAX_BYTES };
 	void *state = NULL;
 	int ret;
 
 	log_open(&e, scope_name, severity_number, severity_text, event_name);
-	json_obj_open_key(&e, "body");
-	json_kv_string_n(&e, "stringValue", body, body_len);
-	json_obj_close(&e);
+	if (string) {
+		json_obj_open_key(&e, "body");
+		json_kv_string_n(&e, "stringValue", body, body_len);
+		json_obj_close(&e);
+	} else {
+		json_kv_raw(&e, "body", body, body_len);
+	}
 	json_arr_open(&e, "attributes");
 	otlp_kv_string(&e, attr_key, attr_value);
 	json_arr_close(&e);
@@ -1453,6 +1452,31 @@ int otel_send_log_string(const struct otel_opts *opts,
 	}
 	xfree(e.buf, e.cap);
 	return ret;
+}
+
+/*
+ * The body goes out as a string, so that no collector can re-encode it
+ * and the bytes a signature covers arrive as they were signed.
+ */
+int otel_send_log_string(const struct otel_opts *opts,
+			 const char *scope_name,
+			 const char *event_name,
+			 int severity_number,
+			 const char *severity_text,
+			 const char *body, size_t body_len,
+			 const char *attr_key, const char *attr_value)
+{
+	return send_log(opts, scope_name, event_name, severity_number,
+			severity_text, true, body, body_len, attr_key,
+			attr_value);
+}
+
+int upatch_links_otel_send(const char *upatch, const char *body,
+			   size_t body_len, const struct otel_opts *opts)
+{
+	return send_log(opts, "shirudo.upatch.attach",
+			"shirudo.upatch.attach.export", 9, "INFO", false, body,
+			body_len, "shirudo.upatch.name", upatch);
 }
 
 struct snapshot_writer {

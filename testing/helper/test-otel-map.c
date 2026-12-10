@@ -29,6 +29,7 @@
 const char shirudo_version[] = "test-1";
 
 #define KEEPALIVE_BODY_FILE_MAX	(64u * 1024u)
+#define LINKS_BODY_FILE_MAX	(1u << 20)
 
 struct fixture {
 	struct map_view view;
@@ -426,6 +427,24 @@ static int send_keepalive(const char *url, const char *verdict,
 	return ret != 0;
 }
 
+static int send_links(const char *url, const char *upatch,
+		      const char *body_path)
+{
+	struct otel_opts opts = {
+		.endpoint = url,
+		.retries = 0,
+	};
+	char *body = NULL;
+	size_t len = 0;
+	int ret;
+
+	if (read_file(body_path, LINKS_BODY_FILE_MAX, &body, &len))
+		return 1;
+	ret = upatch_links_otel_send(upatch, body, len, &opts);
+	xfree(body, len + 1);
+	return ret != 0;
+}
+
 static int send_metric_env(void)
 {
 	struct otel_opts opts = {
@@ -668,6 +687,8 @@ int main(int argc, char **argv)
 		return send_metric_env();
 	if (argc == 6 && strcmp(argv[1], "send-keepalive") == 0)
 		return send_keepalive(argv[2], argv[3], argv[4], argv[5]);
+	if (argc == 5 && strcmp(argv[1], "send-links") == 0)
+		return send_links(argv[2], argv[3], argv[4]);
 	if (argc == 4 && strcmp(argv[1], "retry-after") == 0) {
 		__u64 seconds;
 		time_t now = (time_t)strtoll(argv[3], NULL, 10);

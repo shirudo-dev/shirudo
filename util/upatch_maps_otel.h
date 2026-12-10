@@ -70,6 +70,14 @@ int otel_send_log_string(const struct otel_opts *opts,
 			 const char *body, size_t body_len,
 			 const char *attr_key,
 			 const char *attr_value) __must_check;
+/*
+ * The log record of a upatch about its links: body, the OTLP AnyValue
+ * its export function's table was written as, goes out as the record's
+ * body, byte for byte.
+ */
+int upatch_links_otel_send(const char *upatch, const char *body,
+			   size_t body_len,
+			   const struct otel_opts *opts) __must_check;
 int otel_retry_after(const char *value, time_t now, __u64 *seconds);
 int status_otel_severity(const char *status, const char **text);
 

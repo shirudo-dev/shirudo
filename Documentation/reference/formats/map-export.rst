@@ -10,9 +10,10 @@ Map logs and metrics
 
 What ``shirudo upatch map --otel`` and ``shirudo upatch map --all``
 export from a upatch's maps: a log record or the decoder's metrics per
-map, a reference to a snapshot stored in S3, or a line of JSON. The
-transport, the endpoint and the resource it shares with the keepalive
-are in :doc:`otlp`.
+map, a reference to a snapshot stored in S3, or a line of JSON. ``--all``
+also sends the log record that a upatch's attach script exports about
+its links. The transport, the endpoint and the resource it shares with
+the keepalive are in :doc:`otlp`.
 
 Map snapshot log
 ----------------
@@ -204,6 +205,39 @@ the decoder declares, and is not subject to
        ``shirudo.map.snapshot.size_bytes``,
        ``shirudo.map.snapshot.uncompressed_size_bytes`` and
        ``shirudo.map.snapshot.sha256``.
+
+Link record
+-----------
+
+After the maps, ``shirudo upatch map --all`` sends one log record for
+each loaded upatch whose attach script names an export function
+(:doc:`/upatches/write/attach-scripts`). Its scope is
+``shirudo.upatch.attach``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Field
+     - Value
+   * - ``timeUnixNano``, ``observedTimeUnixNano``
+     - Wall clock when shirudo builds the document, nanoseconds since
+       the epoch, decimal string.
+   * - ``severityNumber``, ``severityText``
+     - ``9``, ``INFO``
+   * - ``eventName``
+     - ``shirudo.upatch.attach.export``
+   * - ``body``
+     - The table the export function returns, as an OTLP value written
+       the way a log decoder's table is, the keys of each key-value
+       list sorted by their bytes.
+   * - Attribute ``shirudo.upatch.name``
+     - The upatch name.
+
+A body larger than ``map_export.log_record_max_bytes`` is not sent, and
+neither is the record of a script that fails; ``upatch map --all`` exits
+1 after either. The record goes to the OTLP endpoint alone: no line of
+``map_export.json_path`` holds it, and it never goes to S3.
 
 JSON lines
 ----------

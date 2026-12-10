@@ -521,6 +521,13 @@ signed config image.
        device starts a pass, and a burst of 100
        veth pairs made and removed leaves the socket unit listening, no
        unit failed and a device made after it linked
+   * - ``t3124-attach-export``
+     - ``upatch map --all --otel`` sends one link record for each loaded
+       upatch whose attach script names an export function, with the
+       devices, what the rule says of each and the links shirudo found,
+       a refused one with its reason; the same devices give the same
+       body, a upatch without such a function sends none, and a
+       function that fails costs its record and the exit status
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1096,7 +1103,8 @@ signed config image.
      - Covers
    * - ``t8001-otel-map``
      - OTLP mapping, retries, S3 uploads, tenant IDs, the insecure
-       override
+       override, and the link record with its scope, event name, attribute
+       and the body as it was handed over
    * - ``t8002-map-export-config``
      - Map export settings
    * - ``t8003-systemd-map-export``
@@ -1532,8 +1540,9 @@ Coverage by area
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
-     - ``t3015``, ``t3016``. Fuzz: ``upatch``, ``upatch-info``. Unit:
-       ``attach``, ``netlink``, ``upatch``
+     - ``t3015``, ``t3016``, and ``t3124`` and ``t8001`` for the record
+       of an export function. Fuzz: ``upatch``, ``upatch-info``. Unit:
+       ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,

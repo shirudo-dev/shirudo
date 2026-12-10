@@ -157,6 +157,13 @@ can go to S3 storage instead, when ``map_export.s3_uri`` is set. shirudo
 uploads the snapshot and sends a log record with the event name
 ``shirudo.bpf.map.snapshot.reference`` that points to it.
 
+A upatch whose attach script names an export function sends one more
+log record with each map export, under the event name
+``shirudo.upatch.attach.export``. Its body is the table that function
+returns, for example each device of the node with what the script's
+rule says of it and the links shirudo found on it.
+:doc:`/upatches/write/attach-scripts` describes the function.
+
 The destination, tenant, retries and size limits are ``map_export.*``
 settings in ``etc/shirudo/shirudo.conf`` of the signed config image. Both
 units also read ``/etc/shirudo/map-export.env``, which carries the

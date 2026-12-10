@@ -40,7 +40,8 @@ What a target sends
      - ``shirudo upatch map --all``
      - One record per pinned map to every destination the config names:
        JSON lines, OTLP, or both. With no destination, the dump goes to
-       the journal.
+       the journal. With an OTLP endpoint, also the link record of each
+       upatch whose attach script names an export function.
 
 Both timers start their service 5 seconds after boot. The keepalive
 timer starts it again 60 seconds after each run ends, the map-export

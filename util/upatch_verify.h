@@ -245,6 +245,18 @@ void upatch_link_table_free(struct upatch_link_table *table);
 int upatch_device_links(const char *name, struct upatch_link_table *table);
 
 /*
+ * The body of the log record the loaded upatch name exports about its
+ * links: what the export function of its attach script returns for the
+ * rows of upatch_device_links(), read and run under the register lock,
+ * as an OTLP AnyValue of at most max_bytes, which xfree(*out, *out_len +
+ * 1) releases. -ENODATA for a upatch without a script or with one that
+ * names no export function, -EINVAL when a function of the script
+ * failed, and the other errors of upatch_device_links().
+ */
+int upatch_links_export(const char *name, size_t max_bytes, char **out,
+			size_t *out_len);
+
+/*
  * One object of a row: program, section, ifindex, device, state,
  * position and reason, after upatch when with_upatch is set. What a row
  * lacks is null.

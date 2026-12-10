@@ -578,11 +578,22 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
 	return measured_holds(s, name, hex);
 }
 
+/* The log record of the one upatch a walk checks, from its rows. */
+struct links_export {
+	const struct upatch_link_table	*rows;
+	size_t				max_bytes;
+	char				*body;
+	size_t				body_len;
+	/* -ESTALE until the walk reaches the script of the upatch. */
+	int				ret;
+};
+
 struct checks_walk {
 	const struct measured_set	*s;
 	struct upatch_checks		*c;
 	/* Not the initial network namespace: the devices are another's. */
 	bool				devices_foreign;
+	struct links_export		*export;
 };
 
 /* The upatch whose plan is compared, as the records of a boot name it. */
@@ -872,6 +883,32 @@ static int note_plan_differences(struct checks_walk *w,
 	return ret;
 }
 
+static int export_rows(struct links_export *export,
+		       const struct attach_script *script)
+{
+	const struct upatch_link_table *rows = export->rows;
+	struct attach_export_link *links = NULL;
+	__u32 i;
+	int ret;
+
+	if (rows->nr) {
+		links = xcalloc(rows->nr, sizeof(*links));
+		if (!links)
+			return -ENOMEM;
+	}
+	for (i = 0; i < rows->nr; i++)
+		links[i] = (struct attach_export_link){
+			.program = rows->rows[i].program,
+			.ifindex = rows->rows[i].ifindex,
+			.state = upatch_link_state_name(rows->rows[i].state),
+			.reason = rows->rows[i].reason,
+		};
+	ret = attach_script_export(script, links, rows->nr, export->max_bytes,
+				   &export->body, &export->body_len);
+	xfree(links, (size_t)rows->nr * sizeof(*links));
+	return ret;
+}
+
 /*
  * Under the lock, as the pins are: a load that attaches between the
  * script's read of the devices and the read of the pins would otherwise
@@ -889,11 +926,24 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	__u32 next;
 	int ret;
 
-	if ((!w->c->uncovered && !w->c->link) || w->devices_foreign)
+	if (!w->c->uncovered && !w->c->link)
+		return 0;
+	/* Whether a script exports at all is known in any namespace. */
+	if (w->devices_foreign && !w->export)
 		return 0;
 	ret = attach_script_open(u, specs, u->hdr.nr_progs, &script);
+	if (ret == -ENOENT && w->export) {
+		w->export->ret = -ENODATA;
+		return 0;
+	}
 	if (ret) {
 		note_err(&w->c->coverage_err, ret);
+		return 0;
+	}
+	if (w->export && !script.script.export)
+		w->export->ret = -ENODATA;
+	if (w->devices_foreign || (w->export && !script.script.export)) {
+		attach_script_close(&script);
 		return 0;
 	}
 	ret = attach_script_plan(&script.script, ATTACH_REASON_EVENT, &plan);
@@ -911,6 +961,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		w->c->nr_plans++;
 		ret = note_plan_differences(w, &planned, &plan, &pins);
 	}
+	if (!ret && w->export)
+		w->export->ret = export_rows(w->export, &script.script);
 	attach_pins_free(&pins);
 	attach_plan_free(&plan);
 	attach_script_close(&script);
@@ -945,7 +997,8 @@ static int check_one(const char *name, void *ctx)
 		note_err(&w->c->check_err, ret);
 		note_err(&w->c->coverage_err, ret);
 	}
-	if (ret || !pins.nr_dev_progs)
+	/* A script exports of a upatch without a device program as well. */
+	if (ret || (!pins.nr_dev_progs && !w->export))
 		return note_links_unverified(w, name);
 	ret = upatch_archive_verify(name, payload, &u);
 	if (ret == -ESTALE) {
@@ -1092,9 +1145,9 @@ void upatch_link_emit_json(struct json_emit *e,
 	json_obj_close(e);
 }
 
-void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
+static void walk_run(struct checks_walk *w)
 {
-	struct checks_walk w = { .s = s, .c = c };
+	struct upatch_checks *c = w->c;
 	int ret;
 
 	/*
@@ -1104,25 +1157,35 @@ void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
 	if (c->uncovered || c->link) {
 		ret = netns_initial();
 		note_err(&c->coverage_err, ret);
-		w.devices_foreign = ret != 0;
+		w->devices_foreign = ret != 0;
 	}
-	ret = upatch_each_pinned(check_one, &w);
+	ret = upatch_each_pinned(check_one, w);
 	/* Nothing walked is nothing checked, coverage included. */
 	if (ret < 0) {
 		note_err(&c->check_err, ret);
 		note_err(&c->coverage_err, ret);
 	}
 	if (!ret)
-		check_tcx_order(&w);
+		check_tcx_order(w);
 }
 
-int upatch_device_links(const char *name, struct upatch_link_table *table)
+void upatch_checks_run(const struct measured_set *s, struct upatch_checks *c)
+{
+	struct checks_walk w = { .s = s, .c = c };
+
+	walk_run(&w);
+}
+
+/* The rows of name under the register lock and, with export, its record. */
+static int device_links_read(const char *name, struct upatch_link_table *table,
+			     struct links_export *export)
 {
 	struct upatch_checks checks = {
 		.link = upatch_link_table_add,
 		.link_ctx = table,
 		.only = name,
 	};
+	struct checks_walk w = { .c = &checks, .export = export };
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	struct measured_set *mset = NULL;
 	struct upatch_pins pins;
@@ -1137,15 +1200,47 @@ int upatch_device_links(const char *name, struct upatch_link_table *table)
 		ret = -ENOENT;
 	if (!ret)
 		ret = upatch_pins_read(name, &pins);
-	if (!ret && pins.nr_dev_progs) {
-		upatch_checks_run(mset, &checks);
+	if (!ret && (pins.nr_dev_progs || export)) {
+		w.s = mset;
+		walk_run(&w);
 		ret = checks.coverage_err;
 		if (!ret && checks.nr_failed_scripts)
 			ret = -EINVAL;
-		if (!ret && !checks.nr_plans)
+		if (export && export->ret == -ENODATA)
+			ret = -ENODATA;
+		else if (!ret && export)
+			ret = export->ret;
+		else if (!ret && !checks.nr_plans)
 			ret = -ESTALE;
 	}
 	measured_set_free(mset);
 	eventlog_unlock(lock);
 	return ret;
+}
+
+int upatch_device_links(const char *name, struct upatch_link_table *table)
+{
+	return device_links_read(name, table, NULL);
+}
+
+int upatch_links_export(const char *name, size_t max_bytes, char **out,
+			size_t *out_len)
+{
+	struct upatch_link_table table;
+	struct links_export export = {
+		.rows = &table,
+		.max_bytes = max_bytes,
+		.ret = -ESTALE,
+	};
+	int ret;
+
+	ret = device_links_read(name, &table, &export);
+	upatch_link_table_free(&table);
+	if (ret) {
+		xfree(export.body, export.body_len + 1);
+		return ret;
+	}
+	*out = export.body;
+	*out_len = export.body_len;
+	return 0;
 }

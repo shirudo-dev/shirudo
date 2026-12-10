@@ -78,6 +78,17 @@ Every map
 TLS, retry, size and S3 settings. Options on the command line take
 precedence.
 
+With an OTLP destination, ``--all`` then sends the link record of each
+loaded upatch whose attach script names an export function
+(:doc:`/reference/formats/map-export`). It reads the links of the upatch
+and runs the script under the register lock, as ``upatch get`` does. A
+record it cannot make is reported as ``upatch map: the link record of
+<upatch> is not exported: <reason>``, where the reason is that the
+archive is not what was loaded, that the attach script failed, or that
+the command runs outside the initial network namespace. One it cannot
+send is reported as ``upatch map: OTLP export of the link record of
+<upatch>: <error>``.
+
 With neither a JSON nor an OTLP destination, ``--all`` prints every map in
 full detail on standard output, draining every serializer-backed map
 unless ``--peek``. ``shirudo-map-export.timer`` runs ``upatch map --all``
@@ -153,11 +164,13 @@ Exit status
    * - Status
      - Meaning
    * - 0
-     - Every map was read and exported.
+     - Every map was read and exported, and with ``--all`` every link
+       record sent.
    * - 1
      - A map could not be read, written as JSON or sent. With ``--all``
        the other maps are still handled. Also, with ``--all``, the
-       configuration cannot be loaded.
+       configuration cannot be loaded, or a link record could not be made
+       or sent.
    * - 2
      - A usage error: an unknown or repeated option, a value missing,
        empty or invalid, positional arguments with

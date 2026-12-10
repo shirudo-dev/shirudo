@@ -1102,8 +1102,9 @@ on rides in a signed section as well, and runs with runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
-(``t6117``). ``upatch reconcile``, ``status`` and ``upatch get`` read it
-from the archived artifact under the same payload comparison as a
+(``t6117``). ``upatch reconcile``, ``status``, ``upatch get`` and
+``upatch map --all``, for the record its export function returns, read
+it from the archived artifact under the same payload comparison as a
 decoder. The
 state it runs in has no file, process or library access and no
 compiler, takes source text only, and reads the node through netlink
@@ -2134,6 +2135,13 @@ R21 upatches can be neutralized by changing their targets
    loaded, as for any device a plan names that does not run the
    program. ``t3122`` covers the move at a load and an unload, not a
    command stopped in between.
+
+   The log record a script's export function returns
+   (``shirudo.upatch.attach.export``) is made of the same reads and of
+   the links shirudo found, and the TPM signs none of it. Root shapes
+   what it says of a device and stops the timer that sends it. It
+   serves an operator who writes or checks a rule, and is no evidence
+   of which devices run a program (``t3124``).
 
    Reconcile adds no register event for the links it attaches and
    removes: TPM evidence covers the signed attach script and loaded

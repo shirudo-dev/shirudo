@@ -326,6 +326,29 @@ test_expect_success 'explicit OTEL endpoint overrides signal and generic endpoin
 	python3 -c '\''import json; assert json.load(open("otel.meta"))["path"] == "/v1/logs"'\''
 '
 
+test_expect_success 'the link record of a upatch carries the table its export function returned' '
+	rm -f otel.port otel.body otel.meta;
+	printf "%s" "{\"kvlistValue\":{\"values\":[{\"key\":\"devices\",\"value\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"eth0\"}]}}}]}}" >links.body &&
+	python3 "$M"/otel-mock.py success otel.port otel.body otel.meta &
+	server=$!;
+	i=0; while test ! -s otel.port && test $i -lt 50; do i=$((i+1)); sleep .02; done &&
+	port=$(cat otel.port) &&
+	"$H" send-links "http://127.0.0.1:$port" uplink-filter links.body &&
+	wait $server &&
+	python3 -c '\''
+import json
+assert json.load(open("otel.meta"))["path"] == "/v1/logs"
+scope, = json.load(open("otel.body"))["resourceLogs"][0]["scopeLogs"]
+assert scope["scope"]["name"] == "shirudo.upatch.attach", scope
+record, = scope["logRecords"]
+assert record["eventName"] == "shirudo.upatch.attach.export", record
+assert record["severityNumber"] == 9 and record["severityText"] == "INFO", record
+assert record["body"] == json.load(open("links.body")), record
+assert record["attributes"] == [{"key": "shirudo.upatch.name",
+                                 "value": {"stringValue": "uplink-filter"}}], record
+'\''
+'
+
 test_expect_success 'OTLP request and decoded-record limits reject only oversized payloads' '
 	bytes=$("$H" record-size) &&
 	for max in "$bytes" "$((bytes + 1))"

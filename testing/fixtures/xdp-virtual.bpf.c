@@ -12,6 +12,7 @@ const struct attach_manifest xdp_virtual_attach SEC(".rodata") = {
 	.api_version = 1,
 	.sources = { "netdev.lua", "xdp-virtual.lua" },
 	.entrypoint = "attach",
+	.export = "export",
 };
 
 SEC("xdp.frags")

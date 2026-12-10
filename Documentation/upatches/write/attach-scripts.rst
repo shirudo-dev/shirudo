@@ -15,7 +15,8 @@ into the upatch, so the choice of devices has the same signer as the
 programs. The target runs it at load, at boot restore and at each
 ``upatch reconcile`` pass, and attaches what its plan names. This page
 shows how to declare a script, write it, and what the target does with
-its plan.
+its plan. A script can also report the devices to a collector, which
+`Export a log record`_ covers.
 
 Before you begin
 ----------------
@@ -61,6 +62,10 @@ Declare the script
    at most 63 bytes. The target loads them into one Lua state in that
    order, so a library comes before the file that calls it.
 #. Name in ``entrypoint`` the global function that returns the plan.
+#. To send a log record about the devices and the links of the upatch,
+   name in ``export`` the global function that returns it, as
+   `Export a log record`_ shows. Leave the field out for a upatch that
+   exports none.
 
 ``shirudo build`` reads each source from the directory of the BPF source
 and, when it is not there, from the directory of shirudo's BPF headers,
@@ -104,8 +109,8 @@ The function takes one table and returns the plan:
      - ``1``
    * - ``input.reason``
      - ``"load"``, ``"boot"`` or ``"event"``: a ``upatch load``, a boot
-       restore, or any other run, which is a reconcile pass, ``status``
-       or ``upatch get``.
+       restore, or any other run, which is a reconcile pass, ``status``,
+       ``upatch get`` or a map export.
    * - ``input.programs``
      - A list of the upatch's programs in the order of its program
        table, each with ``name``, the function name, and ``section``.
@@ -214,6 +219,99 @@ A dump reads and never changes anything: shirudo sets the flags of a
 dump whatever the request holds, and offers ``NETLINK_ROUTE`` with
 ``GET`` message types and ``NETLINK_GENERIC`` alone.
 
+Export a log record
+-------------------
+
+The script that selects the devices can also report them. Name a second
+global function in the ``export`` field of the manifest:
+
+.. code-block:: c
+
+   	.entrypoint = "attach",
+   	.export = "export",
+
+The target calls it each time the map export runs with an OTLP endpoint
+(``shirudo upatch map --all``, which ``shirudo-map-export.timer`` starts
+every 60 seconds) and sends the table it returns as the body of one log
+record, the link record of :doc:`/reference/formats/map-export`:
+
+.. code-block:: lua
+
+   -- Each device, whether the rule selects it, and the links shirudo
+   -- found on it.
+   function export(input)
+   	local found, devices = {}, {}
+
+   	for _, link in ipairs(input.attached) do
+   		if link.state ~= "away" then
+   			local links = found[link.ifindex] or {}
+
+   			links[#links + 1] = {
+   				program = link.program,
+   				state = link.state,
+   				reason = link.reason,
+   			}
+   			found[link.ifindex] = links
+   		end
+   	end
+   	for _, dev in ipairs(netdev.list()) do
+   		devices[#devices + 1] = {
+   			name = dev.name,
+   			ifindex = dev.ifindex,
+   			kind = dev.kind,
+   			selected = netdev.known_as(dev, "uplink0"),
+   			links = found[dev.ifindex] or {},
+   		}
+   	end
+   	return { devices = devices }
+   end
+
+``input`` has these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Field
+     - Value
+   * - ``input.schema``
+     - ``1``
+   * - ``input.programs``
+     - The same list the function that returns the plan gets.
+   * - ``input.attached``
+     - A list of the device links shirudo found for the upatch, the
+       rows ``upatch get`` prints under ``Device links``
+       (:doc:`/reference/cli/upatch-get`). Each has ``program``, the
+       function name, ``ifindex``, ``state`` and, where the row has
+       one, ``reason``. The ``ifindex`` of a link in state ``away`` is
+       the index its device has in the other network namespace.
+
+When you write the function:
+
+- It runs in a Lua state of its own, into which the sources loaded in
+  their order. It can call every function of the script, the rule among
+  them, and sees no value another run left behind.
+- It reads the devices as the function that returns the plan does,
+  through ``netdev`` and ``shirudo.nl_dump()``, under the budgets of
+  `Know the limits`_.
+- It returns a table of strings, numbers, booleans and tables, at most
+  32 tables inside one another. shirudo writes it as a log decoder's
+  table (:doc:`/upatches/write/decoders`): a table whose keys are 1 to
+  n becomes an array, and the keys of any other table are sorted by
+  their bytes, so the same table gives the same body, byte for byte.
+- The body is at most ``map_export.log_record_max_bytes`` bytes as an
+  OTLP value, 1048576 unless the config sets another.
+- shirudo runs the function that returns the plan first, for the links.
+  When either function fails, or the table is not one of the kind
+  above, no record is sent: ``upatch map --all`` prints ``upatch map:
+  the link record of <upatch> is not exported: its attach script
+  failed`` and exits 1, and the journal has the error after ``attach
+  script:``.
+
+The record holds what the script read on the node, and root arranges
+most of what a device reports. Use it to write and check a rule, not as
+evidence: ``upatch get`` and ``status`` show the links shirudo holds.
+
 Know the limits
 ---------------
 
@@ -230,7 +328,9 @@ functions of ``string``. It gets these budgets for one run:
    * - Limit
      - Value
    * - Instructions
-     - 1000000, and 1000 more for each answer a dump returned
+     - 1000000, and 1000 more for each answer a dump returned. The
+       export function gets 100 more for each link of
+       ``input.attached``.
    * - Memory
      - 32 MiB
    * - Time
@@ -296,6 +396,10 @@ loader whose data holds it, so an edited script never runs.
    * - ``upatch get``
      - Attaches nothing. Under ``Device links`` it lists each link the
        plan names and each link the upatch has, with its state.
+   * - ``upatch map --all``
+     - Attaches nothing. With an OTLP endpoint it hands the links to
+       the export function of a script that names one, see
+       `Export a log record`_.
 
 :doc:`/upatches/write/attach-kinds` gives what each refusal of a device
 does and what each operation does with a script that fails.
