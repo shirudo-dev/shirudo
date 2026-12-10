@@ -674,9 +674,6 @@ if [[ "$VM_MODE" == interactive ]]; then
 	systemctl enable shirudo.service
 	systemctl enable --now shirudo-map-export.timer
 	systemctl enable --now shirudo-keepalive.timer
-	install -D -m 0644 "$BUNDLE/root/usr/lib/udev/rules.d/90-shirudo-xdp-reconcile.rules" \
-		/usr/lib/udev/rules.d/90-shirudo-xdp-reconcile.rules
-	udevadm control --reload
 	systemctl enable --now shirudo-xdp-reconcile.timer
 	systemctl enable --now shirudo-xdp-reconcile.socket
 	systemctl enable --now shirudo-bpm-repo-update.timer

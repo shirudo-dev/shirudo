@@ -140,9 +140,8 @@ The systemd units run the commands. ``shirudo-initrd.service`` runs
 root file system through a drop-in that starts the binary from the
 runtime image. Timers start ``shirudo bpm repo update`` and ``shirudo bpm
 upgrade``, ``shirudo bpm tree sync``, the status keepalive and the map
-export. A socket unit for every change of a network device, a udev rule
-for every new one, and a timer after
-boot, start ``shirudo upatch reconcile``, which runs the attach script
+export. A socket unit for every change of a network device, and a timer
+after boot, start ``shirudo upatch reconcile``, which runs the attach script
 of each upatch that has one and makes its device links those of the
 plan.
 

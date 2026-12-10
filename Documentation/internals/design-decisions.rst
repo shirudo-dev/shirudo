@@ -38,7 +38,7 @@ Agentless targets
 A target runs no daemon and takes no connection. Every operation
 is a one-shot ``shirudo`` command, started by hand, by a systemd timer, or
 for ``upatch reconcile`` by systemd when the kernel reports a change of a
-network device or udev a new one.
+network device.
 
 A long-running process is something root can trace, stop or feed
 input to for as long as it runs, and a socket that takes connections is

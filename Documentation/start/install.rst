@@ -67,7 +67,6 @@ Packages
          ``shirudo-xdp-reconcile``, ``shirudo-bpm-repo-update`` and
          ``shirudo-bpm-tree-sync``, each with its timer
        - the socket unit ``shirudo-xdp-reconcile.socket``
-       - the udev rule ``90-shirudo-xdp-reconcile.rules``
        - bash completion
 
        It carries no key and no configuration file.

@@ -29,7 +29,7 @@ Description
 
 ``reconcile`` runs one pass and exits. systemd starts it:
 ``shirudo-xdp-reconcile.socket`` when the kernel reports a change of a
-network device, a udev rule when one appears, and
+network device, and
 ``shirudo-xdp-reconcile.timer`` 60 seconds after the previous pass
 (:doc:`/reference/systemd-units`). Started with the socket, ``shirudo``
 first drops the reports queued on it and waits until none arrived for

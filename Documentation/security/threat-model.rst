@@ -2034,8 +2034,8 @@ R21 upatches can be neutralized by changing their targets
    whose carrier flaps, starts passes for as long as it does, 15 in
    2 seconds at most. A device stays uncovered while its XDP slot is
    occupied, it has no native XDP, its driver refuses the program, its
-   tcx chain is full, or root stops the socket unit, the timer and the
-   udev rule. ``status`` lists every such
+   tcx chain is full, or root stops the socket unit and the timer.
+   ``status`` lists every such
    device under ``PlansApplied`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
@@ -2051,8 +2051,7 @@ R21 upatches can be neutralized by changing their targets
    program, not for each device: once one driver refused the program, a
    second device that lacks the link and shows no reason reads as
    skipped as well, also one no pass reached because root stopped the
-   socket unit, the timer and the udev rule. A link that must not go
-   unseen says
+   socket unit and the timer. A link that must not go unseen says
    ``"fail"``.
    At boot restore a device that refuses a link whose ``on_refusal`` is
    ``"fail"``, by its driver or because a upatch restored before holds
