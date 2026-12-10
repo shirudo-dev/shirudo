@@ -194,10 +194,10 @@ static int xdp_upatch_complete(const char *name, const struct prog_spec *specs,
 	int ret;
 
 	for (i = 0; i < nr_progs; i++) {
-		if (specs[i].kind != UPATCH_ATTACH_XDP)
+		if (!kind_is_device(specs[i].kind))
 			continue;
 		nr_xdp++;
-		if (upatch_xdp_prog_pin(pin, sizeof(pin), name, i))
+		if (upatch_dev_prog_pin(pin, sizeof(pin), name, specs[i].kind, i))
 			return -ENAMETOOLONG;
 		if (stat(pin, &st))
 			return errno == ENOENT ? 0 : -errno;
@@ -215,16 +215,16 @@ static int links_complete_specs(const char *name,
 {
 	struct upatch_pins pins;
 	__u32 i, nr_attach = 0;
-	bool has_xdp = false;
+	bool has_device = false;
 	int ret;
 
 	for (i = 0; i < nr_progs; i++) {
 		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH)
 			nr_attach++;
-		if (specs[i].kind == UPATCH_ATTACH_XDP)
-			has_xdp = true;
+		if (kind_is_device(specs[i].kind))
+			has_device = true;
 	}
-	if (has_xdp)
+	if (has_device)
 		return xdp_upatch_complete(name, specs, nr_progs, nr_attach);
 	ret = upatch_pins_read(name, &pins);
 	return ret ? ret : upatch_pins_complete(&pins, nr_attach);
@@ -334,9 +334,10 @@ int upatch_device_pins(const char *name, const struct prog_spec *specs,
 	for (i = 0; i < nr_progs && !ret; i++) {
 		int fd;
 
-		if (specs[i].kind != UPATCH_ATTACH_XDP)
+		if (!kind_is_device(specs[i].kind))
 			continue;
-		fd = upatch_xdp_prog_open(name, i, &scan.prog_ids[i]);
+		fd = upatch_dev_prog_open(name, specs[i].kind, i,
+					  &scan.prog_ids[i]);
 		if (fd < 0)
 			ret = fd;
 		else
@@ -687,7 +688,7 @@ static int check_binaries(struct checks_walk *w, const char *name,
 
 /*
  * One verified read of a upatch's archive serves the checks: its hash
- * and the device links its attach script plans where it has XDP
+ * and the device links its attach script plans where it has device
  * programs, the links its metadata implies, and the files it labels or
  * probes.
  */
@@ -698,7 +699,7 @@ static int check_one(const char *name, void *ctx)
 	struct prog_spec *specs = NULL;
 	struct upatch_pins pins;
 	struct upatch u;
-	bool xdp;
+	bool has_device;
 	int ret;
 
 	if (!upatch_pin_measured(w->s, name, payload))
@@ -711,14 +712,14 @@ static int check_one(const char *name, void *ctx)
 	}
 	if (ret)
 		return note_links_unverified(w, name);
-	xdp = pins.nr_xdp_progs;
+	has_device = pins.nr_dev_progs;
 	ret = upatch_archive_verify(name, payload, &u);
-	if (ret == -ESTALE && xdp) {
+	if (ret == -ESTALE && has_device) {
 		ret = note_changed(w, name);
 		return ret ? ret : note_links_unverified(w, name);
 	}
 	if (ret) {
-		if (xdp) {
+		if (has_device) {
 			note_err(&w->c->check_err, ret);
 			note_err(&w->c->coverage_err, ret);
 		}
@@ -731,7 +732,7 @@ static int check_one(const char *name, void *ctx)
 		upatch_close(&u);
 		if (ret != -ESTALE) {
 			note_err(&w->c->check_err, ret);
-			if (xdp)
+			if (has_device)
 				note_err(&w->c->coverage_err, ret);
 			note_err(&w->c->binary_coverage_err, ret);
 			return 0;
@@ -740,7 +741,7 @@ static int check_one(const char *name, void *ctx)
 	}
 	ret = note_links(w, name, links_complete_specs(name, specs,
 						       u.hdr.nr_progs));
-	if (!ret && xdp)
+	if (!ret && has_device)
 		ret = check_coverage(w, name, payload, &u, specs);
 	if (!ret)
 		ret = check_binaries(w, name, &u, specs);
