@@ -26,7 +26,12 @@ as done where an install finds its own payload there, pins
 whose failure takes the pins out and fails the load), archives
 (`persist_upatch()`), extends the register (`chain_extend()`) and appends
 the eventlog record (`eventlog_append()`); an archive copy or an
-extension that fails undoes the load (`unload_unmeasured()`). An unload
+extension that fails undoes the load (`unload_unmeasured()`). A load, and
+a reconcile pass under the same lock, then notes the links devices
+refused (`note_link_refusals()`): each is a register event and a
+`link_refused` record, extended and appended like a load's, that touches
+no pin and no archive and that the fold of the measured set skips
+(`Shirudo.EventlogRecord.read_link`), so the model leaves it out. An unload
 (`cmd_upatch_unload()`) takes the lock, runs the undo pass, checks the
 pin's xattr against the directive, extends, appends, then detaches
 (`remove_pin_dir()`) and removes the archive. A live key revocation

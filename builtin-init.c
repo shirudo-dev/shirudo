@@ -1471,7 +1471,7 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 			return ret;
 		}
 		max_bytes = cfg.eventlog_max_bytes;
-		full = eventlog_would_exceed(max_bytes);
+		full = eventlog_would_exceed(max_bytes, 1);
 		if (full) {
 			pr_err("eventlog: %s would exceed eventlog.max_bytes %llu; the chain is not extended (eventlog_full)",
 			       eventlog_path(), max_bytes);

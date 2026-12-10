@@ -103,8 +103,8 @@ document passes, as `A verify that pins nothing`_ shows.
        made for it under the endorsement key. Needs ``--ak-name``.
    * - ``--allow-runtime-events``
      - Optional. With ``--cert=``, accepts any number of loads, unloads,
-       revocations and tree operations after boot, as long as each one
-       replays and derives from its own fields. It does not compare them
+       revocations, tree operations and refused links after boot, as
+       long as each one replays and derives from its own fields. It does not compare them
        with anything you expect. Pin runtime events with
        ``--expect-chain`` instead.
    * - ``--strict-anchor``
@@ -496,6 +496,10 @@ records, never from the target's eventlog.
    ``unload:<name>=<payload-sha256>``,
    ``revoke:<label>=<cert-sha256>``, ``tree:<seq>=<digest>`` or
    ``tree-leave:<tree-id>@<seq>=<projection-root>``.
+   ``predict`` takes no refused link: a target whose eventlog holds a
+   ``link_refused`` record has a register that ``--expect-chain``
+   cannot name beforehand, and verifies with ``--cert=`` and
+   ``--allow-runtime-events``.
 
    ``Set digest:`` covers the boot set, ``Init event:`` is the init
    record's digest and ``Register at boot:`` is the register right after

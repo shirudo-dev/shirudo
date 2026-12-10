@@ -93,7 +93,8 @@ Every record carries these fields:
    * - ``type``
      - string
      - ``init``, ``upatch_load``, ``upatch_unload``, ``java_load``,
-       ``java_unload``, ``key_revoke``, ``tree_op`` or ``tree_leave``.
+       ``java_unload``, ``key_revoke``, ``tree_op``, ``tree_leave`` or
+       ``link_refused``.
    * - ``boot_id``
      - string
      - ``/proc/sys/kernel/random/boot_id`` at the append.
@@ -154,6 +155,20 @@ Event kinds
        ``projection_root`` (64 hex digits), the tree the node left and
        its cursor and projection root there. ``chain``: the register
        value after the event.
+   * - ``link_refused``
+     - ``shirudo upatch load`` and ``shirudo upatch reconcile``, when a
+       device refuses a link that the plan of the upatch's attach script
+       names: once per boot for each upatch, program and ``category``,
+       with the first device that refused. A load writes it after its
+       ``upatch_load`` record, or after it took back a load that the
+       refusal failed. Boot restore writes none: the first reconcile
+       pass after ``init`` records a refusal that still stands.
+     - ``upatch``: object with ``name`` and ``payload_sha256``.
+       ``link``: object with ``program`` (the program's name),
+       ``ifindex`` (integer), ``device`` (the device's name at the
+       attach) and ``category``: ``xdp_device_occupied``,
+       ``xdp_native_unsupported``, ``xdp_multibuf_unsupported`` or
+       ``xdp_driver_refused``, see :doc:`failure-categories`.
 
 Fields of an init record
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -229,11 +244,13 @@ event's fields. Hex fields enter the hash as their 32 decoded bytes.
 ``attest verify`` recomputes every non-``init`` digest from the
 record's own fields and fails a record whose digest does not derive
 from them. Its report names a record by what the digest covers: the
-upatch name, the tree ``seq`` and ``operation_digest``, or the
-certificate's ``cert_sha256``. A tree operation's ``op`` and ``id`` and
-a key's ``fingerprint`` are not shown, as verify cannot tie them to the
-digest. Evidence with a record ``type`` other than lowercase letters and
-``_``, or a upatch record without a valid upatch name, is no evidence
+upatch name, the tree ``seq`` and ``operation_digest``, the
+certificate's ``cert_sha256``, or a refused link's upatch name,
+``program``, ``ifindex`` and ``category``. A tree operation's ``op`` and
+``id``, a key's ``fingerprint`` and a refused link's ``device`` are not
+shown, as verify cannot tie them to the digest. Evidence with a record
+``type`` other than lowercase letters and ``_``, or a upatch or
+``link_refused`` record without a valid upatch name, is no evidence
 document.
 
 .. list-table::
@@ -260,6 +277,9 @@ document.
    * - ``tree_leave``
      - ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
        tree_id)``
+   * - ``link_refused``
+     - ``SHA256("shirudo-link-refused\0" || payload_sha256 || ifindex ||
+       category || "\0" || program || "\0" || name)``
 
 - ``name`` is the upatch name's bytes without a terminating NUL, at most
   256 bytes.
@@ -267,6 +287,12 @@ document.
   big-endian integers.
 - ``tree_id`` is the tree ID's bytes without a terminating NUL, at most
   127 bytes.
+- ``ifindex`` is the device's interface index as a 4-byte big-endian
+  integer, never 0. ``category`` is one of the four words a
+  ``link_refused`` record takes, and ``program`` 1 to 63 letters,
+  digits and ``_``. Neither holds a NUL, so the one behind each ends
+  it. A ``link_refused`` record with other values has no digest, and
+  every reader that derives digests refuses it.
 - ``set_digest`` is the SHA-256 of one line ``<payload_sha256> <name>\n``
   per member of ``set``, prefixed with ``java `` for a member whose
   ``type`` is ``java``, sorted by name, concatenated. An empty set
@@ -313,7 +339,11 @@ namespace of its own, so they select the boot by the TPM instead:
 A refusal is ``tampered`` for a load or an unload and an ``ALERT`` of
 ``UpatchesMeasured`` in ``status``. An ``init`` record starts the set
 over with its ``set``, and an ``upatch_load`` or ``upatch_unload``
-record adds or removes its upatch.
+record adds or removes its upatch. A ``link_refused`` record adds and
+removes none. The fold keeps the upatch, program and category of each,
+up to 4096 a boot, which is how ``upatch load`` and ``upatch reconcile``
+write one record for a refusal that every pass meets again. Past 4096
+they write no more.
 Only an ``init`` record's ``set`` counts. Lean 4 proves the fold holds a
 upatch exactly when the last record that bears on it, an ``init`` record
 or a load or unload of it, leaves it loaded: its load, or an ``init``
@@ -359,7 +389,11 @@ Size limits
        phase ``pre_flight``). ``init`` fails without binding the
        register. ``tree_op``, ``tree_leave``, ``key_revoke`` and the
        ``upatch_unload`` records of a revocation or a leave are appended
-       without this check.
+       without this check. A ``link_refused`` record that would exceed
+       the limit is neither extended nor appended, and the command that
+       met the refusal fails with ``eventlog_full`` in the phase
+       ``tpm_extend``: a load that would have succeeded is undone, and a
+       reconcile pass keeps its links and exits 1.
    * - Reader cap, 8 MiB
      - Readers load at most 8388608 bytes: the eventlog alone, and the
        eventlog and the pending record together. Above that the replay

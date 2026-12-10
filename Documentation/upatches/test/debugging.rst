@@ -84,10 +84,12 @@ Find the cause
           LSM link is not pinned, or the register is not the
           ``--expect-chain`` value. Do not retry. Follow
           :doc:`/operate/troubleshoot/incident-tampered`.
-      * - ``pre_flight``
+      * - ``pre_flight``, ``tpm_extend``
         - ``eventlog_full``
         - The eventlog would grow past ``eventlog.max_bytes``. Nothing was
-          loaded. The operator has to make room.
+          loaded, or in ``tpm_extend`` the load was undone for the
+          records of links that devices refused. The operator has to
+          make room.
       * - ``pre_flight``
         - ``upatches_full``
         - 4096 upatches are loaded, the most a target holds. Nothing was

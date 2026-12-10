@@ -212,6 +212,10 @@ struct ev_proj {
 	char up_payload[65];
 	char key_fp[65];
 	char tree_id[UPATCH_NAME_MAX + 1];
+	char link_program[CHAIN_LINK_PROGRAM_MAX + 1];
+	char link_device[XDP_IFNAME_MAX];
+	char link_category[CHAIN_LINK_CATEGORY_MAX + 1];
+	__s64 link_ifindex;
 };
 
 static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
@@ -230,6 +234,15 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		{ "id", JSON_T_STRING, ev->tree_id,
 		  sizeof(ev->tree_id), 0, NULL, 0 },
 	};
+	struct json_field link[] = {
+		{ "program", JSON_T_STRING, ev->link_program,
+		  sizeof(ev->link_program), 0, NULL, 0 },
+		{ "ifindex", JSON_T_INT, &ev->link_ifindex, 0, 0, NULL, 0 },
+		{ "device", JSON_T_STRING, ev->link_device,
+		  sizeof(ev->link_device), 0, NULL, 0 },
+		{ "category", JSON_T_STRING, ev->link_category,
+		  sizeof(ev->link_category), 0, NULL, 0 },
+	};
 	struct json_field f[] = {
 		{ "ts", JSON_T_STRING, ev->ts, sizeof(ev->ts),
 		  0, NULL, 0 },
@@ -244,6 +257,7 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		{ "upatch", JSON_T_OBJECT, NULL, 0, 0, up, 2 },
 		{ "key", JSON_T_OBJECT, NULL, 0, 0, key, 1 },
 		{ "tree", JSON_T_OBJECT, NULL, 0, 0, tree, 1 },
+		{ "link", JSON_T_OBJECT, NULL, 0, 0, link, ARRAY_SIZE(link) },
 	};
 
 	*ev = (struct ev_proj){};
@@ -291,6 +305,14 @@ static void emit_event(const struct ev_proj *ev, void *ctx)
 		json_obj_open_key(e, "upatch");
 		json_kv_string(e, "name", ev->up_name);
 		json_kv_string(e, "payload_sha256", ev->up_payload);
+		json_obj_close(e);
+	}
+	if (ev->link_program[0]) {
+		json_obj_open_key(e, "link");
+		json_kv_string(e, "program", ev->link_program);
+		json_kv_int(e, "ifindex", ev->link_ifindex);
+		json_kv_string(e, "device", ev->link_device);
+		json_kv_string(e, "category", ev->link_category);
 		json_obj_close(e);
 	}
 	json_obj_close(e);

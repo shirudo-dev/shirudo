@@ -32,6 +32,24 @@ set over (`measuredSet_init`): what comes before it changes the set only
 by failing, so `measured_set_log()` gives the set of the last init on.
 `Record.events` is what `upatches_line()` makes of each record shirudo
 writes, a set only in an init record.
+
+The set also keeps the links devices refused this boot.
+`verified_upatches()`, the walk of `measured_set_boot()`, hands it each
+record in turn: an init record starts the refusals over
+(`refusals_free()` in `measured_event()`), and a `link_refused` record
+adds its upatch name, payload, program and category (`refusal_add()`)
+unless `measured_link_refused()` already answers for them. That lookup
+answers for every refusal once the set holds `MEASURED_REFUSALS_MAX` of
+them, so a full set takes no more and the walk does not fail. An
+allocation that fails ends the walk and is left out. `noteStep` follows
+the three, `noted` the walk. A refusal a record names after the last
+init record is answered for, whatever came before and however full the
+set is (`refused_noted`), which is what lets a command note each kind of
+refusal once a boot. A refusal the set holds is one a record named after
+the last init record (`noted_refused`). The set never passes its cap
+(`noted_length`). Without the answer of a full set, the lookup would not
+find a refusal past the cap and every pass would note it again
+(`full_drops`).
 -/
 
 namespace Shirudo.Measured
@@ -410,5 +428,161 @@ theorem holds_records {records : List Record} {s : List Entry}
     measuredHolds s name p = true ↔
       lastAbout name (records.flatMap Record.events) = some (.load name p) :=
   holds_iff h name p
+
+/-! ### The links devices refused this boot -/
+
+/-- `MEASURED_REFUSALS_MAX` of util/measured.h. -/
+def refusalsMax : Nat := 4096
+
+/-- `struct measured_refusal`: what one record a boot stands for. -/
+structure Refusal where
+  name : List UInt8
+  payloadHex : List UInt8
+  program : List UInt8
+  category : List UInt8
+deriving DecidableEq
+
+/-- `measured_link_refused()`: a full set answers for every refusal. -/
+def linkRefused (rs : List Refusal) (r : Refusal) : Bool :=
+  decide (rs.length = refusalsMax) || rs.contains r
+
+/-- `refusal_add()` for a record that names a refusal. -/
+def refusalAdd (rs : List Refusal) (r : Refusal) : List Refusal :=
+  if linkRefused rs r then rs else rs ++ [r]
+
+/-- What `verified_upatches()` hands the set for one record. -/
+inductive Note where
+  | init
+  | refused (r : Refusal)
+  | other
+deriving DecidableEq
+
+/-- One record: `refusals_free()` for an init record, `refusal_add()`
+for a `link_refused` one, nothing for any other. -/
+def noteStep (rs : List Refusal) : Note → List Refusal
+  | .init => []
+  | .refused r => refusalAdd rs r
+  | .other => rs
+
+/-- The refusals of the set after the walk of `records`. -/
+def noted (records : List Note) : List Refusal := records.foldl noteStep []
+
+theorem noteStep_length {rs : List Refusal} (h : rs.length ≤ refusalsMax)
+    (n : Note) : (noteStep rs n).length ≤ refusalsMax := by
+  cases n with
+  | init => simp [noteStep]
+  | other => exact h
+  | refused r =>
+    show (refusalAdd rs r).length ≤ refusalsMax
+    unfold refusalAdd
+    split
+    · exact h
+    · next hl =>
+      have hne : rs.length ≠ refusalsMax := fun he =>
+        hl (by simp [linkRefused, he])
+      simp only [List.length_append, List.length_cons, List.length_nil]
+      omega
+
+theorem foldl_length : ∀ (l : List Note) (rs : List Refusal),
+    rs.length ≤ refusalsMax → (l.foldl noteStep rs).length ≤ refusalsMax
+  | [], _, h => h
+  | n :: l, _, h => foldl_length l _ (noteStep_length h n)
+
+/-- The set never holds more than its cap. -/
+theorem noted_length (records : List Note) :
+    (noted records).length ≤ refusalsMax :=
+  foldl_length records [] (by simp [refusalsMax])
+
+theorem noteStep_keeps {rs : List Refusal} {r : Refusal} {n : Note}
+    (h : linkRefused rs r = true) (hn : n ≠ .init) :
+    linkRefused (noteStep rs n) r = true := by
+  cases n with
+  | init => exact absurd rfl hn
+  | other => exact h
+  | refused r' =>
+    show linkRefused (refusalAdd rs r') r = true
+    unfold refusalAdd
+    split
+    · exact h
+    · next hl =>
+      have hne : rs.length ≠ refusalsMax := fun he =>
+        hl (by simp [linkRefused, he])
+      have hmem : r ∈ rs := by
+        simpa [linkRefused, hne] using h
+      simp [linkRefused, hmem]
+
+theorem noteStep_adds (rs : List Refusal) (r : Refusal) :
+    linkRefused (noteStep rs (.refused r)) r = true := by
+  show linkRefused (refusalAdd rs r) r = true
+  unfold refusalAdd
+  split
+  · next hl => exact hl
+  · simp [linkRefused]
+
+theorem foldl_noted : ∀ (post : List Note) (rs : List Refusal) (r : Refusal),
+    Note.init ∉ post →
+    (linkRefused rs r = true ∨ Note.refused r ∈ post) →
+    linkRefused (post.foldl noteStep rs) r = true
+  | [], _, _, _, h => by
+    rcases h with h | h
+    · exact h
+    · cases h
+  | n :: post, rs, r, hi, h => by
+    have hn : n ≠ .init := fun he => hi (he ▸ List.mem_cons_self)
+    have hi' : Note.init ∉ post := fun hm => hi (List.mem_cons_of_mem n hm)
+    refine foldl_noted post (noteStep rs n) r hi' ?_
+    rcases h with h | h
+    · exact Or.inl (noteStep_keeps h hn)
+    · rcases List.mem_cons.1 h with h | h
+      · exact Or.inl (h ▸ noteStep_adds rs r)
+      · exact Or.inr h
+
+/-- A refusal a record names after the last init record is answered for,
+whatever the log held before and however full the set is. -/
+theorem refused_noted (pre post : List Note) (r : Refusal)
+    (hi : Note.init ∉ post) (h : Note.refused r ∈ post) :
+    linkRefused (noted (pre ++ post)) r = true := by
+  simp only [noted, List.foldl_append]
+  exact foldl_noted post _ r hi (Or.inr h)
+
+/-- An init record starts the refusals over. -/
+theorem noted_init (pre post : List Note) :
+    noted (pre ++ .init :: post) = noted post := by
+  simp [noted, List.foldl_append, noteStep]
+
+theorem foldl_mem : ∀ (l : List Note) (rs : List Refusal) (r : Refusal),
+    r ∈ l.foldl noteStep rs → r ∈ rs ∨ Note.refused r ∈ l
+  | [], _, _, h => Or.inl h
+  | n :: l, rs, r, h => by
+    rcases foldl_mem l (noteStep rs n) r h with h | h
+    · cases n with
+      | init => simp [noteStep] at h
+      | other => exact Or.inl h
+      | refused r' =>
+        have h' : r ∈ refusalAdd rs r' := h
+        unfold refusalAdd at h'
+        split at h'
+        · exact Or.inl h'
+        · rcases List.mem_append.1 h' with h' | h'
+          · exact Or.inl h'
+          · exact Or.inr (List.mem_singleton.1 h' ▸ List.mem_cons_self)
+    · exact Or.inr (List.mem_cons_of_mem n h)
+
+/-- A refusal the set holds is one a record named after the last init
+record. -/
+theorem noted_refused (pre post : List Note) (r : Refusal)
+    (h : r ∈ noted (pre ++ .init :: post)) : Note.refused r ∈ post := by
+  rw [noted_init] at h
+  rcases foldl_mem post [] r h with h | h
+  · cases h
+  · exact h
+
+/-- Without the answer of a full set, a refusal past the cap is noted at
+every pass: the set takes no more, so a lookup of its entries alone does
+not find it. -/
+theorem full_drops (rs : List Refusal) (r : Refusal)
+    (hfull : rs.length = refusalsMax) (hr : r ∉ rs) :
+    (refusalAdd rs r).contains r = false := by
+  simp [refusalAdd, linkRefused, hfull, hr]
 
 end Shirudo.Measured

@@ -1247,6 +1247,8 @@ build/unit/bpm_state: LDFLAGS += -Wl,--wrap=state_root_open
 build/unit/bpm_state: testing/unit/bpm_state_test.h
 build/unit/upatch_pins: testing/unit/upatch_pins_test.h
 build/unit/upatch_pins: LDFLAGS += -Wl,--wrap=opendir,--wrap=readdir64,--wrap=getxattr
+build/unit/measured: LDFLAGS += -Wl,--wrap=chain_live
+build/unit/measured: testing/unit/measured_test.h
 build/unit/xdp: LDFLAGS += -Wl,--wrap=recvmsg
 build/unit/xdp: testing/unit/xdp_test.h
 build/unit/netlink: LDFLAGS += -Wl,--wrap=socket,--wrap=sendto \

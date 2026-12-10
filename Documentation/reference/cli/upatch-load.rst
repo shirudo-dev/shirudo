@@ -14,7 +14,8 @@ register.
 
 Runs on: target, as root with the runtime binary. Requires: ``init``
 completed this boot. Changes measured state: yes, one ``upatch_load``
-event.
+event, and one ``link_refused`` event for each program and failure
+category with which a device refused a link of the plan.
 
 Usage
 -----
@@ -95,6 +96,18 @@ Description
 #. It extends the register with the ``upatch_load`` event for the name and
    payload digest, and appends the event to the eventlog (``tpm_extend``
    phase).
+#. It records each link of the plan that a device refused, whatever the
+   link's ``on_refusal``: one ``link_refused`` event and eventlog
+   record for each program and failure category, with the first device
+   that refused (:doc:`/reference/eventlog`). A load counts these
+   records with its own before it writes its archive: when
+   ``eventlog.max_bytes`` leaves no room for all of them, it is undone
+   and fails with ``eventlog_full`` (``tpm_extend`` phase), as a
+   refusal without a record is one no verifier sees. A load that the
+   refusal failed records it after it removed its pins, as far as the
+   eventlog has room, and the journal has the rest. A record that
+   cannot be written after the load's own is an error in the journal
+   and leaves the result of the load as it is.
 
 A Java upatch (see :doc:`/upatches/write/java-agents`) takes these steps
 in place of loading, running and attaching a loader: ``load`` checks its
@@ -194,8 +207,9 @@ Report
    * - ``kernel``
      - ``release``, the running kernel
    * - ``tpm``
-     - ``nv_index`` and ``chain_after``, the register after the event, on
-       success, ``null`` otherwise
+     - ``nv_index`` and ``chain_after``, the register after the last
+       event of the command, on success, ``null`` otherwise: a load that
+       failed reports ``null`` also when it recorded a refused link
 
 Exit status and failure categories
 ----------------------------------

@@ -553,7 +553,10 @@ Meaning
    The next record would take the eventlog past ``eventlog.max_bytes``.
    The command refused before it loaded or extended anything:
    ``upatch load: eventlog /var/lib/shirudo/eventlog would exceed
-   eventlog.max_bytes <n>; refused, nothing loaded or extended``.
+   eventlog.max_bytes <n>; refused, nothing loaded or extended``. In
+   the phase ``tpm_extend`` the records of links that devices refused
+   have no room: a load was undone, and ``upatch reconcile`` kept its
+   links and exits 1 at every pass.
 
 Causes
    The eventlog grows by one record per boot, load, unload, revocation

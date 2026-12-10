@@ -36,6 +36,18 @@ bool measured_holds(const struct measured_set *s, const char *name,
  * one more is refused before it is made.
  */
 bool measured_room(const struct measured_set *s, const char *name);
+
+#define MEASURED_REFUSALS_MAX	4096
+
+/*
+ * Whether the records measured_set_boot() folded note a link of the
+ * upatch's program that a device refused with category, which a boot
+ * notes once. True for every refusal once the boot has noted
+ * MEASURED_REFUSALS_MAX.
+ */
+bool measured_link_refused(const struct measured_set *s, const char *name,
+			   const char *payload_hex, const char *program,
+			   const char *category);
 void measured_set_free(struct measured_set *s);
 
 struct measured_upatch;

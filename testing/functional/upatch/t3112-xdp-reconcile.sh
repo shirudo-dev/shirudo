@@ -5,10 +5,11 @@
 # t3112 -- `upatch reconcile` runs the attach script of each loaded upatch
 # with an XDP program again and makes the device links those of its plan:
 # it attaches what is missing and removes the links of devices that are
-# gone, that left the namespace or that the plan no longer names. A device
-# that takes the index of a planned one while the pass waits for the
-# register lock gets the link by that index, and loses it to the second
-# run of the script, which does not name it.
+# gone, that left the namespace or that the plan no longer names, and it
+# records a link that a device refuses once a boot. A device that takes
+# the index of a planned one while the pass waits for the register lock
+# gets the link by that index, and loses it to the second run of the
+# script, which does not name it.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -36,6 +37,13 @@ unload() {
 
 reconcile() {
 	"$SHIRUDO_BIN" upatch reconcile
+}
+
+# The link_refused records of upatch $1 with the category $2: one a boot,
+# whichever load or pass met the refusal first.
+refusals() {
+	grep "\"type\":\"link_refused\"" /var/lib/shirudo/eventlog |
+		grep "\"name\":\"$1\"" | grep -c "\"category\":\"$2\""
 }
 
 add_pair() {
@@ -147,6 +155,7 @@ test_xdp_success 'a device another program occupies is left alone' '
 	[ "$("$H" query xdpc)" = "$id" ] &&
 	! printf "%s\n" "$out" | grep -q "attach to xdpc" &&
 	! ls "$B/$NAME" | grep -q "^link_" &&
+	[ "$(refusals "$NAME" xdp_device_occupied)" = 1 ] &&
 	"$SHIRUDO_BIN" status |
 		grep -q "XdpCovered *WARN .*$NAME on xdpc (another XDP program attached)" &&
 	unload "$CONFLICT" &&
@@ -264,7 +273,30 @@ test_xdp_success 'a driver refusing one device warns, spares the others and show
 	[ "$("$H" query xdpc)" = 0 ] &&
 	[ "$("$H" query xdpe)" -gt 0 ] &&
 	printf "%s\n" "$out" | grep -q "attach to xdpc" &&
-	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (no native XDP)"
+	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (no native XDP)" &&
+	[ "$(refusals "$NAME" xdp_driver_refused)" = 1 ]
+'
+
+# No load in this family's boot has the conflict fixture meet a bridge, so
+# the record is this pass's to write.
+test_xdp_success 'a pass records a refused link once and reports the register it left' '
+	load "$CONFLICT" &&
+	ip link add xdpe type bridge && ip link set xdpe up &&
+	[ "$(refusals "$CONFLICT" xdp_native_unsupported)" = 0 ] &&
+	tpm=$("$SHIRUDO_BIN" upatch reconcile --report=- 2>/dev/null |
+		report_field tpm) &&
+	case $tpm in *chain_after*) true ;; *) false ;; esac &&
+	[ "$(refusals "$CONFLICT" xdp_native_unsupported)" = 1 ] &&
+	"$SHIRUDO_BIN" status --include-eventlog |
+		grep -q "link_refused  *$CONFLICT " &&
+	"$SHIRUDO_BIN" status --json --include-eventlog |
+		grep -q "\"link\":{\"program\":\"xdp_virtual\",\"ifindex\":[0-9]*,\"device\":\"xdpe\",\"category\":\"xdp_native_unsupported\"}" &&
+	"$SHIRUDO_BIN" status --check &&
+	lines=$(wc -l </var/lib/shirudo/eventlog) &&
+	tpm=$("$SHIRUDO_BIN" upatch reconcile --report=- 2>/dev/null |
+		report_field tpm) &&
+	[ "$tpm" = None ] &&
+	[ "$(wc -l </var/lib/shirudo/eventlog)" = "$lines" ]
 '
 
 test_xdp_success 'an unload racing a pass is not tampering' '

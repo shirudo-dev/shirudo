@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #include "proof.h"
+#include "../../../util/malloc.c"
 #include "../../../util/string.c"
 #include "../../../util/measured.c"
 

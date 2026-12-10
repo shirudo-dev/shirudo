@@ -125,7 +125,8 @@ Categories
        - The register differs from ``--expect-chain``: ``EPERM``, with
          the message ``chain_drift``.
        - The register is not the one ``init`` bound: ``EACCES``. The
-         load is undone.
+         load is undone. A reconcile pass meets it when it records a
+         link that a device refused, and stops.
        - This boot's eventlog records do not fold to the register:
          ``EBADMSG``. Nothing changed.
        - From ``upatch reconcile``, the archive of a loaded XDP upatch
@@ -140,9 +141,12 @@ Categories
        namespace, or before ``init`` finished on the root file system.
      - Wait for ``shirudo.service``; the timer runs the pass again.
    * - ``eventlog_full``
-     - ``pre_flight``
+     - ``pre_flight``, ``tpm_extend``
      - ``ENOSPC``. The eventlog would exceed ``eventlog.max_bytes``.
-       Nothing was loaded or measured.
+       Nothing was loaded or measured. In ``tpm_extend`` the records of
+       the links that devices refused have no room: a load was undone,
+       and a reconcile pass kept the links it attached and recorded no
+       refusal that did not fit.
      - Raise ``eventlog.max_bytes`` in the signed config, see
        :doc:`/reference/configuration`. The eventlog is sealed
        and cannot be rotated.
@@ -327,8 +331,9 @@ Categories
        pins failed.
      - Repeat the unload. Each attempt records another unload event.
    * - ``tpm_error``
-     - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``, and from
-       ``upatch load`` and ``unload`` with ``--expect-chain``
+     - ``tpm_extend``; ``pre_flight`` and ``tpm_extend`` from ``upatch
+       reconcile``, and ``pre_flight`` from ``upatch load`` and ``unload``
+       with ``--expect-chain``
      - The errno of the call. The register could not be read to compare it
        with ``--expect-chain``, the register lock could not be taken, or this
        boot's records could not be read or what they do not cover could not be
@@ -338,13 +343,16 @@ Categories
        message then reads ``the TPM may have taken the event without its
        record``. When the extend succeeded and the eventlog append failed, the
        message reads ``eventlog append failed after the extend`` and the load
-       stays.
+       stays. From ``upatch reconcile`` in ``tpm_extend``, the event or the
+       record of a link that a device refused could not be written, and the
+       pass stops.
      - Check ``shirudo status``. A register ahead of the eventlog shows as
        ``tampered``; handle that as an incident.
    * - ``unknown``
      - ``pre_flight``, ``parse``, ``target_verify``,
        ``signed_loader_load``, ``java_verify``, ``java_install``,
-       ``payload_load``, ``link_create``, ``persist``, ``pin``
+       ``payload_load``, ``link_create``, ``persist``, ``pin``,
+       ``tpm_extend``
      - The errno of the call. Any other failure: out of memory, a failed
        hash of the loader, an unclassified attach error, a payload that
        cannot be recorded on the pin directory or a failed archive copy
@@ -356,13 +364,23 @@ Categories
        that cannot be opened for a reason that says nothing about the pin,
        such as ``EMFILE`` or ``ENOMEM``, or the pin directory of a upatch
        that cannot be read for a reason other than its absence: the pass
-       stops before it attaches anything.
+       stops before it attaches anything. In ``tpm_extend``, the same
+       settings when a refused link is to be recorded: a load is
+       undone, and a pass stops with the links it attached.
      - Read ``message`` and the journal. For ``persist``, check the space
        on the file system that holds ``/var/lib/shirudo``.
 
 A successful operation reports the category ``ok``. An unload of a
 upatch that has no pins reports ``already_unloaded``, exits 0 and
 records no event, after removing an archive of the directive's payload.
+
+A link that its device refuses with ``xdp_native_unsupported``,
+``xdp_multibuf_unsupported``, ``xdp_driver_refused`` or
+``xdp_device_occupied`` is also recorded. ``upatch load`` and ``upatch
+reconcile`` extend the register with a ``link_refused`` event and append
+its record, once per boot for each upatch, program and category, see
+:doc:`eventlog`. That holds for a link whose ``on_refusal`` is
+``"skip"`` too, which fails nothing and reports ``ok``.
 
 Refusals before a command runs
 ------------------------------

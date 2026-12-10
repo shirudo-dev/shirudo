@@ -46,6 +46,9 @@ last column, never aligned with the names here.
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | |
 | Entries a read returned | `Entries read:` | | `n_entries` | `upatch map` | |
 | CPUs of a per-CPU map | `CPUs:` | | `n_cpus` | `upatch map` | |
+| Program a link of a plan names | | | `program` | an attach plan, the eventlog, `status` eventlog | |
+| Index of a device | | | `ifindex` | an attach plan, the eventlog, `status` eventlog | `(ifindex %u)` in messages |
+| Name of a device | | | `device` | the eventlog, `status` eventlog | |
 
 ## Certificates and keys
 
@@ -106,6 +109,7 @@ last column, never aligned with the names here.
 | Verdict on the host | `Status:` | | `status` | `status` | `verdict` in the keepalive |
 | State of a condition | | STATUS | `status`, `OK`, `WARN` or `ALERT` | `status` | |
 | Outcome of an operation | | | `result`, `ok` or `failed` | `--report` of `upatch load`, `unload`, `reconcile`, `bpm tree sync` | |
+| Failure category | | | `category` | `--report` of `upatch load`, `unload`, `reconcile`, the eventlog, `status` eventlog | `(category: %s)` in messages |
 | Format version | | | `schema` | every JSON document | the string `shirudo.keepalive/1` in the keepalive |
 
 ## Build

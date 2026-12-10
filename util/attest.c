@@ -538,7 +538,7 @@ out:
 
 struct record {
 	char	type[16];
-	char	label[UPATCH_NAME_MAX + 64];
+	char	label[UPATCH_NAME_MAX + 128];
 	__u8	digest[32];
 	bool	derived;	/* digest follows from the record's fields */
 };
@@ -609,6 +609,9 @@ struct parse {
 	__s64		left_seq;
 	char		key_fingerprint[65];
 	char		key_sha_hex[65];
+	char		link_program[CHAIN_LINK_PROGRAM_MAX + 1];
+	char		link_category[CHAIN_LINK_CATEGORY_MAX + 1];
+	__s64		link_ifindex;
 	struct record	*recs;
 	size_t		n_recs;
 	__u32		inits;		/* init records this boot */
@@ -649,6 +652,33 @@ static bool tree_id_word(const char *s)
 		if (!isalnum((__u8)*s) && *s != '.' && *s != '_' && *s != '-')
 			return false;
 	return true;
+}
+
+/*
+ * A link a device refused is named by all its digest covers once the
+ * event computes from them: it takes a program and a category of its own
+ * words alone, which makes them safe to print. The device's name is not
+ * covered and stays out.
+ */
+static int on_link_refused(const struct parse *p, struct record *r)
+{
+	__u8 payload[32], event[32];
+
+	if (!upatch_name_valid(p->upatch_name) ||
+	    strscpy(r->label, p->upatch_name, sizeof(r->label)) < 0)
+		return -EINVAL;
+	if (p->link_ifindex <= 0 || p->link_ifindex > UINT32_MAX ||
+	    hex_decode(p->upatch_payload_hex, payload, 32) ||
+	    chain_link_refused_event(p->upatch_name, payload, p->link_program,
+				     (__u32)p->link_ifindex, p->link_category,
+				     event))
+		return 0;
+	r->derived = !memneq_explicit(event, r->digest, 32);
+	if (strsprintf(r->label, sizeof(r->label), "%s program %s ifindex %lld %s",
+		       p->upatch_name, p->link_program, p->link_ifindex,
+		       p->link_category) < 0)
+		return -E2BIG;
+	return 0;
 }
 
 static int on_record(void *ctx)
@@ -765,6 +795,11 @@ static int on_record(void *ctx)
 				       "certificate %.12s", p->key_sha_hex) < 0)
 				return -E2BIG;
 		}
+	} else if (!strcmp(p->type, "link_refused")) {
+		int ret = on_link_refused(p, r);
+
+		if (ret)
+			return ret;
 	}
 	p->n_recs++;
 	/* Reset the per-element scratch the next element may not set. */
@@ -784,6 +819,9 @@ static int on_record(void *ctx)
 	p->left_root_hex[0] = '\0';
 	p->key_fingerprint[0] = '\0';
 	p->key_sha_hex[0] = '\0';
+	p->link_program[0] = '\0';
+	p->link_category[0] = '\0';
+	p->link_ifindex = 0;
 	p->anchor[0] = '\0';
 	p->writer_public_hex[0] = '\0';
 	p->bound_in[0] = '\0';
@@ -1018,6 +1056,13 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		{ "projection_root", JSON_T_STRING, p->left_root_hex,
 		  sizeof(p->left_root_hex), 0, NULL, 0 },
 	};
+	struct json_field link_sub[] = {
+		{ "program", JSON_T_STRING, p->link_program,
+		  sizeof(p->link_program), 0, NULL, 0 },
+		{ "ifindex", JSON_T_INT, &p->link_ifindex, 0, 0, NULL, 0 },
+		{ "category", JSON_T_STRING, p->link_category,
+		  sizeof(p->link_category), 0, NULL, 0 },
+	};
 	struct json_field rec_sub[] = {
 		{ "type", JSON_T_STRING, p->type,
 		  sizeof(p->type), 0, NULL, 0 },
@@ -1057,6 +1102,8 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  ARRAY_SIZE(leave_sub) },
 		{ "key", JSON_T_OBJECT, NULL, 0, 0, key_sub,
 		  ARRAY_SIZE(key_sub) },
+		{ "link", JSON_T_OBJECT, NULL, 0, 0, link_sub,
+		  ARRAY_SIZE(link_sub) },
 	};
 	struct json_field top[] = {
 		{ "nonce", JSON_T_STRING, p->nonce_hex,

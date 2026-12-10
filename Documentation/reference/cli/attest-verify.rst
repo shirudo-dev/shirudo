@@ -68,6 +68,11 @@ checks:
   unless ``--allow-runtime-events``. With ``--expect-chain``, the register
   value
 
+Each event after boot gets a note with what its digest covers. For a
+link that a device refused it reads ``event after boot: link_refused
+<name> program <program> ifindex <n> <category>``. The device's name is
+in the record and not in the digest, so the note leaves it out.
+
 Without ``--ak-name``, the report notes that the key is not pinned, and
 a document from any TPM passes the key checks. Without ``--cert`` or
 ``--expect-chain``, it compares no state and prints the register value as
@@ -129,7 +134,8 @@ Options
      - The register value after the expected events.
    * - ``--allow-runtime-events``
      - none
-     - Accept loads, unloads and revocations after boot.
+     - Accept loads, unloads, revocations, tree operations and refused
+       links after boot.
    * - ``--expect-config-root``
      - ``<root>``, 64 hex characters
      - The approved config image root hash. Needs

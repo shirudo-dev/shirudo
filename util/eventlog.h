@@ -149,12 +149,13 @@ int eventlog_upatches_record(const char *line, size_t len, bool is_init,
 			     void *ctx);
 
 /*
- * 1 if appending one more event would push the eventlog past max_bytes;
- * 0 if it fits or max_bytes is 0 (unlimited). The register and the log
- * must stay in lockstep, so a caller refuses the whole operation (no
- * PROG_LOAD, no extend, no append) when this returns 1.
+ * 1 if appending records more events, each as long as a record gets,
+ * would push the eventlog past max_bytes; 0 if they fit or max_bytes is 0
+ * (unlimited). The register and the log must stay in lockstep, so a
+ * caller refuses the whole operation (no PROG_LOAD, no extend, no append)
+ * when this returns 1.
  */
-int eventlog_would_exceed(__u64 max_bytes);
+int eventlog_would_exceed(__u64 max_bytes, __u64 records);
 
 void eventlog_timestamp(char *out, size_t cap);	/* ISO-8601 UTC */
 void eventlog_boot_id(char *out, size_t cap);	/* /proc boot_id */

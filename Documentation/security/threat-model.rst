@@ -1214,8 +1214,11 @@ counts as this boot's depends on what the caller sees (U9). A load or
 an unload refuses ``eventlog_full`` before it touches the TPM when the
 log would exceed ``eventlog.max_bytes``, and ``init`` checks the limit
 before it binds; each refuses as well when the settings that hold the
-limit cannot be read. The ``tree_op``, ``tree_leave`` and ``key_revoke``
-events do not check it (U6).
+limit cannot be read. A load whose plan has links that devices refused
+counts their records with its own and is undone when they do not all
+fit, and a reconcile pass that has no room for one fails. The
+``tree_op``, ``tree_leave`` and ``key_revoke`` events do not check it
+(U6).
 ``upatch load`` and ``upatch unload`` given ``--expect-chain`` compare
 it with the register before acting. The comparison is not atomic with
 the extend and does not serialize concurrent commands, and package and
@@ -2184,13 +2187,24 @@ R21 upatches can be neutralized by changing their targets
    Nothing compares the devices two XDP upatches name before both are
    published. A device runs one native XDP program, so the second gets
    ``xdp_device_occupied`` on each node where both name one device, and
-   the operator learns it from the nodes.
+   the operator learns it from the nodes: from ``status``, and from the
+   ``link_refused`` record of each.
 
-   Reconcile adds no register event: TPM evidence covers the signed
-   attach script and loaded artifact, not the device inventory, the
-   plan or which devices are covered. ``t3111`` and ``t3112`` exercise
-   plans, reconcile and unload; driver behavior across a namespace move
-   is tested only for veth.
+   Reconcile adds no register event for the links it attaches and
+   removes: TPM evidence covers the signed attach script and loaded
+   artifact, not the device inventory, the plan or which devices are
+   covered. It covers that a device refused a program, once per boot
+   for each upatch, program and failure category and with the first
+   device alone, so a ``link_refused`` event says a refusal happened
+   and its absence says nothing about the other devices. A refusal the
+   eventlog has no room for below ``eventlog.max_bytes`` fails the load
+   or the pass that met it (``eventlog_full``), and a boot notes 4096
+   refusals at most: those past that are in the journal alone. Root brings
+   one about with a program of its own on a device, and cannot take the
+   event back. The device's name in the record is root's text and
+   outside the digest. ``t3111`` and ``t3112`` exercise plans, reconcile
+   and unload; driver behavior across a namespace move is tested only
+   for veth.
 
    Every XDP program is loaded with multi-buffer support and a device
    the plan names must report it. At boot restore one that does not

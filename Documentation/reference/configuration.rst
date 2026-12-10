@@ -233,7 +233,9 @@ Settings
    * - ``eventlog.max_bytes``
      - ``upatch load``, ``upatch unload`` and the register binding of
        ``init`` refuse with ``eventlog_full`` when the eventlog's size
-       plus 4096 bytes exceeds this value.
+       plus 4096 bytes exceeds this value. So does a load or a
+       ``upatch reconcile`` pass for each ``link_refused`` record it
+       has no room for.
    * - ``tpm.owner_auth``
      - Owner hierarchy authorization for defining the NV index. Needed
        only when the TPM's owner password is set. The initrd copy is

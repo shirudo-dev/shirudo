@@ -472,9 +472,38 @@ static void measured_set_has_room_up_to_its_capacity(void)
 	drop_log();
 }
 
+static void room_is_counted_in_whole_records(void)
+{
+	static const char log[] = "{\"type\":\"init\"}\n";
+	__u64 len = sizeof(log) - 1;
+
+	use_log();
+	write_log(log, len);
+	EXPECT_EQ(eventlog_would_exceed(0, 1000), 0);
+	EXPECT_EQ(eventlog_would_exceed(len + EVENTLOG_LINE_MAX, 1), 0);
+	EXPECT_EQ(eventlog_would_exceed(len + EVENTLOG_LINE_MAX - 1, 1), 1);
+	EXPECT_EQ(eventlog_would_exceed(len + 3 * EVENTLOG_LINE_MAX, 3), 0);
+	EXPECT_EQ(eventlog_would_exceed(len + 3 * EVENTLOG_LINE_MAX, 4), 1);
+	EXPECT_EQ(eventlog_would_exceed(len + 3 * EVENTLOG_LINE_MAX - 1, 3), 1);
+	EXPECT_EQ(eventlog_would_exceed(len, 1), 1);
+	EXPECT_EQ(eventlog_would_exceed(len - 1, 1), 1);
+	EXPECT_EQ(eventlog_would_exceed(len - 1, 0), 0);
+	drop_log();
+}
+
+static void a_missing_log_has_all_its_room(void)
+{
+	use_log();
+	EXPECT_EQ(eventlog_would_exceed(2 * EVENTLOG_LINE_MAX, 2), 0);
+	EXPECT_EQ(eventlog_would_exceed(2 * EVENTLOG_LINE_MAX, 3), 1);
+	drop_log();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(measured_set_uses_the_decoded_payload),
 	UNIT_CASE(measured_set_has_room_up_to_its_capacity),
+	UNIT_CASE(room_is_counted_in_whole_records),
+	UNIT_CASE(a_missing_log_has_all_its_room),
 	UNIT_CASE(unfinished_append_is_no_record),
 	UNIT_CASE(nul_in_the_log_is_refused),
 	UNIT_CASE(tree_op_measured_this_boot),

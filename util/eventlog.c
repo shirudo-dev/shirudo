@@ -87,16 +87,18 @@ int eventlog_append_to(const char *path, const char *json_line)
 	return append_record(path, json_line, strlen(json_line));
 }
 
-int eventlog_would_exceed(__u64 max_bytes)
+int eventlog_would_exceed(__u64 max_bytes, __u64 records)
 {
 	struct stat st;
 	__u64 cur = 0;
+	__u64 room;
 
 	if (max_bytes == 0)
 		return 0;	/* unlimited */
 	if (stat(eventlog_path(), &st) == 0)
 		cur = (__u64)st.st_size;
-	return cur + EVENTLOG_LINE_MAX > max_bytes;
+	room = cur < max_bytes ? (max_bytes - cur) / EVENTLOG_LINE_MAX : 0;
+	return records > room;
 }
 
 /*
