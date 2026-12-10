@@ -338,9 +338,13 @@ static int scan_device_pin(__u32 index, const char *pin,
 	place = device_link_place(info, scan->specs[i].kind, &ifindex);
 	if (place < 0)
 		return place;
-	return attach_pins_add(scan->pins, index, i,
-			       place == LINK_HERE ? ifindex : 0,
-			       place == LINK_AWAY ? ifindex : 0);
+	return attach_pins_add(scan->pins, &(struct attach_pinned){
+		.pin = index,
+		.link_id = info->id,
+		.program = i,
+		.ifindex = place == LINK_HERE ? ifindex : 0,
+		.away = place == LINK_AWAY ? ifindex : 0,
+	});
 }
 
 int upatch_device_pins(const char *name, const struct prog_spec *specs,

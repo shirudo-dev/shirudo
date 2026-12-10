@@ -104,6 +104,7 @@ void attach_script_close(struct attach_upatch_script *s);
 struct attach_pinned {
 	/* The n of its pin link_<n>. */
 	__u32	pin;
+	__u32	link_id;
 	/* An index into the upatch's programs. */
 	__u32	program;
 	/* 0 when no device of this network namespace runs the program by it. */
@@ -122,9 +123,11 @@ struct attach_pins {
 	bool			sorted;
 };
 
-int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
-		    __u32 ifindex, __u32 away);
+int attach_pins_add(struct attach_pins *pins, const struct attach_pinned *link);
 void attach_pins_free(struct attach_pins *pins);
+
+/* By program, then by device, then by the index of a device that is away. */
+void attach_pins_sort(struct attach_pins *pins);
 
 /* Whether a pinned link puts the program on the device. */
 bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex);

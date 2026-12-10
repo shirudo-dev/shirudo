@@ -634,8 +634,7 @@ void attach_script_close(struct attach_upatch_script *s)
 	*s = (struct attach_upatch_script){};
 }
 
-int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
-		    __u32 ifindex, __u32 away)
+int attach_pins_add(struct attach_pins *pins, const struct attach_pinned *link)
 {
 	if (pins->nr_links == pins->room) {
 		__u32 room = pins->room ? pins->room * 2 : 16;
@@ -650,10 +649,7 @@ int attach_pins_add(struct attach_pins *pins, __u32 pin, __u32 program,
 		pins->links = grown;
 		pins->room = room;
 	}
-	pins->links[pins->nr_links++] = (struct attach_pinned){
-		.pin = pin, .program = program, .ifindex = ifindex,
-		.away = away,
-	};
+	pins->links[pins->nr_links++] = *link;
 	pins->sorted = false;
 	return 0;
 }
@@ -664,7 +660,7 @@ void attach_pins_free(struct attach_pins *pins)
 	*pins = (struct attach_pins){};
 }
 
-static int pinned_compare(const void *a, const void *b)
+static int pinned_place_compare(const void *a, const void *b)
 {
 	const struct attach_pinned *x = a, *y = b;
 
@@ -675,18 +671,38 @@ static int pinned_compare(const void *a, const void *b)
 	return 0;
 }
 
+/* Two links can share a place, so the rest decides and the order is one. */
+static int pinned_compare(const void *a, const void *b)
+{
+	const struct attach_pinned *x = a, *y = b;
+	int diff = pinned_place_compare(a, b);
+
+	if (diff)
+		return diff;
+	if (x->away != y->away)
+		return x->away < y->away ? -1 : 1;
+	if (x->pin != y->pin)
+		return x->pin < y->pin ? -1 : 1;
+	return 0;
+}
+
+void attach_pins_sort(struct attach_pins *pins)
+{
+	if (pins->sorted || !pins->nr_links)
+		return;
+	qsort(pins->links, pins->nr_links, sizeof(*pins->links), pinned_compare);
+	pins->sorted = true;
+}
+
 bool attach_pins_hold(struct attach_pins *pins, __u32 program, __u32 ifindex)
 {
 	struct attach_pinned key = { .program = program, .ifindex = ifindex };
 
 	if (!pins->nr_links)
 		return false;
-	if (!pins->sorted) {
-		qsort(pins->links, pins->nr_links, sizeof(key), pinned_compare);
-		pins->sorted = true;
-	}
+	attach_pins_sort(pins);
 	return bsearch(&key, pins->links, pins->nr_links, sizeof(key),
-		       pinned_compare);
+		       pinned_place_compare);
 }
 
 bool attach_plan_applied(const struct attach_plan *plan,
