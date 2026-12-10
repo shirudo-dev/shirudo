@@ -495,7 +495,7 @@ link.
      - ``ok`` or ``failed``.
    * - ``op``
      - string
-     - ``upatch_load`` or ``upatch_unload``.
+     - ``upatch_load``, ``upatch_unload`` or ``upatch_reconcile``.
    * - ``phase``
      - string
      - The phase that failed, or ``done``.

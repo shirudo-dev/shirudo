@@ -169,11 +169,12 @@ Report
    * - ``result``
      - ``ok`` or ``failed``
    * - ``op``
-     - ``upatch_load`` or ``upatch_unload``
+     - ``upatch_load``, ``upatch_unload`` or ``upatch_reconcile``
    * - ``phase``
      - ``pre_flight``, ``parse``, ``target_verify``,
-       ``signed_loader_load``, ``attach_plan``, ``payload_load``,
-       ``link_create``, ``pin``, ``persist``, ``tpm_extend`` or ``done``
+       ``signed_loader_load``, ``java_verify``, ``java_install``,
+       ``attach_plan``, ``payload_load``, ``link_create``, ``pin``,
+       ``persist``, ``tpm_extend`` or ``done``
    * - ``errno``, ``errno_name``
      - the error number and its name, or ``null``
    * - ``category``
