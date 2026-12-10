@@ -54,6 +54,16 @@ Before you begin
   archives the target binary links: libelf, zlib, zstd, LuaJIT and a static
   glibc. The VM scripts stop at the first missing command and print the
   command that installs it.
+- On Ubuntu 24.04, one link, made as root. Its dracut 060 puts
+  ``systemd-pcrphase-initrd.service`` into an initrd only where it
+  finds a ``systemd-pcrphase`` binary, which systemd 255 installs as
+  ``systemd-pcrextend``. Without the link the build of the VM's initrd
+  stops with ``missing from <initrd>:
+  systemd-pcrphase-initrd.service``:
+
+  .. code-block:: console
+
+     operator$ sudo ln -s systemd-pcrextend /usr/lib/systemd/systemd-pcrphase
 - ``jq`` and the ``openssl`` command, for the attestation step.
 
 :doc:`/operate/plan/system-requirements` lists the requirements in full.
