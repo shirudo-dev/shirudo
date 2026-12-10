@@ -140,6 +140,14 @@ when the signed config or the environment names an endpoint, never falls
 back to the default ``localhost`` endpoint, and sends nothing when the
 TPM does not quote.
 
+A keepalive has a fixed size, so it names the devices the loaded
+upatches run on by a hash and two counts. The list itself, the link
+table, travels in a second log record with the event name
+``shirudo.upatch.attach.table``, which ``status --otel`` sends after the
+keepalive when the hash is new. A collector keeps the table under the
+hash of its bytes and finds it there for every later keepalive that
+carries the same hash.
+
 A map snapshot goes through the decoder the upatch signed for that map,
 which declares whether the map becomes a log record or metrics. A log
 record has the event name ``shirudo.bpf.map.snapshot``, the decoder's

@@ -16,11 +16,14 @@ exits 0 so a test can `wait` for it:
            the exporter must treat as a non-retryable failure
   big-ok   the first request gets 200 with a 65535-byte JSON body
   big-over the first request gets 200 with a 65536-byte JSON body
+  all      every request is accepted with 200 {} until the sink gets
+           SIGTERM, on which it exits 0
 
 The last request body (gzip-decoded when announced) is written as JSON
 to <body-file>; <meta-file> records the attempt count, the request path,
 every request header and, when sent, the Authorization and
-Content-Encoding headers. With a certificate and key the sink speaks
+Content-Encoding headers. In the mode all, request n after the first is
+written to <body-file>.<n> and <meta-file>.<n> instead. With a certificate and key the sink speaks
 HTTPS; with a client CA too it requires a client certificate that CA
 issued and records its common name.
 """
@@ -30,6 +33,7 @@ import http.server
 import json
 import os
 import pathlib
+import signal
 import ssl
 import sys
 import time
@@ -88,9 +92,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             document = json.loads(raw)
         except ValueError:
             document = {"invalid": raw.decode(errors="replace")}
-        pathlib.Path(body_file).write_text(json.dumps(document, indent=1))
-        pathlib.Path(meta_file).write_text(json.dumps(meta))
+        later = f".{attempts}" if mode == "all" and attempts > 1 else ""
+        pathlib.Path(body_file + later).write_text(
+            json.dumps(document, indent=1))
+        pathlib.Path(meta_file + later).write_text(json.dumps(meta))
 
+        if mode == "all":
+            self.reply(200, {})
+            return
         if mode == "retry" and attempts < 3:
             self.reply(503, {"message": "try again"})
             return
@@ -145,6 +154,9 @@ if tls:
         context.verify_mode = ssl.CERT_REQUIRED
         context.load_verify_locations(tls[2])
     server.socket = context.wrap_socket(server.socket, server_side=True)
+if mode == "all":
+    signal.signal(signal.SIGTERM,
+                  lambda *_args: setattr(server, "done", True))
 pathlib.Path(port_file).write_text(f"{server.server_address[1]}\n")
 server.timeout = 0.25
 while not server.done:

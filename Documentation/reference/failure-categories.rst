@@ -482,7 +482,9 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        memory runs out, the JSON document or the keepalive body cannot be
        built, or with ``--otel`` the configuration, an invalid
        ``map_export`` section among them, or the tenant token cannot be
-       used or the OTLP send fails; 2 for a usage error.
+       used, the OTLP send of the keepalive or of the link table fails,
+       or the link table is larger than
+       ``map_export.log_record_max_bytes``; 2 for a usage error.
    * - ``upatch`` without a subcommand
      - 2.
    * - ``upatch load``

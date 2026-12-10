@@ -1352,8 +1352,10 @@ signed config image.
      - Covers
    * - ``t8001-otel-map``
      - OTLP mapping, retries, S3 uploads, the insecure override, the
-       per-CPU sum in a JSON line, and the link record with its scope,
-       event name, attribute and the body as it was handed over
+       per-CPU sum in a JSON line, the link record with its scope, event
+       name, attribute and the body as it was handed over, and the link
+       table record with its string body and the hash of it as the one
+       attribute
    * - ``t8002-map-export-config``
      - Map export and enroll settings
    * - ``t8003-systemd-map-export``
@@ -1390,9 +1392,16 @@ signed config image.
    * - ``t8105-export-tls``
      - CA and client certificate selection, the S3 CA
    * - ``t8106-status-otel-quote``
-     - ``status --otel`` on a target: one record, the body as a string
-       with its keys in order, the quote as the one attribute and the
-       severity of the verdict
+     - ``status --otel`` on a target: the keepalive as one record, the
+       body as a string with its keys in order, the quote as the one
+       attribute and the severity of the verdict
+   * - ``t8107-status-otel-links``
+     - The link table after a keepalive: a request of its own whose
+       string body hashes to the keepalive's ``attach_sha256``, its rows
+       and the keepalive's two counts for a loaded device upatch, no
+       table while the links stay the same, the table again after a
+       link on another device, and neither hash nor table while an
+       attach script fails
 
 ``end2end`` (9)
 ~~~~~~~~~~~~~~~
@@ -1868,7 +1877,7 @@ Coverage by area
        ``t6142``. Unit: ``upatch_files``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
-       ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,
+       ``t8007``, ``t8101`` to ``t8107``, ``t9101`` to ``t9105``,
        ``t9107``, ``t9109``, ``t9110``, ``t9111``. Fuzz: ``otel``,
        ``quote-check``,
        ``serializer``.

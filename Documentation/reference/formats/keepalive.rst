@@ -10,8 +10,10 @@ Keepalive
 
 The keepalive is the status record a target's TPM quotes and sends to
 its collector: one OTLP log record that ``shirudo status --otel`` sends
-when ``shirudo-keepalive.timer`` runs it. The transport, the endpoint
-and the resource it shares with the map documents are in :doc:`otlp`.
+when ``shirudo-keepalive.timer`` runs it. The link table whose hash the
+keepalive carries follows it as a log record of its own when that hash
+is new (:ref:`keepalive-link-table-record`). The transport, the endpoint
+and the resource they share with the map documents are in :doc:`otlp`.
 
 .. _keepalive-format:
 
@@ -89,9 +91,10 @@ one.
 
 The keepalive uses ``map_export.otel_endpoint``,
 ``map_export.otel_insecure``,
-``map_export.otel_retries`` and ``map_export.otlp_max_bytes``.
-``status --otel`` exits ``1`` when the export fails and ``2`` when the
-``map_export.*`` settings are invalid.
+``map_export.otel_retries`` and ``map_export.otlp_max_bytes``, and the
+link table ``map_export.log_record_max_bytes`` as well.
+``status --otel`` exits ``1`` when the export of either fails and ``2``
+when the ``map_export.*`` settings are invalid.
 
 .. _keepalive-body-format:
 
@@ -432,6 +435,8 @@ then the links its plan names and no pin holds, in the plan's order.
 The same links give the same bytes, and so the same hash, whatever the
 order of the loads was. A target whose upatches attach to no device has the table
 ``{"schema":"shirudo.attach/1","links":[]}``.
+:ref:`keepalive-link-table-record` gives the record that carries the
+table.
 
 Example
 ~~~~~~~
@@ -441,6 +446,53 @@ The body of a target with verdict ``ok`` that follows no tree:
 .. code-block:: json
 
    {"schema":"shirudo.keepalive/1","boot_id":"fe726ff4-b0dc-456f-bbc8-3b084ca0b823","version_id":"f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3","config_root":"0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0,"attach_sha256":"9d051b6801b71342e07832f1a02d66e44d4ddedf2b77518a5960e64f03aeec9d","attach_count":0,"attach_missing":0}
+
+.. _keepalive-link-table-record:
+
+Link table record
+-----------------
+
+After a keepalive whose ``attach_sha256`` is a hash, ``status --otel``
+sends the link table (`Link table`_) in a request of its own, as one
+log record:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Field
+     - Value
+   * - Scope ``name``
+     - ``shirudo.upatch.attach``
+   * - ``severityNumber``, ``severityText``
+     - ``9`` ``INFO``
+   * - ``eventName``
+     - ``shirudo.upatch.attach.table``
+   * - ``body``
+     - ``{"stringValue": <table>}``: the bytes ``attach_sha256`` is the
+       SHA-256 of, as one string, never a ``kvlistValue``.
+   * - Attribute ``shirudo.attach.sha256``
+     - The one attribute, a string: the hash of the body, as the
+       keepalive gives it.
+
+The record has no quote. The keepalive's quote covers
+``attach_sha256``, and that hash covers the table: a collector hashes
+the body it received, never the attribute, and keeps the table under
+that hash for every keepalive that names it. Two nodes with the same
+links send the same table.
+
+The table is not sent with every keepalive. ``status --otel`` sends it
+when its hash is not the one a collector took last, and again an hour
+after that, for a collector that lost it. It keeps that hash in
+``/run/shirudo/link-table.sent``, so the first keepalive of a boot is
+followed by the table. Until the table arrives a collector knows from
+the keepalive that the links changed, and how many are attached and
+missing.
+
+A table larger than ``map_export.log_record_max_bytes`` is not sent,
+and each keepalive still carries its hash and counts. ``status --otel``
+then exits ``1`` after the keepalive went out, as it does when the
+request for the table fails, and the next run tries the table again.
 
 Keepalive document
 ------------------

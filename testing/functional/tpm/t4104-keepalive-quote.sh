@@ -77,10 +77,11 @@ assert extra == hashlib.sha256(body).digest(), extra.hex()
 print(ak_name.hex())
 PY
 
-# status --otel against a sink, which keeps the request in $W/$1.json.
+# status --otel against a sink, which keeps the keepalive in $W/$1.json.
+# A link table that follows it in a request of its own goes beside it.
 send_keepalive() {
 	rm -f "$W/port"
-	python3 helper/otel-mock.py success "$W/port" "$W/$1.json" \
+	python3 helper/otel-mock.py all "$W/port" "$W/$1.json" \
 		"$W/$1.meta" &
 	echo "$!" >"$W/sink.pid"
 	i=0
@@ -89,6 +90,7 @@ send_keepalive() {
 		i=$((i + 1))
 	done
 	"$SHIRUDO_BIN" status --otel >/dev/null || return 1
+	kill "$(cat "$W/sink.pid")" || return 1
 	wait "$(cat "$W/sink.pid")" || return 1
 	rm -f "$W/sink.pid" &&
 	python3 "$W/row.py" "$W/$1.json" "$W/$1.body" "$W/$1.row"

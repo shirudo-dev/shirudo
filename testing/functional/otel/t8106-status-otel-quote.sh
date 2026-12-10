@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t8106 -- status --otel on a target sends one OTLP log: the keepalive
-# body as a string, the TPM quote of it as the one attribute and the
-# severity of its verdict.
+# t8106 -- status --otel on a target sends the keepalive as one OTLP log:
+# the keepalive body as a string, the TPM quote of it as the one
+# attribute and the severity of its verdict.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -31,10 +31,11 @@ trap cleanup EXIT
 systemctl stop shirudo-keepalive.timer >/dev/null 2>&1 || true
 systemctl stop shirudo-keepalive.service >/dev/null 2>&1 || true
 
-# status --otel against a sink, which keeps the request in $W/$1.json.
+# status --otel against a sink, which keeps the keepalive in $W/$1.json.
+# A link table that follows it in a request of its own goes beside it.
 send_keepalive() {
 	rm -f "$W/port"
-	python3 helper/otel-mock.py success "$W/port" "$W/$1.json" \
+	python3 helper/otel-mock.py all "$W/port" "$W/$1.json" \
 		"$W/$1.meta" &
 	echo "$!" >"$W/sink.pid"
 	i=0
@@ -43,11 +44,12 @@ send_keepalive() {
 		i=$((i + 1))
 	done
 	"$SHIRUDO_BIN" status --otel >"$W/$1.stdout" || return 1
+	kill "$(cat "$W/sink.pid")" || return 1
 	wait "$(cat "$W/sink.pid")" || return 1
 	rm -f "$W/sink.pid"
 }
 
-test_expect_success 'status --otel sends one record with a string body and its quote' '
+test_expect_success 'status --otel sends the keepalive as one record with a string body and its quote' '
 	send_keepalive one &&
 	test ! -s "$W/one.stdout" &&
 	python3 - "$W/one.json" "$W/one.meta" <<"PY"
