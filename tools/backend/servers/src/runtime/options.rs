@@ -88,7 +88,9 @@ impl Given {
 /// The TLS settings of a service, from the PEM files of its
 /// certificate chain and its key, each of at most 1 MiB.
 pub fn tls(cert: &Path, key: &Path) -> Result<Arc<rustls::ServerConfig>, String> {
-    server::tls_config(&read(cert, 1 << 20)?, &read(key, 1 << 20)?)
+    // The key's bytes are wiped once the configuration holds the key.
+    let key = Zeroizing::new(read(key, 1 << 20)?);
+    server::tls_config(&read(cert, 1 << 20)?, &key)
 }
 
 /// A listener on `addr`.

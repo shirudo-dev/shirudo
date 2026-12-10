@@ -33,6 +33,7 @@ use backend_servers::file::read;
 use backend_servers::operator;
 use backend_servers::operator::SigningKey;
 use backend_servers::options::{self, Usage};
+use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: tree-server-token jwks --key=<pem> --kid=<kid>
        tree-server-token mint --key=<pem> --kid=<kid> --issuer=<issuer> --audience=<audience> \
@@ -98,7 +99,8 @@ fn parse_command(args: &[String]) -> Result<Command, Usage> {
 }
 
 fn read_key(path: &str) -> Result<SigningKey, String> {
-    SigningKey::from_pem(&read(Path::new(path), 1 << 20)?).map_err(|e| format!("{path}: {e}"))
+    let pem = Zeroizing::new(read(Path::new(path), 1 << 20)?);
+    SigningKey::from_pem(&pem).map_err(|e| format!("{path}: {e}"))
 }
 
 fn run(command: Command) -> Result<String, String> {
