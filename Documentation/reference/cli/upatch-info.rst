@@ -44,7 +44,9 @@ The human output has these parts:
 - the attach script: language, API version and the function that
   returns the plan, then its sources, each with its length, in the order
   they load, and the programs a plan can name, each with its section
-  name, in the order of the program table
+  name, in the order of the program table, a tcx program followed by the
+  upatches whose tcx programs it runs before (``Runs before:``) and
+  after (``Runs after:``), one to a line
 
 As no signature is checked, the file, the names, the decoder fields and
 the attach script's are printed with each control character, and each
@@ -80,7 +82,9 @@ Options
        ``source_len``, and ``attach_script``, which is ``null`` or an
        object with ``language``, ``api_version``, ``entrypoint``,
        ``sources``, each a ``source_file`` and its ``source_len``, and
-       ``programs``, each a ``name`` and its ``section``.
+       ``programs``, each a ``name``, its ``section`` and the upatch
+       names of its orders in ``runs_before`` and ``runs_after``, two
+       arrays that are empty for a program without an order.
 
 Exit status
 -----------

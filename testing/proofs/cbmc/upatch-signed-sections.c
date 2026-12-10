@@ -84,6 +84,8 @@ static void forgotten(const struct upatch *u)
 			 !u->signed_policy_labels_len &&
 			 !u->nr_decoders &&
 			 !u->nr_attach_sources &&
+			 !u->nr_attach_programs &&
+			 !u->nr_attach_orders &&
 			 !u->signed_policy_map_idx &&
 			 !u->signed_socket_policy_map_idx &&
 			 !u->signed_jar_len,

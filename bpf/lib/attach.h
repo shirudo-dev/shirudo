@@ -12,6 +12,8 @@
 #define UPATCH_ATTACH_SCRIPT_VERSION	1u
 #define UPATCH_ATTACH_LANG_LUA		1u
 #define UPATCH_ATTACH_SOURCES_MAX	4u
+#define ATTACH_ORDER_MAGIC		0x44524f41u	/* "AORD" le */
+#define UPATCH_ATTACH_ORDER_NAMES_MAX	4u
 
 struct attach_manifest {
 	__u32	magic;		/* ATTACH_MANIFEST_MAGIC */
@@ -22,6 +24,21 @@ struct attach_manifest {
 	/* Loaded into one state in this order; the unused ones stay empty. */
 	char	sources[UPATCH_ATTACH_SOURCES_MAX][64];
 	char	entrypoint[32];	/* the function that returns the plan */
+};
+
+/*
+ * Where a tcx program runs among the tcx programs of other upatches in
+ * the chain of a device and direction. A program that takes its place
+ * by the name of its upatch declares none.
+ */
+struct attach_order {
+	__u32	magic;		/* ATTACH_ORDER_MAGIC */
+	__u16	version;	/* UPATCH_ATTACH_SCRIPT_VERSION */
+	__u16	reserved;
+	char	program[64];	/* the function */
+	/* The upatches whose tcx programs run after it, and before it. */
+	char	before[UPATCH_ATTACH_ORDER_NAMES_MAX][256];
+	char	after[UPATCH_ATTACH_ORDER_NAMES_MAX][256];
 };
 
 #endif /* SHIRUDO_ATTACH_H */

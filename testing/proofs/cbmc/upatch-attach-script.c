@@ -3,11 +3,13 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The ATTACH_SCRIPT section of a .upatch, for sections of every length
- * that name up to PROGRAMS_MAX programs: util/upatch.c keeps one only
- * with 1 to UPATCH_ATTACH_SOURCES_MAX sources and its programs, each
- * named and with at least one byte, the sources and then the section
- * names end to end from where the entries end to where the section does,
- * under a function name, a language and an API version.
+ * that name up to PROGRAMS_MAX programs and hold no order:
+ * util/upatch.c keeps one only with 1 to UPATCH_ATTACH_SOURCES_MAX
+ * sources and its programs, each named and with at least one byte, the
+ * sources and then the section names end to end from where the entries
+ * end to where the section does, under a function name, a language and
+ * an API version. upatch-attach-orders.c has the sections with orders,
+ * whose names CBMC scans only at a length it knows.
  */
 
 #include "proof.h"
@@ -23,6 +25,7 @@ static bool named(const char *s, size_t size)
 void harness(void)
 {
 	struct upatch_attach_script_view script;
+	struct upatch_attach_order_view order;
 	struct upatch_attach_program_view prog;
 	struct upatch_attach_source_view src;
 	struct upatch u = {};
@@ -37,18 +40,21 @@ void harness(void)
 			       sizeof(struct upatch_attach_source) +
 			       (PROGRAMS_MAX + 1) *
 			       sizeof(struct upatch_attach_program));
+	__CPROVER_assume(len < 28 || !get_le32(bp + 24));
 	u.map = bp;
 	u.map_size = len;
 	if (!parse_attach_script(&u, bp, len)) {
 		__CPROVER_assert(!u.attach_script && !u.nr_attach_sources &&
-				 !u.nr_attach_programs,
+				 !u.nr_attach_programs && !u.nr_attach_orders,
 				 "nothing kept of a refused section");
 		__CPROVER_assert(upatch_attach_script_view(&u, &script) ==
 				 -ENOENT &&
 				 upatch_attach_source_view(&u, 0, &src) ==
 				 -ENOENT && !src.source &&
 				 upatch_attach_program_view(&u, 0, &prog) ==
-				 -ENOENT && !prog.section,
+				 -ENOENT && !prog.section &&
+				 upatch_attach_order_view(&u, 0, &order) ==
+				 -ENOENT && !order.upatch,
 				 "no script to view");
 		return;
 	}
@@ -57,11 +63,13 @@ void harness(void)
 			 u.nr_attach_sources &&
 			 u.nr_attach_sources <= UPATCH_ATTACH_SOURCES_MAX &&
 			 u.nr_attach_programs == get_le32(bp + 20) &&
-			 u.nr_attach_programs <= PROGRAMS_MAX,
-			 "the whole section and its counts");
+			 u.nr_attach_programs <= PROGRAMS_MAX &&
+			 !u.nr_attach_orders && !get_le32(bp + 28),
+			 "the whole section, its counts and nothing reserved");
 	__CPROVER_assert(!upatch_attach_script_view(&u, &script) &&
 			 script.nr_sources == u.nr_attach_sources &&
 			 script.nr_programs == u.nr_attach_programs &&
+			 !script.nr_orders &&
 			 script.language && script.api_version &&
 			 named(script.entrypoint, sizeof(script.entrypoint)),
 			 "a language, an API and a function name");
@@ -102,4 +110,6 @@ void harness(void)
 	__CPROVER_assert(upatch_attach_program_view(&u, u.nr_attach_programs,
 						    &prog) == -ENOENT &&
 			 !prog.section, "no program past the last");
+	__CPROVER_assert(upatch_attach_order_view(&u, 0, &order) == -ENOENT &&
+			 !order.upatch, "no order");
 }

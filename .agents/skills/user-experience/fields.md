@@ -42,6 +42,8 @@ last column, never aligned with the names here.
 | Time since the load | `Age:` | AGE | `age_sec`, seconds | `upatch get`, `status` | |
 | upatch a map belongs to | `upatch:` | UPATCH | `upatch` | `upatch map`, `upatch info` | |
 | Function of a program an attach script places, and its ELF section | `Name:`, `Section:` under `Attach programs` | | `name` and `section` in a program object | `upatch info` | |
+| Names of the upatches whose tcx programs a tcx program runs before | `Runs before:` under `Attach programs`, a line for each | | `runs_before` in a program object, an array | `upatch info` | |
+| Names of the upatches whose tcx programs a tcx program runs after | `Runs after:` under `Attach programs`, a line for each | | `runs_after` in a program object, an array | `upatch info` | |
 | Name of a map | `Map:` | MAP | `name` in a map object | `upatch map`, `upatch get` | |
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | |
 | Entries a read returned | `Entries read:` | | `n_entries` | `upatch map` | |

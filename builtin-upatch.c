@@ -466,6 +466,21 @@ static void print_decoders(const struct upatch *u)
 	}
 }
 
+/* The upatches a tcx program runs before, or the ones it runs after. */
+static void attach_order_json(struct json_emit *e, const struct upatch *u,
+			      __u32 program, bool before)
+{
+	struct upatch_attach_order_view order;
+	__u32 i;
+
+	json_arr_open(e, before ? "runs_before" : "runs_after");
+	for (i = 0; !upatch_attach_order_view(u, i, &order); i++) {
+		if (order.program == program && order.before == before)
+			json_str_lossy(e, order.upatch, strlen(order.upatch));
+	}
+	json_arr_close(e);
+}
+
 static void attach_script_json(struct json_emit *e, const struct upatch *u)
 {
 	struct upatch_attach_script_view script;
@@ -495,6 +510,8 @@ static void attach_script_json(struct json_emit *e, const struct upatch *u)
 		json_kv_string_lossy(e, "name", prog.name);
 		json_key(e, "section");
 		json_str_lossy(e, prog.section, prog.section_len);
+		attach_order_json(e, u, i, true);
+		attach_order_json(e, u, i, false);
 		json_obj_close(e);
 	}
 	json_arr_close(e);
@@ -530,6 +547,22 @@ static void print_attach_program(struct upatch_attach_program_view *prog)
 	xfree(section, size);
 }
 
+static void print_attach_order(const struct upatch *u, __u32 program, bool before)
+{
+	struct upatch_attach_order_view order;
+	char name[UPATCH_NAME_MAX];
+	__u32 i;
+
+	for (i = 0; !upatch_attach_order_view(u, i, &order); i++) {
+		if (order.program != program || order.before != before)
+			continue;
+		if (strscpy(name, order.upatch, sizeof(name)) < 0)
+			strscpy_literal(name, "?");
+		printf("  %-22s %s\n", before ? "Runs before:" : "Runs after:",
+		       printable(name));
+	}
+}
+
 static void print_attach_programs(const struct upatch *u, __u32 nr_programs)
 {
 	struct upatch_attach_program_view prog;
@@ -542,6 +575,8 @@ static void print_attach_programs(const struct upatch *u, __u32 nr_programs)
 		if (i)
 			printf("\n");
 		print_attach_program(&prog);
+		print_attach_order(u, i, true);
+		print_attach_order(u, i, false);
 	}
 }
 
@@ -3031,7 +3066,7 @@ static int upatch_script_prepare(struct signed_load *sl)
 					 &sl->script);
 		if (!ret)
 			return 0;
-		pr_err("upatch: the attach script section of %s does not name the programs of its program table: %s",
+		pr_err("upatch: the attach script section of %s does not fit its program table: %s",
 		       sl->upatch_name, strerror(-ret));
 		rep_fail(rep, "parse", ret == -ENOMEM ? "unknown" :
 			 "parser_rejected", -ret, "invalid attach script section");
