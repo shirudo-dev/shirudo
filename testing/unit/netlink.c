@@ -2,8 +2,18 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -319,6 +329,247 @@ static void the_walk_ends_at_an_attribute_that_does_not_fit(void)
 		    (const __u8 *)attrs.b);
 }
 
+#define ACTIVATION_FD	3
+
+static void activation_env(pid_t pid, const char *fds)
+{
+	char text[32];
+
+	snprintf(text, sizeof(text), "%d", (int)pid);
+	setenv("LISTEN_PID", text, 1);
+	setenv("LISTEN_FDS", fds, 1);
+}
+
+/* A socket the kernel gave, not the fake one, as descriptor 3. */
+static void activation_fd(int domain, int protocol)
+{
+	int fd = __real_socket(domain, domain == AF_NETLINK ? SOCK_RAW : SOCK_DGRAM,
+			       protocol);
+
+	ASSERT_TRUE(fd >= 0);
+	if (fd == ACTIVATION_FD)
+		return;
+	ASSERT_EQ(dup2(fd, ACTIVATION_FD), ACTIVATION_FD);
+	close(fd);
+}
+
+static void the_activation_socket_is_the_one_systemd_names_for_this_process(void)
+{
+	activation_fd(AF_NETLINK, NETLINK_ROUTE);
+	unsetenv("LISTEN_PID");
+	unsetenv("LISTEN_FDS");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	activation_env(getppid(), "1");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	activation_env(getpid(), "0");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	activation_env(getpid(), "2");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	activation_env(getpid(), " 1");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	unsetenv("LISTEN_FDS");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOENT);
+	EXPECT_EQ(fcntl(ACTIVATION_FD, F_GETFD), 0);
+	activation_env(getpid(), "1");
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), ACTIVATION_FD);
+	EXPECT_EQ(fcntl(ACTIVATION_FD, F_GETFD), FD_CLOEXEC);
+}
+
+static void the_activation_socket_is_a_netlink_socket_of_the_protocol(void)
+{
+	activation_env(getpid(), "1");
+	close(ACTIVATION_FD);
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOTSOCK);
+	activation_fd(AF_UNIX, 0);
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOTSOCK);
+	activation_fd(AF_NETLINK, NETLINK_GENERIC);
+	EXPECT_EQ(netlink_activation_socket(NETLINK_ROUTE), -ENOTSOCK);
+	EXPECT_EQ(netlink_activation_socket(NETLINK_GENERIC), ACTIVATION_FD);
+}
+
+static __s64 now_ms(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (__s64)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void datagram_pair(int pair[2])
+{
+	ASSERT_EQ(socketpair(AF_UNIX, SOCK_DGRAM, 0, pair), 0);
+}
+
+static void expect_empty(int fd)
+{
+	char byte;
+
+	EXPECT_EQ(__real_recv(fd, &byte, sizeof(byte), MSG_DONTWAIT), -1);
+	EXPECT_EQ(errno, EAGAIN);
+}
+
+static void a_drain_drops_what_is_queued(void)
+{
+	int pair[2];
+
+	datagram_pair(pair);
+	ASSERT_EQ(write(pair[1], "first", 5), 5);
+	ASSERT_EQ(write(pair[1], "", 0), 0);
+	ASSERT_EQ(write(pair[1], "third", 5), 5);
+	EXPECT_EQ(netlink_drain(pair[0], 20, 2000), 3);
+	expect_empty(pair[0]);
+}
+
+static void a_drain_of_an_empty_socket_does_not_wait(void)
+{
+	__s64 start;
+	int pair[2];
+
+	datagram_pair(pair);
+	start = now_ms();
+	EXPECT_EQ(netlink_drain(pair[0], 20000, 20000), 0);
+	EXPECT_TRUE(now_ms() - start < 10000);
+}
+
+static void a_drain_of_what_is_no_socket_fails(void)
+{
+	int fd;
+
+	fd = open("/dev/null", O_RDONLY);
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(netlink_drain(fd, 20, 2000), -ENOTSOCK);
+	close(fd);
+	EXPECT_EQ(netlink_drain(fd, 20, 2000), -EBADF);
+}
+
+/* Sends count datagrams gap_ms apart, or without an end for a count of 0. */
+static pid_t sender(int fd, __u32 count, __u32 gap_ms)
+{
+	struct timespec gap = { .tv_nsec = (long)gap_ms * 1000000 };
+	pid_t pid = fork();
+	__u32 i;
+
+	if (pid)
+		return pid;
+	for (i = 0; !count || i < count; i++) {
+		nanosleep(&gap, NULL);
+		if (write(fd, "more", 4) != 4)
+			_exit(1);
+	}
+	_exit(0);
+}
+
+static void a_drain_waits_for_what_follows(void)
+{
+	int pair[2], status;
+	pid_t pid;
+
+	datagram_pair(pair);
+	ASSERT_EQ(write(pair[1], "first", 5), 5);
+	pid = sender(pair[1], 5, 20);
+	ASSERT_TRUE(pid > 0);
+	EXPECT_EQ(netlink_drain(pair[0], 2000, 30000), 6);
+	EXPECT_EQ(waitpid(pid, &status, WNOHANG), pid);
+	expect_empty(pair[0]);
+}
+
+static void a_drain_ends_under_a_sender_that_never_stops(void)
+{
+	__s64 start, took;
+	int pair[2], dropped;
+	pid_t pid;
+
+	datagram_pair(pair);
+	ASSERT_EQ(write(pair[1], "first", 5), 5);
+	pid = sender(pair[1], 0, 0);
+	ASSERT_TRUE(pid > 0);
+	start = now_ms();
+	dropped = netlink_drain(pair[0], 10000, 300);
+	took = now_ms() - start;
+	kill(pid, SIGKILL);
+	waitpid(pid, NULL, 0);
+	EXPECT_TRUE(dropped > 1);
+	EXPECT_TRUE(took >= 300);
+	EXPECT_TRUE(took < 10000);
+}
+
+#define OVERFLOW_DATAGRAMS	512
+
+static const struct sockaddr_nl overflow_group = {
+	.nl_family = AF_NETLINK,
+	.nl_groups = 1,
+};
+
+/* A socket that hears the group and holds a few of the datagrams sent to it. */
+static int overflow_listener(void)
+{
+	int fd, small = 1;
+
+	fd = __real_socket(AF_NETLINK, SOCK_RAW, NETLINK_USERSOCK);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small)), 0);
+	ASSERT_EQ(bind(fd, (const struct sockaddr *)&overflow_group,
+		       sizeof(overflow_group)), 0);
+	return fd;
+}
+
+/* The kernel answers each send for itself, whatever the listeners took. */
+static void overflow_listeners(void)
+{
+	struct {
+		struct nlmsghdr	hdr;
+		__u8		payload[1024];
+	} msg = { .hdr = { .nlmsg_len = sizeof(msg), .nlmsg_type = NLMSG_MIN_TYPE } };
+	int fd = __real_socket(AF_NETLINK, SOCK_RAW, NETLINK_USERSOCK);
+	__u32 i;
+
+	ASSERT_TRUE(fd >= 0);
+	for (i = 0; i < OVERFLOW_DATAGRAMS; i++)
+		__real_sendto(fd, &msg, sizeof(msg), 0,
+			      (const struct sockaddr *)&overflow_group,
+			      sizeof(overflow_group));
+	close(fd);
+}
+
+static bool overflow_pending(int fd)
+{
+	struct pollfd queue = { .fd = fd, .events = POLLIN };
+
+	return poll(&queue, 1, 0) == 1 && (queue.revents & POLLERR);
+}
+
+/* What a socket that took the same datagrams as the drained one holds. */
+static int count_queued(int fd)
+{
+	int queued = 0;
+	char byte;
+
+	while (__real_recv(fd, &byte, sizeof(byte), MSG_DONTWAIT) >= 0 ||
+	       errno == ENOBUFS)
+		queued++;
+	return queued;
+}
+
+static void a_drain_takes_an_overflow_for_one_datagram(void)
+{
+	int drained, twin, queued;
+
+	if (geteuid())
+		unit_skip("needs root to join a netlink group");
+	if (unshare(CLONE_NEWNET))
+		unit_skip("needs a network namespace of its own");
+	drained = overflow_listener();
+	twin = overflow_listener();
+	overflow_listeners();
+	ASSERT_TRUE(overflow_pending(drained));
+	queued = count_queued(twin);
+	EXPECT_TRUE(queued > 1);
+	EXPECT_TRUE(queued < OVERFLOW_DATAGRAMS);
+	EXPECT_EQ(netlink_drain(drained, 20, 2000), queued);
+	EXPECT_TRUE(!overflow_pending(drained));
+	expect_empty(drained);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_dump_hands_over_each_answer_until_done),
 	UNIT_CASE(the_request_goes_out_as_given),
@@ -335,6 +586,14 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_datagram_gets_the_room_it_needs),
 	UNIT_CASE(the_first_attribute_of_a_type_is_found),
 	UNIT_CASE(the_walk_ends_at_an_attribute_that_does_not_fit),
+	UNIT_CASE(the_activation_socket_is_the_one_systemd_names_for_this_process),
+	UNIT_CASE(the_activation_socket_is_a_netlink_socket_of_the_protocol),
+	UNIT_CASE(a_drain_drops_what_is_queued),
+	UNIT_CASE(a_drain_of_an_empty_socket_does_not_wait),
+	UNIT_CASE(a_drain_of_what_is_no_socket_fails),
+	UNIT_CASE(a_drain_waits_for_what_follows),
+	UNIT_CASE(a_drain_ends_under_a_sender_that_never_stops),
+	UNIT_CASE(a_drain_takes_an_overflow_for_one_datagram),
 	{}
 };
 
