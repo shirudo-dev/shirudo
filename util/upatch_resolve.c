@@ -117,9 +117,7 @@ int upatch_first_prog_id(const char *name, __u32 *out)
 	ret = upatch_pins_read(name, &pins);
 	if (ret)
 		return ret;
-	if (!pins.nr_xdp_progs)
-		return -ENOENT;
-	fd = upatch_xdp_prog_open(name, pins.first_xdp_prog, out);
+	fd = upatch_first_dev_prog_open(name, &pins, out);
 	if (fd < 0)
 		return fd;
 	close(fd);
@@ -366,7 +364,7 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 	ret = upatch_pins_read(name, &pins);
 	if (ret)
 		return ret;
-	if (pins.nr_xdp_progs)
+	if (pins.nr_dev_progs)
 		return xdp_location(name, out, cap);
 	link_fd = upatch_open_first_link(name);
 	if (link_fd < 0)
@@ -534,8 +532,8 @@ void upatch_loaded_at(const char *name, char *out, size_t cap)
 	/* Later XDP links change the directory's ctime; a program pin stays. */
 	if (upatch_pins_read(name, &pins))
 		return;
-	if (pins.nr_xdp_progs &&
-	    upatch_xdp_prog_pin(dir, sizeof(dir), name, pins.first_xdp_prog))
+	if (pins.nr_dev_progs &&
+	    upatch_first_dev_prog_pin(dir, sizeof(dir), name, &pins))
 		return;
 	if (stat(dir, &st) != 0)
 		return;

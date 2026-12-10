@@ -193,10 +193,10 @@ static int xdp_upatch_complete(const char *name, const struct prog_spec *specs,
 	int ret;
 
 	for (i = 0; i < nr_progs; i++) {
-		if (specs[i].kind != UPATCH_ATTACH_XDP)
+		if (!kind_is_device(specs[i].kind))
 			continue;
 		nr_xdp++;
-		if (upatch_xdp_prog_pin(pin, sizeof(pin), name, i))
+		if (upatch_dev_prog_pin(pin, sizeof(pin), name, specs[i].kind, i))
 			return -ENAMETOOLONG;
 		if (stat(pin, &st))
 			return errno == ENOENT ? 0 : -errno;
@@ -214,16 +214,16 @@ static int links_complete_specs(const char *name,
 {
 	struct upatch_pins pins;
 	__u32 i, nr_attach = 0;
-	bool has_xdp = false;
+	bool has_device = false;
 	int ret;
 
 	for (i = 0; i < nr_progs; i++) {
 		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH)
 			nr_attach++;
-		if (specs[i].kind == UPATCH_ATTACH_XDP)
-			has_xdp = true;
+		if (kind_is_device(specs[i].kind))
+			has_device = true;
 	}
-	if (has_xdp)
+	if (has_device)
 		return xdp_upatch_complete(name, specs, nr_progs, nr_attach);
 	ret = upatch_pins_read(name, &pins);
 	return ret ? ret : upatch_pins_complete(&pins, nr_attach);
@@ -333,9 +333,10 @@ int upatch_device_pins(const char *name, const struct prog_spec *specs,
 	for (i = 0; i < nr_progs && !ret; i++) {
 		int fd;
 
-		if (specs[i].kind != UPATCH_ATTACH_XDP)
+		if (!kind_is_device(specs[i].kind))
 			continue;
-		fd = upatch_xdp_prog_open(name, i, &scan.prog_ids[i]);
+		fd = upatch_dev_prog_open(name, specs[i].kind, i,
+					  &scan.prog_ids[i]);
 		if (fd < 0)
 			ret = fd;
 		else
@@ -632,7 +633,7 @@ static int check_one(const char *name, void *ctx)
 		note_err(&w->c->check_err, ret);
 		note_err(&w->c->coverage_err, ret);
 	}
-	if (ret || !pins.nr_xdp_progs)
+	if (ret || !pins.nr_dev_progs)
 		return note_links_unverified(w, name);
 	ret = upatch_archive_verify(name, payload, &u);
 	if (ret == -ESTALE) {

@@ -19,14 +19,20 @@ struct upatch_pins {
 	__u32	nr_links;
 	__u32	first_link;
 	__u32	last_link;
-	__u32	nr_xdp_progs;
-	__u32	first_xdp_prog;
+	/* The pins that keep its device programs loaded. */
+	__u32	nr_dev_progs;
+	/* The one of the lowest program index, and its name in the directory. */
+	__u32	first_dev_prog;
+	char	first_dev_pin[32];
 };
 
 void upatch_pins_note(struct upatch_pins *pins, const char *entry);
 bool upatch_pins_loaded(const struct upatch_pins *pins);
 
-/* Whether the pins are the links of an upatch of nr_attach non-XDP programs. */
+/*
+ * Whether the pins are the links of an upatch of nr_attach programs, none
+ * of them a device program.
+ */
 bool upatch_pins_complete(const struct upatch_pins *pins, __u32 nr_attach);
 
 /*
@@ -54,14 +60,26 @@ int upatch_each_link(const char *name,
 /* Numbered link index in the pin directory dir: 0 or -ENAMETOOLONG. */
 int upatch_link_pin(char *out, size_t cap, const char *dir, __u32 index);
 
-/* The pin that keeps XDP program index of name loaded: 0 or -ENAMETOOLONG. */
-int upatch_xdp_prog_pin(char *out, size_t cap, const char *name, __u32 index);
+/*
+ * The pin that keeps device program index of name loaded, which is named
+ * for the program's attach kind: 0, -EINVAL for a kind that goes on no
+ * device, or -ENAMETOOLONG.
+ */
+int upatch_dev_prog_pin(char *out, size_t cap, const char *name, __u32 kind,
+			__u32 index);
 
 /*
- * The fd of XDP program index pinned for name, its id in *id, or -errno;
- * -ESTALE when the pin holds a program that is not XDP.
+ * The fd of device program index pinned for name, its id in *id, or
+ * -errno; -ESTALE when the pin holds a program of another type than the
+ * kind's.
  */
-int upatch_xdp_prog_open(const char *name, __u32 index, __u32 *id);
+int upatch_dev_prog_open(const char *name, __u32 kind, __u32 index, __u32 *id);
+
+/* The same two for the pin first_dev_pin names; -ENOENT without one. */
+int upatch_first_dev_prog_pin(char *out, size_t cap, const char *name,
+			      const struct upatch_pins *pins);
+int upatch_first_dev_prog_open(const char *name,
+			       const struct upatch_pins *pins, __u32 *id);
 
 /*
  * The payload hash a load set on the pin directory of name: 0,

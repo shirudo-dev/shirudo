@@ -209,6 +209,12 @@ struct prog_spec {
 	struct stat target_stat;
 };
 
+/* The kinds a link puts on a network device, one link for each device. */
+static inline bool kind_is_device(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_XDP;
+}
+
 static inline bool kind_is_uprobe_multi(__u32 kind)
 {
 	return kind == UPATCH_ATTACH_UPROBE_MULTI || kind == UPATCH_ATTACH_URETPROBE_MULTI;

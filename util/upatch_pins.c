@@ -37,6 +37,49 @@ static bool pin_index(const char *entry, const char *prefix, __u32 *out)
 	return true;
 }
 
+/* A device program stays loaded by a pin named for what it attaches to. */
+struct dev_prog_pin {
+	const char		*prefix;
+	enum bpf_prog_type	type;
+};
+
+static const struct dev_prog_pin xdp_prog_pin = {
+	XDP_PROG_PIN_PREFIX, BPF_PROG_TYPE_XDP,
+};
+
+static const struct dev_prog_pin * const dev_prog_pins[] = {
+	&xdp_prog_pin,
+};
+
+static const struct dev_prog_pin *dev_prog_pin_of(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_XDP ? &xdp_prog_pin : NULL;
+}
+
+static const struct dev_prog_pin *dev_prog_pin_named(const char *entry,
+						     __u32 *index)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(dev_prog_pins); i++) {
+		if (pin_index(entry, dev_prog_pins[i]->prefix, index))
+			return dev_prog_pins[i];
+	}
+	return NULL;
+}
+
+static void note_dev_prog(struct upatch_pins *pins, const char *entry,
+			  __u32 index)
+{
+	pins->nr_dev_progs++;
+	if (pins->nr_dev_progs > 1 && index >= pins->first_dev_prog)
+		return;
+	/* A prefix and the digits of a __u32 fit. */
+	if (strscpy(pins->first_dev_pin, entry, sizeof(pins->first_dev_pin)) < 0)
+		return;
+	pins->first_dev_prog = index;
+}
+
 void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 {
 	__u32 index;
@@ -49,10 +92,8 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 		if (!pins->nr_links || index > pins->last_link)
 			pins->last_link = index;
 		pins->nr_links++;
-	} else if (pin_index(entry, XDP_PROG_PIN_PREFIX, &index)) {
-		if (!pins->nr_xdp_progs || index < pins->first_xdp_prog)
-			pins->first_xdp_prog = index;
-		pins->nr_xdp_progs++;
+	} else if (dev_prog_pin_named(entry, &index)) {
+		note_dev_prog(pins, entry, index);
 	}
 }
 
@@ -65,7 +106,7 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 bool upatch_pins_loaded(const struct upatch_pins *pins)
 {
 	return pins->has_link || (pins->nr_links && !pins->first_link) ||
-	       pins->nr_xdp_progs;
+	       pins->nr_dev_progs;
 }
 
 bool upatch_pins_complete(const struct upatch_pins *pins, __u32 nr_attach)
@@ -156,30 +197,31 @@ int upatch_link_pin(char *out, size_t cap, const char *dir, __u32 index)
 	       -ENAMETOOLONG : 0;
 }
 
-int upatch_xdp_prog_pin(char *out, size_t cap, const char *name, __u32 index)
+int upatch_dev_prog_pin(char *out, size_t cap, const char *name, __u32 kind,
+			__u32 index)
 {
+	const struct dev_prog_pin *named = dev_prog_pin_of(kind);
 	char entry[32];
 
-	if (strsprintf(entry, sizeof(entry), XDP_PROG_PIN_PREFIX "%u", index) < 0 ||
+	if (!named)
+		return -EINVAL;
+	if (strsprintf(entry, sizeof(entry), "%s%u", named->prefix, index) < 0 ||
 	    upatch_pin_path(out, cap, name, entry, NULL))
 		return -ENAMETOOLONG;
 	return 0;
 }
 
-int upatch_xdp_prog_open(const char *name, __u32 index, __u32 *id)
+static int dev_prog_open(const char *pin, enum bpf_prog_type type, __u32 *id)
 {
 	struct bpf_prog_info info = {};
 	__u32 len = sizeof(info);
-	char pin[PATH_MAX];
 	int fd, ret;
 
-	if (upatch_xdp_prog_pin(pin, sizeof(pin), name, index))
-		return -ENAMETOOLONG;
 	fd = bpf_obj_get(pin);
 	if (fd < 0)
 		return -errno;
 	ret = bpf_prog_get_info_by_fd(fd, &info, &len);
-	if (!ret && info.type != BPF_PROG_TYPE_XDP)
+	if (!ret && info.type != type)
 		ret = -ESTALE;
 	if (ret) {
 		close(fd);
@@ -187,6 +229,40 @@ int upatch_xdp_prog_open(const char *name, __u32 index, __u32 *id)
 	}
 	*id = info.id;
 	return fd;
+}
+
+int upatch_dev_prog_open(const char *name, __u32 kind, __u32 index, __u32 *id)
+{
+	const struct dev_prog_pin *named = dev_prog_pin_of(kind);
+	char pin[PATH_MAX];
+	int ret;
+
+	ret = upatch_dev_prog_pin(pin, sizeof(pin), name, kind, index);
+	return ret ? ret : dev_prog_open(pin, named->type, id);
+}
+
+int upatch_first_dev_prog_pin(char *out, size_t cap, const char *name,
+			      const struct upatch_pins *pins)
+{
+	if (!pins->nr_dev_progs)
+		return -ENOENT;
+	return upatch_pin_path(out, cap, name, pins->first_dev_pin, NULL) ?
+	       -ENAMETOOLONG : 0;
+}
+
+int upatch_first_dev_prog_open(const char *name,
+			       const struct upatch_pins *pins, __u32 *id)
+{
+	const struct dev_prog_pin *named;
+	char pin[PATH_MAX];
+	__u32 index;
+	int ret;
+
+	ret = upatch_first_dev_prog_pin(pin, sizeof(pin), name, pins);
+	if (ret)
+		return ret;
+	named = dev_prog_pin_named(pins->first_dev_pin, &index);
+	return named ? dev_prog_open(pin, named->type, id) : -ENOENT;
 }
 
 int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN])

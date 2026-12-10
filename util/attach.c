@@ -576,7 +576,7 @@ static int script_programs(const struct upatch *u,
 		*at += size;
 		s->programs[i].device =
 			specs[i].role == UPATCH_PROG_ROLE_ATTACH &&
-			specs[i].kind == UPATCH_ATTACH_XDP;
+			kind_is_device(specs[i].kind);
 	}
 	return 0;
 }

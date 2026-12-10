@@ -1773,12 +1773,13 @@ static int prog_pin_path(char *pin, size_t sz, const char *dir,
  * the program loaded, and its index is what ties a link to the program a
  * plan names.
  */
-static int pin_xdp_prog(int prog_fd, const char *name, __u32 index)
+static int pin_device_prog(int prog_fd, const char *name, __u32 kind,
+			   __u32 index)
 {
 	char pin[PATH_MAX];
 	int ret;
 
-	if (upatch_xdp_prog_pin(pin, sizeof(pin), name, index))
+	if (upatch_dev_prog_pin(pin, sizeof(pin), name, kind, index))
 		return -ENAMETOOLONG;
 	ret = obj_repin(prog_fd, pin);
 	if (ret)
@@ -1963,7 +1964,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	__u32 i, attach_count = 0, attach_seen = 0;
 	char pin[PATH_MAX + 32];
 	__u32 pinned_links = 0;
-	bool has_xdp = false;
+	bool has_device = false;
 	bool *made = NULL;
 	int test_fd = -1;
 	int ret;
@@ -1975,8 +1976,8 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
 		return -ENAMETOOLONG;
 	for (i = 0; i < nr_progs; i++)
-		if (specs[i].kind == UPATCH_ATTACH_XDP)
-			has_xdp = true;
+		if (kind_is_device(specs[i].kind))
+			has_device = true;
 
 	ret = mkdir_if_absent(BPFFS_UPATCHES_DIR, 0700, NULL);
 	if (ret) {
@@ -2053,8 +2054,8 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 			continue;
 		}
 		attach_seen++;
-		if (spec->kind == UPATCH_ATTACH_XDP) {
-			ret = pin_xdp_prog(inner_fd, name, i);
+		if (kind_is_device(spec->kind)) {
+			ret = pin_device_prog(inner_fd, name, spec->kind, i);
 			if (ret)
 				goto out;
 			made[i] = true;
@@ -2066,7 +2067,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 				goto out;
 			continue;
 		}
-		if (has_xdp) {
+		if (has_device) {
 			if (pinned_links == UINT32_MAX) {
 				ret = -EOVERFLOW;
 				goto out;
@@ -2122,7 +2123,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 			goto out;
 		}
 		made[i] = true;
-		if (has_xdp)
+		if (has_device)
 			pinned_links++;
 		pr_info("upatch load: program %u (%s) pinned at %s",
 			i, kind, pin);
@@ -2152,11 +2153,12 @@ out:
 		}
 		attach_seen = 0;
 		for (i = 0; i < nr_progs; i++) {
-			if (made[i] && specs[i].kind == UPATCH_ATTACH_XDP &&
-			    !upatch_xdp_prog_pin(pin, sizeof(pin), name, i))
+			if (made[i] && kind_is_device(specs[i].kind) &&
+			    !upatch_dev_prog_pin(pin, sizeof(pin), name,
+						 specs[i].kind, i))
 				unlink(pin);
 			if (made[i] &&
-			    !(has_xdp && specs[i].role == UPATCH_PROG_ROLE_ATTACH) &&
+			    !(has_device && specs[i].role == UPATCH_PROG_ROLE_ATTACH) &&
 			    !prog_pin_path(pin, sizeof(pin), dir,
 					   serializers_dir, &specs[i],
 					   attach_count, attach_seen))
@@ -2619,7 +2621,7 @@ static int upatch_script_prepare(struct signed_load *sl)
 		return 1;
 	}
 	for (i = 0; i < u->hdr.nr_progs; i++) {
-		if (sl->prog_specs[i].kind != UPATCH_ATTACH_XDP)
+		if (!kind_is_device(sl->prog_specs[i].kind))
 			continue;
 		pr_err("upatch: '%s' has an XDP program and no attach script to say which devices it goes on; rebuild the artifact",
 		       sl->upatch_name);
@@ -5592,7 +5594,7 @@ static int collect_one(const char *name, void *ctx)
 			 "cannot read the pins of an upatch");
 		return 1;
 	}
-	if (ret || !pins.nr_xdp_progs)
+	if (ret || !pins.nr_dev_progs)
 		return 0;
 	grown = xreallocarray(c->work, c->nr, c->nr + 1, sizeof(*c->work));
 	if (!grown) {
@@ -5725,7 +5727,9 @@ static int reconcile_attach_missing(const struct xdp_work *w,
 			if (prog_fd >= 0)
 				close(prog_fd);
 			program = link->program;
-			prog_fd = upatch_xdp_prog_open(w->name, program, &id);
+			prog_fd = upatch_dev_prog_open(w->name,
+						       w->specs[program].kind,
+						       program, &id);
 			if (prog_fd < 0)
 				return reconcile_prog_failed(w->name, prog_fd,
 							     rep);
