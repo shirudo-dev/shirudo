@@ -635,11 +635,14 @@ refuses ``BPF_OBJ_GET``, ``BPF_MAP_GET_FD_BY_ID`` and
 ``lsm/file_open`` in the ``bpf2`` object refuses them the opening of any
 non-directory inode in the private bpffs (``ObjGet``). Directories stay
 listable. ``BPF_PROG_GET_FD_BY_ID`` and ``BPF_BTF_GET_FD_BY_ID`` stay
-open for other program types. ``lsm/bpf_prog`` refuses an XDP descriptor
-to a task without runtime authority (``ObjGet``), including acquisition by
-ID, because netlink accepts it outside the ``bpf()`` attach guard. Other
-shipped types attach nowhere without the commands above or the ioctl
-below (R18).
+open for other program types. ``lsm/bpf_prog`` refuses an XDP or
+``SCHED_CLS`` descriptor to a task without runtime authority
+(``ObjGet``), including acquisition by ID, because netlink accepts
+either outside the ``bpf()`` attach guard: rtnetlink puts an XDP program
+on a device, and ``cls_bpf``, on a kernel built with
+``CONFIG_NET_CLS_BPF``, a ``SCHED_CLS`` program on a qdisc of any
+device, in either direction. Other shipped types attach nowhere without
+the commands above or the ioctl below (R18).
 
 The one attach that does not pass through ``bpf()`` is
 ``PERF_EVENT_IOC_SET_BPF``, which binds a program reached by id to a

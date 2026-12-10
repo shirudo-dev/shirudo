@@ -172,8 +172,10 @@ neither how often its programs run nor how large its maps are
 - Measure before shipping: with `sysctl kernel.bpf_stats_enabled=1` the
   kernel counts each program's runs and run time, which `bpftool prog
   show` prints. shirudo's lockdown leaves program information readable,
-  but the test VM image has no `bpftool`; bring one. Say in the
-  `README.md` what the upatch costs where that is more than a little.
+  except that of XDP and `SCHED_CLS` programs, whose descriptors only
+  shirudo gets, and the test VM image has no `bpftool`; bring one. Say
+  in the `README.md` what the upatch costs where that is more than a
+  little.
 
 ## Build and sign one upatch
 

@@ -34,7 +34,8 @@ Other BPF users
    runtime image grants. ``lsm/bpf_map`` refuses every map descriptor to
    other tasks. Every ``bpf()`` command that shirudo has not classified
    is refused.
-:Still allowed: ``BPF_PROG_GET_FD_BY_ID``, ``BPF_BTF_GET_FD_BY_ID``,
+:Still allowed: ``BPF_PROG_GET_FD_BY_ID`` for programs other than XDP
+   and ``SCHED_CLS`` ones, ``BPF_BTF_GET_FD_BY_ID``,
    ``BPF_OBJ_GET_INFO_BY_FD``, the ``*_GET_NEXT_ID`` commands,
    ``BPF_PROG_QUERY``, ``BPF_TASK_FD_QUERY``, and lookups through a map
    descriptor a process already holds. Classic BPF, as seccomp filters
@@ -73,7 +74,8 @@ runtime authority:
      - ``MapFdWrite``
    * - ``BPF_OBJ_GET``, ``BPF_MAP_GET_FD_BY_ID``,
        ``BPF_LINK_GET_FD_BY_ID``, a read-only map descriptor, opening a
-       pin in shirudo's private bpffs, an XDP program descriptor
+       pin in shirudo's private bpffs, an XDP or ``SCHED_CLS`` program
+       descriptor
      - ``ObjGet``
    * - ``BPF_LINK_CREATE``, ``BPF_RAW_TRACEPOINT_OPEN``
      - ``ProgAttach``
