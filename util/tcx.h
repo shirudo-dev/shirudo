@@ -39,10 +39,15 @@ struct tcx_chain {
 
 /* A tcx link of a loaded upatch. */
 struct tcx_member {
-	__u32		link_id;
+	__u32			link_id;
 	/* An index into the upatch's programs. */
-	__u32		program;
-	const char	*upatch;
+	__u32			program;
+	/* The n of its pin link_<n>. */
+	__u32			pin;
+	/* The device it reports, which may be one of another namespace. */
+	__u32			ifindex;
+	enum bpf_attach_type	type;
+	const char		*upatch;
 };
 
 /* A tcx program of a upatch, by its index among the upatch's programs. */
@@ -90,8 +95,9 @@ int tcx_chain_read(__u32 ifindex, enum bpf_attach_type type,
 bool tcx_chain_holds(const struct tcx_chain *chain, __u32 link_id);
 bool tcx_chain_full(const struct tcx_chain *chain);
 
-int tcx_members_add(struct tcx_members *members, const char *upatch,
-		    __u32 program, __u32 link_id);
+/* Adds a copy of link, with a copy of its upatch name. */
+int tcx_members_add(struct tcx_members *members, const struct tcx_member *link);
+void tcx_members_remove(struct tcx_members *members, __u32 link_id);
 int tcx_members_add_program(struct tcx_members *members, const char *upatch,
 			    __u32 program, enum bpf_attach_type type);
 int tcx_members_add_rule(struct tcx_members *members, const char *upatch,
@@ -119,16 +125,30 @@ int tcx_order(const struct tcx_node *nodes, __u32 nr,
 int tcx_members_order(const struct tcx_members *members);
 
 /*
- * Where the link of a upatch's program goes in a chain: the id of the
- * link it is created before, or 0 for the end. The programs of loaded
- * upatches run in the order of the upatch names, then of the program
- * indexes, so the link goes before the first one of the chain that sorts
- * after it. A link that members does not hold is no upatch's and is
- * passed over.
+ * Where the link of a upatch's program goes in a chain: in *anchor the id
+ * of the link it is created before, or 0 for the end. The links of
+ * members in the chain and the new one run in the order tcx_order()
+ * gives their programs under the rules of members, whatever programs
+ * the upatches have elsewhere. Of the links in the
+ * chain, a longest run that is in that order already stays, and the new
+ * link goes before the first of that run that the order puts after it,
+ * so the run grows by it. A link that members does not hold is no
+ * upatch's and is passed over. 0, or what tcx_order() returns.
  */
-__u32 tcx_chain_anchor(const struct tcx_chain *chain,
-		       struct tcx_members *members, const char *upatch,
-		       __u32 program);
+int tcx_chain_anchor(const struct tcx_chain *chain, struct tcx_members *members,
+		     const char *upatch, __u32 program, __u32 *anchor);
+
+/*
+ * The links of members in a chain that are not at the place the order
+ * gives them: those outside a longest run that is in order already, in
+ * out as the chain has them, their number in *nr. Created again one by
+ * one at tcx_chain_anchor(), they leave the chain in order. The entries
+ * point into members until it next changes. 0, or what tcx_order()
+ * returns.
+ */
+int tcx_chain_misplaced(const struct tcx_chain *chain,
+			struct tcx_members *members,
+			const struct tcx_member *out[TCX_CHAIN_ROOM], __u32 *nr);
 
 /*
  * Creates the link of prog_fd on the device and direction, at its place
@@ -141,6 +161,41 @@ __u32 tcx_chain_anchor(const struct tcx_chain *chain,
 int tcx_link_attach(int prog_fd, __u32 ifindex, enum bpf_attach_type type,
 		    struct tcx_members *members, const char *upatch,
 		    __u32 program, int *link_fd);
+
+/* A chain: a device and a direction. */
+struct tcx_chain_id {
+	__u32			ifindex;
+	enum bpf_attach_type	type;
+};
+
+struct tcx_chain_ids {
+	struct tcx_chain_id	*list;
+	__u32			nr;
+	__u32			room;
+};
+
+/* The chains the links of members report, each once: 0 or -ENOMEM. */
+int tcx_members_chains(const struct tcx_members *members,
+		       struct tcx_chain_ids *out);
+void tcx_chain_ids_free(struct tcx_chain_ids *ids);
+
+/*
+ * Calls cb for each link of members that tcx_chain_misplaced() finds in
+ * the chains of this network namespace, until one returns non-zero, which
+ * is returned. cb must leave members as they are. 0, or a negative errno
+ * from reading a chain or from tcx_order().
+ */
+int tcx_members_misplaced(struct tcx_members *members,
+			  int (*cb)(const struct tcx_member *link, void *ctx),
+			  void *ctx);
+
+/*
+ * Waits until the chain no longer holds a link whose last reference is
+ * gone, which the kernel takes out of it some time later, and not before
+ * then takes its program into the chain again: 0, -ETIMEDOUT, or what
+ * tcx_chain_read() returns.
+ */
+int tcx_link_released(__u32 ifindex, enum bpf_attach_type type, __u32 link_id);
 
 /*
  * Where the device is that a tcx link reports with ifindex: an enum

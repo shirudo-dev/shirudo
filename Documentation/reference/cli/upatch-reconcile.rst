@@ -44,8 +44,8 @@ the plan with the device links pinned for the upatch:
      - Leaves it.
    * - The plan names it and it is not pinned
      - Attaches it and pins it as the next ``link_<n>``, a tcx link at
-       the place the name of its upatch gives it in the chain of the
-       device. A device that runs another XDP program is left as it is,
+       its place in the chain of the device. A device that runs another
+       XDP program is left as it is,
        and so is a tcx chain that is full: a program on a device is
        never replaced.
    * - It is pinned and the plan does not name it
@@ -72,6 +72,17 @@ A script that fails in that run confirms none of them.
 A pass that cannot read where the links it attached are removes them
 unread and stops in the phase ``link_create``: a link nothing confirmed
 does not stay for the next pass.
+
+After the last upatch, a pass looks at each tcx chain that holds a link
+of a loaded upatch. A link that is not at the place the signed orders
+and the upatch names give it is created again there, under the register
+lock: its pin is removed, and once the kernel has taken the link out of
+the chain the program is attached and pinned again under the same
+``link_<n>``. The device runs without that program in between, and the
+journal has a line for each link (:doc:`/upatches/write/attach-kinds`).
+A pass finds such a link where a link it attached or removed changed
+the place of others, and where a load, an unload or a purge could not
+move one.
 
 A pass that has nothing to do does not take the register lock. A link
 whose device keeps refusing is not nothing to do: every pass takes the

@@ -311,7 +311,9 @@ and the next boot's ``init`` event carries the new tree's root.
 
 The links a load or a reconcile pass attaches are no events: the
 register measures the upatch, whose signed attach script decides them,
-not the devices of the node. A link that its device refuses is one,
+not the devices of the node. Neither is a tcx link that a command
+creates again at its place in a chain, which the signed orders of the
+loaded upatches decide. A link that its device refuses is one,
 ``link_refused``, so that evidence shows a program that does not run
 where its script wanted it. Its digest covers the upatch, the program,
 the device's index and the failure category, and each upatch, program

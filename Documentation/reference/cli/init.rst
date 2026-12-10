@@ -69,6 +69,9 @@ Description
    the journal and goes on.
    ``status`` lists the upatch under ``BinariesCovered`` until the next
    boot, see :doc:`/operate/run/read-status`.
+   After the last one, it creates again each tcx link that a upatch
+   restored later left out of place in its chain
+   (:doc:`/upatches/write/attach-kinds`).
 #. It binds the measurement register under PCRs 9 and 11 and records one
    init event that covers the certificate set, the restored upatches and
    the upatch tree root. Without tree state the root is 64 zeros; tree

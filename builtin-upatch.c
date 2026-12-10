@@ -2207,6 +2207,8 @@ struct device_attach {
 	const struct prog_spec	*spec;
 	int			prog_fd;
 	__u32			ifindex;
+	/* The n of the pin link_<n> the link gets. */
+	__u32			pin;
 	struct tcx_links	*tcx;
 };
 
@@ -2241,14 +2243,167 @@ static int tcx_attach_one(const struct device_attach *a, const char *pin,
 	if (!ret)
 		ret = obj_pin(fd, pin);
 	if (!ret) {
-		ret = tcx_members_add(&a->tcx->members, a->upatch, a->program,
-				      info.id);
+		struct tcx_member link = {
+			.link_id = info.id, .program = a->program, .pin = a->pin,
+			.ifindex = a->ifindex, .type = info.tcx.attach_type,
+			.upatch = a->upatch,
+		};
+
+		ret = tcx_members_add(&a->tcx->members, &link);
 		/* A link the later ones are not placed against must not stay. */
 		if (ret)
 			unlink(pin);
 	}
 	close(fd);
 	return ret;
+}
+
+/* The link detaches some time after its pin is gone. */
+static int link_unpin(const char *upatch, const char *pin)
+{
+	int grant __cleanup(pin_grant_close) = -1;
+
+	grant = pin_grant_open(upatch);
+	if (grant < 0)
+		return grant;
+	return unlink(pin) ? -errno : 0;
+}
+
+/*
+ * Creates a link again at its place in its chain. The kernel moves no link
+ * within a chain and takes no program twice, so the pin goes first and the
+ * device runs without the program until the new link is made. A failure
+ * after that leaves the link missing, which the next reconcile pass
+ * attaches.
+ */
+static int tcx_link_move(struct tcx_links *tcx, const struct tcx_member *link)
+{
+	const struct prog_spec spec = {
+		.role = UPATCH_PROG_ROLE_ATTACH,
+		.kind = link->type == BPF_TCX_EGRESS ? UPATCH_ATTACH_TCX_EGRESS :
+						      UPATCH_ATTACH_TCX_INGRESS,
+	};
+	char name[UPATCH_NAME_MAX + 1], dir[PATH_MAX], pin[PATH_MAX + 32];
+	struct device_attach a = {
+		.upatch = name, .program = link->program, .spec = &spec,
+		.ifindex = link->ifindex, .pin = link->pin, .tcx = tcx,
+	};
+	enum bpf_attach_type type = link->type;
+	__u32 link_id = link->link_id, prog_id;
+	struct xdp_device dev;
+	int ret;
+
+	a.prog_fd = -1;
+	if (strscpy(name, link->upatch, sizeof(name)) < 0 ||
+	    upatch_pin_path(dir, sizeof(dir), name, NULL) ||
+	    upatch_link_pin(pin, sizeof(pin), dir, a.pin)) {
+		ret = -ENAMETOOLONG;
+	} else {
+		a.prog_fd = upatch_dev_prog_open(name, spec.kind, a.program,
+						 &prog_id);
+		ret = a.prog_fd < 0 ? a.prog_fd : link_unpin(name, pin);
+	}
+	if (ret) {
+		pr_warn("%s: cannot move the link of %s on ifindex %u to its place in the chain: %s",
+			attach_kind_name(spec.kind), name, a.ifindex,
+			strerror(-ret));
+		goto out;
+	}
+	tcx_members_remove(&tcx->members, link_id);
+	ret = tcx_link_released(a.ifindex, type, link_id);
+	if (!ret)
+		ret = tcx_attach_one(&a, pin, &dev);
+	if (ret)
+		pr_warn("%s: cannot attach %s to ifindex %u again at its place in the chain, so it is detached there until a reconcile pass attaches it: %s",
+			attach_kind_name(spec.kind), name, a.ifindex,
+			device_attach_strerror(ret));
+	else
+		pr_audit("%s: %s moved to its place in the chain of %s (ifindex %u), which ran without the program in between",
+			 attach_kind_name(spec.kind), name,
+			 xdp_device_name(&dev), a.ifindex);
+out:
+	if (a.prog_fd >= 0)
+		close(a.prog_fd);
+	return ret;
+}
+
+/*
+ * Each move puts one more link at its place, so a chain is in order
+ * after as many moves as it has links out of place.
+ */
+static void tcx_chain_arrange(struct tcx_links *tcx,
+			      const struct tcx_chain_id *id)
+{
+	const struct tcx_member *misplaced[TCX_CHAIN_ROOM];
+	struct tcx_chain chain;
+	__u32 moved, nr;
+	int ret = 0;
+
+	for (moved = 0; !ret && moved < TCX_CHAIN_ROOM; moved++) {
+		ret = tcx_chain_read(id->ifindex, id->type, &chain);
+		if (ret == -ENODEV)
+			return;
+		if (!ret)
+			ret = tcx_chain_misplaced(&chain, &tcx->members,
+						  misplaced, &nr);
+		if (!ret && (!nr || tcx_link_move(tcx, misplaced[0])))
+			return;
+	}
+	pr_warn("tcx: cannot put the chain of ifindex %u in order: %s",
+		id->ifindex, !ret ? "other links keep changing it" :
+		ret == -ELOOP ? "the signed tcx orders form a cycle" :
+		strerror(-ret));
+}
+
+/*
+ * Puts the tcx links of the loaded upatches in the order the upatches
+ * signed, chain by chain, from the pins and archives as they are. A link
+ * that joins or leaves a chain can change the place of the others, so
+ * this follows whatever attached or removed one, under the register
+ * lock. A chain that stays out of order shows in status, and the next
+ * reconcile pass tries again.
+ */
+void upatch_tcx_arrange(void)
+{
+	struct tcx_links tcx = {};
+	struct tcx_chain_ids ids;
+	__u32 i;
+	int ret;
+
+	ret = tcx_links_read(&tcx);
+	if (!ret)
+		ret = tcx_members_chains(&tcx.members, &ids);
+	if (ret) {
+		/* tcx_links_read() has said which archive changed. */
+		if (ret != -ESTALE)
+			pr_warn("tcx: cannot put the chains in order: %s",
+				strerror(-ret));
+		tcx_links_free(&tcx);
+		return;
+	}
+	for (i = 0; i < ids.nr; i++)
+		tcx_chain_arrange(&tcx, &ids.list[i]);
+	tcx_chain_ids_free(&ids);
+	tcx_links_free(&tcx);
+}
+
+static int stop_at_first(const struct tcx_member *link, void *ctx)
+{
+	return 1;
+}
+
+/* Whether a chain has a link out of place, or cannot be told to have none. */
+static bool tcx_chains_misordered(void)
+{
+	char stale[UPATCH_NAME_MAX + 1];
+	struct tcx_members members;
+	int ret;
+
+	ret = upatch_tcx_members(&members, stale);
+	if (!ret)
+		ret = tcx_members_misplaced(&members, stop_at_first, NULL);
+	tcx_members_free(&members);
+	return ret != 0;
 }
 
 static int device_attach_one(const struct device_attach *a, const char *pin,
@@ -2294,6 +2449,7 @@ static int attach_device_links(struct device_attach *a,
 		if (upatch_link_pin(pin, sizeof(pin), dir, *pinned))
 			return -ENAMETOOLONG;
 		a->ifindex = link->ifindex;
+		a->pin = *pinned;
 		ret = device_attach_one(a, pin, &dev);
 		if (!ret) {
 			(*pinned)++;
@@ -4901,6 +5057,8 @@ static int upatch_load(const struct op_args *args, int fd)
 	note_load_refusals(name, payload, &refused, rep.chain_after);
 	if (u.hdr.type == UPATCH_TYPE_JAVA)
 		java_options_sync("load");
+	else if (upatch_tcx_pinned(name))
+		upatch_tcx_arrange();
 	unrestored_forget("load", name);
 	rep.ok = true;
 	rep.phase = "done";
@@ -5008,6 +5166,7 @@ static int upatch_unload(const struct op_args *args, int fd)
 	struct upatch u = {};
 	__u8 *buf = NULL;
 	size_t len = 0;
+	bool had_tcx;
 
 	rep.path = file;
 
@@ -5182,6 +5341,7 @@ static int upatch_unload(const struct op_args *args, int fd)
 		goto done;
 	}
 
+	had_tcx = upatch_tcx_pinned(name);
 	err = remove_pin_dir(name);
 	if (err) {
 		pr_err("upatch unload: measured, but failed to remove the pin for %s: %s; repeat the unload",
@@ -5191,6 +5351,8 @@ static int upatch_unload(const struct op_args *args, int fd)
 		goto done;
 	}
 	pr_info("upatch unload: %s detached and unpinned", name);
+	if (had_tcx)
+		upatch_tcx_arrange();
 
 	if (unlink(persisted) != 0 && errno != ENOENT)
 		pr_warn("upatch unload: could not remove %s: %s",
@@ -5345,6 +5507,7 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 			       const char *reason)
 {
 	char persisted[PATH_MAX];
+	bool had_tcx;
 	int ret;
 
 	if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
@@ -5356,6 +5519,7 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 						payload, reason, NULL, NULL);
 		if (ret)
 			return ret;
+		had_tcx = type != UPATCH_TYPE_JAVA && upatch_tcx_pinned(name);
 		ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
 						 remove_pin_dir(name);
 		if (ret) {
@@ -5363,6 +5527,8 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 			       op, name, strerror(-ret));
 			return ret;
 		}
+		if (had_tcx)
+			upatch_tcx_arrange();
 	}
 	if (unlink(persisted) != 0 && errno != ENOENT) {
 		pr_err("upatch %s: could not remove %s: %s", op, persisted,
@@ -6648,7 +6814,7 @@ static int reconcile_attach(const struct xdp_work *w, int prog_fd,
 	struct device_attach a = {
 		.upatch = w->name, .program = link->program, .spec = spec,
 		.prog_fd = prog_fd, .ifindex = link->ifindex,
-		.tcx = &missing->tcx,
+		.pin = missing->next, .tcx = &missing->tcx,
 	};
 	char dir[PATH_MAX], pin[PATH_MAX + 32];
 	struct xdp_device dev;
@@ -7028,6 +7194,28 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 }
 
 /*
+ * A link the pass attached or removed can have changed the place of
+ * others, and a load, an unload or a purge can have failed to move one.
+ * Without the register lock a chain can be seen while a command changes
+ * it, so what looks out of order is looked at again under the lock.
+ */
+static void reconcile_tcx_order(void)
+{
+	int lock;
+
+	if (!tcx_chains_misordered())
+		return;
+	lock = eventlog_lock();
+	if (lock < 0) {
+		pr_warn("upatch reconcile: cannot take the register lock to put the tcx chains in order: %s",
+			strerror(-lock));
+		return;
+	}
+	upatch_tcx_arrange();
+	eventlog_unlock(lock);
+}
+
+/*
  * Every upatch is checked before any is attached: a changed archive stops
  * the pass, so nothing keeps acting on a host in that state.
  */
@@ -7063,6 +7251,7 @@ static int cmd_upatch_reconcile(int argc, const char **argv)
 	for (n = 0; n < nr_work; n++)
 		if (reconcile_upatch(&work[n], &script_failed, &rep))
 			goto done;
+	reconcile_tcx_order();
 	if (script_failed) {
 		rep_fail(&rep, "attach_plan", "attach_script_failed", 0,
 			 "an attach script failed");
