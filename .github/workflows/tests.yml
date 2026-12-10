@@ -243,7 +243,9 @@ jobs:
           key: ${{ steps.images.outputs.cache-primary-key }}
 
   backend:
-    name: Backend tests
+    # The ruleset of main requires this check by name, so the name
+    # changes only together with the ruleset.
+    name: Backend SQL tests
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
 
