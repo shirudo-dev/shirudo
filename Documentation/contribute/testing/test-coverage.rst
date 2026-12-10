@@ -514,6 +514,12 @@ signed config image.
        drops to zero after the unload; a sleepable ``usdt.s`` reads its
        args too; a target whose build ID changed is refused with
        ``binary_mismatch`` before any BPF load
+   * - ``t3124-tcx-order``
+     - Of two upatches whose tcx programs each sign that they run
+       before those of the other, either loads alone and the second is
+       refused as ``tcx_order_cycle`` in the ``attach_plan`` phase,
+       whichever it is and with no device in a plan, before anything is
+       pinned or recorded; it loads once the first is unloaded
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1815,7 +1821,8 @@ Coverage by area
      - ``t3016``, ``t3023``. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``netlink``, ``upatch``
    * - tcx chains
-     - ``t3017`` to ``t3019``, ``t3132``. Unit: ``tcx``
+     - ``t3017`` to ``t3019``, ``t3124``, ``t3132``. Unit: ``tcx``,
+       ``upatch_verify``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,

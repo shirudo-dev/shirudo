@@ -82,13 +82,25 @@ int upatch_device_pins(const char *name, const struct prog_spec *specs,
 struct tcx_members;
 
 /*
- * The tcx links of every loaded upatch, each with its upatch and the
- * index of the program it runs, by the id of that program's pin. A chain
- * is read against them: a link of a chain that is none of them is no
- * upatch's. 0, or a negative errno with no members; tcx_members_free()
- * releases them.
+ * Adds the tcx programs of the upatch name to members, with what each
+ * signed about its order: u is open and verified, and specs are its
+ * program specs. 0 or a negative errno.
  */
-int upatch_tcx_members(struct tcx_members *members);
+int upatch_tcx_orders(struct tcx_members *members, const char *name,
+		      const struct upatch *u, const struct prog_spec *specs);
+
+/*
+ * The tcx links of every loaded upatch, each with its upatch and the
+ * index of the program it runs, by the id of that program's pin, and
+ * the tcx programs and orders of each upatch from its archive. A chain
+ * is read against them: a link of a chain that is none of them is no
+ * upatch's. A upatch whose pins have no payload, which no load finished,
+ * is left out. 0, or a negative errno with no members: -ESTALE for an
+ * archive that is not what was loaded, with the name of its upatch in
+ * stale. tcx_members_free() releases them.
+ */
+int upatch_tcx_members(struct tcx_members *members,
+		       char stale[UPATCH_NAME_MAX + 1]);
 
 struct measured_set;
 
