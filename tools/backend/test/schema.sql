@@ -13,8 +13,8 @@ ORDER BY database, name;
 
 SELECT name, engine_full
 FROM system.tables
-WHERE database = 'shirudo' AND name IN ('boot_first', 'keepalive', 'keepalive_latest', 'node_ops', 'node_sets', 'rejected',
-                                            'sbom_images', 'sbom_vulns')
+WHERE database = 'shirudo' AND name IN ('boot_first', 'keepalive', 'keepalive_latest', 'link_tables', 'node_ops', 'node_sets',
+                                            'rejected', 'sbom_images', 'sbom_vulns')
 ORDER BY name;
 
 SELECT name, type

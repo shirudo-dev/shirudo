@@ -1740,7 +1740,9 @@ Backend tests
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
 check of every record and the reasons a record is refused, the tenant
-a record is filed under (``test/ingest-tenant-stub``), a key's
+a record is filed under (``test/ingest-tenant-stub``), the link table of
+a keepalive under the hash of its body and the links of the table a
+node's newest record names (``test/ingest-links``), a key's
 trust from ``untrusted`` to ``enrolled``, each status check and the
 history it reads, peers kept within a tenant (``test/status-peers``),
 a node held only against its own tenant's tree (``test/status-head``),

@@ -128,7 +128,9 @@ with its next record.
 Set the retention
 -----------------
 
-``shirudo.rejected`` keeps a row for seven days. ``shirudo.keepalive``
+``shirudo.rejected`` keeps a row for seven days, and
+``shirudo.link_tables`` a link table for seven days after a node last
+sent it. ``shirudo.keepalive``
 keeps a record for ``keepalive_retention_seconds`` of
 ``shirudo.settings`` after it was received, one hour by default. Nothing
 reads those records but an audit: the newest record of every node stays
