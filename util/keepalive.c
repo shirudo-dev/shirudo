@@ -38,7 +38,7 @@ static const char * const cond_order[] = {
 	"UpatchesMeasured",
 	"TpmMeasured",
 	"ConfigActive",
-	"XdpCovered",
+	"PlansApplied",
 	"BinariesCovered",
 };
 

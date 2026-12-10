@@ -229,7 +229,7 @@ carries only the outcomes.
      - ``ConfigActive``
      - 10 and 11
    * - 6
-     - ``XdpCovered``
+     - ``PlansApplied``
      - 12 and 13
    * - 7
      - ``BinariesCovered``

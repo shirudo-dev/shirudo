@@ -204,7 +204,7 @@ the condition that is not ``OK`` with it.
      - ``ChainIntact`` and ``TpmMeasured`` ``WARN``
    * -
      - ``device links differ from what an attach script plans``
-     - ``XdpCovered`` ``WARN``
+     - ``PlansApplied`` ``WARN``
    * -
      - ``a file a upatch labels or probes runs without it``
      - ``BinariesCovered`` ``WARN``
@@ -347,16 +347,16 @@ written as U+FFFD, and a control character as its JSON escape.
      - ``ALERT``
      - ``the config PCR, activation records and mounted config
        disagree``
-   * - ``XdpCovered``
+   * - ``PlansApplied``
      - ``OK``
-     - ``every device an XDP upatch selects runs it``
+     - ``every attach plan is applied``
    * -
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>), ...``
    * -
      - ``WARN``
-     - ``XDP coverage not checked: <error>``
+     - ``attach plans not checked: <error>``
    * - ``BinariesCovered``
      - ``OK``
      - ``every labeled or probed file has its label or its probes``
@@ -924,9 +924,9 @@ indented here:
          "detail": "config 228ca44968a5.. is active"
        },
        {
-         "type": "XdpCovered",
+         "type": "PlansApplied",
          "status": "OK",
-         "detail": "every device an XDP upatch selects runs it"
+         "detail": "every attach plan is applied"
        },
        {
          "type": "BinariesCovered",

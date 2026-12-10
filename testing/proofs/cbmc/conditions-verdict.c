@@ -139,7 +139,7 @@ static bool verdict_applies(const struct conditions_input *in, enum verdict v)
 	case REBOOT_PENDING:
 		return in->config_seen && in->config_state == -EINPROGRESS;
 	case DEGRADED:
-		return !in->chain_seen || in->xdp_uncovered ||
+		return !in->chain_seen || in->plan_differences ||
 		       in->binaries_uncovered || in->tree_pending;
 	default:
 		return true;
@@ -157,7 +157,7 @@ static const char *reason_of(const struct conditions_input *in, enum verdict v)
 		if (!in->chain_seen)
 			return in->tpm_reachable ? "no register bound this boot" :
 			       "no TPM answered";
-		if (in->xdp_uncovered)
+		if (in->plan_differences)
 			return "device links differ from what an attach script plans";
 		if (in->binaries_uncovered)
 			return "a file a upatch labels or probes runs without it";

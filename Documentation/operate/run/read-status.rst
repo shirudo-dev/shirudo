@@ -49,7 +49,7 @@ Print the report
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
         ConfigActive       OK      config 0bf6491fdc7b.. is active
-        XdpCovered         OK      every device an XDP upatch selects runs it
+        PlansApplied       OK      every attach plan is applied
         BinariesCovered    OK      every labeled or probed file has its label or its probes
         TreeApplied        OK      no upatch tree configured
 
@@ -111,7 +111,7 @@ on its last line; a section unfolds on its own when its condition is not ``OK``.
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
      ConfigActive       OK      config 0bf6491fdc7b.. is active
-     XdpCovered         OK      every device an XDP upatch selects runs it
+     PlansApplied       OK      every attach plan is applied
      BinariesCovered    OK      every labeled or probed file has its label or its probes
      TreeApplied        OK      no upatch tree configured
 
@@ -259,8 +259,8 @@ verdict is derived from them.
    * - ``ConfigActive``
      - The config PCR, the activation records and the mounted config
        image agree.
-   * - ``XdpCovered``
-     - The device links of every loaded XDP upatch are those its attach
+   * - ``PlansApplied``
+     - The device links of every loaded upatch are those its attach
        script plans. ``status`` runs each script to compare.
    * - ``BinariesCovered``
      - Every file a loaded upatch probes is the inode its load put the
@@ -362,7 +362,7 @@ The details other than ``OK`` are below, with what each means.
      - ``ALERT``
      - One of three details
      - See :ref:`status-tampered`.
-   * - ``XdpCovered``
+   * - ``PlansApplied``
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>)``
@@ -380,9 +380,9 @@ The details other than ``OK`` are below, with what each means.
        that stays listed is unfiltered: its driver refused the program,
        a setting such as LRO turned its XDP off, or the reconcile units
        are stopped. See :ref:`status-degraded`.
-   * - ``XdpCovered``
+   * - ``PlansApplied``
      - ``WARN``
-     - ``XDP coverage not checked: <error>``
+     - ``attach plans not checked: <error>``
      - The check could not run, and a device may be unfiltered. With
        ``not in the initial network namespace``, ``status`` ran in a
        container or another namespace: run it in the host's.
@@ -898,7 +898,7 @@ owner authorization is empty. Collect the evidence as for ``tampered``,
 see :doc:`/operate/troubleshoot/incident-tampered`, then reboot.
 
 The reason ``device links differ from what an attach script plans``
-comes with an ``XdpCovered`` warning that names each device and why. A
+comes with a ``PlansApplied`` warning that names each device and why. A
 device listed in one report and gone from the next was new and has been
 attached since. One that stays has no filter. The eventlog holds a
 ``link_refused`` record for the first device that refused each program
@@ -925,7 +925,7 @@ again and retries the attach, every 60 seconds and on each udev event
 for the device, for as long as the device stays as it is, and logs a
 warning each time for a link that says ``"fail"`` on a device that runs
 no other XDP program. shirudo does not stop retrying on its own, because
-a pass has no memory of the last one. Treat a lasting ``XdpCovered``
+a pass has no memory of the last one. Treat a lasting ``PlansApplied``
 warning as an alert. End it by undoing what makes the device refuse, or,
 if the device is meant to stay that way, by unloading the upatch
 (``upatch unload`` with its unload directive, ``bpm uninstall``, or

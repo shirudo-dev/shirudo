@@ -1342,15 +1342,15 @@ struct status_pins {
 	char	unmeasured_names[UNMEASURED_NAMES];
 	char	xdp_tampered_names[UNMEASURED_NAMES];
 	char	links_lost_names[UNMEASURED_NAMES];
-	char	xdp_uncovered_names[UNMEASURED_NAMES];
+	char	plan_difference_names[UNMEASURED_NAMES];
 	char	binaries_uncovered_names[UNMEASURED_NAMES];
 	int	unmeasured;
 	int	xdp_tampered;
 	int	links_lost;
-	int	xdp_uncovered;
+	int	plan_differences;
 	int	binaries_uncovered;
 	int	checks_rc;
-	int	xdp_coverage_rc;
+	int	plans_rc;
 	int	binaries_coverage_rc;
 };
 
@@ -1592,7 +1592,7 @@ static void status_check_pins(struct status_pins *pins)
 		.lost = note_unmeasured,
 		.lost_ctx = pins->links_lost_names,
 		.uncovered = note_uncovered,
-		.uncovered_ctx = pins->xdp_uncovered_names,
+		.uncovered_ctx = pins->plan_difference_names,
 		.uncovered_binary = note_uncovered_binary,
 		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
@@ -1610,10 +1610,10 @@ static void status_check_pins(struct status_pins *pins)
 						   pins->links_lost_names);
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
 				   pins->links_lost + checks.nr_lost;
-		pins->xdp_uncovered = checks.nr_uncovered;
+		pins->plan_differences = checks.nr_uncovered;
 		pins->binaries_uncovered = checks.nr_uncovered_binaries;
 		pins->checks_rc = checks.check_err;
-		pins->xdp_coverage_rc = checks.coverage_err;
+		pins->plans_rc = checks.coverage_err;
 		pins->binaries_coverage_rc = checks.binary_coverage_err;
 		measured_set_free(mset);
 	}
@@ -1844,9 +1844,9 @@ static void status_cond_input(struct status_view *v)
 		.links_lost		= max(pins->links_lost, 0),
 		.links_lost_detail	= pins->links_lost_names,
 		.checks_rc		= pins->checks_rc,
-		.xdp_uncovered		= max(pins->xdp_uncovered, 0),
-		.xdp_uncovered_detail	= pins->xdp_uncovered_names,
-		.xdp_coverage_rc	= pins->xdp_coverage_rc,
+		.plan_differences	= max(pins->plan_differences, 0),
+		.plan_differences_detail = pins->plan_difference_names,
+		.plans_rc		= pins->plans_rc,
 		.binaries_uncovered	= max(pins->binaries_uncovered, 0),
 		.binaries_uncovered_detail = pins->binaries_uncovered_names,
 		.binaries_coverage_rc	= pins->binaries_coverage_rc,

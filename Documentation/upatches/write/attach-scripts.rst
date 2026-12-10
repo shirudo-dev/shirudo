@@ -287,7 +287,7 @@ loader whose data holds it, so an edited script never runs.
        script a second time for the links of this pass, as a load does.
    * - ``status``
      - Attaches nothing. It lists each difference between the plan and
-       the links under ``XdpCovered``.
+       the links under ``PlansApplied``.
 
 A plan names a device by its index, and another device can have that
 index by the time the link is made. The second run tells: a link whose
@@ -306,4 +306,4 @@ Next steps
   device changes.
 - :doc:`/reference/formats/upatch-format` for the signed section that
   holds the script.
-- :doc:`/operate/run/read-status` for the reasons ``XdpCovered`` gives.
+- :doc:`/operate/run/read-status` for the reasons ``PlansApplied`` gives.

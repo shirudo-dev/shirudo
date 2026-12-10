@@ -55,7 +55,7 @@ static void mask(void)
 
 static const char *const types[] = {
 	"LsmAttached", "KeyringSealed", "ChainIntact", "UpatchesMeasured",
-	"TpmMeasured", "ConfigActive", "XdpCovered", "BinariesCovered",
+	"TpmMeasured", "ConfigActive", "PlansApplied", "BinariesCovered",
 	"TreeApplied", "Unknown",
 };
 

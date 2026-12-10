@@ -279,22 +279,21 @@ size_t conditions(const struct conditions_input *in,
 		n++;
 	}
 	if (n < cap) {
-		c[n].type = "XdpCovered";
-		if (in->xdp_uncovered)
+		c[n].type = "PlansApplied";
+		if (in->plan_differences)
 			set_detail(&c[n], "WARN",
 				   "%d differences between device links and attach plans: %s",
-				   in->xdp_uncovered,
-				   in->xdp_uncovered_detail ?
-				   in->xdp_uncovered_detail : "?");
-		else if (in->xdp_coverage_rc == -EXDEV)
-			set_detail(&c[n], "WARN", "XDP coverage not checked: %s",
+				   in->plan_differences,
+				   in->plan_differences_detail ?
+				   in->plan_differences_detail : "?");
+		else if (in->plans_rc == -EXDEV)
+			set_detail(&c[n], "WARN", "attach plans not checked: %s",
 				   "not in the initial network namespace");
-		else if (in->xdp_coverage_rc)
-			set_detail(&c[n], "WARN", "XDP coverage not checked: %s",
-				   strerror(-in->xdp_coverage_rc));
+		else if (in->plans_rc)
+			set_detail(&c[n], "WARN", "attach plans not checked: %s",
+				   strerror(-in->plans_rc));
 		else
-			set_detail(&c[n], "OK",
-				   "every device an XDP upatch selects runs it");
+			set_detail(&c[n], "OK", "every attach plan is applied");
 		n++;
 	}
 	if (n < cap)
@@ -334,7 +333,7 @@ const char *status_verdict(const struct conditions_input *in)
 		return "init-pending";
 	if (in->config_seen && in->config_state == -EINPROGRESS)
 		return "reboot-pending";
-	if (!in->chain_seen || in->xdp_uncovered || in->binaries_uncovered ||
+	if (!in->chain_seen || in->plan_differences || in->binaries_uncovered ||
 	    in->tree_pending)
 		return "degraded";
 	return "ok";
@@ -386,7 +385,7 @@ const char *status_reason(const struct conditions_input *in)
 	if (strcmp(v, "degraded") == 0 && !in->chain_seen)
 		return in->tpm_reachable ? "no register bound this boot" :
 		       "no TPM answered";
-	if (strcmp(v, "degraded") == 0 && in->xdp_uncovered)
+	if (strcmp(v, "degraded") == 0 && in->plan_differences)
 		return "device links differ from what an attach script plans";
 	if (strcmp(v, "degraded") == 0 && in->binaries_uncovered)
 		return "a file a upatch labels or probes runs without it";
