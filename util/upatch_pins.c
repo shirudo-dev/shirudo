@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -19,6 +20,7 @@
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "malloc.h"
 #include "paths.h"
 #include "upatch.h"
 #include "upatch_pins.h"
@@ -331,7 +333,33 @@ int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN])
 	return n == UPATCH_PAYLOAD_HASH_LEN ? 0 : -EINVAL;
 }
 
-int upatch_each_pinned(int (*cb)(const char *name, void *ctx), void *ctx)
+struct pinned_names {
+	char	(*names)[UPATCH_NAME_MAX + 1];
+	size_t	nr;
+	size_t	room;
+};
+
+static int pinned_names_grow(struct pinned_names *set)
+{
+	size_t room = set->room ? set->room * 2 : 16;
+	void *grown;
+
+	if (set->nr < set->room)
+		return 0;
+	grown = xreallocarray(set->names, set->room, room, sizeof(*set->names));
+	if (!grown)
+		return -ENOMEM;
+	set->names = grown;
+	set->room = room;
+	return 0;
+}
+
+static int name_compare(const void *a, const void *b)
+{
+	return strcmp(a, b);
+}
+
+static int pinned_names_read(struct pinned_names *set)
 {
 	struct dirent *e;
 	int ret = 0;
@@ -342,16 +370,32 @@ int upatch_each_pinned(int (*cb)(const char *name, void *ctx), void *ctx)
 		return errno == ENOENT ? 0 : -errno;
 	errno = 0;
 	while (!ret && (e = readdir(d))) {
-		char name[UPATCH_NAME_MAX + 1];
-
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
-		    upatch_name_from_bpffs(name, sizeof(name), e->d_name))
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
 			continue;
-		ret = cb(name, ctx);
+		ret = pinned_names_grow(set);
+		if (!ret && !upatch_name_from_bpffs(set->names[set->nr],
+						    sizeof(*set->names),
+						    e->d_name))
+			set->nr++;
 		errno = 0;
 	}
 	if (!e && errno && !ret)
 		ret = -errno;
 	closedir(d);
+	if (!ret && set->nr)
+		qsort(set->names, set->nr, sizeof(*set->names), name_compare);
+	return ret;
+}
+
+int upatch_each_pinned(int (*cb)(const char *name, void *ctx), void *ctx)
+{
+	struct pinned_names set = {};
+	size_t i;
+	int ret;
+
+	ret = pinned_names_read(&set);
+	for (i = 0; !ret && i < set.nr; i++)
+		ret = cb(set.names[i], ctx);
+	xfree(set.names, set.room * sizeof(*set.names));
 	return ret;
 }

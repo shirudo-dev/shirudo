@@ -290,6 +290,41 @@ static void pin_entries_are_walked(void)
 	ASSERT_EQ(rmdir(dir), 0);
 }
 
+struct walked_names {
+	char	text[64];
+};
+
+static int note_pinned(const char *name, void *ctx)
+{
+	struct walked_names *walked = ctx;
+	size_t len = strlen(walked->text);
+
+	return strsprintf(walked->text + len, sizeof(walked->text) - len,
+			  "%s ", name) < 0;
+}
+
+/* A directory gives its entries in an order of its own. */
+static void pinned_upatches_are_walked_by_name(void)
+{
+	char dir[] = "/tmp/shirudo-unit-pins-XXXXXX";
+	static const char * const entries[] = {
+		"net-b", "zeta", "alpha", "net", "net-a", "Alpha",
+	};
+	struct walked_names walked = {};
+	size_t i;
+
+	ASSERT_TRUE(mkdtemp(dir));
+	for (i = 0; i < ARRAY_SIZE(entries); i++)
+		make_entry(dir, entries[i]);
+	read_entries_of(dir, -1);
+	EXPECT_EQ(upatch_each_pinned(note_pinned, &walked), 0);
+	read_entries_of_no_dir();
+	EXPECT_STREQ(walked.text, "Alpha alpha net net-a net-b zeta ");
+	for (i = 0; i < ARRAY_SIZE(entries); i++)
+		drop_entry(dir, entries[i]);
+	ASSERT_EQ(rmdir(dir), 0);
+}
+
 static void a_failed_readdir_is_an_error(void)
 {
 	char dir[] = "/tmp/shirudo-unit-pins-XXXXXX";
@@ -351,6 +386,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(payload_of_absent_upatch_is_enoent),
 	UNIT_CASE(no_pin_directory_is_no_upatch),
 	UNIT_CASE(pin_entries_are_walked),
+	UNIT_CASE(pinned_upatches_are_walked_by_name),
 	UNIT_CASE(a_failed_readdir_is_an_error),
 	UNIT_CASE(a_failed_read_leaves_no_pins),
 	{}
