@@ -137,6 +137,49 @@ the three tables. ``TREE_TENANT``, ``SHIRUDO``, ``TREE_REPOSITORY``,
 ``TREE_REFERENCE`` and ``TREE_CERT`` stand in for ``--tenant``,
 ``--shirudo``, the repository, ``--reference`` and ``--cert``.
 
+Load every tree the tree service knows
+--------------------------------------
+
+The tree service and the upatch service record where a tree is
+published, in ``shirudo.trees``, and never what it holds: a tree a
+tenant creates with ``shirudo backend publication put`` reaches
+``tree_pubs`` and ``tree_ops`` only through this job.
+:src:`tools/backend/jobs/tree-ingest-all` reads ``shirudo.trees`` and
+runs ``tree-ingest`` for each tree in it, so one timer covers the
+trees of every tenant, also those made after you set it up:
+
+.. code-block:: console
+
+   $ jobs/tree-ingest-all --certs /var/lib/upatch/keys
+   $ jobs/tree-ingest-all --certs /var/lib/upatch/keys --tenant acme
+
+It reads each tree from its ``endpoint`` at its ``reference``, as a
+node fetches it, and has it verified against
+``<dir>/<tenant>/cert.der``, the certificate of the tree's tenant; a
+tree of no tenant against ``<dir>/cert.der``. The ``keys_root`` of the
+upatch service's ``provision`` has that layout
+(:doc:`upatch-server`), and its directories are readable by the
+service's user alone: run the job as that user, or give it a directory
+of copies of the certificates, which are public. For a tenant whose
+keys directory the policy names elsewhere, link or copy its
+``cert.der`` to ``<dir>/<tenant>/cert.der``. With ``--tenant`` the job
+loads that tenant's trees alone.
+
+A tree that cannot be loaded, for a certificate that is missing or a
+run of ``tree-ingest`` that fails, is reported on standard error, and
+the job goes on to the next. Its last line counts both:
+
+.. code-block:: console
+
+   tree-ingest-all: fleet-base of tenant initech: no certificate /var/lib/upatch/keys/initech/cert.der, not loaded
+   tree-ingest-all: trees: 4, failed: 1
+
+The exit status is 0 when every tree is loaded or was loaded before, 1
+when one was not or ``shirudo.trees`` could not be read, and 2 for
+wrong usage. ``TREE_CERTS`` stands in for ``--certs``, and the job's
+user needs ``SELECT`` on ``shirudo.trees`` beside what ``tree-ingest``
+needs.
+
 When to run it
 --------------
 

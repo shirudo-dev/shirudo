@@ -93,6 +93,9 @@ Files
        consumer that checks a document before it reads it.
    * - :src:`tools/backend/jobs/tree-ingest`
      - Loads every segment of a upatch tree into the reference tables.
+   * - :src:`tools/backend/jobs/tree-ingest-all`
+     - Runs ``tree-ingest`` for every tree the tree service knows
+       (:doc:`tree-ingest`).
    * - :src:`tools/backend/jobs/labels-put`
      - Loads the labels the operator gives the nodes, out of band
        (:doc:`labels-put`).

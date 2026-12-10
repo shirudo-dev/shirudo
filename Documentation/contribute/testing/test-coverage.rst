@@ -1345,8 +1345,9 @@ signed config image.
        name gets its session and status 404 for the rest, the node
        leaves for a second tree that accepts the first and
        unloads the upatch the service deletes there, its evidence
-       verifies offline, the backend holds each change and ingests the
-       tree, a version in a tree stays in the catalog, a tree appended
+       verifies offline, the backend holds each change and
+       ``tree-ingest-all`` loads both trees from what the tree service
+       holds, a version in a tree stays in the catalog, a tree appended
        to by hand takes no change, a tree forgotten and created again
        is the tree it was, and the setup is taken apart in order: the
        node out of its group, the group, then the records of both
@@ -1777,7 +1778,10 @@ ingest job on a single publication, for no tenant and for two tenants
 under one ``tree_id``, on a walk over sealed segments, and on a
 merged tree, with the rows of its sources and cursors, read by one
 tenant, and what it refuses of the two keys
-(``test/tree-ingest-merge``),
+(``test/tree-ingest-merge``), the job that runs it for every tree of
+``shirudo.trees``, for one tenant and for all, with a deleted tree
+left out and a tree without a certificate reported beside the ones
+loaded (``test/tree-ingest-all``),
 the SBOM scan job on a store that holds an image in every state, the
 SBOM put job into a ``file://`` and an ``s3://`` store, again and with
 another SBOM, for no tenant and for two tenants each scanned alone, and

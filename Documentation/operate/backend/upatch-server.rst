@@ -444,6 +444,8 @@ which every call above has.
 
 #. Load the tree into the backend with ``tree-ingest``
    (:doc:`tree-ingest`), which the status views read the rollout from.
+   ``tree-ingest-all`` on a timer does it for every tree of every
+   tenant.
 
 To take the upatch out again:
 

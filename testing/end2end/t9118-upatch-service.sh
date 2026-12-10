@@ -22,7 +22,8 @@
 # the tree service, the node leaves the first tree, measured, and loads
 # the upatch from the second, and unloads it once the service deletes it
 # there. The node's evidence then verifies offline, the backend holds each
-# change of the service with who made it and loads the service's tree, a
+# change of the service with who made it and, with jobs/tree-ingest-all,
+# loads both trees the service told the tree service of, a
 # version a tree holds stays in the catalog, a tree appended to by hand
 # takes no further change, and a tree forgotten and created again is the
 # tree it was. Last the setup is taken apart in the order the services
@@ -372,7 +373,7 @@ test_expect_success 'the evidence after the rollout verifies offline' '
 	grep -q "tree qa-observe at seq 1" "$W/verify.out"
 '
 
-test_expect_success 'the backend holds each change with who made it, and loads the tree' '
+test_expect_success 'the backend holds each change with who made it, and loads the trees the tree service knows' '
 	test "$(ch "SELECT action, tree_id, upatch FROM shirudo.upatch_changes
 		WHERE tenant = '\''acme'\'' AND operator = '\''ci'\''
 		ORDER BY tree_id, at FORMAT TSV" | tr "\t\n" " ;")" = \
@@ -380,13 +381,15 @@ test_expect_success 'the backend holds each change with who made it, and loads t
 	test "$(ch "SELECT tree_id, endpoint, put_by FROM shirudo.trees FINAL
 		WHERE tenant = '\''acme'\'' AND removed = 0 ORDER BY tree_id FORMAT TSV" |
 		tr "\t\n" " ;")" = "qa-enforce $ENFORCE ci;qa-observe $OBSERVE ci;" &&
-	TREE=$ENFORCE &&
-	TREE_TENANT=acme &&
-	tree_ingest &&
-	test "$(ch "SELECT seq, op, id FROM shirudo.tree_ops FINAL
-		WHERE tenant = '\''acme'\'' AND tree_id = '\''qa-enforce'\''
-		ORDER BY seq FORMAT TSV" |
-		tr "\t\n" " ;")" = "1 add xfs-fix;2 delete xfs-fix;"
+	mkdir -p "$W/certs/acme" &&
+	cp "$KEYS/cert.der" "$W/certs/acme/cert.der" &&
+	"$BACKEND/jobs/tree-ingest-all" --shirudo "$S" --certs "$W/certs" \
+		>"$W/ingest-all.out" &&
+	test "$(tail -n 1 "$W/ingest-all.out")" = "tree-ingest-all: trees: 2, failed: 0" &&
+	test "$(ch "SELECT tree_id, seq, op, id FROM shirudo.tree_ops FINAL
+		WHERE tenant = '\''acme'\'' ORDER BY tree_id, seq FORMAT TSV" |
+		tr "\t\n" " ;")" = \
+"qa-enforce 1 add xfs-fix;qa-enforce 2 delete xfs-fix;qa-observe 1 add xfs-fix;"
 '
 
 test_expect_success 'a version a tree holds stays in the catalog' '
