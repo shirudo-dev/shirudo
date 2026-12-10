@@ -655,11 +655,12 @@ ClickHouse. It never logs a token.
        ``provision.keys_root``, at that tenant's first call.
    * - ``cannot make the tenant's key``
      - Read ``why``: the service's user cannot create the directory
-       under ``provision.keys_root``, ``shirudo genkey`` failed with
-       what it said, or the directory holds one of ``cert.der`` and
-       ``signing_key.pem`` without the other. The service replaces
-       neither: remove what is left once you know no target trusts it.
-       The tenant's calls get status 503 until then.
+       under ``provision.keys_root``, the directory is there already
+       with a mode that lets its group or others in, ``shirudo
+       genkey`` failed with what it said, or the directory holds one
+       of ``cert.der`` and ``signing_key.pem`` without the other. The
+       service replaces neither: remove what is left once you know no
+       target trusts it. The tenant's calls get status 503 until then.
    * - ``cannot read the certificate``, ``the certificate is not one``
      - ``cert.der`` in the tenant's keys directory cannot be read, is
        not a regular file, is empty or is larger than 16 KiB.

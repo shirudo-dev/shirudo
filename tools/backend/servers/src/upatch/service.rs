@@ -1085,6 +1085,8 @@ impl Service {
     /// certificate for it and replaces neither. The key never leaves
     /// that directory, and the tenant reads the certificate.
     async fn keys(&self, caller: &Caller, tenant: &Tenant) -> Result<(), Reply> {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = Path::new(&tenant.keys_dir);
         let held = async |file: &str| {
             tokio::fs::metadata(dir.join(file))
@@ -1114,6 +1116,16 @@ impl Service {
             .create(dir)
             .await
             .map_err(|e| failed(&e.to_string()))?;
+        // The mode is only the new directories'. One that was there
+        // keeps its own, and the key goes into it.
+        let mode = tokio::fs::metadata(dir)
+            .await
+            .map_err(|e| failed(&e.to_string()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(failed("the keys directory is open to other users"));
+        }
         match self.publisher.genkey(&mut slot, &tenant.keys_dir).await {
             Ok(output) if output.status == Some(0) && complete().await => {
                 info!(tenant = name, operator, action = "key.make", "changed");

@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -2680,4 +2681,21 @@ async fn a_key_that_cannot_be_made_serves_nothing() {
     );
     assert_eq!(h.commands().len(), ran);
     assert!(log_text().contains("the keys directory holds one of the two files"));
+
+    // Nor is a directory its group or others can reach.
+    let open = h.dir.path().join("made/github-3");
+    std::fs::create_dir_all(&open).unwrap();
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(&open, mode(0o750)).unwrap();
+    assert_eq!(
+        h.as_tenant("github-3", "GET", "/v1/certificate", "").await,
+        unavailable
+    );
+    assert_eq!(h.commands().len(), ran);
+    assert!(log_text().contains("the keys directory is open to other users"));
+    std::fs::set_permissions(&open, mode(0o700)).unwrap();
+    assert_eq!(
+        h.as_tenant("github-3", "GET", "/v1/certificate", "").await,
+        (200, certificate_of("github-3"))
+    );
 }
