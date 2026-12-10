@@ -156,7 +156,7 @@ static void an_uncovered_device_degrades(void)
 	EXPECT_STREQ(row->status, "WARN");
 	EXPECT_TRUE(str_contains(row->detail, "fw on eth1 (no multi-buffer XDP)"));
 	EXPECT_STREQ(status_verdict(&in), "degraded");
-	EXPECT_TRUE(str_contains(status_reason(&in), "XDP upatch selects"));
+	EXPECT_TRUE(str_contains(status_reason(&in), "attach script plans"));
 }
 
 static void unchecked_coverage_warns_without_degrading(void)
@@ -329,7 +329,7 @@ static void an_uncovered_file_degrades(void)
 	EXPECT_STREQ(status_reason(&in),
 		     "a file a upatch labels or probes runs without it");
 	in.xdp_uncovered = 1;
-	EXPECT_TRUE(str_contains(status_reason(&in), "XDP upatch selects"));
+	EXPECT_TRUE(str_contains(status_reason(&in), "device links differ"));
 }
 
 static void unchecked_file_coverage_warns_without_degrading(void)

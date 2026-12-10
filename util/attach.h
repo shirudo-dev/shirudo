@@ -106,7 +106,7 @@ struct attach_pinned {
 	__u32	pin;
 	/* An index into the upatch's programs. */
 	__u32	program;
-	/* 0 once the device is gone. */
+	/* 0 when no device of this network namespace runs the program by it. */
 	__u32	ifindex;
 };
 

@@ -196,7 +196,6 @@ int upatch_select(const struct dirent *e);
 struct prog_spec {
 	__u32 role;
 	__u32 kind;
-	__u32 device_classes;
 	__u64 offset;
 	char target[UPATCH_ATTACH_TARGET_MAX];
 	char map[UPATCH_PROG_MAP_MAX];
@@ -274,8 +273,6 @@ bool kprobe_sym_valid(const char *sym, size_t len);
 int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		     __u32 nr_maps, __u32 nr_progs, struct prog_spec **out);
 void prog_specs_free(struct prog_spec *specs, __u32 nr_progs);
-/* Every device class an XDP program among the specs selects. */
-__u32 prog_specs_xdp_classes(const struct prog_spec *specs, __u32 nr_progs);
 
 /*
  * The uprobe target whose check stopped a load before it loaded

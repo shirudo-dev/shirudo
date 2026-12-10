@@ -1,6 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
+#
+# t3112 -- `upatch reconcile` runs the attach script of each loaded upatch
+# with an XDP program again and makes the device links those of its plan:
+# it attaches what is missing and removes the links of devices that are
+# gone, that left the namespace or that the plan no longer names. A device
+# that takes the index of a planned one while the pass waits for the
+# register lock gets the link by that index, and loses it to the second
+# run of the script, which does not name it.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -13,6 +21,7 @@ NAME=shirudo-test-xdp-virtual
 CONFLICT=shirudo-test-xdp-conflict
 [ -x "$H" ] || test_skip_all "XDP helper unavailable"
 command -v ip >/dev/null 2>&1 || test_skip_all "ip unavailable"
+command -v python3 >/dev/null 2>&1 || test_skip_all "python3 unavailable"
 for name in "$NAME" "$CONFLICT"; do
 	[ -s "$FIXTURES/$name.upatch" ] || test_skip_all "XDP fixture unavailable"
 done
@@ -34,11 +43,55 @@ add_pair() {
 		ip link set "$1" up && ip link set "$3" up
 }
 
+# swapped_pass <device> <index> <new> <peer> <peer index>: a pass that
+# has run its scripts and waits for the register lock, held here while
+# <device> is deleted and the veth <new> made at its index, with the alias
+# that keeps it out of the plan. The exit status is the pass's.
+swapped_pass() {
+	python3 - "$SHIRUDO_BIN" "$@" <<'PY'
+import fcntl
+import os
+import subprocess
+import sys
+import time
+
+shirudo, device, index, new, peer, peer_index = sys.argv[1:7]
+lock = os.open("/run/shirudo/bpffs", os.O_RDONLY | os.O_DIRECTORY)
+st = os.fstat(lock)
+inode = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+fcntl.flock(lock, fcntl.LOCK_EX)
+run = subprocess.Popen([shirudo, "upatch", "reconcile"])
+deadline = time.monotonic() + 60
+
+
+def waits():
+    with open("/proc/locks", encoding="ascii") as locks:
+        return any("->" in line and inode in line for line in locks)
+
+
+while not waits():
+    if run.poll() is not None or time.monotonic() > deadline:
+        sys.exit("the pass did not wait for the register lock")
+    time.sleep(0.05)
+for command in (
+    ["ip", "link", "del", device],
+    ["ip", "link", "add", new, "index", index, "type", "veth",
+     "peer", "name", peer, "index", peer_index],
+    ["ip", "link", "set", new, "alias", "left-out"],
+    ["ip", "link", "set", new, "up"],
+    ["ip", "link", "set", peer, "up"],
+):
+    subprocess.run(command, check=True)
+os.close(lock)
+sys.exit(run.wait())
+PY
+}
+
 cleanup() {
 	for name in "$NAME" "$CONFLICT"; do
 		unload "$name" >/dev/null 2>&1 || true
 	done
-	for dev in xdpa xdpb xdpc xdpd xdpe xdpf; do
+	for dev in xdpa xdpb xdpc xdpd xdpe xdpf xdpfail; do
 		ip link del "$dev" >/dev/null 2>&1 || true
 	done
 	ip netns del xdp-test-a >/dev/null 2>&1 || true
@@ -128,15 +181,76 @@ test_xdp_success 'a pass after unload leaves nothing behind' '
 	[ "$("$H" query xdpa)" = 0 ]
 '
 
-test_xdp_success 'a veth end moved away keeps its link and the host end attaches' '
+# The link of xdpa still names index 30000 after the move. The plan then
+# names xdpb alone, and no device here has that index.
+test_xdp_success 'a veth end moved away loses its link and the host end attaches' '
 	add_pair xdpa 30000 xdpb 30001 &&
 	load "$NAME" &&
 	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpb)" = 0 ] &&
 	ip netns add xdp-test-a &&
 	ip link set xdpa netns xdp-test-a &&
 	reconcile &&
-	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" -gt 0 ] &&
-	[ "$("$H" query xdpb)" -gt 0 ]
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	[ "$("$H" query xdpb)" -gt 0 ] &&
+	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/link_1" ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# A device made with the index of one that left would pass for the device
+# the old link is on. Only xdpc itself says that it runs no program.
+test_xdp_success 'a device with the index of one that moved away is attached' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	ip netns add xdp-test-a &&
+	ip link set xdpa netns xdp-test-a &&
+	add_pair xdpc 30000 xdpd 30011 &&
+	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (not attached)" &&
+	reconcile &&
+	[ "$("$H" query xdpc)" -gt 0 ] && [ "$("$H" query xdpb)" -gt 0 ] &&
+	[ "$(ip netns exec xdp-test-a "$H" query xdpa)" = 0 ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# The fixture's script leaves a device with this alias out of its plan.
+test_xdp_success 'a device the plan stops naming loses the program' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	[ "$("$H" query xdpa)" -gt 0 ] &&
+	ip link set xdpa alias left-out &&
+	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpa (not in the plan)" &&
+	reconcile &&
+	[ "$("$H" query xdpa)" = 0 ] &&
+	[ ! -e "$B/$NAME/link_0" ] && [ -e "$B/$NAME/xdp_prog_0" ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
+'
+
+# The fixture's script fails while a device has this name.
+test_xdp_success 'a device that takes the index of a planned one during a pass keeps no link' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	[ -e "$B/$NAME/link_0" ] &&
+	add_pair xdpc 30010 xdpd 30011 &&
+	swapped_pass xdpc 30010 xdpe xdpf 30011 &&
+	[ "$("$H" query xdpe)" = 0 ] &&
+	[ ! -e "$B/$NAME/link_1" ] &&
+	[ "$("$H" query xdpa)" -gt 0 ]
+'
+
+test_xdp_success 'a script that fails keeps the links, fails the pass and shows in status' '
+	add_pair xdpa 30000 xdpb 30001 &&
+	load "$NAME" &&
+	ip link add xdpfail type bridge &&
+	add_pair xdpc 30010 xdpd 30011 &&
+	category=$("$SHIRUDO_BIN" upatch reconcile --report=- 2>/dev/null |
+		report_field category) &&
+	[ "$category" = attach_script_failed ] &&
+	[ "$("$H" query xdpa)" -gt 0 ] && [ "$("$H" query xdpc)" = 0 ] &&
+	"$SHIRUDO_BIN" status |
+		grep -q "XdpCovered *WARN .*$NAME (the attach script failed)" &&
+	ip link del xdpfail &&
+	reconcile &&
+	[ "$("$H" query xdpc)" -gt 0 ] &&
+	! "$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN"
 '
 
 test_xdp_success 'a driver refusing one device warns, spares the others and shows in status' '

@@ -173,52 +173,70 @@ static void reconcile_never_touches_another_program(void)
 	EXPECT_EQ(xdp_reconcile_action(true, 9, 7), XDP_RECONCILE_OCCUPIED);
 }
 
-static void attach_fails_on_a_refusal_of_a_device_still_there(void)
+static void a_refusal_is_the_kernels_answer_about_the_device(void)
 {
-	static const int skipped[] = { -EXDEV, -ENODEV };
-	static const int refused[] = {
-		-EINVAL, -ENOSPC, -ERANGE, -EEXIST, -EBUSY, -EMEDIUMTYPE,
-		-ENOPROTOOPT, -EREMOTE, XDP_ERR_NO_MULTIBUF,
-		XDP_ERR_DRIVER_SETTINGS, XDP_ERR_LINK_SCOPE, XDP_ERR_OCCUPIED,
+	static const int refusals[] = {
+		XDP_ERR_NO_NATIVE, XDP_ERR_NO_MULTIBUF, XDP_ERR_DRIVER_SETTINGS,
+		XDP_ERR_OCCUPIED,
+	};
+	static const int others[] = {
+		0, XDP_ERR_LINK_SCOPE, -EACCES, -EPERM, -EINVAL, -ENOMEM,
+		-ENODEV, -EBUSY, -EEXIST, -EOPNOTSUPP, -ENAMETOOLONG,
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refusals); i++)
+		EXPECT_TRUE(xdp_attach_refused(refusals[i]));
+	for (i = 0; i < ARRAY_SIZE(others); i++)
+		EXPECT_FALSE(xdp_attach_refused(others[i]));
+}
+
+static void a_failed_attach_asks_whether_the_device_is_gone(void)
+{
+	static const int never[] = {
+		0, -EACCES, -EPERM, XDP_ERR_LINK_SCOPE, XDP_ERR_OCCUPIED,
+	};
+	static const int asked[] = {
+		-EINVAL, -ENOSPC, -ERANGE, -EMEDIUMTYPE, XDP_ERR_NO_NATIVE,
+		XDP_ERR_NO_MULTIBUF, XDP_ERR_DRIVER_SETTINGS,
 	};
 	/* No device has this index, so the kernel answers ENODEV. */
-	struct xdp_device *devices = NULL, gone = { .ifindex = 0x7ffffff0 };
-	/* Index 0 names no device, so the lookup itself fails with EINVAL. */
-	struct xdp_device unaskable = {};
-	size_t count = 0, i;
+	const __u32 gone = 0x7ffffff0;
+	__u32 lo = if_nametoindex("lo");
+	struct xdp_device dev;
+	size_t i;
 	int ret;
 
-	for (i = 0; i < ARRAY_SIZE(skipped); i++)
-		EXPECT_TRUE(xdp_attach_skippable(skipped[i], &gone));
-	EXPECT_TRUE(xdp_attach_skippable(-EINVAL, &gone));
-	EXPECT_FALSE(xdp_attach_skippable(-EINVAL, &unaskable));
-	EXPECT_FALSE(xdp_attach_skippable(XDP_ERR_LINK_SCOPE, &gone));
-	EXPECT_FALSE(xdp_attach_skippable(-EACCES, &gone));
-	EXPECT_FALSE(xdp_attach_skippable(-EPERM, &gone));
-	EXPECT_FALSE(xdp_attach_skippable(0, &gone));
-
-	ret = xdp_devices_read(&devices, &count);
+	for (i = 0; i < ARRAY_SIZE(never); i++)
+		EXPECT_FALSE(xdp_attach_device_gone(never[i], gone));
+	if (!lo)
+		unit_skip("no loopback device");
+	ret = xdp_device_read(lo, &dev);
 	if (ret == -EPERM || ret == -EACCES || ret == -EAFNOSUPPORT)
 		unit_skip("kernel network discovery unavailable");
 	ASSERT_EQ(ret, 0);
-	ASSERT_TRUE(count > 0);
-	for (i = 0; i < ARRAY_SIZE(refused); i++)
-		EXPECT_FALSE(xdp_attach_skippable(refused[i], &devices[0]));
-	xfree(devices, count * sizeof(*devices));
+	EXPECT_UEQ(dev.ifindex, lo);
+	EXPECT_STREQ(dev.name, "lo");
+	EXPECT_TRUE(dev.flags & IFF_LOOPBACK);
+	EXPECT_TRUE(xdp_attach_device_gone(-ENODEV, lo));
+	for (i = 0; i < ARRAY_SIZE(asked); i++) {
+		EXPECT_TRUE(xdp_attach_device_gone(asked[i], gone));
+		EXPECT_FALSE(xdp_attach_device_gone(asked[i], lo));
+	}
 }
 
-/* Gone or not, a device that answers busy runs another program. */
-static void attach_stops_on_an_occupied_device(void)
+static void no_device_is_read_for_an_index_none_has(void)
 {
-	struct xdp_device dev = {}, gone = { .ifindex = 0x7ffffff0 };
+	struct xdp_device dev = { .ifindex = 9 };
+	int ret;
 
-	EXPECT_FALSE(xdp_attach_skippable(XDP_ERR_OCCUPIED, &dev));
-	EXPECT_FALSE(xdp_attach_skippable(XDP_ERR_OCCUPIED, &gone));
-	EXPECT_FALSE(xdp_attach_skippable(-EEXIST, &dev));
-	EXPECT_FALSE(xdp_attach_skippable(-EBUSY, &dev));
-	EXPECT_TRUE(xdp_attach_skippable(-EXDEV, &dev));
-	EXPECT_TRUE(xdp_attach_skippable(-ENODEV, &dev));
-	EXPECT_FALSE(xdp_attach_skippable(0, &dev));
+	EXPECT_EQ(xdp_device_read(0, &dev), -ENODEV);
+	EXPECT_UEQ(dev.ifindex, 0);
+	EXPECT_EQ(xdp_device_read(0x80000000u, &dev), -ENODEV);
+	ret = xdp_device_read(0x7ffffff0, &dev);
+	if (ret == -EPERM || ret == -EACCES || ret == -EAFNOSUPPORT)
+		unit_skip("kernel network discovery unavailable");
+	EXPECT_EQ(ret, -ENODEV);
 }
 
 static void multibuf_is_required_of_native_xdp_alone(void)
@@ -535,8 +553,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(unresolved_devices_sit_out),
 	UNIT_CASE(a_device_is_found_by_its_ifindex),
 	UNIT_CASE(reconcile_never_touches_another_program),
-	UNIT_CASE(attach_fails_on_a_refusal_of_a_device_still_there),
-	UNIT_CASE(attach_stops_on_an_occupied_device),
+	UNIT_CASE(a_refusal_is_the_kernels_answer_about_the_device),
+	UNIT_CASE(a_failed_attach_asks_whether_the_device_is_gone),
+	UNIT_CASE(no_device_is_read_for_an_index_none_has),
 	UNIT_CASE(multibuf_is_required_of_native_xdp_alone),
 	UNIT_CASE(uncovered_devices_say_why),
 	UNIT_CASE(only_a_device_without_xdp_lacks_it),

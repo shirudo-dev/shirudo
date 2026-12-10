@@ -15,11 +15,7 @@
 # is not the one its segment names. An append that would leave a
 # snapshot longer than a node reads is refused, and one that deletes
 # what fills it is taken. An append is never split; fixes and
-# selectors carry across a seal. The XDP class check reaches the adds of
-# the sealed segments through the snapshot, an add a later segment
-# deleted no longer counts, and it fetches no sealed segment; on a tree
-# whose segments name no snapshot it fetches each by digest and verifies
-# it as a joining node does.
+# selectors carry across a seal, and an append fetches no sealed segment.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -59,17 +55,12 @@ export SHIRUDO_BUILD="$B" BPM_OCI_SCHEME=http
 export REGISTRY_AUTH_FILE="$WORK/absent-auth.json" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 unset BPM_OCI_CA_FILE BPM_OCI_USERNAME BPM_OCI_PASSWORD
 
-# A package named $1 of one upatch per further name, each an XDP program
-# for the device classes $2 or, when $2 is empty, an fentry program, with
-# the tree entry lines $3.
+# A package named $1 of one upatch per further name, each an fentry
+# program, with the tree entry lines $2.
 package() {
-	name=$1 classes=$2 entry=$3
-	shift 3
-	if [ -n "$classes" ]; then
-		program="SEC(\"xdp/$classes\")\nint xdp_pass(struct xdp_md *ctx)\n{\n\treturn XDP_PASS;\n}"
-	else
-		program="SEC(\"fentry/do_nanosleep\")\nint BPF_PROG(fn)\n{\n\treturn 0;\n}"
-	fi
+	name=$1 entry=$2
+	shift 2
+	program="SEC(\"fentry/do_nanosleep\")\nint BPF_PROG(fn)\n{\n\treturn 0;\n}"
 	mkdir -p "$WORK/$name" &&
 	ln -s "$REPO/vendor" "$WORK/$name/vendor" &&
 	ln -s "$REPO/bpf" "$WORK/$name/bpf" &&
@@ -86,14 +77,12 @@ package() {
 
 SITE_A='\n[upatches.tree.selector.labels]\nsite = ["a"]\n'
 test_expect_success 'bpm build packages the upatches the appends publish' '
-	package t7009a "" \
+	package t7009a \
 		"fixes = [\"EXAMPLE-0102\", \"EXAMPLE-0101\"]$SITE_A" t7009a &&
-	package t7009m "" "" t7009m1 t7009m2 t7009m3 &&
-	package t7009md "" "$SITE_A" t7009m1 &&
-	package t7009xa 2 "$SITE_A" t7009xa &&
-	package t7009xb 2 "$SITE_A" t7009xb
+	package t7009m "" t7009m1 t7009m2 t7009m3 &&
+	package t7009md "$SITE_A" t7009m1
 '
-for p in t7009a t7009m t7009md t7009xa t7009xb; do
+for p in t7009a t7009m t7009md; do
 	[ -s "$WORK/$p-1.0.0.bee" ] || test_done
 done
 
@@ -529,7 +518,7 @@ for i in 0 1 2 3 4 5 6 7 8 9; do
 done
 
 test_expect_success 'an append that would leave a snapshot longer than a node reads is refused' '
-	package t7009w "" "$WIDE" $WIDE_IDS &&
+	package t7009w "$WIDE" $WIDE_IDS &&
 	append t7009w wide --segment-ops 10 &&
 	append t7009w wide --segment-ops 10 &&
 	cp "$REG/ns/wide/manifests/stable" "$WORK/wide.manifest" &&
@@ -587,126 +576,22 @@ sealed_requests() {
 	PY
 }
 
-test_expect_success 'an XDP add whose class a live add of a sealed segment selects is refused' '
-	append t7009xa xdp --segment-ops 1 &&
-	append t7009a xdp --segment-ops 1 &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/xdp.manifest" &&
-	! append t7009xb xdp --segment-ops 1 &&
-	grep -q "t7009xb and t7009xa (seq 1) both select XDP device classes 2 " \
-		"$WORK/err" &&
-	cmp -s "$WORK/xdp.manifest" "$REG/ns/xdp/manifests/stable" &&
-	test ! -e "$REG/ns/xdp/manifests/segment-2" &&
-	! ls "$REG/ns/xdp/manifests" | grep -q "upatch-t7009xb"
-'
-
-test_expect_success 'an XDP add is taken once a later segment deleted the earlier add' '
-	append t7009xa xdp --segment-ops 1 --op delete &&
-	append t7009xb xdp --segment-ops 1 &&
-	segments <<-\PY
-	import sys; sys.path.insert(0, sys.argv[1])
-	import pathlib, segments as s
-	chain = s.walk(pathlib.Path(sys.argv[2]) / "xdp")
-	ops = [(op["seq"], op["op"], op["id"]) for c in chain for op in c["doc"]["operations"]]
-	assert ops == [(1, "add", "t7009xa"), (2, "add", "t7009a"),
-	               (3, "delete", "t7009xa"), (4, "add", "t7009xb")], ops
-	assert len(chain) == 4, chain
-	PY
-'
-
-test_expect_success 'an add without XDP classes fetches no sealed segment' '
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009a xdp --segment-ops 1 &&
-	test -e "$REG/ns/xdp/manifests/segment-4" &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
+test_expect_success 'an append fetches no sealed segment' '
+	append t7009a hand --segment-ops 1 &&
+	append t7009m hand --segment-ops 1 &&
+	cp "$REG/ns/hand/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append t7009a hand --segment-ops 1 &&
+	test -e "$REG/ns/hand/manifests/segment-2" &&
+	sealed_requests hand "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009a xdp --segment-ops 64 &&
-	test ! -e "$REG/ns/xdp/manifests/segment-5" &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
+	cp "$REG/ns/hand/manifests/stable" "$WORK/hand.manifest" &&
+	true >"$LOG" &&
+	append t7009a hand --segment-ops 64 &&
+	test ! -e "$REG/ns/hand/manifests/segment-3" &&
+	sealed_requests hand "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
 	! grep -q "manifests/segment-" "$LOG"
-'
-
-# Copy ns/xdp to ns/old as a publisher that wrote no snapshot left it:
-# every segment without its snapshot, naming the copy of the one before,
-# signed with the operator key.
-without_snapshots() {
-	cp -R "$REG/ns/xdp" "$REG/ns/old" &&
-	python3 - "$WORK" "$REG/ns" <<-\PY
-	import sys; sys.path.insert(0, sys.argv[1])
-	import json, pathlib, subprocess, segments as s
-	work, repo = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) / "old"
-	chain = s.walk(repo)
-	before = None
-	for k, seg in enumerate(chain):
-	    doc = seg["doc"]
-	    if before:
-	        del doc["base"]["snapshot"]
-	        doc["base"]["segment_manifest_digest"] = before
-	    body = json.dumps(doc, separators=(",", ":")).encode()
-	    (work / "old.json").write_bytes(body)
-	    subprocess.run(["openssl", "cms", "-sign", "-binary", "-md", "sha512",
-	                    "-in", work / "old.json",
-	                    "-signer", work / "keys" / "cert.der",
-	                    "-inkey", work / "keys" / "signing_key.pem",
-	                    "-outform", "DER", "-out", work / "old.sig",
-	                    "-nosmimecap", "-nocerts", "-keyid"], check=True)
-	    manifest = json.loads(seg["manifest"])
-	    for l in manifest["layers"]:
-	        blob = body if l["mediaType"] == s.DOC else (work / "old.sig").read_bytes()
-	        l["digest"], l["size"] = s.sha(blob), len(blob)
-	        (repo / "blobs" / l["digest"]).write_bytes(blob)
-	    raw = json.dumps(manifest, separators=(",", ":")).encode()
-	    before = s.sha(raw)
-	    (repo / "manifests" / before).write_bytes(raw)
-	    last = k + 1 == len(chain)
-	    (repo / "manifests" / ("stable" if last else f"segment-{k + 1}")).write_bytes(raw)
-	s.walk(repo, snapshots=False)
-	PY
-}
-
-# Append package $1 to ns/old, the copy of tree xdp.
-append_old() {
-	"$S" bpm tree append "$WORK/$1-1.0.0.bee" \
-		"oci://127.0.0.1:$PORT/ns/old" --tree-id xdp \
-		--keys-dir "$WORK/keys" >"$WORK/out" 2>"$WORK/err"
-}
-
-test_expect_success 'an XDP add reads the snapshot and fetches no sealed segment' '
-	without_snapshots &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append t7009xb xdp &&
-	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
-	test ! -s "$WORK/fetched" &&
-	! grep -q "manifests/segment-" "$LOG"
-'
-
-test_expect_success 'on a tree without snapshots an XDP add fetches every sealed segment by digest' '
-	cp "$REG/ns/old/manifests/stable" "$WORK/hand.manifest" &&
-	: >"$LOG" &&
-	append_old t7009xb &&
-	sealed_requests old "$WORK/hand.manifest" old >"$WORK/fetched" &&
-	test "$(grep -c "^GET .*/manifests/sha256:" "$WORK/fetched")" -eq 4
-'
-
-test_expect_success 'on a tree without snapshots an XDP add refuses a sealed segment that is not the one named' '
-	first=$(segments <<-\PY
-	import sys; sys.path.insert(0, sys.argv[1])
-	import pathlib, segments as s
-	print(s.walk(pathlib.Path(sys.argv[2]) / "old", snapshots=False)[0]["digest"])
-	PY
-	) &&
-	cp "$REG/ns/old/manifests/$first" "$WORK/first.manifest" &&
-	cp "$REG/ns/old/manifests/segment-2" "$REG/ns/old/manifests/$first" &&
-	cp "$REG/ns/old/manifests/stable" "$WORK/old.manifest" &&
-	! append_old t7009xb &&
-	grep -qx "bpm tree append: the sealed segment $first, which ends at seq 1, does not verify" \
-		"$WORK/err" &&
-	cmp -s "$WORK/old.manifest" "$REG/ns/old/manifests/stable" &&
-	cp "$WORK/first.manifest" "$REG/ns/old/manifests/$first"
 '
 
 test_done
