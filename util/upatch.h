@@ -52,6 +52,7 @@ struct upatch {
 	const __u8			*attach_script;
 	__u32				nr_attach_sources;
 	__u32				nr_attach_programs;
+	__u32				nr_attach_orders;
 	const char			*signed_name;	/* UPATCH_NAME_MAX */
 	const __u8			*signed_attach;
 	__u32				signed_attach_len;
@@ -83,6 +84,7 @@ struct upatch_attach_script_view {
 	__u32		api_version;
 	__u32		nr_sources;
 	__u32		nr_programs;
+	__u32		nr_orders;
 	char		entrypoint[32];
 };
 
@@ -97,6 +99,13 @@ struct upatch_attach_program_view {
 	char		name[64];
 	const char	*section;
 	__u32		section_len;
+};
+
+/* A tcx program and a upatch whose tcx programs run after it, or before it. */
+struct upatch_attach_order_view {
+	__u32		program;
+	bool		before;
+	const char	*upatch;
 };
 
 /*
@@ -126,8 +135,9 @@ int upatch_decoder_view(const struct upatch *u, __u32 idx,
 
 /*
  * The attach script of a load, -ENOENT where it carries none, its
- * sources in the order they load and the names of its programs in the
- * order of the program table, -ENOENT past the last of either.
+ * sources in the order they load, the names of its programs in the
+ * order of the program table and its orders by program and then by
+ * upatch name, -ENOENT past the last of each.
  */
 bool upatch_has_attach_script(const struct upatch *u);
 int upatch_attach_script_view(const struct upatch *u,
@@ -136,6 +146,8 @@ int upatch_attach_source_view(const struct upatch *u, __u32 idx,
 			      struct upatch_attach_source_view *out);
 int upatch_attach_program_view(const struct upatch *u, __u32 idx,
 			       struct upatch_attach_program_view *out);
+int upatch_attach_order_view(const struct upatch *u, __u32 idx,
+			     struct upatch_attach_order_view *out);
 
 /*
  * The signed sections, NULL where the data carries none: the name,
@@ -269,6 +281,13 @@ bool kprobe_sym_valid(const char *sym, size_t len);
 int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		     __u32 nr_maps, __u32 nr_progs, struct prog_spec **out);
 void prog_specs_free(struct prog_spec *specs, __u32 nr_progs);
+
+/*
+ * Whether each order of the attach script is one of a tcx program against
+ * another upatch. specs holds a spec for every program the script names.
+ */
+bool upatch_attach_orders_fit(const struct upatch *u,
+			      const struct prog_spec *specs);
 
 /*
  * The target's upatch lifecycle, which builtin-upatch.c implements for

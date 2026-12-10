@@ -594,7 +594,7 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 	ret = upatch_attach_script_view(u, &view);
 	if (ret)
 		return ret;
-	if (view.nr_programs != nr_progs)
+	if (view.nr_programs != nr_progs || !upatch_attach_orders_fit(u, specs))
 		return -EINVAL;
 	out->strings_size = script_strings_size(u, &view);
 	out->strings = xmalloc(out->strings_size);

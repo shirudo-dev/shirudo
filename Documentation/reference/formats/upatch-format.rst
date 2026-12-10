@@ -680,10 +680,12 @@ API.
 ATSC section
 ~~~~~~~~~~~~
 
-A 56-byte header, ``nr_sources`` source entries and ``nr_programs``
-program entries of 72 bytes each, then the Lua sources, concatenated
-without terminators in the order they load into one state, then the
-section names of the programs, concatenated the same way.
+A 64-byte header, ``nr_sources`` source entries and ``nr_programs``
+program entries of 72 bytes each and ``nr_orders`` order entries of 16
+bytes each, then the Lua sources, concatenated without terminators in
+the order they load into one state, then the section names of the
+programs, concatenated the same way, then the upatch names of the
+orders, each with its NUL.
 
 .. list-table::
    :header-rows: 1
@@ -719,6 +721,14 @@ section names of the programs, concatenated the same way.
      - Number of programs of the upatch, the count of its ``UPGM``
        program table.
    * - +24
+     - 4
+     - ``nr_orders``
+     - 0 to 64.
+   * - +28
+     - 4
+     - ``reserved``
+     - ``0``.
+   * - +32
      - 32
      - ``entrypoint``
      - NUL-terminated name of the Lua function that returns the plan.
@@ -776,8 +786,45 @@ The program entries follow the source entries, in the order of the
      - ``len``
      - Length of the section name, non-zero, without a terminator.
 
-The last section name ends the section, or the last source in a upatch
-without a program.
+The order entries follow the program entries. Each one says of a tcx
+program that it runs before the tcx programs of a upatch, or after
+them, in the chain of a device and direction that holds both.
+``upatch load`` checks the entries and ``upatch info`` prints them. No
+chain is ordered by them: a link takes the place
+:doc:`/upatches/write/attach-kinds` gives it. The entries ascend by
+``program`` and then by the name in ``strcmp()`` order, so a program
+names a upatch once. Each order entry:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``program``
+     - Index of the program entry of a tcx program.
+   * - +4
+     - 4
+     - ``relation``
+     - ``1``, the program runs before the programs of the upatch, or
+       ``2``, after them.
+   * - +8
+     - 4
+     - ``off``
+     - Offset of the upatch name in the section. The first one starts
+       where the last section name ends, and each other one where the
+       one before it ends.
+   * - +12
+     - 4
+     - ``len``
+     - Length of the upatch name with its NUL.
+
+The last upatch name ends the section, the last section name in a
+upatch without an order, or the last source in one without a program.
 
 The writer takes the section from the one ``struct attach_manifest``
 that the BPF program declares in ``.rodata`` (:src:`bpf/lib/attach.h`,
@@ -798,9 +845,23 @@ each program's function name and section name from the object, and the
 build of a source with a manifest fails on a function name of more than
 63 bytes.
 
+The order entries come from each ``struct attach_order`` the program
+declares in ``.rodata`` (2120 bytes, magic ``0x44524f41``, the bytes
+``AORD``, ``u16`` fields ``version`` and ``reserved``, then ``program``,
+the 64 bytes of a function name, and ``before`` and ``after``, each four
+upatch names of 256 bytes of which the unused ones stay empty). The
+writer finds them as it finds the manifest and signs one entry for each
+name. Several declarations may name one program. The build fails on an
+order without a manifest, on a ``program`` that is not the function of
+a tcx program of the object, on a name that is empty before a later one
+of its list or that no upatch can have, on the name of the upatch being
+built, on a program that names a upatch twice, in one list or in both,
+on an order that names no upatch, and on more than 64 entries.
+
 ``upatch load`` refuses with ``parser_rejected`` a section whose number
-of programs is not that of the program table, and a upatch with an XDP
-or a tcx program and no ``ATSC`` section. It runs the script in the
+of programs is not that of the program table or whose orders are not of
+tcx programs against other upatches, and a upatch with an XDP or a tcx
+program and no ``ATSC`` section. It runs the script in the
 ``attach_plan`` phase (:doc:`/upatches/write/attach-scripts`).
 
 SHPL section
@@ -947,11 +1008,16 @@ unload later refuses for the section it lacks, and
    inside the section behind the entries.
 #. ``ATSC`` has magic ``ATSC``, version 1, non-zero ``language`` and
    ``api_version``, a NUL-terminated ``entrypoint`` that is not empty,
-   1 to 4 source entries and ``nr_programs`` program entries. Each
+   1 to 4 source entries, ``nr_programs`` program entries, at most 64
+   order entries and a ``reserved`` of 0. Each source and program
    entry has a NUL-terminated ``name`` that is not empty and a ``len``
-   that is not 0. The first source starts where the entries end, each
-   other source and then each section name where the bytes before it
-   end, and the last of them ends the section.
+   that is not 0. Each order entry has a ``program`` below
+   ``nr_programs``, a ``relation`` of 1 or 2 and a name that
+   ``upatch load`` takes for a upatch, whose last byte is its only NUL,
+   and comes after the entry before it by ``program`` and then by
+   name. The first source starts where the entries end, each other
+   source, then each section name and then each upatch name where the
+   bytes before it end, and the last of them ends the section.
 
 Last, the reader rejects the file unless the header ``type`` equals the
 ``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java file

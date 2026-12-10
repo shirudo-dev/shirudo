@@ -577,6 +577,26 @@ static void a_script_names_the_programs_of_the_table_or_is_refused(void)
 	upatch_close(&u);
 }
 
+static void a_script_orders_tcx_programs_or_is_refused(void)
+{
+	const struct prog_spec tcx[] = {
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_TCX_EGRESS },
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
+	};
+	struct attach_upatch_script s;
+	struct order_fixture f;
+	struct upatch u;
+
+	order_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(attach_script_open(&u, tcx, 2, &s), 0);
+	EXPECT_TRUE(s.script.programs[0].device);
+	attach_script_close(&s);
+	EXPECT_EQ(attach_script_open(&u, fixture_specs, 2, &s), -EINVAL);
+	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);
+	upatch_close(&u);
+}
+
 static void a_upatch_without_a_script_has_none_to_open(void)
 {
 	struct upatch_attach_script script;
@@ -733,6 +753,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_upatch_script_opens_with_its_sources_and_programs),
 	UNIT_CASE(a_serializer_of_the_xdp_kind_is_no_device_program),
 	UNIT_CASE(a_script_names_the_programs_of_the_table_or_is_refused),
+	UNIT_CASE(a_script_orders_tcx_programs_or_is_refused),
 	UNIT_CASE(a_upatch_without_a_script_has_none_to_open),
 	UNIT_CASE(a_link_of_the_plan_is_found_by_program_and_device),
 	UNIT_CASE(pinned_links_are_found_by_program_and_device),

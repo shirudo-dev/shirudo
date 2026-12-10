@@ -114,8 +114,10 @@ for s in script[\"sources\"]:
     size = os.path.getsize(os.path.join(sys.argv[1], s[\"source_file\"]))
     assert s[\"source_len\"] == size, s
 assert script[\"programs\"] == [
-    {\"name\": \"t3015_marker_fn\", \"section\": \"fentry/do_nanosleep\"},
-    {\"name\": \"t3015_after_fn\", \"section\": \"fexit/do_nanosleep\"},
+    {\"name\": \"t3015_marker_fn\", \"section\": \"fentry/do_nanosleep\",
+     \"runs_before\": [], \"runs_after\": []},
+    {\"name\": \"t3015_after_fn\", \"section\": \"fexit/do_nanosleep\",
+     \"runs_before\": [], \"runs_after\": []},
 ], script
 " "$WORK/ok"
 '

@@ -1198,15 +1198,30 @@ Upatch format, metadata, and writers
      - ``parse_attach_script()``, ``upatch_attach_script_view()``,
        ``upatch_attach_source_view()``,
        ``upatch_attach_program_view()``, ``upatch_has_attach_script()``
-     - Sections of every length naming up to 2 programs, and any count
-       in a section too short for a source entry and 3 program entries
+     - Sections of every length naming up to 2 programs and holding no
+       order, and any count of programs in a section too short for a
+       source entry and 3 program entries
      - A kept section has 1 to 4 sources and its programs, each with a
        terminated name that is not empty and at least one byte, the
        first source starting where the entries end, each other source
        and then each section name where the bytes before it end, and
        the last of them ending the section; a function name, a language
-       and an API version set; nothing kept on refusal, ``-ENOENT`` past
-       the last source and past the last program
+       and an API version set and the reserved field zero; nothing kept
+       on refusal, ``-ENOENT`` past the last source and past the last
+       program, and for an order
+   * - ``upatch-attach-orders``
+     - ``parse_attach_script()`` with ``attach_orders_tile()``,
+       ``upatch_attach_order_view()``, ``upatch_attach_orders_fit()``
+     - Sections of any bytes with a source and 2 programs of a byte
+       each, 2 orders and 4 to 6 bytes of upatch names; any 2 program
+       specs and a name of up to 2 bytes for the upatch
+     - A kept section has each order of a program of the section, with
+       a relation of 1 or 2 that the view shows, and a name a upatch
+       can have, which starts where the bytes before it end and whose
+       NUL is its last byte; the orders ascend by program and then by
+       name, and the last name ends the section; nothing kept on
+       refusal, ``-ENOENT`` past the last order; orders that fit are of
+       tcx programs with the attach role and name another upatch
    * - ``upatch-policy-labels``
      - ``parse_policy_labels()``
      - Sections of 0, 1 and 2 labels and the lengths around them
@@ -1340,18 +1355,38 @@ Upatch format, metadata, and writers
      - ``parse_attach_manifest()`` and ``build_attach_script_blob()``,
        read back by ``parse_attach_script()``,
        ``upatch_attach_script_view()``,
-       ``upatch_attach_source_view()`` and
-       ``upatch_attach_program_view()``
+       ``upatch_attach_source_view()``,
+       ``upatch_attach_program_view()`` and
+       ``upatch_attach_order_view()``
      - 0 to 4 sources of 3, 1, 2 and 1 bytes; any manifest the writer
        takes that names them in 2 bytes each, with any function name;
        with a source, 2 programs named in 2 bytes each, with section
-       names of 2 and 1 bytes
+       names of 2 and 1 bytes, and an order of each program, either
+       way, against a upatch named in 2 bytes
      - A section of the length the format gives, which the reader takes;
        the views show the manifest's language, API version and function
        name, each source's name padded with zeros and its bytes at its
-       offset, and each program's name padded with zeros and its
-       section name at its offset; no section without a source and none
-       past what a length field holds
+       offset, each program's name padded with zeros and its section
+       name at its offset, and each order's program, its way and its
+       upatch name with its NUL at its offset; no section without a
+       source and none past what a length field holds
+   * - ``upatch-writer-attach-orders``
+     - ``collect_attach_orders()`` with ``parse_attach_order()``,
+       ``attach_order_program()``, ``add_attach_order_names()``,
+       ``add_attach_order()`` and ``sort_attach_orders()``; ``qsort()``
+       modelled for 2 entries
+     - ``.rodata`` of one ``struct attach_order`` of any bytes that
+       names a program in 2 bytes and its upatches in 2 bytes each, in
+       seven layouts: one each way without a manifest, and with one,
+       one or two in the first places of either list, one each way, a
+       second place without the first in either list, and none; an
+       object with a tcx program and an XDP program
+     - Bytes without the magic and version of an order add no entry;
+       the build goes on only with a manifest, a reserved field of zero,
+       an order of the tcx program, each list used from its first
+       place and one name at least, and then has one entry for each
+       name, of that program and the way of its list, none the name
+       of the upatch being built, ascending by name, so each once
    * - ``upatch-writer-prog-specs``
      - ``build_prog_metadata()`` and the section parsers it calls, read
        back by ``prog_specs_parse()``; libbpf's object and the ELF

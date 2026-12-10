@@ -1494,6 +1494,14 @@ struct attach_program_name {
 	__u32		section_len;
 };
 
+/* A tcx program and a upatch whose tcx programs run after it, or before it. */
+struct attach_order_name {
+	__u32		program;
+	__u32		relation;
+	/* In the .rodata of the object, which keeps it while it is open. */
+	const char	*upatch;
+};
+
 struct attach_script {
 	struct attach_source	sources[UPATCH_ATTACH_SOURCES_MAX];
 	__u32			nr_sources;
@@ -1503,6 +1511,9 @@ struct attach_script {
 							entrypoint)];
 	struct attach_program_name *programs;
 	__u32			nr_programs;
+	/* Room for UPATCH_ATTACH_ORDERS_MAX, by program and then by name. */
+	struct attach_order_name *orders;
+	__u32			nr_orders;
 };
 
 static void free_attach_script(struct attach_script *script)
@@ -1514,6 +1525,8 @@ static void free_attach_script(struct attach_script *script)
 		      (size_t)script->sources[i].source_len + 1);
 	xfree(script->programs,
 	      size_mul(script->nr_programs, sizeof(*script->programs)));
+	xfree(script->orders,
+	      UPATCH_ATTACH_ORDERS_MAX * sizeof(*script->orders));
 	memset(script, 0, sizeof(*script));
 }
 
@@ -1690,13 +1703,191 @@ static int collect_attach_programs(struct bpf_object *obj,
 	return 0;
 }
 
+static int attach_order_program(const struct attach_order *o,
+				const struct attach_script *script,
+				__u32 *program)
+{
+	__u32 kind, i;
+
+	if (!fixed_cstr_nonempty(o->program, sizeof(o->program))) {
+		pr_err("attach order names no program");
+		return -EINVAL;
+	}
+	for (i = 0; i < script->nr_programs; i++) {
+		if (strcmp(script->programs[i].name, o->program))
+			continue;
+		if (!device_section_kind(script->programs[i].section, &kind) ||
+		    !kind_is_tcx(kind)) {
+			pr_err("attach order names %s, which is no tcx program",
+			       o->program);
+			return -EINVAL;
+		}
+		*program = i;
+		return 0;
+	}
+	pr_err("attach order names %s, which is no program of the object",
+	       o->program);
+	return -ENOENT;
+}
+
+static int add_attach_order(struct attach_script *script, __u32 program,
+			    __u32 relation, const char *upatch)
+{
+	struct attach_order_name *order;
+
+	if (script->nr_orders == UPATCH_ATTACH_ORDERS_MAX) {
+		pr_err("attach orders name more than %u upatches",
+		       UPATCH_ATTACH_ORDERS_MAX);
+		return -E2BIG;
+	}
+	if (!script->orders) {
+		script->orders = xcalloc(UPATCH_ATTACH_ORDERS_MAX,
+					 sizeof(*script->orders));
+		if (!script->orders)
+			return -ENOMEM;
+	}
+	order = &script->orders[script->nr_orders++];
+	order->program = program;
+	order->relation = relation;
+	order->upatch = upatch;
+	return 0;
+}
+
+/* The names of one list: the used ones first, as a manifest has its sources. */
+static int add_attach_order_names(struct attach_script *script, __u32 program,
+				  __u32 relation, const char *own,
+				  const char names[][UPATCH_NAME_MAX])
+{
+	const char *function = script->programs[program].name;
+	bool ended = false;
+	__u32 i;
+	int err;
+
+	for (i = 0; i < UPATCH_ATTACH_ORDER_NAMES_MAX; i++) {
+		if (!memchr(names[i], '\0', UPATCH_NAME_MAX)) {
+			pr_err("attach order of %s has a name that is not terminated",
+			       function);
+			return -EINVAL;
+		}
+		if (!names[i][0]) {
+			ended = true;
+			continue;
+		}
+		if (ended) {
+			pr_err("attach order of %s leaves a name empty before '%s'",
+			       function, names[i]);
+			return -EINVAL;
+		}
+		if (!upatch_name_valid(names[i])) {
+			pr_err("attach order of %s names '%s', which no upatch can be called",
+			       function, names[i]);
+			return -EINVAL;
+		}
+		if (!strcmp(names[i], own)) {
+			pr_err("attach order of %s names its own upatch",
+			       function);
+			return -EINVAL;
+		}
+		err = add_attach_order(script, program, relation, names[i]);
+		if (err)
+			return err;
+	}
+	return 0;
+}
+
+static int parse_attach_order(const struct attach_order *o, const char *own,
+			      struct attach_script *script)
+{
+	__u32 before = script->nr_orders;
+	__u32 program;
+	int err;
+
+	if (get_le16(&o->reserved)) {
+		pr_err("unsupported attach order ABI");
+		return -EOPNOTSUPP;
+	}
+	err = attach_order_program(o, script, &program);
+	if (!err)
+		err = add_attach_order_names(script, program,
+					     UPATCH_ATTACH_ORDER_BEFORE, own,
+					     o->before);
+	if (!err)
+		err = add_attach_order_names(script, program,
+					     UPATCH_ATTACH_ORDER_AFTER, own,
+					     o->after);
+	if (!err && script->nr_orders == before) {
+		pr_err("attach order of %s names no upatch", o->program);
+		err = -EINVAL;
+	}
+	return err;
+}
+
+static int attach_order_compare(const void *a, const void *b)
+{
+	const struct attach_order_name *x = a, *y = b;
+
+	if (x->program != y->program)
+		return x->program < y->program ? -1 : 1;
+	return strcmp(x->upatch, y->upatch);
+}
+
+/*
+ * The section signs the orders by program and then by name, where a
+ * program that names a upatch twice, to run before it and after it or
+ * either one in two declarations, has the two next to each other.
+ */
+static int sort_attach_orders(struct attach_script *script)
+{
+	__u32 i;
+
+	if (!script->nr_orders)
+		return 0;
+	qsort(script->orders, script->nr_orders, sizeof(*script->orders),
+	      attach_order_compare);
+	for (i = 1; i < script->nr_orders; i++) {
+		const struct attach_order_name *o = &script->orders[i];
+
+		if (attach_order_compare(o - 1, o))
+			continue;
+		pr_err("attach order of %s names %s twice",
+		       script->programs[o->program].name, o->upatch);
+		return -EEXIST;
+	}
+	return 0;
+}
+
+/* An order is told like a manifest, and one the build refuses fails it too. */
+static int collect_attach_orders(const __u8 *data, size_t data_sz,
+				 const char *own, struct attach_script *script)
+{
+	size_t off;
+	int err;
+
+	for (off = 0; off + sizeof(struct attach_order) <= data_sz; off += 4) {
+		const struct attach_order *o = (const void *)(data + off);
+
+		if (get_le32(&o->magic) != ATTACH_ORDER_MAGIC ||
+		    get_le16(&o->version) != UPATCH_ATTACH_SCRIPT_VERSION)
+			continue;
+		if (!script->nr_sources) {
+			pr_err("attach order without an attach manifest");
+			return -EINVAL;
+		}
+		err = parse_attach_order(o, own, script);
+		if (err)
+			return err;
+	}
+	return sort_attach_orders(script);
+}
+
 /*
  * A manifest is told by its magic and version alone, so one the build
  * refuses fails it: passed over, the upatch would ship without the
  * script its author declared.
  */
 static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
-				   const char *lib_dir, struct attach_script *out)
+				   const char *lib_dir, const char *upatch_name,
+				   struct attach_script *out)
 {
 	struct bpf_map *rodata = find_rodata(obj);
 	size_t data_sz = 0, off;
@@ -1730,6 +1921,8 @@ static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
 		err = read_attach_sources(out, src_path, lib_dir);
 	if (!err && found)
 		err = collect_attach_programs(obj, out);
+	if (!err)
+		err = collect_attach_orders(data, data_sz, upatch_name, out);
 	if (err)
 		free_attach_script(out);
 	return err;
@@ -1760,6 +1953,7 @@ static int build_attach_script_blob(const struct attach_script *script,
 {
 	struct upatch_attach_program *programs;
 	struct upatch_attach_script *blob;
+	struct upatch_attach_order *orders;
 	__u64 off, total;
 	__u32 i;
 
@@ -1769,12 +1963,15 @@ static int build_attach_script_blob(const struct attach_script *script,
 		return 0;
 	off = sizeof(*blob) +
 	      (__u64)script->nr_sources * sizeof(blob->sources[0]) +
-	      (__u64)script->nr_programs * sizeof(*programs);
+	      (__u64)script->nr_programs * sizeof(*programs) +
+	      (__u64)script->nr_orders * sizeof(*orders);
 	total = off;
 	for (i = 0; i < script->nr_sources; i++)
 		total += script->sources[i].source_len;
 	for (i = 0; i < script->nr_programs; i++)
 		total += script->programs[i].section_len;
+	for (i = 0; i < script->nr_orders; i++)
+		total += strlen(script->orders[i].upatch) + 1;
 	if (total > UINT32_MAX)
 		return -EOVERFLOW;
 	blob = xcalloc(1, (size_t)total);
@@ -1786,6 +1983,7 @@ static int build_attach_script_blob(const struct attach_script *script,
 	blob->api_version = cpu_to_le32(script->api_version);
 	blob->nr_sources = cpu_to_le32(script->nr_sources);
 	blob->nr_programs = cpu_to_le32(script->nr_programs);
+	blob->nr_orders = cpu_to_le32(script->nr_orders);
 	memcpy(blob->entrypoint, script->entrypoint, sizeof(blob->entrypoint));
 	for (i = 0; i < script->nr_sources; i++) {
 		const struct attach_source *src = &script->sources[i];
@@ -1806,6 +2004,18 @@ static int build_attach_script_blob(const struct attach_script *script,
 		programs[i].len = cpu_to_le32(prog->section_len);
 		memcpy((__u8 *)blob + off, prog->section, prog->section_len);
 		off += prog->section_len;
+	}
+	orders = (void *)&programs[script->nr_programs];
+	for (i = 0; i < script->nr_orders; i++) {
+		const struct attach_order_name *order = &script->orders[i];
+		__u32 len = (__u32)strlen(order->upatch) + 1;
+
+		orders[i].program = cpu_to_le32(order->program);
+		orders[i].relation = cpu_to_le32(order->relation);
+		orders[i].off = cpu_to_le32((__u32)off);
+		orders[i].len = cpu_to_le32(len);
+		memcpy((__u8 *)blob + off, order->upatch, len);
+		off += len;
 	}
 	*out = blob;
 	*out_len = (__u32)total;
@@ -2435,7 +2645,8 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 		if (err)
 			goto out;
 
-		err = collect_attach_manifest(obj, src_path, lib_dir, &script);
+		err = collect_attach_manifest(obj, src_path, lib_dir,
+					      upatch_name, &script);
 		if (err)
 			goto out;
 		err = device_programs_have_script(obj, &script);

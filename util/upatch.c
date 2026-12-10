@@ -283,16 +283,64 @@ static bool attach_entries_tile(const __u8 *bp, __u32 len, size_t entries,
 	return true;
 }
 
+/* Whether the len bytes at name are a upatch name and the NUL that ends it. */
+static bool order_name_valid(const char *name, __u32 len)
+{
+	return len >= 2 && !name[len - 1] && upatch_name_valid(name) &&
+	       strlen(name) == len - 1;
+}
+
 /*
- * The ATTACH_SCRIPT section: the sources and then the section names tile
- * what lies behind the entries, so no byte of the section is outside a
- * source the state loads or a name the script is given.
+ * As attach_entries_tile() for the nr order entries at entries, which
+ * ascend by program and then by name: a program names a upatch once, to
+ * run before it or after it.
+ */
+static bool attach_orders_tile(const __u8 *bp, __u32 len, size_t entries,
+			       __u32 nr, __u32 nr_programs, __u64 *next)
+{
+	const char *prev = NULL;
+	__u32 prev_program = 0;
+	__u32 i;
+
+	for (i = 0; i < nr; i++) {
+		__u32 program, relation, bytes;
+		struct upatch_attach_order e;
+		const char *name;
+
+		memcpy(&e, bp + entries + (size_t)i * sizeof(e), sizeof(e));
+		program = le32_to_cpu(e.program);
+		relation = le32_to_cpu(e.relation);
+		bytes = le32_to_cpu(e.len);
+		if (program >= nr_programs ||
+		    (relation != UPATCH_ATTACH_ORDER_BEFORE &&
+		     relation != UPATCH_ATTACH_ORDER_AFTER) ||
+		    le32_to_cpu(e.off) != *next || bytes > len - *next)
+			return false;
+		name = (const char *)bp + *next;
+		if (!order_name_valid(name, bytes))
+			return false;
+		if (prev && (program < prev_program ||
+			     (program == prev_program &&
+			      strcmp(prev, name) >= 0)))
+			return false;
+		prev = name;
+		prev_program = program;
+		*next += bytes;
+	}
+	return true;
+}
+
+/*
+ * The ATTACH_SCRIPT section: the sources, the section names and then the
+ * upatch names of the orders tile what lies behind the entries, so no
+ * byte of the section is outside a source the state loads or a name the
+ * script or the chain order is given.
  */
 static bool parse_attach_script(struct upatch *u, const __u8 *bp, __u32 len)
 {
+	__u32 nr, nr_programs, nr_orders;
 	struct upatch_attach_script hdr;
-	__u32 nr, nr_programs;
-	size_t programs;
+	size_t programs, orders;
 	__u64 next;
 
 	if (len < sizeof(hdr))
@@ -300,10 +348,12 @@ static bool parse_attach_script(struct upatch *u, const __u8 *bp, __u32 len)
 	memcpy(&hdr, bp, sizeof(hdr));
 	nr = le32_to_cpu(hdr.nr_sources);
 	nr_programs = le32_to_cpu(hdr.nr_programs);
+	nr_orders = le32_to_cpu(hdr.nr_orders);
 	if (le32_to_cpu(hdr.magic) != UPATCH_ATTACH_SCRIPT_MAGIC ||
 	    le32_to_cpu(hdr.version) != UPATCH_ATTACH_SCRIPT_VERSION ||
-	    !hdr.language || !hdr.api_version ||
+	    !hdr.language || !hdr.api_version || hdr.reserved ||
 	    !nr || nr > UPATCH_ATTACH_SOURCES_MAX ||
+	    nr_orders > UPATCH_ATTACH_ORDERS_MAX ||
 	    !has_nul(hdr.entrypoint, sizeof(hdr.entrypoint)) ||
 	    !hdr.entrypoint[0])
 		return false;
@@ -312,13 +362,20 @@ static bool parse_attach_script(struct upatch *u, const __u8 *bp, __u32 len)
 	       (__u64)nr_programs * sizeof(struct upatch_attach_program);
 	if (next > len)
 		return false;
+	orders = (size_t)next;
+	next += nr_orders * sizeof(struct upatch_attach_order);
+	if (next > len)
+		return false;
 	if (!attach_entries_tile(bp, len, sizeof(hdr), nr, &next) ||
 	    !attach_entries_tile(bp, len, programs, nr_programs, &next) ||
+	    !attach_orders_tile(bp, len, orders, nr_orders, nr_programs,
+				&next) ||
 	    next != len)
 		return false;
 	u->attach_script = bp;
 	u->nr_attach_sources = nr;
 	u->nr_attach_programs = nr_programs;
+	u->nr_attach_orders = nr_orders;
 	return true;
 }
 
@@ -329,6 +386,7 @@ static void forget_signed_sections(struct upatch *u)
 	u->attach_script = NULL;
 	u->nr_attach_sources = 0;
 	u->nr_attach_programs = 0;
+	u->nr_attach_orders = 0;
 	u->signed_name = NULL;
 	u->signed_attach = NULL;
 	u->signed_attach_len = 0;
@@ -712,6 +770,7 @@ int upatch_attach_script_view(const struct upatch *u,
 	out->api_version = le32_to_cpu(hdr.api_version);
 	out->nr_sources = u->nr_attach_sources;
 	out->nr_programs = u->nr_attach_programs;
+	out->nr_orders = u->nr_attach_orders;
 	memcpy(out->entrypoint, hdr.entrypoint, sizeof(out->entrypoint));
 	return 0;
 }
@@ -747,6 +806,41 @@ int upatch_attach_program_view(const struct upatch *u, __u32 idx,
 	out->section = (const char *)u->attach_script + le32_to_cpu(p.off);
 	out->section_len = le32_to_cpu(p.len);
 	return 0;
+}
+
+int upatch_attach_order_view(const struct upatch *u, __u32 idx,
+			     struct upatch_attach_order_view *out)
+{
+	struct upatch_attach_order o;
+
+	memset(out, 0, sizeof(*out));
+	if (!upatch_has_attach_script(u) || idx >= u->nr_attach_orders)
+		return -ENOENT;
+	memcpy(&o, u->attach_script + sizeof(struct upatch_attach_script) +
+	       u->nr_attach_sources * sizeof(struct upatch_attach_source) +
+	       u->nr_attach_programs * sizeof(struct upatch_attach_program) +
+	       (size_t)idx * sizeof(o), sizeof(o));
+	out->program = le32_to_cpu(o.program);
+	out->before = le32_to_cpu(o.relation) == UPATCH_ATTACH_ORDER_BEFORE;
+	out->upatch = (const char *)u->attach_script + le32_to_cpu(o.off);
+	return 0;
+}
+
+bool upatch_attach_orders_fit(const struct upatch *u,
+			      const struct prog_spec *specs)
+{
+	struct upatch_attach_order_view order;
+	char own[UPATCH_NAME_MAX + 1];
+	__u32 i;
+
+	upatch_header_name(u, own);
+	for (i = 0; !upatch_attach_order_view(u, i, &order); i++) {
+		if (specs[order.program].role != UPATCH_PROG_ROLE_ATTACH ||
+		    !kind_is_tcx(specs[order.program].kind) ||
+		    !strcmp(order.upatch, own))
+			return false;
+	}
+	return true;
 }
 
 bool upatch_name_valid(const char *name)

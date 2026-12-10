@@ -109,4 +109,104 @@ static inline void attach_load(struct attach_fixture *f,
 	f->trailer.nr_sections = cpu_to_le32(2);
 }
 
+/*
+ * A load whose attach script has one source, a tcx program, an fentry
+ * program and two orders of the tcx program.
+ */
+struct order_fixture {
+	struct upatch_header header;
+	__u8 signature[8];
+	__u8 insns[32];
+	char name[UPATCH_NAME_MAX];
+	__u8 script[sizeof(struct upatch_attach_script)];
+	struct upatch_attach_source source;
+	struct upatch_attach_program programs[2];
+	struct upatch_attach_order orders[2];
+	char text[6];
+	char tcx_section[11];
+	char fentry_section[15];
+	char first[8];
+	char second[8];
+	struct upatch_signed_section dir[2];
+	struct upatch_signed_trailer trailer;
+};
+
+/* No padding ahead of the directory, which the names would not tile. */
+BUILD_BUG_ON(offsetof(struct order_fixture, dir) !=
+	     offsetofend(struct order_fixture, second));
+
+#define ORDER_DATA_OFF		offsetof(struct order_fixture, name)
+#define ORDER_SCRIPT_OFF	offsetof(struct order_fixture, script)
+#define ORDER_AT(member) \
+	cpu_to_le32(offsetof(struct order_fixture, member) - ORDER_SCRIPT_OFF)
+
+static inline void order_header(struct order_fixture *f, __u32 nr_orders,
+				__u32 reserved)
+{
+	struct upatch_attach_script script = {
+		.magic = cpu_to_le32(UPATCH_ATTACH_SCRIPT_MAGIC),
+		.version = cpu_to_le32(UPATCH_ATTACH_SCRIPT_VERSION),
+		.language = cpu_to_le32(UPATCH_ATTACH_LANG_LUA),
+		.api_version = cpu_to_le32(1),
+		.nr_sources = cpu_to_le32(1),
+		.nr_programs = cpu_to_le32(2),
+		.nr_orders = cpu_to_le32(nr_orders),
+		.reserved = cpu_to_le32(reserved),
+		.entrypoint = "attach",
+	};
+
+	memcpy(f->script, &script, sizeof(f->script));
+}
+
+/* The tcx program runs after decap-a and before zeta-fw. */
+static inline void order_load(struct order_fixture *f)
+{
+	memset(f, 0, sizeof(*f));
+	f->header.magic = cpu_to_le64(UPATCH_MAGIC);
+	f->header.version = cpu_to_le32(UPATCH_VERSION);
+	f->header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	memcpy(f->header.name, "fix", sizeof("fix"));
+	f->header.signature_off =
+		cpu_to_le32(offsetof(struct order_fixture, signature));
+	f->header.signature_len = cpu_to_le32(sizeof(f->signature));
+	f->header.loader_insns_off =
+		cpu_to_le32(offsetof(struct order_fixture, insns));
+	f->header.loader_insns_len = cpu_to_le32(sizeof(f->insns));
+	f->header.data_off = cpu_to_le32(ORDER_DATA_OFF);
+	f->header.data_len = cpu_to_le32(sizeof(*f) - ORDER_DATA_OFF);
+	memcpy(f->name, "fix", sizeof("fix"));
+	order_header(f, 2, 0);
+	strscpy_literal(f->source.name, "attach.lua");
+	f->source.off = ORDER_AT(text);
+	f->source.len = cpu_to_le32(sizeof(f->text));
+	memset(f->text, '1', sizeof(f->text));
+	strscpy_literal(f->programs[0].name, "fw_tcx");
+	f->programs[0].off = ORDER_AT(tcx_section);
+	f->programs[0].len = cpu_to_le32(sizeof(f->tcx_section));
+	memcpy(f->tcx_section, "tcx/ingress", sizeof(f->tcx_section));
+	strscpy_literal(f->programs[1].name, "see_open");
+	f->programs[1].off = ORDER_AT(fentry_section);
+	f->programs[1].len = cpu_to_le32(sizeof(f->fentry_section));
+	memcpy(f->fentry_section, "fentry/vfs_open", sizeof(f->fentry_section));
+	f->orders[0].relation = cpu_to_le32(UPATCH_ATTACH_ORDER_AFTER);
+	f->orders[0].off = ORDER_AT(first);
+	f->orders[0].len = cpu_to_le32(sizeof(f->first));
+	strscpy_literal(f->first, "decap-a");
+	f->orders[1].relation = cpu_to_le32(UPATCH_ATTACH_ORDER_BEFORE);
+	f->orders[1].off = ORDER_AT(second);
+	f->orders[1].len = cpu_to_le32(sizeof(f->second));
+	strscpy_literal(f->second, "zeta-fw");
+	f->dir[0].tag = cpu_to_le32(UPATCH_SECTION_NAME);
+	f->dir[0].len = cpu_to_le32(sizeof(f->name));
+	f->dir[1].tag = cpu_to_le32(UPATCH_SECTION_ATTACH_SCRIPT);
+	f->dir[1].off = cpu_to_le32(ORDER_SCRIPT_OFF - ORDER_DATA_OFF);
+	f->dir[1].len = cpu_to_le32(offsetof(struct order_fixture, dir) -
+				    ORDER_SCRIPT_OFF);
+	f->trailer.magic = cpu_to_le32(UPATCH_SIGNED_TRAILER_MAGIC);
+	f->trailer.version = cpu_to_le32(UPATCH_SIGNED_VERSION);
+	f->trailer.dir_off = cpu_to_le32(offsetof(struct order_fixture, dir) -
+					 ORDER_DATA_OFF);
+	f->trailer.nr_sections = cpu_to_le32(2);
+}
+
 #endif /* SHIRUDO_TEST_UPATCH_H */

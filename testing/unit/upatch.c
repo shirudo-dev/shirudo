@@ -569,22 +569,29 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 
 /* A BPF upatch whose signed data is its name and an attach script. */
 /* A section the reader refuses takes every signed section with it. */
-static bool attach_refused(const struct attach_fixture *f)
+static bool script_refused(const void *file, size_t size)
 {
 	struct upatch_attach_program_view prog;
+	struct upatch_attach_order_view order;
 	struct upatch_attach_source_view src;
 	struct upatch_attach_script_view view;
 	struct upatch u;
 	bool refused;
 
-	if (upatch_open_memory(f, sizeof(*f), &u))
+	if (upatch_open_memory(file, size, &u))
 		return false;
 	refused = !upatch_has_attach_script(&u) && !upatch_signed_name(&u) &&
 		  upatch_attach_script_view(&u, &view) == -ENOENT &&
 		  upatch_attach_source_view(&u, 0, &src) == -ENOENT &&
-		  upatch_attach_program_view(&u, 0, &prog) == -ENOENT;
+		  upatch_attach_program_view(&u, 0, &prog) == -ENOENT &&
+		  upatch_attach_order_view(&u, 0, &order) == -ENOENT;
 	upatch_close(&u);
 	return refused;
+}
+
+static bool attach_refused(const struct attach_fixture *f)
+{
+	return script_refused(f, sizeof(*f));
 }
 
 static void attach_script_opens_with_its_sources_in_order(void)
@@ -899,6 +906,211 @@ static void attach_script_section_names_tile_the_rest(void)
 	EXPECT_TRUE(attach_refused(&f));
 }
 
+static bool order_refused(const struct order_fixture *f)
+{
+	return script_refused(f, sizeof(*f));
+}
+
+static const struct prog_spec order_specs[] = {
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_TCX_INGRESS },
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_RAW_TRACEPOINT },
+};
+
+static void attach_orders_read_back_by_program_and_name(void)
+{
+	struct upatch_attach_script_view view;
+	struct upatch_attach_order_view order;
+	struct order_fixture f;
+	struct upatch u;
+
+	order_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(upatch_attach_script_view(&u, &view), 0);
+	EXPECT_UEQ(view.nr_orders, 2);
+	ASSERT_EQ(upatch_attach_order_view(&u, 0, &order), 0);
+	EXPECT_UEQ(order.program, 0);
+	EXPECT_FALSE(order.before);
+	EXPECT_STREQ(order.upatch, "decap-a");
+	ASSERT_EQ(upatch_attach_order_view(&u, 1, &order), 0);
+	EXPECT_UEQ(order.program, 0);
+	EXPECT_TRUE(order.before);
+	EXPECT_STREQ(order.upatch, "zeta-fw");
+	EXPECT_EQ(upatch_attach_order_view(&u, 2, &order), -ENOENT);
+	EXPECT_TRUE(!order.upatch);
+	EXPECT_EQ(upatch_attach_order_view(&u, UINT32_MAX, &order), -ENOENT);
+	EXPECT_TRUE(upatch_attach_orders_fit(&u, order_specs));
+	upatch_close(&u);
+}
+
+static void an_attach_script_may_have_no_order(void)
+{
+	struct upatch_attach_script_view view;
+	struct upatch_attach_order_view order;
+	struct upatch_attach_script script;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(upatch_attach_script_view(&u, &view), 0);
+	EXPECT_UEQ(view.nr_orders, 0);
+	EXPECT_EQ(upatch_attach_order_view(&u, 0, &order), -ENOENT);
+	EXPECT_TRUE(upatch_attach_orders_fit(&u, order_specs));
+	upatch_close(&u);
+}
+
+static void an_attach_order_is_of_a_tcx_program_against_another_upatch(void)
+{
+	struct prog_spec specs[ARRAY_SIZE(order_specs)];
+	struct order_fixture f;
+	struct upatch u;
+
+	order_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	memcpy(specs, order_specs, sizeof(specs));
+	specs[0].kind = UPATCH_ATTACH_TCX_EGRESS;
+	EXPECT_TRUE(upatch_attach_orders_fit(&u, specs));
+	specs[0].kind = UPATCH_ATTACH_XDP;
+	EXPECT_FALSE(upatch_attach_orders_fit(&u, specs));
+	specs[0] = order_specs[0];
+	specs[0].role = UPATCH_PROG_ROLE_SERIALIZER;
+	EXPECT_FALSE(upatch_attach_orders_fit(&u, specs));
+	upatch_close(&u);
+
+	order_load(&f);
+	memcpy(f.header.name, "zeta-fw", sizeof("zeta-fw"));
+	memcpy(f.name, "zeta-fw", sizeof("zeta-fw"));
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_FALSE(upatch_attach_orders_fit(&u, order_specs));
+	upatch_close(&u);
+}
+
+static void an_attach_order_names_a_program_a_relation_and_a_upatch(void)
+{
+	struct order_fixture f;
+
+	order_load(&f);
+	f.orders[1].program = cpu_to_le32(2);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[0].relation = 0;
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[1].relation = cpu_to_le32(UPATCH_ATTACH_ORDER_AFTER + 1);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.first[sizeof(f.first) - 1] = 'x';
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.first[2] = '/';
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.first[0] = '.';
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.first[2] = '\0';
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.first[0] = '\0';
+	EXPECT_TRUE(order_refused(&f));
+}
+
+static void attach_orders_ascend_by_program_and_name(void)
+{
+	struct upatch_attach_order_view order;
+	struct order_fixture f;
+	struct upatch u;
+
+	/* Once for a program, whichever way the two orders point. */
+	order_load(&f);
+	memcpy(f.second, f.first, sizeof(f.second));
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	strscpy_literal(f.first, "zeta-fw");
+	strscpy_literal(f.second, "decap-a");
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[0].program = cpu_to_le32(1);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	strscpy_literal(f.first, "zeta-fw");
+	strscpy_literal(f.second, "decap-a");
+	f.orders[1].program = cpu_to_le32(1);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(upatch_attach_order_view(&u, 1, &order), 0);
+	EXPECT_UEQ(order.program, 1);
+	EXPECT_STREQ(order.upatch, "decap-a");
+	EXPECT_FALSE(upatch_attach_orders_fit(&u, order_specs));
+	upatch_close(&u);
+}
+
+static void attach_order_names_tile_the_rest(void)
+{
+	struct order_fixture f;
+
+	order_load(&f);
+	f.orders[0].off = cpu_to_le32(le32_to_cpu(f.orders[0].off) + 1);
+	f.orders[0].len = cpu_to_le32(sizeof(f.first) - 1);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[0].off = f.programs[1].off;
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[1].len = cpu_to_le32(sizeof(f.second) + 1);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[1].len = cpu_to_le32(UINT32_MAX);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	f.orders[1].len = 0;
+	EXPECT_TRUE(order_refused(&f));
+
+	/* The upatch names behind the section names, not among them. */
+	order_load(&f);
+	f.programs[1].len = cpu_to_le32(sizeof(f.fentry_section) +
+					sizeof(f.first));
+	EXPECT_TRUE(order_refused(&f));
+}
+
+static void attach_order_count_is_checked(void)
+{
+	struct order_fixture f;
+
+	order_load(&f);
+	order_header(&f, 1, 0);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	order_header(&f, 3, 0);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	order_header(&f, UPATCH_ATTACH_ORDERS_MAX + 1, 0);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	order_header(&f, UINT32_MAX, 0);
+	EXPECT_TRUE(order_refused(&f));
+
+	order_load(&f);
+	order_header(&f, 2, 1);
+	EXPECT_TRUE(order_refused(&f));
+}
+
 static void attach_script_appears_once(void)
 {
 	struct upatch_attach_script script;
@@ -942,6 +1154,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(attach_script_sources_tile_the_section),
 	UNIT_CASE(attach_script_section_names_tile_the_rest),
 	UNIT_CASE(attach_script_names_no_program_of_a_upatch_without_one),
+	UNIT_CASE(attach_orders_read_back_by_program_and_name),
+	UNIT_CASE(an_attach_script_may_have_no_order),
+	UNIT_CASE(an_attach_order_is_of_a_tcx_program_against_another_upatch),
+	UNIT_CASE(an_attach_order_names_a_program_a_relation_and_a_upatch),
+	UNIT_CASE(attach_orders_ascend_by_program_and_name),
+	UNIT_CASE(attach_order_names_tile_the_rest),
+	UNIT_CASE(attach_order_count_is_checked),
 	UNIT_CASE(attach_script_appears_once),
 	{}
 };

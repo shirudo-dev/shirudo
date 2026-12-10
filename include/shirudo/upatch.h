@@ -190,15 +190,24 @@ struct upatch_decoder_blob {
  * into one state, and entrypoint names the function that returns the
  * plan. The plan names programs, which the program table does not, so
  * the section holds the function name and the section name of every
- * program, in the order of the table. The sources follow the entries
- * without a gap, each where the one before it ends, then the section
- * names the same way, and the last of them ends the section.
+ * program, in the order of the table. A tcx program may declare a
+ * struct attach_order, which names upatches whose tcx programs run after
+ * it or before it; the section holds one entry for each program and
+ * upatch, ascending by program and then by strcmp() of the name, so that
+ * a program names a upatch once. The sources follow the entries without
+ * a gap, each where the one before it ends, then the section names and
+ * the upatch names the same way, and the last of them ends the section.
  */
 #define ATTACH_MANIFEST_MAGIC		0x48435441u	/* "ATCH" le */
+#define ATTACH_ORDER_MAGIC		0x44524f41u	/* "AORD" le */
 #define UPATCH_ATTACH_SCRIPT_MAGIC	0x43535441u	/* "ATSC" le */
 #define UPATCH_ATTACH_SCRIPT_VERSION	1u
 #define UPATCH_ATTACH_LANG_LUA		1u
 #define UPATCH_ATTACH_SOURCES_MAX	4u
+#define UPATCH_ATTACH_ORDER_NAMES_MAX	4u
+#define UPATCH_ATTACH_ORDERS_MAX	64u
+#define UPATCH_ATTACH_ORDER_BEFORE	1u
+#define UPATCH_ATTACH_ORDER_AFTER	2u
 
 struct attach_manifest {
 	__le32		magic;
@@ -208,6 +217,15 @@ struct attach_manifest {
 	__le16		reserved;
 	char	sources[UPATCH_ATTACH_SOURCES_MAX][64];
 	char	entrypoint[32];
+};
+
+struct attach_order {
+	__le32		magic;
+	__le16		version;
+	__le16		reserved;
+	char	program[64];
+	char	before[UPATCH_ATTACH_ORDER_NAMES_MAX][UPATCH_NAME_MAX];
+	char	after[UPATCH_ATTACH_ORDER_NAMES_MAX][UPATCH_NAME_MAX];
 };
 
 struct upatch_attach_source {
@@ -222,6 +240,13 @@ struct upatch_attach_program {
 	__le32		len;
 };
 
+struct upatch_attach_order {
+	__le32		program;	/* an index into the programs */
+	__le32		relation;	/* UPATCH_ATTACH_ORDER_* */
+	__le32		off;		/* of the upatch name */
+	__le32		len;		/* with its NUL */
+};
+
 struct upatch_attach_script {
 	__le32		magic;
 	__le32		version;
@@ -229,15 +254,22 @@ struct upatch_attach_script {
 	__le32		api_version;
 	__le32		nr_sources;
 	__le32		nr_programs;
+	__le32		nr_orders;
+	__le32		reserved;
 	char	entrypoint[32];
-	/* Then: nr_programs struct upatch_attach_program entries. */
+	/*
+	 * Then: nr_programs struct upatch_attach_program entries and
+	 * nr_orders struct upatch_attach_order entries.
+	 */
 	struct upatch_attach_source sources[];
 };
 
 BUILD_BUG_ON(sizeof(struct attach_manifest) != 300);
+BUILD_BUG_ON(sizeof(struct attach_order) != 2120);
 BUILD_BUG_ON(sizeof(struct upatch_attach_source) != 72);
 BUILD_BUG_ON(sizeof(struct upatch_attach_program) != 72);
-BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 56);
+BUILD_BUG_ON(sizeof(struct upatch_attach_order) != 16);
+BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 64);
 
 /*
  * The attach metadata of a LOAD upatch, its ATTACH section: how the

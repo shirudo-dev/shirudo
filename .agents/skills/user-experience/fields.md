@@ -30,6 +30,8 @@ to that command brings in line.
 | Runs the kernel skipped | `Missed runs:` | MISSED | `missed_runs` | `upatch get`, `status` | |
 | Kernel program ID | `Program ID:` | | `program_id` | `upatch get` | `prog_id` in `upatch get` JSON |
 | Function of a program, with its ELF section | `Program:`, the section in parentheses | | `name` and `section` in a program object | `upatch info` | |
+| Names of the upatches whose tcx programs a tcx program runs before | `Runs before:`, a line for each | | `runs_before` in a program object, an array | `upatch info` | |
+| Names of the upatches whose tcx programs a tcx program runs after | `Runs after:`, a line for each | | `runs_after` in a program object, an array | `upatch info` | |
 | Upatch a map belongs to | `Upatch:` | UPATCH | `upatch` | `upatch map` | `Name:` in the map dump, whose JSON `name` is the map |
 | Name of a map | `Map:` | MAP | `name` in a map object | `upatch map`, `upatch get` | |
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | ENTRIES with `max=<n>` cells in the map list |

@@ -315,6 +315,15 @@ signed config image.
        chain and the attach reports a full chain; a link reads as here,
        away or gone as its device stays, leaves the namespace or is
        deleted. Skips on a kernel without tcx or dummy devices
+   * - ``t3019-tcx-order``
+     - A ``struct attach_order`` signs for a tcx program the upatches
+       it runs before and after, which ``upatch info`` shows by name
+       order in text and JSON, and two declarations for one program add
+       up; the build refuses an order of a function the object lacks
+       or of an XDP program, the upatch's own name, a upatch named
+       twice in one list, in both or in two declarations, a name no
+       upatch can have, a gap in a list, an order that names no upatch
+       and one without an attach manifest
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -1472,7 +1481,7 @@ Coverage by area
      - ``t3015``, ``t3016``. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``netlink``, ``upatch``
    * - tcx chains
-     - ``t3017``, ``t3018``, ``t3121``. Unit: ``tcx``
+     - ``t3017`` to ``t3019``, ``t3121``. Unit: ``tcx``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
