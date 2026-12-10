@@ -596,11 +596,23 @@ static bool default_attach_section(const char *sec)
 	return false;
 }
 
-static bool is_xdp_section(const char *sec)
+/*
+ * The sections of the programs that go on network devices. A tcx section
+ * names the direction, and neither names a device.
+ */
+static bool device_section_kind(const char *sec, __u32 *kind)
 {
 	if (sec[0] == '?')
 		sec++;
-	return !strcmp(sec, "xdp.frags");
+	if (!strcmp(sec, "xdp.frags"))
+		*kind = UPATCH_ATTACH_XDP;
+	else if (!strcmp(sec, "tcx/ingress"))
+		*kind = UPATCH_ATTACH_TCX_INGRESS;
+	else if (!strcmp(sec, "tcx/egress"))
+		*kind = UPATCH_ATTACH_TCX_EGRESS;
+	else
+		return false;
+	return true;
 }
 
 /* Every XDP program is loaded with multi-buffer support, and no section names a device. */
@@ -610,6 +622,19 @@ static bool unsupported_xdp_section(const char *sec)
 		sec++;
 	return !strcmp(sec, "xdp") || str_has_prefix(sec, "xdp/") ||
 	       str_has_prefix(sec, "xdp.frags/");
+}
+
+/*
+ * The other names libbpf takes for a classifier: one that says no
+ * direction, one that attaches through a qdisc, an alias of a tcx name.
+ */
+static bool unsupported_tc_section(const char *sec)
+{
+	if (sec[0] == '?')
+		sec++;
+	return !strcmp(sec, "tc") || str_has_prefix(sec, "tc/") ||
+	       !strcmp(sec, "tcx") || str_has_prefix(sec, "tcx/") ||
+	       !strcmp(sec, "classifier") || !strcmp(sec, "action");
 }
 
 static __u32 attach_kind_from_section(const char *sec,
@@ -1585,14 +1610,16 @@ static int device_programs_have_script(struct bpf_object *obj,
 				       const struct attach_script *script)
 {
 	struct bpf_program *p;
+	__u32 kind;
 
 	if (script->nr_sources)
 		return 0;
 	bpf_object__for_each_program(p, obj) {
-		if (!is_xdp_section(bpf_program__section_name(p)))
+		if (!device_section_kind(bpf_program__section_name(p), &kind))
 			continue;
-		pr_err("%s: XDP program %s has no attach script to say which devices it goes on; declare a struct attach_manifest (attach.h) in the source",
-		       build_cmd, bpf_program__name(p));
+		pr_err("%s: %s program %s has no attach script to say which devices it goes on; declare a struct attach_manifest (attach.h) in the source",
+		       build_cmd, kind == UPATCH_ATTACH_XDP ? "XDP" : "tcx",
+		       bpf_program__name(p));
 		return -EINVAL;
 	}
 	return 0;
@@ -1919,7 +1946,7 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			goto err_free;
 		}
 		if (unsupported_sk_skb_section(sec)) {
-			pr_err("%s: unsupported sk_skb section '%s'; supported network packet sections are cgroup_skb/ingress, cgroup_skb/egress, and netfilter",
+			pr_err("%s: unsupported sk_skb section '%s'; supported network packet sections are cgroup_skb/ingress, cgroup_skb/egress, netfilter, xdp.frags, tcx/ingress and tcx/egress",
 			       build_cmd, sec);
 			err = -EOPNOTSUPP;
 			goto err_free;
@@ -1942,10 +1969,10 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
-		if (is_xdp_section(sec)) {
+		if (device_section_kind(sec, &kind)) {
 			md->progs[i].role =
 				cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
-			md->progs[i].kind = cpu_to_le32(UPATCH_ATTACH_XDP);
+			md->progs[i].kind = cpu_to_le32(kind);
 			i++;
 			continue;
 		}
@@ -1955,10 +1982,16 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
+		if (unsupported_tc_section(sec)) {
+			pr_err("%s: unsupported section '%s'; a tcx program takes the section tcx/ingress or tcx/egress, and the attach script of its upatch says which devices it goes on",
+			       build_cmd, sec);
+			err = -EOPNOTSUPP;
+			goto err_free;
+		}
 		kind = attach_kind_from_section(sec, &target);
 		if (kind == UPATCH_ATTACH_RAW_TRACEPOINT &&
 		    !default_attach_section(sec)) {
-			pr_err("%s: unsupported section '%s'; supported are fentry, fexit, fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi, kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s], uretprobe.multi[.s], usdt[.s], cgroup_skb, netfilter and xdp.frags",
+			pr_err("%s: unsupported section '%s'; supported are fentry, fexit, fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi, kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s], uretprobe.multi[.s], usdt[.s], cgroup_skb, netfilter, xdp.frags, tcx/ingress and tcx/egress",
 			       build_cmd, sec);
 			err = -EOPNOTSUPP;
 			goto err_free;

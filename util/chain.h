@@ -83,8 +83,8 @@ int chain_tree_leave_event(const char *tree_id, __s64 last_seq,
 
 /*
  * Whether category is a failure category a link_refused event names:
- * xdp_native_unsupported, xdp_multibuf_unsupported, xdp_driver_refused
- * or xdp_device_occupied.
+ * xdp_native_unsupported, xdp_multibuf_unsupported, xdp_driver_refused,
+ * xdp_device_occupied or tcx_chain_full.
  */
 bool chain_link_refusal(const char *category);
 /*

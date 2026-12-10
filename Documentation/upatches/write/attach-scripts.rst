@@ -8,7 +8,8 @@
 Write an attach script
 ======================
 
-An attach script says which devices the XDP programs of a upatch go on.
+An attach script says which devices the XDP and tcx programs of a
+upatch go on.
 It is a Lua function that the BPF source declares and the build signs
 into the upatch, so the choice of devices has the same signer as the
 programs. The target runs it at load, at boot restore and at each
@@ -19,9 +20,9 @@ its plan.
 Before you begin
 ----------------
 
-- A upatch source with a ``SEC("xdp.frags")`` program.
-  :doc:`/upatches/write/attach-kinds` covers the section and what a
-  device can refuse.
+- A upatch source with a ``SEC("xdp.frags")``, ``SEC("tcx/ingress")``
+  or ``SEC("tcx/egress")`` program. :doc:`/upatches/write/attach-kinds`
+  covers the sections and what a device can refuse.
 - The rule the upatch selects devices by: a name, a driver's kind, a
   bus, a master device.
 - Familiarity with Lua 5.1, the language LuaJIT runs.
@@ -118,7 +119,7 @@ links is ``{ links = {} }``. Each link is a table of these fields:
    * - Field
      - Value
    * - ``program``
-     - The function name of an XDP program of the upatch.
+     - The function name of an XDP or a tcx program of the upatch.
    * - ``ifindex``
      - The device, in the initial network namespace, a whole number
        from 1.
@@ -128,8 +129,11 @@ links is ``{ links = {} }``. Each link is a table of these fields:
        :doc:`/upatches/write/attach-kinds`.
 
 shirudo refuses a plan with another field, a link with another field, a
-program that is not one XDP program of the upatch, the same program on
-one device twice, and more than 65536 links. A refused plan is a script
+program that is not one XDP or tcx program of the upatch, the same
+program on one device twice, and more than 65536 links. A link has no
+field for the direction of a tcx program or for its place in the chain
+of the device: the first is the program's section, the second follows
+from the name of the upatch. A refused plan is a script
 that failed.
 
 Read the devices
@@ -250,8 +254,8 @@ Build and check it
 
       operator$ shirudo build uplink.bpf.c --keys-dir keys -o uplink.upatch
 
-   The build fails when a source is missing, and when an XDP program
-   has no script.
+   The build fails when a source is missing, and when an XDP or a tcx
+   program has no script.
 
 #. Read the script back from the artifact:
 

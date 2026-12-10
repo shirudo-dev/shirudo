@@ -1254,6 +1254,8 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 			nr_usdts++;
 			break;
 		case UPATCH_ATTACH_XDP:
+		case UPATCH_ATTACH_TCX_INGRESS:
+		case UPATCH_ATTACH_TCX_EGRESS:
 			if (prog.offset ||
 			    memcmp(prog.target, empty.target, sizeof(prog.target)) ||
 			    memcmp(prog.map, empty.map, sizeof(prog.map)))

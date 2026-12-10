@@ -69,6 +69,7 @@
 #include "util/upatch_files.h"
 #include "util/upatch_maps.h"
 #include "util/upatch_maps_otel.h"
+#include "util/tcx.h"
 #include "util/upatch_pins.h"
 #include "util/upatch_resolve.h"
 #include "util/upatch_verify.h"
@@ -160,11 +161,13 @@ static const char *cat_from_target_errno(int e)
 
 /*
  * attach_and_pin_progs() fails with a negative errno, or with a positive
- * enum xdp_attach_err for an XDP device.
+ * enum xdp_attach_err or tcx_attach_err for a device.
  */
 static const char *cat_from_attach_err(int err)
 {
 	switch (err) {
+	case TCX_ERR_CHAIN_FULL:
+		return "tcx_chain_full";
 	case XDP_ERR_NO_NATIVE:
 		return "xdp_native_unsupported";
 	case XDP_ERR_NO_MULTIBUF:
@@ -174,6 +177,7 @@ static const char *cat_from_attach_err(int err)
 	case XDP_ERR_OCCUPIED:
 		return "xdp_device_occupied";
 	case XDP_ERR_LINK_SCOPE:
+	case TCX_ERR_LINK_SCOPE:
 	case -EXDEV:
 		return "attach_scope_mismatch";
 	case -ENOENT:
@@ -1380,6 +1384,10 @@ static const char *attach_kind_name(__u32 kind)
 		return "uprobe.multi";
 	case UPATCH_ATTACH_XDP:
 		return "xdp";
+	case UPATCH_ATTACH_TCX_INGRESS:
+		return "tcx/ingress";
+	case UPATCH_ATTACH_TCX_EGRESS:
+		return "tcx/egress";
 	case UPATCH_ATTACH_KPROBE_MULTI:
 		return "kprobe.multi";
 	case UPATCH_ATTACH_KRETPROBE_MULTI:
@@ -1799,6 +1807,14 @@ static int link_matches_spec(int link_fd,
 			return -EXDEV;
 		/* The caller's namespace was checked before the devices were read. */
 		return 0;
+	case UPATCH_ATTACH_TCX_INGRESS:
+	case UPATCH_ATTACH_TCX_EGRESS:
+		/* A program of this type attaches in either direction. */
+		if (info.type != BPF_LINK_TYPE_TCX || !ifindex ||
+		    info.tcx.ifindex != ifindex ||
+		    info.tcx.attach_type != (__u32)tcx_attach_type(spec->kind))
+			return -EXDEV;
+		return 0;
 	case UPATCH_ATTACH_CGROUP_SKB_INGRESS:
 	case UPATCH_ATTACH_CGROUP_SKB_EGRESS:
 		return -EXDEV;
@@ -1975,6 +1991,12 @@ static int prog_pin_path(char *pin, size_t sz, const char *dir,
 	return upatch_link_pin(pin, sz, dir, attach_idx);
 }
 
+/* What a message calls the kind of a device program; its prefix is attach_kind_name(). */
+static const char *device_kind_label(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_XDP ? "XDP" : attach_kind_name(kind);
+}
+
 /*
  * Links exist only per device, so with none attached the pin is what keeps
  * the program loaded, and its index is what ties a link to the program a
@@ -1990,8 +2012,8 @@ static int pin_device_prog(int prog_fd, const char *name, __u32 kind,
 		return -ENAMETOOLONG;
 	ret = obj_repin(prog_fd, pin);
 	if (ret)
-		pr_err("upatch: cannot pin XDP program %s: %s",
-		       pin, strerror(-ret));
+		pr_err("upatch: cannot pin %s program %s: %s",
+		       device_kind_label(kind), pin, strerror(-ret));
 	return ret;
 }
 
@@ -2000,12 +2022,30 @@ static const char *xdp_device_name(const struct xdp_device *dev)
 	return dev->name[0] ? dev->name : "?";
 }
 
+/* err is an enum xdp_attach_err or tcx_attach_err, or a negative errno. */
+static bool device_attach_refused(int err)
+{
+	return xdp_attach_refused(err) || tcx_attach_refused(err);
+}
+
+static const char *device_attach_strerror(int err)
+{
+	return err >= TCX_ERR_CHAIN_FULL ? tcx_attach_strerror(err) :
+					   xdp_attach_strerror(err);
+}
+
+static int device_attach_errno(int err)
+{
+	return err >= TCX_ERR_CHAIN_FULL ? tcx_attach_errno(err) :
+					   xdp_attach_errno(err);
+}
+
 /* A link of a plan that its device refused, as the eventlog records it. */
 struct link_refusal {
 	char	program[CHAIN_LINK_PROGRAM_MAX + 1];
 	char	device[XDP_IFNAME_MAX];
 	__u32	ifindex;
-	int	err;		/* an enum xdp_attach_err */
+	int	err;		/* an enum xdp_attach_err or tcx_attach_err */
 };
 
 struct link_refusals {
@@ -2091,16 +2131,107 @@ static int xdp_attach_one(int prog_fd, const struct prog_spec *spec,
 	return ret;
 }
 
-/*
- * Attaches the links of the plan that name program, each pinned in dir. A
- * device that is gone since the script read it is passed over: it is in
- * no plan the next run makes.
- */
-static int attach_xdp_links(int prog_fd, __u32 program,
-			    const struct prog_spec *spec,
-			    const struct device_plan *by, const char *dir,
-			    __u32 *pinned)
+/* The tcx links of every loaded upatch, read when the first one is made. */
+struct tcx_links {
+	struct tcx_members	members;
+	bool			read;
+};
+
+static int tcx_links_read(struct tcx_links *links)
 {
+	int ret;
+
+	if (links->read)
+		return 0;
+	ret = upatch_tcx_members(&links->members);
+	if (!ret)
+		links->read = true;
+	return ret;
+}
+
+static void tcx_links_free(struct tcx_links *links)
+{
+	tcx_members_free(&links->members);
+	links->read = false;
+}
+
+/* A link to make: a program of a upatch on a device. */
+struct device_attach {
+	const char		*upatch;
+	__u32			program;
+	const struct prog_spec	*spec;
+	int			prog_fd;
+	__u32			ifindex;
+	struct tcx_links	*tcx;
+};
+
+/*
+ * As xdp_attach_one(), with an enum tcx_attach_err for its kind. The link
+ * goes into the chain of the device and direction at its place among the
+ * tcx links of the loaded upatches, which it then is one of.
+ */
+static int tcx_attach_one(const struct device_attach *a, const char *pin,
+			  struct xdp_device *dev)
+{
+	struct bpf_link_info info = {};
+	__u32 len = sizeof(info);
+	int fd, ret;
+
+	ret = xdp_device_read(a->ifindex, dev);
+	if (ret)
+		return ret;
+	ret = tcx_links_read(a->tcx);
+	if (ret)
+		return ret;
+	ret = tcx_link_attach(a->prog_fd, a->ifindex,
+			      tcx_attach_type(a->spec->kind), &a->tcx->members,
+			      a->upatch, a->program, &fd);
+	if (ret)
+		return ret;
+	ret = link_matches_spec(fd, a->spec, a->ifindex);
+	if (ret == -EXDEV)
+		ret = TCX_ERR_LINK_SCOPE;
+	if (!ret && bpf_link_get_info_by_fd(fd, &info, &len))
+		ret = -errno;
+	if (!ret)
+		ret = obj_pin(fd, pin);
+	if (!ret) {
+		ret = tcx_members_add(&a->tcx->members, a->upatch, a->program,
+				      info.id);
+		/* A link the later ones are not placed against must not stay. */
+		if (ret)
+			unlink(pin);
+	}
+	close(fd);
+	return ret;
+}
+
+static int device_attach_one(const struct device_attach *a, const char *pin,
+			     struct xdp_device *dev)
+{
+	if (kind_is_tcx(a->spec->kind))
+		return tcx_attach_one(a, pin, dev);
+	return xdp_attach_one(a->prog_fd, a->spec, a->ifindex, pin, dev);
+}
+
+/* Whether a failed attach is the device having gone since a plan named it. */
+static bool device_attach_gone(int err, const struct device_attach *a)
+{
+	if (kind_is_tcx(a->spec->kind))
+		return err == -ENODEV;
+	return xdp_attach_device_gone(err, a->ifindex);
+}
+
+/*
+ * Attaches the links of the plan that name the program of a, each pinned
+ * in dir. A device that is gone since the script read it is passed over:
+ * it is in no plan the next run makes.
+ */
+static int attach_device_links(struct device_attach *a,
+			       const struct device_plan *by, const char *dir,
+			       __u32 *pinned)
+{
+	const char *prefix = attach_kind_name(a->spec->kind);
 	const struct attach_plan *plan = by->plan;
 	__u32 named = 0, i;
 
@@ -2110,46 +2241,48 @@ static int attach_xdp_links(int prog_fd, __u32 program,
 		struct xdp_device dev;
 		int ret;
 
-		if (link->program != program)
+		if (link->program != a->program)
 			continue;
 		named++;
 		if (*pinned == UINT32_MAX)
 			return -EOVERFLOW;
 		if (upatch_link_pin(pin, sizeof(pin), dir, *pinned))
 			return -ENAMETOOLONG;
-		ret = xdp_attach_one(prog_fd, spec, link->ifindex, pin, &dev);
+		a->ifindex = link->ifindex;
+		ret = device_attach_one(a, pin, &dev);
 		if (!ret) {
 			(*pinned)++;
-			pr_info("xdp: attached %s (ifindex %u) at %s",
+			pr_info("%s: attached %s (ifindex %u) at %s", prefix,
 				xdp_device_name(&dev), link->ifindex, pin);
 			continue;
 		}
-		if (xdp_attach_device_gone(ret, link->ifindex)) {
-			pr_warn("xdp: skipping ifindex %u, a device that is gone",
-				link->ifindex);
+		if (device_attach_gone(ret, a)) {
+			pr_warn("%s: skipping ifindex %u, a device that is gone",
+				prefix, link->ifindex);
 			continue;
 		}
-		if (by->refused && xdp_attach_refused(ret)) {
+		if (by->refused && device_attach_refused(ret)) {
 			int err = link_refusals_add(by->refused,
-						    by->programs[program].name,
+						    by->programs[a->program].name,
 						    &dev, link->ifindex, ret);
 
 			if (err)
 				return err;
 		}
-		if (link->skip_refused && xdp_attach_refused(ret)) {
-			pr_warn("xdp: skipping %s (ifindex %u): %s",
+		if (link->skip_refused && device_attach_refused(ret)) {
+			pr_warn("%s: skipping %s (ifindex %u): %s", prefix,
 				xdp_device_name(&dev), link->ifindex,
-				xdp_attach_strerror(ret));
+				device_attach_strerror(ret));
 			continue;
 		}
-		pr_err("xdp: cannot attach to %s (ifindex %u): %s",
-		       xdp_device_name(&dev), link->ifindex, xdp_attach_strerror(ret));
+		pr_err("%s: cannot attach to %s (ifindex %u): %s", prefix,
+		       xdp_device_name(&dev), link->ifindex,
+		       device_attach_strerror(ret));
 		return ret;
 	}
 	if (!named)
-		pr_info("xdp: the plan names no device for program %u yet",
-			program);
+		pr_info("%s: the plan names no device for program %u yet",
+			prefix, a->program);
 	return 0;
 }
 
@@ -2170,6 +2303,7 @@ static int attach_and_pin_progs(const struct prog_desc *progs,
 	bool made_dir = false, made_serializers = false;
 	__u32 i, attach_count = 0, attach_seen = 0;
 	char pin[PATH_MAX + 32];
+	struct tcx_links tcx = {};
 	__u32 pinned_links = 0;
 	bool has_device = false;
 	bool *made = NULL;
@@ -2261,14 +2395,18 @@ static int attach_and_pin_progs(const struct prog_desc *progs,
 		}
 		attach_seen++;
 		if (kind_is_device(spec->kind)) {
+			struct device_attach a = {
+				.upatch = name, .program = i, .spec = spec,
+				.prog_fd = inner_fd, .tcx = &tcx,
+			};
+
 			ret = pin_device_prog(inner_fd, name, spec->kind, i);
 			if (ret)
 				goto out;
 			made[i] = true;
 			if (!by->plan)
 				continue;
-			ret = attach_xdp_links(inner_fd, i, spec, by, dir,
-					       &pinned_links);
+			ret = attach_device_links(&a, by, dir, &pinned_links);
 			if (ret)
 				goto out;
 			continue;
@@ -2377,6 +2515,7 @@ out:
 		if (made_dir)
 			rmdir(dir);
 	}
+	tcx_links_free(&tcx);
 	xfree(made, nr_progs * sizeof(*made));
 	return ret;
 }
@@ -2901,10 +3040,11 @@ static int upatch_script_prepare(struct signed_load *sl)
 	for (i = 0; i < u->hdr.nr_progs; i++) {
 		if (!kind_is_device(sl->prog_specs[i].kind))
 			continue;
-		pr_err("upatch: %s has an XDP program and no attach script to say which devices it goes on; rebuild the artifact",
-		       sl->upatch_name);
+		pr_err("upatch: %s has no attach script to say which devices its %s program goes on; rebuild the artifact",
+		       sl->upatch_name,
+		       device_kind_label(sl->prog_specs[i].kind));
 		rep_fail(rep, "parse", "parser_rejected", 0,
-			 "XDP program without an attach script");
+			 "device program without an attach script");
 		return 1;
 	}
 	return 0;
@@ -3358,7 +3498,7 @@ static int upatch_attach(const struct signed_load *sl)
 	if (!ret)
 		return 0;
 	rep_fail(sl->rep, "link_create", cat_from_attach_err(ret),
-		 -xdp_attach_errno(ret), "attach or pin failed");
+		 -device_attach_errno(ret), "attach or pin failed");
 	return 1;
 }
 
@@ -3374,6 +3514,7 @@ static int upatch_attach(const struct signed_load *sl)
  * NULL for a second run that gave none, which confirms no link.
  */
 static int unconfirmed_links_remove(const char *name,
+				    const struct prog_spec *specs,
 				    const struct attach_plan *plan,
 				    const struct attach_pins *pins, __u32 first)
 {
@@ -3400,13 +3541,16 @@ static int unconfirmed_links_remove(const char *name,
 			return -errno;
 		if (plan && pinned->ifindex &&
 		    attach_plan_find(plan, pinned->program, pinned->ifindex))
-			pr_audit("xdp: %s detached link_%u again: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+			pr_audit("%s: %s detached link_%u again: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+				 attach_kind_name(specs[pinned->program].kind),
 				 name, pinned->pin, pinned->ifindex);
 		else if (pinned->ifindex)
-			pr_audit("xdp: %s detached from ifindex %u again, which the second run of its attach script does not name",
+			pr_audit("%s: %s detached from ifindex %u again, which the second run of its attach script does not name",
+				 attach_kind_name(specs[pinned->program].kind),
 				 name, pinned->ifindex);
 		else
-			pr_info("xdp: removed %s, its device is gone from this network namespace",
+			pr_info("%s: removed %s, its device is gone from this network namespace",
+				attach_kind_name(specs[pinned->program].kind),
 				pin);
 	}
 	return 0;
@@ -3432,7 +3576,8 @@ static int device_links_confirm(const char *name,
 	*script_err = attach_script_plan(script, reason, &plan);
 	ret = upatch_device_pins(name, specs, nr_progs, &pins, &next);
 	if (!ret)
-		ret = unconfirmed_links_remove(name, *script_err ? NULL : &plan,
+		ret = unconfirmed_links_remove(name, specs,
+					       *script_err ? NULL : &plan,
 					       &pins, first);
 	attach_pins_free(&pins);
 	if (!*script_err)
@@ -6377,50 +6522,68 @@ static int reconcile_collect(struct xdp_work **out, size_t *count,
 	return 0;
 }
 
+/* What attaching the missing links of one upatch carries along. */
+struct missing_links {
+	__u32			next;	/* the first number no link pin has */
+	struct link_refusals	refused;
+	struct tcx_links	tcx;
+};
+
+/* A refusal that stands each pass until the device changes, which status reports. */
+static bool device_refusal_stands(int err)
+{
+	return err == XDP_ERR_OCCUPIED || err == TCX_ERR_CHAIN_FULL;
+}
+
 /*
  * 0, or 1 after a report. A refusal is about this device alone, and the
- * next pass looks again. An occupied device is one each pass until its
- * program goes, which status reports, so it is no warning here.
+ * next pass looks again, so one that stands is no warning here.
  */
 static int reconcile_attach(const struct xdp_work *w, int prog_fd,
-			    const struct attach_link *link, __u32 *next,
-			    struct link_refusals *refused,
+			    const struct attach_link *link,
+			    struct missing_links *missing,
 			    struct op_report *rep)
 {
 	const char *program = w->script.script.programs[link->program].name;
+	const struct prog_spec *spec = &w->specs[link->program];
+	struct device_attach a = {
+		.upatch = w->name, .program = link->program, .spec = spec,
+		.prog_fd = prog_fd, .ifindex = link->ifindex,
+		.tcx = &missing->tcx,
+	};
 	char dir[PATH_MAX], pin[PATH_MAX + 32];
 	struct xdp_device dev;
 	int ret;
 
-	if (*next == UINT32_MAX ||
+	if (missing->next == UINT32_MAX ||
 	    upatch_pin_path(dir, sizeof(dir), w->name, NULL) ||
-	    upatch_link_pin(pin, sizeof(pin), dir, *next)) {
+	    upatch_link_pin(pin, sizeof(pin), dir, missing->next)) {
 		rep_fail(rep, "link_create", "unknown", ENAMETOOLONG,
 			 "no pin name left for the link");
 		return 1;
 	}
-	ret = xdp_attach_one(prog_fd, &w->specs[link->program], link->ifindex,
-			     pin, &dev);
+	ret = device_attach_one(&a, pin, &dev);
 	if (!ret) {
-		(*next)++;
-		pr_audit("xdp: %s attached to %s (ifindex %u)",
-			 w->name, xdp_device_name(&dev), link->ifindex);
+		missing->next++;
+		pr_audit("%s: %s attached to %s (ifindex %u)",
+			 attach_kind_name(spec->kind), w->name,
+			 xdp_device_name(&dev), link->ifindex);
 		return 0;
 	}
 	if (ret == -EACCES || ret == -EPERM) {
 		rep_fail(rep, "link_create", "lsm_denied", ret,
-			 "the guards refused the XDP link");
+			 "the guards refused a device link");
 		return 1;
 	}
-	if (ret == XDP_ERR_LINK_SCOPE) {
+	if (ret == XDP_ERR_LINK_SCOPE || ret == TCX_ERR_LINK_SCOPE) {
 		rep_fail(rep, "link_create", "attach_scope_mismatch",
-			 xdp_attach_errno(ret), xdp_attach_strerror(ret));
+			 device_attach_errno(ret), device_attach_strerror(ret));
 		return 1;
 	}
-	if (xdp_attach_device_gone(ret, link->ifindex))
+	if (device_attach_gone(ret, &a))
 		return 0;
-	if (xdp_attach_refused(ret)) {
-		int err = link_refusals_add(refused, program, &dev,
+	if (device_attach_refused(ret)) {
+		int err = link_refusals_add(&missing->refused, program, &dev,
 					    link->ifindex, ret);
 
 		if (err) {
@@ -6429,28 +6592,30 @@ static int reconcile_attach(const struct xdp_work *w, int prog_fd,
 			return 1;
 		}
 	}
-	if (ret != XDP_ERR_OCCUPIED &&
-	    !(link->skip_refused && xdp_attach_refused(ret)))
-		pr_warn("xdp: %s cannot attach to %s (ifindex %u): %s",
-			w->name, xdp_device_name(&dev), link->ifindex, xdp_attach_strerror(ret));
+	if (!device_refusal_stands(ret) &&
+	    !(link->skip_refused && device_attach_refused(ret)))
+		pr_warn("%s: %s cannot attach to %s (ifindex %u): %s",
+			attach_kind_name(spec->kind), w->name,
+			xdp_device_name(&dev), link->ifindex,
+			device_attach_strerror(ret));
 	return 0;
 }
 
 static int reconcile_prog_failed(const char *name, int err,
 				 struct op_report *rep)
 {
-	pr_err("upatch reconcile: an XDP program of %s: %s", name,
+	pr_err("upatch reconcile: a device program of %s: %s", name,
 	       strerror(-err));
 	rep_fail(rep, "pre_flight", cat_from_pin_errno(-err), err,
-		 "cannot open an XDP program pin");
+		 "cannot open a device program pin");
 	return 1;
 }
 
 /* The plan has its links by program, so each program is opened once. */
 static int reconcile_attach_missing(const struct xdp_work *w,
 				    const struct attach_plan *plan,
-				    struct attach_pins *pins, __u32 *next,
-				    struct link_refusals *refused,
+				    struct attach_pins *pins,
+				    struct missing_links *missing,
 				    struct op_report *rep)
 {
 	__u32 program = UINT32_MAX, id, i;
@@ -6472,7 +6637,7 @@ static int reconcile_attach_missing(const struct xdp_work *w,
 				return reconcile_prog_failed(w->name, prog_fd,
 							     rep);
 		}
-		ret = reconcile_attach(w, prog_fd, link, next, refused, rep);
+		ret = reconcile_attach(w, prog_fd, link, missing, rep);
 	}
 	if (prog_fd >= 0)
 		close(prog_fd);
@@ -6506,7 +6671,8 @@ static int reconcile_remove(const struct xdp_work *w,
 		    attach_plan_find(plan, pinned->program, pinned->ifindex))
 			continue;
 		if (attach_pin_ambiguous(pins, i)) {
-			pr_warn("xdp: %s keeps link_%u, which its plan no longer names: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+			pr_warn("%s: %s keeps link_%u, which its plan no longer names: a second link reads as on ifindex %u, and one of the two is on a device that left this network namespace",
+				attach_kind_name(w->specs[pinned->program].kind),
 				w->name, pinned->pin, pinned->ifindex);
 			continue;
 		}
@@ -6519,10 +6685,13 @@ static int reconcile_remove(const struct xdp_work *w,
 		if (unlink(pin))
 			return -errno;
 		if (pinned->ifindex)
-			pr_audit("xdp: %s detached from ifindex %u, which its plan no longer names",
+			pr_audit("%s: %s detached from ifindex %u, which its plan no longer names",
+				 attach_kind_name(w->specs[pinned->program].kind),
 				 w->name, pinned->ifindex);
 		else
-			pr_info("xdp: removed %s, its device is gone", pin);
+			pr_info("%s: removed %s, its device is gone",
+				attach_kind_name(w->specs[pinned->program].kind),
+				pin);
 	}
 	return 0;
 }
@@ -6636,11 +6805,11 @@ static int reconcile_apply(const struct xdp_work *w,
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	struct measured_set *noted = NULL;
-	struct link_refusals refused = {};
+	struct missing_links missing = {};
 	struct attach_pins pins = {};
 	struct upatch again;
-	__u32 first, next;
 	int lock, ret;
+	__u32 first;
 
 	lock = eventlog_lock();
 	if (lock < 0) {
@@ -6663,7 +6832,7 @@ static int reconcile_apply(const struct xdp_work *w,
 	}
 	upatch_close(&again);
 	ret = upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs, &pins,
-				 &next);
+				 &missing.next);
 	if (ret) {
 		ret = reconcile_pins_failed(w->name, ret, rep);
 		goto out;
@@ -6676,16 +6845,18 @@ static int reconcile_apply(const struct xdp_work *w,
 		ret = 1;
 		goto out;
 	}
-	first = next;
-	ret = reconcile_attach_missing(w, plan, &pins, &next, &refused, rep);
+	first = missing.next;
+	ret = reconcile_attach_missing(w, plan, &pins, &missing, rep);
 	/* The links that went on before a failure are looked at as well. */
-	if (next != first && reconcile_confirm(w, first, next, script_failed, ret ? NULL : rep))
+	if (missing.next != first &&
+	    reconcile_confirm(w, first, missing.next, script_failed, ret ? NULL : rep))
 		ret = 1;
 	/* So are the refusals it met before one, which the next pass may not meet. */
-	if (reconcile_note_refused(w, &refused, noted, rep, ret))
+	if (reconcile_note_refused(w, &missing.refused, noted, rep, ret))
 		ret = 1;
 out:
-	link_refusals_free(&refused);
+	tcx_links_free(&missing.tcx);
+	link_refusals_free(&missing.refused);
 	measured_set_free(noted);
 	attach_pins_free(&pins);
 	eventlog_unlock(lock);

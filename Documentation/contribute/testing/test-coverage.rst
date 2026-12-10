@@ -300,6 +300,22 @@ signed config image.
        it, nor does one with all 496, whose answer fits no datagram of
        64 KiB; 6,000 devices are read within the budget their answers
        grant, and a rule that fails prints its error and no plan
+   * - ``t3017-tcx-metadata``
+     - A ``tcx/ingress`` and a ``tcx/egress`` program build with their
+       attach script and sign their direction and no device, each alone
+       and both in one upatch, and beside an ``xdp.frags`` program; one
+       without a script is refused, and so are ``tc``, ``classifier``,
+       ``action``, ``tcx`` without a direction, a section with anything
+       behind the direction and ``netkit/primary``
+   * - ``t3018-tcx-chain``
+     - In a private network namespace on the build host: a link goes
+       into the chain of a device before the first link of a upatch
+       whose name sorts after its own, and after the links of the
+       programs before it in one upatch; a link of no upatch in the
+       chain is passed over; the kernel refuses the 64th program of a
+       chain and the attach reports a full chain; a link reads as here,
+       away or gone as its device stays, leaves the namespace or is
+       deleted. Skips on a kernel without tcx or dummy devices
    * - ``t3022-plain-bpf-build``
      - ``build --bpf`` writes the header of an unsigned BPF object and
        the object's bytes as they were, and refuses ``--keys-dir``,
@@ -494,6 +510,18 @@ signed config image.
        --bpf`` in its parse phase as ``parser_rejected`` with
        ``ENOEXEC``, and pins, archives and measures nothing; its
        program loaded with ``bpf()`` is refused as ``LoadNotLoader``
+   * - ``t3132-tcx``
+     - A load attaches a ``tcx/ingress`` and a ``tcx/egress`` program to
+       the veth end its attach script names, each in its direction, with
+       a ``tcx_prog_<n>`` pin for each, and a repeated init adds no
+       event; the programs of two upatches run in the order of the
+       upatch names whichever loads first, also after one is unloaded
+       and loaded again; ``upatch reconcile`` attaches a device that
+       appears at its place, once, removes the links of a device that
+       is gone and keeps those of one that left the namespace, which
+       ``status`` lists as kept; a task without runtime authority gets
+       no descriptor of the program or the link and cannot create a
+       link, attach or detach on the chain, which moves ``ObjGet``
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1472,7 +1500,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 58 of the modules in
+The unit suites in :src:`testing/unit/` cover 59 of the modules in
 :src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1484,10 +1512,11 @@ The unit suites in :src:`testing/unit/` cover 58 of the modules in
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``,
 ``lua_sandbox``, ``measured``, ``netlink``,
 ``options``,
-``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tenant``,
-``timefmt``, ``tpm``, ``tree_service``, ``upatch``, ``upatch_decode``,
-``upatch_files``, ``upatch_maps``, ``upatch_pins``, ``upatch_resolve``,
-``upatch_usdt``, ``upatch_verify``, ``usdt`` and ``xdp``, and
+``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tcx``,
+``tenant``, ``timefmt``, ``tpm``, ``tree_service``, ``upatch``,
+``upatch_decode``, ``upatch_files``, ``upatch_maps``, ``upatch_pins``,
+``upatch_resolve``, ``upatch_usdt``, ``upatch_verify``, ``usdt`` and
+``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1776,6 +1805,8 @@ Coverage by area
    * - Attach scripts
      - ``t3016``, ``t3023``. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``netlink``, ``upatch``
+   * - tcx chains
+     - ``t3017``, ``t3018``, ``t3132``. Unit: ``tcx``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
@@ -1810,7 +1841,7 @@ The threats are those of :doc:`/security/threat-model`.
    * - T2 Detaching or replacing enforcement
      - ``t6101``, ``t6105``, ``t6106``, ``t6107``, ``t6108``,
        ``t6109``, ``t6116``, ``t6119``, ``t6120``, ``t6121``,
-       ``t6138``, ``t6159``
+       ``t6138``, ``t6159``, ``t3132``
    * - T3 Tampering with shirudo's files and process
      - ``t6001``, ``t6006``, ``t6007``, ``t6110``, ``t6111``,
        ``t6112``, ``t6114``, ``t6115``, ``t6118``, ``t6123``,
@@ -1862,7 +1893,7 @@ tests assert that a refusal moves its counter:
    * - ``ProgAttach``, ``ObjPin``, ``BpfCommand``
      - ``t6108``
    * - ``ObjGet``, ``PinUnlink``, ``PinRename``, ``BpffsUmount``
-     - ``t6108``, ``t6159``
+     - ``t6108``, ``t6159``; ``ObjGet`` also ``t3132``
    * - ``BpffsUmountAbove``
      - ``t6120``, ``t6155``, ``t6158``
    * - ``BpffsMount``
@@ -2023,6 +2054,10 @@ Attach kinds
 - kprobe override is checked offline only (``t3008``).
 - ``t3119`` runs its cases for a tagged function only on a kernel whose
   BTF carries the tags. On another kernel it checks the refusal instead.
+- No target test fills a tcx chain: ``t3018`` meets the kernel's limit
+  of 63 programs on the build host, through the attach the load uses,
+  and nothing runs the load, the ``link_refused`` record or ``status``
+  against a full chain. ``t3132`` uses veth devices alone.
 - ``t3120`` covers the sleepable forms on a system call entry point
   only. The test kernel has no ``CONFIG_FUNCTION_ERROR_INJECTION``, so
   no other function takes them there.
@@ -2049,7 +2084,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 31 of the 89 modules in :src:`util/` have no unit suite of their own.
+- 31 of the 90 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------

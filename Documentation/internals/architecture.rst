@@ -142,7 +142,8 @@ root file system from ``/run/shirudo/runtime/usr/bin/shirudo``. Timers start
 upgrade``, ``shirudo bpm tree sync``, the status keepalive and the map
 export. A udev rule for every new network device, and a timer after
 boot, start ``shirudo upatch reconcile``, which runs the attach script
-of each XDP upatch and makes its device links those of the plan.
+of each upatch that has one and makes its device links those of the
+plan.
 
 The TPM holds the measurement register, an NV extend index anchored in
 PCR 9, the config PCR the bootstrap settings select, and the attestation

@@ -1095,7 +1095,7 @@ Attestation, event logs, and TPM
      - Names and tree IDs of 0 to 8, 126 to 128 and 255 to 257 bytes;
        every payload, digest, sequence number, register and history root;
        of a refused link each category with every device index, a
-       category outside the four, and before a name of one byte every
+       category outside the five, and before a name of one byte every
        program of up to 3 bytes
      - SHA-256 is given exactly the bytes of the Lean model
        ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
@@ -1104,7 +1104,7 @@ Attestation, event logs, and TPM
        is the digest, or zeros with the error; a BPF or Java load or
        unload takes the model's tag; a refused link's device index goes
        most significant byte first and its category and program each
-       with a NUL, and a category outside the four, the index 0, a
+       with a NUL, and a category outside the five, the index 0, a
        program that is no identifier and one of 64 bytes hash nothing
        and give ``-EINVAL`` and zeros
    * - ``measured-fold-model``
@@ -1389,7 +1389,8 @@ upatch format, metadata, and writers
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
        uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and no target or offset on XDP
+       multi program, and no target or offset on XDP and tcx, whose
+       entry was signed without target, offset or map
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1556,6 +1557,20 @@ upatch format, metadata, and writers
        structural fields are asserted and
        stored again as equal constants before the reader runs; target
        block parser loops are unreachable
+   * - ``upatch-writer-tcx``
+     - The tcx entries of ``build_prog_metadata()``
+     - 12 objects from a table: ``tcx/ingress`` and ``tcx/egress``,
+       alone, behind a ``?``, both in one object, beside an
+       ``xdp.frags`` program and with 1 to 3 bytes behind either;
+       ``tcx`` and ``tc`` with any 3 bytes behind them,
+       ``tcx/ingress/2``, ``classifier`` and ``action``
+     - A ``tcx/ingress`` or a ``tcx/egress`` program reads back with
+       the kind of its direction and no target, offset or map; a
+       direction with bytes behind its name, ``tcx``, ``tc`` and what
+       3 bytes make of either, ``tcx/ingress/2``, ``classifier`` and
+       ``action`` are refused. The writer's fixed structural fields are
+       asserted and stored again as equal constants before the reader
+       runs; target block parser loops are unreachable
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
      - 22 objects from a table: each uprobe section form at the path
@@ -2249,7 +2264,8 @@ a proof covers.
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
-       :src:`util/tamper.c`, :src:`util/upatch_files.c`,
+       :src:`util/tamper.c`, :src:`util/tcx.c`,
+       :src:`util/upatch_files.c`,
        :src:`util/upatch_maps.c`,
        :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
        :src:`util/upatch_verify.c`,

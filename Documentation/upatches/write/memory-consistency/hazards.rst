@@ -56,9 +56,9 @@ riscv64 offer differ in one thing that matters here, preemptible RCU,
      - Kernels before 7.0 only, where no task preempted a running
        program. The kernels shirudo needs have neither.
 
-``kprobe``, ``kretprobe``, ``kprobe.multi``, ``kretprobe.multi`` and
-``xdp`` programs run with preemption or bottom halves disabled on every
-model, ``syscall`` programs with only migration disabled on any kernel,
+``kprobe``, ``kretprobe``, ``kprobe.multi``, ``kretprobe.multi``,
+``xdp`` and ``tcx`` programs run with preemption or bottom halves
+disabled on every model, ``syscall`` programs with only migration disabled on any kernel,
 and a sleepable program can sleep. On every kernel an interrupt can run
 a softirq on top of a run in a process, and an interrupt or an NMI can
 run other programs on top of any run. Besides, the kernel skips a second
@@ -112,7 +112,7 @@ between on the CPU under each model:
      - No
      - Yes
      - Yes
-   * - ``xdp``
+   * - ``xdp``, ``tcx/ingress``, ``tcx/egress``
      - No
      - No
      - No
@@ -131,6 +131,13 @@ What the table cannot carry:
   disabled, so no task and no other softirq comes between on one CPU
   but on ``PREEMPT_RT``. The receive queues of a device run on
   different CPUs at once.
+- ``tcx`` programs run with bottom halves disabled as well: an ingress
+  run in the softirq that receives the packet, an egress run in the
+  task that sends it or in a softirq that forwards or retransmits. A run
+  comes inside another on one CPU all the same when a program calls
+  ``bpf_clone_redirect()``: the kernel sends the clone before the
+  helper returns, and the egress chain of the device it goes out of
+  runs within that call.
 
 The test kernel is built with ``PREEMPT_LAZY`` alone, without
 preemptible RCU, so a run in the test VM shows the preemption cases only

@@ -64,16 +64,16 @@ Description
    directive unloads it.
 #. It parses the artifact: a LOAD artifact, a safe and signed name, a
    payload digest that matches the payload, valid attach metadata
-   (``parser_rejected``). A upatch with an XDP program and no attach
-   script is refused the same way. For a uprobe or a usdt program it
-   checks each target binary against its recorded build ID
+   (``parser_rejected``). A upatch with an XDP or a tcx program and no
+   attach script is refused the same way. For a uprobe or a usdt program
+   it checks each target binary against its recorded build ID
    (``target_verify`` phase).
 #. It loads the loader with ``BPF_PROG_LOAD`` against the ``.bpf``
    keyring. The kernel checks the signature before the verifier runs
    (``signed_loader_load`` phase).
 #. It runs the attach script of a upatch that has one, for the plan
-   that says which device each XDP program goes on (``attach_plan``
-   phase). A script that fails refuses the load
+   that says which device each XDP and tcx program goes on
+   (``attach_plan`` phase). A script that fails refuses the load
    (``attach_script_failed``).
 #. It runs the loader, which loads the payload programs and maps
    (``payload_load`` phase). For usdt programs it then writes their
@@ -132,9 +132,10 @@ them before it acts.
 ``bpm`` skips step 3 when it loads the upatches of a package. The
 kernel signature check and the LSM still apply.
 
-For XDP, the plan of the attach script names the devices of the initial
-network namespace each program goes on, so each program can produce
-several ``link_<n>`` pins. A device that refuses the program fails the
+For XDP and tcx, the plan of the attach script names the devices of the
+initial network namespace each program goes on, so each program can
+produce several ``link_<n>`` pins. A tcx link goes into the chain of its
+device at the place the name of its upatch gives it. A device that refuses the program fails the
 load, which undoes all links it created, unless the link's
 ``on_refusal`` is ``"skip"``: the load then goes on without that
 device. A upatch whose plan names no device yet still loads, and
@@ -239,8 +240,8 @@ Exit status and failure categories
 ``attach_target_overlay``, ``attach_scope_mismatch``,
 ``attach_script_failed``,
 ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
-``xdp_driver_refused``, ``xdp_device_occupied``, ``tpm_error`` and
-``unknown``.
+``xdp_driver_refused``, ``xdp_device_occupied``, ``tcx_chain_full``,
+``tpm_error`` and ``unknown``.
 :doc:`/reference/failure-categories` gives the cause and the action for
 each. Handle ``tampered`` as an incident
 (:doc:`/operate/troubleshoot/incident-tampered`).

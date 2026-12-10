@@ -8,7 +8,8 @@
  * role and kind with terminated names, every uprobe an absolute path and
  * rising offsets, every kprobe multi program terminated, strictly rising
  * names in its buffer, every usdt program a spec for each site, every XDP
- * program neither target nor offset, and frees all it took on refusal, as
+ * and tcx program neither target nor offset, in its entry too, and frees
+ * all it took on refusal, as
  * prog_specs_free() does.
  */
 
@@ -109,7 +110,7 @@ static void usdt_valid(const struct prog_spec *s)
 static void attach_valid(const struct prog_spec *s)
 {
 	__CPROVER_assert(!s->map[0], "no map");
-	__CPROVER_assert(s->kind <= UPATCH_ATTACH_USDT, "a known attach kind");
+	__CPROVER_assert(s->kind <= UPATCH_ATTACH_TCX_EGRESS, "a known attach kind");
 	if (kind_is_kprobe_multi(s->kind))
 		kprobe_multi_valid(s);
 	if (!needs_target(s->kind)) {
@@ -158,6 +159,20 @@ static void spec_valid(const struct prog_spec *s)
 	}
 }
 
+/* The spec of a device program has no field for a site, so the entry is what shows one. */
+static void device_entry_bare(const __u8 *metadata, __u32 idx)
+{
+	const struct upatch_prog_entry empty = {};
+	struct upatch_prog_entry e;
+
+	memcpy(&e, metadata + sizeof(struct upatch_prog_metadata) +
+	       (size_t)idx * sizeof(e), sizeof(e));
+	__CPROVER_assert(!e.offset &&
+			 !memcmp(e.target, empty.target, sizeof(e.target)) &&
+			 !memcmp(e.map, empty.map, sizeof(e.map)),
+			 "a device entry without a site");
+}
+
 void harness(void)
 {
 	struct prog_spec *specs = (void *)1;
@@ -179,7 +194,11 @@ void harness(void)
 			 get_le32(metadata + 8) == nr_progs &&
 			 get_le32(metadata + 12) == nr_maps,
 			 "the magic, version and counts of the upatch");
-	for (i = 0; i < nr_progs; i++)
+	for (i = 0; i < nr_progs; i++) {
 		spec_valid(&specs[i]);
+		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH &&
+		    kind_is_device(specs[i].kind))
+			device_entry_bare(metadata, i);
+	}
 	prog_specs_free(specs, nr_progs);
 }
