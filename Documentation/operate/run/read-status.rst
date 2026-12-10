@@ -376,9 +376,9 @@ The details that say more than ``OK`` are below, with what each means.
        the plan no longer names. ``<upatch> (the attach script
        failed)`` is a upatch whose script gave no plan, so its links
        could not be compared. A device added in the last seconds shows
-       ``not attached`` until ``upatch reconcile`` attaches it, and one
-       udev does not announce, such as a veth peer moving namespace,
-       for up to a minute. One that stays listed is unfiltered: its
+       ``not attached`` until ``upatch reconcile`` attaches it, and for
+       up to a minute where ``shirudo-xdp-reconcile.socket`` is not
+       running. One that stays listed is unfiltered: its
        driver refused the program, a setting such as LRO turned its XDP
        off, its tcx chain is full, or the reconcile units are stopped.
        See :ref:`status-degraded`.
@@ -833,8 +833,8 @@ reboot.
 
 A device that stays listed also costs the target work on every
 reconcile pass. The pass takes the register lock, checks the archive
-again and retries the attach, every 60 seconds and on each udev event
-for the device, for as long as the device stays as it is, and logs a
+again and retries the attach, every 60 seconds and each time a device
+changes, for as long as the device stays as it is, and logs a
 warning each time for a link that says ``"fail"``, unless the device
 runs another XDP program or its tcx chain is full. A link listed as
 skipped is retried the same way, without the warning. shirudo does not stop retrying on its own,

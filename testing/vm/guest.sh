@@ -494,6 +494,7 @@ TARGET_UNITS=(
 	shirudo-keepalive.service
 	shirudo-keepalive.timer
 	shirudo-xdp-reconcile.service
+	shirudo-xdp-reconcile.socket
 	shirudo-xdp-reconcile.timer
 	shirudo-bpm-repo-update.service
 	shirudo-bpm-repo-update.timer
@@ -677,6 +678,7 @@ if [[ "$VM_MODE" == interactive ]]; then
 		/usr/lib/udev/rules.d/90-shirudo-xdp-reconcile.rules
 	udevadm control --reload
 	systemctl enable --now shirudo-xdp-reconcile.timer
+	systemctl enable --now shirudo-xdp-reconcile.socket
 	systemctl enable --now shirudo-bpm-repo-update.timer
 	systemctl enable --now shirudo-bpm-tree-sync.timer
 

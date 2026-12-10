@@ -328,6 +328,18 @@ signed config image.
        twice in one list, in both or in two declarations, a name no
        upatch can have, a gap in a list, an order that names no upatch
        and one without an attach manifest
+   * - ``t3020-device-events``
+     - ``shirudo-xdp-reconcile.socket`` is an rtnetlink socket in the
+       group of device changes, has no trigger limit and a polling
+       limit, waits for ``shirudo.service`` and asks for a pass when it
+       starts; the target install stages it and the packages enable and
+       disable it. Run with such a socket as descriptor 3, in a network
+       namespace of the helper's own, ``shirudo`` drops a burst of
+       reports and an overflow before its command, waits at least
+       100 ms for the socket to stay quiet, goes on after about a second
+       under a device that keeps changing, and leaves a socket alone
+       that the environment gives to another process. The cases that
+       run ``shirudo`` are left out without root or dummy devices
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -493,6 +505,12 @@ signed config image.
        number, which the journal says, with one event for the load, a
        pass after it moves nothing, and its unload has a link created
        again to bring back the order of the names
+   * - ``t3123-device-events``
+     - With ``shirudo-xdp-reconcile.socket`` started and the timer off,
+       a veth end made after a load gets its links and one that goes
+       loses its pins without a pass run by hand, and a burst of 100
+       veth pairs made and removed leaves the socket unit listening, no
+       unit failed and a device made after it linked
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1510,6 +1528,8 @@ Coverage by area
      - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,
        ``upatch_verify``
+   * - Device events
+     - ``t3020``, ``t3123``. Unit: ``netlink``
    * - Tamper counters
      - ``t6003``, ``t6108``, ``t6115``, ``t6118``, ``t6119``,
        ``t6120``, ``t6121``, ``t6124``, ``t6126``, ``t6135``,
@@ -1761,6 +1781,13 @@ Attach kinds
   the ``tcx`` unit cases and ``t3018``, which run the same functions on
   the build host, and no target test. Boot restore and the purge of a
   revoked signer's upatches have no test with signed orders.
+- No test overflows the socket that systemd holds for
+  ``shirudo-xdp-reconcile.socket``, counts the passes a burst starts,
+  or makes a pass fail before it reads the socket to see the polling
+  limit hold it back: ``t3020`` and the ``netlink`` unit cases cover the
+  overflow and the wait on a socket of their own, and ``t3123`` the
+  unit under a burst. No test starts a pass from the report of a veth
+  peer that leaves for another network namespace.
 - ``t3120`` covers the sleepable forms on a system call entry point
   only. The test kernel has no ``CONFIG_FUNCTION_ERROR_INJECTION``, so
   no other function takes them there.

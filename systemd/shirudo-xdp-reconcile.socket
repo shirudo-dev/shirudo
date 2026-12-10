@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# The kernel reports every network device that appears, changes, goes or
+# leaves the namespace to group 1 of rtnetlink, RTMGRP_LINK. systemd holds
+# a socket in that group and starts a pass at the first report; shirudo
+# drops the reports unread and reads the devices once none arrived for
+# 100 ms, or after a second.
+
+[Unit]
+Description=shirudo: device changes that start an attach pass
+After=shirudo.service
+ConditionPathExists=/run/shirudo/bpffs/lsm_link
+# The devices that were there before the socket get a pass as well.
+Wants=shirudo-xdp-reconcile.service
+
+[Socket]
+ListenNetlink=route 1
+# systemd fails a socket unit for good after 20 starts in 2 s, which a
+# node that keeps making devices reaches. Without that limit, the one on
+# polling is what holds back a pass that cannot run: after 15 starts in
+# 2 s systemd looks at the socket again when the 2 s are over, and the
+# reports stay queued until then.
+TriggerLimitIntervalSec=0
+PollLimitIntervalSec=2s
+PollLimitBurst=15
+
+[Install]
+WantedBy=sockets.target

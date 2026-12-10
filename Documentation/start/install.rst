@@ -66,6 +66,7 @@ Packages
        - the services ``shirudo-map-export``, ``shirudo-keepalive``,
          ``shirudo-xdp-reconcile``, ``shirudo-bpm-repo-update`` and
          ``shirudo-bpm-tree-sync``, each with its timer
+       - the socket unit ``shirudo-xdp-reconcile.socket``
        - the udev rule ``90-shirudo-xdp-reconcile.rules``
        - bash completion
 
@@ -140,6 +141,7 @@ Install the target package
       shirudo: shirudo-map-export.timer enabled for the next boot
       shirudo: shirudo-keepalive.timer enabled for the next boot
       shirudo: shirudo-xdp-reconcile.timer enabled for the next boot
+      shirudo: shirudo-xdp-reconcile.socket enabled for the next boot
       shirudo: shirudo-bpm-repo-update.timer enabled for the next boot
       shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot
 
@@ -185,7 +187,8 @@ binaries under ``/usr/local/bin``.
       shirudo installer: installed into /
 
    The installer copies the files and reloads systemd. It enables no unit:
-   enable ``shirudo.service`` and the timers yourself with
+   enable ``shirudo.service``, the timers and
+   ``shirudo-xdp-reconcile.socket`` yourself with
    ``systemctl enable``. Set ``DESTDIR=<dir>`` to stage the files into
    ``<dir>`` instead.
 

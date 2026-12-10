@@ -74,12 +74,14 @@ what is present on the machine, never by separate builds:
   keyring plus a per-boot TPM2 measurement register bound from the
   initrd under PCRs 9 and 11 and anchored in PCR 9, verifies every
   load, emits TPM-signed evidence on request
-  (`shirudo attest`) and is agentless: no daemon, no listening socket,
-  every operation is a one-shot CLI invocation run locally, by systemd
-  when udev reports a new network device (`upatch reconcile`), or by the
-  systemd timers that pull packages (`bpm repo update`, `bpm upgrade`,
-  `bpm tree sync`) and export status (OTLP). The operator verifies that
-  evidence offline (`shirudo attest verify`, `shirudo attest predict`).
+  (`shirudo attest`) and is agentless: no daemon, no socket that takes a
+  connection, every operation is a one-shot CLI invocation run locally,
+  by systemd when a network device changes (`upatch reconcile`, started
+  from the rtnetlink socket systemd holds, whose reports shirudo drops
+  unread, and by udev for a new device), or by the systemd timers that
+  pull packages (`bpm repo update`, `bpm upgrade`, `bpm tree sync`) and
+  export status (OTLP). The operator verifies that evidence offline
+  (`shirudo attest verify`, `shirudo attest predict`).
 
 Delivery is pull-based: the operator publishes to an OCI registry, the
 target fetches and verifies. shirudo has no push transport, no SSH

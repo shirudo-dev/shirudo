@@ -17,6 +17,7 @@
 #include "util/image_runtime.h"
 #include "util/help.h"
 #include "util/log.h"
+#include "util/netlink.h"
 #include "util/similar.h"
 
 enum cmd_group {
@@ -101,6 +102,38 @@ static int cmd_help(int argc, const char **argv)
 	return 0;
 }
 
+/*
+ * systemd holds an rtnetlink socket for shirudo-xdp-reconcile.socket. It
+ * starts `upatch reconcile` at the first report of a device change, and
+ * again as soon as the process exits while reports are queued. They are
+ * dropped unread and before anything can fail, as a pass reads every
+ * device itself. The wait for a quiet socket makes a burst of changes one
+ * pass, and a report that arrives after it starts the next pass.
+ */
+#define DEVICE_REPORTS_QUIET_MS	100
+#define DEVICE_REPORTS_WAIT_MS	1000
+
+static void device_reports_settle(void)
+{
+	int fd = netlink_activation_socket(NETLINK_ROUTE), ret;
+
+	if (fd == -ENOENT)
+		return;
+	if (fd == -ENOTSOCK) {
+		pr_warn("socket activation: the descriptor systemd passed is not an rtnetlink socket and is left unread");
+		return;
+	}
+	if (fd < 0) {
+		pr_warn("socket activation: cannot take the socket systemd passed: %s",
+			strerror(-fd));
+		return;
+	}
+	ret = netlink_drain(fd, DEVICE_REPORTS_QUIET_MS, DEVICE_REPORTS_WAIT_MS);
+	if (ret < 0)
+		pr_warn("socket activation: cannot read the device reports systemd queued: %s",
+			strerror(-ret));
+}
+
 int main(int argc, const char **argv)
 {
 	const struct cmd *c = NULL;
@@ -113,6 +146,7 @@ int main(int argc, const char **argv)
 	log_init();
 	if (harden_self())
 		return 1;
+	device_reports_settle();
 
 	if (argc < 2) {
 		cmd_help(0, NULL);

@@ -5856,7 +5856,7 @@ static const struct help upatch_reconcile_help = {
 		   "programs and\nmake its device links those of the plan: "
 		   "attach the ones that are missing,\nremove the ones the "
 		   "plan no longer names or whose device is gone. One pass;\n"
-		   "udev and a timer run it.",
+		   "systemd runs it when a network device changes and from a timer.",
 	.footer  =
 "Examples:\n"
 "  shirudo upatch reconcile\n"

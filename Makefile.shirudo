@@ -706,6 +706,7 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 		systemd/shirudo-keepalive.service \
 		systemd/shirudo-keepalive.timer \
 		systemd/shirudo-xdp-reconcile.service \
+		systemd/shirudo-xdp-reconcile.socket \
 		systemd/shirudo-xdp-reconcile.timer \
 		systemd/shirudo-bpm-repo-update.service \
 		systemd/shirudo-bpm-repo-update.timer \
@@ -724,7 +725,7 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	$(Q)install -d $(DESTDIR)$(dracutmodulesdir)/90shirudo
 	$(Q)install -m 0755 tools/gen-initrd/module-setup.sh \
 	    $(DESTDIR)$(dracutmodulesdir)/90shirudo/module-setup.sh
-	@printf '  INSTALL $(DESTDIR)$(systemdunitdir)/shirudo*.service,timer\n'
+	@printf '  INSTALL $(DESTDIR)$(systemdunitdir)/shirudo*.service,socket,timer\n'
 	$(Q)install -d $(DESTDIR)$(systemdunitdir)
 	$(Q)install -m 0644 systemd/shirudo.service \
 	    systemd/shirudo-initrd.service \
@@ -733,6 +734,7 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-keepalive.service \
 	    systemd/shirudo-keepalive.timer \
 	    systemd/shirudo-xdp-reconcile.service \
+	    systemd/shirudo-xdp-reconcile.socket \
 	    systemd/shirudo-xdp-reconcile.timer \
 	    systemd/shirudo-bpm-repo-update.service \
 	    systemd/shirudo-bpm-repo-update.timer \
@@ -867,6 +869,7 @@ TEST_HELPERS := $(VERITY_TEST_HELPERS) \
                 testing/helper/test-upatch-link-lockdown \
                 testing/helper/test-xdp \
                 testing/helper/test-tcx \
+                testing/helper/test-device-events \
                 testing/helper/test-exec-churn \
 		testing/end2end/exec-paths \
 		testing/end2end/policy-exec
@@ -1024,6 +1027,12 @@ testing/helper/test-upatch-link-lockdown: testing/helper/test-upatch-link-lockdo
 testing/helper/test-xdp: testing/helper/test-xdp.c $(LIBBPF_A)
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LIBELF_LIBS) $(ZLIB_LIBS)
+
+testing/helper/test-device-events: testing/helper/test-device-events.c \
+		testing/helper/netdev.h util/netlink.o util/string.o \
+		util/malloc.o
+	@printf '  CC      $@\n'
+	$(Q)$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^)
 
 testing/helper/test-tcx: testing/helper/test-tcx.c testing/helper/netdev.h \
 		util/tcx.o util/netlink.o util/upatch.o util/hex.o \

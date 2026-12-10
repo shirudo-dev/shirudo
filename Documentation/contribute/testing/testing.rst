@@ -808,7 +808,9 @@ Run a target test by hand
       target# ./run-target-tests.sh <family>
 
 The interactive VM differs from a family's VM. It starts the
-map-export, keepalive and package timers, and it keeps whatever the
+map-export, keepalive, reconcile and package timers and
+``shirudo-xdp-reconcile.socket``, which runs a reconcile pass whenever a
+network device changes, and it keeps whatever the
 tests you ran in it before loaded or left in sealed state. Run the
 family with ``make -C testing functional/<family>`` for the verdict CI
 gives.

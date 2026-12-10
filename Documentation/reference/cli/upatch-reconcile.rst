@@ -27,7 +27,16 @@ Usage
 Description
 -----------
 
-``reconcile`` runs one pass and exits. For every upatch with an XDP or a
+``reconcile`` runs one pass and exits. systemd starts it:
+``shirudo-xdp-reconcile.socket`` when the kernel reports a change of a
+network device, a udev rule when one appears, and
+``shirudo-xdp-reconcile.timer`` 60 seconds after the previous pass
+(:doc:`/reference/systemd-units`). Started with the socket, ``shirudo``
+first drops the reports queued on it and waits until none arrived for
+100 ms, a second at most, so that a burst of changes is one pass. A pass
+is not told which device changed: every attach script reads all devices.
+
+For every upatch with an XDP or a
 tcx program pinned under ``/run/shirudo/bpffs/upatches/``, it hashes the
 sealed archive, compares the result with the pinned payload, and runs
 the attach script of that archive for its plan
@@ -70,8 +79,8 @@ move one.
 
 A pass that has nothing to do does not take the register lock. A link
 whose device keeps refusing is not nothing to do: every pass takes the
-lock, checks the archive again and retries it, on each udev event for
-the device and every 60 seconds from the timer. It logs a warning each
+lock, checks the archive again and retries it, each time a device
+changes and every 60 seconds from the timer. It logs a warning each
 time for a link whose ``on_refusal`` is ``"fail"``, unless the device
 runs another XDP program or its tcx chain is full. ``status`` reports such a device under
 ``PlansApplied``, and it is for the operator to end, as

@@ -67,9 +67,10 @@ What shirudo does not do
   the author's responsibility.
 - It does not replace kernel updates. A upatch covers the time until the
   machine runs a fixed kernel.
-- It has no daemon, no listening socket, no push channel, no SSH
+- It has no daemon, takes no connection, and has no push channel, no SSH
   integration and no fleet inventory. Every target operation is a one-shot
-  command, run by hand or by a timer.
+  command, run by hand, by a timer or, for device links, when a network
+  device changes.
 - It does not defend against a compromised kernel, BPF verifier, TPM or
   hardware, and it does not harden the kernel. The kernel and shirudo form
   the target's trusted computing base.

@@ -8,9 +8,9 @@
 systemd units and timers
 ========================
 
-The units the target package installs, from ``systemd/*.in`` and
-``systemd/*.timer``. Every service is ``Type=oneshot``: shirudo runs no
-daemon. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
+The units the target package installs, from ``systemd/*.in``,
+``systemd/*.timer`` and ``systemd/*.socket``. Every service is
+``Type=oneshot``: shirudo runs no daemon. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
 to standard output and standard error reaches the journal under the same
 identifier as the messages it sends to syslog, whatever the name of the
 process that runs the binary. A message is in the journal once: under a
@@ -38,7 +38,8 @@ Units
      - ``shirudo-keepalive.timer``
    * - ``shirudo-xdp-reconcile.service``
      - ``@bindir@/shirudo upatch reconcile``
-     - ``shirudo-xdp-reconcile.timer`` and the udev rule below
+     - ``shirudo-xdp-reconcile.socket``, ``shirudo-xdp-reconcile.timer``
+       and the udev rule below
    * - ``shirudo-map-export.service``
      - ``@bindir@/shirudo upatch map --all``
      - ``shirudo-map-export.timer``
@@ -235,10 +236,67 @@ The rule ``90-shirudo-xdp-reconcile.rules`` in
 network device other than ``lo`` appears. It is not ``RUN+=``, because a
 child of ``systemd-udevd`` inherits its seccomp filter and would get no
 task mark. A veth peer moving namespace gives the initial namespace no
-such event, so the timer is what catches it, within a minute. The timer
+such event; the socket unit below reports it. The timer
 runs a pass 60 seconds after the previous one ends rather than more
 often because a device that keeps refusing costs a full retry on every
 pass. The unit and the rule are not in the initrd. See :doc:`/reference/cli/upatch-reconcile`.
+
+shirudo-xdp-reconcile.socket
+----------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Setting
+     - Value
+   * - ``ListenNetlink``
+     - ``route 1``: an rtnetlink socket in the group ``RTMGRP_LINK``,
+       to which the kernel reports each network device that appears,
+       changes, goes or leaves the network namespace
+   * - ``After``
+     - ``shirudo.service``
+   * - ``ConditionPathExists``
+     - ``/run/shirudo/bpffs/lsm_link``
+   * - ``Wants``
+     - ``shirudo-xdp-reconcile.service``, so that the devices that were
+       there before the socket get a pass when the unit starts
+   * - ``TriggerLimitIntervalSec``
+     - ``0``: no number of starts fails the unit
+   * - ``PollLimitIntervalSec``, ``PollLimitBurst``
+     - ``2s`` and ``15``: after 15 starts in 2 seconds, systemd looks at
+       the socket again when the 2 seconds are over
+   * - ``WantedBy``
+     - ``sockets.target``
+
+systemd holds the socket and starts ``shirudo-xdp-reconcile.service`` at
+the first report. No process of shirudo runs between reports. The
+service gets the socket as descriptor 3 whenever it starts, from the
+timer and the udev rule too.
+
+Before it runs its command, ``shirudo`` drops the reports queued on the
+socket without reading them. When there were any, it waits until none
+arrived for 100 ms, and for a second at most. A burst of changes is one
+pass that way, and the pass reads every device itself. A report that
+arrives after the wait stays queued, and systemd starts the next pass
+with it once the service has exited. When the socket's buffer
+overflows, the kernel drops reports and marks the socket. systemd starts
+the service for the mark as for a report, and shirudo clears it.
+
+systemd never reads the socket, so it starts a service again at once
+that exits with reports queued. shirudo therefore drops them before
+anything that can fail, the check of the config image included. The
+polling limit holds back a pass that cannot get that far, for example
+one that fails to lock its memory. The unit has no trigger limit:
+systemd fails a socket unit for good when it is reached, by default at
+20 starts in 2 seconds, and a pass that lasts at least the 100 ms it
+waits would come close to that on a node that keeps making devices.
+
+Only the kernel and a task with ``CAP_NET_ADMIN`` can send to the
+socket. A report starts a pass and decides nothing in it. The timer
+stays as the backstop for what no report covers: a link that its device
+refused, and a device removed in the namespace it moved to. The unit is
+not in the initrd.
 
 shirudo-map-export.service
 --------------------------
@@ -367,11 +425,11 @@ Enablement
    * - Installer
      - What it enables
    * - Target ``.deb`` and ``.rpm``
-     - On install: ``systemctl enable`` of ``shirudo.service`` and the
-       five timers, for the next boot, and ``udevadm control --reload``.
-       Nothing is started. On removal: ``disable --now`` of the five
-       timers and ``disable`` of
-       ``shirudo.service``.
+     - On install: ``systemctl enable`` of ``shirudo.service``, the
+       five timers and ``shirudo-xdp-reconcile.socket``, for the next
+       boot, and ``udevadm control --reload``. Nothing is started. On
+       removal: ``disable --now`` of the five timers and the socket
+       unit, and ``disable`` of ``shirudo.service``.
    * - Target tarball (``install.sh``)
      - ``systemctl daemon-reload`` only.
    * - dracut module ``90shirudo``

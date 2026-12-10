@@ -2024,11 +2024,18 @@ R21 upatches can be neutralized by changing their targets
    Device coverage, of XDP and of tcx programs, is reconciled, not
    continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
-   unfiltered until then: normally seconds after its udev event, and up to
-   one pass plus 60 seconds when udev gives no signal, as for a veth
-   peer moving namespace. A device stays uncovered while its XDP slot is
+   unfiltered until then: normally a fraction of a second after the
+   kernel reports it on the socket of ``shirudo-xdp-reconcile.socket``,
+   as the pass first waits 100 ms for the reports to stop, a second at
+   most, and up to one pass plus 60 seconds where that unit is not
+   running. A report starts a pass and nothing else: shirudo drops it
+   unread, and only the kernel and a task with ``CAP_NET_ADMIN`` can
+   send one. A device that goes on changing from outside, such as one
+   whose carrier flaps, starts passes for as long as it does, 15 in
+   2 seconds at most. A device stays uncovered while its XDP slot is
    occupied, it has no native XDP, its driver refuses the program, its
-   tcx chain is full, or root stops the timer and the udev rule. ``status`` lists every such
+   tcx chain is full, or root stops the socket unit, the timer and the
+   udev rule. ``status`` lists every such
    device under ``PlansApplied`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
@@ -2044,7 +2051,8 @@ R21 upatches can be neutralized by changing their targets
    program, not for each device: once one driver refused the program, a
    second device that lacks the link and shows no reason reads as
    skipped as well, also one no pass reached because root stopped the
-   timer and the udev rule. A link that must not go unseen says
+   socket unit, the timer and the udev rule. A link that must not go
+   unseen says
    ``"fail"``.
    At boot restore a device that refuses a link whose ``on_refusal`` is
    ``"fail"``, by its driver or because a upatch restored before holds

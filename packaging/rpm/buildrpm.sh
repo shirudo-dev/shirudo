@@ -116,12 +116,12 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 	printf '%%defattr(-,root,root,-)\n'
 	[ -z "$dirs" ] || printf '%s\n' "$dirs"
 	printf '%s\n' "$files"
-	# Target-only: enable the reboot-persistence service and target timers
-	# on first install, then disable them on the last removal. They
-	# activate on the next boot but are never auto-started by rpm, since
-	# attaching the LSM is an operator decision rather than an installation
-	# side effect. Plain systemctl calls rather than the distribution's
-	# systemd macros, so the spec builds on any rpmbuild.
+	# Target-only: enable the reboot-persistence service, the target timers
+	# and the socket unit on first install, then disable them on the last
+	# removal. They activate on the next boot but are never auto-started by
+	# rpm, since attaching the LSM is an operator decision rather than an
+	# installation side effect. Plain systemctl calls rather than the
+	# distribution's systemd macros, so the spec builds on any rpmbuild.
 	if [ "$role" = target ]; then
 		cat <<'EOF'
 
@@ -132,6 +132,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl enable shirudo-map-export.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-keepalive.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-xdp-reconcile.timer >/dev/null 2>&1 || true
+	systemctl enable shirudo-xdp-reconcile.socket >/dev/null 2>&1 || true
 	udevadm control --reload >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-repo-update.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-tree-sync.timer >/dev/null 2>&1 || true
@@ -140,6 +141,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	echo "shirudo: shirudo-map-export.timer enabled for the next boot"
 	echo "shirudo: shirudo-keepalive.timer enabled for the next boot"
 	echo "shirudo: shirudo-xdp-reconcile.timer enabled for the next boot"
+	echo "shirudo: shirudo-xdp-reconcile.socket enabled for the next boot"
 	echo "shirudo: shirudo-bpm-repo-update.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot"
 fi
@@ -152,6 +154,8 @@ if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl --no-reload disable --now shirudo-keepalive.timer \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-xdp-reconcile.timer \
+		>/dev/null 2>&1 || true
+	systemctl --no-reload disable --now shirudo-xdp-reconcile.socket \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-repo-update.timer \
 		>/dev/null 2>&1 || true

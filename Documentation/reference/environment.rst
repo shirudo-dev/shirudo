@@ -94,6 +94,14 @@ shirudo and shirudo-build
        service's output is connected to. When it names the file that is
        standard error, and ``/dev/log`` exists, messages go to syslog
        alone, so that the journal holds each once. Honored on a target.
+   * - ``LISTEN_PID``, ``LISTEN_FDS``
+     - ``shirudo``, before it runs a command
+     - Set by systemd for a service that a socket unit starts. When
+       ``LISTEN_PID`` is the process, ``LISTEN_FDS`` is ``1`` and
+       descriptor 3 is an rtnetlink socket, shirudo drops the device
+       reports queued on it, as :doc:`/reference/systemd-units` describes
+       for ``shirudo-xdp-reconcile.socket``. A descriptor 3 that is no
+       such socket is left unread, with a warning. Honored on a target.
    * - ``TMPDIR``
      - ``shirudo-build bpm build`` (staging directory), the generator
        scripts (``mktemp -d``)
