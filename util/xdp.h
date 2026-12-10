@@ -95,9 +95,16 @@ const char *xdp_attach_strerror(int err);
 int xdp_attach_errno(int err);
 
 /*
- * Why a device a program selects does not run it: attached as above,
- * features as read, unless features_err says they could not be.
+ * The refusal a device shows before any attach, as an enum
+ * xdp_attach_err: another program, no native XDP or no multi-buffer
+ * support. 0 for a device that shows none, whose driver may still refuse
+ * in its current settings, and for one whose features could not be read:
+ * attached as above, features as read, unless features_err says they
+ * could not be.
  */
+int xdp_refusal_shown(__u32 attached, int features_err, __u64 features);
+
+/* Why a device a program selects does not run it, from the same three. */
 const char *xdp_uncovered_reason(__u32 attached, int features_err,
 				 __u64 features);
 

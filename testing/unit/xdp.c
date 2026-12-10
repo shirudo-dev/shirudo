@@ -154,6 +154,18 @@ static void uncovered_devices_say_why(void)
 	EXPECT_STREQ(xdp_uncovered_reason(0, 0, basic | sg), "not attached");
 }
 
+static void a_device_shows_only_some_refusals(void)
+{
+	__u64 basic = NETDEV_XDP_ACT_BASIC, sg = NETDEV_XDP_ACT_RX_SG;
+
+	EXPECT_EQ(xdp_refusal_shown(9, 0, basic | sg), XDP_ERR_OCCUPIED);
+	EXPECT_EQ(xdp_refusal_shown(9, -EOPNOTSUPP, 0), XDP_ERR_OCCUPIED);
+	EXPECT_EQ(xdp_refusal_shown(0, 0, 0), XDP_ERR_NO_NATIVE);
+	EXPECT_EQ(xdp_refusal_shown(0, 0, basic), XDP_ERR_NO_MULTIBUF);
+	EXPECT_EQ(xdp_refusal_shown(0, 0, basic | sg), 0);
+	EXPECT_EQ(xdp_refusal_shown(0, -EOPNOTSUPP, 0), 0);
+}
+
 static void link_messages_are_checked(void)
 {
 	struct ifinfomsg info = { .ifi_index = 12 };
@@ -248,6 +260,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(no_device_is_read_for_an_index_none_has),
 	UNIT_CASE(multibuf_is_required_of_native_xdp_alone),
 	UNIT_CASE(uncovered_devices_say_why),
+	UNIT_CASE(a_device_shows_only_some_refusals),
 	UNIT_CASE(only_a_device_without_xdp_lacks_it),
 	UNIT_CASE(a_driver_refusal_is_told_from_other_errors),
 	UNIT_CASE(attach_errors_never_alias_an_errno),

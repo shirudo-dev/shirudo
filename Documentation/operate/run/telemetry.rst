@@ -420,7 +420,10 @@ eventlog, is read with ``shirudo status --json`` on the target.
        turned off, or the script fails. Each reconcile pass retries it
        at a cost to the target until the device changes or the upatch
        is unloaded. Alert on it, and end it as
-       :doc:`/operate/run/read-status` describes.
+       :doc:`/operate/run/read-status` describes. A link with
+       ``on_refusal = "skip"`` that its device refuses does not raise
+       it: the pair stays ``01``, and only the detail in ``status``
+       names the link.
    * - A counter of ``tamper`` rises
      - Something on the target tried an operation the guards refused.
        The counters start at zero each boot. See

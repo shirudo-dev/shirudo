@@ -430,6 +430,13 @@ struct checks_walk {
 	bool				devices_foreign;
 };
 
+/* The upatch whose plan is compared, as the records of a boot name it. */
+struct planned_upatch {
+	const char			*name;
+	char				payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	const struct attach_script	*script;
+};
+
 static void note_err(int *slot, int err)
 {
 	if (err < 0 && !*slot)
@@ -475,15 +482,36 @@ static int note_uncovered(struct checks_walk *w, const char *name,
 	return w->c->uncovered(name, dev, why, w->c->uncovered_ctx);
 }
 
-static int note_missing_link(struct checks_walk *w, const char *name,
-			     __u32 ifindex)
+static int note_skipped(struct checks_walk *w, const char *name,
+			const char *dev, const char *why)
 {
+	w->c->nr_skipped++;
+	if (!w->c->skipped)
+		return 0;
+	return w->c->skipped(name, dev, why, w->c->skipped_ctx);
+}
+
+static bool driver_refusal_noted(const struct checks_walk *w,
+				 const struct planned_upatch *planned,
+				 __u32 program)
+{
+	return measured_link_refused(w->s, planned->name, planned->payload_hex,
+				     planned->script->programs[program].name,
+				     "xdp_driver_refused");
+}
+
+static int note_missing_link(struct checks_walk *w,
+			     const struct planned_upatch *planned,
+			     const struct attach_link *link)
+{
+	const char *name = planned->name;
 	struct xdp_device dev;
 	__u64 features = 0;
+	const char *why;
 	__u32 attached;
 	int err;
 
-	err = xdp_device_read(ifindex, &dev);
+	err = xdp_device_read(link->ifindex, &dev);
 	/* A device gone since the script ran is in no plan the next run makes. */
 	if (err == -ENODEV)
 		return 0;
@@ -493,9 +521,20 @@ static int note_missing_link(struct checks_walk *w, const char *name,
 	}
 	attached = xdp_device_attached(&dev);
 	if (!attached)
-		err = xdp_device_features(ifindex, &features);
-	return note_uncovered(w, name, dev.name,
-			      xdp_uncovered_reason(attached, err, features));
+		err = xdp_device_features(link->ifindex, &features);
+	why = xdp_uncovered_reason(attached, err, features);
+	if (!link->skip_refused)
+		return note_uncovered(w, name, dev.name, why);
+	if (xdp_refusal_shown(attached, err, features))
+		return note_skipped(w, name, dev.name, why);
+	/*
+	 * A device that shows no reason refuses only if its driver said so
+	 * to a load or a pass, which the records keep by program. Without
+	 * that record, no pass may have reached the device yet.
+	 */
+	if (driver_refusal_noted(w, planned, link->program))
+		return note_skipped(w, name, dev.name, "refused by its driver");
+	return note_uncovered(w, name, dev.name, why);
 }
 
 static int note_surplus_link(struct checks_walk *w, const char *name,
@@ -508,10 +547,12 @@ static int note_surplus_link(struct checks_walk *w, const char *name,
 	return note_uncovered(w, name, dev.name, "not in the plan");
 }
 
-static int note_plan_differences(struct checks_walk *w, const char *name,
+static int note_plan_differences(struct checks_walk *w,
+				 const struct planned_upatch *planned,
 				 const struct attach_plan *plan,
 				 struct attach_pins *pins)
 {
+	const char *name = planned->name;
 	int ret = 0;
 	__u32 i;
 
@@ -527,7 +568,7 @@ static int note_plan_differences(struct checks_walk *w, const char *name,
 		const struct attach_link *link = &plan->links[i];
 
 		if (!attach_pins_hold(pins, link->program, link->ifindex))
-			ret = note_missing_link(w, name, link->ifindex);
+			ret = note_missing_link(w, planned, link);
 	}
 	return ret;
 }
@@ -538,12 +579,14 @@ static int note_plan_differences(struct checks_walk *w, const char *name,
  * show its device as not attached.
  */
 static int check_coverage(struct checks_walk *w, const char *name,
+			  const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			  const struct upatch *u,
 			  const struct prog_spec *specs)
 {
+	struct planned_upatch planned = { .name = name };
 	struct attach_upatch_script script;
 	struct attach_plan plan = {};
-	struct attach_pins pins;
+	struct attach_pins pins = {};
 	__u32 next;
 	int ret;
 
@@ -555,18 +598,21 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		return 0;
 	}
 	ret = attach_script_plan(&script.script, ATTACH_REASON_EVENT, &plan);
-	attach_script_close(&script);
-	if (ret == -EINVAL)
+	if (ret == -EINVAL) {
+		attach_script_close(&script);
 		return note_uncovered(w, name, NULL, "the attach script failed");
+	}
 	if (!ret)
 		ret = upatch_device_pins(name, specs, u->hdr.nr_progs, &pins,
 					 &next);
-	else
-		pins = (struct attach_pins){};
-	if (!ret)
-		ret = note_plan_differences(w, name, &plan, &pins);
+	if (!ret) {
+		hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, planned.payload_hex);
+		planned.script = &script.script;
+		ret = note_plan_differences(w, &planned, &plan, &pins);
+	}
 	attach_pins_free(&pins);
 	attach_plan_free(&plan);
+	attach_script_close(&script);
 	if (ret < 0) {
 		note_err(&w->c->coverage_err, ret);
 		return 0;
@@ -621,7 +667,7 @@ static int check_one(const char *name, void *ctx)
 	ret = note_links(w, name, links_complete_specs(name, specs,
 						       u.hdr.nr_progs));
 	if (!ret)
-		ret = check_coverage(w, name, &u, specs);
+		ret = check_coverage(w, name, payload, &u, specs);
 	prog_specs_free(specs, u.hdr.nr_progs);
 	upatch_close(&u);
 	return ret;

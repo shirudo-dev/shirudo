@@ -157,6 +157,36 @@ static void an_uncovered_device_degrades(void)
 	EXPECT_TRUE(str_contains(status_reason(&in), "attach script plans"));
 }
 
+static void a_skipped_link_is_named_without_degrading(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.plan_exceptions = 2,
+		.plan_exceptions_detail = "fw on br0 (skipped: no native XDP), fw on eth3 (skipped: refused by its driver)",
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "PlansApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(row->detail,
+		     "every attach plan is applied, with exceptions (2): fw on br0 (skipped: no native XDP), fw on eth3 (skipped: refused by its driver)");
+	EXPECT_STREQ(status_verdict(&in), "ok");
+
+	in.plan_differences = 1;
+	in.plan_differences_detail = "fw on eth1 (not attached)";
+	row = condition_of(&in, c, "PlansApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail, "fw on eth1 (not attached)"));
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+}
+
 static void unchecked_coverage_warns_without_degrading(void)
 {
 	struct conditions_input in = {
@@ -235,6 +265,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_check_that_could_not_run_warns),
 	UNIT_CASE(no_change_leaves_the_condition_alone),
 	UNIT_CASE(an_uncovered_device_degrades),
+	UNIT_CASE(a_skipped_link_is_named_without_degrading),
 	UNIT_CASE(unchecked_coverage_warns_without_degrading),
 	UNIT_CASE(covered_devices_are_ok),
 	UNIT_CASE(a_long_list_is_cut_not_dropped),

@@ -116,6 +116,10 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * names that does not run the program, and why; a device that runs it
  * and that the plan does not name; with dev NULL, a script that failed,
  * so that there is no plan to compare.
+ * skipped: a device the plan names with on_refusal "skip" that refuses
+ * the program, and why: the device shows the reason, or the set holds
+ * its driver's refusal of that program. That is the plan applied, so it
+ * is no difference; without either the device counts as uncovered.
  */
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);
@@ -125,9 +129,13 @@ struct upatch_checks {
 	int			(*uncovered)(const char *name, const char *dev,
 					     const char *why, void *ctx);
 	void			*uncovered_ctx;
+	int			(*skipped)(const char *name, const char *dev,
+					   const char *why, void *ctx);
+	void			*skipped_ctx;
 	int			nr_changed;
 	int			nr_lost;
 	int			nr_uncovered;
+	int			nr_skipped;
 	/* The first changed or lost check that could not run. */
 	int			check_err;
 	/* The first coverage check that could not run. */

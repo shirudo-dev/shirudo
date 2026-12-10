@@ -108,7 +108,8 @@ test_xdp_success 'a device without native XDP is skipped beside supported ones' 
 	ip link add xdpbr type bridge && ip link set xdpbr up &&
 	load "$NAME" &&
 	[ "$("$H" query xdph0)" -gt 0 ] && [ "$("$H" query xdpbr)" = 0 ] &&
-	"$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN .*$NAME on xdpbr (no native XDP)" &&
+	"$SHIRUDO_BIN" status |
+		grep -q "PlansApplied *OK .*$NAME on xdpbr (skipped: no native XDP)" &&
 	[ "$(refusals "$NAME" xdp_native_unsupported)" = 1 ] &&
 	unload "$NAME"
 '

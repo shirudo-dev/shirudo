@@ -283,8 +283,9 @@ loader whose data holds it, so an edited script never runs.
      - Attaches the links the upatch lacks and removes the links the
        plan no longer names.
    * - ``status``
-     - Attaches nothing. It lists each difference between the plan and
-       the links under ``PlansApplied``.
+     - Attaches nothing. Under ``PlansApplied`` it lists each
+       difference between the plan and the links, and each ``"skip"``
+       link a device refuses.
 
 :doc:`/upatches/write/attach-kinds` gives what each refusal of a device
 does and what each operation does with a script that fails.

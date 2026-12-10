@@ -282,6 +282,10 @@ static bool plans_row(const struct conditions_input *in,
 	if (in->plans_rc)
 		return WARN("attach plans not checked: *",
 			    .string = strerror(-in->plans_rc));
+	if (in->plan_exceptions)
+		return OK("every attach plan is applied, with exceptions (#): *",
+			  .number = { in->plan_exceptions },
+			  .string = or_unknown(in->plan_exceptions_detail));
 	return OK("every attach plan is applied");
 }
 
@@ -327,6 +331,7 @@ void harness(void)
 	in.xdp_tampered_detail = name_or_none();
 	in.links_lost_detail = name_or_none();
 	in.plan_differences_detail = name_or_none();
+	in.plan_exceptions_detail = name_or_none();
 	__CPROVER_assume(status_code(in.pins_rc) && status_code(in.checks_rc) &&
 			 status_code(in.plans_rc));
 	__CPROVER_assume(in.chain_seen || !in.cm_seen);

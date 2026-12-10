@@ -335,8 +335,8 @@ signed config image.
      - The plan of an attach script at load: the lower end of a veth
        pair with either index ordering, cross-namespace pairs, a bridge
        without native XDP that a ``"skip"`` link leaves out and
-       ``status`` lists under ``PlansApplied``, a script that names the
-       virtio bus, rollback, signed unload and descriptor
+       ``status`` lists as skipped under ``PlansApplied``, a script that
+       names the virtio bus, rollback, signed unload and descriptor
        and alternate-attachment lockdown; a repeated init adopts the
        archived XDP without another event. A veth with a peer MTU of 9000
        and the ``virtio_net`` guest adapter at MTU 9000 attach, which only a

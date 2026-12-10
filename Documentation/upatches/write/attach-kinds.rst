@@ -424,11 +424,17 @@ one record per boot, with the first device that refused, so a program
 that many devices refuse for one reason has one record. ``attest
 verify`` lists it among the events after boot.
 
-``"skip"`` decides what the operation does, not what ``status`` reports:
-a device the plan names that does not run the program is a difference
-under ``PlansApplied`` either way, and the node is ``degraded``. A script
-keeps a device that cannot take the program out of the report by leaving
-it out of the plan.
+``status`` follows ``on_refusal``. A device that refuses a ``"fail"``
+link is a difference under ``PlansApplied``, and the node is
+``degraded``. A device that refuses a ``"skip"`` link is the plan
+applied: ``PlansApplied`` stays ``OK`` and names the link in its detail,
+and the verdict is ``ok``. ``status`` attaches nothing, so it takes a
+``"skip"`` link as refused only from what it can read: the device has no
+native XDP, reports no multi-buffer support or runs another XDP program,
+or this boot's eventlog holds a ``link_refused`` record with
+``xdp_driver_refused`` for the program. A device that shows none of
+these and lacks the link is a difference until a pass attaches it,
+whatever its link says.
 
 Devices two upatches name
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -565,10 +571,11 @@ Outcomes
 The table sums up what each condition does at load and boot restore, at
 reconcile and in ``status``. Skipped means the program is not attached
 to that device and the operation carries on with the other links;
-reconcile tries the device again on its next pass. Failed means the
-operation stops: a load is undone, ``init`` stops with the register
-unbound, and a reconcile pass exits 1. The first four conditions are the
-refusals ``on_refusal`` decides on.
+reconcile tries the device again on its next pass. In the ``status``
+column it means that ``PlansApplied`` stays ``OK`` and names the link.
+Failed means the operation stops: a load is undone, ``init`` stops with
+the register unbound, and a reconcile pass exits 1. The first four
+conditions are the refusals ``on_refusal`` decides on.
 
 .. list-table::
    :header-rows: 1
@@ -586,26 +593,30 @@ refusals ``on_refusal`` decides on.
        XDP``, or ``XDP: skipping ...`` with the same reason
      - Failed for ``"fail"``, skipped for ``"skip"``
      - Skipped, with a warning on every pass for ``"fail"``
-     - ``degraded``, ``no native XDP``
+     - ``no native XDP``: ``degraded`` for ``"fail"``, skipped for
+       ``"skip"``
    * - No multi-buffer support
      - ``xdp_multibuf_unsupported``
      - ``... the device does not report multi-buffer XDP support``
      - Failed for ``"fail"``, skipped for ``"skip"``
      - Skipped, with a warning on every pass for ``"fail"``
-     - ``degraded``, ``no multi-buffer XDP``
+     - ``no multi-buffer XDP``: ``degraded`` for ``"fail"``, skipped
+       for ``"skip"``
    * - The driver refuses in its current settings
      - ``xdp_driver_refused``
      - ``XDP: the driver of <device> refused the program: <error>``,
        then ``... the driver refuses XDP in its current settings``
      - Failed for ``"fail"``, skipped for ``"skip"``
      - Skipped, with a warning on every pass for ``"fail"``
-     - ``degraded``, ``not attached``
+     - ``not attached`` and ``degraded`` for ``"fail"``; skipped as
+       ``refused by its driver`` for ``"skip"``
    * - Another XDP program on the device, in any mode
      - ``xdp_device_occupied``
      - ``... the device runs another XDP program``
      - Failed for ``"fail"``, skipped for ``"skip"``
      - Skipped, without a warning
-     - ``degraded``, ``another XDP program attached``
+     - ``another XDP program attached``: ``degraded`` for ``"fail"``,
+       skipped for ``"skip"``
    * - A link on another device, or a run outside the initial network
        namespace
      - ``attach_scope_mismatch``

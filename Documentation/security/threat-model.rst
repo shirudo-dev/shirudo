@@ -2024,6 +2024,20 @@ R21 upatches can be neutralized by changing their targets
    device under ``PlansApplied`` with the reason the device reports and
    gives the verdict ``degraded``, which the keepalive carries; root
    can stop the keepalive as well, which its collector sees as silence.
+   A link whose ``on_refusal`` is ``"skip"`` is the exception its
+   signer chose: a device that refuses it leaves ``PlansApplied`` at
+   ``OK`` with the link in its detail and the verdict at ``ok``, and
+   the keepalive says nothing of it. Root brings such a refusal about
+   with a program of its own on the device, so a ``"skip"`` link is one
+   root can take off a device with only the ``link_refused`` event as a
+   trace. ``status`` takes a ``"skip"`` link as refused from what the
+   device shows, or from a ``link_refused`` record of this boot with
+   ``xdp_driver_refused`` for the program. That record is one for each
+   program, not for each device: once one driver refused the program, a
+   second device that lacks the link and shows no reason reads as
+   skipped as well, also one no pass reached because root stopped the
+   timer and the udev rule. A link that must not go unseen says
+   ``"fail"``.
    At boot restore a device that refuses a link whose ``on_refusal`` is
    ``"fail"``, by its driver or because a upatch restored before holds
    it, fails ``init``: the register stays unbound, so attestation fails,

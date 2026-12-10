@@ -360,6 +360,10 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``OK``
      - ``every attach plan is applied``
    * -
+     - ``OK``
+     - ``every attach plan is applied, with exceptions (<n>): <upatch>
+       on <device> (skipped: <why>), ...``
+   * -
      - ``WARN``
      - ``<n> differences between device links and attach plans:
        <upatch> on <device> (<why>), ...``

@@ -246,6 +246,12 @@ size_t conditions(const struct conditions_input *in,
 		else if (in->plans_rc)
 			set_detail(&c[n], "WARN", "attach plans not checked: %s",
 				   strerror(-in->plans_rc));
+		else if (in->plan_exceptions)
+			set_detail(&c[n], "OK",
+				   "every attach plan is applied, with exceptions (%d): %s",
+				   in->plan_exceptions,
+				   in->plan_exceptions_detail ?
+				   in->plan_exceptions_detail : "?");
 		else
 			set_detail(&c[n], "OK", "every attach plan is applied");
 		n++;
