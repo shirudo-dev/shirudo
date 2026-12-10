@@ -30,6 +30,9 @@ enum tcx_attach_err {
 	TCX_ERR_LINK_SCOPE,
 };
 
+struct prog_spec;
+struct upatch;
+
 struct tcx_chain {
 	/* In the order the programs run, 0 for one attached without a link. */
 	__u32	link_ids[TCX_CHAIN_ROOM];
@@ -102,6 +105,13 @@ int tcx_members_add_program(struct tcx_members *members, const char *upatch,
 			    __u32 program, enum bpf_attach_type type);
 int tcx_members_add_rule(struct tcx_members *members, const char *upatch,
 			 __u32 program, bool before, const char *other);
+/*
+ * Adds the tcx programs of the open upatch u under name, with what each
+ * signed about its order; specs are the program specs of u. 0 or a
+ * negative errno.
+ */
+int tcx_members_add_upatch(struct tcx_members *members, const char *name,
+			   const struct upatch *u, const struct prog_spec *specs);
 void tcx_members_free(struct tcx_members *members);
 
 /*

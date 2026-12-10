@@ -3359,8 +3359,8 @@ static int upatch_tcx_orders_check(struct signed_load *sl)
 		return 0;
 	ret = tcx_links_read(&sl->tcx);
 	if (!ret)
-		ret = upatch_tcx_orders(&sl->tcx.members, sl->upatch_name,
-					sl->u, sl->prog_specs);
+		ret = tcx_members_add_upatch(&sl->tcx.members, sl->upatch_name,
+					     sl->u, sl->prog_specs);
 	if (!ret)
 		ret = tcx_members_order(&sl->tcx.members);
 	return ret ? tcx_orders_failed(sl, ret) : 0;

@@ -2,14 +2,20 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/upatch.h>
 
 #include "tcx.h"
 #include "unit.h"
+#include "upatch.h"
 #include "xdp.h"
+
+/* Two tcx programs: tcx_in with three orders and tcx_out with one. */
+#define ORDER_FIXTURE "fuzz/corpus/upatch/tcx-order"
 
 static struct tcx_chain chain_of(const __u32 *link_ids, __u32 count)
 {
@@ -559,6 +565,55 @@ static void the_rules_of_each_direction_are_judged_apart(void)
 	tcx_members_free(&members);
 }
 
+static void rule_is(const struct tcx_rule *rule, __u32 program, bool before,
+		    const char *other)
+{
+	EXPECT_STREQ(rule->of.upatch, "tcx-order");
+	EXPECT_UEQ(rule->of.program, program);
+	EXPECT_EQ(rule->before, before);
+	EXPECT_STREQ(rule->other, other);
+}
+
+static void the_tcx_programs_and_orders_of_a_upatch_join_the_members(void)
+{
+	struct tcx_members members = {};
+	struct prog_spec *specs;
+	const void *attach;
+	struct upatch u;
+	__u32 attach_len;
+	int fd;
+
+	/* make -C testing runs from testing/, and by hand from the top of the tree. */
+	fd = open(ORDER_FIXTURE, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		fd = open("testing/" ORDER_FIXTURE, O_RDONLY | O_CLOEXEC);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(upatch_open_fd(fd, &u), 0);
+	close(fd);
+	attach = upatch_signed_attach(&u, &attach_len);
+	ASSERT_TRUE(attach);
+	ASSERT_EQ(prog_specs_parse(attach, attach_len, u.hdr.nr_maps,
+				   u.hdr.nr_progs, &specs), 0);
+
+	ASSERT_EQ(tcx_members_add_upatch(&members, "tcx-order", &u, specs), 0);
+	ASSERT_UEQ(members.nr_programs, 2);
+	EXPECT_STREQ(members.programs[0].node.upatch, "tcx-order");
+	EXPECT_UEQ(members.programs[0].node.program, 0);
+	EXPECT_EQ(members.programs[0].type, BPF_TCX_INGRESS);
+	EXPECT_UEQ(members.programs[1].node.program, 1);
+	EXPECT_EQ(members.programs[1].type, BPF_TCX_EGRESS);
+	ASSERT_UEQ(members.nr_rules, 4);
+	rule_is(&members.rules[0], 0, false, "a.b-c_d");
+	rule_is(&members.rules[1], 0, false, "decap");
+	rule_is(&members.rules[2], 0, true, "observe");
+	rule_is(&members.rules[3], 1, true, "decap");
+	EXPECT_EQ(tcx_members_order(&members), 0);
+
+	tcx_members_free(&members);
+	prog_specs_free(specs, u.hdr.nr_progs);
+	upatch_close(&u);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_kind_names_its_direction),
 	UNIT_CASE(a_link_goes_before_the_first_that_sorts_after_it),
@@ -586,6 +641,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_rule_without_its_program_or_its_upatch_says_nothing),
 	UNIT_CASE(rules_that_no_order_keeps_are_told),
 	UNIT_CASE(the_rules_of_each_direction_are_judged_apart),
+	UNIT_CASE(the_tcx_programs_and_orders_of_a_upatch_join_the_members),
 	{}
 };
 
