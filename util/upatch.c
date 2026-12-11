@@ -1146,6 +1146,8 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		case UPATCH_ATTACH_XDP:
 		case UPATCH_ATTACH_TCX_INGRESS:
 		case UPATCH_ATTACH_TCX_EGRESS:
+		case UPATCH_ATTACH_UPROBE_PLAN:
+		case UPATCH_ATTACH_URETPROBE_PLAN:
 			if (prog.offset ||
 			    memcmp(prog.target, empty.target, sizeof(prog.target)) ||
 			    memcmp(prog.map, empty.map, sizeof(prog.map)))

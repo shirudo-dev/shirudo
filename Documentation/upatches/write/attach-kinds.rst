@@ -72,6 +72,11 @@ the link against the metadata and pins it.
      - kprobe
      - as ``uprobe``, with the return-probe bit set
      - ``CONFIG_UPROBE_EVENTS``
+   * - ``uprobe``, ``uprobe.s``, ``uretprobe``, ``uretprobe.s``
+     - kprobe
+     - as ``uprobe`` and ``uretprobe``, with a cookie, at the offsets of
+       the files the attach script names
+     - ``CONFIG_UPROBE_EVENTS``
    * - ``uprobe.multi/<path>:<glob>``, ``uprobe.multi.s/<path>:<glob>``
      - kprobe
      - ``BPF_LINK_CREATE``, ``BPF_TRACE_UPROBE_MULTI``,
@@ -119,7 +124,10 @@ Every attached program becomes one link pinned at
 program, and at ``link_0``, ``link_1`` and so on, in the order of the
 object, when it has several. ``<name>`` has every ``.`` written as ``~d``.
 A upatch with an XDP or a tcx program always uses ``link_0``, ``link_1``
-and so on, because one program can attach to several interfaces.
+and so on, because one program can attach to several interfaces. So
+does a upatch with a uprobe or uretprobe program that names no binary,
+whose links into files have pins of their own, see
+`uprobe and uretprobe by plan`_.
 
 fentry and fexit
 ----------------
@@ -346,6 +354,202 @@ target attaches them as it does the others.
      - 1 to 1,048,576
    * - glob
      - one pattern, without ``,`` or ``|`` alternation
+
+uprobe and uretprobe by plan
+----------------------------
+
+``uprobe``, ``uprobe.s``, ``uretprobe`` and ``uretprobe.s`` alone are
+the sections of a program whose binary the source does not name. The
+attach script of the upatch returns a plan, and the target puts the
+program into the files the plan names for it, each at one offset of one
+build, at load, at boot restore and at each ``upatch reconcile`` pass.
+A section that names its binary is resolved against one file, and
+another build of that file fails the load with ``binary_mismatch``. A
+program by plan fits a library that nodes have in several builds, and
+stays attached across an upgrade of it.
+:doc:`/upatches/write/attach-scripts` says how to write the links.
+
+``shirudo build`` records attach kind 16 for such a ``uprobe`` program
+and 17 for a ``uretprobe`` program, with neither target nor offset, and
+refuses a source that has one and no attach script. ``upatch load``
+refuses an artifact without one as ``parser_rejected``. A upatch may
+hold several such programs, beside programs of every other kind: the
+plan names each link's program by its function name.
+
+The program reads and writes ``struct pt_regs`` as a ``uprobe`` program
+with a binary does. ``bpf_get_attach_cookie()`` returns the cookie of
+the link a run came through, so what differs from build to build, such
+as the offset of a member in a structure, travels in the cookie and one
+program serves every build.
+
+Links into files
+~~~~~~~~~~~~~~~~
+
+A link names a program, the absolute path of a file, the GNU build ID
+the file must have, a file offset, a cookie and optionally the bytes
+expected at the offset. For each path of the plan shirudo opens the
+file as it does for ``uprobe.multi``, a regular file opened again
+through ``/proc/self/fd`` with device and inode compared, and reads its
+build ID. A link whose build ID the file has is attached through that
+descriptor:
+
+#. shirudo checks that the offset lies inside the file and, when the
+   link names ``expect``, that the file holds those bytes there.
+#. It opens a perf event on the uprobe PMU for ``/proc/self/fd/<n>`` at
+   the offset, so the probe goes into the inode it checked, whatever the
+   path names by then.
+#. It attaches the program with ``BPF_LINK_CREATE`` and
+   ``BPF_PERF_EVENT`` and the link's cookie.
+#. It asks the kernel about the link, as the `Attach-scope check`_ says,
+   and pins it.
+
+A path that names no file, a path that names no regular file and a file
+with another build ID hold no file of the link's build. ``on_refusal``
+says what that means:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - ``on_refusal``
+     - A path without a file of the link's build
+   * - ``"fail"``, the default
+     - fails the load, which is undone, with ``attach_target_missing``
+       for a path that names no file and ``binary_mismatch`` for
+       another build. A boot restore warns and goes on without the
+       link, a reconcile pass leaves it, and ``status`` counts it as
+       not attached.
+   * - ``"skip"``
+     - is left out, and the load, the boot restore or the pass goes on
+       with the other links. ``status`` takes the plan as applied.
+
+Give a link ``"skip"`` when a node may lack the file. With ``"fail"``
+the upatch does not load there, and ``bpm tree sync`` takes the failed
+``add`` as applied and does not try it again, see `Missing attach
+targets`_.
+
+A boot restore does not fail on a ``"fail"`` link because it runs in
+the initrd, which holds other files than the root: the library a link
+names is usually not there. ``shirudo-xdp-reconcile.timer`` runs a pass
+5 seconds after boot and then every 60 seconds, which attaches the link
+in the root's file. Until that pass a process that maps the file runs
+without the program.
+
+Whatever ``on_refusal`` says, these stop a load and a boot restore of
+the upatch, and a reconcile pass, which exits 1:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 44 22 34
+
+   * - Condition
+     - Category
+     - Journal
+   * - The offset lies outside the file, or the file does not hold the
+       bytes the link expects there
+     - ``uprobe_site_mismatch``
+     - ``uprobe: attach <program> at offset 0x<offset> of <file>: the
+       file does not hold what the link expects at its offset``
+   * - The kernel takes no probe at the offset: ``perf_event_open``
+       gives ``EINVAL``, ``ENOEXEC`` or the kernel's own error 524
+     - ``uprobe_refused``
+     - ``... the kernel takes no probe at the offset``
+   * - The kernel has no uprobe PMU
+     - ``kernel_abi_unsupported``
+     - ``... Operation not supported``
+   * - The link the kernel reports is no uprobe link at the offset with
+       the cookie
+     - ``attach_scope_mismatch``
+     - ``... Invalid cross-device link``
+
+A file shirudo may not open or read fails a load with ``lsm_denied``,
+whatever ``on_refusal`` says, and the journal has ``uprobe: <program>
+cannot go into <file>: its file cannot be read``. A boot restore warns
+and goes on without the link, a pass leaves it, and ``status`` counts
+it as not attached.
+
+The kernel checks the instruction at an offset only against the
+processes that map the file when the probe is registered, and for a
+file nobody maps it takes any offset. A probe that does not sit at the
+start of an instruction then crashes the next process that runs the
+code. ``expect`` is the check that works without a process.
+
+Files that change
+~~~~~~~~~~~~~~~~~
+
+A probe sits in an inode, not at a path. shirudo holds a link for as
+long as the plan names it, by program, path, build ID, offset and
+cookie, and looks at the path again at each reconcile pass:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - At the path
+     - The pass
+   * - The file the link is in
+     - does nothing.
+   * - Another file of the same build, as after a package is installed
+       again
+     - attaches the link in that file as well and keeps the one in the
+       file it replaced.
+   * - A file of another build, or no file
+     - keeps the link in the file it is in. The link of the plan that
+       names the new build is attached in the new file; a new build no
+       link names gets none.
+
+A process that started before an upgrade maps the old file until it
+exits, so the link in that file is what keeps the program in it. A plan
+that names only the build a node has now drops the old link at the
+upgrade, and the pass removes it: name every build the upatch knows.
+
+A pass removes the pin of a link the plan no longer names, which takes
+the probe out of that file. An unload removes them all. Until then a
+link keeps the blocks of a replaced file allocated, also one that a
+boot restore put into a file of the initrd.
+
+Nothing tells shirudo that a file was replaced. A process that starts
+on a new file before the next pass runs without the program for up to
+60 seconds, and for good when the plan has no link for the new build.
+An upatch that must not miss that window refuses the unknown file
+itself, in an ``lsm`` program.
+
+Paths are those of the mount namespace shirudo runs in. A process in a
+container that brings its own copy of a library maps another file, and
+no probe is in it. On overlayfs a file that is copied up keeps its
+build ID and gets a new inode, so the link is attached again there at
+the next pass, and the processes that mapped the lower file keep their
+probe.
+
+Pins, location and status
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The program is pinned as ``uprobe_prog_<i>`` in the pin directory of the
+upatch, with ``<i>`` its index in the program table, so it stays loaded
+while no file takes it. ``init`` and ``status`` require that pin and
+count none of the link pins. A link is pinned as
+``uprobe_link_<id>_<dev>_<ino>``: ``<id>`` is 32 hexadecimal digits of a
+SHA-256 over the program's index, the offset, the cookie, the build ID
+and the path, and ``<dev>`` and ``<ino>`` are the device and inode of
+the file in hexadecimal. The kernel reports the offset and the cookie of
+a uprobe link but not its file, so the name of the pin is what says
+which link of the plan a pin holds and in which file. The pin directory
+is in shirudo's sealed bpffs, where only shirudo makes and names pins.
+
+The location ``status`` and ``upatch get`` report for a upatch whose
+first planned program is one of these is ``uprobe (<n> links)``, or
+``uprobe (waiting for a file)`` when it holds none. A upatch that has
+links on devices too reports those.
+
+``status`` runs the script and compares the plan with the pins, as for
+device links. Under ``PlansApplied`` it gives two counts for a upatch:
+the links of the plan that are not attached, which are the links a pass
+would attach and the ``"fail"`` links without a file of their build,
+and the pins that no link of the plan names. Either makes the node
+``degraded`` until a pass has attached or removed them. A ``"skip"``
+link without a file of its build is neither. ``upatch get`` lists every
+link with its state under ``Uprobe links``
+(:doc:`/reference/cli/upatch-get`).
 
 cgroup_skb
 ----------
@@ -726,16 +930,17 @@ No operation reads that as a plan without links:
        or that owns a map it cannot own, is refused once the loader has
        made the maps, before anything is attached or pinned.
    * - Boot restore
-     - The upatch is restored without device links and without the map
-       entries of a plan, with the warning ``upatch restore: the attach
-       script of <name> failed, so it is restored without the device
-       links and map entries of a plan``, or for such a map entry
-       ``upatch restore: the maps of <name> did not take the entries of
-       its plan, so it is restored without the device links and map
-       entries of a plan``. The next reconcile pass runs the script
-       again.
+     - The upatch is restored without the links on devices and into
+       files and without the map entries of a plan, with the warning
+       ``upatch restore: the attach script of <name> failed, so it is
+       restored without the links and map entries of a plan``, or for
+       such a map entry ``upatch restore: the maps of <name> did not
+       take the entries of its plan, so it is restored without the
+       links and map entries of a plan``. The next reconcile pass runs
+       the script again.
    * - ``upatch reconcile``
-     - The map entries and the device links of that upatch stay as they
+     - The map entries and the links of that upatch, on devices and
+       into files, stay as they
        are, the pass goes on to the other upatches and then exits 1,
        phase ``attach_plan``, category ``attach_script_failed``.
    * - ``status``
@@ -1024,14 +1229,21 @@ it generates a loader.
      - ``invalid kprobe multi section '<section>'; expected a
        comma-separated list of 1 to 1048576 function names of at most
        511 bytes``
-   * - ``uprobe`` and ``uretprobe`` without a binary, other ``uprobe.*``
-       and ``uretprobe.*`` forms, ``uprobe.session`` and
+   * - ``uprobe``, ``uprobe.s``, ``uretprobe`` or ``uretprobe.s`` alone
+       in a source without an attach script
+     - ``program <name> has the section '<section>', which names no
+       binary, and no attach script to say which files it goes into;
+       declare a struct attach_manifest (attach.h) in the source, or
+       name the binary in the section``
+   * - ``uprobe.multi`` and ``uretprobe.multi`` without a binary, other
+       ``uprobe.*`` and ``uretprobe.*`` forms, ``uprobe.session`` and
        ``uprobe.session.s`` among them
      - ``unsupported uprobe section '<section>'; use
        uprobe[.s]//absolute/path:function[+offset],
        uretprobe[.s]//absolute/path:function,
        uprobe.multi[.s]//absolute/path:function_glob or
-       uretprobe.multi[.s]//absolute/path:function_glob``
+       uretprobe.multi[.s]//absolute/path:function_glob, or uprobe[.s]
+       or uretprobe[.s] alone for a program the attach script places``
    * - ``uprobe`` or ``uretprobe`` with a relative path, no function or a
        malformed offset
      - ``invalid uprobe section '<section>'; expected
@@ -1104,6 +1316,9 @@ signed metadata, and for a device link with the device its plan names:
        descriptor the event was opened through fixes the inode, and the
        name the kernel reports can differ from the signed path by a
        symlink
+   * - ``uprobe``, ``uretprobe`` by plan
+     - a perf event link of the uprobe or uretprobe type, with the offset
+       and the cookie of the plan's link and no reference counter
    * - ``uprobe.multi``, ``uretprobe.multi``
      - a uprobe multi link with as many offsets as recorded and the same
        direction
@@ -1127,8 +1342,9 @@ Missing attach targets
 ``attach_target_missing`` reports a site that does not exist on this
 target: a ``kprobe`` symbol that kallsyms does not list, often because the
 module that holds it is not loaded, a kernel without the kprobe PMU, a
-missing ``/sys/fs/cgroup``, or the binary of a uprobe, uretprobe or
-their multi forms that is not there. ``shirudo upatch load`` exits with status 2 for
+missing ``/sys/fs/cgroup``, the binary of a uprobe, uretprobe or
+their multi forms that is not there, or the file of a ``"fail"`` link
+of a plan that is not there. ``shirudo upatch load`` exits with status 2 for
 it, not 1.
 
 The BTF-based kinds never report it. ``fentry``, ``fexit``, ``fmod_ret``,

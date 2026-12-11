@@ -9,13 +9,15 @@ Write an attach script
 ======================
 
 An attach script says which devices the XDP and tcx programs of a
-upatch go on.
+upatch go on, and which files its uprobe and uretprobe programs go into
+when their sections name no binary.
 It is a Lua function that the BPF source declares and the build signs
-into the upatch, so the choice of devices has the same signer as the
-programs. The target runs it at load, at boot restore and at each
+into the upatch, so the choice of devices and files has the same signer
+as the programs. The target runs it at load, at boot restore and at each
 ``upatch reconcile`` pass, and attaches what its plan names. This page
 shows how to declare a script, write it, and what the target does with
-its plan. A plan can also name entries for the maps of the upatch, which
+its plan. `Put a program into a file`_ covers the links of a uprobe
+program. A plan can also name entries for the maps of the upatch, which
 `Write map entries`_ covers, and the files that carry a policy bit,
 which `Label files`_ covers. A script can report the devices to a
 collector, which `Export a log record`_ covers.
@@ -24,8 +26,10 @@ Before you begin
 ----------------
 
 - A upatch source with a ``SEC("xdp.frags")``, ``SEC("tcx/ingress")``
-  or ``SEC("tcx/egress")`` program. :doc:`/upatches/write/attach-kinds`
-  covers the sections and what a device can refuse.
+  or ``SEC("tcx/egress")`` program, or with a ``SEC("uprobe")`` or
+  ``SEC("uretprobe")`` program that names no binary.
+  :doc:`/upatches/write/attach-kinds` covers the sections, what a device
+  can refuse and what happens to a link whose file is not there.
 - The rule the upatch selects devices by: a name, a driver's kind, a
   bus, a master device.
 - Familiarity with Lua 5.1, the language LuaJIT runs.
@@ -124,7 +128,7 @@ The plan is a table with the field ``links``, a list, and optionally
 the fields ``maps``, which `Write map entries`_ covers, ``owned``,
 which `Own a map`_ covers, and ``labels``, which `Label files`_ covers.
 A plan without links is ``{ links = {} }``.
-Each link is a table of these fields:
+A link on a device is a table of these fields:
 
 .. list-table::
    :header-rows: 1
@@ -142,9 +146,12 @@ Each link is a table of these fields:
        that refuses the program means, see
        :doc:`/upatches/write/attach-kinds`.
 
+A link of a uprobe or uretprobe program names a file in place of a
+device, with the fields of `Put a program into a file`_.
+
 shirudo refuses a plan with another field, a link with another field, a
-program that is not one XDP or tcx program of the upatch, the same
-program on one device twice, and more than 65536 links. A link has no
+program that is not one the plan places, the same program on one device
+twice, and more than 65536 links on devices. A link has no
 field for the direction of a tcx program or for its place in the chain
 of the device: the first is the program's section, the second follows
 from the orders the loaded upatches sign and from their names
@@ -262,6 +269,102 @@ script catches it with ``pcall``.
 The answer informs the rule and binds nothing. Root can replace the file
 once the script has read it, so do not take a build ID for a promise
 about the file a later step opens.
+
+Put a program into a file
+-------------------------
+
+A program in the section ``uprobe``, ``uretprobe`` or their ``.s`` forms
+names no binary. The links of the plan say which files it goes into,
+each by a path, the build ID the file must have and the file offset of
+one probe:
+
+.. code-block:: lua
+
+   local LIBSSL = "/usr/lib/x86_64-linux-gnu/libssl.so.3"
+
+   -- The file offset of the probed function in each build the rule knows.
+   local BUILDS = {
+   	{ id = "554fc285c9bb1168d5a7d640cdecfd44de3647b9", offset = 0x36a10 },
+   	{ id = "9512711d8b820c749301e4109ee03871a32a8404", offset = 0x35920 },
+   }
+
+   function attach(input)
+   	local plan = { links = {} }
+
+   	for _, build in ipairs(BUILDS) do
+   		plan.links[#plan.links + 1] = {
+   			program = "on_call",
+   			file = LIBSSL,
+   			build_id = build.id,
+   			offset = build.offset,
+   			on_refusal = "skip",
+   		}
+   	end
+   	return plan
+   end
+
+A link into a file is a table of these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Field
+     - Value
+   * - ``program``
+     - The function name of a uprobe or uretprobe program of the upatch
+       whose section names no binary.
+   * - ``file``
+     - The absolute path of the file, shorter than 4096 bytes.
+   * - ``build_id``
+     - The GNU build ID the file must have, 1 to 64 bytes as lower-case
+       hexadecimal text, the form ``shirudo.build_id()`` returns.
+       shirudo compares the whole ID.
+   * - ``offset``
+     - The file offset of the probe, a whole number below 4294967296.
+       shirudo checks that it lies inside the file, not that an
+       instruction starts there.
+   * - ``cookie``
+     - A whole number from 0 to 9007199254740992 (2\ :sup:`53`), 0 when
+       left out, which the program reads with
+       ``bpf_get_attach_cookie()``. A larger number is not exact in Lua.
+   * - ``expect``
+     - Optional: 1 to 32 bytes, as a Lua string, that the file must hold
+       at the offset. shirudo reads the file before it attaches and
+       refuses the link when the bytes differ. A link without the field
+       is attached at its offset unchecked.
+   * - ``on_refusal``
+     - ``"fail"`` or ``"skip"``, ``"fail"`` when left out: what a path
+       that names no file of the build means.
+
+A path that names no file, and a path whose file has another build ID,
+is no file of the build. With ``"skip"`` such a link is left out and
+the plan is applied without it. With ``"fail"`` it fails a load, and
+``status`` reports it until a reconcile pass finds the build at the
+path. :doc:`/upatches/write/attach-kinds` gives what each operation
+does.
+
+shirudo holds a link for as long as the plan names it, by program,
+file, build ID, offset and cookie, also when the path names another
+file by then. Name every build the rule knows, as the example does, and
+not the build ``shirudo.build_id()`` finds alone: a process that
+started before an upgrade of the library still runs the old file, and
+the probe in that file stays only while the plan has its link. The link
+of a build the path does not hold is skipped when it is not there yet
+and kept when it is.
+
+The offsets are the rule's own facts about each build. shirudo cannot
+tell whether an offset is the start of the function the program expects.
+A probe at a wrong offset runs the program at another instruction, or
+crashes the processes that map the file when it is not the start of an
+instruction. ``expect`` catches an offset that is wrong for the file at
+hand; read the offsets from the build they are for, as
+:doc:`/upatches/learn/examples` shows for ``tls-pqc-kex``.
+
+shirudo refuses a link into a file with another field, a path that is
+not absolute or holds a NUL byte, a build ID that is not lower-case
+hexadecimal text of 1 to 64 bytes, two links with the same program,
+file, build ID, offset and cookie, and more than 1024 links into files.
 
 Write map entries
 -----------------
@@ -758,12 +861,16 @@ record, the link record of :doc:`/reference/formats/map-export`:
    * - ``input.programs``, ``input.rodata``
      - What the function that returns the plan gets.
    * - ``input.attached``
-     - A list of the device links shirudo found for the upatch, the
-       rows ``upatch get`` prints under ``Device links``
+     - A list of the links shirudo found for the upatch, the rows
+       ``upatch get`` prints under ``Device links`` and ``Uprobe links``
        (:doc:`/reference/cli/upatch-get`). Each has ``program``, the
-       function name, ``ifindex``, ``state`` and, where the row has
-       one, ``reason``. The ``ifindex`` of a link in state ``away`` is
-       the index its device has in the other network namespace.
+       function name, ``state`` and, where the row has one, ``reason``.
+       A link on a device has ``ifindex``; the ``ifindex`` of a link in
+       state ``away`` is the index its device has in the other network
+       namespace. A link into a file has ``file``, ``build_id``,
+       ``offset`` and ``cookie`` and no ``ifindex``. The row of a link
+       the plan does not name has neither ``program``, ``file`` nor
+       ``build_id`` when shirudo cannot tell them.
 
 When you write the function:
 
@@ -818,6 +925,8 @@ functions of ``string``. It gets these budgets for one run:
      - 16, with 16 MiB of answers in all
    * - Build IDs
      - 16 calls of ``shirudo.build_id()`` that read a file
+   * - Links
+     - 65536 on devices and 1024 into files
 
 A script that runs out of instructions, memory or time fails, and a
 dump or a build ID past the limit raises an error. A script that raises
@@ -838,7 +947,8 @@ Build and check it
       operator$ shirudo build uplink.bpf.c --keys-dir keys -o uplink.upatch
 
    The build fails when a source is missing, and when an XDP or a tcx
-   program has no script.
+   program, or a uprobe or uretprobe program without a binary, has no
+   script.
 
 #. Read the script back from the artifact:
 
@@ -861,8 +971,9 @@ reconcile pass does and prints the plan, without applying it:
    target# shirudo upatch plan uplink
 
 The report lists each link with its program, section, device index and
-``on_refusal``, each map entry with its key and value in hex, and each
-map the plan owns. ``--json`` gives every key and value whole.
+``on_refusal``, each link into a file with its offset, cookie, build ID
+and path, each map entry with its key and value in hex, and each map
+the plan owns. ``--json`` gives every key and value whole.
 :doc:`/reference/cli/upatch-plan` has the columns and the keys.
 
 ``upatch plan`` prints what the script returns and does not check it
@@ -925,24 +1036,29 @@ loader whose data holds it, so an edited script never runs.
    * - ``upatch load``
      - Writes each map entry, in the order of the maps and then of the
        keys. Then attaches each link, in the order of the programs and
-       then of the ifindex, and pins it. Then labels the files, in the
-       order of the paths.
+       then of the ifindex, or of the file, build ID, offset and cookie
+       of a link into a file, and pins it. Then labels the files, in
+       the order of the paths.
    * - Boot restore
-     - The same.
+     - The same, except that a ``"fail"`` link whose path names no file
+       of its build does not fail the restore: the initrd holds other
+       files than the root, and a reconcile pass attaches the link
+       later.
    * - ``upatch reconcile``
      - Writes the map entries when a map lacks one, and labels the
        files that lack a bit. Then attaches the links the upatch lacks
        and removes the links the plan no longer names.
    * - ``status``
      - Writes, labels and attaches nothing. Under ``PlansApplied`` it
-       lists each difference between the plan and the links, each map
-       that lacks entries of the plan, the count of files that lack a
-       policy bit of the plan, and each ``"skip"`` link a device
-       refuses.
+       lists each difference between the plan and the links on devices,
+       the count of links into files that are not attached and of those
+       the plan does not name, each map that lacks entries of the plan,
+       the count of files that lack a policy bit of the plan, and each
+       ``"skip"`` link a device refuses.
    * - ``upatch get``
-     - Writes and attaches nothing. Under ``Device links`` it lists each
-       link the plan names and each link the upatch has, with its
-       state.
+     - Writes and attaches nothing. Under ``Device links`` and ``Uprobe
+       links`` it lists each link the plan names and each link the
+       upatch has, with its state.
    * - ``upatch plan``
      - Writes and attaches nothing. It prints the links, the map
        entries, the owned maps and the labels of the plan, see

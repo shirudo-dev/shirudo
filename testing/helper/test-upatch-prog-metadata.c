@@ -317,6 +317,10 @@ int main(int argc, char **argv)
 		ret = expect_attach(&u, UPATCH_ATTACH_TCX_INGRESS, NULL, 0);
 	} else if (strcmp(mode, "tcx-egress") == 0) {
 		ret = expect_attach(&u, UPATCH_ATTACH_TCX_EGRESS, NULL, 0);
+	} else if (strcmp(mode, "uprobe-plan") == 0) {
+		ret = expect_attach(&u, UPATCH_ATTACH_UPROBE_PLAN, NULL, 0);
+	} else if (strcmp(mode, "uretprobe-plan") == 0) {
+		ret = expect_attach(&u, UPATCH_ATTACH_URETPROBE_PLAN, NULL, 0);
 	} else if ((strcmp(mode, "uprobe-multi") == 0 ||
 		    strcmp(mode, "uretprobe-multi") == 0) && argc == 6) {
 		__u32 kind = strcmp(mode, "uretprobe-multi") == 0 ?

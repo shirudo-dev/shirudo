@@ -380,8 +380,50 @@ static void a_tcx_program_names_a_direction_and_no_site(void)
 			EXPECT_FALSE(specs);
 		}
 	}
+}
+
+/* Its plan names the files, so the signed metadata holds the kind alone. */
+static void a_uprobe_program_a_plan_places_names_no_binary(void)
+{
+	static const __u32 kinds[] = {
+		UPATCH_ATTACH_UPROBE_PLAN, UPATCH_ATTACH_URETPROBE_PLAN,
+	};
+	struct upatch_prog_entry prog = {};
+	struct prog_spec *specs = NULL;
+	__u8 buf[ONE_PROG_LEN];
+	__u32 field, i;
+
+	one_raw_tracepoint(buf, 0);
+	for (i = 0; i < ARRAY_SIZE(kinds); i++) {
+		memset(&prog, 0, sizeof(prog));
+		prog.kind = cpu_to_le32(kinds[i]);
+		memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+		ASSERT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), 0);
+		EXPECT_UEQ(specs[0].kind, kinds[i]);
+		EXPECT_TRUE(kind_is_uprobe_plan(specs[0].kind) &&
+			    kind_is_planned(specs[0].kind) &&
+			    !kind_is_device(specs[0].kind) &&
+			    !kind_has_uprobe_target(specs[0].kind));
+		EXPECT_UEQ(specs[0].nr_uprobe_offsets, 0);
+		EXPECT_STREQ(specs[0].target, "");
+		prog_specs_free(specs, 1);
+		specs = NULL;
+		for (field = 0; field < 3; field++) {
+			memset(&prog, 0, sizeof(prog));
+			prog.kind = cpu_to_le32(kinds[i]);
+			if (field == 0)
+				prog.offset = cpu_to_le64(1);
+			else if (field == 1)
+				prog.target[0] = '/';
+			else
+				prog.map[0] = 'x';
+			memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+			EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), -EINVAL);
+			EXPECT_FALSE(specs);
+		}
+	}
 	memset(&prog, 0, sizeof(prog));
-	prog.kind = cpu_to_le32(UPATCH_ATTACH_TCX_EGRESS + 1);
+	prog.kind = cpu_to_le32(UPATCH_ATTACH_URETPROBE_PLAN + 1);
 	memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
 	EXPECT_EQ(prog_specs_parse(buf, sizeof(buf), 0, 1, &specs), -EINVAL);
 	EXPECT_FALSE(specs);
@@ -1164,6 +1206,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(name_fits_its_pin_directory),
 	UNIT_CASE(an_xdp_program_names_no_site),
 	UNIT_CASE(a_tcx_program_names_a_direction_and_no_site),
+	UNIT_CASE(a_uprobe_program_a_plan_places_names_no_binary),
 	UNIT_CASE(two_xdp_programs_share_a_upatch),
 	UNIT_CASE(java_load_opens_with_its_jar),
 	UNIT_CASE(java_header_needs_the_signed_type),

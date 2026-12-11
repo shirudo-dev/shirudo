@@ -6,7 +6,9 @@
 # metadata, sleepable forms included, resolves a function, a function and
 # offset, a raw file offset or a standard libbpf glob to ELF file offsets
 # and records the target's GNU build ID, read from the file --uprobe-file
-# or --sysroot gives for the path where one does.
+# or --sysroot gives for the path where one does. A uprobe or uretprobe
+# section that names no binary records the kind alone, for a upatch whose
+# attach script names the files, and is refused without one.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -101,17 +103,73 @@ test_expect_success 'a uretprobe.multi glob records the return kind' '
 		"$WORK/target" "*Func" 2
 '
 
+# refused <section> [<message>]
 refused() {
 	write_probe "" "$1" &&
 	! ( cd .. && "$B" "$WORK/probe.bpf.c" \
 		-o "$WORK/refused.upatch" --vmlinux vendor/linux/vmlinux.h \
 		--name uprobe-refused --key "$WORK/k.pem" \
 		--cert "$WORK/c.der" ) >"$WORK/refused.log" 2>&1 &&
-	grep -q "unsupported uprobe section" "$WORK/refused.log"
+	grep -q "${2:-unsupported uprobe section}" "$WORK/refused.log" &&
+	[ ! -e "$WORK/refused.upatch" ]
 }
 
-test_expect_success 'a uprobe without a binary is refused' '
-	refused "uprobe"
+# Only the plan of an attach script says which files such a program goes into.
+test_expect_success 'a uprobe without a binary and without an attach script is refused' '
+	refused "uprobe" \
+		"program probe has the section .uprobe., which names no binary, and no attach script" &&
+	refused "uretprobe.s" "which names no binary, and no attach script"
+'
+
+# write_planned <section>: the probe with the manifest of an attach script.
+write_planned() {
+	printf 'function attach(input) return { links = {} } end\n' >"$WORK/attach.lua" &&
+	cat > "$WORK/probe.bpf.c" <<EOF
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include "attach.h"
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+
+const struct attach_manifest manifest SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "attach.lua" },
+	.entrypoint = "attach",
+};
+
+SEC("$1")
+int probe(struct pt_regs *ctx)
+{
+	return 0;
+}
+EOF
+}
+
+# planned <section> <mode>: the build records the kind and no binary.
+planned() {
+	write_planned "$1" &&
+	( cd .. && "$B" "$WORK/probe.bpf.c" \
+		-o "$WORK/planned.upatch" --vmlinux vendor/linux/vmlinux.h \
+		--name uprobe-planned --key "$WORK/k.pem" \
+		--cert "$WORK/c.der" ) >"$WORK/planned.log" 2>&1 &&
+	"$CHECK" "$WORK/planned.upatch" "$2"
+}
+
+test_expect_success 'a uprobe without a binary is left to the plan of an attach script' '
+	planned "uprobe" uprobe-plan &&
+	planned "uprobe.s" uprobe-plan &&
+	planned "uretprobe" uretprobe-plan &&
+	planned "uretprobe.s" uretprobe-plan
+'
+
+test_expect_success 'a uprobe.multi without a binary is refused' '
+	refused "uprobe.multi" &&
+	refused "uretprobe.multi.s" &&
+	refused "uprobe/"
 '
 
 # build_probe <name> <section>: build the probe into $WORK/<name>.upatch.

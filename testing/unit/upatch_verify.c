@@ -430,6 +430,103 @@ static void a_link_table_is_one_document_that_counts_its_rows(void)
 				    "\"reason\":null}]}"));
 }
 
+#define LIBSSL_BUILD	"9512711d8b820c749301e4109ee03871a32a8404"
+
+static void a_link_into_a_file_is_written_with_its_file_in_place_of_a_device(void)
+{
+	const struct upatch_device_link attached = {
+		.upatch = "tls", .program = "on_call", .section = "uprobe",
+		.state = UPATCH_LINK_ATTACHED, .in_file = true,
+		.file = "/usr/lib/libssl.so.3", .build_id = LIBSSL_BUILD,
+		.offset = 0x35920, .cookie = (1ULL << 53) - 1,
+	};
+	const struct upatch_device_link unplanned = {
+		.upatch = "tls", .state = UPATCH_LINK_UNPLANNED,
+		.reason = "not in the plan", .in_file = true, .offset = 64,
+	};
+	char buf[1024];
+	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
+
+	json_arr_open_value(&e);
+	upatch_link_emit_json(&e, &attached, true);
+	upatch_link_emit_json(&e, &unplanned, false);
+	json_arr_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_STREQ(buf,
+		     "[{\"upatch\":\"tls\",\"program\":\"on_call\","
+		     "\"section\":\"uprobe\",\"file\":\"/usr/lib/libssl.so.3\","
+		     "\"build_id\":\"" LIBSSL_BUILD "\",\"offset\":219424,"
+		     "\"cookie\":9007199254740991,\"state\":\"attached\","
+		     "\"reason\":null},"
+		     "{\"program\":null,\"section\":null,\"file\":null,"
+		     "\"build_id\":null,\"offset\":64,\"cookie\":0,"
+		     "\"state\":\"unplanned\",\"reason\":\"not in the plan\"}]");
+}
+
+/* A plan names a link for each build it knows, and a node has one of them. */
+static void a_link_table_leaves_out_the_links_into_files_a_plan_skips(void)
+{
+	char file[] = "/usr/lib/libssl.so.3", build_id[] = LIBSSL_BUILD;
+	struct upatch_device_link link = {
+		.upatch = "tls", .program = "on_call", .section = "uprobe",
+		.in_file = true, .file = file, .build_id = build_id,
+		.state = UPATCH_LINK_ATTACHED,
+	};
+	const struct upatch_device_link device = {
+		.upatch = "fw", .program = "fw_in", .section = "xdp",
+		.ifindex = 2, .state = UPATCH_LINK_ATTACHED,
+	};
+	struct upatch_link_table table = {};
+	__u64 attached = 9, missing = 9;
+	struct json_emit e;
+	char buf[2048];
+
+	ASSERT_EQ(upatch_link_table_add(&device, &table), 0);
+	link.state = UPATCH_LINK_SKIPPED;
+	link.reason = "its file is of another build";
+	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	EXPECT_UEQ(upatch_link_table_count(&table, false), 1);
+	EXPECT_UEQ(upatch_link_table_count(&table, true), 1);
+	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
+	upatch_link_table_emit(&e, &table, &attached, &missing);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_FALSE(str_contains(buf, "uprobe_links"));
+	EXPECT_UEQ(attached, 1);
+	EXPECT_UEQ(missing, 0);
+
+	link.state = UPATCH_LINK_ATTACHED;
+	link.reason = NULL;
+	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	link.state = UPATCH_LINK_PENDING;
+	link.reason = "not attached";
+	link.offset = 64;
+	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	memset(file, 'x', sizeof(file) - 1);
+	memset(build_id, 'x', sizeof(build_id) - 1);
+	EXPECT_STREQ(table.rows[2].file, "/usr/lib/libssl.so.3");
+	EXPECT_STREQ(table.rows[2].build_id, LIBSSL_BUILD);
+	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
+	upatch_link_table_emit(&e, &table, &attached, &missing);
+	upatch_link_table_free(&table);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_UEQ(attached, 2);
+	EXPECT_UEQ(missing, 1);
+	EXPECT_TRUE(name_has_suffix(buf, e.len,
+				    "\"reason\":null}],\"uprobe_links\":["
+				    "{\"upatch\":\"tls\",\"program\":\"on_call\","
+				    "\"section\":\"uprobe\","
+				    "\"file\":\"/usr/lib/libssl.so.3\","
+				    "\"build_id\":\"" LIBSSL_BUILD "\",\"offset\":0,"
+				    "\"cookie\":0,\"state\":\"attached\","
+				    "\"reason\":null},"
+				    "{\"upatch\":\"tls\",\"program\":\"on_call\","
+				    "\"section\":\"uprobe\","
+				    "\"file\":\"/usr/lib/libssl.so.3\","
+				    "\"build_id\":\"" LIBSSL_BUILD "\",\"offset\":64,"
+				    "\"cookie\":0,\"state\":\"pending\","
+				    "\"reason\":\"not attached\"}]}"));
+}
+
 static void the_links_of_what_is_not_loaded_are_not_read(void)
 {
 	struct upatch_link_table table = { .nr = 3 };
@@ -533,6 +630,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_table_keeps_copies_of_its_rows),
 	UNIT_CASE(a_link_row_is_written_with_null_for_what_it_lacks),
 	UNIT_CASE(a_link_table_is_one_document_that_counts_its_rows),
+	UNIT_CASE(a_link_into_a_file_is_written_with_its_file_in_place_of_a_device),
+	UNIT_CASE(a_link_table_leaves_out_the_links_into_files_a_plan_skips),
 	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
 	UNIT_CASE(the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold),
 	{}

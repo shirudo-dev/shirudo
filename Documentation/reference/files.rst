@@ -430,17 +430,27 @@ written as ``~d``.
      - Content
    * - ``link``
      - The link of the only attached program, when the artifact has no
-       XDP and no tcx program.
+       program that its attach script places: no XDP, no tcx and no
+       uprobe or uretprobe program without a binary.
    * - ``link_<n>``
      - Attachment ``<n>`` when there are several programs or the artifact
-       contains an XDP or a tcx program. Such a program can produce
-       multiple links, ordered by program and then ifindex; skipped
-       devices consume no pin number.
+       contains a program that its attach script places. An XDP or a tcx
+       program can produce multiple links, ordered by program and then
+       ifindex; skipped devices consume no pin number.
    * - ``xdp_prog_<i>``
      - XDP program ``<i>`` of the artifact's signed metadata. It holds the
        program loaded whatever devices it is attached to.
    * - ``tcx_prog_<i>``
      - The same for tcx program ``<i>``.
+   * - ``uprobe_prog_<i>``
+     - The same for uprobe or uretprobe program ``<i>`` whose section
+       names no binary, whatever files it is attached in.
+   * - ``uprobe_link_<id>_<dev>_<ino>``
+     - One link of such a program into a file. ``<id>`` is 32
+       hexadecimal digits that name the link of the plan, the first 16
+       bytes of a SHA-256 over the program's index, the offset, the
+       cookie, the build ID and the path; ``<dev>`` and ``<ino>`` are
+       the device and the inode of the file, in hexadecimal.
    * - ``test``
      - A program with the test-run role.
    * - ``serializers/<map>``

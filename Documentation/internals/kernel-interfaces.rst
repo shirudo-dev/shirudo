@@ -122,7 +122,10 @@ inode for reading through ``/proc/self/fd``. It reads the ELF notes with
 ``read()`` and never maps the file: a mapping of a binary that a loaded
 upatch probes would bring the breakpoints of the probe into shirudo's
 memory. :src:`util/elf_target.c` holds both steps, which a load takes
-for the binary of a uprobe as well.
+for the binary of a uprobe as well, and a load, a boot restore, a
+reconcile pass, ``status`` and ``upatch get`` for each file a plan puts
+a link into. The bytes a link expects at its offset are read with
+``pread()``.
 
 Before attaching a link, shirudo reads its device with one
 ``RTM_GETLINK`` request for the ifindex. For XDP, the program the device
@@ -259,8 +262,10 @@ where the caller is the loader.
    * - ``BPF_OBJ_PIN``
      - Links at ``upatches/<name>/link`` or ``link_<n>``, serializer
        programs at ``serializers/<map>``, the test-run program at
-       ``test``, each XDP program at ``xdp_prog_<n>`` and each tcx
-       program at ``tcx_prog_<n>``, maps at ``maps/<map>``, under
+       ``test``, each XDP program at ``xdp_prog_<n>``, each tcx
+       program at ``tcx_prog_<n>`` and each uprobe or uretprobe program
+       by plan at ``uprobe_prog_<n>``, with its links at
+       ``uprobe_link_<id>_<dev>_<ino>``, maps at ``maps/<map>``, under
        ``/run/shirudo/bpffs``.
 
 The attach kinds are those of :doc:`/upatches/write/attach-kinds`,
@@ -338,6 +343,13 @@ numbered as in the signed attach metadata. Every call is
      - ``target_fd`` a perf event of the uprobe PMU, below.
      - Perf event type, the file offset as signed and
        ``ref_ctr_offset`` 0.
+   * - 16, 17: uprobe, uretprobe by plan and their ``.s`` forms
+     - ``BPF_PERF_EVENT``
+     - ``target_fd`` a perf event of the uprobe PMU, below, on a file of
+       the attach script's plan, and ``perf_event.bpf_cookie`` the
+       cookie of the plan's link.
+     - Perf event type, the file offset and the cookie of the plan's
+       link and ``ref_ctr_offset`` 0.
 
 A kprobe link's perf event comes from ``perf_event_open(2)`` with
 ``type`` read from ``/sys/bus/event_source/devices/kprobe/type``,
@@ -346,7 +358,9 @@ A kprobe link's perf event comes from ``perf_event_open(2)`` with
 -1, ``cpu`` 0 and ``PERF_FLAG_FD_CLOEXEC``. A uprobe link's comes from
 the same call on the uprobe PMU, ``/sys/bus/event_source/devices/uprobe``,
 with ``config1`` the path ``/proc/self/fd/<n>`` of the target binary's
-checked descriptor and ``config2`` the recorded file offset.
+checked descriptor and ``config2`` the recorded file offset, which for
+kinds 16 and 17 is the offset of the plan's link in the file whose
+build ID shirudo read through that descriptor.
 
 An unload directive makes the first four calls and no others.
 

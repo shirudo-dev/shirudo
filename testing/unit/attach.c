@@ -816,6 +816,7 @@ static void a_plan_is_reported_as_links_map_entries_owned_maps_and_labels(void)
 		     "{\"links\":["
 		     "{\"program\":\"xdp_main\",\"section\":\"xdp.frags\",\"ifindex\":7,\"on_refusal\":\"fail\"},"
 		     "{\"program\":\"xdp_main\",\"section\":\"xdp.frags\",\"ifindex\":9,\"on_refusal\":\"skip\"}],"
+		     "\"uprobe_links\":[],"
 		     "\"map_entries\":["
 		     "{\"map\":\"nodes\",\"key\":\"07000000\",\"value\":\"\"},"
 		     "{\"map\":\"peers\",\"key\":\"6162\",\"value\":\"0102ff\"}],"
@@ -831,7 +832,7 @@ static void a_plan_without_links_or_maps_is_reported_as_none(void)
 	struct attach_plan plan = {};
 	struct json_emit e = {};
 	char text[256] = "";
-	char json[128];
+	char json[160];
 
 	ASSERT_EQ(plan_returned("{ links = {} }", &plan), 0);
 	report_of(&plan, text, sizeof(text));
@@ -845,8 +846,8 @@ static void a_plan_without_links_or_maps_is_reported_as_none(void)
 	attach_plan_emit(&e, &reported, &plan);
 	json_obj_close(&e);
 	ASSERT_EQ(e.err, 0);
-	EXPECT_STREQ(json, "{\"links\":[],\"map_entries\":[],\"owned_maps\":[],"
-			   "\"policy_labels\":[]}");
+	EXPECT_STREQ(json, "{\"links\":[],\"uprobe_links\":[],\"map_entries\":[],"
+			   "\"owned_maps\":[],\"policy_labels\":[]}");
 	attach_plan_free(&plan);
 }
 
@@ -1225,6 +1226,63 @@ static void a_plan_holds_as_many_links_into_files_as_the_cap(void)
 				      "links[i] = " IN_FILE(LIBSSL ", offset = i") " end "
 				      "return { links = links }"), &plan), -EINVAL);
 	EXPECT_TRUE(!plan.probes);
+}
+
+static const struct attach_script placing = {
+	.programs = placed,
+	.nr_programs = ARRAY_SIZE(placed),
+};
+
+/* The section shows only for a script with a program that goes into files. */
+static void a_report_lists_the_links_into_files_in_a_section_of_their_own(void)
+{
+	struct attach_plan plan = {};
+	struct json_emit e = {};
+	char text[1024] = "";
+	char json[1024];
+	FILE *out;
+
+	ASSERT_EQ(probes_returned("{ program = 'on_return', " LIBSSL ", offset = 0xbaa40, "
+				  "expect = '\\243\\15' }, "
+				  "{ program = 'on_call', " LIBSSL ", offset = 0x35920, "
+				  "cookie = 0x78008b, on_refusal = 'skip' }", &plan), 0);
+	out = fmemopen(text, sizeof(text), "w");
+	ASSERT_TRUE(out);
+	attach_plan_print(out, &placing, &plan);
+	ASSERT_EQ(fclose(out), 0);
+	EXPECT_TRUE(str_has_prefix(text,
+		"\nLinks (0):\n  none\n"
+		"\nUprobe links (2):\n"
+		"  PROGRAM                   SECTION      OFFSET      COOKIE              ON REFUSAL  BUILD ID  FILE\n"
+		"  on_call                   uprobe       0x35920     0x78008b            skip        9512711d  /usr/lib/libssl.so.3\n"
+		"  on_return                 uretprobe.s  0xbaa40     0x0                 fail        9512711d  /usr/lib/libssl.so.3\n"
+		"\nMap entries (0):\n"));
+
+	e.buf = json;
+	e.cap = sizeof(json);
+	json_obj_open(&e);
+	attach_plan_emit(&e, &placing, &plan);
+	json_obj_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_TRUE(str_has_prefix(json,
+		"{\"links\":[],\"uprobe_links\":["
+		"{\"program\":\"on_call\",\"section\":\"uprobe\","
+		"\"file\":\"/usr/lib/libssl.so.3\",\"build_id\":\"9512711d\","
+		"\"offset\":219424,\"cookie\":7864459,\"expect\":null,"
+		"\"on_refusal\":\"skip\"},"
+		"{\"program\":\"on_return\",\"section\":\"uretprobe.s\","
+		"\"file\":\"/usr/lib/libssl.so.3\",\"build_id\":\"9512711d\","
+		"\"offset\":764480,\"cookie\":0,\"expect\":\"f30f\","
+		"\"on_refusal\":\"fail\"}],\"map_entries\":[]"));
+	attach_plan_free(&plan);
+
+	ASSERT_EQ(probes_returned("{ program = 'xdp_main', ifindex = 4 }", &plan), 0);
+	out = fmemopen(text, sizeof(text), "w");
+	ASSERT_TRUE(out);
+	attach_plan_print(out, &placing, &plan);
+	ASSERT_EQ(fclose(out), 0);
+	EXPECT_TRUE(str_contains(text, "\nUprobe links (0):\n  none\n"));
+	attach_plan_free(&plan);
 }
 
 static void fake_link(int ifindex, const char *name)
@@ -1816,6 +1874,35 @@ static void an_export_function_reads_its_programs_and_the_links_found(void)
 	EXPECT_STREQ(out, ANY_VALUE("links", "{\"intValue\":\"0\"}"));
 }
 
+/* A link into a file has its file where one on a device has its ifindex. */
+static void an_export_function_reads_the_links_into_files(void)
+{
+	static const struct attach_export_link in_files[] = {
+		{ .program = "on_call", .in_file = true, .file = "/usr/lib/libssl.so.3",
+		  .build_id = "9512711d", .offset = 0x35920, .cookie = 1ULL << 53,
+		  .state = "attached" },
+		{ .program = "xdp_main", .ifindex = 3, .state = "attached" },
+		{ .in_file = true, .offset = 64, .state = "unplanned",
+		  .reason = "not in the plan" },
+	};
+	char out[256];
+
+	ASSERT_EQ(export_of(EXPORT("local a = input.attached "
+				   "assert(#a == 3 and a[1].program == 'on_call') "
+				   "assert(a[1].file == '/usr/lib/libssl.so.3') "
+				   "assert(a[1].build_id == '9512711d' and a[1].ifindex == nil) "
+				   "assert(a[1].offset == 0x35920 and a[1].cookie == 2 ^ 53) "
+				   "assert(a[1].state == 'attached' and a[1].reason == nil) "
+				   "assert(a[2].ifindex == 3 and a[2].file == nil) "
+				   "assert(a[2].offset == nil and a[2].cookie == nil) "
+				   "assert(a[3].program == nil and a[3].file == nil) "
+				   "assert(a[3].build_id == nil and a[3].offset == 64) "
+				   "assert(a[3].cookie == 0 and a[3].state == 'unplanned') "
+				   "return { links = #a }"),
+			    in_files, ARRAY_SIZE(in_files), 4096, out, sizeof(out)), 0);
+	EXPECT_STREQ(out, ANY_VALUE("links", "{\"intValue\":\"3\"}"));
+}
+
 static void an_export_function_dumps_as_the_plan_does(void)
 {
 	char out[256];
@@ -2038,6 +2125,34 @@ static void a_serializer_of_the_xdp_kind_is_no_device_program(void)
 	ASSERT_EQ(attach_script_open(&u, specs, 2, &s), 0);
 	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_NONE);
 	EXPECT_EQ(s.script.programs[1].site, ATTACH_SITE_DEVICE);
+	attach_script_close(&s);
+	upatch_close(&u);
+}
+
+static void a_uprobe_program_without_a_binary_goes_into_the_files_of_a_plan(void)
+{
+	const struct prog_spec specs[] = {
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_URETPROBE_PLAN },
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_UPROBE },
+	};
+	const struct prog_spec serializer[] = {
+		{ .role = UPATCH_PROG_ROLE_SERIALIZER, .kind = UPATCH_ATTACH_UPROBE_PLAN },
+		{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_UPROBE_PLAN },
+	};
+	struct upatch_attach_script script;
+	struct attach_upatch_script s;
+	struct attach_fixture f;
+	struct upatch u;
+
+	attach_load(&f, &script);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_EQ(attach_script_open(&u, specs, 2, &s), 0);
+	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_FILE);
+	EXPECT_EQ(s.script.programs[1].site, ATTACH_SITE_NONE);
+	attach_script_close(&s);
+	ASSERT_EQ(attach_script_open(&u, serializer, 2, &s), 0);
+	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_NONE);
+	EXPECT_EQ(s.script.programs[1].site, ATTACH_SITE_FILE);
 	attach_script_close(&s);
 	upatch_close(&u);
 }
@@ -2309,6 +2424,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_links_into_files_come_in_one_order),
 	UNIT_CASE(a_plan_names_a_link_into_a_file_once),
 	UNIT_CASE(a_plan_holds_as_many_links_into_files_as_the_cap),
+	UNIT_CASE(a_report_lists_the_links_into_files_in_a_section_of_their_own),
 	UNIT_CASE(a_dump_hands_the_script_each_answer),
 	UNIT_CASE(a_run_replays_the_dumps_another_recorded),
 	UNIT_CASE(a_replay_fails_on_a_dump_its_recording_lacks),
@@ -2326,6 +2442,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_run_takes_sixteen_megabytes_of_answers),
 	UNIT_CASE(a_dump_pays_for_the_work_on_its_answers),
 	UNIT_CASE(an_export_function_reads_its_programs_and_the_links_found),
+	UNIT_CASE(an_export_function_reads_the_links_into_files),
 	UNIT_CASE(an_export_function_dumps_as_the_plan_does),
 	UNIT_CASE(a_script_that_names_no_export_function_exports_nothing),
 	UNIT_CASE(an_export_function_that_fails_exports_nothing),
@@ -2338,6 +2455,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_upatch_script_opens_with_its_sources_and_programs),
 	UNIT_CASE(a_upatch_script_opens_with_the_function_it_exports_with),
 	UNIT_CASE(a_serializer_of_the_xdp_kind_is_no_device_program),
+	UNIT_CASE(a_uprobe_program_without_a_binary_goes_into_the_files_of_a_plan),
 	UNIT_CASE(a_script_names_the_programs_of_the_table_or_is_refused),
 	UNIT_CASE(a_script_orders_tcx_programs_or_is_refused),
 	UNIT_CASE(a_upatch_without_a_script_has_none_to_open),

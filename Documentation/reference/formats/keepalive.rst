@@ -382,12 +382,13 @@ them when it runs each script and compares its plan with the pins
        could not be read. Both counts are ``0`` then.
    * - ``attach_count``
      - integer
-     - The links a pin holds: those in state ``attached``,
-       ``unplanned`` and ``away``.
+     - The links of the table a pin holds, on devices and in files:
+       those in state ``attached``, ``unplanned`` and ``away``.
    * - ``attach_missing``
      - integer
-     - The links a plan names that no pin holds: those in state
-       ``pending``, ``refused`` and ``skipped``.
+     - The links of the table a plan names that no pin holds: those in
+       state ``pending``, ``refused`` and ``skipped``. A skipped link
+       into a file is not in the table and not counted.
 
 The link table is one compact JSON object with two keys, ``schema``,
 which is ``shirudo.attach/1``, and ``links``, an array with one object
@@ -400,6 +401,19 @@ then the links its plan names and no pin holds, in the plan's order.
 The same links give the same bytes, and so the same hash, whatever the
 order of the loads was. A target whose upatches attach to no device has the table
 ``{"schema":"shirudo.attach/1","links":[]}``.
+
+A table with a link into a file has a third key after ``links``,
+``uprobe_links``, an array with one object for each such link that is
+not in state ``skipped``. Its keys are ``upatch``, ``program``,
+``section``, ``file``, ``build_id``, ``offset``, ``cookie``, ``state``
+and ``reason``, in that order, with the values a row of
+``uprobe_links`` has in :doc:`/reference/cli/upatch-get`. The upatches
+come in the order of their names, the links of each in the order of
+its plan, then the links its plan does not name. A plan names a link
+for every build of a file it knows, of which a node has one, so the
+links it skips there stay out of the table. A table without a link
+into a file has no ``uprobe_links`` key and keeps the bytes and the
+hash it has on a target without such programs.
 :ref:`keepalive-link-table-record` gives the record that carries the
 table.
 

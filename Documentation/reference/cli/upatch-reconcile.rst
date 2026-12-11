@@ -9,8 +9,8 @@ shirudo upatch reconcile
 ========================
 
 Run the attach script of each loaded upatch that has one, make its map
-entries and device links those of the plan, and label the files the
-plan names.
+entries and its links on devices and into files those of the plan, and
+label the files the plan names.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -38,7 +38,8 @@ first drops the reports queued on it and waits until none arrived for
 is not told which device changed: every attach script reads all devices.
 
 For every upatch pinned under ``/run/shirudo/bpffs/upatches/`` that has
-an XDP or a tcx program, and for every other one whose sealed archive
+an XDP or a tcx program, or a uprobe or uretprobe program without a
+binary, and for every other one whose sealed archive
 has an attach script, it hashes the sealed archive, compares the result
 with the pinned payload, and runs the attach script of that archive for
 its plan (:doc:`/upatches/write/attach-scripts`). A pass leaves a upatch
@@ -80,6 +81,35 @@ the plan with the device links pinned for the upatch:
      - Leaves it. The program stays on the device where it is, and
        ``status`` lists the link as kept.
 
+A upatch with a uprobe or uretprobe program that names no binary has
+links into files as well. The pass opens each file its plan names,
+reads the build ID, and compares the plan with the links pinned for the
+upatch (:doc:`/upatches/write/attach-kinds`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 42 58
+
+   * - A link into a file
+     - ``reconcile``
+   * - The plan names it and the file at its path holds it
+     - Leaves it.
+   * - The plan names it, the path names a file of its build, and that
+       file does not hold it
+     - Attaches it there and pins it. A link that a file the path named
+       before holds stays as well.
+   * - The plan names it and the path names no file of its build
+     - Attaches nothing, and leaves the link where an earlier file
+       holds it.
+   * - It is pinned and the plan does not name it
+     - Removes the pin, which takes the probe out of its file.
+
+A link that cannot be attached in a file of its build stops the pass in
+the phase ``link_create``: ``uprobe_site_mismatch`` when its offset
+lies outside the file or the file does not hold the bytes it expects
+there, and ``uprobe_refused`` when the kernel takes no probe at the
+offset.
+
 After the last upatch, a pass looks at each tcx chain that holds a link
 of a loaded upatch. A link that is not at the place the signed orders
 and the upatch names give it is created again there, under the register
@@ -102,8 +132,8 @@ runs another XDP program or its tcx chain is full. ``status`` reports such a dev
 bit of the plan and cannot be labeled is the same: every pass takes the
 lock and logs its warning.
 
-A script that fails gives no plan. The map entries and the device
-links of its upatch stay as they are, the pass goes on to the other
+A script that fails gives no plan. The map entries and the links of
+its upatch stay as they are, the pass goes on to the other
 upatches and then exits 1, with the phase ``attach_plan`` and the
 category ``attach_script_failed``. A plan with an entry that a map of
 the upatch does not take, or that owns a map it cannot own, is a script

@@ -109,7 +109,8 @@ Categories
      - ``pre_flight``, ``link_create``
      - ``EOPNOTSUPP``. In ``pre_flight``, the kernel lacks the
        signed-loader ABI; the message names the missing part. In
-       ``link_create``, the kernel does not support the attach type.
+       ``link_create``, the kernel does not support the attach type, or
+       has no uprobe PMU for a link of the plan into a file.
      - Run a kernel that meets :doc:`/operate/plan/system-requirements`.
    * - ``keyring_missing``
      - ``pre_flight``, ``signed_loader_load``
@@ -134,7 +135,8 @@ Categories
        - From ``upatch reconcile``, the archive of a loaded upatch with
          an XDP or a tcx program differs from what the records say was
          loaded: no errno.
-       - From ``upatch reconcile``, the pin of an XDP or a tcx program
+       - From ``upatch reconcile``, the pin of an XDP or a tcx program,
+         or of a ``uprobe`` or ``uretprobe`` program without a binary,
          is missing (``ENOENT``) or holds no program of that type
          (``ESTALE``).
      - Do not retry. Keep the eventlog and the journal and handle the
@@ -157,12 +159,14 @@ Categories
          read.
        - Wrong kind (a directive given to ``load`` or the reverse),
          unsafe or unsigned name, ``payload_sha256`` mismatch,
-         unsigned attach metadata, or an XDP or a tcx program without
-         an attach script: no errno.
+         unsigned attach metadata, or an XDP or a tcx program, or a
+         uprobe or uretprobe program without a binary, without an
+         attach script: no errno.
        - An attach script section that does not name the programs of
          the program table: ``EINVAL``.
-       - Invalid attach metadata, an XDP or a tcx entry with a nonzero
-         ``offset`` included: the errno of its check.
+       - Invalid attach metadata, an entry of a program the attach
+         script places with a nonzero ``offset`` included: the errno of
+         its check.
        - In ``target_verify``, a uprobe offset beyond the target file or
          another target the checks refuse: ``ERANGE``, ``EINVAL`` or
          ``E2BIG``.
@@ -171,10 +175,12 @@ Categories
    * - ``attach_target_missing``
      - ``target_verify``, ``link_create``
      - ``ENOENT`` or ``ENOTDIR``. The uprobe binary, the kprobe symbol or
-       its module is absent. ``upatch load`` exits 2. ``bpm tree sync``
-       records the operation as ``skipped: module not loaded`` and
-       continues.
-     - Load the module or install the binary, then load again.
+       its module is absent, or the path of a link into a file whose
+       ``on_refusal`` is ``"fail"`` names no file. ``upatch load`` exits
+       2. ``bpm tree sync`` records the operation as ``skipped: module
+       not loaded`` and continues.
+     - Load the module or install the binary, then load again. Give a
+       link into a file that a node may lack ``on_refusal = "skip"``.
    * - ``attach_script_failed``
      - ``attach_plan``
      - ``EINVAL``. The attach script of the upatch gave no plan: it
@@ -184,8 +190,9 @@ Categories
        plan:`` for a plan with a map entry that its map does not take
        or one that owns a map it cannot own.
        A load was refused before anything was attached or pinned. A
-       reconcile pass left the map entries and the device links of
-       that upatch as they were and went on to the other upatches.
+       reconcile pass left the map entries and the links of that
+       upatch, on devices and into files, as they were and went on to
+       the other upatches.
      - Fix the script and rebuild the upatch. See
        :doc:`/upatches/write/attach-scripts`.
    * - ``tcx_order_cycle``
@@ -251,8 +258,34 @@ Categories
    * - ``binary_mismatch``
      - ``target_verify``, ``link_create``
      - ``ESTALE``. The uprobe target is not a regular file, was replaced
-       while it was opened, or its build ID differs from the recorded one.
-     - Rebuild the upatch against the installed binary.
+       while it was opened, or its build ID differs from the recorded
+       one. For a link into a file whose ``on_refusal`` is ``"fail"``,
+       the file at its path is one of these, in ``link_create``.
+     - Rebuild the upatch against the installed binary. For a link of a
+       plan, add the build to the attach script, or give the link
+       ``on_refusal = "skip"``.
+   * - ``uprobe_site_mismatch``
+     - ``link_create``
+     - ``ESTALE``. A link of the plan into a file names an offset that
+       lies outside the file, or bytes at its offset, in ``expect``,
+       that the file does not hold there, while the file has the build
+       ID the link names. The offset in the attach script is not the one
+       of that build. The load was undone, whatever the link's
+       ``on_refusal``; a boot restore failed and a reconcile pass
+       stopped the same way.
+     - Read the offset from the build the link names and rebuild the
+       upatch. See :doc:`/upatches/write/attach-kinds`.
+   * - ``uprobe_refused``
+     - ``link_create``
+     - ``EINVAL``. The kernel took no probe at the offset of a link of
+       the plan into a file: ``perf_event_open`` gave ``EINVAL``,
+       ``ENOEXEC`` or the kernel's error 524, as it does for an offset
+       that is not the start of an instruction it can probe in a file
+       that a process maps. The load was undone, whatever the link's
+       ``on_refusal``; a boot restore failed and a reconcile pass
+       stopped the same way.
+     - Check the offset against the build the link names and rebuild
+       the upatch. See :doc:`/upatches/write/attach-kinds`.
    * - ``signature_rejected``
      - ``signed_loader_load``, ``java_verify``
      - ``EKEYREJECTED``. The kernel rejected the loader's signature, or
@@ -270,7 +303,9 @@ Categories
      - ``EACCES`` or ``EPERM``. The kernel refused an operation with
        ``EACCES`` or ``EPERM``, normally an LSM, shirudo's own or another
        one. In ``pre_flight`` it refused to open the ``lsm_link`` pin or,
-       from ``upatch reconcile``, the pin of an XDP or a tcx program.
+       from ``upatch reconcile``, the pin of an XDP, a tcx or a uprobe
+       program. In ``link_create`` it also refused shirudo the file of a
+       link of the plan.
      - Check the tamper counters in ``shirudo status`` and the other
        LSMs' audit records.
    * - ``verifier_rejected``
@@ -293,9 +328,12 @@ Categories
          of the node's, in the ``attach_plan`` phase: ``EXDEV``.
        - For XDP and tcx, a link the kernel made for another device,
          and for tcx in the other direction: ``EREMOTE``.
+       - For a link of the plan into a file, a link the kernel reports
+         at another offset, with another cookie, with a reference
+         counter or as no uprobe link: ``EXDEV``.
 
-       A mismatch of a device link also fails boot restore, and stops
-       an ``upatch reconcile`` pass.
+       A mismatch of a device link or of a link into a file also fails
+       boot restore, and stops an ``upatch reconcile`` pass.
      - Run the load in the host's initial cgroup and network namespaces
        and with the host's sysfs.
    * - ``already_loaded``

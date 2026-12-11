@@ -33,6 +33,7 @@
 #include "upatch.h"
 #include "upatch_maps.h"
 #include "upatch_pins.h"
+#include "upatch_probes.h"
 #include "upatch_resolve.h"
 #include "upatch_verify.h"
 #include "xdp.h"
@@ -183,10 +184,11 @@ static int count_other_link(__u32 index, const char *pin,
 }
 
 /*
- * Device links come and go with devices, so their number says nothing.
- * What cannot change is a program pin for each device program and a link
- * for each other attach program. Link numbers are shared and shift with
- * the devices, so the kernel says which links are which.
+ * The links of a plan come and go with devices and files, so their number
+ * says nothing. What cannot change is a program pin for each program a
+ * plan places and a link for each other attach program. Link numbers are
+ * shared and shift with the devices, so the kernel says which links are
+ * which.
  */
 static int device_upatch_complete(const char *name,
 				  const struct prog_spec *specs,
@@ -198,7 +200,7 @@ static int device_upatch_complete(const char *name,
 	int ret;
 
 	for (i = 0; i < nr_progs; i++) {
-		if (!kind_is_device(specs[i].kind))
+		if (!kind_is_planned(specs[i].kind))
 			continue;
 		nr_device++;
 		if (upatch_dev_prog_pin(pin, sizeof(pin), name, specs[i].kind, i))
@@ -225,7 +227,7 @@ static int links_complete_specs(const char *name,
 	for (i = 0; i < nr_progs; i++) {
 		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH)
 			nr_attach++;
-		if (kind_is_device(specs[i].kind))
+		if (kind_is_planned(specs[i].kind))
 			has_device = true;
 	}
 	if (has_device)
@@ -919,6 +921,93 @@ static int note_plan_differences(struct checks_walk *w,
 	return ret;
 }
 
+static int note_probe(struct checks_walk *w, const struct planned_upatch *planned,
+		      const struct attach_probe *probe,
+		      const struct probe_status *st)
+{
+	const struct attach_program *program = &planned->script->programs[probe->program];
+	char build_id[2 * UPATCH_BUILD_ID_MAX + 1];
+
+	if (!w->c->link)
+		return 0;
+	hex_encode(probe->build_id, probe->build_id_len, build_id);
+	return w->c->link(&(struct upatch_device_link){
+		.upatch = planned->name, .program = program->name,
+		.section = program->section, .state = st->state,
+		.reason = st->reason, .in_file = true, .file = probe->file,
+		.build_id = build_id, .offset = probe->offset,
+		.cookie = probe->cookie,
+	}, w->c->link_ctx);
+}
+
+static int note_unplanned_probe(struct checks_walk *w,
+				const struct planned_upatch *planned,
+				const struct probe_pinned *pinned)
+{
+	struct upatch_device_link link = {
+		.upatch = planned->name, .state = UPATCH_LINK_UNPLANNED,
+		.reason = "not in the plan", .in_file = true,
+		.offset = pinned->offset, .cookie = pinned->cookie,
+	};
+
+	if (!w->c->link)
+		return 0;
+	if (pinned->program != UINT32_MAX) {
+		link.program = planned->script->programs[pinned->program].name;
+		link.section = planned->script->programs[pinned->program].section;
+	}
+	return w->c->link(&link, w->c->link_ctx);
+}
+
+static int note_probe_count(struct checks_walk *w, const char *name, __u32 nr,
+			    const char *one, const char *many)
+{
+	char why[96];
+
+	if (!nr)
+		return 0;
+	if (strsprintf(why, sizeof(why), "%u uprobe %s", nr, nr == 1 ? one : many) < 0)
+		return note_uncovered(w, name, NULL, many);
+	return note_uncovered(w, name, NULL, why);
+}
+
+/*
+ * A plan can name a link for each build it knows of each path, so the
+ * links into files are counted, where a device has a line of its own.
+ */
+static int note_probe_differences(struct checks_walk *w,
+				  const struct planned_upatch *planned,
+				  const struct attach_plan *plan, __u32 nr_progs)
+{
+	__u32 pending = 0, unplanned = 0, i;
+	struct upatch_probes probes;
+	int ret;
+
+	ret = upatch_probes_read(planned->name, planned->specs, nr_progs, plan,
+				 &probes);
+	for (i = 0; i < probes.nr_status && !ret; i++) {
+		if (probes.status[i].state == UPATCH_LINK_PENDING)
+			pending++;
+		ret = note_probe(w, planned, &plan->probes[i], &probes.status[i]);
+	}
+	for (i = 0; i < probes.pins.nr && !ret; i++) {
+		if (probes.planned[i])
+			continue;
+		unplanned++;
+		ret = note_unplanned_probe(w, planned, &probes.pins.links[i]);
+	}
+	upatch_probes_free(&probes);
+	if (!ret)
+		ret = note_probe_count(w, planned->name, pending,
+				       "link of its plan is not attached",
+				       "links of its plan are not attached");
+	if (!ret)
+		ret = note_probe_count(w, planned->name, unplanned,
+				       "link is not in its plan",
+				       "links are not in its plan");
+	return ret;
+}
+
 static int note_map_difference(struct checks_walk *w, const char *name,
 			       const struct plan_map *map,
 			       const struct attach_map *want)
@@ -1030,6 +1119,11 @@ static int export_rows(struct links_export *export,
 		links[i] = (struct attach_export_link){
 			.program = rows->rows[i].program,
 			.ifindex = rows->rows[i].ifindex,
+			.in_file = rows->rows[i].in_file,
+			.file = rows->rows[i].file,
+			.build_id = rows->rows[i].build_id,
+			.offset = rows->rows[i].offset,
+			.cookie = rows->rows[i].cookie,
 			.state = upatch_link_state_name(rows->rows[i].state),
 			.reason = rows->rows[i].reason,
 		};
@@ -1092,6 +1186,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		w->c->nr_plans++;
 		ret = note_plan_differences(w, &planned, &plan, &pins);
 	}
+	if (!ret)
+		ret = note_probe_differences(w, &planned, &plan, u->hdr.nr_progs);
 	if (!ret)
 		ret = note_map_differences(w, name, &plan);
 	if (!ret)
@@ -1211,6 +1307,8 @@ static void link_row_free(struct upatch_device_link *row)
 	xstrfree((char *)row->section);
 	xstrfree((char *)row->device);
 	xstrfree((char *)row->reason);
+	xstrfree((char *)row->file);
+	xstrfree((char *)row->build_id);
 }
 
 static bool copied(const char **to, const char *from)
@@ -1243,7 +1341,9 @@ int upatch_link_table_add(const struct upatch_device_link *link, void *ctx)
 	    !copied(&row->program, link->program) ||
 	    !copied(&row->section, link->section) ||
 	    !copied(&row->device, link->device) ||
-	    !copied(&row->reason, link->reason)) {
+	    !copied(&row->reason, link->reason) ||
+	    !copied(&row->file, link->file) ||
+	    !copied(&row->build_id, link->build_id)) {
 		link_row_free(row);
 		return -ENOMEM;
 	}
@@ -1319,6 +1419,43 @@ void upatch_planned_free(struct upatch_planned *planned)
 	*planned = (struct upatch_planned){};
 }
 
+__u32 upatch_link_table_count(const struct upatch_link_table *table, bool in_file)
+{
+	__u32 i, nr = 0;
+
+	for (i = 0; i < table->nr; i++) {
+		if (table->rows[i].in_file == in_file)
+			nr++;
+	}
+	return nr;
+}
+
+static void emit_text_or_null(struct json_emit *e, const char *key, const char *text)
+{
+	if (text)
+		json_kv_string_lossy(e, key, text);
+	else
+		json_kv_null(e, key);
+}
+
+static void emit_file_link(struct json_emit *e, const struct upatch_device_link *link)
+{
+	emit_text_or_null(e, "program", link->program);
+	emit_text_or_null(e, "section", link->section);
+	emit_text_or_null(e, "file", link->file);
+	emit_text_or_null(e, "build_id", link->build_id);
+	json_kv_u64(e, "offset", link->offset);
+	json_kv_u64(e, "cookie", link->cookie);
+}
+
+static void emit_device_link(struct json_emit *e, const struct upatch_device_link *link)
+{
+	json_kv_string(e, "program", link->program);
+	json_kv_string_lossy(e, "section", link->section);
+	json_kv_u64(e, "ifindex", link->ifindex);
+	emit_text_or_null(e, "device", link->device);
+}
+
 void upatch_link_emit_json(struct json_emit *e,
 			   const struct upatch_device_link *link,
 			   bool with_upatch)
@@ -1326,17 +1463,14 @@ void upatch_link_emit_json(struct json_emit *e,
 	json_obj_open(e);
 	if (with_upatch)
 		json_kv_string(e, "upatch", link->upatch);
-	json_kv_string(e, "program", link->program);
-	json_kv_string_lossy(e, "section", link->section);
-	json_kv_u64(e, "ifindex", link->ifindex);
-	if (link->device)
-		json_kv_string_lossy(e, "device", link->device);
+	if (link->in_file)
+		emit_file_link(e, link);
 	else
-		json_kv_null(e, "device");
+		emit_device_link(e, link);
 	json_kv_string(e, "state", upatch_link_state_name(link->state));
-	if (link->position)
+	if (!link->in_file && link->position)
 		json_kv_u64(e, "position", link->position);
-	else
+	else if (!link->in_file)
 		json_kv_null(e, "position");
 	if (link->reason)
 		json_kv_string(e, "reason", link->reason);
@@ -1351,6 +1485,49 @@ static bool link_is_pinned(enum upatch_link_state state)
 	       state == UPATCH_LINK_UNPLANNED || state == UPATCH_LINK_AWAY;
 }
 
+static void count_link(const struct upatch_device_link *link, __u64 *attached,
+		       __u64 *missing)
+{
+	if (link_is_pinned(link->state))
+		(*attached)++;
+	else
+		(*missing)++;
+}
+
+/*
+ * A plan names a link for each build it knows of a path, and a node has
+ * one of them there: the links left out for the others say nothing of
+ * the node, and would be most of its table.
+ */
+static bool link_in_node_table(const struct upatch_device_link *link)
+{
+	return link->in_file && link->state != UPATCH_LINK_SKIPPED;
+}
+
+/*
+ * The key is there only with a row, so that the table of a node without
+ * a link into a file keeps the bytes, and the hash, it has always had.
+ */
+static void emit_node_file_links(struct json_emit *e,
+				 const struct upatch_link_table *table,
+				 __u64 *attached, __u64 *missing)
+{
+	bool open = false;
+	__u32 i;
+
+	for (i = 0; i < table->nr; i++) {
+		if (!link_in_node_table(&table->rows[i]))
+			continue;
+		if (!open)
+			json_arr_open(e, "uprobe_links");
+		open = true;
+		upatch_link_emit_json(e, &table->rows[i], true);
+		count_link(&table->rows[i], attached, missing);
+	}
+	if (open)
+		json_arr_close(e);
+}
+
 void upatch_link_table_emit(struct json_emit *e,
 			    const struct upatch_link_table *table,
 			    __u64 *attached, __u64 *missing)
@@ -1363,13 +1540,13 @@ void upatch_link_table_emit(struct json_emit *e,
 	json_kv_string(e, "schema", "shirudo.attach/1");
 	json_arr_open(e, "links");
 	for (i = 0; i < table->nr; i++) {
+		if (table->rows[i].in_file)
+			continue;
 		upatch_link_emit_json(e, &table->rows[i], true);
-		if (link_is_pinned(table->rows[i].state))
-			(*attached)++;
-		else
-			(*missing)++;
+		count_link(&table->rows[i], attached, missing);
 	}
 	json_arr_close(e);
+	emit_node_file_links(e, table, attached, missing);
 	json_obj_close(e);
 }
 

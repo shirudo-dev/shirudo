@@ -29,8 +29,8 @@ Description
 hashes its sealed archive, compares the result with the recorded
 payload, and runs the attach script of that archive
 (:doc:`/upatches/write/attach-scripts`). It prints the plan the script
-returns: the device links, the map entries, the maps the plan owns and
-the policy labels.
+returns: the links on devices and into files, the map entries, the maps
+the plan owns and the policy labels.
 
 The script runs as it does in a reconcile pass, with the ``reason``
 ``"event"``, the programs and the ``.rodata`` variables of the upatch,
@@ -61,8 +61,10 @@ Output
 ------
 
 The report starts with ``Name:`` and ``Payload sha256:``, the payload
-digest of the archive the script came from. Four sections follow, each
-with the count of its rows and ``none`` when it has no row.
+digest of the archive the script came from. The sections follow, each
+with the count of its rows and ``none`` when it has no row. ``Uprobe
+links`` is printed only for a upatch with a uprobe or uretprobe program
+that names no binary.
 
 .. list-table::
    :header-rows: 1
@@ -85,6 +87,29 @@ with the count of its rows and ``none`` when it has no row.
      - ``ON REFUSAL``
      - ``fail`` or ``skip``, what the plan asks for when the device
        refuses the program.
+   * - ``Uprobe links``
+     - ``PROGRAM``
+     - The function name of the program the link attaches.
+   * -
+     - ``SECTION``
+     - The section of that program, ``uprobe``, ``uretprobe`` or a
+       ``.s`` form.
+   * -
+     - ``OFFSET``
+     - The file offset of the probe in hex, as ``0x35920``.
+   * -
+     - ``COOKIE``
+     - The cookie of the link in hex, ``0x0`` for a link without one.
+   * -
+     - ``ON REFUSAL``
+     - ``fail`` or ``skip``, what the plan asks for when the path holds
+       no file of the build.
+   * -
+     - ``BUILD ID``
+     - The GNU build ID the file must have, all of it, in hex.
+   * -
+     - ``FILE``
+     - The path of the file.
    * - ``Map entries``
      - ``MAP``
      - The map of the upatch the entry is for.
@@ -109,8 +134,10 @@ with the count of its rows and ``none`` when it has no row.
      - The policy bit of the label in hex, as ``0x4``.
 
 The links are in the order of the programs and then of the device
-index, the map entries in the order of the maps and then of the keys,
-which is the order a load applies them in. The labels are in the order
+index, the links into files in the order of the programs and then of
+the path, the build ID, the offset and the cookie, the map entries in
+the order of the maps and then of the keys, which is the order a load
+applies them in. The labels are in the order
 of the paths and then of the bits.
 
 JSON output
@@ -138,6 +165,14 @@ JSON output
      - array
      - One object for each link: ``program``, ``section``, ``ifindex``
        as a number, and ``on_refusal``, ``"fail"`` or ``"skip"``.
+   * - ``uprobe_links``
+     - array
+     - One object for each link into a file: ``program``, ``section``,
+       ``file``, ``build_id`` as lower-case hex, ``offset`` and
+       ``cookie`` as numbers, ``expect``, the bytes the link expects at
+       its offset as lower-case hex or ``null`` for a link that names
+       none, and ``on_refusal``. Empty for a upatch without such a
+       program.
    * - ``map_entries``
      - array
      - One object for each entry: ``map``, and ``key`` and ``value`` as

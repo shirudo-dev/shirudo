@@ -753,6 +753,29 @@ static bool device_section_kind(const char *sec, __u32 *kind)
 	return true;
 }
 
+/*
+ * A uprobe or uretprobe section that names no binary: the plan of the
+ * attach script names the files, each by its build.
+ */
+static bool plan_uprobe_section_kind(const char *sec, __u32 *kind)
+{
+	if (sec[0] == '?')
+		sec++;
+	if (!strcmp(sec, "uprobe") || !strcmp(sec, "uprobe.s"))
+		*kind = UPATCH_ATTACH_UPROBE_PLAN;
+	else if (!strcmp(sec, "uretprobe") || !strcmp(sec, "uretprobe.s"))
+		*kind = UPATCH_ATTACH_URETPROBE_PLAN;
+	else
+		return false;
+	return true;
+}
+
+/* The sections of the programs a plan places. */
+static bool planned_section_kind(const char *sec, __u32 *kind)
+{
+	return device_section_kind(sec, kind) || plan_uprobe_section_kind(sec, kind);
+}
+
 /* Every XDP program is loaded with multi-buffer support, and no section names a device. */
 static bool unsupported_xdp_section(const char *sec)
 {
@@ -1939,9 +1962,9 @@ static int collect_attach_manifest(struct bpf_object *obj, const char *src_path,
 	return err;
 }
 
-/* The plan of the script is all that puts a device program on a device. */
-static int device_programs_have_script(struct bpf_object *obj,
-				       const struct attach_script *script)
+/* The plan of the script is all that puts such a program on a device or into a file. */
+static int planned_programs_have_script(struct bpf_object *obj,
+					const struct attach_script *script)
 {
 	struct bpf_program *p;
 	__u32 kind;
@@ -1949,11 +1972,17 @@ static int device_programs_have_script(struct bpf_object *obj,
 	if (script->nr_sources)
 		return 0;
 	bpf_object__for_each_program(p, obj) {
-		if (!device_section_kind(bpf_program__section_name(p), &kind))
+		const char *sec = bpf_program__section_name(p);
+
+		if (!planned_section_kind(sec, &kind))
 			continue;
-		pr_err("%s program %s has no attach script to say which devices it goes on; declare a struct attach_manifest (attach.h) in the source",
-		       kind == UPATCH_ATTACH_XDP ? "XDP" : "tcx",
-		       bpf_program__name(p));
+		if (kind_is_uprobe_plan(kind))
+			pr_err("program %s has the section '%s', which names no binary, and no attach script to say which files it goes into; declare a struct attach_manifest (attach.h) in the source, or name the binary in the section",
+			       bpf_program__name(p), sec);
+		else
+			pr_err("%s program %s has no attach script to say which devices it goes on; declare a struct attach_manifest (attach.h) in the source",
+			       kind == UPATCH_ATTACH_XDP ? "XDP" : "tcx",
+			       bpf_program__name(p));
 		return -EINVAL;
 	}
 	return 0;
@@ -2279,8 +2308,15 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			err = -EOPNOTSUPP;
 			goto err_free;
 		}
+		if (planned_section_kind(sec, &kind)) {
+			md->progs[i].role =
+				cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
+			md->progs[i].kind = cpu_to_le32(kind);
+			i++;
+			continue;
+		}
 		if (unsupported_uprobe_section(sec)) {
-			pr_err("unsupported uprobe section '%s'; use uprobe[.s]//absolute/path:function[+offset], uretprobe[.s]//absolute/path:function, uprobe.multi[.s]//absolute/path:function_glob or uretprobe.multi[.s]//absolute/path:function_glob",
+			pr_err("unsupported uprobe section '%s'; use uprobe[.s]//absolute/path:function[+offset], uretprobe[.s]//absolute/path:function, uprobe.multi[.s]//absolute/path:function_glob or uretprobe.multi[.s]//absolute/path:function_glob, or uprobe[.s] or uretprobe[.s] alone for a program the attach script places",
 			       sec);
 			err = -EOPNOTSUPP;
 			goto err_free;
@@ -2308,13 +2344,6 @@ static int build_prog_metadata(struct bpf_object *obj, __u32 nr_maps,
 			       sec);
 			err = -EOPNOTSUPP;
 			goto err_free;
-		}
-		if (device_section_kind(sec, &kind)) {
-			md->progs[i].role =
-				cpu_to_le32(UPATCH_PROG_ROLE_ATTACH);
-			md->progs[i].kind = cpu_to_le32(kind);
-			i++;
-			continue;
 		}
 		if (unsupported_xdp_section(sec)) {
 			pr_err("unsupported section '%s'; an XDP program takes the section xdp.frags, and the attach script of its upatch says which devices it goes on",
@@ -2661,7 +2690,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 					      upatch_name, &script);
 		if (err)
 			goto out;
-		err = device_programs_have_script(obj, &script);
+		err = planned_programs_have_script(obj, &script);
 		if (err) {
 			free_attach_script(&script);
 			goto out;

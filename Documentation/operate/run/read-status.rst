@@ -234,11 +234,13 @@ verdict is derived from them.
      - The config PCR, the activation records and the mounted config
        image agree.
    * - ``PlansApplied``
-     - The device links of every loaded upatch are those its attach
-       script plans. ``status`` runs each script to compare. A link
-       with ``on_refusal = "skip"`` that its device refuses is the plan
-       applied: the condition stays ``OK`` and its detail names the
-       link.
+     - The device links and the links into files of every loaded
+       upatch are those its attach script plans. ``status`` runs each
+       script to compare. A link with ``on_refusal = "skip"`` that its
+       device refuses is the plan applied: the condition stays ``OK``
+       and its detail names the link. So is a ``"skip"`` link into a
+       file whose path holds no file of its build, which the detail
+       does not name.
 
 The details that say more than ``OK`` are below, with what each means.
 :doc:`/reference/formats/status-json` lists every detail string.
@@ -299,10 +301,12 @@ The details that say more than ``OK`` are below, with what each means.
      - ``<n> upatches are missing a link or their archive: <names>``
      - A loaded upatch has fewer link pins than its signed metadata
        implies, so part of it is detached, or its sealed archive is gone
-       or unusable. For a upatch with an XDP or a tcx program that is an
-       ``xdp_prog_<i>`` or ``tcx_prog_<i>`` pin or the link of another
-       attach program: a device going away is not a missing link, but a
-       loaded upatch whose whole pin directory is gone is.
+       or unusable. For a upatch with an XDP or a tcx program, or with a
+       uprobe or uretprobe program without a binary, that is an
+       ``xdp_prog_<i>``, ``tcx_prog_<i>`` or ``uprobe_prog_<i>`` pin or
+       the link of another attach program: a device going away or a
+       file without a link is not a missing link, but a loaded upatch
+       whose whole pin directory is gone is.
        Handle it as an incident.
    * - ``UpatchesMeasured``
      - ``ALERT``
@@ -389,7 +393,14 @@ The details that say more than ``OK`` are below, with what each means.
        have. ``<upatch> (<n> files lack a policy bit of its plan)``, or
        ``1 file lacks``, counts the files that a label of the plan
        names and that do not carry its bit, a file once for each path
-       or pattern that names it. A device added
+       or pattern that names it. ``<upatch> (<n> uprobe links of its plan are not
+       attached)``, or ``1 uprobe link of its plan is not attached``,
+       counts the links into files that the next pass attaches and the
+       ``"fail"`` links whose path holds no file of their build, and
+       ``<upatch> (<n> uprobe links are not in its plan)``, or ``1
+       uprobe link is not in its plan``, the links the upatch holds
+       that its plan no longer names, which the next pass removes;
+       ``upatch get`` lists each with its file and reason. A device added
        in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not
@@ -606,8 +617,8 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
        :doc:`/operate/run/attest`.
    * - ``degraded``
      - Enforcement is up, but this report has no register to check, or
-       the device links of a upatch are not those its attach script
-       plans.
+       the links of a upatch on devices or into files are not those its
+       attach script plans.
      - Read the reason. See :ref:`status-degraded`.
    * - ``reboot-pending``
      - A config activation is pending until the next reboot. Every

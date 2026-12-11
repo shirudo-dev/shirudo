@@ -39,7 +39,7 @@ privilege, so it runs on a machine without shirudo's kernel.
 
 The use is a dry run of a rule: record once on a node, change the
 script, build, and replay each build over the same recording until the
-plan names the devices it should.
+plan names the devices and the files it should.
 
 ``replay`` does not check the signature of the file and does not hash
 its payload. A target runs a script only from data the kernel verified,
@@ -60,12 +60,14 @@ The report starts with ``Path:``, ``Name:``, ``Payload sha256:`` and
 ``Recording:``. The name and the payload digest are the ones the header
 of the file gives, as ``upatch info`` prints them. The sections
 ``Links``, ``Map entries``, ``Owned maps`` and ``Policy labels``
-follow, with the columns :doc:`upatch-plan` describes.
+follow, and ``Uprobe links`` after ``Links`` for a upatch with a uprobe
+or uretprobe program that names no binary, with the columns
+:doc:`upatch-plan` describes.
 
 ``--json`` prints one object with ``schema``, ``path``, ``name``,
 ``payload_sha256``, ``recording`` and the keys ``links``,
-``map_entries``, ``owned_maps`` and ``policy_labels`` of
-:doc:`upatch-plan`.
+``uprobe_links``, ``map_entries``, ``owned_maps`` and ``policy_labels``
+of :doc:`upatch-plan`.
 
 Options
 -------

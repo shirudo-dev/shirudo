@@ -39,17 +39,24 @@ to that command brings in line.
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | ENTRIES with `max=<n>` cells in the map list |
 | Program a link of a plan names | | PROGRAM | `program` | an attach plan, `upatch plan`, the eventlog, `status` eventlog, `upatch get` | `program=<name>` in the DETAIL cell of `status` |
 | Signed section of that program | | SECTION | `section` in a link object | `upatch get`, `upatch plan`, `upatch replay` | |
-| What a plan asks for when a device refuses a link | | ON REFUSAL | `on_refusal`, `fail` or `skip` | an attach plan, `upatch plan`, `upatch replay` | |
-| Links of a plan | `Links (<n>):` | | `links`, an array of link objects | `upatch plan`, `upatch replay` | |
+| What a plan asks for when a device refuses a link, or a path holds no file of a link's build | | ON REFUSAL | `on_refusal`, `fail` or `skip` | an attach plan, `upatch plan`, `upatch replay` | |
+| Links of a plan on devices | `Links (<n>):` | | `links`, an array of link objects | `upatch plan`, `upatch replay` | |
+| Links of a plan into files | `Uprobe links (<n>):`, only for a upatch with a uprobe program by plan | | `uprobe_links`, an array of link objects, always there | `upatch plan`, `upatch replay` | |
+| Path of the file a link goes into | | FILE, the last column but REASON | `file` | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | `?` and `null` for a link no plan names |
+| GNU build ID a link's file must have | | BUILD ID | `build_id`, lower-case hex of all its bytes | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | `?` and `null` for a link no plan names |
+| File offset of a link's probe | | OFFSET | `offset`, a number | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | an OFFSET cell is hex, `0x35920`; `offset 0x<n>` in messages |
+| Cookie of a link | | COOKIE | `cookie`, a number | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | a COOKIE cell is hex, `0x0` |
+| Bytes a link expects at its offset | | | `expect`, lower-case hex, `null` without them | an attach plan (a string), `upatch plan`, `upatch replay` | |
 | Map entries of a plan | `Map entries (<n>):` | MAP, KEY, VALUE | `map_entries`, an array of objects with `map`, and `key` and `value` in hex | `upatch plan`, `upatch replay` | a KEY or VALUE cell shows 32 bytes and `..` |
 | Maps a plan owns | `Owned maps (<n>):` | | `owned_maps`, an array of names | `upatch plan`, `upatch replay` | |
 | Policy labels of a plan | `Policy labels (<n>):` | PATH, BIT | `policy_labels`, an array of objects with `path` and `bit`, a number | an attach plan (`labels`), `upatch plan`, `upatch replay` | a BIT cell is hex, `0x4`; `<n> files lack a policy bit of its plan` in the DETAIL cell of `status` |
 | Index of a device | | IFINDEX | `ifindex` | an attach plan, `upatch plan`, the eventlog, `status` eventlog, `upatch get` | `ifindex=<n>` in the DETAIL cell of `status`, `(ifindex %u)` in messages |
 | Name of a device | | DEVICE | `device` | the eventlog, `status` eventlog, `upatch get` | `device=<name>` in the DETAIL cell of `status` |
 | Device links of a upatch | `Device links (<n>):` | | `links`, an array of link objects | `upatch get` | `null` with the reason in `links_error` when they cannot be read |
-| State of a device link | | STATE | `state`: `attached`, `pending`, `refused`, `skipped`, `unplanned` or `away` | `upatch get` | |
+| Links of a upatch into files | `Uprobe links (<n>):` | | `uprobe_links`, an array of link objects | `upatch get`, the link table of a keepalive | `null` with `links` in `upatch get`; left out of a link table without one |
+| State of a link | | STATE | `state`: `attached`, `pending`, `refused`, `skipped`, `unplanned` or `away`; a link into a file is never `refused` or `away` | `upatch get` | |
 | Place of an attached tcx link in the chain of its device, from 1 | | POSITION | `position` | `upatch get` | |
-| Why a device link is not attached | | REASON | `reason` | `upatch get` | the words `status` gives under `PlansApplied` |
+| Why a link is not attached | | REASON | `reason` | `upatch get` | for a device link the words `status` gives under `PlansApplied` |
 
 ## Certificates and keys
 

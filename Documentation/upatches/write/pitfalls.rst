@@ -172,6 +172,32 @@ queueing discipline of the device takes a sent one.
 - It sees only the devices it is attached to, in the initial network
   namespace, like an ``xdp`` program.
 
+What a uprobe program by plan does not see
+------------------------------------------
+
+A ``uprobe`` or ``uretprobe`` program whose section names no binary
+runs in the files its attach script gives it a link in
+(:doc:`attach-kinds`), and the kernel skips its runs as it does those
+of any uprobe:
+
+- It sees only the processes that run a file with a link. A build of
+  the library that the script has no link for, a copy at another path
+  and a copy inside a container's file system have none, and a process
+  that maps one runs the code without the program.
+- It misses the processes that start on a replaced file before the next
+  reconcile pass, up to 60 seconds, and those that start between boot
+  and the first pass, since the initrd rarely holds the file. A process
+  that maps a file without a link keeps running without the program
+  until the pass has put the link in.
+- It reads its cookie as the link of the file gives it. A program that
+  takes an offset or a size from the cookie trusts the table of the
+  attach script for every build, and a wrong row reads or writes at the
+  wrong place in every process of that build.
+
+A upatch that refuses what the program would see refuses the file
+without a link as well, in an ``lsm`` program, or it holds only the
+processes that happen to run a file it knows.
+
 RCU pointers in sleepable programs
 ----------------------------------
 

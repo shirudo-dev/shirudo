@@ -7,7 +7,7 @@
  * prog_specs_parse() reads nothing outside it, gives every program a known
  * role and kind with terminated names, every uprobe an absolute path and
  * rising offsets, every kprobe multi program terminated, strictly rising
- * names in its buffer, every XDP and tcx program neither target nor
+ * names in its buffer, every program a plan places neither target nor
  * offset, in its entry too, and frees all it took on refusal, as
  * prog_specs_free() does.
  */
@@ -97,7 +97,7 @@ static void kprobe_multi_valid(const struct prog_spec *s)
 static void attach_valid(const struct prog_spec *s)
 {
 	__CPROVER_assert(!s->map[0], "no map");
-	__CPROVER_assert(s->kind <= UPATCH_ATTACH_TCX_EGRESS, "a known attach kind");
+	__CPROVER_assert(s->kind <= UPATCH_ATTACH_URETPROBE_PLAN, "a known attach kind");
 	if (kind_is_kprobe_multi(s->kind))
 		kprobe_multi_valid(s);
 	if (!needs_target(s->kind)) {
@@ -141,8 +141,8 @@ static void spec_valid(const struct prog_spec *s)
 	}
 }
 
-/* The spec of a device program has no field for a site, so the entry is what shows one. */
-static void device_entry_bare(const __u8 *metadata, __u32 idx)
+/* The spec of a program a plan places has no field for a site, so the entry is what shows one. */
+static void planned_entry_bare(const __u8 *metadata, __u32 idx)
 {
 	const struct upatch_prog_entry empty = {};
 	struct upatch_prog_entry e;
@@ -152,7 +152,7 @@ static void device_entry_bare(const __u8 *metadata, __u32 idx)
 	__CPROVER_assert(!e.offset &&
 			 !memcmp(e.target, empty.target, sizeof(e.target)) &&
 			 !memcmp(e.map, empty.map, sizeof(e.map)),
-			 "a device entry without a site");
+			 "an entry a plan places without a site");
 }
 
 void harness(void)
@@ -179,8 +179,8 @@ void harness(void)
 	for (i = 0; i < nr_progs; i++) {
 		spec_valid(&specs[i]);
 		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH &&
-		    kind_is_device(specs[i].kind))
-			device_entry_bare(metadata, i);
+		    kind_is_planned(specs[i].kind))
+			planned_entry_bare(metadata, i);
 	}
 	prog_specs_free(specs, nr_progs);
 }

@@ -160,6 +160,26 @@ wait_fixture_jobs()
 	pids=()
 }
 
+# The file offset of a function of an ELF file, which a uprobe takes.
+# function_offset <file> <function>
+function_offset()
+{
+	local file="$1"
+	local value type offset vaddr filesz
+
+	value="$(readelf -sW "$file" |
+		awk -v name="$2" '$4 == "FUNC" && $8 == name { print $2; exit }')"
+	[[ -n "$value" ]] || return 1
+	while read -r type offset vaddr _ filesz _; do
+		[[ "$type" == LOAD ]] || continue
+		if ((0x$value >= vaddr && 0x$value - vaddr < filesz)); then
+			printf '%s\n' "$((0x$value - vaddr + offset))"
+			return 0
+		fi
+	done < <(readelf -lW "$file")
+	return 1
+}
+
 queue_fixture()
 {
 	"$@" &
@@ -912,6 +932,15 @@ queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
+# The script of this one places its programs at fooFunc of the uprobe
+# target by build ID and file offset, which only the target's build gives.
+uprobe_plan_build_id="$(readelf -n /tmp/shirudo-test-uprobe-target |
+	sed -n 's/^ *Build ID: //p')"
+[[ -n "$uprobe_plan_build_id" ]] || die "the uprobe target has no build ID"
+uprobe_plan_offset="$(function_offset /tmp/shirudo-test-uprobe-target fooFunc)" ||
+	die "cannot find the file offset of fooFunc in the uprobe target"
+queue_fixture build_fixture uprobe-plan.bpf.c shirudo-test-uprobe-plan "$FIXTURE_WORK/trusted" \
+	"-DUPROBE_PLAN_FOO_OFFSET=$uprobe_plan_offset -DUPROBE_PLAN_BUILD_ID=\"$uprobe_plan_build_id\""
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
@@ -988,7 +1017,7 @@ observability_anomaly_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 for device_fixture in xdp-virtual xdp-conflict xdp-vm tcx-a tcx-b \
 		tcx-order-a tcx-order-b tcx-order-c attach-maps \
-		attach-maps-plain attach-labels; do
+		attach-maps-plain attach-labels uprobe-plan; do
 	device_name="shirudo-test-$device_fixture"
 	device_payload="$($REPO_ROOT/shirudo upatch info \
 		"$TMP_DIR/fixtures/$device_name.upatch" --json | \

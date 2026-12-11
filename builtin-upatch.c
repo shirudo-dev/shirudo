@@ -71,6 +71,7 @@
 #include "util/upatch_maps_otel.h"
 #include "util/tcx.h"
 #include "util/upatch_pins.h"
+#include "util/upatch_probes.h"
 #include "util/upatch_resolve.h"
 #include "util/upatch_verify.h"
 #include "util/upatch_table.h"
@@ -158,7 +159,8 @@ static const char *cat_from_target_errno(int e)
 
 /*
  * attach_and_pin_progs() fails with a negative errno, or with a positive
- * enum xdp_attach_err or tcx_attach_err for a device.
+ * enum xdp_attach_err or tcx_attach_err for a device and an enum
+ * probe_attach_err for a file.
  */
 static const char *cat_from_attach_err(int err)
 {
@@ -173,6 +175,10 @@ static const char *cat_from_attach_err(int err)
 		return "xdp_driver_refused";
 	case XDP_ERR_OCCUPIED:
 		return "xdp_device_occupied";
+	case PROBE_ERR_SITE:
+		return "uprobe_site_mismatch";
+	case PROBE_ERR_REFUSED:
+		return "uprobe_refused";
 	case XDP_ERR_LINK_SCOPE:
 	case TCX_ERR_LINK_SCOPE:
 	case -EXDEV:
@@ -1373,7 +1379,8 @@ static int perf_event_open_probe(const char *pmu, const char *name,
 	return fd >= 0 ? (int)fd : -errno;
 }
 
-static int prog_attach_perf_event(int prog_fd, int perf_fd)
+/* The program reads the cookie with bpf_get_attach_cookie(). */
+static int prog_attach_perf_event(int prog_fd, int perf_fd, __u64 cookie)
 {
 	union bpf_attr attr = {};
 	long fd;
@@ -1381,6 +1388,7 @@ static int prog_attach_perf_event(int prog_fd, int perf_fd)
 	attr.link_create.prog_fd = (__u32)prog_fd;
 	attr.link_create.target_fd = (__u32)perf_fd;
 	attr.link_create.attach_type = BPF_PERF_EVENT;
+	attr.link_create.perf_event.bpf_cookie = cookie;
 	fd = syscall(__NR_bpf, BPF_LINK_CREATE, &attr, sizeof(attr));
 	return fd >= 0 ? (int)fd : -errno;
 }
@@ -1417,8 +1425,10 @@ static const char *attach_kind_name(__u32 kind)
 	case UPATCH_ATTACH_URETPROBE_MULTI:
 		return "uretprobe.multi";
 	case UPATCH_ATTACH_UPROBE:
+	case UPATCH_ATTACH_UPROBE_PLAN:
 		return "uprobe";
 	case UPATCH_ATTACH_URETPROBE:
+	case UPATCH_ATTACH_URETPROBE_PLAN:
 		return "uretprobe";
 	default:
 		return "unknown";
@@ -1579,7 +1589,7 @@ static int prog_attach_for_spec(int prog_fd,
 	}
 	if (perf_fd < 0)
 		return perf_fd;
-	link_fd = prog_attach_perf_event(prog_fd, perf_fd);
+	link_fd = prog_attach_perf_event(prog_fd, perf_fd, 0);
 	close(perf_fd);
 	return link_fd;
 }
@@ -1846,8 +1856,11 @@ static const char *device_attach_strerror(int err)
 					   xdp_attach_strerror(err);
 }
 
+/* The positive errno of what kept a link of a plan from its device or file. */
 static int device_attach_errno(int err)
 {
+	if (err >= PROBE_ERR_SITE)
+		return probe_attach_errno(err);
 	return err >= TCX_ERR_CHAIN_FULL ? tcx_attach_errno(err) :
 					   xdp_attach_errno(err);
 }
@@ -2199,6 +2212,162 @@ static bool device_attach_gone(int err, const struct device_attach *a)
 	return xdp_attach_device_gone(err, a->ifindex);
 }
 
+static int probe_site_fits(const struct attach_probe *probe,
+			   const struct probe_file *file)
+{
+	__u8 found[ATTACH_PROBE_EXPECT_MAX];
+	ssize_t n;
+
+	if (probe->offset >= file->size)
+		return PROBE_ERR_SITE;
+	if (!probe->expect_len)
+		return 0;
+	n = pread(file->fd, found, probe->expect_len, probe->offset);
+	if (n < 0)
+		return -errno;
+	return (size_t)n == probe->expect_len && !memcmp(found, probe->expect, (size_t)n) ?
+	       0 : PROBE_ERR_SITE;
+}
+
+/* What the kernel answers to a probe at an offset it does not take. */
+#define KERNEL_ENOTSUPP	524
+
+/*
+ * The file is open and of the build by now, so a name that is missing is
+ * the event source of a kernel without uprobe events.
+ */
+static int probe_open_err(int err)
+{
+	switch (err) {
+	case -EINVAL:
+	case -ENOEXEC:
+	case -KERNEL_ENOTSUPP:
+		return PROBE_ERR_REFUSED;
+	case -ENOENT:
+	case -ENOTDIR:
+		return -EOPNOTSUPP;
+	default:
+		return err;
+	}
+}
+
+static int probe_link_matches(int link_fd, const struct attach_probe *probe,
+			      bool retprobe)
+{
+	struct bpf_link_info info = {};
+	__u32 len = sizeof(info);
+
+	if (bpf_link_get_info_by_fd(link_fd, &info, &len))
+		return -errno;
+	if (info.type != BPF_LINK_TYPE_PERF_EVENT ||
+	    info.perf_event.type != (retprobe ? BPF_PERF_EVENT_URETPROBE :
+						BPF_PERF_EVENT_UPROBE) ||
+	    info.perf_event.uprobe.offset != probe->offset ||
+	    info.perf_event.uprobe.cookie != probe->cookie ||
+	    info.perf_event.uprobe.ref_ctr_offset)
+		return -EXDEV;
+	return 0;
+}
+
+/*
+ * 0 with the link pinned for name, an enum probe_attach_err or a negative
+ * errno. The event is opened on the descriptor whose build ID st has, so
+ * the probe goes into that inode, whatever the path names by now, and the
+ * pin is named for it. Unpinned, a closed link detaches.
+ */
+static int probe_attach_one(const char *name, int prog_fd, __u32 kind,
+			    const struct attach_probe *probe,
+			    const struct probe_status *st)
+{
+	struct upatch_probe_pin named = { .dev = st->file->dev, .ino = st->file->ino };
+	bool retprobe = kind == UPATCH_ATTACH_URETPROBE_PLAN;
+	char path[64], pin[PATH_MAX];
+	int perf_fd, link_fd, ret;
+
+	ret = probe_site_fits(probe, st->file);
+	if (ret)
+		return ret;
+	memcpy(named.id, st->id, sizeof(named.id));
+	if (upatch_probe_link_pin(pin, sizeof(pin), name, &named) ||
+	    strsprintf(path, sizeof(path), "/proc/self/fd/%d", st->file->fd) < 0)
+		return -ENAMETOOLONG;
+	perf_fd = perf_event_open_probe("uprobe", path, probe->offset, retprobe);
+	if (perf_fd < 0)
+		return probe_open_err(perf_fd);
+	link_fd = prog_attach_perf_event(prog_fd, perf_fd, probe->cookie);
+	close(perf_fd);
+	if (link_fd < 0)
+		return link_fd;
+	ret = probe_link_matches(link_fd, probe, retprobe);
+	if (!ret)
+		ret = obj_pin(link_fd, pin);
+	close(link_fd);
+	return ret;
+}
+
+/*
+ * Attaches the links of the plan that put program into files, each pinned
+ * for name. A link whose path names no file of its build is left out when
+ * it says so and fails a load otherwise. A boot restore goes on without
+ * it, since the initrd has other files than the root: status reports the
+ * link, and a reconcile pass attaches it once its file is there.
+ */
+static int attach_probe_links(const char *name, __u32 program, __u32 kind,
+			      int prog_fd, const struct device_plan *by,
+			      const struct upatch_probes *probes)
+{
+	const char *function = by->programs[program].name;
+	const struct attach_plan *plan = by->plan;
+	const char *label = attach_kind_name(kind);
+	__u32 made = 0, left_out = 0, i;
+
+	for (i = 0; i < plan->nr_probes; i++) {
+		const struct attach_probe *probe = &plan->probes[i];
+		const struct probe_status *st = &probes->status[i];
+		int ret;
+
+		if (probe->program != program)
+			continue;
+		if (st->state == UPATCH_LINK_SKIPPED) {
+			left_out++;
+			continue;
+		}
+		if (!st->to_attach && !by->refused) {
+			pr_warn("%s: %s stays out of %s until a reconcile pass finds the build of its link there: %s",
+				label, function, probe->file, st->reason);
+			continue;
+		}
+		if (!st->to_attach) {
+			pr_err("%s: %s cannot go into %s: %s", label, function,
+			       probe->file, st->reason);
+			return st->file_err;
+		}
+		ret = probe_attach_one(name, prog_fd, kind, probe, st);
+		if (ret) {
+			pr_err("%s: attach %s at offset 0x%x of %s: %s", label, function,
+			       probe->offset, probe->file, probe_attach_strerror(ret));
+			return ret;
+		}
+		made++;
+		pr_info("%s: attached %s at offset 0x%x of %s", label, function,
+			probe->offset, probe->file);
+	}
+	if (left_out)
+		pr_info("%s: left out %u %s of %s whose file is absent or of another build",
+			label, left_out, left_out == 1 ? "link" : "links", function);
+	if (!made)
+		pr_info("%s: %s is in no file yet, as no path of its plan holds a file of the build that a link names",
+			label, function);
+	return 0;
+}
+
+static int unlink_probe_pin(const struct upatch_probe_pin *named, const char *pin,
+			    void *ctx)
+{
+	unlink(pin);
+	return 0;
+}
+
 /*
  * Attaches the links of the plan that name the program of a, each pinned
  * in dir. A device that is gone since the script read it is passed over:
@@ -2281,6 +2450,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	int grant __cleanup(pin_grant_close) = -1;
 	bool made_dir = false, made_serializers = false;
 	__u32 i, attach_count = 0, attach_seen = 0;
+	struct upatch_probes probes = {};
 	char pin[PATH_MAX + 32];
 	__u32 pinned_links = 0;
 	bool has_device = false;
@@ -2295,7 +2465,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
 		return -ENAMETOOLONG;
 	for (i = 0; i < nr_progs; i++)
-		if (kind_is_device(specs[i].kind))
+		if (kind_is_planned(specs[i].kind))
 			has_device = true;
 
 	ret = mkdir_if_absent(BPFFS_UPATCHES_DIR, 0700, NULL);
@@ -2321,6 +2491,14 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 		goto out;
 	}
 	count_attach_progs(specs, nr_progs, &attach_count);
+	if (by->plan && by->plan->nr_probes) {
+		struct probe_pins none = {};
+
+		/* A load starts without a pin, so each link is to attach or to leave out. */
+		ret = upatch_probes_compare(by->plan, specs, &none, &probes);
+		if (ret)
+			goto out;
+	}
 
 	for (i = 0; i < nr_progs; i++) {
 		const struct prog_desc *pd =
@@ -2386,6 +2564,19 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 			if (!by->plan)
 				continue;
 			ret = attach_device_links(&a, by, dir, &pinned_links);
+			if (ret)
+				goto out;
+			continue;
+		}
+		if (kind_is_uprobe_plan(spec->kind)) {
+			ret = pin_device_prog(inner_fd, name, spec->kind, i);
+			if (ret)
+				goto out;
+			made[i] = true;
+			if (!by->plan)
+				continue;
+			ret = attach_probe_links(name, i, spec->kind, inner_fd, by,
+						 &probes);
 			if (ret)
 				goto out;
 			continue;
@@ -2467,6 +2658,7 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 		}
 	}
 out:
+	upatch_probes_free(&probes);
 	if (ret) {
 		while (pinned_links) {
 			pinned_links--;
@@ -2474,9 +2666,11 @@ out:
 					     pinned_links))
 				unlink(pin);
 		}
+		if (by->plan && by->plan->nr_probes)
+			upatch_each_probe_link(name, unlink_probe_pin, NULL);
 		attach_seen = 0;
 		for (i = 0; i < nr_progs; i++) {
-			if (made[i] && kind_is_device(specs[i].kind) &&
+			if (made[i] && kind_is_planned(specs[i].kind) &&
 			    !upatch_dev_prog_pin(pin, sizeof(pin), name,
 						 specs[i].kind, i))
 				unlink(pin);
@@ -2826,8 +3020,9 @@ static int upatch_payload_check(const struct signed_load *sl)
 }
 
 /*
- * A plan is all that puts a device program on a device, and it names the
- * program by the function the script section has at the program's index.
+ * A plan is all that puts a device program on a device and a uprobe program
+ * without a binary into a file, and it names the program by the function
+ * the script section has at the program's index.
  */
 static int upatch_script_prepare(struct signed_load *sl)
 {
@@ -2848,13 +3043,16 @@ static int upatch_script_prepare(struct signed_load *sl)
 		return 1;
 	}
 	for (i = 0; i < u->hdr.nr_progs; i++) {
-		if (!kind_is_device(sl->prog_specs[i].kind))
+		__u32 kind = sl->prog_specs[i].kind;
+
+		if (!kind_is_planned(kind))
 			continue;
-		pr_err("upatch: '%s' has no attach script to say which devices its %s program goes on; rebuild the artifact",
-		       sl->upatch_name,
-		       device_kind_label(sl->prog_specs[i].kind));
+		pr_err("upatch: '%s' has no attach script to say which %s its %s program goes %s; rebuild the artifact",
+		       sl->upatch_name, kind_is_device(kind) ? "devices" : "files",
+		       device_kind_label(kind), kind_is_device(kind) ? "on" : "into");
 		rep_fail(rep, "parse", "parser_rejected", 0,
-			 "device program without an attach script");
+			 kind_is_device(kind) ? "device program without an attach script" :
+			 "uprobe program without a binary and without an attach script");
 		return 1;
 	}
 	return 0;
@@ -3189,7 +3387,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 		return 0;
 	}
 	if (!rep && ret == -EINVAL) {
-		pr_warn("upatch restore: the attach script of %s failed, so it is restored without the device links and map entries of a plan",
+		pr_warn("upatch restore: the attach script of %s failed, so it is restored without the links and map entries of a plan",
 			sl->upatch_name);
 		return 0;
 	}
@@ -3269,7 +3467,7 @@ static int upatch_plan_maps(struct signed_load *sl)
 	if (!ret)
 		return 0;
 	if (!sl->rep) {
-		pr_warn("upatch restore: the maps of %s did not take the entries of its plan, so it is restored without the device links and map entries of a plan",
+		pr_warn("upatch restore: the maps of %s did not take the entries of its plan, so it is restored without the links and map entries of a plan",
 			sl->upatch_name);
 		sl->planned = false;
 		return 0;
@@ -5522,6 +5720,7 @@ struct upatch_get_ctx {
 	__u32		n_recs;	/* raw line_info record count, for free() */
 	struct btf	*btf;
 	bool		device_progs;
+	bool		file_progs;
 	int		links_ret;	/* of upatch_device_links() */
 	struct upatch_link_table links;
 };
@@ -5646,7 +5845,8 @@ static void get_device_links(struct upatch_get_ctx *c)
 	struct upatch_pins pins;
 
 	c->links_ret = upatch_pins_read(c->upatch, &pins);
-	c->device_progs = c->links_ret || pins.nr_dev_progs;
+	c->device_progs = c->links_ret || pins.nr_dev_progs > pins.nr_file_progs;
+	c->file_progs = !c->links_ret && pins.nr_file_progs;
 	if (!c->links_ret && pins.nr_dev_progs)
 		c->links_ret = upatch_device_links(c->upatch, &c->links);
 }
@@ -5672,14 +5872,16 @@ static void render_device_links_text(const struct upatch_get_ctx *c)
 		       device_links_error(c->links_ret));
 		return;
 	}
-	printf("\nDevice links (%u):\n", c->links.nr);
-	if (!c->links.nr) {
+	printf("\nDevice links (%u):\n", upatch_link_table_count(&c->links, false));
+	if (!upatch_link_table_count(&c->links, false)) {
 		printf("  none\n");
 		return;
 	}
 	for (i = 0; i < c->links.nr; i++) {
 		const struct upatch_device_link *link = &c->links.rows[i];
 
+		if (link->in_file)
+			continue;
 		program = max(program, strlen(link->program));
 		section = max(section, strlen(link->section));
 		device = max(device, strlen(device_link_name(link)));
@@ -5690,6 +5892,8 @@ static void render_device_links_text(const struct upatch_get_ctx *c)
 	for (i = 0; i < c->links.nr; i++) {
 		const struct upatch_device_link *link = &c->links.rows[i];
 
+		if (link->in_file)
+			continue;
 		if (!link->position ||
 		    strsprintf(position, sizeof(position), "%u", link->position) < 0)
 			strscpy_literal(position, "none");
@@ -5704,20 +5908,86 @@ static void render_device_links_text(const struct upatch_get_ctx *c)
 	}
 }
 
-static void emit_device_links_json(struct json_emit *e,
-				   const struct upatch_get_ctx *c)
+static const char *text_or_unknown(const char *text)
+{
+	return text ? text : "?";
+}
+
+/* The widest columns last but for the reason, which is a sentence. */
+static void render_file_links_text(const struct upatch_get_ctx *c)
+{
+	size_t program = NAME_COLUMN_MIN, section = strlen("SECTION");
+	size_t id = strlen("BUILD ID"), file = strlen("FILE");
+	__u32 i;
+
+	if (!c->file_progs)
+		return;
+	if (c->links_ret) {
+		printf("\nUprobe links:\n  unavailable: %s\n",
+		       device_links_error(c->links_ret));
+		return;
+	}
+	printf("\nUprobe links (%u):\n", upatch_link_table_count(&c->links, true));
+	if (!upatch_link_table_count(&c->links, true)) {
+		printf("  none\n");
+		return;
+	}
+	for (i = 0; i < c->links.nr; i++) {
+		const struct upatch_device_link *link = &c->links.rows[i];
+
+		if (!link->in_file)
+			continue;
+		program = max(program, strlen(text_or_unknown(link->program)));
+		section = max(section, strlen(text_or_unknown(link->section)));
+		id = max(id, strlen(text_or_unknown(link->build_id)));
+		file = max(file, strlen(text_or_unknown(link->file)));
+	}
+	printf("  %-*s  %-*s  %-10s  %-18s  %-9s  %-*s  %-*s  %s\n", (int)program,
+	       "PROGRAM", (int)section, "SECTION", "OFFSET", "COOKIE", "STATE",
+	       (int)id, "BUILD ID", (int)file, "FILE", "REASON");
+	for (i = 0; i < c->links.nr; i++) {
+		const struct upatch_device_link *link = &c->links.rows[i];
+		const char *path = text_or_unknown(link->file);
+		const char *sec = text_or_unknown(link->section);
+
+		if (!link->in_file)
+			continue;
+		printf("  %-*s  ", (int)program, text_or_unknown(link->program));
+		fputs_sanitized(sec, stdout);
+		printf("%*s  0x%-8x  0x%-16llx  %-9s  %-*s  ",
+		       (int)(section - strlen(sec)), "", link->offset, link->cookie,
+		       upatch_link_state_name(link->state), (int)id,
+		       text_or_unknown(link->build_id));
+		fputs_sanitized(path, stdout);
+		printf("%*s  %s\n", (int)(file - strlen(path)), "",
+		       link->reason ? link->reason : "none");
+	}
+}
+
+static void emit_links_json(struct json_emit *e, const struct upatch_get_ctx *c,
+			    const char *key, bool in_file)
 {
 	__u32 i;
 
+	json_arr_open(e, key);
+	for (i = 0; i < c->links.nr; i++) {
+		if (c->links.rows[i].in_file == in_file)
+			upatch_link_emit_json(e, &c->links.rows[i], false);
+	}
+	json_arr_close(e);
+}
+
+static void emit_device_links_json(struct json_emit *e,
+				   const struct upatch_get_ctx *c)
+{
 	if (c->links_ret) {
 		json_kv_null(e, "links");
+		json_kv_null(e, "uprobe_links");
 		json_kv_string(e, "links_error", device_links_error(c->links_ret));
 		return;
 	}
-	json_arr_open(e, "links");
-	for (i = 0; i < c->links.nr; i++)
-		upatch_link_emit_json(e, &c->links.rows[i], false);
-	json_arr_close(e);
+	emit_links_json(e, c, "links", false);
+	emit_links_json(e, c, "uprobe_links", true);
 	json_kv_null(e, "links_error");
 }
 
@@ -5812,6 +6082,7 @@ static void render_get_text(const struct upatch_get_ctx *c,
 		printf("%s%s", maps[k].name, k + 1 < nm ? ", " : "");
 	printf("\n");
 	render_device_links_text(c);
+	render_file_links_text(c);
 
 	printf("\nSource (kernel BTF line_info):\n\n");
 	if (c->n_ents == 0)
@@ -5981,11 +6252,12 @@ static const struct help_section upatch_plan_sections[] = {
 static const struct help upatch_plan_help = {
 	.usage   = "shirudo upatch plan <name> [--record <path>] [--json]",
 	.summary = "Run the attach script of a loaded upatch and print the plan it\n"
-		   "returns for the node as it is: the device links, the map entries\n"
-		   "and the maps the plan owns. The command changes no link and no\n"
-		   "map. With --record it also writes a recording of what the script\n"
-		   "read of the node, the answers to its dumps and the build IDs of\n"
-		   "files, which `shirudo upatch replay` runs a script over on another\n"
+		   "returns for the node as it is: the links on devices and into\n"
+		   "files, the map entries, the maps the plan owns and the policy\n"
+		   "labels. The command changes no link, no map and no label. With\n"
+		   "--record it also writes a recording of what the script read of\n"
+		   "the node, the answers to its dumps and the build IDs of files,\n"
+		   "which `shirudo upatch replay` runs a script over on another\n"
 		   "machine.",
 	.sections   = upatch_plan_sections,
 	.n_sections = ARRAY_SIZE(upatch_plan_sections),
@@ -6129,12 +6401,12 @@ static const struct help_section upatch_reconcile_sections[] = {
 static const struct help upatch_reconcile_help = {
 	.usage   = "shirudo upatch reconcile [--report=<path>]",
 	.summary = "Run the attach script of each loaded upatch that has one "
-		   "and make its map\nentries and device links those of the "
-		   "plan: write the entries the plan names,\ndelete the others "
-		   "from a map the plan owns, attach the links that are "
-		   "missing\nand remove the ones the plan no longer names or "
-		   "whose device is gone. One pass;\nsystemd runs it when a "
-		   "network device changes and from a timer.",
+		   "and make its map\nentries and its links on devices and into "
+		   "files those of the plan: write the\nentries the plan names, "
+		   "delete the others from a map the plan owns, attach the\n"
+		   "links that are missing and remove the ones the plan no "
+		   "longer names or whose\ndevice is gone. One pass; systemd "
+		   "runs it when a network device changes and\nfrom a timer.",
 	.footer  =
 "Examples:\n"
 "  shirudo upatch reconcile\n"
@@ -6489,6 +6761,128 @@ static int reconcile_remove(const struct xdp_work *w,
 	return 0;
 }
 
+/*
+ * Removes the pin of each link into a file that the plan no longer names,
+ * which takes the probe out of that file.
+ */
+static int reconcile_remove_probes(const struct xdp_work *w,
+				   const struct upatch_probes *probes)
+{
+	int grant __cleanup(pin_grant_close) = -1;
+	char pin[PATH_MAX];
+	__u32 i;
+
+	for (i = 0; i < probes->pins.nr; i++) {
+		const struct probe_pinned *pinned = &probes->pins.links[i];
+
+		if (probes->planned[i])
+			continue;
+		if (grant < 0)
+			grant = pin_grant_open(w->name);
+		if (grant < 0)
+			return grant;
+		if (upatch_probe_link_pin(pin, sizeof(pin), w->name, &pinned->named))
+			return -ENAMETOOLONG;
+		if (unlink(pin))
+			return -errno;
+		pr_audit("uprobe: upatch=%s detached offset=0x%x of the file dev=0x%llx ino=0x%llx, a link its plan no longer names",
+			 w->name, pinned->offset, pinned->named.dev, pinned->named.ino);
+	}
+	return 0;
+}
+
+/* 0, or 1 after a report. */
+static int reconcile_attach_probe(const struct xdp_work *w, int prog_fd,
+				  const struct attach_probe *probe,
+				  const struct probe_status *st,
+				  struct op_report *rep)
+{
+	const char *function = w->script.script.programs[probe->program].name;
+	__u32 kind = w->specs[probe->program].kind;
+	int ret;
+
+	ret = probe_attach_one(w->name, prog_fd, kind, probe, st);
+	if (!ret) {
+		pr_audit("%s: upatch=%s attached program=%s offset=0x%x file=%s",
+			 attach_kind_name(kind), w->name, function, probe->offset,
+			 probe->file);
+		return 0;
+	}
+	pr_err("%s: upatch %s: attach %s at offset 0x%x of %s: %s",
+	       attach_kind_name(kind), w->name, function, probe->offset,
+	       probe->file, probe_attach_strerror(ret));
+	rep_fail(rep, "link_create", cat_from_attach_err(ret),
+		 probe_attach_errno(ret), "cannot put a link into a file");
+	return 1;
+}
+
+/*
+ * The plan has its links by program, so each program is opened once. A
+ * link whose path names no file of its build is left for status to report.
+ */
+static int reconcile_attach_probes(const struct xdp_work *w,
+				   const struct attach_plan *plan,
+				   const struct upatch_probes *probes,
+				   struct op_report *rep)
+{
+	__u32 program = UINT32_MAX, id, i;
+	int prog_fd = -1, ret = 0;
+
+	for (i = 0; i < plan->nr_probes && !ret; i++) {
+		const struct attach_probe *probe = &plan->probes[i];
+		const struct probe_status *st = &probes->status[i];
+
+		if (!st->to_attach)
+			continue;
+		if (probe->program != program) {
+			if (prog_fd >= 0)
+				close(prog_fd);
+			program = probe->program;
+			prog_fd = upatch_dev_prog_open(w->name,
+						       w->specs[program].kind,
+						       program, &id);
+			if (prog_fd < 0)
+				return reconcile_prog_failed(w->name, prog_fd,
+							     rep);
+		}
+		ret = reconcile_attach_probe(w, prog_fd, probe, st, rep);
+	}
+	if (prog_fd >= 0)
+		close(prog_fd);
+	return ret;
+}
+
+static int reconcile_probes(const struct xdp_work *w,
+			    const struct attach_plan *plan,
+			    struct op_report *rep)
+{
+	struct upatch_probes probes;
+	int ret;
+
+	ret = upatch_probes_read(w->name, w->specs, w->u.hdr.nr_progs, plan,
+				 &probes);
+	if (ret) {
+		pr_err("upatch reconcile: the uprobe links of %s: %s", w->name,
+		       strerror(-ret));
+		rep_fail(rep, "pre_flight", cat_from_pin_errno(-ret), ret,
+			 "cannot read the uprobe links");
+		ret = 1;
+		goto out;
+	}
+	ret = reconcile_remove_probes(w, &probes);
+	if (ret) {
+		rep_fail(rep, "link_create", ret == -EACCES || ret == -EPERM ?
+			 "lsm_denied" : "unknown", ret,
+			 "cannot remove a uprobe link");
+		ret = 1;
+		goto out;
+	}
+	ret = reconcile_attach_probes(w, plan, &probes, rep);
+out:
+	upatch_probes_free(&probes);
+	return ret;
+}
+
 static int reconcile_pins_failed(const char *name, int err,
 				 struct op_report *rep)
 {
@@ -6534,6 +6928,19 @@ static bool plan_maps_applied(const char *upatch,
 	return applied;
 }
 
+static bool plan_probes_applied(const struct xdp_work *w,
+				const struct attach_plan *plan)
+{
+	struct upatch_probes probes;
+	bool applied;
+
+	applied = !upatch_probes_read(w->name, w->specs, w->u.hdr.nr_progs, plan,
+				      &probes) &&
+		  upatch_probes_applied(&probes);
+	upatch_probes_free(&probes);
+	return applied;
+}
+
 static bool plan_labels_applied(const struct attach_plan *plan)
 {
 	__u32 lacking;
@@ -6566,7 +6973,7 @@ static int reconcile_maps(const struct xdp_work *w,
 	if (!ret)
 		return 0;
 	if (ret == -ENOENT || ret == -EINVAL) {
-		pr_err("upatch reconcile: the maps of %s did not take the entries of its plan, so its map entries and device links stay as they are",
+		pr_err("upatch reconcile: the maps of %s did not take the entries of its plan, so its map entries and links stay as they are",
 		       w->name);
 		*script_failed = true;
 		return 0;
@@ -6630,6 +7037,8 @@ static int reconcile_apply(const struct xdp_work *w,
 	}
 	ret = reconcile_attach_missing(w, plan, &pins, &missing, rep);
 	if (!ret)
+		ret = reconcile_probes(w, plan, rep);
+	if (!ret)
 		ret = reconcile_note_refused(w, &missing.refused, noted, rep);
 out:
 	tcx_links_free(&missing.tcx);
@@ -6673,6 +7082,7 @@ static int reconcile_links(const struct xdp_work *w,
 	applied = !upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs,
 				      &pins, &next) &&
 		  attach_plan_applied(plan, &pins) &&
+		  plan_probes_applied(w, plan) &&
 		  plan_maps_applied(w->name, plan) &&
 		  plan_labels_applied(plan);
 	attach_pins_free(&pins);
@@ -6692,7 +7102,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	ret = attach_script_plan(&w->script.script, &w->u, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
-		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and device links stay as they are",
+		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and links stay as they are",
 		       w->name);
 		*script_failed = true;
 		return 0;

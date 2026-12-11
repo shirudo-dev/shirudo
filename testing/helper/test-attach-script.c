@@ -4,22 +4,28 @@
 /*
  * Runs an attach script as shirudo does for a upatch and prints the plan
  * it returns, one link a line: the program, the ifindex and what a
- * refusal of the kernel does, and then one map entry a line: the map,
+ * refusal of the kernel does, then one link into a file a line: the
+ * program, the file, the build ID, the offset, the cookie, the bytes
+ * expected at the offset or -, and what a refusal does, and then one map
+ * entry a line: the map,
  * the key and the value in hex, one owned map a line and one label a
  * line: the path and the bit. With export it runs the export function
  * over the links given and prints the OTLP value of the table it returns.
  *
  *   test-attach-script [--upatch=<file.upatch>] \
  *                      [--record=<file>|--replay=<file>] <load|boot|event> \
- *                      <entrypoint> <device-programs> <other-programs> \
+ *                      <entrypoint> <placed-programs> <other-programs> \
  *                      <source>...
  *   test-attach-script [--upatch=<file.upatch>] export[=<links>] \
- *                      <function> <device-programs> <other-programs> \
+ *                      <function> <placed-programs> <other-programs> \
  *                      <source>...
  *
- * Each list of programs is <name>=<section>[,...] or - for none; only a
- * program of the first may go on a device. The links are
- * <program>:<ifindex>:<state>[:<reason>][,...]. The sources load in the
+ * Each list of programs is <name>=<section>[,...] or - for none; a plan
+ * places only a program of the first, into files when its section is a
+ * bare uprobe or uretprobe and on devices otherwise. The links are
+ * <program>:<ifindex>:<state>[:<reason>][,...], with
+ * <file>@<build id>@<offset>@<cookie> in place of the ifindex for a link
+ * into a file. The sources load in the
  * order given. The script reads the devices of the network namespace the
  * helper runs in, and as input.rodata the variables of the upatch that
  * --upatch names. With --record the dumps and the build IDs of the run go
@@ -52,7 +58,20 @@
 /* The default of map_export.log_record_max_bytes. */
 #define BODY_MAX	(1u << 20)
 
-static int add_programs(char *list, bool device, struct attach_program *programs,
+/* Of the programs a plan places, a bare uprobe or uretprobe goes into files. */
+static enum attach_site placed_site(const char *section)
+{
+	static const char *const bare[] = { "uprobe", "uprobe.s", "uretprobe", "uretprobe.s" };
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(bare); i++) {
+		if (!strcmp(section, bare[i]))
+			return ATTACH_SITE_FILE;
+	}
+	return ATTACH_SITE_DEVICE;
+}
+
+static int add_programs(char *list, bool placed, struct attach_program *programs,
 			__u32 *nr)
 {
 	char *next;
@@ -70,7 +89,7 @@ static int add_programs(char *list, bool device, struct attach_program *programs
 		*section++ = '\0';
 		programs[(*nr)++] = (struct attach_program){
 			.name = list, .section = section,
-			.site = device ? ATTACH_SITE_DEVICE : ATTACH_SITE_NONE,
+			.site = placed ? placed_site(section) : ATTACH_SITE_NONE,
 		};
 	}
 	return 0;
@@ -108,6 +127,28 @@ static char *link_field(char **at)
 	return field;
 }
 
+/* <file>@<build id>@<offset>@<cookie>, cut at each @. */
+static int file_place(char *place, struct attach_export_link *link)
+{
+	char *build_id = strchr(place, '@'), *offset, *cookie;
+	__u64 value;
+
+	offset = build_id ? strchr(build_id + 1, '@') : NULL;
+	cookie = offset ? strchr(offset + 1, '@') : NULL;
+	if (!cookie)
+		return -EINVAL;
+	*build_id++ = '\0';
+	*offset++ = '\0';
+	*cookie++ = '\0';
+	link->in_file = true;
+	link->file = place;
+	link->build_id = build_id;
+	if (parse_u64(offset, strlen(offset), UINT_MAX, &value))
+		return -EINVAL;
+	link->offset = (__u32)value;
+	return parse_u64(cookie, strlen(cookie), UINT64_MAX, &link->cookie);
+}
+
 /* The links behind the = of the first argument, which may have none. */
 static int add_links(char *arg, struct attach_export_link *links, __u32 *nr)
 {
@@ -115,8 +156,8 @@ static int add_links(char *arg, struct attach_export_link *links, __u32 *nr)
 
 	for (list = list ? list + 1 : NULL; list && *list; list = next) {
 		struct attach_export_link *link = &links[*nr];
-		char *ifindex;
-		__u64 value;
+		__u64 value = 0;
+		char *place;
 
 		next = strchr(list, ',');
 		if (next)
@@ -124,11 +165,13 @@ static int add_links(char *arg, struct attach_export_link *links, __u32 *nr)
 		if (*nr == LINKS_MAX)
 			return -EINVAL;
 		link->program = link_field(&list);
-		ifindex = link_field(&list);
+		place = link_field(&list);
 		link->state = link_field(&list);
 		link->reason = link_field(&list);
-		if (!ifindex || !link->state ||
-		    parse_u64(ifindex, strlen(ifindex), UINT_MAX, &value))
+		if (!place || !link->state)
+			return -EINVAL;
+		if (place[0] == '/' ? file_place(place, link) :
+		    parse_u64(place, strlen(place), UINT_MAX, &value))
 			return -EINVAL;
 		link->ifindex = (__u32)value;
 		(*nr)++;
@@ -177,6 +220,16 @@ static int print_plan(const struct attach_script *script,
 		       script->programs[plan->links[i].program].name,
 		       plan->links[i].ifindex,
 		       plan->links[i].skip_refused ? "skip" : "fail");
+	for (i = 0; i < plan->nr_probes && !ret; i++) {
+		const struct attach_probe *probe = &plan->probes[i];
+
+		printf("probe %s %s", script->programs[probe->program].name, probe->file);
+		ret = print_bytes(probe->build_id, probe->build_id_len);
+		printf(" 0x%x 0x%llx", probe->offset, probe->cookie);
+		if (!ret)
+			ret = print_bytes(probe->expect, probe->expect_len);
+		printf(" %s\n", probe->skip_refused ? "skip" : "fail");
+	}
 	for (i = 0; i < plan->nr_entries && !ret; i++) {
 		const struct attach_map_entry *entry = &plan->entries[i];
 
@@ -304,7 +357,7 @@ int main(int argc, char **argv)
 		      reason_of(argv[1], &reason)) ||
 	    add_programs(argv[3], true, programs, &script.nr_programs) ||
 	    add_programs(argv[4], false, programs, &script.nr_programs)) {
-		fprintf(stderr, "usage: test-attach-script [--upatch=<file.upatch>] [--record=<file>|--replay=<file>] <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
+		fprintf(stderr, "usage: test-attach-script [--upatch=<file.upatch>] [--record=<file>|--replay=<file>] <load|boot|event>|export[=<links>] <function> <placed-programs> <other-programs> <source>...\n");
 		return 2;
 	}
 	if (export)

@@ -513,6 +513,20 @@ static void push_reason(lua_State *L, enum attach_reason reason)
 	lua_setfield(L, -2, "reason");
 }
 
+static void push_file_link(lua_State *L, const struct attach_export_link *link)
+{
+	if (link->file) {
+		lua_pushstring(L, link->file);
+		lua_setfield(L, -2, "file");
+		lua_pushstring(L, link->build_id);
+		lua_setfield(L, -2, "build_id");
+	}
+	lua_pushnumber(L, link->offset);
+	lua_setfield(L, -2, "offset");
+	lua_pushnumber(L, (lua_Number)link->cookie);
+	lua_setfield(L, -2, "cookie");
+}
+
 static void push_attached(lua_State *L, const struct attach_run *run)
 {
 	__u32 i;
@@ -521,11 +535,17 @@ static void push_attached(lua_State *L, const struct attach_run *run)
 	for (i = 0; i < run->nr_attached; i++) {
 		const struct attach_export_link *link = &run->attached[i];
 
-		lua_createtable(L, 0, 4);
-		lua_pushstring(L, link->program);
-		lua_setfield(L, -2, "program");
-		lua_pushnumber(L, link->ifindex);
-		lua_setfield(L, -2, "ifindex");
+		lua_createtable(L, 0, 7);
+		if (link->program) {
+			lua_pushstring(L, link->program);
+			lua_setfield(L, -2, "program");
+		}
+		if (link->in_file) {
+			push_file_link(L, link);
+		} else {
+			lua_pushnumber(L, link->ifindex);
+			lua_setfield(L, -2, "ifindex");
+		}
 		lua_pushstring(L, link->state);
 		lua_setfield(L, -2, "state");
 		if (link->reason) {
@@ -1741,6 +1761,44 @@ static void print_links(FILE *out, const struct attach_script *script,
 	}
 }
 
+/* The widest columns last: a build ID has up to 128 digits, a path 4095 bytes. */
+static void print_probes(FILE *out, const struct attach_script *script,
+			 const struct attach_plan *plan)
+{
+	size_t program = NAME_COLUMN_MIN, section = strlen("SECTION"), id = strlen("BUILD ID");
+	char hex[2 * UPATCH_BUILD_ID_MAX + 1];
+	const struct attach_program *prog;
+	__u32 i;
+
+	fprintf(out, "\nUprobe links (%u):\n", plan->nr_probes);
+	if (!plan->nr_probes) {
+		fputs("  none\n", out);
+		return;
+	}
+	for (i = 0; i < plan->nr_probes; i++) {
+		prog = &script->programs[plan->probes[i].program];
+		program = max(program, strlen(prog->name));
+		section = max(section, strlen(prog->section));
+		id = max(id, 2 * (size_t)plan->probes[i].build_id_len);
+	}
+	fprintf(out, "  %-*s  %-*s  %-10s  %-18s  %-10s  %-*s  %s\n", (int)program, "PROGRAM",
+		(int)section, "SECTION", "OFFSET", "COOKIE", "ON REFUSAL", (int)id, "BUILD ID",
+		"FILE");
+	for (i = 0; i < plan->nr_probes; i++) {
+		const struct attach_probe *probe = &plan->probes[i];
+
+		prog = &script->programs[probe->program];
+		hex_encode(probe->build_id, probe->build_id_len, hex);
+		fputs("  ", out);
+		print_name(out, prog->name, program);
+		print_name(out, prog->section, section);
+		fprintf(out, "0x%-8x  0x%-16llx  %-10s  %-*s  ", probe->offset, probe->cookie,
+			probe->skip_refused ? "skip" : "fail", (int)id, hex);
+		fputs_sanitized(probe->file, out);
+		fputc('\n', out);
+	}
+}
+
 static void print_map_entries(FILE *out, const struct attach_plan *plan)
 {
 	size_t name = NAME_COLUMN_MIN, key = strlen("KEY");
@@ -1813,6 +1871,8 @@ void attach_plan_print(FILE *out, const struct attach_script *script,
 		       const struct attach_plan *plan)
 {
 	print_links(out, script, plan);
+	if (places_in_files(script))
+		print_probes(out, script, plan);
 	print_map_entries(out, plan);
 	print_owned_maps(out, plan);
 	print_labels(out, plan);
@@ -1832,6 +1892,24 @@ static void emit_hex(struct json_emit *e, const char *key, const __u8 *bytes,
 	xfree(hex, 2 * (size_t)len + 1);
 }
 
+static void emit_probe(struct json_emit *e, const struct attach_script *script,
+		       const struct attach_probe *probe)
+{
+	json_obj_open(e);
+	json_kv_string_lossy(e, "program", script->programs[probe->program].name);
+	json_kv_string_lossy(e, "section", script->programs[probe->program].section);
+	json_kv_string_lossy(e, "file", probe->file);
+	emit_hex(e, "build_id", probe->build_id, probe->build_id_len);
+	json_kv_u64(e, "offset", probe->offset);
+	json_kv_u64(e, "cookie", probe->cookie);
+	if (probe->expect_len)
+		emit_hex(e, "expect", probe->expect, probe->expect_len);
+	else
+		json_kv_null(e, "expect");
+	json_kv_string(e, "on_refusal", probe->skip_refused ? "skip" : "fail");
+	json_obj_close(e);
+}
+
 void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 		      const struct attach_plan *plan)
 {
@@ -1848,6 +1926,10 @@ void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 		json_kv_string(e, "on_refusal", link->skip_refused ? "skip" : "fail");
 		json_obj_close(e);
 	}
+	json_arr_close(e);
+	json_arr_open(e, "uprobe_links");
+	for (i = 0; i < plan->nr_probes; i++)
+		emit_probe(e, script, &plan->probes[i]);
 	json_arr_close(e);
 	json_arr_open(e, "map_entries");
 	for (i = 0; i < plan->nr_entries; i++) {
@@ -1927,8 +2009,12 @@ static int script_programs(const struct upatch *u,
 			return -EINVAL;
 		s->programs[i].section = *at;
 		*at += size;
-		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH && kind_is_device(specs[i].kind))
+		if (specs[i].role != UPATCH_PROG_ROLE_ATTACH)
+			continue;
+		if (kind_is_device(specs[i].kind))
 			s->programs[i].site = ATTACH_SITE_DEVICE;
+		else if (kind_is_uprobe_plan(specs[i].kind))
+			s->programs[i].site = ATTACH_SITE_FILE;
 	}
 	return 0;
 }

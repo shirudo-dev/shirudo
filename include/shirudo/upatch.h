@@ -273,8 +273,9 @@ BUILD_BUG_ON(sizeof(struct upatch_attach_script) != 96);
  * the original attach_btf_id behavior. The program bytes are hash-locked
  * by the signed loader; the site a kprobe, uprobe, cgroup or netfilter
  * program attaches at comes from here, which is why it is signed. An
- * XDP program names no site: the plan of the attach script, signed in
- * its own section, says which devices it goes on.
+ * XDP or tcx program names no site, and neither does a uprobe of a
+ * section without a binary: the plan of the attach script, signed in its
+ * own section, says which devices or files it goes on.
  */
 #define UPATCH_ATTACH_TARGET_MAX	128u
 #define UPATCH_PROG_MAGIC	0x4d475055u	/* "UPGM" le */
@@ -307,6 +308,8 @@ enum upatch_attach_kind {
 	UPATCH_ATTACH_KRETPROBE_MULTI = 13,
 	UPATCH_ATTACH_TCX_INGRESS = 14,
 	UPATCH_ATTACH_TCX_EGRESS = 15,
+	UPATCH_ATTACH_UPROBE_PLAN = 16,
+	UPATCH_ATTACH_URETPROBE_PLAN = 17,
 };
 
 enum upatch_prog_role {

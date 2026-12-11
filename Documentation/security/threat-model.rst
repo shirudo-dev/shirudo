@@ -1107,9 +1107,10 @@ decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
 The attach script that says which devices an XDP or a tcx program goes
-on, which entries the maps of its upatch hold for them and which files
-carry a policy bit, rides in a signed section as well, and runs with
-runtime authority.
+on, which files a uprobe or uretprobe program without a binary goes
+into, which entries the maps of its upatch hold for them and which
+files carry a policy bit, rides in a signed section as well, and runs
+with runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
@@ -1132,7 +1133,15 @@ plan has as a table. Its plan names a map by name, and
 shirudo writes an entry only into a map of that upatch: one the loader
 of this load made, or one pinned under the upatch's own directory. A
 label of its plan names a path, and shirudo changes there the policy
-xattr alone, by one bit that it sets. What
+xattr alone, by one bit that it sets. A link of its plan into a file
+names a path, a build ID, an offset and a cookie, all under the
+signature. shirudo opens the file as it does for ``shirudo.build_id()``,
+attaches the program only when the file's build ID is the one the link
+names, through the descriptor it read the ID from, and compares the
+offset and the cookie the kernel reports for the link before it pins
+it. The name of that pin holds a hash of the link and the device and
+inode of the file, in the bpffs where only shirudo makes pins, since the
+kernel does not report the file of a uprobe link. What
 it reads is root's to shape,
 unlike the map bytes a decoder reads: R21 says what that leaves open.
 
@@ -2062,6 +2071,24 @@ R21 upatches can be neutralized by changing their targets
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). These
    are readings of the kernel source and are not tested.
 
+   A uprobe or uretprobe program that its attach script places follows
+   a file to a new inode only at a reconcile pass, and only when the
+   new file has a build ID that a link of the plan names. A process that
+   starts on a replaced file before the pass, up to 60 seconds, or
+   between boot and the first pass, runs without the program, and so
+   does every process on a file whose build the plan does not know. The
+   build ID is a note in the file that root writes: root takes a
+   library out of every plan by changing the note, and gives any file
+   the ID of a known build, which then takes the probes at the offsets
+   the script has for that build, in code they were not read from.
+   ``status`` compares the plan with the pins on the same node, from
+   the build IDs it reads itself. A link whose ``on_refusal`` is
+   ``"skip"`` and whose path holds no file of its build is the plan
+   applied, so the verdict stays ``ok`` when root replaces the library
+   with a build the plan skips. The bytes a link expects at its offset
+   catch a script whose offset is wrong for a build, not a file that
+   root wrote.
+
    Device coverage, of XDP and of tcx programs, is reconciled, not
    continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -2164,7 +2191,10 @@ R21 upatches can be neutralized by changing their targets
    reader that a crafted file reaches would run with
    that authority; the state takes source text only and its compiler is
    off, so root supplies data and no code. The same ELF reader takes the
-   binary of a uprobe at a load.
+   binary of a uprobe at a load, and each file that a plan puts a link
+   into, at a load, at boot restore, at each reconcile pass and for
+   ``status`` and ``upatch get``, which a file system that root serves
+   can hold as well, with no deadline.
 
    Nothing compares the devices two XDP upatches name before both are
    published. A device runs one native XDP program, so the second gets
@@ -2208,7 +2238,8 @@ R21 upatches can be neutralized by changing their targets
    serves an operator who writes or checks a rule, and is no evidence
    of which devices run a program (``t3124``).
 
-   The keepalive names the device links of every loaded upatch by a
+   The keepalive names the links of every loaded upatch, on devices
+   and into files, by a
    hash and two counts, ``attach_sha256``, ``attach_count`` and
    ``attach_missing``. They come from the same reads, and the quote
    covers them as it covers the rest of the body: it shows that the
@@ -2250,7 +2281,9 @@ R21 upatches can be neutralized by changing their targets
    script says which should exist now. A pin that disappears while the
    plan names its device looks like a device not yet attached:
    ``status`` lists it as ``not attached`` and the next reconcile
-   attaches again. This assumes the private bpffs guards hold: removing
+   attaches again. The link pins of a program that a plan puts into
+   files are the same, and ``status`` counts one that is gone among the
+   links that are not attached. This assumes the private bpffs guards hold: removing
    or renaming a pin needs runtime authority, and an attempt without it
    is refused and counted as ``PinUnlink`` or ``PinRename``. A task that
    has that authority, or gets past the guards, can detach such a link

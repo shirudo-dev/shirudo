@@ -9,6 +9,9 @@
 # a manifest it cannot embed whole. A script reads the variables of its
 # upatch's .rodata as input.rodata, and shirudo encodes a key or a value
 # its plan gives as a table by the type the upatch declares for the map.
+# A uprobe or uretprobe section that names no binary builds with a
+# manifest, its plan puts the program into a file by build ID, offset and
+# cookie, and its export function reads the links shirudo found there.
 # Needs clang + shirudo-build (skips otherwise).
 
 cd "$(dirname "$0")/../.."
@@ -382,6 +385,106 @@ test_expect_success 'another language or API fails the build' '
 	program "$WORK/abi" "$(manifest m "\"attach.lua\"" attach | sed "s/api_version = 1/api_version = 2/")" &&
 	lua "$WORK/abi" &&
 	refused "$WORK/abi" "unsupported attach script ABI"
+'
+
+# probes <dir>: a uprobe and a uretprobe program that name no binary, with
+# the manifest of a script that puts both into a library of one build.
+probes() {
+	mkdir -p "$1" &&
+	cat >"$1/t.bpf.c" <<EOF &&
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include "attach.h"
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+
+$(manifest m '"attach.lua"' attach export)
+
+SEC("uprobe")
+int on_call(struct pt_regs *ctx)
+{
+	return bpf_get_attach_cookie(ctx) != 0;
+}
+
+SEC("uretprobe.s")
+int on_ret(struct pt_regs *ctx)
+{
+	return 0;
+}
+EOF
+	cat >"$1/attach.lua" <<EOF
+local library = { file = "/usr/lib/libssl.so.3", build_id = "9512711d" }
+
+function attach(input)
+	return { links = {
+		{ program = "on_ret", file = library.file, build_id = library.build_id,
+		  offset = 0xbaa40, expect = "\\243\\15" },
+		{ program = "on_call", file = library.file, build_id = library.build_id,
+		  offset = 0x35920, cookie = 0x78008b, on_refusal = "skip" },
+	} }
+end
+
+function export(input)
+	local held = {}
+
+	for _, link in ipairs(input.attached) do
+		if link.file == library.file and link.state == "attached" then
+			held[#held + 1] = link.program .. "+" .. link.offset .. "/" .. link.cookie
+		end
+	end
+	return { held = table.concat(held, " ") }
+end
+EOF
+}
+
+test_expect_success 'a uprobe section that names no binary builds with an attach script' '
+	probes "$WORK/probes" &&
+	build "$WORK/probes" &&
+	"$S" upatch info "$WORK/probes/u.upatch" >"$WORK/probes/info" 2>/dev/null &&
+	grep -q "Program: *on_call (uprobe)\$" "$WORK/probes/info" &&
+	grep -q "Program: *on_ret (uretprobe.s)\$" "$WORK/probes/info"
+'
+
+PLACED=on_call=uprobe,on_ret=uretprobe.s
+
+test_expect_success 'a plan puts such a program into a file by build ID, offset and cookie' '
+	[ -x "$H" ] &&
+	"$H" --upatch="$WORK/probes/u.upatch" load attach "$PLACED" - \
+		"$WORK/probes/attach.lua" >"$WORK/probes/plan" &&
+	sed -n 1p "$WORK/probes/plan" |
+		grep -qx "probe on_call /usr/lib/libssl.so.3 9512711d 0x35920 0x78008b - skip" &&
+	sed -n 2p "$WORK/probes/plan" |
+		grep -qx "probe on_ret /usr/lib/libssl.so.3 9512711d 0xbaa40 0x0 f30f fail" &&
+	[ "$(wc -l <"$WORK/probes/plan")" = 2 ]
+'
+
+# wrong_site <name> <link>: a plan with that link is none, for <message>.
+wrong_site() {
+	printf 'function attach(input)\n\treturn { links = { %s } }\nend\n' "$2" \
+		>"$WORK/probes/$1.lua" &&
+	! "$H" load attach xdp_main=xdp.frags,on_call=uprobe on_exec=kprobe/vfs_open \
+		"$WORK/probes/$1.lua" >"$WORK/probes/$1.out" 2>"$WORK/probes/$1.err" &&
+	! test -s "$WORK/probes/$1.out" &&
+	grep -q "$3" "$WORK/probes/$1.err"
+}
+
+test_expect_success 'a link names a device or a file, as the section of its program says' '
+	[ -x "$H" ] &&
+	wrong_site device "{ program = \"on_call\", ifindex = 1 }" \
+		"a link into a file has the field ifindex, which shirudo does not know" &&
+	wrong_site file "{ program = \"xdp_main\", ifindex = 1, offset = 1 }" \
+		"a link on a device has the field offset, which shirudo does not know" &&
+	wrong_site neither "{ program = \"on_exec\", file = \"/lib/x\", build_id = \"ab\", offset = 1 }" \
+		"link 1 names on_exec, and a plan places no kprobe/vfs_open program"
+'
+
+test_expect_success 'an export function reads the links into files that shirudo found' '
+	[ -x "$H" ] &&
+	library=/usr/lib/libssl.so.3@9512711d &&
+	"$H" "export=on_call:$library@219424@7864459:attached,on_ret:$library@764480@0:pending:not attached" \
+		export "$PLACED" - "$WORK/probes/attach.lua" >"$WORK/probes/export" &&
+	grep -q "\"stringValue\":\"on_call+219424/7864459\"" "$WORK/probes/export"
 '
 
 test_done

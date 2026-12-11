@@ -231,6 +231,18 @@ static inline bool kind_is_device(__u32 kind)
 	return kind == UPATCH_ATTACH_XDP || kind_is_tcx(kind);
 }
 
+/* A uprobe or uretprobe whose files the plan names, one link for each. */
+static inline bool kind_is_uprobe_plan(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_UPROBE_PLAN || kind == UPATCH_ATTACH_URETPROBE_PLAN;
+}
+
+/* The kinds whose links the plan of the attach script names. */
+static inline bool kind_is_planned(__u32 kind)
+{
+	return kind_is_device(kind) || kind_is_uprobe_plan(kind);
+}
+
 static inline bool kind_is_uprobe_multi(__u32 kind)
 {
 	return kind == UPATCH_ATTACH_UPROBE_MULTI || kind == UPATCH_ATTACH_URETPROBE_MULTI;

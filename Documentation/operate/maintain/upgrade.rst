@@ -104,7 +104,7 @@ you reboot into the new build, remove such upatches as step 3 of
 label in the plan of an attach script
 (:doc:`/upatches/write/attach-scripts`).
 
-The condition that compares device links with attach plans is
+The condition that compares the links of a upatch with its attach plan is
 ``PlansApplied``, where older builds print ``XdpCovered``. It keeps its
 place in the ``cond`` of a keepalive, the seventh pair. Update
 automation that reads the condition by its name from ``status`` or

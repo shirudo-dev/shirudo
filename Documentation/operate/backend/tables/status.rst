@@ -37,7 +37,9 @@ Views, functions and jobs
    device link of the table a node's newest record names, with upatch,
    program, section, ifindex, device, state, position and reason. No
    rows for a node whose record names no table, a table that did not
-   arrive, or one whose schema is not shirudo.attach/1.
+   arrive, or one whose schema is not shirudo.attach/1, and none for
+   the links into files of a table, its uprobe_links, which latest
+   counts in attach_count and attach_missing.
 
 ``shirudo.node_label_items``
    view.

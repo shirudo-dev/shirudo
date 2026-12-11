@@ -1274,9 +1274,11 @@ Upatch format, metadata, and writers
        allocation allowed to fail
      - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
        program has a known role and kind, a terminated target and map,
-       uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and no target or offset on XDP and tcx, whose
-       entry was signed without target, offset or map
+       uprobe fields only on a uprobe that names its binary, kprobe
+       names only on a kprobe multi program, and no target or offset on
+       a program a plan places (XDP, tcx, and a uprobe or uretprobe
+       without a binary), whose entry was signed without target, offset
+       or map
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1504,15 +1506,22 @@ Upatch format, metadata, and writers
        unreachable
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
-     - 22 objects from a table: each uprobe section form at the path
+     - 28 objects from a table: each uprobe section form at the path
        ``/x``, alone, before and behind another program, with any build
        ID of 1, 2, 3, 20 or 64 bytes and any one offset, or two rising
-       ones for a glob; sections the writer must refuse; a resolver that
-       fails. Here and in the mixed kprobe case, CBMC tracks individual
-       bytes in the two ``PATH_MAX`` buffers of ``struct uprobe_read``
+       ones for a glob; ``uprobe``, ``uprobe.s``, ``?uretprobe.s`` and
+       ``uretprobe`` without a binary, the last before a uprobe that
+       names one; sections the writer must refuse, ``uprobe.multi``,
+       ``uretprobe.multi.s`` and ``uprobe/`` without a binary among
+       them; a resolver that fails. Here and in the mixed kprobe case,
+       CBMC tracks individual bytes in the two ``PATH_MAX`` buffers of
+       ``struct uprobe_read``
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
-       below 4 GiB; a refusal leaves nothing written and nothing allocated
+       below 4 GiB; a ``uprobe`` or ``uretprobe`` section without a
+       binary reads back with the kind a plan places and no target,
+       offset or record in the block; a refusal leaves nothing written
+       and nothing allocated
    * - ``serializer-chunk``
      - ``serial_chunk_validate()``
      - Every chunk
@@ -2200,8 +2209,8 @@ a proof covers.
        :src:`util/seal.c`,
        :src:`util/tamper.c`,
        :src:`util/upatch_maps.c`,
-       :src:`util/upatch_pins.c`, :src:`util/upatch_resolve.c`,
-       :src:`util/upatch_verify.c`,
+       :src:`util/upatch_pins.c`, :src:`util/upatch_probes.c`,
+       :src:`util/upatch_resolve.c`, :src:`util/upatch_verify.c`,
        :src:`tools/shirudo-build/uprobe-source.c`
      - Mostly calls into the kernel, which CBMC has no body for: files,
        extended attributes, mounts, the device mapper, keyrings,

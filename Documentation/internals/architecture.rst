@@ -145,7 +145,7 @@ export. A socket unit for every change of a network device, and a timer
 after boot, start ``shirudo upatch reconcile``, which runs the attach script
 of each upatch that has one, writes the map entries its plan names,
 deletes the others from the maps the plan owns, labels the files it
-names and makes its device links those of the plan.
+names and makes its links on devices and into files those of the plan.
 
 The TPM holds the measurement register, an NV extend index anchored in
 PCR 9, the config PCR the bootstrap settings select, and the attestation

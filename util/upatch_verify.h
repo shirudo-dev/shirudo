@@ -154,28 +154,43 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * link: each device link a plan names or a pin holds, for every upatch
  * in the order of the walk: the pinned ones by program and device, then
  * the ones the plan names and no pin holds, in the plan's order. A link
- * whose device is gone has no row.
+ * whose device is gone has no row. Then each link into a file: the ones
+ * the plan names, in the plan's order, then the pinned ones it does not
+ * name. A link into a file that is not attached counts as one difference
+ * for all of its upatch, and so does one the plan does not name; one the
+ * plan leaves out for a file that is absent or of another build is
+ * neither a difference nor an exception.
  * With only set, the walk checks that upatch alone, and not the order of
  * the chains, which is of all of them.
  */
 enum upatch_link_state {
-	/* Pinned, on a device the plan names for its program. */
+	/* Pinned, on a device or in a file the plan names for its program. */
 	UPATCH_LINK_ATTACHED,
-	/* In the plan and not pinned, and the device shows no reason. */
+	/*
+	 * In the plan and not pinned, and the device shows no reason; of a
+	 * link into a file, whatever keeps it out.
+	 */
 	UPATCH_LINK_PENDING,
 	/* In the plan and not pinned, for the reason the device shows. */
 	UPATCH_LINK_REFUSED,
-	/* The same, of a link the plan leaves out when it is refused. */
+	/*
+	 * The same, of a link the plan leaves out when it is refused, or
+	 * when its path names no file of its build.
+	 */
 	UPATCH_LINK_SKIPPED,
-	/* Pinned, on a device the plan does not name for its program. */
+	/* Pinned, and the plan does not name it for its program. */
 	UPATCH_LINK_UNPLANNED,
 	/* Pinned, and its device is in another network namespace. */
 	UPATCH_LINK_AWAY,
 };
 
+/* A link of a plan or of a pin, on a device or in a file. */
 struct upatch_device_link {
 	const char		*upatch;
-	/* The function, and its signed section name. */
+	/*
+	 * The function, and its signed section name. NULL for a link in a
+	 * file whose pin holds no program of the upatch.
+	 */
 	const char		*program;
 	const char		*section;
 	/* Of a device that is away, the index it has there. */
@@ -187,6 +202,13 @@ struct upatch_device_link {
 	const char		*reason;
 	/* The place of an attached tcx link in its chain, from 1; else 0. */
 	__u32			position;
+	/* In a file, which has the fields below in place of a device. */
+	bool			in_file;
+	/* The path and the build ID in hexadecimal; NULL for a link no plan names. */
+	const char		*file;
+	const char		*build_id;
+	__u32			offset;
+	__u64			cookie;
 };
 
 /* The word for a state in reports: attached, pending, and so on. */
@@ -240,6 +262,9 @@ struct upatch_link_table {
 /* The link callback of a walk whose ctx is the table. */
 int upatch_link_table_add(const struct upatch_device_link *link, void *ctx);
 void upatch_link_table_free(struct upatch_link_table *table);
+
+/* The rows of the links on devices, and of the links into files. */
+__u32 upatch_link_table_count(const struct upatch_link_table *table, bool in_file);
 
 /*
  * The device links of the loaded upatch name, read under the register

@@ -200,10 +200,10 @@ int attach_script_replay(const struct attach_script *script,
 
 /*
  * The plan as a report shows it, after the lines of what it is a plan of:
- * the sections Links, Map entries, Owned maps and Policy labels, with a
- * key or a value in hex and cut after 32 bytes. The names and paths go
- * out sanitized, since a replay reads them from a file nothing has
- * verified.
+ * the sections Links, Uprobe links for a script with a program that goes
+ * into files, Map entries, Owned maps and Policy labels, with a key or a
+ * value in hex and cut after 32 bytes. The names and paths go out
+ * sanitized, since a replay reads them from a file nothing has verified.
  */
 void attach_plan_print(FILE *out, const struct attach_script *script,
 		       const struct attach_plan *plan);
@@ -278,10 +278,22 @@ static inline __u64 attach_label_bits(const struct attach_plan *plan,
 	return bits;
 }
 
-/* A link as shirudo found it, a row of the export function's input.attached. */
+/*
+ * A link as shirudo found it, a row of the export function's
+ * input.attached: on a device, or with file in a file, whose row has the
+ * build ID in hexadecimal, the offset and the cookie where a device's
+ * has the ifindex.
+ */
 struct attach_export_link {
+	/* NULL for a link in a file whose pin holds no program of the upatch. */
 	const char	*program;
 	__u32		ifindex;
+	bool		in_file;
+	/* NULL for a link no plan names. */
+	const char	*file;
+	const char	*build_id;
+	__u32		offset;
+	__u64		cookie;
 	const char	*state;
 	/* NULL for a link without one. */
 	const char	*reason;

@@ -12,7 +12,8 @@
 # comes from the recording, whatever file the path names. A plan's policy
 # labels are
 # printed by path, and refused for a upatch that does not declare the
-# policy maps. The recording is one the test helper writes as `upatch
+# policy maps. The links a plan puts into files are printed in a section
+# of their own. The recording is one the test helper writes as `upatch
 # plan --record` does on a target.
 # Needs clang, OpenSSL with ML-DSA-87, a private network namespace and
 # veth and dummy devices (skips otherwise).
@@ -298,6 +299,63 @@ test_expect_success 'a script that asks for a build ID the recording lacks gives
 		"$WORK/lacking.err" &&
 	grep -q "^upatch replay: the attach script of .*/builds/u.upatch gave no plan: it failed\$" \
 		"$WORK/lacking.err"
+'
+
+test_expect_success 'replay prints the links a plan puts into files' '
+	mkdir "$WORK/probes" &&
+	cat >"$WORK/probes/t.bpf.c" <<EOF &&
+// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include "attach.h"
+
+char _license[] SEC("license") = "Dual BSD/GPL";
+
+const struct attach_manifest manifest SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "attach.lua" },
+	.entrypoint = "attach",
+};
+
+SEC("uprobe")
+int on_call(struct pt_regs *ctx)
+{
+	return 0;
+}
+EOF
+	cat >"$WORK/probes/attach.lua" <<EOF &&
+function attach(input)
+	return { links = { {
+		program = "on_call", file = "/usr/lib/libssl.so.3", build_id = "9512711d",
+		offset = 0x35920, cookie = 0x78008b, expect = "\\243\\15", on_refusal = "skip",
+	} } }
+end
+EOF
+	( cd .. && "$SHIRUDO_BUILD" "$WORK/probes/t.bpf.c" \
+		-o "$WORK/probes/u.upatch" --vmlinux vendor/linux/vmlinux.h \
+		--name t3021-probes --key "$WORK/k.pem" --cert "$WORK/c.der" ) \
+		>"$WORK/probes/build.log" 2>&1 &&
+	"$H" "--upatch=$WORK/probes/u.upatch" "--record=$WORK/probes.rec" load attach \
+		on_call=uprobe - "$WORK/probes/attach.lua" >/dev/null &&
+	replay "$WORK/probes/u.upatch" "$WORK/probes.rec" >"$WORK/probes.out" &&
+	grep -A1 "^Links (0):\$" "$WORK/probes.out" | grep -q "^  none\$" &&
+	grep -A1 "^Uprobe links (1):\$" "$WORK/probes.out" |
+		grep -q "^  PROGRAM  *SECTION  *OFFSET  *COOKIE  *ON REFUSAL  *BUILD ID  *FILE\$" &&
+	grep -q "^  on_call  *uprobe  *0x35920  *0x78008b  *skip  *9512711d  /usr/lib/libssl.so.3\$" \
+		"$WORK/probes.out" &&
+	replay "$WORK/probes/u.upatch" "$WORK/probes.rec" --json | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d[\"links\"] == [], d
+assert d[\"uprobe_links\"] == [{
+    \"program\": \"on_call\", \"section\": \"uprobe\",
+    \"file\": \"/usr/lib/libssl.so.3\", \"build_id\": \"9512711d\",
+    \"offset\": 219424, \"cookie\": 7864459, \"expect\": \"f30f\",
+    \"on_refusal\": \"skip\"}], d
+"
 '
 
 test_expect_success 'a file that is no recording gives no plan' '

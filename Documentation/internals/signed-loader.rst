@@ -193,10 +193,16 @@ entries its plan names are written once the loader has made the maps
 and before a program is attached, so a program's first run finds them.
 A later pass also deletes, from a map the plan owns, the entries the
 plan no longer names.
-Artifacts containing XDP or tcx always use ``link_<n>`` pins, including
-when only one link is created, and pin each such program at
-``xdp_prog_<n>`` or ``tcx_prog_<n>``, which
-keeps it loaded while the plan names no device for it. A load whose plan
+A uprobe or uretprobe program whose section names no binary gets its
+links from the plan as well: each names a file, the build ID the file
+must have, an offset and a cookie, and shirudo attaches it through the
+descriptor whose build ID it read, with a pin named for the link and
+the file.
+Artifacts containing a program the plan places always use ``link_<n>``
+pins for device links and for the links of their other programs,
+including when only one link is created, and pin each placed program at
+``xdp_prog_<n>``, ``tcx_prog_<n>`` or ``uprobe_prog_<n>``, which
+keeps it loaded while the plan names no device or file for it. A load whose plan
 names no device succeeds and attaches nothing until a ``upatch
 reconcile`` pass gets a plan that names one. A device that vanished
 since the script read it is skipped, and so is one that refuses the

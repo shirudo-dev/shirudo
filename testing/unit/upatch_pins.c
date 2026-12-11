@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -373,6 +374,124 @@ static void a_failed_read_leaves_no_pins(void)
 	ASSERT_EQ(rmdir(dir), 0);
 }
 
+static void a_program_that_goes_into_files_has_a_pin_of_its_own(void)
+{
+	struct upatch_pins pins = {};
+	char pin[PATH_MAX];
+	size_t len;
+
+	upatch_pins_note(&pins, "xdp_prog_5");
+	upatch_pins_note(&pins, "uprobe_prog_2");
+	upatch_pins_note(&pins, "uprobe_prog_02");
+	EXPECT_UEQ(pins.nr_dev_progs, 2);
+	EXPECT_UEQ(pins.nr_file_progs, 1);
+	EXPECT_STREQ(pins.first_dev_pin, "uprobe_prog_2");
+	EXPECT_TRUE(upatch_pins_loaded(&pins));
+	ASSERT_EQ(upatch_dev_prog_pin(pin, sizeof(pin), "tls",
+				      UPATCH_ATTACH_UPROBE_PLAN, 2), 0);
+	len = strlen(pin);
+	ASSERT_TRUE(len > strlen("/uprobe_prog_2"));
+	EXPECT_STREQ(pin + len - strlen("/uprobe_prog_2"), "/uprobe_prog_2");
+	ASSERT_EQ(upatch_dev_prog_pin(pin, sizeof(pin), "tls",
+				      UPATCH_ATTACH_URETPROBE_PLAN, 7), 0);
+	len = strlen(pin);
+	EXPECT_STREQ(pin + len - strlen("/uprobe_prog_7"), "/uprobe_prog_7");
+	EXPECT_EQ(upatch_dev_prog_pin(pin, sizeof(pin), "tls",
+				      UPATCH_ATTACH_UPROBE, 2), -EINVAL);
+}
+
+#define PROBE_ID	"a8c5116412172a5579b8dd0a418c96ee"
+
+static const struct upatch_probe_pin probe_pin = {
+	.id = { 0xa8, 0xc5, 0x11, 0x64, 0x12, 0x17, 0x2a, 0x55,
+		0x79, 0xb8, 0xdd, 0x0a, 0x41, 0x8c, 0x96, 0xee },
+	.dev = 0xfc00, .ino = 0x240638,
+};
+
+static void the_pin_of_a_link_into_a_file_names_the_link_and_the_file(void)
+{
+	static const char entry[] = "/uprobe_link_" PROBE_ID "_fc00_240638";
+	struct upatch_pins pins = {};
+	char pin[PATH_MAX], small[40];
+	size_t len;
+
+	ASSERT_EQ(upatch_probe_link_pin(pin, sizeof(pin), "tls", &probe_pin), 0);
+	len = strlen(pin);
+	ASSERT_TRUE(len > strlen(entry));
+	EXPECT_STREQ(pin + len - strlen(entry), entry);
+	EXPECT_EQ(upatch_probe_link_pin(small, sizeof(small), "tls", &probe_pin),
+		  -ENAMETOOLONG);
+	/* It is neither a numbered link nor a program pin. */
+	upatch_pins_note(&pins, entry + 1);
+	EXPECT_UEQ(pins.nr_links, 0);
+	EXPECT_UEQ(pins.nr_dev_progs, 0);
+	EXPECT_FALSE(upatch_pins_loaded(&pins));
+}
+
+struct probe_pins_seen {
+	struct upatch_probe_pin	named[4];
+	__u32			nr;
+};
+
+static int note_probe_pin(const struct upatch_probe_pin *named, const char *pin,
+			  void *ctx)
+{
+	struct probe_pins_seen *seen = ctx;
+
+	if (seen->nr == ARRAY_SIZE(seen->named))
+		return -E2BIG;
+	seen->named[seen->nr++] = *named;
+	return 0;
+}
+
+static bool probe_pin_seen(const struct probe_pins_seen *seen, __u64 dev, __u64 ino)
+{
+	__u32 i;
+
+	for (i = 0; i < seen->nr; i++) {
+		if (seen->named[i].dev == dev && seen->named[i].ino == ino &&
+		    !memcmp(seen->named[i].id, probe_pin.id, sizeof(probe_pin.id)))
+			return true;
+	}
+	return false;
+}
+
+/* Only a name that upatch_probe_link_pin() writes is such a pin. */
+static void pins_of_links_into_files_are_walked(void)
+{
+	char dir[] = "/tmp/shirudo-unit-pins-XXXXXX";
+	static const char * const entries[] = {
+		"uprobe_link_" PROBE_ID "_fc00_240638",
+		"uprobe_link_" PROBE_ID "_0_ffffffffffffffff",
+		"uprobe_link_" PROBE_ID "_fc00_0240638",
+		"uprobe_link_" PROBE_ID "_FC00_240638",
+		"uprobe_link_" PROBE_ID "_fc00_",
+		"uprobe_link_" PROBE_ID "_fc00",
+		"uprobe_link_" PROBE_ID "__240638",
+		"uprobe_link_" PROBE_ID "_fc00_240638_1",
+		"uprobe_link_" PROBE_ID "_fc00_10000000000000000",
+		"uprobe_link_a8c5116412172a5579b8dd0a418c96e_fc00_240638",
+		"uprobe_link_A8C5116412172A5579B8DD0A418C96EE_fc00_240638",
+		"uprobe_link_" PROBE_ID "0_fc00_240638",
+		"uprobe_link_", "uprobe_prog_0", "link_0",
+	};
+	struct probe_pins_seen seen = {};
+	size_t i;
+
+	ASSERT_TRUE(mkdtemp(dir));
+	for (i = 0; i < ARRAY_SIZE(entries); i++)
+		make_entry(dir, entries[i]);
+	read_entries_of(dir, -1);
+	EXPECT_EQ(upatch_each_probe_link("shirudo-unit-pins", note_probe_pin, &seen), 0);
+	read_entries_of_no_dir();
+	EXPECT_UEQ(seen.nr, 2);
+	EXPECT_TRUE(probe_pin_seen(&seen, 0xfc00, 0x240638));
+	EXPECT_TRUE(probe_pin_seen(&seen, 0, UINT64_MAX));
+	for (i = 0; i < ARRAY_SIZE(entries); i++)
+		drop_entry(dir, entries[i]);
+	ASSERT_EQ(rmdir(dir), 0);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(names_are_parsed_strictly),
 	UNIT_CASE(lowest_index_is_kept_in_any_order),
@@ -389,6 +508,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(pinned_upatches_are_walked_by_name),
 	UNIT_CASE(a_failed_readdir_is_an_error),
 	UNIT_CASE(a_failed_read_leaves_no_pins),
+	UNIT_CASE(a_program_that_goes_into_files_has_a_pin_of_its_own),
+	UNIT_CASE(the_pin_of_a_link_into_a_file_names_the_link_and_the_file),
+	UNIT_CASE(pins_of_links_into_files_are_walked),
 	{}
 };
 

@@ -20,6 +20,7 @@
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "hex.h"
 #include "malloc.h"
 #include "paths.h"
 #include "upatch.h"
@@ -40,7 +41,10 @@ static bool pin_index(const char *entry, const char *prefix, __u32 *out)
 	return true;
 }
 
-/* A device program stays loaded by a pin named for what it attaches to. */
+/*
+ * A program a plan places stays loaded by a pin named for what it attaches
+ * to: a device program, or one that goes into files.
+ */
 struct dev_prog_pin {
 	const char		*prefix;
 	enum bpf_prog_type	type;
@@ -54,14 +58,20 @@ static const struct dev_prog_pin tcx_prog_pin = {
 	TCX_PROG_PIN_PREFIX, BPF_PROG_TYPE_SCHED_CLS,
 };
 
+static const struct dev_prog_pin uprobe_prog_pin = {
+	UPROBE_PROG_PIN_PREFIX, BPF_PROG_TYPE_KPROBE,
+};
+
 static const struct dev_prog_pin * const dev_prog_pins[] = {
-	&xdp_prog_pin, &tcx_prog_pin,
+	&xdp_prog_pin, &tcx_prog_pin, &uprobe_prog_pin,
 };
 
 static const struct dev_prog_pin *dev_prog_pin_of(__u32 kind)
 {
 	if (kind == UPATCH_ATTACH_XDP)
 		return &xdp_prog_pin;
+	if (kind_is_uprobe_plan(kind))
+		return &uprobe_prog_pin;
 	return kind_is_tcx(kind) ? &tcx_prog_pin : NULL;
 }
 
@@ -101,8 +111,13 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 		if (!pins->nr_links || index > pins->last_link)
 			pins->last_link = index;
 		pins->nr_links++;
-	} else if (dev_prog_pin_named(entry, &index)) {
-		note_dev_prog(pins, entry, index);
+	} else {
+		const struct dev_prog_pin *pin = dev_prog_pin_named(entry, &index);
+
+		if (pin == &uprobe_prog_pin)
+			pins->nr_file_progs++;
+		if (pin)
+			note_dev_prog(pins, entry, index);
 	}
 }
 
@@ -250,6 +265,69 @@ int upatch_link_pin(char *out, size_t cap, const char *dir, __u32 index)
 {
 	return strsprintf(out, cap, "%s/" LINK_PIN_PREFIX "%u", dir, index) < 0 ?
 	       -ENAMETOOLONG : 0;
+}
+
+/* Whether the len bytes at s are one hexadecimal number as "%llx" prints it. */
+static bool hex_number(const char *s, size_t len, __u64 *out)
+{
+	return len && len <= 16 && (s[0] != '0' || len == 1) && hex_is_lower(s, len) &&
+	       !parse_x64(s, len, UINT64_MAX, out);
+}
+
+/* "<id>_<dev>_<ino>", the id in 32 digits, as upatch_probe_link_pin() writes it. */
+static bool probe_pin_named(const char *entry, struct upatch_probe_pin *named)
+{
+	char id[2 * sizeof(named->id) + 1];
+	const char *rest, *ino;
+
+	rest = str_after_prefix(entry, UPROBE_LINK_PIN_PREFIX);
+	if (!rest || !hex_is_lower(rest, sizeof(id) - 1) || rest[sizeof(id) - 1] != '_')
+		return false;
+	memcpy(id, rest, sizeof(id) - 1);
+	id[sizeof(id) - 1] = '\0';
+	if (hex_decode(id, named->id, sizeof(named->id)))
+		return false;
+	rest += sizeof(id);
+	ino = strchr(rest, '_');
+	return ino && hex_number(rest, (size_t)(ino - rest), &named->dev) &&
+	       hex_number(ino + 1, strlen(ino + 1), &named->ino);
+}
+
+int upatch_probe_link_pin(char *out, size_t cap, const char *name,
+			  const struct upatch_probe_pin *named)
+{
+	char entry[sizeof(UPROBE_LINK_PIN_PREFIX) + 2 * sizeof(named->id) + 2 * 17];
+	char id[2 * sizeof(named->id) + 1];
+
+	hex_encode(named->id, sizeof(named->id), id);
+	if (strsprintf(entry, sizeof(entry), UPROBE_LINK_PIN_PREFIX "%s_%llx_%llx", id,
+		       named->dev, named->ino) < 0 ||
+	    upatch_pin_path(out, cap, name, entry, NULL))
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+struct probe_link_walk {
+	int	(*cb)(const struct upatch_probe_pin *named, const char *pin, void *ctx);
+	void	*ctx;
+};
+
+static int probe_link_entry(const char *entry, const char *pin, void *ctx)
+{
+	struct probe_link_walk *w = ctx;
+	struct upatch_probe_pin named;
+
+	return probe_pin_named(entry, &named) ? w->cb(&named, pin, w->ctx) : 0;
+}
+
+int upatch_each_probe_link(const char *name,
+			   int (*cb)(const struct upatch_probe_pin *named,
+				     const char *pin, void *ctx),
+			   void *ctx)
+{
+	struct probe_link_walk w = { .cb = cb, .ctx = ctx };
+
+	return each_entry(name, probe_link_entry, &w);
 }
 
 int upatch_dev_prog_pin(char *out, size_t cap, const char *name, __u32 kind,

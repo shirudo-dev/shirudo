@@ -110,8 +110,8 @@ Check that init worked
    ``Status: ok`` and every condition ``OK`` mean that enforcement is
    attached, the ``.bpf`` keyring is the one init sealed, the register
    matches the eventlog, every pinned upatch is measured, the config is
-   active and the device links of every upatch are those its attach
-   script plans.
+   active and the links of every upatch on devices and into files are
+   those its attach script plans.
 
 2. Read where the register was bound:
 

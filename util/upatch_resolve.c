@@ -222,11 +222,37 @@ static int note_device_link(__u32 index, const char *pin,
 	return 0;
 }
 
+static int count_probe_link(const struct upatch_probe_pin *named, const char *pin,
+			    void *ctx)
+{
+	__u32 *nr = ctx;
+
+	(*nr)++;
+	return 0;
+}
+
+/* Link information does not name the file, so the links are counted. */
+static int probe_location(const char *name, char *out, size_t cap)
+{
+	__u32 nr = 0;
+	int ret;
+
+	ret = upatch_each_probe_link(name, count_probe_link, &nr);
+	if (ret)
+		return ret;
+	if (!nr)
+		ret = strsprintf(out, cap, "uprobe (waiting for a file)");
+	else
+		ret = strsprintf(out, cap, "uprobe (%u %s)", nr, nr == 1 ? "link" : "links");
+	return ret < 0 ? -E2BIG : 0;
+}
+
 /*
  * The hook and device of the first link on a device of this network
  * namespace and how many more such links there are, then how many links
  * are on a device that is away. Without a link here, the hook is what
- * the first program pin is named for.
+ * the first program pin is named for, and for a program that goes into
+ * files the location is the number of its links.
  */
 static int device_location(const char *name, const struct upatch_pins *pins,
 			   char *out, size_t cap)
@@ -238,6 +264,9 @@ static int device_location(const char *name, const struct upatch_pins *pins,
 	ret = upatch_each_link_info(name, note_device_link, &links);
 	if (ret)
 		return ret;
+	if (!links.live && !links.away &&
+	    str_has_prefix(pins->first_dev_pin, UPROBE_PROG_PIN_PREFIX))
+		return probe_location(name, out, cap);
 	if (links.live > 1 && links.away)
 		n = strsprintf(rest, sizeof(rest), " (+%u, %u away)",
 			       links.live - 1, links.away);

@@ -72,8 +72,8 @@ the TPM quote of the SHA-256 of the body by the attestation key of
 ``shirudo attest``. A target whose TPM does not answer sends no
 keepalive.
 
-The body names the device links of the loaded upatches by a hash and
-two counts. The links themselves, the link table, follow in a record of
+The body names the links of the loaded upatches on devices and into
+files by a hash and two counts. The links themselves, the link table, follow in a record of
 their own, ``shirudo.upatch.attach.table``, whose string body hashes to
 the ``attach_sha256`` of the keepalive. The target sends it when that
 hash changes, and once an hour for a collector that lost it, so keep
@@ -436,11 +436,12 @@ eventlog, is read with ``shirudo status --json`` on the target.
        :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``PlansApplied``, the seventh pair of ``cond``, at ``10``, ``WARN``,
        in several keepalives
-     - The device links of a upatch are not those its attach script
-       plans: a device's driver refuses the program, its XDP was turned
-       off, its tcx chain is full, or the script fails. Each reconcile
-       pass retries it at a cost to the target until the device changes
-       or the upatch is unloaded. Alert on it, and end it as
+     - The links of a upatch are not those its attach script plans: a
+       device's driver refuses the program, its XDP was turned off, its
+       tcx chain is full, a link into a file waits for a file of its
+       build, or the script fails. Each reconcile
+       pass retries it at a cost to the target until the device or the
+       file changes or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes. A link with
        ``on_refusal = "skip"`` that its device refuses does not raise
        it: the pair stays ``01``, ``attach_missing`` counts the link and

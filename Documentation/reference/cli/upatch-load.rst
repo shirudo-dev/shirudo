@@ -60,15 +60,17 @@ Description
    is missing or another, until its signed directive unloads it.
 #. It parses the artifact: a LOAD artifact, a safe and signed name, a
    payload digest that matches the payload, valid attach metadata
-   (``parser_rejected``). A upatch with an XDP or a tcx program and no
-   attach script is refused the same way. For a uprobe it checks each target
+   (``parser_rejected``). A upatch with an XDP or a tcx program, or with
+   a ``uprobe`` or ``uretprobe`` program whose section names no binary,
+   and no attach script is refused the same way. For a uprobe it checks each target
    binary against its recorded build ID (``target_verify`` phase).
 #. It loads the loader with ``BPF_PROG_LOAD`` against the ``.bpf``
    keyring. The kernel checks the signature before the verifier runs
    (``signed_loader_load`` phase).
 #. It runs the attach script of a upatch that has one, for the plan
-   that says which device each XDP and tcx program goes on
-   (``attach_plan`` phase). A script that fails refuses the load
+   that says which device each XDP and tcx program goes on and which
+   files each ``uprobe`` and ``uretprobe`` program without a binary goes
+   into (``attach_plan`` phase). A script that fails refuses the load
    (``attach_script_failed``), and so do orders of its tcx programs
    that form a cycle with those of the loaded upatches
    (``tcx_order_cycle``).
@@ -82,7 +84,11 @@ Description
    ``/run/shirudo/bpffs/upatches/<name>/``, where a dot in the name becomes
    ``~d``, with the payload digest in the directory's
    ``security.bpf.shirudo.payload`` extended attribute (``link_create``
-   phase).
+   phase). A link of the plan into a file is attached when the file at
+   its path has the build ID the link names. Where it has not, a link
+   whose ``on_refusal`` is ``"skip"`` is left out, and any other link
+   fails the load (``attach_target_missing``, ``binary_mismatch``;
+   :doc:`/upatches/write/attach-kinds`).
 #. It copies the artifact to ``/var/lib/shirudo/upatches/<name>.upatch``,
    the archive that ``init`` restores at boot (``persist`` phase).
 #. It extends the register with the ``upatch_load`` event for the name and
