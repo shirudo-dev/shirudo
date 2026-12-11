@@ -26,4 +26,9 @@ test_expect_success 'existing skipped map type names remain stable' '
 	[ "$("$H" ringbuf-name)" = ringbuf ]
 '
 
+test_expect_success 'an LPM trie map has its type name and is generic-readable' '
+	[ "$("$H" lpm-trie-name)" = lpm_trie ] &&
+	[ -z "$("$H" lpm-trie-skip)" ]
+'
+
 test_done

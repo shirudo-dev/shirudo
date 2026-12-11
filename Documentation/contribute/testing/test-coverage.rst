@@ -243,7 +243,8 @@ signed config image.
      - Decoder metadata, Lua sandbox limits, refusal of bytecode, a
        decoder of a upatch named with 255 characters, one decoder per map
    * - ``t3003-upatch-map-types``
-     - Map type labels, arena maps only through a serializer
+     - Map type labels, arena maps only through a serializer, LPM trie
+       maps read like hash maps
    * - ``t3004-upatch-serializer-metadata``
      - Serializer metadata and the builder's refusals, including global
        arena variables
@@ -1809,7 +1810,8 @@ Coverage by area
    * - Maps, links and serializers
      - ``t3003``, ``t3004``, ``t3005``, ``t3102``, ``t6109``,
        ``t6138``, ``t6139``, ``t8101``, ``t8103``. Unit:
-       ``upatch_maps``, the outline of a decoded map
+       ``upatch_maps``, the outline of a decoded map and the read of
+       an LPM trie map
    * - Load and unload
      - ``t3101``, ``t3103``, ``t3104``, ``t3105``, ``t4102``,
        ``t6116``, ``t6122``, ``t6128``. Unit: ``kernel_abi``

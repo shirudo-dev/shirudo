@@ -36,5 +36,14 @@ int main(int argc, char **argv)
 		puts(map_type_name(BPF_MAP_TYPE_RINGBUF));
 		return 0;
 	}
+	if (strcmp(argv[1], "lpm-trie-name") == 0) {
+		puts(map_type_name(BPF_MAP_TYPE_LPM_TRIE));
+		return 0;
+	}
+	if (strcmp(argv[1], "lpm-trie-skip") == 0) {
+		s = map_skip_reason(BPF_MAP_TYPE_LPM_TRIE);
+		puts(s ? s : "");
+		return 0;
+	}
 	return 2;
 }
