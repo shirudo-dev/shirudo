@@ -200,9 +200,9 @@ state of the target:
     ``--tcti``,
   - any of the environment variables ``SHIRUDO_KEYS_DIR``,
     ``SHIRUDO_TPM_TCTI``, ``SHIRUDO_TPM_OWNER_AUTH``,
-    ``SHIRUDO_EVENTLOG_PATH``, ``SHIRUDO_EVENTLOG_PENDING_PATH``,
-    ``SHIRUDO_INITRD_RELEASE`` and ``SHIRUDO_SYSROOT``, with
-    ``bootstrap override <name> is forbidden``.
+    ``SHIRUDO_EVENTLOG_PATH``, ``SHIRUDO_EVENTLOG_PENDING_PATH`` and
+    ``SHIRUDO_INITRD_RELEASE``, with ``bootstrap override <name> is
+    forbidden``.
 
 - The gate then requires a config activation that is complete and
   consistent with its records. While an activation is pending or cannot

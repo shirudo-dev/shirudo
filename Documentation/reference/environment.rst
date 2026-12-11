@@ -46,9 +46,6 @@ forbidden`` and fails with ``EPERM`` and exit status 1.
    * - ``SHIRUDO_INITRD_RELEASE``
      - File whose existence means "running in the initrd", in place of
        ``/etc/initrd-release``.
-   * - ``SHIRUDO_SYSROOT``
-     - Root file system mount point in the initrd, in place of
-       ``/sysroot``.
 
 ``SHIRUDO_KEYS_DIR`` also serves operator hosts. The others serve
 development and tests.

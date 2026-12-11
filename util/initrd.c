@@ -20,14 +20,6 @@ bool in_initrd(void)
 	return access(env && *env ? env : "/etc/initrd-release", F_OK) == 0;
 }
 
-const char *sysroot(void)
-{
-	const char *env = image_config_active() ? NULL :
-		getenv("SHIRUDO_SYSROOT");
-
-	return env && *env ? env : "/sysroot";
-}
-
 const char *get_keys_dir(void)
 {
 	if (image_config_root_fd() >= 0)

@@ -118,8 +118,8 @@ Causes
    - The message follows ``bootstrap override <name> is forbidden``: the
      environment sets one of ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
      ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
-     ``SHIRUDO_EVENTLOG_PENDING_PATH``, ``SHIRUDO_INITRD_RELEASE`` or
-     ``SHIRUDO_SYSROOT``. ``init`` refuses the same variables with
+     ``SHIRUDO_EVENTLOG_PENDING_PATH`` or ``SHIRUDO_INITRD_RELEASE``.
+     ``init`` refuses the same variables with
      ``init: authenticated image settings: Operation not permitted``.
 
 Action

@@ -16,7 +16,7 @@
  */
 bool in_initrd(void);
 
-const char *sysroot(void);
+#define SYSROOT	"/sysroot"
 
 /*
  * The keys init enrols: the initrd's own, measured copies while the

@@ -464,7 +464,7 @@ static int record_bpffs_mount(struct bpf_object *obj)
 	if (initrd_mode) {
 		ret = mount_id_unique("/", &rec.initrd_root_id);
 		if (!ret)
-			ret = mount_id_unique(sysroot(), &rec.sysroot_id);
+			ret = mount_id_unique(SYSROOT, &rec.sysroot_id);
 		if (ret)
 			return ret;
 		if (rec.initrd_root_id == rec.sysroot_id)
@@ -1304,10 +1304,10 @@ static int boot_restore(bool recorded,
 	 * which the initrd has below it until the switch.
 	 */
 	if (initrd_mode) {
-		root_fd = open(sysroot(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+		root_fd = open(SYSROOT, O_PATH | O_DIRECTORY | O_CLOEXEC);
 		if (root_fd < 0) {
 			ret = -errno;
-			pr_err("boot-restore: cannot open %s: %s", sysroot(),
+			pr_err("boot-restore: cannot open %s: %s", SYSROOT,
 			       strerror(-ret));
 			return ret;
 		}
@@ -1595,7 +1595,7 @@ static int state_source(char *buf, size_t cap)
 {
 	if (!initrd_mode)
 		return strscpy(buf, VAR_LIB, cap);
-	return strsprintf(buf, cap, "%s%s", sysroot(), VAR_LIB);
+	return strsprintf(buf, cap, "%s%s", SYSROOT, VAR_LIB);
 }
 
 static void initrd_leave(void)
@@ -1637,7 +1637,7 @@ static int initrd_enter(void)
 	if (stat(src, &st) != 0 || !S_ISDIR(st.st_mode)) {
 		pr_err("initrd: %s is not a directory; the root file system "
 		       "must be mounted at %s with /var on it or mounted "
-		       "there (x-initrd.mount)", src, sysroot());
+		       "there (x-initrd.mount)", src, SYSROOT);
 		return -ENOENT;
 	}
 	ret = seal_mkdir_p(VAR_LIB, 0700);
