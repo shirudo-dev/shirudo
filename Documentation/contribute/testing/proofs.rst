@@ -55,7 +55,7 @@ Run the proofs
 
       $ make proofs-lean4
       $ make proofs-cbmc PROOFS="string-number upatch-header"
-      $ make proofs-cbmc CHANGED=origin/main..HEAD
+      $ make proofs-cbmc CHANGED=origin/main...HEAD
 
    ``CHANGED`` takes what ``git diff`` takes, a range of commits or one
    commit to compare the working tree with. The compiler lists the files
