@@ -19,20 +19,6 @@
 				 ZIP_ENTRY_LEN + MANIFEST_NAME_LEN + \
 				 ZIP_END_LEN)
 
-static void put_le16(__u8 *p, __u16 v)
-{
-	__le16 le = cpu_to_le16(v);
-
-	memcpy(p, &le, sizeof(le));
-}
-
-static void put_le32(__u8 *p, __u32 v)
-{
-	__le32 le = cpu_to_le32(v);
-
-	memcpy(p, &le, sizeof(le));
-}
-
 /* A jar of one entry, the manifest, whose packed bytes are given. */
 static __u8 *jar_around(__u16 method, const __u8 *packed, __u32 packed_len,
 			__u32 len, size_t *jar_len)
