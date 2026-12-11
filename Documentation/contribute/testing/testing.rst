@@ -1620,10 +1620,10 @@ a node that holds a TLS server to TLS 1.3 with ML-KEM, and back.
 ``host.sh`` runs it last, on x86-64 alone, whose registers the upatch
 writes, against a fifth fresh edge node, a registry that holds no tree,
 and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
-The package it publishes is the shipped source with
-``probe.Beefile`` of :src:`testing/fixtures/tls-pqc-kex/` as its
-Beefile, which gives it a tree entry and labels one file of the test
-under the ``nginx`` bit, ``0x4``: a copy of the node's ``openssl`` at
+The package it publishes is the shipped source with ``probe.Beefile``
+and the attach script of :src:`testing/fixtures/tls-pqc-kex/`. The
+Beefile gives it a tree entry, and the script labels one file of the
+test under the ``nginx`` bit, ``0x4``: a copy of the node's ``openssl`` at
 ``/tmp/shirudo-tls-pqc-kex/server``, which serves TLS with ``s_server``.
 :src:`testing/end2end/tls_probe.sh` runs four handshakes against it with
 ``curl``: the default, which offers ML-KEM, ``X25519`` alone, ``P-384``

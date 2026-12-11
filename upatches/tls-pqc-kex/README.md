@@ -69,19 +69,19 @@ OpenSSL then answers the client as a server configured that way does:
   `HelloRetryRequest`, and completes with ML-KEM.
 
 The program acts in the tasks that carry the policy bit of a server.
-The Beefile names the servers, each as a `[[upatches.policy]]` table
-with a bit and the path of the binary:
+The attach script of the upatch, `tls-pqc-kex.lua`, names the servers,
+each with the path of its binary and a bit
+(`Documentation/upatches/write/attach-scripts.rst`):
 
-```toml
-[[upatches.policy]]
-id = "apache"
-bit = 0x1
-paths = ["/usr/sbin/apache2"]
+```lua
+local servers = {
+	{ path = "/usr/sbin/apache2", bit = 0x1 },
+	{ path = "/usr/sbin/nginx", bit = 0x4 },
+}
 
-[[upatches.policy]]
-id = "nginx"
-bit = 0x4
-paths = ["/usr/sbin/nginx"]
+function attach(input)
+	return { links = {}, labels = servers }
+end
 ```
 
 The load labels each binary with its bit, in the
@@ -92,9 +92,9 @@ port and virtual host it serves. The name of a task plays no part. A
 program named `nginx` that runs from another file keeps its behavior,
 and so does every other program that loads the same library.
 
-A bit means the same to every upatch on a target. `apache` has the ID
-and the bit it has in the `app-sandbox` package, and `nginx` a bit that
-package leaves free.
+A bit means the same to every upatch on a target. Apache httpd has the
+bit it has in the `app-sandbox` package, and nginx a bit that package
+leaves free.
 
 A second program, at the entry of `ossl_statem_fatal()`, where OpenSSL
 ends a handshake, counts the handshakes that ended on a refusal.
@@ -168,10 +168,8 @@ library of the targets.
 
 A target installs it with `shirudo bpm install <source>/tls-pqc-kex`.
 
-`shirudo build` on the source alone does not read the Beefile, and a
-upatch without its policy tables labels no file and acts in no task. To
-load by hand as under "Try it", take the upatch and its unload directive
-out of the package:
+To load by hand as under "Try it", take the upatch and its unload
+directive out of the package:
 
 ```sh
 tar -xOf tls-pqc-kex-1.0.0.bee tls-pqc-kex-1.0.0/upatches/tls-pqc-kex.upatch >tls-pqc-kex.upatch
@@ -353,15 +351,18 @@ the first key share and 100 under `TLS 1.2 or older`.
   libssl, read the constants of the new build, build the package for
   it and load that.
 - A server is under the policy only once it executed a labeled file.
-  The load labels the paths of the Beefile that exist then. A file that
-  replaces a labeled one, as an upgrade of the server's package does,
-  is a new file without the label. A server restarted onto it runs
-  without the policy, and nothing reports it. After such an upgrade,
-  unload the upatch, load it again and restart the server.
+  The load labels the paths of `tls-pqc-kex.lua` that exist then. A
+  file that replaces a labeled one, as an upgrade of the server's
+  package does, is a new file without the label until the next
+  reconcile pass, which a timer starts 60 seconds after the previous
+  one, and `shirudo status` counts it under `PlansApplied` until then.
+  A server that the upgrade restarts onto the new file before that pass
+  runs without the policy: restart it again once the file has its
+  label.
 - A server at another path, `/usr/sbin/httpd` for instance, is not
-  labeled until the path is in its table. A server with a table of its
-  own takes a free bit, which also goes into `POLICY_SERVERS` in the
-  source and into `servers` in `decoders/kex.lua`.
+  labeled until the path is in `tls-pqc-kex.lua`. A server with a bit
+  of its own takes a free one, which also goes into `POLICY_SERVERS` in
+  the source and into `servers` in `decoders/kex.lua`.
 - Every task a server starts carries its bit. A program it starts, a
   piped logger or a CGI program for instance, falls under the policy
   when it uses this libssl, and counts under the server.

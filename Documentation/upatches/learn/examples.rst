@@ -215,8 +215,8 @@ tls-pqc-kex
        of OpenSSL's ``libssl.so.3``, ``ssl_security_default_callback()``
        and ``ossl_statem_fatal()``
    * - Policy labels
-     - one ``[[upatches.policy]]`` table per server, ``apache`` and
-       ``nginx``, each a bit and the path of the server's binary
+     - an attach script, ``tls-pqc-kex.lua``, whose plan labels the
+       binary of each server, Apache httpd and nginx, with a bit
    * - Counters
      - ``kex``, a per-CPU hash map with a metric decoder: the TLS
        handshakes that passed and the ones the upatch blocked, by server
@@ -254,10 +254,12 @@ constants of another build, what the counters count, what the upatch
 costs and what it does not cover: it removes key exchanges and adds
 none, leaves certificates as they are, needs a restart of the servers
 after its first load, and no longer applies to a server restarted onto
-a binary or a libssl that a package upgrade replaced.
+a libssl that a package upgrade replaced, or onto a replaced binary
+before a reconcile pass labeled it.
 ``t9115-tls-pqc-kex`` builds the package against a node's ``libssl``
-with a Beefile that adds a tree entry, and takes it through a tree to
-the node and back (:ref:`testing-tls`).
+with a Beefile that adds a tree entry and an attach script that labels
+a server of its own, and takes it through a tree to the node and back
+(:ref:`testing-tls`).
 :doc:`/start/guides/post-quantum-tls` takes it through the same steps by
 hand on the test VM, with nginx.
 

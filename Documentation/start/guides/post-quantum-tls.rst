@@ -161,9 +161,10 @@ Build the package for the target's libssl
 
    :src:`upatches/tls-pqc-kex/Beefile` ships without a tree entry, so
    that no tool publishes it to a tree built against whatever
-   ``libssl.so.3`` its own host has. Its ``[[upatches.policy]]`` tables
-   name ``/usr/sbin/nginx`` with bit ``0x4`` and ``/usr/sbin/apache2``
-   with bit ``0x1``. The selector sends the package to x86-64 targets
+   ``libssl.so.3`` its own host has. Its attach script,
+   :src:`upatches/tls-pqc-kex/tls-pqc-kex.lua`, labels
+   ``/usr/sbin/nginx`` with bit ``0x4`` and ``/usr/sbin/apache2`` with
+   bit ``0x1``. The selector sends the package to x86-64 targets
    only; the build ID, which the selector cannot express, is checked by
    each target at the load.
 

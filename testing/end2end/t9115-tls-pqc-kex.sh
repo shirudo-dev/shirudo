@@ -6,13 +6,13 @@
 # operator copies the node's libssl, the library the upatch probes,
 # checks that it is the build the constants of the source belong to,
 # and builds the package against it with --uprobe-file, with
-# probe.Beefile of fixtures/tls-pqc-kex, which puts a copy of openssl
-# under the policy of nginx. It publishes the package and appends it to
-# a new tree by its reference and digest. The node pulls it, and the
-# copy, restarted as s_server, then completes a TLS handshake only in
-# TLS 1.3 with ML-KEM, and the counters show each handshake. The
-# operator deletes the package from the tree, the node unloads it, and
-# the server takes X25519 and TLS 1.2 again.
+# probe.Beefile and the attach script of fixtures/tls-pqc-kex, which
+# puts a copy of openssl under the policy of nginx. It publishes the
+# package and appends it to a new tree by its reference and digest. The
+# node pulls it, and the copy, restarted as s_server, then completes a
+# TLS handshake only in TLS 1.3 with ML-KEM, and the counters show each
+# handshake. The operator deletes the package from the tree, the node
+# unloads it, and the server takes X25519 and TLS 1.2 again.
 #
 # end2end/host.sh runs it on the host after t9114, as root, on x86-64,
 # whose registers the upatch writes, against a fresh edge node of its
@@ -39,7 +39,7 @@ PINS=/run/shirudo/bpffs/upatches/$UPATCH
 LIBSSL=/usr/lib/x86_64-linux-gnu/libssl.so.3
 # The build of libssl whose offsets tls-pqc-kex.bpf.c holds.
 LIBSSL_BUILD_ID=9512711d8b820c749301e4109ee03871a32a8404
-# probe.Beefile labels the server under it.
+# The attach script of fixtures/tls-pqc-kex labels the server under it.
 SERVER_DIR=/tmp/shirudo-tls-pqc-kex
 PORT=4433
 PROBE=/workspace/shirudo/testing/end2end/tls_probe.sh
@@ -151,6 +151,7 @@ test_expect_success 'the node has the server, which completes every handshake be
 test_expect_success 'the package builds against the node library, whose build ID it signs' '
 	mkdir -p "$W/pkg/$UPATCH" &&
 	cp "$PWD/fixtures/$UPATCH/probe.Beefile" "$W/pkg/$UPATCH/Beefile" &&
+	cp "$PWD/fixtures/$UPATCH/$UPATCH.lua" "$W/pkg/$UPATCH/" &&
 	cp -R "$REPO/upatches/$UPATCH/$UPATCH.bpf.c" \
 		"$REPO/upatches/$UPATCH/decoders" "$W/pkg/$UPATCH/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$W/pkg/$UPATCH/" &&
