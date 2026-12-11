@@ -882,13 +882,14 @@ state fails instead of landing in root's upper directory.
 shirudo opens sealed state without following symbolic links and takes
 no entry without the label for its own: ``init`` ignores such an entry
 rather than labeling, following or restoring it. A path that root
-names for shirudo to write, a report, an export, evidence or a
-download, must be a regular file without the label that is not reached
+names for shirudo to write, a report, an export, an attach recording,
+evidence or a download, must be a regular file without the label that is not reached
 through a symbolic link and not created under a labeled directory. When
 root makes the write fail, shirudo removes the file through the
 directory it opened it in, and only while the name still holds the
 inode it wrote, never by resolving the path again, where a directory
-root swapped for a link would lead it to sealed state (``t6007``).
+root swapped for a link would lead it to sealed state (``t6007``,
+and ``t3126`` for the recording ``upatch plan`` writes).
 ``genkey`` refuses to run where shirudo enforces, so that no target holds
 a private key and root cannot have shirudo write a key pair into sealed
 state (``t6114``). The
@@ -1039,11 +1040,12 @@ elsewhere is the caller's to vouch for (U3).
    ``SealSignal``, ``SealCoreDump``, ``SealUprobe``, ``SealRlimit``,
    ``ExecTraced``, ``ExecShared``, ``XattrHandle``,
    ``ExeIdentity``
-:Tests: ``t6001``, ``t6006``, ``t6007``, ``t6110``, ``t6111``,
-   ``t6112``, ``t6113``, ``t6114``, ``t6115``, ``t6118``, ``t6123``,
-   ``t6124``, ``t6127``, ``t6129``, ``t6131``, ``t6133``, ``t6134``,
-   ``t6135``, ``t6136``, ``t6137``, ``t6144``, ``t6145``, ``t6146``,
-   ``t6149``, ``t6150``, ``t6152``, ``t6153``, ``t6156``, ``t7114``
+:Tests: ``t3126``, ``t6001``, ``t6006``, ``t6007``, ``t6110``,
+   ``t6111``, ``t6112``, ``t6113``, ``t6114``, ``t6115``, ``t6118``,
+   ``t6123``, ``t6124``, ``t6127``, ``t6129``, ``t6131``, ``t6133``,
+   ``t6134``, ``t6135``, ``t6136``, ``t6137``, ``t6144``, ``t6145``,
+   ``t6146``, ``t6149``, ``t6150``, ``t6152``, ``t6153``, ``t6156``,
+   ``t7114``
 :Residual: R2, R19, R22
 
 T4 Substituting artifacts
@@ -1103,10 +1105,10 @@ signed section as well, and runs with runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
-(``t6117``). ``upatch reconcile``, ``status``, ``upatch get`` and
-``upatch map --all``, for the record its export function returns, read
-it from the archived artifact under the same payload comparison as a
-decoder. The
+(``t6117``). ``upatch reconcile``, ``status``, ``upatch get``,
+``upatch plan`` and ``upatch map --all``, for the record its export
+function returns, read it from the archived artifact under the same
+payload comparison as a decoder. The
 state it runs in has no file, process or library access and no
 compiler, takes source text only, and reads the node through netlink
 dumps alone, which change nothing. Its settings are the ``.rodata``

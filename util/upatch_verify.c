@@ -1217,6 +1217,64 @@ void upatch_link_table_free(struct upatch_link_table *table)
 	*table = (struct upatch_link_table){};
 }
 
+static int plan_of_archive(const char *name,
+			   const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+			   struct attach_recorder *recorder,
+			   struct upatch_planned *planned)
+{
+	const struct attach_script *script = &planned->script.script;
+	int ret;
+
+	ret = netns_initial();
+	if (ret)
+		return ret;
+	ret = upatch_archive_specs(name, payload, &planned->u, &planned->specs);
+	if (ret)
+		return ret;
+	ret = attach_script_open(&planned->u, planned->specs,
+				 planned->u.hdr.nr_progs, &planned->script);
+	if (ret)
+		return ret == -ENOENT ? -ENODATA : ret;
+	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, planned->payload_hex);
+	planned->ran = true;
+	if (recorder)
+		return attach_script_record(script, &planned->u,
+					    ATTACH_REASON_EVENT, recorder,
+					    &planned->plan);
+	return attach_script_plan(script, &planned->u, ATTACH_REASON_EVENT,
+				  &planned->plan);
+}
+
+int upatch_plan_read(const char *name, struct attach_recorder *recorder,
+		     struct upatch_planned *planned)
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	struct measured_set *mset = NULL;
+	int lock, ret;
+
+	*planned = (struct upatch_planned){};
+	lock = eventlog_lock();
+	if (lock < 0)
+		return lock;
+	ret = measured_set_boot(&mset);
+	if (!ret && !upatch_pin_measured(mset, name, payload))
+		ret = -ENOENT;
+	if (!ret)
+		ret = plan_of_archive(name, payload, recorder, planned);
+	measured_set_free(mset);
+	eventlog_unlock(lock);
+	return ret;
+}
+
+void upatch_planned_free(struct upatch_planned *planned)
+{
+	attach_plan_free(&planned->plan);
+	attach_script_close(&planned->script);
+	prog_specs_free(planned->specs, planned->u.hdr.nr_progs);
+	upatch_close(&planned->u);
+	*planned = (struct upatch_planned){};
+}
+
 void upatch_link_emit_json(struct json_emit *e,
 			   const struct upatch_device_link *link,
 			   bool with_upatch)

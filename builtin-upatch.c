@@ -41,6 +41,7 @@
 
 #include "builtin.h"
 #include "util/attach.h"
+#include "util/attach_recording.h"
 #include "util/chain.h"
 #include "util/config.h"
 #include "util/crypto.h"
@@ -6089,6 +6090,156 @@ static int cmd_upatch_get(int argc, const char **argv)
 	return ret;
 }
 
+enum upatch_plan_opt {
+	UPATCH_PLAN_JSON,
+	UPATCH_PLAN_RECORD,
+};
+
+static const struct opt_spec upatch_plan_opts[] = {
+	[UPATCH_PLAN_JSON] = { "--json", 0, 0, NULL,
+		"machine-readable JSON output" },
+	[UPATCH_PLAN_RECORD] = { "--record", 0, 0, "<path>",
+		"write what the kernel answered to the script's dumps to a file" },
+};
+
+static const struct help_section upatch_plan_sections[] = {
+	HELP_OPTIONS("options:", upatch_plan_opts),
+};
+
+static const struct help upatch_plan_help = {
+	.usage   = "shirudo upatch plan <name> [--record <path>] [--json]",
+	.summary = "Run the attach script of a loaded upatch and print the plan it\n"
+		   "returns for the node as it is: the device links, the map entries\n"
+		   "and the maps the plan owns. The command changes no link and no\n"
+		   "map. With --record it also writes a recording of the dumps the\n"
+		   "script asked the kernel for, which a run of a script on another\n"
+		   "machine reads in the kernel's stead.",
+	.sections   = upatch_plan_sections,
+	.n_sections = ARRAY_SIZE(upatch_plan_sections),
+	.footer  =
+"Examples:\n"
+"  shirudo upatch plan uplink\n"
+"  shirudo upatch plan uplink --json | jq .links\n"
+"  shirudo upatch plan uplink --record uplink.rec",
+};
+
+static const char *plan_error(int err)
+{
+	if (err == -ENODATA)
+		return "it has no attach script";
+	return device_links_error(err);
+}
+
+static int plan_write_recording(struct attach_recorder *recorder,
+				const char *path)
+{
+	struct seal_output out;
+	const __u8 *bytes;
+	size_t len;
+	int ret;
+
+	ret = attach_recorder_bytes(recorder, &bytes, &len);
+	if (ret) {
+		pr_err("upatch plan: cannot keep the dumps of the run as a recording: %s",
+		       strerror(-ret));
+		return ret;
+	}
+	ret = seal_output_create(&out, path, 0600);
+	if (!ret)
+		ret = seal_output_commit_bytes(&out, bytes, len);
+	if (ret)
+		pr_err("upatch plan: cannot write the recording to %s: %s",
+		       path, strerror(-ret));
+	return ret;
+}
+
+static int plan_print_json(const char *name,
+			   const struct upatch_planned *planned)
+{
+	struct json_emit e = { .max = JSON_MAX_BYTES };
+	int ret;
+
+	json_obj_open(&e);
+	json_kv_int(&e, "schema", 1);
+	json_kv_string(&e, "name", name);
+	json_kv_string(&e, "payload_sha256", planned->payload_hex);
+	attach_plan_emit(&e, &planned->script.script, &planned->plan);
+	json_obj_close(&e);
+	ret = e.err;
+	if (ret)
+		pr_err("upatch plan: cannot write the plan of '%s' as JSON: %s",
+		       name, strerror(-ret));
+	else
+		puts(e.buf);
+	xfree(e.buf, e.cap);
+	return ret;
+}
+
+static void plan_print_text(const char *name,
+			    const struct upatch_planned *planned)
+{
+	printf("%-22s %s\n", "Name:", name);
+	printf("%-22s %s\n", "Payload sha256:", planned->payload_hex);
+	attach_plan_print(stdout, &planned->script.script, &planned->plan);
+}
+
+static int cmd_upatch_plan(int argc, const char **argv)
+{
+	const char *want = NULL, *record = NULL;
+	struct attach_recorder recorder = {};
+	struct upatch_planned planned;
+	struct opt_parser p;
+	bool json = false;
+	int ret, opt;
+
+	OPT_INIT(&p, "upatch plan", upatch_plan_opts, &upatch_plan_help, argc,
+		 argv, 1);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case UPATCH_PLAN_JSON:
+			json = true;
+			break;
+		case UPATCH_PLAN_RECORD:
+			record = p.value;
+			break;
+		case OPT_ARG:
+			if (want) {
+				opt_usage(&p, "unexpected argument '%s'",
+					  p.value);
+				return EXIT_USAGE;
+			}
+			want = p.value;
+			break;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
+	}
+	if (!want) {
+		opt_usage(&p, "takes the name of a loaded upatch");
+		return EXIT_USAGE;
+	}
+	if (!upatch_name_valid(want)) {
+		opt_usage(&p, "invalid name '%s'", want);
+		return EXIT_USAGE;
+	}
+
+	ret = upatch_plan_read(want, record ? &recorder : NULL, &planned);
+	if (ret)
+		pr_err("upatch plan: '%s': %s", want, plan_error(ret));
+	/* The dumps of a script that failed are what its author needs to see why. */
+	if (record && planned.ran && plan_write_recording(&recorder, record))
+		ret = ret ? ret : -EIO;
+	if (!ret && json)
+		ret = plan_print_json(want, &planned);
+	else if (!ret)
+		plan_print_text(want, &planned);
+	attach_recorder_free(&recorder);
+	upatch_planned_free(&planned);
+	return ret ? 1 : 0;
+}
+
 enum upatch_reconcile_opt {
 	UPATCH_RECONCILE_REPORT,
 };
@@ -6756,6 +6907,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "info",   "describe a .upatch file (any host; offline, no kernel state)" },
 	{ "get",    "dump source of a loaded upatch from the target kernel (BTF line_info)" },
 	{ "map",    "read pinned map contents (target-only; BTF type-aware)" },
+	{ "plan",   "print the plan the attach script of a loaded upatch returns (target-only)" },
 	{ "reconcile", "apply the plans of the attach scripts to maps and devices (target-only)" },
 };
 
@@ -6802,6 +6954,8 @@ int cmd_upatch(int argc, const char **argv)
 		return cmd_upatch_get(argc - 1, argv + 1);
 	if (strcmp(canonical, "map") == 0)
 		return cmd_upatch_map(argc - 1, argv + 1);
+	if (strcmp(canonical, "plan") == 0)
+		return cmd_upatch_plan(argc - 1, argv + 1);
 	if (strcmp(canonical, "reconcile") == 0)
 		return cmd_upatch_reconcile(argc - 1, argv + 1);
 	return 2;	/* unreachable */

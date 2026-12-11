@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 
@@ -15,6 +16,7 @@
 #include "unit.h"
 #include "attach.h"
 #include "attach_recording.h"
+#include "json.h"
 #include "lua_sandbox.h"
 #include "netlink_test.h"
 #include "upatch.h"
@@ -645,6 +647,113 @@ static void a_plan_names_the_maps_it_owns(void)
 
 	ASSERT_EQ(plan_returned("{ links = {}, owned = {} }", &plan), 0);
 	EXPECT_UEQ(plan.nr_maps, 0);
+	attach_plan_free(&plan);
+}
+
+static const struct attach_script reported = {
+	.programs = programs,
+	.nr_programs = ARRAY_SIZE(programs),
+};
+
+/* What a report prints of the plan, in text of size bytes. */
+static void report_of(const struct attach_plan *plan, char *text, size_t size)
+{
+	FILE *out = fmemopen(text, size, "w");
+
+	ASSERT_TRUE(out);
+	attach_plan_print(out, &reported, plan);
+	ASSERT_EQ(fclose(out), 0);
+}
+
+static void a_plan_is_reported_as_links_map_entries_and_owned_maps(void)
+{
+	struct attach_plan plan = {};
+	struct json_emit e = {};
+	char text[1024] = "";
+	char json[1024];
+
+	ASSERT_EQ(plan_returned("{ links = { { program = 'xdp_main', ifindex = 9, on_refusal = 'skip' }, "
+				"{ program = 'xdp_main', ifindex = 7 } }, "
+				"maps = { { map = 'peers', key = 'ab', value = '\\1\\2\\255' }, "
+				"{ map = 'nodes', key = shirudo.u32le(7), value = '' } }, "
+				"owned = { 'peers', 'routes' } }", &plan), 0);
+	report_of(&plan, text, sizeof(text));
+	EXPECT_STREQ(text,
+		     "\nLinks (2):\n"
+		     "  PROGRAM                   SECTION    IFINDEX     ON REFUSAL\n"
+		     "  xdp_main                  xdp.frags  7           fail\n"
+		     "  xdp_main                  xdp.frags  9           skip\n"
+		     "\nMap entries (2):\n"
+		     "  MAP                       KEY       VALUE\n"
+		     "  nodes                     07000000  none\n"
+		     "  peers                     6162      0102ff\n"
+		     "\nOwned maps (2):\n"
+		     "  peers\n"
+		     "  routes\n");
+
+	e.buf = json;
+	e.cap = sizeof(json);
+	json_obj_open(&e);
+	attach_plan_emit(&e, &reported, &plan);
+	json_obj_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_STREQ(json,
+		     "{\"links\":["
+		     "{\"program\":\"xdp_main\",\"section\":\"xdp.frags\",\"ifindex\":7,\"on_refusal\":\"fail\"},"
+		     "{\"program\":\"xdp_main\",\"section\":\"xdp.frags\",\"ifindex\":9,\"on_refusal\":\"skip\"}],"
+		     "\"map_entries\":["
+		     "{\"map\":\"nodes\",\"key\":\"07000000\",\"value\":\"\"},"
+		     "{\"map\":\"peers\",\"key\":\"6162\",\"value\":\"0102ff\"}],"
+		     "\"owned_maps\":[\"peers\",\"routes\"]}");
+	attach_plan_free(&plan);
+}
+
+static void a_plan_without_links_or_maps_is_reported_as_none(void)
+{
+	struct attach_plan plan = {};
+	struct json_emit e = {};
+	char text[256] = "";
+	char json[128];
+
+	ASSERT_EQ(plan_returned("{ links = {} }", &plan), 0);
+	report_of(&plan, text, sizeof(text));
+	EXPECT_STREQ(text, "\nLinks (0):\n  none\n"
+			   "\nMap entries (0):\n  none\n"
+			   "\nOwned maps (0):\n  none\n");
+	e.buf = json;
+	e.cap = sizeof(json);
+	json_obj_open(&e);
+	attach_plan_emit(&e, &reported, &plan);
+	json_obj_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_STREQ(json, "{\"links\":[],\"map_entries\":[],\"owned_maps\":[]}");
+	attach_plan_free(&plan);
+}
+
+/* A row shows 32 bytes of a key or a value, and the JSON all of them. */
+static void a_report_cuts_a_long_key_or_value_and_json_does_not(void)
+{
+	static const char row[] =
+		"  m                         "
+		"6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b..  "
+		"7676767676767676767676767676767676767676767676767676767676767676\n";
+	static const char key[] =
+		"\"key\":\"6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b\",";
+	struct json_emit e = { .max = 4096 };
+	struct attach_plan plan = {};
+	char text[512] = "";
+
+	ASSERT_EQ(plan_returned("{ links = {}, maps = { "
+				"{ map = 'm', key = string.rep('k', 33), value = string.rep('v', 32) } } }",
+				&plan), 0);
+	report_of(&plan, text, sizeof(text));
+	EXPECT_TRUE(str_contains(text, row));
+	json_obj_open(&e);
+	attach_plan_emit(&e, &reported, &plan);
+	json_obj_close(&e);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_TRUE(str_contains(e.buf, key));
+	xfree(e.buf, e.cap);
 	attach_plan_free(&plan);
 }
 
@@ -1680,6 +1789,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_map_without_a_type_takes_bytes_alone),
 	UNIT_CASE(encoded_entries_count_toward_the_bytes_of_a_plan),
 	UNIT_CASE(a_plan_names_the_maps_it_owns),
+	UNIT_CASE(a_plan_is_reported_as_links_map_entries_and_owned_maps),
+	UNIT_CASE(a_plan_without_links_or_maps_is_reported_as_none),
+	UNIT_CASE(a_report_cuts_a_long_key_or_value_and_json_does_not),
 	UNIT_CASE(owned_maps_shirudo_cannot_name_are_refused),
 	UNIT_CASE(a_plan_holds_as_many_map_entries_and_maps_as_the_caps),
 	UNIT_CASE(the_keys_and_values_of_a_plan_are_four_megabytes),

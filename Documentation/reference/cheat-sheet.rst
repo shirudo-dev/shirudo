@@ -182,6 +182,14 @@ Show a loaded upatch with its hook, source lines and every map entry with
 
    target# shirudo upatch get fix --json --show-full
 
+Print the plan the attach script of a loaded upatch returns for the
+devices the node has, and keep what the kernel answered the script, with
+:doc:`cli/upatch-plan`:
+
+.. code-block:: console
+
+   target# shirudo upatch plan uplink --record uplink.rec
+
 Packages and the tree
 ---------------------
 

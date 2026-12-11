@@ -11,12 +11,14 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <linux/types.h>
 
 struct attach_recorder;
 struct attach_recording;
+struct json_emit;
 struct prog_spec;
 struct upatch;
 
@@ -139,6 +141,22 @@ int attach_script_replay(const struct attach_script *script,
 			 const struct upatch *u, enum attach_reason reason,
 			 struct attach_recording *recording,
 			 struct attach_plan *plan);
+
+/*
+ * The plan as a report shows it, after the lines of what it is a plan of:
+ * the sections Links, Map entries and Owned maps, with a key or a value
+ * in hex and cut after 32 bytes. The names go out sanitized, since a
+ * replay reads them from a file nothing has verified.
+ */
+void attach_plan_print(FILE *out, const struct attach_script *script,
+		       const struct attach_plan *plan);
+
+/*
+ * The same as the members links, map_entries and owned_maps of the open
+ * object, each key and value whole.
+ */
+void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
+		      const struct attach_plan *plan);
 
 /* The link of the plan for the program on the device, or NULL. */
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,

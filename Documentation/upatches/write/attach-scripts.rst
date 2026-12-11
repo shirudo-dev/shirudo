@@ -697,6 +697,25 @@ Build and check it
    export function or ``none``, each source with its size and each
    program with its section.
 
+Read the plan on a node
+-----------------------
+
+Once the upatch is loaded, ``upatch plan`` runs its script as a
+reconcile pass does and prints the plan, without applying it:
+
+.. code-block:: console
+
+   target# shirudo upatch plan uplink
+
+The report lists each link with its program, section, device index and
+``on_refusal``, each map entry with its key and value in hex, and each
+map the plan owns. ``--json`` gives every key and value whole.
+:doc:`/reference/cli/upatch-plan` has the columns and the keys.
+
+``upatch plan`` prints what the script returns and does not check it
+against the maps. An entry that a map does not take shows in ``status``
+under ``PlansApplied`` and fails the next reconcile pass.
+
 What the target does with the plan
 ----------------------------------
 
@@ -727,6 +746,10 @@ loader whose data holds it, so an edited script never runs.
      - Writes and attaches nothing. Under ``Device links`` it lists each
        link the plan names and each link the upatch has, with its
        state.
+   * - ``upatch plan``
+     - Writes and attaches nothing. It prints the links, the map
+       entries and the owned maps of the plan, see
+       `Read the plan on a node`_.
    * - ``upatch map --all``
      - Writes and attaches nothing. With an OTLP endpoint it hands the
        links to the export function of a script that names one, see
@@ -740,6 +763,7 @@ Next steps
 
 - :doc:`/reference/cli/upatch-reconcile` for the pass that follows
   device changes.
+- :doc:`/reference/cli/upatch-plan` for the plan of a loaded upatch.
 - :doc:`/reference/formats/upatch-format` for the signed section that
   holds the script.
 - :doc:`/operate/run/read-status` for the reasons ``PlansApplied`` gives.

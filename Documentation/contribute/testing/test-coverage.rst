@@ -552,6 +552,13 @@ signed config image.
        for a device gets the entries of its plan from a pass as well;
        the script selects its devices by a ``.rodata`` variable of the
        upatch, in a load, a pass and ``status``
+   * - ``t3126-attach-plan``
+     - ``upatch plan`` prints the links, the map entries and the owned
+       maps the script of a loaded upatch returns, as text and as JSON,
+       and changes no link, no map entry and no record; ``--record``
+       writes the dumps of the run as an attach recording, for a script
+       that fails as well, and not into sealed state; a upatch without
+       a script and one that is not loaded have no plan
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1589,8 +1596,8 @@ Coverage by area
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
      - ``t3015``, ``t3016``, ``t3125`` for the map entries of a plan,
-       and ``t3124`` and ``t8001`` for the record
-       of an export function. Fuzz: ``upatch``, ``upatch-info``,
+       ``t3126`` for the plan ``upatch plan`` prints, and ``t3124`` and
+       ``t8001`` for the record of an export function. Fuzz: ``upatch``, ``upatch-info``,
        ``rodata`` for the variables a script reads and the types of the
        maps its plan names, ``attach-recording`` for the recording of
        its dumps. Unit:
@@ -1638,10 +1645,10 @@ The threats are those of :doc:`/security/threat-model`.
        ``t6109``, ``t6116``, ``t6119``, ``t6120``, ``t6121``,
        ``t6138``, ``t6159``, ``t3121``
    * - T3 Tampering with shirudo's files and process
-     - ``t6001``, ``t6006``, ``t6007``, ``t6110``, ``t6111``,
-       ``t6112``, ``t6114``, ``t6115``, ``t6118``, ``t6123``,
-       ``t6124``, ``t6127``, ``t6129``, ``t6133``, ``t6134``,
-       ``t6135``, ``t6136``, ``t6137``
+     - ``t3126``, ``t6001``, ``t6006``, ``t6007``, ``t6110``,
+       ``t6111``, ``t6112``, ``t6114``, ``t6115``, ``t6118``,
+       ``t6123``, ``t6124``, ``t6127``, ``t6129``, ``t6133``,
+       ``t6134``, ``t6135``, ``t6136``, ``t6137``
    * - T4 Substituting artifacts
      - ``t3001``, ``t3011``, ``t3104``, ``t3105``, ``t6117``,
        ``t6138``

@@ -453,6 +453,10 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``upatch reconcile``
      - 0 when the pass finishes, whatever each device's outcome; 1 when it
        stops or an attach script failed; 2 for a usage error.
+   * - ``upatch plan``
+     - 0; 1 when the upatch is not loaded or has no attach script, its
+       script fails, or the recording or the JSON cannot be written; 2
+       for a usage error or an invalid name.
    * - ``upatch list``, ``upatch info``
      - 0; 1 on failure; 2 for a usage error.
    * - ``upatch get``

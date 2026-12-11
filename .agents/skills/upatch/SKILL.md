@@ -291,7 +291,9 @@ after checking the chain back to `base.seq` 0 as a joining target does.
 Only in the test VM (the `testing` skill), with the guest's
 `shirudo-runtime`: `upatch load <name>.upatch`, `upatch map`, then
 `upatch unload <name>.unload.upatch`; a package with `bpm install` and
-`bpm uninstall`. A failed load names a category from
+`bpm uninstall`. `upatch plan <name>` prints the plan the attach script
+of a loaded upatch returns for the node's devices, without applying it.
+A failed load names a category from
 `Documentation/reference/failure-categories.rst`;
 `Documentation/upatches/test/debugging.rst` says what each one means and
 how to find the cause.

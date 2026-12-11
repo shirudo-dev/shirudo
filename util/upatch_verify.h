@@ -14,6 +14,9 @@
 #include <shirudo/types.h>
 #include <shirudo/upatch.h>
 
+#include "attach.h"
+#include "upatch.h"
+
 struct prog_spec;
 struct upatch;
 
@@ -259,6 +262,31 @@ int upatch_device_links(const char *name, struct upatch_link_table *table);
  */
 int upatch_links_export(const char *name, size_t max_bytes, char **out,
 			size_t *out_len);
+
+struct attach_recorder;
+
+/* The plan of a loaded upatch, with what its links and names point into. */
+struct upatch_planned {
+	struct upatch			u;
+	struct prog_spec		*specs;
+	struct attach_upatch_script	script;
+	struct attach_plan		plan;
+	char				payload_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	/* The script ran, whether or not it returned a plan. */
+	bool				ran;
+};
+
+/*
+ * The plan the attach script of the loaded upatch name returns now, read
+ * and run under the register lock as upatch_device_links() runs it, and
+ * with a recorder the dumps of that run, those of a script that fails
+ * among them. The errors of upatch_device_links(), and -ENODATA for a
+ * upatch without a script. upatch_planned_free() releases what was read
+ * either way.
+ */
+int upatch_plan_read(const char *name, struct attach_recorder *recorder,
+		     struct upatch_planned *planned);
+void upatch_planned_free(struct upatch_planned *planned);
 
 /*
  * One object of a row: program, section, ifindex, device, state,

@@ -742,6 +742,10 @@ No operation reads that as a plan without links:
      - ``degraded``: ``PlansApplied`` lists the upatch as ``the attach
        script failed``, or names the map that does not take the entries
        of the plan.
+   * - ``upatch plan``
+     - No plan is printed and the command exits 1 with ``upatch plan:
+       '<name>': its attach script failed``. ``--record`` still writes
+       the dumps the script made before it failed.
 
 ``status`` reports what it finds itself, not the result of a reconcile
 pass: it runs each script and compares the plan with the pinned links.

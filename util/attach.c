@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,6 +28,8 @@
 
 #include "attach.h"
 #include "attach_recording.h"
+#include "format.h"
+#include "hex.h"
 #include "json.h"
 #include "log.h"
 #include "lua_sandbox.h"
@@ -1295,6 +1298,175 @@ void attach_plan_free(struct attach_plan *plan)
 	xfree(plan->entries, (size_t)plan->nr_entries * sizeof(*plan->entries));
 	xfree(plan->bytes, plan->bytes_len);
 	*plan = (struct attach_plan){};
+}
+
+/* As many bytes of a key or a value as a row of the report shows. */
+#define PLAN_CELL_BYTES	32u
+
+struct plan_cell {
+	char	text[2 * PLAN_CELL_BYTES + sizeof("..")];
+};
+
+static size_t plan_cell_width(__u32 len)
+{
+	if (!len)
+		return strlen("none");
+	if (len > PLAN_CELL_BYTES)
+		return 2 * PLAN_CELL_BYTES + strlen("..");
+	return 2 * (size_t)len;
+}
+
+static const char *plan_cell(const __u8 *bytes, __u32 len, struct plan_cell *cell)
+{
+	if (!len)
+		return "none";
+	hex_encode(bytes, min(len, PLAN_CELL_BYTES), cell->text);
+	if (len > PLAN_CELL_BYTES)
+		memcpy(cell->text + 2 * PLAN_CELL_BYTES, "..", sizeof(".."));
+	return cell->text;
+}
+
+/* A name as the unverified file of a replay has it, in a column of the width. */
+static void print_name(FILE *out, const char *name, size_t width)
+{
+	size_t len = strlen(name);
+
+	fputs_sanitized(name, out);
+	fprintf(out, "%*s  ", (int)(width - min(width, len)), "");
+}
+
+static void print_links(FILE *out, const struct attach_script *script,
+			const struct attach_plan *plan)
+{
+	size_t program = NAME_COLUMN_MIN, section = strlen("SECTION");
+	const struct attach_program *prog;
+	__u32 i;
+
+	fprintf(out, "\nLinks (%u):\n", plan->nr_links);
+	if (!plan->nr_links) {
+		fputs("  none\n", out);
+		return;
+	}
+	for (i = 0; i < plan->nr_links; i++) {
+		prog = &script->programs[plan->links[i].program];
+		program = max(program, strlen(prog->name));
+		section = max(section, strlen(prog->section));
+	}
+	fprintf(out, "  %-*s  %-*s  %-10s  %s\n", (int)program, "PROGRAM",
+		(int)section, "SECTION", "IFINDEX", "ON REFUSAL");
+	for (i = 0; i < plan->nr_links; i++) {
+		prog = &script->programs[plan->links[i].program];
+		fputs("  ", out);
+		print_name(out, prog->name, program);
+		print_name(out, prog->section, section);
+		fprintf(out, "%-10u  %s\n", plan->links[i].ifindex,
+			plan->links[i].skip_refused ? "skip" : "fail");
+	}
+}
+
+static void print_map_entries(FILE *out, const struct attach_plan *plan)
+{
+	size_t name = NAME_COLUMN_MIN, key = strlen("KEY");
+	const struct attach_map_entry *entry;
+	struct plan_cell cell;
+	__u32 i;
+
+	fprintf(out, "\nMap entries (%u):\n", plan->nr_entries);
+	if (!plan->nr_entries) {
+		fputs("  none\n", out);
+		return;
+	}
+	for (i = 0; i < plan->nr_entries; i++) {
+		entry = &plan->entries[i];
+		name = max(name, strlen(plan->maps[entry->map].name));
+		key = max(key, plan_cell_width(entry->key_len));
+	}
+	fprintf(out, "  %-*s  %-*s  %s\n", (int)name, "MAP", (int)key, "KEY",
+		"VALUE");
+	for (i = 0; i < plan->nr_entries; i++) {
+		entry = &plan->entries[i];
+		fputs("  ", out);
+		print_name(out, plan->maps[entry->map].name, name);
+		fprintf(out, "%-*s  ", (int)key,
+			plan_cell(entry->key, entry->key_len, &cell));
+		fprintf(out, "%s\n",
+			plan_cell(entry->value, entry->value_len, &cell));
+	}
+}
+
+static void print_owned_maps(FILE *out, const struct attach_plan *plan)
+{
+	__u32 owned = 0, i;
+
+	for (i = 0; i < plan->nr_maps; i++)
+		owned += plan->maps[i].owned;
+	fprintf(out, "\nOwned maps (%u):\n", owned);
+	if (!owned)
+		fputs("  none\n", out);
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (!plan->maps[i].owned)
+			continue;
+		fputs("  ", out);
+		fputs_sanitized(plan->maps[i].name, out);
+		fputc('\n', out);
+	}
+}
+
+void attach_plan_print(FILE *out, const struct attach_script *script,
+		       const struct attach_plan *plan)
+{
+	print_links(out, script, plan);
+	print_map_entries(out, plan);
+	print_owned_maps(out, plan);
+}
+
+static void emit_hex(struct json_emit *e, const char *key, const __u8 *bytes,
+		     __u32 len)
+{
+	char *hex = hex_alloc(bytes, len);
+
+	if (!hex) {
+		if (!e->err)
+			e->err = -ENOMEM;
+		return;
+	}
+	json_kv_string(e, key, hex);
+	xfree(hex, 2 * (size_t)len + 1);
+}
+
+void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
+		      const struct attach_plan *plan)
+{
+	__u32 i;
+
+	json_arr_open(e, "links");
+	for (i = 0; i < plan->nr_links; i++) {
+		const struct attach_link *link = &plan->links[i];
+
+		json_obj_open(e);
+		json_kv_string_lossy(e, "program", script->programs[link->program].name);
+		json_kv_string_lossy(e, "section", script->programs[link->program].section);
+		json_kv_u64(e, "ifindex", link->ifindex);
+		json_kv_string(e, "on_refusal", link->skip_refused ? "skip" : "fail");
+		json_obj_close(e);
+	}
+	json_arr_close(e);
+	json_arr_open(e, "map_entries");
+	for (i = 0; i < plan->nr_entries; i++) {
+		const struct attach_map_entry *entry = &plan->entries[i];
+
+		json_obj_open(e);
+		json_kv_string_lossy(e, "map", plan->maps[entry->map].name);
+		emit_hex(e, "key", entry->key, entry->key_len);
+		emit_hex(e, "value", entry->value, entry->value_len);
+		json_obj_close(e);
+	}
+	json_arr_close(e);
+	json_arr_open(e, "owned_maps");
+	for (i = 0; i < plan->nr_maps; i++)
+		if (plan->maps[i].owned)
+			json_str_lossy(e, plan->maps[i].name, strlen(plan->maps[i].name));
+	json_arr_close(e);
 }
 
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,
