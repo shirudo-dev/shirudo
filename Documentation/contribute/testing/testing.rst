@@ -57,10 +57,10 @@ Before you begin
   operator's build dependencies, a JDK among them, to the image of the
   operator VM. Every run needs network access too, because the operator
   VM fetches the libraries of :src:`upatches/java-pqc-tls/` from Maven
-  Central. After ``upatches/java-pqc-tls/fetch-libs.sh`` has run on the
-  host once, the operator VM finds them in
-  ``upatches/java-pqc-tls/target/libs/`` of the checkout and fetches
-  nothing. The end-to-end job of the ``CI suite`` keeps that directory
+  Central, or from Google's mirror of it when Central refuses. After
+  ``upatches/java-pqc-tls/fetch-libs.sh`` has run on the host once, the
+  operator VM finds them in ``upatches/java-pqc-tls/target/libs/`` of
+  the checkout and fetches nothing. The end-to-end job of the ``CI suite`` keeps that directory
   in the Actions cache.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
@@ -1524,7 +1524,7 @@ holds none, and the same backend. Its output is
 ``build/test-vm/end2end/t9113.log``. The host has no JDK to rely on, so
 the operator VM builds the jars of ``java-base64`` and
 :src:`upatches/java-pqc-tls/`, whose libraries it fetches from Maven
-Central unless the checkout holds them, and ``badDecoder.jar``,
+Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
 ``pqcTlsProbe.jar`` and
 ``pqcTlsServer.jar`` of :src:`upatches/test/` while it publishes, and ``host.sh`` copies them to
 ``build/test-vm/end2end/shield/``. The test:
