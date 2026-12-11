@@ -1808,7 +1808,10 @@ int attest_challenge_read(const char *path,
 	int ret;
 
 	memset(out, 0, sizeof(*out));
-	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
+	if (!strcmp(path, "-"))
+		ret = read_stream(STDIN_FILENO, ATTEST_CHALLENGE_MAX, &doc, &len);
+	else
+		ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
 	if (ret)
 		return ret;
 	ret = attest_challenge_parse(doc, len, out);

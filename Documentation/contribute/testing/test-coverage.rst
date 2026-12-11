@@ -490,7 +490,10 @@ signed config image.
    * - ``t4102-tpm-chain``
      - Replay, measured load and unload, evidence from the VM's TPM,
        challenges with P-384 and RSA endorsement keys, the refusal of
-       one made for another endorsement key. Default and requested
+       one made for another endorsement key, a challenge piped from
+       ``attest challenge --output=-`` into ``attest --challenge=-`` and
+       its evidence into ``attest verify --evidence=-``, and standard input
+       that is no challenge, too long a one, or empty evidence. Default and requested
        status JSON give the saved log's size and entry count before a load,
        after it and after the unload. Only the requested report lists the
        projected records, in file order.

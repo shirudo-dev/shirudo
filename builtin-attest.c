@@ -67,7 +67,7 @@ static const struct opt_spec evidence_opts[] = {
 	[EVIDENCE_PCRS] = { "--pcrs", 0, 0, "<list>",
 		"PCRs to quote, comma separated (default 0-7,9,11-15)" },
 	[EVIDENCE_CHALLENGE] = { "--challenge", 0, 0, "<path>",
-		"a challenge from the verifier to activate while attesting" },
+		"a challenge from the verifier to activate while attesting, - for stdin" },
 	[EVIDENCE_OUTPUT] = { "--output", 'o', 0, "<path>",
 		"write the evidence there (0600) instead of stdout" },
 };
@@ -97,7 +97,7 @@ enum verify_opt {
 
 static const struct opt_spec verify_opts[] = {
 	[VERIFY_EVIDENCE] = { "--evidence", 0, 0, "<path>",
-		"the document a target produced" },
+		"the document a target produced, - for stdin" },
 	[VERIFY_NONCE] = { "--nonce", 0, 0, "<hex>",
 		"the nonce that document was requested with" },
 	[VERIFY_AK_NAME] = { "--ak-name", 0, 0, "<hex>",
@@ -150,7 +150,7 @@ enum challenge_opt {
 
 static const struct opt_spec challenge_opts[] = {
 	[CHALLENGE_EVIDENCE] = { "--evidence", 0, 0, "<path>",
-		"a document the target produced, carrying its keys" },
+		"a target's document carrying its keys, - for stdin" },
 	[CHALLENGE_AK_NAME] = { "--ak-name", 0, 0, "<hex>",
 		"the attestation key name the challenge is for" },
 	[CHALLENGE_EK_CA] = { "--ek-ca", 0, 0, "<bundle>",
@@ -162,7 +162,7 @@ static const struct opt_spec challenge_opts[] = {
 	[CHALLENGE_REQUIRE_P384_EK] = { "--require-p384-ek", 0, 0, NULL,
 		"refuse an endorsement key that is not on P-384" },
 	[CHALLENGE_OUTPUT] = { "--output", 'o', 0, "<path>",
-		"write the challenge there (0600)" },
+		"write the challenge there (0600), - for stdout" },
 };
 
 enum enroll_opt {
@@ -615,18 +615,28 @@ static int report_emit_json(const char *report, const char *verdict)
 	return ret;
 }
 
+/* How a message names a file, which is standard input for "-". */
+static const char *input_name(const char *path)
+{
+	return strcmp(path, "-") ? path : "standard input";
+}
+
 static int read_evidence(const char *path, char **out, size_t *len)
 {
 	int ret;
 
-	ret = read_file(path, EVIDENCE_MAX, out, len);
+	if (!strcmp(path, "-"))
+		ret = read_stream(STDIN_FILENO, EVIDENCE_MAX, out, len);
+	else
+		ret = read_file(path, EVIDENCE_MAX, out, len);
 	if (!ret && !*len) {
 		xfree(*out, 1);
 		*out = NULL;
 		ret = -ENODATA;
 	}
 	if (ret)
-		pr_err("attest: evidence %s: %s", path, strerror(-ret));
+		pr_err("attest: evidence %s: %s", input_name(path),
+		       strerror(-ret));
 	return ret;
 }
 
@@ -875,6 +885,7 @@ static int cmd_attest_challenge(int argc, const char **argv)
 	__u8 ak_name[TPM_NAME_LEN], ek_name[TPM_EK_NAME_LEN];
 	const char *evidence_path = NULL, *out_path = NULL;
 	char *evidence = NULL, *doc = NULL, *report;
+	FILE *info;
 	char hex[2 * TPM_CREDENTIAL_LEN + 1];
 	size_t evidence_len = 0, len = 0, cap = 0;
 	int err, ret = EXIT_USAGE, opt;
@@ -934,21 +945,31 @@ static int cmd_attest_challenge(int argc, const char **argv)
 	}
 	if (read_evidence(evidence_path, &evidence, &evidence_len))
 		goto out;
+	/* With the challenge on stdout, what a reader sees goes to stderr. */
+	info = strcmp(out_path, "-") ? stdout : stderr;
 	err = attest_challenge_make(evidence, evidence_len, &pol,
 				    credential, &doc, &len, &cap, report,
 				    ATTEST_REPORT_MAX);
-	fputs(report, stdout);
+	fputs(report, info);
 	if (err == -EINVAL) {
 		pr_err("attest challenge: %s carries no endorsement key",
-		       evidence_path);
+		       input_name(evidence_path));
 		goto out;
 	}
 	if (err) {
-		printf("verdict: fail\n");
+		fprintf(info, "verdict: fail\n");
 		ret = 1;
 		goto out;
 	}
-	{
+	if (info == stderr) {
+		if (fwrite(doc, 1, len, stdout) != len ||
+		    fputc('\n', stdout) == EOF || fflush(stdout)) {
+			pr_err("attest challenge: write standard output: %s",
+			       strerror(errno));
+			ret = 1;
+			goto out;
+		}
+	} else {
 		struct seal_output out;
 
 		err = seal_output_create(&out, out_path, 0600);
@@ -967,7 +988,7 @@ static int cmd_attest_challenge(int argc, const char **argv)
 		}
 	}
 	hex_encode(credential, sizeof(credential), hex);
-	printf("challenge: %s\ncredential: %s\n", out_path, hex);
+	fprintf(info, "challenge: %s\ncredential: %s\n", out_path, hex);
 	ret = 0;
 out:
 	memzero_explicit(credential, sizeof(credential));
@@ -1026,7 +1047,7 @@ static int cmd_attest_evidence(int argc, const char **argv)
 	if (challenge_path &&
 	    attest_challenge_read(challenge_path, &challenge)) {
 		pr_err("attest: %s is not a shirudo credential challenge",
-		       challenge_path);
+		       input_name(challenge_path));
 		return 2;
 	}
 

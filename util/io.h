@@ -35,6 +35,13 @@ int append_line(int fd, const char *path, const char *line, size_t len);
  */
 int read_file(const char *path, size_t max, void *out, size_t *len);
 int read_fd(int fd, const char *label, size_t max, void *out, size_t *len);
+/*
+ * What fd gives until its end, a pipe or a terminal as well as a file,
+ * at most max bytes, as read_file() gives a file: -EFBIG past max.
+ * Nothing about fd is checked, so what it carries must prove itself, as
+ * a signed document or a credential the TPM activates does.
+ */
+int read_stream(int fd, size_t max, void *out, size_t *len);
 int open_beneath(int dirfd, const char *rel, int flags);
 /* Also refuse mount crossings, including bind mounts of the same file system. */
 int open_beneath_same_mount(int dirfd, const char *rel, int flags);

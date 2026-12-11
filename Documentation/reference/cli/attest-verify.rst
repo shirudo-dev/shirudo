@@ -90,8 +90,9 @@ Options
      - Argument
      - Description
    * - ``--evidence``
-     - ``<evidence>``, a file
-     - Required. The document ``shirudo attest`` wrote.
+     - ``<evidence>``, a file, or ``-``
+     - Required. The document ``shirudo attest`` wrote; ``-`` reads it
+       from standard input.
    * - ``--nonce``
      - ``<nonce>``, hexadecimal, up to 64 bytes
      - Required. The nonce the evidence was requested with.

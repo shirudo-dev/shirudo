@@ -934,6 +934,69 @@ static void read_file_takes_a_file_renamed_over_or_refuses_it(void)
 	remove_etc();
 }
 
+/* Writes n bytes of c into a pipe from a child and returns its read end. */
+static int pipe_of(size_t n, char c)
+{
+	char buf[4096];
+	int fds[2];
+	pid_t pid;
+
+	ASSERT_EQ(pipe(fds), 0);
+	pid = fork();
+	ASSERT_TRUE(pid >= 0);
+	if (!pid) {
+		close(fds[0]);
+		memset(buf, c, sizeof(buf));
+		while (n) {
+			size_t chunk = min(n, sizeof(buf));
+
+			if (write_complete(fds[1], buf, chunk))
+				_exit(1);
+			n -= chunk;
+		}
+		_exit(0);
+	}
+	close(fds[1]);
+	return fds[0];
+}
+
+/*
+ * A pipe read to its end, across the buffer's growth, up to max and no
+ * further: a byte past max is -EFBIG, and the input is NUL-terminated.
+ */
+static void read_stream_takes_a_pipe_up_to_max(void)
+{
+	static const size_t sizes[] = { 0, 1, 4095, 4096, 10000, 65536 };
+	size_t i, j, len;
+	char *body;
+	int fd;
+
+	for (i = 0; i < ARRAY_SIZE(sizes); i++) {
+		fd = pipe_of(sizes[i], 'x');
+		ASSERT_EQ(read_stream(fd, 65536, &body, &len), 0);
+		close(fd);
+		EXPECT_EQ(len, sizes[i]);
+		EXPECT_EQ(body[len], '\0');
+		for (j = 0; j < len; j++)
+			if (body[j] != 'x')
+				break;
+		EXPECT_EQ(j, len);
+		xfree(body, len + 1);
+		while (waitpid(-1, NULL, 0) > 0)
+			;
+	}
+	fd = pipe_of(65537, 'x');
+	EXPECT_EQ(read_stream(fd, 65536, &body, &len), -EFBIG);
+	close(fd);
+	while (waitpid(-1, NULL, 0) > 0)
+		;
+	fd = pipe_of(1, 'x');
+	EXPECT_EQ(read_stream(fd, 0, &body, &len), -EFBIG);
+	close(fd);
+	while (waitpid(-1, NULL, 0) > 0)
+		;
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(open_beneath_same_mount_stops_at_proc),
 	UNIT_CASE(open_beneath_same_mount_refuses_a_bind),
@@ -964,6 +1027,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(check_trusted_lets_a_user_follow_its_own_links),
 	UNIT_CASE(check_trusted_refuses_a_link_another_user_owns),
 	UNIT_CASE(read_file_takes_a_file_renamed_over_or_refuses_it),
+	UNIT_CASE(read_stream_takes_a_pipe_up_to_max),
 	{}
 };
 

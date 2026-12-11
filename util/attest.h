@@ -47,7 +47,8 @@ struct attest_challenge {
 /*
  * -EINVAL for a document that is not a shirudo-credential challenge or
  * is longer than ATTEST_CHALLENGE_MAX; attest_challenge_read() also
- * returns what reading the file does.
+ * returns what reading the file does, standard input for a path of "-".
+ * Nothing vouches for either: only this TPM can activate the credential.
  */
 int attest_challenge_parse(const char *doc, size_t len,
 			   struct attest_challenge *out);

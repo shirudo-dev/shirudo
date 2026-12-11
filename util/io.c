@@ -227,6 +227,56 @@ int read_fd(int fd, const char *label, size_t max, void *out, size_t *len)
 	return ret ? ret : read_whole(fd, max, out, len);
 }
 
+int read_stream(int fd, size_t max, void *out, size_t *len)
+{
+	size_t cap = 0, used = 0, next;
+	char *buf = NULL, *grown;
+	ssize_t n;
+	int ret;
+
+	for (;;) {
+		/* A byte past max tells a longer input, one more holds the NUL. */
+		if (used + 1 >= cap) {
+			next = cap ? cap * 2 : 4096;
+			if (cap > max / 2)
+				next = max + 2;
+			grown = xreallocarray(buf, cap, next, 1);
+			if (!grown) {
+				ret = -ENOMEM;
+				goto fail;
+			}
+			buf = grown;
+			cap = next;
+		}
+		n = read(fd, buf + used, cap - 1 - used);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0) {
+			ret = -errno;
+			goto fail;
+		}
+		if (!n)
+			break;
+		used += (size_t)n;
+		if (used > max) {
+			ret = -EFBIG;
+			goto fail;
+		}
+	}
+	/* Down to len + 1, the size read_file() gives and callers free. */
+	grown = xreallocarray(buf, cap, used + 1, 1);
+	if (!grown) {
+		ret = -ENOMEM;
+		goto fail;
+	}
+	*(char **)out = grown;
+	*len = used;
+	return 0;
+fail:
+	xfree(buf, cap);
+	return ret;
+}
+
 /*
  * One line of text, at most max bytes before its newline, in getline's
  * buffer, which the caller frees with libc_free: 1, 0 at the end, -E2BIG
