@@ -8,9 +8,9 @@
 # not be re-attached where its signer never meant it to run, and the
 # private bpffs takes no entries shirudo did not make), for opening a
 # pin or a map or link by id (a held link stays attached after shirudo
-# unpins it), for the tear-down and mutation commands the policy
-# default-denies, and for an unclassified command; a read-only command
-# is answered by the kernel.
+# unpins it), for a map update, delete or freeze, for the tear-down and
+# batch commands the policy default-denies, and for an unclassified
+# command; a read-only command is answered by the kernel.
 # The hook decides before the kernel reads the attr, so every attr here
 # is empty. Non-destructive: nothing is created.
 
@@ -38,13 +38,14 @@ test_expect_success 'opening a pin or a map or link by id is shirudo-only' '
 	denied OBJ_GET MAP_GET_FD_BY_ID LINK_GET_FD_BY_ID
 '
 
-test_expect_success 'map creation, update, freeze and test run are shirudo-only' '
-	denied MAP_CREATE MAP_UPDATE_ELEM MAP_FREEZE PROG_TEST_RUN
+test_expect_success 'map creation, update, delete, freeze and test run are shirudo-only' '
+	denied MAP_CREATE MAP_UPDATE_ELEM MAP_DELETE_ELEM MAP_FREEZE \
+	       PROG_TEST_RUN
 '
 
-test_expect_success 'detach, update and delete commands are denied' '
+test_expect_success 'detach, update and batch commands are denied' '
 	denied LINK_DETACH LINK_UPDATE PROG_ATTACH PROG_DETACH \
-	       MAP_DELETE_ELEM MAP_LOOKUP_AND_DELETE_ELEM \
+	       MAP_LOOKUP_AND_DELETE_ELEM \
 	       MAP_UPDATE_BATCH MAP_DELETE_BATCH BTF_LOAD
 '
 

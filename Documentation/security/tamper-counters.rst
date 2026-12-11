@@ -65,8 +65,9 @@ counter.
      - ``lsm/bpf``: ``BPF_MAP_CREATE``
      - ``EACCES``
    * - ``MapWrite``
-     - map update or freeze by another executable
-     - ``lsm/bpf``: ``BPF_MAP_UPDATE_ELEM``, ``BPF_MAP_FREEZE``
+     - map update, delete or freeze by another executable
+     - ``lsm/bpf``: ``BPF_MAP_UPDATE_ELEM``, ``BPF_MAP_DELETE_ELEM``,
+       ``BPF_MAP_FREEZE``
      - ``EACCES``
    * - ``MapFdWrite``
      - writable map descriptor for another executable
@@ -88,8 +89,8 @@ counter.
      - detach, update, delete or unclassified bpf() command
      - ``lsm/bpf``: every command not listed elsewhere, such as
        ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``, ``BPF_PROG_ATTACH``,
-       ``BPF_BTF_LOAD`` and the map deletions, from every userspace
-       caller, shirudo included
+       ``BPF_BTF_LOAD`` and the batch and lookup-and-delete forms of
+       the map commands, from every userspace caller, shirudo included
      - ``EACCES``
    * - ``ExeIdentity``
      - executable change through PR_SET_MM

@@ -160,13 +160,14 @@ neither a debugger, that other process nor a filter installed beforehand
 controls the new process.
 
 Runtime authority is what the mark grants. The BPF LSM programs require
-it for the ``bpf()`` commands that create, update or freeze maps, run
-programs, attach links and pin objects, and for every map or link
-descriptor, whether taken by pin, by ID or by opening a pin in the private
-bpffs. They require it to change pins, to write, rename or relabel sealed
-state under ``/var/lib/shirudo``, to change the keys in the ``.bpf`` and
-``.dm-verity`` keyrings, and to extend shirudo's register in the TPM.
-Other tasks cannot trace a marked task or open a perf event on it.
+it for the ``bpf()`` commands that create or freeze maps, update or
+delete their entries, run programs, attach links and pin objects, and
+for every map or link descriptor, whether taken by pin, by ID or by
+opening a pin in the private bpffs. They require it to change pins, to
+write, rename or relabel sealed state under ``/var/lib/shirudo``, to
+change the keys in the ``.bpf`` and ``.dm-verity`` keyrings, and to
+extend shirudo's register in the TPM. Other tasks cannot trace a marked
+task or open a perf event on it.
 
 A program load from userspace needs a verified signature in addition,
 whatever the caller's mark. Runtime authority lets shirudo create, attach

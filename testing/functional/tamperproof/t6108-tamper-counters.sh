@@ -106,6 +106,12 @@ test_expect_success 'a denied tear-down command moves BpfCommand' '
 	grew BpfCommand "$before"
 '
 
+test_expect_success 'a denied delete of a map entry moves MapWrite' '
+	before=$(counter MapWrite) &&
+	[ "$(./$C MAP_DELETE_ELEM)" = "errno=13" ] &&
+	grew MapWrite "$before"
+'
+
 test_expect_success 'root cannot reset the counters' '
 	before=$(counter total) &&
 	[ "$(./$C MAP_UPDATE_ELEM)" = "errno=13" ] &&

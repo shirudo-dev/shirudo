@@ -623,13 +623,13 @@ references, or to take one of its own that outlives them.
 ``lsm/bpf`` refuses to every userspace caller, shirudo included, the
 commands that detach or replace a link or a program:
 ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``, ``BPF_PROG_ATTACH``,
-``BPF_PROG_DETACH``, ``BPF_BTF_LOAD``, the map deletions, and every
-command it does not classify, including commands a newer kernel adds
-(``BpfCommand``). It leaves ``BPF_LINK_CREATE``,
-``BPF_RAW_TRACEPOINT_OPEN`` and ``BPF_OBJ_PIN`` to tasks with runtime
-authority (``ProgAttach``, ``ObjPin``). Root therefore cannot attach a
-vetted program at a site of its choosing, or pin an object into the
-private bpffs.
+``BPF_PROG_DETACH``, ``BPF_BTF_LOAD``, the batch and lookup-and-delete
+commands of maps, and every command it does not classify, including
+commands a newer kernel adds (``BpfCommand``). It leaves
+``BPF_LINK_CREATE``, ``BPF_RAW_TRACEPOINT_OPEN`` and ``BPF_OBJ_PIN`` to
+tasks with runtime authority (``ProgAttach``, ``ObjPin``). Root
+therefore cannot attach a vetted program at a site of its choosing, or
+pin an object into the private bpffs.
 
 A link descriptor keeps the link attached after shirudo removes the pin
 for an unload, a revocation or the undo of a refused load, and no LSM
@@ -1645,8 +1645,9 @@ the operator relies on.
 authority: a writable one as ``MapFdWrite`` and a read-only one as
 ``ObjGet``. ``lsm/bpf`` refuses the routes to a descriptor,
 ``BPF_OBJ_GET`` and ``BPF_MAP_GET_FD_BY_ID`` (``ObjGet``), and
-``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``
-and ``BPF_MAP_FREEZE`` the writing and freezing of a map
+``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``,
+``BPF_MAP_DELETE_ELEM`` and ``BPF_MAP_FREEZE`` the writing, the
+deleting from and the freezing of a map
 (``MapWrite``). ``lsm/file_open`` refuses opening a
 pin as a file, through which bpffs would print a map's contents
 (``ObjGet``). A writable memory mapping of an arena needs a writable

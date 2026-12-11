@@ -2003,7 +2003,7 @@ tests assert that a refusal moves its counter:
      - Test
    * - ``LoadNotLoader``
      - ``t3131``, ``t6108``
-   * - ``ProgAttach``, ``ObjPin``, ``BpfCommand``
+   * - ``ProgAttach``, ``ObjPin``, ``BpfCommand``, ``MapWrite``
      - ``t6108``
    * - ``ObjGet``, ``PinUnlink``, ``PinRename``, ``BpffsUmount``
      - ``t6108``, ``t6159``; ``ObjGet`` also ``t3132``
@@ -2156,7 +2156,7 @@ Tamper counters
 
 No test asserts that a refusal moves ``LoadUnsigned``,
 ``LoadUnverified``, ``LoadKeyringKind``, ``LoadKeyring``, ``MapCreate``,
-``MapWrite``, ``MapFdWrite``, ``ProgRun``, ``ExeIdentity``,
+``MapFdWrite``, ``ProgRun``, ``ExeIdentity``,
 ``KeyringWrite``, ``PinXattr``, ``SealWrite``,
 ``SealUnlink``, ``SealRename``, ``SealSetattr``, ``SealXattr``,
 ``SealLabel``, ``SealPerf`` or ``TpmExtend``. The refusals behind

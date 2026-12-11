@@ -33,7 +33,7 @@ static const struct {
 	[TAMPER_MAP_CREATE] = { "MapCreate",
 		"map creation by another executable" },
 	[TAMPER_MAP_WRITE] = { "MapWrite",
-		"map update or freeze by another executable" },
+		"map update, delete or freeze by another executable" },
 	[TAMPER_MAP_FD] = { "MapFdWrite",
 		"writable map descriptor for another executable" },
 	[TAMPER_PROG_RUN] = { "ProgRun",

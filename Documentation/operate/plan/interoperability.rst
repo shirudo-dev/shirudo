@@ -68,7 +68,8 @@ runtime authority:
      - ``LoadUnverified``, ``LoadKeyringKind`` or ``LoadKeyring``
    * - ``BPF_MAP_CREATE``
      - ``MapCreate``
-   * - ``BPF_MAP_UPDATE_ELEM``, ``BPF_MAP_FREEZE``
+   * - ``BPF_MAP_UPDATE_ELEM``, ``BPF_MAP_DELETE_ELEM``,
+       ``BPF_MAP_FREEZE``
      - ``MapWrite``
    * - A writable map descriptor
      - ``MapFdWrite``
@@ -88,7 +89,7 @@ runtime authority:
    * - Every other command, among them ``BPF_TOKEN_CREATE``,
        ``BPF_BTF_LOAD``, ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``,
        ``BPF_PROG_ATTACH``, ``BPF_PROG_DETACH``, ``BPF_ITER_CREATE`` and
-       ``BPF_MAP_DELETE_ELEM``
+       ``BPF_MAP_DELETE_BATCH``
      - ``BpfCommand``
 
 What common software sees:
@@ -221,7 +222,8 @@ BPF loaded before init
    the ``bpf_preload`` module, pass the gates at any time (R18).
 :Symptom: After ``init``, the owner of such a program can no longer
    detach it with ``bpf()`` (``BpfCommand``), write or delete map
-   elements (``MapWrite``, ``BpfCommand``), or reopen its maps and links
+   elements (``MapWrite``, and ``BpfCommand`` for the batch forms), or
+   reopen its maps and links
    by pin or by id (``ObjGet``). It can still look up elements through a
    map descriptor it holds, close descriptors, and remove its pins from
    any bpffs other than shirudo's, which releases the object when nothing
