@@ -1647,14 +1647,14 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 61 of the modules in
+The unit suites in :src:`testing/unit/` cover 62 of the modules in
 :src:`util/`: ``attach``, ``attach_recording``, ``attest``, ``bpm_cleanup``,
 ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
-``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
-``identity``, ``image_cache``, ``io``,
+``curl``, ``elf_target``, ``enroll``, ``eventlog``, ``format``, ``hex``,
+``http``, ``identity``, ``image_cache``, ``io``,
 ``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``,
@@ -1886,7 +1886,8 @@ Coverage by area
        a ``uprobe`` restored at boot (``t5108``) and left out at one
        (``t5109``), a probed file replaced under a loaded upatch
        (``t3122``), a target on overlayfs refused (``t6161``). Unit:
-       ``upatch_files``, ``upatch_pins``
+       ``elf_target``, the open and the build ID check of a uprobe's
+       binary, ``upatch_files``, ``upatch_pins``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -2269,7 +2270,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 30 of the 91 modules in :src:`util/` have no unit suite of their own.
+- 29 of the 91 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------

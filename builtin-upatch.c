@@ -1472,51 +1472,28 @@ static int uprobe_target_unread(const char *path, int err)
 	return -err;
 }
 
-/* 0 for a regular file that a probe stays in, or -errno after a message. */
-static int uprobe_target_fits(const char *path, int path_fd, struct stat *st)
-{
-	int overlay;
-
-	if (fstat(path_fd, st) != 0)
-		return uprobe_target_unread(path, errno);
-	if (!S_ISREG(st->st_mode)) {
-		pr_err("upatch: uprobe target %s is not a regular file", path);
-		return -ESTALE;
-	}
-	overlay = on_overlayfs(path_fd);
-	if (overlay < 0)
-		return uprobe_target_unread(path, -overlay);
-	if (overlay) {
-		pr_err("upatch: uprobe target %s is on overlayfs, where the first write to the file takes it out of its probes; probe the file in the directory of its layer",
-		       path);
-		return -EMEDIUMTYPE;
-	}
-	return 0;
-}
-
-static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
-				struct stat *st)
+static int uprobe_target_open(struct prog_spec *spec, int root_fd)
 {
 	const char *path = spec->uprobe_path;
-	int path_fd, proc_fd, fd;
+	int fd, overlay;
 
-	path_fd = open_in_root(root_fd, path, O_PATH);
-	if (path_fd < 0) {
+	fd = elf_target_open(root_fd, path, &spec->target_stat);
+	if (fd == -ESTALE)
+		pr_err("upatch: uprobe target %s is not a regular file", path);
+	else if (fd < 0)
 		pr_err("upatch: uprobe target %s cannot be opened: %s", path,
-		       strerror(-path_fd));
-		return path_fd;
-	}
-	fd = uprobe_target_fits(path, path_fd, st);
-	if (!fd) {
-		proc_fd = proc_private_open();
-		fd = proc_fd < 0 ? proc_fd : open_fd_again(proc_fd, path_fd, O_RDONLY);
-		if (proc_fd >= 0)
-			close(proc_fd);
-		if (fd < 0)
-			fd = uprobe_target_unread(path, -fd);
-	}
-	close(path_fd);
-	return fd;
+		       strerror(-fd));
+	if (fd < 0)
+		return fd;
+	overlay = on_overlayfs(fd);
+	if (!overlay)
+		return fd;
+	close(fd);
+	if (overlay < 0)
+		return uprobe_target_unread(path, -overlay);
+	pr_err("upatch: uprobe target %s is on overlayfs, where the first write to the file takes it out of its probes; probe the file in the directory of its layer",
+	       path);
+	return -EMEDIUMTYPE;
 }
 
 static int uprobe_target_check(const struct prog_spec *spec, int fd)
@@ -1587,7 +1564,7 @@ static int prepare_uprobe_targets(struct prog_spec *specs, __u32 nr_progs,
 			       spec->uprobe_path);
 			return -ESTALE;
 		}
-		fd = uprobe_target_reopen(spec, root_fd, &spec->target_stat);
+		fd = uprobe_target_open(spec, root_fd);
 		if (fd < 0)
 			return fd;
 		ret = uprobe_target_check(spec, fd);

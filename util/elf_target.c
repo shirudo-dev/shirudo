@@ -20,8 +20,10 @@
 
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
+#include <shirudo/string.h>
 
 #include "elf_target.h"
+#include "io.h"
 #include "libbpf_internal.h"
 #include "malloc.h"
 
@@ -140,6 +142,53 @@ int elf_build_id_fd(int fd,
 		err = elf_build_id(elf, build_id, build_id_len);
 	elf_end(elf);
 	return err;
+}
+
+/*
+ * The regular file path_fd names, open for reading, or -errno. Through a
+ * procfs of its own: root can cover /proc with a tree whose entries lead
+ * to another file, and the caller would check and probe that one.
+ */
+static int reopen_regular(int path_fd, struct stat *st)
+{
+	int proc_fd, fd;
+
+	if (fstat(path_fd, st))
+		return -errno;
+	if (!S_ISREG(st->st_mode))
+		return -ESTALE;
+	proc_fd = proc_private_open();
+	if (proc_fd < 0)
+		return proc_fd;
+	fd = open_fd_again(proc_fd, path_fd, O_RDONLY);
+	close(proc_fd);
+	return fd;
+}
+
+int elf_target_open(int root_fd, const char *path, struct stat *st)
+{
+	int path_fd, fd;
+
+	path_fd = open_in_root(root_fd, path, O_PATH);
+	if (path_fd < 0)
+		return path_fd;
+	fd = reopen_regular(path_fd, st);
+	close(path_fd);
+	return fd;
+}
+
+int elf_build_id_verify_fd(int fd, const __u8 *build_id, __u32 len)
+{
+	__u8 found[UPATCH_BUILD_ID_MAX];
+	__u32 found_len = 0;
+	int ret;
+
+	ret = elf_build_id_fd(fd, found, &found_len);
+	if (ret)
+		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
+	if (found_len != len || memcmp(found, build_id, len))
+		return -ESTALE;
+	return 0;
 }
 
 /* The resolved offsets are counted in a __u32. */

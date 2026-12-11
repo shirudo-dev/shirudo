@@ -88,6 +88,13 @@ static void copy_self(const char *path)
 	ASSERT_EQ(close(out), 0);
 }
 
+/* The walk opens a probed file through a procfs of its own, which root alone may mount. */
+static void need_root(void)
+{
+	if (geteuid())
+		unit_skip("needs root to mount a procfs");
+}
+
 /* One uprobe program on target, as a load of that file leaves it. */
 static void probe_target(struct prog_spec *spec, struct upatch_probed *probed)
 {
@@ -133,6 +140,7 @@ static void the_probed_file_is_covered(void)
 	struct prog_spec spec;
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&spec, &probed);
 	EXPECT_EQ(uncovered(&spec, 1, &probed, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 0);
@@ -145,6 +153,7 @@ static void a_copy_renamed_over_it_is_reported(void)
 	struct prog_spec spec;
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&spec, &probed);
 	copy_self(other);
 	ASSERT_EQ(rename(other, target), 0);
@@ -161,6 +170,7 @@ static void another_file_renamed_over_it_is_reported(void)
 	struct prog_spec spec;
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&spec, &probed);
 	write_file(other, "not the build the upatch was made for");
 	ASSERT_EQ(rename(other, target), 0);
@@ -176,6 +186,7 @@ static void other_bytes_in_the_same_inode_are_reported(void)
 	struct prog_spec spec;
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&spec, &probed);
 	write_file(target, "written over the probed file");
 	EXPECT_EQ(uncovered(&spec, 1, &probed, 1, &seen), 0);
@@ -204,6 +215,7 @@ static void a_path_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
 	struct prog_spec specs[2];
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&specs[1], &probed[1]);
 	specs[0] = specs[1];
 	specs[0].uprobe_path = other;
@@ -244,6 +256,7 @@ static void a_record_short_of_the_programs_is_refused(void)
 	struct prog_spec specs[2];
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&specs[0], &probed[0]);
 	specs[1] = specs[0];
 	EXPECT_EQ(uncovered(specs, 2, probed, 1, &seen), -ENODATA);
@@ -390,6 +403,7 @@ static void a_replaced_file_is_reported_once(void)
 	struct prog_spec spec;
 	struct seen seen = {};
 
+	need_root();
 	probe_target(&spec, &probed);
 	label_of(&label, target, BIT);
 	files = (struct upatch_files){

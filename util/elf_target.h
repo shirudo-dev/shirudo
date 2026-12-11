@@ -6,6 +6,8 @@
 #ifndef SHIRUDO_ELF_TARGET_H
 #define SHIRUDO_ELF_TARGET_H
 
+#include <sys/stat.h>
+
 #include <shirudo/misc.h>
 #include <shirudo/upatch.h>
 
@@ -30,6 +32,23 @@ int elf_target_resolve_func(const char *path, const char *func, __u64 offset,
 int elf_build_id_fd(int fd,
 		    __u8 build_id[UPATCH_BUILD_ID_MAX],
 		    __u32 *build_id_len);
+
+/*
+ * Opens the regular file at the absolute path for reading, by the inode a
+ * first look found there, so that a FIFO or a device at the path is never
+ * opened. The path is resolved as open_in_root() resolves it in root_fd,
+ * -1 for the caller's root. A descriptor with the status of that look in
+ * *st, -ESTALE for what is no regular file, or -errno: -EPERM for a
+ * caller that may not mount a procfs of its own.
+ */
+int elf_target_open(int root_fd, const char *path, struct stat *st);
+
+/*
+ * Whether the file open at fd has the GNU build ID of len bytes: 0,
+ * -ESTALE for a file with another one or none, or -EACCES or -EPERM
+ * when the file cannot be read.
+ */
+int elf_build_id_verify_fd(int fd, const __u8 *build_id, __u32 len);
 
 void elf_target_free(struct elf_target *target);
 

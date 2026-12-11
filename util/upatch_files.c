@@ -43,25 +43,23 @@ int upatch_pin_probed(const char *name, struct upatch_probed *out, size_t max)
 
 /*
  * 1 when the file at the path of spec is the build spec was made for, 0
- * when it is another or no build ID can be read from it, or the -errno
- * of its open. Read, never mapped: elf_build_id_fd() says why.
+ * when it is another, no regular file or no build ID can be read from
+ * it, or the -errno of its open. Read, never mapped: elf_build_id_fd()
+ * says why.
  */
 static int build_matches(const struct prog_spec *spec)
 {
-	__u8 build_id[UPATCH_BUILD_ID_MAX];
 	struct stat st;
 	bool matches;
-	__u32 len = 0;
 	int fd;
 
-	fd = open(spec->uprobe_path,
-		  O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	fd = elf_target_open(-1, spec->uprobe_path, &st);
+	if (fd == -ESTALE)
+		return 0;
 	if (fd < 0)
-		return -errno;
-	matches = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
-		  !elf_build_id_fd(fd, build_id, &len) &&
-		  len == spec->build_id_len &&
-		  !memcmp(build_id, spec->build_id, len);
+		return fd;
+	matches = !elf_build_id_verify_fd(fd, spec->build_id,
+					  spec->build_id_len);
 	close(fd);
 	return matches;
 }
