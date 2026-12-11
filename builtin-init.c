@@ -27,6 +27,7 @@
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
 
+#include <shirudo/enforcement.h>
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
@@ -722,6 +723,7 @@ static int identity_build(struct identity *id)
 	memcpy(id->runtime_root, image_runtime_root(), 32);
 	id->nv_index = NV_INDEX;
 	id->config_pcr = shirudo_image_config_pcr();
+	id->enforcement = shirudo_image_enforcement();
 
 	err = bpf_anchor(id);
 	if (err)
@@ -787,6 +789,7 @@ struct lsm_links {
 	struct bpf_link *image_observers[IMAGE_OBSERVER_HOOK_COUNT];
 	struct bpf_link *gates[GATE_HOOK_COUNT];
 	struct bpf_link *mounts[MOUNT_HOOK_COUNT];
+	struct bpf_link *shared[SHARED_HOOK_COUNT];
 	struct bpf_link *seal[SEAL_HOOK_COUNT];
 	struct bpf_link *image_seal[IMAGE_SEAL_HOOK_COUNT];
 	struct bpf_object *seal_obj;
@@ -807,7 +810,114 @@ static const enum gate_guard bpf_gates[] = {
 	GUARD_BPF,
 };
 
-static int attach_guards(struct bpf_object *obj, struct lsm_links *links)
+static int boot_object_id(__u32 kind, int fd, __u32 *id)
+{
+	struct bpf_prog_info prog = {};
+	struct bpf_link_info link = {};
+	struct bpf_map_info map = {};
+	__u32 len;
+	int ret;
+
+	switch (kind) {
+	case BOOT_OBJECT_MAP:
+		len = sizeof(map);
+		ret = bpf_map_get_info_by_fd(fd, &map, &len);
+		*id = map.id;
+		return ret;
+	case BOOT_OBJECT_PROG:
+		len = sizeof(prog);
+		ret = bpf_prog_get_info_by_fd(fd, &prog, &len);
+		*id = prog.id;
+		return ret;
+	default:
+		len = sizeof(link);
+		ret = bpf_link_get_info_by_fd(fd, &link, &len);
+		*id = link.id;
+		return ret;
+	}
+}
+
+static int boot_object_add(int set, __u32 kind, int fd)
+{
+	struct boot_object key = { .kind = kind };
+	__u8 one = 1;
+	int ret;
+
+	ret = boot_object_id(kind, fd, &key.id);
+	if (ret)
+		return ret;
+	return bpf_map_update_elem(set, &key, &one, BPF_ANY);
+}
+
+static int record_boot_links(int set, const struct lsm_links *links)
+{
+	const struct {
+		struct bpf_link *const *links;
+		size_t count;
+	} groups[] = {
+		{ links->observers, ARRAY_SIZE(links->observers) },
+		{ links->image_observers, ARRAY_SIZE(links->image_observers) },
+		{ links->gates, ARRAY_SIZE(links->gates) },
+		{ links->mounts, ARRAY_SIZE(links->mounts) },
+		{ links->shared, ARRAY_SIZE(links->shared) },
+		{ links->seal, ARRAY_SIZE(links->seal) },
+		{ links->image_seal, ARRAY_SIZE(links->image_seal) },
+	};
+	size_t i, j;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(groups); i++) {
+		for (j = 0; j < groups[i].count; j++) {
+			if (!groups[i].links[j])
+				continue;
+			ret = boot_object_add(set, BOOT_OBJECT_LINK,
+					      bpf_link__fd(groups[i].links[j]));
+			if (ret)
+				return ret;
+		}
+	}
+	return 0;
+}
+
+/*
+ * bpf2's and seal's objects exist before the hooks that record what
+ * shirudo creates, so init names each one by id and freezes the set.
+ * The gates attached after it are recorded by shirudo_link_settle.
+ */
+static int record_boot_objects(struct bpf_object *policy,
+			       const struct lsm_links *links)
+{
+	struct bpf_object *objects[] = { policy, links->seal_obj };
+	struct bpf_program *prog;
+	struct bpf_map *map;
+	int set, ret;
+	size_t i;
+
+	set = bpf_object__find_map_fd_by_name(policy, "shirudo_boot_objects");
+	if (set < 0)
+		return set;
+	for (i = 0; i < ARRAY_SIZE(objects); i++) {
+		bpf_object__for_each_map(map, objects[i]) {
+			ret = boot_object_add(set, BOOT_OBJECT_MAP,
+					      bpf_map__fd(map));
+			if (ret)
+				return ret;
+		}
+		bpf_object__for_each_program(prog, objects[i]) {
+			ret = boot_object_add(set, BOOT_OBJECT_PROG,
+					      bpf_program__fd(prog));
+			if (ret)
+				return ret;
+		}
+	}
+	ret = record_boot_links(set, links);
+	if (ret)
+		return ret;
+	return bpf_map_freeze(set);
+}
+
+static int attach_guards(struct bpf_object *obj, struct lsm_links *links,
+			 __u32 enforcement)
 {
 	struct bpf_program *gates[GATE_HOOK_COUNT] = {};
 	int err;
@@ -846,9 +956,20 @@ static int attach_guards(struct bpf_object *obj, struct lsm_links *links)
 	err = attach_mount_guards(obj, links->mounts);
 	if (err)
 		return err;
+	/* Before lsm/bpf opens BPF_OBJ_GET, the private bpffs is closed. */
+	if (enforcement == ENFORCEMENT_SHARED) {
+		err = attach_guard_group(obj, shirudo_shared_guards,
+					 SHARED_HOOK_COUNT, links->shared);
+		if (err)
+			return err;
+	}
 
 	err = attach_seal(obj, &links->seal_obj, links->seal,
 			  links->image_seal);
+	if (err)
+		return err;
+	/* Before lsm/bpf opens shared mode to root. */
+	err = record_boot_objects(obj, links);
 	if (err)
 		return err;
 
@@ -872,7 +993,7 @@ static int lsm_attach(struct bpf_object *obj, struct lsm_links *links)
 	err = identity_publish(obj, &id);
 	if (err)
 		return err;
-	return attach_guards(obj, links);
+	return attach_guards(obj, links, id.enforcement);
 }
 
 static const enum gate_guard gate_release_order[] = {
@@ -924,6 +1045,7 @@ static void lsm_links_release(struct lsm_links *links, bool failed)
 	release_link_group(links->observers, ARRAY_SIZE(links->observers),
 			   failed);
 	release_link_group(links->seal, ARRAY_SIZE(links->seal), failed);
+	release_link_group(links->shared, ARRAY_SIZE(links->shared), failed);
 	release_link_group(links->mounts, ARRAY_SIZE(links->mounts), failed);
 	if (failed) {
 		for (i = 0; i < ARRAY_SIZE(gate_release_order); i++) {

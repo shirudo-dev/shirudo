@@ -25,6 +25,217 @@ static __always_inline int shirudo_self_or_deny(enum tamper_point point)
 	return 0;
 }
 
+/*
+ * Shared mode trusts root with BPF of its own. A task that is not shirudo
+ * then answers to shirudo_shared_bpf() and the other shared-mode
+ * branches; shirudo's own tasks keep the strict rules.
+ */
+static __always_inline bool shirudo_shared_other(void)
+{
+	struct sb_id *id;
+	__u32 zero = 0;
+
+	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
+	return id && id->enforcement == ENFORCEMENT_SHARED &&
+	       !shirudo_task_is_self(id);
+}
+
+/*
+ * The maps and programs shirudo's tasks create in shared mode, by the
+ * address of the map or of the program's aux, which the verifier keeps
+ * when it reallocates the program. A delete that fails leaves an entry
+ * that can refuse root an object at a reused address, never hand it one
+ * of shirudo's.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__uint(max_entries, 8192);
+	__type(key, __u64);
+	__type(value, __u8);
+} shirudo_owned SEC(".maps");
+
+/*
+ * bpf2's and seal's own maps and programs, which exist before any hook
+ * could record them. init fills the set from its descriptors and freezes
+ * it. An id names one object until the kernel's counter wraps, and a
+ * reused one can only refuse root an object of its own.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(map_flags, BPF_F_NO_PREALLOC | BPF_F_RDONLY_PROG);
+	__uint(max_entries, 512);
+	__type(key, struct boot_object);
+	__type(value, __u8);
+} shirudo_boot_objects SEC(".maps");
+
+static __always_inline bool shirudo_owns(const void *object, __u32 kind,
+					 __u32 id)
+{
+	struct boot_object boot = { .kind = kind, .id = id };
+	__u64 key = (__u64)object;
+
+	return bpf_map_lookup_elem(&shirudo_owned, &key) ||
+	       bpf_map_lookup_elem(&shirudo_boot_objects, &boot);
+}
+
+/*
+ * Without a place in the set, a descriptor root holds could reach the
+ * object, so a creation that cannot be recorded fails.
+ */
+static __always_inline int shirudo_own(const void *object)
+{
+	__u64 key = (__u64)object;
+	struct sb_id *id;
+	__u32 zero = 0;
+	__u8 one = 1;
+
+	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
+	if (!id || id->enforcement != ENFORCEMENT_SHARED ||
+	    !shirudo_task_is_self(id))
+		return 0;
+	if (bpf_map_update_elem(&shirudo_owned, &key, &one, BPF_ANY))
+		return -ENOMEM;
+	return 0;
+}
+
+/*
+ * Every link fetchable by id in shared mode, by id, valued 1 when it is
+ * shirudo's. No LSM hook sees a link descriptor handed out, so this
+ * record is what lsm/bpf decides BPF_LINK_GET_FD_BY_ID by, and a link it
+ * misses, whether an inlined call skipped the fentry or the map was
+ * full, is refused like one of shirudo's.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__uint(max_entries, 65536);
+	__type(key, __u32);
+	__type(value, __u8);
+} shirudo_links SEC(".maps");
+
+/*
+ * A link is shirudo's when a shirudo task makes it or when its program
+ * is shirudo's: root holds no descriptor of shirudo's programs to attach
+ * them with. Either one is enough, so a task whose storage cannot be
+ * read here still leaves shirudo's programs recorded as shirudo's.
+ */
+static __always_inline __u8 shirudo_link_owner(struct bpf_link *link)
+{
+	struct bpf_prog *prog = link->prog;
+	struct sb_id *id;
+	__u32 zero = 0;
+
+	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
+	if (id && shirudo_task_is_self(id))
+		return 1;
+	return prog && shirudo_owns(prog->aux, BOOT_OBJECT_PROG,
+				    prog->aux->id);
+}
+
+/*
+ * bpf_link_settle() makes a link fetchable by id once it has run, so the
+ * record is in place before root can name the link. A record that cannot
+ * be written must not leave a stale one for a reused id.
+ */
+SEC("fentry/bpf_link_settle")
+int BPF_PROG(shirudo_link_settle, struct bpf_link_primer *primer)
+{
+	__u8 owner = shirudo_link_owner(primer->link);
+	__u32 key = primer->id;
+
+	if (bpf_map_update_elem(&shirudo_links, &key, &owner, BPF_ANY))
+		bpf_map_delete_elem(&shirudo_links, &key);
+	return 0;
+}
+
+SEC("fentry/bpf_link_free_id")
+int BPF_PROG(shirudo_link_free_id, int id)
+{
+	__u32 key = id;
+
+	if (id)
+		bpf_map_delete_elem(&shirudo_links, &key);
+	return 0;
+}
+
+/*
+ * A link of shirudo's does not exist for root, as its maps and programs
+ * do not. Neither does one the record misses, nor an id that names no
+ * link, which is what the kernel answers for it.
+ */
+static __always_inline int shirudo_shared_link(__u32 link_id)
+{
+	struct boot_object boot = {
+		.kind = BOOT_OBJECT_LINK,
+		.id = link_id,
+	};
+	__u8 *shirudo;
+
+	if (bpf_map_lookup_elem(&shirudo_boot_objects, &boot))
+		return -ENOENT;
+	shirudo = bpf_map_lookup_elem(&shirudo_links, &link_id);
+	return !shirudo || *shirudo ? -ENOENT : 0;
+}
+
+/*
+ * What shared mode still refuses is every route to shirudo's own
+ * objects. lsm/bpf_map and lsm/bpf_prog keep its maps and programs from
+ * every descriptor, shirudo_shared_link() its links from every id, and
+ * lsm/inode_permission the pins of the private bpffs. A token reaches no
+ * further: only root can set up the delegation it comes from, and every
+ * hook here applies to the task that holds it as to root. A command not
+ * listed here stays refused until it is classified.
+ */
+static __always_inline int shirudo_shared_bpf(int cmd, union bpf_attr *attr)
+{
+	switch (cmd) {
+	case BPF_LINK_GET_FD_BY_ID:
+		return shirudo_shared_link(BPF_CORE_READ(attr, link_id));
+
+	case BPF_MAP_CREATE:
+	case BPF_MAP_LOOKUP_ELEM:
+	case BPF_MAP_UPDATE_ELEM:
+	case BPF_MAP_DELETE_ELEM:
+	case BPF_MAP_GET_NEXT_KEY:
+	case BPF_MAP_LOOKUP_AND_DELETE_ELEM:
+	case BPF_MAP_FREEZE:
+	case BPF_MAP_LOOKUP_BATCH:
+	case BPF_MAP_LOOKUP_AND_DELETE_BATCH:
+	case BPF_MAP_UPDATE_BATCH:
+	case BPF_MAP_DELETE_BATCH:
+	case BPF_PROG_LOAD:
+	case BPF_PROG_ATTACH:
+	case BPF_PROG_DETACH:
+	case BPF_PROG_TEST_RUN:
+	case BPF_PROG_BIND_MAP:
+	case BPF_OBJ_PIN:
+	case BPF_OBJ_GET:
+	case BPF_BTF_LOAD:
+	case BPF_RAW_TRACEPOINT_OPEN:
+	case BPF_LINK_CREATE:
+	case BPF_LINK_UPDATE:
+	case BPF_LINK_DETACH:
+	case BPF_ITER_CREATE:
+	case BPF_ENABLE_STATS:
+	case BPF_OBJ_GET_INFO_BY_FD:
+	case BPF_PROG_QUERY:
+	case BPF_PROG_GET_NEXT_ID:
+	case BPF_MAP_GET_NEXT_ID:
+	case BPF_BTF_GET_NEXT_ID:
+	case BPF_LINK_GET_NEXT_ID:
+	case BPF_MAP_GET_FD_BY_ID:
+	case BPF_PROG_GET_FD_BY_ID:
+	case BPF_BTF_GET_FD_BY_ID:
+	case BPF_TASK_FD_QUERY:
+	case BPF_TOKEN_CREATE:
+		return 0;
+
+	default:
+		return shirudo_tamper_deny(TAMPER_BPF_CMD, -EACCES);
+	}
+}
+
 SEC("lsm/bpf")
 int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	     unsigned int size, bool kernel, int ret)
@@ -35,6 +246,8 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 		return ret;
 	if (kernel)
 		return 0;
+	if (shirudo_shared_other())
+		return shirudo_shared_bpf(cmd, attr);
 
 	switch (cmd) {
 	case BPF_PROG_LOAD:
@@ -136,6 +349,11 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
  * mmap lets it alter arena pages without another bpf() command; a
  * read-only one reads what the serializers own. Every route to a map
  * descriptor ends here, so every one is shirudo's.
+ *
+ * In shared mode an object of shirudo's does not exist for root, and
+ * nothing counts it: Cilium walks every id at each metrics collection,
+ * and a count that grows on every healthy node hides the counts that
+ * matter.
  */
 SEC("lsm/bpf_map")
 int BPF_PROG(shirudo_lsm_bpf_map, struct bpf_map *map, fmode_t fmode,
@@ -145,6 +363,9 @@ int BPF_PROG(shirudo_lsm_bpf_map, struct bpf_map *map, fmode_t fmode,
 
 	if (ret)
 		return ret;
+	if (shirudo_shared_other())
+		return shirudo_owns(map, BOOT_OBJECT_MAP,
+				    BPF_CORE_READ(map, id)) ? -ENOENT : 0;
 	bpf_probe_read_kernel_str(name, sizeof(name), map->name);
 	if (!__builtin_memcmp(name, "shirudo_rt_ent", sizeof("shirudo_rt_ent")) &&
 	    (fmode & FMODE_WRITE) && !shirudo_bootstrap_task())
@@ -154,15 +375,66 @@ int BPF_PROG(shirudo_lsm_bpf_map, struct bpf_map *map, fmode_t fmode,
 	return shirudo_self_or_deny(TAMPER_OBJ_GET);
 }
 
-/* XDP descriptors also authorize netlink attachment, outside lsm/bpf. */
+/*
+ * A program that calls bpf_override_return() makes a function on the
+ * error-injection list, every syscall entry among them, return what it
+ * chooses without running: a shirudo task would record a pin or a write
+ * that never happened. The verifier marks such a program before
+ * bpf_prog_load() asks for its first descriptor, so refusing every
+ * descriptor of it to root leaves root nothing to attach, while
+ * shirudo's own shields keep the helper.
+ */
+static __always_inline int shirudo_shared_prog(struct bpf_prog *prog)
+{
+	if (shirudo_owns(prog->aux, BOOT_OBJECT_PROG,
+			 BPF_CORE_READ(prog, aux, id)))
+		return -ENOENT;
+	if (BPF_CORE_READ_BITFIELD_PROBED(prog, kprobe_override))
+		return shirudo_tamper_deny(TAMPER_LOAD_NOT_LOADER, -EACCES);
+	return 0;
+}
+
+/*
+ * XDP descriptors also authorize netlink attachment, outside lsm/bpf. In
+ * shared mode a descriptor of one of shirudo's programs would let root
+ * replace it with an extension program, test-run it or attach it again.
+ */
 SEC("lsm/bpf_prog")
 int BPF_PROG(shirudo_lsm_bpf_prog, struct bpf_prog *prog, int ret)
 {
 	if (ret)
 		return ret;
+	if (shirudo_shared_other())
+		return shirudo_shared_prog(prog);
 	if (BPF_CORE_READ(prog, type) == BPF_PROG_TYPE_XDP)
 		return shirudo_self_or_deny(TAMPER_OBJ_GET);
 	return 0;
+}
+
+SEC("lsm/bpf_map_create")
+int BPF_PROG(shirudo_lsm_bpf_map_create, struct bpf_map *map,
+	     union bpf_attr *attr, struct bpf_token *token, bool kernel,
+	     int ret)
+{
+	if (ret)
+		return ret;
+	return shirudo_own(map);
+}
+
+SEC("lsm/bpf_map_free")
+void BPF_PROG(shirudo_lsm_bpf_map_free, struct bpf_map *map)
+{
+	__u64 key = (__u64)map;
+
+	bpf_map_delete_elem(&shirudo_owned, &key);
+}
+
+SEC("lsm/bpf_prog_free")
+void BPF_PROG(shirudo_lsm_bpf_prog_free, struct bpf_prog *prog)
+{
+	__u64 key = (__u64)BPF_CORE_READ(prog, aux);
+
+	bpf_map_delete_elem(&shirudo_owned, &key);
 }
 
 /*
@@ -171,25 +443,19 @@ int BPF_PROG(shirudo_lsm_bpf_prog, struct bpf_prog *prog, int ret)
  * recorded the verdict on prog->aux->sig -- so the fields read here are
  * final. A userspace load is admitted only if the kernel verified it
  * against exactly shirudo's own sealed keyring; every other program is
- * denied, fail-closed.
+ * denied, fail-closed. In shared mode that holds for shirudo's own
+ * tasks, whose programs join shirudo_owned, and every other task loads
+ * what the kernel lets it.
  *
  * kernel == true means the load originates from inside an already-vetted
  * signed loader running in kernel context; those are always allowed
  * (the loader itself passed this gate when it was loaded from userspace).
  */
-SEC("lsm/bpf_prog_load")
-int BPF_PROG(shirudo_lsm_bpf_prog_load, struct bpf_prog *prog,
-	     union bpf_attr *attr, struct bpf_token *token,
-	     bool kernel, int ret)
+static __always_inline int shirudo_signed_load(struct bpf_prog *prog)
 {
 	struct sb_id *id;
 	__u32 zero = 0, verdict, ktype;
 	__s32 serial;
-
-	if (ret)
-		return ret;
-	if (kernel)
-		return 0;
 
 	/*
 	 * Fail closed if the identity record is missing or carries no
@@ -221,6 +487,41 @@ int BPF_PROG(shirudo_lsm_bpf_prog_load, struct bpf_prog *prog,
 		return shirudo_tamper_deny(TAMPER_LOAD_KEYRING, -EACCES);
 
 	return 0;
+}
+
+/*
+ * An LSM program of root's could call bpf_set_dentry_xattr() and its
+ * kin, which write security.bpf.* labels past every xattr hook, or label
+ * an inode at its creation, and so undo the seal. A modify-return program
+ * may attach to any security_ function, and a positive return skips the
+ * function with every LSM behind it, which callers that refuse only a
+ * negative result take as consent. Checked here rather than in lsm/bpf
+ * to cover the loads root's own syscall programs make from inside the
+ * kernel.
+ */
+static __always_inline int shirudo_shared_load(struct bpf_prog *prog)
+{
+	if (BPF_CORE_READ(prog, type) == BPF_PROG_TYPE_LSM ||
+	    BPF_CORE_READ(prog, expected_attach_type) == BPF_MODIFY_RETURN)
+		return shirudo_tamper_deny(TAMPER_LOAD_NOT_LOADER, -EACCES);
+	return 0;
+}
+
+SEC("lsm/bpf_prog_load")
+int BPF_PROG(shirudo_lsm_bpf_prog_load, struct bpf_prog *prog,
+	     union bpf_attr *attr, struct bpf_token *token,
+	     bool kernel, int ret)
+{
+	if (ret)
+		return ret;
+	if (shirudo_shared_other())
+		return shirudo_shared_load(prog);
+	if (!kernel) {
+		ret = shirudo_signed_load(prog);
+		if (ret)
+			return ret;
+	}
+	return shirudo_own(prog->aux);
 }
 
 SEC("lsm/task_prctl")
@@ -289,6 +590,38 @@ static __always_inline int shirudo_bpffs_guard(__u32 target_dev,
 	if (target_dev == id->sb_dev && point != TAMPER_MAX)
 		return shirudo_tamper_deny(point, -EPERM);
 	return -EPERM;
+}
+
+/*
+ * In shared mode BPF_OBJ_GET and BPF_OBJ_PIN are open to root. The link
+ * pins of shirudo's private bpffs would hand out a link to detach, and
+ * BPF_OBJ_GET checks the pin's own permission; a pin of root's in a
+ * upatch directory would leave the target tampered, and creating one
+ * checks write permission on the directory. Both land here. Directories
+ * stay listable, as lsm/file_open leaves them.
+ */
+SEC("lsm/inode_permission")
+int BPF_PROG(shirudo_lsm_inode_permission, const struct mnt_idmap *idmap,
+	     struct inode *inode, int mask, int ret)
+{
+	struct sb_id *id;
+	__u32 zero = 0;
+	bool dir;
+
+	if (ret)
+		return ret;
+	dir = (BPF_CORE_READ(inode, i_mode) & S_IFMT) == S_IFDIR;
+	if (dir && !(mask & MAY_WRITE))
+		return 0;
+	id = bpf_map_lookup_elem(&shirudo_bpffs_sb, &zero);
+	if (!id || id->sb_dev == 0 ||
+	    BPF_CORE_READ(inode, i_sb, s_dev) != id->sb_dev)
+		return 0;
+	if (shirudo_task_is_self(id))
+		return 0;
+	if (dir)
+		return shirudo_tamper_deny(TAMPER_PIN_ENTRY, -EPERM);
+	return shirudo_tamper_deny(TAMPER_OBJ_GET, -EACCES);
 }
 
 /*
@@ -1413,7 +1746,10 @@ static __always_inline int shirudo_dm_ioctl(struct file *file,
  * PERF_EVENT_IOC_SET_BPF binds a program to a perf event without a bpf()
  * command, and a program's fd is root's for the asking by id: a kprobe
  * program a signed loader created would run at a probe of root's own.
- * Keep it to the caller BPF_LINK_CREATE is kept to.
+ * Keep it to the caller BPF_LINK_CREATE is kept to. In shared mode that
+ * is root too: lsm/bpf_prog keeps every descriptor of shirudo's programs,
+ * and of one that overrides a return value, from it, so the programs it
+ * can bind are its own.
  */
 #define XFS_SUPER_MAGIC		0x58465342
 #define XFS_IOC_ATTRMULTI_NR	123
@@ -1440,7 +1776,8 @@ static __always_inline int shirudo_ioctl(struct file *file, unsigned int cmd,
 	if (cmd == SHIRUDO_PIN_GRANT_BEGIN || cmd == SHIRUDO_PIN_GRANT_END)
 		return pin_grant_ioctl(file, cmd);
 	if (cmd == PERF_EVENT_IOC_SET_BPF)
-		return shirudo_self_or_deny(TAMPER_PERF_ATTACH);
+		return shirudo_shared_other() ? 0 :
+		       shirudo_self_or_deny(TAMPER_PERF_ATTACH);
 	if (xfs_attrmulti(file, cmd))
 		return shirudo_self_or_deny(TAMPER_XATTR_HANDLE);
 	return shirudo_dm_ioctl(file, cmd, ret);

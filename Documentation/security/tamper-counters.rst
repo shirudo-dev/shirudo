@@ -37,7 +37,10 @@ counter.
    * - ``LoadNotLoader``
      - program load that is not a signed loader
      - ``lsm/bpf``: ``BPF_PROG_LOAD`` of a type other than
-       ``BPF_PROG_TYPE_SYSCALL``, every userspace caller
+       ``BPF_PROG_TYPE_SYSCALL``, every userspace caller; in shared
+       enforcement ``lsm/bpf_prog_load`` instead: an LSM or a
+       modify-return program from a task without runtime authority, and
+       ``lsm/bpf_prog``: a program that calls ``bpf_override_return()``
      - ``EACCES``
    * - ``LoadUnsigned``
      - loader-type program load without a signature
@@ -70,7 +73,9 @@ counter.
      - ``EACCES``
    * - ``MapFdWrite``
      - writable map descriptor for another executable
-     - ``lsm/bpf_map``: a writable descriptor
+     - ``lsm/bpf_map``: a writable descriptor; not counted in shared
+       enforcement, where one of a map shirudo owns fails with
+       ``ENOENT``
      - ``EACCES``
    * - ``ProgRun``
      - test run of a program by another executable
@@ -89,7 +94,8 @@ counter.
      - ``lsm/bpf``: every command not listed elsewhere, such as
        ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``, ``BPF_PROG_ATTACH``,
        ``BPF_BTF_LOAD`` and the map deletions, from every userspace
-       caller, shirudo included
+       caller, shirudo included; in shared enforcement only
+       unclassified commands from a task without runtime authority
      - ``EACCES``
    * - ``ExeIdentity``
      - executable change through PR_SET_MM
@@ -194,12 +200,16 @@ counter.
    * - ``PerfAttach``
      - program attached to a perf event by another executable
      - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``: the ioctl number
-       of ``PERF_EVENT_IOC_SET_BPF`` on any file
+       of ``PERF_EVENT_IOC_SET_BPF`` on any file; not in shared
+       enforcement, which leaves it to root
      - ``EACCES``
    * - ``PinEntry``
      - directory or link made in the private bpffs by another executable
      - ``lsm/inode_mkdir``, ``lsm/inode_symlink``, ``lsm/inode_link`` in
-       the ``bpf2`` object
+       the ``bpf2`` object; in shared enforcement also
+       ``lsm/inode_permission``: a write to a directory of the private
+       bpffs, which a pin needs, and an unlink or a rename there, which
+       then never reach the hooks of ``PinUnlink``
      - ``EPERM``
    * - ``SealCopyUp``
      - overlay copy-up of a sealed inode
@@ -228,7 +238,10 @@ counter.
        ``BPF_LINK_GET_FD_BY_ID``; ``lsm/bpf_map``: a read-only
        descriptor; ``lsm/bpf_prog``: an XDP program descriptor;
        ``lsm/file_open`` in the ``bpf2`` object: a
-       non-directory inode in the private bpffs
+       non-directory inode in the private bpffs. In shared enforcement
+       ``lsm/inode_permission``: a non-directory inode in the private
+       bpffs; a map, program or link shirudo owns fails with ``ENOENT``
+       and is not counted
      - ``EACCES``
    * - ``SealSignal``
      - signal to a shirudo task (let through)
