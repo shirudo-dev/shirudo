@@ -200,8 +200,9 @@ static const struct opt_spec predict_opts[] = {
 		"the upatch tree projection root at boot" },
 	[PREDICT_EVENT] = { "--event", 0, OPT_REPEAT, "<kind>:<name>=<hex>",
 		"a load, unload, java-load, java-unload, tree:<seq>, "
-		"tree-leave:<tree-id>@<seq> or revoke:<fingerprint> event "
-		"after boot" },
+		"tree-leave:<tree-id>@<seq>, revoke:<fingerprint> or "
+		"link-refused event after boot; link-refused adds "
+		":<program>:<ifindex>:<category>" },
 	[PREDICT_BIND_PCR] = { "--bind-pcr", 0, OPT_REPEAT, "<n>=<hex>",
 		"PCR 9 and 11 values at binding, for the register name" },
 	[PREDICT_JSON] = { "--json", 0, 0, NULL,
@@ -391,6 +392,17 @@ static int cert_digest(const char *path, __u8 out[32])
 	return ret;
 }
 
+/* What comes after the kind link-refused, into the event of that link. */
+static int link_refused_event(const char *spec, __u8 event[32])
+{
+	struct attest_link_refused link;
+
+	if (attest_parse_link_refused(spec, &link))
+		return -EINVAL;
+	return chain_link_refused_event(link.name, link.payload, link.program,
+					link.ifindex, link.category, event);
+}
+
 static int apply_event(const char *spec, __u8 chain[32])
 {
 	const char *colon = strchr(spec, ':');
@@ -400,9 +412,16 @@ static int apply_event(const char *spec, __u8 chain[32])
 	__u32 type;
 	bool load;
 
-	if (!colon || attest_parse_name_digest(colon + 1, name, digest))
+	if (!colon)
 		return -EINVAL;
 	kind_len = (size_t)(colon - spec);
+	if (span_equals(spec, kind_len, "link-refused")) {
+		if (link_refused_event(colon + 1, event))
+			return -EINVAL;
+		return chain_fold(chain, event) ? -EIO : 0;
+	}
+	if (attest_parse_name_digest(colon + 1, name, digest))
+		return -EINVAL;
 	if (eventlog_upatch_kind_parse(spec, kind_len, &type, &load)) {
 		if (chain_upatch_event(chain_upatch_tag(type, load), name,
 				       digest, event))
@@ -604,6 +623,11 @@ static int predict_compute(struct predict *pr, struct predict_values *v)
 	for (i = 0; i < pr->n_events; i++) {
 		int ret = apply_event(pr->events[i], chain);
 
+		if (ret == -EINVAL && str_has_prefix(pr->events[i], "link-refused:")) {
+			pr_err("attest predict: --event '%s' is not link-refused:<name>=<hex>:<program>:<ifindex>:<category>",
+			       pr->events[i]);
+			return EXIT_USAGE;
+		}
 		if (ret == -EINVAL) {
 			pr_err("attest predict: --event '%s' is not <kind>:<name>=<hex>",
 			       pr->events[i]);

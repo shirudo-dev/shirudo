@@ -1490,10 +1490,11 @@ document can carry a software key's signatures (U1).
 :Refusal: ``Verdict: FAIL`` from ``shirudo attest verify``, with the
    failed check named
 :Counters: none
-:Tests: ``t4003``, ``t4004``, ``t4102``
+:Tests: ``t4003``, ``t4004``, ``t4011``, ``t4102``
 :Proofs: ``tpm-reader``, ``tpm-attest``, ``tpm-signature``,
    ``tpm-public``, ``attest-pcr``, ``attest-fields``,
-   ``attest-name-digest``, ``config-evidence-parse``,
+   ``attest-name-digest``, ``attest-link-refused``,
+   ``config-evidence-parse``,
    ``config-evidence-verify``, ``Shirudo.Chain``, ``Shirudo.Events``
 :Residual: R10, R11, U1, U9
 
