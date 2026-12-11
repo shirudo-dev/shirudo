@@ -56,6 +56,13 @@ _shirudo_args()
 	'upatch load'|'upatch unload'|'upatch info')
 		COMPREPLY=( $(compgen -f -X '!*.upatch' -- "$cur")
 			    $(compgen -d -- "$cur") ) ;;
+	'upatch replay')
+		if [[ -z $first ]]; then
+			COMPREPLY=( $(compgen -f -X '!*.upatch' -- "$cur")
+				    $(compgen -d -- "$cur") )
+		else
+			COMPREPLY=( $(compgen -f -- "$cur") )
+		fi ;;
 	build)
 		COMPREPLY=( $(compgen -f -X '!*.bpf.[co]' -- "$cur")
 			    $(compgen -f -X '!*.jar' -- "$cur")

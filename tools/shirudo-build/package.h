@@ -55,4 +55,7 @@ int build_package_verify(const char *input, const char *cert_path);
 extern const char *build_cmd;
 extern bool build_cmd_reports;
 
+/* replay.c */
+int build_upatch_replay(int argc, const char **argv);
+
 #endif /* SHIRUDO_BUILD_PACKAGE_H */

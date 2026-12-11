@@ -190,6 +190,14 @@ devices the node has, and keep what the kernel answered the script, with
 
    target# shirudo upatch plan app-sandbox --record app-sandbox.rec
 
+Run the attach script of a new build over that recording with
+:doc:`cli/upatch-replay`, to read its plan for the node's devices before
+the build is published:
+
+.. code-block:: console
+
+   operator$ shirudo upatch replay app-sandbox.upatch app-sandbox.rec
+
 Packages and the tree
 ---------------------
 
