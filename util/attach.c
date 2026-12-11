@@ -49,6 +49,8 @@ struct attach_run {
 	__u32				nr_attached;
 	struct json_emit		*body;
 	const struct upatch		*upatch;
+	/* The BTF of the upatch, NULL for a run without one. */
+	struct btf			*btf;
 	struct rodata_vars		rodata;
 	__u32				dumps;
 	/* Bytes of answers the run may still take, netlink headers included. */
@@ -1071,18 +1073,34 @@ bool attach_plan_applied(const struct attach_plan *plan,
 	return true;
 }
 
-static int read_rodata(struct attach_run *run)
+/* A upatch without BTF has none for the run, and one without .rodata no variable. */
+static int read_btf(struct attach_run *run)
 {
 	int ret;
 
 	if (!run->upatch)
 		return 0;
-	ret = upatch_rodata_vars(run->upatch, &run->rodata);
+	ret = upatch_btf(run->upatch, &run->btf);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret) {
+		pr_err("attach script: cannot read the BTF of its upatch: %s",
+		       strerror(-ret));
+		return -EINVAL;
+	}
+	ret = upatch_rodata_vars(run->upatch, run->btf, &run->rodata);
 	if (!ret || ret == -ENOENT)
 		return 0;
 	pr_err("attach script: cannot read the .rodata of its upatch: %s",
 	       strerror(-ret));
 	return ret == -ENOMEM ? ret : -EINVAL;
+}
+
+static void drop_btf(struct attach_run *run)
+{
+	upatch_rodata_vars_free(&run->rodata);
+	upatch_btf_free(run->btf);
+	run->btf = NULL;
 }
 
 /* The sources in a state of their own, then call, protected, with the run. */
@@ -1091,11 +1109,11 @@ static int run_script(struct attach_run *run, lua_CFunction call)
 	struct lua_sandbox sb;
 	int ret;
 
-	ret = read_rodata(run);
+	ret = read_btf(run);
 	if (!ret)
 		ret = lua_sandbox_open(&sb, "attach script");
 	if (ret) {
-		upatch_rodata_vars_free(&run->rodata);
+		drop_btf(run);
 		return ret;
 	}
 	run->sb = &sb;
@@ -1110,7 +1128,7 @@ static int run_script(struct attach_run *run, lua_CFunction call)
 	if (ret)
 		lua_sandbox_report(sb.L, "attach script");
 	lua_sandbox_close(&sb);
-	upatch_rodata_vars_free(&run->rodata);
+	drop_btf(run);
 	return ret;
 }
 

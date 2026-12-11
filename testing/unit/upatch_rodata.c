@@ -38,12 +38,14 @@ static void the_variables_of_rodata_come_by_name(void)
 {
 	struct rodata_vars vars;
 	struct upatch u;
+	struct btf *btf;
 	size_t len;
 	__u8 *buf;
 
 	buf = read_corpus("rodata/struct", &len);
 	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
-	ASSERT_EQ(upatch_rodata_vars(&u, &vars), 0);
+	ASSERT_EQ(upatch_btf(&u, &btf), 0);
+	ASSERT_EQ(upatch_rodata_vars(&u, btf, &vars), 0);
 	ASSERT_UEQ(vars.nr, 2);
 	EXPECT_STREQ(vars.vars[0].name, "fuzz_limits");
 	EXPECT_UEQ(vars.vars[0].size, 16);
@@ -53,6 +55,7 @@ static void the_variables_of_rodata_come_by_name(void)
 	EXPECT_UEQ(vars.vars[1].size, 8);
 	upatch_rodata_vars_free(&vars);
 	EXPECT_TRUE(!vars.vars && !vars.nr);
+	upatch_btf_free(btf);
 	upatch_close(&u);
 }
 
@@ -61,6 +64,7 @@ static void a_name_two_variables_have_names_neither(void)
 	static const char one[] = "fuzz_limits", other[] = "fuzz_mask\0\0";
 	struct rodata_vars vars;
 	struct upatch u;
+	struct btf *btf;
 	size_t len;
 	__u8 *buf, *name;
 
@@ -70,30 +74,32 @@ static void a_name_two_variables_have_names_neither(void)
 	ASSERT_TRUE(name);
 	memcpy(name, other, sizeof(other));
 	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
-	ASSERT_EQ(upatch_rodata_vars(&u, &vars), 0);
+	ASSERT_EQ(upatch_btf(&u, &btf), 0);
+	ASSERT_EQ(upatch_rodata_vars(&u, btf, &vars), 0);
 	EXPECT_UEQ(vars.nr, 0);
 	upatch_rodata_vars_free(&vars);
+	upatch_btf_free(btf);
 	upatch_close(&u);
 }
 
-static void a_upatch_without_btf_has_no_variables(void)
+static void a_upatch_without_a_loader_has_no_btf(void)
 {
-	struct rodata_vars vars;
 	struct upatch u;
+	struct btf *btf;
 	size_t len;
 	__u8 *buf;
 
 	buf = read_corpus("upatch/java", &len);
 	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
-	EXPECT_EQ(upatch_rodata_vars(&u, &vars), -ENOENT);
-	EXPECT_TRUE(!vars.vars && !vars.nr);
+	EXPECT_EQ(upatch_btf(&u, &btf), -ENOENT);
+	EXPECT_TRUE(!btf);
 	upatch_close(&u);
 }
 
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_variables_of_rodata_come_by_name),
 	UNIT_CASE(a_name_two_variables_have_names_neither),
-	UNIT_CASE(a_upatch_without_btf_has_no_variables),
+	UNIT_CASE(a_upatch_without_a_loader_has_no_btf),
 	{}
 };
 

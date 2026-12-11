@@ -25,13 +25,13 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
 }
 
 /* Every variable lies in the data of the upatch, and no name comes twice. */
-static void check_vars(const struct upatch *u)
+static void check_vars(const struct upatch *u, struct btf *btf)
 {
 	const __u8 *data = upatch_data(u);
 	struct rodata_vars vars;
 	__u32 i;
 
-	if (upatch_rodata_vars(u, &vars))
+	if (upatch_rodata_vars(u, btf, &vars))
 		return;
 	for (i = 0; i < vars.nr; i++) {
 		const struct rodata_var *var = &vars.vars[i];
@@ -46,6 +46,16 @@ static void check_vars(const struct upatch *u)
 	upatch_rodata_vars_free(&vars);
 }
 
+static void check_btf(const struct upatch *u)
+{
+	struct btf *btf;
+
+	if (upatch_btf(u, &btf))
+		return;
+	check_vars(u, btf);
+	upatch_btf_free(btf);
+}
+
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct rodata_range range;
@@ -54,7 +64,7 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 
 	if (upatch_open_memory(data, size, &u))
 		return 0;
-	check_vars(&u);
+	check_btf(&u);
 	if (!upatch_rodata_data_offset(&u, &offset) &&
 	    offset != u.hdr.rodata_data_off)
 		abort();
