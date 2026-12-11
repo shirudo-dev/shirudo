@@ -114,6 +114,20 @@ static inline __u32 get_be32(const void *p)
 	return be32_to_cpu(v);
 }
 
+static inline void put_le16(void *p, __u16 v)
+{
+	__le16 l = cpu_to_le16(v);
+
+	memcpy(p, &l, sizeof(l));
+}
+
+static inline void put_le32(void *p, __u32 v)
+{
+	__le32 l = cpu_to_le32(v);
+
+	memcpy(p, &l, sizeof(l));
+}
+
 static inline void put_be16(void *p, __u16 v)
 {
 	__be16 b = cpu_to_be16(v);
