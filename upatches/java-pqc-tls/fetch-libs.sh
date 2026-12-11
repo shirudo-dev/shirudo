@@ -29,7 +29,10 @@ while read -r sum file; do
 		url=$base/org/bouncycastle/$name-jdk18on/$ver/$file ;;
 	*) echo "fetch-libs: no source for $file" >&2; exit 1 ;;
 	esac
-	[ -f "$dir/$file" ] || curl -sSf -o "$dir/$file" "$url"
+	# Maven Central answers 429 for a while to an address that asked for
+	# too much, and a CI runner shares its address with other jobs.
+	[ -f "$dir/$file" ] ||
+		curl -sSf --connect-timeout 30 --retry 7 -o "$dir/$file" "$url"
 	got=$(shasum -a 256 "$dir/$file" | cut -d' ' -f1)
 	if [ "$got" != "$sum" ]; then
 		rm -f "$dir/$file"
