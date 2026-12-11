@@ -155,9 +155,9 @@ walks through it.
 - A file that appears at a path after the load, and one that replaces
   a labeled file, as a package upgrade does, is without the label until
   the next reconcile pass, whether a path or a pattern names it.
-  `shirudo status` counts it under `PlansApplied` until then. An
-  application that starts from the file in between is in no sandbox:
-  restart it once the file has its label.
+  `shirudo status` names it under `BinariesCovered` as `no policy
+  label` until then. An application that starts from the file in
+  between is in no sandbox: restart it once the file has its label.
 - The file rules name files, not their contents: a descriptor that was
   open for writing before the task entered the sandbox, or that another
   process passes to it, still writes.

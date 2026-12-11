@@ -15,6 +15,7 @@
 #include <shirudo/misc.h>
 #include <shirudo/types.h>
 
+struct attach_plan;
 struct prog_spec;
 
 /* The file the probes of a program are in, as stat() names it. */
@@ -39,9 +40,8 @@ struct upatch_files {
 	/* As upatch_pin_probed() reads them. */
 	const struct upatch_probed	*probed;
 	size_t				nr_probed;
-	/* As upatch_signed_policy_labels() gives them, or NULL. */
-	const void			*labels;
-	__u32				labels_len;
+	/* The plan of its attach script, for the labels, or NULL. */
+	const struct attach_plan	*plan;
 };
 
 /* A non-zero return ends the walk, which returns it. */
@@ -50,13 +50,13 @@ typedef int (*upatch_file_cb)(const char *path, const char *why, void *ctx);
 /*
  * Calls cb for each file that runs without the upatch, once a path, with
  * why: one a uprobe program names that is not the inode probed or no
- * longer the build the program was made for, and one a label names, or
- * a regular file a label's pattern matches, without the bit of its
- * entry. A path that names no file is none: nothing runs from it, and
- * one that names something the walk cannot look at is reported like a
- * file, as "cannot be read". Both walks run, and the first to fail gives
- * the result: -ENODATA when probed holds fewer files than specs has
- * uprobe programs, -EINVAL for labels that do not parse.
+ * longer the build the program was made for, and one a label of the
+ * plan names, or a regular file a label's pattern matches, without the
+ * bits the plan gives its path. A path that names no file is none:
+ * nothing runs from it, and one that names something the walk cannot
+ * look at is reported like a file, as "cannot be read". Both walks run,
+ * and the first to fail gives the result: -ENODATA when probed holds
+ * fewer files than specs has uprobe programs.
  */
 int upatch_files_each_uncovered(const struct upatch_files *files,
 				upatch_file_cb cb, void *ctx) __must_check;

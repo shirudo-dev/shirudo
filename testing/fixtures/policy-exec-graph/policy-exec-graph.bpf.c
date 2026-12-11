@@ -3,9 +3,19 @@
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "attach.h"
 #include "policy.h"
 
 char _license[] SEC("license") = "Dual BSD/GPL";
+
+const struct attach_manifest policy_exec_graph_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "policy-exec-graph.lua" },
+	.entrypoint = "attach",
+};
 
 #define AF_INET 2
 #ifndef ENODATA

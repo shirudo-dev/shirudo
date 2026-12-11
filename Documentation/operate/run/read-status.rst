@@ -419,10 +419,7 @@ The details that say more than ``OK`` are below, with what each means.
        plan`` one of another type, with keys or values of another size,
        or that the plan owns and cannot own, and ``its plan names a map
        it has not pinned`` a plan that names a map the upatch does not
-       have. ``<upatch> (<n> files lack a policy bit of its plan)``, or
-       ``1 file lacks``, counts the files that a label of the plan
-       names and that do not carry its bit, a file once for each path
-       or pattern that names it. A device added
+       have. A device added
        in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not
@@ -448,15 +445,16 @@ The details that say more than ``OK`` are below, with what each means.
        over the probed one, and what starts from the path runs without
        the probes. ``rewritten in place`` is the probed inode with
        other bytes, where the probes sit at the offsets of the old
-       build. ``no policy label`` is a file a signed label names, or a
-       regular file its pattern matches, without the label's bit: the
-       label was never applied, the file came to the path after the
-       load, or it took the place of the labeled one. A replaced file
-       is listed once, for its probes. A path that names no file is not
-       listed. ``cannot be read`` is a path that names something
-       ``status`` could not open, such as a symbolic link to itself, or
-       the directory of a pattern in that state: what runs from it is
-       not checked. ``not restored at boot: missing``, ``not restored at
+       build. ``no policy label`` is a file a label of an attach plan
+       names, or a regular file its pattern matches, without the bits
+       the plan gives it: the file came to the path after the last
+       reconcile pass, it took the place of the labeled one, or the
+       pass could not label it. A replaced file is listed once, for its
+       probes. A path that names no file is not listed. ``cannot be
+       read`` is a path that names something ``status`` could not open,
+       such as a symbolic link to itself, or the directory of a pattern
+       in that state: what runs from it is not checked.
+       ``not restored at boot: missing``, ``not restored at
        boot: another build`` and ``not restored at boot: on overlayfs``
        are a upatch this boot's restore left out and unarchived, because
        the file its uprobe names was gone, not the build it was made
@@ -971,11 +969,7 @@ the script's error after ``attach script:``. A map listed as lacking
 entries gets them at the next reconcile pass. One that stays listed
 does not take what the plan names, and the journal of that pass has the
 reason after ``attach plan:``: fix the script or the map and rebuild
-the upatch. Files that lack a policy bit get it at the next reconcile
-pass too, and ``shirudo upatch plan <upatch>`` lists the paths. A count
-that stays is a file the pass cannot label, on a file system that is
-read-only or keeps no ``security.*`` xattrs say, and the journal of the
-pass names it after ``cannot label`` or ``cannot set policy label``.
+the upatch.
 
 A device listed as ``another XDP program attached`` because a second
 loaded upatch holds it does not wait for a reconcile pass alone when its
@@ -1002,19 +996,26 @@ The reason ``a file a upatch labels or probes runs without it`` comes
 with a ``BinariesCovered`` warning that names each file and why. The
 upatch is still loaded and measured, and the evidence is what it was:
 the register records the load, not the files. What runs from a listed
-path is neither probed nor labeled until the upatch is loaded again.
-For ``replaced by a copy of the same build`` and ``no policy label``,
-unload the upatch and load it again; the load probes and labels the file
-the path names then. For ``replaced by another build`` and ``rewritten
-in place``, the upatch was built for a binary that is no longer there:
-unload it, and load one built for the new binary, or put the old binary
-back and load it again. For ``cannot be read``, look at what the path
-names: no package leaves a link to itself or a file that root cannot
-open at the path of a binary, so find out what put it there before you
-put the binary back and load the upatch again. A process started before
-the file was replaced keeps the old inode and its probes until it exits.
-A labeled file that was replaced had its label on the old inode, so a
-task that runs the new one takes no policy bit from it.
+path is not probed until the upatch is loaded again, and not labeled
+until the next reconcile pass. For ``replaced by a copy of the same
+build``, unload the upatch and load it again; the load probes the file
+the path names then. For ``no policy label``, the next reconcile pass
+labels the file, and ``shirudo upatch plan <upatch>`` lists the paths
+of the plan. A file that stays listed is one the pass cannot label, on
+a file system that is read-only or keeps no ``security.*`` xattrs say,
+and the journal of the pass names it after ``cannot label`` or
+``cannot set policy label``. For ``replaced by another build`` and
+``rewritten in place``, the upatch was built for a binary that is no
+longer there: unload it, and load one built for the new binary, or put
+the old binary back and load it again. For ``cannot be read``, look at
+what the path names: no package leaves a link to itself or a file that
+root cannot open at the path of a binary, so find out what put it there
+before you put the binary back and load the upatch again. A process
+started before the
+file was replaced keeps the old inode and its probes until it exits. A
+labeled file that was replaced had its label on the old inode, so a
+task that runs the new one before a pass labels it takes no policy bit
+from it.
 
 A reboot in that state does not stop on the upatch. With the file gone,
 another build or on overlayfs, the boot's restore leaves the upatch out,

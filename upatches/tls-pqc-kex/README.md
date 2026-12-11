@@ -361,10 +361,10 @@ the first key share and 100 under `TLS 1.2 or older`.
   file that replaces a labeled one, as an upgrade of the server's
   package does, is a new file without the label until the next
   reconcile pass, which a timer starts 60 seconds after the previous
-  one, and `shirudo status` counts it under `PlansApplied` until then.
-  A server that the upgrade restarts onto the new file before that pass
-  runs without the policy: restart it again once the file has its
-  label.
+  one, and `shirudo status` names it under `BinariesCovered` as `no
+  policy label` until then. A server that the upgrade restarts onto the
+  new file before that pass runs without the policy: restart it again
+  once the file has its label.
 - A server at another path, `/usr/sbin/httpd` for instance, is not
   labeled until the path is in `tls-pqc-kex.lua`. A server with a bit
   of its own takes a free one, which also goes into `POLICY_SERVERS` in

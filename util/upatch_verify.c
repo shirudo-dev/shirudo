@@ -1032,26 +1032,6 @@ int upatch_labels_lacking(const struct attach_plan *plan, __u32 *lacking)
 	return 0;
 }
 
-static int note_label_differences(struct checks_walk *w, const char *name,
-				  const struct attach_plan *plan)
-{
-	__u32 lacking;
-	char why[64];
-	int ret;
-
-	ret = upatch_labels_lacking(plan, &lacking);
-	if (ret) {
-		note_err(&w->c->coverage_err, ret);
-		return 0;
-	}
-	if (!lacking)
-		return 0;
-	ret = strsprintf(why, sizeof(why), "%u %s a policy bit of its plan",
-			 lacking, lacking == 1 ? "file lacks" : "files lack");
-	return note_uncovered(w, name, NULL, ret < 0 ?
-			      "a file lacks a policy bit of its plan" : why);
-}
-
 static int export_rows(struct links_export *export,
 		       const struct attach_script *script,
 		       const struct upatch *u)
@@ -1088,16 +1068,16 @@ static int export_rows(struct links_export *export,
 static int check_coverage(struct checks_walk *w, const char *name,
 			  const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			  const struct upatch *u,
-			  const struct prog_spec *specs)
+			  const struct prog_spec *specs,
+			  struct attach_plan *plan)
 {
 	struct planned_upatch planned = { .name = name, .specs = specs };
 	struct attach_upatch_script script;
-	struct attach_plan plan = {};
 	struct attach_pins pins = {};
 	__u32 next;
 	int ret;
 
-	if (!w->c->uncovered && !w->c->link)
+	if (!w->c->uncovered && !w->c->link && !w->c->uncovered_binary)
 		return 0;
 	/* Whether a script exports at all is known in any namespace. */
 	if (w->devices_foreign && !w->export)
@@ -1120,7 +1100,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		attach_script_close(&script);
 		return 0;
 	}
-	ret = attach_script_plan(&script.script, u, ATTACH_REASON_EVENT, &plan);
+	ret = attach_script_plan(&script.script, u, ATTACH_REASON_EVENT, plan);
 	if (ret == -EINVAL) {
 		attach_script_close(&script);
 		w->c->nr_failed_scripts++;
@@ -1133,16 +1113,13 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, planned.payload_hex);
 		planned.script = &script.script;
 		w->c->nr_plans++;
-		ret = note_plan_differences(w, &planned, &plan, &pins);
+		ret = note_plan_differences(w, &planned, plan, &pins);
 	}
 	if (!ret)
-		ret = note_map_differences(w, name, &plan);
-	if (!ret)
-		ret = note_label_differences(w, name, &plan);
+		ret = note_map_differences(w, name, plan);
 	if (!ret && w->export)
 		w->export->ret = export_rows(w->export, &script.script, u);
 	attach_pins_free(&pins);
-	attach_plan_free(&plan);
 	attach_script_close(&script);
 	if (ret < 0) {
 		note_err(&w->c->coverage_err, ret);
@@ -1162,11 +1139,13 @@ static int note_uncovered_binary(const char *path, const char *why, void *ctx)
 
 /* The files u probes and labels, against what its load recorded. */
 static int check_binaries(struct checks_walk *w, const char *name,
-			  const struct upatch *u, const struct prog_spec *specs)
+			  const struct upatch *u, const struct prog_spec *specs,
+			  const struct attach_plan *plan)
 {
 	struct upatch_files files = {
 		.specs = specs,
 		.nr_progs = u->hdr.nr_progs,
+		.plan = plan,
 	};
 	struct upatch_probed *probed;
 	int ret;
@@ -1183,8 +1162,6 @@ static int check_binaries(struct checks_walk *w, const char *name,
 	if (ret >= 0) {
 		files.probed = probed;
 		files.nr_probed = (size_t)ret;
-		files.labels = upatch_signed_policy_labels(u,
-							   &files.labels_len);
 		ret = upatch_files_each_uncovered(&files, note_uncovered_binary,
 						  w);
 	}
@@ -1204,6 +1181,7 @@ static int check_one(const char *name, void *ctx)
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	struct checks_walk *w = ctx;
 	struct prog_spec *specs = NULL;
+	struct attach_plan plan = {};
 	struct upatch_pins pins;
 	struct upatch u;
 	bool with_plan;
@@ -1256,9 +1234,10 @@ static int check_one(const char *name, void *ctx)
 	ret = note_links(w, name, links_complete_specs(name, specs,
 						       u.hdr.nr_progs));
 	if (!ret && with_plan)
-		ret = check_coverage(w, name, payload, &u, specs);
+		ret = check_coverage(w, name, payload, &u, specs, &plan);
 	if (!ret)
-		ret = check_binaries(w, name, &u, specs);
+		ret = check_binaries(w, name, &u, specs, &plan);
+	attach_plan_free(&plan);
 	prog_specs_free(specs, u.hdr.nr_progs);
 	upatch_close(&u);
 	return ret;

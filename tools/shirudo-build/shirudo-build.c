@@ -487,8 +487,8 @@ static int build_upatch_main(int argc, const char **args,
 		ret = build_package_bpf_object(bpf_o, output, name);
 	} else {
 		usrc->one_upatch = true;
-		ret = build_package_load(bpf_o, src_path, output, name,
-					 NULL, 0, usrc, pkey, cert);
+		ret = build_package_load(bpf_o, src_path, output, name, usrc,
+					 pkey, cert);
 	}
 
 	if (temp_bpf_o) {

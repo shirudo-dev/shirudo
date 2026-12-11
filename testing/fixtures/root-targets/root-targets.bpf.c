@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
+#include "attach.h"
 #include "policy.h"
 
 #define POLICY_TARGET	0x100
+
+const struct attach_manifest root_targets_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "root-targets.lua" },
+	.entrypoint = "attach",
+};
 
 /* Entry 0 counts the calls, entry 1 those of a task the label marks. */
 struct {

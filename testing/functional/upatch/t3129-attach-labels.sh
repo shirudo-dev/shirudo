@@ -6,10 +6,10 @@
 # ORs each bit into the label of the file at its path or of the regular
 # files its pattern matches. The upatch declares the policy maps and has
 # no table in a Beefile, and its program reads the bits of an execution
-# from them. `upatch plan` prints the labels. status counts a file that
-# lacks a bit of the plan as a difference, a reconcile pass sets it,
-# writes no label that already holds its bits and records nothing, and
-# an unload leaves the labels. The script is
+# from them. `upatch plan` prints the labels. status lists a file that
+# lacks a bit of the plan under BinariesCovered, a reconcile pass sets
+# it, writes no label that already holds its bits and records nothing,
+# and an unload leaves the labels. The script is
 # testing/fixtures/attach-labels.lua.
 
 cd "$(dirname "$0")/../.."
@@ -118,29 +118,30 @@ assert d[\"policy_labels\"][2:4] == [
 " "$DIR"
 '
 
-test_expect_success 'status counts the labels of the plan as applied' '
-	! status | grep -q "PlansApplied *WARN"
+test_expect_success 'status finds the bits of the plan on every file' '
+	! status | grep -q "BinariesCovered *WARN .*$NAME on "
 '
 
 # A package upgrade leaves a new inode at the path, which has no label.
-test_expect_success 'a file that replaces a labeled one is a difference until a pass labels it' '
+test_expect_success 'a file that replaces a labeled one is listed until a pass labels it' '
 	cp "$DIR/server" "$DIR/server.new" &&
 	mv "$DIR/server.new" "$DIR/server" &&
 	labels server=none &&
-	status | grep -q "PlansApplied *WARN .*$NAME (1 file lacks a policy bit of its plan)" &&
+	status | grep -q "BinariesCovered *WARN .*$NAME on $DIR/server (no policy label)" &&
+	"$SHIRUDO_BIN" status --json | grep -q "\"status\": *\"degraded\"" &&
 	records=$(wc -l <"$EVENTLOG") &&
 	"$SHIRUDO_BIN" upatch reconcile &&
 	labels server=5 &&
 	[ "$(wc -l <"$EVENTLOG")" -eq "$records" ] &&
-	! status | grep -q "PlansApplied *WARN"
+	! status | grep -q "BinariesCovered *WARN .*$NAME on "
 '
 
 test_expect_success 'a file that comes to match the pattern is labeled by the next pass' '
 	printf "#!/bin/sh\nexit 0\n" >"$DIR/worker-c" &&
-	status | grep -q "PlansApplied *WARN .*$NAME (1 file lacks a policy bit of its plan)" &&
+	status | grep -q "BinariesCovered *WARN .*$NAME on $DIR/worker-c (no policy label)" &&
 	"$SHIRUDO_BIN" upatch reconcile &&
 	labels worker-c=2 worker-a=2 worker-b=42 other=none &&
-	! status | grep -q "PlansApplied *WARN"
+	! status | grep -q "BinariesCovered *WARN .*$NAME on "
 '
 
 test_expect_success 'a pass writes no label that holds its bits' '

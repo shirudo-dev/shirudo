@@ -138,10 +138,10 @@ The sections hold:
     function name and section name of each program, by which a plan
     names it.
 ``SHPL``
-    The policy labels of a load whose programs share the
-    ``shirudo_task_policy`` and ``shirudo_sock_policy`` maps: for each
-    label, a policy ID, a bit and an absolute file path, whose last
-    component may be a pattern.
+    Which two maps of a load are shirudo's ``shirudo_task_policy`` and
+    ``shirudo_sock_policy`` maps, for a source that declares them. The
+    plan of the attach script names the files whose executions give a
+    task its policy bits.
 
 The header's ``payload_sha256`` is the SHA-256 of the signed bytes. The
 target recomputes it and refuses a mismatch, because the pin, the

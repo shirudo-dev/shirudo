@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t7006 -- bpm build turns Beefile policy declarations into the signed
-# policy-label section consumed by upatch load, a pattern as it is
-# written, and refuses a path that is none; a upatch that declares the
-# policy maps signs the section without a table, and both maps or none.
+# t7006 -- bpm build signs, for a upatch that declares shirudo's policy
+# maps, the section that has a target share them, with the attach script
+# that names the files to label, as shirudo build does on the source
+# alone; it refuses a Beefile with a policy table, and a upatch that
+# declares one of the two maps.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -17,6 +18,7 @@ CHECK=helper/test-upatch-prog-metadata
 command -v clang >/dev/null 2>&1 || test_skip_all "no clang"
 command -v openssl >/dev/null 2>&1 || test_skip_all "no openssl"
 command -v tar >/dev/null 2>&1 || test_skip_all "no tar"
+command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 [ -x "$S" ] || test_skip_all "shirudo not built"
 [ -x "$SHB" ] || test_skip_all "shirudo-build not built"
 [ -x "$CHECK" ] || test_skip_all "upatch metadata helper not built"
@@ -32,8 +34,8 @@ trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 "$S" genkey --keys-dir "$WORK/keys" >/dev/null 2>&1 ||
 	test_skip_all "genkey failed"
 mkdir -p "$WORK/pkg"
-cp fixtures/policy-labels/Beefile \
-	fixtures/policy-labels/policy-labels.bpf.c "$WORK/pkg/"
+cp fixtures/policy-labels/Beefile fixtures/policy-labels/policy-labels.bpf.c \
+	fixtures/policy-labels/policy-labels.lua "$WORK/pkg/"
 ln -s "$REPO/vendor" "$WORK/pkg/vendor"
 ln -s "$REPO/bpf" "$WORK/pkg/bpf"
 case "$SHB" in
@@ -50,40 +52,43 @@ test_expect_success 'bpm build packages the policy-labeled upatch' '
 '
 [ -s "$WORK/policy-labels-1.0.0.bee" ] || test_done
 
-test_expect_success 'Beefile policy entries are carried in the signed upatch' '
+# Whether the upatch $1 shares the policy maps and signs the fixture's script.
+shares_maps_and_signs_script() {
+	"$CHECK" "$1" policy-maps &&
+	"$S" upatch info --json "$1" >"$WORK/info.json" &&
+	python3 -c "
+import json, sys
+script = json.load(open(sys.argv[1]))[\"attach_script\"]
+assert [s[\"source_file\"] for s in script[\"sources\"]] == [\"policy-labels.lua\"], script
+" "$WORK/info.json"
+}
+
+test_expect_success 'the packaged upatch shares the policy maps and signs its attach script' '
 	tar -xOf "$WORK/policy-labels-1.0.0.bee" \
 		policy-labels-1.0.0/upatches/policy-labels.upatch \
 		>"$WORK/policy-labels.upatch" &&
-	"$CHECK" "$WORK/policy-labels.upatch" policy-labels
+	shares_maps_and_signs_script "$WORK/policy-labels.upatch"
 '
 
-# Build the fixture with $1 in place of the path of its pattern.
-build_with_path() {
-	rm -rf "$WORK/bad" &&
-	mkdir "$WORK/bad" &&
-	cp -P "$WORK/pkg/"* "$WORK/bad/" &&
-	sed "s|/tmp/shirudo-policy-label-test/match-\*|$1|" \
-		fixtures/policy-labels/Beefile >"$WORK/bad/Beefile" &&
-	grep -qF "\"$1\"" "$WORK/bad/Beefile" &&
-	( cd "$WORK" && "$S" bpm build bad --version 1.0.0 \
+test_expect_success 'bpm build refuses a Beefile with a policy table' '
+	mkdir "$WORK/table" &&
+	cp -P "$WORK/pkg/"* "$WORK/table/" &&
+	{
+		cat fixtures/policy-labels/Beefile &&
+		printf "\n[[upatches.policy]]\nid = \"executable\"\nbit = 0x1\n" &&
+		printf "paths = [\"/tmp/shirudo-policy-label-test/executable\"]\n"
+	} >"$WORK/table/Beefile" &&
+	! ( cd "$WORK" && "$S" bpm build table --version 1.0.0 \
 		--keys-dir "$WORK/keys" \
-		--vmlinux "$REPO/vendor/linux/vmlinux.h" ) 2>"$WORK/bad.err"
-}
-
-test_expect_success 'bpm build takes a wildcard in the last component of a path alone' '
-	build_with_path "/tmp/shirudo-policy-label-test/m?tch*" >&2 &&
-	for path in "/tmp/*/match" "/tmp/shirudo-policy-label-?est/match-*" \
-		"/tmp/shirudo-policy-label-test/" "tmp/match"; do
-		! build_with_path "$path" &&
-		grep -q "is not a valid Beefile" "$WORK/bad.err" || return 1
-	done
+		--vmlinux "$REPO/vendor/linux/vmlinux.h" ) 2>"$WORK/table.err" &&
+	grep -q "is not a valid Beefile" "$WORK/table.err"
 '
 
-test_expect_success 'a upatch that declares the policy maps shares them without a table' '
+test_expect_success 'shirudo build on the source alone signs the same' '
 	( cd "$REPO" && "$S" build "$WORK/pkg/policy-labels.bpf.c" \
 		--keys-dir "$WORK/keys" --vmlinux vendor/linux/vmlinux.h \
 		-o "$WORK/maps.upatch" ) >&2 &&
-	"$CHECK" "$WORK/maps.upatch" policy-maps
+	shares_maps_and_signs_script "$WORK/maps.upatch"
 '
 
 cat >"$WORK/one-map.bpf.c" <<'SRC'
@@ -112,7 +117,7 @@ test_expect_success 'a upatch that declares one of the two policy maps is refuse
 	! ( cd "$REPO" && "$S" build "$WORK/one-map.bpf.c" \
 		--keys-dir "$WORK/keys" --vmlinux vendor/linux/vmlinux.h \
 		-o "$WORK/one-map.upatch" ) 2>"$WORK/one-map.err" &&
-	grep -q "need the map shirudo_sock_policy as policy.h declares it" \
+	grep -q "the map shirudo_sock_policy is missing or differs" \
 		"$WORK/one-map.err" &&
 	test ! -e "$WORK/one-map.upatch"
 '

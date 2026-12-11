@@ -11,10 +11,10 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-#include <shirudo/byteorder.h>
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "attach.h"
 #include "elf_target.h"
 #include "io.h"
 #include "paths.h"
@@ -252,30 +252,17 @@ static void a_record_short_of_the_programs_is_refused(void)
 	drop_dir();
 }
 
-#define LABELS_LEN	(sizeof(struct upatch_policy_label_header) + \
-			 sizeof(struct upatch_policy_label_entry))
-
-/* The signed labels of a upatch with count entries, the first one for path. */
-static void labels_of(__u8 labels[LABELS_LEN], const char *path, __u32 count)
+/* A label that gives the file at path, or the files of its pattern, the bit. */
+static void label_of(struct attach_label *label, const char *path, __u64 bit)
 {
-	struct upatch_policy_label_header header = {
-		.magic = cpu_to_le32(UPATCH_POLICY_LABELS_MAGIC),
-		.version = cpu_to_le32(UPATCH_POLICY_LABELS_VERSION),
-		.count = cpu_to_le32(count),
-	};
-	struct upatch_policy_label_entry entry = {
-		.bit = cpu_to_le64(BIT),
-		.policy = "target",
-	};
-
-	ASSERT_TRUE(strscpy(entry.path, path, sizeof(entry.path)) > 0);
-	memcpy(labels, &header, sizeof(header));
-	memcpy(labels + sizeof(header), &entry, sizeof(entry));
+	*label = (struct attach_label){ .bit = bit };
+	ASSERT_TRUE(strscpy(label->path, path, sizeof(label->path)) > 0);
 }
 
-static int unlabeled(const __u8 *labels, __u32 len, struct seen *seen)
+static int unlabeled(struct attach_label *labels, __u32 nr, struct seen *seen)
 {
-	struct upatch_files files = { .labels = labels, .labels_len = len };
+	struct attach_plan plan = { .labels = labels, .nr_labels = nr };
+	struct upatch_files files = { .plan = &plan };
 
 	return upatch_files_each_uncovered(&files, note, seen);
 }
@@ -288,18 +275,18 @@ static bool set_label(const char *path, __u64 label)
 
 static void a_file_without_its_bit_is_reported(void)
 {
-	__u8 labels[LABELS_LEN];
+	struct attach_label label;
 	struct seen seen = {};
 
 	use_dir();
 	write_file(target, "labeled by path");
-	labels_of(labels, target, 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&label, target, BIT);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 1);
 	EXPECT_STREQ(seen.path, target);
 	EXPECT_STREQ(seen.why, "no policy label");
 	if (set_label(target, BIT << 1)) {
-		EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+		EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 		EXPECT_EQ(seen.nr, 2);
 	}
 	drop_dir();
@@ -307,53 +294,49 @@ static void a_file_without_its_bit_is_reported(void)
 
 static void a_file_with_its_bit_is_covered(void)
 {
-	__u8 labels[LABELS_LEN];
+	struct attach_label label;
 	struct seen seen = {};
 
 	use_dir();
 	write_file(target, "labeled by path");
-	labels_of(labels, target, 1);
+	label_of(&label, target, BIT);
 	if (!set_label(target, BIT | 1)) {
 		drop_dir();
 		unit_skip("cannot set a security xattr here");
 	}
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 0);
 	drop_dir();
 }
 
 static void a_label_on_no_file_is_not_reported(void)
 {
-	__u8 labels[LABELS_LEN];
+	struct attach_label label;
 	char pattern[PATH_MAX];
 	struct seen seen = {};
 
 	use_dir();
-	labels_of(labels, target, 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&label, target, BIT);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	ASSERT_TRUE(strsprintf(pattern, sizeof(pattern), "%s/gone/*.so",
 			       dir) > 0);
-	labels_of(labels, pattern, 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&label, pattern, BIT);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 0);
 	drop_dir();
 }
 
 static void a_label_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
 {
-	__u8 labels[LABELS_LEN + sizeof(struct upatch_policy_label_entry)];
-	__u8 second[LABELS_LEN];
+	struct attach_label labels[2];
 	struct seen seen = {};
 
 	use_dir();
 	ASSERT_EQ(symlink(other, other), 0);
 	write_file(target, "a file without its label");
-	labels_of(labels, other, 2);
-	labels_of(second, target, 1);
-	memcpy(labels + LABELS_LEN,
-	       second + sizeof(struct upatch_policy_label_header),
-	       sizeof(struct upatch_policy_label_entry));
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&labels[0], other, BIT);
+	label_of(&labels[1], target, BIT);
+	EXPECT_EQ(unlabeled(labels, 2, &seen), 0);
 	EXPECT_EQ(seen.nr, 2);
 	EXPECT_STREQ(seen.path, target);
 	EXPECT_STREQ(seen.why, "no policy label");
@@ -362,15 +345,15 @@ static void a_label_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
 
 static void a_pattern_in_a_directory_that_cannot_be_read_is_reported(void)
 {
-	__u8 labels[LABELS_LEN];
+	struct attach_label label;
 	char pattern[PATH_MAX];
 	struct seen seen = {};
 
 	use_dir();
 	ASSERT_EQ(symlink(other, other), 0);
 	ASSERT_TRUE(strsprintf(pattern, sizeof(pattern), "%s/*.so", other) > 0);
-	labels_of(labels, pattern, 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&label, pattern, BIT);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 1);
 	EXPECT_STREQ(seen.why, "cannot be read");
 	drop_dir();
@@ -379,7 +362,7 @@ static void a_pattern_in_a_directory_that_cannot_be_read_is_reported(void)
 static void a_pattern_reports_its_regular_files(void)
 {
 	char pattern[PATH_MAX], lib[PATH_MAX], link[PATH_MAX];
-	__u8 labels[LABELS_LEN];
+	struct attach_label label;
 	struct seen seen = {};
 
 	use_dir();
@@ -389,8 +372,8 @@ static void a_pattern_reports_its_regular_files(void)
 	write_file(target, "no match");
 	write_file(lib, "a match");
 	ASSERT_EQ(symlink(target, link), 0);
-	labels_of(labels, pattern, 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	label_of(&label, pattern, BIT);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
 	EXPECT_EQ(seen.nr, 1);
 	EXPECT_STREQ(seen.path, lib);
 	unlink(link);
@@ -400,21 +383,21 @@ static void a_pattern_reports_its_regular_files(void)
 
 static void a_replaced_file_is_reported_once(void)
 {
+	struct attach_label label;
+	struct attach_plan plan = { .labels = &label, .nr_labels = 1 };
 	struct upatch_probed probed;
-	__u8 labels[LABELS_LEN];
 	struct upatch_files files;
 	struct prog_spec spec;
 	struct seen seen = {};
 
 	probe_target(&spec, &probed);
-	labels_of(labels, target, 1);
+	label_of(&label, target, BIT);
 	files = (struct upatch_files){
 		.specs = &spec,
 		.nr_progs = 1,
 		.probed = &probed,
 		.nr_probed = 1,
-		.labels = labels,
-		.labels_len = sizeof(labels),
+		.plan = &plan,
 	};
 	EXPECT_EQ(upatch_files_each_uncovered(&files, note, &seen), 0);
 	EXPECT_EQ(seen.nr, 1);
@@ -430,19 +413,19 @@ static void a_replaced_file_is_reported_once(void)
 
 static void labels_are_checked_past_a_short_record(void)
 {
+	struct attach_label label;
+	struct attach_plan plan = { .labels = &label, .nr_labels = 1 };
 	struct upatch_probed probed;
-	__u8 labels[LABELS_LEN];
 	struct upatch_files files;
 	struct prog_spec spec;
 	struct seen seen = {};
 
 	probe_target(&spec, &probed);
-	labels_of(labels, target, 1);
+	label_of(&label, target, BIT);
 	files = (struct upatch_files){
 		.specs = &spec,
 		.nr_progs = 1,
-		.labels = labels,
-		.labels_len = sizeof(labels),
+		.plan = &plan,
 	};
 	EXPECT_EQ(upatch_files_each_uncovered(&files, note, &seen), -ENODATA);
 	EXPECT_EQ(seen.nr, 1);
@@ -450,19 +433,26 @@ static void labels_are_checked_past_a_short_record(void)
 	drop_dir();
 }
 
-static void labels_that_do_not_parse_are_refused(void)
+static void a_file_short_of_one_of_its_bits_is_reported(void)
 {
-	__u8 labels[LABELS_LEN];
+	struct attach_label labels[2];
 	struct seen seen = {};
 
-	labels_of(labels, "/usr/bin/true", 1);
-	EXPECT_EQ(unlabeled(labels, 4, &seen), -EINVAL);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels) - 1, &seen), -EINVAL);
-	labels_of(labels, "/usr/bin/true", 2);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), -EINVAL);
-	labels_of(labels, "relative/path", 1);
-	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), -EINVAL);
-	EXPECT_EQ(seen.nr, 0);
+	use_dir();
+	write_file(target, "labeled with two bits");
+	label_of(&labels[0], target, BIT);
+	label_of(&labels[1], target, BIT << 1);
+	if (!set_label(target, BIT)) {
+		drop_dir();
+		unit_skip("cannot set a security xattr here");
+	}
+	EXPECT_EQ(unlabeled(labels, 2, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.why, "no policy label");
+	ASSERT_TRUE(set_label(target, BIT | BIT << 1));
+	EXPECT_EQ(unlabeled(labels, 2, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	drop_dir();
 }
 
 static const struct unit_case cases[] = {
@@ -482,7 +472,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_pattern_reports_its_regular_files),
 	UNIT_CASE(a_replaced_file_is_reported_once),
 	UNIT_CASE(labels_are_checked_past_a_short_record),
-	UNIT_CASE(labels_that_do_not_parse_are_refused),
+	UNIT_CASE(a_file_short_of_one_of_its_bits_is_reported),
 	{}
 };
 

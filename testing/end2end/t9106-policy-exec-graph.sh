@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t9106 -- signed policy labels enforce policy graphs and are removable.
+# t9106 -- the labels of a signed attach script enforce policy graphs and
+# are removable.
 
 cd "$(dirname "$0")/.."
 . ./integration-lib.sh

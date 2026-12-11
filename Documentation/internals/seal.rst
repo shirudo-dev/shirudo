@@ -133,11 +133,10 @@ authority may set, update or remove it. An absent policy or a file system
 without xattrs contributes zero bits; invalid lengths and other read
 errors refuse the exec.
 
-shirudo sets the xattr for a loaded upatch that shares the policy maps:
-from the labels of its signed section at a load and at boot restore,
-and from the labels in the plan of its attach script then and in each
-reconcile pass (:ref:`attach-script-labels`). It ORs a bit into the
-value a file has and never clears one.
+shirudo sets the xattr for a loaded upatch that shares the policy maps,
+from the labels in the plan of its attach script: at a load, at boot
+restore and in each reconcile pass (:ref:`attach-script-labels`). It
+ORs a bit into the value a file has and never clears one.
 
 ``socket_post_create`` snapshots a task's committed bits into
 ``shirudo_sock_policy`` when it creates a socket. A socket with no policy

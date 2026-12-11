@@ -16,11 +16,11 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-#include <shirudo/byteorder.h>
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "attach.h"
 #include "elf_target.h"
 #include "paths.h"
 #include "upatch.h"
@@ -167,10 +167,10 @@ struct label_walk {
 };
 
 /*
- * 1 when the file at path lacks bit, 0 when it has it or is not there,
- * -errno when its label cannot be read.
+ * 1 when the file at path lacks one of bits, 0 when it has them or is not
+ * there, -errno when its label cannot be read.
  */
-static int label_missing(const char *path, __u64 bit, bool follow)
+static int label_missing(const char *path, __u64 bits, bool follow)
 {
 	__u64 label = 0;
 	ssize_t n;
@@ -181,13 +181,13 @@ static int label_missing(const char *path, __u64 bit, bool follow)
 		return 0;
 	if (n < 0 && errno != ENODATA && errno != EOPNOTSUPP)
 		return -errno;
-	return n != (ssize_t)sizeof(label) || !(label & bit);
+	return n != (ssize_t)sizeof(label) || (label & bits) != bits;
 }
 
-static int label_one(const struct label_walk *w, const char *path, __u64 bit,
+static int label_one(const struct label_walk *w, const char *path, __u64 bits,
 		     bool follow)
 {
-	int ret = label_missing(path, bit, follow);
+	int ret = label_missing(path, bits, follow);
 
 	if (!ret || reported_as_probed(w->files, path))
 		return 0;
@@ -196,7 +196,7 @@ static int label_one(const struct label_walk *w, const char *path, __u64 bit,
 
 /* As a load labels them: the regular files of the directory itself. */
 static int label_matches(const struct label_walk *w, DIR *dir,
-			 const char *dir_path, const char *pattern, __u64 bit)
+			 const char *dir_path, const char *pattern, __u64 bits)
 {
 	char path[PATH_MAX];
 	struct dirent *de;
@@ -218,62 +218,48 @@ static int label_matches(const struct label_walk *w, DIR *dir,
 		if (strsprintf(path, sizeof(path), "%s%s", dir_path,
 			       de->d_name) < 0)
 			return -ENAMETOOLONG;
-		ret = label_one(w, path, bit, false);
+		ret = label_one(w, path, bits, false);
 		if (ret)
 			return ret;
 	}
 }
 
-static int label_pattern(const struct label_walk *w,
-			 const struct upatch_policy_label_entry *entry,
-			 const char *pattern)
+static int label_pattern(const struct label_walk *w, const char *path,
+			 const char *pattern, __u64 bits)
 {
-	char dir_path[UPATCH_POLICY_PATH_MAX];
+	char dir_path[PATH_MAX];
 	DIR *dir;
 	int ret;
 
 	/* The directory with its '/', which a pattern in the root keeps. */
-	memcpy(dir_path, entry->path, pattern - entry->path);
-	dir_path[pattern - entry->path] = '\0';
+	if (span_to_str(dir_path, sizeof(dir_path), path, pattern - path) < 0)
+		return -ENAMETOOLONG;
 	dir = opendir(dir_path);
 	if (!dir)
 		return no_file(-errno) ? 0 : w->cb(dir_path, UNREAD, w->ctx);
-	ret = label_matches(w, dir, dir_path, pattern,
-			    le64_to_cpu(entry->bit));
+	ret = label_matches(w, dir, dir_path, pattern, bits);
 	closedir(dir);
 	return ret;
 }
 
 static int each_label_missing(const struct label_walk *w)
 {
-	struct upatch_policy_label_header header;
-	struct upatch_policy_label_entry entry;
-	const __u8 *entries = w->files->labels;
-	__u32 len = w->files->labels_len;
-	const char *pattern;
-	__u32 i, count;
+	const struct attach_plan *plan = w->files->plan;
+	const char *pattern, *path;
+	__u32 i, next;
+	__u64 bits;
 	int ret;
 
-	if (!entries)
+	if (!plan)
 		return 0;
-	if (len < sizeof(header))
-		return -EINVAL;
-	memcpy(&header, entries, sizeof(header));
-	count = le32_to_cpu(header.count);
-	if (size_add(sizeof(header), size_mul(count, sizeof(entry))) != len)
-		return -EINVAL;
-	entries += sizeof(header);
-	for (i = 0; i < count; i++) {
-		memcpy(&entry, entries + (size_t)i * sizeof(entry),
-		       sizeof(entry));
-		if (!policy_path_valid(entry.path, sizeof(entry.path)))
-			return -EINVAL;
-		pattern = policy_path_pattern(entry.path);
+	for (i = 0; i < plan->nr_labels; i = next) {
+		path = plan->labels[i].path;
+		bits = attach_label_bits(plan, i, &next);
+		pattern = policy_path_pattern(path);
 		if (pattern)
-			ret = label_pattern(w, &entry, pattern);
+			ret = label_pattern(w, path, pattern, bits);
 		else
-			ret = label_one(w, entry.path, le64_to_cpu(entry.bit),
-					true);
+			ret = label_one(w, path, bits, true);
 		if (ret)
 			return ret;
 	}

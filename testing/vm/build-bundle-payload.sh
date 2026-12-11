@@ -1049,6 +1049,7 @@ build_policy_labels_fixture()
 	mkdir -p "$source_dir"
 	cp "$REPO_ROOT/testing/fixtures/policy-labels/Beefile" \
 		"$REPO_ROOT/testing/fixtures/policy-labels/policy-labels.bpf.c" \
+		"$REPO_ROOT/testing/fixtures/policy-labels/policy-labels.lua" \
 		"$source_dir/"
 	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
 	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"
@@ -1076,6 +1077,7 @@ build_root_targets_fixture()
 	mkdir -p "$source_dir"
 	cp "$REPO_ROOT/testing/fixtures/root-targets/Beefile" \
 		"$REPO_ROOT/testing/fixtures/root-targets/root-targets.bpf.c" \
+		"$REPO_ROOT/testing/fixtures/root-targets/root-targets.lua" \
 		"$source_dir/"
 	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
 	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"
@@ -1120,6 +1122,7 @@ build_policy_exec_graph_fixture()
 	mkdir -p "$source_dir"
 	cp "$REPO_ROOT/testing/fixtures/policy-exec-graph/Beefile" \
 		"$REPO_ROOT/testing/fixtures/policy-exec-graph/policy-exec-graph.bpf.c" \
+		"$REPO_ROOT/testing/fixtures/policy-exec-graph/policy-exec-graph.lua" \
 		"$source_dir/"
 	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
 	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"

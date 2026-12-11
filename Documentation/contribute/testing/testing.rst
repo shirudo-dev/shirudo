@@ -292,7 +292,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
    * - 3
      - ``functional/upatch/``, ``functional/upatch-many/``
      - The ``.upatch`` container, attach metadata, decoders,
-       serializers, signed policy labels, load, unload and ``upatch get``;
+       serializers, policy labels, load, unload and ``upatch get``;
        ``upatch-many`` boots a VM of its own for the eighty upatches
        ``t3108`` loads, which CI boots beside ``upatch``'s
    * - 4
@@ -314,7 +314,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
      - ``functional/bpm/``, ``functional/bpm-segments/``,
        ``functional/bpm-pending/``, ``functional/bpm-migrate/``,
        ``functional/bpm-limit/``
-     - Package commands, Beefile policy labels, publishing and the
+     - Package commands, the signed policy section, publishing and the
        upatch tree; ``bpm-segments`` boots a VM of its own, whose node
        starts without a tree, for the walk through a tree's segments
        and the keepalive window over them, ``bpm-pending`` one for

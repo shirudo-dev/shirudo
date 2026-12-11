@@ -595,9 +595,15 @@ not one of the 64 numbers.
 The programs read the bits from the maps ``shirudo_task_policy`` and
 ``shirudo_sock_policy``, which shirudo shares with a upatch whose
 source declares them, normally by including ``policy.h`` after
-``vmlinux.h`` and the libbpf headers. A plan with a label fails for a
-upatch that does not declare them. A upatch needs no XDP or tcx program
-for its labels.
+``vmlinux.h`` and the libbpf headers: the generated loader reuses the
+two pinned maps and creates no copies of its own. The header is
+installed beside the shirudo BPF headers and also brings
+``XATTR_POLICY``, the name of the xattr, for a program that reads it. A
+source that declares only one of the two maps, or either with another
+type, value size or flags, fails the build, and a plan with a label
+fails for a upatch that declares neither. Signed BPF programs can write
+the maps, so a program that enforces treats them as read-only by
+contract. A upatch needs no XDP or tcx program for its labels.
 
 In the last component of a path, ``*`` stands for any run of bytes and
 ``?`` for any one byte, and each may appear more than once. There are no
@@ -638,10 +644,11 @@ The label is on the inode, not on the path. A package upgrade or an
 editor leaves another inode at the path, without a label, and a file
 can come to match a pattern after the load. The next reconcile pass
 labels both, and ``shirudo-xdp-reconcile.timer`` starts a pass 60
-seconds after the previous one. Until then ``status`` counts the file
-under ``PlansApplied``, as ``<upatch> (1 file lacks a policy bit of its
-plan)``. A path that names no file is no difference, so one plan can
-list the paths a server has on several distributions.
+seconds after the previous one. Until then ``status`` lists the file
+under ``BinariesCovered``, as ``<upatch> on <path> (no policy label)``,
+and gives the verdict ``degraded``. A path that names no file is not
+listed, so one plan can list the paths a server has on several
+distributions.
 
 A task that started from the file before it had its label does not get
 the bit afterwards, since a task takes its bits when it executes a
@@ -893,9 +900,9 @@ loader whose data holds it, so an edited script never runs.
    * - ``status``
      - Writes, labels and attaches nothing. Under ``PlansApplied`` it
        lists each difference between the plan and the links, each map
-       that lacks entries of the plan, the count of files that lack a
-       policy bit of the plan, and each ``"skip"`` link a device
-       refuses.
+       that lacks entries of the plan and each ``"skip"`` link a device
+       refuses, and under ``BinariesCovered`` each file that lacks a
+       policy bit of the plan.
    * - ``upatch get``
      - Writes and attaches nothing. Under ``Device links`` it lists each
        link the plan names and each link the upatch has, with its

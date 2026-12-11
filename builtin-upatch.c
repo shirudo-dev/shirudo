@@ -2973,46 +2973,6 @@ static void close_loader_fds(const struct loader_ctx *cx,
 	}
 }
 
-static void label_files(const struct upatch_policy_label_entry *entry,
-			int root_fd)
-{
-	const char *pattern = policy_path_pattern(entry->path);
-	struct policy_labeled labeled;
-	int ret;
-
-	ret = policy_label_set(root_fd, entry->path, pattern,
-			       le64_to_cpu(entry->bit), &labeled);
-	if (ret)
-		pr_warn("upatch: cannot label %s for policy %s: %s",
-			entry->path, entry->policy, strerror(-ret));
-	else if (!labeled.files)
-		pr_warn("upatch: cannot label %s for policy %s: no regular file matches",
-			entry->path, entry->policy);
-}
-
-/*
- * From the copy the kernel's signature check covered, not from the file
- * again, which may hold other labels by now.
- */
-static void apply_policy_labels(const struct upatch *u, int root_fd)
-{
-	struct upatch_policy_label_header header;
-	struct upatch_policy_label_entry entry;
-	const __u8 *labels;
-	__u32 len, count;
-
-	labels = upatch_signed_policy_labels(u, &len);
-	if (!labels)
-		return;
-	memcpy(&header, labels, sizeof(header));
-	count = le32_to_cpu(header.count);
-	for (__u32 i = 0; i < count; i++) {
-		memcpy(&entry, labels + sizeof(header) + i * sizeof(entry),
-		       sizeof(entry));
-		label_files(&entry, root_fd);
-	}
-}
-
 /*
  * A load names the paths that hold no file. A pass does not: a plan lists
  * the paths a file has on any node.
@@ -3403,7 +3363,7 @@ static int loader_ctx_bind_policy_maps(struct signed_load *sl)
 	const struct upatch *u = sl->u;
 	struct loader_ctx *cx = sl->cx;
 
-	if (!u->signed_policy_labels)
+	if (!upatch_shares_policy_maps(u))
 		return 0;
 	sl->shared_policy_map_idx = u->signed_policy_map_idx;
 	sl->shared_socket_policy_map_idx = u->signed_socket_policy_map_idx;
@@ -3941,7 +3901,6 @@ static int signed_load_run(struct signed_load *sl)
 			 "cannot record the payload, the probed files or the uprobe path on the pin directory; the load was undone");
 		return 1;
 	}
-	apply_policy_labels(u, sl->root_fd);
 	if (sl->planned)
 		plan_labels_set(sl->upatch_name, &sl->plan, sl->root_fd, true);
 
