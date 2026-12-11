@@ -1488,7 +1488,7 @@ clean:
 	          systemd/shirudo-keepalive.service \
 	          systemd/shirudo-bpm-repo-update.service \
 	          systemd/shirudo-bpm-tree-sync.service
+	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean
 
 distclean:
-	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean
 	$(Q)rm -f $(VMLINUX_GEN)

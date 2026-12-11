@@ -364,9 +364,9 @@ Other make targets
        ``vendor/linux/vmlinux.h`` included, for an editor: ``tags`` with
        ctags, ``cscope.files`` and ``cscope.out`` with cscope.
    * - ``make clean``, ``make distclean``
-     - Remove the build products, and with ``distclean`` also
-       ``config.mk``, the target dependencies and the vendored libbpf
-       build and the source indexes.
+     - Remove the build products, the vendored libbpf build among them,
+       and with ``distclean`` also ``config.mk``, the target
+       dependencies and the source indexes.
    * - ``make help``, ``make -C testing help``
      - List the targets.
 
