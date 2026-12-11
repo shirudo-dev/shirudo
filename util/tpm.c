@@ -30,7 +30,8 @@
 #define PCR_READ_MAX		ARRAY_SIZE(((TPML_DIGEST *)NULL)->digests)
 
 /* Reads without an authorization handle require an audit session for HMACs. */
-static int session_start(struct tpm *t, TPM2_SE type, ESYS_TR *session)
+static int session_start(struct tpm *t, ESYS_TR salt, TPM2_SE type,
+			 ESYS_TR *session)
 {
 	TPMT_SYM_DEF sym = { .algorithm = TPM2_ALG_NULL };
 	TPMA_SESSION attrs = TPMA_SESSION_CONTINUESESSION;
@@ -38,7 +39,7 @@ static int session_start(struct tpm *t, TPM2_SE type, ESYS_TR *session)
 
 	if (type == TPM2_SE_HMAC)
 		attrs |= TPMA_SESSION_AUDIT;
-	ret = Esys_StartAuthSession(t->esys, t->session_key.handle, ESYS_TR_NONE,
+	ret = Esys_StartAuthSession(t->esys, salt, ESYS_TR_NONE,
 				    ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE,
 				    NULL, type, &sym, TPM2_ALG_SHA256, session);
 	if (ret == TSS2_RC_SUCCESS)
@@ -56,33 +57,58 @@ static int session_start(struct tpm *t, TPM2_SE type, ESYS_TR *session)
 
 static int session_key_create(struct tpm *t, struct tpm_key *key);
 
-static int session_setup(struct tpm *t, bool active)
+/*
+ * The session key salts every session, and is loaded only while one
+ * starts: the kernel's resource manager loads each object a connection
+ * holds before every command and saves and flushes it after. Its
+ * template recreates the same key, whose name must be expected if given.
+ */
+static int salt_key_create(struct tpm *t, const __u8 *expected,
+			   struct tpm_key *salt)
+{
+	int ret;
+
+	ret = session_key_create(t, salt);
+	if (ret)
+		return ret;
+	if (salt->name_len == TPM_NAME_LEN &&
+	    (!expected || !memcmp(salt->name, expected, TPM_NAME_LEN)))
+		return 0;
+	pr_err("tpm: not the TPM init bound (session key name differs)");
+	tpm_key_flush(t, salt);
+	return -EACCES;
+}
+
+static int frozen_session_key_name(__u8 out[TPM_NAME_LEN])
 {
 	struct identity id = {};
 	int ret;
 
-	if (active) {
-		ret = identity_read(&id);
-		if (ret) {
-			pr_err("tpm: frozen identity unreadable: %s", strerror(-ret));
-			return ret;
-		}
-		if (id.session_key_name[0] ||
-		    id.session_key_name[1] != TPM2_ALG_SHA256) {
-			pr_err("tpm: no frozen session key; trusted reboot required");
-			return -EACCES;
-		}
-	}
-	ret = session_key_create(t, &t->session_key);
-	if (ret)
+	ret = identity_read(&id);
+	if (ret) {
+		pr_err("tpm: frozen identity unreadable: %s", strerror(-ret));
 		return ret;
-	if (t->session_key.name_len != TPM_NAME_LEN ||
-	    (active && memcmp(t->session_key.name, id.session_key_name,
-			      TPM_NAME_LEN))) {
-		pr_err("tpm: not the TPM init bound (session key name differs)");
+	}
+	if (id.session_key_name[0] || id.session_key_name[1] != TPM2_ALG_SHA256) {
+		pr_err("tpm: no frozen session key; trusted reboot required");
 		return -EACCES;
 	}
-	return session_start(t, TPM2_SE_HMAC, &t->session);
+	memcpy(out, id.session_key_name, TPM_NAME_LEN);
+	return 0;
+}
+
+static int session_setup(struct tpm *t, const __u8 *frozen)
+{
+	struct tpm_key salt;
+	int ret;
+
+	ret = salt_key_create(t, frozen, &salt);
+	if (ret)
+		return ret;
+	memcpy(t->session_key_name, salt.name, TPM_NAME_LEN);
+	ret = session_start(t, salt.handle, TPM2_SE_HMAC, &t->session);
+	tpm_key_flush(t, &salt);
+	return ret;
 }
 
 /*
@@ -109,9 +135,37 @@ int tpm_tcti(char *buf, size_t size)
 	return n < 0 ? (int)n : 0;
 }
 
+/*
+ * The connection every open of this process shares. One of its own would
+ * cost another session key and session, and the resource manager's
+ * context traffic around them.
+ */
+static struct {
+	struct tpm	*tpm;
+	size_t		users;
+	char		tcti[TPM_TCTI_MAX];
+} held;
+
+static int join_tpm(const char *tcti, const __u8 *frozen, struct tpm **out)
+{
+	if (strcmp(tcti, held.tcti)) {
+		pr_err("tpm: this process holds the TPM through %s, not %s",
+		       held.tcti, tcti);
+		return -EBUSY;
+	}
+	if (frozen && memcmp(held.tpm->session_key_name, frozen, TPM_NAME_LEN)) {
+		pr_err("tpm: not the TPM init bound (session key name differs)");
+		return -EACCES;
+	}
+	held.users++;
+	*out = held.tpm;
+	return 0;
+}
+
 /* libtss2 debug logs can expose session keys, even during bootstrap. */
 static int open_tpm(struct tpm **out, bool quiet)
 {
+	__u8 frozen[TPM_NAME_LEN];
 	char tcti[TPM_TCTI_MAX];
 	int active, err;
 	struct tpm *t;
@@ -137,12 +191,18 @@ static int open_tpm(struct tpm **out, bool quiet)
 			       TPM_TCTI_MAX - 1);
 		return err;
 	}
+	if (active) {
+		err = frozen_session_key_name(frozen);
+		if (err)
+			return err;
+	}
+	if (held.tpm)
+		return join_tpm(tcti, active ? frozen : NULL, out);
 
 	t = xcalloc(1, sizeof(*t));
 	if (!t)
 		return -ENOMEM;
 	t->session = ESYS_TR_NONE;
-	t->session_key.handle = ESYS_TR_NONE;
 	ret = Tss2_TctiLdr_Initialize(tcti, &t->tcti);
 	if (ret != TSS2_RC_SUCCESS) {
 		if (!quiet)
@@ -159,11 +219,14 @@ static int open_tpm(struct tpm **out, bool quiet)
 		xfree(t, sizeof(*t));
 		return -EIO;
 	}
-	err = session_setup(t, active);
+	err = session_setup(t, active ? frozen : NULL);
 	if (err) {
 		tpm_close(t);
 		return err;
 	}
+	memcpy(held.tcti, tcti, sizeof(tcti));
+	held.tpm = t;
+	held.users = 1;
 	*out = t;
 	return 0;
 }
@@ -182,10 +245,14 @@ void tpm_close(struct tpm *t)
 {
 	if (!t)
 		return;
+	if (t == held.tpm) {
+		if (--held.users)
+			return;
+		held.tpm = NULL;
+	}
 	if (t->esys) {
 		if (t->session != ESYS_TR_NONE)
 			Esys_FlushContext(t->esys, t->session);
-		tpm_key_flush(t, &t->session_key);
 		Esys_Finalize(&t->esys);
 	}
 	if (t->tcti)
@@ -195,7 +262,7 @@ void tpm_close(struct tpm *t)
 
 void tpm_session_key_name(struct tpm *t, __u8 out[TPM_NAME_LEN])
 {
-	memcpy(out, t->session_key.name, TPM_NAME_LEN);
+	memcpy(out, t->session_key_name, TPM_NAME_LEN);
 }
 
 int tpm_nv_set_writer(struct tpm *t,
@@ -621,7 +688,15 @@ int tpm_nv_read(struct tpm *t, __u32 index, __u8 out[32])
 
 int tpm_policy_session_start(struct tpm *t, ESYS_TR *session)
 {
-	return session_start(t, TPM2_SE_POLICY, session);
+	struct tpm_key salt;
+	int ret;
+
+	ret = salt_key_create(t, t->session_key_name, &salt);
+	if (ret)
+		return ret;
+	ret = session_start(t, salt.handle, TPM2_SE_POLICY, session);
+	tpm_key_flush(t, &salt);
+	return ret;
 }
 
 static void session_flush(struct tpm *t, ESYS_TR session)
@@ -779,9 +854,9 @@ int tpm_writer_create(struct tpm *t,
 	return err;
 }
 
-static int tpm_writer_sign(struct tpm *t, ESYS_TR key,
-			   const __u8 hash[TPM_DIGEST_LEN],
-			   __u8 out[TPM_NV_RSA_BYTES])
+int tpm_writer_sign(struct tpm *t, ESYS_TR key,
+		    const __u8 hash[TPM_DIGEST_LEN],
+		    __u8 out[TPM_NV_RSA_BYTES])
 {
 	TPMT_TK_HASHCHECK validation = {
 		.tag = TPM2_ST_HASHCHECK,

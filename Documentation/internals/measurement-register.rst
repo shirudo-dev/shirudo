@@ -128,14 +128,20 @@ Every TPM connection creates the session key, a primary in the
 endorsement hierarchy from the ECC endorsement key template on P-384,
 and transports a secret salt to it with ECDH to
 calculate an HMAC session key. This salted HMAC session binds
-communication to the enrolled TPM. Successful responses contain HMACs
-that shirudo verifies.
+communication to the enrolled TPM. A process opens one connection: an
+open while it is held makes the checks of a first open and shares it.
+Successful responses contain HMACs that shirudo verifies. The session
+key is loaded only while a session starts: the kernel's resource
+manager loads every object a connection holds before each command and
+saves and flushes it after.
 
 The session's audit flag allows shirudo to authenticate responses even from
 commands that require no authorization, such as PCR and clock reads.
 NV extensions use separately salted policy sessions with the existing
-command-bound writer authorization. An intermediary that suppresses an
-extension cannot invent or replay a successful response.
+command-bound writer authorization. Each creates the session key again, whose
+name must be the one the connection's HMAC session was salted with. An
+intermediary that suppresses an extension cannot invent or replay a
+successful response.
 
 A TPM whose session key has another name, or an identity map
 without a frozen name, fails the connection, ``tpm: not the TPM init
