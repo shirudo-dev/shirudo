@@ -12,6 +12,8 @@
 
 #include "upatch.h"
 
+struct btf;
+
 struct rodata_range {
 	__u32 offset;
 	__u32 size;
@@ -38,13 +40,20 @@ struct rodata_vars {
 };
 
 /*
- * The variables of the upatch's .rodata by name, without those whose
- * name another one has. -ENOENT for a upatch without BTF or without the
- * section, which has none. It parses the BTF of the upatch, so its
- * caller has the bytes verified first. Free the list with
- * upatch_rodata_vars_free().
+ * The BTF of the upatch, parsed by libbpf, so its caller has the bytes
+ * of the upatch verified first. -ENOENT for a upatch without one. Free
+ * it with upatch_btf_free().
  */
-int upatch_rodata_vars(const struct upatch *u, struct rodata_vars *vars);
+int upatch_btf(const struct upatch *u, struct btf **btf);
+void upatch_btf_free(struct btf *btf);
+
+/*
+ * The variables of the upatch's .rodata by name, without those whose
+ * name another one has. -ENOENT for a upatch without the section, which
+ * has none. Free the list with upatch_rodata_vars_free().
+ */
+int upatch_rodata_vars(const struct upatch *u, struct btf *btf,
+		       struct rodata_vars *vars);
 void upatch_rodata_vars_free(struct rodata_vars *vars);
 
 #endif /* SHIRUDO_UTIL_UPATCH_RODATA_H */

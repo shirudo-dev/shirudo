@@ -383,10 +383,10 @@ build``, and ``bpm config update`` writes it again and re-signs
 change to the script, and the programs and the script read the same
 bytes. A setting in the text of the script changes only with a rebuild.
 
-A upatch built without BTF has an empty table. A ``.rodata`` that
-shirudo cannot find in the signed loader fails the script, with
-``attach script: cannot read the .rodata of its upatch`` in the
-journal.
+A upatch built without BTF has an empty table. A BTF or a ``.rodata``
+that shirudo cannot find in the signed loader fails the script, with
+``attach script: cannot read the BTF of its upatch`` or ``attach
+script: cannot read the .rodata of its upatch`` in the journal.
 
 .. _attach-script-owned-maps:
 

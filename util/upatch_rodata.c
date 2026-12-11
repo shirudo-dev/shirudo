@@ -285,26 +285,38 @@ static int loader_btf(const struct upatch *u, __u32 *off, __u32 *size)
 	return found ? 0 : -ENOENT;
 }
 
-static int btf_rodata_btf(const struct upatch *u,
-			  struct rodata_view *view)
+int upatch_btf(const struct upatch *u, struct btf **out)
 {
 	const __u8 *data = upatch_data(u);
 	__u32 btf_off, btf_size;
 	struct btf *btf;
-	__s32 id;
 	int ret;
 
+	*out = NULL;
 	ret = loader_btf(u, &btf_off, &btf_size);
 	if (ret)
 		return ret;
 	btf = btf__new(data + btf_off, btf_size);
 	if (libbpf_get_error(btf))
 		return -ENOENT;
-	id = btf__find_by_name_kind(btf, ".rodata", BTF_KIND_DATASEC);
-	if (id <= 0) {
-		btf__free(btf);
+	*out = btf;
+	return 0;
+}
+
+void upatch_btf_free(struct btf *btf)
+{
+	btf__free(btf);
+}
+
+/* Where the .rodata of the upatch is, by a BTF that stays the caller's. */
+static int rodata_view(const struct upatch *u, struct btf *btf,
+		       struct rodata_view *view)
+{
+	__s32 id = btf__find_by_name_kind(btf, ".rodata", BTF_KIND_DATASEC);
+	int ret;
+
+	if (id <= 0)
 		return -ENOENT;
-	}
 	view->btf = btf;
 	/*
 	 * The header is not signed: .rodata is where the signed loader
@@ -315,6 +327,21 @@ static int btf_rodata_btf(const struct upatch *u,
 	if (!ret && u->rodata_offset_in_header &&
 	    view->data_offset != u->hdr.rodata_data_off)
 		return -EINVAL;
+	return ret;
+}
+
+/* The caller frees view->btf, which is set whenever the BTF was parsed. */
+static int btf_rodata_btf(const struct upatch *u,
+			  struct rodata_view *view)
+{
+	struct btf *btf;
+	int ret;
+
+	ret = upatch_btf(u, &btf);
+	if (ret)
+		return ret;
+	ret = rodata_view(u, btf, view);
+	view->btf = btf;
 	return ret;
 }
 
@@ -462,16 +489,16 @@ static int view_vars(const struct rodata_view *view, struct rodata_vars *vars)
 	return 0;
 }
 
-int upatch_rodata_vars(const struct upatch *u, struct rodata_vars *vars)
+int upatch_rodata_vars(const struct upatch *u, struct btf *btf,
+		       struct rodata_vars *vars)
 {
 	struct rodata_view view = {};
 	int ret;
 
 	*vars = (struct rodata_vars){};
-	ret = btf_rodata_btf(u, &view);
+	ret = rodata_view(u, btf, &view);
 	if (!ret)
 		ret = view_vars(&view, vars);
-	btf__free(view.btf);
 	if (ret)
 		upatch_rodata_vars_free(vars);
 	else
