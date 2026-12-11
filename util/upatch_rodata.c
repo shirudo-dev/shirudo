@@ -546,6 +546,67 @@ static __u32 btf_unwrap(const struct btf *btf, __u32 id)
 	return 0;
 }
 
+/* The type a map definition gives its key or its value, 0 for none. */
+static __u32 map_def_type(const struct btf *btf, const struct btf_type *def,
+			  const char *member)
+{
+	const struct btf_member *m = btf_members(def);
+	__u32 i;
+
+	for (i = 0; i < btf_vlen(def); i++) {
+		const char *name = btf__name_by_offset(btf, m[i].name_off);
+		const struct btf_type *ptr;
+
+		if (!name || strcmp(name, member))
+			continue;
+		ptr = btf__type_by_id(btf, btf_unwrap(btf, m[i].type));
+		return ptr && btf_is_ptr(ptr) ? ptr->type : 0;
+	}
+	return 0;
+}
+
+/* The kernel knows a map by the first 15 bytes of its variable's name. */
+static bool map_var_named(const char *var, const char *name)
+{
+	return span_equals_str(var, strnlen(var, BPF_OBJ_NAME_LEN - 1), name);
+}
+
+int upatch_btf_map_types(const struct btf *btf, const char *name,
+			 __u32 *key_type, __u32 *value_type)
+{
+	const struct btf_var_secinfo *infos;
+	const struct btf_type *sec;
+	bool found = false;
+	__s32 id;
+	__u32 i;
+
+	id = btf__find_by_name_kind(btf, ".maps", BTF_KIND_DATASEC);
+	if (id <= 0)
+		return -ENOENT;
+	sec = btf__type_by_id(btf, (__u32)id);
+	infos = btf_var_secinfos(sec);
+	for (i = 0; i < btf_vlen(sec); i++) {
+		const struct btf_type *var = btf__type_by_id(btf, infos[i].type);
+		const struct btf_type *def;
+		const char *var_name;
+
+		if (!var || !btf_is_var(var))
+			continue;
+		var_name = btf__name_by_offset(btf, var->name_off);
+		if (!var_name || !map_var_named(var_name, name))
+			continue;
+		if (found)
+			return -ENOTUNIQ;
+		def = btf__type_by_id(btf, btf_unwrap(btf, var->type));
+		if (!def || !btf_is_struct(def))
+			return -EINVAL;
+		*key_type = map_def_type(btf, def, "key");
+		*value_type = map_def_type(btf, def, "value");
+		found = true;
+	}
+	return found ? 0 : -ENOENT;
+}
+
 static int append_type_name(const struct btf *btf, __u32 id, char *buf,
 			    size_t cap, size_t *off, __u32 depth)
 {

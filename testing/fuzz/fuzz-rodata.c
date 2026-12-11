@@ -3,12 +3,15 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The .rodata view of a .upatch, as bpm info data reads it unverified,
- * and its variables, as an attach script gets them.
+ * its variables, as an attach script gets them, and the types of its
+ * maps, which the entries of a script's plan are encoded by.
  */
 
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <bpf/btf.h>
 
 #include "fuzz.h"
 #include "upatch.h"
@@ -46,6 +49,23 @@ static void check_vars(const struct upatch *u, struct btf *btf)
 	upatch_rodata_vars_free(&vars);
 }
 
+/* The type a map has for its keys or its values is none or one of the BTF. */
+static void check_map_types(const struct btf *btf)
+{
+	static const char *const names[] = {
+		"rules", "by_index", "sized", "long_named_map_", "fuzz_map",
+	};
+	__u32 key, value;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		if (upatch_btf_map_types(btf, names[i], &key, &value))
+			continue;
+		if (key >= btf__type_cnt(btf) || value >= btf__type_cnt(btf))
+			abort();
+	}
+}
+
 static void check_btf(const struct upatch *u)
 {
 	struct btf *btf;
@@ -53,6 +73,7 @@ static void check_btf(const struct upatch *u)
 	if (upatch_btf(u, &btf))
 		return;
 	check_vars(u, btf);
+	check_map_types(btf);
 	upatch_btf_free(btf);
 }
 

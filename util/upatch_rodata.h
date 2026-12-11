@@ -56,4 +56,13 @@ int upatch_rodata_vars(const struct upatch *u, struct btf *btf,
 		       struct rodata_vars *vars);
 void upatch_rodata_vars_free(struct rodata_vars *vars);
 
+/*
+ * The types the upatch declares for the key and the value of the map the
+ * kernel knows by this name, 0 for one its definition gives only a size.
+ * -ENOENT for a name no map of the upatch has, -ENOTUNIQ for one that two
+ * have, as the kernel keeps 15 bytes of a name.
+ */
+int upatch_btf_map_types(const struct btf *btf, const char *name,
+			 __u32 *key_type, __u32 *value_type);
+
 #endif /* SHIRUDO_UTIL_UPATCH_RODATA_H */

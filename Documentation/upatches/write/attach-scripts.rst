@@ -268,17 +268,20 @@ Each entry is a table of these fields, all three required:
        cuts it. 1 to 15 letters, digits and underscores.
    * - ``key``
      - A string with the bytes of the key, as long as the key of the
-       map.
+       map, or a table, a number or a boolean that shirudo encodes by
+       the type of the key.
    * - ``value``
      - A string with the bytes of the value, as long as the value of
-       the map.
+       the map, or a table, a number or a boolean that shirudo encodes
+       by the type of the value.
 
-Key and value are the bytes of the C types the map declares, padding
-included, so pack them to match: ``shirudo.u16le(n)`` and
-``shirudo.u32le(n)`` give a number as two and four bytes, which is the
-byte order of every architecture shirudo runs on, and ``string.char``
-and ``..`` give the rest. The key of an array map is its index as four
-such bytes.
+A key or a value given as a string is the bytes of the C type the map
+declares, padding included, so pack them to match: ``shirudo.u16le(n)``
+and ``shirudo.u32le(n)`` give a number as two and four bytes, which is
+the byte order of every architecture shirudo runs on, and
+``string.char`` and ``..`` give the rest. The key of an array map is its
+index as four such bytes. `Give a key or a value by its type`_ covers
+the other form, which leaves the packing to shirudo.
 
 Declare the map as a hash, an array or an LPM trie map, with
 ``BPF_F_RDONLY_PROG`` when no program of the upatch writes it:
@@ -344,6 +347,100 @@ A upatch needs no XDP or tcx program for its map entries. A load, a boot
 restore, a reconcile pass and ``status`` run the script of every upatch
 that has one, and the plan of a upatch without such a program has
 entries and no links.
+
+Give a key or a value by its type
+---------------------------------
+
+A key or a value that is no string is encoded by the type the map
+declares for it with ``__type()``, so a script does not pack a struct
+by hand:
+
+.. code-block:: c
+
+   enum verdict {
+   	VERDICT_PASS,
+   	VERDICT_DROP,
+   };
+
+   struct peer {
+   	__u8	addr[4];
+   	__u16	port;
+   };
+
+   struct rule {
+   	enum verdict	verdict;
+   	bool		log;
+   	char		label[8];
+   	__u64		budget;
+   };
+
+   struct {
+   	__uint(type, BPF_MAP_TYPE_HASH);
+   	__uint(max_entries, 64);
+   	__uint(map_flags, BPF_F_RDONLY_PROG);
+   	__type(key, struct peer);
+   	__type(value, struct rule);
+   } rules SEC(".maps");
+
+.. code-block:: lua
+
+   plan.maps[#plan.maps + 1] = {
+   	map = "rules",
+   	key = { addr = { 10, 0, 0, 1 }, port = 443 },
+   	value = { verdict = "VERDICT_DROP", log = true, label = "uplink" },
+   }
+
+shirudo reads the type from the BTF the upatch was signed with and sets
+the bytes as a C initializer does: a member or an element the script
+leaves out is zero, and so is padding.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Type
+     - Lua value
+   * - Integer
+     - A whole number in the range of the type: a number between
+       -9007199254740991 and 9007199254740991, or a string of decimal
+       digits, with ``-`` in front for a negative one. ``slot:u64()``
+       returns that string.
+   * - ``bool``
+     - ``true`` or ``false``
+   * - Enumeration
+     - The name of an enumerator as a string, or a whole number as for
+       an integer
+   * - Struct
+     - A table with a field for each member it sets, under the name of
+       the member
+   * - Union
+     - A table with one field at most
+   * - Array
+     - A list of no more elements than the array has. An array of
+       one-byte integers also takes a string of no more bytes than it
+       has.
+
+A number or a boolean stands for a whole key or value as well:
+``key = dev.ifindex`` for a ``__u32`` key. A string as a whole key or
+value is always the bytes themselves, never digits or the name of an
+enumerator, so a ``__u64`` value past the range of a number takes its
+eight bytes there.
+
+shirudo refuses
+
+- a field that names no member of its struct or union, and more than
+  one field for a union,
+- a value that its type does not hold: a fraction, a number out of
+  range, a list longer than its array,
+- a value for a bitfield, a pointer or a floating-point member, and for
+  a type nested more than eight deep,
+- anything but a string for a map that the upatch declares with
+  ``key_size`` or ``value_size`` in place of a type, and for a map
+  whose name another map of the upatch shares in its first 15 bytes.
+
+A member without a name, an anonymous struct or union, cannot be set
+and stays zero. A refusal is a script that failed, and the journal names
+the entry and the member after ``attach script:``.
 
 Read settings
 -------------
