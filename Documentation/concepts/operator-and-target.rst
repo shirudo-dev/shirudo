@@ -55,7 +55,8 @@ Every operator command except ``genkey`` and the offline ``attest``
 commands executes a separate helper, ``shirudo-build``: ``build``, ``bpm
 build``, ``bpm push``, ``bpm tree append``, ``bpm tree show``, ``bpm
 config update``, ``image
-build``, ``image verify`` and ``keys vouch``. The helper links the
+build``, ``image verify``, ``keys vouch`` and ``upatch replay``. The
+helper links the
 signer, runs clang to compile BPF and runs ``veritysetup`` to build and
 check images. The core binary finds it through ``SHIRUDO_BUILD``, then
 the installed path under ``libexec``, then ``PATH``.

@@ -190,6 +190,14 @@ devices the node has, and keep what the kernel answered the script, with
 
    target# shirudo upatch plan uplink --record uplink.rec
 
+Run the attach script of a new build over that recording with
+:doc:`cli/upatch-replay`, to read its plan for the node's devices before
+the build is published:
+
+.. code-block:: console
+
+   operator$ shirudo upatch replay uplink.upatch uplink.rec
+
 Packages and the tree
 ---------------------
 

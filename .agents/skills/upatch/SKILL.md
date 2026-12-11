@@ -29,7 +29,10 @@ walk through every command below.
   (`write/attach-scripts.rst`). Select devices by what root cannot
   change on one that exists, its bus, parent device or kind, not by a
   name or an alias: a device the plan stops naming loses the program at
-  the next reconcile pass.
+  the next reconcile pass. `shirudo upatch replay <file.upatch>
+  <recording>` runs the script of a build over a recording that `upatch
+  plan --record` wrote on a node and prints its plan for that node's
+  devices, on the operator host, before the build is published.
 - What a program needs to know of the node, such as a device's MTU,
   goes into a hash, an array or an LPM trie map as entries of the
   plan's `maps`, each a map name with a key and a value. The

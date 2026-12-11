@@ -47,5 +47,7 @@ int build_package_patch_rodata(const char *input, const char *output,
 				      const char *cert_path);
 int build_package_verify(const char *input, const char *cert_path);
 int build_upatch_cli(int argc, const char **argv);
+/* replay.c */
+int build_upatch_replay(int argc, const char **argv);
 
 #endif /* SHIRUDO_BUILD_PACKAGE_H */

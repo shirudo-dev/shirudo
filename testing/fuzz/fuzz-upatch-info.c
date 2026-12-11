@@ -10,6 +10,12 @@
 
 #include "../../builtin-upatch.c"
 
+int build_forward(const char *label, const char *const words[], int argc,
+		  const char **argv)
+{
+	abort();
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
 	fuzz_output_capture();

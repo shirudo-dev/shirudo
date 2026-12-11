@@ -501,6 +501,8 @@ int build_upatch_cli(int argc, const char **argv)
 	struct opt_parser p;
 	int ret, opt;
 
+	if (argc >= 2 && !strcmp(argv[1], "replay"))
+		return build_upatch_replay(argc, argv);
 	if (argc < 2 || strcmp(argv[1], "rewrite-rodata")) {
 		print_help(&rewrite_help);
 		return EXIT_USAGE;

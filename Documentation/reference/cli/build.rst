@@ -162,9 +162,10 @@ any other digest is refused with ``payload_mismatch``.
 Other helper commands
 ~~~~~~~~~~~~~~~~~~~~~
 
-The helper also serves ``keys vouch``, ``image build``, ``image verify``
-and the operator ``bpm`` commands, and three commands that only scripts
-and tooling call:
+The helper also serves ``keys vouch``, ``image build``, ``image
+verify``, ``upatch replay`` (:doc:`upatch-replay`) and the operator
+``bpm`` commands, and three commands that only scripts and tooling
+call:
 
 .. code-block:: none
 

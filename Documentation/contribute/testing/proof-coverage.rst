@@ -2206,6 +2206,7 @@ a proof covers.
        :src:`shirudo.c`, :src:`tools/shirudo-build/bpm-show.c`,
        :src:`tools/shirudo-build/compile.c`,
        :src:`tools/shirudo-build/image.c`,
+       :src:`tools/shirudo-build/replay.c`,
        :src:`tools/shirudo-build/shirudo-build.c`,
        :src:`tools/shirudo-build/vmlinux.c`,
        :src:`tools/shirudo-build/vouch.c`

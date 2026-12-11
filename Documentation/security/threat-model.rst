@@ -1121,6 +1121,16 @@ of this load made, or one pinned under the upatch's own directory. What
 it reads is root's to shape,
 unlike the map bytes a decoder reads: R21 says what that leaves open.
 
+``shirudo upatch replay`` runs the plan function of a script from a
+``.upatch`` file that nothing has verified, over an attach recording
+that no signature covers. It is part of ``shirudo-build``, which a
+target does not install, so on a target no script runs from a file its
+caller names. The helper gives the script the Lua state and the limits
+of a target, answers its dumps from the recording and opens no netlink
+socket (``t3021``). A script that gets out of that state has the
+account of the operator who replays it, so the files an operator
+replays fall under A12 as the sources an operator builds do.
+
 .. rst-class:: facts
 
 :Adversary: ADV-B, root on the target without the signing key

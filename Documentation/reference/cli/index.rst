@@ -37,6 +37,7 @@ install beside ``shirudo``.
    upatch-map
    upatch-reconcile
    upatch-plan
+   upatch-replay
    bpm
    attest
    attest-verify

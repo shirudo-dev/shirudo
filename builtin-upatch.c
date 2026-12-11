@@ -6112,8 +6112,8 @@ static const struct help upatch_plan_help = {
 		   "returns for the node as it is: the device links, the map entries\n"
 		   "and the maps the plan owns. The command changes no link and no\n"
 		   "map. With --record it also writes a recording of the dumps the\n"
-		   "script asked the kernel for, which a run of a script on another\n"
-		   "machine reads in the kernel's stead.",
+		   "script asked the kernel for, which `shirudo upatch replay` runs a\n"
+		   "script over on another machine.",
 	.sections   = upatch_plan_sections,
 	.n_sections = ARRAY_SIZE(upatch_plan_sections),
 	.footer  =
@@ -6909,6 +6909,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "map",    "read pinned map contents (target-only; BTF type-aware)" },
 	{ "plan",   "print the plan the attach script of a loaded upatch returns (target-only)" },
 	{ "reconcile", "apply the plans of the attach scripts to maps and devices (target-only)" },
+	{ "replay", "print the plan an attach script returns over a recording (operator-only)" },
 };
 
 static const struct help_section upatch_help_sections[] = {
@@ -6958,5 +6959,9 @@ int cmd_upatch(int argc, const char **argv)
 		return cmd_upatch_plan(argc - 1, argv + 1);
 	if (strcmp(canonical, "reconcile") == 0)
 		return cmd_upatch_reconcile(argc - 1, argv + 1);
+	if (strcmp(canonical, "replay") == 0)
+		return build_forward("upatch replay",
+				     (const char *const[]){ "upatch", "replay", NULL },
+				     argc - 2, argv + 2);
 	return 2;	/* unreachable */
 }

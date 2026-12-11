@@ -17,6 +17,8 @@ are :src:`util/attach_recording.c`.
 
 ``shirudo upatch plan --record`` writes one on a target, from the run
 of the script of a loaded upatch (:doc:`/reference/cli/upatch-plan`).
+``shirudo upatch replay`` runs the script of a ``.upatch`` file over one
+on the operator host (:doc:`/reference/cli/upatch-replay`).
 
 A recording is not signed. It says what one node answered at one time,
 and a plan made from it is a plan for those answers.
@@ -165,5 +167,6 @@ Related
 - :doc:`/upatches/write/attach-scripts`
 - :doc:`/reference/cli/upatch-plan` for the command that writes a
   recording
+- :doc:`/reference/cli/upatch-replay` for the command that reads one
 - :doc:`upatch-format` for the signed section that carries an attach
   script

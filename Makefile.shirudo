@@ -368,6 +368,7 @@ BUILD_SRCS := \
     tools/shirudo-build/shirudo-build.c \
     tools/shirudo-build/compile.c \
     tools/shirudo-build/package.c \
+    tools/shirudo-build/replay.c \
     tools/shirudo-build/uprobe-source.c \
     tools/shirudo-build/jar.c \
     tools/shirudo-build/vmlinux.c \
@@ -596,7 +597,9 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
                                    util/bpm_tree.o util/bpm_tree_overlap.o \
                                    util/tcx.o util/chain_history.o util/options.o \
                                    util/help.o util/similar.o \
-                                   util/kernel_release.o $(VERSION_OBJ) \
+                                   util/kernel_release.o util/attach.o \
+                                   util/attach_recording.o util/lua_sandbox.o \
+                                   util/netlink.o $(VERSION_OBJ) \
                                    $(LIBBPF_A)
 	@printf '  LD      $@\n'
 	$(Q)$(LD) $(CFLAGS) $(HARDEN_LDFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) -o $@ $^ \

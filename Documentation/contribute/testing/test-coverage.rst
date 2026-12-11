@@ -356,6 +356,15 @@ signed config image.
        under a device that keeps changing, and leaves a socket alone
        that the environment gives to another process. The cases that
        run ``shirudo`` are left out without root or dummy devices
+   * - ``t3021-attach-replay``
+     - ``upatch replay`` runs the attach script of a ``.upatch`` file
+       over a recording taken in another network namespace and prints
+       the plan as text and as JSON, the links and entries the run on
+       the node gave; a changed script gives its own plan over the same
+       recording, a dump the recording lacks fails the script, and a
+       file that is no recording or a upatch without a script gives no
+       plan. Left out without a private network namespace or veth and
+       dummy devices
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -1596,8 +1605,9 @@ Coverage by area
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
      - ``t3015``, ``t3016``, ``t3125`` for the map entries of a plan,
-       ``t3126`` for the plan ``upatch plan`` prints, and ``t3124`` and
-       ``t8001`` for the record of an export function. Fuzz: ``upatch``, ``upatch-info``,
+       ``t3126`` for the plan ``upatch plan`` prints, ``t3021`` for
+       the plan ``upatch replay`` prints over a recording, and
+       ``t3124`` and ``t8001`` for the record of an export function. Fuzz: ``upatch``, ``upatch-info``,
        ``rodata`` for the variables a script reads and the types of the
        maps its plan names, ``attach-recording`` for the recording of
        its dumps. Unit:

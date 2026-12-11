@@ -51,6 +51,8 @@ the script then failed, so that the dumps of a failing run can be read.
 A path in sealed state is refused.
 A recording holds what the kernel said of the node's network devices,
 their names and addresses among it, and no signature covers it.
+:doc:`upatch-replay` runs the script of a ``.upatch`` file over it on
+the operator host.
 
 Output
 ------
@@ -181,5 +183,6 @@ See also
 
 - :doc:`/upatches/write/attach-scripts`
 - :doc:`/reference/formats/attach-recording`
+- :doc:`upatch-replay`
 - :doc:`upatch-reconcile`
 - :doc:`upatch-get`

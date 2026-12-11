@@ -716,6 +716,42 @@ map the plan owns. ``--json`` gives every key and value whole.
 against the maps. An entry that a map does not take shows in ``status``
 under ``PlansApplied`` and fails the next reconcile pass.
 
+Check a changed rule away from the node
+---------------------------------------
+
+A script reaches the node only through its netlink dumps, so the
+answers to those dumps are all it needs to run somewhere else.
+
+#. On a node that has the upatch loaded, record what the kernel answers
+   the script:
+
+   .. code-block:: console
+
+      target# shirudo upatch plan uplink --record uplink.rec
+
+#. Copy ``uplink.rec`` to the operator host. It holds the names and
+   addresses of the node's devices.
+
+#. Change the script, build the upatch again, and run the script of the
+   build over the recording:
+
+   .. code-block:: console
+
+      operator$ shirudo build uplink.bpf.c --keys-dir keys -o uplink.upatch
+      operator$ shirudo upatch replay uplink.upatch uplink.rec
+
+   The report is the plan the build would return on that node, in the
+   layout of ``upatch plan``. Nothing is loaded and no kernel is asked,
+   so the operator host needs no kernel support for shirudo.
+
+A recording holds only the dumps its script made. A changed script that
+makes another dump, such as one for the addresses when the recorded
+script read the links alone, fails with ``nl_dump: the recording holds
+no answer to this request``: record again with a script that makes that
+dump. The plan is one for the recorded answers, and the node may have
+changed since. :doc:`/reference/cli/upatch-replay` has the output and
+the exit statuses.
+
 What the target does with the plan
 ----------------------------------
 
@@ -764,6 +800,8 @@ Next steps
 - :doc:`/reference/cli/upatch-reconcile` for the pass that follows
   device changes.
 - :doc:`/reference/cli/upatch-plan` for the plan of a loaded upatch.
+- :doc:`/reference/cli/upatch-replay` for the plan of a build over a
+  recording.
 - :doc:`/reference/formats/upatch-format` for the signed section that
   holds the script.
 - :doc:`/operate/run/read-status` for the reasons ``PlansApplied`` gives.

@@ -428,7 +428,8 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``genkey``
      - 0; 1 on failure or when keys exist without ``--force``; 2 for an
        unknown option.
-   * - ``build``, ``keys vouch``, ``image build``, ``image verify``
+   * - ``build``, ``keys vouch``, ``image build``, ``image verify``,
+       ``upatch replay``
      - The exit status of ``shirudo-build``: 0; 1 on failure; 2 for a
        usage error. 127 when the helper is missing, not executable or
        ``SHIRUDO_BUILD`` is empty.

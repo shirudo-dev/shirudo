@@ -45,10 +45,12 @@ Commands
      - target
      - Bring up enforcement and bind the measurement register.
    * - ``upatch``
-     - target, and ``info`` on any host
+     - target, ``info`` on any host, and ``replay`` on the operator
+       host, through the helper
      - :doc:`upatch-load`, :doc:`upatch-unload`, :doc:`upatch-list`,
        :doc:`upatch-info`, :doc:`upatch-get`, :doc:`upatch-map`,
-       :doc:`upatch-reconcile`, :doc:`upatch-plan`.
+       :doc:`upatch-reconcile`, :doc:`upatch-plan`,
+       :doc:`upatch-replay`.
    * - :doc:`bpm`
      - target, and the operator host for ``build``, ``push``,
        ``tree append``, ``tree show`` and ``config update``
@@ -214,9 +216,9 @@ A refusal prints ``shirudo: image state: <error>`` and exits with 1.
 Operator helper
 ~~~~~~~~~~~~~~~
 
-``build``, ``keys vouch``, ``image build``, ``image verify``, ``bpm
-build``, ``bpm push``, ``bpm tree append``, ``bpm tree show`` and ``bpm
-config update`` run
+``build``, ``keys vouch``, ``image build``, ``image verify``, ``upatch
+replay``, ``bpm build``, ``bpm push``, ``bpm tree append``, ``bpm tree
+show`` and ``bpm config update`` run
 in the separate ``shirudo-build`` binary, which the operator package
 installs. ``shirudo`` executes the first of:
 
