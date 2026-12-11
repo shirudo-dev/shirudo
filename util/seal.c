@@ -626,15 +626,12 @@ void seal_output_close(const struct seal_output *out)
 	close(out->dfd);
 }
 
-int seal_output_commit(struct seal_output *out, const void *buf, size_t len)
+/* Closes the file after its writes, which gave ret, and removes one they left short. */
+static int output_finish(struct seal_output *out, int ret)
 {
 	struct stat wrote, named;
 	bool known;
-	int ret;
 
-	ret = write_complete(out->fd, buf, len);
-	if (!ret)
-		ret = write_complete(out->fd, "\n", 1);
 	known = !fstat(out->fd, &wrote);
 	if (close(out->fd) && !ret)
 		ret = -errno;
@@ -644,6 +641,22 @@ int seal_output_commit(struct seal_output *out, const void *buf, size_t len)
 		unlinkat(out->dfd, out->name, 0);
 	close(out->dfd);
 	return ret;
+}
+
+int seal_output_commit(struct seal_output *out, const void *buf, size_t len)
+{
+	int ret;
+
+	ret = write_complete(out->fd, buf, len);
+	if (!ret)
+		ret = write_complete(out->fd, "\n", 1);
+	return output_finish(out, ret);
+}
+
+int seal_output_commit_bytes(struct seal_output *out, const void *buf,
+			     size_t len)
+{
+	return output_finish(out, write_complete(out->fd, buf, len));
 }
 
 int seal_open(const char *path, int flags, mode_t mode)

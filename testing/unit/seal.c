@@ -189,12 +189,52 @@ static void output_appears_only_when_published(void)
 	remove_dir();
 }
 
+/* The bytes of the file called name in dir, at most size of them. */
+static ssize_t bytes_of(const char *name, char *bytes, size_t size)
+{
+	ssize_t got;
+	int fd;
+
+	fd = openat(dir, name, O_RDONLY | O_CLOEXEC);
+	ASSERT_TRUE(fd >= 0);
+	got = read(fd, bytes, size);
+	close(fd);
+	return got;
+}
+
+static void a_commit_ends_text_with_a_newline_and_leaves_bytes_as_they_are(void)
+{
+	static const char record[] = { 'A', 'T', '\0', '\n', 'C' };
+	struct seal_output out;
+	char path[PATH_MAX];
+	char bytes[16];
+
+	new_dir();
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/report.json", dir_path) > 0);
+	ASSERT_EQ(seal_output_create(&out, path, 0600), 0);
+	ASSERT_EQ(seal_output_commit(&out, "{}", 2), 0);
+	ASSERT_EQ(bytes_of("report.json", bytes, sizeof(bytes)), 3);
+	EXPECT_MEMEQ(bytes, "{}\n", 3);
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/dumps.rec", dir_path) > 0);
+	ASSERT_EQ(seal_output_create(&out, path, 0600), 0);
+	ASSERT_EQ(seal_output_commit_bytes(&out, record, sizeof(record)), 0);
+	ASSERT_EQ(bytes_of("dumps.rec", bytes, sizeof(bytes)), (ssize_t)sizeof(record));
+	EXPECT_MEMEQ(bytes, record, sizeof(record));
+
+	ASSERT_EQ(seal_output_create(&out, path, 0600), 0);
+	ASSERT_EQ(seal_output_commit_bytes(&out, record, 0), 0);
+	EXPECT_EQ(size_of("dumps.rec"), 0);
+	remove_dir();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(mkdir_child_makes_or_takes_one_directory),
 	UNIT_CASE(create_child_makes_or_takes_one_regular_file),
 	UNIT_CASE(create_child_takes_nothing_but_a_regular_file),
 	UNIT_CASE(a_child_on_another_mount_is_refused),
 	UNIT_CASE(output_appears_only_when_published),
+	UNIT_CASE(a_commit_ends_text_with_a_newline_and_leaves_bytes_as_they_are),
 	{}
 };
 

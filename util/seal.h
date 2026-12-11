@@ -135,6 +135,8 @@ int seal_output_open(const char *path, int flags, mode_t mode);
  * could otherwise point it at sealed state for shirudo to remove.
  * seal_output_create() is 0 or what seal_output_open() refused with;
  * seal_output_commit() closes the file and is 0 or -errno.
+ * seal_output_commit_bytes() is the same for a file of a binary format,
+ * which takes its bytes and no newline.
  */
 struct seal_output {
 	int		fd;
@@ -146,6 +148,8 @@ struct seal_output {
 int seal_output_create(struct seal_output *out, const char *path,
 		       mode_t mode);
 int seal_output_commit(struct seal_output *out, const void *buf, size_t len);
+int seal_output_commit_bytes(struct seal_output *out, const void *buf,
+			     size_t len);
 
 /* Write a staging file and publish it at path without replacing a file. */
 int seal_output_stage(struct seal_output *out, const char *path, mode_t mode);
