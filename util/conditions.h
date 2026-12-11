@@ -60,6 +60,11 @@ struct conditions_input {
 	int		binaries_uncovered;	/* labeled or probed files without their upatch */
 	const char	*binaries_uncovered_detail;	/* upatch, path and why, when any */
 	int		binaries_coverage_rc;	/* -errno when that could not be checked */
+	int		tree_configured;	/* the node follows a upatch tree */
+	int		tree_pending;	/* pending.json is there: an operation did not complete */
+	__s64		tree_pending_seq;
+	const char	*tree_pending_id;	/* NULL when pending.json could not be read */
+	int		tree_pending_rc;	/* -errno when it could not be read or looked for */
 };
 
 struct condition {
@@ -71,10 +76,10 @@ struct condition {
 /*
  * Maximum number of conditions returned today (LsmAttached,
  * KeyringSealed, ChainIntact, UpatchesMeasured, TpmMeasured,
- * ConfigActive, XdpCovered, BinariesCovered); callers can size their
- * stack array off this.
+ * ConfigActive, XdpCovered, BinariesCovered, TreeApplied); callers can
+ * size their stack array off this.
  */
-#define CONDITIONS_MAX	8
+#define CONDITIONS_MAX	9
 
 size_t conditions(const struct conditions_input *in,
 		  struct condition *out, size_t cap);

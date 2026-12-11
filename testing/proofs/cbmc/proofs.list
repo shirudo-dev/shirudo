@@ -152,7 +152,7 @@ bpm-index-writer	--unwind 26 --unwindset strlen.0:64,strnlen.0:64,memcpy.0:64,pu
 bpm-index-append	--unwind 26 --unwindset strlen.0:260,strcmp.0:64,strnlen.0:64,memcpy.0:64,put_string_n.1:64 --max-field-sensitivity-array-size 512 LEN=0-2
 bpm-tree-writer		--unwind 80 --max-field-sensitivity-array-size 512 LEN=0-4
 conditions-verdict	--unwind 66
-conditions-rows		--object-bits 12 --max-field-sensitivity-array-size 192 --unwind 1 --unwindset vsnprintf.0:3,vsnprintf.1:67,memcpy.0:65,strnlen.0:65,strcmp.0:18,spells.0:65,harness.0:9,harness.1:9,conditions_print.0:9 LEN=0-9
+conditions-rows		--object-bits 12 --max-field-sensitivity-array-size 192 --unwind 1 --unwindset vsnprintf.0:3,vsnprintf.1:67,memcpy.0:65,strnlen.0:65,strcmp.0:18,spells.0:65,harness.0:10,harness.1:10,conditions_print.0:10 LEN=0-10
 conditions-detail	--object-bits 12 --unwind 195 --unwindset vsnprintf.2:836 LEN=193,1024
 bpm-state-entry		--unwind 1 --unwindset vsnprintf.1:31,vsnprintf.2:7,strcmp.0:42,memcmp.0:32,strlen.0:130,bpm_component_ok.0:130 LEN=0,1
 bpm-state-emit		--object-bits 12 --unwind 1 --unwindset bpm_state_emit.0:3,put_string_n.1:54,put_raw.0:3,vsnprintf.2:3,format_number.0:3,format_number.3:3,strlen.0:250,strcmp.0:250 LEN=0,26,27,123,124,247,248
@@ -164,7 +164,7 @@ bpm-tree-state-replay-lines --unwind 8 --unwindset strlen.0:66,hex_decode.0:33,t
 bpm-tree-state-pending	--unwind 5 --unwindset upatch_name_valid.0:10,strnlen.0:74,memcpy.0:257,strlen.0:66,strcmp.0:18,hex_decode.0:33,digest_text.0:65,memcmp.0:8,strncmp.0:8
 bpm-tree-state-match	--unwind 4 --unwindset read_config_stream.0:7,read_config_stream.1:9,read_config_stream.2:9,read_config_stream.3:9,read_config_stream.4:9,read_text_line.0:9,strlen.0:9,strchr.0:9,strnlen.0:9,memcpy.0:9,memcmp.0:26 LEN=0-3
 bpm-tree-state-options	--unwind 4
-keepalive-pack		--unwind 9 --unwindset strcmp.0:18,keepalive_mask.0:514,mask.0:514,mask.1:514 LEN=0-9,512,513
+keepalive-pack		--unwind 10 --unwindset strcmp.0:18,keepalive_mask.0:514,mask.0:514,mask.1:514 LEN=0-9,512,513
 sysinfo-image		--unwind 8 --unwindset strcmp.0:8,memcmp.0:10,os_release_unquote.0:258,cmdline_image_root.0:8,cmdline_image_root.1:76,cmdline_image_root.2:5,strlen.0:11,all_hex.0:66,image_root_normalise.0:65,command_line.0:66,command_line.1:65 LEN=0-6
 xdp-attrs		--unwind 12 --unwindset memchr.0:129 LEN=0-12,16,20,24,28,32,40
 kconfig-line		--unwind 26 LEN=0-2,10,21-23

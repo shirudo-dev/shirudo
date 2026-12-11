@@ -235,8 +235,9 @@ Check 3 passes when all of these hold:
 - ``version_id`` is in ``shirudo.expected_builds``.
 
 It fails as ``FAIL``, with every item on the line; an unexpected build
-is marked ``(not expected)``. Bits 4 and 5 of ``flags`` say a node is
-busy, not broken, and do not fail it, see `Check 6`_.
+is marked ``(not expected)``. Bits 4 and 5 of ``flags`` do not fail it,
+see `Check 6`_, but a node that sets bit 4 sends the verdict
+``degraded``, which does.
 
 The baseline of check 3 is a boot's first readable total. A record
 whose ``tamper`` is ``null`` could not read the counters: it says so in

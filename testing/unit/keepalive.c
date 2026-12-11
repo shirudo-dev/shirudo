@@ -171,6 +171,23 @@ static void cond_of_all_ok(void)
 	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), ALL_OK);
 }
 
+static void cond_has_no_pair_for_the_tree(void)
+{
+	static const struct condition conds[] = {
+		{ .type = "LsmAttached", .status = "OK" },
+		{ .type = "KeyringSealed", .status = "OK" },
+		{ .type = "ChainIntact", .status = "OK" },
+		{ .type = "UpatchesMeasured", .status = "OK" },
+		{ .type = "TpmMeasured", .status = "OK" },
+		{ .type = "ConfigActive", .status = "OK" },
+		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
+		{ .type = "TreeApplied", .status = "WARN" },
+	};
+
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK);
+}
+
 static void cond_of_a_config_warning(void)
 {
 	static const struct condition conds[] = {
@@ -240,7 +257,8 @@ static void cond_follows_the_order_conditions_returns(void)
 	__u16 cond = keepalive_cond(conds, n);
 
 	ASSERT_EQ(n, CONDITIONS_MAX);
-	for (i = 0; i < n; i++)
+	EXPECT_STREQ(conds[n - 1].type, "TreeApplied");
+	for (i = 0; i < n - 1; i++)
 		EXPECT_NE((cond >> (2 * i)) & 3, 0);
 	EXPECT_EQ(cond & 3, 1);
 }
@@ -963,6 +981,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(mask_refuses_a_code_past_two_bits),
 	UNIT_CASE(mask_refuses_a_buffer_too_small),
 	UNIT_CASE(cond_of_all_ok),
+	UNIT_CASE(cond_has_no_pair_for_the_tree),
 	UNIT_CASE(cond_of_a_config_warning),
 	UNIT_CASE(cond_leaves_a_missing_condition_at_zero),
 	UNIT_CASE(cond_places_each_status_by_name),

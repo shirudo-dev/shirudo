@@ -52,6 +52,7 @@ struct args {
 static const char *const row_type[CONDITIONS_MAX] = {
 	"LsmAttached", "KeyringSealed", "ChainIntact", "UpatchesMeasured",
 	"TpmMeasured", "ConfigActive", "XdpCovered", "BinariesCovered",
+	"TreeApplied",
 };
 
 static size_t put(char *buf, size_t size, size_t n, char c)
@@ -304,10 +305,27 @@ static bool binaries_row(const struct conditions_input *in,
 	return OK("every labeled or probed file has its label or its probes");
 }
 
+static bool tree_row(const struct conditions_input *in,
+		     const struct condition *c)
+{
+	if (in->tree_pending && in->tree_pending_id)
+		return WARN("operation # for * did not complete",
+			    .number = { in->tree_pending_seq },
+			    .string = in->tree_pending_id);
+	if (in->tree_pending)
+		return WARN("an operation did not complete, pending.json unreadable");
+	if (in->tree_pending_rc)
+		return WARN("incomplete operations not checked: *",
+			    .string = strerror(-in->tree_pending_rc));
+	if (!in->tree_configured)
+		return OK("no upatch tree configured");
+	return OK("no operation left incomplete");
+}
+
 static bool (*const row_holds[CONDITIONS_MAX])(const struct conditions_input *,
 						const struct condition *) = {
 	lsm_row, keyring_row, chain_row, upatches_row, tpm_row, config_row,
-	xdp_row, binaries_row,
+	xdp_row, binaries_row, tree_row,
 };
 
 /* conditions() hands a name on and reads none: its address is all of it. */
@@ -347,9 +365,11 @@ void harness(void)
 	in.links_lost_detail = name_or_none();
 	in.xdp_uncovered_detail = name_or_none();
 	in.binaries_uncovered_detail = name_or_none();
+	in.tree_pending_id = name_or_none();
 	__CPROVER_assume(status_code(in.pins_rc) && status_code(in.checks_rc) &&
 			 status_code(in.xdp_coverage_rc) &&
-			 status_code(in.binaries_coverage_rc));
+			 status_code(in.binaries_coverage_rc) &&
+			 status_code(in.tree_pending_rc));
 	__CPROVER_assume(in.chain_seen || !in.cm_seen);
 	__CPROVER_assume(!in.pins_rc || !in.pins_unmeasured);
 	verdict = status_verdict(&in);
@@ -358,7 +378,7 @@ void harness(void)
 		spare = c[rows];
 	n = conditions(&in, c, LEN);
 	__CPROVER_assert(n == rows,
-			 "as many rows as there is room for, eight at most");
+			 "as many rows as there is room for, nine at most");
 	for (i = 0; i < n; i++)
 		__CPROVER_assert(!strcmp(c[i].type, row_type[i]),
 				 "the rows in the order of the report");

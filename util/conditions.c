@@ -130,6 +130,25 @@ static void binaries_condition(const struct conditions_input *in,
 			   "every labeled or probed file has its label or its probes");
 }
 
+static void tree_condition(const struct conditions_input *in,
+			   struct condition *c)
+{
+	c->type = "TreeApplied";
+	if (in->tree_pending && in->tree_pending_id)
+		set_detail(c, "WARN", "operation %lld for %s did not complete",
+			   (__s64)in->tree_pending_seq, in->tree_pending_id);
+	else if (in->tree_pending)
+		set_detail(c, "WARN",
+			   "an operation did not complete, pending.json unreadable");
+	else if (in->tree_pending_rc)
+		set_detail(c, "WARN", "incomplete operations not checked: %s",
+			   strerror(-in->tree_pending_rc));
+	else if (!in->tree_configured)
+		set_detail(c, "OK", "no upatch tree configured");
+	else
+		set_detail(c, "OK", "no operation left incomplete");
+}
+
 size_t conditions(const struct conditions_input *in,
 		  struct condition *c, size_t cap)
 {
@@ -276,6 +295,8 @@ size_t conditions(const struct conditions_input *in,
 	}
 	if (n < cap)
 		binaries_condition(in, &c[n++]);
+	if (n < cap)
+		tree_condition(in, &c[n++]);
 	return n;
 }
 
@@ -306,7 +327,8 @@ const char *status_verdict(const struct conditions_input *in)
 		return "init-pending";
 	if (in->config_seen && in->config_state == -EINPROGRESS)
 		return "reboot-pending";
-	if (!in->chain_seen || in->xdp_uncovered || in->binaries_uncovered)
+	if (!in->chain_seen || in->xdp_uncovered || in->binaries_uncovered ||
+	    in->tree_pending)
 		return "degraded";
 	return "ok";
 }
@@ -359,7 +381,9 @@ const char *status_reason(const struct conditions_input *in)
 		       "no TPM answered";
 	if (strcmp(v, "degraded") == 0 && in->xdp_uncovered)
 		return "a device an XDP upatch selects does not run it";
-	if (strcmp(v, "degraded") == 0)
+	if (strcmp(v, "degraded") == 0 && in->binaries_uncovered)
 		return "a file a upatch labels or probes runs without it";
+	if (strcmp(v, "degraded") == 0)
+		return "a tree operation did not complete";
 	return "";
 }

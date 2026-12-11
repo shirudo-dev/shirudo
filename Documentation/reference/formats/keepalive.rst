@@ -184,7 +184,8 @@ carries only the outcomes.
        or ``ok``.
    * - ``cond``
      - integer
-     - The eight conditions, two bits each, 0 to 65535.
+     - The first eight conditions of ``status``, two bits each, 0 to
+       65535.
    * - ``flags``
      - integer
      - Bits that qualify what the body reports.
@@ -234,7 +235,9 @@ carries only the outcomes.
      - 14 and 15
 
 Each pair is ``00`` not evaluated, ``01`` ``OK``, ``10`` ``WARN`` or
-``11`` ``ALERT``. All eight ``OK`` is ``21845``.
+``11`` ``ALERT``. All eight ``OK`` is ``21845``. ``TreeApplied``, the
+ninth condition of ``status``, has no pair: it warns when
+``pending.json`` is there, which ``tree_op_pending`` of ``flags`` says.
 
 The bits of ``flags``:
 
@@ -264,6 +267,7 @@ The bits of ``flags``:
      - ``tree_op_pending``
      - A tree operation was left in flight: ``pending.json`` existed
        before or after the read, after a sync stopped mid-operation.
+       ``verdict`` is then not ``ok``.
    * - 5
      - ``snapshot_unsettled``
      - ``state.json`` kept changing while the body was read, which the
@@ -359,7 +363,7 @@ The body of a target with verdict ``ok`` that follows no tree:
 
 .. code-block:: json
 
-   {"schema":"shirudo.keepalive/1","boot_id":"c90a01e2-cb68-4f1e-8ff7-5d4d536338e3","version_id":"63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c","config_root":"30c34af1c7e9b8d451b5937ad278edc9afd7633e2224566a50ba859f915aefa8","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[21,0,0,0,0,1,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0}
+   {"schema":"shirudo.keepalive/1","boot_id":"fe726ff4-b0dc-456f-bbc8-3b084ca0b823","version_id":"f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3","config_root":"0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0}
 
 Keepalive document
 ------------------

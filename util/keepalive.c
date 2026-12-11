@@ -27,7 +27,10 @@ enum cond_code {
 	COND_ALERT,
 };
 
-/* The backend reads a pair by its place here: append, never reorder. */
+/*
+ * The backend reads a pair by its place here: append, never reorder.
+ * TreeApplied has none: the flag tree_op_pending reads the same file.
+ */
 static const char * const cond_order[] = {
 	"LsmAttached",
 	"KeyringSealed",
@@ -85,7 +88,7 @@ __u16 keepalive_cond(const struct condition *conds, size_t n)
 	__u16 cond = 0;
 	size_t i;
 
-	BUILD_BUG_ON(ARRAY_SIZE(cond_order) != CONDITIONS_MAX);
+	BUILD_BUG_ON(ARRAY_SIZE(cond_order) != CONDITIONS_MAX - 1);
 	BUILD_BUG_ON(CODE_BITS * ARRAY_SIZE(cond_order) > 8 * sizeof(cond));
 
 	for (i = 0; i < ARRAY_SIZE(cond_order); i++)

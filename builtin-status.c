@@ -1262,6 +1262,10 @@ struct status_view {
 	int			config_state;
 	char			config_root_hex[65];
 	struct status_tpm	tpm;
+	bool			tree_configured;
+	bool			tree_pending;
+	struct tree_pending	tree_op;
+	int			tree_op_rc;
 	struct sysinfo		sysi;
 };
 
@@ -1452,6 +1456,21 @@ static void status_read_config(struct status_view *v)
 }
 
 /*
+ * Every target command holds the config operation lock, a tree sync
+ * included, so pending.json here is an operation a sync did not finish.
+ */
+static void status_read_tree(struct status_view *v)
+{
+	v->tree_configured = tree_configured();
+	if (access(BPM_TREE_PENDING_PATH, F_OK)) {
+		v->tree_op_rc = errno == ENOENT ? 0 : -errno;
+		return;
+	}
+	v->tree_pending = true;
+	v->tree_op_rc = tree_pending_read(&v->tree_op);
+}
+
+/*
  * Tamper check: the live register must be the index init
  * bound this boot and equal this boot's eventlog records
  * replayed from zero. A replay failure (malformed log, or
@@ -1537,6 +1556,12 @@ static void status_cond_input(struct status_view *v)
 		.binaries_uncovered	= max(pins->binaries_uncovered, 0),
 		.binaries_uncovered_detail = pins->binaries_uncovered_names,
 		.binaries_coverage_rc	= pins->binaries_coverage_rc,
+		.tree_configured	= v->tree_configured,
+		.tree_pending		= v->tree_pending,
+		.tree_pending_seq	= v->tree_op.seq,
+		.tree_pending_id	= v->tree_pending && !v->tree_op_rc ?
+					  v->tree_op.id : NULL,
+		.tree_pending_rc	= v->tree_op_rc,
 	};
 	keyring_cond_input(&v->cin, &v->bpf, &v->dmv);
 }
@@ -1564,6 +1589,7 @@ static void status_gather(struct status_view *v, bool include_system)
 	v->counts.integrity_rc = integrity_read(&v->counts.integrity);
 	status_read_config(v);
 	status_read_tpm(&v->tpm);
+	status_read_tree(v);
 	status_cond_input(v);
 }
 

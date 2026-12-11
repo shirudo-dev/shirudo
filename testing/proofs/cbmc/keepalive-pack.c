@@ -56,7 +56,7 @@ static void mask(void)
 static const char *const types[] = {
 	"LsmAttached", "KeyringSealed", "ChainIntact", "UpatchesMeasured",
 	"TpmMeasured", "ConfigActive", "XdpCovered", "BinariesCovered",
-	"Unknown",
+	"TreeApplied", "Unknown",
 };
 
 static const char *const statuses[] = { "", "OK", "WARN", "ALERT", "?" };
@@ -75,7 +75,7 @@ static void cond(void)
 		conds[i].status = statuses[status[i]];
 	}
 	word = keepalive_cond(conds, n);
-	for (size_t k = 0; k < CONDITIONS_MAX; k++) {
+	for (size_t k = 0; k < ARRAY_SIZE(cond_order); k++) {
 		size_t want = 0;
 
 		for (size_t i = n; i-- > 0;) {
@@ -85,8 +85,8 @@ static void cond(void)
 		__CPROVER_assert(((word >> (2 * k)) & 3) == want,
 				 "each pair by its type name, the first given");
 	}
-	__CPROVER_assert(!(word >> (2 * CONDITIONS_MAX)),
-			 "no pair past the conditions");
+	__CPROVER_assert(!(word >> (2 * ARRAY_SIZE(cond_order))),
+			 "no pair past the conditions, none for TreeApplied");
 }
 
 void harness(void)

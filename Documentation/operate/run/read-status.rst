@@ -38,30 +38,31 @@ Print the report
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
+        KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 30c34af1c7e9.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
         BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
-        LoadNotLoader            21  program load that is not a signed loader
+        LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
-        BpfCommand               10  detach, update, delete or unclassified bpf() command
+        BpfCommand                8  detach, update, delete or unclassified bpf() command
 
       Integrity attempts (this boot):
         none
 
       Loaded upatches (1):
         NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       2s
 
       Folded: keyrings, TPM measurement, assets (--show-full)
 
@@ -91,23 +92,24 @@ line; a section unfolds on its own when its condition is not ``OK``.
    Host:                  docs
    Roles:                 target
    Status:                ok
-   Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
+   Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
 
    Conditions:
      TYPE               STATUS  DETAIL
      LsmAttached        OK      lsm/bpf link present and pinned
-     KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
+     KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
      ChainIntact        OK      live register equals the eventlog replay
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
-     ConfigActive       OK      config 30c34af1c7e9.. is active
+     ConfigActive       OK      config 0bf6491fdc7b.. is active
      XdpCovered         OK      every device an XDP upatch selects runs it
      BinariesCovered    OK      every labeled or probed file has its label or its probes
+     TreeApplied        OK      no upatch tree configured
 
    Tamper attempts (this boot):
-     LoadNotLoader            21  program load that is not a signed loader
+     LoadNotLoader            15  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
-     BpfCommand               10  detach, update, delete or unclassified bpf() command
+     BpfCommand                8  detach, update, delete or unclassified bpf() command
 
    Integrity attempts (this boot):
      none
@@ -117,32 +119,32 @@ line; a section unfolds on its own when its condition is not ``OK``.
      shirudo-test-basic        fentry/do_nanosleep               0       0  success                       2s
 
    Keyring (.bpf):
-     Serial:                4288222
-     Frozen serial:         4288222  (matches)
+     Serial:                225748000
+     Frozen serial:         225748000  (matches)
      Certificates:          2 trusted, 0 revoked, 0 unvouched, 2 in the bpf keyring
-       edf4a7c7313fde2c9f42602bd848e1c99a841ec394ee6eec95e93c862bd0caae  (primary)
+       b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8
          CN=shirudo, ML-DSA-87, issued 2026-12-11
-         key 1050454528  shirudo: 6c1bbf5b18acb3a6a3e28e8e7c3cb1e2b1ec8fce  (frozen)
-       44f9d60ffd4953b3a2a5dbf9992a5add834a64b9a527215d2df777ab3159c3f3
+         key 710010506  shirudo: ac503d1d4549af97f120b364345f9b44beece361  (frozen)
+       af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158  (primary)
          CN=shirudo, ML-DSA-87, issued 2026-12-11
-         key 325323650  shirudo: bf8e72dc75da82c1b55947a913ae5278dc40bbb8  (frozen)
+         key 674288312  shirudo: 7c9c3997362817b28db8da4de13994332a76e04d  (frozen)
 
    Keyring (.dm-verity):
-     Serial:                44146502
-     Frozen serial:         44146502  (matches)
+     Serial:                1067510859
+     Frozen serial:         1067510859  (matches)
      Certificates:          2 trusted, 2 in the dm-verity keyring
-       4363b630700720b486355fe5bae4439c5fba0ba0ff5b75b05cd8d3240e90d6ef  (config)
+       abd6a17e30cfc66ab6378a833634dc8aefef45740b40f2b95c3dd27bd0058a6f  (config)
          CN=shirudo, ML-DSA-87, issued 2026-12-11
-         key 24330357  shirudo: 5a3afc2468245e8067074f3652679393c5bed161  (frozen)
-       b82ff5e2f615ab64f91270e933686b0b3f2d1575f66a663c3ec97c93f59431ed  (config)
+         key 556735921  shirudo: f4a90d592af1fbfd6c09b28f9b18c7f6e7853551  (frozen)
+       3614ae1c56ee4a2649fcd3269404a9513d6cb0fc4af4dfcf7fd509569aa1c317  (config)
          CN=shirudo, ML-DSA-87, issued 2026-12-11
-         key 794976007  shirudo: 6fe1a0b1883d10ee720296a7bd95b521b0fff1a5  (frozen)
+         key 925186133  shirudo: ad412363f8802bfc6a37e4cbbd1c0202fd4401f8  (frozen)
 
    TPM measurement:
      TPM:                   reachable (device:/dev/tpmrm0)
      NV index:              0x01818E00 (anchored in PCR 9)
-     Chain:                 b9a64c1536a7a6fe3de9e245d0637aacccf1efbb0eea5b1b8ded063e98d6ad51
-     Register name:         000b29ae68257aa6e7effed9c5e16e975364f28412310086806090eeb9c9935d7da7
+     Chain:                 6f6a0b5cdcfe12ad13bb711286984c347952dee69a0c83a1979f60012dcd67b0
+     Register name:         000b724675a5fab9d764014241d56a29cbc2741c8904232bad1b6ee6917a8f11c5d6
      Anchored:              yes, name on record
      PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
      Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
@@ -152,8 +154,8 @@ line; a section unfolds on its own when its condition is not ``OK``.
 
    Eventlog:
      TIME                 TYPE          DIGEST        DETAIL
-     2026-12-11T10:07:09Z init          01ce21da3a29  set_digest=e3b0c44298fc..
-     2026-12-11T10:08:04Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
+     2026-12-11T16:41:31Z init          781f2bbe0f72  set_digest=e3b0c44298fc..
+     2026-12-11T16:41:48Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
 
    Assets (/var/lib/shirudo):
      keys/cert.der          present
@@ -169,11 +171,11 @@ line; a section unfolds on its own when its condition is not ``OK``.
      Kernel build ID:       b411a49a038d5d4f0857d14e72c4ee67101c23c5
      Architecture:          x86_64
      CPUs:                  2
-     Memory:                253M/3.85G
+     Memory:                308M/3.85G
      Disk:                  2.24G/6.61G
-     Uptime:                0d 0h 1m
+     Uptime:                0d 0h 0m
      Machine ID:            991016883828272e86bcaaaf1c25b474
-     Boot ID:               c90a01e2-cb68-4f1e-8ff7-5d4d536338e3
+     Boot ID:               fe726ff4-b0dc-456f-bbc8-3b084ca0b823
 
 The sections below explain each part.
 
@@ -203,7 +205,7 @@ Header
 Conditions
 ~~~~~~~~~~
 
-Eight conditions, each ``OK``, ``WARN`` or ``ALERT`` with a detail. The
+Nine conditions, each ``OK``, ``WARN`` or ``ALERT`` with a detail. The
 verdict is derived from them.
 
 .. list-table::
@@ -239,6 +241,9 @@ verdict is derived from them.
      - Every file a loaded upatch probes is the inode its load put the
        probes in and still the build they were made for, and every file
        it labels carries the policy label.
+   * - ``TreeApplied``
+     - No ``bpm tree sync`` left an operation of the upatch tree
+       unfinished: there is no ``pending.json``.
 
 The details other than ``OK`` are below, with what each means.
 :doc:`/reference/formats/status-json` lists every detail string.
@@ -382,6 +387,24 @@ The details other than ``OK`` are below, with what each means.
        without it. With ``an archive differs from the loaded payload``,
        the archive ``status`` reads the paths from is not the artifact
        that was loaded, so its paths are not trusted. The verdict does
+       not change for this detail alone.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``operation <seq> for <upatch> did not complete``
+     - A ``bpm tree sync`` started the operation of the upatch tree and
+       stopped before it finished: the sync was killed, could not fetch
+       the artifact, or the load or unload failed. The upatch is not in
+       the state the tree gives it, and the operations after this one
+       wait. See :ref:`status-degraded`.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``an operation did not complete, pending.json unreadable``
+     - The same, with a ``pending.json`` that cannot be read or parsed,
+       so the operation cannot be named.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``incomplete operations not checked: <error>``
+     - ``status`` could not look for ``pending.json``. The verdict does
        not change for this detail alone.
 
 Tamper attempts
@@ -547,9 +570,9 @@ unload:
    ...
    Eventlog:
      TIME                 TYPE          DIGEST        DETAIL
-     2026-12-11T10:07:09Z init          01ce21da3a29  set_digest=e3b0c44298fc..
-     2026-12-11T10:08:04Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
-     2026-12-11T10:08:33Z upatch_unload 0c4aa8c914e9  shirudo-test-basic payload=e58d3918ca67..
+     2026-12-11T16:41:31Z init          781f2bbe0f72  set_digest=e3b0c44298fc..
+     2026-12-11T16:41:48Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
+     2026-12-11T16:41:56Z upatch_unload 0c4aa8c914e9  shirudo-test-basic payload=e58d3918ca67..
    ...
 
 The ``init`` record comes from the initrd run. Every later record is a
@@ -584,8 +607,8 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
        :doc:`/operate/run/attest`.
    * - ``degraded``
      - Enforcement is up, but this report has no register to check, a
-       device an XDP upatch selects runs without it, or a file a upatch
-       labels or probes does.
+       device an XDP upatch selects runs without it, a file a upatch
+       labels or probes does, or a tree operation did not complete.
      - Read the reason. See :ref:`status-degraded`.
    * - ``reboot-pending``
      - A config activation is pending until the next reboot. Every
@@ -859,6 +882,22 @@ missing.
 in a container or a chroot with another file at a path, it reports that
 file.
 
+The reason ``a tree operation did not complete`` comes with a
+``TreeApplied`` warning that names the operation and its upatch. A
+``bpm tree sync`` writes ``pending.json`` before it loads or unloads
+anything and removes it once the operation is recorded, and ``status``
+waits for a running sync to finish, so the file is an operation a sync
+did not finish. The journal of ``shirudo-bpm-tree-sync.service`` has
+the sync's ``bpm tree sync: phase=<phase> seq=<seq> id=<id>`` line, see
+:doc:`/reference/failure-categories`, after the error of the load or
+unload. The timer runs the sync again every 60 seconds, and the sync
+starts with that operation. A sync that was killed, or could not fetch
+the artifact, finishes it then. A load the target refuses fails again
+at every run, and the operations after it wait. With ``uprobe target
+verification failed (binary_mismatch)``, the upatch was built for a
+binary that is no longer at its path, as for ``replaced by another
+build`` above: the sync loads it once that binary is back.
+
 The reason ``no TPM answered`` means the TPM stopped answering while
 ``status`` ran. On a production target every command first checks that
 the TPM is the one ``init`` bound, so a TPM that does not answer at all
@@ -899,9 +938,9 @@ LSM returns. The report afterwards lists one more count under
    target# shirudo status
    ...
    Tamper attempts (this boot):
-     LoadNotLoader            27  program load that is not a signed loader
+     LoadNotLoader            15  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
-     BpfCommand               12  detach, update, delete or unclassified bpf() command
+     BpfCommand                8  detach, update, delete or unclassified bpf() command
      PinUnlink                 1  unlink of a pin in the private bpffs
      BpffsUmount               1  unmount of the private bpffs
      SealWrite                 1  write open of a sealed file

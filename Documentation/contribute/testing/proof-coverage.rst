@@ -1483,7 +1483,7 @@ CLI, status, logging, and telemetry
      - ``conditions()``, ``keyring_condition()``, ``conditions_print()``
      - Every input ``status`` can build: status codes of 0 or a negated
        errno, a replay result only with a register, pins counted or not
-       checked; room for 0 to 9 rows; ``vsnprintf()`` modelled to keep
+       checked; room for 0 to 10 rows; ``vsnprintf()`` modelled to keep
        its arguments
      - As many rows as there is room for, in the report's order; with
        room for all, each the first state of its row that applies, the
@@ -1499,13 +1499,15 @@ CLI, status, logging, and telemetry
    * - ``keepalive-pack``
      - ``keepalive_mask()``, ``keepalive_cond()``
      - Masks of 0 to 9, 512 and 513 codes, every code and buffer size;
-       0 to 8 conditions of every known type, one unknown, and every
-       status. OpenSSL's encoder is a stub that keeps its input
+       0 to 9 conditions of every known type, ``TreeApplied`` among
+       them, one unknown, and every status. OpenSSL's encoder is a stub
+       that keeps its input
      - A window past 512 or a code past two bits is ``-EINVAL``, a
        buffer too small ``-E2BIG``; else each code in its two bits, the
        first highest, the last byte padded with zeros. Each condition's
        pair at the place of its type name, from the first of that type,
        ``00`` for a missing one or an unknown status, none past seven
+       and none for ``TreeApplied``
 
 .. _lean-proof-coverage:
 

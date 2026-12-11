@@ -935,9 +935,10 @@ signed config image.
      - ``status --keepalive``: the keys of the body in order, its tree
        keys and mask as ``state.json`` and the outcomes record have them
        over the last 7 operations, the bundle's lowered window,
-       flags bit 4 after a sync is killed after its load, and after the
-       sync the loaded set its mask folds to and the masks of node A and
-       node B
+       flags bit 4 and the verdict ``degraded`` after a sync is killed
+       after its load, with ``status`` naming the operation under
+       ``TreeApplied``, and after the sync ``TreeApplied`` ``OK``, the
+       loaded set its mask folds to and the masks of node A and node B
    * - ``t7110-bpm-tree-window``
      - In ``functional/bpm-segments/``, after ``t7108``, with the
        keepalive window lowered to 7 operations: ``status --keepalive``

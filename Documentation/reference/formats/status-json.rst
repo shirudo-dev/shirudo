@@ -63,7 +63,7 @@ determined, as noted.
        for ``ok``, see `Verdicts`_.
    * - ``conditions``
      - array of object
-     - Eight conditions, each with ``type``, ``status`` and ``detail``,
+     - Nine conditions, each with ``type``, ``status`` and ``detail``,
        see `Conditions`_.
    * - ``lsm_attached``
      - boolean
@@ -226,6 +226,10 @@ the condition that is not ``OK`` with it.
    * -
      - ``a file a upatch labels or probes runs without it``
      - ``BinariesCovered`` ``WARN``
+   * -
+     - ``a tree operation did not complete``: ``pending.json`` is
+       there
+     - ``TreeApplied`` ``WARN``
    * - ``ok``
      - ``null``: none of the above
      - No condition at ``ALERT``
@@ -233,7 +237,7 @@ the condition that is not ``OK`` with it.
 Conditions
 ----------
 
-``conditions`` always holds these eight types, in this order. ``status``
+``conditions`` always holds these nine types, in this order. ``status``
 is ``OK``, ``WARN`` or ``ALERT``. ``<serial>``, ``<n>`` and ``<root>``
 stand for a keyring serial, a number of links and the first 12 hex
 digits of the config root hash. ``KeyringSealed`` reports the first of
@@ -384,6 +388,22 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``file coverage not checked: <error>``, with ``<error>`` an
        error of the system, ``an archive differs from the loaded
        payload`` or ``a load left no record of the files it probes``
+   * - ``TreeApplied``
+     - ``OK``
+     - ``no upatch tree configured``
+   * -
+     - ``OK``
+     - ``no operation left incomplete``
+   * -
+     - ``WARN``
+     - ``operation <seq> for <upatch> did not complete``, with the
+       sequence number and the upatch of ``pending.json``
+   * -
+     - ``WARN``
+     - ``an operation did not complete, pending.json unreadable``
+   * -
+     - ``WARN``
+     - ``incomplete operations not checked: <error>``
 
 Keyrings
 --------
@@ -825,7 +845,7 @@ indented here:
 
    {
      "schema": 1,
-     "version_id": "63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c",
+     "version_id": "f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3",
      "host": "docs",
      "is_target": true,
      "is_operator": false,
@@ -840,7 +860,7 @@ indented here:
        {
          "type": "KeyringSealed",
          "status": "OK",
-         "detail": "bpf serial 4288222, dm-verity serial 44146502, pins match"
+         "detail": "bpf serial 225748000, dm-verity serial 1067510859, pins match"
        },
        {
          "type": "ChainIntact",
@@ -860,7 +880,7 @@ indented here:
        {
          "type": "ConfigActive",
          "status": "OK",
-         "detail": "config 30c34af1c7e9.. is active"
+         "detail": "config 0bf6491fdc7b.. is active"
        },
        {
          "type": "XdpCovered",
@@ -871,25 +891,30 @@ indented here:
          "type": "BinariesCovered",
          "status": "OK",
          "detail": "every labeled or probed file has its label or its probes"
+       },
+       {
+         "type": "TreeApplied",
+         "status": "OK",
+         "detail": "no upatch tree configured"
        }
      ],
      "lsm_attached": true,
      "keyring_mode": "bpf",
      "keyring_present": true,
-     "keyring_serial": 4288222,
-     "keyring_serial_pinned": 4288222,
+     "keyring_serial": 225748000,
+     "keyring_serial_pinned": 225748000,
      "keyring_serial_matches": true,
      "cert_present": true,
      "certs": [
        {
-         "sha256": "ae5f33cf04bc95eb0d94dc97c3c7e9da31a1c029075c409e2beff8638b461090",
-         "fingerprint": "edf4a7c7313fde2c9f42602bd848e1c99a841ec394ee6eec95e93c862bd0caae",
-         "primary": true
+         "sha256": "271110ae6c27a6c072bf4b4bb057b7423ef31910630ba7273cacec6979dbfbd1",
+         "fingerprint": "b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8",
+         "primary": false
        },
        {
-         "sha256": "e2c7ee963129aee088892822fc4a3e461e2c2007b70c1a7e12ea991028c0af11",
-         "fingerprint": "44f9d60ffd4953b3a2a5dbf9992a5add834a64b9a527215d2df777ab3159c3f3",
-         "primary": false
+         "sha256": "ff9831085d363d840e9273e329932894e5dc941214cc899334ab104a445a46cf",
+         "fingerprint": "af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158",
+         "primary": true
        }
      ],
      "certs_revoked": 0,
@@ -897,30 +922,30 @@ indented here:
      "certs_enrolled": 2,
      "bpf_keyring": {
        "present": true,
-       "serial": 4288222,
-       "serial_pinned": 4288222,
+       "serial": 225748000,
+       "serial_pinned": 225748000,
        "serial_matches": true,
        "certs": [
          {
-           "sha256": "ae5f33cf04bc95eb0d94dc97c3c7e9da31a1c029075c409e2beff8638b461090",
-           "fingerprint": "edf4a7c7313fde2c9f42602bd848e1c99a841ec394ee6eec95e93c862bd0caae",
-           "primary": true,
-           "subject": "CN=shirudo",
-           "algorithm": "ML-DSA-87",
-           "not_before": "2026-12-11",
-           "key_serial": 1050454528,
-           "key_description": "shirudo: 6c1bbf5b18acb3a6a3e28e8e7c3cb1e2b1ec8fce",
-           "frozen": true
-         },
-         {
-           "sha256": "e2c7ee963129aee088892822fc4a3e461e2c2007b70c1a7e12ea991028c0af11",
-           "fingerprint": "44f9d60ffd4953b3a2a5dbf9992a5add834a64b9a527215d2df777ab3159c3f3",
+           "sha256": "271110ae6c27a6c072bf4b4bb057b7423ef31910630ba7273cacec6979dbfbd1",
+           "fingerprint": "b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8",
            "primary": false,
            "subject": "CN=shirudo",
            "algorithm": "ML-DSA-87",
            "not_before": "2026-12-11",
-           "key_serial": 325323650,
-           "key_description": "shirudo: bf8e72dc75da82c1b55947a913ae5278dc40bbb8",
+           "key_serial": 710010506,
+           "key_description": "shirudo: ac503d1d4549af97f120b364345f9b44beece361",
+           "frozen": true
+         },
+         {
+           "sha256": "ff9831085d363d840e9273e329932894e5dc941214cc899334ab104a445a46cf",
+           "fingerprint": "af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158",
+           "primary": true,
+           "subject": "CN=shirudo",
+           "algorithm": "ML-DSA-87",
+           "not_before": "2026-12-11",
+           "key_serial": 674288312,
+           "key_description": "shirudo: 7c9c3997362817b28db8da4de13994332a76e04d",
            "frozen": true
          }
        ],
@@ -928,30 +953,30 @@ indented here:
      },
      "dm_verity_keyring": {
        "present": true,
-       "serial": 44146502,
-       "serial_pinned": 44146502,
+       "serial": 1067510859,
+       "serial_pinned": 1067510859,
        "serial_matches": true,
        "certs": [
          {
-           "sha256": "3890cd22613e955924ed601cb60949f6f58f8bb43bf7dd83969a51d8c2ba13a6",
-           "fingerprint": "4363b630700720b486355fe5bae4439c5fba0ba0ff5b75b05cd8d3240e90d6ef",
+           "sha256": "40f8a8c67dfcbdbe90772116f323e13377e10d0fde10588a9a329950bed5bdbe",
+           "fingerprint": "abd6a17e30cfc66ab6378a833634dc8aefef45740b40f2b95c3dd27bd0058a6f",
            "config": true,
            "subject": "CN=shirudo",
            "algorithm": "ML-DSA-87",
            "not_before": "2026-12-11",
-           "key_serial": 24330357,
-           "key_description": "shirudo: 5a3afc2468245e8067074f3652679393c5bed161",
+           "key_serial": 556735921,
+           "key_description": "shirudo: f4a90d592af1fbfd6c09b28f9b18c7f6e7853551",
            "frozen": true
          },
          {
-           "sha256": "96fd126014a8fd1621b2543116daec787aed95eb0fef8f56b1269351829494e5",
-           "fingerprint": "b82ff5e2f615ab64f91270e933686b0b3f2d1575f66a663c3ec97c93f59431ed",
+           "sha256": "a85e154348d98e807345d0e1f492faedffff8011a7ee00ecdc6a2d1efd6c9898",
+           "fingerprint": "3614ae1c56ee4a2649fcd3269404a9513d6cb0fc4af4dfcf7fd509569aa1c317",
            "config": true,
            "subject": "CN=shirudo",
            "algorithm": "ML-DSA-87",
            "not_before": "2026-12-11",
-           "key_serial": 794976007,
-           "key_description": "shirudo: 6fe1a0b1883d10ee720296a7bd95b521b0fff1a5",
+           "key_serial": 925186133,
+           "key_description": "shirudo: ad412363f8802bfc6a37e4cbbd1c0202fd4401f8",
            "frozen": true
          }
        ],
@@ -965,8 +990,8 @@ indented here:
          "status": "success",
          "n_maps": 0,
          "missed_runs": 0,
-         "loaded_at": "2026-12-11T10:08:04Z",
-         "age_sec": 4,
+         "loaded_at": "2026-12-11T16:41:48Z",
+         "age_sec": 5,
          "payload_sha256": "e58d3918ca67b7b6dcc02baaf44a12f3eb0c5c26ca9a67e1ad1fd3324da51c12"
        }
      ],
@@ -980,9 +1005,9 @@ indented here:
        "bpffs_mounted": true
      },
      "tamper_attempts": {
-       "total": 32,
+       "total": 24,
        "counters": {
-         "LoadNotLoader": 21,
+         "LoadNotLoader": 15,
          "LoadUnsigned": 0,
          "LoadUnverified": 0,
          "LoadKeyringKind": 0,
@@ -993,7 +1018,7 @@ indented here:
          "ProgRun": 0,
          "ProgAttach": 0,
          "ObjPin": 0,
-         "BpfCommand": 10,
+         "BpfCommand": 8,
          "ExeIdentity": 0,
          "KeyringWrite": 0,
          "PinUnlink": 0,
@@ -1055,15 +1080,15 @@ indented here:
        }
      },
      "config": {
-       "root_hash": "30c34af1c7e9b8d451b5937ad278edc9afd7633e2224566a50ba859f915aefa8",
+       "root_hash": "0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc",
        "activation_pending": false,
        "error": null
      },
      "tpm": {
        "reachable": true,
        "nv_index": "0x01818E00",
-       "chain": "b9a64c1536a7a6fe3de9e245d0637aacccf1efbb0eea5b1b8ded063e98d6ad51",
-       "nv_name": "000b29ae68257aa6e7effed9c5e16e975364f28412310086806090eeb9c9935d7da7",
+       "chain": "6f6a0b5cdcfe12ad13bb711286984c347952dee69a0c83a1979f60012dcd67b0",
+       "nv_name": "000b724675a5fab9d764014241d56a29cbc2741c8904232bad1b6ee6917a8f11c5d6",
        "register_bound": true,
        "register_anchored": true,
        "init_records": 1,

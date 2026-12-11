@@ -303,6 +303,87 @@ static void covered_files_are_ok(void)
 	EXPECT_STREQ(status_reason(&in), "");
 }
 
+static void an_incomplete_tree_operation_degrades(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.tree_configured = 1,
+		.tree_pending = 1,
+		.tree_pending_seq = 9,
+		.tree_pending_id = "tls-pqc-kex",
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_STREQ(row->detail,
+		     "operation 9 for tls-pqc-kex did not complete");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	EXPECT_STREQ(status_reason(&in), "a tree operation did not complete");
+	in.tree_pending_id = NULL;
+	in.tree_pending_rc = -EINVAL;
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail,
+		     "an operation did not complete, pending.json unreadable");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	in.binaries_uncovered = 1;
+	EXPECT_STREQ(status_reason(&in),
+		     "a file a upatch labels or probes runs without it");
+}
+
+static void an_unchecked_tree_warns_without_degrading(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.tree_configured = 1,
+		.tree_pending_rc = -EACCES,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail,
+				 "incomplete operations not checked: "));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
+static void a_finished_or_absent_tree_is_ok(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(row->detail, "no upatch tree configured");
+	in.tree_configured = 1;
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(row->detail, "no operation left incomplete");
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(changed_xdp_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
@@ -317,6 +398,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(an_uncovered_file_degrades),
 	UNIT_CASE(unchecked_file_coverage_warns_without_degrading),
 	UNIT_CASE(covered_files_are_ok),
+	UNIT_CASE(an_incomplete_tree_operation_degrades),
+	UNIT_CASE(an_unchecked_tree_warns_without_degrading),
+	UNIT_CASE(a_finished_or_absent_tree_is_ok),
 	{}
 };
 

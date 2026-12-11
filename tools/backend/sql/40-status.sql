@@ -639,7 +639,8 @@ WITH
                   toInt64(arraySum(k.tamper)) - toInt64(b.tamper_first)) AS tamper_rise,
                k.version_id IN (SELECT version_id FROM shirudo.expected_builds) AS build_ok,
                -- The eight condition pairs this schema knows, all OK,
-               -- and flags bits 0 to 3; bits 4 and 5 say busy, not broken.
+               -- and flags bits 0 to 3. Bit 4 comes with the verdict
+               -- degraded; bit 5 says busy, not broken.
                k.verdict = 'ok' AND bitAnd(k.cond, 0xFFFF) = 0x5555 AND bitAnd(k.flags, 15) = 0
                    AND tamper_rise = 0 AND build_ok AS ok3,
                -- A gap row holds the base_root of the record that found
