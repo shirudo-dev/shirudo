@@ -132,10 +132,11 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * changed: such a upatch whose archive is not what was loaded.
  * lost: an upatch missing a link, or whose archive is gone or unusable.
  * uncovered: a difference between the plan of a upatch's attach script,
- * which the check runs, and its pinned device links: a device the plan
- * names that does not run the program, and why; a device that runs it
- * and that the plan does not name; with dev NULL, a script that failed,
- * so that there is no plan to compare.
+ * which the check runs, and its pinned device links and maps: a device
+ * the plan names that does not run the program, and why; a device that
+ * runs it and that the plan does not name; with dev NULL, a map that
+ * lacks entries of the plan, or a script that failed, so that there is
+ * no plan to compare.
  * skipped: a device the plan names with on_refusal "skip" that refuses
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it

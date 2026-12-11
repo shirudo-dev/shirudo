@@ -30,6 +30,13 @@ walk through every command below.
   change on one that exists, its bus, parent device or kind, not by a
   name or an alias: a device the plan stops naming loses the program at
   the next reconcile pass.
+- What a program needs to know of the node, such as a device's MTU,
+  goes into a hash, an array or an LPM trie map as entries of the
+  plan's `maps`, each a map name with key and value as bytes. The
+  target writes them before it attaches a link and deletes none, and
+  an array value it rewrites can be read half written
+  (`write/pitfalls.rst`). Such a map takes `BPF_F_RDONLY_PROG` when no
+  program writes it.
 - A tcx program is `SEC("tcx/ingress")` or `SEC("tcx/egress")` and gets
   its devices from the same plan. It runs in the chain of the device
   after the tcx programs of every loaded upatch whose name sorts before

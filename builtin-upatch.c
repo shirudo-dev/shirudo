@@ -3317,7 +3317,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 		return 0;
 	}
 	if (!rep && ret == -EINVAL) {
-		pr_warn("upatch restore: the attach script of %s failed, so it is restored without device links",
+		pr_warn("upatch restore: the attach script of %s failed, so it is restored without the device links and map entries of a plan",
 			sl->upatch_name);
 		return 0;
 	}
@@ -3325,6 +3325,88 @@ static int upatch_attach_plan(struct signed_load *sl)
 	       sl->upatch_name);
 	rep_fail(rep, "attach_plan", ret == -EINVAL ? "attach_script_failed" :
 		 "unknown", ret, "the attach script gave no plan");
+	return 1;
+}
+
+static __u32 plan_map_named(const struct attach_plan *plan, const char *name)
+{
+	__u32 i;
+
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (!strcmp(plan->maps[i].name, name))
+			break;
+	}
+	return i;
+}
+
+/*
+ * Finds the maps of the plan among those the loader made, by the name
+ * each is pinned under: the first of a name, which is the one
+ * pin_upatch_maps() pins and a reconcile pass then opens.
+ */
+static int loader_plan_maps(const struct signed_load *sl,
+			    struct plan_map *maps)
+{
+	const struct attach_plan *plan = &sl->plan;
+	__u32 i, at;
+
+	for (i = 0; i < plan->nr_maps; i++)
+		maps[i].fd = -1;
+	for (i = 0; i < sl->u->hdr.nr_maps; i++) {
+		const struct map_desc *md = loader_map(sl->cx, i);
+		struct plan_map made;
+
+		if (i == sl->shared_policy_map_idx ||
+		    i == sl->shared_socket_policy_map_idx || md->map_fd <= 0 ||
+		    plan_map_of_fd(md->map_fd, &made) ||
+		    !map_name_pinned(made.name))
+			continue;
+		at = plan_map_named(plan, made.name);
+		if (at < plan->nr_maps && maps[at].fd < 0)
+			maps[at] = made;
+	}
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (maps[i].fd >= 0)
+			continue;
+		pr_err("attach plan: %s has no map %s that a plan can write",
+		       sl->upatch_name, plan->maps[i].name);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/*
+ * The entries are in their maps before a program is attached, so a
+ * program's first run finds them. Nothing is pinned yet, so a load that
+ * stops here leaves nothing behind. A boot restore goes on as it does
+ * without a plan.
+ */
+static int upatch_plan_maps(struct signed_load *sl)
+{
+	__u32 nr = sl->plan.nr_maps;
+	struct plan_map *maps;
+	int ret;
+
+	if (!sl->planned || !nr)
+		return 0;
+	maps = xcalloc(nr, sizeof(*maps));
+	ret = maps ? loader_plan_maps(sl, maps) : -ENOMEM;
+	if (!ret)
+		ret = plan_maps_write(sl->upatch_name, &sl->plan, maps);
+	xfree(maps, (size_t)nr * sizeof(*maps));
+	if (!ret)
+		return 0;
+	if (!sl->rep) {
+		pr_warn("upatch restore: the maps of %s did not take the entries of its plan, so it is restored without the device links and map entries of a plan",
+			sl->upatch_name);
+		sl->planned = false;
+		return 0;
+	}
+	pr_err("upatch load: the maps of %s did not take the entries of its plan",
+	       sl->upatch_name);
+	rep_fail(sl->rep, "attach_plan", ret == -EINVAL ? "attach_script_failed" :
+		 cat_from_attach_err(ret), ret,
+		 "the maps did not take the entries of the plan");
 	return 1;
 }
 
@@ -3419,7 +3501,7 @@ static int signed_load_run(struct signed_load *sl)
 	if (sl->verify_only)
 		return 0;
 	if (loader_ctx_alloc(sl) || loader_ctx_bind_policy_maps(sl) ||
-	    loader_run(sl) || upatch_attach(sl))
+	    loader_run(sl) || upatch_plan_maps(sl) || upatch_attach(sl))
 		return 1;
 
 	pin_upatch_maps(sl->cx, u->hdr.nr_maps, sl->shared_policy_map_idx,
@@ -6023,10 +6105,11 @@ static const struct help_section upatch_reconcile_sections[] = {
 static const struct help upatch_reconcile_help = {
 	.usage   = "shirudo upatch reconcile [--report=<path>]",
 	.summary = "Run the attach script of each loaded upatch that has device "
-		   "programs and\nmake its device links those of the plan: "
-		   "attach the ones that are missing,\nremove the ones the "
-		   "plan no longer names or whose device is gone. One pass;\n"
-		   "systemd runs it when a network device changes and from a timer.",
+		   "programs, write\nthe map entries its plan names and make "
+		   "its device links those of the plan:\nattach the ones that "
+		   "are missing, remove the ones the plan no longer names or\n"
+		   "whose device is gone. One pass; systemd runs it when a "
+		   "network device\nchanges and from a timer.",
 	.footer  =
 "Examples:\n"
 "  shirudo upatch reconcile\n"
@@ -6407,14 +6490,68 @@ static int reconcile_note_refused(const struct xdp_work *w,
 	return 1;
 }
 
+static bool plan_maps_applied(const char *upatch,
+			      const struct attach_plan *plan)
+{
+	struct plan_map *maps = NULL;
+	__u32 i, missing = 0;
+
+	if (!plan->nr_maps)
+		return true;
+	if (plan_maps_open(upatch, plan, &maps))
+		return false;
+	for (i = 0; i < plan->nr_maps && !missing; i++) {
+		if (map_plan_missing(&maps[i], &plan->maps[i], &missing))
+			missing = 1;
+	}
+	plan_maps_close(maps, plan->nr_maps);
+	return !missing;
+}
+
+/*
+ * A plan the maps do not take is a failed script: the upatch keeps what
+ * it has, and the pass goes on to the others. 1 with a report for an
+ * error of the kernel, which stops the pass as a link it refuses does.
+ */
+static int reconcile_maps(const struct xdp_work *w,
+			  const struct attach_plan *plan, bool *script_failed,
+			  struct op_report *rep)
+{
+	struct plan_map *maps = NULL;
+	int ret;
+
+	if (!plan->nr_maps)
+		return 0;
+	ret = plan_maps_open(w->name, plan, &maps);
+	if (ret == -ENOENT)
+		pr_err("attach plan: %s has pinned no map of a name its plan writes",
+		       w->name);
+	if (!ret) {
+		ret = plan_maps_write(w->name, plan, maps);
+		plan_maps_close(maps, plan->nr_maps);
+	}
+	if (!ret)
+		return 0;
+	if (ret == -ENOENT || ret == -EINVAL) {
+		pr_err("upatch reconcile: the maps of %s did not take the entries of its plan, so its map entries and device links stay as they are",
+		       w->name);
+		*script_failed = true;
+		return 0;
+	}
+	rep_fail(rep, "attach_plan", cat_from_attach_err(ret), ret,
+		 "cannot write a map entry of a plan");
+	return 1;
+}
+
 static int reconcile_apply(const struct xdp_work *w,
-			   const struct attach_plan *plan,
+			   const struct attach_plan *plan, bool *script_failed,
 			   struct op_report *rep)
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	struct measured_set *noted = NULL;
 	struct missing_links missing = {};
 	struct attach_pins pins = {};
+	bool refused = false;
 	struct upatch again;
 	int lock, ret;
 
@@ -6438,6 +6575,11 @@ static int reconcile_apply(const struct xdp_work *w,
 		goto out;
 	}
 	upatch_close(&again);
+	ret = reconcile_maps(w, plan, &refused, rep);
+	if (ret || refused) {
+		*script_failed |= refused;
+		goto out;
+	}
 	ret = upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs, &pins,
 				 &missing.next);
 	if (ret) {
@@ -6482,7 +6624,7 @@ static int reconcile_preflight(struct op_report *rep)
 }
 
 static int reconcile_links(const struct xdp_work *w,
-			   const struct attach_plan *plan,
+			   const struct attach_plan *plan, bool *script_failed,
 			   struct op_report *rep)
 {
 	struct attach_pins pins;
@@ -6496,9 +6638,10 @@ static int reconcile_links(const struct xdp_work *w,
 	 */
 	applied = !upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs,
 				      &pins, &next) &&
-		  attach_plan_applied(plan, &pins);
+		  attach_plan_applied(plan, &pins) &&
+		  plan_maps_applied(w->name, plan);
 	attach_pins_free(&pins);
-	return applied ? 0 : reconcile_apply(w, plan, rep);
+	return applied ? 0 : reconcile_apply(w, plan, script_failed, rep);
 }
 
 /*
@@ -6514,7 +6657,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	ret = attach_script_plan(&w->script.script, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
-		pr_err("upatch reconcile: the attach script of %s failed, so its device links stay as they are",
+		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and device links stay as they are",
 		       w->name);
 		*script_failed = true;
 		return 0;
@@ -6524,7 +6667,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 			 "cannot run an attach script");
 		return 1;
 	}
-	ret = reconcile_links(w, &plan, rep);
+	ret = reconcile_links(w, &plan, script_failed, rep);
 	attach_plan_free(&plan);
 	return ret;
 }
@@ -6611,7 +6754,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "info",   "describe a .upatch file (any host; offline, no kernel state)" },
 	{ "get",    "dump source of a loaded upatch from the target kernel (BTF line_info)" },
 	{ "map",    "read pinned map contents (target-only; BTF type-aware)" },
-	{ "reconcile", "make the device links those the attach scripts plan (target-only)" },
+	{ "reconcile", "apply the plans of the attach scripts to maps and devices (target-only)" },
 };
 
 static const struct help_section upatch_help_sections[] = {

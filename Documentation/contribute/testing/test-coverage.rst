@@ -301,7 +301,9 @@ signed config image.
        family; a device with 240 alternative names hides none after
        it, nor does one with all 496, whose answer fits no datagram of
        64 KiB; 6,000 devices are read within the budget their answers
-       grant, and a rule that fails prints its error and no plan; an
+       grant, and a rule that fails prints its error and no plan; a
+       plan carries the entries of its maps as bytes, by map and by
+       key; an
        export function joins the devices it reads with the links it is
        given, returns the same bytes for the same devices, and prints
        its error and no record when it fails or is not there
@@ -529,6 +531,14 @@ signed config image.
        a refused one with its reason; the same devices give the same
        body, a upatch without such a function sends none, and a
        function that fails costs its record and the exit status
+   * - ``t3125-attach-maps``
+     - A load writes the map entries its plan names before it attaches
+       a link, and a reconcile pass those of a device that appears and
+       of a value that changed, with no register event; an entry no
+       plan names any more stays; a plan with a value of the wrong size
+       or for a map the upatch does not have fails a load with nothing
+       pinned and a pass with the entries and links as they were, and
+       ``status`` names the map
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1559,9 +1569,11 @@ Coverage by area
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``.
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
-     - ``t3015``, ``t3016``, and ``t3124`` and ``t8001`` for the record
+     - ``t3015``, ``t3016``, ``t3125`` for the map entries of a plan,
+       and ``t3124`` and ``t8001`` for the record
        of an export function. Fuzz: ``upatch``, ``upatch-info``. Unit:
-       ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``
+       ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
+       ``upatch_maps``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,

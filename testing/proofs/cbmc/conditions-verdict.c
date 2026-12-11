@@ -154,7 +154,7 @@ static const char *reason_of(const struct conditions_input *in, enum verdict v)
 		return cause_reason[first_cause(in)];
 	case DEGRADED:
 		if (in->chain_seen)
-			return "device links differ from what an attach script plans";
+			return "an attach plan is not applied";
 		return in->tpm_reachable ? "no register bound this boot" :
 		       "no TPM answered";
 	default:

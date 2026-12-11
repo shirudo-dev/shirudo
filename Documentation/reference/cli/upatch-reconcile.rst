@@ -9,7 +9,8 @@ shirudo upatch reconcile
 ========================
 
 Run the attach script of each loaded upatch that has an XDP or a tcx
-program and make its device links those of the plan.
+program, write the map entries its plan names and make its device links
+those of the plan.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -40,7 +41,11 @@ For every upatch with an XDP or a
 tcx program pinned under ``/run/shirudo/bpffs/upatches/``, it hashes the
 sealed archive, compares the result with the pinned payload, and runs
 the attach script of that archive for its plan
-(:doc:`/upatches/write/attach-scripts`). It then compares the links of
+(:doc:`/upatches/write/attach-scripts`). When a map of the upatch does
+not answer an entry of the plan with its value, the pass writes the
+entries of the plan into the maps, under the register lock and before
+it attaches a link. It writes and deletes nothing else: an entry no
+plan names any more stays. It then compares the links of
 the plan with the device links pinned for the upatch:
 
 .. list-table::
@@ -86,12 +91,17 @@ runs another XDP program or its tcx chain is full. ``status`` reports such a dev
 ``PlansApplied``, and it is for the operator to end, as
 :doc:`/operate/run/read-status` describes.
 
-A script that fails gives no plan. The device links of its upatch stay
-as they are, the pass goes on to the other upatches and then exits 1,
-with the phase ``attach_plan`` and the category
-``attach_script_failed``.
+A script that fails gives no plan. The map entries and the device
+links of its upatch stay as they are, the pass goes on to the other
+upatches and then exits 1, with the phase ``attach_plan`` and the
+category ``attach_script_failed``. A plan with an entry that a map of
+the upatch does not take is a script that failed, and writes none of
+its entries. A write that the kernel refuses, such as a new key for a
+hash map that is full, stops the pass in the phase ``attach_plan`` with
+the kernel's error, and the entries written before it stay.
 
-The links a pass attaches and removes add no event to the register: the
+The map entries a pass writes and the links it attaches and removes add
+no event to the register: the
 measured state is the upatch, not the devices it reaches. A link that
 its device refuses is recorded, whatever its ``on_refusal``. The pass
 extends the register with a ``link_refused`` event and appends its

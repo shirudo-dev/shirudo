@@ -273,7 +273,7 @@ static bool plans_row(const struct conditions_input *in,
 		      const struct condition *c)
 {
 	if (in->plan_differences)
-		return WARN("# differences between device links and attach plans: *",
+		return WARN("# differences between attach plans and what is applied: *",
 			    .number = { in->plan_differences },
 			    .string = or_unknown(in->plan_differences_detail));
 	if (in->plans_rc == -EXDEV)

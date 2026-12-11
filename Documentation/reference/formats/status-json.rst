@@ -220,7 +220,7 @@ the condition that is not ``OK`` with it.
        is not written
      - ``ChainIntact`` and ``TpmMeasured`` ``WARN``
    * -
-     - ``device links differ from what an attach script plans``
+     - ``an attach plan is not applied``
      - ``PlansApplied`` ``WARN``
    * - ``ok``
      - ``null``: none of the above
@@ -365,8 +365,10 @@ bytes: a longer one, such as a long list of names, is cut and ends with
        ifindex <n> (kept: its device left the namespace)``
    * -
      - ``WARN``
-     - ``<n> differences between device links and attach plans:
-       <upatch> on <device> (<why>), ...``
+     - ``<n> differences between attach plans and what is applied:
+       ...``, each ``<upatch> on <device> (<why>)`` for a device link
+       or ``<upatch> (<why>)`` for a script that failed or a map that
+       lacks entries of its plan
    * -
      - ``WARN``
      - ``attach plans not checked: <error>``

@@ -4,7 +4,8 @@
 /*
  * Runs an attach script as shirudo does for a upatch and prints the plan
  * it returns, one link a line: the program, the ifindex and what a
- * refusal of the kernel does. With export it runs the export function
+ * refusal of the kernel does, and then one map entry a line: the map,
+ * the key and the value in hex. With export it runs the export function
  * over the links given and prints the OTLP value of the table it returns.
  *
  *   test-attach-script <load|boot|event> <entrypoint> <device-programs> \
@@ -29,6 +30,7 @@
 #include <shirudo/string.h>
 
 #include "util/attach.h"
+#include "util/hex.h"
 #include "util/io.h"
 #include "util/malloc.h"
 
@@ -138,9 +140,23 @@ static int print_export(const struct attach_script *script,
 	return 0;
 }
 
-static void print_plan(const struct attach_script *script,
-		       const struct attach_plan *plan)
+static int print_bytes(const __u8 *bytes, __u32 len)
 {
+	size_t size = 2 * (size_t)len + 1;
+	char *hex = xmalloc(size);
+
+	if (!hex)
+		return -ENOMEM;
+	hex_encode(bytes, len, hex);
+	printf(" %s", len ? hex : "-");
+	xfree(hex, size);
+	return 0;
+}
+
+static int print_plan(const struct attach_script *script,
+		      const struct attach_plan *plan)
+{
+	int ret = 0;
 	__u32 i;
 
 	for (i = 0; i < plan->nr_links; i++)
@@ -148,6 +164,16 @@ static void print_plan(const struct attach_script *script,
 		       script->programs[plan->links[i].program].name,
 		       plan->links[i].ifindex,
 		       plan->links[i].skip_refused ? "skip" : "fail");
+	for (i = 0; i < plan->nr_entries && !ret; i++) {
+		const struct attach_map_entry *entry = &plan->entries[i];
+
+		printf("map %s", plan->maps[entry->map].name);
+		ret = print_bytes(entry->key, entry->key_len);
+		if (!ret)
+			ret = print_bytes(entry->value, entry->value_len);
+		printf("\n");
+	}
+	return ret;
 }
 
 static int read_sources(char **paths, int nr, struct attach_source *sources,
@@ -207,7 +233,7 @@ int main(int argc, char **argv)
 	else if (!ret)
 		ret = attach_script_plan(&script, reason, &plan);
 	if (!ret && !export)
-		print_plan(&script, &plan);
+		ret = print_plan(&script, &plan);
 	attach_plan_free(&plan);
 	for (i = 0; i < SOURCES_MAX; i++)
 		xfree(texts[i], texts[i] ? sources[i].len + 1 : 0);

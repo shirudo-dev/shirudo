@@ -187,7 +187,9 @@ XDP and tcx turn the plan of the upatch's attach script into links on
 the devices it names in the initial network namespace, XDP in native
 driver mode only and tcx at the place the name of the upatch gives the
 link in the chain of the device. The script is signed with the loader and runs once the
-kernel has verified that signature, before the loader runs.
+kernel has verified that signature, before the loader runs. The map
+entries its plan names are written once the loader has made the maps
+and before a program is attached, so a program's first run finds them.
 Artifacts containing XDP or tcx always use ``link_<n>`` pins, including
 when only one link is created, and pin each such program at
 ``xdp_prog_<n>`` or ``tcx_prog_<n>``, which

@@ -636,7 +636,8 @@ Status verdicts
 
 ``degraded``
    Enforcement is up, but there is no register to check, or the device
-   links of a upatch are not those its attach script plans. Read
+   links or map entries of a upatch are not those its attach script
+   plans. Read
    the reason on the ``Status`` line, see :ref:`status-degraded`.
 
 ``lsm-off``

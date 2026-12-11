@@ -142,4 +142,53 @@ char *upatch_map_format_percpu_sum(const struct map_view *v,
 int prog_test_run(int prog_fd, void *ctx, __u32 ctx_sz,
 		  __u32 *retval);
 
+struct attach_map;
+struct attach_plan;
+
+/* A map of an attach plan, open, with what the kernel says of it. */
+struct plan_map {
+	int	fd;
+	__u32	type;
+	__u32	key_size;
+	__u32	value_size;
+	__u32	max_entries;
+	__u32	map_flags;
+	char	name[MAP_NAME_MAX];
+};
+
+/* Reads what the kernel says of the map behind fd, which stays the caller's. */
+int plan_map_of_fd(int fd, struct plan_map *map);
+
+/*
+ * Opens the pinned map of the upatch for each map of the plan, in the
+ * plan's order. -ENOENT when the upatch has pinned none of a name, or
+ * the kernel's error; nothing is open then.
+ */
+int plan_maps_open(const char *upatch, const struct attach_plan *plan,
+		   struct plan_map **maps);
+void plan_maps_close(struct plan_map *maps, __u32 nr);
+
+/*
+ * Counts the entries of the plan that the map does not answer with
+ * their value. An LPM trie answers with the longest prefix it holds, so
+ * an entry it lacks counts as there when a shorter prefix gives its
+ * value, which is what a program gets as well. -EINVAL for a map that
+ * is no hash, array or LPM trie map or whose keys or values are of
+ * another size than an entry's: the kernel is never handed such an
+ * entry.
+ */
+int map_plan_missing(const struct plan_map *map, const struct attach_map *want,
+		     __u32 *missing);
+
+/*
+ * Writes the entries of the plan into its maps, each map in the order
+ * of its keys. A plan with an entry one of the maps does not take, as
+ * map_plan_missing() says, with more entries than a map holds or with
+ * an index past the end of an array map writes nothing: -EINVAL after a
+ * message that names the upatch. A write the kernel refuses is its
+ * error, after a message, with the entries before it written.
+ */
+int plan_maps_write(const char *upatch, const struct attach_plan *plan,
+		    const struct plan_map *maps);
+
 #endif /* SHIRUDO_UTIL_UPATCH_MAPS_H */

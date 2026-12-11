@@ -154,7 +154,7 @@ static void an_uncovered_device_degrades(void)
 	EXPECT_STREQ(row->status, "WARN");
 	EXPECT_TRUE(str_contains(row->detail, "fw on eth1 (no multi-buffer XDP)"));
 	EXPECT_STREQ(status_verdict(&in), "degraded");
-	EXPECT_TRUE(str_contains(status_reason(&in), "attach script plans"));
+	EXPECT_STREQ(status_reason(&in), "an attach plan is not applied");
 }
 
 static void a_skipped_link_is_named_without_degrading(void)

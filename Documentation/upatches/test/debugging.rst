@@ -130,8 +130,9 @@ Find the cause
       * - ``attach_plan``
         - ``attach_script_failed``
         - The attach script of the upatch gave no plan, so nothing was
-          loaded. The journal has the reason after ``attach script:``.
-          Fix the script and rebuild
+          loaded. The journal has the reason after ``attach script:``,
+          or after ``attach plan:`` for a map entry that its map does
+          not take. Fix the script and rebuild
           (:doc:`/upatches/write/attach-scripts`).
       * - ``attach_plan``
         - ``tcx_order_cycle``

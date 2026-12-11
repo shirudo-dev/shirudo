@@ -361,7 +361,7 @@ The details that say more than ``OK`` are below, with what each means.
        ``away``.
    * - ``PlansApplied``
      - ``WARN``
-     - ``<n> differences between device links and attach plans:
+     - ``<n> differences between attach plans and what is applied:
        <upatch> on <device> (<why>)``
      - Each device a plan names that does not run the upatch, with what
        it reports: ``no native XDP``, ``no multi-buffer XDP``, ``another
@@ -375,7 +375,13 @@ The details that say more than ``OK`` are below, with what each means.
        ``not in the plan`` is a device that runs the upatch and that
        the plan no longer names. ``<upatch> (the attach script
        failed)`` is a upatch whose script gave no plan, so its links
-       could not be compared. A device added in the last seconds shows
+       could not be compared. ``<upatch> (the map <map> lacks <n> of
+       the <m> entries of its plan)`` is a map that does not hold what
+       the plan wants in it, ``the map <map> does not take the entries
+       of its plan`` one of another type or with keys or values of
+       another size, and ``its plan writes a map it has not pinned`` a
+       plan that names a map the upatch does not have. A device added
+       in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not
        running. One that stays listed is unfiltered: its
@@ -804,8 +810,8 @@ the index takes TPM owner authorization, which root has on a TPM whose
 owner authorization is empty. Collect the evidence as for ``tampered``,
 see :doc:`/operate/troubleshoot/incident-tampered`, then reboot.
 
-The reason ``device links differ from what an attach script plans``
-comes with a ``PlansApplied`` warning that names each device and why. A
+The reason ``an attach plan is not applied`` comes with a
+``PlansApplied`` warning that names each device or map and why. A
 device listed in one report and gone from the next was new and has been
 attached since. One that stays has no filter. The eventlog holds a
 ``link_refused`` record for the first device that refused each program
@@ -822,7 +828,11 @@ by the next reconcile pass; the journal of the load, unload or pass
 that left it there says why it could not be moved. A device listed
 as ``not in the plan`` loses the upatch at the next reconcile pass. A upatch listed as
 ``the attach script failed`` keeps the links it has: the journal has
-the script's error after ``attach script:``.
+the script's error after ``attach script:``. A map listed as lacking
+entries gets them at the next reconcile pass. One that stays listed
+does not take what the plan names, and the journal of that pass has the
+reason after ``attach plan:``: fix the script or the map and rebuild
+the upatch.
 
 A device listed as ``another XDP program attached`` because a second
 loaded upatch holds it does not wait for a reconcile pass alone when its

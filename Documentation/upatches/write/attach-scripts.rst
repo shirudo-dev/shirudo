@@ -15,8 +15,9 @@ into the upatch, so the choice of devices has the same signer as the
 programs. The target runs it at load, at boot restore and at each
 ``upatch reconcile`` pass, and attaches what its plan names. This page
 shows how to declare a script, write it, and what the target does with
-its plan. A script can also report the devices to a collector, which
-`Export a log record`_ covers.
+its plan. A plan can also name entries for the maps of the upatch, which
+`Write map entries`_ covers, and a script can report the devices to a
+collector, which `Export a log record`_ covers.
 
 Before you begin
 ----------------
@@ -115,7 +116,8 @@ The function takes one table and returns the plan:
      - A list of the upatch's programs in the order of its program
        table, each with ``name``, the function name, and ``section``.
 
-The plan is a table with one field, ``links``, a list. A plan without
+The plan is a table with the field ``links``, a list, and optionally
+the field ``maps``, which `Write map entries`_ covers. A plan without
 links is ``{ links = {} }``. Each link is a table of these fields:
 
 .. list-table::
@@ -218,6 +220,123 @@ nothing, ``slot:len()`` the slot's length, and ``slot:u8(off)`` to
 A dump reads and never changes anything: shirudo sets the flags of a
 dump whatever the request holds, and offers ``NETLINK_ROUTE`` with
 ``GET`` message types and ``NETLINK_GENERIC`` alone.
+
+Write map entries
+-----------------
+
+A plan can carry what the programs need to know of the node, such as
+the MTU of each device they run on. Name each entry in ``maps``, and
+the target writes it into the map before it attaches a link of the
+plan:
+
+.. code-block:: lua
+
+   function attach(input)
+   	local plan = { links = {}, maps = {} }
+
+   	for _, dev in ipairs(netdev.list()) do
+   		if netdev.known_as(dev, "uplink0") then
+   			plan.links[#plan.links + 1] = {
+   				program = "uplink_filter",
+   				ifindex = dev.ifindex,
+   			}
+   			plan.maps[#plan.maps + 1] = {
+   				map = "dev_mtu",
+   				key = shirudo.u32le(dev.ifindex),
+   				value = shirudo.u32le(dev.mtu),
+   			}
+   		end
+   	end
+   	return plan
+   end
+
+Each entry is a table of these fields, all three required:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Field
+     - Value
+   * - ``map``
+     - The name of a map of the upatch as ``upatch map`` lists it: the
+       name in the BPF source, cut to its first 15 bytes as the kernel
+       cuts it. 1 to 15 letters, digits and underscores.
+   * - ``key``
+     - A string with the bytes of the key, as long as the key of the
+       map.
+   * - ``value``
+     - A string with the bytes of the value, as long as the value of
+       the map.
+
+Key and value are the bytes of the C types the map declares, padding
+included, so pack them to match: ``shirudo.u16le(n)`` and
+``shirudo.u32le(n)`` give a number as two and four bytes, which is the
+byte order of every architecture shirudo runs on, and ``string.char``
+and ``..`` give the rest. The key of an array map is its index as four
+such bytes.
+
+Declare the map as a hash, an array or an LPM trie map, with
+``BPF_F_RDONLY_PROG`` when no program of the upatch writes it:
+
+.. code-block:: c
+
+   struct {
+   	__uint(type, BPF_MAP_TYPE_HASH);
+   	__uint(max_entries, 64);
+   	__uint(map_flags, BPF_F_RDONLY_PROG);
+   	__type(key, __u32);
+   	__type(value, __u32);
+   } dev_mtu SEC(".maps");
+
+shirudo refuses a plan with more than 65536 entries, with entries for
+more than 64 maps, with more than 4 MiB of keys and values, with
+another field in an entry, and with one key of a map twice. It holds
+the others against the maps: at a load against those the loader made,
+in a reconcile pass against the pins of the upatch. A plan is refused
+there
+
+- for a map the upatch has not pinned: one it does not have,
+  ``.rodata``, ``.data`` or ``.bss``, or the policy maps shirudo shares
+  with it,
+- for a map of another type, an arena, a per-CPU or an LRU map among
+  them,
+- with a key or a value of another size than the map's,
+- with more entries for a map than it holds, or an index past the end
+  of an array map.
+
+A refused plan is a script that failed, and writes nothing. The journal
+has the reason after ``attach plan:``.
+
+The target writes entries and deletes none:
+
+- An entry that a later plan no longer names stays in its map until the
+  upatch is unloaded. A device that appears can take the index of one
+  that is gone, so a program must not read more into an entry than the
+  plan that wrote it said.
+- A pass that finds a value changed writes the new one. A hash or an
+  LPM trie map swaps the entry, and a program that looks the key up
+  reads the old value or the new one. A hash map reuses the memory of
+  the old entry for a later write, so a program that holds on to the
+  pointer of a lookup can then read the bytes of another entry
+  (:doc:`/upatches/write/memory-consistency/hazards`): read the value
+  once, right after the lookup. The kernel copies the value of an array
+  map in place while programs read it, so a program can read part of
+  each: keep a value that must be read whole in a hash map
+  (:doc:`/upatches/write/pitfalls`).
+- A hash map that is full refuses a new key with ``E2BIG`` and an LPM
+  trie with ``ENOSPC``, which stops the pass with that error. Size the
+  map for the entries that stay as well.
+
+``status`` runs the script and reads the maps: ``PlansApplied`` names a
+map that lacks entries of the plan. It looks an entry up as a program
+does, so an LPM trie that answers a prefix of the plan with the same
+value from a shorter prefix counts as holding it. The entries a load or
+a pass writes are no event of the measurement register.
+
+A reconcile pass and ``status`` run the script of a upatch that has an
+XDP or a tcx program. A upatch without one gets the entries of its plan
+at load and at boot restore alone.
 
 Export a log record
 -------------------
@@ -382,23 +501,26 @@ loader whose data holds it, so an edited script never runs.
    * - Operation
      - With the plan
    * - ``upatch load``
-     - Attaches each link, in the order of the programs and then of the
-       ifindex, and pins it.
+     - Writes each map entry, in the order of the maps and then of the
+       keys. Then attaches each link, in the order of the programs and
+       then of the ifindex, and pins it.
    * - Boot restore
      - The same.
    * - ``upatch reconcile``
-     - Attaches the links the upatch lacks and removes the links the
-       plan no longer names.
+     - Writes the map entries when a map lacks one. Then attaches the
+       links the upatch lacks and removes the links the plan no longer
+       names.
    * - ``status``
-     - Attaches nothing. Under ``PlansApplied`` it lists each
-       difference between the plan and the links, and each ``"skip"``
-       link a device refuses.
+     - Writes and attaches nothing. Under ``PlansApplied`` it lists each
+       difference between the plan and the links, each map that lacks
+       entries of the plan, and each ``"skip"`` link a device refuses.
    * - ``upatch get``
-     - Attaches nothing. Under ``Device links`` it lists each link the
-       plan names and each link the upatch has, with its state.
+     - Writes and attaches nothing. Under ``Device links`` it lists each
+       link the plan names and each link the upatch has, with its
+       state.
    * - ``upatch map --all``
-     - Attaches nothing. With an OTLP endpoint it hands the links to
-       the export function of a script that names one, see
+     - Writes and attaches nothing. With an OTLP endpoint it hands the
+       links to the export function of a script that names one, see
        `Export a log record`_.
 
 :doc:`/upatches/write/attach-kinds` gives what each refusal of a device

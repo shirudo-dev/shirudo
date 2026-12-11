@@ -18,6 +18,12 @@ struct prog_spec;
 struct upatch;
 
 #define ATTACH_LINKS_MAX	65536u
+#define ATTACH_MAPS_MAX		64u
+#define ATTACH_MAP_ENTRIES_MAX	65536u
+/* The keys and values of a plan's entries together. */
+#define ATTACH_MAP_BYTES_MAX	(4u << 20)
+/* BPF_OBJ_NAME_LEN, the size of a map's name with its terminator. */
+#define ATTACH_MAP_NAME_SIZE	16
 
 /* Why the script runs, which it reads as input.reason. */
 enum attach_reason {
@@ -59,10 +65,36 @@ struct attach_link {
 	bool	skip_refused;
 };
 
-/* The links by program, then by device, each at most once. */
+/* An entry the plan wants in a map, its key and value bytes of the plan. */
+struct attach_map_entry {
+	const __u8	*key;
+	const __u8	*value;
+	__u32		key_len;
+	__u32		value_len;
+	/* An index into the plan's maps. */
+	__u32		map;
+};
+
+/* A map the plan writes: its entries by key, each key once. */
+struct attach_map {
+	char				name[ATTACH_MAP_NAME_SIZE];
+	const struct attach_map_entry	*entries;
+	__u32				nr_entries;
+};
+
+/*
+ * The links by program, then by device, each at most once, and the maps
+ * by name.
+ */
 struct attach_plan {
 	struct attach_link	*links;
 	__u32			nr_links;
+	struct attach_map	*maps;
+	__u32			nr_maps;
+	struct attach_map_entry	*entries;
+	__u32			nr_entries;
+	__u8			*bytes;
+	size_t			bytes_len;
 };
 
 /*
@@ -80,6 +112,10 @@ void attach_plan_free(struct attach_plan *plan);
 /* The link of the plan for the program on the device, or NULL. */
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 					   __u32 program, __u32 ifindex);
+
+/* The entry of the map with the len bytes at key for its key, or NULL. */
+const struct attach_map_entry *attach_map_find(const struct attach_map *map,
+					       const void *key, __u32 len);
 
 /* A link as shirudo found it, a row of the export function's input.attached. */
 struct attach_export_link {

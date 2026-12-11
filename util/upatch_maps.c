@@ -27,8 +27,10 @@
 #include <shirudo/string.h>
 #include <shirudo/upatch.h>
 
+#include "attach.h"
 #include "json.h"
 #include "hex.h"
+#include "log.h"
 #include "malloc.h"
 #include "paths.h"
 #include "serializer.h"
@@ -745,6 +747,202 @@ static int open_map_pin(const char *upatch, const char *map_name,
 	}
 	*fd_out = fd;
 	return 0;
+}
+
+static void plan_map_fill(struct plan_map *map, int fd,
+			  const struct bpf_map_info *info)
+{
+	*map = (struct plan_map){
+		.fd = fd,
+		.type = info->type,
+		.key_size = info->key_size,
+		.value_size = info->value_size,
+		.max_entries = info->max_entries,
+		.map_flags = info->map_flags,
+	};
+	memcpy(map->name, info->name, sizeof(map->name));
+}
+
+int plan_map_of_fd(int fd, struct plan_map *map)
+{
+	struct bpf_map_info info = {};
+	__u32 info_len = sizeof(info);
+
+	if (bpf_map_get_info_by_fd(fd, &info, &info_len))
+		return -errno;
+	plan_map_fill(map, fd, &info);
+	return 0;
+}
+
+void plan_maps_close(struct plan_map *maps, __u32 nr)
+{
+	__u32 i;
+
+	if (!maps)
+		return;
+	for (i = 0; i < nr; i++)
+		close(maps[i].fd);
+	xfree(maps, (size_t)nr * sizeof(*maps));
+}
+
+int plan_maps_open(const char *upatch, const struct attach_plan *plan,
+		   struct plan_map **maps)
+{
+	struct plan_map *open = NULL;
+	struct bpf_map_info info;
+	int fd, ret = 0;
+	__u32 i;
+
+	if (plan->nr_maps) {
+		open = xcalloc(plan->nr_maps, sizeof(*open));
+		if (!open)
+			return -ENOMEM;
+	}
+	for (i = 0; i < plan->nr_maps; i++) {
+		ret = open_map_pin(upatch, plan->maps[i].name, &fd, &info);
+		if (ret)
+			break;
+		plan_map_fill(&open[i], fd, &info);
+	}
+	if (!ret) {
+		*maps = open;
+		return 0;
+	}
+	while (i--)
+		close(open[i].fd);
+	xfree(open, (size_t)plan->nr_maps * sizeof(*open));
+	return ret;
+}
+
+static bool map_plan_type(__u32 type)
+{
+	return type == BPF_MAP_TYPE_HASH || type == BPF_MAP_TYPE_ARRAY ||
+	       type == BPF_MAP_TYPE_LPM_TRIE;
+}
+
+/* The first entry whose key or value is not of the map's size, or NULL. */
+static const struct attach_map_entry *
+map_plan_misfit(const struct plan_map *map, const struct attach_map *want)
+{
+	__u32 i;
+
+	for (i = 0; i < want->nr_entries; i++) {
+		const struct attach_map_entry *entry = &want->entries[i];
+
+		if (entry->key_len != map->key_size ||
+		    entry->value_len != map->value_size)
+			return entry;
+	}
+	return NULL;
+}
+
+/* The key of an array map is an index in the byte order of the host. */
+static int array_plan_check(const char *upatch, const struct plan_map *map,
+			    const struct attach_map *want)
+{
+	__u32 i, index;
+
+	for (i = 0; i < want->nr_entries; i++) {
+		memcpy(&index, want->entries[i].key, sizeof(index));
+		if (index < map->max_entries)
+			continue;
+		pr_err("attach plan: the array map %s of %s has %u entries, and the plan writes index %u",
+		       want->name, upatch, map->max_entries, index);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int map_plan_check(const char *upatch, const struct plan_map *map,
+			  const struct attach_map *want)
+{
+	const struct attach_map_entry *misfit;
+
+	if (!map_plan_type(map->type)) {
+		pr_err("attach plan: the map %s of %s is of the type %s, and a plan writes hash, array and LPM trie maps alone",
+		       want->name, upatch, map_type_name(map->type));
+		return -EINVAL;
+	}
+	misfit = map_plan_misfit(map, want);
+	if (misfit && misfit->key_len != map->key_size) {
+		pr_err("attach plan: the map %s of %s takes keys of %u bytes, and the plan has one of %u",
+		       want->name, upatch, map->key_size, misfit->key_len);
+		return -EINVAL;
+	}
+	if (misfit) {
+		pr_err("attach plan: the map %s of %s takes values of %u bytes, and the plan has one of %u",
+		       want->name, upatch, map->value_size, misfit->value_len);
+		return -EINVAL;
+	}
+	if (want->nr_entries > map->max_entries) {
+		pr_err("attach plan: the map %s of %s holds %u entries, and the plan has %u for it",
+		       want->name, upatch, map->max_entries, want->nr_entries);
+		return -EINVAL;
+	}
+	return map->type == BPF_MAP_TYPE_ARRAY ?
+	       array_plan_check(upatch, map, want) : 0;
+}
+
+int map_plan_missing(const struct plan_map *map, const struct attach_map *want,
+		     __u32 *missing)
+{
+	__u32 i, count = 0;
+	int ret = 0;
+	void *value;
+
+	if (!map_plan_type(map->type) || map_plan_misfit(map, want))
+		return -EINVAL;
+	value = xmalloc(max(map->value_size, 1U));
+	if (!value)
+		return -ENOMEM;
+	for (i = 0; i < want->nr_entries && !ret; i++) {
+		const struct attach_map_entry *entry = &want->entries[i];
+
+		if (!bpf_map_lookup_elem(map->fd, entry->key, value)) {
+			if (memcmp(value, entry->value, map->value_size))
+				count++;
+		} else if (errno == ENOENT) {
+			count++;
+		} else {
+			ret = -errno;
+		}
+	}
+	xfree(value, max(map->value_size, 1U));
+	if (!ret)
+		*missing = count;
+	return ret;
+}
+
+static int map_plan_write(const char *upatch, int fd,
+			  const struct attach_map *want)
+{
+	__u32 i;
+
+	for (i = 0; i < want->nr_entries; i++) {
+		const struct attach_map_entry *entry = &want->entries[i];
+		int err;
+
+		if (!bpf_map_update_elem(fd, entry->key, entry->value, BPF_ANY))
+			continue;
+		err = errno;
+		pr_err("attach plan: cannot write entry %u of %u into the map %s of %s: %s",
+		       i + 1, want->nr_entries, want->name, upatch, strerror(err));
+		return -err;
+	}
+	return 0;
+}
+
+int plan_maps_write(const char *upatch, const struct attach_plan *plan,
+		    const struct plan_map *maps)
+{
+	int ret = 0;
+	__u32 i;
+
+	for (i = 0; i < plan->nr_maps && !ret; i++)
+		ret = map_plan_check(upatch, &maps[i], &plan->maps[i]);
+	for (i = 0; i < plan->nr_maps && !ret; i++)
+		ret = map_plan_write(upatch, maps[i].fd, &plan->maps[i]);
+	return ret;
 }
 
 static struct btf *try_load_btf(__u32 btf_id)

@@ -150,7 +150,7 @@ static void a_plan_shirudo_cannot_carry_out_is_refused(void)
 		"7",
 		"{}",
 		"{ links = 1 }",
-		"{ links = {}, maps = {} }",
+		"{ links = {}, uprobes = {} }",
 		"{ links = {}, [1] = 2 }",
 		"{ links = { 1 } }",
 		"{ links = { [1] = { program = 'xdp_main', ifindex = 1 },"
@@ -189,6 +189,137 @@ static void a_plan_shirudo_cannot_carry_out_is_refused(void)
 			   "%s is a plan", refused[i]);
 		EXPECT_TRUE(!plan.links);
 	}
+}
+
+static void a_plan_names_the_entries_its_maps_need(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_returned("{ links = {}, maps = {"
+				"{ map = 'node_addrs', key = '\\2\\0', value = 'b' },"
+				"{ map = 'dev_cfg', key = 'k', value = '' },"
+				"{ map = 'node_addrs', key = '\\1', value = 'a\\0c' },"
+				"{ map = 'node_addrs', key = '\\2', value = 'c' } } }",
+				&plan), 0);
+	ASSERT_UEQ(plan.nr_maps, 2);
+	EXPECT_STREQ(plan.maps[0].name, "dev_cfg");
+	ASSERT_UEQ(plan.maps[0].nr_entries, 1);
+	EXPECT_UEQ(plan.maps[0].entries[0].key_len, 1);
+	EXPECT_UEQ(plan.maps[0].entries[0].value_len, 0);
+	EXPECT_STREQ(plan.maps[1].name, "node_addrs");
+	ASSERT_UEQ(plan.maps[1].nr_entries, 3);
+	EXPECT_UEQ(plan.maps[1].entries[0].key_len, 1);
+	EXPECT_MEMEQ(plan.maps[1].entries[0].key, "\1", 1);
+	EXPECT_UEQ(plan.maps[1].entries[0].value_len, 3);
+	EXPECT_MEMEQ(plan.maps[1].entries[0].value, "a\0c", 3);
+	EXPECT_MEMEQ(plan.maps[1].entries[1].key, "\2", 1);
+	EXPECT_MEMEQ(plan.maps[1].entries[1].value, "c", 1);
+	EXPECT_UEQ(plan.maps[1].entries[2].key_len, 2);
+	EXPECT_MEMEQ(plan.maps[1].entries[2].value, "b", 1);
+	EXPECT_TRUE(attach_map_find(&plan.maps[1], "\2\0", 2) ==
+		    &plan.maps[1].entries[2]);
+	EXPECT_TRUE(attach_map_find(&plan.maps[1], "\2", 1) ==
+		    &plan.maps[1].entries[1]);
+	EXPECT_TRUE(!attach_map_find(&plan.maps[1], "\3", 1));
+	EXPECT_TRUE(!attach_map_find(&plan.maps[0], "\1", 1));
+	attach_plan_free(&plan);
+
+	ASSERT_EQ(plan_returned("{ links = {}, maps = {} }", &plan), 0);
+	EXPECT_UEQ(plan.nr_maps, 0);
+	EXPECT_UEQ(plan.nr_entries, 0);
+	attach_plan_free(&plan);
+	ASSERT_EQ(plan_returned(ONE_LINK, &plan), 0);
+	EXPECT_UEQ(plan.nr_maps, 0);
+	EXPECT_TRUE(!plan.maps);
+	attach_plan_free(&plan);
+}
+
+static void map_entries_shirudo_cannot_write_are_refused(void)
+{
+	static const char *const refused[] = {
+		"{ links = {}, maps = 1 }",
+		"{ links = {}, maps = { 1 } }",
+		"{ links = {}, maps = { m = { map = 'm', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { [2] = { map = 'm', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = 1, key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = '', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = '.rodata', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = 'a/b', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = 'm\\0', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = '0123456789abcdef', key = 'k', value = 'v' } } }",
+		"{ links = {}, maps = { { map = 'm', value = 'v' } } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k' } } }",
+		"{ links = {}, maps = { { map = 'm', key = 1, value = 'v' } } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k', value = 2 } } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k', value = {} } } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k', value = 'v', flags = 1 } } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k', value = 'v' },"
+		"                      { map = 'n', key = 'k', value = 'v' },"
+		"                      { map = 'm', key = 'k', value = 'w' } } }",
+		"{ links = {}, maps = setmetatable({}, { __index = function()"
+		"  return { map = 'm', key = 'k', value = 'v' } end }), n = 1 }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, plan_returned(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.maps);
+		EXPECT_TRUE(!plan.entries);
+	}
+	ASSERT_EQ(plan_returned("{ links = {}, maps = {"
+				"{ map = '0123456789abcde', key = 'k', value = 'v' } } }",
+				&plan), 0);
+	EXPECT_STREQ(plan.maps[0].name, "0123456789abcde");
+	attach_plan_free(&plan);
+}
+
+static void a_plan_holds_as_many_map_entries_and_maps_as_the_caps(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of(BODY("local maps = {} "
+			       "for i = 1, 65536 do "
+			       "maps[i] = { map = 'm' .. i % 64, key = shirudo.u32le(65536 - i), value = 'v' } end "
+			       "return { links = {}, maps = maps }"), &plan), 0);
+	ASSERT_UEQ(plan.nr_entries, ATTACH_MAP_ENTRIES_MAX);
+	ASSERT_UEQ(plan.nr_maps, ATTACH_MAPS_MAX);
+	EXPECT_STREQ(plan.maps[0].name, "m0");
+	EXPECT_UEQ(plan.maps[0].nr_entries, ATTACH_MAP_ENTRIES_MAX / ATTACH_MAPS_MAX);
+	EXPECT_STREQ(plan.maps[ATTACH_MAPS_MAX - 1].name, "m9");
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(plan_of(BODY("local maps = {} "
+			       "for i = 1, 65537 do "
+			       "maps[i] = { map = 'm', key = shirudo.u32le(i), value = 'v' } end "
+			       "return { links = {}, maps = maps }"), &plan), -EINVAL);
+	EXPECT_EQ(plan_of(BODY("local maps = {} "
+			       "for i = 1, 65 do "
+			       "maps[i] = { map = 'm' .. i, key = 'k', value = 'v' } end "
+			       "return { links = {}, maps = maps }"), &plan), -EINVAL);
+}
+
+static void the_keys_and_values_of_a_plan_are_four_megabytes(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of(BODY("local big = string.rep('v', 1048575) "
+			       "local maps = {} "
+			       "for i = 1, 4 do "
+			       "maps[i] = { map = 'm', key = string.char(i), value = big } end "
+			       "return { links = {}, maps = maps }"), &plan), 0);
+	EXPECT_UEQ(plan.bytes_len, ATTACH_MAP_BYTES_MAX);
+	EXPECT_UEQ(plan.maps[0].entries[3].value_len, 1048575);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(plan_of(BODY("local big = string.rep('v', 1048575) "
+			       "local maps = {} "
+			       "for i = 1, 4 do "
+			       "maps[i] = { map = 'm', key = string.char(i), value = big } end "
+			       "maps[5] = { map = 'm', key = 'kk', value = '' } "
+			       "return { links = {}, maps = maps }"), &plan), -EINVAL);
 }
 
 static void a_name_two_programs_share_names_neither(void)
@@ -978,6 +1109,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(sources_load_in_order_into_one_state),
 	UNIT_CASE(a_script_that_fails_returns_no_plan),
 	UNIT_CASE(a_plan_shirudo_cannot_carry_out_is_refused),
+	UNIT_CASE(a_plan_names_the_entries_its_maps_need),
+	UNIT_CASE(map_entries_shirudo_cannot_write_are_refused),
+	UNIT_CASE(a_plan_holds_as_many_map_entries_and_maps_as_the_caps),
+	UNIT_CASE(the_keys_and_values_of_a_plan_are_four_megabytes),
 	UNIT_CASE(a_name_two_programs_share_names_neither),
 	UNIT_CASE(a_plan_holds_as_many_links_as_the_cap),
 	UNIT_CASE(a_dump_hands_the_script_each_answer),

@@ -294,7 +294,8 @@ purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
 ``init`` event's trust set reflects them.
 
-The links a load or a reconcile pass attaches are no events: the
+The links a load or a reconcile pass attaches are no events, and
+neither are the map entries it writes for a plan: the
 register measures the upatch, whose signed attach script decides them,
 not the devices of the node. Neither is a tcx link that a command
 creates again at its place in a chain, which the signed orders of the

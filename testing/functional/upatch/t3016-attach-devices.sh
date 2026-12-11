@@ -7,9 +7,10 @@
 # them: by kind, by an alternative name, with the facts of each record,
 # behind a device that outgrew the default buffer of a dump and one
 # whose answer fits no datagram of 64 KiB, and on more devices than the
-# constant instruction budget pays for. An export function of the script
-# joins the devices it reads with the links it is given, and returns the
-# same record for the same devices.
+# constant instruction budget pays for. A plan carries the entries it
+# wants in the maps of its upatch as bytes. An export function of the
+# script joins the devices it reads with the links it is given, and
+# returns the same record for the same devices.
 # Needs a private network namespace and dummy and veth devices (skips
 # otherwise).
 
@@ -357,6 +358,41 @@ test_expect_success 'an export function that fails prints its error and no recor
 		>"$WORK/missing.out" 2>"$WORK/missing.err" &&
 	! test -s "$WORK/missing.out" &&
 	grep -q "^attach script: no function missing" "$WORK/missing.err"
+'
+
+cat >"$WORK/entries.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	local plan = { links = {}, maps = {} }
+
+	for _, dev in ipairs(netdev.list()) do
+		if dev.kind == "dummy" then
+			plan.maps[#plan.maps + 1] = {
+				map = "dev_cfg",
+				key = shirudo.u32le(dev.ifindex),
+				value = shirudo.u16le(dev.mtu) .. string.char(dev.up and 1 or 0, 0),
+			}
+		end
+	end
+	plan.maps[#plan.maps + 1] = { map = "node_cfg", key = "\0\0\0\0", value = "dummies" }
+	return plan
+end
+EOF
+
+test_expect_success 'a plan carries the entries of its maps as bytes, by map and by key' '
+	in_netns "
+		ip link add d0 type dummy &&
+		ip link add v0 type veth peer name v1 &&
+		ip link add d1 mtu 9000 type dummy &&
+		ip link set dev d1 up &&
+		plan entries >\$WORK/entries.out &&
+		{
+			printf \"map dev_cfg %02x000000 dc050000\\n\" \$(ifindex d0) &&
+			printf \"map dev_cfg %02x000000 28230100\\n\" \$(ifindex d1) &&
+			echo \"map node_cfg 00000000 64756d6d696573\"
+		} >\$WORK/entries.want &&
+		cmp \$WORK/entries.out \$WORK/entries.want
+	"
 '
 
 test_expect_success 'a rule that fails prints its error and no plan' '
