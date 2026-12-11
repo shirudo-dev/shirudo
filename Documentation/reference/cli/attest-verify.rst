@@ -92,7 +92,8 @@ Options
    * - ``--evidence``
      - ``<evidence>``, a file, or ``-``
      - Required. The document ``shirudo attest`` wrote; ``-`` reads it
-       from standard input.
+       from standard input, before the command waits for the config
+       operation lock, so ``shirudo attest`` can write it on a target.
    * - ``--nonce``
      - ``<nonce>``, hexadecimal, up to 64 bytes
      - Required. The nonce the evidence was requested with.

@@ -254,22 +254,26 @@ PY
 	grep -q "the challenge was made for another endorsement key" "$W/other-ek.err"
 '
 
-# Each stage takes the config operation lock on the target and waits for
-# it before it reads, so the evidence goes in from a file: past the pipe's
-# buffer, attest would block holding the lock. A challenge fits.
-test_expect_success 'a challenge goes through a pipe from attest challenge to attest' '
+# On a target every shirudo command takes the config operation lock, and
+# attest reads its standard input before it does: otherwise a stage would
+# hold the lock waiting for its input while the stage writing it waits for
+# the lock.
+test_expect_success 'a challenge goes through a pipe into attest, its evidence into attest verify' '
 	"$SHIRUDO_BIN" attest challenge --evidence=- --ak-name="$AK" --ek-name="$EK" \
 		--output=- <"$W/evidence.json" 2>"$W/pipe.report" |
-	"$SHIRUDO_BIN" attest --nonce=1113 --challenge=- \
-		--output="$W/evidence-pipe.json" &&
+	"$SHIRUDO_BIN" attest --nonce=1113 --challenge=- |
+	tee "$W/evidence-pipe.json" |
+	"$SHIRUDO_BIN" attest verify --evidence=- --nonce=1113 --ak-name="$AK" \
+		--ek-name="$EK" --allow-runtime-events >"$W/pipe-verify.report" &&
+	grep -qx "verdict: ok" "$W/pipe-verify.report" &&
 	grep -qx "challenge: -" "$W/pipe.report" &&
 	credential=$(sed -n "s/^credential: //p" "$W/pipe.report") &&
 	[ "${#credential}" = 64 ] &&
-	"$SHIRUDO_BIN" attest verify --evidence=- --nonce=1113 --ak-name="$AK" \
-		--ek-name="$EK" --allow-runtime-events \
-		--expect-credential="$credential" <"$W/evidence-pipe.json" \
-		>"$W/pipe-verify.report" &&
-	grep -qx "verdict: ok" "$W/pipe-verify.report"
+	"$SHIRUDO_BIN" attest verify --evidence="$W/evidence-pipe.json" \
+		--nonce=1113 --ak-name="$AK" --ek-name="$EK" \
+		--allow-runtime-events --expect-credential="$credential" \
+		>"$W/pipe-credential.report" &&
+	grep -qx "verdict: ok" "$W/pipe-credential.report"
 '
 
 test_expect_success 'attest challenge --output=- writes the challenge alone to stdout' '

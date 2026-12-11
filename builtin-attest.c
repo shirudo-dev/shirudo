@@ -615,6 +615,29 @@ static int report_emit_json(const char *report, const char *verdict)
 	return ret;
 }
 
+/*
+ * Takes the config operation lock and the image state, which the
+ * dispatcher leaves to attest, once the command has read its input. On a
+ * target every shirudo command waits for the lock: one that held it while
+ * it waited for its standard input would stall a writer in the same
+ * pipeline, such as attest challenge --output=- or attest, waiting for the
+ * lock in turn.
+ */
+static bool attest_unentered;
+
+static int attest_enter(int argc, const char **argv)
+{
+	int ret;
+
+	if (attest_unentered)
+		return 0;
+	ret = image_enter("attest", argc, argv);
+
+	if (ret)
+		pr_err("shirudo: image state: %s", strerror(-ret));
+	return ret;
+}
+
 /* How a message names a file, which is standard input for "-". */
 static const char *input_name(const char *path)
 {
@@ -853,6 +876,10 @@ static int cmd_attest_verify(int argc, const char **argv)
 	}
 	if (read_evidence(evidence_path, &evidence, &evidence_len))
 		goto out;
+	if (attest_enter(argc, argv)) {
+		ret = 1;
+		goto out;
+	}
 	err = attest_verify(evidence, evidence_len, &x, report,
 			    ATTEST_REPORT_MAX);
 	if (err == -EINVAL) {
@@ -945,6 +972,10 @@ static int cmd_attest_challenge(int argc, const char **argv)
 	}
 	if (read_evidence(evidence_path, &evidence, &evidence_len))
 		goto out;
+	if (attest_enter(argc, argv)) {
+		ret = 1;
+		goto out;
+	}
 	/* With the challenge on stdout, what a reader sees goes to stderr. */
 	info = strcmp(out_path, "-") ? stdout : stderr;
 	err = attest_challenge_make(evidence, evidence_len, &pol,
@@ -1050,6 +1081,8 @@ static int cmd_attest_evidence(int argc, const char **argv)
 		       input_name(challenge_path));
 		return 2;
 	}
+	if (attest_enter(argc, argv))
+		return 1;
 
 	request = challenge_path ? &challenge : NULL;
 	ret = attest_evidence_config(nonce, nonce_len, mask, request,
@@ -1492,6 +1525,9 @@ int cmd_attest(int argc, const char **argv)
 
 		if (!sub)
 			return 2;
+		if ((!strcmp(sub, "enroll") || !strcmp(sub, "predict")) &&
+		    attest_enter(argc, argv))
+			return 1;
 		if (!strcmp(sub, "verify"))
 			return cmd_attest_verify(argc, argv);
 		if (!strcmp(sub, "challenge"))
@@ -1501,4 +1537,10 @@ int cmd_attest(int argc, const char **argv)
 		return cmd_attest_predict(argc, argv);
 	}
 	return cmd_attest_evidence(argc, argv);
+}
+
+int cmd_attest_unentered(int argc, const char **argv)
+{
+	attest_unentered = true;
+	return cmd_attest(argc, argv);
 }

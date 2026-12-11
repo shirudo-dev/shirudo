@@ -17,13 +17,13 @@ int main(int argc, const char **argv)
 	if (harden_self())
 		return 1;
 	if (argc > 2 && !strcmp(argv[1], "attest") && !strcmp(argv[2], "predict"))
-		return cmd_attest(argc - 1, argv + 1);
+		return cmd_attest_unentered(argc - 1, argv + 1);
 	if (enforcement_active() != 0) {
 		fputs("register CLI fixture requires an uninitialized target\n", stderr);
 		return 1;
 	}
 	if (argc > 1 && !strcmp(argv[1], "attest"))
-		return cmd_attest(argc - 1, argv + 1);
+		return cmd_attest_unentered(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "status"))
 		return cmd_status(argc - 1, argv + 1);
 	fputs("usage: test-register-cli attest|status [options]\n", stderr);

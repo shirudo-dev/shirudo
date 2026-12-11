@@ -27,8 +27,15 @@ struct config_update *image_update_context(void)
 	abort();
 }
 
+/* Nor does it take the config operation lock: attest_unentered says so. */
+int image_enter(const char *command, int argc, const char **argv)
+{
+	abort();
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
+	attest_unentered = true;
 	fuzz_output_capture();
 	return 0;
 }

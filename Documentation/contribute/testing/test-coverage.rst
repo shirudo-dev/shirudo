@@ -492,7 +492,9 @@ signed config image.
        challenges with P-384 and RSA endorsement keys, the refusal of
        one made for another endorsement key, a challenge piped from
        ``attest challenge --output=-`` into ``attest --challenge=-`` and
-       its evidence into ``attest verify --evidence=-``, and standard input
+       its evidence on into ``attest verify --evidence=-`` in one pipeline,
+       which holds only when each reads its input before it waits for the
+       config operation lock, and standard input
        that is no challenge, too long a one, or empty evidence. Default and requested
        status JSON give the saved log's size and entry count before a load,
        after it and after the unload. Only the requested report lists the

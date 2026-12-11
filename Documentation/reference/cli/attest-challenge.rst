@@ -77,7 +77,8 @@ Options
    * - ``--evidence``
      - ``<evidence>``, a file, or ``-``
      - Required. Evidence from the target; ``-`` reads it from standard
-       input.
+       input, before the command waits for the config operation lock, so
+       ``shirudo attest`` can write it on a target.
    * - ``--output``, ``-o``
      - ``<challenge>``, a path, or ``-``
      - Required. Where to write the challenge; ``-`` writes it to

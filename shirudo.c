@@ -150,8 +150,9 @@ int main(int argc, const char **argv)
 		return 1;
 	}
 
-	ret = image_enter(c->name, argc - 1, argv + 1);
-
+	/* attest enters once it has read its input: attest_enter(). */
+	ret = strcmp(c->name, "attest") ?
+	      image_enter(c->name, argc - 1, argv + 1) : 0;
 	if (ret) {
 		fprintf(stderr, "shirudo: image state: %s\n", strerror(-ret));
 		image_leave();

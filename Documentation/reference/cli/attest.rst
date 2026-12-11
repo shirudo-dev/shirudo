@@ -149,7 +149,8 @@ Options
      - ``<challenge>``, a file, or ``-``
      - none
      - Credential challenge from ``attest challenge`` to activate; ``-``
-       reads it from standard input.
+       reads it from standard input, before ``attest`` waits for the
+       config operation lock, so another shirudo command can write it.
    * - ``--output``, ``-o``
      - ``<path>``
      - standard output
