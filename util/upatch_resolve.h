@@ -45,6 +45,14 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 			    char *out, size_t cap);
 
 /*
+ * Hook string of a loaded BPF program before a link exists (e.g. when
+ * link creation fails with -E2BIG). attach_type disambiguates tracing
+ * kinds when known, or 0.
+ */
+int upatch_prog_location(struct btf *vbtf, int prog_fd, __u32 attach_type,
+			 char *out, size_t cap);
+
+/*
  * The runs the kernel skipped of one program of an upatch: the program's
  * recursion_misses and what its kprobe or kprobe multi link counts itself.
  */

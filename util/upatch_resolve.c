@@ -278,15 +278,74 @@ static int location_copy(char *out, size_t cap, const char *text)
 	return -E2BIG;
 }
 
+static int prog_btf_location(struct btf *vbtf,
+			     const struct bpf_prog_info *pinfo,
+			     __u32 attach_type, char *out, size_t cap)
+{
+	const char *attach_name = NULL;
+	struct btf *target_btf = vbtf;
+	struct btf *mod_btf = NULL;
+	const char *prefix;
+	int ret;
+
+	if (pinfo->attach_btf_id && pinfo->attach_btf_obj_id &&
+	    (!vbtf || pinfo->attach_btf_id >= btf__type_cnt(vbtf))) {
+		__u32 obj_id = pinfo->attach_btf_obj_id;
+
+		mod_btf = btf__load_from_kernel_by_id_split(obj_id, vbtf);
+		if (mod_btf)
+			target_btf = mod_btf;
+	}
+	if (target_btf && pinfo->attach_btf_id &&
+	    pinfo->attach_btf_id < btf__type_cnt(target_btf)) {
+		const struct btf_type *t;
+
+		t = btf__type_by_id(target_btf, pinfo->attach_btf_id);
+		if (t)
+			attach_name = btf__name_by_offset(target_btf,
+							  t->name_off);
+	}
+
+	prefix = loc_prefix(pinfo->type, attach_type);
+	if (!prefix)
+		prefix = libbpf_bpf_prog_type_str(pinfo->type);
+	if (!prefix)
+		prefix = "?";
+
+	/* Strip the bpf_lsm_ prefix the kernel mangles LSM hooks with. */
+	if (pinfo->type == BPF_PROG_TYPE_LSM && attach_name)
+		attach_name += str_has_prefix(attach_name, "bpf_lsm_");
+
+	if (attach_name && *attach_name)
+		ret = strsprintf(out, cap, "%s/%s", prefix, attach_name) < 0 ?
+		      -E2BIG : 0;
+	else
+		ret = location_copy(out, cap, prefix);
+	btf__free(mod_btf);
+	return ret;
+}
+
+int upatch_prog_location(struct btf *vbtf, int prog_fd, __u32 attach_type,
+			 char *out, size_t cap)
+{
+	struct bpf_prog_info info = {};
+	__u32 len = sizeof(info);
+
+	if (!out || !cap)
+		return -EINVAL;
+	out[0] = '\0';
+	if (bpf_prog_get_info_by_fd(prog_fd, &info, &len))
+		return -errno;
+	return prog_btf_location(vbtf, &info, attach_type, out, cap);
+}
+
 /* pinfo is the program's info when the caller has read it already. */
 static int link_location(struct btf *vbtf, int link_fd,
 			 const struct bpf_link_info *linfo,
 			 const struct bpf_prog_info *pinfo, char *out, size_t cap)
 {
 	struct bpf_prog_info info = {};
-	const char *attach_name = NULL;
 	__u32 attach_type = 0;
-	const char *prefix;
 	int ret;
 
 	if (linfo->type == BPF_LINK_TYPE_KPROBE_MULTI)
@@ -313,29 +372,7 @@ static int link_location(struct btf *vbtf, int link_fd,
 		pinfo = &info;
 	}
 
-	if (vbtf && pinfo->attach_btf_id &&
-	    pinfo->attach_btf_id < btf__type_cnt(vbtf)) {
-		const struct btf_type *t = btf__type_by_id(vbtf,
-							   pinfo->attach_btf_id);
-
-		if (t)
-			attach_name = btf__name_by_offset(vbtf, t->name_off);
-	}
-
-	prefix = loc_prefix(pinfo->type, attach_type);
-	if (!prefix)
-		prefix = libbpf_bpf_prog_type_str(pinfo->type);
-	if (!prefix)
-		prefix = "?";
-
-	/* Strip the bpf_lsm_ prefix the kernel mangles LSM hooks with. */
-	if (pinfo->type == BPF_PROG_TYPE_LSM && attach_name)
-		attach_name += str_has_prefix(attach_name, "bpf_lsm_");
-
-	if (attach_name && *attach_name)
-		return strsprintf(out, cap, "%s/%s", prefix, attach_name) < 0 ?
-		       -E2BIG : 0;
-	return location_copy(out, cap, prefix);
+	return prog_btf_location(vbtf, pinfo, attach_type, out, cap);
 }
 
 int upatch_resolve_location(struct btf *vbtf, const char *name,

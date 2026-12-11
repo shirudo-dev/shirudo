@@ -139,6 +139,11 @@ Find the cause
           module that is not loaded, a kernel without the kprobe PMU, or a
           missing ``/sys/fs/cgroup``. The command exits with 2.
       * - ``link_create``
+        - ``attach_hook_full``
+        - The hook has no free trampoline or cgroup slots left (``E2BIG``).
+          ``message`` names the full hook. Unload an upatch sharing that
+          hook, or attach elsewhere.
+      * - ``link_create``
         - ``attach_scope_mismatch``
         - The kernel attached somewhere else than the metadata names,
           because the command ran in another cgroup or network namespace

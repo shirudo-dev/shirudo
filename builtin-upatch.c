@@ -153,38 +153,6 @@ static const char *cat_from_target_errno(int e)
 	}
 }
 
-/*
- * attach_and_pin_progs() fails with a negative errno, or with a positive
- * enum xdp_attach_err for an XDP device.
- */
-static const char *cat_from_attach_err(int err)
-{
-	switch (err) {
-	case XDP_ERR_NO_MULTIBUF:
-		return "xdp_multibuf_unsupported";
-	case XDP_ERR_DRIVER_SETTINGS:
-		return "xdp_driver_refused";
-	case XDP_ERR_OCCUPIED:
-		return "xdp_device_occupied";
-	case XDP_ERR_LINK_SCOPE:
-	case -EXDEV:
-		return "attach_scope_mismatch";
-	case -ENOENT:
-	case -ENOTDIR:
-	case -ESRCH:
-		return "attach_target_missing";
-	case -ESTALE:
-		return "binary_mismatch";
-	case -EOPNOTSUPP:
-		return "kernel_abi_unsupported";
-	case -EACCES:
-	case -EPERM:
-		return "lsm_denied";
-	default:
-		return "unknown";
-	}
-}
-
 static const char *flag_str(const struct upatch *u)
 {
 	return upatch_is_unload(u) ? "UNLOAD-directive" : "LOAD";
@@ -1797,6 +1765,44 @@ static int attach_xdp_devices(int prog_fd, const struct prog_spec *spec,
 	return 0;
 }
 
+static bool kind_has_attach_limit(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_RAW_TRACEPOINT ||
+	       kind == UPATCH_ATTACH_FMOD_RET ||
+	       kind == UPATCH_ATTACH_CGROUP_SKB_INGRESS ||
+	       kind == UPATCH_ATTACH_CGROUP_SKB_EGRESS;
+}
+
+static void attach_failed_hook(int prog_fd, const struct prog_spec *spec,
+			       char *out, size_t cap)
+{
+	if (!out || !cap)
+		return;
+	out[0] = '\0';
+	if (spec->kind == UPATCH_ATTACH_RAW_TRACEPOINT ||
+	    spec->kind == UPATCH_ATTACH_FMOD_RET) {
+		__u32 attach_type = spec->kind == UPATCH_ATTACH_FMOD_RET ?
+				    BPF_MODIFY_RETURN : 0;
+		struct btf *vbtf = btf__load_vmlinux_btf();
+
+		if (!upatch_prog_location(vbtf, prog_fd, attach_type,
+					  out, cap) && out[0]) {
+			btf__free(vbtf);
+			return;
+		}
+		btf__free(vbtf);
+	}
+	if (spec->target[0]) {
+		if (strsprintf(out, cap, "%s/%s",
+			       attach_kind_name(spec->kind),
+			       spec->target) < 0)
+			out[0] = '\0';
+		return;
+	}
+	if (strscpy(out, attach_kind_name(spec->kind), cap) < 0)
+		out[0] = '\0';
+}
+
 /*
  * Serializers are pinned as programs for `upatch map`; the rest as links.
  * A failure unpins what this call pinned: the upatch is then neither
@@ -1805,7 +1811,9 @@ static int attach_xdp_devices(int prog_fd, const struct prog_spec *spec,
 static int attach_and_pin_progs(const struct loader_ctx *cx,
 				size_t prog_desc_off, __u32 nr_progs,
 				const char *name,
-				const struct prog_spec *specs)
+				const struct prog_spec *specs,
+				bool *hook_full,
+				char *failed_hook, size_t failed_hook_cap)
 {
 	char dir[PATH_MAX], serializers_dir[PATH_MAX + 16];
 	int grant __cleanup(pin_grant_close) = -1;
@@ -1820,6 +1828,8 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 	int test_fd = -1;
 	int ret;
 
+	if (hook_full)
+		*hook_full = false;
 	if (nr_progs == 0) {
 		pr_warn("upatch carries no programs to attach");
 		return 0;
@@ -1937,7 +1947,19 @@ static int attach_and_pin_progs(const struct loader_ctx *cx,
 
 		link_fd = prog_attach_for_spec(inner_fd, spec);
 		if (link_fd < 0) {
-			if (kind_has_uprobe_target(spec->kind))
+			bool is_hook_full = link_fd == -E2BIG &&
+					    kind_has_attach_limit(spec->kind);
+
+			if (is_hook_full) {
+				if (hook_full)
+					*hook_full = true;
+				attach_failed_hook(inner_fd, spec, failed_hook,
+						   failed_hook_cap);
+			}
+			if (is_hook_full && failed_hook && failed_hook[0])
+				pr_err("attach prog %u (%s): hook full (no free slots)",
+				       i, failed_hook);
+			else if (kind_has_uprobe_target(spec->kind))
 				pr_err("attach prog %u (%s %s:%s): %s", i,
 				       attach_kind_name(spec->kind),
 				       spec->uprobe_path, spec->target,
@@ -2754,15 +2776,21 @@ static int loader_run(struct signed_load *sl)
  */
 static int upatch_attach(const struct signed_load *sl)
 {
+	char hook[UPATCH_LOCATION_MAX] = {};
+	char msg[sizeof(sl->rep->message)];
+	bool hook_full = false;
 	int ret;
 
 	ret = attach_and_pin_progs(sl->cx, sl->prog_desc_off,
 				   sl->u->hdr.nr_progs, sl->upatch_name,
-				   sl->prog_specs);
+				   sl->prog_specs, &hook_full, hook,
+				   sizeof(hook));
 	if (!ret)
 		return 0;
-	rep_fail(sl->rep, "link_create", cat_from_attach_err(ret),
-		 -xdp_attach_errno(ret), "attach or pin failed");
+	report_attach_message(hook_full, hook, msg, sizeof(msg));
+	rep_fail(sl->rep, "link_create",
+		 report_attach_category(ret, hook_full),
+		 -xdp_attach_errno(ret), msg);
 	return 1;
 }
 

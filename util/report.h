@@ -23,8 +23,9 @@
  * Category strings: ok, tampered, keyring_missing, lsm_denied,
  *   signature_rejected, verifier_rejected, parser_rejected,
  *   payload_mismatch, already_loaded, already_unloaded, detach_failed,
- *   tpm_error, not_initialized, xdp_multibuf_unsupported,
- *   xdp_driver_refused, xdp_device_occupied, unknown.
+ *   tpm_error, not_initialized, attach_hook_full,
+ *   xdp_multibuf_unsupported, xdp_driver_refused, xdp_device_occupied,
+ *   unknown.
  */
 struct op_report {
 	bool		ok;
@@ -53,5 +54,10 @@ int report_encode(const struct op_report *r, const char *kernel_release,
 
 void report_set_log(struct op_report *r, const char *log);
 void report_free(struct op_report *r);
+
+/* err is an enum xdp_attach_err or a negative errno from link_create. */
+const char *report_attach_category(int err, bool hook_full);
+void report_attach_message(bool hook_full, const char *hook,
+			   char *out, size_t cap);
 
 #endif /* SHIRUDO_REPORT_H */
