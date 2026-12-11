@@ -660,7 +660,13 @@ static void open_in_root_resolves_as_the_root_would(void)
 	EXPECT_TRUE(st.st_dev == want.st_dev && st.st_ino == want.st_ino);
 	close(fd);
 	EXPECT_EQ(open_in_root(etc_fd, outside, O_RDONLY), -ENOENT);
-	EXPECT_EQ(open_in_root(etc_fd, "/proc/self/exe", O_RDONLY), -ENOENT);
+	/*
+	 * QEMU user emulation, which CI runs riscv64 under, answers an open
+	 * of /proc/self/exe itself, with ELOOP under RESOLVE_NO_MAGICLINKS,
+	 * where the kernel resolves the path in the root and finds nothing.
+	 */
+	fd = open_in_root(etc_fd, "/proc/self/exe", O_RDONLY);
+	EXPECT_TRUE(fd == -ENOENT || fd == -ELOOP);
 	EXPECT_EQ(open_in_root(etc_fd, "usr/lib", O_RDONLY), -EINVAL);
 
 	fd = open_in_root(-1, outside, O_RDONLY);
