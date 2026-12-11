@@ -5,7 +5,8 @@
  * Runs an attach script as shirudo does for a upatch and prints the plan
  * it returns, one link a line: the program, the ifindex and what a
  * refusal of the kernel does, and then one map entry a line: the map,
- * the key and the value in hex. With export it runs the export function
+ * the key and the value in hex, one owned map a line and one label a
+ * line: the path and the bit. With export it runs the export function
  * over the links given and prints the OTLP value of the table it returns.
  *
  *   test-attach-script [--upatch=<file.upatch>] \
@@ -188,6 +189,9 @@ static int print_plan(const struct attach_script *script,
 		if (plan->maps[i].owned)
 			printf("owned %s\n", plan->maps[i].name);
 	}
+	for (i = 0; i < plan->nr_labels; i++)
+		printf("label %s 0x%llx\n", plan->labels[i].path,
+		       plan->labels[i].bit);
 	return ret;
 }
 
@@ -259,6 +263,7 @@ int main(int argc, char **argv)
 	struct attach_script script = {
 		.sources = sources,
 		.programs = programs,
+		.policy = true,
 	};
 	struct attach_export_link links[LINKS_MAX] = {};
 	char *texts[SOURCES_MAX] = {};

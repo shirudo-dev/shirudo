@@ -171,6 +171,8 @@ struct policy_labeled {
 	__u32	files;
 	/* Of those, the ones whose label is without one of the bits. */
 	__u32	lacking;
+	/* Of those, the ones whose label policy_label_set() changed. */
+	__u32	changed;
 };
 
 /*
@@ -181,10 +183,10 @@ struct policy_labeled {
  * symbolic link among them. path is absolute and resolved as
  * open_in_root() resolves it in root_fd, -1 for the caller's root.
  *
- * policy_label_set() ORs the bits into each label and warns for a file
- * it cannot label, which then counts as lacking. policy_label_read()
- * changes nothing. Both return -errno when the file or the directory
- * cannot be opened or read.
+ * policy_label_set() ORs the bits into each label that lacks one, and
+ * warns for a file it cannot label, which then counts as lacking.
+ * policy_label_read() changes nothing. Both return -errno when the file
+ * or the directory cannot be opened or read.
  */
 int policy_label_set(int root_fd, const char *path, const char *pattern,
 		     __u64 bits, struct policy_labeled *labeled);

@@ -3013,6 +3013,39 @@ static void apply_policy_labels(const struct upatch *u, int root_fd)
 	}
 }
 
+/*
+ * A load names the paths that hold no file. A pass does not: a plan lists
+ * the paths a file has on any node.
+ */
+static void plan_labels_set(const char *upatch, const struct attach_plan *plan,
+			    int root_fd, bool name_absent)
+{
+	struct policy_labeled labeled;
+	__u32 i, next;
+	int ret;
+
+	for (i = 0; i < plan->nr_labels; i = next) {
+		const char *path = plan->labels[i].path;
+		__u64 bits = attach_label_bits(plan, i, &next);
+
+		ret = policy_label_set(root_fd, path, policy_path_pattern(path),
+				       bits, &labeled);
+		if (labeled.changed)
+			pr_audit("upatch: %s labeled %u %s at %s with the policy bits 0x%llx",
+				 upatch, labeled.changed,
+				 labeled.changed == 1 ? "file" : "files", path,
+				 bits);
+		if (ret == -ENOENT || ret == -ENOTDIR || (!ret && !labeled.files)) {
+			if (name_absent)
+				pr_warn("upatch: %s labels no file at %s", upatch,
+					path);
+		} else if (ret) {
+			pr_warn("upatch: cannot label %s for %s: %s", path,
+				upatch, strerror(-ret));
+		}
+	}
+}
+
 /* What the steps of upatch_apply() share. */
 struct signed_load {
 	const struct upatch	*u;
@@ -3909,6 +3942,8 @@ static int signed_load_run(struct signed_load *sl)
 		return 1;
 	}
 	apply_policy_labels(u, sl->root_fd);
+	if (sl->planned)
+		plan_labels_set(sl->upatch_name, &sl->plan, sl->root_fd, true);
 
 	pr_audit("upatch load: %s loaded, %u program%s, keyring %d",
 		 sl->upatch_name, u->hdr.nr_progs,
@@ -6758,11 +6793,12 @@ static const struct help_section upatch_plan_sections[] = {
 static const struct help upatch_plan_help = {
 	.usage   = "shirudo upatch plan <name> [--record <path>] [--json]",
 	.summary = "Run the attach script of a loaded upatch and print the plan it\n"
-		   "returns for the node as it is: the device links, the map entries\n"
-		   "and the maps the plan owns. The command changes no link and no\n"
-		   "map. With --record it also writes a recording of the dumps the\n"
-		   "script asked the kernel for, which `shirudo upatch replay` runs a\n"
-		   "script over on another machine (target).",
+		   "returns for the node as it is: the device links, the map entries,\n"
+		   "the maps the plan owns and the policy labels. The command changes\n"
+		   "no link, no map and no label. With --record it also writes a\n"
+		   "recording of the dumps the script asked the kernel for, which\n"
+		   "`shirudo upatch replay` runs a script over on another machine\n"
+		   "(target).",
 	.sections   = upatch_plan_sections,
 	.n_sections = ARRAY_SIZE(upatch_plan_sections),
 	.footer  =
@@ -6910,8 +6946,9 @@ static const struct help upatch_reconcile_help = {
 		   "plan: write the entries the plan names,\ndelete the others "
 		   "from a map the plan owns, attach the links that are "
 		   "missing\nand remove the ones the plan no longer names or "
-		   "whose device is gone. One pass;\nsystemd runs it when a "
-		   "network device changes and from a timer (target).",
+		   "whose device is gone. It also\nsets the policy labels of the "
+		   "plan. One pass; systemd runs it when a network\ndevice "
+		   "changes and from a timer (target).",
 	.sections   = upatch_reconcile_sections,
 	.n_sections = ARRAY_SIZE(upatch_reconcile_sections),
 	.footer  =
@@ -7326,6 +7363,13 @@ static bool plan_maps_applied(const char *upatch,
 	return applied;
 }
 
+static bool plan_labels_applied(const struct attach_plan *plan)
+{
+	__u32 lacking;
+
+	return !upatch_labels_lacking(plan, &lacking) && !lacking;
+}
+
 /*
  * A plan the maps do not take is a failed script: the upatch keeps what
  * it has, and the pass goes on to the others. 1 with a report for an
@@ -7472,6 +7516,7 @@ static int reconcile_apply(const struct xdp_work *w,
 		*script_failed |= refused;
 		goto out;
 	}
+	plan_labels_set(w->name, plan, -1, false);
 	ret = upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs, &pins,
 				 &missing.next);
 	if (ret) {
@@ -7537,7 +7582,8 @@ static int reconcile_links(const struct xdp_work *w,
 	applied = !upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs,
 				      &pins, &next) &&
 		  attach_plan_applied(plan, &pins) &&
-		  plan_maps_applied(w->name, plan);
+		  plan_maps_applied(w->name, plan) &&
+		  plan_labels_applied(plan);
 	attach_pins_free(&pins);
 	return applied ? 0 : reconcile_apply(w, plan, script_failed, rep);
 }

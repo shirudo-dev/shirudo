@@ -360,8 +360,10 @@ signed config image.
        the node gave; a changed script gives its own plan over the same
        recording, a dump the recording lacks fails the script, and a
        file that is no recording or a upatch without a script gives no
-       plan. Left out without a private network namespace or veth and
-       dummy devices
+       plan; the policy labels of a plan are printed by path and then
+       by bit, and a plan with a label is refused for a upatch that
+       does not declare the policy maps. Left out without a private
+       network namespace or veth and dummy devices
    * - ``t3022-plain-bpf-build``
      - ``build --bpf`` writes the header of an unsigned BPF object and
        the object's bytes as they were, and refuses ``--keys-dir``,
@@ -607,6 +609,17 @@ signed config image.
        writes the dumps of the run as an attach recording, for a script
        that fails as well, and not into sealed state; a upatch without
        a script and one that is not loaded have no plan
+   * - ``t3129-attach-labels``
+     - A load ORs the policy bits of its plan's labels into the file at
+       each path and the regular files a pattern matches, over a
+       preexisting xattr, and neither into a directory nor through a
+       symbolic link that matches; the upatch declares the policy maps
+       without a policy table and its program refuses an execution by
+       its bit; ``upatch plan`` prints the labels; a file that replaces
+       a labeled one, and one that comes to match the pattern, is a
+       difference in ``status`` until a reconcile pass labels it, with
+       no register event; a pass writes no label that holds its bits,
+       and an unload leaves the labels
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1931,9 +1944,10 @@ Coverage by area
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
        Labels at boot restore: ``t5108``. A labeled file without its
-       label in ``status``: ``t3122``. Unauthorized policy-xattr
-       changes: ``t6111``. Task and socket inheritance: ``t6141``,
-       ``t6142``. Unit: ``upatch_files``
+       label in ``status``: ``t3122``. Labels of an attach plan:
+       ``t3129``, ``t3021``. Unauthorized policy-xattr changes:
+       ``t6111``. Task and socket inheritance: ``t6141``, ``t6142``.
+       Unit: ``attach``, ``seal``, ``upatch_files``, ``upatch_verify``
    * - Telemetry
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
        ``t8007``, ``t8101`` to ``t8107``, ``t9101`` to ``t9105``,
