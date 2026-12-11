@@ -247,6 +247,7 @@ UTIL_SRCS := \
     util/tcx.c \
     util/netlink.c \
     util/attach.c \
+    util/attach_recording.c \
     util/measured.c \
     util/java_agent.c \
     util/keyring.c \
@@ -880,7 +881,7 @@ testing/helper/test-conditions: testing/helper/test-conditions.c util/conditions
 	$(Q)$(CC) $(CFLAGS) -o $@ $^
 
 testing/helper/test-attach-script: testing/helper/test-attach-script.c util/attach.o \
-		util/lua_sandbox.o util/netlink.o util/upatch.o util/json.o util/hex.o \
+		util/attach_recording.o util/lua_sandbox.o util/netlink.o util/upatch.o util/json.o util/hex.o \
 		util/io.o util/seal.o util/log.o util/string.o util/malloc.o \
 		util/upatch_rodata.o util/format.o $(LIBBPF_A)
 	@printf '  CC      $@\n'
@@ -1320,6 +1321,8 @@ $(FUZZ_OUT)/fuzz-upatch: testing/fuzz/fuzz-upatch.c $(FUZZ_BASE) \
                           util/upatch.c
 $(FUZZ_OUT)/fuzz-prog-metadata: testing/fuzz/fuzz-prog-metadata.c \
                                  $(FUZZ_BASE) util/upatch.c
+$(FUZZ_OUT)/fuzz-attach-recording: testing/fuzz/fuzz-attach-recording.c \
+                                    $(FUZZ_BASE) util/attach_recording.c
 $(FUZZ_OUT)/fuzz-rodata: testing/fuzz/fuzz-rodata.c $(FUZZ_BASE) \
                           util/upatch.c util/upatch_rodata.c util/format.c \
                           util/io.c $(FUZZ_SEAL) $(LIBBPF_A)
@@ -1415,7 +1418,8 @@ $(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
                        tools/shirudo-build/jar.c
 $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               testing/fuzz/output.c builtin-upatch.c \
-                              builtin.h util/attach.c util/chain.c \
+                              builtin.h util/attach.c util/attach_recording.c \
+                              util/chain.c \
                               util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
                               util/format.c \

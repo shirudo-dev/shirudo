@@ -14,6 +14,7 @@
 
 #include "unit.h"
 #include "attach.h"
+#include "attach_recording.h"
 #include "lua_sandbox.h"
 #include "netlink_test.h"
 #include "upatch.h"
@@ -817,6 +818,155 @@ static void a_dump_hands_the_script_each_answer(void)
 	EXPECT_MEMEQ(fake_kernel.request + NLMSG_HDRLEN, "ask", 3);
 }
 
+/* The script of text, run for its plan with its dumps recorded or replayed. */
+static int plan_with(const char *text, struct attach_recorder *recorder,
+		     struct attach_recording *recording, struct attach_plan *plan)
+{
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = strlen(text),
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+
+	if (recorder)
+		return attach_script_record(&script, NULL, ATTACH_REASON_LOAD,
+					    recorder, plan);
+	return attach_script_replay(&script, NULL, ATTACH_REASON_LOAD, recording,
+				    plan);
+}
+
+static void a_run_replays_the_dumps_another_recorded(void)
+{
+	struct attach_recorder recorder = {};
+	struct attach_recording recording;
+	struct attach_plan plan = {};
+	const __u8 *bytes;
+	__u32 sockets;
+	size_t len;
+
+	fake_link(4, "eth0");
+	fake_link(2, "bond0");
+	fake_done(0);
+	ASSERT_EQ(plan_with(EVERY_DEVICE, &recorder, NULL, &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 2);
+	attach_plan_free(&plan);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	ASSERT_UEQ(recording.nr_dumps, 1);
+	EXPECT_UEQ(recording.dumps[0].protocol, NETLINK_ROUTE);
+	EXPECT_UEQ(recording.dumps[0].type, RTM_GETLINK);
+	EXPECT_MEMEQ(recording.dumps[0].request, "ask", 3);
+	EXPECT_UEQ(recording.dumps[0].nr_answers, 2);
+
+	sockets = fake_kernel.sockets;
+	ASSERT_EQ(plan_with(EVERY_DEVICE, NULL, &recording, &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 2);
+	EXPECT_UEQ(plan.links[0].ifindex, 2);
+	EXPECT_UEQ(plan.links[1].ifindex, 4);
+	attach_plan_free(&plan);
+	/* A second run starts the recording over, and a dump asked twice gets it twice. */
+	ASSERT_EQ(plan_with(BODY("local first = shirudo.nl_dump(0, 18, 'ask') "
+				 "local again = shirudo.nl_dump(0, 18, 'ask') "
+				 "assert(#first == 2 and #again == 2) "
+				 "assert(again[2]:u32(4) == 2) "
+				 "return { links = {} }"), NULL, &recording, &plan), 0);
+	attach_plan_free(&plan);
+	EXPECT_UEQ(fake_kernel.sockets, sockets);
+	attach_recorder_free(&recorder);
+}
+
+static void a_replay_fails_on_a_dump_its_recording_lacks(void)
+{
+	static const char *const lacking[] = {
+		BODY("shirudo.nl_dump(0, 18, 'asks') return { links = {} }"),
+		BODY("shirudo.nl_dump(0, 22, 'ask') return { links = {} }"),
+		BODY("shirudo.nl_dump(16, 18, 'ask') return { links = {} }"),
+	};
+	struct attach_recorder recorder = {};
+	struct attach_recording recording;
+	struct attach_plan plan = {};
+	const __u8 *bytes;
+	__u32 sockets;
+	size_t len, i;
+
+	fake_link(4, "eth0");
+	fake_done(0);
+	ASSERT_EQ(plan_with(EVERY_DEVICE, &recorder, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	sockets = fake_kernel.sockets;
+	for (i = 0; i < ARRAY_SIZE(lacking); i++) {
+		UNIT_CHECK(0, plan_with(lacking[i], NULL, &recording, &plan) == -EINVAL,
+			   "%s has a plan", lacking[i]);
+		EXPECT_TRUE(!plan.links);
+	}
+	EXPECT_UEQ(fake_kernel.sockets, sockets);
+	attach_recorder_free(&recorder);
+}
+
+static void a_recorder_keeps_the_dumps_of_a_run_that_fails(void)
+{
+	struct attach_recorder recorder = {};
+	struct attach_recording recording;
+	struct attach_plan plan = {};
+	const __u8 *bytes;
+	size_t len;
+
+	fake_link(4, "eth0");
+	fake_done(0);
+	EXPECT_EQ(plan_with(BODY("shirudo.nl_dump(0, 18, '') error('no rule')"),
+			    &recorder, NULL, &plan), -EINVAL);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	EXPECT_UEQ(recording.nr_dumps, 1);
+	EXPECT_UEQ(recording.dumps[0].nr_answers, 1);
+	attach_recorder_free(&recorder);
+
+	/* A dump the kernel refuses is none of the recording. */
+	fake_done(-EPERM);
+	EXPECT_EQ(plan_with(EVERY_DEVICE, &recorder, NULL, &plan), -EINVAL);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	EXPECT_UEQ(recording.nr_dumps, 0);
+	attach_recorder_free(&recorder);
+}
+
+static void the_answers_of_a_recording_pay_for_the_work_of_reading_them(void)
+{
+	struct attach_recorder recorder = {};
+	struct attach_recording recording;
+	struct attach_plan plan = {};
+	__u8 answers[2000 * 8] = {};
+	const __u8 *bytes;
+	size_t len;
+	__u32 i;
+
+	for (i = 0; i < 2000; i++)
+		answers[i * 8] = 4;
+	attach_recorder_dump(&recorder, 0, 18, "", 0, answers, sizeof(answers), 2000);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	ASSERT_EQ(plan_with(BODY("local n = 0 "
+				 "for _, msg in ipairs(shirudo.nl_dump(0, 18, '')) do "
+				 "for i = 1, 200 do n = n + msg:len() end end"
+				 " assert(n == 2000 * 200 * 4) "
+				 "return { links = {} }"), NULL, &recording, &plan), 0);
+	attach_plan_free(&plan);
+	/* The same work without the answers is more than a run pays for. */
+	EXPECT_EQ(plan_with(BODY("local n, word = 0, 'four' "
+				 "for answer = 1, 2000 do "
+				 "for i = 1, 200 do n = n + word:len() end end"
+				 " return { links = {} }"), NULL, &recording, &plan),
+		  -EINVAL);
+	attach_recorder_free(&recorder);
+}
+
 static void an_answer_is_read_by_offset_and_by_attribute(void)
 {
 	struct attach_plan plan = {};
@@ -1536,6 +1686,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_name_two_programs_share_names_neither),
 	UNIT_CASE(a_plan_holds_as_many_links_as_the_cap),
 	UNIT_CASE(a_dump_hands_the_script_each_answer),
+	UNIT_CASE(a_run_replays_the_dumps_another_recorded),
+	UNIT_CASE(a_replay_fails_on_a_dump_its_recording_lacks),
+	UNIT_CASE(a_recorder_keeps_the_dumps_of_a_run_that_fails),
+	UNIT_CASE(the_answers_of_a_recording_pay_for_the_work_of_reading_them),
 	UNIT_CASE(an_answer_is_read_by_offset_and_by_attribute),
 	UNIT_CASE(a_request_is_only_ever_a_read),
 	UNIT_CASE(a_dump_that_fails_is_an_error_of_the_script),

@@ -1513,6 +1513,19 @@ Upatch format, metadata, and writers
      - Accepted exactly as the chunk asked for, by index, count, page and
        cursors, of this invocation and format, naming no more bytes than
        a chunk carries; ``-EINVAL`` without a chunk or for invocation 0
+   * - ``attach-recording``
+     - ``attach_recording_parse()`` and ``attach_recording_answer()`` of
+       :src:`util/attach_recording.c`
+     - Files of 0, 11, 12, 20, 35 to 38, 40 to 42, 60, 61 and 64 bytes
+       of any value, which reach a recording without a dump, one dump
+       with a request of up to 2 bytes and up to 7 answers, two dumps,
+       and every refusal; any request of up to 2 bytes asked of it
+     - The request and the answers of each dump lie inside the file;
+       each answer ends inside the answers of its dump and the last one
+       where they end; the last dump ends the file, and a file without
+       a dump is its header; a refusal is ``-EBADMSG``; a dump handed to
+       a run is one of the file's, of the protocol, type and length
+       asked for
 
 .. _cbmc-coverage-cli:
 
@@ -2351,7 +2364,10 @@ memory cap of a script's state in :src:`util/lua_sandbox.c`; the checks
 ``encode_value()`` writes for a table of the plan by the BTF type of its
 map, the limits of
 ``shirudo.nl_dump()`` and the strings ``attach_script_open()`` lays out
-in :src:`util/attach.c`; and the
+in :src:`util/attach.c`; the writer of a recording,
+``attach_recorder_dump()`` in :src:`util/attach_recording.c`, which the
+``attach-recording`` fuzz target reads back, and which of a request's
+recorded dumps a run gets; and the
 label comparisons of
 :src:`util/seal.c`.
 

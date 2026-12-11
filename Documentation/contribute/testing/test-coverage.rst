@@ -309,7 +309,12 @@ signed config image.
        key, and names the maps it owns, each once; an
        export function joins the devices it reads with the links it is
        given, returns the same bytes for the same devices, and prints
-       its error and no record when it fails or is not there
+       its error and no record when it fails or is not there; a run
+       records its dumps, and over that recording the rule gives the
+       same plan in a namespace without the devices, another rule its
+       own, a rule that asks for a dump the recording lacks fails, and
+       a file cut short, with a byte added or of other content gives no
+       plan
    * - ``t3017-tcx-metadata``
      - A ``tcx/ingress`` and a ``tcx/egress`` program build with their
        attach script and sign their direction and no device, each alone
@@ -1315,8 +1320,9 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 53 of the modules in
-:src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
+The unit suites in :src:`testing/unit/` cover 54 of the modules in
+:src:`util/`: ``attach``, ``attach_recording``, ``attest``, ``bpm_cleanup``,
+``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
@@ -1366,6 +1372,9 @@ output.
 
    * - Fuzz target
      - Input
+   * - ``attach-recording``
+     - The recording of an attach script's dumps, which the writer gives
+       back as the same bytes
    * - ``attest``
      - Evidence as ``attest verify`` reads it, and challenges
    * - ``attest-report``
@@ -1583,9 +1592,10 @@ Coverage by area
        and ``t3124`` and ``t8001`` for the record
        of an export function. Fuzz: ``upatch``, ``upatch-info``,
        ``rodata`` for the variables a script reads and the types of the
-       maps its plan names. Unit:
-       ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
-       ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
+       maps its plan names, ``attach-recording`` for the recording of
+       its dumps. Unit:
+       ``attach``, ``attach_recording``, ``lua_sandbox``, ``netlink``,
+       ``upatch``, ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,

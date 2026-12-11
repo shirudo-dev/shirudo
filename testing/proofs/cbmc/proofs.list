@@ -24,6 +24,7 @@ upatch-header		--unwind 2 --unwindset memchr.0:257
 upatch-decoders		--unwind 2 --unwindset memchr.0:65,parse_decoders.0:3,harness.0:3
 upatch-attach-script	--unwind 2 --unwindset memchr.0:65,attach_entries_tile.0:5,attach_orders_tile.0:1,harness.0:5,harness.1:3
 upatch-attach-orders	--unwind 2 --unwindset memchr.0:65,attach_entries_tile.0:3,attach_orders_tile.0:3,upatch_name_valid.0:7,upatch_named.0:7,strlen.0:7,strcmp.0:7,upatch_attach_orders_fit.0:3,one_byte_each.0:3,orders_fit.0:3,harness.0:3 LEN=4-6
+attach-recording	--unwind 4 --unwindset answers_fit.0:9,check_dump.0:9 --object-bits 12 LEN=0,11,12,20,35-38,40-42,60,61,64
 upatch-policy-labels	--unwind 3 --unwindset policy_path_valid.0:257,path_valid.0:257 LEN=0,19,20,4187,4188,4189,8356
 upatch-policy-pattern	--unwind 15
 upatch-name		--unwind 33 --unwindset upatch_name_valid.0:251,long_name_valid.1:251

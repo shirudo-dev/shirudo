@@ -8,7 +8,8 @@
  * the key and the value in hex. With export it runs the export function
  * over the links given and prints the OTLP value of the table it returns.
  *
- *   test-attach-script [--upatch=<file.upatch>] <load|boot|event> \
+ *   test-attach-script [--upatch=<file.upatch>] \
+ *                      [--record=<file>|--replay=<file>] <load|boot|event> \
  *                      <entrypoint> <device-programs> <other-programs> \
  *                      <source>...
  *   test-attach-script [--upatch=<file.upatch>] export[=<links>] \
@@ -20,19 +21,24 @@
  * <program>:<ifindex>:<state>[:<reason>][,...]. The sources load in the
  * order given. The script reads the devices of the network namespace the
  * helper runs in, and as input.rodata the variables of the upatch that
- * --upatch names.
+ * --upatch names. With --record the dumps of the run go to the file as a
+ * recording, and with --replay the run reads them from one and opens no
+ * socket.
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 
 #include "util/attach.h"
+#include "util/attach_recording.h"
 #include "util/hex.h"
 #include "util/io.h"
 #include "util/malloc.h"
@@ -205,6 +211,47 @@ static int read_sources(char **paths, int nr, struct attach_source *sources,
 	return 0;
 }
 
+static int plan_recorded(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 const char *path, struct attach_plan *plan)
+{
+	struct attach_recorder recorder = {};
+	const __u8 *bytes;
+	int fd, ret, err;
+	size_t len;
+
+	ret = attach_script_record(script, u, reason, &recorder, plan);
+	err = attach_recorder_bytes(&recorder, &bytes, &len);
+	fd = err ? -1 : open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0 || write_complete(fd, bytes, len) || close(fd)) {
+		fprintf(stderr, "test-attach-script: cannot write %s\n", path);
+		ret = ret ? ret : -EIO;
+	}
+	attach_recorder_free(&recorder);
+	return ret;
+}
+
+static int plan_replayed(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 const char *path, struct attach_plan *plan)
+{
+	struct attach_recording recording;
+	__u8 *bytes = NULL;
+	size_t len = 0;
+	int ret;
+
+	ret = read_file(path, ATTACH_RECORDING_BYTES_MAX, &bytes, &len);
+	if (!ret)
+		ret = attach_recording_parse(bytes, len, &recording);
+	if (ret)
+		fprintf(stderr, "test-attach-script: %s: %s\n", path,
+			strerror(-ret));
+	else
+		ret = attach_script_replay(script, u, reason, &recording, plan);
+	xfree(bytes, bytes ? len + 1 : 0);
+	return ret;
+}
+
 int main(int argc, char **argv)
 {
 	struct attach_program programs[PROGRAMS_MAX];
@@ -216,6 +263,7 @@ int main(int argc, char **argv)
 	struct attach_export_link links[LINKS_MAX] = {};
 	char *texts[SOURCES_MAX] = {};
 	struct attach_plan plan = {};
+	const char *record = NULL, *replay = NULL;
 	const struct upatch *upatch = NULL;
 	enum attach_reason reason;
 	struct upatch u = {};
@@ -234,14 +282,23 @@ int main(int argc, char **argv)
 		argv++;
 		argc--;
 	}
+	if (argc > 1 && str_has_prefix(argv[1], "--record=")) {
+		record = argv[1] + strlen("--record=");
+		argv++;
+		argc--;
+	} else if (argc > 1 && str_has_prefix(argv[1], "--replay=")) {
+		replay = argv[1] + strlen("--replay=");
+		argv++;
+		argc--;
+	}
 	export = argc > 1 && (!strcmp(argv[1], "export") ||
 			      str_has_prefix(argv[1], "export="));
-	if (argc < 6 || argc > 5 + SOURCES_MAX ||
+	if (argc < 6 || argc > 5 + SOURCES_MAX || (export && (record || replay)) ||
 	    (export ? add_links(argv[1], links, &nr_links) :
 		      reason_of(argv[1], &reason)) ||
 	    add_programs(argv[3], true, programs, &script.nr_programs) ||
 	    add_programs(argv[4], false, programs, &script.nr_programs)) {
-		fprintf(stderr, "usage: test-attach-script [--upatch=<file.upatch>] <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
+		fprintf(stderr, "usage: test-attach-script [--upatch=<file.upatch>] [--record=<file>|--replay=<file>] <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
 		return 2;
 	}
 	if (export)
@@ -252,6 +309,10 @@ int main(int argc, char **argv)
 	ret = read_sources(argv + 5, argc - 5, sources, texts);
 	if (!ret && export)
 		ret = print_export(&script, upatch, links, nr_links);
+	else if (!ret && record)
+		ret = plan_recorded(&script, upatch, reason, record, &plan);
+	else if (!ret && replay)
+		ret = plan_replayed(&script, upatch, reason, replay, &plan);
 	else if (!ret)
 		ret = attach_script_plan(&script, upatch, reason, &plan);
 	if (!ret && !export)

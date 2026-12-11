@@ -15,6 +15,8 @@
 
 #include <linux/types.h>
 
+struct attach_recorder;
+struct attach_recording;
 struct prog_spec;
 struct upatch;
 
@@ -116,6 +118,27 @@ int attach_script_plan(const struct attach_script *script,
 		       const struct upatch *u, enum attach_reason reason,
 		       struct attach_plan *plan);
 void attach_plan_free(struct attach_plan *plan);
+
+/*
+ * As attach_script_plan(), and adds each dump the kernel answers to the
+ * recorder, the dumps of a run that fails among them. A dump the recorder
+ * cannot take changes nothing of the run: attach_recorder_bytes() says so.
+ */
+int attach_script_record(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 struct attach_recorder *recorder,
+			 struct attach_plan *plan);
+
+/*
+ * As attach_script_plan(), with the dumps answered from the recording
+ * attach_recording_parse() read: the run opens no socket, and a dump the
+ * recording does not hold fails the script. The answers count toward the
+ * limits of a run as the kernel's do.
+ */
+int attach_script_replay(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 struct attach_recording *recording,
+			 struct attach_plan *plan);
 
 /* The link of the plan for the program on the device, or NULL. */
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,

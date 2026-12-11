@@ -20,11 +20,13 @@
 
 #include <bpf/btf.h>
 
+#include <shirudo/byteorder.h>
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
 #include <shirudo/string.h>
 
 #include "attach.h"
+#include "attach_recording.h"
 #include "json.h"
 #include "log.h"
 #include "lua_sandbox.h"
@@ -58,9 +60,13 @@ struct attach_run {
 	__u32				dumps;
 	/* Bytes of answers the run may still take, netlink headers included. */
 	size_t				answer_room;
+	/* Answers the dumps in the kernel's stead, when not NULL. */
+	struct attach_recording		*recording;
+	/* Takes each dump the kernel answered, when not NULL. */
+	struct attach_recorder		*recorder;
 };
 
-/* The answers of one dump, each behind its length, a __u32. */
+/* The answers of one dump, each behind its length, a __le32 as a recording has it. */
 struct answers {
 	struct attach_run	*run;
 	__u8			*bytes;
@@ -68,6 +74,12 @@ struct answers {
 	size_t			cap;
 	__u32			count;
 	size_t			taken;
+};
+
+/* The answers a script is handed, the kernel's or a recording's. */
+struct answer_list {
+	const __u8	*bytes;
+	__u32		count;
 };
 
 static bool whole_number(lua_Number n, __u32 max, __u32 *out)
@@ -111,19 +123,18 @@ static int keep_answer(const void *data, size_t len, void *ctx)
 	struct answers *answers = ctx;
 	struct attach_run *run = answers->run;
 	size_t room = run->answer_room - answers->taken;
-	__u32 size = (__u32)len;
 	int ret;
 
 	if (!lua_sandbox_time_left(run->sb))
 		return -ETIMEDOUT;
 	if (len > room || room - len < NLMSG_HDRLEN)
 		return -EMSGSIZE;
-	ret = answers_room(answers, answers->len + sizeof(size) + len);
+	ret = answers_room(answers, answers->len + sizeof(__le32) + len);
 	if (ret)
 		return ret;
-	memcpy(answers->bytes + answers->len, &size, sizeof(size));
-	memcpy(answers->bytes + answers->len + sizeof(size), data, len);
-	answers->len += sizeof(size) + len;
+	put_le32(answers->bytes + answers->len, (__u32)len);
+	memcpy(answers->bytes + answers->len + sizeof(__le32), data, len);
+	answers->len += sizeof(__le32) + len;
 	answers->taken += NLMSG_HDRLEN + len;
 	answers->count++;
 	return 0;
@@ -149,17 +160,76 @@ static int dump_answers(struct nl_request *req, int protocol,
 /* Called protected with the result table and the answers. */
 static int push_answers(lua_State *L)
 {
-	const struct answers *answers = lua_touserdata(L, 2);
+	const struct answer_list *answers = lua_touserdata(L, 2);
 	size_t off = 0;
 	__u32 size, i;
 
 	for (i = 1; i <= answers->count; i++) {
-		memcpy(&size, answers->bytes + off, sizeof(size));
-		lua_push_slot(L, answers->bytes + off + sizeof(size), size);
+		size = get_le32(answers->bytes + off);
+		lua_push_slot(L, answers->bytes + off + sizeof(__le32), size);
 		lua_rawseti(L, 1, (int)i);
-		off += sizeof(size) + size;
+		off += sizeof(__le32) + size;
 	}
 	return 0;
+}
+
+/*
+ * What the answers of a recorded dump cost a run, as keep_answer() counts
+ * those of the kernel, so a replay fails where the run on the node would.
+ */
+static int recorded_cost(const struct attach_run *run,
+			 const struct attach_recorded_dump *dump, size_t *cost)
+{
+	size_t headers;
+
+	if (check_mul_overflow((size_t)dump->nr_answers, (size_t)NLMSG_HDRLEN,
+			       &headers) ||
+	    check_add_overflow(headers, dump->answers_len -
+			       dump->nr_answers * sizeof(__le32), cost) ||
+	    *cost > run->answer_room)
+		return -EMSGSIZE;
+	return 0;
+}
+
+/* The answers of the dump: the kernel's in bytes the caller frees, or the recording's. */
+static int read_answers(struct attach_run *run, struct nl_request *req,
+			__u32 protocol, struct answers *kernel,
+			struct answer_list *list, size_t *cost)
+{
+	size_t len = req->hdr.nlmsg_len - NLMSG_HDRLEN;
+	const struct attach_recorded_dump *dump;
+	int ret;
+
+	BUILD_BUG_ON(ATTACH_DUMPS_MAX > ATTACH_RECORDING_DUMPS_MAX);
+	BUILD_BUG_ON(sizeof_field(struct nl_request, data) !=
+		     ATTACH_RECORDING_REQUEST_MAX);
+	if (run->recording) {
+		dump = attach_recording_answer(run->recording, protocol,
+					       req->hdr.nlmsg_type, req->data,
+					       len);
+		if (!dump)
+			return -ENODATA;
+		*list = (struct answer_list){ dump->answers, dump->nr_answers };
+		return recorded_cost(run, dump, cost);
+	}
+	ret = dump_answers(req, (int)protocol, kernel);
+	if (ret)
+		return ret;
+	if (run->recorder)
+		attach_recorder_dump(run->recorder, protocol,
+				     req->hdr.nlmsg_type, req->data, len,
+				     kernel->bytes, kernel->len, kernel->count);
+	*list = (struct answer_list){ kernel->bytes, kernel->count };
+	*cost = kernel->taken;
+	return 0;
+}
+
+/* -ENODATA is the kernel's own answer to a dump too, but for a replay, which asks it nothing. */
+static const char *dump_error(const struct attach_run *run, int err)
+{
+	if (run->recording && err == -ENODATA)
+		return "the recording holds no answer to this request";
+	return strerror(-err);
 }
 
 static void check_dump_request(lua_State *L, struct attach_run *run,
@@ -192,8 +262,9 @@ static int host_nl_dump(lua_State *L)
 	__u32 type = check_whole_number(L, 2, USHRT_MAX);
 	struct answers answers = { .run = run };
 	struct nl_request req = {};
+	struct answer_list list;
 	const char *request;
-	size_t len;
+	size_t len, cost;
 	int ret;
 
 	request = luaL_checklstring(L, 3, &len);
@@ -207,18 +278,18 @@ static int host_nl_dump(lua_State *L)
 	lua_pushcfunction(L, push_answers);
 	lua_pushvalue(L, -2);
 
-	ret = dump_answers(&req, (int)protocol, &answers);
+	ret = read_answers(run, &req, protocol, &answers, &list, &cost);
 	if (ret) {
 		xfree(answers.bytes, answers.cap);
-		return luaL_error(L, "nl_dump: %s", strerror(-ret));
+		return luaL_error(L, "nl_dump: %s", dump_error(run, ret));
 	}
-	lua_pushlightuserdata(L, &answers);
+	lua_pushlightuserdata(L, &list);
 	ret = lua_pcall(L, 2, 0, 0);
 	xfree(answers.bytes, answers.cap);
 	if (ret)
 		return lua_error(L);
-	run->answer_room -= answers.taken;
-	lua_sandbox_grant(run->sb, (__u64)answers.count * ATTACH_INSNS_PER_ANSWER);
+	run->answer_room -= cost;
+	lua_sandbox_grant(run->sb, (__u64)list.count * ATTACH_INSNS_PER_ANSWER);
 	return 1;
 }
 
@@ -1492,26 +1563,63 @@ static int run_script(struct attach_run *run, lua_CFunction call)
 	return ret;
 }
 
-int attach_script_plan(const struct attach_script *script,
-		       const struct upatch *u, enum attach_reason reason,
-		       struct attach_plan *plan)
+static int plan_of_run(struct attach_run *run, struct attach_plan *plan)
 {
 	struct attach_plan returned = {};
-	struct attach_run run = {
-		.script = script,
-		.upatch = u,
-		.reason = reason,
-		.plan = &returned,
-	};
 	int ret;
 
-	ret = run_script(&run, call_entrypoint);
+	run->plan = &returned;
+	ret = run_script(run, call_entrypoint);
 	if (ret) {
 		attach_plan_free(&returned);
 		return ret;
 	}
 	*plan = returned;
 	return 0;
+}
+
+int attach_script_plan(const struct attach_script *script,
+		       const struct upatch *u, enum attach_reason reason,
+		       struct attach_plan *plan)
+{
+	struct attach_run run = {
+		.script = script,
+		.upatch = u,
+		.reason = reason,
+	};
+
+	return plan_of_run(&run, plan);
+}
+
+int attach_script_record(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 struct attach_recorder *recorder,
+			 struct attach_plan *plan)
+{
+	struct attach_run run = {
+		.script = script,
+		.upatch = u,
+		.reason = reason,
+		.recorder = recorder,
+	};
+
+	return plan_of_run(&run, plan);
+}
+
+int attach_script_replay(const struct attach_script *script,
+			 const struct upatch *u, enum attach_reason reason,
+			 struct attach_recording *recording,
+			 struct attach_plan *plan)
+{
+	struct attach_run run = {
+		.script = script,
+		.upatch = u,
+		.reason = reason,
+		.recording = recording,
+	};
+
+	memset(recording->given, 0, sizeof(recording->given));
+	return plan_of_run(&run, plan);
 }
 
 int attach_script_export(const struct attach_script *script,

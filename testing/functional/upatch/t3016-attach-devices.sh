@@ -10,7 +10,9 @@
 # constant instruction budget pays for. A plan carries the entries it
 # wants in the maps of its upatch as bytes. An export function of the
 # script joins the devices it reads with the links it is given, and
-# returns the same record for the same devices.
+# returns the same record for the same devices. A run that records its
+# dumps leaves a file from which a rule gives its plan in a namespace
+# without those devices.
 # Needs a private network namespace and dummy and veth devices (skips
 # otherwise).
 
@@ -62,7 +64,9 @@ EOF
 # The commands of one case run in a namespace of their own, in which
 # plan <rule> prints the plan of that script, record <rule> <links> what
 # its export function returns over those links, and ifindex <device> the
-# index of a device.
+# index of a device. plan_recorded <rule> <file> writes the dumps of the
+# run to the file beside the plan, and plan_replayed <rule> <file> prints
+# the plan the rule gives over them.
 in_netns() {
 	# shellcheck disable=SC2086 # a command with its options, to be split
 	$NS sh -c '
@@ -71,6 +75,12 @@ in_netns() {
 		}
 		record() {
 			"$H" "export=$2" export xdp_main=xdp.frags - "$LIB" "$WORK/$1.lua"
+		}
+		plan_recorded() {
+			"$H" "--record=$2" load attach xdp_main=xdp.frags - "$LIB" "$WORK/$1.lua"
+		}
+		plan_replayed() {
+			"$H" "--replay=$2" load attach xdp_main=xdp.frags - "$LIB" "$WORK/$1.lua"
 		}
 		ifindex() {
 			ip -o link show dev "$1" | cut -d: -f1
@@ -444,6 +454,62 @@ test_expect_success 'a rule that fails prints its error and no plan' '
 	! in_netns "plan broken" >"$WORK/broken.out" 2>"$WORK/broken.err" &&
 	! test -s "$WORK/broken.out" &&
 	grep -q "^attach script: .*broken.lua.*nothing" "$WORK/broken.err"
+'
+
+test_expect_success 'a rule gives its plan again over the dumps a run recorded' '
+	in_netns "
+		ip link add d0 type dummy &&
+		ip link add v0 type veth peer name v1 &&
+		ip link add d1 type dummy &&
+		ip link property add dev d1 altname uplink0 &&
+		plan_recorded dummies \$WORK/node.rec >\$WORK/recorded.out &&
+		printf \"link xdp_main %s fail\\n\" \$(ifindex d0) \$(ifindex d1) >\$WORK/recorded.want &&
+		printf \"link xdp_main %s fail\\n\" \$(ifindex d1) >\$WORK/uplink.want &&
+		cmp \$WORK/recorded.out \$WORK/recorded.want
+	" &&
+	in_netns "
+		plan dummies >\$WORK/elsewhere.out &&
+		! test -s \$WORK/elsewhere.out &&
+		plan_replayed dummies \$WORK/node.rec >\$WORK/replayed.out &&
+		cmp \$WORK/replayed.out \$WORK/recorded.want
+	"
+'
+
+test_expect_success 'another rule reads the same recording' '
+	in_netns "
+		plan_replayed uplink \$WORK/node.rec >\$WORK/other-rule.out &&
+		cmp \$WORK/other-rule.out \$WORK/uplink.want
+	"
+'
+
+cat >"$WORK/addresses.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+local RTM_GETADDR = 22
+
+function attach(input)
+	shirudo.nl_dump(0, RTM_GETADDR, string.rep("\0", 8))
+	return { links = {} }
+end
+EOF
+
+test_expect_success 'a dump the recording does not hold fails the rule' '
+	in_netns "plan addresses" >"$WORK/addresses.out" &&
+	! in_netns "plan_replayed addresses \$WORK/node.rec" \
+		>"$WORK/lacking.out" 2>"$WORK/lacking.err" &&
+	! test -s "$WORK/lacking.out" &&
+	grep -q "nl_dump: the recording holds no answer to this request" "$WORK/lacking.err"
+'
+
+test_expect_success 'a file that is no recording gives no plan' '
+	head -c 100 "$WORK/node.rec" >"$WORK/cut.rec" &&
+	{ cat "$WORK/node.rec" && printf "\\0"; } >"$WORK/long.rec" &&
+	echo junk >"$WORK/junk.rec" &&
+	for rec in cut long junk; do
+		! in_netns "plan_replayed dummies \$WORK/$rec.rec" \
+			>"$WORK/$rec.out" 2>"$WORK/$rec.err" &&
+		! test -s "$WORK/$rec.out" &&
+		grep -q "$rec.rec: Bad message" "$WORK/$rec.err" || return 1
+	done
 '
 
 test_done
