@@ -12,6 +12,7 @@
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "attach.h"
 #include "decoder.h"
 #include "policy.h"
 
@@ -42,13 +43,22 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 #define KEX_OLD_TLS			0x10000
 
 /*
- * The policy bits of the Beefile, which decoders/kex.lua names. A task
- * that executed a server's binary carries its bit, and so does every
- * task it started.
+ * The policy bits tls-pqc-kex.lua labels the servers with, which
+ * decoders/kex.lua names. A task that executed a server's binary carries
+ * its bit, and so does every task it started.
  */
 #define POLICY_APACHE			0x1
 #define POLICY_NGINX			0x4
 #define POLICY_SERVERS			(POLICY_APACHE | POLICY_NGINX)
+
+const struct attach_manifest kex_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "tls-pqc-kex.lua" },
+	.entrypoint = "attach",
+};
 
 const struct decoder_manifest kex_decoder SEC(".rodata") = {
 	.magic = DECODER_MANIFEST_MAGIC,
