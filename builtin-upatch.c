@@ -2728,9 +2728,17 @@ out:
 }
 
 /*
+ * bpffs reserves dots in path components, so libbpf's .bss, .data and
+ * .rodata get no pin, and the obs_i_ maps are private to their upatch.
+ */
+static bool map_name_pinned(const char *name)
+{
+	return name[0] && !strchr(name, '.') && !str_has_prefix(name, "obs_i_");
+}
+
+/*
  * Best effort: the upatch is loaded, so a map that cannot be pinned is
- * logged and left unobservable until the next load. bpffs reserves dots
- * in path components, so libbpf's .bss, .data and .rodata are skipped.
+ * logged and left unobservable until the next load.
  */
 static int pin_upatch_maps(const struct map_desc *maps,
 			   __u32 nr_maps, __u32 shared_policy_map_idx,
@@ -2770,12 +2778,7 @@ static int pin_upatch_maps(const struct map_desc *maps,
 				i, strerror(errno));
 			continue;
 		}
-		if (info.name[0] == '\0')
-			continue;
-		if (strchr(info.name, '.'))
-			continue;
-		/* upatch-private maps are intentionally not operator-visible. */
-		if (str_has_prefix(info.name, "obs_i_"))
+		if (!map_name_pinned(info.name))
 			continue;
 		if (strsprintf(pin, sizeof(pin), "%s/%s", maps_dir,
 			       info.name) < 0)
