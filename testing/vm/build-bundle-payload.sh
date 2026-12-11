@@ -132,6 +132,7 @@ testing/end2end/exec-paths
 testing/end2end/policy-exec
 testing/helper/otel-mock.py
 testing/helper/test-oci-registry.py
+testing/helper/enroll-mock.py
 EOF
 # The backend's quote checker, a static PIE, checks the quotes of t4104.
 install -m 0755 "$REPO_ROOT/tools/quote-check/shirudo-quote-check" \

@@ -101,6 +101,27 @@ build_image()
 		>"$output/$name-build.log" 2>&1
 }
 
+# The TLS identity of the scripted enrollment service t4105 starts in the
+# guest. The config image is built before the test runs and names its
+# authority, so the authority is made here. Its server key goes to the
+# bundle, which the guests read: it protects nothing, the service enrolls
+# only the suite's own nodes.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/private/enroll-ca.key" -out "$output/public/enroll-ca.pem" \
+	-days 3650 -subj /CN=shirudo-test-enroll-ca \
+	-addext 'basicConstraints=critical,CA:TRUE' \
+	-addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/public/enroll-server.key" \
+	-out "$output/private/enroll-server.csr" \
+	-subj /CN=shirudo-test-enroll 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1,IP:10.0.2.2\n' \
+	>"$output/private/enroll-server.ext"
+openssl x509 -req -in "$output/private/enroll-server.csr" \
+	-CA "$output/public/enroll-ca.pem" -CAkey "$output/private/enroll-ca.key" \
+	-CAcreateserial -out "$output/public/enroll-server.pem" -days 3650 \
+	-extfile "$output/private/enroll-server.ext" 2>/dev/null
+
 for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa-signer \
 	config-a config-b config-bad config-revoke \
 	config-tree-stable config-tree-updated config-tree-deleted config-tree-restored \
@@ -110,7 +131,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-java-deleted config-tree-segments config-tree-segments-other \
 	config-tree-segments-none \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
-	config-edge config-core config-local-stack config-builtin config-untrusted; do
+	config-edge config-core config-enroll-local config-local-stack \
+	config-builtin config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
 	config-tree-segments*) [ -n "$segments_port" ] || continue ;;
@@ -147,6 +169,11 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		;;
 	config-otel)
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"
+		;;
+	config-enroll-local)
+		cp "$templates/enroll-local.conf" "$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
 		;;
 	config-jsonl|config-jsonl-bad)
 		cp "$templates/${name#config-}.conf" "$root/etc/shirudo/shirudo.conf"
