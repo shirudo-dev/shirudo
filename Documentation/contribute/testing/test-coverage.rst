@@ -126,6 +126,12 @@ signed config image.
        ``lvh-target-deps.sh``, ``msan-deps.sh``,
        ``sanitizer-openssl-deps.sh``, ``vm-toolchain.sh`` and the
        Coverity workflow match ``Makefile.target-deps``
+   * - ``t0013-check-bpf-stack``
+     - ``check-bpf-stack.py``: a chain of BPF-to-BPF calls past 512 bytes
+       refused and named, one of exactly 512 passed, the deeper of two
+       calls, a callback on top of its caller, a kfunc call with no
+       frame, the 32 bytes every frame costs, ``--limit`` and an object
+       that does not parse; the tree's BPF objects and ``kernel-obs``
 
 ``build`` (1)
 ~~~~~~~~~~~~~

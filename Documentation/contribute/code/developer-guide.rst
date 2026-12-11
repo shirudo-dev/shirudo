@@ -518,6 +518,13 @@ the commit at ``HEAD`` alone without them.
        between host order and ``__le32`` or ``__be32`` without
        ``cpu_to_le32()``, ``le32_to_cpu()`` or their kin from
        ``<shirudo/byteorder.h>``. Takes no range.
+   * - ``check-bpf-stack.py <object.o>...``
+     - The stack of every BPF program of the objects, its own frame and
+       those of the functions it calls and the callbacks it passes, each
+       rounded up to 32 bytes as the verifier does, against the 512
+       bytes the riscv64 JIT allows. CI runs it on ``bpf/*.bpf.o`` and
+       ``kernel-obs`` in t0013, where x86-64 alone would not notice.
+       ``--all`` prints every program with its deepest chain.
    * - ``make coccinelle [COCCI_RULES="<rule>..."]``
      - Every semantic patch in :src:`testing/coccinelle/`, or the rules
        named, over the C the project writes, failing on any match with
@@ -602,6 +609,7 @@ Before you send a change, run what CI runs on a pull request:
       $ .github/scripts/check-style.sh origin/main..HEAD
       $ .github/scripts/check-spdx.sh
       $ .github/scripts/check-unused.sh
+      $ .github/scripts/check-bpf-stack.py bpf/*.bpf.o
       $ .github/scripts/check-sparse.sh
       $ make coccinelle
       $ .github/scripts/build-commits.sh origin/main..HEAD
