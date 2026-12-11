@@ -69,7 +69,8 @@ static int add_programs(char *list, bool device, struct attach_program *programs
 			return -EINVAL;
 		*section++ = '\0';
 		programs[(*nr)++] = (struct attach_program){
-			.name = list, .section = section, .device = device,
+			.name = list, .section = section,
+			.site = device ? ATTACH_SITE_DEVICE : ATTACH_SITE_NONE,
 		};
 	}
 	return 0;

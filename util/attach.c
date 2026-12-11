@@ -608,7 +608,7 @@ static __u32 link_program(lua_State *L, int entry, int nr,
 	if (found > 1)
 		luaL_error(L, "link %d names %s, which is more than one program of the upatch",
 			   nr, name);
-	if (!script->programs[program].device)
+	if (script->programs[program].site != ATTACH_SITE_DEVICE)
 		luaL_error(L, "link %d puts %s on a device, which a %s program does not attach to",
 			   nr, name, script->programs[program].section);
 	lua_pop(L, 1);
@@ -1763,9 +1763,8 @@ static int script_programs(const struct upatch *u,
 			return -EINVAL;
 		s->programs[i].section = *at;
 		*at += size;
-		s->programs[i].device =
-			specs[i].role == UPATCH_PROG_ROLE_ATTACH &&
-			kind_is_device(specs[i].kind);
+		if (specs[i].role == UPATCH_PROG_ROLE_ATTACH && kind_is_device(specs[i].kind))
+			s->programs[i].site = ATTACH_SITE_DEVICE;
 	}
 	return 0;
 }

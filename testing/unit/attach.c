@@ -32,7 +32,7 @@
 #define ONE_LINK	"{ links = { { program = 'xdp_main', ifindex = 7 } } }"
 
 static const struct attach_program programs[] = {
-	{ .name = "xdp_main", .section = "xdp.frags", .device = true },
+	{ .name = "xdp_main", .section = "xdp.frags", .site = ATTACH_SITE_DEVICE },
 	{ .name = "on_exec", .section = "kprobe" },
 };
 
@@ -964,8 +964,8 @@ static void the_keys_and_values_of_a_plan_are_four_megabytes(void)
 static void a_name_two_programs_share_names_neither(void)
 {
 	static const struct attach_program twins[] = {
-		{ .name = "xdp_main", .section = "xdp.frags", .device = true },
-		{ .name = "xdp_main", .section = "xdp.frags", .device = true },
+		{ .name = "xdp_main", .section = "xdp.frags", .site = ATTACH_SITE_DEVICE },
+		{ .name = "xdp_main", .section = "xdp.frags", .site = ATTACH_SITE_DEVICE },
 	};
 	static const char text[] = BODY("return " ONE_LINK);
 	struct attach_source source = {
@@ -1774,10 +1774,10 @@ static void a_upatch_script_opens_with_its_sources_and_programs(void)
 	ASSERT_UEQ(s.script.nr_programs, 2);
 	EXPECT_STREQ(s.script.programs[0].name, "fw_xdp");
 	EXPECT_STREQ(s.script.programs[0].section, "xdp.frags");
-	EXPECT_TRUE(s.script.programs[0].device);
+	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_DEVICE);
 	EXPECT_STREQ(s.script.programs[1].name, "see_open");
 	EXPECT_STREQ(s.script.programs[1].section, "fentry/vfs_open");
-	EXPECT_FALSE(s.script.programs[1].device);
+	EXPECT_EQ(s.script.programs[1].site, ATTACH_SITE_NONE);
 	attach_script_close(&s);
 	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);
 	upatch_close(&u);
@@ -1817,8 +1817,8 @@ static void a_serializer_of_the_xdp_kind_is_no_device_program(void)
 	attach_load(&f, &script);
 	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
 	ASSERT_EQ(attach_script_open(&u, specs, 2, &s), 0);
-	EXPECT_FALSE(s.script.programs[0].device);
-	EXPECT_TRUE(s.script.programs[1].device);
+	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_NONE);
+	EXPECT_EQ(s.script.programs[1].site, ATTACH_SITE_DEVICE);
 	attach_script_close(&s);
 	upatch_close(&u);
 }
@@ -1859,7 +1859,7 @@ static void a_script_orders_tcx_programs_or_is_refused(void)
 	order_load(&f);
 	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
 	ASSERT_EQ(attach_script_open(&u, tcx, 2, &s), 0);
-	EXPECT_TRUE(s.script.programs[0].device);
+	EXPECT_EQ(s.script.programs[0].site, ATTACH_SITE_DEVICE);
 	attach_script_close(&s);
 	EXPECT_EQ(attach_script_open(&u, fixture_specs, 2, &s), -EINVAL);
 	EXPECT_TRUE(!s.strings && !s.sources && !s.programs);

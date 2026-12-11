@@ -46,11 +46,17 @@ struct attach_source {
 	size_t		len;
 };
 
+/* Where the links of a plan put a program. */
+enum attach_site {
+	/* Nowhere: the signed metadata of the program says where it attaches. */
+	ATTACH_SITE_NONE,
+	ATTACH_SITE_DEVICE,
+};
+
 struct attach_program {
-	const char	*name;
-	const char	*section;
-	/* Whether a link of the plan may put the program on a device. */
-	bool		device;
+	const char		*name;
+	const char		*section;
+	enum attach_site	site;
 };
 
 struct attach_script {
@@ -264,12 +270,11 @@ struct attach_upatch_script {
 };
 
 /*
- * The attach script of u with the programs of specs, of which one that
- * attaches to devices is a device program. -ENOENT for a upatch without
- * a script, -EINVAL when its script names another number of programs
- * than nr_progs or a section name with a NUL in it, or -ENOMEM. The
- * sources stay the bytes of u, which is closed after
- * attach_script_close().
+ * The attach script of u with the programs of specs, each with the site
+ * its attach kind gives it. -ENOENT for a upatch without a script,
+ * -EINVAL when its script names another number of programs than nr_progs
+ * or a section name with a NUL in it, or -ENOMEM. The sources stay the
+ * bytes of u, which is closed after attach_script_close().
  */
 int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 		       __u32 nr_progs, struct attach_upatch_script *out);
