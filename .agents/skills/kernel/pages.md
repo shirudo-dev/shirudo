@@ -70,6 +70,8 @@ for h in $(sed -n 's/^+LSM_HOOK([^,]*, [^,]*, \([a-z_]*\),.*/\1/p' kernel/patche
 done
 ```
 
-`kernel-patches.rst` lists the changes shirudo needs, so a patch no
-program uses has no place there: report it to the user rather than
-document it as needed or leave it unexplained.
+`kernel-patches.rst` lists the changes shirudo needs. A patch whose
+hook no program uses is reported to the user, who decides whether the
+tree carries it; one the tree carries has its section, which says that
+no program uses it, as 0001 does. The check prints `unused hook
+task_cgroup_attach` for that patch.
