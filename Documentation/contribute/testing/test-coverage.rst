@@ -297,7 +297,7 @@ signed config image.
        live ``uretprobe.multi`` load that runs and unloads, a live
        sleepable ``uprobe.multi.s`` load that reads user memory, and live
        ``uprobe`` and ``uretprobe`` loads that run once, report their
-       checked ``/proc/self/fd/<n>`` target paths and unload
+       location by the signed target path and unload
    * - ``t3108-status-many``
      - In ``functional/upatch-many/``, a VM of its own: ``status --json``
        with eighty loaded upatches lists all of them
@@ -412,9 +412,10 @@ signed config image.
        build in its place, each once with what happened to it, gives
        the verdict ``degraded`` and sets the condition's pair in the
        keepalive body; a load of the upatch again clears it, and a path
-       that names no file is not listed. The file rewritten in place,
-       the patterns and the reasons a check cannot run are covered by
-       the ``upatch_files`` and ``conditions`` unit cases
+       that names no file is not listed. The location names a replaced
+       file by its signed path. The file rewritten in place, the
+       patterns and the reasons a check cannot run are covered by the
+       ``upatch_files`` and ``conditions`` unit cases
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1372,7 +1373,7 @@ Coverage by area
        ``uprobe.multi.s`` (``t3107``), a ``uprobe`` restored at boot
        (``t5108``) and left out at one (``t5109``), a probed file
        replaced under a loaded upatch (``t3122``). Unit:
-       ``upatch_files``
+       ``upatch_files``, ``upatch_pins``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``

@@ -134,18 +134,20 @@ PY
 '
 
 # check_single <name> <prefix>: load, run fooFunc once, check, unload.
+# The location names the signed path, where the kernel has the descriptor
+# the load attached through.
 check_single() {
 	pin="/run/shirudo/bpffs/upatches/$1/link"
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$1.upatch" --no-precheck >/dev/null 2>&1 &&
 	[ -e "$pin" ] &&
 	"$RUNTIME" &&
 	"$SHIRUDO_BIN" upatch get "$1" --json >"$WORK/$1.json" &&
-	python3 - "$WORK/$1.json" "$2" <<'PY' &&
+	python3 - "$WORK/$1.json" "$2" "$RUNTIME" <<'PY' &&
 import json
 import re
 import sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-want = re.escape(sys.argv[2]) + r"//proc/self/fd/[0-9]+\+0x[0-9a-f]+"
+want = re.escape(sys.argv[2] + "/" + sys.argv[3]) + r"\+0x[0-9a-f]+"
 location = doc["upatch"]["location"]
 assert re.fullmatch(want, location), {"pattern": want, "location": location}
 hits = next(m for m in doc["upatch"]["maps"] if m["name"] == "hits")

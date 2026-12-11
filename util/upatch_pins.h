@@ -70,6 +70,14 @@ int upatch_xdp_prog_open(const char *name, __u32 index, __u32 *id);
 int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN]);
 
 /*
+ * The path a load recorded for the first uprobe or uretprobe program of
+ * name, a string in out: 0, -ENAMETOOLONG, -ENODATA when the upatch has
+ * none, -EINVAL for a NUL in it, -ERANGE when it does not fit in cap, or
+ * the -errno of the read.
+ */
+int upatch_pin_uprobe_path(const char *name, char *out, size_t cap);
+
+/*
  * Calls cb with the name of each upatch that has a pin directory and stops
  * at the first nonzero return, which it returns. No directory at all is 0,
  * any other failure to read it -errno.

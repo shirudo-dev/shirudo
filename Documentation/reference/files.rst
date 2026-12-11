@@ -489,6 +489,16 @@ Extended attributes
        ``__u64`` in the target's byte order. Set after attach and pin,
        before the payload, read by ``status`` for ``BinariesCovered``.
        Guarded as the payload is (``PinXattr``).
+   * - ``security.bpf.shirudo.uprobe``
+     - Each ``upatches/<bpffs-name>/`` directory of a upatch with a
+       ``uprobe`` or ``uretprobe`` program.
+     - The path the first such program's section names, as signed and
+       without a terminator. Set after attach and pin, before the
+       payload. ``status``, ``upatch get`` and the map export read it
+       for the location of a upatch whose first link is that program's,
+       because the kernel names the file of such a link
+       ``/proc/self/fd/<n>``, the descriptor the load attached through.
+       Guarded as the payload is (``PinXattr``).
    * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
      - Each ``unrestored/<bpffs-name>/`` directory in the private bpffs.
      - The path of the uprobe target boot restore left the upatch out

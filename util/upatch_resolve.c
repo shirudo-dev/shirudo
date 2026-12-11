@@ -211,21 +211,24 @@ static bool link_is_uprobe(const struct bpf_link_info *linfo)
 		linfo->perf_event.type == BPF_PERF_EVENT_URETPROBE);
 }
 
-static int uprobe_location(int link_fd, char *out, size_t cap)
+/*
+ * The kernel has the descriptor path the load attached through for the
+ * file's name, so the path is the signed one the load recorded. Of the
+ * first link only: no other uprobe link has its path on record.
+ */
+static int first_uprobe_location(const char *name,
+				 const struct bpf_link_info *linfo,
+				 char *out, size_t cap)
 {
-	struct bpf_link_info linfo = {};
-	char path[PATH_MAX] = {};
-	__u32 len = sizeof(linfo);
+	char path[UPATCH_UPROBE_PATH_MAX];
+	int ret;
 
-	linfo.perf_event.uprobe.file_name = ptr_to_u64(path);
-	linfo.perf_event.uprobe.name_len = sizeof(path);
-	if (bpf_link_get_info_by_fd(link_fd, &linfo, &len))
-		return -errno;
-	if (!link_is_uprobe(&linfo) || !memchr(path, '\0', sizeof(path)))
-		return -EINVAL;
+	ret = upatch_pin_uprobe_path(name, path, sizeof(path));
+	if (ret)
+		return ret;
 	return strsprintf(out, cap, "%s/%s+0x%x",
-			  linfo.perf_event.type == BPF_PERF_EVENT_URETPROBE ? "uretprobe" : "uprobe",
-			  path, linfo.perf_event.uprobe.offset) < 0 ? -E2BIG : 0;
+			  linfo->perf_event.type == BPF_PERF_EVENT_URETPROBE ? "uretprobe" : "uprobe",
+			  path, linfo->perf_event.uprobe.offset) < 0 ? -E2BIG : 0;
 }
 
 static int uprobe_multi_location(int link_fd, const struct bpf_link_info *linfo,
@@ -296,8 +299,6 @@ static int link_location(struct btf *vbtf, int link_fd,
 				  linfo->kprobe_multi.count) < 0 ? -E2BIG : 0;
 	if (linfo->type == BPF_LINK_TYPE_UPROBE_MULTI)
 		return uprobe_multi_location(link_fd, linfo, out, cap);
-	if (link_is_uprobe(linfo))
-		return uprobe_location(link_fd, out, cap);
 	if (linfo->type == BPF_LINK_TYPE_TRACING)
 		attach_type = linfo->tracing.attach_type;
 	if (linfo->type == BPF_LINK_TYPE_NETFILTER &&
@@ -358,7 +359,9 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 	ret = bpf_link_get_info_by_fd(link_fd, &linfo, &len);
 	if (!ret && !linfo.prog_id)
 		ret = -EINVAL;
-	if (!ret)
+	if (!ret && link_is_uprobe(&linfo))
+		ret = first_uprobe_location(name, &linfo, out, cap);
+	else if (!ret)
 		ret = link_location(vbtf, link_fd, &linfo, NULL, out, cap);
 	close(link_fd);
 	return ret;

@@ -366,8 +366,9 @@ Assets
      - ``shirudo_integrity``, pinned as ``integrity``
      - Frozen; only the hooks add to it (T6, T10).
    * - Payload binding of a pin and the files it probes
-     - The ``security.bpf.shirudo.payload`` and
-       ``security.bpf.shirudo.probed`` xattrs on each upatch pin
+     - The ``security.bpf.shirudo.payload``,
+       ``security.bpf.shirudo.probed`` and
+       ``security.bpf.shirudo.uprobe`` xattrs on each upatch pin
        directory
      - ``lsm/inode_setxattr`` and ``lsm/inode_removexattr`` in the
        private bpffs (T4).

@@ -310,6 +310,9 @@ Extended attributes
    * - ``security.bpf.shirudo.probed``
      - Beside it, the device and inode of the file each uprobe program
        of the upatch probes.
+   * - ``security.bpf.shirudo.uprobe``
+     - Beside them, the signed path of the first ``uprobe`` or
+       ``uretprobe`` program, which the location of the upatch names.
    * - ``security.bpf.shirudo.policy``
      - The 8-byte policy bitset of an executable, which the seal adds to
        the task's bits at exec.

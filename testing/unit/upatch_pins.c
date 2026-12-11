@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <string.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <shirudo/string.h>
@@ -13,6 +14,7 @@
 #include "paths.h"
 #include "unit.h"
 #include "upatch_pins.h"
+#include "upatch_pins_test.h"
 
 /*
  * readdir() fails only when the kernel or the libc makes it fail, which a
@@ -43,6 +45,42 @@ struct dirent *__wrap_readdir64(DIR *d)
 	if (reads_left > 0)
 		reads_left--;
 	return __real_readdir64(d);
+}
+
+/*
+ * A record is an xattr of a directory in the private bpffs, which a test
+ * cannot write, so getxattr() answers a case that set a record as the
+ * kernel does: ENODATA without a value, ERANGE for one the buffer cannot
+ * hold.
+ */
+static const char *record, *record_dir;
+static size_t record_len;
+static bool record_set;
+
+ssize_t __wrap_getxattr(const char *path, const char *name, void *value,
+			size_t size)
+{
+	if (!record_set)
+		return __real_getxattr(path, name, value, size);
+	if (!record || strcmp(path, record_dir) ||
+	    strcmp(name, XATTR_UPROBE_PATH)) {
+		errno = ENODATA;
+		return -1;
+	}
+	if (record_len > size) {
+		errno = ERANGE;
+		return -1;
+	}
+	memcpy(value, record, record_len);
+	return (ssize_t)record_len;
+}
+
+static void uprobe_path_record(const char *dir, const char *value, size_t len)
+{
+	record_dir = dir;
+	record = value;
+	record_len = len;
+	record_set = true;
 }
 
 static void read_entries_of(const char *dir, int reads)
@@ -201,6 +239,58 @@ static int count_pinned(const char *name, void *ctx)
 	return 0;
 }
 
+#define UNIT_PIN_DIR	BPFFS_UPATCHES_DIR "/shirudo~dunit"
+
+static void the_uprobe_path_reads_back_as_a_string(void)
+{
+	static const char signed_path[] = "/usr/lib/libunit.so.3";
+	char path[UPATCH_UPROBE_PATH_MAX];
+
+	uprobe_path_record(UNIT_PIN_DIR, signed_path, strlen(signed_path));
+	ASSERT_EQ(upatch_pin_uprobe_path("shirudo.unit", path, sizeof(path)), 0);
+	EXPECT_STREQ(path, signed_path);
+	ASSERT_EQ(upatch_pin_uprobe_path("shirudo.unit", path,
+					 sizeof(signed_path)), 0);
+	EXPECT_STREQ(path, signed_path);
+}
+
+static void a_uprobe_path_with_a_nul_is_refused(void)
+{
+	static const char cut[] = "/usr/lib\0/libunit.so.3";
+	char path[UPATCH_UPROBE_PATH_MAX];
+
+	uprobe_path_record(UNIT_PIN_DIR, cut, sizeof(cut) - 1);
+	EXPECT_EQ(upatch_pin_uprobe_path("shirudo.unit", path, sizeof(path)),
+		  -EINVAL);
+	uprobe_path_record(UNIT_PIN_DIR, cut, strlen(cut) + 1);
+	EXPECT_EQ(upatch_pin_uprobe_path("shirudo.unit", path, sizeof(path)),
+		  -EINVAL);
+}
+
+static void a_uprobe_path_the_buffer_cannot_hold_is_refused(void)
+{
+	static const char signed_path[] = "/usr/lib/libunit.so.3";
+	char path[sizeof(signed_path) - 1];
+
+	uprobe_path_record(UNIT_PIN_DIR, signed_path, strlen(signed_path));
+	EXPECT_EQ(upatch_pin_uprobe_path("shirudo.unit", path, sizeof(path)),
+		  -ERANGE);
+}
+
+static void a_upatch_without_a_uprobe_has_no_path(void)
+{
+	char path[UPATCH_UPROBE_PATH_MAX];
+	char name[PATH_MAX];
+
+	uprobe_path_record(UNIT_PIN_DIR, NULL, 0);
+	EXPECT_EQ(upatch_pin_uprobe_path("shirudo.unit", path, sizeof(path)),
+		  -ENODATA);
+	memset(name, 'a', sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	EXPECT_EQ(upatch_pin_uprobe_path(name, path, sizeof(path)),
+		  -ENAMETOOLONG);
+}
+
 static void no_pin_directory_is_no_upatch(void)
 {
 	int seen = 0;
@@ -323,6 +413,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(an_unpinned_xdp_program_does_not_open),
 	UNIT_CASE(link_pins_read_back_as_links),
 	UNIT_CASE(payload_of_absent_upatch_is_enoent),
+	UNIT_CASE(the_uprobe_path_reads_back_as_a_string),
+	UNIT_CASE(a_uprobe_path_with_a_nul_is_refused),
+	UNIT_CASE(a_uprobe_path_the_buffer_cannot_hold_is_refused),
+	UNIT_CASE(a_upatch_without_a_uprobe_has_no_path),
 	UNIT_CASE(no_pin_directory_is_no_upatch),
 	UNIT_CASE(pin_entries_are_walked),
 	UNIT_CASE(a_failed_readdir_is_an_error),

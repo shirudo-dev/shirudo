@@ -202,6 +202,19 @@ int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN])
 	return n == UPATCH_PAYLOAD_HASH_LEN ? 0 : -EINVAL;
 }
 
+int upatch_pin_uprobe_path(const char *name, char *out, size_t cap)
+{
+	char dir[PATH_MAX];
+	ssize_t n;
+
+	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
+		return -ENAMETOOLONG;
+	n = getxattr(dir, XATTR_UPROBE_PATH, out, cap - 1);
+	if (n < 0)
+		return -errno;
+	return span_to_str(out, cap, out, (size_t)n);
+}
+
 int upatch_each_pinned(int (*cb)(const char *name, void *ctx), void *ctx)
 {
 	struct dirent *e;

@@ -2234,6 +2234,26 @@ static int set_pin_probed(const char *name, const struct prog_spec *specs,
 }
 
 /*
+ * The signed path of the first uprobe or uretprobe program, which the
+ * location names when that program is behind the first link: the kernel
+ * knows the file by the descriptor perf_event_open_uprobe() named.
+ */
+static int set_pin_uprobe_path(const char *name, const struct prog_spec *specs,
+			       __u32 nr_progs)
+{
+	__u32 i;
+
+	for (i = 0; i < nr_progs; i++) {
+		if (kind_is_uprobe_single(specs[i].kind))
+			return set_pin_record(name, XATTR_UPROBE_PATH,
+					      specs[i].uprobe_path,
+					      strlen(specs[i].uprobe_path),
+					      "uprobe path");
+	}
+	return 0;
+}
+
+/*
  * The value `upatch unload` checks and every undo pass compares with the
  * records.
  */
@@ -2885,15 +2905,18 @@ static int signed_load_run(struct signed_load *sl)
 
 	/*
 	 * After attach and pin, so the payload records a loaded upatch, and
-	 * the probed files before it, so that it records one whose files
-	 * status can check.
+	 * the probed files and the uprobe path before it, so that it records
+	 * one whose files status can check and name.
 	 */
 	ret = set_pin_probed(sl->upatch_name, sl->prog_specs, u->hdr.nr_progs);
+	if (!ret)
+		ret = set_pin_uprobe_path(sl->upatch_name, sl->prog_specs,
+					  u->hdr.nr_progs);
 	if (!ret)
 		ret = set_pin_payload(sl->upatch_name, u->hdr.payload_sha256);
 	if (ret) {
 		rep_fail(sl->rep, "link_create", "unknown", ret,
-			 "cannot record the payload or the probed files on the pin directory; the load was undone");
+			 "cannot record the payload, the probed files or the uprobe path on the pin directory; the load was undone");
 		return 1;
 	}
 	apply_policy_labels(u, sl->root_fd);
