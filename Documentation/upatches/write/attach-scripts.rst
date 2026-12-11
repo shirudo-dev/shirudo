@@ -651,6 +651,11 @@ path names. Let a bit restrict what a task may do, never exempt it from
 a rule, and build the paths from the signed text of the script and its
 settings, not from what a dump returns.
 
+The ``tls-pqc-kex`` package lists its labels in the script.
+``app-sandbox`` reads them from a ``.rodata`` variable that a generator
+writes from the package's settings, so that ``bpm config update``
+changes them without a new build (:doc:`/upatches/learn/examples`).
+
 Export a log record
 -------------------
 

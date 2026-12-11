@@ -150,13 +150,15 @@ app-sandbox
      - ``app-sandbox``, built from ``app-sandbox.bpf.c``: twelve ``lsm``
        programs and no state of its own
    * - Policy labels
-     - one ``[[upatches.policy]]`` table per sandbox, ``apache`` and
-       ``php-fpm``, each a bit and the executables that put a task in
-       the sandbox, those of PHP-FPM by the pattern
-       ``/usr/sbin/php-fpm*``
+     - one ``[policy.<name>]`` table of ``sandbox.toml`` per sandbox,
+       ``apache`` and ``php-fpm``, each a bit and the executables that
+       put a task in the sandbox, those of PHP-FPM by the pattern
+       ``/usr/sbin/php-fpm*``; the attach script ``app-sandbox.lua``
+       returns them as the labels of its plan
    * - Generated data
-     - ``sandbox_policy``, which ``gen_policy.py`` writes from
-       ``sandbox.toml`` and the policy bits of the Beefile
+     - ``sandbox_policy``, the rules the programs read, and
+       ``sandbox_files``, the paths the script labels, which
+       ``gen_policy.py`` writes from ``sandbox.toml``
    * - Tree entry
      - ``app-sandbox``, without a selector, with ``fixes`` naming the
        PHP2Shell advisories, CVE-2026-109618 and CVE-2026-109619, which
@@ -189,8 +191,9 @@ bit and the rules of ``sandbox_policy``, and refuse with ``EACCES``:
        ``deny.write`` pattern
 
 ``gen_policy.py`` joins the two halves of a sandbox by its name: it
-reads the bit from the Beefile and the rules from ``sandbox.toml``, and
-fails the build for rules without a policy table. The package's
+reads the bit of the policy and the rules of the sandbox from
+``sandbox.toml``, and fails the build for rules without a policy. The
+package's
 ``README.md`` describes the rule keys and what the sandboxes do not
 cover. ``t9114-app-sandbox`` takes the package from its sources to a
 node and back (:ref:`testing-sandbox`), and :src:`tools/put-shields`

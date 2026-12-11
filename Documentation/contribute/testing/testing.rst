@@ -1561,12 +1561,12 @@ and back. ``host.sh`` runs it after ``t9113``, on every architecture,
 against a fourth fresh edge node, a registry that holds no tree, and the
 same backend. Its output is ``build/test-vm/end2end/t9114.log``. The package
 it publishes is the shipped one with ``probe.Beefile`` as its Beefile
-and the rules of :src:`testing/fixtures/app-sandbox/`, whose one
-sandbox, ``probe``,
+and the ``sandbox.toml`` of :src:`testing/fixtures/app-sandbox/`, whose
+one sandbox, ``probe``,
 labels a file of the test: a copy of the node's ``python3`` at
 ``/tmp/shirudo-app-sandbox/app``. It may execute the files labeled
-``probe-helpers`` beside it, which the Beefile names by the pattern
-``helper*``, reach the loopback networks, and not create, rename or
+``probe-helpers`` beside it, which its ``sandbox.toml`` names by the
+pattern ``helper*``, reach the loopback networks, and not create, rename or
 write ``*.php``. That copy runs
 :src:`testing/end2end/app_sandbox_probe.py`, which tries 28 operations
 and prints which of them the kernel denied. The test:
@@ -1578,8 +1578,9 @@ and prints which of them the kernel denied. The test:
    symbolic link ``helper-link`` to the last, and runs the probe:
    nothing is denied;
 #. builds the package as it ships and reads the rules of its two
-   sandboxes back with ``bpm info data``, and checks that ``bpm build``
-   fails for rules that name a sandbox the Beefile has no policy for;
+   sandboxes and the paths of its policies back with ``bpm info data``,
+   and checks that ``bpm build`` fails for rules that name a sandbox
+   without a policy;
 #. publishes the package with :src:`tools/put-shields`, which builds it
    and pushes it to the ``sandboxes`` namespace, and loads the catalog
    with :doc:`/operate/backend/shields-put`;

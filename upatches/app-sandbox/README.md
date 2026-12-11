@@ -25,26 +25,27 @@ Upgrade PHP as well.
 
 A sandbox restricts and never grants: a task in it keeps every limit it
 had. It is not a boundary against root outside the sandbox, and a file
-replaced after the load is a new file without the label, see "Limits".
+replaced after the load is a new file without the label until the next
+reconcile pass, see "Limits".
 
 ## Define a sandbox
 
-A sandbox has two parts. The `Beefile` gives it a name, a policy bit and
-the executables that put a task in it, as a `[[upatches.policy]]` table
-(see `Documentation/reference/formats/beefile.rst`):
+A sandbox has two parts, both in `sandbox.toml`. A policy gives it a
+name, one of 64 policy bits and the executables that put a task in it:
 
 ```toml
-[[upatches.policy]]
-id = "apache"
+[policy.apache]
 bit = 0x1
 paths = ["/usr/sbin/apache2", "/usr/sbin/httpd"]
 ```
 
-The last component of a path may be a pattern, as in
-`/usr/sbin/php-fpm*` for the PHP-FPM of any version: the target labels
-every regular file of the directory that matches it.
+A path is absolute and at most 255 bytes long. Its last component may
+be a pattern, as in `/usr/sbin/php-fpm*` for the PHP-FPM of any
+version, with `*` for any run of bytes and `?` for any one byte: the
+target labels every regular file of the directory that matches it. Two
+policies cannot share a bit, and the package holds up to 64 paths.
 
-`sandbox.toml` gives the rules of the sandbox of that name:
+The rules of the sandbox are a table of that name:
 
 ```toml
 [networks]
@@ -62,7 +63,7 @@ write = ["*.php"]
 
 | Key | Without it | With it |
 |---|---|---|
-| `exec` | The task executes anything. | It executes only files labeled with its own policy or with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile. `exec = []` allows its own files alone. |
+| `exec` | The task executes anything. | It executes only files labeled with its own policy or with one of the policies listed, each a `[policy.<name>]` table. `exec = []` allows its own files alone. |
 | `network` | The task connects anywhere. | It connects and sends only to the networks listed, IPv4 or IPv6 in CIDR form, or `@<name>` for a list of `[networks]`. An IPv4 network also covers its IPv4-mapped IPv6 form. It creates no raw and no packet socket. `network = []` allows no IP peer. |
 | `deny.create` | | It creates no file, directory, device, symbolic link or hard link with a matching name. |
 | `deny.rename` | | It renames no file from or to a matching name. |
@@ -80,9 +81,15 @@ The package holds up to 32 sandboxes with `exec`, 128 networks and 64
 patterns. A task in two sandboxes, one that executed files of both, is
 held to the rules of each.
 
-`gen_policy.py` turns `sandbox.toml` into the `sandbox_policy` variable
-of the upatch when `shirudo bpm build` runs, and fails the build for a
-sandbox the Beefile declares no policy for, a network or a pattern it
+A policy without a `[sandbox.<name>]` table restricts nothing by
+itself: it names files that a sandbox may execute.
+
+`gen_policy.py` turns `sandbox.toml` into two variables of the upatch
+when `shirudo bpm build` runs: `sandbox_policy`, the rules the programs
+read, and `sandbox_files`, the paths of the policies, which the attach
+script `app-sandbox.lua` returns as the labels of its plan
+(`Documentation/upatches/write/attach-scripts.rst`). It fails the build
+for a sandbox without a policy, a path, a network or a pattern it
 cannot read and a table it does not know. Read back what a build holds
 with:
 
@@ -114,18 +121,21 @@ role = ["web"]
 `tools/put-shields`, and `make shields` with it, publishes the package
 with the other shields of `upatches/`.
 
-`--rodata-input sandbox=<file>` builds with other rules for the
-policies of the Beefile, and `shirudo bpm config update` signs new rules
-into a package already built, without compiling it again.
+`--rodata-input sandbox=<file>` builds with other policies and rules,
+and `shirudo bpm config update` signs new ones into a package already
+built, without compiling it again.
 
 ## What a load does
 
-The load labels each path of the Beefile that exists on the target with
-its policy bit, in the `security.bpf.shirudo.policy` xattr. shirudo
-gives a task the bits of every file it executes, and its children
-inherit them, so a task enters a sandbox at its next `execve()` of a
-labeled file: restart the application after the first load. An unload
-leaves the labels, which restrict nothing once the upatch is gone.
+The load labels each path of a policy that exists on the target with
+its policy bit, in the `security.bpf.shirudo.policy` xattr, and each
+reconcile pass labels the files that lack their bit, which a timer
+starts 60 seconds after the previous one. shirudo gives a task the bits
+of every file it executes, and its children inherit them, so a task
+enters a sandbox at its next `execve()` of a labeled file: restart the
+application after the first load. An unload leaves the labels, which
+restrict nothing once the upatch is gone, and so does a policy that a
+config update takes a path out of.
 
 Every refusal is `EACCES`.
 
@@ -142,10 +152,12 @@ walks through it.
 
 ## Limits
 
-- A path that does not exist at the load is not labeled, and a file
-  that replaces a labeled one, as a package upgrade does, is a new file
-  without the label, whether a path or a pattern named it. Load the upatch again after the application is
-  installed or upgraded.
+- A file that appears at a path after the load, and one that replaces
+  a labeled file, as a package upgrade does, is without the label until
+  the next reconcile pass, whether a path or a pattern names it.
+  `shirudo status` counts it under `PlansApplied` until then. An
+  application that starts from the file in between is in no sandbox:
+  restart it once the file has its label.
 - The file rules name files, not their contents: a descriptor that was
   open for writing before the task entered the sandbox, or that another
   process passes to it, still writes.
@@ -168,3 +180,6 @@ none when it opens a file for reading. The hooks are the LSM hooks of
 and renaming of a directory entry, an open for writing and a change of
 size. A task in a sandbox pays a scan of the rules on top: at most 128
 networks, or 64 patterns of at most 64 bytes.
+
+The paths of the policies take 17 KiB of the upatch's `.rodata`, which
+the kernel holds while the upatch is loaded. No program reads them.

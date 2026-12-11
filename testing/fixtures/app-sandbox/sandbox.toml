@@ -1,7 +1,16 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# The sandbox t9114 puts end2end/app_sandbox_probe.py in.
+# The sandbox t9114 puts end2end/app_sandbox_probe.py in, and the
+# programs beside it that the sandbox may execute.
+
+[policy.probe]
+bit = 0x1
+paths = ["/tmp/shirudo-app-sandbox/app"]
+
+[policy.probe-helpers]
+bit = 0x2
+paths = ["/tmp/shirudo-app-sandbox/helper*"]
 
 [networks]
 loopback = ["127.0.0.0/8", "::1/128"]

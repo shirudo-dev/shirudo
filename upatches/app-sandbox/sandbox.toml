@@ -1,8 +1,16 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# The rules of each sandbox the Beefile declares as a policy. README.md
-# describes the keys.
+# The policies, each a bit and the files whose executions carry it, and
+# the rules of the sandbox of each. README.md describes the keys.
+
+[policy.apache]
+bit = 0x1
+paths = ["/usr/sbin/apache2", "/usr/sbin/httpd", "/usr/local/apache2/bin/httpd"]
+
+[policy.php-fpm]
+bit = 0x2
+paths = ["/usr/sbin/php-fpm*", "/usr/local/sbin/php-fpm"]
 
 [networks]
 localnet = [

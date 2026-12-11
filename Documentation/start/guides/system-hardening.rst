@@ -113,9 +113,9 @@ Publish and deliver the sandbox
       put-shields: pushed oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 sha256:af1e98233268d1862b6835ed4dcf2d1f3c168198440733d478404d5588841bf7
       shirudo bpm tree append oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 --package-digest sha256:af1e98233268d1862b6835ed4dcf2d1f3c168198440733d478404d5588841bf7 oci://<registry>/<tree> --tree-id <tree-id>
 
-   The package has two parts. :src:`upatches/app-sandbox/Beefile` names
-   the files of each sandbox by path, ``/usr/sbin/apache2`` among those
-   of ``apache``, and :src:`upatches/app-sandbox/sandbox.toml` gives each
+   :src:`upatches/app-sandbox/sandbox.toml` holds the two parts of a
+   sandbox. A policy names its files by path, ``/usr/sbin/apache2``
+   among those of ``apache``, and a table of the same name gives the
    sandbox its rules. The tasks of ``apache`` execute no file but their
    own, connect and send only to loopback and private networks, and
    create, rename and open for writing no file whose name ends in
@@ -165,8 +165,8 @@ Publish and deliver the sandbox
       target# python3 -c 'import os; print(os.getxattr("/usr/sbin/apache2", "security.bpf.shirudo.policy").hex())'
       0100000000000000
 
-   When the target loads the upatch, shirudo labels the files the
-   ``Beefile`` names with the bit of their policy, ``0x1`` for
+   When the target loads the upatch, shirudo labels the files of each
+   policy with its bit, ``0x1`` for
    ``apache``. A task that executes a labeled file carries the bit from
    then on, as do the tasks it starts. Only shirudo sets or removes the
    label; :doc:`/internals/seal` describes it.
@@ -301,8 +301,9 @@ Next steps
 - :doc:`/upatches/learn/examples` describes the ``app-sandbox`` package,
   every key of its rules and how to write a sandbox for another
   application.
-- :doc:`/reference/formats/beefile` describes ``[[upatches.policy]]``
-  and every other key of a ``Beefile``.
+- :doc:`/upatches/write/attach-scripts` describes the labels that the
+  plan of an attach script names, and :doc:`/reference/formats/beefile`
+  every key of a ``Beefile``.
 - :doc:`/internals/seal` explains the labels and the marks a task
   carries.
 - :doc:`/operate/plan/hardening` hardens the target itself: kernel

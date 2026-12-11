@@ -4,8 +4,9 @@
 #
 # t9114 -- the app-sandbox upatch through the whole pipeline. The
 # operator builds the package of upatches/app-sandbox, with probe.Beefile
-# and the rules of fixtures/app-sandbox, which sandbox a program of this
-# test and name the programs it may execute by a pattern, publishes it to a namespace, where the backend lists it as
+# and the policies and rules of fixtures/app-sandbox, which sandbox a
+# program of this test and name the programs it may execute by a
+# pattern, publishes it to a namespace, where the backend lists it as
 # available, and appends it to a new tree by its reference and digest.
 # The node pulls it, and the program then executes, connects and writes
 # only what its sandbox allows, while a program outside it is left
@@ -33,7 +34,7 @@ VERSION=1.0.0
 RUNTIME=/usr/local/bin/shirudo-runtime
 STATE=/var/lib/shirudo/bpm/upatch-tree
 PINS=/run/shirudo/bpffs/upatches/$UPATCH
-# The paths probe.Beefile of fixtures/app-sandbox labels are under it.
+# The paths sandbox.toml of fixtures/app-sandbox labels are under it.
 APP_DIR=/tmp/shirudo-app-sandbox
 PROBE=/workspace/shirudo/testing/end2end/app_sandbox_probe.py
 CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
@@ -59,7 +60,8 @@ stage() {
 	mkdir -p "$W/$1" &&
 	cp "$REPO/upatches/$UPATCH/Beefile" "$REPO/upatches/$UPATCH/sandbox.toml" \
 		"$REPO/upatches/$UPATCH/gen_policy.py" \
-		"$REPO/upatches/$UPATCH/$UPATCH.bpf.c" "$W/$1/" &&
+		"$REPO/upatches/$UPATCH/$UPATCH.bpf.c" \
+		"$REPO/upatches/$UPATCH/$UPATCH.lua" "$W/$1/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$W/$1/"
 }
 
@@ -134,15 +136,17 @@ test_expect_success 'the package of upatches/app-sandbox builds with the rules i
 	"$S" bpm info data "$W/$UPATCH-$VERSION.bee" "upatches/$UPATCH.upatch" \
 		>"$W/shipped.data" &&
 	grep -qF ".sandboxes = (__u64)3," "$W/shipped.data" &&
-	grep -qF ".net_enforced = (__u64)3," "$W/shipped.data"
+	grep -qF ".net_enforced = (__u64)3," "$W/shipped.data" &&
+	grep -qF ".nr = (__u32)5," "$W/shipped.data" &&
+	grep -qF "\"/usr/sbin/php-fpm*\"" "$W/shipped.data"
 '
 
-test_expect_success 'a sandbox the Beefile declares no policy for fails the build' '
+test_expect_success 'a sandbox without a policy fails the build' '
 	stage unknown &&
 	printf "[sandbox.nobody]\nexec = []\n" >"$W/unknown/sandbox.toml" &&
 	! (cd "$W" && "$S" bpm build unknown --version "$VERSION" \
 		--keys-dir "$KEYS") 2>"$W/unknown.err" &&
-	grep -qF "the Beefile has no policy nobody" "$W/unknown.err"
+	grep -qF "sandbox.nobody: there is no policy nobody" "$W/unknown.err"
 '
 
 test_expect_success 'the operator publishes the package, and the backend lists it as available' '

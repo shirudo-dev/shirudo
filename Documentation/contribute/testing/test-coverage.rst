@@ -1310,13 +1310,14 @@ signed config image.
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
-       registry: ``bpm build`` generating its rules with the Beefile's
-       ``[[upatches.rodata]]`` generator and refusing rules for a
-       sandbox without a ``[[upatches.policy]]`` table, ``put-shields``
-       and ``shields-put``, ``bpm tree append`` by reference and
-       ``--package-digest``, the node loading it at seq 1 and labeling
-       the sandbox's files, those a pattern of the Beefile matches and
-       not the target of a symbolic link it matches, a labeled program denied the executions,
+       registry: ``bpm build`` generating its rules and the paths of
+       its policies with the Beefile's ``[[upatches.rodata]]``
+       generator and refusing rules for a sandbox without a policy,
+       ``put-shields`` and ``shields-put``, ``bpm tree append`` by
+       reference and ``--package-digest``, the node loading it at seq 1
+       and labeling the sandbox's files from the plan of its attach
+       script, those a pattern matches and not the target of a symbolic
+       link it matches, a labeled program denied the executions,
        connections, datagrams, raw socket and ``.php`` creations,
        renames and writes its sandbox rules out and allowed the rest, an
        unlabeled program denied nothing, then ``--op delete`` and the
