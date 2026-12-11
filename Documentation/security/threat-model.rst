@@ -2239,13 +2239,20 @@ R21 upatches can be neutralized by changing their targets
    The map entries of a plan are root's to shape in the same way. A
    script derives them from the devices and addresses it reads, so root
    picks, among the entries the signed script writes for some state of
-   the node, the ones a map holds. shirudo writes entries and deletes
-   none: an entry stays after the plan stops naming it, until the
-   upatch is unloaded, so root can add to a map by making a state and
-   undoing it, and a device that takes the index of one that is gone
-   meets the entry written for the other. The entries are in no
-   register event, and ``status`` compares them with the plan it makes
-   itself, on the same node (``t3127``).
+   the node, the ones a map holds. In a map the plan does not own,
+   shirudo writes entries and deletes none: an entry stays after the
+   plan stops naming it, until the upatch is unloaded, so root can add
+   to a map by making a state and undoing it, and a device that takes
+   the index of one that is gone meets the entry written for the other.
+   A pass whose second run fails leaves the entries of its first plan
+   until the next pass.
+   A map the plan owns holds, after a pass, the entries of the state
+   root made and no others: root takes an entry out by undoing its
+   state, which matters where an entry refuses something, and an entry
+   whose state is gone stays until the next pass, which root, who can
+   stop the reconcile units, delays. The entries are in no register
+   event, and ``status`` compares
+   them with the plan it makes itself, on the same node (``t3127``).
 
    Root also decides whether a script gets through. Enough devices
    make it pass its budget of instructions, memory or answers, and a
@@ -2314,7 +2321,8 @@ R21 upatches can be neutralized by changing their targets
    names a table the collector does not have.
 
    Reconcile adds no register event for the links it attaches and
-   removes or for the map entries it writes: TPM evidence covers the
+   removes or for the map entries it writes and deletes: TPM evidence
+   covers the
    signed attach script and loaded
    artifact, not the device inventory, the plan or which devices are
    covered. It covers that a device refused a program, once per boot

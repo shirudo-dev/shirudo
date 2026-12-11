@@ -310,7 +310,7 @@ events after it are the new tree's, numbered from its first operation,
 and the next boot's ``init`` event carries the new tree's root.
 
 The links a load or a reconcile pass attaches are no events, and
-neither are the map entries it writes for a plan: the
+neither are the map entries it writes and deletes for a plan: the
 register measures the upatch, whose signed attach script decides them,
 not the devices of the node. Neither is a tcx link that a command
 creates again at its place in a chain, which the signed orders of the

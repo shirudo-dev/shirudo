@@ -173,6 +173,10 @@ static int print_plan(const struct attach_script *script,
 			ret = print_bytes(entry->value, entry->value_len);
 		printf("\n");
 	}
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (plan->maps[i].owned)
+			printf("owned %s\n", plan->maps[i].name);
+	}
 	return ret;
 }
 

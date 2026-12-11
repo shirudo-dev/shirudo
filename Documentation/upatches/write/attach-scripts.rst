@@ -117,8 +117,9 @@ The function takes one table and returns the plan:
        table, each with ``name``, the function name, and ``section``.
 
 The plan is a table with the field ``links``, a list, and optionally
-the field ``maps``, which `Write map entries`_ covers. A plan without
-links is ``{ links = {} }``. Each link is a table of these fields:
+the fields ``maps``, which `Write map entries`_ covers, and ``owned``,
+which `Own a map`_ covers. A plan without links is ``{ links = {} }``.
+Each link is a table of these fields:
 
 .. list-table::
    :header-rows: 1
@@ -289,9 +290,10 @@ Declare the map as a hash, an array or an LPM trie map, with
    	__type(value, __u32);
    } dev_mtu SEC(".maps");
 
-shirudo refuses a plan with more than 65536 entries, with entries for
-more than 64 maps, with more than 4 MiB of keys and values, with
-another field in an entry, and with one key of a map twice. It holds
+shirudo refuses a plan with more than 65536 entries, with more than 64
+maps between its entries and the maps it owns, with more than 4 MiB of
+keys and values, with another field in an entry, and with one key of a
+map twice. It holds
 the others against the maps: at a load against those the loader made,
 in a reconcile pass against the pins of the upatch. A plan is refused
 there
@@ -305,10 +307,11 @@ there
 - with more entries for a map than it holds, or an index past the end
   of an array map.
 
-A refused plan is a script that failed, and writes nothing. The journal
-has the reason after ``attach plan:``.
+A refused plan is a script that failed, and changes nothing. The
+journal has the reason after ``attach plan:``.
 
-The target writes entries and deletes none:
+The target writes entries, and deletes one only from a map that the
+plan owns (:ref:`attach-script-owned-maps`):
 
 - An entry that a later plan no longer names stays in its map until the
   upatch is unloaded. A device that appears can take the index of one
@@ -332,12 +335,74 @@ The target writes entries and deletes none:
 map that lacks entries of the plan. It looks an entry up as a program
 does, so an LPM trie that answers a prefix of the plan with the same
 value from a shorter prefix counts as holding it. The entries a load or
-a pass writes are no event of the measurement register.
+a pass writes and deletes are no event of the measurement register.
 
 A upatch needs no XDP or tcx program for its map entries. A load, a boot
 restore, a reconcile pass and ``status`` run the script of every upatch
 that has one, and the plan of a upatch without such a program has
 entries and no links.
+
+.. _attach-script-owned-maps:
+
+Own a map
+---------
+
+An entry that stays after its plan stops naming it is harmless in a map
+of settings and wrong in a map whose entries allow something: an
+address that the node gave up would stay allowed for as long as the
+upatch is loaded. List such a map in ``owned``, and after a load or a
+pass it holds the entries of the plan and no others:
+
+.. code-block:: lua
+
+   function attach(input)
+   	local plan = { links = {}, maps = {}, owned = { "node_addrs" } }
+
+   	for _, address in ipairs(node_addresses()) do
+   		plan.maps[#plan.maps + 1] = {
+   			map = "node_addrs",
+   			key = address.bytes,
+   			value = shirudo.u32le(address.ifindex),
+   		}
+   	end
+   	return plan
+   end
+
+``owned`` is a list of map names, each once, under the rule of the
+``map`` field. A map it names needs no entry in ``maps``: the plan
+then empties it. A plan without the field owns no map.
+
+Root shapes what the script reads, and so takes an entry out of an
+owned map by undoing the state the script wrote it for. Own a map whose
+entries allow, so that a missing entry refuses, and keep what refuses
+in the signed tables of the upatch.
+
+shirudo owns only a map that no BPF program writes, since a pass would
+otherwise delete an entry that a program wrote after the script ran. It
+refuses a plan that owns
+
+- an array map, which holds every index and has nothing to delete,
+- a hash or an LPM trie map without ``BPF_F_RDONLY_PROG``.
+
+The target writes the entries of the plan first and then deletes every
+other entry of the map, so an entry that the plan keeps is in the map
+throughout. Only a map too full for the new entries loses the others
+first. A program that runs during the pass can see an entry of the old
+plan beside one of the new: the map changes entry by entry, never as a
+whole.
+
+A delete from a hash map frees the entry for the next insert while a
+program that looked it up may still hold the pointer, and that program
+then reads the bytes of another entry
+(:doc:`/upatches/write/memory-consistency/hazards`). Copy a value that
+a decision rests on before acting on it, or decide from whether the key
+is there.
+
+``status`` compares an owned map key by key: ``PlansApplied`` names one
+that holds an entry its plan does not name, and counts an entry as
+missing from an LPM trie that only answers it from a shorter prefix.
+The delete is a ``BPF_MAP_DELETE_ELEM`` from shirudo's own task, which
+the guards leave to it alone (:doc:`/internals/enforcement`).
 
 Export a log record
 -------------------
