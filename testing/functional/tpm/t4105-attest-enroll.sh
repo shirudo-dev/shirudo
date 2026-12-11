@@ -248,6 +248,14 @@ test_expect_success 'an enrolled key asks the service nothing' '
 	test "$(sed -n 2p "$MARKER")" = t4105-node
 '
 
+test_expect_success 'an enrolled key reads nothing the provider names it by' '
+	printf "not-an-instance\n" >"$W/tag" &&
+	enroll 2>"$W/err" &&
+	printf "%s\n" "$INSTANCE" >"$W/tag" &&
+	test "$(received request)" = 0 &&
+	! grep -q "instance ID" "$W/err"
+'
+
 test_expect_success '--force enrolls again' '
 	enroll --force 2>"$W/err" &&
 	grep -q "attest enroll: enrolled as t4105-again$" "$W/err" &&

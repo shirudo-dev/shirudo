@@ -516,7 +516,8 @@ signed config image.
        past its limit, a rebound key, an answer that activates the
        credential under ``attest verify`` and fails under another, a
        result for another key, a session lost twice and once, the marker
-       and ``status``, an enrolled key that asks nothing, and ``--force``
+       and ``status``, an enrolled key that asks nothing and reads no
+       asset tag, and ``--force``
 
 ``image`` (5)
 ~~~~~~~~~~~~~

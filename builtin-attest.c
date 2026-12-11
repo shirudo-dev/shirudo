@@ -1158,9 +1158,9 @@ static int enroll_fail(enum enroll_failure failure, const char *why)
 }
 
 /* The keys this TPM enrolls with, once its register is bound. */
-static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
+/* The name of this TPM's attestation key, once init bound the register. */
+static int enroll_ak(struct enroll_identity *id)
 {
-	struct tpm_key ek = { .handle = 0 };
 	struct tpm_nv_info nv;
 	struct tpm *tpm;
 	int ret;
@@ -1168,17 +1168,26 @@ static int enroll_keys(bool with_endorsement, struct enroll_identity *id)
 	if (tpm_open(&tpm))
 		return enroll_fail(ENROLL_NOT_READY, "no TPM answered");
 	ret = ENROLL_NOT_READY;
-	if (tpm_nv_info(tpm, NV_INDEX, &nv) || !nv.defined || !nv.written) {
+	if (tpm_nv_info(tpm, NV_INDEX, &nv) || !nv.defined || !nv.written)
 		enroll_fail(ret, "the register is not bound this boot");
-		goto out;
-	}
-	if (tpm_ak_name(tpm, id->ak_name)) {
+	else if (tpm_ak_name(tpm, id->ak_name))
 		enroll_fail(ret, "the TPM made no attestation key");
-		goto out;
-	}
+	else
+		ret = ENROLL_OK;
+	tpm_close(tpm);
+	return ret;
+}
+
+/* The endorsement certificate and key the tpm provider names the target by. */
+static int enroll_ek(struct enroll_identity *id)
+{
+	struct tpm_key ek = { .handle = 0 };
+	struct tpm *tpm;
+	int ret;
+
+	if (tpm_open(&tpm))
+		return enroll_fail(ENROLL_NOT_READY, "no TPM answered");
 	ret = ENROLL_OK;
-	if (!with_endorsement)
-		goto out;
 	if (tpm_ek_certificate(tpm, id->ek_cert, sizeof(id->ek_cert),
 			       &id->ek_cert_len, &id->ek_rsa)) {
 		ret = enroll_fail(ENROLL_REFUSED,
@@ -1222,16 +1231,17 @@ static int enroll_instance(struct enroll_identity *id)
 	return ENROLL_OK;
 }
 
+/*
+ * What enroll.provider names the target by, read only once the marker
+ * turned out not to name this key: a target that is enrolled reads
+ * neither, so an endorsement certificate it cannot read does not fail
+ * the boot unit, which restarts on failure without a limit.
+ */
 static int enroll_identify(const struct config *cfg,
 			   struct enroll_identity *id)
 {
-	int ret;
-
 	id->aws = !strcmp(cfg->enroll_provider, "aws");
-	ret = enroll_keys(!id->aws, id);
-	if (ret || !id->aws)
-		return ret;
-	return enroll_instance(id);
+	return id->aws ? enroll_instance(id) : enroll_ek(id);
 }
 
 /* The service's reason, when its refusal reads as one. */
@@ -1444,11 +1454,12 @@ static int enroll(const struct config *cfg, bool force)
 	struct cert authority = {};
 	int ret;
 
-	ret = enroll_identify(cfg, &id);
-	if (ret)
+	if (enroll_ak(&id))
 		return 1;
 	if (!force && enroll_recorded(cfg, &id))
 		return 0;
+	if (enroll_identify(cfg, &id))
+		return 1;
 	if (enroll_authority_read(cfg, &authority))
 		return 1;
 	service.ca.cert = &authority;
