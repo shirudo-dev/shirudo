@@ -970,6 +970,48 @@ static int note_map_differences(struct checks_walk *w, const char *name,
 	return ret;
 }
 
+int upatch_labels_lacking(const struct attach_plan *plan, __u32 *lacking)
+{
+	struct policy_labeled labeled;
+	__u32 i, next;
+	int ret;
+
+	*lacking = 0;
+	for (i = 0; i < plan->nr_labels; i = next) {
+		const char *path = plan->labels[i].path;
+		__u64 bits = attach_label_bits(plan, i, &next);
+
+		ret = policy_label_read(path, policy_path_pattern(path), bits,
+					&labeled);
+		if (ret == -ENOENT || ret == -ENOTDIR)
+			continue;
+		if (ret)
+			return ret;
+		*lacking += labeled.lacking;
+	}
+	return 0;
+}
+
+static int note_label_differences(struct checks_walk *w, const char *name,
+				  const struct attach_plan *plan)
+{
+	__u32 lacking;
+	char why[64];
+	int ret;
+
+	ret = upatch_labels_lacking(plan, &lacking);
+	if (ret) {
+		note_err(&w->c->coverage_err, ret);
+		return 0;
+	}
+	if (!lacking)
+		return 0;
+	ret = strsprintf(why, sizeof(why), "%u %s a policy bit of its plan",
+			 lacking, lacking == 1 ? "file lacks" : "files lack");
+	return note_uncovered(w, name, NULL, ret < 0 ?
+			      "a file lacks a policy bit of its plan" : why);
+}
+
 static int export_rows(struct links_export *export,
 		       const struct attach_script *script,
 		       const struct upatch *u)
@@ -1052,6 +1094,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	}
 	if (!ret)
 		ret = note_map_differences(w, name, &plan);
+	if (!ret)
+		ret = note_label_differences(w, name, &plan);
 	if (!ret && w->export)
 		w->export->ret = export_rows(w->export, &script.script, u);
 	attach_pins_free(&pins);

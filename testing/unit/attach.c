@@ -31,6 +31,9 @@ static const struct attach_program programs[] = {
 	{ .name = "on_exec", .section = "kprobe" },
 };
 
+/* Whether the upatch of the next script shares the policy maps. */
+static bool shares_policy = true;
+
 static int plan_of_sources(const struct attach_source *sources, __u32 nr,
 			   struct attach_plan *plan)
 {
@@ -40,6 +43,7 @@ static int plan_of_sources(const struct attach_source *sources, __u32 nr,
 		.entrypoint = "attach",
 		.programs = programs,
 		.nr_programs = ARRAY_SIZE(programs),
+		.policy = shares_policy,
 	};
 
 	return attach_script_plan(&script, NULL, ATTACH_REASON_BOOT, plan);
@@ -59,7 +63,7 @@ static int plan_of(const char *text, struct attach_plan *plan)
 
 static int plan_returned(const char *value, struct attach_plan *plan)
 {
-	char text[512];
+	char text[1024];
 
 	if (strsprintf(text, sizeof(text), BODY("return %s"), value) < 0)
 		return -E2BIG;
@@ -650,6 +654,105 @@ static void a_plan_names_the_maps_it_owns(void)
 	attach_plan_free(&plan);
 }
 
+static void a_plan_names_the_files_it_labels(void)
+{
+	struct attach_plan plan = {};
+	__u32 next;
+
+	ASSERT_EQ(plan_returned("{ links = {}, labels = {"
+				"{ path = '/usr/sbin/php-fpm*', bit = 0x2 },"
+				"{ path = '/usr/sbin/nginx', bit = 2 ^ 63 },"
+				"{ path = '/usr/sbin/nginx', bit = 1 } } }", &plan), 0);
+	ASSERT_UEQ(plan.nr_labels, 3);
+	EXPECT_STREQ(plan.labels[0].path, "/usr/sbin/nginx");
+	EXPECT_UEQ(plan.labels[0].bit, 1);
+	EXPECT_STREQ(plan.labels[1].path, "/usr/sbin/nginx");
+	EXPECT_UEQ(plan.labels[1].bit, 1ULL << 63);
+	EXPECT_STREQ(plan.labels[2].path, "/usr/sbin/php-fpm*");
+	EXPECT_UEQ(plan.labels[2].bit, 2);
+	EXPECT_UEQ(attach_label_bits(&plan, 0, &next), 1ULL << 63 | 1);
+	EXPECT_UEQ(next, 2);
+	EXPECT_UEQ(attach_label_bits(&plan, 2, &next), 2);
+	EXPECT_UEQ(next, 3);
+	attach_plan_free(&plan);
+
+	ASSERT_EQ(plan_returned("{ links = {}, labels = {} }", &plan), 0);
+	EXPECT_UEQ(plan.nr_labels, 0);
+	attach_plan_free(&plan);
+	ASSERT_EQ(plan_returned("{ links = {} }", &plan), 0);
+	EXPECT_UEQ(plan.nr_labels, 0);
+	attach_plan_free(&plan);
+}
+
+static void labels_shirudo_cannot_set_are_refused(void)
+{
+	static const char *const refused[] = {
+		"{ links = {}, labels = 1 }",
+		"{ links = {}, labels = { path = '/a', bit = 1 } }",
+		"{ links = {}, labels = { 1 } }",
+		"{ links = {}, labels = { [2] = { path = '/a', bit = 1 } } }",
+		"{ links = {}, labels = { { bit = 1 } } }",
+		"{ links = {}, labels = { { path = 7, bit = 1 } } }",
+		"{ links = {}, labels = { { path = 'usr/sbin/nginx', bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/usr/sbin/', bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/usr/*/nginx', bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/usr\\0/nginx', bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/' .. string.rep('a', 255), bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/a' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 0 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 3 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 0.5 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = -1 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 2 ^ 64 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 0 / 0 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = '1' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, id = 'web' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1 },"
+		"                         { path = '/b', bit = 1 },"
+		"                         { path = '/a', bit = 1 } } }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, plan_returned(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.labels);
+	}
+}
+
+static void a_plan_holds_as_many_labels_as_the_cap(void)
+{
+	static const char many[] =
+		"local labels = {} "
+		"for i = 1, %d do labels[i] = { path = '/bin/' .. i, bit = 1 } end "
+		"return { links = {}, labels = labels }";
+	struct attach_plan plan = {};
+	char body[256], text[320];
+
+	ASSERT_TRUE(strsprintf(body, sizeof(body), many, (int)ATTACH_LABELS_MAX) > 0);
+	ASSERT_TRUE(strsprintf(text, sizeof(text), BODY("%s"), body) > 0);
+	ASSERT_EQ(plan_of(text, &plan), 0);
+	EXPECT_UEQ(plan.nr_labels, ATTACH_LABELS_MAX);
+	attach_plan_free(&plan);
+
+	ASSERT_TRUE(strsprintf(body, sizeof(body), many, (int)ATTACH_LABELS_MAX + 1) > 0);
+	ASSERT_TRUE(strsprintf(text, sizeof(text), BODY("%s"), body) > 0);
+	EXPECT_EQ(plan_of(text, &plan), -EINVAL);
+}
+
+/* The upatch declares the maps a program reads the bits from, or its plan sets none. */
+static void a_upatch_without_the_policy_maps_labels_no_file(void)
+{
+	struct attach_plan plan = {};
+
+	shares_policy = false;
+	EXPECT_EQ(plan_returned("{ links = {}, labels = { { path = '/a', bit = 1 } } }",
+				&plan), -EINVAL);
+	ASSERT_EQ(plan_returned("{ links = {}, labels = {} }", &plan), 0);
+	attach_plan_free(&plan);
+}
+
 static const struct attach_script reported = {
 	.programs = programs,
 	.nr_programs = ARRAY_SIZE(programs),
@@ -665,7 +768,7 @@ static void report_of(const struct attach_plan *plan, char *text, size_t size)
 	ASSERT_EQ(fclose(out), 0);
 }
 
-static void a_plan_is_reported_as_links_map_entries_and_owned_maps(void)
+static void a_plan_is_reported_as_links_map_entries_owned_maps_and_labels(void)
 {
 	struct attach_plan plan = {};
 	struct json_emit e = {};
@@ -676,7 +779,10 @@ static void a_plan_is_reported_as_links_map_entries_and_owned_maps(void)
 				"{ program = 'xdp_main', ifindex = 7 } }, "
 				"maps = { { map = 'peers', key = 'ab', value = '\\1\\2\\255' }, "
 				"{ map = 'nodes', key = shirudo.u32le(7), value = '' } }, "
-				"owned = { 'peers', 'routes' } }", &plan), 0);
+				"owned = { 'peers', 'routes' }, "
+				"labels = { { path = '/usr/sbin/php-fpm*', bit = 0x10 }, "
+				"{ path = '/usr/sbin/a-server-with-a-longer-name', bit = 2 ^ 63 } } }",
+				&plan), 0);
 	report_of(&plan, text, sizeof(text));
 	EXPECT_STREQ(text,
 		     "\nLinks (2):\n"
@@ -689,7 +795,11 @@ static void a_plan_is_reported_as_links_map_entries_and_owned_maps(void)
 		     "  peers                     6162      0102ff\n"
 		     "\nOwned maps (2):\n"
 		     "  peers\n"
-		     "  routes\n");
+		     "  routes\n"
+		     "\nPolicy labels (2):\n"
+		     "  PATH                                   BIT\n"
+		     "  /usr/sbin/a-server-with-a-longer-name  0x8000000000000000\n"
+		     "  /usr/sbin/php-fpm*                     0x10\n");
 
 	e.buf = json;
 	e.cap = sizeof(json);
@@ -704,7 +814,10 @@ static void a_plan_is_reported_as_links_map_entries_and_owned_maps(void)
 		     "\"map_entries\":["
 		     "{\"map\":\"nodes\",\"key\":\"07000000\",\"value\":\"\"},"
 		     "{\"map\":\"peers\",\"key\":\"6162\",\"value\":\"0102ff\"}],"
-		     "\"owned_maps\":[\"peers\",\"routes\"]}");
+		     "\"owned_maps\":[\"peers\",\"routes\"],"
+		     "\"policy_labels\":["
+		     "{\"path\":\"/usr/sbin/a-server-with-a-longer-name\",\"bit\":9223372036854775808},"
+		     "{\"path\":\"/usr/sbin/php-fpm*\",\"bit\":16}]}");
 	attach_plan_free(&plan);
 }
 
@@ -719,14 +832,16 @@ static void a_plan_without_links_or_maps_is_reported_as_none(void)
 	report_of(&plan, text, sizeof(text));
 	EXPECT_STREQ(text, "\nLinks (0):\n  none\n"
 			   "\nMap entries (0):\n  none\n"
-			   "\nOwned maps (0):\n  none\n");
+			   "\nOwned maps (0):\n  none\n"
+			   "\nPolicy labels (0):\n  none\n");
 	e.buf = json;
 	e.cap = sizeof(json);
 	json_obj_open(&e);
 	attach_plan_emit(&e, &reported, &plan);
 	json_obj_close(&e);
 	ASSERT_EQ(e.err, 0);
-	EXPECT_STREQ(json, "{\"links\":[],\"map_entries\":[],\"owned_maps\":[]}");
+	EXPECT_STREQ(json, "{\"links\":[],\"map_entries\":[],\"owned_maps\":[],"
+			   "\"policy_labels\":[]}");
 	attach_plan_free(&plan);
 }
 
@@ -1789,7 +1904,11 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_map_without_a_type_takes_bytes_alone),
 	UNIT_CASE(encoded_entries_count_toward_the_bytes_of_a_plan),
 	UNIT_CASE(a_plan_names_the_maps_it_owns),
-	UNIT_CASE(a_plan_is_reported_as_links_map_entries_and_owned_maps),
+	UNIT_CASE(a_plan_names_the_files_it_labels),
+	UNIT_CASE(labels_shirudo_cannot_set_are_refused),
+	UNIT_CASE(a_plan_holds_as_many_labels_as_the_cap),
+	UNIT_CASE(a_upatch_without_the_policy_maps_labels_no_file),
+	UNIT_CASE(a_plan_is_reported_as_links_map_entries_owned_maps_and_labels),
 	UNIT_CASE(a_plan_without_links_or_maps_is_reported_as_none),
 	UNIT_CASE(a_report_cuts_a_long_key_or_value_and_json_does_not),
 	UNIT_CASE(owned_maps_shirudo_cannot_name_are_refused),

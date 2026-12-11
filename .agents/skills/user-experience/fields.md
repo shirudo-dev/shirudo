@@ -43,6 +43,7 @@ to that command brings in line.
 | Links of a plan | `Links (<n>):` | | `links`, an array of link objects | `upatch plan`, `upatch replay` | |
 | Map entries of a plan | `Map entries (<n>):` | MAP, KEY, VALUE | `map_entries`, an array of objects with `map`, and `key` and `value` in hex | `upatch plan`, `upatch replay` | a KEY or VALUE cell shows 32 bytes and `..` |
 | Maps a plan owns | `Owned maps (<n>):` | | `owned_maps`, an array of names | `upatch plan`, `upatch replay` | |
+| Policy labels of a plan | `Policy labels (<n>):` | PATH, BIT | `policy_labels`, an array of objects with `path` and `bit`, a number | an attach plan (`labels`), `upatch plan`, `upatch replay` | a BIT cell is hex, `0x4`; `<n> files lack a policy bit of its plan` in the DETAIL cell of `status` |
 | Index of a device | | IFINDEX | `ifindex` | an attach plan, `upatch plan`, the eventlog, `status` eventlog, `upatch get` | `ifindex=<n>` in the DETAIL cell of `status`, `(ifindex %u)` in messages |
 | Name of a device | | DEVICE | `device` | the eventlog, `status` eventlog, `upatch get` | `device=<name>` in the DETAIL cell of `status` |
 | Device links of a upatch | `Device links (<n>):` | | `links`, an array of link objects | `upatch get` | `null` with the reason in `links_error` when they cannot be read |

@@ -29,6 +29,9 @@ struct upatch;
 #define ATTACH_MAP_BYTES_MAX	(4u << 20)
 /* BPF_OBJ_NAME_LEN, the size of a map's name with its terminator. */
 #define ATTACH_MAP_NAME_SIZE	16
+#define ATTACH_LABELS_MAX	1024u
+/* UPATCH_POLICY_PATH_LEN_MAX, the longest path of a policy label, and its terminator. */
+#define ATTACH_LABEL_PATH_SIZE	256
 
 /* Why the script runs, which it reads as input.reason. */
 enum attach_reason {
@@ -60,6 +63,8 @@ struct attach_script {
 	const char			*export;
 	const struct attach_program	*programs;
 	__u32				nr_programs;
+	/* The upatch shares shirudo's policy maps: only then may a plan label a file. */
+	bool				policy;
 };
 
 struct attach_link {
@@ -90,8 +95,17 @@ struct attach_map {
 };
 
 /*
- * The links by program, then by device, each at most once, and the maps
- * by name.
+ * A policy bit the plan wants on the file at the path, or on each regular
+ * file a pattern in the last component of the path matches.
+ */
+struct attach_label {
+	char	path[ATTACH_LABEL_PATH_SIZE];
+	__u64	bit;
+};
+
+/*
+ * The links by program, then by device, each at most once, the maps by
+ * name, and the labels by path, then by bit, each at most once.
  */
 struct attach_plan {
 	struct attach_link	*links;
@@ -102,6 +116,8 @@ struct attach_plan {
 	__u32			nr_entries;
 	__u8			*bytes;
 	size_t			bytes_len;
+	struct attach_label	*labels;
+	__u32			nr_labels;
 };
 
 /*
@@ -144,16 +160,17 @@ int attach_script_replay(const struct attach_script *script,
 
 /*
  * The plan as a report shows it, after the lines of what it is a plan of:
- * the sections Links, Map entries and Owned maps, with a key or a value
- * in hex and cut after 32 bytes. The names go out sanitized, since a
- * replay reads them from a file nothing has verified.
+ * the sections Links, Map entries, Owned maps and Policy labels, with a
+ * key or a value in hex and cut after 32 bytes. The names and paths go
+ * out sanitized, since a replay reads them from a file nothing has
+ * verified.
  */
 void attach_plan_print(FILE *out, const struct attach_script *script,
 		       const struct attach_plan *plan);
 
 /*
- * The same as the members links, map_entries and owned_maps of the open
- * object, each key and value whole.
+ * The same as the members links, map_entries, owned_maps and
+ * policy_labels of the open object, each key and value whole.
  */
 void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 		      const struct attach_plan *plan);
@@ -196,6 +213,23 @@ attach_map_find(const struct attach_map *map, const void *key, __u32 len)
 			high = mid;
 	}
 	return NULL;
+}
+
+/*
+ * The bits the labels of the plan give the path of the one at first, and
+ * at *next the first label of another path, or the number of labels.
+ */
+static inline __u64 attach_label_bits(const struct attach_plan *plan,
+				      __u32 first, __u32 *next)
+{
+	const char *path = plan->labels[first].path;
+	__u64 bits = 0;
+	__u32 i;
+
+	for (i = first; i < plan->nr_labels && !strcmp(plan->labels[i].path, path); i++)
+		bits |= plan->labels[i].bit;
+	*next = i;
+	return bits;
 }
 
 /* A link as shirudo found it, a row of the export function's input.attached. */

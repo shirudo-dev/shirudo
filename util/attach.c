@@ -1130,6 +1130,112 @@ static void sort_entries(lua_State *L, struct attach_plan *plan)
 	}
 }
 
+/* A double holds each of the 64 values with one bit set exactly. */
+static bool policy_bit(lua_Number n, __u64 *bit)
+{
+	__u32 shift;
+
+	for (shift = 0; shift < 64; shift++) {
+		if (n == (lua_Number)(1ULL << shift)) {
+			*bit = 1ULL << shift;
+			return true;
+		}
+	}
+	return false;
+}
+
+static void read_label(lua_State *L, int nr, struct attach_label *out)
+{
+	static const char *const fields[] = { "path", "bit" };
+	int entry = lua_gettop(L);
+	const char *path;
+	size_t len;
+
+	BUILD_BUG_ON(sizeof(out->path) != UPATCH_POLICY_PATH_LEN_MAX + 1);
+	if (!lua_istable(L, entry))
+		luaL_error(L, "label %d is no table", nr);
+	known_fields_only(L, entry, "a label", fields, ARRAY_SIZE(fields));
+	raw_field(L, entry, "path");
+	if (lua_type(L, -1) != LUA_TSTRING)
+		luaL_error(L, "label %d names no path", nr);
+	path = lua_tolstring(L, -1, &len);
+	if (span_to_str(out->path, sizeof(out->path), path, len) ||
+	    !policy_path_valid(out->path, sizeof(out->path)))
+		luaL_error(L, "label %d names a path that is not absolute, ends in a slash, has a wildcard in a directory or is longer than %d bytes",
+			   nr, (int)UPATCH_POLICY_PATH_LEN_MAX);
+	raw_field(L, entry, "bit");
+	if (lua_type(L, -1) != LUA_TNUMBER ||
+	    !policy_bit(lua_tonumber(L, -1), &out->bit))
+		luaL_error(L, "label %d has a bit that is not a number with one of 64 bits set",
+			   nr);
+	lua_pop(L, 2);
+}
+
+static int label_compare(const void *a, const void *b)
+{
+	const struct attach_label *x = a, *y = b;
+	int order = strcmp(x->path, y->path);
+
+	if (order)
+		return order;
+	if (x->bit != y->bit)
+		return x->bit < y->bit ? -1 : 1;
+	return 0;
+}
+
+static void sort_labels(lua_State *L, struct attach_plan *plan)
+{
+	__u32 i;
+
+	qsort(plan->labels, plan->nr_labels, sizeof(*plan->labels),
+	      label_compare);
+	for (i = 1; i < plan->nr_labels; i++) {
+		if (!label_compare(&plan->labels[i - 1], &plan->labels[i]))
+			luaL_error(L, "the plan labels %s with one bit twice",
+				   plan->labels[i].path);
+	}
+}
+
+/* A plan without the field labels no file. */
+static void read_labels(lua_State *L, int returned,
+			const struct attach_script *script,
+			struct attach_plan *plan)
+{
+	int list = lua_gettop(L) + 1;
+	size_t i, n;
+
+	raw_field(L, returned, "labels");
+	if (lua_isnil(L, list)) {
+		lua_pop(L, 1);
+		return;
+	}
+	if (!lua_istable(L, list))
+		luaL_error(L, "the labels of the plan are no list");
+	n = lua_objlen(L, list);
+	if (table_entries(L, list) != n)
+		luaL_error(L, "the labels of the plan are no list");
+	if (n > ATTACH_LABELS_MAX)
+		luaL_error(L, "the plan has more than %d labels",
+			   (int)ATTACH_LABELS_MAX);
+	if (!n) {
+		lua_pop(L, 1);
+		return;
+	}
+	if (!script->policy)
+		luaL_error(L, "the plan labels a file, and the upatch does not declare shirudo's policy maps");
+	plan->labels = xcalloc(n, sizeof(*plan->labels));
+	if (!plan->labels)
+		luaL_error(L, "out of memory for the plan");
+	for (i = 0; i < n; i++) {
+		lua_rawgeti(L, list, (int)i + 1);
+		read_label(L, (int)i + 1, &plan->labels[i]);
+		plan->nr_labels++;
+		lua_pop(L, 1);
+	}
+	sort_labels(L, plan);
+	lua_pop(L, 1);
+}
+
 /* The length of the plan's list of map entries, 0 for a plan without one. */
 static size_t entry_list(lua_State *L, int list)
 {
@@ -1193,7 +1299,7 @@ static void read_maps(lua_State *L, int returned, const struct btf *btf,
 static void read_plan(lua_State *L, const struct attach_script *script,
 		      const struct btf *btf, struct attach_plan *plan)
 {
-	static const char *const fields[] = { "links", "maps", "owned" };
+	static const char *const fields[] = { "links", "maps", "owned", "labels" };
 	int returned = lua_gettop(L), links = returned + 1;
 	size_t i, n;
 
@@ -1220,6 +1326,7 @@ static void read_plan(lua_State *L, const struct attach_script *script,
 	sort_links(L, script, plan);
 	lua_pop(L, 1);
 	read_maps(L, returned, btf, plan);
+	read_labels(L, returned, script, plan);
 }
 
 /* Called protected with the run. */
@@ -1297,6 +1404,7 @@ void attach_plan_free(struct attach_plan *plan)
 	xfree(plan->maps, ATTACH_MAPS_MAX * sizeof(*plan->maps));
 	xfree(plan->entries, (size_t)plan->nr_entries * sizeof(*plan->entries));
 	xfree(plan->bytes, plan->bytes_len);
+	xfree(plan->labels, (size_t)plan->nr_labels * sizeof(*plan->labels));
 	*plan = (struct attach_plan){};
 }
 
@@ -1412,12 +1520,33 @@ static void print_owned_maps(FILE *out, const struct attach_plan *plan)
 	}
 }
 
+static void print_labels(FILE *out, const struct attach_plan *plan)
+{
+	size_t path = NAME_COLUMN_MIN;
+	__u32 i;
+
+	fprintf(out, "\nPolicy labels (%u):\n", plan->nr_labels);
+	if (!plan->nr_labels) {
+		fputs("  none\n", out);
+		return;
+	}
+	for (i = 0; i < plan->nr_labels; i++)
+		path = max(path, strlen(plan->labels[i].path));
+	fprintf(out, "  %-*s  %s\n", (int)path, "PATH", "BIT");
+	for (i = 0; i < plan->nr_labels; i++) {
+		fputs("  ", out);
+		print_name(out, plan->labels[i].path, path);
+		fprintf(out, "0x%llx\n", plan->labels[i].bit);
+	}
+}
+
 void attach_plan_print(FILE *out, const struct attach_script *script,
 		       const struct attach_plan *plan)
 {
 	print_links(out, script, plan);
 	print_map_entries(out, plan);
 	print_owned_maps(out, plan);
+	print_labels(out, plan);
 }
 
 static void emit_hex(struct json_emit *e, const char *key, const __u8 *bytes,
@@ -1466,6 +1595,14 @@ void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 	for (i = 0; i < plan->nr_maps; i++)
 		if (plan->maps[i].owned)
 			json_str_lossy(e, plan->maps[i].name, strlen(plan->maps[i].name));
+	json_arr_close(e);
+	json_arr_open(e, "policy_labels");
+	for (i = 0; i < plan->nr_labels; i++) {
+		json_obj_open(e);
+		json_kv_string_lossy(e, "path", plan->labels[i].path);
+		json_kv_u64(e, "bit", plan->labels[i].bit);
+		json_obj_close(e);
+	}
 	json_arr_close(e);
 }
 
@@ -1533,8 +1670,8 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 {
 	struct upatch_attach_script_view view;
 	struct upatch_attach_source_view src;
+	__u32 i, len;
 	char *at;
-	__u32 i;
 	int ret;
 
 	*out = (struct attach_upatch_script){};
@@ -1572,6 +1709,7 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 	out->script.nr_sources = view.nr_sources;
 	out->script.programs = out->programs;
 	out->script.nr_programs = nr_progs;
+	out->script.policy = !!upatch_signed_policy_labels(u, &len);
 	return 0;
 }
 

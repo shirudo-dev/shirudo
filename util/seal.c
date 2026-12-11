@@ -889,14 +889,16 @@ int seal_write_file_mode(const char *path, const void *data, size_t len,
 }
 
 /*
- * Whether the label of the file fd is open on holds the bits, which set
- * ORs into it first.
+ * Counts the file fd is open on, after ORing the bits into its label
+ * with set.
  */
-static bool label_holds(int fd, const char *name, __u64 bits, bool set)
+static void label_file(int fd, const char *name, __u64 bits, bool set,
+		       struct policy_labeled *labeled)
 {
 	__u64 current = 0;
 	ssize_t n;
 
+	labeled->files++;
 	n = fgetxattr(fd, XATTR_POLICY, &current, sizeof(current));
 	if (n < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) {
 		current = 0;
@@ -904,16 +906,20 @@ static bool label_holds(int fd, const char *name, __u64 bits, bool set)
 		if (set)
 			pr_warn("upatch: cannot read policy label on %s: %s", name,
 				n < 0 ? strerror(errno) : "invalid length");
-		return false;
+		labeled->lacking++;
+		return;
 	}
-	if (!set)
-		return (current & bits) == bits;
+	if ((current & bits) == bits)
+		return;
 	current |= bits;
-	if (!fsetxattr(fd, XATTR_POLICY, &current, sizeof(current), 0))
-		return true;
-	pr_warn("upatch: cannot set policy label on %s: %s", name,
-		strerror(errno));
-	return false;
+	if (set && !fsetxattr(fd, XATTR_POLICY, &current, sizeof(current), 0)) {
+		labeled->changed++;
+		return;
+	}
+	if (set)
+		pr_warn("upatch: cannot set policy label on %s: %s", name,
+			strerror(errno));
+	labeled->lacking++;
 }
 
 /*
@@ -931,11 +937,8 @@ static void label_match(int dir_fd, const char *name, __u64 bits, bool set,
 		    O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return;
-	if (!fstat(fd, &st) && S_ISREG(st.st_mode)) {
-		labeled->files++;
-		if (!label_holds(fd, name, bits, set))
-			labeled->lacking++;
-	}
+	if (!fstat(fd, &st) && S_ISREG(st.st_mode))
+		label_file(fd, name, bits, set, labeled);
 	close(fd);
 }
 
@@ -980,11 +983,11 @@ static int label_files(const char *path, const char *pattern, __u64 bits,
 	*labeled = (struct policy_labeled){};
 	if (pattern)
 		return label_matches(path, pattern, bits, set, labeled);
-	fd = open(path, O_RDONLY | O_CLOEXEC);
+	/* A FIFO root puts at the path would hold a pass or status without O_NONBLOCK. */
+	fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
 	if (fd < 0)
 		return -errno;
-	labeled->files = 1;
-	labeled->lacking = !label_holds(fd, path, bits, set);
+	label_file(fd, path, bits, set, labeled);
 	close(fd);
 	return 0;
 }

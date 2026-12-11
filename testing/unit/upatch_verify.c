@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <shirudo/string.h>
@@ -440,6 +441,80 @@ static void the_links_of_what_is_not_loaded_are_not_read(void)
 	upatch_link_table_free(&table);
 }
 
+/* A file under dir with a policy label of the bits, or without one for 0. */
+static void labeled_file(const char *dir, const char *name, __u64 bits)
+{
+	char path[PATH_MAX];
+	int fd;
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/%s", dir, name) > 0);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	ASSERT_TRUE(fd >= 0);
+	if (bits)
+		ASSERT_EQ(fsetxattr(fd, XATTR_POLICY, &bits, sizeof(bits), 0), 0);
+	close(fd);
+}
+
+static void drop_labeled(const char *dir)
+{
+	static const char *const names[] = { "a-server", "b-worker-1", "b-worker-2" };
+	char path[PATH_MAX];
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(names); i++) {
+		ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/%s", dir, names[i]) > 0);
+		ASSERT_EQ(unlink(path), 0);
+	}
+	ASSERT_EQ(rmdir(dir), 0);
+}
+
+static void label_of(struct attach_label *label, const char *dir,
+		     const char *name, __u64 bit)
+{
+	ASSERT_TRUE(strsprintf(label->path, sizeof(label->path), "%s/%s", dir, name) > 0);
+	label->bit = bit;
+}
+
+/* The labels of a plan are in the order of their paths, as its reader leaves them. */
+static void the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold(void)
+{
+	char dir[] = "/tmp/shirudo-unit-labels-XXXXXX";
+	struct attach_label labels[5];
+	struct attach_plan plan = { .labels = labels };
+	__u32 lacking = 7;
+	__u64 bits = 0;
+
+	if (geteuid())
+		unit_skip("needs root to set a security xattr");
+	ASSERT_TRUE(mkdtemp(dir));
+	if (setxattr(dir, XATTR_POLICY, &bits, sizeof(bits), 0)) {
+		ASSERT_EQ(rmdir(dir), 0);
+		unit_skip("the scratch file system takes no security xattr");
+	}
+	labeled_file(dir, "a-server", 0x1);
+	labeled_file(dir, "b-worker-1", 0x2);
+	labeled_file(dir, "b-worker-2", 0);
+
+	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
+	EXPECT_UEQ(lacking, 0);
+
+	label_of(&labels[0], dir, "a-server", 0x1);
+	label_of(&labels[1], dir, "absent", 0x8);
+	label_of(&labels[2], dir, "absent/b-*", 0x8);
+	plan.nr_labels = 3;
+	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
+	EXPECT_UEQ(lacking, 0);
+
+	/* One file that lacks one of the two bits of its path is one file. */
+	label_of(&labels[1], dir, "a-server", 0x4);
+	label_of(&labels[2], dir, "a-server", 0x10);
+	label_of(&labels[3], dir, "b-worker-*", 0x2);
+	plan.nr_labels = 4;
+	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
+	EXPECT_UEQ(lacking, 2);
+	drop_labeled(dir);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_payload_digest_hashes_the_loader_then_the_data),
 	UNIT_CASE(a_payload_without_data_hashes_the_loader_alone),
@@ -459,6 +534,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_row_is_written_with_null_for_what_it_lacks),
 	UNIT_CASE(a_link_table_is_one_document_that_counts_its_rows),
 	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
+	UNIT_CASE(the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold),
 	{}
 };
 

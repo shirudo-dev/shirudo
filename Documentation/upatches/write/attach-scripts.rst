@@ -16,7 +16,8 @@ programs. The target runs it at load, at boot restore and at each
 ``upatch reconcile`` pass, and attaches what its plan names. This page
 shows how to declare a script, write it, and what the target does with
 its plan. A plan can also name entries for the maps of the upatch, which
-`Write map entries`_ covers, and a script can report the devices to a
+`Write map entries`_ covers, and the files that carry a policy bit,
+which `Label files`_ covers. A script can report the devices to a
 collector, which `Export a log record`_ covers.
 
 Before you begin
@@ -120,8 +121,9 @@ The function takes one table and returns the plan:
        over its bytes, which `Read settings`_ covers.
 
 The plan is a table with the field ``links``, a list, and optionally
-the fields ``maps``, which `Write map entries`_ covers, and ``owned``,
-which `Own a map`_ covers. A plan without links is ``{ links = {} }``.
+the fields ``maps``, which `Write map entries`_ covers, ``owned``,
+which `Own a map`_ covers, and ``labels``, which `Label files`_ covers.
+A plan without links is ``{ links = {} }``.
 Each link is a table of these fields:
 
 .. list-table::
@@ -547,6 +549,108 @@ missing from an LPM trie that only answers it from a shorter prefix.
 The delete is a ``BPF_MAP_DELETE_ELEM`` from shirudo's own task, which
 the guards leave to it alone (:doc:`/internals/enforcement`).
 
+.. _attach-script-labels:
+
+Label files
+-----------
+
+A program that decides by policy bits reads them from the task or the
+socket it runs for, and a task gets its bits from the files it executes
+(:doc:`/internals/seal`). List those files in ``labels``, each with the
+bit that an execution of it adds:
+
+.. code-block:: lua
+
+   function attach(input)
+   	return {
+   		links = {},
+   		labels = {
+   			{ path = "/usr/sbin/nginx", bit = 0x1 },
+   			{ path = "/usr/sbin/php-fpm*", bit = 0x2 },
+   		},
+   	}
+   end
+
+Each label is a table of these fields:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Field
+     - Value
+   * - ``path``
+     - An absolute path of at most 255 bytes that does not end in
+       ``/``. Its last component may be a pattern.
+   * - ``bit``
+     - One of the 64 bits of a policy value, as the number with that
+       bit alone set: ``0x1``, ``0x2``, ``0x4`` and so on up to
+       ``2 ^ 63``.
+
+A plan has at most 1024 labels. Two labels may give one path two bits,
+and the same path with the same bit twice fails the script, as does a
+label with another field, a path of another form or a ``bit`` that is
+not one of the 64 numbers.
+
+The programs read the bits from the maps ``shirudo_task_policy`` and
+``shirudo_sock_policy``, which shirudo shares with a upatch whose
+source declares them, normally by including ``policy.h`` after
+``vmlinux.h`` and the libbpf headers. A plan with a label fails for a
+upatch that does not declare them. A upatch needs no XDP or tcx program
+for its labels.
+
+In the last component of a path, ``*`` stands for any run of bytes and
+``?`` for any one byte, and each may appear more than once. There are no
+brackets and no escape, so a path cannot name a file with ``*`` or ``?``
+in its name. A wildcard in a directory component, as in
+``/opt/*/bin/app``, fails the script. The target matches a pattern
+against its own directory each time it sets the labels:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - On the target
+     - A path without a wildcard
+     - A pattern
+   * - Which files are labeled
+     - the file the path names, through any symbolic link
+     - every regular file of the directory whose name matches
+   * - A symbolic link
+     - followed
+     - not followed and not labeled; its target is labeled when its own
+       name matches
+   * - A directory, a device or a FIFO
+     - labeled
+     - not labeled
+   * - Nothing to label
+     - a warning in the journal at a load and at boot restore
+     - the same
+
+The target ORs the bits into the ``security.bpf.shirudo.policy`` xattr
+of each file at a load, at boot restore and in each reconcile pass, and
+writes only a label that lacks a bit. A file that cannot be labeled is
+a warning in the journal and fails nothing. It never clears a bit: a
+path that a later plan stops naming keeps its label, and so does every
+file after the upatch is unloaded.
+
+The label is on the inode, not on the path. A package upgrade or an
+editor leaves another inode at the path, without a label, and a file
+can come to match a pattern after the load. The next reconcile pass
+labels both, and ``shirudo-xdp-reconcile.timer`` starts a pass 60
+seconds after the previous one. Until then ``status`` counts the file
+under ``PlansApplied``, as ``<upatch> (1 file lacks a policy bit of its
+plan)``. A path that names no file is no difference, so one plan can
+list the paths a server has on several distributions.
+
+A task that started from the file before it had its label does not get
+the bit afterwards, since a task takes its bits when it executes a
+file. Root can give its own processes any bits, through a file system
+it mounts whose executables carry the xattr, and decides which file a
+path names. Let a bit restrict what a task may do, never exempt it from
+a rule, and build the paths from the signed text of the script and its
+settings, not from what a dump returns.
+
 Export a log record
 -------------------
 
@@ -767,24 +871,27 @@ loader whose data holds it, so an edited script never runs.
    * - ``upatch load``
      - Writes each map entry, in the order of the maps and then of the
        keys. Then attaches each link, in the order of the programs and
-       then of the ifindex, and pins it.
+       then of the ifindex, and pins it. Then labels the files, in the
+       order of the paths.
    * - Boot restore
      - The same.
    * - ``upatch reconcile``
-     - Writes the map entries when a map lacks one. Then attaches the
-       links the upatch lacks and removes the links the plan no longer
-       names.
+     - Writes the map entries when a map lacks one, and labels the
+       files that lack a bit. Then attaches the links the upatch lacks
+       and removes the links the plan no longer names.
    * - ``status``
-     - Writes and attaches nothing. Under ``PlansApplied`` it lists each
-       difference between the plan and the links, each map that lacks
-       entries of the plan, and each ``"skip"`` link a device refuses.
+     - Writes, labels and attaches nothing. Under ``PlansApplied`` it
+       lists each difference between the plan and the links, each map
+       that lacks entries of the plan, the count of files that lack a
+       policy bit of the plan, and each ``"skip"`` link a device
+       refuses.
    * - ``upatch get``
      - Writes and attaches nothing. Under ``Device links`` it lists each
        link the plan names and each link the upatch has, with its
        state.
    * - ``upatch plan``
      - Writes and attaches nothing. It prints the links, the map
-       entries and the owned maps of the plan, see
+       entries, the owned maps and the labels of the plan, see
        `Read the plan on a node`_.
    * - ``upatch map --all``
      - Writes and attaches nothing. With an OTLP endpoint it hands the

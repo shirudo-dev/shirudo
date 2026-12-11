@@ -131,7 +131,8 @@ test_plan_success 'plan prints the links, the map entries and the owned maps of 
 			dev_mtu "$(le32 "$two")" "$(le32 1300)" \
 			dev_seen "$(le32 "$one")" "$(le32 1400)" \
 			dev_seen "$(le32 "$two")" "$(le32 1300)" &&
-		printf "\nOwned maps (1):\n  dev_seen\n"
+		printf "\nOwned maps (1):\n  dev_seen\n" &&
+		printf "\nPolicy labels (0):\n  none\n"
 	} >"$WORK/text.want" &&
 	plan "$NAME" >"$WORK/text.out" &&
 	cmp "$WORK/text.out" "$WORK/text.want" >&2
@@ -155,6 +156,7 @@ assert d[\"map_entries\"] == [
     {\"map\": \"dev_seen\", \"key\": key, \"value\": mtu},
 ], d
 assert d[\"owned_maps\"] == [\"dev_seen\"], d
+assert d[\"policy_labels\"] == [], d
 " "$WORK/json.out" "$NAME" "$(ifindex mapt0)" "$(le32 "$(ifindex mapt0)")" "$(le32 1400)"
 '
 

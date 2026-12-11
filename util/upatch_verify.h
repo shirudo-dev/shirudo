@@ -141,8 +141,9 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * which the check runs, and its pinned device links and maps: a device
  * the plan names that does not run the program, and why; a device that
  * runs it and that the plan does not name; with dev NULL, a map that
- * lacks entries of the plan or, when the plan owns it, holds others, or
- * a script that failed, so that there is no plan to compare.
+ * lacks entries of the plan or, when the plan owns it, holds others,
+ * files that lack a policy bit the plan labels them with, or a script
+ * that failed, so that there is no plan to compare.
  * skipped: a device the plan names with on_refusal "skip" that refuses
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it
@@ -287,6 +288,15 @@ struct upatch_planned {
 int upatch_plan_read(const char *name, struct attach_recorder *recorder,
 		     struct upatch_planned *planned);
 void upatch_planned_free(struct upatch_planned *planned);
+
+/*
+ * How many of the files the labels of the plan name are without a bit of
+ * theirs, a file counted once for each path or pattern that names it. A
+ * path that names no file adds none, and neither does a pattern whose
+ * directory is not there. -errno for a file or a directory that cannot
+ * be read.
+ */
+int upatch_labels_lacking(const struct attach_plan *plan, __u32 *lacking);
 
 /*
  * One object of a row: program, section, ifindex, device, state,

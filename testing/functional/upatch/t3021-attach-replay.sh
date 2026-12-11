@@ -8,8 +8,10 @@
 # that namespace, as text and as JSON. A changed script gives its own
 # plan over the same recording, a script that asks for a dump the
 # recording does not hold gives none, and neither does a file that is no
-# recording or a upatch without a script. The recording is one the test
-# helper writes as `upatch plan --record` does on a target.
+# recording or a upatch without a script. A plan's policy labels are
+# printed by path, and refused for a upatch that does not declare the
+# policy maps. The recording is one the test helper writes as `upatch
+# plan --record` does on a target.
 # Needs clang, OpenSSL with ML-DSA-87, a private network namespace and
 # veth and dummy devices (skips otherwise).
 
@@ -21,6 +23,7 @@ SHB=../tools/shirudo-build/shirudo-build
 H="$(pwd)/helper/test-attach-script"
 LIB="$(pwd)/../bpf/lib/netdev.lua"
 FIXTURE="$(pwd)/fixtures/attach-maps"
+LABELS="$(pwd)/fixtures/attach-labels"
 
 command -v clang >/dev/null 2>&1 || test_skip_all "no clang"
 command -v openssl >/dev/null 2>&1 || test_skip_all "no openssl"
@@ -53,7 +56,7 @@ case "$SHB" in
 /*) SHIRUDO_BUILD="$SHB" ;;
 *)  SHIRUDO_BUILD="$(pwd)/$SHB" ;;
 esac
-export SHIRUDO_BUILD H LIB FIXTURE WORK
+export SHIRUDO_BUILD H LIB FIXTURE LABELS WORK
 
 # build <dir>: the fixture's program with the script that is in <dir>.
 build() {
@@ -68,7 +71,7 @@ replay() {
 	"$S" upatch replay "$@"
 }
 
-mkdir "$WORK/node" "$WORK/dummies" "$WORK/addresses" "$WORK/plain"
+mkdir "$WORK/node" "$WORK/dummies" "$WORK/addresses" "$WORK/plain" "$WORK/labeling"
 cp "$FIXTURE.lua" "$WORK/node/attach-maps.lua"
 build node || test_skip_all "build failed (clang/headers?)"
 
@@ -111,7 +114,8 @@ test_expect_success 'replay prints the plan a script returns over a recording' '
 		printf "  %-24s  %-8s  %s\n" MAP KEY VALUE \
 			dev_mtu "$LOW_KEY" "$LOW_MTU" dev_mtu "$HIGH_KEY" "$HIGH_MTU" \
 			dev_seen "$LOW_KEY" "$LOW_MTU" dev_seen "$HIGH_KEY" "$HIGH_MTU" &&
-		printf "\nOwned maps (1):\n  dev_seen\n"
+		printf "\nOwned maps (1):\n  dev_seen\n" &&
+		printf "\nPolicy labels (0):\n  none\n"
 	} >"$WORK/text.want" &&
 	cmp "$WORK/text.out" "$WORK/text.want"
 '
@@ -146,6 +150,7 @@ assert d[\"map_entries\"] == [
     entry(\"dev_seen\", low), entry(\"dev_seen\", high),
 ], d[\"map_entries\"]
 assert d[\"owned_maps\"] == [\"dev_seen\"], d
+assert d[\"policy_labels\"] == [], d
 " "$WORK/json.out" "$WORK" "$LOW" "$LOW_MTU" "$HIGH" "$HIGH_MTU"
 '
 
@@ -172,6 +177,51 @@ test_expect_success 'a changed script gives its plan over the same recording' '
 	grep -q "^  mtu_in  *tcx/ingress  $D0  *skip\$" "$WORK/dummies.out" &&
 	grep -A1 "^Map entries (0):\$" "$WORK/dummies.out" | grep -q "^  none\$" &&
 	grep -A1 "^Owned maps (0):\$" "$WORK/dummies.out" | grep -q "^  none\$"
+'
+
+cat >"$WORK/labeling/attach-maps.lua" <<'LUA'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	return { links = {}, labels = { { path = "/usr/sbin/nginx", bit = 0x4 } } }
+end
+LUA
+
+test_expect_success 'a plan labels no file for a upatch that does not declare the policy maps' '
+	build labeling &&
+	! replay "$WORK/labeling/u.upatch" "$WORK/node.rec" \
+		>"$WORK/labeling.out" 2>"$WORK/labeling.err" &&
+	! test -s "$WORK/labeling.out" &&
+	grep -q "the plan labels a file, and the upatch does not declare shirudo.s policy maps" \
+		"$WORK/labeling.err"
+'
+
+test_expect_success 'replay prints the files a plan labels, by path and then by bit' '
+	( cd .. && "$SHIRUDO_BUILD" "$LABELS.bpf.c" -o "$WORK/labels.upatch" \
+		--vmlinux vendor/linux/vmlinux.h --name t3021-labels \
+		--key "$WORK/k.pem" --cert "$WORK/c.der" ) >"$WORK/labels.log" 2>&1 &&
+	replay "$WORK/labels.upatch" "$WORK/node.rec" >"$WORK/labels.out" &&
+	{
+		printf "\nPolicy labels (5):\n" &&
+		printf "  %-35s  %s\n" PATH BIT \
+			/tmp/shirudo-attach-labels/absent 0x10 \
+			/tmp/shirudo-attach-labels/denied 0x8 \
+			/tmp/shirudo-attach-labels/server 0x1 \
+			/tmp/shirudo-attach-labels/server 0x4 \
+			"/tmp/shirudo-attach-labels/worker-*" 0x2
+	} >"$WORK/labels.want" &&
+	{ echo && sed -n "/^Policy labels/,\$p" "$WORK/labels.out"; } >"$WORK/labels.got" &&
+	cmp "$WORK/labels.got" "$WORK/labels.want" >&2 &&
+	replay "$WORK/labels.upatch" "$WORK/node.rec" --json >"$WORK/labels.json" &&
+	python3 -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+at = \"/tmp/shirudo-attach-labels/\"
+label = lambda name, bit: {\"path\": at + name, \"bit\": bit}
+assert d[\"links\"] == [] and d[\"policy_labels\"] == [
+    label(\"absent\", 16), label(\"denied\", 8), label(\"server\", 1),
+    label(\"server\", 4), label(\"worker-*\", 2),
+], d
+" "$WORK/labels.json"
 '
 
 cat >"$WORK/addresses/attach-maps.lua" <<'LUA'

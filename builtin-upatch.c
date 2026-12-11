@@ -2751,6 +2751,39 @@ static void apply_policy_labels(const struct upatch *u)
 	}
 }
 
+/*
+ * A load names the paths that hold no file. A pass does not: a plan lists
+ * the paths a file has on any node.
+ */
+static void plan_labels_set(const char *upatch, const struct attach_plan *plan,
+			    bool name_absent)
+{
+	struct policy_labeled labeled;
+	__u32 i, next;
+	int ret;
+
+	for (i = 0; i < plan->nr_labels; i = next) {
+		const char *path = plan->labels[i].path;
+		__u64 bits = attach_label_bits(plan, i, &next);
+
+		ret = policy_label_set(path, policy_path_pattern(path), bits,
+				       &labeled);
+		if (labeled.changed)
+			pr_audit("upatch: %s labeled %u %s at %s with the policy bits 0x%llx",
+				 upatch, labeled.changed,
+				 labeled.changed == 1 ? "file" : "files", path,
+				 bits);
+		if (ret == -ENOENT || ret == -ENOTDIR || (!ret && !labeled.files)) {
+			if (name_absent)
+				pr_warn("upatch: %s labels no file at %s", upatch,
+					path);
+		} else if (ret) {
+			pr_warn("upatch: cannot label %s for %s: %s", path,
+				upatch, strerror(-ret));
+		}
+	}
+}
+
 /* What the steps of upatch_apply() share. */
 struct signed_load {
 	const struct upatch	*u;
@@ -3419,6 +3452,8 @@ static int signed_load_run(struct signed_load *sl)
 		return 1;
 	}
 	apply_policy_labels(u);
+	if (sl->planned)
+		plan_labels_set(sl->upatch_name, &sl->plan, true);
 
 	pr_audit("upatch load: %s loaded, %u programs, keyring %d",
 		 sl->upatch_name, u->hdr.nr_progs, (int)sl->serial);
@@ -6564,6 +6599,13 @@ static bool plan_maps_applied(const char *upatch,
 	return applied;
 }
 
+static bool plan_labels_applied(const struct attach_plan *plan)
+{
+	__u32 lacking;
+
+	return !upatch_labels_lacking(plan, &lacking) && !lacking;
+}
+
 /*
  * A plan the maps do not take is a failed script: the upatch keeps what
  * it has, and the pass goes on to the others. 1 with a report for an
@@ -6636,6 +6678,7 @@ static int reconcile_apply(const struct xdp_work *w,
 		*script_failed |= refused;
 		goto out;
 	}
+	plan_labels_set(w->name, plan, false);
 	ret = upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs, &pins,
 				 &missing.next);
 	if (ret) {
@@ -6695,7 +6738,8 @@ static int reconcile_links(const struct xdp_work *w,
 	applied = !upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs,
 				      &pins, &next) &&
 		  attach_plan_applied(plan, &pins) &&
-		  plan_maps_applied(w->name, plan);
+		  plan_maps_applied(w->name, plan) &&
+		  plan_labels_applied(plan);
 	attach_pins_free(&pins);
 	return applied ? 0 : reconcile_apply(w, plan, script_failed, rep);
 }

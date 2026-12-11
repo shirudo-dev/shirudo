@@ -386,7 +386,10 @@ The details that say more than ``OK`` are below, with what each means.
        plan`` one of another type, with keys or values of another size,
        or that the plan owns and cannot own, and ``its plan names a map
        it has not pinned`` a plan that names a map the upatch does not
-       have. A device added
+       have. ``<upatch> (<n> files lack a policy bit of its plan)``, or
+       ``1 file lacks``, counts the files that a label of the plan
+       names and that do not carry its bit, a file once for each path
+       or pattern that names it. A device added
        in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not
@@ -840,7 +843,11 @@ the script's error after ``attach script:``. A map listed as lacking
 entries gets them at the next reconcile pass. One that stays listed
 does not take what the plan names, and the journal of that pass has the
 reason after ``attach plan:``: fix the script or the map and rebuild
-the upatch.
+the upatch. Files that lack a policy bit get it at the next reconcile
+pass too, and ``shirudo upatch plan <upatch>`` lists the paths. A count
+that stays is a file the pass cannot label, on a file system that is
+read-only or keeps no ``security.*`` xattrs say, and the journal of the
+pass names it after ``cannot label`` or ``cannot set policy label``.
 
 A device listed as ``another XDP program attached`` because a second
 loaded upatch holds it does not wait for a reconcile pass alone when its

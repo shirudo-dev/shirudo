@@ -865,6 +865,14 @@ hook. Authors are expected to read these values; the verifier does not
 prevent signed programs from changing them. upatches without ``SHPL``
 receive no binding to these maps.
 
+The plan of an attach script names policy labels too, each a path or a
+pattern with one bit (T4 covers the script). shirudo takes them only
+from a upatch with that binding and refuses any other plan that has
+one. It ORs the bits into the files at a load, at boot restore and in
+each reconcile pass, under the rules of a signed pattern, writes no
+label that holds its bits and clears none. ``status`` counts the files
+a plan names that lack a bit (``t3127``).
+
 A labeled directory takes new entries, by create, mkdir, symlink,
 mknod, hard link or rename, only from authorized tasks (``SealEntry``):
 each entry hook reads the directory's label from the new entry's parent
@@ -1101,8 +1109,9 @@ decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
 The attach script that says which devices an XDP or a tcx program goes
-on, and which entries the maps of its upatch hold for them, rides in a
-signed section as well, and runs with runtime authority.
+on, which entries the maps of its upatch hold for them and which files
+carry a policy bit, rides in a signed section as well, and runs with
+runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
@@ -1118,7 +1127,9 @@ of the upatch only when it runs the script, after that check. That BTF
 also gives the types by which shirudo encodes a key or a value that the
 plan has as a table. Its plan names a map by name, and
 shirudo writes an entry only into a map of that upatch: one the loader
-of this load made, or one pinned under the upatch's own directory. What
+of this load made, or one pinned under the upatch's own directory. A
+label of its plan names a path, and shirudo changes there the policy
+xattr alone, by one bit that it sets. What
 it reads is root's to shape,
 unlike the map bytes a decoder reads: R21 says what that leaves open.
 
@@ -2127,6 +2138,10 @@ R21 upatches can be neutralized by changing their targets
    stop the reconcile units, delays. The entries are in no register
    event, and ``status`` compares
    them with the plan it makes itself, on the same node (``t3125``).
+   The policy labels of a plan are computed on the node as well. A
+   script that takes a path from what a dump returns lets root choose
+   the files that get its bit, and a bit that is set stays, as no pass
+   clears one. A label is in no register event either.
 
    Root also decides whether a script gets through. Enough devices
    make it pass its budget of instructions, memory or answers, and a
@@ -2270,14 +2285,20 @@ R22 Labeled inodes are interchangeable
 
 R23 Policy labels follow the inode
    A policy label is an xattr of the executable's inode, applied at
-   every load and boot restore of the upatch that declares it. A copy
+   every load and boot restore of the upatch that declares it, and a
+   label that the plan of an attach script names in each reconcile pass
+   as well. A copy
    of the executable, or the new inode a package upgrade or an editor
    leaves in its place, carries no policy until the upatch is loaded
    again, and neither does a file that comes to match a pattern after
-   the load. A hard link or a rename that root makes of an inode
+   the load. For a label of a plan that lasts until the next pass,
+   which the timer starts 60 seconds after the previous one and which
+   root, who can stop the reconcile units, delays; a task that executed
+   the file in between runs without the bit. A hard link or a rename
+   that root makes of an inode
    without the seal label moves the policy to another path, and a
    regular file root gives a name a pattern matches is labeled at the
-   next load. A file
+   next load or pass. A file
    system that root makes and mounts, a loop image say, carries the
    xattr on its own executables, written where no seal ran, and an
    execution from it takes whatever bits root put there. A task
@@ -2286,7 +2307,9 @@ R23 Policy labels follow the inode
    bits. Root can therefore give its own processes any bits: an
    enforcement upatch decides what an execution without policy bits
    may do, lets a bit restrict rather than exempt, and the operator
-   reloads after a change to a labeled path. Detection: none on the
+   reloads after a change to a path that a signed section labels.
+   Detection: for a label of a plan, ``status`` counts the files that
+   lack a bit under ``PlansApplied`` (``t3127``); none otherwise on the
    target.
 
 R24 A Java agent reaches only the JVMs its options reach

@@ -8,8 +8,9 @@
 shirudo upatch reconcile
 ========================
 
-Run the attach script of each loaded upatch that has one and make its
-map entries and device links those of the plan.
+Run the attach script of each loaded upatch that has one, make its map
+entries and device links those of the plan, and label the files the
+plan names.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -48,7 +49,12 @@ holds an entry the plan does not name, the pass writes the entries of
 the plan into the maps and then deletes every other entry of each map
 the plan owns, under the register lock and before it attaches a link.
 It writes and deletes nothing else: an entry no plan names any more
-stays in a map the plan does not own. It then compares the links of
+stays in a map the plan does not own. Under the same lock it ORs the
+policy bits of the plan into the label of each file that lacks one
+(:ref:`attach-script-labels`), with a line in the journal for each path
+it labeled a file at. It writes no label that holds its bits, clears no
+bit, and says nothing of a path that names no file. A file it cannot
+label is a warning, and the pass goes on. It then compares the links of
 the plan with the device links pinned for the upatch:
 
 .. list-table::
@@ -92,7 +98,9 @@ changes and every 60 seconds from the timer. It logs a warning each
 time for a link whose ``on_refusal`` is ``"fail"``, unless the device
 runs another XDP program or its tcx chain is full. ``status`` reports such a device under
 ``PlansApplied``, and it is for the operator to end, as
-:doc:`/operate/run/read-status` describes.
+:doc:`/operate/run/read-status` describes. A file that lacks a policy
+bit of the plan and cannot be labeled is the same: every pass takes the
+lock and logs its warning.
 
 A script that fails gives no plan. The map entries and the device
 links of its upatch stay as they are, the pass goes on to the other
@@ -104,8 +112,8 @@ refuses, such as a new key for a hash map that is full, stops the pass
 in the phase ``attach_plan`` with the kernel's error, and what the pass
 wrote and deleted before it stays.
 
-The map entries a pass writes and deletes and the links it attaches and
-removes add no event to the register: the
+The map entries a pass writes and deletes, the files it labels and the
+links it attaches and removes add no event to the register: the
 measured state is the upatch, not the devices it reaches. A link that
 its device refuses is recorded, whatever its ``on_refusal``. The pass
 extends the register with a ``link_refused`` event and appends its

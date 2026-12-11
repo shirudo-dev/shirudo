@@ -367,9 +367,9 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``WARN``
      - ``<n> differences between attach plans and what is applied:
        ...``, each ``<upatch> on <device> (<why>)`` for a device link
-       or ``<upatch> (<why>)`` for a script that failed or a map that
+       or ``<upatch> (<why>)`` for a script that failed, a map that
        lacks entries of its plan or, when the plan owns it, holds
-       others
+       others, or files that lack a policy bit of its plan
    * -
      - ``WARN``
      - ``attach plans not checked: <error>``

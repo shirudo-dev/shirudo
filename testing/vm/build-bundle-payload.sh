@@ -893,6 +893,7 @@ queue_fixture build_fixture xdp-virtual.bpf.c shirudo-test-xdp-conflict "$FIXTUR
 queue_fixture build_fixture xdp-vm.bpf.c shirudo-test-xdp-vm "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture attach-maps.bpf.c shirudo-test-attach-maps "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture attach-maps-plain.bpf.c shirudo-test-attach-maps-plain "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture attach-labels.bpf.c shirudo-test-attach-labels "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture tcx-chain.bpf.c shirudo-test-tcx-a "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture tcx-chain.bpf.c shirudo-test-tcx-b "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture tcx-order.bpf.c shirudo-test-tcx-order-a "$FIXTURE_WORK/trusted"
@@ -985,7 +986,7 @@ observability_anomaly_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 for device_fixture in xdp-virtual xdp-conflict xdp-vm tcx-a tcx-b \
 		tcx-order-a tcx-order-b tcx-order-c attach-maps \
-		attach-maps-plain; do
+		attach-maps-plain attach-labels; do
 	device_name="shirudo-test-$device_fixture"
 	device_payload="$($REPO_ROOT/shirudo upatch info \
 		"$TMP_DIR/fixtures/$device_name.upatch" --json | \

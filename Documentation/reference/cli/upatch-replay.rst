@@ -50,7 +50,8 @@ built, or one whose signer you trust.
 
 The plan is one for the answers in the recording. The node may have
 changed since, and ``replay`` does not check the plan against the maps
-of the upatch. The export function of a script is not run.
+of the upatch or the files it labels. The export function of a script
+is not run.
 
 Output
 ------
@@ -58,12 +59,13 @@ Output
 The report starts with ``Path:``, ``Name:``, ``Payload sha256:`` and
 ``Recording:``. The name and the payload digest are the ones the header
 of the file gives, as ``upatch info`` prints them. The sections
-``Links``, ``Map entries`` and ``Owned maps`` follow, with the columns
-:doc:`upatch-plan` describes.
+``Links``, ``Map entries``, ``Owned maps`` and ``Policy labels``
+follow, with the columns :doc:`upatch-plan` describes.
 
 ``--json`` prints one object with ``schema``, ``path``, ``name``,
 ``payload_sha256``, ``recording`` and the keys ``links``,
-``map_entries`` and ``owned_maps`` of :doc:`upatch-plan`.
+``map_entries``, ``owned_maps`` and ``policy_labels`` of
+:doc:`upatch-plan`.
 
 Options
 -------

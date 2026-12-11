@@ -29,18 +29,19 @@ Description
 hashes its sealed archive, compares the result with the recorded
 payload, and runs the attach script of that archive
 (:doc:`/upatches/write/attach-scripts`). It prints the plan the script
-returns: the device links, the map entries and the maps the plan owns.
+returns: the device links, the map entries, the maps the plan owns and
+the policy labels.
 
 The script runs as it does in a reconcile pass, with the ``reason``
 ``"event"``, the programs and the ``.rodata`` variables of the upatch,
 and within the limits of every run. ``plan`` attaches and removes no
-link, writes and deletes no map entry and adds no event to the
-register. It holds the register lock while the script runs, so a load,
+link, writes and deletes no map entry, labels no file and adds no event
+to the register. It holds the register lock while the script runs, so a load,
 an unload or a reconcile pass waits for it.
 
 ``plan`` prints what the script returns, not what the node holds.
 ``status`` and :doc:`upatch-get` compare the plan with the pinned links
-and the maps.
+and the maps, and ``status`` with the labels of the files as well.
 
 With ``--record``, ``plan`` also writes an attach recording
 (:doc:`/reference/formats/attach-recording`): each netlink dump the
@@ -58,7 +59,7 @@ Output
 ------
 
 The report starts with ``Name:`` and ``Payload sha256:``, the payload
-digest of the archive the script came from. Three sections follow, each
+digest of the archive the script came from. Four sections follow, each
 with the count of its rows and ``none`` when it has no row.
 
 .. list-table::
@@ -97,10 +98,18 @@ with the count of its rows and ``none`` when it has no row.
    * - ``Owned maps``
      - none
      - The name of each map the plan owns, one a row.
+   * - ``Policy labels``
+     - ``PATH``
+     - The path or the pattern of the files the label is for, as the
+       script gave it.
+   * -
+     - ``BIT``
+     - The policy bit of the label in hex, as ``0x4``.
 
 The links are in the order of the programs and then of the device
 index, the map entries in the order of the maps and then of the keys,
-which is the order a load applies them in.
+which is the order a load applies them in. The labels are in the order
+of the paths and then of the bits.
 
 JSON output
 -----------
@@ -134,6 +143,10 @@ JSON output
    * - ``owned_maps``
      - array
      - The name of each map the plan owns.
+   * - ``policy_labels``
+     - array
+     - One object for each label: ``path``, and ``bit`` as a number,
+       the value of the one bit.
 
 A plan whose JSON form is larger than 8 MiB is not printed, and ``plan``
 exits 1.

@@ -363,8 +363,10 @@ signed config image.
        the node gave; a changed script gives its own plan over the same
        recording, a dump the recording lacks fails the script, and a
        file that is no recording or a upatch without a script gives no
-       plan. Left out without a private network namespace or veth and
-       dummy devices
+       plan; the policy labels of a plan are printed by path and then
+       by bit, and a plan with a label is refused for a upatch that
+       does not declare the policy maps. Left out without a private
+       network namespace or veth and dummy devices
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -568,6 +570,17 @@ signed config image.
        writes the dumps of the run as an attach recording, for a script
        that fails as well, and not into sealed state; a upatch without
        a script and one that is not loaded have no plan
+   * - ``t3127-attach-labels``
+     - A load ORs the policy bits of its plan's labels into the file at
+       each path and the regular files a pattern matches, over a
+       preexisting xattr, and neither into a directory nor through a
+       symbolic link that matches; the upatch declares the policy maps
+       without a policy table and its program refuses an execution by
+       its bit; ``upatch plan`` prints the labels; a file that replaces
+       a labeled one, and one that comes to match the pattern, is a
+       difference in ``status`` until a reconcile pass labels it, with
+       no register event; a pass writes no label that holds its bits,
+       and an unload leaves the labels
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1593,6 +1606,8 @@ Coverage by area
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
+       Labels of an attach plan: ``t3127``, ``t3021``. Unit: ``attach``,
+       ``seal``, ``upatch_verify``.
        Unauthorized policy-xattr changes: ``t6111``. Task and socket
        inheritance: ``t6141``, ``t6142``
    * - Telemetry
