@@ -54,6 +54,9 @@ int upatch_archive_verify(const char *name,
  */
 int upatch_links_complete(const char *name, const char *path);
 
+/* Whether the archive of a loaded upatch, read as it is, has an attach script. */
+bool upatch_archive_scripted(const char *name);
+
 /*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.

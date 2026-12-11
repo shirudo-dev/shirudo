@@ -334,9 +334,10 @@ does, so an LPM trie that answers a prefix of the plan with the same
 value from a shorter prefix counts as holding it. The entries a load or
 a pass writes are no event of the measurement register.
 
-A reconcile pass and ``status`` run the script of a upatch that has an
-XDP or a tcx program. A upatch without one gets the entries of its plan
-at load and at boot restore alone.
+A upatch needs no XDP or tcx program for its map entries. A load, a boot
+restore, a reconcile pass and ``status`` run the script of every upatch
+that has one, and the plan of a upatch without such a program has
+entries and no links.
 
 Export a log record
 -------------------

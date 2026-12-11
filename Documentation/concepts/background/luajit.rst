@@ -163,7 +163,9 @@ Attach scripts
 
 A upatch with an XDP or a tcx program ships a second kind of Lua
 program, the attach script, which says which devices the program goes
-on. The BPF source declares it with a ``struct attach_manifest`` from
+on and which entries the maps of the upatch hold. Any other upatch may
+ship one for its maps. The BPF source declares it with a
+``struct attach_manifest`` from
 :src:`bpf/lib/attach.h`, the build embeds its sources in the ``ATSC``
 section of the signed data, and shirudo runs it in a state made the same
 way as a decoder's: the same globals removed, source text only, the

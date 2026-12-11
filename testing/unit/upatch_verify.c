@@ -3,9 +3,11 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -19,20 +21,30 @@
 #include "upatch.h"
 #include "upatch_verify.h"
 
-#define FIXTURE "fuzz/corpus/upatch/xdp"
+#define CORPUS "fuzz/corpus/upatch/"
 
 /* make -C testing runs from testing/, and by hand from the top of the tree. */
-static __u8 *read_fixture(size_t *len)
+static __u8 *read_corpus(const char *name, size_t *len)
 {
 	static __u8 buf[1 << 16];
-	FILE *f = fopen(FIXTURE, "r");
+	char path[PATH_MAX];
+	FILE *f;
 
-	if (!f)
-		f = fopen("testing/" FIXTURE, "r");
+	ASSERT_TRUE(strsprintf(path, sizeof(path), CORPUS "%s", name) > 0);
+	f = fopen(path, "r");
+	if (!f) {
+		ASSERT_TRUE(strsprintf(path, sizeof(path), "testing/" CORPUS "%s", name) > 0);
+		f = fopen(path, "r");
+	}
 	ASSERT_TRUE(f);
 	*len = fread(buf, 1, sizeof(buf), f);
 	fclose(f);
 	return buf;
+}
+
+static __u8 *read_fixture(size_t *len)
+{
+	return read_corpus("xdp", len);
 }
 
 static int memfd_of(const __u8 *buf, size_t len)
@@ -193,6 +205,53 @@ static void specs_of_a_missing_archive_are_stale(void)
 	EXPECT_EQ(upatch_archive_specs("shirudo-unit-no-such-upatch", payload,
 				       &u, &specs), -ESTALE);
 	EXPECT_TRUE(!specs);
+}
+
+/* The archive directory, on a /var/lib only this case sees. */
+static void use_archives(void)
+{
+	if (geteuid())
+		unit_skip("needs root for a private mount over /var/lib");
+	if (unshare(CLONE_NEWNS))
+		unit_skip("cannot make a mount namespace");
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	ASSERT_EQ(mount("tmpfs", "/var/lib", "tmpfs", 0, NULL), 0);
+	ASSERT_EQ(mkdir(VAR_LIB, 0700), 0);
+	ASSERT_EQ(mkdir(UPATCHES_DIR, 0700), 0);
+}
+
+static void archive_corpus(const char *corpus, const char *name)
+{
+	char path[PATH_MAX];
+	const __u8 *buf;
+	size_t len = 0;
+	int fd;
+
+	buf = read_corpus(corpus, &len);
+	ASSERT_TRUE(strsprintf(path, sizeof(path), UPATCHES_DIR "/%s.upatch", name) > 0);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(write(fd, buf, len), (ssize_t)len);
+	close(fd);
+}
+
+static void an_archive_says_whether_it_has_an_attach_script(void)
+{
+	use_archives();
+	archive_corpus("attach-script", "scripted");
+	archive_corpus("java", "plain");
+
+	EXPECT_TRUE(upatch_archive_scripted("scripted"));
+	EXPECT_TRUE(!upatch_archive_scripted("plain"));
+}
+
+static void an_archive_that_does_not_open_has_no_attach_script(void)
+{
+	use_archives();
+	ASSERT_EQ(mkdir(UPATCHES_DIR "/cut.upatch", 0700), 0);
+
+	EXPECT_TRUE(!upatch_archive_scripted("cut"));
+	EXPECT_TRUE(!upatch_archive_scripted("shirudo-unit-no-such-upatch"));
 }
 
 static int never(const char *name, void *ctx)
@@ -391,6 +450,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_missing_archive_is_stale),
 	UNIT_CASE(links_of_a_missing_archive_are_stale),
 	UNIT_CASE(specs_of_a_missing_archive_are_stale),
+	UNIT_CASE(an_archive_says_whether_it_has_an_attach_script),
+	UNIT_CASE(an_archive_that_does_not_open_has_no_attach_script),
 	UNIT_CASE(nothing_pinned_checks_clean),
 	UNIT_CASE(an_upatch_that_is_not_pinned_has_no_device_pins),
 	UNIT_CASE(each_link_state_has_its_word),

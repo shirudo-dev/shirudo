@@ -8,9 +8,8 @@
 shirudo upatch reconcile
 ========================
 
-Run the attach script of each loaded upatch that has an XDP or a tcx
-program, write the map entries its plan names and make its device links
-those of the plan.
+Run the attach script of each loaded upatch that has one, write the map
+entries its plan names and make its device links those of the plan.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -37,11 +36,13 @@ first drops the reports queued on it and waits until none arrived for
 100 ms, a second at most, so that a burst of changes is one pass. A pass
 is not told which device changed: every attach script reads all devices.
 
-For every upatch with an XDP or a
-tcx program pinned under ``/run/shirudo/bpffs/upatches/``, it hashes the
-sealed archive, compares the result with the pinned payload, and runs
-the attach script of that archive for its plan
-(:doc:`/upatches/write/attach-scripts`). When a map of the upatch does
+For every upatch pinned under ``/run/shirudo/bpffs/upatches/`` that has
+an XDP or a tcx program, and for every other one whose sealed archive
+has an attach script, it hashes the sealed archive, compares the result
+with the pinned payload, and runs the attach script of that archive for
+its plan (:doc:`/upatches/write/attach-scripts`). A pass leaves a upatch
+without such a program alone when its archive is gone or shows no
+script. When a map of the upatch does
 not answer an entry of the plan with its value, the pass writes the
 entries of the plan into the maps, under the register lock and before
 it attaches a link. It writes and deletes nothing else: an entry no

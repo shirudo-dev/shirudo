@@ -289,8 +289,10 @@ The details that say more than ``OK`` are below, with what each means.
      - ``ALERT``
      - ``<n> archives differ from the loaded payload: <names>``
      - The sealed archive of a loaded upatch that has an XDP or a tcx
-       program changed or is gone, so ``upatch reconcile`` refuses to
-       run and new devices stay uncovered. Handle it as an incident:
+       program changed or is gone, or that of another loaded upatch
+       has an attach script and changed. ``upatch reconcile`` refuses to
+       run, so new devices stay uncovered and map entries are not
+       written. Handle it as an incident:
        :doc:`/operate/troubleshoot/incident-tampered`.
    * - ``UpatchesMeasured``
      - ``ALERT``
@@ -645,8 +647,10 @@ order ``status`` checks them.
    * - ``the archive of a loaded upatch differs from what was loaded``
      - ``UpatchesMeasured``
      - The sealed archive of a loaded upatch that has an XDP or a tcx
-       program changed or is gone. ``upatch reconcile`` refuses to run,
-       so new devices stay uncovered.
+       program changed or is gone, or that of another loaded upatch
+       has an attach script and changed. ``upatch reconcile`` refuses to
+       run, so new devices stay uncovered and map entries are not
+       written.
    * - ``a loaded upatch is missing a link or its archive``
      - ``UpatchesMeasured``
      - A loaded upatch has fewer link pins than its signed metadata

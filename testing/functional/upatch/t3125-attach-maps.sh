@@ -11,7 +11,10 @@
 # fails a pass that leaves the entries and the links as they were.
 # `status` names a map that lacks entries of its plan. The script of
 # testing/fixtures/attach-maps.lua writes the MTU of each veth end
-# called mapt and a digit into dev_mtu under its index.
+# called mapt and a digit into dev_mtu under its index. A upatch whose
+# programs go on no device gets the entries of its plan from a pass as
+# well: testing/fixtures/attach-maps-plain.lua does the same for the
+# ends called mapq and a digit.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -20,8 +23,11 @@ target_guard
 FIXTURES=${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}
 B=/run/shirudo/bpffs/upatches
 NAME=shirudo-test-attach-maps
+PLAIN=shirudo-test-attach-maps-plain
 command -v ip >/dev/null 2>&1 || test_skip_all "ip unavailable"
 [ -s "$FIXTURES/$NAME.upatch" ] || test_skip_all "attach maps fixture unavailable"
+[ -s "$FIXTURES/$PLAIN.upatch" ] ||
+	test_skip_all "attach maps fixture without a device program unavailable"
 
 WORK=$(mktemp -d)
 
@@ -47,15 +53,18 @@ ifindex() {
 }
 
 # The entries of dev_mtu, a line of index and MTU for each, by index.
+# entries [<upatch>]
 entries() {
-	"$SHIRUDO_BIN" upatch map "$NAME" dev_mtu --show-full | awk '
+	"$SHIRUDO_BIN" upatch map "${1:-$NAME}" dev_mtu --show-full | awk '
 		$1 == "key" && $2 == "=" { key = $3 }
 		$1 == "->" { print key, $2 }' | sort -n
 }
 
 cleanup() {
 	unload >/dev/null 2>&1 || true
-	for dev in mapt0 mapt1 mapshort mapabsent; do
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$PLAIN.unload.upatch" \
+		--no-precheck >/dev/null 2>&1 || true
+	for dev in mapt0 mapt1 mapq0 mapshort mapabsent; do
 		ip link del "$dev" >/dev/null 2>&1 || true
 	done
 }
@@ -154,6 +163,18 @@ test_maps_success 'a plan for a map the upatch has not pinned fails the pass' '
 		grep -q "PlansApplied *WARN .*$NAME (its plan writes a map it has not pinned)" &&
 	ip link del mapabsent &&
 	reconcile &&
+	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
+'
+
+test_maps_success 'a pass writes the entries of a upatch without a device program' '
+	veth mapq0 mapr0 1400 &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$PLAIN.upatch" --no-precheck &&
+	[ "$(entries "$PLAIN")" = "$(ifindex mapq0) 1400" ] &&
+	ip link set dev mapq0 mtu 1280 &&
+	"$SHIRUDO_BIN" status |
+		grep -q "PlansApplied *WARN .*$PLAIN (the map dev_mtu lacks 1 of the 1 entries of its plan)" &&
+	reconcile &&
+	[ "$(entries "$PLAIN")" = "$(ifindex mapq0) 1280" ] &&
 	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"
 '
 
