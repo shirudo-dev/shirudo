@@ -14,6 +14,9 @@ const struct attach_manifest attach_maps_attach SEC(".rodata") = {
 	.entrypoint = "attach",
 };
 
+/* A setting only the script reads: what the name of a device it selects starts with. */
+const volatile char attach_maps_prefix[8] = "mapt";
+
 /* The MTU of a device by its index, which the plan of the script writes. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);

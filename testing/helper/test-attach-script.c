@@ -8,16 +8,19 @@
  * the key and the value in hex. With export it runs the export function
  * over the links given and prints the OTLP value of the table it returns.
  *
- *   test-attach-script <load|boot|event> <entrypoint> <device-programs> \
- *                      <other-programs> <source>...
- *   test-attach-script export[=<links>] <function> <device-programs> \
- *                      <other-programs> <source>...
+ *   test-attach-script [--upatch=<file.upatch>] <load|boot|event> \
+ *                      <entrypoint> <device-programs> <other-programs> \
+ *                      <source>...
+ *   test-attach-script [--upatch=<file.upatch>] export[=<links>] \
+ *                      <function> <device-programs> <other-programs> \
+ *                      <source>...
  *
  * Each list of programs is <name>=<section>[,...] or - for none; only a
  * program of the first may go on a device. The links are
  * <program>:<ifindex>:<state>[:<reason>][,...]. The sources load in the
  * order given. The script reads the devices of the network namespace the
- * helper runs in.
+ * helper runs in, and as input.rodata the variables of the upatch that
+ * --upatch names.
  */
 
 #include <errno.h>
@@ -33,6 +36,7 @@
 #include "util/hex.h"
 #include "util/io.h"
 #include "util/malloc.h"
+#include "util/upatch.h"
 
 #define PROGRAMS_MAX	16
 #define SOURCES_MAX	4
@@ -125,13 +129,14 @@ static int add_links(char *arg, struct attach_export_link *links, __u32 *nr)
 }
 
 static int print_export(const struct attach_script *script,
+			const struct upatch *u,
 			const struct attach_export_link *links, __u32 nr_links)
 {
 	size_t len = 0;
 	char *body = NULL;
 	int ret;
 
-	ret = attach_script_export(script, links, nr_links, BODY_MAX, &body,
+	ret = attach_script_export(script, u, links, nr_links, BODY_MAX, &body,
 				   &len);
 	if (ret)
 		return ret;
@@ -211,11 +216,24 @@ int main(int argc, char **argv)
 	struct attach_export_link links[LINKS_MAX] = {};
 	char *texts[SOURCES_MAX] = {};
 	struct attach_plan plan = {};
+	const struct upatch *upatch = NULL;
 	enum attach_reason reason;
+	struct upatch u = {};
 	__u32 nr_links = 0;
 	bool export;
 	int i, ret;
 
+	if (argc > 1 && str_has_prefix(argv[1], "--upatch=")) {
+		ret = upatch_open(argv[1] + strlen("--upatch="), &u);
+		if (ret) {
+			fprintf(stderr, "test-attach-script: %s: %s\n", argv[1],
+				strerror(-ret));
+			return 1;
+		}
+		upatch = &u;
+		argv++;
+		argc--;
+	}
 	export = argc > 1 && (!strcmp(argv[1], "export") ||
 			      str_has_prefix(argv[1], "export="));
 	if (argc < 6 || argc > 5 + SOURCES_MAX ||
@@ -223,7 +241,7 @@ int main(int argc, char **argv)
 		      reason_of(argv[1], &reason)) ||
 	    add_programs(argv[3], true, programs, &script.nr_programs) ||
 	    add_programs(argv[4], false, programs, &script.nr_programs)) {
-		fprintf(stderr, "usage: test-attach-script <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
+		fprintf(stderr, "usage: test-attach-script [--upatch=<file.upatch>] <load|boot|event>|export[=<links>] <function> <device-programs> <other-programs> <source>...\n");
 		return 2;
 	}
 	if (export)
@@ -233,13 +251,15 @@ int main(int argc, char **argv)
 	script.nr_sources = (__u32)(argc - 5);
 	ret = read_sources(argv + 5, argc - 5, sources, texts);
 	if (!ret && export)
-		ret = print_export(&script, links, nr_links);
+		ret = print_export(&script, upatch, links, nr_links);
 	else if (!ret)
-		ret = attach_script_plan(&script, reason, &plan);
+		ret = attach_script_plan(&script, upatch, reason, &plan);
 	if (!ret && !export)
 		ret = print_plan(&script, &plan);
 	attach_plan_free(&plan);
 	for (i = 0; i < SOURCES_MAX; i++)
 		xfree(texts[i], texts[i] ? sources[i].len + 1 : 0);
+	if (upatch)
+		upatch_close(&u);
 	return ret ? 1 : 0;
 }

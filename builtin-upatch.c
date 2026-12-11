@@ -3671,7 +3671,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 			 "not in the initial network namespace");
 		return 1;
 	}
-	ret = attach_script_plan(&sl->script.script,
+	ret = attach_script_plan(&sl->script.script, sl->u,
 				 rep ? ATTACH_REASON_LOAD : ATTACH_REASON_BOOT,
 				 &sl->plan);
 	if (!ret) {
@@ -3911,17 +3911,17 @@ static int unconfirmed_links_remove(const char *name,
  */
 static int device_links_confirm(const char *name,
 				const struct attach_script *script,
+				const struct upatch *u,
 				enum attach_reason reason,
-				const struct prog_spec *specs, __u32 nr_progs,
-				__u32 first, struct attach_plan *second,
-				int *script_err)
+				const struct prog_spec *specs, __u32 first,
+				struct attach_plan *second, int *script_err)
 {
 	struct attach_pins pins = {};
 	__u32 next;
 	int ret;
 
-	*script_err = attach_script_plan(script, reason, second);
-	ret = upatch_device_pins(name, specs, nr_progs, &pins, &next);
+	*script_err = attach_script_plan(script, u, reason, second);
+	ret = upatch_device_pins(name, specs, u->hdr.nr_progs, &pins, &next);
 	if (!ret)
 		ret = unconfirmed_links_remove(name, specs,
 					       *script_err ? NULL : second,
@@ -3945,9 +3945,9 @@ static int upatch_attach_confirm(struct signed_load *sl)
 
 	if (!sl->rep || !sl->planned || (!sl->plan.nr_links && !sl->plan.nr_maps))
 		return 0;
-	ret = device_links_confirm(sl->upatch_name, &sl->script.script,
-				   ATTACH_REASON_LOAD, sl->prog_specs,
-				   sl->u->hdr.nr_progs, 0, &second, &script_err);
+	ret = device_links_confirm(sl->upatch_name, &sl->script.script, sl->u,
+				   ATTACH_REASON_LOAD, sl->prog_specs, 0,
+				   &second, &script_err);
 	if (!script_err) {
 		attach_plan_free(&sl->plan);
 		sl->plan = second;
@@ -7353,9 +7353,9 @@ static int reconcile_confirm(const struct xdp_work *w, __u32 first, __u32 next,
 	struct attach_plan second;
 	int script_err, undone, ret;
 
-	ret = device_links_confirm(w->name, &w->script.script,
-				   ATTACH_REASON_EVENT, w->specs,
-				   w->u.hdr.nr_progs, first, &second, &script_err);
+	ret = device_links_confirm(w->name, &w->script.script, &w->u,
+				   ATTACH_REASON_EVENT, w->specs, first,
+				   &second, &script_err);
 	if (ret) {
 		pr_err("upatch reconcile: cannot confirm the device links this pass gave %s: %s",
 		       w->name, strerror(-ret));
@@ -7501,7 +7501,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	struct attach_plan plan;
 	int ret;
 
-	ret = attach_script_plan(&w->script.script, ATTACH_REASON_EVENT,
+	ret = attach_script_plan(&w->script.script, &w->u, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
 		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and device links stay as they are",

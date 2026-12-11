@@ -2,11 +2,13 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The .rodata view of a .upatch, as bpm info data reads it unverified.
+ * The .rodata view of a .upatch, as bpm info data reads it unverified,
+ * and its variables, as an attach script gets them.
  */
 
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "fuzz.h"
 #include "upatch.h"
@@ -22,6 +24,28 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
 	return 0;
 }
 
+/* Every variable lies in the data of the upatch, and no name comes twice. */
+static void check_vars(const struct upatch *u)
+{
+	const __u8 *data = upatch_data(u);
+	struct rodata_vars vars;
+	__u32 i;
+
+	if (upatch_rodata_vars(u, &vars))
+		return;
+	for (i = 0; i < vars.nr; i++) {
+		const struct rodata_var *var = &vars.vars[i];
+
+		if (var->bytes < data ||
+		    (size_t)(var->bytes - data) > u->hdr.data_len ||
+		    var->size > u->hdr.data_len - (size_t)(var->bytes - data))
+			abort();
+		if (i && strcmp(vars.vars[i - 1].name, var->name) >= 0)
+			abort();
+	}
+	upatch_rodata_vars_free(&vars);
+}
+
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct rodata_range range;
@@ -30,6 +54,7 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 
 	if (upatch_open_memory(data, size, &u))
 		return 0;
+	check_vars(&u);
 	if (!upatch_rodata_data_offset(&u, &offset) &&
 	    offset != u.hdr.rodata_data_off)
 		abort();

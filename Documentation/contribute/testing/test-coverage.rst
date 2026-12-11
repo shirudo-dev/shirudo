@@ -364,7 +364,8 @@ signed config image.
        program, a gap in the sources, a function name or an export
        function name that is no Lua identifier, a program name of more
        than 63 bytes beside a manifest, a second manifest and another
-       language or API version fail the build
+       language or API version fail the build; a script reads the
+       variables of the ``.rodata`` its upatch was built with
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -579,7 +580,9 @@ signed config image.
        that owns a map a program writes fails a load with nothing
        pinned, the first two a pass with the entries and links as they
        were, and ``status`` names the map; a upatch without a program
-       for a device gets the entries of its plan from a pass as well
+       for a device gets the entries of its plan from a pass as well;
+       the script selects its devices by a ``.rodata`` variable of the
+       upatch, in a load, a pass and ``status``
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1604,7 +1607,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 59 of the modules in
+The unit suites in :src:`testing/unit/` cover 60 of the modules in
 :src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1619,8 +1622,8 @@ The unit suites in :src:`testing/unit/` cover 59 of the modules in
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tcx``,
 ``tenant``, ``timefmt``, ``tpm``, ``tree_service``, ``upatch``,
 ``upatch_decode``, ``upatch_files``, ``upatch_maps``, ``upatch_pins``,
-``upatch_resolve``, ``upatch_usdt``, ``upatch_verify``, ``usdt`` and
-``xdp``, and
+``upatch_resolve``, ``upatch_rodata``, ``upatch_usdt``,
+``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1730,7 +1733,8 @@ output.
    * - ``registry-auth``
      - The container auth file
    * - ``rodata``
-     - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it
+     - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it,
+       and its variables as an attach script gets them
    * - ``serializer``
      - Serializer output pages
    * - ``tpm-wire``
@@ -1912,9 +1916,10 @@ Coverage by area
    * - Attach scripts
      - ``t3016``, ``t3023``, ``t3127`` for the map entries of a plan,
        and ``t3126`` and ``t8001`` for the record
-       of an export function. Fuzz: ``upatch``, ``upatch-info``. Unit:
+       of an export function. Fuzz: ``upatch``, ``upatch-info``,
+       ``rodata`` for the variables a script reads. Unit:
        ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
-       ``upatch_maps``, ``upatch_verify``
+       ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3124``, ``t3132``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,
@@ -2214,7 +2219,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 31 of the 90 modules in :src:`util/` have no unit suite of their own.
+- 30 of the 90 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------
