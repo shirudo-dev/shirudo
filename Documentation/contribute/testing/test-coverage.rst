@@ -237,7 +237,8 @@ signed config image.
      - Decoder metadata, Lua sandbox limits, refusal of bytecode, a
        decoder of a upatch named with 255 characters, one decoder per map
    * - ``t3003-upatch-map-types``
-     - Map type labels, arena maps only through a serializer
+     - Map type labels, arena maps only through a serializer, LPM trie
+       maps read like hash maps
    * - ``t3004-upatch-serializer-metadata``
      - Serializer metadata and the builder's refusals, including global
        arena variables
@@ -1296,7 +1297,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 51 of the modules in
+The unit suites in :src:`testing/unit/` cover 52 of the modules in
 :src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1310,8 +1311,8 @@ The unit suites in :src:`testing/unit/` cover 51 of the modules in
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tcx``, ``timefmt``,
 ``tpm``,
 ``upatch``,
-``upatch_decode``, ``upatch_pins``, ``upatch_resolve``, ``upatch_verify``
-and ``xdp``, and
+``upatch_decode``, ``upatch_maps``, ``upatch_pins``, ``upatch_resolve``,
+``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1481,7 +1482,8 @@ Coverage by area
        ``t6109``, ``t6138``
    * - Maps, links and serializers
      - ``t3003``, ``t3004``, ``t3005``, ``t3102``, ``t6109``,
-       ``t6138``, ``t6139``, ``t8101``, ``t8103``
+       ``t6138``, ``t6139``, ``t8101``, ``t8103``. Unit:
+       ``upatch_maps``
    * - Load and unload
      - ``t3101``, ``t3103``, ``t3104``, ``t3105``, ``t4102``,
        ``t6116``, ``t6122``, ``t6128``. Unit: ``kernel_abi``

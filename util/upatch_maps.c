@@ -98,6 +98,12 @@ static bool is_hash_type(__u32 type)
 	       type == BPF_MAP_TYPE_LRU_PERCPU_HASH;
 }
 
+/* The kernel hands out the keys of these one after the other. */
+static bool is_walked_type(__u32 type)
+{
+	return is_hash_type(type) || type == BPF_MAP_TYPE_LPM_TRIE;
+}
+
 static const char *btf_type_name(struct btf *btf, __u32 type_id)
 {
 	const struct btf_type *t;
@@ -1119,7 +1125,7 @@ static int read_entries(int fd, struct map_view *v,
 		}
 		return 0;
 	}
-	if (is_hash_type(v->type)) {
+	if (is_walked_type(v->type)) {
 		void *prev_key = NULL;
 		void *next_key;
 		v->entries_cap = 32;

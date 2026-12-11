@@ -28,6 +28,8 @@ static inline const char *map_type_name(__u32 type)
 		return "lru_hash";
 	case BPF_MAP_TYPE_LRU_PERCPU_HASH:
 		return "lru_percpu_hash";
+	case BPF_MAP_TYPE_LPM_TRIE:
+		return "lpm_trie";
 	case BPF_MAP_TYPE_RINGBUF:
 		return "ringbuf";
 	case BPF_MAP_TYPE_PERF_EVENT_ARRAY:
