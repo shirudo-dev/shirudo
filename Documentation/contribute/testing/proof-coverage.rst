@@ -1243,9 +1243,10 @@ Upatch format, metadata, and writers
    * - ``upatch-policy-labels``
      - ``parse_policy_labels()``
      - Sections of 0, 1 and 2 labels and the lengths around them
-     - An accepted section fills its length exactly, with its magic and
-       version, two distinct map indexes below the map count, one bit
-       per label, a terminated name and an absolute path of at most 255
+     - An accepted section fills its length exactly, with no label or
+       more, its magic and version, two distinct map indexes below the
+       map count, one bit per label, a terminated name and an absolute
+       path of at most 255
        bytes that does not end in ``/`` and has no wildcard before its
        last component; a refusal writes nothing
    * - ``upatch-policy-pattern``

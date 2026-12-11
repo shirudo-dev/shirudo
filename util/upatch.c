@@ -181,7 +181,7 @@ static bool parse_policy_labels(const __u8 *p, __u32 len, __u32 nr_maps,
 	    le32_to_cpu(h.version) != UPATCH_POLICY_LABELS_VERSION ||
 	    idx >= nr_maps || idx >= UPATCH_MAPS_MAX ||
 	    socket_idx >= nr_maps || socket_idx >= UPATCH_MAPS_MAX ||
-	    idx == socket_idx || !count ||
+	    idx == socket_idx ||
 	    size_add(sizeof(h), size_mul(count, sizeof(e))) != len)
 		return false;
 	for (__u32 i = 0; i < count; i++) {

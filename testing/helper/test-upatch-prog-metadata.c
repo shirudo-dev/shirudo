@@ -308,6 +308,26 @@ static int expect_policy_labels(const struct upatch *u)
 	return cursor == raw + len ? 0 : fail("trailing policy label data");
 }
 
+/* What a upatch signs that declares the policy maps and has no label. */
+static int expect_policy_maps(const struct upatch *u)
+{
+	struct upatch_policy_label_header header;
+	const __u8 *raw;
+	__u32 len;
+
+	raw = upatch_signed_policy_labels(u, &len);
+	if (!raw || len != sizeof(header))
+		return fail("policy section length mismatch");
+	memcpy(&header, raw, sizeof(header));
+	if (le32_to_cpu(header.magic) != UPATCH_POLICY_LABELS_MAGIC ||
+	    le32_to_cpu(header.version) != UPATCH_POLICY_LABELS_VERSION ||
+	    le32_to_cpu(header.count) != 0 ||
+	    le32_to_cpu(header.policy_map_idx) != 0 ||
+	    le32_to_cpu(header.socket_policy_map_idx) != 1)
+		return fail("policy section header mismatch");
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct upatch u;
@@ -378,6 +398,8 @@ int main(int argc, char **argv)
 		ret = expect_kprobe_multi(&u, UPATCH_ATTACH_KRETPROBE_MULTI, argv[3]);
 	} else if (strcmp(mode, "uprobe-kprobe-multi") == 0 && argc == 5) {
 		ret = expect_uprobe_and_kprobe_multi(&u, argv[3], argv[4]);
+	} else if (strcmp(mode, "policy-maps") == 0 && argc == 3) {
+		ret = expect_policy_maps(&u);
 	} else if (strcmp(mode, "policy-labels") == 0 && argc == 3) {
 		ret = expect_policy_labels(&u);
 	} else {

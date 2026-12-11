@@ -318,7 +318,8 @@ Section tags
      - ``0x4c504853``
      - variable
      - Signed policy labels, each naming a policy ID, one-hot bit and
-       absolute file path or pattern. Its presence opts into the shared task
+       absolute file path or pattern. Its presence, with or without a
+       label, opts into the shared task
        ``shirudo_task_policy`` and socket ``shirudo_sock_policy``
        bindings.
    * - ``PTYP``
@@ -880,8 +881,10 @@ SHPL section
 ``SHPL`` starts with a 20-byte version 1 header, followed by ``count``
 fixed-size entries. ``policy_map_idx`` and ``socket_policy_map_idx`` are
 the zero-based indices of the shared maps in the loader's map descriptor
-array. The builder accepts this section only when the BPF object declares
-compatible maps named ``shirudo_task_policy`` and ``shirudo_sock_policy``.
+array. The builder writes this section when the BPF object declares
+compatible maps named ``shirudo_task_policy`` and ``shirudo_sock_policy``,
+and refuses an object with labels, or with one of the two maps, that does
+not declare both.
 At load time, shirudo supplies the pinned task and socket storage maps at
 those descriptors; the loader does not create or pin private copies.
 upatches without ``SHPL`` use their normal maps.
@@ -905,7 +908,8 @@ upatches without ``SHPL`` use their normal maps.
    * - +8
      - 4
      - ``count``
-     - Number of policy/path entries; non-zero.
+     - Number of policy/path entries, 0 for a upatch that declares the
+       maps and labels no file.
    * - +12
      - 4
      - ``policy_map_idx``

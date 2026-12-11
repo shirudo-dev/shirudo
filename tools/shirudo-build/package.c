@@ -2836,6 +2836,80 @@ static int check_upatch_name(const char *name)
 	return -EINVAL;
 }
 
+/* Whether the object declares the map as policy.h does. */
+static bool policy_map_declared(const struct bpf_map *map,
+				enum bpf_map_type type, __u32 value_size,
+				__u32 flags)
+{
+	return map && bpf_map__type(map) == type &&
+	       bpf_map__key_size(map) == sizeof(__s32) &&
+	       bpf_map__value_size(map) == value_size &&
+	       bpf_map__map_flags(map) == flags;
+}
+
+static __u32 map_index(const struct bpf_object *obj,
+		       const struct bpf_map *wanted)
+{
+	struct bpf_map *map;
+	__u32 idx = 0;
+
+	bpf_object__for_each_map(map, obj) {
+		if (map == wanted)
+			break;
+		idx++;
+	}
+	return idx;
+}
+
+/*
+ * The signed section that has a target hand its task and socket policy
+ * maps to the loader, with the labels: for an object that declares
+ * either map, which then declares both as policy.h does, and for one
+ * with labels. *blob stays NULL for any other object.
+ */
+static int policy_section(const struct bpf_object *obj,
+			  const struct upatch_policy_label_entry *policies,
+			  __u32 nr_policies,
+			  struct upatch_policy_label_header **blob, __u32 *len)
+{
+	const struct bpf_map *task_map, *sock_map;
+	__u32 task_idx, sock_idx;
+
+	task_map = bpf_object__find_map_by_name(obj, "shirudo_task_policy");
+	sock_map = bpf_object__find_map_by_name(obj, "shirudo_sock_policy");
+	if (!task_map && !sock_map && !nr_policies)
+		return 0;
+	if (!policy_map_declared(task_map, BPF_MAP_TYPE_TASK_STORAGE,
+				 2 * sizeof(__u64), BPF_F_NO_PREALLOC)) {
+		pr_err("policy labels and the map shirudo_sock_policy need the map shirudo_task_policy as policy.h declares it");
+		return -EINVAL;
+	}
+	if (!policy_map_declared(sock_map, BPF_MAP_TYPE_SK_STORAGE,
+				 sizeof(__u64),
+				 BPF_F_NO_PREALLOC | BPF_F_CLONE)) {
+		pr_err("policy labels and the map shirudo_task_policy need the map shirudo_sock_policy as policy.h declares it");
+		return -EINVAL;
+	}
+	task_idx = map_index(obj, task_map);
+	sock_idx = map_index(obj, sock_map);
+	if (task_idx >= UPATCH_MAPS_MAX || sock_idx >= UPATCH_MAPS_MAX)
+		return -E2BIG;
+	if (check_mul_overflow(nr_policies, sizeof(*policies), len) ||
+	    check_add_overflow(*len, sizeof(**blob), len))
+		return -EOVERFLOW;
+	*blob = xcalloc(1, *len);
+	if (!*blob)
+		return -ENOMEM;
+	(*blob)->magic = cpu_to_le32(UPATCH_POLICY_LABELS_MAGIC);
+	(*blob)->version = cpu_to_le32(UPATCH_POLICY_LABELS_VERSION);
+	(*blob)->count = cpu_to_le32(nr_policies);
+	(*blob)->policy_map_idx = cpu_to_le32(task_idx);
+	(*blob)->socket_policy_map_idx = cpu_to_le32(sock_idx);
+	if (nr_policies)
+		memcpy(*blob + 1, policies, *len - sizeof(**blob));
+	return 0;
+}
+
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *shirudo_bpf_incdir,
 		       const char *out_path, const char *upatch_name,
@@ -2843,12 +2917,10 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       __u32 nr_policies, struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path)
 {
-	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
 	struct upatch_policy_label_header *label_blob = NULL;
-	struct bpf_map *map, *task_map, *sock_map;
 	int handler_ids[2] = { -1, -1 };
 	struct bpf_object *obj;
-	__u32 map_idx = 0;
+	__u32 label_len = 0;
 	int err;
 
 	err = check_upatch_name(upatch_name);
@@ -2868,73 +2940,10 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		unregister_target_attach_types(handler_ids);
 		return err;
 	}
-	if (nr_policies) {
-		task_map = bpf_object__find_map_by_name(obj,
-							"shirudo_task_policy");
-		sock_map = bpf_object__find_map_by_name(obj,
-							"shirudo_sock_policy");
-		if (!task_map ||
-		    bpf_map__type(task_map) != BPF_MAP_TYPE_TASK_STORAGE ||
-		    bpf_map__key_size(task_map) != sizeof(__s32) ||
-		    bpf_map__value_size(task_map) != 2 * sizeof(__u64) ||
-		    bpf_map__map_flags(task_map) != BPF_F_NO_PREALLOC) {
-			pr_err("policy labels require a compatible shirudo_task_policy map");
-			err = -EINVAL;
-			goto out;
-		}
-		if (!sock_map ||
-		    bpf_map__type(sock_map) != BPF_MAP_TYPE_SK_STORAGE ||
-		    bpf_map__key_size(sock_map) != sizeof(__s32) ||
-		    bpf_map__value_size(sock_map) != sizeof(__u64) ||
-		    bpf_map__map_flags(sock_map) !=
-				(BPF_F_NO_PREALLOC | BPF_F_CLONE)) {
-			pr_err("policy labels require a compatible shirudo_sock_policy map");
-			err = -EINVAL;
-			goto out;
-		}
-		bpf_object__for_each_map(map, obj) {
-			if (map == task_map)
-				break;
-			map_idx++;
-		}
-		if (map_idx >= UPATCH_MAPS_MAX || map != task_map) {
-			err = -E2BIG;
-			goto out;
-		}
-		policy_map_idx = map_idx;
-		map_idx = 0;
-		bpf_object__for_each_map(map, obj) {
-			if (map == sock_map)
-				break;
-			map_idx++;
-		}
-		if (map_idx >= UPATCH_MAPS_MAX ||
-		    map != sock_map || map_idx == policy_map_idx) {
-			err = -E2BIG;
-			goto out;
-		}
-		socket_policy_map_idx = map_idx;
-		if (check_mul_overflow(nr_policies, sizeof(*policies),
-				       &label_len) ||
-		    check_add_overflow(label_len, sizeof(*label_blob),
-				       &label_len)) {
-			err = -EOVERFLOW;
-			goto out;
-		}
-		label_blob = xcalloc(1, label_len);
-		if (!label_blob) {
-			err = -ENOMEM;
-			goto out;
-		}
-		label_blob->magic = cpu_to_le32(UPATCH_POLICY_LABELS_MAGIC);
-		label_blob->version = cpu_to_le32(UPATCH_POLICY_LABELS_VERSION);
-		label_blob->count = cpu_to_le32(nr_policies);
-		label_blob->policy_map_idx = cpu_to_le32(policy_map_idx);
-		label_blob->socket_policy_map_idx =
-			cpu_to_le32(socket_policy_map_idx);
-		memcpy(label_blob + 1, policies,
-		       label_len - sizeof(*label_blob));
-	}
+	err = policy_section(obj, policies, nr_policies, &label_blob,
+			     &label_len);
+	if (err)
+		goto out;
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
 			      build_shirudo_bpf_dir(shirudo_bpf_incdir),
 			      label_blob, label_len, uprobe_src, pkey_path,

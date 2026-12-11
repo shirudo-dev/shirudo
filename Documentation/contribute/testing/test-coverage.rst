@@ -992,7 +992,9 @@ signed config image.
      - Beefile policy declarations are serialized into the signed
        upatch section, a path with a pattern as it is written;
        ``bpm build`` refuses a wildcard in a directory component, a path
-       that ends in ``/`` and a relative one
+       that ends in ``/`` and a relative one; ``shirudo build`` signs the
+       section without a label for a source that declares the two policy
+       maps and refuses one that declares only one of them
    * - ``t7007-bpm-tree-fixes``
      - ``bpm tree append`` writes ``fixes`` on an ``add`` in byte order,
        after ``artifact`` and outside ``operation_digest``, none on a

@@ -848,8 +848,9 @@ the committed value. The xattr remains on the inode, and only a task
 with runtime authority may set, update or remove it (``SealLabel``).
 
 A signed upatch with an ``SHPL`` path-to-policy section opts into the
-shared task and socket policy maps. The builder requires compatible map
-declarations, and the target supplies both pinned map FDs to the
+shared task and socket policy maps. The builder writes the section for an
+object that declares both maps compatibly, whether or not it has an
+entry, and the target supplies both pinned map FDs to the
 generated loader. After the load, shirudo ORs each entry's bit into the
 policy xattr of its path. A path whose last component is a pattern
 labels the regular files of its directory that match, and no symbolic

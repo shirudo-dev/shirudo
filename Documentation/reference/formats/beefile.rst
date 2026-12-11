@@ -398,14 +398,16 @@ and each target matches it against its own directory at every load:
 A file that appears in the directory after the load carries no label
 until the upatch is loaded again.
 
-A policy table opts the upatch into shirudo's shared task
+A upatch with a policy table shares shirudo's task
 ``shirudo_task_policy`` and socket ``shirudo_sock_policy`` maps. The
 generated loader reuses both pinned maps rather than creating private
 copies. The BPF source must declare the map ABI, normally by including
 ``policy.h`` after ``vmlinux.h`` and the libbpf headers. It also brings
 ``XATTR_POLICY``, the name of the xattr, for a program that reads it.
-The header is installed beside the shirudo BPF headers. Declaring the
-maps without policy tables leaves them as ordinary upatch-owned maps.
+The header is installed beside the shirudo BPF headers. A source that
+declares the maps shares them without a policy table as well, and one
+that declares only one of the two, or either with another type, value
+size or flags, fails the build.
 
 Signed BPF programs can write the maps, so enforcement programs must
 treat them as read-only by contract. Root can give its own processes
