@@ -13,7 +13,6 @@
 #include <dirent.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include <sys/stat.h>
 
 /* The largest container the parser accepts. */
 #define UPATCH_FILE_MAX		(16u * 1024u * 1024u)
@@ -219,7 +218,6 @@ struct prog_spec {
 	const char **kprobe_syms;
 	__u32 nr_kprobe_syms;
 	int target_fd;
-	struct stat target_stat;
 };
 
 static inline bool kind_is_tcx(__u32 kind)

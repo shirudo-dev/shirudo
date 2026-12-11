@@ -1352,13 +1352,14 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 54 of the modules in
+The unit suites in :src:`testing/unit/` cover 55 of the modules in
 :src:`util/`: ``attach``, ``attach_recording``, ``attest``, ``bpm_cleanup``,
 ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
-``curl``, ``eventlog``, ``format``, ``hex``, ``identity``, ``image_cache``, ``io``,
+``curl``, ``elf_target``, ``eventlog``, ``format``, ``hex``, ``identity``,
+``image_cache``, ``io``,
 ``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``,
@@ -1553,7 +1554,8 @@ Coverage by area
        ``t3010``. Loaded on a target: fentry (fixtures), ``lsm``
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
-       ``uprobe.multi.s`` (``t3107``)
+       ``uprobe.multi.s`` (``t3107``). Unit: ``elf_target``, the open
+       and the build ID check of a uprobe's binary
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``

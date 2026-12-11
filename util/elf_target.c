@@ -20,6 +20,7 @@
 
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
+#include <shirudo/string.h>
 
 #include "elf_target.h"
 #include "libbpf_internal.h"
@@ -140,6 +141,60 @@ int elf_build_id_fd(int fd,
 		err = elf_build_id(elf, build_id, build_id_len);
 	elf_end(elf);
 	return err;
+}
+
+/* The regular file path_fd names, open for reading, or -errno. */
+static int reopen_regular(int path_fd, struct stat *st)
+{
+	struct stat opened;
+	char proc_path[64];
+	int fd, err;
+
+	if (fstat(path_fd, st))
+		return -errno;
+	if (!S_ISREG(st->st_mode))
+		return -ESTALE;
+	if (strsprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", path_fd) < 0)
+		return -E2BIG;
+	fd = open(proc_path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	if (fstat(fd, &opened)) {
+		err = -errno;
+		close(fd);
+		return err;
+	}
+	if (opened.st_dev != st->st_dev || opened.st_ino != st->st_ino) {
+		close(fd);
+		return -ESTALE;
+	}
+	return fd;
+}
+
+int elf_target_open(const char *path, struct stat *st)
+{
+	int path_fd, fd;
+
+	path_fd = open(path, O_PATH | O_CLOEXEC);
+	if (path_fd < 0)
+		return -errno;
+	fd = reopen_regular(path_fd, st);
+	close(path_fd);
+	return fd;
+}
+
+int elf_build_id_verify_fd(int fd, const __u8 *build_id, __u32 len)
+{
+	__u8 found[UPATCH_BUILD_ID_MAX];
+	__u32 found_len = 0;
+	int ret;
+
+	ret = elf_build_id_fd(fd, found, &found_len);
+	if (ret)
+		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
+	if (found_len != len || memcmp(found, build_id, len))
+		return -ESTALE;
+	return 0;
 }
 
 /* The resolved offsets are counted in a __u32. */
