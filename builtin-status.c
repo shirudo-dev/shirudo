@@ -1237,12 +1237,14 @@ enum enrollment_state {
 	ENROLLMENT_NOT_CONFIGURED,
 	ENROLLMENT_NOT_ENROLLED,
 	ENROLLMENT_ENROLLED,
+	ENROLLMENT_UNCONFIRMED,	/* the TPM cannot say whose key it names */
 };
 
 static const char *const enrollment_names[] = {
 	[ENROLLMENT_NOT_CONFIGURED]	= "not_configured",
 	[ENROLLMENT_NOT_ENROLLED]	= "not_enrolled",
 	[ENROLLMENT_ENROLLED]		= "enrolled",
+	[ENROLLMENT_UNCONFIRMED]	= "unconfirmed",
 };
 
 /* What the enrollment service told this target, never a check of it. */
@@ -1491,22 +1493,25 @@ static void status_read_tree(struct status_view *v)
 }
 
 /*
- * Whether marker names the attestation key of this TPM. A marker that
- * came with a disk image, or that outlived its TPM, names another key. A
- * TPM that does not answer leaves the marker as it reads: the TPM's own
- * lines of the report say so.
+ * Whether marker names the attestation key of this TPM: ENROLLED, or
+ * NOT_ENROLLED for a marker that came with a disk image or outlived its
+ * TPM. A TPM that does not answer leaves it UNCONFIRMED, never enrolled,
+ * so that a copied marker does not count while the TPM is away.
  */
-static bool enroll_marker_of_this_tpm(const struct enroll_marker *marker)
+static enum enrollment_state enroll_marker_state(const struct enroll_marker *marker)
 {
 	__u8 ak_name[TPM_NAME_LEN];
 	struct tpm *tpm;
 	int ret;
 
 	if (tpm_open(&tpm))
-		return true;
+		return ENROLLMENT_UNCONFIRMED;
 	ret = tpm_ak_name(tpm, ak_name);
 	tpm_close(tpm);
-	return ret || !memcmp(marker->ak_name, ak_name, sizeof(ak_name));
+	if (ret)
+		return ENROLLMENT_UNCONFIRMED;
+	return memcmp(marker->ak_name, ak_name, sizeof(ak_name)) ?
+	       ENROLLMENT_NOT_ENROLLED : ENROLLMENT_ENROLLED;
 }
 
 static void status_read_enrollment(struct status_enrollment *enrollment)
@@ -1518,9 +1523,8 @@ static void status_read_enrollment(struct status_enrollment *enrollment)
 		return;
 	enrollment->state = ENROLLMENT_NOT_ENROLLED;
 	if (!enroll_marker_read(&enrollment->marker) &&
-	    !strcmp(enrollment->marker.url, cfg.enroll_url) &&
-	    enroll_marker_of_this_tpm(&enrollment->marker))
-		enrollment->state = ENROLLMENT_ENROLLED;
+	    !strcmp(enrollment->marker.url, cfg.enroll_url))
+		enrollment->state = enroll_marker_state(&enrollment->marker);
 }
 
 /*
@@ -2033,6 +2037,10 @@ static void unfold_sections(const struct condition *conds, size_t nc,
 static void print_enrollment(const struct status_enrollment *enrollment)
 {
 	printf("%-22s ", "Enrollment:");
+	if (enrollment->state == ENROLLMENT_UNCONFIRMED) {
+		puts("unconfirmed, the TPM did not answer for its attestation key");
+		return;
+	}
 	if (enrollment->state != ENROLLMENT_ENROLLED) {
 		puts("not enrolled");
 		return;
