@@ -51,7 +51,8 @@ Before you begin
   load the stack settings in any new operator shell, run
   ``. build/test-vm/stack/env`` again.
 - A JDK of release 24 or later on the operator host, for ``javac`` and
-  ``jar``, and network access from it to Maven Central, for
+  ``jar``, and network access from it to Maven Central, or to its
+  mirror at ``maven-central.storage-download.googleapis.com``, for
   BouncyCastle and ASM.
 - A root shell on the target, in which ``shirudo`` runs the runtime
   binary:

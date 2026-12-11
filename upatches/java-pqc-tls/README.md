@@ -105,9 +105,9 @@ groups.
 ## Build
 
 The build needs a JDK of release 24 or newer on `PATH` and the jars that
-`libs.sha256` pins. `fetch-libs.sh` takes them from Maven Central and
-refuses any file whose SHA-256 differs, and `build.sh` checks the
-digests again:
+`libs.sha256` pins. `fetch-libs.sh` takes them from Maven Central, or
+from Google's mirror of it when Central refuses, and refuses any file
+whose SHA-256 differs, and `build.sh` checks the digests again:
 
 ```sh
 upatches/java-pqc-tls/fetch-libs.sh
