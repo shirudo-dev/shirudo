@@ -216,6 +216,15 @@ static const struct help attest_help = {
 		      "the verifier's challenge when given one.\n"
 		      "verify, predict and challenge run on the operator and "
 		      "touch no TPM.",
+	.footer     =
+"Examples:\n"
+"  shirudo attest --nonce=<nonce> --output=evidence.json\n"
+"  shirudo attest challenge --evidence=evidence.json \\\n"
+"      --ek-ca=<tpm-vendor-roots> --output=challenge.json\n"
+"  shirudo attest verify --evidence=evidence.json --nonce=<nonce> \\\n"
+"      --ak-name=<ak-name> --cert=cert.der\n"
+"  shirudo attest predict --cert=cert.der \\\n"
+"      --event=load:kernel-obs=<payload-sha256>",
 	.sections   = attest_help_sections,
 	.n_sections = ARRAY_SIZE(attest_help_sections),
 };
