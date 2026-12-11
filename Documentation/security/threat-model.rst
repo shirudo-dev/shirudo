@@ -1607,8 +1607,9 @@ the operator relies on.
 authority: a writable one as ``MapFdWrite`` and a read-only one as
 ``ObjGet``. ``lsm/bpf`` refuses the routes to a descriptor,
 ``BPF_OBJ_GET`` and ``BPF_MAP_GET_FD_BY_ID`` (``ObjGet``), and
-``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``
-and ``BPF_MAP_FREEZE`` the writing and freezing of a map
+``BPF_PROG_TEST_RUN`` (``ProgRun``), and with ``BPF_MAP_UPDATE_ELEM``,
+``BPF_MAP_DELETE_ELEM`` and ``BPF_MAP_FREEZE`` the writing, the
+deleting from and the freezing of a map
 (``MapWrite``). ``lsm/file_open`` refuses opening a
 pin as a file, through which bpffs would print a map's contents
 (``ObjGet``). A writable memory mapping of an arena needs a writable

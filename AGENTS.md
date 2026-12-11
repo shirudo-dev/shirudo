@@ -207,7 +207,11 @@ one usually still compiles and passes tests.
   Authorized shirudo tasks may attach, pin and run the signed-loader data-map
   pattern, because none of those can introduce unsigned code; detach,
   update and corruption of BPF objects from userspace are denied by the
-  LSM. In the `lsm/bpf` hook the `bool kernel` argument is the
+  LSM. The delete of a map entry is left to an authorized shirudo task
+  as the update is, and no other map delete command to anyone. The hook
+  cannot tell one map from another, so shirudo's userspace deletes only
+  from a upatch map that no BPF program writes. In the `lsm/bpf` hook
+  the `bool kernel` argument is the
   discriminator: calls from inside a signed loader are allowed,
   userspace calls are filtered.
 - **The operator never touches the kernel keyring or the TPM; the

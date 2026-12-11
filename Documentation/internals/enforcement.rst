@@ -136,13 +136,16 @@ The BPF system call
     ``lsm/bpf`` admits a userspace ``BPF_PROG_LOAD`` only for a
     ``BPF_PROG_TYPE_SYSCALL`` program with a signature, and
     ``lsm/bpf_prog_load`` admits it only when the kernel verified it
-    against the ``.bpf`` keyring. Map creation, update and freeze, test
-    runs, link creation, raw tracepoint attach and pinning need runtime
-    authority. Every command shirudo has not classified, including
-    ``BPF_LINK_DETACH``, ``BPF_LINK_UPDATE``, ``BPF_PROG_DETACH``,
-    ``BPF_BTF_LOAD`` and every map delete, is refused to every userspace
-    caller, shirudo included, so a command a later kernel adds stays
-    refused until someone classifies it.
+    against the ``.bpf`` keyring. Map creation, update and freeze, the
+    delete of a map entry, test runs, link creation, raw tracepoint
+    attach and pinning need runtime authority. The hook sees a
+    descriptor and not its map, so which maps shirudo writes and deletes
+    from is for its userspace to keep to. Every command
+    shirudo has not classified, including ``BPF_LINK_DETACH``,
+    ``BPF_LINK_UPDATE``, ``BPF_PROG_DETACH``, ``BPF_BTF_LOAD`` and the
+    batch and lookup-and-delete forms of the map commands, is refused to
+    every userspace caller, shirudo included, so a command a later
+    kernel adds stays refused until someone classifies it.
 
 Descriptors and pins
     A descriptor keeps its object alive. A link held open stays attached
@@ -329,8 +332,9 @@ Hooks in bpf2
    * - ``lsm/bpf``
      - With ``kernel`` false: a program load of another type than
        ``BPF_PROG_TYPE_SYSCALL``, or without a signature size, to every
-       caller. Map create, update and freeze, test run, link create, raw
-       tracepoint open, object pin, object get, map and link fd by id,
+       caller. Map create, update, delete and freeze, test run, link
+       create, raw tracepoint open, object pin, object get, map and
+       link fd by id,
        to a task without authority. Every unclassified command to every
        caller. Allows every call with ``kernel`` true and the read-only
        commands: map lookups, ``GET_NEXT_ID``, ``PROG_GET_FD_BY_ID``,

@@ -67,7 +67,13 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	case BPF_MAP_CREATE:
 		return shirudo_self_or_deny(TAMPER_MAP_CREATE);
 
+	/*
+	 * A delete takes a stale entry out of a map of a upatch that no BPF
+	 * program writes. The hook sees a descriptor and not its map, so
+	 * which maps shirudo deletes from is its userspace's to keep to.
+	 */
 	case BPF_MAP_UPDATE_ELEM:
+	case BPF_MAP_DELETE_ELEM:
 	case BPF_MAP_FREEZE:
 		return shirudo_self_or_deny(TAMPER_MAP_WRITE);
 
@@ -117,8 +123,8 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	 * corruption cmds an attacker would use to detach or swap out
 	 * shirudo's own LSM/upatch links or drain map state
 	 * (BPF_LINK_DETACH, BPF_LINK_UPDATE, BPF_PROG_ATTACH/DETACH,
-	 * BPF_BTF_LOAD, BPF_MAP_DELETE_ELEM and the *_BATCH /
-	 * LOOKUP_AND_DELETE variants) and -- critically -- every cmd
+	 * BPF_BTF_LOAD and the *_BATCH / LOOKUP_AND_DELETE variants of
+	 * the map cmds) and -- critically -- every cmd
 	 * shirudo has not explicitly vetted above, including ones a newer
 	 * kernel may add (BPF_TOKEN_CREATE, BPF_PROG_BIND_MAP,
 	 * BPF_ITER_CREATE, BPF_PROG_ASSOC_STRUCT_OPS, ...). A future
