@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The attach script of a upatch: run for the plan it returns, which says
- * which program goes on which device.
+ * which program goes on which device and into which file.
  */
 
 #ifndef SHIRUDO_ATTACH_H
@@ -16,6 +16,8 @@
 
 #include <linux/types.h>
 
+#include <shirudo/upatch.h>
+
 struct attach_recorder;
 struct attach_recording;
 struct json_emit;
@@ -23,6 +25,13 @@ struct prog_spec;
 struct upatch;
 
 #define ATTACH_LINKS_MAX	65536u
+/* Of them, the links that go into a file. */
+#define ATTACH_PROBES_MAX	1024u
+/* The longest path of such a file, and its terminator. */
+#define ATTACH_PROBE_FILE_SIZE	4096
+#define ATTACH_PROBE_EXPECT_MAX	32u
+/* A cookie is a number of Lua, a double, which holds every whole number up to here. */
+#define ATTACH_PROBE_COOKIE_MAX	(1ULL << 53)
 #define ATTACH_MAPS_MAX		64u
 #define ATTACH_MAP_ENTRIES_MAX	65536u
 /* The keys and values of a plan's entries together. */
@@ -51,6 +60,8 @@ enum attach_site {
 	/* Nowhere: the signed metadata of the program says where it attaches. */
 	ATTACH_SITE_NONE,
 	ATTACH_SITE_DEVICE,
+	/* A uprobe or uretprobe program whose section names no binary. */
+	ATTACH_SITE_FILE,
 };
 
 struct attach_program {
@@ -78,6 +89,26 @@ struct attach_link {
 	__u32	program;
 	__u32	ifindex;
 	/* on_refusal is "skip": a link the kernel refuses is left out. */
+	bool	skip_refused;
+};
+
+/*
+ * A link that puts a program into the file at an absolute path, at an
+ * offset of the build the path has to hold.
+ */
+struct attach_probe {
+	/* An index into the script's programs. */
+	__u32	program;
+	char	file[ATTACH_PROBE_FILE_SIZE];
+	__u8	build_id[UPATCH_BUILD_ID_MAX];
+	__u32	build_id_len;
+	__u32	offset;
+	/* What the program reads with bpf_get_attach_cookie(). */
+	__u64	cookie;
+	/* The bytes the file has to hold at the offset, of a link that names some. */
+	__u8	expect[ATTACH_PROBE_EXPECT_MAX];
+	__u32	expect_len;
+	/* on_refusal is "skip", as of a link on a device. */
 	bool	skip_refused;
 };
 
@@ -110,12 +141,15 @@ struct attach_label {
 };
 
 /*
- * The links by program, then by device, each at most once, the maps by
- * name, and the labels by path, then by bit, each at most once.
+ * The links by program, then by device, each at most once, the probes by
+ * program, file, build ID, offset and cookie, each at most once, the maps
+ * by name, and the labels by path, then by bit, each at most once.
  */
 struct attach_plan {
 	struct attach_link	*links;
 	__u32			nr_links;
+	struct attach_probe	*probes;
+	__u32			nr_probes;
 	struct attach_map	*maps;
 	__u32			nr_maps;
 	struct attach_map_entry	*entries;
@@ -184,6 +218,12 @@ void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 /* The link of the plan for the program on the device, or NULL. */
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 					   __u32 program, __u32 ifindex);
+
+/*
+ * The order of two probes: by program, file, build ID, offset and cookie,
+ * which is what makes a probe the one it is.
+ */
+int attach_probe_compare(const struct attach_probe *a, const struct attach_probe *b);
 
 /* The order of a map's entries: by the bytes of the key, the shorter of two that agree first. */
 static inline int attach_key_compare(const struct attach_map_entry *entry,

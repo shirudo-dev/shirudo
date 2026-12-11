@@ -1008,6 +1008,225 @@ struct link_answer {
 	char			name[8];
 };
 
+/* Programs of which two go into files, as a bare uprobe section does. */
+static const struct attach_program placed[] = {
+	{ .name = "xdp_main", .section = "xdp.frags", .site = ATTACH_SITE_DEVICE },
+	{ .name = "on_call", .section = "uprobe", .site = ATTACH_SITE_FILE },
+	{ .name = "on_return", .section = "uretprobe.s", .site = ATTACH_SITE_FILE },
+	{ .name = "on_exec", .section = "kprobe" },
+};
+
+static int placed_plan_of(const char *text, struct attach_plan *plan)
+{
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = strlen(text),
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = placed,
+		.nr_programs = ARRAY_SIZE(placed),
+	};
+
+	return attach_script_plan(&script, NULL, ATTACH_REASON_LOAD, plan);
+}
+
+static int probes_returned(const char *links, struct attach_plan *plan)
+{
+	char text[2048];
+
+	if (strsprintf(text, sizeof(text), BODY("return { links = { %s } }"), links) < 0)
+		return -E2BIG;
+	return placed_plan_of(text, plan);
+}
+
+#define LIBSSL	"file = '/usr/lib/libssl.so.3', build_id = '9512711d'"
+
+static void a_link_puts_a_program_into_a_file(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(probes_returned("{ program = 'on_return', " LIBSSL ", offset = 0x35920, "
+				  "cookie = 0x78008b, expect = '\\243\\15\\0', on_refusal = 'skip' }, "
+				  "{ program = 'xdp_main', ifindex = 4 }, "
+				  "{ program = 'on_call', " LIBSSL ", offset = 2 ^ 32 - 1 }",
+				  &plan), 0);
+	ASSERT_UEQ(plan.nr_links, 1);
+	EXPECT_UEQ(plan.links[0].program, 0);
+	EXPECT_UEQ(plan.links[0].ifindex, 4);
+	ASSERT_UEQ(plan.nr_probes, 2);
+	EXPECT_UEQ(plan.probes[0].program, 1);
+	EXPECT_STREQ(plan.probes[0].file, "/usr/lib/libssl.so.3");
+	ASSERT_UEQ(plan.probes[0].build_id_len, 4);
+	EXPECT_MEMEQ(plan.probes[0].build_id, "\x95\x12\x71\x1d", 4);
+	EXPECT_UEQ(plan.probes[0].offset, UINT32_MAX);
+	EXPECT_UEQ(plan.probes[0].cookie, 0);
+	EXPECT_UEQ(plan.probes[0].expect_len, 0);
+	EXPECT_FALSE(plan.probes[0].skip_refused);
+	EXPECT_UEQ(plan.probes[1].program, 2);
+	EXPECT_UEQ(plan.probes[1].offset, 0x35920);
+	EXPECT_UEQ(plan.probes[1].cookie, 0x78008b);
+	ASSERT_UEQ(plan.probes[1].expect_len, 3);
+	EXPECT_MEMEQ(plan.probes[1].expect, "\xf3\x0f\x00", 3);
+	EXPECT_TRUE(plan.probes[1].skip_refused);
+	attach_plan_free(&plan);
+}
+
+static void a_link_into_a_file_takes_the_longest_of_each_field(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(placed_plan_of(BODY("return { links = { { program = 'on_call', "
+				      "file = '/' .. string.rep('f', 4094), "
+				      "build_id = string.rep('0a', 64), offset = 0, cookie = 2 ^ 53, "
+				      "expect = string.rep('e', 32) } } }"), &plan), 0);
+	ASSERT_UEQ(plan.nr_probes, 1);
+	EXPECT_UEQ(strlen(plan.probes[0].file), ATTACH_PROBE_FILE_SIZE - 1);
+	EXPECT_UEQ(plan.probes[0].build_id_len, UPATCH_BUILD_ID_MAX);
+	EXPECT_UEQ(plan.probes[0].build_id[UPATCH_BUILD_ID_MAX - 1], 0x0a);
+	EXPECT_UEQ(plan.probes[0].cookie, ATTACH_PROBE_COOKIE_MAX);
+	EXPECT_UEQ(plan.probes[0].expect_len, ATTACH_PROBE_EXPECT_MAX);
+	attach_plan_free(&plan);
+}
+
+#define IN_FILE(fields)	"{ program = 'on_call', " fields " }"
+
+static void a_link_into_a_file_shirudo_cannot_make_is_refused(void)
+{
+	static const char *const refused[] = {
+		IN_FILE("build_id = 'ab', offset = 0"),
+		IN_FILE("file = 7, build_id = 'ab', offset = 0"),
+		IN_FILE("file = '', build_id = 'ab', offset = 0"),
+		IN_FILE("file = 'lib/libssl.so.3', build_id = 'ab', offset = 0"),
+		IN_FILE("file = '/lib\\0/libssl.so.3', build_id = 'ab', offset = 0"),
+		IN_FILE("file = '/' .. string.rep('f', 4095), build_id = 'ab', offset = 0"),
+		IN_FILE("file = '/lib/x', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 7, offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = '', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 'AB', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 'abc', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 'zz', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 'ab\\0', offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = string.rep('ab', 65), offset = 0"),
+		IN_FILE("file = '/lib/x', build_id = 'ab'"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = -1"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 1.5"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = '8'"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 2 ^ 32"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0 / 0"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, cookie = -1"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, cookie = 1.5"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, cookie = '1'"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, cookie = 2 ^ 53 + 2"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, expect = ''"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, expect = 7"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, "
+			"expect = string.rep('e', 33)"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, on_refusal = 'drop'"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, ifindex = 3"),
+		IN_FILE("file = '/lib/x', build_id = 'ab', offset = 0, [1] = 2"),
+		"{ program = 'xdp_main', file = '/lib/x', build_id = 'ab', offset = 0 }",
+		"{ program = 'xdp_main', ifindex = 3, cookie = 1 }",
+		"{ program = 'on_exec', file = '/lib/x', build_id = 'ab', offset = 0 }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, probes_returned(refused[i], &plan) == -EINVAL,
+			   "%s is a link", refused[i]);
+		EXPECT_TRUE(!plan.probes && !plan.links);
+	}
+}
+
+/* By program, file, build ID, offset and cookie: what makes a link the one it is. */
+static void the_links_into_files_come_in_one_order(void)
+{
+	static const struct {
+		__u32 program;
+		const char *file;
+		__u8 id_len;
+		__u8 id;
+		__u32 offset;
+		__u64 cookie;
+	} sorted[] = {
+		{ 1, "/lib/a", 1, 0xbb, 9, 0 },
+		{ 1, "/lib/b", 1, 0xff, 9, 0 },
+		{ 1, "/lib/b", 2, 0xaa, 4, 7 },
+		{ 1, "/lib/b", 2, 0xaa, 9, 3 },
+		{ 1, "/lib/b", 2, 0xaa, 9, 5 },
+		{ 1, "/lib/b", 2, 0xab, 1, 0 },
+		{ 2, "/lib/a", 1, 0xbb, 9, 0 },
+	};
+	static const char links[] =
+		"{ program = 'on_return', file = '/lib/a', build_id = 'bb', offset = 9 }, "
+		"{ program = 'on_call', file = '/lib/b', build_id = 'ab00', offset = 1 }, "
+		"{ program = 'on_call', file = '/lib/b', build_id = 'aa00', offset = 9, cookie = 5 }, "
+		"{ program = 'on_call', file = '/lib/b', build_id = 'aa00', offset = 9, cookie = 3 }, "
+		"{ program = 'on_call', file = '/lib/b', build_id = 'aa00', offset = 4, cookie = 7 }, "
+		"{ program = 'on_call', file = '/lib/b', build_id = 'ff', offset = 9 }, "
+		"{ program = 'on_call', file = '/lib/a', build_id = 'bb', offset = 9 }";
+	struct attach_plan plan = {};
+	size_t i;
+
+	ASSERT_EQ(probes_returned(links, &plan), 0);
+	ASSERT_UEQ(plan.nr_probes, ARRAY_SIZE(sorted));
+	for (i = 0; i < ARRAY_SIZE(sorted); i++) {
+		const struct attach_probe *probe = &plan.probes[i];
+
+		UNIT_CHECK(0, probe->program == sorted[i].program &&
+			   !strcmp(probe->file, sorted[i].file) &&
+			   probe->build_id_len == sorted[i].id_len &&
+			   probe->build_id[0] == sorted[i].id &&
+			   probe->offset == sorted[i].offset && probe->cookie == sorted[i].cookie,
+			   "link %zu is %s at %u with the cookie %llu", i, probe->file,
+			   probe->offset, probe->cookie);
+		if (i)
+			EXPECT_TRUE(attach_probe_compare(probe - 1, probe) < 0);
+		EXPECT_EQ(attach_probe_compare(probe, probe), 0);
+	}
+	attach_plan_free(&plan);
+}
+
+static void a_plan_names_a_link_into_a_file_once(void)
+{
+	struct attach_plan plan = {};
+
+	EXPECT_EQ(probes_returned(IN_FILE(LIBSSL ", offset = 8") ", "
+				  IN_FILE(LIBSSL ", offset = 4") ", "
+				  IN_FILE(LIBSSL ", offset = 8, on_refusal = 'skip', expect = 'e'"),
+				  &plan), -EINVAL);
+	EXPECT_TRUE(!plan.probes);
+	ASSERT_EQ(probes_returned(IN_FILE(LIBSSL ", offset = 8") ", "
+				  IN_FILE(LIBSSL ", offset = 8, cookie = 1") ", "
+				  "{ program = 'on_return', " LIBSSL ", offset = 8 }", &plan), 0);
+	EXPECT_UEQ(plan.nr_probes, 3);
+	attach_plan_free(&plan);
+}
+
+static void a_plan_holds_as_many_links_into_files_as_the_cap(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(placed_plan_of(BODY("local links = {} "
+				      "for i = 1, 1024 do "
+				      "links[i] = " IN_FILE(LIBSSL ", offset = 1024 - i") " end "
+				      "links[1025] = { program = 'xdp_main', ifindex = 1 } "
+				      "return { links = links }"), &plan), 0);
+	ASSERT_UEQ(plan.nr_probes, ATTACH_PROBES_MAX);
+	EXPECT_UEQ(plan.probes[0].offset, 0);
+	EXPECT_UEQ(plan.probes[ATTACH_PROBES_MAX - 1].offset, ATTACH_PROBES_MAX - 1);
+	EXPECT_UEQ(plan.nr_links, 1);
+	attach_plan_free(&plan);
+
+	EXPECT_EQ(placed_plan_of(BODY("local links = {} "
+				      "for i = 1, 1025 do "
+				      "links[i] = " IN_FILE(LIBSSL ", offset = i") " end "
+				      "return { links = links }"), &plan), -EINVAL);
+	EXPECT_TRUE(!plan.probes);
+}
+
 static void fake_link(int ifindex, const char *name)
 {
 	struct link_answer answer = {
@@ -2084,6 +2303,12 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_keys_and_values_of_a_plan_are_four_megabytes),
 	UNIT_CASE(a_name_two_programs_share_names_neither),
 	UNIT_CASE(a_plan_holds_as_many_links_as_the_cap),
+	UNIT_CASE(a_link_puts_a_program_into_a_file),
+	UNIT_CASE(a_link_into_a_file_takes_the_longest_of_each_field),
+	UNIT_CASE(a_link_into_a_file_shirudo_cannot_make_is_refused),
+	UNIT_CASE(the_links_into_files_come_in_one_order),
+	UNIT_CASE(a_plan_names_a_link_into_a_file_once),
+	UNIT_CASE(a_plan_holds_as_many_links_into_files_as_the_cap),
 	UNIT_CASE(a_dump_hands_the_script_each_answer),
 	UNIT_CASE(a_run_replays_the_dumps_another_recorded),
 	UNIT_CASE(a_replay_fails_on_a_dump_its_recording_lacks),

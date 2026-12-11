@@ -585,6 +585,17 @@ static size_t table_entries(lua_State *L, int table)
 	return n;
 }
 
+static bool places_in_files(const struct attach_script *script)
+{
+	__u32 i;
+
+	for (i = 0; i < script->nr_programs; i++) {
+		if (script->programs[i].site == ATTACH_SITE_FILE)
+			return true;
+	}
+	return false;
+}
+
 static __u32 link_program(lua_State *L, int entry, int nr,
 			  const struct attach_script *script)
 {
@@ -608,8 +619,8 @@ static __u32 link_program(lua_State *L, int entry, int nr,
 	if (found > 1)
 		luaL_error(L, "link %d names %s, which is more than one program of the upatch",
 			   nr, name);
-	if (script->programs[program].site != ATTACH_SITE_DEVICE)
-		luaL_error(L, "link %d puts %s on a device, which a %s program does not attach to",
+	if (script->programs[program].site == ATTACH_SITE_NONE)
+		luaL_error(L, "link %d names %s, and a plan places no %s program",
 			   nr, name, script->programs[program].section);
 	lua_pop(L, 1);
 	return program;
@@ -647,18 +658,132 @@ static bool link_skips_refusal(lua_State *L, int entry, int nr)
 	return skip;
 }
 
-static void read_link(lua_State *L, int nr, const struct attach_script *script,
-		      struct attach_link *out)
+static void probe_file(lua_State *L, int entry, int nr, struct attach_probe *out)
+{
+	const char *file = NULL;
+	size_t len = 0;
+
+	raw_field(L, entry, "file");
+	if (lua_type(L, -1) == LUA_TSTRING)
+		file = lua_tolstring(L, -1, &len);
+	if (!file || len >= sizeof(out->file) || file[0] != '/' || strlen(file) != len)
+		luaL_error(L, "link %d names no file by an absolute path of at most %d bytes",
+			   nr, (int)sizeof(out->file) - 1);
+	memcpy(out->file, file, len + 1);
+	lua_pop(L, 1);
+}
+
+/* In lower case alone, so that a script compares what it wrote with what shirudo reports. */
+static void probe_build_id(lua_State *L, int entry, int nr, struct attach_probe *out)
+{
+	const char *hex = NULL;
+	size_t len = 0, id_len = 0;
+
+	raw_field(L, entry, "build_id");
+	if (lua_type(L, -1) == LUA_TSTRING)
+		hex = lua_tolstring(L, -1, &len);
+	if (!hex || strlen(hex) != len || !hex_is_lower(hex, len) ||
+	    hex_decode_max(hex, out->build_id, sizeof(out->build_id), &id_len) || !id_len)
+		luaL_error(L, "link %d names no build ID of 1 to %d bytes in lower-case hexadecimal",
+			   nr, (int)sizeof(out->build_id));
+	out->build_id_len = (__u32)id_len;
+	lua_pop(L, 1);
+}
+
+/* Below 4 GiB, as the kernel reports the offset of a uprobe link in 32 bits. */
+static void probe_offset(lua_State *L, int entry, int nr, struct attach_probe *out)
+{
+	raw_field(L, entry, "offset");
+	if (lua_type(L, -1) != LUA_TNUMBER ||
+	    !whole_number(lua_tonumber(L, -1), UINT_MAX, &out->offset))
+		luaL_error(L, "link %d names no offset in its file as a whole number below 2^32",
+			   nr);
+	lua_pop(L, 1);
+}
+
+/* A link without a cookie has the cookie 0, as the kernel gives a program without one. */
+static void probe_cookie(lua_State *L, int entry, int nr, struct attach_probe *out)
+{
+	lua_Number n;
+
+	raw_field(L, entry, "cookie");
+	n = lua_tonumber(L, -1);
+	if (lua_type(L, -1) == LUA_TNUMBER && n >= 0 && n <= (lua_Number)ATTACH_PROBE_COOKIE_MAX &&
+	    n == (lua_Number)(__u64)n)
+		out->cookie = (__u64)n;
+	else if (!lua_isnil(L, -1))
+		luaL_error(L, "link %d has a cookie that is no whole number up to 2^53", nr);
+	lua_pop(L, 1);
+}
+
+static void probe_expect(lua_State *L, int entry, int nr, struct attach_probe *out)
+{
+	const char *bytes = NULL;
+	size_t len = 0;
+
+	raw_field(L, entry, "expect");
+	if (lua_type(L, -1) == LUA_TSTRING)
+		bytes = lua_tolstring(L, -1, &len);
+	if (!lua_isnil(L, -1)) {
+		if (!bytes || !len || len > sizeof(out->expect))
+			luaL_error(L, "link %d expects no string of 1 to %d bytes at its offset",
+				   nr, (int)sizeof(out->expect));
+		memcpy(out->expect, bytes, len);
+		out->expect_len = (__u32)len;
+	}
+	lua_pop(L, 1);
+}
+
+static void read_probe(lua_State *L, int entry, int nr, __u32 program,
+		       struct attach_plan *plan)
+{
+	static const char *const fields[] = {
+		"program", "file", "build_id", "offset", "cookie", "expect", "on_refusal",
+	};
+	struct attach_probe *out;
+
+	if (plan->nr_probes == ATTACH_PROBES_MAX)
+		luaL_error(L, "the plan puts more than %d links into files",
+			   (int)ATTACH_PROBES_MAX);
+	known_fields_only(L, entry, "a link into a file", fields, ARRAY_SIZE(fields));
+	out = &plan->probes[plan->nr_probes];
+	out->program = program;
+	probe_file(L, entry, nr, out);
+	probe_build_id(L, entry, nr, out);
+	probe_offset(L, entry, nr, out);
+	probe_cookie(L, entry, nr, out);
+	probe_expect(L, entry, nr, out);
+	out->skip_refused = link_skips_refusal(L, entry, nr);
+	plan->nr_probes++;
+}
+
+static void read_device_link(lua_State *L, int entry, int nr, __u32 program,
+			     struct attach_plan *plan)
 {
 	static const char *const fields[] = { "program", "ifindex", "on_refusal" };
+	struct attach_link *out = &plan->links[plan->nr_links];
+
+	known_fields_only(L, entry, "a link on a device", fields, ARRAY_SIZE(fields));
+	out->program = program;
+	out->ifindex = link_ifindex(L, entry, nr);
+	out->skip_refused = link_skips_refusal(L, entry, nr);
+	plan->nr_links++;
+}
+
+/* The site of its program says which fields a link has. */
+static void read_link(lua_State *L, int nr, const struct attach_script *script,
+		      struct attach_plan *plan)
+{
 	int entry = lua_gettop(L);
+	__u32 program;
 
 	if (!lua_istable(L, entry))
 		luaL_error(L, "link %d is no table", nr);
-	known_fields_only(L, entry, "a link", fields, ARRAY_SIZE(fields));
-	out->program = link_program(L, entry, nr, script);
-	out->ifindex = link_ifindex(L, entry, nr);
-	out->skip_refused = link_skips_refusal(L, entry, nr);
+	program = link_program(L, entry, nr, script);
+	if (script->programs[program].site == ATTACH_SITE_FILE)
+		read_probe(L, entry, nr, program, plan);
+	else
+		read_device_link(L, entry, nr, program, plan);
 }
 
 static int link_compare(const void *a, const void *b)
@@ -670,6 +795,32 @@ static int link_compare(const void *a, const void *b)
 	if (x->ifindex != y->ifindex)
 		return x->ifindex < y->ifindex ? -1 : 1;
 	return 0;
+}
+
+int attach_probe_compare(const struct attach_probe *a, const struct attach_probe *b)
+{
+	int order;
+
+	if (a->program != b->program)
+		return a->program < b->program ? -1 : 1;
+	order = strcmp(a->file, b->file);
+	if (order)
+		return order;
+	if (a->build_id_len != b->build_id_len)
+		return a->build_id_len < b->build_id_len ? -1 : 1;
+	order = memcmp(a->build_id, b->build_id, a->build_id_len);
+	if (order)
+		return order;
+	if (a->offset != b->offset)
+		return a->offset < b->offset ? -1 : 1;
+	if (a->cookie != b->cookie)
+		return a->cookie < b->cookie ? -1 : 1;
+	return 0;
+}
+
+static int probe_compare(const void *a, const void *b)
+{
+	return attach_probe_compare(a, b);
 }
 
 static void sort_links(lua_State *L, const struct attach_script *script,
@@ -685,6 +836,15 @@ static void sort_links(lua_State *L, const struct attach_script *script,
 			luaL_error(L, "the plan puts %s on device %d twice",
 				   script->programs[entry->program].name,
 				   (int)entry->ifindex);
+	}
+	if (plan->nr_probes)
+		qsort(plan->probes, plan->nr_probes, sizeof(*plan->probes), probe_compare);
+	for (i = 1; i < plan->nr_probes; i++) {
+		const struct attach_probe *entry = &plan->probes[i];
+
+		if (!probe_compare(entry - 1, entry))
+			luaL_error(L, "the plan puts %s into %s twice at one offset with one cookie",
+				   script->programs[entry->program].name, entry->file);
 	}
 }
 
@@ -1406,7 +1566,7 @@ static void read_plan(lua_State *L, const struct attach_script *script,
 {
 	static const char *const fields[] = { "links", "maps", "owned", "labels" };
 	int returned = lua_gettop(L), links = returned + 1;
-	size_t i, n;
+	size_t i, n, room;
 
 	if (!lua_istable(L, returned))
 		luaL_error(L, "%s returned no plan", script->entrypoint);
@@ -1420,12 +1580,15 @@ static void read_plan(lua_State *L, const struct attach_script *script,
 	if (n > ATTACH_LINKS_MAX)
 		luaL_error(L, "the plan has more than %d links", (int)ATTACH_LINKS_MAX);
 	plan->links = xcalloc(n, sizeof(*plan->links));
-	if (!plan->links)
+	room = places_in_files(script) ? n : 0;
+	if (room > ATTACH_PROBES_MAX)
+		room = ATTACH_PROBES_MAX;
+	plan->probes = xcalloc(room, sizeof(*plan->probes));
+	if (!plan->links || !plan->probes)
 		luaL_error(L, "out of memory for the plan");
 	for (i = 0; i < n; i++) {
 		lua_rawgeti(L, links, (int)i + 1);
-		read_link(L, (int)i + 1, script, &plan->links[i]);
-		plan->nr_links++;
+		read_link(L, (int)i + 1, script, plan);
 		lua_pop(L, 1);
 	}
 	sort_links(L, script, plan);
@@ -1506,6 +1669,7 @@ static int load_sources(struct lua_sandbox *sb,
 void attach_plan_free(struct attach_plan *plan)
 {
 	xfree(plan->links, (size_t)plan->nr_links * sizeof(*plan->links));
+	xfree(plan->probes, (size_t)plan->nr_probes * sizeof(*plan->probes));
 	xfree(plan->maps, ATTACH_MAPS_MAX * sizeof(*plan->maps));
 	xfree(plan->entries, (size_t)plan->nr_entries * sizeof(*plan->entries));
 	xfree(plan->bytes, plan->bytes_len);
