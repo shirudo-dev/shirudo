@@ -1522,16 +1522,40 @@ Upatch format, metadata, and writers
    * - ``attach-recording``
      - ``attach_recording_parse()`` and ``attach_recording_answer()`` of
        :src:`util/attach_recording.c`
-     - Files of 0, 11, 12, 20, 35 to 38, 40 to 42, 60, 61 and 64 bytes
-       of any value, which reach a recording without a dump, one dump
-       with a request of up to 2 bytes and up to 7 answers, two dumps,
-       and every refusal; any request of up to 2 bytes asked of it
+     - Files of 0, 11, 12, 20, 28 to 30, 35 to 38, 40 to 42, 46, 53, 60,
+       61 and 64 bytes of any value whose header counts at most two
+       records or more than the 32 a recording holds, which reach a
+       recording without a record, one dump with a request of up to 2
+       bytes and up to 7 answers, two dumps, one and two build IDs, a
+       dump with a build ID behind it, and the refusals of such files;
+       any request of up to 2 bytes asked of it
      - The request and the answers of each dump lie inside the file;
        each answer ends inside the answers of its dump and the last one
-       where they end; the last dump ends the file, and a file without
-       a dump is its header; a refusal is ``-EBADMSG``; a dump handed to
-       a run is one of the file's, of the protocol, type and length
-       asked for
+       where they end; each record is of its kind and starts where the
+       one before it ends, the dumps before the build IDs; the last
+       record ends the file, and a file without one is its header; a
+       refusal is ``-EBADMSG`` and leaves no record; a dump handed to a
+       run is one of the file's, of the protocol, type and length asked
+       for
+   * - ``attach-recording-many``
+     - ``attach_recording_parse()`` and ``attach_recording_answer()`` of
+       :src:`util/attach_recording.c`
+     - Files of 12, 20, 46, 53, 60, 63 and 64 bytes of any value whose
+       header counts 3 to 32 records, which reach three build IDs and
+       the refusal of a file that ends before its third record
+     - The rule of ``attach-recording`` on the files it leaves out
+   * - ``attach-recording-build-id``
+     - ``parse_build_id()`` and ``attach_recording_build_id()`` of
+       :src:`util/attach_recording.c`
+     - Up to two build ID records of 0, 7 to 12, 40, 73 and 74 bytes
+       of any value, which reach every refusal of a record, a path of
+       up to 66 bytes and a build ID of 64 bytes and of 65; any path of
+       up to 2 bytes asked of them
+     - The path of a record starts behind its two lengths, is absolute
+       and holds no NUL; the build ID, of at most 64 bytes, follows the
+       path and ends the record; a refusal is ``-EBADMSG``; a build ID
+       handed to a run is one of the recording's, with a path of the
+       length asked for
 
 .. _cbmc-coverage-cli:
 
@@ -2370,11 +2394,13 @@ memory cap of a script's state in :src:`util/lua_sandbox.c`; the checks
 ``read_plan()`` makes of an attach script's plan, the bytes
 ``encode_value()`` writes for a table of the plan by the BTF type of its
 map, the limits of
-``shirudo.nl_dump()`` and the strings ``attach_script_open()`` lays out
+``shirudo.nl_dump()`` and ``shirudo.build_id()`` and the strings
+``attach_script_open()`` lays out
 in :src:`util/attach.c`; the writer of a recording,
-``attach_recorder_dump()`` in :src:`util/attach_recording.c`, which the
-``attach-recording`` fuzz target reads back, and which of a request's
-recorded dumps a run gets; and the
+``attach_recorder_dump()`` and ``attach_recorder_build_id()`` in
+:src:`util/attach_recording.c`, which the
+``attach-recording`` fuzz target reads back, and which of the recorded
+dumps of a request or build IDs of a path a run gets; and the
 label comparisons of
 :src:`util/seal.c`.
 

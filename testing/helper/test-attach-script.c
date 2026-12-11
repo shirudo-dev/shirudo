@@ -22,9 +22,9 @@
  * <program>:<ifindex>:<state>[:<reason>][,...]. The sources load in the
  * order given. The script reads the devices of the network namespace the
  * helper runs in, and as input.rodata the variables of the upatch that
- * --upatch names. With --record the dumps of the run go to the file as a
- * recording, and with --replay the run reads them from one and opens no
- * socket.
+ * --upatch names. With --record the dumps and the build IDs of the run go
+ * to the file as a recording, and with --replay the run reads them from
+ * one and opens no socket and no file.
  */
 
 #include <errno.h>

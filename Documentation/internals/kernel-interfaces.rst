@@ -114,6 +114,16 @@ kernel sizes for that device, and fails the script with ``EAGAIN`` after
 five dumps in a row; on a kernel without carried patch 0025 such a
 device ends the dump early and unreported.
 
+The one fact a script reads that is not on netlink is the GNU build ID
+of a file, with ``shirudo.build_id()``. shirudo opens the path with
+``O_PATH``, which opens nothing a FIFO or a device would act on, takes
+the file only when ``fstat()`` says it is a regular file, and opens that
+inode for reading through ``/proc/self/fd``. It reads the ELF notes with
+``read()`` and never maps the file: a mapping of a binary that a loaded
+upatch probes would bring the breakpoints of the probe into shirudo's
+memory. :src:`util/elf_target.c` holds both steps, which a load takes
+for the binary of a uprobe as well.
+
 Before attaching a link, shirudo reads its device with one
 ``RTM_GETLINK`` request for the ifindex. For XDP, the program the device
 runs, in any mode, comes from the ``IFLA_XDP`` attributes of the answer:

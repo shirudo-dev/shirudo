@@ -1118,8 +1118,13 @@ that holds it, so an edited script is refused before it runs
 function returns, read it from the archived artifact under the same
 payload comparison as a decoder. The
 state it runs in has no file, process or library access and no
-compiler, takes source text only, and reads the node through netlink
-dumps alone, which change nothing. Its settings are the ``.rodata``
+compiler, takes source text only, and reads the node through two host
+functions that change nothing: netlink dumps, and the GNU build ID of
+the regular file at an absolute path that the script names. shirudo
+opens that file as it opens the binary of a uprobe at a load, by the
+inode it found at the path and never a FIFO or a device, reads it
+without mapping it, and hands the script the build ID and nothing else
+of the file. Its settings are the ``.rodata``
 variables of the same signed data, which shirudo finds through the BTF
 of the upatch only when it runs the script, after that check. That BTF
 also gives the types by which shirudo encodes a key or a value that the
@@ -1136,8 +1141,9 @@ unlike the map bytes a decoder reads: R21 says what that leaves open.
 that no signature covers. It is part of ``shirudo-build``, which a
 target does not install, so on a target no script runs from a file its
 caller names. The helper gives the script the Lua state and the limits
-of a target, answers its dumps from the recording and opens no netlink
-socket (``t3021``). A script that gets out of that state has the
+of a target, answers its dumps and its build IDs from the recording, and
+opens no netlink socket and no file the script names (``t3021``). A
+script that gets out of that state has the
 account of the operator who replays it, so the files an operator
 replays fall under A12 as the sources an operator builds do.
 
@@ -2148,11 +2154,17 @@ R21 upatches can be neutralized by changing their targets
    no plan, and no operation reads that as a plan without links:
    nothing is detached, a load is refused, ``status`` reports the
    upatch as ``the attach script failed`` and no newer device gets the
-   program while the count stays up. The script runs in shirudo's own
-   process with runtime authority, so a memory error in LuaJIT or in
-   the attribute walk that crafted netlink answers reach would run with
+   program while the count stays up. A file whose build ID a script
+   reads is root's as well: root replaces it once the script has its
+   answer, and a file system that root serves can hold the read past
+   the deadline of the script, which shirudo checks between
+   instructions. The script runs in shirudo's own
+   process with runtime authority, so a memory error in LuaJIT, in
+   the attribute walk that crafted netlink answers reach or in the ELF
+   reader that a crafted file reaches would run with
    that authority; the state takes source text only and its compiler is
-   off, so root supplies data and no code.
+   off, so root supplies data and no code. The same ELF reader takes the
+   binary of a uprobe at a load.
 
    Nothing compares the devices two XDP upatches name before both are
    published. A device runs one native XDP program, so the second gets

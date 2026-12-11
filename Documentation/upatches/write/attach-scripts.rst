@@ -227,6 +227,42 @@ A dump reads and never changes anything: shirudo sets the flags of a
 dump whatever the request holds, and offers ``NETLINK_ROUTE`` with
 ``GET`` message types and ``NETLINK_GENERIC`` alone.
 
+.. _attach-script-build-id:
+
+Read the build of a file
+------------------------
+
+Which build of a library a node has is not on netlink.
+``shirudo.build_id(path)`` returns the GNU build ID of the regular file
+at an absolute path as lower-case hexadecimal text. It returns ``nil``
+when no file is there, and when the file is no ELF file with a build ID
+of 1 to 64 bytes. Nothing else of the file reaches the script:
+
+.. code-block:: lua
+
+   local LIBSSL = "/usr/lib/x86_64-linux-gnu/libssl.so.3"
+   local KNOWN = {
+   	["554fc285c9bb1168d5a7d640cdecfd44de3647b9"] = true,
+   }
+
+   function attach(input)
+   	local build = shirudo.build_id(LIBSSL)
+
+   	if build and not KNOWN[build] then
+   		error("libssl has the build " .. build .. ", which the rule does not know")
+   	end
+   	return { links = {} }
+   end
+
+The function follows a symbolic link to the file it names. A path that
+is not absolute, a path to a directory, a FIFO or a device, and a file
+shirudo cannot open raise an error, which fails the run unless the
+script catches it with ``pcall``.
+
+The answer informs the rule and binds nothing. Root can replace the file
+once the script has read it, so do not take a build ID for a promise
+about the file a later step opens.
+
 Write map entries
 -----------------
 
@@ -734,9 +770,9 @@ When you write the function:
 - It runs in a Lua state of its own, into which the sources loaded in
   their order. It can call every function of the script, the rule among
   them, and sees no value another run left behind.
-- It reads the devices as the function that returns the plan does,
-  through ``netdev`` and ``shirudo.nl_dump()``, under the budgets of
-  `Know the limits`_.
+- It reads the node as the function that returns the plan does,
+  through ``netdev``, ``shirudo.nl_dump()`` and ``shirudo.build_id()``,
+  under the budgets of `Know the limits`_.
 - It returns a table of strings, numbers, booleans and tables, at most
   32 tables inside one another. shirudo writes it as a log decoder's
   table (:doc:`/upatches/write/decoders`): a table whose keys are 1 to
@@ -780,10 +816,12 @@ functions of ``string``. It gets these budgets for one run:
      - 30 seconds
    * - Dumps
      - 16, with 16 MiB of answers in all
+   * - Build IDs
+     - 16 calls of ``shirudo.build_id()`` that read a file
 
 A script that runs out of instructions, memory or time fails, and a
-dump past the limit raises an error. A script that raises an error
-fails, with the error in the journal after ``attach script:``.
+dump or a build ID past the limit raises an error. A script that raises
+an error fails, with the error in the journal after ``attach script:``.
 
 Write the script so that every run on the same devices returns the same
 plan: ``status`` runs it too, and compares the plan with the links the
@@ -834,8 +872,9 @@ under ``PlansApplied`` and fails the next reconcile pass.
 Check a changed rule away from the node
 ---------------------------------------
 
-A script reaches the node only through its netlink dumps, so the
-answers to those dumps are all it needs to run somewhere else.
+A script reads the node only through its netlink dumps and the build
+IDs it asks for, so the answers to those are all it needs to run
+somewhere else.
 
 #. On a node that has the upatch loaded, record what the kernel answers
    the script:
@@ -845,7 +884,8 @@ answers to those dumps are all it needs to run somewhere else.
       target# shirudo upatch plan uplink --record uplink.rec
 
 #. Copy ``uplink.rec`` to the operator host. It holds the names and
-   addresses of the node's devices.
+   addresses of the node's devices, and each path the script asked the
+   build ID of with the answer.
 
 #. Change the script, build the upatch again, and run the script of the
    build over the recording:
@@ -863,9 +903,12 @@ A recording holds only the dumps its script made. A changed script that
 makes another dump, such as one for the addresses when the recorded
 script read the links alone, fails with ``nl_dump: the recording holds
 no answer to this request``: record again with a script that makes that
-dump. The plan is one for the recorded answers, and the node may have
-changed since. :doc:`/reference/cli/upatch-replay` has the output and
-the exit statuses.
+dump. A build ID is the same: a path the recorded script did not ask
+about fails with ``build_id: the recording holds no build ID of
+<path>``. The replay opens no file, so the path need not exist on the
+operator host. The plan is one for the recorded answers, and the node
+may have changed since. :doc:`/reference/cli/upatch-replay` has the
+output and the exit statuses.
 
 What the target does with the plan
 ----------------------------------

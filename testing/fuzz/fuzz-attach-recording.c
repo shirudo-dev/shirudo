@@ -2,8 +2,8 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The recording of an attach script's dumps, as the replay of a file from
- * another machine reads it.
+ * The recording of an attach script's dumps and build IDs, as the replay
+ * of a file from another machine reads it.
  */
 
 #include <stdbool.h>
@@ -46,6 +46,19 @@ static void check_dump(const __u8 *data, size_t size,
 		abort();
 }
 
+/* A build ID lies in the input, under a path a script may name. */
+static void check_build_id(const __u8 *data, size_t size,
+			   const struct attach_recorded_build_id *id)
+{
+	if (!id->path_len || id->path_len > ATTACH_RECORDING_PATH_MAX ||
+	    id->id_len > ATTACH_RECORDING_BUILD_ID_MAX ||
+	    !inside(data, size, (const __u8 *)id->path, id->path_len) ||
+	    !inside(data, size, id->id, id->id_len))
+		abort();
+	if (id->path[0] != '/' || memchr(id->path, 0, id->path_len))
+		abort();
+}
+
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	struct attach_recorder recorder = {};
@@ -54,9 +67,13 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	size_t len;
 	__u32 i;
 
-	if (attach_recording_parse(data, size, &rec))
+	if (attach_recording_parse(data, size, &rec)) {
+		if (rec.nr_dumps || rec.nr_build_ids)
+			abort();
 		return 0;
-	if (rec.nr_dumps > ATTACH_RECORDING_DUMPS_MAX)
+	}
+	if (rec.nr_dumps > ATTACH_RECORDING_DUMPS_MAX ||
+	    rec.nr_build_ids > ATTACH_RECORDING_BUILD_IDS_MAX)
 		abort();
 	for (i = 0; i < rec.nr_dumps; i++) {
 		const struct attach_recorded_dump *dump = &rec.dumps[i];
@@ -68,6 +85,15 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 				     dump->nr_answers);
 		if (!attach_recording_answer(&rec, dump->protocol, dump->type,
 					     dump->request, dump->request_len))
+			abort();
+	}
+	for (i = 0; i < rec.nr_build_ids; i++) {
+		const struct attach_recorded_build_id *id = &rec.build_ids[i];
+
+		check_build_id(data, size, id);
+		attach_recorder_build_id(&recorder, id->path, id->path_len,
+					 id->id, id->id_len);
+		if (!attach_recording_build_id(&rec, id->path, id->path_len))
 			abort();
 	}
 	/* A recording has one form: what was read is written as the same bytes. */

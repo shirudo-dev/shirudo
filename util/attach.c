@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include <lua.h>
 #include <lauxlib.h>
@@ -28,6 +30,7 @@
 
 #include "attach.h"
 #include "attach_recording.h"
+#include "elf_target.h"
 #include "format.h"
 #include "hex.h"
 #include "json.h"
@@ -41,6 +44,7 @@
 #define ATTACH_INPUT_SCHEMA		1
 #define ATTACH_RUN_SECONDS		30u
 #define ATTACH_DUMPS_MAX		16u
+#define ATTACH_BUILD_IDS_MAX		16u
 #define ATTACH_ANSWER_BYTES_MAX		(16u << 20)
 #define ATTACH_DUMP_ATTEMPTS		5u
 #define ATTACH_INSNS_PER_ANSWER		1000u
@@ -61,11 +65,12 @@ struct attach_run {
 	struct btf			*btf;
 	struct rodata_vars		rodata;
 	__u32				dumps;
+	__u32				build_ids;
 	/* Bytes of answers the run may still take, netlink headers included. */
 	size_t				answer_room;
-	/* Answers the dumps in the kernel's stead, when not NULL. */
+	/* Answers the dumps and names the build IDs in the node's stead, when not NULL. */
 	struct attach_recording		*recording;
-	/* Takes each dump the kernel answered, when not NULL. */
+	/* Takes each dump the kernel answered and each build ID read, when not NULL. */
 	struct attach_recorder		*recorder;
 };
 
@@ -296,6 +301,103 @@ static int host_nl_dump(lua_State *L)
 	return 1;
 }
 
+/*
+ * The build ID of the regular file at the path, of no bytes when no file
+ * is there or the file is no ELF file with one. A file of another kind is
+ * -ESTALE.
+ */
+static int file_build_id(const char *path, __u8 id[UPATCH_BUILD_ID_MAX], __u32 *id_len)
+{
+	struct stat st;
+	int fd;
+
+	*id_len = 0;
+	fd = elf_target_open(path, &st);
+	if (fd == -ENOENT || fd == -ENOTDIR)
+		return 0;
+	if (fd < 0)
+		return fd;
+	if (elf_build_id_fd(fd, id, id_len))
+		*id_len = 0;
+	close(fd);
+	return 0;
+}
+
+/* The build ID the node has for the path, or the recording's. */
+static int read_build_id(struct attach_run *run, const char *path, size_t path_len,
+			 __u8 id[UPATCH_BUILD_ID_MAX], __u32 *id_len)
+{
+	const struct attach_recorded_build_id *recorded;
+	int ret;
+
+	BUILD_BUG_ON(ATTACH_BUILD_IDS_MAX > ATTACH_RECORDING_BUILD_IDS_MAX);
+	BUILD_BUG_ON(UPATCH_BUILD_ID_MAX != ATTACH_RECORDING_BUILD_ID_MAX);
+	if (run->recording) {
+		recorded = attach_recording_build_id(run->recording, path, path_len);
+		if (!recorded)
+			return -ENODATA;
+		memcpy(id, recorded->id, recorded->id_len);
+		*id_len = recorded->id_len;
+		return 0;
+	}
+	ret = file_build_id(path, id, id_len);
+	if (ret)
+		return ret;
+	if (run->recorder)
+		attach_recorder_build_id(run->recorder, path, path_len, id, *id_len);
+	return 0;
+}
+
+static void check_build_id_path(lua_State *L, struct attach_run *run,
+				const char *path, size_t len)
+{
+	if (len > ATTACH_RECORDING_PATH_MAX)
+		luaL_error(L, "build_id: path longer than %d bytes",
+			   (int)ATTACH_RECORDING_PATH_MAX);
+	if (strlen(path) != len)
+		luaL_error(L, "build_id: a path holds a NUL byte");
+	if (path[0] != '/')
+		luaL_error(L, "build_id: %s is not an absolute path", path);
+	if (run->build_ids == ATTACH_BUILD_IDS_MAX)
+		luaL_error(L, "build_id: more than %d files in one run",
+			   (int)ATTACH_BUILD_IDS_MAX);
+}
+
+/*
+ * shirudo.build_id(path): the GNU build ID of the regular file at an
+ * absolute path as hexadecimal text, or nil when no file is there or the
+ * file has none. Nothing else of the file reaches the script, and the
+ * answer binds nothing: root can replace the file once the script has it.
+ */
+static int host_build_id(lua_State *L)
+{
+	struct attach_run *run = lua_touserdata(L, lua_upvalueindex(1));
+	char hex[2 * UPATCH_BUILD_ID_MAX + 1];
+	__u8 id[UPATCH_BUILD_ID_MAX];
+	const char *path;
+	__u32 id_len;
+	size_t len;
+	int ret;
+
+	path = luaL_checklstring(L, 1, &len);
+	check_build_id_path(L, run, path, len);
+	run->build_ids++;
+	ret = read_build_id(run, path, len, id, &id_len);
+	if (ret == -ESTALE)
+		return luaL_error(L, "build_id: %s is not a regular file", path);
+	if (ret == -ENODATA)
+		return luaL_error(L, "build_id: the recording holds no build ID of %s", path);
+	if (ret)
+		return luaL_error(L, "build_id: %s: %s", path, strerror(-ret));
+	if (!id_len) {
+		lua_pushnil(L);
+		return 1;
+	}
+	hex_encode(id, id_len, hex);
+	lua_pushstring(L, hex);
+	return 1;
+}
+
 static int host_u16le(lua_State *L)
 {
 	__u32 value = check_whole_number(L, 1, USHRT_MAX);
@@ -351,6 +453,9 @@ static int install_host_api(lua_State *L)
 	lua_pushvalue(L, 1);
 	lua_pushcclosure(L, host_nl_dump, 1);
 	lua_setfield(L, -2, "nl_dump");
+	lua_pushvalue(L, 1);
+	lua_pushcclosure(L, host_build_id, 1);
+	lua_setfield(L, -2, "build_id");
 	lua_pushcfunction(L, host_u16le);
 	lua_setfield(L, -2, "u16le");
 	lua_pushcfunction(L, host_u32le);

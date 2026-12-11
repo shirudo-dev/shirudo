@@ -174,7 +174,9 @@ Three things differ.
 
 - Its input is the node. A host function, ``shirudo.nl_dump()``, sends
   one netlink dump request and returns the kernel's answers, which root
-  with ``CAP_NET_ADMIN`` shapes. A decoder reads bytes that a signed
+  with ``CAP_NET_ADMIN`` shapes. A second one, ``shirudo.build_id()``,
+  returns the GNU build ID of the file at a path, a file that root can
+  replace. A decoder reads bytes that a signed
   program wrote. The settings of the script are signed: it reads the
   ``.rodata`` variables of its upatch as slots. The types by which
   shirudo encodes a key or a value that the plan gives as a table are

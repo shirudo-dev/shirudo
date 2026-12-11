@@ -6,9 +6,11 @@
 # file over a recording of the dumps a run made in another network
 # namespace, and prints the plan the script returns for the devices of
 # that namespace, as text and as JSON. A changed script gives its own
-# plan over the same recording, a script that asks for a dump the
-# recording does not hold gives none, and neither does a file that is no
-# recording or a upatch without a script. A plan's policy labels are
+# plan over the same recording, a script that asks for a dump or a build
+# ID the recording does not hold gives none, and neither does a file that
+# is no recording or a upatch without a script. A build ID a script reads
+# comes from the recording, whatever file the path names. A plan's policy
+# labels are
 # printed by path, and refused for a upatch that does not declare the
 # policy maps. The recording is one the test helper writes as `upatch
 # plan --record` does on a target.
@@ -71,7 +73,8 @@ replay() {
 	"$S" upatch replay "$@"
 }
 
-mkdir "$WORK/node" "$WORK/dummies" "$WORK/addresses" "$WORK/plain" "$WORK/labeling"
+mkdir "$WORK/node" "$WORK/dummies" "$WORK/addresses" "$WORK/plain" "$WORK/labeling" \
+	"$WORK/builds"
 cp "$FIXTURE.lua" "$WORK/node/attach-maps.lua"
 build node || test_skip_all "build failed (clang/headers?)"
 
@@ -243,6 +246,58 @@ test_expect_success 'a script that asks for a dump the recording lacks gives no 
 	grep -q "nl_dump: the recording holds no answer to this request" "$WORK/addresses.err" &&
 	grep -q "^upatch replay: the attach script of .*/addresses/u.upatch gave no plan: it failed\$" \
 		"$WORK/addresses.err"
+'
+
+OLD_BUILD=efc4812f935ee066c5c41b71cf048241635f9e5b
+NEW_BUILD=554fc285c9bb1168d5a7d640cdecfd44de3647b9
+
+# library <file> <build-id>: an ELF file of one note segment with the build ID.
+library() {
+	python3 -c "
+import struct, sys
+note = struct.pack(\"<III\", 4, 20, 3) + b\"GNU\\0\" + bytes.fromhex(sys.argv[2])
+ehdr = b\"\\x7fELF\\x02\\x01\\x01\" + bytes(9) + struct.pack(
+    \"<HHIQQQIHHHHHH\", 3, 62, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+phdr = struct.pack(\"<IIQQQQQQ\", 4, 0, 120, 0, 0, len(note), len(note), 4)
+open(sys.argv[1], \"wb\").write(ehdr + phdr + note)
+" "$1" "$2"
+}
+
+cat >"$WORK/builds/attach-maps.lua" <<LUA
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	local found = shirudo.build_id("$WORK/libtest.so")
+	local none = shirudo.build_id("$WORK/absent.so")
+
+	if found ~= "$OLD_BUILD" or none ~= nil then
+		error("found " .. tostring(found) .. " and " .. tostring(none))
+	end
+	return { links = {} }
+end
+LUA
+
+test_expect_success 'a build ID comes from the recording, whatever file the path names' '
+	build builds &&
+	library "$WORK/libtest.so" "$OLD_BUILD" &&
+	"$H" "--upatch=$WORK/builds/u.upatch" "--record=$WORK/builds.rec" event attach \
+		mtu_in=tcx/ingress - "$LIB" "$WORK/builds/attach-maps.lua" &&
+	library "$WORK/libtest.so" "$NEW_BUILD" &&
+	library "$WORK/absent.so" "$NEW_BUILD" &&
+	! "$H" "--upatch=$WORK/builds/u.upatch" event attach mtu_in=tcx/ingress - "$LIB" \
+		"$WORK/builds/attach-maps.lua" 2>"$WORK/builds.now" &&
+	grep -q "found $NEW_BUILD and $NEW_BUILD" "$WORK/builds.now" &&
+	replay "$WORK/builds/u.upatch" "$WORK/builds.rec" >"$WORK/builds.out" &&
+	grep -A1 "^Links (0):\$" "$WORK/builds.out" | grep -q "^  none\$"
+'
+
+test_expect_success 'a script that asks for a build ID the recording lacks gives no plan' '
+	! replay "$WORK/builds/u.upatch" "$WORK/node.rec" \
+		>"$WORK/lacking.out" 2>"$WORK/lacking.err" &&
+	! test -s "$WORK/lacking.out" &&
+	grep -q "build_id: the recording holds no build ID of $WORK/libtest.so" \
+		"$WORK/lacking.err" &&
+	grep -q "^upatch replay: the attach script of .*/builds/u.upatch gave no plan: it failed\$" \
+		"$WORK/lacking.err"
 '
 
 test_expect_success 'a file that is no recording gives no plan' '

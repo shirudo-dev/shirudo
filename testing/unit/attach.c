@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <elf.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -16,6 +20,7 @@
 #include "unit.h"
 #include "attach.h"
 #include "attach_recording.h"
+#include "elf_test.h"
 #include "json.h"
 #include "lua_sandbox.h"
 #include "netlink_test.h"
@@ -1280,6 +1285,168 @@ static void a_run_makes_sixteen_dumps(void)
 	attach_plan_free(&plan);
 }
 
+/* The directory a case entered, where a script finds the files the case made. */
+static const char *files_dir(void)
+{
+	static char dir[PATH_MAX];
+
+	ASSERT_TRUE(getcwd(dir, sizeof(dir)));
+	return dir;
+}
+
+static void file_of(const char *name, const char *text)
+{
+	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+	ASSERT_TRUE(fd >= 0);
+	if (text)
+		ASSERT_EQ(write_complete(fd, text, strlen(text)), 0);
+	else
+		elf_test_write(fd);
+	close(fd);
+}
+
+/* The plan of a script whose statement reads the case's directory as the local dir. */
+static int plan_in_dir(const char *statement, struct attach_recorder *recorder,
+		       struct attach_recording *recording, struct attach_plan *plan)
+{
+	char text[4096];
+
+	if (strsprintf(text, sizeof(text), BODY("local dir = '%s' %s return " ONE_LINK),
+		       files_dir(), statement) < 0)
+		return -E2BIG;
+	if (recorder || recording)
+		return plan_with(text, recorder, recording, plan);
+	return plan_of(text, plan);
+}
+
+static void a_script_reads_the_build_id_of_a_file(void)
+{
+	struct attach_plan plan = {};
+	struct unit_tmpdir tmp;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-attach");
+	file_of("libssl.so.3.5", NULL);
+	file_of("notes.txt", "no ELF file\n");
+	file_of("empty", "");
+	ASSERT_EQ(symlink("libssl.so.3.5", "libssl.so.3"), 0);
+	EXPECT_EQ(plan_in_dir("assert(shirudo.build_id(dir .. '/libssl.so.3.5') == '"
+			      ELF_TEST_BUILD_ID_HEX "') "
+			      "assert(shirudo.build_id(dir .. '/libssl.so.3') == '"
+			      ELF_TEST_BUILD_ID_HEX "')", NULL, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	EXPECT_EQ(plan_in_dir("assert(shirudo.build_id(dir .. '/notes.txt') == nil) "
+			      "assert(shirudo.build_id(dir .. '/empty') == nil) "
+			      "assert(type(shirudo.build_id(dir .. '/absent')) == 'nil') "
+			      "assert(shirudo.build_id(dir .. '/notes.txt/below') == nil)",
+			      NULL, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	unlink("libssl.so.3");
+	unlink("libssl.so.3.5");
+	unlink("notes.txt");
+	unlink("empty");
+	unit_tmpdir_leave(&tmp);
+}
+
+static void a_build_id_is_of_a_regular_file_at_an_absolute_path(void)
+{
+	static const char *const refused[] = {
+		"shirudo.build_id(dir .. '/directory')",
+		"shirudo.build_id(dir .. '/fifo')",
+		"shirudo.build_id('/dev/null')",
+		"shirudo.build_id('library')",
+		"shirudo.build_id('')",
+		"shirudo.build_id('./library')",
+		"shirudo.build_id(dir .. '/library\\0')",
+		"shirudo.build_id('/' .. string.rep('a', 4095))",
+		"shirudo.build_id()",
+		"shirudo.build_id({})",
+	};
+	struct attach_plan plan = {};
+	struct unit_tmpdir tmp;
+	size_t i;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-attach");
+	file_of("library", NULL);
+	ASSERT_EQ(mkdir("directory", 0700), 0);
+	ASSERT_EQ(mkfifo("fifo", 0600), 0);
+	for (i = 0; i < ARRAY_SIZE(refused); i++)
+		UNIT_CHECK(0, plan_in_dir(refused[i], NULL, NULL, &plan) == -EINVAL,
+			   "%s was read", refused[i]);
+	/* 4095 bytes, the longest path there is. */
+	EXPECT_EQ(plan_in_dir("assert(shirudo.build_id('/shirudo-unit-absent' .. "
+			      "string.rep('/a', 2037) .. '/') == nil)", NULL, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	unlink("library");
+	unlink("fifo");
+	rmdir("directory");
+	unit_tmpdir_leave(&tmp);
+}
+
+static void a_run_reads_sixteen_build_ids(void)
+{
+	struct attach_plan plan = {};
+	struct unit_tmpdir tmp;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-attach");
+	file_of("library", NULL);
+	EXPECT_EQ(plan_in_dir("for i = 1, 16 do shirudo.build_id(dir .. '/library') end "
+			      "assert(not pcall(shirudo.build_id, dir .. '/library'))",
+			      NULL, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	/* A path that is refused is no file read. */
+	EXPECT_EQ(plan_in_dir("for i = 1, 17 do pcall(shirudo.build_id, 'library') end "
+			      "assert(shirudo.build_id(dir .. '/library'))",
+			      NULL, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	unlink("library");
+	unit_tmpdir_leave(&tmp);
+}
+
+#define READS_TWO_FILES							\
+	"assert(shirudo.build_id(dir .. '/library') == '" ELF_TEST_BUILD_ID_HEX "') "	\
+	"assert(shirudo.build_id(dir .. '/absent') == nil)"
+
+static void a_run_replays_the_build_ids_another_recorded(void)
+{
+	struct attach_recorder recorder = {};
+	struct attach_recording recording;
+	struct attach_plan plan = {};
+	struct unit_tmpdir tmp;
+	const __u8 *bytes;
+	size_t len;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-attach");
+	file_of("library", NULL);
+	ASSERT_EQ(plan_in_dir(READS_TWO_FILES, &recorder, NULL, &plan), 0);
+	attach_plan_free(&plan);
+	ASSERT_EQ(attach_recorder_bytes(&recorder, &bytes, &len), 0);
+	ASSERT_EQ(attach_recording_parse(bytes, len, &recording), 0);
+	EXPECT_UEQ(recording.nr_dumps, 0);
+	ASSERT_UEQ(recording.nr_build_ids, 2);
+	ASSERT_UEQ(recording.build_ids[0].id_len, ELF_TEST_BUILD_ID_LEN);
+	EXPECT_MEMEQ(recording.build_ids[0].id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	EXPECT_UEQ(recording.build_ids[1].id_len, 0);
+
+	/* The replay reads no file: the library is gone, and where none was one is. */
+	ASSERT_EQ(unlink("library"), 0);
+	file_of("absent", NULL);
+	EXPECT_EQ(plan_in_dir(READS_TWO_FILES, NULL, &recording, &plan), 0);
+	attach_plan_free(&plan);
+	EXPECT_EQ(plan_in_dir("assert(shirudo.build_id(dir .. '/absent') == nil) "
+			      "assert(shirudo.build_id(dir .. '/absent') == nil)",
+			      NULL, &recording, &plan), 0);
+	attach_plan_free(&plan);
+	EXPECT_EQ(plan_in_dir("shirudo.build_id(dir .. '/other')", NULL, &recording, &plan),
+		  -EINVAL);
+	EXPECT_EQ(plan_in_dir("assert(not pcall(shirudo.build_id, dir .. '/other'))",
+			      NULL, &recording, &plan), 0);
+	attach_plan_free(&plan);
+	unlink("absent");
+	attach_recorder_free(&recorder);
+	unit_tmpdir_leave(&tmp);
+}
+
 static void an_interrupted_dump_starts_over(void)
 {
 	struct link_answer answer = { .info.ifi_index = 9 };
@@ -1553,14 +1720,15 @@ static void numbers_become_little_endian_bytes(void)
 }
 
 /* What reaches the system stays out of an attach script as out of a decoder. */
-static void a_script_reaches_the_kernel_through_dumps_alone(void)
+static void a_script_reads_the_node_through_dumps_and_build_ids_alone(void)
 {
 	struct attach_plan plan = {};
 
 	EXPECT_EQ(plan_after("assert(io == nil and os == nil and require == nil) "
 			     "assert(load == nil and ffi == nil and jit == nil) "
 			     "for name in pairs(shirudo) do "
-			     "assert(name == 'nl_dump' or name == 'u16le' or name == 'u32le') "
+			     "assert(name == 'nl_dump' or name == 'build_id' or "
+			     "name == 'u16le' or name == 'u32le') "
 			     "end", &plan), 0);
 	attach_plan_free(&plan);
 }
@@ -1925,6 +2093,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_request_is_only_ever_a_read),
 	UNIT_CASE(a_dump_that_fails_is_an_error_of_the_script),
 	UNIT_CASE(a_run_makes_sixteen_dumps),
+	UNIT_CASE(a_script_reads_the_build_id_of_a_file),
+	UNIT_CASE(a_build_id_is_of_a_regular_file_at_an_absolute_path),
+	UNIT_CASE(a_run_reads_sixteen_build_ids),
+	UNIT_CASE(a_run_replays_the_build_ids_another_recorded),
 	UNIT_CASE(an_interrupted_dump_starts_over),
 	UNIT_CASE(a_run_takes_sixteen_megabytes_of_answers),
 	UNIT_CASE(a_dump_pays_for_the_work_on_its_answers),
@@ -1936,7 +2108,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(the_same_table_is_the_same_bytes_in_every_run),
 	UNIT_CASE(a_link_pays_for_the_work_of_reading_it),
 	UNIT_CASE(numbers_become_little_endian_bytes),
-	UNIT_CASE(a_script_reaches_the_kernel_through_dumps_alone),
+	UNIT_CASE(a_script_reads_the_node_through_dumps_and_build_ids_alone),
 	UNIT_CASE(a_decoder_slot_has_no_attribute_methods),
 	UNIT_CASE(a_upatch_script_opens_with_its_sources_and_programs),
 	UNIT_CASE(a_upatch_script_opens_with_the_function_it_exports_with),

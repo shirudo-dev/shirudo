@@ -24,7 +24,9 @@ upatch-header		--unwind 2 --unwindset memchr.0:257
 upatch-decoders		--unwind 2 --unwindset memchr.0:65,parse_decoders.0:3,harness.0:3
 upatch-attach-script	--unwind 2 --unwindset memchr.0:65,attach_entries_tile.0:5,attach_orders_tile.0:1,harness.0:5,harness.1:3
 upatch-attach-orders	--unwind 2 --unwindset memchr.0:65,attach_entries_tile.0:3,attach_orders_tile.0:3,upatch_name_valid.0:7,upatch_named.0:7,strlen.0:7,strcmp.0:7,upatch_attach_orders_fit.0:3,one_byte_each.0:3,orders_fit.0:3,harness.0:3 LEN=4-6
-attach-recording	--unwind 4 --unwindset answers_fit.0:9,check_dump.0:9 --object-bits 12 LEN=0,11,12,20,35-38,40-42,60,61,64
+attach-recording	--unwind 3 --unwindset answers_fit.0:9,check_dump.0:9,memchr.0:38 --object-bits 12 LEN=0,11,12,20,28-30,35-38,40-42,46,53,60,61,64
+attach-recording-many	--unwind 4 --unwindset answers_fit.0:9,check_dump.0:9,parse_build_ids.0:5,memchr.0:38 --object-bits 12 LEN=12,20,46,53,60,63,64
+attach-recording-build-id	--unwind 3 --unwindset memchr.0:68 --object-bits 12 LEN=0,7-12,40,73,74
 upatch-policy-maps	--unwind 2 LEN=0,15,16,17
 upatch-policy-path	--unwind 2 --unwindset policy_path_valid.0:257,harness.0:259
 upatch-policy-pattern	--unwind 15

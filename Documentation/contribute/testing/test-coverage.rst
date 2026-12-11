@@ -361,9 +361,11 @@ signed config image.
        over a recording taken in another network namespace and prints
        the plan as text and as JSON, the links and entries the run on
        the node gave; a changed script gives its own plan over the same
-       recording, a dump the recording lacks fails the script, and a
-       file that is no recording or a upatch without a script gives no
-       plan; the policy labels of a plan are printed by path and then
+       recording, a dump or a build ID the recording lacks fails the
+       script, and a file that is no recording or a upatch without a
+       script gives no plan; a build ID a script reads comes from the
+       recording, whatever file the path names by then; the policy
+       labels of a plan are printed by path and then
        by bit, and a plan with a label is refused for a upatch that
        does not declare the policy maps. Left out without a private
        network namespace or veth and dummy devices
@@ -1406,8 +1408,8 @@ output.
    * - Fuzz target
      - Input
    * - ``attach-recording``
-     - The recording of an attach script's dumps, which the writer gives
-       back as the same bytes
+     - The recording of an attach script's dumps and build IDs, which
+       the writer gives back as the same bytes
    * - ``attest``
      - Evidence as ``attest verify`` reads it, and challenges
    * - ``attest-report``
@@ -1630,7 +1632,7 @@ Coverage by area
        ``t3124`` and ``t8001`` for the record of an export function. Fuzz: ``upatch``, ``upatch-info``,
        ``rodata`` for the variables a script reads and the types of the
        maps its plan names, ``attach-recording`` for the recording of
-       its dumps. Unit:
+       its dumps and build IDs. Unit:
        ``attach``, ``attach_recording``, ``lua_sandbox``, ``netlink``,
        ``upatch``, ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
    * - tcx chains

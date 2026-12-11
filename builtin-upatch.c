@@ -5971,7 +5971,7 @@ static const struct opt_spec upatch_plan_opts[] = {
 	[UPATCH_PLAN_JSON] = { "--json", 0, 0, NULL,
 		"machine-readable JSON output" },
 	[UPATCH_PLAN_RECORD] = { "--record", 0, 0, "<path>",
-		"write what the kernel answered to the script's dumps to a file" },
+		"write what the script read of the node to a file" },
 };
 
 static const struct help_section upatch_plan_sections[] = {
@@ -5983,9 +5983,10 @@ static const struct help upatch_plan_help = {
 	.summary = "Run the attach script of a loaded upatch and print the plan it\n"
 		   "returns for the node as it is: the device links, the map entries\n"
 		   "and the maps the plan owns. The command changes no link and no\n"
-		   "map. With --record it also writes a recording of the dumps the\n"
-		   "script asked the kernel for, which `shirudo upatch replay` runs a\n"
-		   "script over on another machine.",
+		   "map. With --record it also writes a recording of what the script\n"
+		   "read of the node, the answers to its dumps and the build IDs of\n"
+		   "files, which `shirudo upatch replay` runs a script over on another\n"
+		   "machine.",
 	.sections   = upatch_plan_sections,
 	.n_sections = ARRAY_SIZE(upatch_plan_sections),
 	.footer  =
@@ -6012,7 +6013,7 @@ static int plan_write_recording(struct attach_recorder *recorder,
 
 	ret = attach_recorder_bytes(recorder, &bytes, &len);
 	if (ret) {
-		pr_err("upatch plan: cannot keep the dumps of the run as a recording: %s",
+		pr_err("upatch plan: cannot keep what the run read as a recording: %s",
 		       strerror(-ret));
 		return ret;
 	}
@@ -6100,7 +6101,7 @@ static int cmd_upatch_plan(int argc, const char **argv)
 	ret = upatch_plan_read(want, record ? &recorder : NULL, &planned);
 	if (ret)
 		pr_err("upatch plan: '%s': %s", want, plan_error(ret));
-	/* The dumps of a script that failed are what its author needs to see why. */
+	/* What a script that failed read is what its author needs to see why. */
 	if (record && planned.ran && plan_write_recording(&recorder, record))
 		ret = ret ? ret : -EIO;
 	if (!ret && json)

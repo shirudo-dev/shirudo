@@ -248,7 +248,7 @@ shirudo's
 header, section, decoder, attach script, policy, and attach metadata
 fields are accepted and what the writers and readers must agree on,
 and :doc:`/reference/formats/attach-recording` which bytes are the
-recording of an attach script's dumps. The
+recording of an attach script's dumps and build IDs. The
 `BPF instruction set <https://www.rfc-editor.org/rfc/rfc9669.html>`__
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads
