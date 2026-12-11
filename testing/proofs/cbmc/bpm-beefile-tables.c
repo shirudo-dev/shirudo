@@ -3,10 +3,11 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * build_parse_spec() of tools/shirudo-build/bpm-build.c from every count
- * of tables up to its limit: one more [[files]], [[upatches]], rodata or
- * policy table is counted below the limit and refused at it, and a
- * sub-table without its [[upatches]] or a target that is one of bpm
- * build's own members, or lies below one, is refused. LEN picks the case.
+ * of tables up to its limit: one more [[files]], [[upatches]] or rodata
+ * table is counted below the limit and refused at it, and a sub-table
+ * without its [[upatches]], a table of a name it does not know or a
+ * target that is one of bpm build's own members, or lies below one, is
+ * refused. LEN picks the case.
  */
 
 /* As proof.h, before the system headers can include <ctype.h>. */
@@ -31,23 +32,20 @@
 #include "../../../tools/shirudo-build/bpm-build.c"
 
 enum {
-	FILES, UPATCHES, RODATA, POLICY, STRAY_RODATA, STRAY_POLICY,
-	STRAY_TREE, OWN_MEMBERS,
+	FILES, UPATCHES, RODATA, STRAY_RODATA, STRAY_TREE, UNKNOWN_TABLE,
+	OWN_MEMBERS,
 };
 
 static struct bpm_build_spec spec;
 
-/* The tables of an upatch, which the reader allocates at their limits. */
+/* The rodata tables of a upatch, which the reader allocates at their limit. */
 void *xcalloc(size_t nmemb, size_t size)
 {
-	static struct bpm_build_policy policies[BPM_BUILD_MAX_POLICIES];
 	static struct bpm_build_rodata rodata[BPM_BUILD_MAX_RODATA];
 
-	if (nmemb == BPM_BUILD_MAX_RODATA && size == sizeof(rodata[0]))
-		return rodata;
-	__CPROVER_assert(nmemb == BPM_BUILD_MAX_POLICIES &&
-			 size == sizeof(policies[0]), "rodata or policies");
-	return policies;
+	__CPROVER_assert(nmemb == BPM_BUILD_MAX_RODATA &&
+			 size == sizeof(rodata[0]), "the rodata tables");
+	return rodata;
 }
 
 /*
@@ -71,7 +69,6 @@ static void stray(char *body, int error)
 {
 	__CPROVER_assert(build_parse_spec(&spec, body) == error &&
 			 !spec.n_upatches && !spec.upatches[0].n_rodata &&
-			 !spec.upatches[0].n_policies &&
 			 !spec.upatches[0].tree.present,
 			 "a sub-table without its upatch refused, nothing counted");
 }
@@ -99,9 +96,8 @@ void harness(void)
 {
 	char files[] = "[[files]]", upatches[] = "[[upatches]]";
 	char rodata[] = "[[upatches]]\n[[upatches.rodata]]";
-	char policy[] = "[[upatches]]\n[[upatches.policy]]";
+	char unknown[] = "[[upatches]]\n[[upatches.policy]]";
 	char stray_rodata[] = "[[upatches.rodata]]";
-	char stray_policy[] = "[[upatches.policy]]";
 	char stray_tree[] = "[upatches.tree]";
 	struct bpm_build_upatch *u = &spec.upatches[0];
 	size_t n;
@@ -123,21 +119,17 @@ void harness(void)
 					    sizeof(*u->rodata));
 		counted(rodata, &u->n_rodata, BPM_BUILD_MAX_RODATA);
 		break;
-	case POLICY:
-		u->n_policies = n;
-		if (n)
-			u->policies = xcalloc(BPM_BUILD_MAX_POLICIES,
-					      sizeof(*u->policies));
-		counted(policy, &u->n_policies, BPM_BUILD_MAX_POLICIES);
-		break;
 	case STRAY_RODATA:
 		stray(stray_rodata, -E2BIG);
 		break;
-	case STRAY_POLICY:
-		stray(stray_policy, -E2BIG);
-		break;
 	case STRAY_TREE:
 		stray(stray_tree, -EINVAL);
+		break;
+	case UNKNOWN_TABLE:
+		__CPROVER_assert(build_parse_spec(&spec, unknown) == -EINVAL &&
+				 spec.n_upatches == 1 && !u->n_rodata &&
+				 !u->tree.present,
+				 "a table of an unknown name refused, nothing counted for it");
 		break;
 	default:
 		own_members_refused();

@@ -187,9 +187,9 @@ static void policy_path_takes_a_wildcard_in_its_last_component(void)
 	EXPECT_FALSE(path_valid("/*/*"));
 }
 
-static void policy_path_ends_within_its_field_and_its_limit(void)
+static void policy_path_ends_within_its_buffer_and_its_limit(void)
 {
-	char path[UPATCH_POLICY_PATH_MAX];
+	char path[2 * (UPATCH_POLICY_PATH_LEN_MAX + 1)];
 
 	memset(path, 'a', sizeof(path));
 	path[0] = '/';
@@ -1154,7 +1154,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(kprobe_multi_refuses_a_malformed_list),
 	UNIT_CASE(kprobe_multi_block_is_exact),
 	UNIT_CASE(policy_path_takes_a_wildcard_in_its_last_component),
-	UNIT_CASE(policy_path_ends_within_its_field_and_its_limit),
+	UNIT_CASE(policy_path_ends_within_its_buffer_and_its_limit),
 	UNIT_CASE(policy_path_pattern_is_the_last_component_with_a_wildcard),
 	UNIT_CASE(kprobe_sym_is_one_plain_name),
 	UNIT_CASE(header_name_is_terminated),

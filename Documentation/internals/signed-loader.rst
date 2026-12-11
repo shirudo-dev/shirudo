@@ -51,7 +51,8 @@ loader: a ``BPF_PROG_TYPE_SYSCALL`` program whose instructions make the
 loader's data blob carries everything those calls need, the payload
 programs' instructions included. The builder appends signed sections to
 the data (the upatch name, the attach metadata, the unload target, the
-decoders and the policy labels) and signs ``loader_insns || data`` with
+decoders, the attach script and the indices of the shared policy maps)
+and signs ``loader_insns || data`` with
 ML-DSA-87 as a detached CMS signature. The ``.upatch`` container carries the loader instructions,
 the data, the signature, and in its header the name and
 ``payload_sha256``, which is SHA-256 of ``loader_insns || data``.

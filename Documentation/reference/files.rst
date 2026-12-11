@@ -410,7 +410,7 @@ by ``BPF_OBJ_GET`` (``ObjGet``). Directories stay listable.
    * - ``task_policy``, ``socket_policy``
      - Maps ``shirudo_task_policy`` and ``shirudo_sock_policy``: the
        policy bits of each task and of each socket it creates, which
-       policy-label upatches read.
+       the upatches that share them read.
    * - ``devices``
      - Map of the dm-verity devices shirudo set up, with their root
        hashes.

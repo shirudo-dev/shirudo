@@ -390,10 +390,11 @@ signed config image.
      - In ``functional/upatch-many/``, a VM of its own: ``status --json``
        with eighty loaded upatches lists all of them
    * - ``t3109-policy-labels``
-     - A loaded upatch labels executable and ordinary files, ORing
-       multiple policy bits with a preexisting xattr; its signed policy
-       section binds verdict programs to shared task and socket policy
-       maps; a path with a pattern labels the regular files of its
+     - The plan of a loaded upatch labels executable and ordinary
+       files, ORing two labels of one path with a preexisting xattr; its
+       signed policy section binds verdict programs to shared task and
+       socket policy maps; a path with a pattern labels the regular
+       files of its
        directory that match, also over a preexisting xattr, and neither
        a directory nor the target of a symbolic link that matches, nor
        a file that does not match
@@ -575,7 +576,7 @@ signed config image.
        each path and the regular files a pattern matches, over a
        preexisting xattr, and neither into a directory nor through a
        symbolic link that matches; the upatch declares the policy maps
-       without a policy table and its program refuses an execution by
+       and its program refuses an execution by
        its bit; ``upatch plan`` prints the labels; a file that replaces
        a labeled one, and one that comes to match the pattern, is a
        difference in ``status`` until a reconcile pass labels it, with
@@ -1002,12 +1003,11 @@ signed config image.
        an ``oci://`` package taken by its tag and ``--package-digest``,
        refused when the tag serves another manifest
    * - ``t7006-policy-labels``
-     - Beefile policy declarations are serialized into the signed
-       upatch section, a path with a pattern as it is written;
-       ``bpm build`` refuses a wildcard in a directory component, a path
-       that ends in ``/`` and a relative one; ``shirudo build`` signs the
-       section without a label for a source that declares the two policy
-       maps and refuses one that declares only one of them
+     - ``bpm build`` signs the policy section and the attach script of
+       a source that declares the two policy maps, as ``shirudo build``
+       does on the source alone; it refuses a Beefile with a
+       ``[[upatches.policy]]`` table and a source that declares only one
+       of the two maps
    * - ``t7007-bpm-tree-fixes``
      - ``bpm tree append`` writes ``fixes`` on an ``add`` in byte order,
        after ``artifact`` and outside ``operation_digest``, none on a
@@ -1246,8 +1246,8 @@ signed config image.
        reached the zero-copy splice into an AF_ALG socket before the
        sync, refused once the delivered mitigation is loaded
    * - ``t9106-policy-exec-graph``
-     - A signed SHPL section labels five executables; its BPF policy
-       allows unlabeled tasks to exec unlabeled files and 0x1, allows
+     - The plan of a signed attach script labels five executables; its
+       BPF policy allows unlabeled tasks to exec unlabeled files and 0x1, allows
        0x1 to exec 0x2, and denies 0x1 and socket policy B from execing
        unlabeled files; socket-storage bits allow 127.0.0.1 for policy A
        and deny it for B; final evidence includes the loaded policy upatch
@@ -1606,9 +1606,9 @@ Coverage by area
        ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain_history``,
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
-     - upatch labels and Beefile serialization: ``t3109``, ``t7006``.
-       Labels of an attach plan: ``t3127``, ``t3021``. Unit: ``attach``,
-       ``seal``, ``upatch_verify``.
+     - Labels of an attach plan: ``t3109``, ``t3127``, ``t3021``. The
+       signed policy section: ``t7006``. Unit: ``attach``, ``seal``,
+       ``upatch_verify``.
        Unauthorized policy-xattr changes: ``t6111``. Task and socket
        inheritance: ``t6141``, ``t6142``
    * - Telemetry

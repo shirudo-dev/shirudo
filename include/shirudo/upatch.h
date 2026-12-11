@@ -87,36 +87,27 @@ enum upatch_section_tag {
 	UPATCH_SECTION_ATTACH	= 0x4d475055u,	/* "UPGM" le */
 	UPATCH_SECTION_UNLOAD	= 0x444c4e55u,	/* "UNLD" le */
 	UPATCH_SECTION_DECODERS	= 0x42444344u,	/* "DCDB" le */
-	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
+	UPATCH_SECTION_POLICY_MAPS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
 	UPATCH_SECTION_ATTACH_SCRIPT	= 0x43535441u,	/* "ATSC" le */
 };
 
-#define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
-#define UPATCH_POLICY_LABELS_VERSION	1u
+#define UPATCH_POLICY_MAPS_MAGIC		0x4c504853u	/* "SHPL" le */
+#define UPATCH_POLICY_MAPS_VERSION	2u
 #define UPATCH_MAPS_MAX			64u
-#define UPATCH_POLICY_NAME_MAX		64u
-#define UPATCH_POLICY_PATH_MAX		4096u
-/* The longest path a label names, less than the field holds. */
+/* The longest path the plan of an attach script labels. */
 #define UPATCH_POLICY_PATH_LEN_MAX	255u
 
-struct upatch_policy_label_header {
+/* The two maps of the upatch that are shirudo's policy maps, by index. */
+struct upatch_policy_maps {
 	__le32	magic;
 	__le32	version;
-	__le32	count;
-	__le32	policy_map_idx;
-	__le32	socket_policy_map_idx;
+	__le32	task_map_idx;
+	__le32	socket_map_idx;
 };
 
-struct upatch_policy_label_entry {
-	__le64	bit;
-	char	policy[UPATCH_POLICY_NAME_MAX];
-	char	path[UPATCH_POLICY_PATH_MAX];
-};
-
-BUILD_BUG_ON(sizeof(struct upatch_policy_label_header) != 20);
-BUILD_BUG_ON(sizeof(struct upatch_policy_label_entry) != 4168);
+BUILD_BUG_ON(sizeof(struct upatch_policy_maps) != 16);
 
 struct upatch_signed_section {
 	__le32		tag;		/* enum upatch_section_tag */

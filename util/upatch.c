@@ -164,36 +164,23 @@ const char *policy_path_pattern(const char *path)
 	return strchr(name, '*') || strchr(name, '?') ? name : NULL;
 }
 
-static bool parse_policy_labels(const __u8 *p, __u32 len, __u32 nr_maps,
-				__u32 *map_idx, __u32 *socket_map_idx)
+static bool parse_policy_maps(const __u8 *p, __u32 len, __u32 nr_maps,
+			      __u32 *map_idx, __u32 *socket_map_idx)
 {
-	struct upatch_policy_label_header h;
-	struct upatch_policy_label_entry e;
-	__u32 count, idx, socket_idx;
+	struct upatch_policy_maps h;
+	__u32 idx, socket_idx;
 
-	if (len < sizeof(h))
+	if (len != sizeof(h))
 		return false;
 	memcpy(&h, p, sizeof(h));
-	count = le32_to_cpu(h.count);
-	idx = le32_to_cpu(h.policy_map_idx);
-	socket_idx = le32_to_cpu(h.socket_policy_map_idx);
-	if (le32_to_cpu(h.magic) != UPATCH_POLICY_LABELS_MAGIC ||
-	    le32_to_cpu(h.version) != UPATCH_POLICY_LABELS_VERSION ||
+	idx = le32_to_cpu(h.task_map_idx);
+	socket_idx = le32_to_cpu(h.socket_map_idx);
+	if (le32_to_cpu(h.magic) != UPATCH_POLICY_MAPS_MAGIC ||
+	    le32_to_cpu(h.version) != UPATCH_POLICY_MAPS_VERSION ||
 	    idx >= nr_maps || idx >= UPATCH_MAPS_MAX ||
 	    socket_idx >= nr_maps || socket_idx >= UPATCH_MAPS_MAX ||
-	    idx == socket_idx ||
-	    size_add(sizeof(h), size_mul(count, sizeof(e))) != len)
+	    idx == socket_idx)
 		return false;
-	for (__u32 i = 0; i < count; i++) {
-		__u64 bit;
-
-		memcpy(&e, p + sizeof(h) + i * sizeof(e), sizeof(e));
-		bit = le64_to_cpu(e.bit);
-		if (!bit || (bit & (bit - 1)) ||
-		    !has_nul(e.policy, sizeof(e.policy)) || !e.policy[0] ||
-		    !policy_path_valid(e.path, sizeof(e.path)))
-			return false;
-	}
 	*map_idx = idx;
 	*socket_map_idx = socket_idx;
 	return true;
@@ -391,8 +378,7 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_attach = NULL;
 	u->signed_attach_len = 0;
 	u->signed_unload_payload = NULL;
-	u->signed_policy_labels = NULL;
-	u->signed_policy_labels_len = 0;
+	u->shares_policy_maps = false;
 	u->signed_policy_map_idx = 0;
 	u->signed_socket_policy_map_idx = 0;
 	u->signed_type = NULL;
@@ -473,14 +459,13 @@ static void parse_signed_sections(struct upatch *u)
 			if (!parse_decoders(u, data + off, len))
 				goto reject;
 			break;
-		case UPATCH_SECTION_POLICY_LABELS:
+		case UPATCH_SECTION_POLICY_MAPS:
 			bit = 16;
-			if (!parse_policy_labels(data + off, len, u->hdr.nr_maps,
-						 &u->signed_policy_map_idx,
-						 &u->signed_socket_policy_map_idx))
+			if (!parse_policy_maps(data + off, len, u->hdr.nr_maps,
+					       &u->signed_policy_map_idx,
+					       &u->signed_socket_policy_map_idx))
 				goto reject;
-			u->signed_policy_labels = data + off;
-			u->signed_policy_labels_len = len;
+			u->shares_policy_maps = true;
 			break;
 		case UPATCH_SECTION_TYPE:
 			bit = 32;
@@ -668,11 +653,9 @@ const __u8 *upatch_signed_unload_payload(const struct upatch *u)
 	return u->map ? u->signed_unload_payload : NULL;
 }
 
-const void *upatch_signed_policy_labels(const struct upatch *u,
-					__u32 *len)
+bool upatch_shares_policy_maps(const struct upatch *u)
 {
-	*len = u->map ? u->signed_policy_labels_len : 0;
-	return u->map ? u->signed_policy_labels : NULL;
+	return u->map && u->shares_policy_maps;
 }
 
 const void *upatch_loader(const struct upatch *u)

@@ -390,7 +390,7 @@ static bool build_upatch_type_ok(const struct bpm_build_upatch *u)
 		return true;
 	return !strcmp(u->type, "java") &&
 	       name_has_suffix(u->source, strlen(u->source), ".jar") &&
-	       !u->n_rodata && !u->n_policies;
+	       !u->n_rodata;
 }
 
 static int build_default_targets(struct bpm_build_upatch *u)
@@ -447,7 +447,6 @@ static bool build_bare_key(const char *key, bool dots)
 static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 {
 	struct bpm_build_upatch *upatch = NULL, *tree_owner = NULL;
-	struct bpm_build_policy *policy = NULL;
 	struct bpm_build_rodata *rodata = NULL;
 	struct bpm_build_file *file = NULL;
 	struct tree_selector *sel = NULL;
@@ -490,7 +489,6 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			file = NULL;
 			upatch = NULL;
 			rodata = NULL;
-			policy = NULL;
 			tree_section = !array &&
 				(!strcmp(section, "upatches.tree") ||
 				 !strcmp(section, "upatches.tree.selector") ||
@@ -517,18 +515,6 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 						return -ENOMEM;
 				}
 				rodata = &tree_owner->rodata[tree_owner->n_rodata++];
-			} else if (array && !strcmp(section, "upatches.policy")) {
-				if (!tree_owner ||
-				    tree_owner->n_policies >= BPM_BUILD_MAX_POLICIES)
-					return -E2BIG;
-				if (!tree_owner->policies) {
-					tree_owner->policies =
-						xcalloc(BPM_BUILD_MAX_POLICIES,
-							sizeof(*tree_owner->policies));
-					if (!tree_owner->policies)
-						return -ENOMEM;
-				}
-				policy = &tree_owner->policies[tree_owner->n_policies++];
 			} else if (array) {
 				return -EINVAL;
 			} else if (tree_section) {
@@ -606,33 +592,6 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			}
 			if (build_parse_string(value, dst, cap))
 				return -EINVAL;
-		} else if (policy) {
-			if (!strcmp(key, "id")) {
-				if (build_parse_string(value, policy->id,
-						       sizeof(policy->id)))
-					return -EINVAL;
-			} else if (!strcmp(key, "bit")) {
-				const char *number = value;
-				size_t len = strlen(value);
-
-				if (len > 2 && value[0] == '0' &&
-				    (value[1] == 'x' || value[1] == 'X')) {
-					number += 2;
-					len -= 2;
-				}
-				if (!len || parse_x64(number, len, UINT64_MAX, &policy->bit) ||
-				    !policy->bit ||
-				    (policy->bit & (policy->bit - 1)))
-					return -EINVAL;
-			} else if (!strcmp(key, "paths")) {
-				if (policy->n_paths ||
-				    build_parse_string_array(value, policy->paths,
-							     ARRAY_SIZE(policy->paths),
-							     &policy->n_paths))
-					return -EINVAL;
-			} else {
-				return -EINVAL;
-			}
 		} else if (rodata) {
 			if (!strcmp(key, "symbol")) {
 				if (build_parse_string(value, rodata->symbol,
@@ -804,9 +763,6 @@ void bpm_build_spec_free(struct bpm_build_spec *spec)
 		xfree(spec->upatches[i].rodata,
 		      BPM_BUILD_MAX_RODATA *
 		      sizeof(*spec->upatches[i].rodata));
-		xfree(spec->upatches[i].policies,
-		      BPM_BUILD_MAX_POLICIES *
-		      sizeof(*spec->upatches[i].policies));
 	}
 	xfree(spec->build_file, spec->build_file_len + 1);
 	xfree(spec, sizeof(*spec));
@@ -1173,29 +1129,6 @@ static int __build_validate(struct bpm_build_spec *spec,
 					return -EINVAL;
 			}
 		}
-		for (size_t j = 0; j < u->n_policies; j++) {
-			struct bpm_build_policy *p = &u->policies[j];
-
-			if (!p->id[0] || !p->bit || !p->n_paths ||
-			    (p->bit & (p->bit - 1)))
-				return -EINVAL;
-			for (int path = 0; path < p->n_paths; path++)
-				if (!policy_path_valid(p->paths[path],
-						       sizeof(p->paths[path])))
-					return -EINVAL;
-			for (size_t x = 0; x <= i; x++) {
-				struct bpm_build_upatch *other = &spec->upatches[x];
-				size_t limit = x == i ? j : other->n_policies;
-
-				for (size_t y = 0; y < limit; y++) {
-					struct bpm_build_policy *q = &other->policies[y];
-
-					if ((!strcmp(p->id, q->id) && p->bit != q->bit) ||
-					    (strcmp(p->id, q->id) && p->bit == q->bit))
-						return -EEXIST;
-				}
-			}
-		}
 	}
 	return 0;
 }
@@ -1412,27 +1345,6 @@ static int build_java_upatch(struct bpm_build_upatch *u, const char *source,
  * The unload directive is bound to the payload digest the load artifact
  * ended up with.
  */
-/* One label for each path of each policy of u, into room for them all. */
-static int build_policy_labels(const struct bpm_build_upatch *u,
-			       struct upatch_policy_label_entry *labels)
-{
-	size_t n = 0;
-
-	for (size_t j = 0; j < u->n_policies; j++) {
-		const struct bpm_build_policy *p = &u->policies[j];
-
-		for (int k = 0; k < p->n_paths; k++) {
-			struct upatch_policy_label_entry *e = &labels[n++];
-
-			e->bit = cpu_to_le64(p->bit);
-			if (strscpy(e->policy, p->id, sizeof(e->policy)) < 0 ||
-			    strscpy(e->path, p->paths[k], sizeof(e->path)) < 0)
-				return -ENAMETOOLONG;
-		}
-	}
-	return 0;
-}
-
 static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			  const char *cert, const char *vmlinux_override,
 			  const char *shirudo_bpf_incdir,
@@ -1445,10 +1357,8 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 	for (size_t i = 0; i < spec->n_upatches; i++) {
 		char source[PATH_MAX], load[PATH_MAX], unload[PATH_MAX];
 		char object[PATH_MAX], name[UPATCH_NAME_MAX];
-		struct upatch_policy_label_entry *labels = NULL;
 		struct bpm_build_upatch *u = &spec->upatches[i];
 		const char *bpf_o = source, *src_path = NULL;
-		__u32 nr_labels = 0;
 		int ret;
 
 		if (build_resolve_source(spec, u->source, source, sizeof(source),
@@ -1495,22 +1405,8 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 		}
 		if (build_upatch_name(source, name, sizeof(name)))
 			return -ENAMETOOLONG;
-		for (size_t j = 0; j < u->n_policies; j++)
-			nr_labels += u->policies[j].n_paths;
-		if (nr_labels) {
-			labels = xcalloc(nr_labels, sizeof(*labels));
-			if (!labels)
-				return -ENOMEM;
-			ret = build_policy_labels(u, labels);
-			if (ret) {
-				xfree(labels, size_mul(nr_labels, sizeof(*labels)));
-				return ret;
-			}
-		}
 		ret = build_package_load(bpf_o, src_path, shirudo_bpf_incdir,
-					 load, name, labels, nr_labels, usrc,
-					 pkey, cert);
-		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
+					 load, name, usrc, pkey, cert);
 		if (bpf_o == object)
 			unlink(object);
 		if (ret)

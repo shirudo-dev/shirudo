@@ -2,9 +2,19 @@
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "attach.h"
 #include "policy.h"
 
 char _license[] SEC("license") = "Dual BSD/GPL";
+
+const struct attach_manifest policy_labels_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "policy-labels.lua" },
+	.entrypoint = "attach",
+};
 
 SEC("fentry/do_nanosleep")
 int BPF_PROG(shirudo_test_policy_labels)

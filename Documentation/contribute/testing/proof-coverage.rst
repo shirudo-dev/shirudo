@@ -443,12 +443,13 @@ Packages, archives, and Beefiles
    * - ``bpm-beefile-tables``
      - ``build_parse_spec()``, ``build_add_target()``
      - One table header after every count of its kind up to the limit;
-       ``[upatches.tree]`` and the sub-tables without a upatch; four
+       ``[upatches.tree]`` and ``[[upatches.rodata]]`` without a upatch;
+       ``[[upatches.policy]]``, a name the reader does not know; four
        fixed targets
-     - ``[[files]]``, ``[[upatches]]``, ``[[upatches.rodata]]`` and
-       ``[[upatches.policy]]`` are counted below 128, 128, 16 and 64 and
-       refused there; a table without its upatch is refused and counted
-       nowhere; ``Beefile``, ``README.md``, ``cert.der`` and
+     - ``[[files]]``, ``[[upatches]]`` and ``[[upatches.rodata]]`` are
+       counted below 128, 128 and 16 and refused there; a table without
+       its upatch is refused and counted nowhere, and so is an array of
+       tables of an unknown name; ``Beefile``, ``README.md``, ``cert.der`` and
        ``build-environment.json`` are no targets, nor is a path below
        one of them
 
@@ -1195,7 +1196,8 @@ Upatch format, metadata, and writers
        where the trailer begins, so that the signed trailer gives the
        length of the data, each section inside the data below the
        directory; none of a directory with a reserved word set or a tag
-       unknown or repeated; nothing kept on refusal
+       unknown or repeated; kept policy maps are two maps of the upatch,
+       for any number of maps; nothing kept on refusal
    * - ``upatch-signed-name``
      - The ``NAME``, ``DECODERS`` and ``ATTACH_SCRIPT`` sections of
        ``parse_signed_sections()``
@@ -1240,15 +1242,18 @@ Upatch format, metadata, and writers
        name, and the last name ends the section; nothing kept on
        refusal, ``-ENOENT`` past the last order; orders that fit are of
        tcx programs with the attach role and name another upatch
-   * - ``upatch-policy-labels``
-     - ``parse_policy_labels()``
-     - Sections of 0, 1 and 2 labels and the lengths around them
-     - An accepted section fills its length exactly, with no label or
-       more, its magic and version, two distinct map indexes below the
-       map count, one bit per label, a terminated name and an absolute
-       path of at most 255
-       bytes that does not end in ``/`` and has no wildcard before its
-       last component; a refusal writes nothing
+   * - ``upatch-policy-maps``
+     - ``parse_policy_maps()``
+     - Sections of 0, 15, 16 and 17 bytes, for any number of maps
+     - An accepted section is 16 bytes with its magic and version and
+       two distinct map indexes below the map count and 64; a refusal
+       writes nothing
+   * - ``upatch-policy-path``
+     - ``policy_path_valid()``
+     - Any 258 bytes, told of any size up to 258
+     - An accepted path is absolute, ends within the size and within 255
+       bytes, does not end in ``/`` and has no wildcard before its last
+       component
    * - ``upatch-policy-pattern``
      - ``policy_path_pattern()``
      - Paths up to 12 bytes that ``policy_path_valid()`` accepts
@@ -1364,11 +1369,11 @@ Upatch format, metadata, and writers
      - The sections of a load without an attach script, through the
        same two functions
      - 1 byte of loader data, 3 of attach metadata, any 217 bytes as
-       decoders and any 4188 as policy labels
+       decoders and any 16 as the policy maps
      - Data of the length the format gives; the reader keeps the sections
-       exactly when ``parse_decoders()`` and ``parse_policy_labels()``
+       exactly when ``parse_decoders()`` and ``parse_policy_maps()``
        take those bytes, each at its offset behind its padding, with the
-       maps the labels name
+       maps the section names
    * - ``upatch-writer-decoders``
      - ``parse_decoder_manifest()`` and ``build_decoder_blob()``, read
        back by ``parse_decoders()`` and ``upatch_decoder_view()``
@@ -2392,7 +2397,7 @@ none.
 Within the ``.upatch`` reader, the proofs cover its parts but not their
 composition: ``upatch_parse()`` and ``upatch_open_memory()`` join the
 header, the signed sections, the decoders, the attach script and the
-policy labels the proofs cover one by one, and a proof of the whole file runs out of
+policy maps the proofs cover one by one, and a proof of the whole file runs out of
 memory. A program table of two or more programs, ``find_rodata_data()``
 on loaders of other shapes, ``btf_dump_cost()``, the ``.rodata`` printers
 and the libbpf calls behind ``btf_rodata_btf()`` have no proof.

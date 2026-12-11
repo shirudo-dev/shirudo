@@ -37,8 +37,6 @@ a package may have:
      [[upatches.rodata]]              up to 16 per upatch
        symbol, input, generator,      generated .rodata
        update
-     [[upatches.policy]]              up to 64 per upatch
-       id, bit, paths                 signed policy labels
      [upatches.tree]                  once per upatch
        id                             the operation's identity
        load_artifact, unload_artifact what add and delete publish
@@ -74,12 +72,10 @@ File
        ``\"``; ``'...'`` takes none.
    * - Array
      - Of quoted strings, on the same line.
-   * - Number
-     - Only for a policy ``bit``, read as hexadecimal.
    * - Comment
      - ``#`` outside a string, to the end of the line.
    * - Not supported
-     - Booleans, inline tables and values that span lines.
+     - Numbers, booleans, inline tables and values that span lines.
 
 A tree id or selector value holding a control character, as the first
 three escapes spell, is refused by ``bpm tree append``, as no node could
@@ -94,9 +90,8 @@ read the publication.
 Nesting
 ~~~~~~~
 
-``[[upatches.rodata]]``, ``[[upatches.policy]]`` and the
-``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
-them. Write an entry's own keys before its first sub-table: a key after
+The ``[[upatches.rodata]]`` and ``[upatches.tree]`` tables belong to
+the ``[[upatches]]`` entry above them. Write an entry's own keys before its first sub-table: a key after
 ``[upatches.tree]`` belongs to that table.
 
 .. code-block:: toml
@@ -215,8 +210,7 @@ from the artifact's payload digest, so a package always ships both.
      - no
      - ``bpf``, the default, or ``java``, in any case. A ``java`` upatch
        signs its ``.jar`` source as a Java agent (see
-       :doc:`/reference/cli/build`) and takes no ``[[upatches.rodata]]``
-       or ``[[upatches.policy]]``.
+       :doc:`/reference/cli/build`) and takes no ``[[upatches.rodata]]``.
    * - ``load_target``
      - string
      - no
@@ -255,6 +249,9 @@ Lua source of an attach script that the package does not carry, from
 package directory, then from the installed
 ``/usr/share/shirudo/bpf/include``. ``bpm build`` passes no extra
 compiler flags.
+
+The Beefile names no file for a upatch to label with a policy bit: the
+plan of its attach script does (:ref:`attach-script-labels`).
 
 ``[[upatches.rodata]]``
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -320,100 +317,6 @@ operator's rights. The target receives only the signed result. Without
 the base package and runs them. It also trusts the base package's
 unsigned header to locate ``.rodata`` before it re-signs, so run it only
 on a base package you built or verified yourself.
-
-``[[upatches.policy]]``
-~~~~~~~~~~~~~~~~~~~~~~~
-
-A named policy bit and the absolute paths whose
-``security.bpf.shirudo.policy`` xattrs this upatch labels. The builder
-embeds the entries in the signed ``SHPL`` section.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 18 14 10 58
-
-   * - Key
-     - Type
-     - Required
-     - Rules
-   * - ``id``
-     - string
-     - yes
-     - The policy's name, mapped to one one-hot 64-bit mask. Repeating
-       the same ID and mask in other upatches extends that policy; an ID
-       cannot change masks.
-   * - ``bit``
-     - number
-     - yes
-     - The one-hot mask, read as hexadecimal, with or without ``0x``, so
-       ``bit = 10`` is ``0x10``. Two different IDs cannot use the same
-       mask in one package.
-   * - ``paths``
-     - array of strings
-     - yes
-     - 1 to 16 absolute paths of at most 255 bytes each, none ending in
-       ``/``. A path may name a non-executable file. The last component
-       may be a pattern, see below.
-
-.. code-block:: toml
-
-   [[upatches.policy]]
-   id = "apache"
-   bit = 0x1
-   paths = ["/usr/local/apache", "/usr/bin/apache"]
-
-   [[upatches.policy]]
-   id = "php-fpm"
-   bit = 0x2
-   paths = ["/usr/sbin/php-fpm*"]
-
-In the last component of a path, ``*`` stands for any run of bytes and
-``?`` for any one byte, and each may appear more than once. There are no
-brackets and no escape, so a path cannot name a file with ``*`` or ``?``
-in its name. A wildcard in a directory component, as in
-``/opt/*/bin/app``, fails the build. The pattern is signed as written,
-and each target matches it against its own directory at every load:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 35 35
-
-   * - On the target
-     - A path without a wildcard
-     - A pattern
-   * - Which files are labeled
-     - the file the path names, through any symbolic link
-     - every regular file of the directory whose name matches
-   * - A symbolic link
-     - followed
-     - not followed and not labeled; its target is labeled when its own
-       name matches
-   * - A directory, device, socket or FIFO
-     - labeled
-     - not labeled
-   * - Nothing to label
-     - a warning in the journal; the load goes on
-     - a warning in the journal; the load goes on
-
-A file that appears in the directory after the load carries no label
-until the upatch is loaded again.
-
-A upatch with a policy table shares shirudo's task
-``shirudo_task_policy`` and socket ``shirudo_sock_policy`` maps. The
-generated loader reuses both pinned maps rather than creating private
-copies. The BPF source must declare the map ABI, normally by including
-``policy.h`` after ``vmlinux.h`` and the libbpf headers. It also brings
-``XATTR_POLICY``, the name of the xattr, for a program that reads it.
-The header is installed beside the shirudo BPF headers. A source that
-declares the maps shares them without a policy table as well, and one
-that declares only one of the two, or either with another type, value
-size or flags, fails the build.
-
-Signed BPF programs can write the maps, so enforcement programs must
-treat them as read-only by contract. Root can give its own processes
-any bit, through a file system it mounts whose executables carry the
-xattr, so let a bit restrict what a task may do, never exempt it from a
-rule.
 
 ``[upatches.tree]``
 ~~~~~~~~~~~~~~~~~~~
@@ -547,8 +450,7 @@ Unknown keys and tables
    * - Where
      - Result
    * - an unknown key in ``[package]``, ``[[files]]``, ``[[upatches]]``,
-       ``[[upatches.rodata]]``, ``[[upatches.policy]]`` or
-       ``[upatches.tree.selector]``
+       ``[[upatches.rodata]]`` or ``[upatches.tree.selector]``
      - refused
    * - an unknown array of tables, ``[[name]]``
      - refused
@@ -581,10 +483,6 @@ Limits and reserved names
    * - ``[[upatches.rodata]]`` tables per upatch
      - 16
    * - arguments per ``generator`` or ``update`` command
-     - 16
-   * - ``[[upatches.policy]]`` tables per upatch
-     - 64
-   * - ``paths`` per policy table
      - 16
    * - values per selector key
      - 16
@@ -667,16 +565,6 @@ The package holds ``Beefile``, ``README.md``, ``build-environment.json``,
 ``kernel-obs.upatch``, ``kernel-obs.unload.upatch``,
 ``userns-unshare-counter.upatch`` and
 ``userns-unshare-counter.unload.upatch``.
-
-Policy labels
-~~~~~~~~~~~~~
-
-:src:`testing/fixtures/policy-exec-graph/Beefile` declares five policy
-bits, each labeling one path, which its upatch reads to decide which
-executables a task may start and which sockets it may use.
-
-.. literalinclude:: ../../../testing/fixtures/policy-exec-graph/Beefile
-   :language: toml
 
 A tree entry
 ~~~~~~~~~~~~

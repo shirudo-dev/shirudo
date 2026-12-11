@@ -266,65 +266,13 @@ static int expect_uprobe_and_kprobe_multi(const struct upatch *u, const char *pa
 	return ret;
 }
 
-static int expect_policy_labels(const struct upatch *u)
-{
-	static const char *const policies[] = {
-		"executable", "ordinary-a", "ordinary-b", "socket-check",
-		"matched",
-	};
-	static const char *const paths[] = {
-		"/tmp/shirudo-policy-label-test/executable",
-		"/tmp/shirudo-policy-label-test/ordinary",
-		"/tmp/shirudo-policy-label-test/ordinary",
-		"/tmp/shirudo-policy-label-test/socket-executable",
-		"/tmp/shirudo-policy-label-test/match-*",
-	};
-	static const __u64 bits[] = { 1, 2, 4, 16, 32 };
-	struct upatch_policy_label_entry entry;
-	struct upatch_policy_label_header header;
-	const __u8 *raw, *cursor;
-	__u32 len;
-	size_t count = ARRAY_SIZE(bits);
-
-	raw = upatch_signed_policy_labels(u, &len);
-	if (!raw || len != sizeof(header) + count * sizeof(entry))
-		return fail("policy label section length mismatch");
-	memcpy(&header, raw, sizeof(header));
-	if (le32_to_cpu(header.magic) != UPATCH_POLICY_LABELS_MAGIC ||
-	    le32_to_cpu(header.version) != UPATCH_POLICY_LABELS_VERSION ||
-	    le32_to_cpu(header.count) != count ||
-	    le32_to_cpu(header.policy_map_idx) != 0 ||
-	    le32_to_cpu(header.socket_policy_map_idx) != 1)
-		return fail("policy label header mismatch");
-	cursor = raw + sizeof(header);
-	for (size_t i = 0; i < count; i++) {
-		memcpy(&entry, cursor, sizeof(entry));
-		cursor += sizeof(entry);
-		if (le64_to_cpu(entry.bit) != bits[i] ||
-		    strcmp(entry.policy, policies[i]) ||
-		    strcmp(entry.path, paths[i]))
-			return fail("policy label entry mismatch");
-	}
-	return cursor == raw + len ? 0 : fail("trailing policy label data");
-}
-
-/* What a upatch signs that declares the policy maps and has no label. */
+/* policy.h declares the task map first, and a fixture no map before it. */
 static int expect_policy_maps(const struct upatch *u)
 {
-	struct upatch_policy_label_header header;
-	const __u8 *raw;
-	__u32 len;
-
-	raw = upatch_signed_policy_labels(u, &len);
-	if (!raw || len != sizeof(header))
-		return fail("policy section length mismatch");
-	memcpy(&header, raw, sizeof(header));
-	if (le32_to_cpu(header.magic) != UPATCH_POLICY_LABELS_MAGIC ||
-	    le32_to_cpu(header.version) != UPATCH_POLICY_LABELS_VERSION ||
-	    le32_to_cpu(header.count) != 0 ||
-	    le32_to_cpu(header.policy_map_idx) != 0 ||
-	    le32_to_cpu(header.socket_policy_map_idx) != 1)
-		return fail("policy section header mismatch");
+	if (!upatch_shares_policy_maps(u))
+		return fail("the upatch does not share the policy maps");
+	if (u->signed_policy_map_idx != 0 || u->signed_socket_policy_map_idx != 1)
+		return fail("policy map index mismatch");
 	return 0;
 }
 
@@ -400,8 +348,6 @@ int main(int argc, char **argv)
 		ret = expect_uprobe_and_kprobe_multi(&u, argv[3], argv[4]);
 	} else if (strcmp(mode, "policy-maps") == 0 && argc == 3) {
 		ret = expect_policy_maps(&u);
-	} else if (strcmp(mode, "policy-labels") == 0 && argc == 3) {
-		ret = expect_policy_labels(&u);
 	} else {
 		ret = fail("unknown metadata check mode");
 	}

@@ -80,10 +80,10 @@
   global one small; the unwinding assertions fail the proof if an input
   needs more, so a tight bound is safe.
 - A loop the input cannot reach at the harness's sizes takes bound 0, as
-  the policy labels do in data too short to hold one. CBMC still runs
-  its body once to the unwinding assertion, so a costly body bounded 0
-  is better kept out of reach by the harness, as `upatch-signed-sections`
-  does with no maps.
+  the decoders of `upatch-signed-sections` do in data too short to hold
+  one. CBMC still runs its body once to the unwinding assertion, so a
+  costly body bounded 0 is better kept out of reach by the harness, with
+  an input the code refuses before the loop.
 - `too many addressed objects` asks for `--object-bits 12`.
 - Division and remainder cost the SAT solver most: `--refine-arithmetic`
   took one proof from 360 s to 21 s, though it slows others. Time both.

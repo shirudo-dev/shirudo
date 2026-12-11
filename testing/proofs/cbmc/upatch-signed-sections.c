@@ -40,7 +40,7 @@ static __u32 tag_bit(__u32 tag)
 		return 4;
 	case UPATCH_SECTION_DECODERS:
 		return 8;
-	case UPATCH_SECTION_POLICY_LABELS:
+	case UPATCH_SECTION_POLICY_MAPS:
 		return 16;
 	case UPATCH_SECTION_TYPE:
 		return 32;
@@ -73,7 +73,7 @@ static bool directory_broken(const struct upatch *u, __u32 dir_off, __u32 nr)
 static bool kept_any(const struct upatch *u)
 {
 	return u->signed_name || u->signed_attach ||
-	       u->signed_unload_payload || u->signed_policy_labels ||
+	       u->signed_unload_payload || u->shares_policy_maps ||
 	       u->decoder_blob || u->signed_type || u->signed_jar ||
 	       u->attach_script;
 }
@@ -81,7 +81,6 @@ static bool kept_any(const struct upatch *u)
 static void forgotten(const struct upatch *u)
 {
 	__CPROVER_assert(!u->signed_attach_len &&
-			 !u->signed_policy_labels_len &&
 			 !u->nr_decoders &&
 			 !u->nr_attach_sources &&
 			 !u->nr_attach_programs &&
@@ -97,7 +96,7 @@ void harness(void)
 	const struct upatch_signed_trailer *tr;
 	const size_t len = LEN;
 	struct upatch u = {};
-	__u32 dir_off, nr;
+	__u32 dir_off, nr, nr_maps;
 
 	u.map = any_bytes(len);
 	tr = len < sizeof(*tr) ? NULL :
@@ -106,12 +105,7 @@ void harness(void)
 		__CPROVER_assume(get_le32(&tr->nr_sections) <= 1);
 	u.map_size = len;
 	u.hdr.data_len = len;
-	/*
-	 * No length here holds a policy labels section, which
-	 * upatch-policy-labels.c proves; without maps, CBMC sees that the
-	 * section is refused before its labels are read.
-	 */
-	u.hdr.nr_maps = 0;
+	u.hdr.nr_maps = nr_maps;
 	parse_signed_sections(&u);
 	if (!kept_any(&u)) {
 		forgotten(&u);
@@ -149,7 +143,11 @@ void harness(void)
 			 (u.signed_jar_len &&
 			  below(&u, u.signed_jar, u.signed_jar_len, dir_off)),
 			 "a jar below the directory");
-	__CPROVER_assert(!u.signed_policy_labels, "no policy labels");
+	__CPROVER_assert(!u.shares_policy_maps ||
+			 (u.signed_policy_map_idx < nr_maps &&
+			  u.signed_socket_policy_map_idx < nr_maps &&
+			  u.signed_policy_map_idx != u.signed_socket_policy_map_idx),
+			 "policy maps that are two maps of the upatch");
 	__CPROVER_assert(!u.decoder_blob ||
 			 (u.nr_decoders &&
 			  below(&u, u.decoder_blob,

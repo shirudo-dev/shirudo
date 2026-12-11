@@ -595,9 +595,15 @@ not one of the 64 numbers.
 The programs read the bits from the maps ``shirudo_task_policy`` and
 ``shirudo_sock_policy``, which shirudo shares with a upatch whose
 source declares them, normally by including ``policy.h`` after
-``vmlinux.h`` and the libbpf headers. A plan with a label fails for a
-upatch that does not declare them. A upatch needs no XDP or tcx program
-for its labels.
+``vmlinux.h`` and the libbpf headers: the generated loader reuses the
+two pinned maps and creates no copies of its own. The header is
+installed beside the shirudo BPF headers and also brings
+``XATTR_POLICY``, the name of the xattr, for a program that reads it. A
+source that declares only one of the two maps, or either with another
+type, value size or flags, fails the build, and a plan with a label
+fails for a upatch that declares neither. Signed BPF programs can write
+the maps, so a program that enforces treats them as read-only by
+contract. A upatch needs no XDP or tcx program for its labels.
 
 In the last component of a path, ``*`` stands for any run of bytes and
 ``?`` for any one byte, and each may appear more than once. There are no

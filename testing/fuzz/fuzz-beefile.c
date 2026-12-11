@@ -48,8 +48,7 @@ const char *build_locate_vmlinux(const char *override)
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *shirudo_bpf_incdir,
 		       const char *out_upatch, const char *upatch_name,
-		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path)
 {
 	return -ENOSYS;

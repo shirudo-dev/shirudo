@@ -847,30 +847,28 @@ value. Failed exec preserves the previous value, and children inherit
 the committed value. The xattr remains on the inode, and only a task
 with runtime authority may set, update or remove it (``SealLabel``).
 
-A signed upatch with an ``SHPL`` path-to-policy section opts into the
-shared task and socket policy maps. The builder writes the section for an
-object that declares both maps compatibly, whether or not it has an
-entry, and the target supplies both pinned map FDs to the
-generated loader. After the load, shirudo ORs each entry's bit into the
-policy xattr of its path. A path whose last component is a pattern
-labels the regular files of its directory that match, and no symbolic
-link among them: root, who owns the directory, could otherwise point a
-matching name at a file the signed pattern does not name. It reads the
-artifact once and takes the
-entries from the copy it handed to the kernel, not from the file again,
-so a task that writes the artifact during the load cannot have shirudo
-set a label the signature does not cover. The upatch's signed BPF
+A signed upatch with an ``SHPL`` section opts into the shared task and
+socket policy maps. The builder writes the section for an object that
+declares both maps compatibly, and the target supplies both pinned map
+FDs to the generated loader. The upatch's signed BPF
 programs can inspect task and socket policy values at any supported LSM
 hook. Authors are expected to read these values; the verifier does not
 prevent signed programs from changing them. upatches without ``SHPL``
 receive no binding to these maps.
 
-The plan of an attach script names policy labels too, each a path or a
-pattern with one bit (T4 covers the script). shirudo takes them only
+The plan of the upatch's attach script names the policy labels, each a
+path or a pattern with one bit. T4 covers the script: a load runs it
+from the bytes the kernel verified, and every later run from the
+archived artifact under the payload comparison, so a task that writes
+the artifact cannot have shirudo set a label the signature does not
+cover. shirudo takes labels only
 from a upatch with that binding and refuses any other plan that has
 one. It ORs the bits into the files at a load, at boot restore and in
-each reconcile pass, under the rules of a signed pattern, writes no
-label that holds its bits and clears none. ``status`` counts the files
+each reconcile pass, writes no label that holds its bits and clears
+none. A path whose last component is a pattern labels the regular files
+of its directory that match, and no symbolic link among them: root, who
+owns the directory, could otherwise point a matching name at a file the
+pattern does not name. ``status`` counts the files
 a plan names that lack a bit (``t3127``).
 
 A labeled directory takes new entries, by create, mkdir, symlink,
@@ -1157,7 +1155,8 @@ replays fall under A12 as the sources an operator builds do.
    ``upatch-signed-name``, ``upatch-name``, ``upatch-prog-specs``,
    ``upatch-prog-uprobes``, ``upatch-uprobe-targets``,
    ``upatch-prog-kprobes``, ``upatch-decoders``,
-   ``upatch-attach-script``, ``upatch-policy-labels``
+   ``upatch-attach-script``, ``upatch-policy-maps``,
+   ``upatch-policy-path``
 :Residual: R1, R16, R21
 
 .. _tm-t5:
@@ -2285,16 +2284,14 @@ R22 Labeled inodes are interchangeable
 
 R23 Policy labels follow the inode
    A policy label is an xattr of the executable's inode, applied at
-   every load and boot restore of the upatch that declares it, and a
-   label that the plan of an attach script names in each reconcile pass
-   as well. A copy
+   every load and boot restore of the upatch whose plan names it and in
+   each reconcile pass. A copy
    of the executable, or the new inode a package upgrade or an editor
-   leaves in its place, carries no policy until the upatch is loaded
-   again, and neither does a file that comes to match a pattern after
-   the load. For a label of a plan that lasts until the next pass,
-   which the timer starts 60 seconds after the previous one and which
-   root, who can stop the reconcile units, delays; a task that executed
-   the file in between runs without the bit. A hard link or a rename
+   leaves in its place, carries no policy until the next pass, and
+   neither does a file that comes to match a pattern after
+   the load. The timer starts a pass 60 seconds after the previous one,
+   and root, who can stop the reconcile units, delays it; a task that
+   executed the file in between runs without the bit. A hard link or a rename
    that root makes of an inode
    without the seal label moves the policy to another path, and a
    regular file root gives a name a pattern matches is labeled at the
@@ -2306,11 +2303,10 @@ R23 Policy labels follow the inode
    creator, and a socket passed from another task carries that task's
    bits. Root can therefore give its own processes any bits: an
    enforcement upatch decides what an execution without policy bits
-   may do, lets a bit restrict rather than exempt, and the operator
-   reloads after a change to a path that a signed section labels.
-   Detection: for a label of a plan, ``status`` counts the files that
-   lack a bit under ``PlansApplied`` (``t3127``); none otherwise on the
-   target.
+   may do and lets a bit restrict rather than exempt.
+   Detection: ``status`` counts the files of a plan that lack a bit
+   under ``PlansApplied`` (``t3127``); none on the target for a bit
+   that root arranges.
 
 R24 A Java agent reaches only the JVMs its options reach
    The options that name the agents are

@@ -1670,8 +1670,8 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 {
 	struct upatch_attach_script_view view;
 	struct upatch_attach_source_view src;
-	__u32 i, len;
 	char *at;
+	__u32 i;
 	int ret;
 
 	*out = (struct attach_upatch_script){};
@@ -1709,7 +1709,7 @@ int attach_script_open(const struct upatch *u, const struct prog_spec *specs,
 	out->script.nr_sources = view.nr_sources;
 	out->script.programs = out->programs;
 	out->script.nr_programs = nr_progs;
-	out->script.policy = !!upatch_signed_policy_labels(u, &len);
+	out->script.policy = upatch_shares_policy_maps(u);
 	return 0;
 }
 

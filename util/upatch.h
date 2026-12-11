@@ -57,8 +57,7 @@ struct upatch {
 	const __u8			*signed_attach;
 	__u32				signed_attach_len;
 	const __u8			*signed_unload_payload;	/* 32 bytes */
-	const void			*signed_policy_labels;
-	__u32				signed_policy_labels_len;
+	bool				shares_policy_maps;
 	__u32				signed_policy_map_idx;
 	__u32				signed_socket_policy_map_idx;
 	const __u8			*signed_type;	/* __le32 */
@@ -184,8 +183,8 @@ const void *upatch_signed_attach(const struct upatch *u,
 				 __u32 *len);
 const __u8 *upatch_signed_unload_payload(const struct upatch *u);
 
-const void *upatch_signed_policy_labels(const struct upatch *u,
-					__u32 *len);
+/* Whether the signed sections name the two maps that are shirudo's policy maps. */
+bool upatch_shares_policy_maps(const struct upatch *u);
 /*
  * The payload type the signed sections carry, UPATCH_TYPE_BPF where they
  * carry none. A file opens only when it equals the header's type.
@@ -256,7 +255,7 @@ static inline bool kind_is_kprobe_multi(__u32 kind)
 }
 
 /*
- * Whether the size bytes at path hold a string that a policy label can
+ * Whether the size bytes at path hold a string that a label of a plan can
  * name files with: an absolute path of at most UPATCH_POLICY_PATH_LEN_MAX
  * bytes that does not end in '/', with '*' and '?' in its last component
  * alone.

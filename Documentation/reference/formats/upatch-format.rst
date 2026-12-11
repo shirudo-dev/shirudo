@@ -316,12 +316,11 @@ Section tags
        when its programs declare decoders.
    * - ``SHPL``
      - ``0x4c504853``
-     - variable
-     - Signed policy labels, each naming a policy ID, one-hot bit and
-       absolute file path or pattern. Its presence, with or without a
-       label, opts into the shared task
-       ``shirudo_task_policy`` and socket ``shirudo_sock_policy``
-       bindings.
+     - 16
+     - The two maps of the upatch that are shirudo's task
+       ``shirudo_task_policy`` and socket ``shirudo_sock_policy`` maps,
+       see `SHPL section`_. Present in a load artifact whose object
+       declares them.
    * - ``PTYP``
      - ``0x50595450``
      - 4
@@ -878,16 +877,15 @@ program and no ``ATSC`` section. It runs the script in the
 SHPL section
 ~~~~~~~~~~~~
 
-``SHPL`` starts with a 20-byte version 1 header, followed by ``count``
-fixed-size entries. ``policy_map_idx`` and ``socket_policy_map_idx`` are
-the zero-based indices of the shared maps in the loader's map descriptor
+``SHPL`` is 16 bytes. ``task_map_idx`` and ``socket_map_idx`` are the
+zero-based indices of the shared maps in the loader's map descriptor
 array. The builder writes this section when the BPF object declares
 compatible maps named ``shirudo_task_policy`` and ``shirudo_sock_policy``,
-and refuses an object with labels, or with one of the two maps, that does
-not declare both.
+and refuses an object that declares one of the two and not both.
 At load time, shirudo supplies the pinned task and socket storage maps at
 those descriptors; the loader does not create or pin private copies.
-upatches without ``SHPL`` use their normal maps.
+upatches without ``SHPL`` use their normal maps, and the plan of their
+attach script labels no file (:ref:`attach-script-labels`).
 
 .. list-table::
    :header-rows: 1
@@ -904,32 +902,18 @@ upatches without ``SHPL`` use their normal maps.
    * - +4
      - 4
      - ``version``
-     - ``1``.
+     - ``2``.
    * - +8
      - 4
-     - ``count``
-     - Number of policy/path entries, 0 for a upatch that declares the
-       maps and labels no file.
+     - ``task_map_idx``
+     - Map descriptor index, less than ``nr_maps`` and 64.
    * - +12
      - 4
-     - ``policy_map_idx``
-     - Map descriptor index, less than ``nr_maps`` and 64.
-   * - +16
-     - 4
-     - ``socket_policy_map_idx``
+     - ``socket_map_idx``
      - Distinct map descriptor index, less than ``nr_maps`` and 64.
 
-Each entry is 4168 bytes: a little-endian one-hot ``u64`` policy bit,
-64 bytes of NUL-terminated policy ID, then 4096 bytes that hold a
-NUL-terminated absolute path of at most 255 bytes. The path does not end
-in ``/``, and ``*`` and ``?`` appear in its last component alone, where
-they make it a pattern (:doc:`beefile`); the target refuses a section
-with any other path. After a successful load, shirudo applies each entry
-by ORing the policy bit into the existing policy xattr of the inode the
-path names, or of every regular file in the path's directory whose name
-the pattern matches, without following a symbolic link there. It takes
-the entries from the copy of the artifact the kernel verified, not from
-the file again.
+The section names no file. The plan of the attach script, the ``ATSC``
+section, names the files whose policy xattr a target sets.
 
 Header fields outside the signature
 -----------------------------------
@@ -1020,6 +1004,8 @@ unload later refuses for the section it lacks, and
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
    inside the section behind the entries.
+#. ``SHPL`` is 16 bytes with magic ``SHPL`` and version 2, and its two
+   indices differ and are below ``nr_maps`` and 64.
 #. ``ATSC`` has magic ``ATSC``, version 1, non-zero ``language`` and
    ``api_version``, a NUL-terminated ``entrypoint`` that is not empty,
    a NUL-terminated ``export``,
@@ -1119,7 +1105,7 @@ Versioning
      - 1
      - Treats the directory as absent.
    * - ``SHPL``
-     - 1
+     - 2
      - Treats the directory as absent.
    * - ``ATSC``
      - 1

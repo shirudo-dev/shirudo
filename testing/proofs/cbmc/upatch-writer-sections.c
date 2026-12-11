@@ -86,7 +86,7 @@ static void composed(const __u8 *data, struct upatch *u, const void **got,
 			 inside(u, u->signed_name, UPATCH_NAME_MAX, j) ||
 			 inside(u, *got, len, j),
 			 "zeros between the data and the sections");
-	__CPROVER_assert(!u->decoder_blob && !u->signed_policy_labels,
+	__CPROVER_assert(!u->decoder_blob && !u->shares_policy_maps,
 			 "no section that was not written");
 }
 

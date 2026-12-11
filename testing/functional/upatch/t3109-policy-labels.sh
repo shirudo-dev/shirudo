@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t3109 -- a signed policy section labels executables and ordinary files,
-# ORing multiple declarations with an existing file xattr, and a pattern
-# labels the regular files of its directory that it matches.
+# t3109 -- the plan of a signed attach script labels executables and
+# ordinary files, ORing two labels of one path with an existing file
+# xattr, and a pattern labels the regular files of its directory that it
+# matches; the signed policy section binds the programs that decide by
+# those bits to the shared task and socket maps.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -48,7 +50,7 @@ ln -s ordinary "$WORK/match-link"
 "$PROBE" set-policy "$WORK/match-b" 0x40 ||
 	test_skip_all "scratch filesystem cannot store policy xattrs"
 
-test_expect_success 'policy section binds task and socket maps and labels files' '
+test_expect_success 'the policy section binds the task and socket maps, and the plan labels files' '
 	"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck &&
 	{ ! "$WORK/executable" >/dev/null 2>&1 || {
 		echo "policy executable was allowed" >&2; false;

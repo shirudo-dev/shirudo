@@ -94,9 +94,14 @@ Init restores every archived upatch at boot with the new binary, and a
 upatch it does not read stops the restore, as one that does not load on
 a new kernel does. A upatch whose XDP program was built with an
 ``xdp/<mask>`` section is one: shirudo takes ``xdp.frags`` programs with
-an attach script and refuses the other as ``parser_rejected``. Before
+an attach script and refuses the other as ``parser_rejected``. A upatch
+built from a Beefile with ``[[upatches.policy]]`` tables is another: its
+``SHPL`` section has version 1, the reader takes version 2 alone and
+keeps no signed section of such a file, and the load is refused as
+``parser_rejected``. Before
 you reboot into the new build, remove such upatches as step 3 of
-`Upgrade the kernel`_ describes, and publish them rebuilt
+`Upgrade the kernel`_ describes, and publish them rebuilt, the files to
+label in the plan of an attach script
 (:doc:`/upatches/write/attach-scripts`).
 
 The condition that compares device links with attach plans is

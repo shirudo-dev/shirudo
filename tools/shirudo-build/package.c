@@ -2590,7 +2590,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const char *upatch_name, __u32 flags,
 			   const __u8 *unload_payload, const char *src_path,
 			   const char *lib_dir,
-			   const void *policy_labels, __u32 policy_labels_len,
+			   const struct upatch_policy_maps *policy_maps,
 			   struct uprobe_source *uprobe_src,
 			   const char *pkey_path, const char *cert_path)
 {
@@ -2674,12 +2674,9 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 	}
 
 	opts.gen_hash = true;
-	if (policy_labels_len) {
-		const struct upatch_policy_label_header *labels =
-			policy_labels;
-		__u32 map_idx = le32_to_cpu(labels->policy_map_idx);
-		__u32 socket_map_idx =
-			le32_to_cpu(labels->socket_policy_map_idx);
+	if (policy_maps) {
+		__u32 map_idx = le32_to_cpu(policy_maps->task_map_idx);
+		__u32 socket_map_idx = le32_to_cpu(policy_maps->socket_map_idx);
 
 		if (map_idx >= nr_maps || map_idx >= UPATCH_MAPS_MAX ||
 		    socket_map_idx >= nr_maps ||
@@ -2728,10 +2725,10 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 				UPATCH_SECTION_DECODERS, decoder_blob,
 				decoder_blob_len,
 			};
-		if (policy_labels_len)
+		if (policy_maps)
 			sections[nr_sections++] = (struct signed_section){
-				UPATCH_SECTION_POLICY_LABELS,
-				policy_labels, policy_labels_len,
+				UPATCH_SECTION_POLICY_MAPS, policy_maps,
+				sizeof(*policy_maps),
 			};
 		if (script_blob_len)
 			sections[nr_sections++] = (struct signed_section){
@@ -2863,64 +2860,55 @@ static __u32 map_index(const struct bpf_object *obj,
 
 /*
  * The signed section that has a target hand its task and socket policy
- * maps to the loader, with the labels: for an object that declares
- * either map, which then declares both as policy.h does, and for one
- * with labels. *blob stays NULL for any other object.
+ * maps to the loader: for an object that declares either map, which
+ * then declares both as policy.h does. *shared stays false for any
+ * other object.
  */
 static int policy_section(const struct bpf_object *obj,
-			  const struct upatch_policy_label_entry *policies,
-			  __u32 nr_policies,
-			  struct upatch_policy_label_header **blob, __u32 *len)
+			  struct upatch_policy_maps *section, bool *shared)
 {
 	const struct bpf_map *task_map, *sock_map;
 	__u32 task_idx, sock_idx;
 
 	task_map = bpf_object__find_map_by_name(obj, "shirudo_task_policy");
 	sock_map = bpf_object__find_map_by_name(obj, "shirudo_sock_policy");
-	if (!task_map && !sock_map && !nr_policies)
+	if (!task_map && !sock_map)
 		return 0;
 	if (!policy_map_declared(task_map, BPF_MAP_TYPE_TASK_STORAGE,
 				 2 * sizeof(__u64), BPF_F_NO_PREALLOC)) {
-		pr_err("policy labels and the map shirudo_sock_policy need the map shirudo_task_policy as policy.h declares it");
+		pr_err("a upatch with a policy map declares both as policy.h does, and the map shirudo_task_policy is missing or differs");
 		return -EINVAL;
 	}
 	if (!policy_map_declared(sock_map, BPF_MAP_TYPE_SK_STORAGE,
 				 sizeof(__u64),
 				 BPF_F_NO_PREALLOC | BPF_F_CLONE)) {
-		pr_err("policy labels and the map shirudo_task_policy need the map shirudo_sock_policy as policy.h declares it");
+		pr_err("a upatch with a policy map declares both as policy.h does, and the map shirudo_sock_policy is missing or differs");
 		return -EINVAL;
 	}
 	task_idx = map_index(obj, task_map);
 	sock_idx = map_index(obj, sock_map);
 	if (task_idx >= UPATCH_MAPS_MAX || sock_idx >= UPATCH_MAPS_MAX)
 		return -E2BIG;
-	if (check_mul_overflow(nr_policies, sizeof(*policies), len) ||
-	    check_add_overflow(*len, sizeof(**blob), len))
-		return -EOVERFLOW;
-	*blob = xcalloc(1, *len);
-	if (!*blob)
-		return -ENOMEM;
-	(*blob)->magic = cpu_to_le32(UPATCH_POLICY_LABELS_MAGIC);
-	(*blob)->version = cpu_to_le32(UPATCH_POLICY_LABELS_VERSION);
-	(*blob)->count = cpu_to_le32(nr_policies);
-	(*blob)->policy_map_idx = cpu_to_le32(task_idx);
-	(*blob)->socket_policy_map_idx = cpu_to_le32(sock_idx);
-	if (nr_policies)
-		memcpy(*blob + 1, policies, *len - sizeof(**blob));
+	*section = (struct upatch_policy_maps){
+		.magic		= cpu_to_le32(UPATCH_POLICY_MAPS_MAGIC),
+		.version	= cpu_to_le32(UPATCH_POLICY_MAPS_VERSION),
+		.task_map_idx	= cpu_to_le32(task_idx),
+		.socket_map_idx	= cpu_to_le32(sock_idx),
+	};
+	*shared = true;
 	return 0;
 }
 
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *shirudo_bpf_incdir,
 		       const char *out_path, const char *upatch_name,
-		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path)
 {
-	struct upatch_policy_label_header *label_blob = NULL;
+	struct upatch_policy_maps policy_maps;
 	int handler_ids[2] = { -1, -1 };
+	bool shares_policy_maps = false;
 	struct bpf_object *obj;
-	__u32 label_len = 0;
 	int err;
 
 	err = check_upatch_name(upatch_name);
@@ -2940,18 +2928,16 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		unregister_target_attach_types(handler_ids);
 		return err;
 	}
-	err = policy_section(obj, policies, nr_policies, &label_blob,
-			     &label_len);
+	err = policy_section(obj, &policy_maps, &shares_policy_maps);
 	if (err)
 		goto out;
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
 			      build_shirudo_bpf_dir(shirudo_bpf_incdir),
-			      label_blob, label_len, uprobe_src, pkey_path,
-			      cert_path);
+			      shares_policy_maps ? &policy_maps : NULL,
+			      uprobe_src, pkey_path, cert_path);
 	obj = NULL;
 out:
 	bpf_object__close(obj);
-	xfree(label_blob, label_len);
 	unregister_target_attach_types(handler_ids);
 	return err;
 }
@@ -3025,7 +3011,7 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, NULL, NULL, pkey_path, cert_path);
 }
 
 /*
