@@ -122,28 +122,42 @@ static bool dump_answers_request(const struct attach_recorded_dump *dump,
 	       !memcmp(dump->request, request, request_len);
 }
 
+/*
+ * Which of the nr records a run is given, of those that answer what it
+ * asks: the first one the first time, the next one the next time, and
+ * the last one from then on. given counts by the first of them. nr when
+ * no record answers.
+ */
+static __u32 next_answer(const bool *answers, __u32 nr, __u32 *given)
+{
+	__u32 first = 0, last = nr, seen = 0, i;
+
+	for (i = 0; i < nr; i++) {
+		if (!answers[i])
+			continue;
+		if (last == nr)
+			first = i;
+		last = i;
+		if (seen++ == given[first]) {
+			given[first]++;
+			return i;
+		}
+	}
+	return last;
+}
+
 const struct attach_recorded_dump *
 attach_recording_answer(struct attach_recording *rec, __u32 protocol,
 			__u32 type, const void *request, size_t request_len)
 {
-	const struct attach_recorded_dump *last = NULL;
-	__u32 first = 0, seen = 0, i;
+	bool answers[ATTACH_RECORDING_DUMPS_MAX];
+	__u32 i;
 
-	for (i = 0; i < rec->nr_dumps; i++) {
-		const struct attach_recorded_dump *dump = &rec->dumps[i];
-
-		if (!dump_answers_request(dump, protocol, type, request,
-					  request_len))
-			continue;
-		if (!last)
-			first = i;
-		last = dump;
-		if (seen++ == rec->given[first]) {
-			rec->given[first]++;
-			return dump;
-		}
-	}
-	return last;
+	for (i = 0; i < rec->nr_dumps; i++)
+		answers[i] = dump_answers_request(&rec->dumps[i], protocol, type,
+						  request, request_len);
+	i = next_answer(answers, rec->nr_dumps, rec->given);
+	return i < rec->nr_dumps ? &rec->dumps[i] : NULL;
 }
 
 static int recorder_room(struct attach_recorder *rec, size_t more)
