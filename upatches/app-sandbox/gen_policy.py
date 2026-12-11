@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
-"""Generate sandbox_policy of app-sandbox as a raw BTF variable value.
+"""Generate sandbox_policy or sandbox_files of app-sandbox as a raw BTF
+variable value.
 
-The rules of each sandbox come from the input, the policy bit of each
-from the [[upatches.policy]] table of the Beefile that has its name.
+The input names the policies, each a bit and the files that carry it,
+and the rules of the sandbox of each.
 """
 
 import argparse
@@ -17,7 +18,10 @@ SANDBOX_MAX = 32
 NET_MAX = 128
 FIM_MAX = 64
 GLOB_MAX = 32
+FILE_MAX = 64
+PATH_MAX = 255
 OPS = {"create": 0x1, "rename": 0x2, "write": 0x4}
+POLICY_KEYS = {"bit", "paths"}
 SANDBOX_KEYS = {"exec", "network", "deny"}
 MAPPED_V4 = ipaddress.ip_network("::ffff:0:0/96")
 
@@ -28,23 +32,39 @@ def strings(value, where):
 	return value
 
 
-def policy_bits(beefile):
-	"""The bit of every policy ID the Beefile declares."""
-	with beefile.open("rb") as stream:
-		upatches = tomllib.load(stream).get("upatches", [])
-	bits = {}
-	for upatch in upatches:
-		for policy in upatch.get("policy", []):
-			name, bit = policy.get("id"), policy.get("bit")
-			# shirudo reads a bit as hexadecimal, TOML reads it as
-			# decimal without 0x: only a one-hot value is the same bit
-			# to both.
-			if not isinstance(bit, int) or bit <= 0 or bit & (bit - 1) or bit >> 64:
-				raise ValueError(f"{beefile}: policy {name}: write the bit as "
-						 "one-hot hexadecimal with 0x")
-			if bits.setdefault(name, bit) != bit:
-				raise ValueError(f"{beefile}: policy {name} has two bits")
-	return bits
+def label_path(path, where):
+	"""A path as a target takes it in a label of an attach plan."""
+	raw = path.encode()
+	directory, _, name = raw.rpartition(b"/")
+	if (not raw.startswith(b"/") or not name or b"\0" in raw or
+	    len(raw) > PATH_MAX or b"*" in directory or b"?" in directory):
+		raise ValueError(f"{where}: {path!r} is not an absolute path of at most "
+				 f"{PATH_MAX} bytes with a file name, which alone may "
+				 "hold '*' and '?'")
+	return raw
+
+
+def read_policies(config, path):
+	"""The bit and the paths of every policy the input declares, by name."""
+	policies, names = {}, {}
+	for name, policy in config.get("policy", {}).items():
+		where = f"{path}: policy.{name}"
+		unknown = set(policy) - POLICY_KEYS
+		if unknown:
+			raise ValueError(f"{where}: unknown key {sorted(unknown)[0]}")
+		bit = policy.get("bit")
+		if not isinstance(bit, int) or bit <= 0 or bit & (bit - 1) or bit >> 64:
+			raise ValueError(f"{where}: bit is not one of the 64 bits, as 0x1, "
+					 "0x2 or 0x4")
+		if names.setdefault(bit, name) != name:
+			raise ValueError(f"{where}: policy {names[bit]} has the same bit")
+		paths = [label_path(member, f"{where}.paths")
+			 for member in strings(policy.get("paths"), f"{where}.paths")]
+		if not paths or len(set(paths)) != len(paths):
+			raise ValueError(f"{where}.paths: expected one path or more, "
+					 "each once")
+		policies[name] = (bit, paths)
+	return policies
 
 
 def network_rule(text, where):
@@ -83,19 +103,24 @@ def glob_rule(pattern, where):
 	return prefix, suffix, bool(star)
 
 
-def read_policy(path, bits):
+def read_config(path):
 	with path.open("rb") as stream:
 		config = tomllib.load(stream)
-	unknown = set(config) - {"networks", "sandbox"}
+	unknown = set(config) - {"networks", "policy", "sandbox"}
 	if unknown:
 		raise ValueError(f"{path}: unknown table {sorted(unknown)[0]}")
+	return config
+
+
+def read_policy(config, path):
+	bits = {name: bit for name, (bit, _) in read_policies(config, path).items()}
 	sets = config.get("networks", {})
 	policy = {"sandboxes": 0, "exec_enforced": 0, "net_enforced": 0,
 		  "exec": [], "net": {}, "fim": {}}
 	for name, sandbox in config.get("sandbox", {}).items():
 		where = f"{path}: sandbox.{name}"
 		if name not in bits:
-			raise ValueError(f"{where}: the Beefile has no policy {name}")
+			raise ValueError(f"{where}: there is no policy {name}")
 		unknown = set(sandbox) - SANDBOX_KEYS
 		if unknown:
 			raise ValueError(f"{where}: unknown key {sorted(unknown)[0]}")
@@ -105,8 +130,8 @@ def read_policy(path, bits):
 			allowed = bit
 			for other in strings(sandbox["exec"], f"{where}.exec"):
 				if other not in bits:
-					raise ValueError(f"{where}.exec: the Beefile has no "
-							 f"policy {other}")
+					raise ValueError(f"{where}.exec: there is no policy "
+							 f"{other}")
 				allowed |= bits[other]
 			policy["exec_enforced"] |= bit
 			policy["exec"].append((bit, allowed))
@@ -149,18 +174,29 @@ def encode(policy):
 		table(fims, FIM_MAX, 80, "file name patterns"))
 
 
+def encode_files(policies):
+	"""struct sandbox_files of app-sandbox.bpf.c, little-endian."""
+	files = [struct.pack(f"<Q{PATH_MAX + 1}s", bit, path)
+		 for bit, paths in sorted(policies.values()) for path in paths]
+	return (struct.pack("<I4x", len(files)) +
+		table(files, FILE_MAX, 8 + PATH_MAX + 1, "paths"))
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--input", required=True, type=Path)
 	parser.add_argument("--symbol", required=True)
 	parser.add_argument("--output", required=True, type=Path)
-	parser.add_argument("--beefile", type=Path, default=Path("Beefile"))
 	args = parser.parse_args()
 	try:
-		if args.symbol != "sandbox_policy":
+		config = read_config(args.input)
+		if args.symbol == "sandbox_policy":
+			value = encode(read_policy(config, args.input))
+		elif args.symbol == "sandbox_files":
+			value = encode_files(read_policies(config, args.input))
+		else:
 			raise ValueError(f"unsupported symbol: {args.symbol}")
-		policy = read_policy(args.input, policy_bits(args.beefile))
-		args.output.write_bytes(encode(policy))
+		args.output.write_bytes(value)
 	except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
 		parser.error(str(error))
 	return 0

@@ -5,12 +5,14 @@
  * app-sandbox: a task that carries a sandbox's policy bit executes only
  * the files its sandbox names, connects only to the networks it names,
  * and does not create, rename or open for writing a file whose name
- * matches a pattern it denies. gen_policy.py writes sandbox_policy.
+ * matches a pattern it denies. gen_policy.py writes sandbox_policy and
+ * sandbox_files, the files app-sandbox.lua has the target label.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+#include "attach.h"
 #include "policy.h"
 
 char _license[] SEC("license") = "Dual BSD/GPL";
@@ -19,6 +21,8 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 #define SANDBOX_NET_MAX		128
 #define SANDBOX_FIM_MAX		64
 #define SANDBOX_GLOB_MAX	32
+#define SANDBOX_FILE_MAX	64
+#define SANDBOX_PATH_SIZE	256
 
 #define SANDBOX_FIM_CREATE	0x1
 #define SANDBOX_FIM_RENAME	0x2
@@ -81,6 +85,30 @@ struct sandbox_policy {
 };
 
 const volatile struct sandbox_policy sandbox_policy = {};
+
+/* A file whose executions carry the bit of a policy, by path or pattern. */
+struct sandbox_file {
+	__u64	bit;
+	char	path[SANDBOX_PATH_SIZE];
+};
+
+struct sandbox_files {
+	__u32	nr;
+	__u32	reserved;
+	struct sandbox_file	file[SANDBOX_FILE_MAX];
+};
+
+/* No program reads it: app-sandbox.lua returns its files as the labels of the plan. */
+const volatile struct sandbox_files sandbox_files = {};
+
+const struct attach_manifest sandbox_attach SEC(".rodata") = {
+	.magic = ATTACH_MANIFEST_MAGIC,
+	.version = UPATCH_ATTACH_SCRIPT_VERSION,
+	.language = UPATCH_ATTACH_LANG_LUA,
+	.api_version = 1,
+	.sources = { "app-sandbox.lua" },
+	.entrypoint = "attach",
+};
 
 struct sandbox_label {
 	__u64	bits;
