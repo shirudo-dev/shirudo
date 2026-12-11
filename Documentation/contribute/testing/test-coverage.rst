@@ -1927,7 +1927,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 32 of the 83 modules in :src:`util/` have no unit suite of their own.
+- 29 of the 84 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------
