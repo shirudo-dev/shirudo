@@ -3,11 +3,11 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The policy labels section of a .upatch, for sections of LEN bytes, each
- * length proofs.list names: util/upatch.c accepts one only when its labels
- * fill it, it names two distinct maps of the upatch, and every label has
- * one bit, a name and an absolute path of at most 255 bytes that does not
- * end in '/' and has no wildcard before its last component; a refusal
- * writes nothing.
+ * length proofs.list names: util/upatch.c accepts one only when its labels,
+ * which may be none, fill it, it names two distinct maps of the upatch, and
+ * every label has one bit, a name and an absolute path of at most 255 bytes
+ * that does not end in '/' and has no wildcard before its last component; a
+ * refusal writes nothing.
  */
 
 #define PROOF_MEMCHR_QUANTIFIED
@@ -72,7 +72,7 @@ void harness(void)
 	__CPROVER_assert(get_le32(p) == UPATCH_POLICY_LABELS_MAGIC &&
 			 get_le32(p + 4) == UPATCH_POLICY_LABELS_VERSION,
 			 "its magic and version");
-	__CPROVER_assert(nr_fit && get_le32(p + 8) == nr_fit &&
+	__CPROVER_assert(get_le32(p + 8) == nr_fit &&
 			 len == HEADER_LEN + nr_fit * ENTRY_LEN,
 			 "labels that fill the section");
 	__CPROVER_assert(idx == get_le32(p + 12) &&
