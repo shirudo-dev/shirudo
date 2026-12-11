@@ -235,7 +235,27 @@ static int links_complete_specs(const char *name,
 	return ret ? ret : upatch_pins_complete(&pins, nr_attach);
 }
 
-int upatch_links_complete(const char *name, const char *path)
+static int archive_path(const char *name, char path[PATH_MAX])
+{
+	return strsprintf(path, PATH_MAX, "%s/%s.upatch", UPATCHES_DIR, name) < 0 ?
+	       -ENAMETOOLONG : 0;
+}
+
+bool upatch_archive_scripted(const char *name)
+{
+	char path[PATH_MAX];
+	struct upatch u;
+	bool scripted;
+
+	if (archive_path(name, path) || upatch_open(path, &u))
+		return false;
+	scripted = upatch_has_attach_script(&u);
+	upatch_close(&u);
+	return scripted;
+}
+
+static int links_complete_as_is(const char *name, const char *path,
+				bool *scripted)
 {
 	struct prog_spec *specs = NULL;
 	const void *attach;
@@ -243,9 +263,11 @@ int upatch_links_complete(const char *name, const char *path)
 	__u32 len;
 	int ret;
 
+	*scripted = false;
 	ret = upatch_open(path, &u);
 	if (ret)
 		return stale_unless_resources(ret);
+	*scripted = upatch_has_attach_script(&u);
 	attach = upatch_signed_attach(&u, &len);
 	ret = attach ? prog_specs_parse(attach, len, u.hdr.nr_maps,
 					u.hdr.nr_progs, &specs) : -ESTALE;
@@ -258,6 +280,13 @@ int upatch_links_complete(const char *name, const char *path)
 out:
 	upatch_close(&u);
 	return ret;
+}
+
+int upatch_links_complete(const char *name, const char *path)
+{
+	bool scripted;
+
+	return links_complete_as_is(name, path, &scripted);
 }
 
 /* -ESTALE for metadata that does not parse, -ENOMEM; u stays open. */
@@ -662,17 +691,31 @@ static int note_links(struct checks_walk *w, const char *name, int complete)
 	return w->c->lost ? w->c->lost(name, w->c->lost_ctx) : 0;
 }
 
+/* As upatch_links_complete(), of the archive of a loaded upatch. */
+static int archive_links_as_is(const char *name, bool *scripted)
+{
+	char path[PATH_MAX];
+	int ret;
+
+	*scripted = false;
+	ret = archive_path(name, path);
+	return ret ? ret : links_complete_as_is(name, path, scripted);
+}
+
+static bool archive_scripted_as_is(const char *name)
+{
+	bool scripted;
+
+	archive_links_as_is(name, &scripted);
+	return scripted;
+}
+
 /* Read from the archive as it is, for a upatch the hash does not vouch for. */
 static int note_links_unverified(struct checks_walk *w, const char *name)
 {
-	char path[PATH_MAX];
+	bool scripted;
 
-	if (strsprintf(path, sizeof(path), "%s/%s.upatch", UPATCHES_DIR,
-		       name) < 0) {
-		note_err(&w->c->check_err, -ENAMETOOLONG);
-		return 0;
-	}
-	return note_links(w, name, upatch_links_complete(name, path));
+	return note_links(w, name, archive_links_as_is(name, &scripted));
 }
 
 static int note_uncovered(struct checks_walk *w, const char *name,
@@ -1102,10 +1145,10 @@ static int check_binaries(struct checks_walk *w, const char *name,
 }
 
 /*
- * One verified read of a upatch's archive serves the checks: its hash
- * and the device links and map entries its attach script plans where it
- * has device programs, the links its metadata implies, and the files it
- * labels or probes.
+ * One verified read of a upatch's archive serves the checks: its hash,
+ * the links its metadata implies, the files it labels or probes, and
+ * the device links and map entries its attach script plans where it has
+ * device programs or a script.
  */
 static int check_one(const char *name, void *ctx)
 {
@@ -1132,6 +1175,9 @@ static int check_one(const char *name, void *ctx)
 	/* A script exports of a upatch without a device program as well. */
 	with_plan = pins.nr_dev_progs || w->export;
 	ret = upatch_archive_verify(name, payload, &u);
+	/* Whether an archive that does not verify has a script is read from it as it is. */
+	if (ret && !with_plan)
+		with_plan = archive_scripted_as_is(name);
 	if (ret == -ESTALE && with_plan) {
 		ret = note_changed(w, name);
 		return ret ? ret : note_links_unverified(w, name);
@@ -1144,6 +1190,7 @@ static int check_one(const char *name, void *ctx)
 		note_err(&w->c->binary_coverage_err, ret);
 		return note_links_unverified(w, name);
 	}
+	with_plan = with_plan || upatch_has_attach_script(&u);
 	/* The bytes are what was loaded; metadata it cannot parse is a lost link. */
 	ret = upatch_verified_specs(&u, &specs);
 	if (ret) {

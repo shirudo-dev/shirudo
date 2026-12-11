@@ -576,7 +576,8 @@ signed config image.
        plan names any more stays; a plan with a value of the wrong size
        or for a map the upatch does not have fails a load with nothing
        pinned and a pass with the entries and links as they were, and
-       ``status`` names the map
+       ``status`` names the map; a upatch without a program for a
+       device gets the entries of its plan from a pass as well
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1911,7 +1912,7 @@ Coverage by area
        and ``t3126`` and ``t8001`` for the record
        of an export function. Fuzz: ``upatch``, ``upatch-info``. Unit:
        ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
-       ``upatch_maps``
+       ``upatch_maps``, ``upatch_verify``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3124``, ``t3132``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,

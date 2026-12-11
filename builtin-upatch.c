@@ -6854,12 +6854,12 @@ static const struct help_section upatch_reconcile_sections[] = {
 
 static const struct help upatch_reconcile_help = {
 	.usage   = "shirudo upatch reconcile [--report <path>]",
-	.summary = "Run the attach script of each loaded upatch that has device "
-		   "programs, write\nthe map entries its plan names and make "
-		   "its device links those of the plan:\nattach the ones that "
-		   "are missing, remove the ones the plan no longer names or\n"
-		   "whose device is gone. One pass; systemd runs it when a "
-		   "network device\nchanges and from a timer (target).",
+	.summary = "Run the attach script of each loaded upatch that has one, "
+		   "write the map\nentries its plan names and make its device "
+		   "links those of the plan: attach\nthe ones that are "
+		   "missing, remove the ones the plan no longer names or "
+		   "whose\ndevice is gone. One pass; systemd runs it when a "
+		   "network device changes and\nfrom a timer (target).",
 	.sections   = upatch_reconcile_sections,
 	.n_sections = ARRAY_SIZE(upatch_reconcile_sections),
 	.footer  =
@@ -7003,7 +7003,7 @@ static int collect_one(const char *name, void *ctx)
 			 "cannot read the pins of a upatch");
 		return 1;
 	}
-	if (ret || !pins.nr_dev_progs)
+	if (ret || (!pins.nr_dev_progs && !upatch_archive_scripted(name)))
 		return 0;
 	grown = xreallocarray(c->work, c->nr, c->nr + 1, sizeof(*c->work));
 	if (!grown) {
