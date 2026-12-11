@@ -22,23 +22,37 @@ string, which is the attacker's text:
 java-exec guard refused a shell command that chains commands: sh -c
 ```
 
-The check is written with Byte Buddy, relocated inside the agent jar so
-it cannot clash with an application's own. Byte Buddy inlines it into
-`ProcessBuilder`, and it uses `java.base` classes alone, so the agent
-adds nothing to the bootstrap loader.
+The check is a plain Java method that uses `java.base` classes alone.
+The agent copies its bytecode into `ProcessBuilder` with the ASM that
+Byte Buddy carries, relocated inside the agent jar so it cannot clash
+with an application's own, so the agent adds nothing to the bootstrap
+loader. It uses a plain `ClassFileTransformer` rather than Byte Buddy's
+`AgentBuilder` and `Advice`, which load about a thousand classes into
+every JVM the upatch reaches and add a third of a second or more to its
+start.
 
 ## What it refuses and what it does not
 
 It refuses a start when all of these hold:
 
-- the program's base name is `sh`, `bash`, `dash`, `zsh`, `ksh` or
-  `ash`, with or without a directory, such as `/bin/sh`;
+- the program's base name is `sh`, `bash`, `dash`, `zsh`, `ksh`,
+  `ksh93`, `ash`, `mksh`, `lksh`, `yash` or `posh`, with or without a
+  directory, such as `/bin/sh`, or such a shell comes after `env`,
+  `nohup`, `timeout`, `nice`, `setsid` or `stdbuf` and their options,
+  as in `/usr/bin/env bash -c ...` or `nohup timeout 5 sh -c ...`;
 - an option cluster before the first operand holds `-c`, as `-c`, `-lc`
   or `-e -c` do, so the first operand is a command string;
 - that command string holds a character that chains or substitutes
-  commands: `;` or a newline, `|` or `&` (and so `||` and `&&`), or a
-  backquote or `$(`. An `&` of a redirection, as in `2>&1`, `<&3` or
-  `&>file`, does not count.
+  commands: `;` or a newline, `|` or `&` (and so `||` and `&&`), a
+  backquote or `$(`, or the process substitutions `<(` and `>(` of
+  bash, zsh, ksh and yash, and `=(` of zsh at the start of a word. An
+  `&` of a redirection, as in `2>&1`, `<&3` or `&>file`, does not count.
+  Nor does `=(` after a name, as in the array assignments `a=(1 2)` and
+  `a+=(3)`.
+
+An arithmetic expansion such as `$((1+2))` holds `$(`, and so is
+refused as substituting commands: the guard errs on the side of
+refusing.
 
 Everything else starts as before:
 
@@ -51,6 +65,9 @@ Everything else starts as before:
   parameters: `sh -c 'ping -c1 "$1"' sh "$host"` is the safe way to pass
   a shell data, and the guard lets it through whatever `$host` holds.
 - A shell named otherwise, `busybox sh`, `fish` or `csh` among them.
+- A shell behind a program the guard does not skip, such as `sudo`,
+  `xargs`, `chroot` or `flock`, or behind `env -S`, which splits one
+  argument into the command line.
 
 An application that runs `sh -c "a | b"` or `bash -c "x && y"` on
 purpose is refused as well. Do not load the upatch on a host that runs
@@ -97,10 +114,12 @@ It writes `java-exec-0.1.0.bee` into the current directory.
 `upatches/test/build.sh` builds `upatches/test/execShell.jar`, which
 starts shell commands with each refused character through
 `Runtime.exec(String)`, `Runtime.exec(String[])`, `ProcessBuilder.start`
-and `startPipeline`, and commands the guard must pass: `sh -c` without
-such a character or with only a `2>&1` redirection, a program that is not a shell, a script file, data in
-a positional parameter and `bash -o pipefail -c`. The refused commands
-only echo. It exits with 0 when the guard refused every injected shape
+and `startPipeline`, process substitutions, `mksh`, and shells behind
+`env`, `nohup` and `timeout`, and commands the guard must pass: `sh -c`
+without such a character or with only a `2>&1` redirection, a program
+that is not a shell, a script file, data in a positional parameter,
+`bash -o pipefail -c`, `env A=1 sh -c` and an array assignment. The
+refused commands only echo. It exits with 0 when the guard refused every injected shape
 and passed the rest, and with 1 in a JVM without it, where the shell
 runs them:
 

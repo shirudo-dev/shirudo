@@ -57,6 +57,16 @@ public class ExecShell {
         ok &= refused("start sh -c with a newline", builder("sh", "-c", "echo a\necho b"));
         ok &= refused("startPipeline sh -c with ;", () -> ProcessBuilder.startPipeline(
                 Collections.singletonList(new ProcessBuilder("sh", "-c", "echo a; echo b"))).get(0));
+        ok &= refused("start bash -c with <(", builder("bash", "-c", "cat <(echo a)"));
+        ok &= refused("start bash -c with >(", builder("bash", "-c", "echo a >(cat)"));
+        ok &= refused("start zsh -c with =(", builder("zsh", "-c", "cat =(echo a)"));
+        ok &= refused("start mksh -c with ;", builder("mksh", "-c", "echo a; echo b"));
+        ok &= refused("start /usr/bin/env bash -c with ;",
+                builder("/usr/bin/env", "bash", "-c", "echo a; echo b"));
+        ok &= refused("start env -i A=1 nohup sh -c with ;",
+                builder("env", "-i", "A=1", "nohup", "sh", "-c", "echo a; echo b"));
+        ok &= refused("start timeout -s KILL 5 sh -c with ;",
+                builder("timeout", "-s", "KILL", "5", "sh", "-c", "echo a; echo b"));
 
         ok &= !refused("sh -c without a metacharacter", builder("sh", "-c", "echo ok"));
         ok &= !refused("sh -c with a redirection", builder("sh", "-c", "echo ok 2>&1 >/dev/null"));
@@ -67,6 +77,8 @@ public class ExecShell {
         ok &= !refused("sh -o with a value before -c",
                 builder("bash", "-o", "pipefail", "-c", "echo ok"));
         ok &= !refused("a program named like a shell's argument", builder("shx", "-c", "a; b"));
+        ok &= !refused("env with an assignment before sh -c", builder("env", "A=1", "sh", "-c", "echo ok"));
+        ok &= !refused("bash -c assigning an array", builder("bash", "-c", "a=(1 2)"));
         System.out.println(ok ? "execShell: refused by the guard" : "execShell: no guard");
         System.exit(ok ? 0 : 1);
     }

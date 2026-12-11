@@ -8,9 +8,10 @@
 #
 # Needs Maven and a JDK of release 9 or newer on PATH, and fetches Byte
 # Buddy on first use. The agent is built for release 8, so it loads on a
-# JVM of release 8. Byte Buddy inlines the check into ProcessBuilder, and
-# the check uses java.base classes alone, so the agent appends nothing to
-# the bootstrap loader; the whole agent is one signed Java upatch.
+# JVM of release 8. The agent copies the check's bytecode into
+# ProcessBuilder with the ASM inside Byte Buddy, and the check uses
+# java.base classes alone, so the agent appends nothing to the bootstrap
+# loader; the whole agent is one signed Java upatch.
 
 set -eu
 
