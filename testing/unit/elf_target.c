@@ -10,64 +10,16 @@
 #include <unistd.h>
 
 #include "elf_target.h"
+#include "elf_test.h"
 #include "io.h"
 #include "unit.h"
 
-#define BUILD_ID_LEN	20
-
-/* An ELF file of one note segment, which holds a GNU build ID. */
-struct note_file {
-	Elf64_Ehdr	ehdr;
-	Elf64_Phdr	phdr;
-	Elf64_Nhdr	nhdr;
-	char		name[sizeof("GNU")];
-	__u8		id[BUILD_ID_LEN];
-};
-
-static const __u8 build_id[BUILD_ID_LEN] = {
-	0x95, 0x12, 0x71, 0x1d, 0x8b, 0x82, 0x0c, 0x74, 0x93, 0x01,
-	0xe4, 0x10, 0x9e, 0xe0, 0x38, 0x71, 0xa3, 0x2a, 0x84, 0x04,
-};
-
 static int file_with_build_id(void)
 {
-	struct note_file file = {
-		.ehdr = {
-			.e_ident = {
-				ELFMAG0, ELFMAG1, ELFMAG2, ELFMAG3,
-				ELFCLASS64, ELFDATA2LSB, EV_CURRENT,
-			},
-			.e_type = ET_DYN,
-			.e_machine = EM_X86_64,
-			.e_version = EV_CURRENT,
-			.e_phoff = offsetof(struct note_file, phdr),
-			.e_ehsize = sizeof(Elf64_Ehdr),
-			.e_phentsize = sizeof(Elf64_Phdr),
-			.e_phnum = 1,
-		},
-		.phdr = {
-			.p_type = PT_NOTE,
-			.p_offset = offsetof(struct note_file, nhdr),
-			.p_filesz = sizeof(Elf64_Nhdr) + sizeof("GNU") + BUILD_ID_LEN,
-			.p_memsz = sizeof(Elf64_Nhdr) + sizeof("GNU") + BUILD_ID_LEN,
-			.p_align = 4,
-		},
-		.nhdr = {
-			.n_namesz = sizeof("GNU"),
-			.n_descsz = BUILD_ID_LEN,
-			.n_type = NT_GNU_BUILD_ID,
-		},
-		.name = "GNU",
-	};
 	int fd = memfd_create("build-id", MFD_CLOEXEC);
 
-	if (fd < 0)
-		return -errno;
-	memcpy(file.id, build_id, sizeof(build_id));
-	if (write_complete(fd, &file, sizeof(file))) {
-		close(fd);
-		return -EIO;
-	}
+	ASSERT_TRUE(fd >= 0);
+	elf_test_write(fd);
 	return fd;
 }
 
@@ -76,18 +28,18 @@ static void verify_takes_the_build_id_of_the_file(void)
 	int fd = file_with_build_id();
 
 	ASSERT_TRUE(fd >= 0);
-	EXPECT_EQ(elf_build_id_verify_fd(fd, build_id, sizeof(build_id)), 0);
+	EXPECT_EQ(elf_build_id_verify_fd(fd, elf_test_build_id, sizeof(elf_test_build_id)), 0);
 	close(fd);
 }
 
 static void verify_refuses_another_build_id(void)
 {
-	__u8 other[BUILD_ID_LEN];
+	__u8 other[ELF_TEST_BUILD_ID_LEN];
 	int fd = file_with_build_id();
 
 	ASSERT_TRUE(fd >= 0);
-	memcpy(other, build_id, sizeof(other));
-	other[BUILD_ID_LEN - 1] ^= 1;
+	memcpy(other, elf_test_build_id, sizeof(other));
+	other[ELF_TEST_BUILD_ID_LEN - 1] ^= 1;
 	EXPECT_EQ(elf_build_id_verify_fd(fd, other, sizeof(other)), -ESTALE);
 	close(fd);
 }
@@ -97,8 +49,9 @@ static void verify_refuses_a_prefix_of_the_build_id(void)
 	int fd = file_with_build_id();
 
 	ASSERT_TRUE(fd >= 0);
-	EXPECT_EQ(elf_build_id_verify_fd(fd, build_id, BUILD_ID_LEN - 1), -ESTALE);
-	EXPECT_EQ(elf_build_id_verify_fd(fd, build_id, 0), -ESTALE);
+	EXPECT_EQ(elf_build_id_verify_fd(fd, elf_test_build_id, ELF_TEST_BUILD_ID_LEN - 1),
+		  -ESTALE);
+	EXPECT_EQ(elf_build_id_verify_fd(fd, elf_test_build_id, 0), -ESTALE);
 	close(fd);
 }
 
@@ -109,7 +62,8 @@ static void verify_refuses_a_file_that_is_no_elf(void)
 
 	ASSERT_TRUE(fd >= 0);
 	ASSERT_EQ(write_complete(fd, text, sizeof(text) - 1), 0);
-	EXPECT_EQ(elf_build_id_verify_fd(fd, build_id, sizeof(build_id)), -ESTALE);
+	EXPECT_EQ(elf_build_id_verify_fd(fd, elf_test_build_id, sizeof(elf_test_build_id)),
+		  -ESTALE);
 	close(fd);
 }
 

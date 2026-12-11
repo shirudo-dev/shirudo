@@ -3,9 +3,9 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * `shirudo-build upatch replay`: the plan the attach script of a .upatch
- * file returns over the recording of a node's dumps. It runs here, in
- * the operator's helper, as nothing has verified the file: a target runs
- * a script only from bytes the kernel verified.
+ * file returns over the recording of what a run read of a node. It runs
+ * here, in the operator's helper, as nothing has verified the file: a
+ * target runs a script only from bytes the kernel verified.
  */
 
 #include <errno.h>
@@ -46,11 +46,11 @@ static const struct help replay_help = {
 	.usage	    = "shirudo upatch replay <file> <recording> [--json]",
 	.summary    = "Run the attach script of a .upatch file over a recording that\n"
 		      "`shirudo upatch plan --record` wrote on a node, and print the plan\n"
-		      "the script returns for the devices of that node. The script asks\n"
-		      "no kernel: each dump is answered from the recording, and a dump\n"
-		      "the recording does not hold fails the script. The file needs no\n"
-		      "signature that a target trusts, and the command loads nothing.\n"
-		      "Runs on the operator host.",
+		      "the script returns for that node. The script asks no kernel and\n"
+		      "opens no file: each dump and each build ID is answered from the\n"
+		      "recording, and one the recording does not hold fails the script.\n"
+		      "The file needs no signature that a target trusts, and the command\n"
+		      "loads nothing. Runs on the operator host.",
 	.sections   = replay_sections,
 	.n_sections = ARRAY_SIZE(replay_sections),
 	.footer	    =

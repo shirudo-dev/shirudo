@@ -6719,7 +6719,7 @@ static const struct opt_spec upatch_plan_opts[] = {
 	[UPATCH_PLAN_JSON] = { "--json", 0, 0, NULL,
 		"print one JSON document" },
 	[UPATCH_PLAN_RECORD] = { "--record", 0, 0, "<path>",
-		"write what the kernel answered to the script's dumps to a file" },
+		"write what the script read of the node to a file" },
 };
 
 static const struct help_section upatch_plan_sections[] = {
@@ -6732,9 +6732,9 @@ static const struct help upatch_plan_help = {
 		   "returns for the node as it is: the device links, the map entries,\n"
 		   "the maps the plan owns and the policy labels. The command changes\n"
 		   "no link, no map and no label. With --record it also writes a\n"
-		   "recording of the dumps the script asked the kernel for, which\n"
-		   "`shirudo upatch replay` runs a script over on another machine\n"
-		   "(target).",
+		   "recording of what the script read of the node, the answers to its\n"
+		   "dumps and the build IDs of files, which `shirudo upatch replay`\n"
+		   "runs a script over on another machine (target).",
 	.sections   = upatch_plan_sections,
 	.n_sections = ARRAY_SIZE(upatch_plan_sections),
 	.footer  =
@@ -6761,7 +6761,7 @@ static int plan_write_recording(struct attach_recorder *recorder,
 
 	ret = attach_recorder_bytes(recorder, &bytes, &len);
 	if (ret) {
-		pr_err("upatch plan: cannot keep the dumps of the run as a recording: %s",
+		pr_err("upatch plan: cannot keep what the run read as a recording: %s",
 		       strerror(-ret));
 		return ret;
 	}
@@ -6850,7 +6850,7 @@ static int cmd_upatch_plan(int argc, const char **argv)
 	if (ret)
 		pr_err("upatch plan: cannot read the plan of %s: %s", want,
 		       plan_error(ret));
-	/* The dumps of a script that failed are what its author needs to see why. */
+	/* What a script that failed read is what its author needs to see why. */
 	if (record && planned.ran && plan_write_recording(&recorder, record))
 		ret = ret ? ret : -EIO;
 	if (!ret && json)

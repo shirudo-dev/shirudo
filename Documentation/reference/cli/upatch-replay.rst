@@ -31,11 +31,11 @@ plan function as a reconcile pass on a target does, with the ``reason``
 ``"event"``, the programs and the ``.rodata`` variables of the upatch,
 and within the limits of every run
 (:doc:`/upatches/write/attach-scripts`). The script asks no kernel.
-Each netlink dump it makes is answered from ``<recording>``
-(:doc:`/reference/formats/attach-recording`), and a dump the recording
-does not hold fails the script. ``replay`` opens no netlink socket,
-loads nothing and needs no privilege, so it runs on a machine without
-shirudo's kernel.
+Each netlink dump it makes and each build ID it asks for is answered
+from ``<recording>`` (:doc:`/reference/formats/attach-recording`), and
+one the recording does not hold fails the script. ``replay`` opens no
+netlink socket and no file the script names, loads nothing and needs no
+privilege, so it runs on a machine without shirudo's kernel.
 
 The use is a dry run of a rule: record once on a node, change the
 script, build, and replay each build over the same recording until the
@@ -96,8 +96,8 @@ Exit status
      - The script returned a plan.
    * - 1
      - A file cannot be read, the ``.upatch`` has no attach script, the
-       recording is not one, or the script failed, a dump the recording
-       does not hold included.
+       recording is not one, or the script failed, a dump or a build ID
+       the recording does not hold included.
    * - 2
      - A usage error.
    * - 127

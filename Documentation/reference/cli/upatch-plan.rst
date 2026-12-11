@@ -45,13 +45,15 @@ and the maps, and ``status`` with the labels of the files as well.
 
 With ``--record``, ``plan`` also writes an attach recording
 (:doc:`/reference/formats/attach-recording`): each netlink dump the
-script asked for, with what the kernel answered. A file that ``plan``
+script asked for, with what the kernel answered, and each path the
+script asked the build ID of, with the answer. A file that ``plan``
 creates has mode ``0600``, and one that exists is overwritten and keeps
 its mode. The recording is written whenever the script ran, also when
-the script then failed, so that the dumps of a failing run can be read.
+the script then failed, so that what a failing run read can be seen.
 A path in sealed state is refused.
 A recording holds what the kernel said of the node's network devices,
-their names and addresses among it, and no signature covers it.
+their names and addresses among it, and the build IDs of the files the
+script named, and no signature covers it.
 :doc:`upatch-replay` runs the script of a ``.upatch`` file over it on
 the operator host.
 
@@ -169,7 +171,8 @@ Options
    * - ``--record``
      - path
      - none
-     - Write the dumps of the run to an attach recording.
+     - Write the dumps and the build IDs of the run to an attach
+       recording.
 
 Exit status
 -----------
