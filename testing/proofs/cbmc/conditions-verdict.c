@@ -158,7 +158,7 @@ static const char *reason_of(const struct conditions_input *in, enum verdict v)
 			return in->tpm_reachable ? "no register bound this boot" :
 			       "no TPM answered";
 		if (in->plan_differences)
-			return "device links differ from what an attach script plans";
+			return "an attach plan is not applied";
 		if (in->binaries_uncovered)
 			return "a file a upatch labels or probes runs without it";
 		return "a tree operation did not complete";

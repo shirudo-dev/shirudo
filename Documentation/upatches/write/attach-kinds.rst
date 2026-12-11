@@ -711,7 +711,8 @@ its links. A link that reads as on the same device as another link of
 its program comes off the same way, as one of the two is on a device
 that is away. A device made with the index of a device that is away
 therefore gets no link while the kept one exists, and ``status`` lists
-it as ``not attached``.
+it as ``not attached``. Both write the map entries of the second plan
+as well.
 
 A script that fails gives no plan, which is not a plan without links.
 `A script that fails`_ in the outcomes says what each operation then
@@ -858,19 +859,26 @@ No operation reads that as a plan without links:
    * - ``upatch load``
      - The load is refused, phase ``attach_plan``, category
        ``attach_script_failed``, before the loader makes a map or a
-       program.
+       program. A plan with a map entry that its map does not take is
+       refused once the loader has made the maps, before anything is
+       attached or pinned.
    * - Boot restore
-     - The upatch is restored without device links, with the warning
-       ``upatch restore: the attach script of <name> failed, so it is
-       restored without device links``. The next reconcile pass runs
-       the script again.
+     - The upatch is restored without device links and without the map
+       entries of a plan, with the warning ``upatch restore: the attach
+       script of <name> failed, so it is restored without the device
+       links and map entries of a plan``, or for such a map entry
+       ``upatch restore: the maps of <name> did not take the entries of
+       its plan, so it is restored without the device links and map
+       entries of a plan``. The next reconcile pass runs the script
+       again.
    * - ``upatch reconcile``
-     - The device links of that upatch stay as they are, the pass goes
-       on to the other upatches and then exits 1, phase ``attach_plan``,
-       category ``attach_script_failed``.
+     - The map entries and the device links of that upatch stay as they
+       are, the pass goes on to the other upatches and then exits 1,
+       phase ``attach_plan``, category ``attach_script_failed``.
    * - ``status``
      - ``degraded``: ``PlansApplied`` lists the upatch as ``the attach
-       script failed``.
+       script failed``, or names the map that does not take the entries
+       of the plan.
 
 ``status`` reports what it finds itself, not the result of a reconcile
 pass: it runs each script and compares the plan with the pinned links.

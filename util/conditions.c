@@ -282,7 +282,7 @@ size_t conditions(const struct conditions_input *in,
 		c[n].type = "PlansApplied";
 		if (in->plan_differences)
 			set_detail(&c[n], "WARN",
-				   "%d differences between device links and attach plans: %s",
+				   "%d differences between attach plans and what is applied: %s",
 				   in->plan_differences,
 				   in->plan_differences_detail ?
 				   in->plan_differences_detail : "?");
@@ -392,7 +392,7 @@ const char *status_reason(const struct conditions_input *in)
 		return in->tpm_reachable ? "no register bound this boot" :
 		       "no TPM answered";
 	if (strcmp(v, "degraded") == 0 && in->plan_differences)
-		return "device links differ from what an attach script plans";
+		return "an attach plan is not applied";
 	if (strcmp(v, "degraded") == 0 && in->binaries_uncovered)
 		return "a file a upatch labels or probes runs without it";
 	if (strcmp(v, "degraded") == 0)

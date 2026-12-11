@@ -32,6 +32,7 @@
 #include "tcx.h"
 #include "upatch.h"
 #include "upatch_files.h"
+#include "upatch_maps.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
 #include "upatch_verify.h"
@@ -915,6 +916,54 @@ static int note_plan_differences(struct checks_walk *w,
 	return ret;
 }
 
+static int note_map_difference(struct checks_walk *w, const char *name,
+			       const struct plan_map *map,
+			       const struct attach_map *want)
+{
+	char why[96];
+	__u32 missing;
+	int ret;
+
+	ret = map_plan_missing(map, want, &missing);
+	if (!ret && !missing)
+		return 0;
+	if (ret && ret != -EINVAL) {
+		note_err(&w->c->coverage_err, ret);
+		return 0;
+	}
+	if (ret)
+		ret = strsprintf(why, sizeof(why), "the map %s does not take the entries of its plan",
+				 want->name);
+	else
+		ret = strsprintf(why, sizeof(why), "the map %s lacks %u of the %u entries of its plan",
+				 want->name, missing, want->nr_entries);
+	return note_uncovered(w, name, NULL, ret < 0 ?
+			      "a map lacks entries of its plan" : why);
+}
+
+static int note_map_differences(struct checks_walk *w, const char *name,
+				const struct attach_plan *plan)
+{
+	struct plan_map *maps = NULL;
+	int ret = 0;
+	__u32 i;
+
+	if (!plan->nr_maps)
+		return 0;
+	ret = plan_maps_open(name, plan, &maps);
+	if (ret == -ENOENT)
+		return note_uncovered(w, name, NULL,
+				      "its plan writes a map it has not pinned");
+	if (ret) {
+		note_err(&w->c->coverage_err, ret);
+		return 0;
+	}
+	for (i = 0; i < plan->nr_maps && !ret; i++)
+		ret = note_map_difference(w, name, &maps[i], &plan->maps[i]);
+	plan_maps_close(maps, plan->nr_maps);
+	return ret;
+}
+
 static int export_rows(struct links_export *export,
 		       const struct attach_script *script)
 {
@@ -996,6 +1045,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		w->c->nr_plans++;
 		ret = note_plan_differences(w, &planned, &plan, &pins);
 	}
+	if (!ret)
+		ret = note_map_differences(w, name, &plan);
 	if (!ret && w->export)
 		w->export->ret = export_rows(w->export, &script.script);
 	attach_pins_free(&pins);
@@ -1052,9 +1103,9 @@ static int check_binaries(struct checks_walk *w, const char *name,
 
 /*
  * One verified read of a upatch's archive serves the checks: its hash
- * and the device links its attach script plans where it has device
- * programs, the links its metadata implies, and the files it labels or
- * probes.
+ * and the device links and map entries its attach script plans where it
+ * has device programs, the links its metadata implies, and the files it
+ * labels or probes.
  */
 static int check_one(const char *name, void *ctx)
 {

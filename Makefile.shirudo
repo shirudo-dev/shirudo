@@ -1078,7 +1078,7 @@ testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o 
                         util/upatch_decode.o util/lua_sandbox.o util/upatch_pins.o \
                         util/upatch_resolve.o util/xdp.o util/tcx.o util/netlink.o \
                         util/upatch.o util/json.o util/string.o util/log.o \
-                        util/paths.o \
+                        util/paths.o util/identity.o \
                         util/io.o util/malloc.o $(LIBBPF_A) util/hex.o util/timefmt.o
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(DYNAMIC_LIBS)
@@ -1100,6 +1100,7 @@ testing/helper/test-upatch-serializer-pages: testing/helper/test-upatch-serializ
                                        util/json.o util/string.o \
                                        util/config.o util/image_config.o \
                                        util/malloc.o util/io.o util/paths.o \
+                                       util/identity.o \
                                        util/log.o util/hex.o util/timefmt.o
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(STATIC_LIBS) $(DYNAMIC_LIBS)
@@ -1407,7 +1408,7 @@ $(FUZZ_OUT)/fuzz-serializer: testing/fuzz/fuzz-serializer.c $(FUZZ_BASE) \
                               util/upatch_maps.c util/upatch_pins.c \
                               util/upatch_resolve.c util/serializer.c $(FUZZ_SEAL) util/io.c util/paths.c \
                               util/timefmt.c util/xdp.c util/tcx.c util/upatch.c \
-                              util/netlink.c $(LIBBPF_A)
+                              util/netlink.c util/identity.c $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-serializer: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-serializer: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-cms: testing/fuzz/fuzz-cms.c $(FUZZ_BASE) util/keys.c \

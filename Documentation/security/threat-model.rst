@@ -1108,7 +1108,8 @@ decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
 The attach script that says which devices an XDP or a tcx program goes
-on rides in a signed section as well, and runs with runtime authority.
+on, and which entries the maps of its upatch hold for them, rides in a
+signed section as well, and runs with runtime authority.
 A load
 runs it only once the kernel has verified the signature over the data
 that holds it, so an edited script is refused before it runs
@@ -1118,7 +1119,13 @@ it from the archived artifact under the same payload comparison as a
 decoder. The
 state it runs in has no file, process or library access and no
 compiler, takes source text only, and reads the node through netlink
-dumps alone, which change nothing. What it reads is root's to shape,
+dumps alone, which change nothing. Its plan names a map by name, and
+shirudo writes an entry only into a map of that upatch: one the loader
+of this load made, or one pinned under the upatch's own directory, which
+it opens beneath the root of the private bpffs and across no mount, so
+that a tree root mounts above the bpffs leads to the maps of no other
+upatch. What
+it reads is root's to shape,
 unlike the map bytes a decoder reads: R21 says what that leaves open.
 
 .. rst-class:: facts
@@ -2212,21 +2219,32 @@ R21 upatches can be neutralized by changing their targets
    can be another by the time the link is made: root stops the command,
    moves the device away and makes one in its place. A load and a
    reconcile pass therefore run the script a second time once their
-   links are on, and remove each link the second plan does not name.
-   They remove a link that reads as on the same device as another link
-   of its program as well: root can have sent its device away under the
-   index of a device that has the program, and nothing here tells the
-   two apart. A device here whose index a link that is away reports
-   therefore gets no link of its own while that link exists. Root keeps
-   a program off a device that way, by sending one that has the program
-   away and giving the other its index, and ``status`` reports that
-   device under ``PlansApplied`` with the verdict ``degraded`` for as
-   long (``t3112``). A pass that cannot read
-   where its links are removes them unread. A program stays on a device
-   the script does not select only while root puts the selected device
-   back for that run and the other one in its place again before
-   shirudo reads the links, and then until a pass reads the node as it
-   is.
+   links are on, remove each link the second plan does not name and
+   write the map entries of the second plan. They remove a link that
+   reads as on the same device as another link of its program as well:
+   root can have sent its device away under the index of a device that
+   has the program, and nothing here tells the two apart. A device here
+   whose index a link that is away reports therefore gets no link of
+   its own while that link exists. Root keeps a program off a device
+   that way, by sending one that has the program away and giving the
+   other its index, and ``status`` reports that device under
+   ``PlansApplied`` with the verdict ``degraded`` for as long
+   (``t3112``). A pass that cannot read where its links are removes
+   them unread. A program stays on a device the script does not select
+   only while root puts the selected device back for that run and the
+   other one in its place again before shirudo reads the links, and
+   then until a pass reads the node as it is.
+
+   The map entries of a plan are root's to shape in the same way. A
+   script derives them from the devices and addresses it reads, so root
+   picks, among the entries the signed script writes for some state of
+   the node, the ones a map holds. shirudo writes entries and deletes
+   none: an entry stays after the plan stops naming it, until the
+   upatch is unloaded, so root can add to a map by making a state and
+   undoing it, and a device that takes the index of one that is gone
+   meets the entry written for the other. The entries are in no
+   register event, and ``status`` compares them with the plan it makes
+   itself, on the same node (``t3127``).
 
    Root also decides whether a script gets through. Enough devices
    make it pass its budget of instructions, memory or answers, and a
@@ -2295,7 +2313,8 @@ R21 upatches can be neutralized by changing their targets
    names a table the collector does not have.
 
    Reconcile adds no register event for the links it attaches and
-   removes: TPM evidence covers the signed attach script and loaded
+   removes or for the map entries it writes: TPM evidence covers the
+   signed attach script and loaded
    artifact, not the device inventory, the plan or which devices are
    covered. It covers that a device refused a program, once per boot
    for each upatch, program and failure category and with the first

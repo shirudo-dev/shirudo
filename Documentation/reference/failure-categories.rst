@@ -63,9 +63,11 @@ the rest of the artifact in ``parse``, and then goes from
        keyring holds.
    * - ``attach_plan``
      - A upatch with an attach script only: running the script for its
-       plan, once the kernel has verified the signature over it, and for
-       a load the check of the orders its tcx programs sign. A
-       reconcile pass runs the script here for each upatch.
+       plan, once the kernel has verified the signature over it, for
+       a load the check of the orders its tcx programs sign, and
+       writing the map entries the plan names, which a load does once
+       the loader has run. A reconcile pass runs the script and writes
+       the entries here for each upatch.
    * - ``java_install``
      - A Java load only, in place of ``payload_load`` and
        ``link_create``: writing the jar to
@@ -196,11 +198,13 @@ Categories
      - ``EINVAL``. The attach script of the upatch gave no plan: it
        raised an error, passed its instruction budget, its memory limit
        or its deadline, or returned a plan shirudo refuses. The journal
-       has the reason after ``attach script:``. A load was refused
-       before the loader ran, or undone when the script failed in the
-       second run that confirms the device links. A reconcile pass left
-       the device links of that upatch as they were, without the ones
-       it had attached when the second run failed, and went on to the
+       has the reason after ``attach script:``, and after ``attach
+       plan:`` for a plan with a map entry that its map does not take.
+       A load was refused before anything was attached or pinned, or
+       undone when the script failed in the second run that confirms
+       the device links. A reconcile pass left the map entries and the
+       device links of that upatch as they were, without the links it
+       had attached when the second run failed, and went on to the
        other upatches.
      - Fix the script and rebuild the upatch. See
        :doc:`/upatches/write/attach-scripts`.

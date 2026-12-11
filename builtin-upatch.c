@@ -3679,7 +3679,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 		return 0;
 	}
 	if (!rep && ret == -EINVAL) {
-		pr_warn("upatch restore: the attach script of %s failed, so it is restored without device links",
+		pr_warn("upatch restore: the attach script of %s failed, so it is restored without the device links and map entries of a plan",
 			sl->upatch_name);
 		return 0;
 	}
@@ -3687,6 +3687,88 @@ static int upatch_attach_plan(struct signed_load *sl)
 	       sl->upatch_name);
 	rep_fail(rep, "attach_plan", ret == -EINVAL ? "attach_script_failed" :
 		 "unknown", ret, "the attach script gave no plan");
+	return 1;
+}
+
+static __u32 plan_map_named(const struct attach_plan *plan, const char *name)
+{
+	__u32 i;
+
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (!strcmp(plan->maps[i].name, name))
+			break;
+	}
+	return i;
+}
+
+/*
+ * Finds the maps of the plan among those the loader made, by the name
+ * each is pinned under: the first of a name, which is the one
+ * pin_upatch_maps() pins and a reconcile pass then opens.
+ */
+static int loader_plan_maps(const struct signed_load *sl,
+			    struct plan_map *maps)
+{
+	const struct attach_plan *plan = &sl->plan;
+	__u32 i, at;
+
+	for (i = 0; i < plan->nr_maps; i++)
+		maps[i].fd = -1;
+	for (i = 0; i < sl->u->hdr.nr_maps; i++) {
+		const struct map_desc *md = &sl->cx->maps[i];
+		struct plan_map made;
+
+		if (i == sl->shared_policy_map_idx ||
+		    i == sl->shared_socket_policy_map_idx || md->map_fd <= 0 ||
+		    plan_map_of_fd(md->map_fd, &made) ||
+		    !map_name_pinned(made.name))
+			continue;
+		at = plan_map_named(plan, made.name);
+		if (at < plan->nr_maps && maps[at].fd < 0)
+			maps[at] = made;
+	}
+	for (i = 0; i < plan->nr_maps; i++) {
+		if (maps[i].fd >= 0)
+			continue;
+		pr_err("attach plan: %s has no map %s that a plan can write",
+		       sl->upatch_name, plan->maps[i].name);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/*
+ * The entries are in their maps before a program is attached, so a
+ * program's first run finds them. Nothing is pinned yet, so a load that
+ * stops here leaves nothing behind. A boot restore goes on as it does
+ * without a plan.
+ */
+static int upatch_plan_maps(struct signed_load *sl)
+{
+	__u32 nr = sl->plan.nr_maps;
+	struct plan_map *maps;
+	int ret;
+
+	if (!sl->planned || !nr)
+		return 0;
+	maps = xcalloc(nr, sizeof(*maps));
+	ret = maps ? loader_plan_maps(sl, maps) : -ENOMEM;
+	if (!ret)
+		ret = plan_maps_write(sl->upatch_name, &sl->plan, maps);
+	xfree(maps, (size_t)nr * sizeof(*maps));
+	if (!ret)
+		return 0;
+	if (!sl->rep) {
+		pr_warn("upatch restore: the maps of %s did not take the entries of its plan, so it is restored without the device links and map entries of a plan",
+			sl->upatch_name);
+		sl->planned = false;
+		return 0;
+	}
+	pr_err("upatch load: the maps of %s did not take the entries of its plan",
+	       sl->upatch_name);
+	rep_fail(sl->rep, "attach_plan", ret == -EINVAL ? "attach_script_failed" :
+		 cat_from_attach_err(ret), ret,
+		 "the maps did not take the entries of the plan");
 	return 1;
 }
 
@@ -3823,57 +3905,67 @@ static int unconfirmed_links_remove(const char *name,
 /*
  * Runs the script again for the links from first on, as
  * unconfirmed_links_remove() says. *script_err is what the second run
- * returned; 0, or the negative errno that kept a link from being looked
- * at or removed.
+ * returned, and second its plan when that is 0, for the caller to write
+ * the map entries of and to free; 0, or the negative errno that kept a
+ * link from being looked at or removed.
  */
 static int device_links_confirm(const char *name,
 				const struct attach_script *script,
 				enum attach_reason reason,
 				const struct prog_spec *specs, __u32 nr_progs,
-				__u32 first, int *script_err)
+				__u32 first, struct attach_plan *second,
+				int *script_err)
 {
 	struct attach_pins pins = {};
-	struct attach_plan plan;
 	__u32 next;
 	int ret;
 
-	*script_err = attach_script_plan(script, reason, &plan);
+	*script_err = attach_script_plan(script, reason, second);
 	ret = upatch_device_pins(name, specs, nr_progs, &pins, &next);
 	if (!ret)
 		ret = unconfirmed_links_remove(name, specs,
-					       *script_err ? NULL : &plan,
+					       *script_err ? NULL : second,
 					       &pins, first);
 	attach_pins_free(&pins);
-	if (!*script_err)
-		attach_plan_free(&plan);
 	return ret;
 }
 
 /*
  * A load whose second plan is none has no device link left, and is
- * undone as one whose script gave no plan is refused. A boot restore
- * attaches before anything of root's runs.
+ * undone as one whose script gave no plan is refused. The second plan
+ * is the plan from here on, and its map entries are written over those
+ * of the first: a key that names a device by its index is as old as the
+ * index of a link. A boot restore attaches before anything of root's
+ * runs.
  */
-static int upatch_attach_confirm(const struct signed_load *sl)
+static int upatch_attach_confirm(struct signed_load *sl)
 {
+	struct attach_plan second;
 	int script_err, undone, ret;
 
-	if (!sl->rep || !sl->planned || !sl->plan.nr_links)
+	if (!sl->rep || !sl->planned || (!sl->plan.nr_links && !sl->plan.nr_maps))
 		return 0;
 	ret = device_links_confirm(sl->upatch_name, &sl->script.script,
 				   ATTACH_REASON_LOAD, sl->prog_specs,
-				   sl->u->hdr.nr_progs, 0, &script_err);
-	if (!ret && !script_err)
-		return 0;
-	pr_err("upatch load: a second run of the attach script of %s could not confirm its device links: %s; the load is undone",
-	       sl->upatch_name, ret ? strerror(-ret) : "the script gave no plan");
+				   sl->u->hdr.nr_progs, 0, &second, &script_err);
+	if (!script_err) {
+		attach_plan_free(&sl->plan);
+		sl->plan = second;
+	}
+	if (!ret && !script_err) {
+		if (!upatch_plan_maps(sl))
+			return 0;
+	} else {
+		pr_err("upatch load: a second run of the attach script of %s could not confirm its device links: %s; the load is undone",
+		       sl->upatch_name, ret ? strerror(-ret) : "the script gave no plan");
+		rep_fail(sl->rep, "attach_plan", script_err == -EINVAL ?
+			 "attach_script_failed" : "unknown", script_err ? script_err : ret,
+			 "cannot confirm the device links by a second run of the attach script");
+	}
 	undone = remove_pin_dir(sl->upatch_name);
 	if (undone)
 		pr_err("upatch load: the pins of %s could not be removed: %s",
 		       sl->upatch_name, strerror(-undone));
-	rep_fail(sl->rep, "attach_plan", script_err == -EINVAL ?
-		 "attach_script_failed" : "unknown", script_err ? script_err : ret,
-		 "cannot confirm the device links by a second run of the attach script");
 	return 1;
 }
 
@@ -3892,7 +3984,8 @@ static int signed_load_run(struct signed_load *sl)
 	if (sl->verify_only)
 		return 0;
 	if (loader_ctx_alloc(sl) || loader_ctx_bind_policy_maps(sl) ||
-	    loader_run(sl) || usdt_prepare(sl) || upatch_attach(sl) ||
+	    loader_run(sl) || usdt_prepare(sl) || upatch_plan_maps(sl) ||
+	    upatch_attach(sl) ||
 	    upatch_attach_confirm(sl))
 		return 1;
 
@@ -6762,11 +6855,11 @@ static const struct help_section upatch_reconcile_sections[] = {
 static const struct help upatch_reconcile_help = {
 	.usage   = "shirudo upatch reconcile [--report <path>]",
 	.summary = "Run the attach script of each loaded upatch that has device "
-		   "programs and\nmake its device links those of the plan: "
-		   "attach the ones that are missing,\nremove the ones the "
-		   "plan no longer names or whose device is gone. One pass;\n"
-		   "systemd runs it when a network device changes and from a timer "
-		   "(target).",
+		   "programs, write\nthe map entries its plan names and make "
+		   "its device links those of the plan:\nattach the ones that "
+		   "are missing, remove the ones the plan no longer names or\n"
+		   "whose device is gone. One pass; systemd runs it when a "
+		   "network device\nchanges and from a timer (target).",
 	.sections   = upatch_reconcile_sections,
 	.n_sections = ARRAY_SIZE(upatch_reconcile_sections),
 	.footer  =
@@ -7139,6 +7232,83 @@ static int reconcile_pins_failed(const char *name, int err,
 }
 
 /*
+ * 0, or 1 after a report for the pass to stop at. A refusal the eventlog
+ * has no room for fails the pass and stops none of it: the limit is the
+ * operator's to raise, and the other upatches still get their links.
+ * reported keeps the failure the report already has.
+ */
+static int reconcile_note_refused(const struct xdp_work *w,
+				  const struct link_refusals *refused,
+				  const struct measured_set *noted,
+				  struct op_report *rep, bool reported)
+{
+	const char *category;
+	int ret;
+
+	ret = note_link_refusals("reconcile", w->name, w->payload, refused,
+				 noted, rep->chain_after, &category);
+	if (!ret)
+		return 0;
+	if (!reported)
+		rep_fail(rep, "tpm_extend", category, ret,
+			 "cannot record a link that its device refused");
+	return ret != -ENOSPC;
+}
+
+static bool plan_maps_applied(const char *upatch,
+			      const struct attach_plan *plan)
+{
+	struct plan_map *maps = NULL;
+	__u32 i, missing = 0;
+
+	if (!plan->nr_maps)
+		return true;
+	if (plan_maps_open(upatch, plan, &maps))
+		return false;
+	for (i = 0; i < plan->nr_maps && !missing; i++) {
+		if (map_plan_missing(&maps[i], &plan->maps[i], &missing))
+			missing = 1;
+	}
+	plan_maps_close(maps, plan->nr_maps);
+	return !missing;
+}
+
+/*
+ * A plan the maps do not take is a failed script: the upatch keeps what
+ * it has, and the pass goes on to the others. 1 with a report for an
+ * error of the kernel, which stops the pass as a link it refuses does.
+ */
+static int reconcile_maps(const struct xdp_work *w,
+			  const struct attach_plan *plan, bool *script_failed,
+			  struct op_report *rep)
+{
+	struct plan_map *maps = NULL;
+	int ret;
+
+	if (!plan->nr_maps)
+		return 0;
+	ret = plan_maps_open(w->name, plan, &maps);
+	if (ret == -ENOENT)
+		pr_err("attach plan: %s has pinned no map of a name its plan writes",
+		       w->name);
+	if (!ret) {
+		ret = plan_maps_write(w->name, plan, maps);
+		plan_maps_close(maps, plan->nr_maps);
+	}
+	if (!ret)
+		return 0;
+	if (ret == -ENOENT || ret == -EINVAL) {
+		pr_err("upatch reconcile: the maps of %s did not take the entries of its plan, so its map entries and device links stay as they are",
+		       w->name);
+		*script_failed = true;
+		return 0;
+	}
+	rep_fail(rep, "attach_plan", cat_from_attach_err(ret), ret,
+		 "cannot write a map entry of a plan");
+	return 1;
+}
+
+/*
  * Takes the links of a pass off again by their pins alone, link_<first>
  * to the one before link_<next>, for a pass that could not read where
  * they are: a link nothing confirmed must not stay for the next pass,
@@ -7170,17 +7340,20 @@ static int pass_links_remove(const char *name, __u32 first, __u32 next)
 /*
  * 0, or 1 after a report. A second run that fails takes the device links
  * of this pass, from link_<first> to the one before link_<next>, off
- * again; what the first plan removed before stays removed, and the next
- * pass looks again.
+ * again; what the first plan wrote and removed before stays, and the
+ * next pass looks again. The map entries of the second plan go over
+ * those of the first: a key that names a device by its index is as old
+ * as the index of a link.
  */
 static int reconcile_confirm(const struct xdp_work *w, __u32 first, __u32 next,
 			     bool *script_failed, struct op_report *rep)
 {
+	struct attach_plan second;
 	int script_err, undone, ret;
 
 	ret = device_links_confirm(w->name, &w->script.script,
 				   ATTACH_REASON_EVENT, w->specs,
-				   w->u.hdr.nr_progs, first, &script_err);
+				   w->u.hdr.nr_progs, first, &second, &script_err);
 	if (ret) {
 		pr_err("upatch reconcile: cannot confirm the device links this pass gave %s: %s",
 		       w->name, strerror(-ret));
@@ -7191,44 +7364,21 @@ static int reconcile_confirm(const struct xdp_work *w, __u32 first, __u32 next,
 		rep_fail(rep, "link_create", ret == -EACCES || ret == -EPERM ?
 			 "lsm_denied" : "unknown", ret,
 			 "cannot confirm the device links by a second run of the attach script");
-		return 1;
-	}
-	if (script_err == -EINVAL) {
+		ret = 1;
+	} else if (script_err == -EINVAL) {
 		pr_err("upatch reconcile: the attach script of %s failed in its second run, so the device links of this pass are removed",
 		       w->name);
 		*script_failed = true;
-		return 0;
-	}
-	if (script_err) {
+	} else if (script_err) {
 		rep_fail(rep, "attach_plan", "unknown", script_err,
 			 "cannot run an attach script");
-		return 1;
+		ret = 1;
+	} else {
+		ret = reconcile_maps(w, &second, script_failed, rep);
 	}
-	return 0;
-}
-
-/*
- * 0, or 1 after a report for the pass to stop at. A refusal the eventlog
- * has no room for fails the pass and stops none of it: the limit is the
- * operator's to raise, and the other upatches still get their links.
- * reported keeps the failure the report already has.
- */
-static int reconcile_note_refused(const struct xdp_work *w,
-				  const struct link_refusals *refused,
-				  const struct measured_set *noted,
-				  struct op_report *rep, bool reported)
-{
-	const char *category;
-	int ret;
-
-	ret = note_link_refusals("reconcile", w->name, w->payload, refused,
-				 noted, rep->chain_after, &category);
-	if (!ret)
-		return 0;
-	if (!reported)
-		rep_fail(rep, "tpm_extend", category, ret,
-			 "cannot record a link that its device refused");
-	return ret != -ENOSPC;
+	if (!script_err)
+		attach_plan_free(&second);
+	return ret;
 }
 
 static int reconcile_apply(const struct xdp_work *w,
@@ -7239,6 +7389,7 @@ static int reconcile_apply(const struct xdp_work *w,
 	struct measured_set *noted = NULL;
 	struct missing_links missing = {};
 	struct attach_pins pins = {};
+	bool refused = false;
 	struct upatch again;
 	int lock, ret;
 	__u32 first;
@@ -7263,6 +7414,11 @@ static int reconcile_apply(const struct xdp_work *w,
 		goto out;
 	}
 	upatch_close(&again);
+	ret = reconcile_maps(w, plan, &refused, rep);
+	if (ret || refused) {
+		*script_failed |= refused;
+		goto out;
+	}
 	ret = upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs, &pins,
 				 &missing.next);
 	if (ret) {
@@ -7279,8 +7435,8 @@ static int reconcile_apply(const struct xdp_work *w,
 	}
 	first = missing.next;
 	ret = reconcile_attach_missing(w, plan, &pins, &missing, rep);
-	/* The links that went on before a failure are looked at as well. */
-	if (missing.next != first &&
+	/* The links that went on before a failure are looked at as well, and the map entries. */
+	if ((missing.next != first || plan->nr_maps) &&
 	    reconcile_confirm(w, first, missing.next, script_failed, ret ? NULL : rep))
 		ret = 1;
 	/* So are the refusals it met before one, which the next pass may not meet. */
@@ -7327,7 +7483,8 @@ static int reconcile_links(const struct xdp_work *w,
 	 */
 	applied = !upatch_device_pins(w->name, w->specs, w->u.hdr.nr_progs,
 				      &pins, &next) &&
-		  attach_plan_applied(plan, &pins);
+		  attach_plan_applied(plan, &pins) &&
+		  plan_maps_applied(w->name, plan);
 	attach_pins_free(&pins);
 	return applied ? 0 : reconcile_apply(w, plan, script_failed, rep);
 }
@@ -7345,7 +7502,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	ret = attach_script_plan(&w->script.script, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
-		pr_err("upatch reconcile: the attach script of %s failed, so its device links stay as they are",
+		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and device links stay as they are",
 		       w->name);
 		*script_failed = true;
 		return 0;
@@ -7452,7 +7609,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "info",   "describe a .upatch file, on any host" },
 	{ "get",    "describe a loaded upatch (target)" },
 	{ "map",    "show or export the maps of loaded upatches (target)" },
-	{ "reconcile", "make the device links those the attach scripts plan (target)" },
+	{ "reconcile", "apply the plans of the attach scripts to maps and devices (target)" },
 };
 
 static const struct help_section upatch_help_sections[] = {

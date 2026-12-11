@@ -240,9 +240,10 @@ one usually still compiles and passes tests.
   script's plan that its device refuses is an event too (`link_refused`),
   one per boot for each upatch, program and failure category, from a
   load or a reconcile pass, never from boot restore; the links a pass
-  attaches and removes are none. A refusal the eventlog has no room for
-  fails the load or the pass that met it (`eventlog_full`), and a boot
-  notes at most 4096 refusals. A load stopped
+  attaches and removes and the map entries it writes for a plan are
+  none. A refusal the eventlog has no room for fails the load or the
+  pass that met it (`eventlog_full`), and a boot notes at most 4096
+  refusals. A load stopped
   between its pins and its extend leaves pins without a record: `status`
   reports them (`UpatchesMeasured`) and the next upatch load or unload undoes
   them, or refuses when it cannot, under the register lock, which a
