@@ -316,6 +316,306 @@ static void map_entries_shirudo_cannot_write_are_refused(void)
 	attach_plan_free(&plan);
 }
 
+#define TYPED_UPATCH	"fuzz/corpus/rodata/map-types"
+
+/* The plan with these map entries, for the upatch of testing/fixtures/map-types.bpf.c. */
+static int typed_plan(const char *entries, struct attach_plan *plan)
+{
+	struct attach_source source = { .name = "unit.lua" };
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+	char text[1024];
+	struct upatch u;
+	int ret;
+
+	ret = strsprintf(text, sizeof(text),
+			 BODY("return { links = {}, maps = { %s } }"), entries);
+	if (ret < 0)
+		return -E2BIG;
+	source.text = text;
+	source.len = (size_t)ret;
+	/* make -C testing runs from testing/, and by hand from the top of the tree. */
+	if (upatch_open(TYPED_UPATCH, &u))
+		ASSERT_EQ(upatch_open("testing/" TYPED_UPATCH, &u), 0);
+	ret = attach_script_plan(&script, &u, ATTACH_REASON_BOOT, plan);
+	upatch_close(&u);
+	return ret;
+}
+
+/* The one entry a typed plan of these entries has. */
+static const struct attach_map_entry *typed_entry(const char *entries,
+						  struct attach_plan *plan)
+{
+	UNIT_CHECK(1, !typed_plan(entries, plan), "%s is no plan", entries);
+	ASSERT_UEQ(plan->nr_entries, 1);
+	return &plan->entries[0];
+}
+
+static void a_plan_encodes_what_is_no_string_by_the_types_of_its_map(void)
+{
+	static const __u8 rule[112] = {
+		0xff, 0x80, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+		0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00,
+		0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+		'u', 'p', 'l', 'i', 'n', 'k', 0x00, 0x00,
+		0x50, 0x00, 0xbb, 0x01, 0x00, 0x00,
+		192, 168, 0, 1, 0x35, 0x00, 0, 0, 0, 0, 0x00, 0x00,
+		0x00, 0x00, 'a', 'b', 'c',
+	};
+	const struct attach_map_entry *entry;
+	struct attach_plan plan = {};
+
+	entry = typed_entry("{ map = 'by_index', key = 7, value = -2 }", &plan);
+	ASSERT_UEQ(entry->key_len, 4);
+	EXPECT_MEMEQ(entry->key, "\7\0\0\0", 4);
+	ASSERT_UEQ(entry->value_len, 8);
+	EXPECT_MEMEQ(entry->value, "\xfe\xff\xff\xff\xff\xff\xff\xff", 8);
+	attach_plan_free(&plan);
+
+	entry = typed_entry("{ map = 'routes', value = 'VERD',"
+			    "  key = { prefixlen = 24, addr = { 10, 0, 1 } } }", &plan);
+	ASSERT_UEQ(entry->key_len, 8);
+	EXPECT_MEMEQ(entry->key, "\x18\0\0\0\x0a\0\1\0", 8);
+	EXPECT_MEMEQ(entry->value, "VERD", 4);
+	attach_plan_free(&plan);
+
+	entry = typed_entry("{ map = 'tags', key = 'eth0\\0\\0\\0\\0',"
+			    "  value = { { 1, 2 }, { 3 } } }", &plan);
+	ASSERT_UEQ(entry->value_len, 8);
+	EXPECT_MEMEQ(entry->value, "\1\0\2\0\3\0\0\0", 8);
+	attach_plan_free(&plan);
+
+	entry = typed_entry("{ map = 'rules', key = { addr = '\\10\\0\\0\\1', port = 443 },"
+			    "  value = { u8 = 255, s8 = -128, u16 = 65535, s32 = -1,"
+			    "    u64 = '18446744073709551615', s64 = '-9223372036854775808',"
+			    "    on = true, verdict = 7, level = 'LEVEL_LOW', span = 'SPAN_LONG',"
+			    "    label = 'uplink', ports = { 80, 443 }, ident = { name = 'abc' },"
+			    "    peers = { { addr = { 192, 168, 0, 1 }, port = 53 } } } }", &plan);
+	ASSERT_UEQ(entry->key_len, 6);
+	EXPECT_MEMEQ(entry->key, "\x0a\0\0\1\xbb\1", 6);
+	ASSERT_UEQ(entry->value_len, sizeof(rule));
+	EXPECT_MEMEQ(entry->value, rule, sizeof(rule));
+	attach_plan_free(&plan);
+}
+
+static void a_table_leaves_what_it_does_not_name_zero(void)
+{
+	static const __u8 zeros[112];
+	const struct attach_map_entry *entry;
+	struct attach_plan plan = {};
+
+	entry = typed_entry("{ map = 'rules', key = {}, value = {} }", &plan);
+	ASSERT_UEQ(entry->key_len, 6);
+	EXPECT_MEMEQ(entry->key, zeros, 6);
+	ASSERT_UEQ(entry->value_len, sizeof(zeros));
+	EXPECT_MEMEQ(entry->value, zeros, sizeof(zeros));
+	attach_plan_free(&plan);
+
+	entry = typed_entry("{ map = 'rules', key = { port = 1 },"
+			    "  value = { on = false, verdict = 'VERDICT_PASS',"
+			    "            label = '', ports = {}, ident = {} } }", &plan);
+	EXPECT_MEMEQ(entry->key, "\0\0\0\0\1\0", 6);
+	EXPECT_MEMEQ(entry->value, zeros, sizeof(zeros));
+	attach_plan_free(&plan);
+}
+
+static void a_whole_number_goes_in_when_its_type_holds_it(void)
+{
+	static const char *const taken[] = {
+		"{ map = 'by_index', key = 4294967295, value = 9007199254740991 }",
+		"{ map = 'rules', key = {}, value = { s64 = '-9223372036854775808' } }",
+		"{ map = 'rules', key = {}, value = { s64 = '9223372036854775807', s32 = '-0' } }",
+		"{ map = 'rules', key = {}, value = { s8 = 127, u8 = 0, level = -2147483648 } }",
+		"{ map = 'rules', key = {}, value = { span = '18446744073709551615' } }",
+		"{ map = 'routes', key = {}, value = 4294967295 }",
+		"{ map = 'routes', key = {}, value = 'drop' }",
+	};
+	static const char *const refused[] = {
+		"{ map = 'by_index', key = 4294967296, value = 0 }",
+		"{ map = 'by_index', key = -1, value = 0 }",
+		"{ map = 'by_index', key = 1.5, value = 0 }",
+		"{ map = 'by_index', key = 0/0, value = 0 }",
+		"{ map = 'by_index', key = 1/0, value = 0 }",
+		"{ map = 'by_index', key = true, value = 0 }",
+		"{ map = 'by_index', key = {}, value = 0 }",
+		"{ map = 'by_index', key = function() end, value = 0 }",
+		"{ map = 'by_index', key = 0, value = 9007199254740992 }",
+		"{ map = 'by_index', key = 0, value = -9007199254740992 }",
+		"{ map = 'rules', key = {}, value = { u64 = '18446744073709551616' } }",
+		"{ map = 'rules', key = {}, value = { u64 = '-1' } }",
+		"{ map = 'rules', key = {}, value = { u64 = '' } }",
+		"{ map = 'rules', key = {}, value = { u64 = '-' } }",
+		"{ map = 'rules', key = {}, value = { u64 = '0x10' } }",
+		"{ map = 'rules', key = {}, value = { u64 = ' 1' } }",
+		"{ map = 'rules', key = {}, value = { s64 = '9223372036854775808' } }",
+		"{ map = 'rules', key = {}, value = { s64 = '-9223372036854775809' } }",
+		"{ map = 'rules', key = {}, value = { s8 = 128 } }",
+		"{ map = 'rules', key = {}, value = { s8 = -129 } }",
+		"{ map = 'rules', key = {}, value = { u8 = 256 } }",
+		"{ map = 'rules', key = {}, value = { u16 = 65536 } }",
+		"{ map = 'rules', key = {}, value = { s32 = 2147483648 } }",
+		"{ map = 'rules', key = {}, value = { on = 1 } }",
+		"{ map = 'rules', key = {}, value = { on = 'true' } }",
+		"{ map = 'rules', key = {}, value = { u8 = true } }",
+		"{ map = 'rules', key = {}, value = { verdict = 'VERDICT_NONE' } }",
+		"{ map = 'rules', key = {}, value = { verdict = '4294967296' } }",
+		"{ map = 'rules', key = {}, value = { verdict = 'VERDICT_DROP\\0' } }",
+		"{ map = 'rules', key = {}, value = { verdict = 4294967296 } }",
+		"{ map = 'rules', key = {}, value = { verdict = -1 } }",
+		"{ map = 'rules', key = {}, value = { level = 2147483648 } }",
+		"{ map = 'rules', key = {}, value = { verdict = {} } }",
+	};
+	const struct attach_map_entry *entry;
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(taken); i++) {
+		UNIT_CHECK(0, !typed_plan(taken[i], &plan), "%s is no plan", taken[i]);
+		attach_plan_free(&plan);
+	}
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, typed_plan(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.entries);
+	}
+	entry = typed_entry(taken[0], &plan);
+	EXPECT_MEMEQ(entry->key, "\xff\xff\xff\xff", 4);
+	EXPECT_MEMEQ(entry->value, "\xff\xff\xff\xff\xff\xff\x1f\0", 8);
+	attach_plan_free(&plan);
+	entry = typed_entry(taken[1], &plan);
+	EXPECT_MEMEQ(entry->value + 16, "\0\0\0\0\0\0\0\x80", 8);
+	attach_plan_free(&plan);
+	entry = typed_entry(taken[2], &plan);
+	EXPECT_MEMEQ(entry->value + 4, "\0\0\0\0", 4);
+	EXPECT_MEMEQ(entry->value + 16, "\xff\xff\xff\xff\xff\xff\xff\x7f", 8);
+	attach_plan_free(&plan);
+	entry = typed_entry(taken[3], &plan);
+	EXPECT_MEMEQ(entry->value, "\0\x7f", 2);
+	EXPECT_MEMEQ(entry->value + 32, "\0\0\0\x80", 4);
+	attach_plan_free(&plan);
+	entry = typed_entry(taken[4], &plan);
+	EXPECT_MEMEQ(entry->value + 40, "\xff\xff\xff\xff\xff\xff\xff\xff", 8);
+	attach_plan_free(&plan);
+}
+
+static void a_table_names_members_and_a_list_fits_its_array(void)
+{
+	static const char *const refused[] = {
+		"{ map = 'rules', key = { adr = 1 }, value = {} }",
+		"{ map = 'rules', key = { [1] = 1 }, value = {} }",
+		"{ map = 'rules', key = { port = 1, [true] = 1 }, value = {} }",
+		"{ map = 'rules', key = 5, value = {} }",
+		"{ map = 'rules', key = 'abc', value = 5 }",
+		"{ map = 'rules', key = {}, value = { hidden = 1 } }",
+		"{ map = 'rules', key = {}, value = { ident = { id = 1, name = 'a' } } }",
+		"{ map = 'rules', key = {}, value = { ident = 1 } }",
+		"{ map = 'rules', key = { addr = '12345' }, value = {} }",
+		"{ map = 'rules', key = { addr = { 1, 2, 3, 4, 5 } }, value = {} }",
+		"{ map = 'rules', key = { addr = { 1, [3] = 2 } }, value = {} }",
+		"{ map = 'rules', key = { addr = { 1, n = 2 } }, value = {} }",
+		"{ map = 'rules', key = { addr = 1 }, value = {} }",
+		"{ map = 'rules', key = { addr = { 256 } }, value = {} }",
+		"{ map = 'rules', key = {}, value = { ports = 'ab' } }",
+		"{ map = 'rules', key = {}, value = { label = '123456789' } }",
+		"{ map = 'rules', key = {}, value = { peers = { {}, {}, {} } } }",
+		"{ map = 'rules', key = {}, value = { peers = { { port = 65536 } } } }",
+		"{ map = 'tags', key = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, value = {} }",
+		"{ map = 'tags', key = {}, value = { { 1, 2, 3 } } }",
+		"{ map = 'tags', key = {}, value = { 1 } }",
+	};
+	const struct attach_map_entry *entry;
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, typed_plan(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.entries);
+	}
+	entry = typed_entry("{ map = 'rules', key = { addr = '\\1\\2\\3\\4' },"
+			    "  value = { label = '12345678', ident = { id = 258 } } }",
+			    &plan);
+	EXPECT_MEMEQ(entry->key, "\1\2\3\4\0\0", 6);
+	EXPECT_MEMEQ(entry->value + 48, "12345678", 8);
+	EXPECT_MEMEQ(entry->value + 76, "\2\1\0\0\0\0\0\0", 8);
+	attach_plan_free(&plan);
+}
+
+static void bitfields_pointers_and_floats_are_not_encoded(void)
+{
+	static const char *const refused[] = {
+		"{ map = 'rules', key = {}, value = { narrow = 1 } }",
+		"{ map = 'rules', key = {}, value = { ptr = 1 } }",
+		"{ map = 'rules', key = {}, value = { ratio = 1 } }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, typed_plan(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.entries);
+	}
+}
+
+static void a_map_without_a_type_takes_bytes_alone(void)
+{
+	static const char *const refused[] = {
+		"{ map = 'sized', key = 1, value = '\\2\\0\\0\\0' }",
+		"{ map = 'sized', key = '\\1\\0\\0\\0', value = {} }",
+		"{ map = 'absent', key = 1, value = 'v' }",
+		"{ map = 'long_named_map_', key = 1, value = 'v' }",
+		"{ map = 'long_named_map', key = 1, value = 'v' }",
+	};
+	const struct attach_map_entry *entry;
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, typed_plan(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.entries);
+	}
+	entry = typed_entry("{ map = 'sized', key = '\\1\\0\\0\\0', value = 'ab' }", &plan);
+	EXPECT_UEQ(entry->key_len, 4);
+	EXPECT_UEQ(entry->value_len, 2);
+	attach_plan_free(&plan);
+	/* A string is the bytes whatever the type, and the map's size is checked later. */
+	entry = typed_entry("{ map = 'by_index', key = '12', value = 'VERDICT_DROP' }", &plan);
+	EXPECT_UEQ(entry->key_len, 2);
+	EXPECT_UEQ(entry->value_len, 12);
+	attach_plan_free(&plan);
+	entry = typed_entry("{ map = 'long_named_map_', key = 'k', value = 'v' }", &plan);
+	EXPECT_UEQ(entry->key_len, 1);
+	attach_plan_free(&plan);
+}
+
+static void encoded_entries_count_toward_the_bytes_of_a_plan(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(typed_plan("{ map = 'by_index', key = 2, value = 1 },"
+			     "{ map = 'by_index', key = 1, value = 2 },"
+			     "{ map = 'rules', key = {}, value = {} }", &plan), 0);
+	ASSERT_UEQ(plan.nr_entries, 3);
+	EXPECT_UEQ(plan.bytes_len, 4 + 8 + 4 + 8 + 6 + 112);
+	EXPECT_STREQ(plan.maps[0].name, "by_index");
+	EXPECT_MEMEQ(plan.maps[0].entries[0].key, "\1\0\0\0", 4);
+	EXPECT_MEMEQ(plan.maps[0].entries[0].value, "\2\0\0\0\0\0\0\0", 8);
+	attach_plan_free(&plan);
+	EXPECT_EQ(typed_plan("{ map = 'by_index', key = 1, value = 1 },"
+			     "{ map = 'by_index', key = '\\1\\0\\0\\0', value = 2 }",
+			     &plan), -EINVAL);
+}
+
 static void a_plan_names_the_maps_it_owns(void)
 {
 	struct attach_plan plan = {};
@@ -1222,6 +1522,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_plan_shirudo_cannot_carry_out_is_refused),
 	UNIT_CASE(a_plan_names_the_entries_its_maps_need),
 	UNIT_CASE(map_entries_shirudo_cannot_write_are_refused),
+	UNIT_CASE(a_plan_encodes_what_is_no_string_by_the_types_of_its_map),
+	UNIT_CASE(a_table_leaves_what_it_does_not_name_zero),
+	UNIT_CASE(a_whole_number_goes_in_when_its_type_holds_it),
+	UNIT_CASE(a_table_names_members_and_a_list_fits_its_array),
+	UNIT_CASE(bitfields_pointers_and_floats_are_not_encoded),
+	UNIT_CASE(a_map_without_a_type_takes_bytes_alone),
+	UNIT_CASE(encoded_entries_count_toward_the_bytes_of_a_plan),
 	UNIT_CASE(a_plan_names_the_maps_it_owns),
 	UNIT_CASE(owned_maps_shirudo_cannot_name_are_refused),
 	UNIT_CASE(a_plan_holds_as_many_map_entries_and_maps_as_the_caps),

@@ -1111,8 +1111,9 @@ state it runs in has no file, process or library access and no
 compiler, takes source text only, and reads the node through netlink
 dumps alone, which change nothing. Its settings are the ``.rodata``
 variables of the same signed data, which shirudo finds through the BTF
-of the upatch only when it runs the script, after that check. Its plan
-names a map by name, and
+of the upatch only when it runs the script, after that check. That BTF
+also gives the types by which shirudo encodes a key or a value that the
+plan has as a table. Its plan names a map by name, and
 shirudo writes an entry only into a map of that upatch: one the loader
 of this load made, or one pinned under the upatch's own directory. What
 it reads is root's to shape,

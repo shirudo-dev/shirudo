@@ -292,7 +292,9 @@ signed config image.
        program name of more than 63
        bytes beside a manifest, a second manifest and another language
        or API version fail the build; a script reads the variables of
-       the ``.rodata`` its upatch was built with
+       the ``.rodata`` its upatch was built with; a key or a value a
+       plan gives as a table is encoded by the type of its map, and a
+       table with a field its type has no member for is no plan
    * - ``t3016-attach-devices``
      - An attach script reads the devices of a private network
        namespace through :src:`bpf/lib/netdev.lua` and plans links by
@@ -1421,7 +1423,8 @@ output.
      - The container auth file
    * - ``rodata``
      - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it,
-       and its variables as an attach script gets them
+       its variables as an attach script gets them, and the types of
+       its maps
    * - ``serializer``
      - Serializer output pages
    * - ``tpm-wire``
@@ -1579,7 +1582,8 @@ Coverage by area
      - ``t3015``, ``t3016``, ``t3125`` for the map entries of a plan,
        and ``t3124`` and ``t8001`` for the record
        of an export function. Fuzz: ``upatch``, ``upatch-info``,
-       ``rodata`` for the variables a script reads. Unit:
+       ``rodata`` for the variables a script reads and the types of the
+       maps its plan names. Unit:
        ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
        ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
    * - tcx chains

@@ -32,10 +32,14 @@ walk through every command below.
   the next reconcile pass.
 - What a program needs to know of the node, such as a device's MTU,
   goes into a hash, an array or an LPM trie map as entries of the
-  plan's `maps`, each a map name with key and value as bytes. The
+  plan's `maps`, each a map name with a key and a value. The
   target writes them before it attaches a link, and an array value it
   rewrites can be read half written (`write/pitfalls.rst`). Such a map
   takes `BPF_F_RDONLY_PROG` when no program writes it.
+- Give a key or a value of a plan as a table, a number or a boolean
+  and the target encodes it by the type the map declares with
+  `__type()`, as a C initializer would; a string stays the bytes as
+  they are. Bitfields, pointers and floats are not encoded.
 - The settings of an attach script go where the programs' go, in a
   `const volatile` variable of `.rodata`: the script reads each as a
   slot, `input.rodata.<name>`, with the values the upatch was signed

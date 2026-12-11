@@ -7,7 +7,8 @@
 # from shirudo's library, with the names of the programs a script can
 # name, `shirudo upatch info` reports them offline, and the build refuses
 # a manifest it cannot embed whole. A script reads the variables of its
-# upatch's .rodata as input.rodata.
+# upatch's .rodata as input.rodata, and shirudo encodes a key or a value
+# its plan gives as a table by the type the upatch declares for the map.
 # Needs clang + shirudo-build (skips otherwise).
 
 cd "$(dirname "$0")/../.."
@@ -197,6 +198,49 @@ EOF
 	"$H" --upatch="$WORK/rodata/u.upatch" load attach - - \
 		"$WORK/rodata/attach.lua" >"$WORK/rodata/plan" &&
 	[ "$(cat "$WORK/rodata/plan")" = "map dev_mtu 75706c696e6b30 78050000" ]
+'
+
+test_expect_success 'a plan gives a key or a value as a table, encoded by the type of its map' '
+	[ -x "$H" ] &&
+	mkdir -p "$WORK/typed" &&
+	cp fixtures/map-types.bpf.c "$WORK/typed/t.bpf.c" &&
+	build "$WORK/typed" &&
+	cat >"$WORK/typed/attach.lua" <<EOF &&
+function attach(input)
+	return { links = {}, maps = {
+		{ map = "by_index", key = 7, value = -2 },
+		{ map = "routes", value = "\\7\\0\\0\\0",
+		  key = { prefixlen = 24, addr = { 10, 0, 1 } } },
+		{ map = "tags", key = "eth0\\0\\0\\0\\0", value = { { 1, 2 }, { 3 } } },
+		{ map = "rules", key = { addr = "\\10\\0\\0\\1", port = 443 },
+		  value = { u8 = 255, s8 = -128, u64 = "18446744073709551615",
+			    verdict = "VERDICT_DROP", label = "uplink" } },
+	} }
+end
+EOF
+	"$H" --upatch="$WORK/typed/u.upatch" load attach - - \
+		"$WORK/typed/attach.lua" >"$WORK/typed/plan" &&
+	sed -n 1p "$WORK/typed/plan" | grep -qx "map by_index 07000000 feffffffffffffff" &&
+	sed -n 2p "$WORK/typed/plan" | grep -qx "map routes 180000000a000100 07000000" &&
+	sed -n 3p "$WORK/typed/plan" |
+		grep -q "^map rules 0a000001bb01 ff80000000000000ffffffffffffffff0\{24\}07000000" &&
+	sed -n 4p "$WORK/typed/plan" | grep -qx "map tags 6574683000000000 0100020003000000"
+'
+
+test_expect_success 'a table with a field its type has no member for is no plan' '
+	[ -x "$H" ] &&
+	cat >"$WORK/typed/wrong.lua" <<EOF &&
+function attach(input)
+	return { links = {}, maps = {
+		{ map = "rules", key = { adr = "\\10\\0\\0\\1" }, value = {} },
+	} }
+end
+EOF
+	! "$H" --upatch="$WORK/typed/u.upatch" load attach - - \
+		"$WORK/typed/wrong.lua" >"$WORK/typed/wrong.out" 2>"$WORK/typed/wrong.err" &&
+	! test -s "$WORK/typed/wrong.out" &&
+	grep -q "map entry 1 has a key with the field adr, which its type has no member for" \
+		"$WORK/typed/wrong.err"
 '
 
 # from_library <upatch>: netdev.lua as shirudo's library has it, signed

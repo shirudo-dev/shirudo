@@ -2296,9 +2296,11 @@ proof: ``dns_name_valid()`` of :src:`util/string.c` at its limits of a
 :src:`util/tpm_wire.c`, the first of which the ``tpm-wire`` fuzz target
 round-trips; ``upatch_rodata_symbol_range()`` of
 :src:`util/upatch_rodata.c`, the range of ``.rodata`` the builder
-rewrites, and ``vars_by_unique_name()`` there, which sorts the variables
+rewrites, ``vars_by_unique_name()`` there, which sorts the variables
 an attach script gets and drops a name two of them have, and which the
-``rodata`` fuzz target holds to names in rising order;
+``rodata`` fuzz target holds to names in rising order, and
+``upatch_btf_map_types()``, the types a map has for its keys and
+values, which that target holds to types of the BTF;
 ``chain_init_event()`` of :src:`util/chain.c` on a set that is
 not empty; ``upatch_name_signed()`` and ``upatch_member_valid()`` of
 :src:`util/upatch.c`; the reading of
@@ -2345,7 +2347,9 @@ host match of
 arithmetic of ``shirudo.page_slots()`` and
 ``shirudo.fixed_records()`` in :src:`util/upatch_decode.c` and the
 memory cap of a script's state in :src:`util/lua_sandbox.c`; the checks
-``read_plan()`` makes of an attach script's plan, the limits of
+``read_plan()`` makes of an attach script's plan, the bytes
+``encode_value()`` writes for a table of the plan by the BTF type of its
+map, the limits of
 ``shirudo.nl_dump()`` and the strings ``attach_script_open()`` lays out
 in :src:`util/attach.c`; and the
 label comparisons of

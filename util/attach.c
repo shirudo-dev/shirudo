@@ -11,11 +11,14 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <lua.h>
 #include <lauxlib.h>
+
+#include <bpf/btf.h>
 
 #include <shirudo/misc.h>
 #include <shirudo/overflow.h>
@@ -575,17 +578,355 @@ static struct attach_map *note_map(lua_State *L, struct attach_plan *plan,
 	return map;
 }
 
+#define ENCODE_DEPTH_MAX	8
+/* Below this a Lua number is one whole number and no other rounds to it. */
+#define LUA_WHOLE_END		9007199254740992.0
+
+enum entry_part {
+	ENTRY_KEY,
+	ENTRY_VALUE,
+};
+
+static const char *const part_names[] = {
+	[ENTRY_KEY] = "key",
+	[ENTRY_VALUE] = "value",
+};
+
+/* What is encoded, for the error a value raises that its type does not take. */
+struct encoding {
+	const struct btf	*btf;
+	int			entry;
+	enum entry_part		part;
+	/* The innermost member on the way to the value, or NULL. */
+	const char		*member;
+};
+
+static int refuse(lua_State *L, const struct encoding *enc, const char *why)
+{
+	const char *part = part_names[enc->part];
+
+	if (enc->member)
+		return luaL_error(L, "map entry %d has a %s whose member %s %s",
+				  enc->entry, part, enc->member, why);
+	return luaL_error(L, "map entry %d has a %s that %s", enc->entry, part,
+			  why);
+}
+
+struct whole {
+	__u64	magnitude;
+	bool	negative;
+};
+
+/*
+ * The whole number on top of the stack: a number, or a string of decimal
+ * digits, which slot:u64() returns and which holds what a number cannot.
+ */
+static bool read_whole(lua_State *L, struct whole *out)
+{
+	const char *text;
+	lua_Number n;
+	size_t len;
+
+	switch (lua_type(L, -1)) {
+	case LUA_TNUMBER:
+		n = lua_tonumber(L, -1);
+		if (!(n > -LUA_WHOLE_END && n < LUA_WHOLE_END) ||
+		    shirudo_trunc(n) != n)
+			return false;
+		out->negative = n < 0;
+		out->magnitude = (__u64)(out->negative ? -n : n);
+		return true;
+	case LUA_TSTRING:
+		text = lua_tolstring(L, -1, &len);
+		out->negative = len && text[0] == '-';
+		if (out->negative) {
+			text++;
+			len--;
+		}
+		return !parse_u64(text, len, UINT64_MAX, &out->magnitude);
+	default:
+		return false;
+	}
+}
+
+/* The number in the size bytes of an integer, when one of that size holds it. */
+static bool store_whole(const struct whole *w, bool is_signed, __u8 *out,
+			size_t size)
+{
+	__u32 bits = (__u32)size * 8;
+	__u64 max, raw;
+	size_t i;
+
+	if (is_signed) {
+		max = ((__u64)1 << (bits - 1)) - 1;
+		if (w->magnitude > max + w->negative)
+			return false;
+	} else {
+		max = bits == 64 ? UINT64_MAX : ((__u64)1 << bits) - 1;
+		if (w->magnitude > max || (w->negative && w->magnitude))
+			return false;
+	}
+	raw = w->negative ? 0 - w->magnitude : w->magnitude;
+	for (i = 0; i < size; i++)
+		out[i] = (__u8)(raw >> (8 * i));
+	return true;
+}
+
+static void encode_int(lua_State *L, const struct encoding *enc,
+		       const struct btf_type *t, __u8 *out, size_t size)
+{
+	struct whole w;
+
+	if (!t->size || t->size > sizeof(__u64) || t->size > size ||
+	    btf_int_offset(t) || btf_int_bits(t) != t->size * 8)
+		refuse(L, enc, "has an integer type that shirudo does not encode");
+	if (btf_int_encoding(t) & BTF_INT_BOOL) {
+		if (!lua_isboolean(L, -1))
+			refuse(L, enc, "takes true or false");
+		out[0] = (__u8)lua_toboolean(L, -1);
+		return;
+	}
+	if (!read_whole(L, &w) ||
+	    !store_whole(&w, btf_int_encoding(t) & BTF_INT_SIGNED, out, t->size))
+		refuse(L, enc, "takes a whole number in the range of its type");
+}
+
+/* The value of the enumerator with the name, signed where the type is. */
+static bool enumerator(const struct btf *btf, const struct btf_type *t,
+		       const char *name, size_t len, struct whole *out)
+{
+	__u32 i;
+
+	for (i = 0; i < btf_vlen(t); i++) {
+		const char *have;
+		__u64 raw;
+
+		if (btf_is_enum64(t)) {
+			have = btf__name_by_offset(btf, btf_enum64(t)[i].name_off);
+			raw = btf_enum64_value(&btf_enum64(t)[i]);
+		} else {
+			have = btf__name_by_offset(btf, btf_enum(t)[i].name_off);
+			raw = btf_kflag(t) ? (__u64)(__s64)btf_enum(t)[i].val :
+					     (__u32)btf_enum(t)[i].val;
+		}
+		if (!have || !span_equals_str(name, len, have))
+			continue;
+		out->negative = btf_kflag(t) && (__s64)raw < 0;
+		out->magnitude = out->negative ? 0 - raw : raw;
+		return true;
+	}
+	return false;
+}
+
+static void encode_enum(lua_State *L, const struct encoding *enc,
+			const struct btf_type *t, __u8 *out, size_t size)
+{
+	bool known = false;
+	const char *name;
+	struct whole w;
+	size_t len;
+
+	if (!t->size || t->size > sizeof(__u64) || t->size > size)
+		refuse(L, enc, "has an enumeration type that shirudo does not encode");
+	/* No enumerator has the name of a number, which starts with a digit or a sign. */
+	if (lua_type(L, -1) == LUA_TSTRING) {
+		name = lua_tolstring(L, -1, &len);
+		known = enumerator(enc->btf, t, name, len, &w);
+	}
+	if ((!known && !read_whole(L, &w)) ||
+	    !store_whole(&w, btf_kflag(t), out, t->size))
+		refuse(L, enc, "takes the name of an enumerator or a whole number in the range of its type");
+}
+
+static void encode_value(lua_State *L, const struct encoding *enc, __u32 type_id,
+			 __u8 *out, size_t size, __u32 depth);
+
+static int refuse_array(lua_State *L, const struct encoding *enc)
+{
+	return refuse(L, enc,
+		      "takes a list of no more elements than its array has, or a string where they are bytes");
+}
+
+/* A string for an array of bytes, a list for any, each no longer than the array. */
+static void encode_array(lua_State *L, const struct encoding *enc,
+			 const struct btf_type *t, __u8 *out, size_t size,
+			 __u32 depth)
+{
+	const struct btf_array *array = btf_array(t);
+	__s64 elem_size = btf__resolve_size(enc->btf, array->type);
+	int value = lua_gettop(L), elem_id;
+	const struct btf_type *elem;
+	const char *bytes;
+	size_t total, n, i;
+
+	if (elem_size <= 0 ||
+	    check_mul_overflow((size_t)elem_size, (size_t)array->nelems, &total) ||
+	    total > size)
+		refuse(L, enc, "has an array type that shirudo does not encode");
+	if (lua_type(L, value) == LUA_TSTRING) {
+		elem_id = btf__resolve_type(enc->btf, array->type);
+		elem = elem_id > 0 ? btf__type_by_id(enc->btf, (__u32)elem_id) : NULL;
+		bytes = lua_tolstring(L, value, &n);
+		if (!elem || !btf_is_int(elem) || elem_size != 1 || n > array->nelems)
+			refuse_array(L, enc);
+		memcpy(out, bytes, n);
+		return;
+	}
+	if (!lua_istable(L, value))
+		refuse_array(L, enc);
+	n = lua_objlen(L, value);
+	if (n > array->nelems || table_entries(L, value) != n)
+		refuse_array(L, enc);
+	for (i = 0; i < n; i++) {
+		lua_rawgeti(L, value, (int)i + 1);
+		encode_value(L, enc, array->type, out + i * (size_t)elem_size,
+			     (size_t)elem_size, depth + 1);
+		lua_pop(L, 1);
+	}
+}
+
+/* Raises for the field of the table that names no member of the type. */
+static void refuse_field(lua_State *L, const struct encoding *enc,
+			 const struct btf_type *t, int table)
+{
+	const struct btf_member *m = btf_members(t);
+	__u32 i;
+
+	lua_pushnil(L);
+	while (lua_next(L, table)) {
+		const char *field = NULL, *name;
+
+		if (lua_type(L, -2) == LUA_TSTRING)
+			field = lua_tostring(L, -2);
+		for (i = 0; field && i < btf_vlen(t); i++) {
+			name = btf__name_by_offset(enc->btf, m[i].name_off);
+			if (name && name[0] && !strcmp(name, field))
+				break;
+		}
+		if (!field)
+			refuse(L, enc, "has a field without a name");
+		if (i == btf_vlen(t))
+			luaL_error(L, "map entry %d has a %s with the field %s, which its type has no member for",
+				   enc->entry, part_names[enc->part], field);
+		lua_pop(L, 1);
+	}
+	refuse(L, enc, "has fields that are not the members of its type");
+}
+
+/*
+ * The members the table names, as a C initializer sets them: one the table
+ * leaves out stays zero, and so does a member without a name.
+ */
+static void encode_members(lua_State *L, const struct encoding *enc,
+			   const struct btf_type *t, __u8 *out, size_t size,
+			   __u32 depth)
+{
+	const struct btf_member *m = btf_members(t);
+	struct encoding at = *enc;
+	int table = lua_gettop(L);
+	size_t found = 0;
+	__u32 i;
+
+	if (!lua_istable(L, table))
+		refuse(L, enc, "takes a table of its members");
+	for (i = 0; i < btf_vlen(t); i++) {
+		const char *name = btf__name_by_offset(enc->btf, m[i].name_off);
+		size_t off = btf_member_bit_offset(t, i) / 8;
+		__s64 member_size;
+
+		if (!name || !name[0])
+			continue;
+		raw_field(L, table, name);
+		if (lua_isnil(L, -1)) {
+			lua_pop(L, 1);
+			continue;
+		}
+		found++;
+		at.member = name;
+		if (btf_member_bitfield_size(t, i) || btf_member_bit_offset(t, i) % 8)
+			refuse(L, &at, "is a bitfield, which shirudo does not encode");
+		member_size = btf__resolve_size(enc->btf, m[i].type);
+		if (member_size < 0 || off > size || (size_t)member_size > size - off)
+			refuse(L, &at, "has a type that shirudo does not encode");
+		encode_value(L, &at, m[i].type, out + off, (size_t)member_size,
+			     depth + 1);
+		lua_pop(L, 1);
+	}
+	if (btf_is_union(t) && found > 1)
+		refuse(L, enc, "sets more than one member of a union");
+	if (found != table_entries(L, table))
+		refuse_field(L, enc, t, table);
+}
+
+/* The value on top of the stack in the size bytes at out, which are zero. */
+static void encode_value(lua_State *L, const struct encoding *enc, __u32 type_id,
+			 __u8 *out, size_t size, __u32 depth)
+{
+	int id = btf__resolve_type(enc->btf, type_id);
+	const struct btf_type *t;
+
+	t = id > 0 ? btf__type_by_id(enc->btf, (__u32)id) : NULL;
+	if (!t || depth >= ENCODE_DEPTH_MAX)
+		refuse(L, enc, "has a type that shirudo does not encode");
+	luaL_checkstack(L, 4, "a map entry nests too deep");
+	switch (btf_kind(t)) {
+	case BTF_KIND_INT:
+		encode_int(L, enc, t, out, size);
+		break;
+	case BTF_KIND_ENUM:
+	case BTF_KIND_ENUM64:
+		encode_enum(L, enc, t, out, size);
+		break;
+	case BTF_KIND_STRUCT:
+	case BTF_KIND_UNION:
+		encode_members(L, enc, t, out, size, depth);
+		break;
+	case BTF_KIND_ARRAY:
+		encode_array(L, enc, t, out, size, depth);
+		break;
+	default:
+		refuse(L, enc, "has a type that shirudo does not encode");
+	}
+}
+
+/*
+ * The type the upatch declares for the keys or the values of a map, and
+ * its size, for an entry that gives one as something other than bytes.
+ */
+static __u32 entry_type(lua_State *L, const struct btf *btf, const char *map,
+			int nr, enum entry_part part, size_t *size)
+{
+	__u32 types[ARRAY_SIZE(part_names)] = {};
+	__s64 type_size;
+	int ret = -ENOENT;
+
+	if (btf)
+		ret = upatch_btf_map_types(btf, map, &types[ENTRY_KEY],
+					   &types[ENTRY_VALUE]);
+	if (ret == -ENOTUNIQ)
+		luaL_error(L, "map entry %d has a %s that is no string of bytes, and two maps of its upatch have the name %s",
+			   nr, part_names[part], map);
+	type_size = !ret && types[part] ? btf__resolve_size(btf, types[part]) :
+					   -ENOENT;
+	if (type_size <= 0 || type_size > ATTACH_MAP_BYTES_MAX)
+		luaL_error(L, "map entry %d has a %s that is no string of bytes, and its upatch declares no type for the %ss of the map %s",
+			   nr, part_names[part], part_names[part], map);
+	*size = (size_t)type_size;
+	return types[part];
+}
+
 /*
  * The maps the entries name and the bytes of their keys and values
  * together. No script code runs between this pass over the list and the
  * next, so both read the same entries.
  */
 static size_t survey_entries(lua_State *L, int list, size_t n,
-			     struct attach_plan *plan)
+			     const struct btf *btf, struct attach_plan *plan)
 {
-	static const char *const bytes[] = { "key", "value" };
-	size_t total = 0, len, i, f;
 	int entry = lua_gettop(L) + 1;
+	struct attach_map *map;
+	size_t total = 0, len, i;
+	enum entry_part part;
 	const char *name;
 
 	for (i = 0; i < n; i++) {
@@ -594,14 +935,16 @@ static size_t survey_entries(lua_State *L, int list, size_t n,
 			luaL_error(L, "map entry %d is no table", (int)i + 1);
 		raw_field(L, entry, "map");
 		name = map_name(L, "map entry", (int)i + 1, &len);
-		note_map(L, plan, name, len);
+		map = note_map(L, plan, name, len);
 		lua_pop(L, 1);
-		for (f = 0; f < ARRAY_SIZE(bytes); f++) {
-			raw_field(L, entry, bytes[f]);
-			if (lua_type(L, -1) != LUA_TSTRING)
-				luaL_error(L, "map entry %d has a %s that is no string of bytes",
-					   (int)i + 1, bytes[f]);
-			total += lua_objlen(L, -1);
+		for (part = ENTRY_KEY; part <= ENTRY_VALUE; part++) {
+			raw_field(L, entry, part_names[part]);
+			if (lua_type(L, -1) == LUA_TSTRING)
+				len = lua_objlen(L, -1);
+			else
+				entry_type(L, btf, map->name, (int)i + 1, part,
+					   &len);
+			total += len;
 			if (total > ATTACH_MAP_BYTES_MAX)
 				luaL_error(L, "the keys and values of the plan are more than %d bytes",
 					   (int)ATTACH_MAP_BYTES_MAX);
@@ -637,36 +980,52 @@ static void note_owned(lua_State *L, int list, struct attach_plan *plan)
 	}
 }
 
-/* The bytes of the string on top of the stack, behind those at *at. */
-static const __u8 *keep_bytes(lua_State *L, __u8 **at, __u32 *len_out)
+/*
+ * The key or the value on top of the stack behind the bytes at *at: a
+ * string as it is, anything else encoded by the type its map has for it.
+ */
+static const __u8 *keep_bytes(lua_State *L, const struct encoding *enc,
+			      const char *map, __u8 **at, __u32 *len_out)
 {
 	const char *bytes;
 	__u8 *kept = *at;
+	__u32 type;
 	size_t len;
 
-	bytes = lua_tolstring(L, -1, &len);
-	memcpy(kept, bytes, len);
+	if (lua_type(L, -1) == LUA_TSTRING) {
+		bytes = lua_tolstring(L, -1, &len);
+		memcpy(kept, bytes, len);
+	} else {
+		type = entry_type(L, enc->btf, map, enc->entry, enc->part, &len);
+		memset(kept, 0, len);
+		encode_value(L, enc, type, kept, len, 0);
+	}
 	*at += len;
 	*len_out = (__u32)len;
 	return kept;
 }
 
-static void read_entry(lua_State *L, struct attach_plan *plan, __u8 **at,
+static void read_entry(lua_State *L, const struct btf *btf, int nr,
+		       struct attach_plan *plan, __u8 **at,
 		       struct attach_map_entry *out)
 {
 	static const char *const fields[] = { "map", "key", "value" };
+	struct encoding enc = { .btf = btf, .entry = nr };
 	int entry = lua_gettop(L);
-	const char *name;
+	const char *name, *map;
 	size_t len;
 
 	known_fields_only(L, entry, "a map entry", fields, ARRAY_SIZE(fields));
 	raw_field(L, entry, "map");
 	name = lua_tolstring(L, -1, &len);
 	out->map = (__u32)(named_map(plan, name, len) - plan->maps);
+	map = plan->maps[out->map].name;
 	raw_field(L, entry, "key");
-	out->key = keep_bytes(L, at, &out->key_len);
+	enc.part = ENTRY_KEY;
+	out->key = keep_bytes(L, &enc, map, at, &out->key_len);
 	raw_field(L, entry, "value");
-	out->value = keep_bytes(L, at, &out->value_len);
+	enc.part = ENTRY_VALUE;
+	out->value = keep_bytes(L, &enc, map, at, &out->value_len);
 	lua_pop(L, 3);
 }
 
@@ -716,7 +1075,8 @@ static size_t entry_list(lua_State *L, int list)
 }
 
 /* A plan without the fields writes no map and owns none. */
-static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
+static void read_maps(lua_State *L, int returned, const struct btf *btf,
+		      struct attach_plan *plan)
 {
 	int list = lua_gettop(L) + 1, owned = list + 1;
 	size_t i, n, total;
@@ -732,7 +1092,7 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
 	plan->maps = xcalloc(ATTACH_MAPS_MAX, sizeof(*plan->maps));
 	if (!plan->maps)
 		luaL_error(L, "out of memory for the plan");
-	total = survey_entries(L, list, n, plan);
+	total = survey_entries(L, list, n, btf, plan);
 	note_owned(L, owned, plan);
 	qsort(plan->maps, plan->nr_maps, sizeof(*plan->maps), map_compare);
 	/* Entries without a byte still copy from and to an allocation. */
@@ -744,7 +1104,7 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
 	at = plan->bytes;
 	for (i = 0; i < n; i++) {
 		lua_rawgeti(L, list, (int)i + 1);
-		read_entry(L, plan, &at, &plan->entries[i]);
+		read_entry(L, btf, (int)i + 1, plan, &at, &plan->entries[i]);
 		plan->nr_entries++;
 		lua_pop(L, 1);
 	}
@@ -757,7 +1117,7 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
  * which the caller frees whether or not an error is raised here.
  */
 static void read_plan(lua_State *L, const struct attach_script *script,
-		      struct attach_plan *plan)
+		      const struct btf *btf, struct attach_plan *plan)
 {
 	static const char *const fields[] = { "links", "maps", "owned" };
 	int returned = lua_gettop(L), links = returned + 1;
@@ -785,7 +1145,7 @@ static void read_plan(lua_State *L, const struct attach_script *script,
 	}
 	sort_links(L, script, plan);
 	lua_pop(L, 1);
-	read_maps(L, returned, plan);
+	read_maps(L, returned, btf, plan);
 }
 
 /* Called protected with the run. */
@@ -799,7 +1159,7 @@ static int call_entrypoint(lua_State *L)
 	push_input(L, run);
 	push_reason(L, run->reason);
 	lua_call(L, 1, 1);
-	read_plan(L, run->script, run->plan);
+	read_plan(L, run->script, run->btf, run->plan);
 	return 0;
 }
 
