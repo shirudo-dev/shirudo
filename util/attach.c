@@ -23,10 +23,12 @@
 
 #include "attach.h"
 #include "json.h"
+#include "log.h"
 #include "lua_sandbox.h"
 #include "malloc.h"
 #include "netlink.h"
 #include "upatch.h"
+#include "upatch_rodata.h"
 
 #define ATTACH_INPUT_SCHEMA		1
 #define ATTACH_RUN_SECONDS		30u
@@ -46,6 +48,8 @@ struct attach_run {
 	const struct attach_export_link	*attached;
 	__u32				nr_attached;
 	struct json_emit		*body;
+	const struct upatch		*upatch;
+	struct rodata_vars		rodata;
 	__u32				dumps;
 	/* Bytes of answers the run may still take, netlink headers included. */
 	size_t				answer_room;
@@ -278,12 +282,27 @@ static int install_host_api(lua_State *L)
 	return 0;
 }
 
-/* The input table with what both functions read, left on the stack. */
-static void push_input(lua_State *L, const struct attach_script *script)
+/* The variables of the upatch's .rodata, each a slot over its signed bytes. */
+static void push_rodata(lua_State *L, const struct rodata_vars *rodata)
 {
 	__u32 i;
 
-	lua_createtable(L, 0, 3);
+	lua_createtable(L, 0, (int)rodata->nr);
+	for (i = 0; i < rodata->nr; i++) {
+		lua_push_slot(L, rodata->vars[i].bytes, rodata->vars[i].size);
+		lua_setfield(L, -2, rodata->vars[i].name);
+	}
+}
+
+/* The input table with what both functions read, left on the stack. */
+static void push_input(lua_State *L, const struct attach_run *run)
+{
+	const struct attach_script *script = run->script;
+	__u32 i;
+
+	lua_createtable(L, 0, 4);
+	push_rodata(L, &run->rodata);
+	lua_setfield(L, -2, "rodata");
 	lua_pushinteger(L, ATTACH_INPUT_SCHEMA);
 	lua_setfield(L, -2, "schema");
 	lua_createtable(L, (int)script->nr_programs, 0);
@@ -775,7 +794,7 @@ static int call_entrypoint(lua_State *L)
 	lua_getglobal(L, run->script->entrypoint);
 	if (!lua_isfunction(L, -1))
 		return luaL_error(L, "no function %s", run->script->entrypoint);
-	push_input(L, run->script);
+	push_input(L, run);
 	push_reason(L, run->reason);
 	lua_call(L, 1, 1);
 	read_plan(L, run->script, run->plan);
@@ -806,7 +825,7 @@ static int call_export(lua_State *L)
 	lua_getglobal(L, export);
 	if (!lua_isfunction(L, -1))
 		return luaL_error(L, "no function %s", export);
-	push_input(L, run->script);
+	push_input(L, run);
 	push_attached(L, run);
 	lua_sandbox_grant(run->sb, (__u64)run->nr_attached * ATTACH_INSNS_PER_LINK);
 	lua_call(L, 1, 1);
@@ -1052,15 +1071,33 @@ bool attach_plan_applied(const struct attach_plan *plan,
 	return true;
 }
 
+static int read_rodata(struct attach_run *run)
+{
+	int ret;
+
+	if (!run->upatch)
+		return 0;
+	ret = upatch_rodata_vars(run->upatch, &run->rodata);
+	if (!ret || ret == -ENOENT)
+		return 0;
+	pr_err("attach script: cannot read the .rodata of its upatch: %s",
+	       strerror(-ret));
+	return ret == -ENOMEM ? ret : -EINVAL;
+}
+
 /* The sources in a state of their own, then call, protected, with the run. */
 static int run_script(struct attach_run *run, lua_CFunction call)
 {
 	struct lua_sandbox sb;
 	int ret;
 
-	ret = lua_sandbox_open(&sb, "attach script");
-	if (ret)
+	ret = read_rodata(run);
+	if (!ret)
+		ret = lua_sandbox_open(&sb, "attach script");
+	if (ret) {
+		upatch_rodata_vars_free(&run->rodata);
 		return ret;
+	}
 	run->sb = &sb;
 	run->answer_room = ATTACH_ANSWER_BYTES_MAX;
 	lua_sandbox_deadline(&sb, ATTACH_RUN_SECONDS);
@@ -1073,15 +1110,18 @@ static int run_script(struct attach_run *run, lua_CFunction call)
 	if (ret)
 		lua_sandbox_report(sb.L, "attach script");
 	lua_sandbox_close(&sb);
+	upatch_rodata_vars_free(&run->rodata);
 	return ret;
 }
 
 int attach_script_plan(const struct attach_script *script,
-		       enum attach_reason reason, struct attach_plan *plan)
+		       const struct upatch *u, enum attach_reason reason,
+		       struct attach_plan *plan)
 {
 	struct attach_plan returned = {};
 	struct attach_run run = {
 		.script = script,
+		.upatch = u,
 		.reason = reason,
 		.plan = &returned,
 	};
@@ -1097,12 +1137,14 @@ int attach_script_plan(const struct attach_script *script,
 }
 
 int attach_script_export(const struct attach_script *script,
+			 const struct upatch *u,
 			 const struct attach_export_link *links, __u32 nr_links,
 			 size_t max_bytes, char **out, size_t *out_len)
 {
 	struct json_emit body = { .max = max_bytes };
 	struct attach_run run = {
 		.script = script,
+		.upatch = u,
 		.attached = links,
 		.nr_attached = nr_links,
 		.body = &body,

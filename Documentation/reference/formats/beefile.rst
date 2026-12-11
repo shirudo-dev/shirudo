@@ -262,7 +262,10 @@ compiler flags.
 Generated data for one ``const`` variable in the upatch's ``.rodata``. A
 generator program produces the variable's bytes from an input file at
 ``bpm build``, and an updater program does the same at ``bpm config
-update``, which re-signs the upatch without compiling it again.
+update``, which re-signs the upatch without compiling it again. The
+programs of the upatch read the variable, and so does its attach
+script, as ``input.rodata.<symbol>``
+(:doc:`/upatches/write/attach-scripts`).
 
 .. list-table::
    :header-rows: 1

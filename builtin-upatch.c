@@ -3309,7 +3309,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 			 "not in the initial network namespace");
 		return 1;
 	}
-	ret = attach_script_plan(&sl->script.script,
+	ret = attach_script_plan(&sl->script.script, sl->u,
 				 rep ? ATTACH_REASON_LOAD : ATTACH_REASON_BOOT,
 				 &sl->plan);
 	if (!ret) {
@@ -6656,7 +6656,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	struct attach_plan plan;
 	int ret;
 
-	ret = attach_script_plan(&w->script.script, ATTACH_REASON_EVENT,
+	ret = attach_script_plan(&w->script.script, &w->u, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
 		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and device links stay as they are",

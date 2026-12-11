@@ -115,6 +115,9 @@ The function takes one table and returns the plan:
    * - ``input.programs``
      - A list of the upatch's programs in the order of its program
        table, each with ``name``, the function name, and ``section``.
+   * - ``input.rodata``
+     - The variables of the upatch's ``.rodata`` by name, each a slot
+       over its bytes, which `Read settings`_ covers.
 
 The plan is a table with the field ``links``, a list, and optionally
 the fields ``maps``, which `Write map entries`_ covers, and ``owned``,
@@ -342,6 +345,49 @@ restore, a reconcile pass and ``status`` run the script of every upatch
 that has one, and the plan of a upatch without such a program has
 entries and no links.
 
+Read settings
+-------------
+
+A script reads its settings from where the programs of the upatch read
+theirs, a ``const volatile`` variable in ``.rodata``:
+
+.. code-block:: c
+
+   const volatile struct {
+   	__u32	mtu_floor;
+   	char	uplink[16];
+   } fw_settings = { 1280, "uplink0" };
+
+.. code-block:: lua
+
+   function attach(input)
+   	local settings = input.rodata.fw_settings
+   	local floor = settings:u32(0)
+   	local uplink = settings:cstring(4, 16)
+   	...
+   end
+
+``input.rodata`` has one slot for each variable of the ``.rodata``
+section, under the variable's name, over the bytes the upatch was
+signed with. Read it with ``slot:u8(off)`` to ``slot:u64(off)``,
+``slot:cstring(off, len)`` and ``slot:len()``, at the offsets the C
+type gives its members, padding included. A name that two variables
+share, as two ``static`` ones of different functions can, is not in the
+table, and neither is a variable of another section, ``.rodata.str1.1``
+or one a ``SEC()`` names.
+
+The values are those of the signed artifact. A
+``[[upatches.rodata]]`` table of the Beefile writes a variable at ``bpm
+build``, and ``bpm config update`` writes it again and re-signs
+(:doc:`/reference/formats/beefile`), so a setting changes without a
+change to the script, and the programs and the script read the same
+bytes. A setting in the text of the script changes only with a rebuild.
+
+A upatch built without BTF has an empty table. A ``.rodata`` that
+shirudo cannot find in the signed loader fails the script, with
+``attach script: cannot read the .rodata of its upatch`` in the
+journal.
+
 .. _attach-script-owned-maps:
 
 Own a map
@@ -461,8 +507,8 @@ record, the link record of :doc:`/reference/formats/map-export`:
      - Value
    * - ``input.schema``
      - ``1``
-   * - ``input.programs``
-     - The same list the function that returns the plan gets.
+   * - ``input.programs``, ``input.rodata``
+     - What the function that returns the plan gets.
    * - ``input.attached``
      - A list of the device links shirudo found for the upatch, the
        rows ``upatch get`` prints under ``Device links``

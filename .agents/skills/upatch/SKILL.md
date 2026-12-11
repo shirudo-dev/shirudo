@@ -36,6 +36,10 @@ walk through every command below.
   target writes them before it attaches a link, and an array value it
   rewrites can be read half written (`write/pitfalls.rst`). Such a map
   takes `BPF_F_RDONLY_PROG` when no program writes it.
+- The settings of an attach script go where the programs' go, in a
+  `const volatile` variable of `.rodata`: the script reads each as a
+  slot, `input.rodata.<name>`, with the values the upatch was signed
+  with, so `bpm config update` changes them without a rebuild.
 - An entry the plan stops naming stays in its map. Where it must go,
   as in a set of allowed addresses, name the map in the plan's `owned`:
   the target then deletes every entry the plan does not name, after it

@@ -1324,6 +1324,14 @@ Upatch format, metadata, and writers
        generator emits with every other field free; 48 bytes of data
      - The value it locates lies inside the data, with the size and type
        its section declares
+   * - ``upatch-rodata-vars``
+     - ``view_vars()``, ``upatch_rodata_vars_free()``
+     - A section of 1 to 3 variables with any offsets and sizes, 16 bytes
+       of ``.rodata``, a name of up to 2 characters or none, allocations
+       that may fail
+     - Every variable it keeps has a name and lies inside the bytes of
+       the section; no more of them than the section has; nothing leaks
+       and nothing is freed twice, when an allocation fails too
    * - ``upatch-btf``
      - ``btf_name_printable()``, ``btf_decl_printable()``,
        ``btf_unwrap()``
@@ -2288,7 +2296,10 @@ proof: ``dns_name_valid()`` of :src:`util/string.c` at its limits of a
 :src:`util/tpm_wire.c`, the first of which the ``tpm-wire`` fuzz target
 round-trips; ``upatch_rodata_symbol_range()`` of
 :src:`util/upatch_rodata.c`, the range of ``.rodata`` the builder
-rewrites; ``chain_init_event()`` of :src:`util/chain.c` on a set that is
+rewrites, and ``vars_by_unique_name()`` there, which sorts the variables
+an attach script gets and drops a name two of them have, and which the
+``rodata`` fuzz target holds to names in rising order;
+``chain_init_event()`` of :src:`util/chain.c` on a set that is
 not empty; ``upatch_name_signed()`` and ``upatch_member_valid()`` of
 :src:`util/upatch.c`; the reading of
 the eventlog behind boot restore in :src:`util/measured.c`,

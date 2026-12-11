@@ -391,6 +391,94 @@ out:
 	return ret;
 }
 
+void upatch_rodata_vars_free(struct rodata_vars *vars)
+{
+	__u32 i;
+
+	for (i = 0; i < vars->nr; i++)
+		xstrfree(vars->vars[i].name);
+	xfree(vars->vars, size_mul(vars->room, sizeof(*vars->vars)));
+	*vars = (struct rodata_vars){};
+}
+
+static int var_name_compare(const void *a, const void *b)
+{
+	const struct rodata_var *x = a, *y = b;
+
+	return strcmp(x->name, y->name);
+}
+
+/* Sorts the variables and takes out every name that two of them have. */
+static void vars_by_unique_name(struct rodata_vars *vars)
+{
+	struct rodata_var *v = vars->vars;
+	__u32 i, next, kept = 0;
+
+	qsort(v, vars->nr, sizeof(*v), var_name_compare);
+	for (i = 0; i < vars->nr; i = next) {
+		for (next = i + 1; next < vars->nr &&
+		     !strcmp(v[i].name, v[next].name); next++)
+			;
+		if (next == i + 1) {
+			v[kept++] = v[i];
+			continue;
+		}
+		while (i < next)
+			xstrfree(v[i++].name);
+	}
+	vars->nr = kept;
+}
+
+static int view_vars(const struct rodata_view *view, struct rodata_vars *vars)
+{
+	const struct btf_type *sec = btf__type_by_id(view->btf, view->type_id);
+	const struct btf_var_secinfo *infos = btf_var_secinfos(sec);
+	__u32 i, end;
+
+	vars->room = max(btf_vlen(sec), 1U);
+	vars->vars = xcalloc(vars->room, sizeof(*vars->vars));
+	if (!vars->vars)
+		return -ENOMEM;
+	for (i = 0; i < btf_vlen(sec); i++) {
+		const struct btf_type *var = btf__type_by_id(view->btf, infos[i].type);
+		struct rodata_var *kept = &vars->vars[vars->nr];
+		const char *name;
+
+		if (!var || !btf_is_var(var))
+			continue;
+		name = btf__name_by_offset(view->btf, var->name_off);
+		if (!name || !name[0])
+			continue;
+		if (check_add_overflow(infos[i].offset, infos[i].size, &end) ||
+		    end > view->size)
+			return -EINVAL;
+		kept->name = xstrdup(name);
+		if (!kept->name)
+			return -ENOMEM;
+		kept->bytes = view->bytes + infos[i].offset;
+		kept->size = infos[i].size;
+		vars->nr++;
+	}
+	return 0;
+}
+
+int upatch_rodata_vars(const struct upatch *u, struct rodata_vars *vars)
+{
+	struct rodata_view view = {};
+	int ret;
+
+	*vars = (struct rodata_vars){};
+	ret = btf_rodata_btf(u, &view);
+	if (!ret)
+		ret = view_vars(&view, vars);
+	btf__free(view.btf);
+	if (ret)
+		upatch_rodata_vars_free(vars);
+	else
+		vars_by_unique_name(vars);
+	return ret;
+}
+
 /*
  * The BTF may come from an unsigned package, and its names go to the
  * terminal: take printable ASCII alone, all that a kernel would load.

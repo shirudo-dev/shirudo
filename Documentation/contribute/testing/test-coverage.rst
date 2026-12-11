@@ -291,7 +291,8 @@ signed config image.
        name or an export function name that is no Lua identifier, a
        program name of more than 63
        bytes beside a manifest, a second manifest and another language
-       or API version fail the build
+       or API version fail the build; a script reads the variables of
+       the ``.rodata`` its upatch was built with
    * - ``t3016-attach-devices``
      - An attach script reads the devices of a private network
        namespace through :src:`bpf/lib/netdev.lua` and plans links by
@@ -541,7 +542,9 @@ signed config image.
        that owns a map a program writes fails a load with nothing
        pinned, the first two a pass with the entries and links as they
        were, and ``status`` names the map; a upatch without a program
-       for a device gets the entries of its plan from a pass as well
+       for a device gets the entries of its plan from a pass as well;
+       the script selects its devices by a ``.rodata`` variable of the
+       upatch, in a load, a pass and ``status``
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1310,7 +1313,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 52 of the modules in
+The unit suites in :src:`testing/unit/` cover 53 of the modules in
 :src:`util/`: ``attach``, ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
@@ -1325,7 +1328,7 @@ The unit suites in :src:`testing/unit/` cover 52 of the modules in
 ``tpm``,
 ``upatch``,
 ``upatch_decode``, ``upatch_maps``, ``upatch_pins``, ``upatch_resolve``,
-``upatch_verify`` and ``xdp``, and
+``upatch_rodata``, ``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1417,7 +1420,8 @@ output.
    * - ``registry-auth``
      - The container auth file
    * - ``rodata``
-     - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it
+     - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it,
+       and its variables as an attach script gets them
    * - ``serializer``
      - Serializer output pages
    * - ``tpm-wire``
@@ -1574,9 +1578,10 @@ Coverage by area
    * - Attach scripts
      - ``t3015``, ``t3016``, ``t3125`` for the map entries of a plan,
        and ``t3124`` and ``t8001`` for the record
-       of an export function. Fuzz: ``upatch``, ``upatch-info``. Unit:
+       of an export function. Fuzz: ``upatch``, ``upatch-info``,
+       ``rodata`` for the variables a script reads. Unit:
        ``attach``, ``lua_sandbox``, ``netlink``, ``upatch``,
-       ``upatch_maps``, ``upatch_verify``
+       ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3121``, ``t3122``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,

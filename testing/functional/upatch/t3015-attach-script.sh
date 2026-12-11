@@ -6,7 +6,8 @@
 # attach manifest names, in its order, from beside the program or else
 # from shirudo's library, with the names of the programs a script can
 # name, `shirudo upatch info` reports them offline, and the build refuses
-# a manifest it cannot embed whole.
+# a manifest it cannot embed whole. A script reads the variables of its
+# upatch's .rodata as input.rodata.
 # Needs clang + shirudo-build (skips otherwise).
 
 cd "$(dirname "$0")/../.."
@@ -168,6 +169,34 @@ test_expect_success 'a source that is missing fails the build' '
 	program "$WORK/missing" "$(manifest m "\"attach.lua\", \"gone.lua\"" attach)" &&
 	lua "$WORK/missing" &&
 	refused "$WORK/missing" "attach source gone.lua is neither at .*/missing/gone.lua nor at ./bpf/lib/gone.lua"
+'
+
+H=helper/test-attach-script
+settings='const volatile struct {
+	__u32 mtu;
+	char dev[16];
+} t3015_settings = { 1400, "uplink0" };'
+
+test_expect_success 'a script reads the .rodata variables its upatch was built with' '
+	[ -x "$H" ] &&
+	program "$WORK/rodata" "$(manifest m "\"attach.lua\"" attach)
+$settings" &&
+	cat >"$WORK/rodata/attach.lua" <<EOF &&
+function attach(input)
+	local settings = input.rodata.t3015_settings
+
+	assert(input.rodata.m:len() > 0 and input.rodata.absent == nil)
+	return { links = {}, maps = { {
+		map = "dev_mtu",
+		key = settings:cstring(4, 16),
+		value = shirudo.u32le(settings:u32(0)),
+	} } }
+end
+EOF
+	build "$WORK/rodata" &&
+	"$H" --upatch="$WORK/rodata/u.upatch" load attach - - \
+		"$WORK/rodata/attach.lua" >"$WORK/rodata/plan" &&
+	[ "$(cat "$WORK/rodata/plan")" = "map dev_mtu 75706c696e6b30 78050000" ]
 '
 
 # from_library <upatch>: netdev.lua as shirudo's library has it, signed

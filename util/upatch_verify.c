@@ -971,7 +971,8 @@ static int note_map_differences(struct checks_walk *w, const char *name,
 }
 
 static int export_rows(struct links_export *export,
-		       const struct attach_script *script)
+		       const struct attach_script *script,
+		       const struct upatch *u)
 {
 	const struct upatch_link_table *rows = export->rows;
 	struct attach_export_link *links = NULL;
@@ -990,8 +991,9 @@ static int export_rows(struct links_export *export,
 			.state = upatch_link_state_name(rows->rows[i].state),
 			.reason = rows->rows[i].reason,
 		};
-	ret = attach_script_export(script, links, rows->nr, export->max_bytes,
-				   &export->body, &export->body_len);
+	ret = attach_script_export(script, u, links, rows->nr,
+				   export->max_bytes, &export->body,
+				   &export->body_len);
 	xfree(links, (size_t)rows->nr * sizeof(*links));
 	return ret;
 }
@@ -1033,7 +1035,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		attach_script_close(&script);
 		return 0;
 	}
-	ret = attach_script_plan(&script.script, ATTACH_REASON_EVENT, &plan);
+	ret = attach_script_plan(&script.script, u, ATTACH_REASON_EVENT, &plan);
 	if (ret == -EINVAL) {
 		attach_script_close(&script);
 		w->c->nr_failed_scripts++;
@@ -1051,7 +1053,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	if (!ret)
 		ret = note_map_differences(w, name, &plan);
 	if (!ret && w->export)
-		w->export->ret = export_rows(w->export, &script.script);
+		w->export->ret = export_rows(w->export, &script.script, u);
 	attach_pins_free(&pins);
 	attach_plan_free(&plan);
 	attach_script_close(&script);

@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: BSD-2-Clause
+/* Copyright (c) 2026 Authors of shirudo */
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <shirudo/byteorder.h>
+#include <shirudo/string.h>
+
+#include "upatch.h"
+#include "upatch_rodata.h"
+#include "unit.h"
+
+#define CORPUS "fuzz/corpus/"
+
+/* make -C testing runs from testing/, and by hand from the top of the tree. */
+static __u8 *read_corpus(const char *name, size_t *len)
+{
+	static __u8 buf[1 << 16];
+	char path[PATH_MAX];
+	FILE *f;
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), CORPUS "%s", name) > 0);
+	f = fopen(path, "r");
+	if (!f) {
+		ASSERT_TRUE(strsprintf(path, sizeof(path), "testing/" CORPUS "%s", name) > 0);
+		f = fopen(path, "r");
+	}
+	ASSERT_TRUE(f);
+	*len = fread(buf, 1, sizeof(buf), f);
+	fclose(f);
+	return buf;
+}
+
+static void the_variables_of_rodata_come_by_name(void)
+{
+	struct rodata_vars vars;
+	struct upatch u;
+	size_t len;
+	__u8 *buf;
+
+	buf = read_corpus("rodata/struct", &len);
+	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
+	ASSERT_EQ(upatch_rodata_vars(&u, &vars), 0);
+	ASSERT_UEQ(vars.nr, 2);
+	EXPECT_STREQ(vars.vars[0].name, "fuzz_limits");
+	EXPECT_UEQ(vars.vars[0].size, 16);
+	EXPECT_UEQ(get_le32(vars.vars[0].bytes), 7);
+	EXPECT_TRUE(vars.vars[0].bytes >= buf && vars.vars[0].bytes + 16 <= buf + len);
+	EXPECT_STREQ(vars.vars[1].name, "fuzz_mask");
+	EXPECT_UEQ(vars.vars[1].size, 8);
+	upatch_rodata_vars_free(&vars);
+	EXPECT_TRUE(!vars.vars && !vars.nr);
+	upatch_close(&u);
+}
+
+static void a_name_two_variables_have_names_neither(void)
+{
+	static const char one[] = "fuzz_limits", other[] = "fuzz_mask\0\0";
+	struct rodata_vars vars;
+	struct upatch u;
+	size_t len;
+	__u8 *buf, *name;
+
+	BUILD_BUG_ON(sizeof(one) != sizeof(other));
+	buf = read_corpus("rodata/struct", &len);
+	name = memmem(buf, len, one, sizeof(one));
+	ASSERT_TRUE(name);
+	memcpy(name, other, sizeof(other));
+	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
+	ASSERT_EQ(upatch_rodata_vars(&u, &vars), 0);
+	EXPECT_UEQ(vars.nr, 0);
+	upatch_rodata_vars_free(&vars);
+	upatch_close(&u);
+}
+
+static void a_upatch_without_btf_has_no_variables(void)
+{
+	struct rodata_vars vars;
+	struct upatch u;
+	size_t len;
+	__u8 *buf;
+
+	buf = read_corpus("upatch/java", &len);
+	ASSERT_EQ(upatch_open_memory(buf, len, &u), 0);
+	EXPECT_EQ(upatch_rodata_vars(&u, &vars), -ENOENT);
+	EXPECT_TRUE(!vars.vars && !vars.nr);
+	upatch_close(&u);
+}
+
+static const struct unit_case cases[] = {
+	UNIT_CASE(the_variables_of_rodata_come_by_name),
+	UNIT_CASE(a_name_two_variables_have_names_neither),
+	UNIT_CASE(a_upatch_without_btf_has_no_variables),
+	{}
+};
+
+UNIT_SUITE(upatch_rodata, cases);

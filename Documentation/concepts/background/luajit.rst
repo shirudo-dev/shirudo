@@ -175,7 +175,8 @@ Three things differ.
 - Its input is the node. A host function, ``shirudo.nl_dump()``, sends
   one netlink dump request and returns the kernel's answers, which root
   with ``CAP_NET_ADMIN`` shapes. A decoder reads bytes that a signed
-  program wrote.
+  program wrote. The settings of the script are signed: it reads the
+  ``.rodata`` variables of its upatch as slots.
 - Its budget grows with that input, by 1000 instructions for each
   answer on top of the million, so a rule that looks at every device
   does not fail on a node for having many.

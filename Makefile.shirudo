@@ -881,9 +881,10 @@ testing/helper/test-conditions: testing/helper/test-conditions.c util/conditions
 
 testing/helper/test-attach-script: testing/helper/test-attach-script.c util/attach.o \
 		util/lua_sandbox.o util/netlink.o util/upatch.o util/json.o util/hex.o \
-		util/io.o util/seal.o util/log.o util/string.o util/malloc.o
+		util/io.o util/seal.o util/log.o util/string.o util/malloc.o \
+		util/upatch_rodata.o util/format.o $(LIBBPF_A)
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LUAJIT_LIBS)
+	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(LUAJIT_LIBS) $(LIBELF_LIBS) $(ZLIB_LIBS)
 
 testing/helper/test-harden: testing/helper/test-harden.c util/harden.o util/log.o \
 		util/string.o util/malloc.o
@@ -1428,7 +1429,8 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/tpm_wire.c util/upatch.c \
                               util/upatch_decode.c util/lua_sandbox.c util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
-                              util/upatch_resolve.c util/upatch_table.c \
+                              util/upatch_resolve.c util/upatch_rodata.c \
+                              util/upatch_table.c \
                               util/upatch_verify.c util/version_id.c \
                               util/xdp.c util/tcx.c util/netlink.c $(FUZZ_SEAL) $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which

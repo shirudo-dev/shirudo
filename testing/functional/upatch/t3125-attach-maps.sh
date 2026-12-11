@@ -13,10 +13,12 @@
 # `status` names a map that lacks entries of its plan, and one its plan
 # owns that holds others. The script of testing/fixtures/attach-maps.lua
 # writes the MTU of each veth end called mapt and a digit into dev_mtu
-# and into dev_seen, which its plan owns, under its index. A upatch
-# whose programs go on no device gets the entries of its plan from a
-# pass as well: testing/fixtures/attach-maps-plain.lua does the same
-# for the ends called mapq and a digit.
+# and into dev_seen, which its plan owns, under its index. It reads
+# mapt from the .rodata of the upatch, so every entry a case finds shows
+# that the load, the pass or `status` handed the script that variable.
+# A upatch whose programs go on no device gets the entries of its plan
+# from a pass as well: testing/fixtures/attach-maps-plain.lua does the
+# same for the ends called mapq and a digit.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh

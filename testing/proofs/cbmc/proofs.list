@@ -39,6 +39,7 @@ upatch-rodata-btf	--refine-arithmetic --object-bits 10 --unwind 16 LEN=4,10,15
 upatch-btf		--unwind 6 --unwindset btf_decl_printable.0:33,btf_name_printable.0:7,btf_unwrap.0:9
 upatch-btf-int		--unwind 2 --unwindset btf_integer.0:65,value_of_bits.0:65
 upatch-rodata		--refine-arithmetic --object-bits 12 --max-field-sensitivity-array-size 32 --unwind 25 --unwindset memcpy.0:49,strlen.0:18,strcmp.0:18 LEN=6,8,24
+upatch-rodata-vars	--memory-leak-check --malloc-may-fail --malloc-fail-null --unwind 5 --unwindset strlen.0:4,memcpy.0:17 LEN=1-3
 string-number-model	--unwind 6
 measured-fold-model	--unwind 7
 bpm-tree-follows	--unwind 4

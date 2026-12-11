@@ -24,4 +24,27 @@ int upatch_rodata_symbol_range(const struct upatch *u,
 			       struct rodata_range *range);
 int upatch_rodata_data_offset(const struct upatch *u, __u32 *offset);
 
+/* A variable of .rodata, its bytes those of the upatch's signed data. */
+struct rodata_var {
+	char		*name;
+	const __u8	*bytes;
+	__u32		size;
+};
+
+struct rodata_vars {
+	struct rodata_var	*vars;
+	__u32			nr;
+	__u32			room;
+};
+
+/*
+ * The variables of the upatch's .rodata by name, without those whose
+ * name another one has. -ENOENT for a upatch without BTF or without the
+ * section, which has none. It parses the BTF of the upatch, so its
+ * caller has the bytes verified first. Free the list with
+ * upatch_rodata_vars_free().
+ */
+int upatch_rodata_vars(const struct upatch *u, struct rodata_vars *vars);
+void upatch_rodata_vars_free(struct rodata_vars *vars);
+
 #endif /* SHIRUDO_UTIL_UPATCH_RODATA_H */

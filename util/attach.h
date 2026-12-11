@@ -107,9 +107,14 @@ struct attach_plan {
  * for a plan the check refuses: there is then no plan, which is not a
  * plan without links. -ENOMEM when the state cannot be made. Free a plan
  * with attach_plan_free().
+ *
+ * u is the upatch of the script, whose .rodata variables the function
+ * reads as input.rodata, or NULL for an empty table. The run parses the
+ * BTF of u, so its caller has the bytes verified first.
  */
 int attach_script_plan(const struct attach_script *script,
-		       enum attach_reason reason, struct attach_plan *plan);
+		       const struct upatch *u, enum attach_reason reason,
+		       struct attach_plan *plan);
 void attach_plan_free(struct attach_plan *plan);
 
 /* The link of the plan for the program on the device, or NULL. */
@@ -167,8 +172,10 @@ struct attach_export_link {
  * frees with xfree(*out, *out_len + 1). -ENODATA for a script that names
  * no export function, -EINVAL, after a message, for one that fails as a
  * plan's run does or returns what a log record cannot hold, or -ENOMEM.
+ * u is what it is to attach_script_plan().
  */
 int attach_script_export(const struct attach_script *script,
+			 const struct upatch *u,
 			 const struct attach_export_link *links, __u32 nr_links,
 			 size_t max_bytes, char **out, size_t *out_len);
 

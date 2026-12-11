@@ -39,7 +39,7 @@ static int plan_of_sources(const struct attach_source *sources, __u32 nr,
 		.nr_programs = ARRAY_SIZE(programs),
 	};
 
-	return attach_script_plan(&script, ATTACH_REASON_BOOT, plan);
+	return attach_script_plan(&script, NULL, ATTACH_REASON_BOOT, plan);
 }
 
 static int plan_of(const char *text, struct attach_plan *plan)
@@ -61,6 +61,46 @@ static int plan_returned(const char *value, struct attach_plan *plan)
 	if (strsprintf(text, sizeof(text), BODY("return %s"), value) < 0)
 		return -E2BIG;
 	return plan_of(text, plan);
+}
+
+#define RODATA_UPATCH	"fuzz/corpus/rodata/struct"
+
+static void a_script_reads_the_rodata_of_its_upatch(void)
+{
+	static const char text[] =
+		BODY("local limits, mask = input.rodata.fuzz_limits, input.rodata.fuzz_mask "
+		     "assert(limits:len() == 16 and limits:u32(0) == 7) "
+		     "assert(mask:len() == 8 and input.rodata.absent == nil) "
+		     "return { links = {} }");
+	struct attach_source source = {
+		.name = "unit.lua", .text = text, .len = sizeof(text) - 1,
+	};
+	struct attach_script script = {
+		.sources = &source,
+		.nr_sources = 1,
+		.entrypoint = "attach",
+		.programs = programs,
+		.nr_programs = ARRAY_SIZE(programs),
+	};
+	struct attach_plan plan = {};
+	struct upatch u;
+
+	/* make -C testing runs from testing/, and by hand from the top of the tree. */
+	if (upatch_open(RODATA_UPATCH, &u))
+		ASSERT_EQ(upatch_open("testing/" RODATA_UPATCH, &u), 0);
+	ASSERT_EQ(attach_script_plan(&script, &u, ATTACH_REASON_BOOT, &plan), 0);
+	attach_plan_free(&plan);
+	upatch_close(&u);
+}
+
+static void a_script_without_a_upatch_reads_an_empty_rodata(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_of(BODY("assert(type(input.rodata) == 'table') "
+			       "assert(next(input.rodata) == nil) "
+			       "return { links = {} }"), &plan), 0);
+	attach_plan_free(&plan);
 }
 
 static void a_script_returns_its_plan(void)
@@ -410,7 +450,7 @@ static void a_name_two_programs_share_names_neither(void)
 	};
 	struct attach_plan plan = {};
 
-	EXPECT_EQ(attach_script_plan(&script, ATTACH_REASON_LOAD, &plan), -EINVAL);
+	EXPECT_EQ(attach_script_plan(&script, NULL, ATTACH_REASON_LOAD, &plan), -EINVAL);
 }
 
 static void a_plan_holds_as_many_links_as_the_cap(void)
@@ -681,8 +721,8 @@ static int export_of(const char *text, const struct attach_export_link *links,
 	size_t len = 0;
 	int ret;
 
-	ret = attach_script_export(&script, links, nr_links, max_bytes, &body,
-				   &len);
+	ret = attach_script_export(&script, NULL, links, nr_links, max_bytes,
+				   &body, &len);
 	if (ret)
 		return ret;
 	if (strlen(body) != len || strscpy(out, body, size) < 0)
@@ -747,7 +787,7 @@ static void a_script_that_names_no_export_function_exports_nothing(void)
 	char *body = NULL;
 	size_t len = 0;
 
-	EXPECT_EQ(attach_script_export(&script, found, ARRAY_SIZE(found), 4096,
+	EXPECT_EQ(attach_script_export(&script, NULL, found, ARRAY_SIZE(found), 4096,
 				       &body, &len), -ENODATA);
 	EXPECT_TRUE(!body && !len);
 }
@@ -1174,6 +1214,8 @@ static void a_pinned_link_keeps_its_link_id(void)
 
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_script_returns_its_plan),
+	UNIT_CASE(a_script_reads_the_rodata_of_its_upatch),
+	UNIT_CASE(a_script_without_a_upatch_reads_an_empty_rodata),
 	UNIT_CASE(the_script_reads_why_it_runs_and_its_programs),
 	UNIT_CASE(sources_load_in_order_into_one_state),
 	UNIT_CASE(a_script_that_fails_returns_no_plan),
