@@ -10,7 +10,9 @@ Carried kernel patches
 
 The kernel changes shirudo needs. :src:`kernel/patches/` carries
 these changes for the test kernel and the production kernel, and a
-kernel built elsewhere needs the same changes.
+kernel built elsewhere needs the same changes. It also carries an LSM
+hook for cgroup migration that no program uses yet, which a kernel
+built elsewhere can leave out.
 
 Summary
 -------
@@ -23,6 +25,10 @@ Summary
      - Author
      - In bpf-next
      - Architectures
+   * - ``0001-cgroup-security-add-task_cgroup_attach-LSM-hook.patch``
+     - Daniel Borkmann
+     - No
+     - All
    * - ``0002-kbuild-drop-a-.0-sublevel-and-the-rc-suffix-from-the.patch``
      - Daniel Borkmann
      - No
@@ -56,8 +62,8 @@ Summary
 ``57fae4059380``: the top-level ``Makefile`` there puts the sublevel and
 ``EXTRAVERSION`` into ``KERNELVERSION`` whatever their value,
 ``arch/riscv/Makefile`` leaves the GlobalMerge pass on,
-``include/linux/lsm_hook_defs.h`` has no
-``tpm_command`` hook, ``fs/bpf_fs_kfuncs.c`` checks the calling task's
+``include/linux/lsm_hook_defs.h`` has neither a
+``task_cgroup_attach`` nor a ``tpm_command`` hook, ``fs/bpf_fs_kfuncs.c`` checks the calling task's
 read permission before it returns a ``security.bpf.`` xattr to an LSM
 program, the sleepable hook set of ``kernel/bpf/bpf_lsm.c`` lacks
 ``inode_mkdir``, ``inode_link``, ``inode_set_acl``, ``inode_remove_acl``,
@@ -80,6 +86,37 @@ bpf-next commit and builds the kernel package with the configuration in
 profile with ``--profile full``. Both profiles apply every patch on every
 architecture. CI checks the BTF ABI and LSM hooks of the test kernel
 before it stages the image for the test VM.
+
+Cgroup migration LSM hook
+-------------------------
+
+Subject
+    cgroup, security: add task_cgroup_attach LSM hook
+
+Files
+    ``include/linux/lsm_hook_defs.h``, ``include/linux/security.h``,
+    ``kernel/cgroup/cgroup.c``, ``security/security.c``.
+
+What it changes
+    ``cgroup_attach_task()``, which a write to ``cgroup.procs`` or
+    ``cgroup.threads`` reaches, and ``cgroup_can_fork()``, for a
+    ``clone3()`` with ``CLONE_INTO_CGROUP``, call a new hook,
+    ``security_task_cgroup_attach(task, dst_cgrp)``, before the task
+    joins the destination cgroup, and refuse the migration or the fork
+    when the hook does.
+
+Why shirudo carries it
+    No program in :src:`bpf/` or :src:`upatches/` attaches to the hook
+    yet. It is for a program that decides which cgroup a task may join.
+    Without the hook, such a program sees only the open of the
+    destination's ``cgroup.procs``, without the task, and misses a
+    ``clone3()`` with ``CLONE_INTO_CGROUP``, which opens no control
+    file.
+
+Without it
+    Nothing in the tree fails: the pre-flight check ``kernel_lsm_hooks``
+    asks only for the hooks of the programs shirudo embeds. A program
+    that attaches to ``lsm/task_cgroup_attach`` does not load.
 
 Kernel release without a zero sublevel and an rc suffix
 -------------------------------------------------------
