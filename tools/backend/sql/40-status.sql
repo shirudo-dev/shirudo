@@ -56,6 +56,8 @@ LEFT JOIN
 -- The device links of every node, one row per link, from the link table
 -- its newest record names. A node whose record names no table, or one
 -- that did not arrive, has no row here, and latest still has its counts.
+-- The links into files of a table, its uprobe_links, have no row here
+-- either and are in those counts.
 -- The rows are the node's own account, as the rest of its record is, and
 -- tenant is the one that record was filed under. A table is found by
 -- the hash of its bytes alone, so two tenants whose nodes report the

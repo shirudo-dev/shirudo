@@ -12,7 +12,7 @@
 # as one without it. The binary of a uprobe is named to the kernel by
 # its descriptor's entry too: under a tree whose entries all lead to a
 # copy of the binary, the probe must still go into the file the signed
-# path names.
+# path names, and a link of a plan into the file its plan names.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -28,11 +28,18 @@ UPROBE=shirudo-test-uprobe
 UPROBE_PIN="/run/shirudo/bpffs/upatches/$UPROBE"
 TARGET="$FIXTURES/shirudo-test-uprobe-target"
 RUNTIME=/tmp/shirudo-test-uprobe-target
+PLAN=shirudo-test-uprobe-plan
+PLAN_PIN="/run/shirudo/bpffs/upatches/$PLAN"
+# The directory testing/fixtures/uprobe-plan.lua names.
+PLAN_DIR=/tmp/shirudo-uprobe-plan
 [ -s "$LOAD" ] && [ -s "$UNLOAD" ] || test_skip_all "missing lifecycle fixture"
 [ -s "$FIXTURES/$UPROBE.upatch" ] && [ -s "$FIXTURES/$UPROBE.unload.upatch" ] &&
 	[ -s "$TARGET" ] || test_skip_all "missing uprobe fixture"
 [ ! -e "$PIN" ] || test_skip_all "$NAME is loaded"
 [ ! -e "$UPROBE_PIN" ] || test_skip_all "$UPROBE is loaded"
+[ -s "$FIXTURES/$PLAN.upatch" ] && [ -s "$FIXTURES/$PLAN.unload.upatch" ] ||
+	test_skip_all "missing uprobe-plan fixture"
+[ ! -e "$PLAN_PIN" ] || test_skip_all "$PLAN is loaded"
 W=/tmp/t6127
 rm -rf "$W"
 mkdir -p "$W"
@@ -45,13 +52,17 @@ cleanup() {
 		"$SHIRUDO_BIN" upatch unload "$FIXTURES/$UPROBE.unload.upatch" \
 			>/dev/null 2>&1 || true
 	fi
-	rm -rf "$W"
+	if [ -e "$PLAN_PIN" ]; then
+		"$SHIRUDO_BIN" upatch unload "$FIXTURES/$PLAN.unload.upatch" \
+			>/dev/null 2>&1 || true
+	fi
+	rm -rf "$W" "$PLAN_DIR"
 }
 trap cleanup EXIT
 
-# hits: the calls the probe of $UPROBE counted.
+# hits <upatch>: the calls its probe counted.
 hits() {
-	"$SHIRUDO_BIN" upatch get "$UPROBE" --json >"$W/get.json" &&
+	"$SHIRUDO_BIN" upatch get "$1" --json >"$W/get.json" &&
 	python3 - "$W/get.json" <<'PY'
 import json
 import sys
@@ -114,9 +125,23 @@ test_expect_success 'a uprobe loaded under it goes into the file its path names'
 		>/dev/null 2>&1 &&
 	[ -e "$UPROBE_PIN/link" ] &&
 	"$W/copy" &&
-	[ "$(hits)" = 0 ] &&
+	[ "$(hits "$UPROBE")" = 0 ] &&
 	"$RUNTIME" &&
-	[ "$(hits)" = 1 ]
+	[ "$(hits "$UPROBE")" = 1 ]
+'
+
+test_expect_success 'and so does a link of a plan loaded under it' '
+	mkdir -p "$PLAN_DIR" &&
+	cp "$TARGET" "$PLAN_DIR/target" &&
+	chmod 0755 "$PLAN_DIR/target" &&
+	unshare -m sh "$W/fake.sh" "$W" "$W/copy" \
+		"$SHIRUDO_BIN" upatch load "$FIXTURES/$PLAN.upatch" \
+		>/dev/null 2>&1 &&
+	[ -e "$PLAN_PIN/uprobe_prog_0" ] &&
+	"$W/copy" &&
+	[ "$(hits "$PLAN")" = 0 ] &&
+	"$PLAN_DIR/target" &&
+	[ "$(hits "$PLAN")" = 1 ]
 '
 
 test_done

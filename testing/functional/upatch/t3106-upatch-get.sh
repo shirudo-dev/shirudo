@@ -55,7 +55,7 @@ assert set(doc) == {"schema", "upatch"} and doc["schema"] == 1, doc
 u = doc["upatch"]
 assert set(u) == {"name", "location", "program_id", "loaded_at", "age_sec",
                   "payload_sha256", "missed_runs", "programs", "links",
-                  "links_error", "source", "maps"}, u
+                  "uprobe_links", "links_error", "source", "maps"}, u
 assert u["name"] == "shirudo-test-marker"
 assert u["location"] == "fentry/do_nanosleep"
 assert u["program_id"] > 0
@@ -75,6 +75,7 @@ lines = [(f["path"], line["line"], line["src"])
 assert any(path.endswith("/marker.bpf.c") and n > 0 and
            "shirudo_test_marker" in src for path, n, src in lines), lines
 assert u["links"] == [] and u["links_error"] is None, u
+assert u["uprobe_links"] == [], u
 assert u["maps"] == []
 PY
 '

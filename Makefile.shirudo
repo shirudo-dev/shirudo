@@ -326,6 +326,7 @@ UTIL_SRCS := \
     util/upatch_maps_otel.c \
     util/elf_target.c \
     util/upatch_pins.c \
+    util/upatch_probes.c \
     util/upatch_verify.c \
     util/upatch_files.c \
     util/upatch_resolve.c \
@@ -1491,6 +1492,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/upatch_files.c util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/tenant.c \
+                              util/upatch_probes.c \
                               util/upatch_resolve.c util/upatch_rodata.c \
                               util/upatch_table.c \
                               util/upatch_usdt.c util/upatch_verify.c \

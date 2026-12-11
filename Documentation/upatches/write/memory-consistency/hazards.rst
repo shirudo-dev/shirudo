@@ -120,6 +120,9 @@ between on the CPU under each model:
 
 What the table cannot carry:
 
+- The rows of ``uprobe`` and ``uretprobe`` hold for a program whose
+  section names no binary as well. The plan of its attach script says
+  which files it runs in, not how its runs interleave.
 - A sleepable run gives the CPU to another run at any sleeping call.
 - An ``lsm`` hook a softirq calls can run on top of one a process
   called.

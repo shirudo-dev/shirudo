@@ -256,7 +256,11 @@ signed config image.
      - ``uprobe`` and ``uretprobe`` functions, function offsets and raw
        file offsets, ``uprobe.multi`` and ``uretprobe.multi`` globs,
        sleepable ``.s`` forms included, to file offsets and the target's
-       build ID, and the uprobe forms the builder refuses; ``build`` and
+       build ID, and the uprobe forms the builder refuses; a ``uprobe``
+       or ``uretprobe`` section without a binary, sleepable or not,
+       records the kind a plan places beside an attach script and is
+       refused without one, and ``uprobe.multi`` without a binary is
+       refused either way; ``build`` and
        ``bpm build`` read the binary from ``--uprobe-file`` or inside
        ``--sysroot``, an absolute link resolved there, and refuse a
        ``--uprobe-file`` no section reads
@@ -361,7 +365,9 @@ signed config image.
        recording, a dump or a build ID the recording lacks fails the
        script, and a file that is no recording or a upatch without a
        script gives no plan; a build ID a script reads comes from the
-       recording, whatever file the path names by then; the policy
+       recording, whatever file the path names by then; the links a
+       plan puts into files are printed in a section of their own, with
+       the bytes a link expects; the policy
        labels of a plan are printed by path and then
        by bit, and a plan with a label is refused for a upatch that
        does not declare the policy maps. Left out without a private
@@ -386,7 +392,11 @@ signed config image.
        variables of the ``.rodata`` its upatch was built with; a key or
        a value a plan gives as a table is encoded by the type of its
        map, and a table with a field its type has no member for is no
-       plan
+       plan; a ``uprobe`` and a ``uretprobe.s`` program without a binary
+       build with a script whose plan puts each into a file by build ID,
+       offset and cookie, a link that names a device for such a program
+       or a file for another is no plan, and an export function reads
+       the links into files
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -623,6 +633,22 @@ signed config image.
        listed under ``BinariesCovered`` in ``status`` until a reconcile
        pass labels it, with no register event; a pass writes no label
        that holds its bits, and an unload leaves the labels
+   * - ``t3130-uprobe-plan``
+     - A ``uprobe`` and a ``uretprobe`` program without a binary go
+       into the file their plan names by build ID, and a run of the
+       file runs both, the first with the cookie of its link; ``upatch
+       get`` and ``upatch plan`` show the links; a copy that replaces
+       the file is a difference in ``status`` until a reconcile pass
+       gives it links, with no register event, and the file it replaced
+       keeps its own; a file of another build is left alone, and a load
+       without the file gives a upatch that waits for it; a link that
+       does not ask to be skipped waits once loaded, is counted by
+       ``status`` and fails a load, as ``attach_target_missing`` or
+       ``binary_mismatch``; a link whose expected bytes the file does
+       not hold fails a load as ``uprobe_site_mismatch``, and one whose
+       file is on overlayfs as ``attach_target_overlay``; a pass
+       removes a link its plan stops naming, and an unload removes the
+       links of every file
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -950,7 +976,8 @@ signed config image.
        refused and counted
    * - ``t6127-proc-substitution``
      - Config read through a substituted ``/proc``, and a uprobe that
-       still goes into the file its path names
+       still goes into the file its path names, the link of a plan
+       included
    * - ``t6128-register-lock``
      - The lock that keeps register and eventlog in step, the same in a
        mount namespace of root's own
@@ -1649,7 +1676,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 62 of the modules in
+The unit suites in :src:`testing/unit/` cover 63 of the modules in
 :src:`util/`: ``attach``, ``attach_recording``, ``attest``, ``bpm_cleanup``,
 ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
@@ -1665,8 +1692,8 @@ The unit suites in :src:`testing/unit/` cover 62 of the modules in
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tcx``,
 ``tenant``, ``timefmt``, ``tpm``, ``tree_service``, ``upatch``,
 ``upatch_decode``, ``upatch_files``, ``upatch_maps``, ``upatch_pins``,
-``upatch_resolve``, ``upatch_rodata``, ``upatch_usdt``,
-``upatch_verify``, ``usdt`` and ``xdp``, and
+``upatch_probes``, ``upatch_resolve``, ``upatch_rodata``,
+``upatch_usdt``, ``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1885,11 +1912,14 @@ Coverage by area
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
        ``uprobe.multi.s`` (``t3107``), ``usdt`` and ``usdt.s`` (``t3123``),
-       a ``uprobe`` restored at boot (``t5108``) and left out at one
-       (``t5109``), a probed file replaced under a loaded upatch
-       (``t3122``), a target on overlayfs refused (``t6161``). Unit:
+       ``uprobe`` and ``uretprobe`` by plan (``t3130``), a ``uprobe``
+       restored at boot (``t5108``) and left out at one (``t5109``), a
+       probed file replaced under a loaded upatch (``t3122``), a target
+       on overlayfs refused (``t6161``). Unit:
        ``elf_target``, the open and the build ID check of a uprobe's
-       binary, ``upatch_files``, ``upatch_pins``
+       binary, ``upatch_files``, ``upatch_pins``, and
+       ``upatch_probes``, the links of a plan into files against the
+       pins
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -1964,6 +1994,7 @@ Coverage by area
        Unit: ``lua_sandbox``, ``upatch_decode``
    * - Attach scripts
      - ``t3016``, ``t3023``, ``t3127`` for the map entries of a plan,
+       ``t3130`` for its links into files,
        ``t3128`` for the plan ``upatch plan`` prints, ``t3021`` for
        the plan ``upatch replay`` prints over a recording, and
        ``t3126`` and ``t8001`` for the record
@@ -1972,7 +2003,8 @@ Coverage by area
        maps its plan names, ``attach-recording`` for the recording of
        its dumps and build IDs. Unit:
        ``attach``, ``attach_recording``, ``lua_sandbox``, ``netlink``,
-       ``upatch``, ``upatch_maps``, ``upatch_rodata``, ``upatch_verify``
+       ``upatch``, ``upatch_maps``, ``upatch_probes``, ``upatch_rodata``,
+       ``upatch_verify``
    * - tcx chains
      - ``t3017`` to ``t3019``, ``t3124``, ``t3132``, and ``t7005`` and
        ``t7009`` for the orders at ``bpm tree append``. Unit: ``tcx``,
@@ -2147,6 +2179,13 @@ Most of these attacks are open threats in
   a load and its links: the load runs its script under the register
   lock, so no test can hold it there. ``t3112`` covers the reconcile
   pass, whose second run of the script goes through the same code.
+- A boot restore of a upatch whose plan puts a program into a file:
+  the links it leaves out while the initrd lacks the file, and the
+  warning for one that does not ask to be skipped. ``t3130`` covers the
+  load and the reconcile pass that attaches them later.
+- A link of a plan into a file whose probe the kernel refuses
+  (``uprobe_refused``): no test has a file with the build ID of a link
+  and an offset the kernel takes no probe at.
 - Loading an older artifact signed by the same key, and an unload
   directive signed by another trusted key than the load.
 - Stopping a running shirudo with ``SIGSTOP``, ``mount_setattr(2)``,
@@ -2272,7 +2311,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 29 of the 91 modules in :src:`util/` have no unit suite of their own.
+- 29 of the 92 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------

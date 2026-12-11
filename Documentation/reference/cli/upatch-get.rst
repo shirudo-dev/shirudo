@@ -9,8 +9,9 @@ shirudo upatch get
 ==================
 
 Describe a loaded upatch as the kernel holds it: when it was loaded,
-its payload, its programs with where they attach, its device links and
-its pinned maps, with the program source from BTF line info on request.
+its payload, its programs with where they attach, its links on devices
+and into files and its pinned maps, with the program source from BTF
+line info on request.
 
 Runs on: target, as root with the runtime binary. Requires: the upatch is
 loaded. Changes measured state: no.
@@ -48,6 +49,10 @@ the test ``upatch list`` and ``status`` take for loaded:
   device link it holds. ``get`` runs the script for the plan, as
   ``status`` does, and changes no link. `Device links`_ lists the
   columns and the states.
+- ``Uprobe links``, for a upatch with a uprobe or uretprobe program
+  that names no binary: a table with one row for each link into a file
+  the plan names and each such link the upatch holds that the plan does
+  not name. `Uprobe links`_ lists the columns and the states.
 - ``Maps``: a table of every pinned map, with NAME, TYPE, MAX ENTRIES and
   ENTRIES. ENTRIES counts the entries read, at most 256 unless
   ``--show-full``, with ``+`` when there are more; ``none`` for a map read
@@ -136,6 +141,80 @@ cannot be read: the records of the boot do not hold the upatch, its
 archive is not what was loaded, its attach script failed, or the command
 does not run in the initial network namespace.
 
+Uprobe links
+------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 18 64
+
+   * - Column
+     - JSON key
+     - Content
+   * - ``PROGRAM``
+     - ``program``
+     - The function of the program. ``?``, in JSON ``null``, for a link
+       the plan does not name that holds no program of the upatch.
+   * - ``SECTION``
+     - ``section``
+     - Its signed section name: ``uprobe``, ``uretprobe`` or a ``.s``
+       form. ``?``, in JSON ``null``, where the program is.
+   * - ``OFFSET``
+     - ``offset``
+     - The file offset of the probe, in hex in the table and a number
+       in JSON.
+   * - ``COOKIE``
+     - ``cookie``
+     - The cookie of the link, in hex in the table and a number in
+       JSON.
+   * - ``STATE``
+     - ``state``
+     - One of the states below.
+   * - ``BUILD ID``
+     - ``build_id``
+     - The GNU build ID the link names, in hex. ``?``, in JSON
+       ``null``, for a link the plan does not name: the kernel reports
+       neither the file nor the build of a link.
+   * - ``FILE``
+     - ``file``
+     - The path the link names. ``?``, in JSON ``null``, for a link the
+       plan does not name.
+   * - ``REASON``
+     - ``reason``
+     - Why a link is not attached or not in the plan. ``none``, in JSON
+       ``null``, for a link that is attached.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - State
+     - Meaning
+   * - ``attached``
+     - The upatch holds the link in the file the path names. While the
+       path names no file of the link's build, it holds the link in a
+       file the path named before.
+   * - ``pending``
+     - The plan names the link and the upatch does not hold it in the
+       file at the path. With the reason ``not attached`` the file has
+       the link's build, and the next pass of ``upatch reconcile``
+       attaches the link. With ``its file is absent``, ``its file is of
+       another build``, ``its path names no regular file`` or ``its
+       file cannot be read`` the link waits for a file of its build.
+   * - ``skipped``
+     - The path names no file of the link's build, and the plan gives
+       the link ``on_refusal = "skip"``. The plan is applied without
+       it. The reason is one of the first three above.
+   * - ``unplanned``
+     - The upatch holds a link that the plan does not name, with the
+       reason ``not in the plan``. The next pass removes it.
+
+The rows come in the order of the plan, by program, path, build ID,
+offset and cookie, then the links the plan does not name. A link has
+one row, however many files of its build hold it. ``Uprobe links:``
+with ``unavailable: <reason>`` stands in place of the table when the
+links cannot be read, as for `Device links`_.
+
 Options
 -------
 
@@ -159,7 +238,9 @@ Options
        ``program_id`` and ``missed_runs``), ``links`` (one object per
        row of `Device links`_, empty for a upatch without a device
        program, or ``null`` with the reason in ``links_error``, which
-       is ``null`` otherwise), ``source``, whether or not ``--source``
+       is ``null`` otherwise), ``uprobe_links`` (one object per row of
+       `Uprobe links`_, empty for a upatch without such a program, or
+       ``null`` with ``links``), ``source``, whether or not ``--source``
        is given, and ``maps``, one object per map as
        ``upatch map --json`` prints it, with its entries, or with
        ``name``, ``type``, ``max_entries`` and ``error`` when the read

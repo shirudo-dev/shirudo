@@ -540,14 +540,21 @@ Each program entry is 160 bytes:
    * - 16
      - tcx egress
      - ``tcx/egress``
+   * - 17
+     - uprobe by plan
+     - ``uprobe``, ``uprobe.s``
+   * - 18
+     - uretprobe by plan
+     - ``uretprobe``, ``uretprobe.s``
 
 :doc:`/upatches/write/attach-kinds` describes how the target attaches each kind.
-XDP and tcx retain the 160-byte entry and UPGM version 1; readers that
-do not know kind 8, 15 or 16 refuse it. The ``offset`` of such an entry
-is 0 and its ``target`` and ``map`` are empty, and a reader refuses one
-with anything else: the entry names no device. The plan of the attach
-script in the `ATSC section`_ does, as
-:doc:`/upatches/write/attach-kinds` says.
+XDP, tcx and the uprobe kinds by plan retain the 160-byte entry and
+UPGM version 1; readers that do not know kind 8, 15, 16, 17 or 18
+refuse it. The ``offset`` of such an entry is 0 and its ``target`` and
+``map`` are empty, and a reader refuses one with anything else: the
+entry names no device and no file, and a kind 17 or 18 entry has no
+``UPUT`` record. The plan of the attach script in the `ATSC section`_
+names them, as :doc:`/upatches/write/attach-kinds` says.
 
 When any entry has kind 7, 9, 10, 11 or 14, one ``UPUT`` block follows
 the program entries. When any entry has kind 12 or 13, one ``UPKS``
@@ -1077,8 +1084,8 @@ on an order that names no upatch, and on more than 64 entries.
 
 ``upatch load`` refuses with ``parser_rejected`` a section whose number
 of programs is not that of the program table or whose orders are not of
-tcx programs against other upatches, and a upatch with an XDP or a tcx
-program and no ``ATSC`` section. It runs the script in the
+tcx programs against other upatches, and a upatch with an XDP, a tcx or
+a kind 17 or 18 program and no ``ATSC`` section. It runs the script in the
 ``attach_plan`` phase (:doc:`/upatches/write/attach-scripts`).
 
 SHPL section

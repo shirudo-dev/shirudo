@@ -51,6 +51,8 @@
 #define BPFFS_DIR		RUN_DIR "/bpffs"
 #define XDP_PROG_PIN_PREFIX	"xdp_prog_"
 #define TCX_PROG_PIN_PREFIX	"tcx_prog_"
+#define UPROBE_PROG_PIN_PREFIX	"uprobe_prog_"
+#define UPROBE_LINK_PIN_PREFIX	"uprobe_link_"
 #define LINK_PIN_PREFIX		"link_"
 /* The init record written from the initrd, until the root adopts it. */
 #define EVENTLOG_PENDING_PATH	RUN_DIR "/eventlog.pending"

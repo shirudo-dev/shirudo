@@ -358,9 +358,10 @@ written as U+FFFD, and a control character as its JSON escape.
      - ``WARN``
      - ``<n> differences between attach plans and what is applied:
        ...``, each ``<upatch> on <device> (<why>)`` for a device link
-       or ``<upatch> (<why>)`` for a script that failed or a map that
+       or ``<upatch> (<why>)`` for a script that failed, a map that
        lacks entries of its plan or, when the plan owns it, holds
-       others
+       others, uprobe links of its plan that are not attached, or uprobe
+       links that are not in its plan
    * -
      - ``WARN``
      - ``attach plans not checked: <error>``

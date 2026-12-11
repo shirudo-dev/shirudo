@@ -5,7 +5,8 @@
  * The attach metadata proof for uprobe sections, with any build ID and
  * offsets the ELF resolver finds, or none: the reader takes the target
  * block the writer appends, and reads back each record's path, build ID
- * and offsets for the program the record names.
+ * and offsets for the program the record names. A section that names no
+ * binary is left to a plan, without a record.
  */
 
 #define UPROBE_OBJECTS
