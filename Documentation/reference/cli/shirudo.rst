@@ -49,7 +49,7 @@ Commands
      - target, and ``info`` on any host
      - :doc:`upatch-load`, :doc:`upatch-unload`, :doc:`upatch-list`,
        :doc:`upatch-info`, :doc:`upatch-get`, :doc:`upatch-map`,
-       :doc:`upatch-reconcile`.
+       :doc:`upatch-reconcile`, :doc:`upatch-plan`.
    * - :doc:`bpm`
      - target, and the operator host for ``build``, ``push``,
        ``tree create``, ``tree append``, ``tree show`` and ``config

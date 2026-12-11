@@ -15,6 +15,9 @@ them in the kernel's stead and opens no socket. The structures are
 defined in :src:`util/attach_recording.h`, and the writer and the reader
 are :src:`util/attach_recording.c`.
 
+``shirudo upatch plan --record`` writes one on a target, from the run
+of the script of a loaded upatch (:doc:`/reference/cli/upatch-plan`).
+
 A recording is not signed. It says what one node answered at one time,
 and a plan made from it is a plan for those answers.
 
@@ -160,5 +163,7 @@ Related
 -------
 
 - :doc:`/upatches/write/attach-scripts`
+- :doc:`/reference/cli/upatch-plan` for the command that writes a
+  recording
 - :doc:`upatch-format` for the signed section that carries an attach
   script

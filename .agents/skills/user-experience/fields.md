@@ -23,11 +23,11 @@ last column, never aligned with the names here.
 
 | Field | Label | Column | JSON key | Shown by | Also spelled |
 |---|---|---|---|---|---|
-| Name of the upatch | `Name:` | NAME | `name` | `upatch info`, `upatch list`, `upatch get`, `status` | |
+| Name of the upatch | `Name:` | NAME | `name` | `upatch info`, `upatch list`, `upatch get`, `upatch plan`, `status` | |
 | Name under the signature | `Name:` under `Signed sections:` | | `signed_name` | `upatch info` | |
 | Load or unload | `Type:` | TYPE | `type`, `load` or `unload` | `upatch info`, `upatch list` | |
 | Payload kind | `Payload type:` | KIND, as TYPE is taken | `payload_type`, `bpf` or `java` | `upatch info`, `upatch list` | |
-| Payload digest | `Payload sha256:` | PAYLOAD | `payload_sha256` | `upatch info`, `upatch get`, `upatch list` | |
+| Payload digest | `Payload sha256:` | PAYLOAD | `payload_sha256` | `upatch info`, `upatch get`, `upatch list`, `upatch plan` | |
 | Payload an unload names | `Unload payload:` | | `unload_payload_sha256` | `upatch info` | |
 | Path of the file | `Path:` | | `path` | `upatch info`, `keys` | |
 | Version of the container format | `Format version:` | | `format_version` | `upatch info` | |
@@ -49,9 +49,13 @@ last column, never aligned with the names here.
 | Capacity of a map | `Max entries:` | MAX ENTRIES | `max_entries` | `upatch map` | |
 | Entries a read returned | `Entries read:` | | `n_entries` | `upatch map` | |
 | CPUs of a per-CPU map | `CPUs:` | | `n_cpus` | `upatch map` | |
-| Program a link of a plan names | | PROGRAM | `program` | an attach plan, the eventlog, `status` eventlog, `upatch get` | |
-| Signed section of that program | | SECTION | `section` in a link object | `upatch get` | |
-| Index of a device | | IFINDEX | `ifindex` | an attach plan, the eventlog, `status` eventlog, `upatch get` | `(ifindex %u)` in messages |
+| Program a link of a plan names | | PROGRAM | `program` | an attach plan, `upatch plan`, the eventlog, `status` eventlog, `upatch get` | |
+| Signed section of that program | | SECTION | `section` in a link object | `upatch get`, `upatch plan` | |
+| What a plan asks for when a device refuses a link | | ON REFUSAL | `on_refusal`, `fail` or `skip` | an attach plan, `upatch plan` | |
+| Device links of a plan | `Device links (<n>):` | | `links`, an array of link objects | `upatch plan` | |
+| Map entries of a plan | `Map entries (<n>):` | MAP, KEY, VALUE | `map_entries`, an array of objects with `map`, and `key` and `value` in hex | `upatch plan` | a KEY or VALUE cell shows 32 bytes and `..` |
+| Maps a plan owns | `Owned maps (<n>):` | | `owned_maps`, an array of names | `upatch plan` | |
+| Index of a device | | IFINDEX | `ifindex` | an attach plan, `upatch plan`, the eventlog, `status` eventlog, `upatch get` | `(ifindex %u)` in messages |
 | Name of a device | | DEVICE | `device` | the eventlog, `status` eventlog, `upatch get` | |
 | Device links of a upatch | `Device links (<n>):` | | `links`, an array of link objects | `upatch get` | `null` with the reason in `links_error` when they cannot be read |
 | State of a device link | | STATE | `state`: `attached`, `pending`, `refused`, `skipped`, `unplanned` or `away` | `upatch get` | |

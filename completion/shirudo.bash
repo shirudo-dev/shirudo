@@ -70,8 +70,8 @@ _shirudo_args()
 			    $(compgen -d -- "$cur") ) ;;
 	'bpm build')
 		COMPREPLY=( $(compgen -d -- "$cur") ) ;;
-	'upatch get'|'upatch map'|'bpm install'|'bpm uninstall'|'bpm pull'|\
-	'bpm repo update'|'bpm config register'*|'bpm config update'|\
+	'upatch get'|'upatch map'|'upatch plan'|'bpm install'|'bpm uninstall'|\
+	'bpm pull'|'bpm repo update'|'bpm config register'*|'bpm config update'|\
 	'bpm tree create'|'bpm tree show'|'keys revoke'|'help '*)
 		;;
 	*)
