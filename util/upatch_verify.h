@@ -138,8 +138,8 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * which the check runs, and its pinned device links and maps: a device
  * the plan names that does not run the program, and why; a device that
  * runs it and that the plan does not name; with dev NULL, a map that
- * lacks entries of the plan, or a script that failed, so that there is
- * no plan to compare.
+ * lacks entries of the plan or, when the plan owns it, holds others, or
+ * a script that failed, so that there is no plan to compare.
  * skipped: a device the plan names with on_refusal "skip" that refuses
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it

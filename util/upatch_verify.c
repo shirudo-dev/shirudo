@@ -923,12 +923,12 @@ static int note_map_difference(struct checks_walk *w, const char *name,
 			       const struct plan_map *map,
 			       const struct attach_map *want)
 {
+	struct map_plan_gap gap;
 	char why[96];
-	__u32 missing;
 	int ret;
 
-	ret = map_plan_missing(map, want, &missing);
-	if (!ret && !missing)
+	ret = map_plan_compare(map, want, &gap);
+	if (!ret && !gap.missing && !gap.stale)
 		return 0;
 	if (ret && ret != -EINVAL) {
 		note_err(&w->c->coverage_err, ret);
@@ -937,11 +937,14 @@ static int note_map_difference(struct checks_walk *w, const char *name,
 	if (ret)
 		ret = strsprintf(why, sizeof(why), "the map %s does not take the entries of its plan",
 				 want->name);
-	else
+	else if (gap.missing)
 		ret = strsprintf(why, sizeof(why), "the map %s lacks %u of the %u entries of its plan",
-				 want->name, missing, want->nr_entries);
+				 want->name, gap.missing, want->nr_entries);
+	else
+		ret = strsprintf(why, sizeof(why), "the map %s holds %u %s that its plan does not name",
+				 want->name, gap.stale, gap.stale == 1 ? "entry" : "entries");
 	return note_uncovered(w, name, NULL, ret < 0 ?
-			      "a map lacks entries of its plan" : why);
+			      "a map differs from the entries of its plan" : why);
 }
 
 static int note_map_differences(struct checks_walk *w, const char *name,
@@ -956,7 +959,7 @@ static int note_map_differences(struct checks_walk *w, const char *name,
 	ret = plan_maps_open(name, plan, &maps);
 	if (ret == -ENOENT)
 		return note_uncovered(w, name, NULL,
-				      "its plan writes a map it has not pinned");
+				      "its plan names a map it has not pinned");
 	if (ret) {
 		note_err(&w->c->coverage_err, ret);
 		return 0;

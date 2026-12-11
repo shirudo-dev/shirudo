@@ -33,10 +33,16 @@ walk through every command below.
 - What a program needs to know of the node, such as a device's MTU,
   goes into a hash, an array or an LPM trie map as entries of the
   plan's `maps`, each a map name with key and value as bytes. The
-  target writes them before it attaches a link and deletes none, and
-  an array value it rewrites can be read half written
-  (`write/pitfalls.rst`). Such a map takes `BPF_F_RDONLY_PROG` when no
-  program writes it.
+  target writes them before it attaches a link, and an array value it
+  rewrites can be read half written (`write/pitfalls.rst`). Such a map
+  takes `BPF_F_RDONLY_PROG` when no program writes it.
+- An entry the plan stops naming stays in its map. Where it must go,
+  as in a set of allowed addresses, name the map in the plan's `owned`:
+  the target then deletes every entry the plan does not name, after it
+  wrote the plan's. Only a hash or an LPM trie map with
+  `BPF_F_RDONLY_PROG` can be owned, and a program that reads a value
+  of an owned hash map copies it before deciding on it
+  (`write/memory-consistency/hazards.rst`).
 - A tcx program is `SEC("tcx/ingress")` or `SEC("tcx/egress")` and gets
   its devices from the same plan. It runs in the chain of the device
   after the tcx programs of every loaded upatch whose name sorts before

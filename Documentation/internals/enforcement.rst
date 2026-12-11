@@ -140,7 +140,10 @@ The BPF system call
     delete of a map entry, test runs, link creation, raw tracepoint
     attach and pinning need runtime authority. The hook sees a
     descriptor and not its map, so which maps shirudo writes and deletes
-    from is for its userspace to keep to. Every command
+    from is for its userspace to keep to: it deletes only from a hash or
+    an LPM trie map of a upatch that has ``BPF_F_RDONLY_PROG`` and that
+    the plan of the upatch's attach script owns
+    (:ref:`attach-script-owned-maps`). Every command
     shirudo has not classified, including ``BPF_LINK_DETACH``,
     ``BPF_LINK_UPDATE``, ``BPF_PROG_DETACH``, ``BPF_BTF_LOAD`` and the
     batch and lookup-and-delete forms of the map commands, is refused to

@@ -6104,12 +6104,13 @@ static const struct help_section upatch_reconcile_sections[] = {
 
 static const struct help upatch_reconcile_help = {
 	.usage   = "shirudo upatch reconcile [--report=<path>]",
-	.summary = "Run the attach script of each loaded upatch that has one, "
-		   "write the map\nentries its plan names and make its device "
-		   "links those of the plan: attach\nthe ones that are "
-		   "missing, remove the ones the plan no longer names or "
-		   "whose\ndevice is gone. One pass; systemd runs it when a "
-		   "network device changes and\nfrom a timer.",
+	.summary = "Run the attach script of each loaded upatch that has one "
+		   "and make its map\nentries and device links those of the "
+		   "plan: write the entries the plan names,\ndelete the others "
+		   "from a map the plan owns, attach the links that are "
+		   "missing\nand remove the ones the plan no longer names or "
+		   "whose device is gone. One pass;\nsystemd runs it when a "
+		   "network device changes and from a timer.",
 	.footer  =
 "Examples:\n"
 "  shirudo upatch reconcile\n"
@@ -6494,18 +6495,19 @@ static bool plan_maps_applied(const char *upatch,
 			      const struct attach_plan *plan)
 {
 	struct plan_map *maps = NULL;
-	__u32 i, missing = 0;
+	struct map_plan_gap gap;
+	bool applied = true;
+	__u32 i;
 
 	if (!plan->nr_maps)
 		return true;
 	if (plan_maps_open(upatch, plan, &maps))
 		return false;
-	for (i = 0; i < plan->nr_maps && !missing; i++) {
-		if (map_plan_missing(&maps[i], &plan->maps[i], &missing))
-			missing = 1;
-	}
+	for (i = 0; i < plan->nr_maps && applied; i++)
+		applied = !map_plan_compare(&maps[i], &plan->maps[i], &gap) &&
+			  !gap.missing && !gap.stale;
 	plan_maps_close(maps, plan->nr_maps);
-	return !missing;
+	return applied;
 }
 
 /*
@@ -6524,7 +6526,7 @@ static int reconcile_maps(const struct xdp_work *w,
 		return 0;
 	ret = plan_maps_open(w->name, plan, &maps);
 	if (ret == -ENOENT)
-		pr_err("attach plan: %s has pinned no map of a name its plan writes",
+		pr_err("attach plan: %s has not pinned every map that its plan names",
 		       w->name);
 	if (!ret) {
 		ret = plan_maps_write(w->name, plan, maps);
@@ -6539,7 +6541,7 @@ static int reconcile_maps(const struct xdp_work *w,
 		return 0;
 	}
 	rep_fail(rep, "attach_plan", cat_from_attach_err(ret), ret,
-		 "cannot write a map entry of a plan");
+		 "cannot make the entries of a map those of its plan");
 	return 1;
 }
 

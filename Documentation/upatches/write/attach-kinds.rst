@@ -722,9 +722,9 @@ No operation reads that as a plan without links:
    * - ``upatch load``
      - The load is refused, phase ``attach_plan``, category
        ``attach_script_failed``, before the loader makes a map or a
-       program. A plan with a map entry that its map does not take is
-       refused once the loader has made the maps, before anything is
-       attached or pinned.
+       program. A plan with a map entry that its map does not take,
+       or that owns a map it cannot own, is refused once the loader has
+       made the maps, before anything is attached or pinned.
    * - Boot restore
      - The upatch is restored without device links and without the map
        entries of a plan, with the warning ``upatch restore: the attach

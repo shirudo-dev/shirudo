@@ -190,6 +190,8 @@ link in the chain of the device. The script is signed with the loader and runs o
 kernel has verified that signature, before the loader runs. The map
 entries its plan names are written once the loader has made the maps
 and before a program is attached, so a program's first run finds them.
+A later pass also deletes, from a map the plan owns, the entries the
+plan no longer names.
 Artifacts containing XDP or tcx always use ``link_<n>`` pins, including
 when only one link is created, and pin each such program at
 ``xdp_prog_<n>`` or ``tcx_prog_<n>``, which

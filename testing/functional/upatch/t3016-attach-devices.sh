@@ -395,6 +395,50 @@ test_expect_success 'a plan carries the entries of its maps as bytes, by map and
 	"
 '
 
+cat >"$WORK/owned.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	local plan = { links = {}, maps = {}, owned = { "node_cfg", "dev_cfg" } }
+
+	for _, dev in ipairs(netdev.list()) do
+		if dev.kind == "dummy" then
+			plan.maps[#plan.maps + 1] = {
+				map = "dev_cfg",
+				key = shirudo.u32le(dev.ifindex),
+				value = shirudo.u16le(dev.mtu),
+			}
+		end
+	end
+	return plan
+end
+EOF
+
+test_expect_success 'a plan names the maps it owns, one without an entry too' '
+	in_netns "
+		ip link add d0 type dummy &&
+		plan owned >\$WORK/owned.out &&
+		{
+			printf \"map dev_cfg %02x000000 dc05\\n\" \$(ifindex d0) &&
+			echo \"owned dev_cfg\" &&
+			echo \"owned node_cfg\"
+		} >\$WORK/owned.want &&
+		cmp \$WORK/owned.out \$WORK/owned.want
+	"
+'
+
+cat >"$WORK/twice.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	return { links = {}, owned = { "dev_cfg", "dev_cfg" } }
+end
+EOF
+
+test_expect_success 'a plan that owns a map twice is no plan' '
+	! in_netns "plan twice" >"$WORK/twice.out" 2>"$WORK/twice.err" &&
+	! test -s "$WORK/twice.out" &&
+	grep -q "the plan owns the map dev_cfg twice" "$WORK/twice.err"
+'
+
 test_expect_success 'a rule that fails prints its error and no plan' '
 	rule broken "dev.nothing.here" &&
 	! in_netns "plan broken" >"$WORK/broken.out" 2>"$WORK/broken.err" &&

@@ -276,6 +276,75 @@ static void map_entries_shirudo_cannot_write_are_refused(void)
 	attach_plan_free(&plan);
 }
 
+static void a_plan_names_the_maps_it_owns(void)
+{
+	struct attach_plan plan = {};
+
+	ASSERT_EQ(plan_returned("{ links = {}, maps = {"
+				"{ map = 'node_addrs', key = '\\1', value = 'a' },"
+				"{ map = 'dev_cfg', key = 'k', value = 'v' } },"
+				"owned = { 'peer_addrs', 'node_addrs' } }", &plan), 0);
+	ASSERT_UEQ(plan.nr_maps, 3);
+	EXPECT_STREQ(plan.maps[0].name, "dev_cfg");
+	EXPECT_TRUE(!plan.maps[0].owned);
+	EXPECT_STREQ(plan.maps[1].name, "node_addrs");
+	EXPECT_TRUE(plan.maps[1].owned);
+	EXPECT_UEQ(plan.maps[1].nr_entries, 1);
+	EXPECT_STREQ(plan.maps[2].name, "peer_addrs");
+	EXPECT_TRUE(plan.maps[2].owned);
+	EXPECT_UEQ(plan.maps[2].nr_entries, 0);
+	EXPECT_TRUE(!attach_map_find(&plan.maps[2], "\1", 1));
+	attach_plan_free(&plan);
+
+	ASSERT_EQ(plan_returned("{ links = {}, owned = { 'node_addrs' } }", &plan), 0);
+	ASSERT_UEQ(plan.nr_maps, 1);
+	EXPECT_TRUE(plan.maps[0].owned);
+	EXPECT_UEQ(plan.nr_entries, 0);
+	attach_plan_free(&plan);
+
+	ASSERT_EQ(plan_returned("{ links = {}, owned = {} }", &plan), 0);
+	EXPECT_UEQ(plan.nr_maps, 0);
+	attach_plan_free(&plan);
+}
+
+static void owned_maps_shirudo_cannot_name_are_refused(void)
+{
+	static const char *const refused[] = {
+		"{ links = {}, owned = 'node_addrs' }",
+		"{ links = {}, owned = { 1 } }",
+		"{ links = {}, owned = { {} } }",
+		"{ links = {}, owned = { '' } }",
+		"{ links = {}, owned = { '.rodata' } }",
+		"{ links = {}, owned = { '0123456789abcdef' } }",
+		"{ links = {}, owned = { 'm', 'n', 'm' } }",
+		"{ links = {}, owned = { m = 'm' } }",
+		"{ links = {}, owned = { [2] = 'm' } }",
+		"{ links = {}, maps = { { map = 'm', key = 'k', value = 'v', owned = true } } }",
+	};
+	struct attach_plan plan = {};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		UNIT_CHECK(0, plan_returned(refused[i], &plan) == -EINVAL,
+			   "%s is a plan", refused[i]);
+		EXPECT_TRUE(!plan.maps);
+	}
+	ASSERT_EQ(plan_of(BODY("local maps, owned = {}, {} "
+			       "for i = 1, 32 do "
+			       "maps[i] = { map = 'm' .. i, key = 'k', value = 'v' } "
+			       "owned[i] = 'o' .. i end "
+			       "return { links = {}, maps = maps, owned = owned }"), &plan), 0);
+	EXPECT_UEQ(plan.nr_maps, ATTACH_MAPS_MAX);
+	attach_plan_free(&plan);
+	EXPECT_EQ(plan_of(BODY("local maps, owned = {}, {} "
+			       "for i = 1, 32 do "
+			       "maps[i] = { map = 'm' .. i, key = 'k', value = 'v' } "
+			       "owned[i] = 'o' .. i end "
+			       "owned[33] = 'last' "
+			       "return { links = {}, maps = maps, owned = owned }"), &plan),
+		  -EINVAL);
+}
+
 static void a_plan_holds_as_many_map_entries_and_maps_as_the_caps(void)
 {
 	struct attach_plan plan = {};
@@ -1111,6 +1180,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_plan_shirudo_cannot_carry_out_is_refused),
 	UNIT_CASE(a_plan_names_the_entries_its_maps_need),
 	UNIT_CASE(map_entries_shirudo_cannot_write_are_refused),
+	UNIT_CASE(a_plan_names_the_maps_it_owns),
+	UNIT_CASE(owned_maps_shirudo_cannot_name_are_refused),
 	UNIT_CASE(a_plan_holds_as_many_map_entries_and_maps_as_the_caps),
 	UNIT_CASE(the_keys_and_values_of_a_plan_are_four_megabytes),
 	UNIT_CASE(a_name_two_programs_share_names_neither),

@@ -6,15 +6,17 @@
 # names into the maps of the upatch before it attaches a program, and
 # `upatch reconcile` writes those a later plan names: for a device that
 # appears and for one whose value changed. An entry no plan names any
-# more stays. A plan with an entry its map does not take, or for a map
-# the upatch does not have, fails a load before anything is pinned, and
-# fails a pass that leaves the entries and the links as they were.
-# `status` names a map that lacks entries of its plan. The script of
-# testing/fixtures/attach-maps.lua writes the MTU of each veth end
-# called mapt and a digit into dev_mtu under its index. A upatch whose
-# programs go on no device gets the entries of its plan from a pass as
-# well: testing/fixtures/attach-maps-plain.lua does the same for the
-# ends called mapq and a digit.
+# more stays, and leaves only a map the plan owns. A plan with an entry
+# its map does not take, for a map the upatch does not have or that
+# owns a map a program writes fails a load before anything is pinned,
+# and fails a pass that leaves the entries and the links as they were.
+# `status` names a map that lacks entries of its plan, and one its plan
+# owns that holds others. The script of testing/fixtures/attach-maps.lua
+# writes the MTU of each veth end called mapt and a digit into dev_mtu
+# and into dev_seen, which its plan owns, under its index. A upatch
+# whose programs go on no device gets the entries of its plan from a
+# pass as well: testing/fixtures/attach-maps-plain.lua does the same
+# for the ends called mapq and a digit.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -52,19 +54,28 @@ ifindex() {
 	ip -o link show dev "$1" | cut -d: -f1
 }
 
-# The entries of dev_mtu, a line of index and MTU for each, by index.
-# entries [<upatch>]
-entries() {
-	"$SHIRUDO_BIN" upatch map "${1:-$NAME}" dev_mtu --show-full | awk '
+# The entries of a map, a line of index and MTU for each, by index.
+# entries_of <upatch> <map>
+entries_of() {
+	"$SHIRUDO_BIN" upatch map "$1" "$2" --show-full | awk '
 		$1 == "key" && $2 == "=" { key = $3 }
 		$1 == "->" { print key, $2 }' | sort -n
+}
+
+# entries [<upatch>]
+entries() {
+	entries_of "${1:-$NAME}" dev_mtu
+}
+
+owned_entries() {
+	entries_of "$NAME" dev_seen
 }
 
 cleanup() {
 	unload >/dev/null 2>&1 || true
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$PLAIN.unload.upatch" \
 		--no-precheck >/dev/null 2>&1 || true
-	for dev in mapt0 mapt1 mapq0 mapshort mapabsent; do
+	for dev in mapt0 mapt1 mapq0 mapshort mapabsent mapown; do
 		ip link del "$dev" >/dev/null 2>&1 || true
 	done
 }
@@ -118,7 +129,33 @@ test_maps_success 'an entry no plan names any more stays in its map' '
 	"$SHIRUDO_BIN" status | grep -q "PlansApplied *OK"
 '
 
-for bad in mapshort mapabsent; do
+test_maps_success 'a pass takes the entry of a device that is gone out of a map its plan owns' '
+	veth mapt0 mapp0 1400 && veth mapt1 mapp1 1300 &&
+	load &&
+	both=$(printf "%s 1400\n%s 1300" "$(ifindex mapt0)" "$(ifindex mapt1)") &&
+	[ "$(owned_entries)" = "$both" ] &&
+	ip link del mapt1 &&
+	"$SHIRUDO_BIN" status |
+		grep -q "PlansApplied *WARN .*$NAME (the map dev_seen holds 1 entry that its plan does not name)" &&
+	before=$(wc -l </var/lib/shirudo/eventlog) &&
+	reconcile &&
+	[ "$(wc -l </var/lib/shirudo/eventlog)" = "$before" ] &&
+	[ "$(owned_entries)" = "$(ifindex mapt0) 1400" ] &&
+	[ "$(entries)" = "$both" ] &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *OK"
+'
+
+test_maps_success 'a map its plan owns is empty once the plan has no entry for it' '
+	veth mapt0 mapp0 1400 &&
+	load &&
+	[ "$(owned_entries)" = "$(ifindex mapt0) 1400" ] &&
+	ip link del mapt0 &&
+	reconcile &&
+	[ -z "$(owned_entries)" ] &&
+	"$SHIRUDO_BIN" status | grep -q "PlansApplied *OK"
+'
+
+for bad in mapshort mapabsent mapown; do
 	test_maps_success "a plan its maps do not take fails the load before a pin ($bad)" '
 		veth mapt0 mapp0 1400 &&
 		ip link add '"$bad"' type dummy &&
@@ -160,7 +197,7 @@ test_maps_success 'a plan for a map the upatch has not pinned fails the pass' '
 	category=$(reconcile --report=- 2>/dev/null | report_field category) &&
 	[ "$category" = attach_script_failed ] &&
 	"$SHIRUDO_BIN" status |
-		grep -q "PlansApplied *WARN .*$NAME (its plan writes a map it has not pinned)" &&
+		grep -q "PlansApplied *WARN .*$NAME (its plan names a map it has not pinned)" &&
 	ip link del mapabsent &&
 	reconcile &&
 	! "$SHIRUDO_BIN" status | grep -q "PlansApplied *WARN"

@@ -39,12 +39,13 @@ static struct attach_plan plan_of(struct attach_map *maps, __u32 nr)
 	return (struct attach_plan){ .maps = maps, .nr_maps = nr };
 }
 
-static int make_map(enum bpf_map_type type, const char *name, __u32 key_size,
-		    __u32 value_size, __u32 max_entries)
+static int make_map_flags(enum bpf_map_type type, const char *name,
+			  __u32 key_size, __u32 value_size, __u32 max_entries,
+			  __u32 flags)
 {
 	LIBBPF_OPTS(bpf_map_create_opts, opts,
-		    .map_flags = type == BPF_MAP_TYPE_LPM_TRIE ?
-				 BPF_F_NO_PREALLOC : 0);
+		    .map_flags = flags | (type == BPF_MAP_TYPE_LPM_TRIE ?
+					  BPF_F_NO_PREALLOC : 0));
 	int fd;
 
 	if (geteuid())
@@ -55,6 +56,12 @@ static int make_map(enum bpf_map_type type, const char *name, __u32 key_size,
 		unit_skip("the host lets this task create no BPF map");
 	ASSERT_TRUE(fd >= 0);
 	return fd;
+}
+
+static int make_map(enum bpf_map_type type, const char *name, __u32 key_size,
+		    __u32 value_size, __u32 max_entries)
+{
+	return make_map_flags(type, name, key_size, value_size, max_entries, 0);
 }
 
 static struct plan_map plan_map(enum bpf_map_type type, const char *name,
@@ -68,13 +75,38 @@ static struct plan_map plan_map(enum bpf_map_type type, const char *name,
 	return map;
 }
 
+/* A map that no BPF program writes, which is what a plan may own. */
+static struct plan_map ownable_map(enum bpf_map_type type, const char *name,
+				   __u32 key_size, __u32 value_size,
+				   __u32 max_entries)
+{
+	struct plan_map map;
+
+	ASSERT_EQ(plan_map_of_fd(make_map_flags(type, name, key_size, value_size,
+						max_entries, BPF_F_RDONLY_PROG),
+				 &map), 0);
+	return map;
+}
+
+static struct attach_map owned(struct attach_map map)
+{
+	map.owned = true;
+	return map;
+}
+
+static struct map_plan_gap gap_of(const struct plan_map *map,
+				  const struct attach_map *want)
+{
+	struct map_plan_gap gap = { UINT_MAX, UINT_MAX };
+
+	ASSERT_EQ(map_plan_compare(map, want, &gap), 0);
+	return gap;
+}
+
 static __u32 missing_of(const struct plan_map *map,
 			const struct attach_map *want)
 {
-	__u32 missing = UINT_MAX;
-
-	ASSERT_EQ(map_plan_missing(map, want, &missing), 0);
-	return missing;
+	return gap_of(map, want).missing;
 }
 
 static const struct attach_map_entry addrs[] = {
@@ -146,7 +178,8 @@ static void a_plan_one_map_does_not_take_writes_nothing(void)
 		plan_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 16),
 		plan_map(BPF_MAP_TYPE_HASH, "peer_addrs", 4, 8, 16),
 	};
-	__u32 next_key, missing;
+	struct map_plan_gap gap;
+	__u32 next_key;
 	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(misfits); i++) {
@@ -157,7 +190,7 @@ static void a_plan_one_map_does_not_take_writes_nothing(void)
 		struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
 
 		EXPECT_EQ(plan_maps_write("unit", &plan, maps), -EINVAL);
-		EXPECT_EQ(map_plan_missing(&maps[1], &wanted[1], &missing), -EINVAL);
+		EXPECT_EQ(map_plan_compare(&maps[1], &wanted[1], &gap), -EINVAL);
 		EXPECT_EQ(bpf_map_get_next_key(maps[0].fd, NULL, &next_key), -ENOENT);
 		EXPECT_EQ(bpf_map_get_next_key(maps[1].fd, NULL, &next_key), -ENOENT);
 	}
@@ -171,10 +204,10 @@ static void a_plan_writes_hash_array_and_lpm_trie_maps_alone(void)
 	struct attach_map wanted[] = { map_of("counters", counter, ARRAY_SIZE(counter)) };
 	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
 	struct plan_map map = plan_map(BPF_MAP_TYPE_PERCPU_ARRAY, "counters", 4, 8, 1);
-	__u32 missing;
+	struct map_plan_gap gap;
 
 	EXPECT_EQ(plan_maps_write("unit", &plan, &map), -EINVAL);
-	EXPECT_EQ(map_plan_missing(&map, &wanted[0], &missing), -EINVAL);
+	EXPECT_EQ(map_plan_compare(&map, &wanted[0], &gap), -EINVAL);
 }
 
 static void a_plan_has_no_more_entries_than_its_map_holds(void)
@@ -241,6 +274,136 @@ static void a_write_the_kernel_refuses_is_its_error(void)
 	EXPECT_EQ(plan_maps_write("unit", &plan, &map), -E2BIG);
 	EXPECT_EQ(bpf_map_lookup_elem(map.fd, addrs[0].key, value), 0);
 	EXPECT_EQ(bpf_map_lookup_elem(map.fd, addrs[1].key, value), -ENOENT);
+}
+
+static void an_owned_map_holds_the_entries_of_its_plan_and_no_others(void)
+{
+	struct attach_map wanted[] = {
+		owned(map_of("node_addrs", addrs, ARRAY_SIZE(addrs))),
+	};
+	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
+	struct plan_map map = ownable_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 16);
+	struct map_plan_gap gap;
+	char value[8];
+
+	ASSERT_EQ(bpf_map_update_elem(map.fd, "\x7f\x00\x00\x01", "loopback", BPF_ANY), 0);
+	ASSERT_EQ(bpf_map_update_elem(map.fd, "\xc0\xa8\x00\x01", "gone....", BPF_ANY), 0);
+	ASSERT_EQ(bpf_map_update_elem(map.fd, addrs[0].key, addrs[0].value, BPF_ANY), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 1);
+	EXPECT_UEQ(gap.stale, 2);
+
+	ASSERT_EQ(plan_maps_write("unit", &plan, &map), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 0);
+	EXPECT_UEQ(gap.stale, 0);
+	EXPECT_EQ(bpf_map_lookup_elem(map.fd, "\x7f\x00\x00\x01", value), -ENOENT);
+	EXPECT_EQ(bpf_map_lookup_elem(map.fd, "\xc0\xa8\x00\x01", value), -ENOENT);
+	ASSERT_EQ(bpf_map_lookup_elem(map.fd, addrs[1].key, value), 0);
+	EXPECT_MEMEQ(value, "allowed?", 8);
+}
+
+static void a_map_the_plan_does_not_own_keeps_its_other_entries(void)
+{
+	struct attach_map wanted[] = { map_of("node_addrs", addrs, ARRAY_SIZE(addrs)) };
+	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
+	struct plan_map map = ownable_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 16);
+	struct map_plan_gap gap;
+	char value[8];
+
+	ASSERT_EQ(bpf_map_update_elem(map.fd, "\x7f\x00\x00\x01", "loopback", BPF_ANY), 0);
+	ASSERT_EQ(plan_maps_write("unit", &plan, &map), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 0);
+	EXPECT_UEQ(gap.stale, 0);
+	EXPECT_EQ(bpf_map_lookup_elem(map.fd, "\x7f\x00\x00\x01", value), 0);
+}
+
+static void an_owned_map_without_an_entry_is_emptied(void)
+{
+	struct attach_map wanted[] = { owned(map_of("node_addrs", NULL, 0)) };
+	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
+	struct plan_map map = ownable_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 16);
+	__u32 next_key, i;
+
+	for (i = 0; i < 16; i++)
+		ASSERT_EQ(bpf_map_update_elem(map.fd, &i, "allowed!", BPF_ANY), 0);
+	EXPECT_UEQ(gap_of(&map, &wanted[0]).stale, 16);
+	ASSERT_EQ(plan_maps_write("unit", &plan, &map), 0);
+	EXPECT_EQ(bpf_map_get_next_key(map.fd, NULL, &next_key), -ENOENT);
+}
+
+static void a_full_owned_map_makes_room_for_the_entries_of_its_plan(void)
+{
+	struct attach_map wanted[] = {
+		owned(map_of("node_addrs", addrs, ARRAY_SIZE(addrs))),
+	};
+	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
+	struct plan_map map = ownable_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 2);
+	struct map_plan_gap gap;
+
+	ASSERT_EQ(bpf_map_update_elem(map.fd, "\x7f\x00\x00\x01", "loopback", BPF_ANY), 0);
+	ASSERT_EQ(bpf_map_update_elem(map.fd, addrs[0].key, addrs[0].value, BPF_ANY), 0);
+	ASSERT_EQ(plan_maps_write("unit", &plan, &map), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 0);
+	EXPECT_UEQ(gap.stale, 0);
+}
+
+static void an_owned_lpm_trie_is_compared_by_its_keys(void)
+{
+	static const struct attach_map_entry net[] = {
+		ENTRY("\x10\x00\x00\x00\x0a\x01\x00\x00", "node"),
+	};
+	static const struct attach_map_entry host[] = {
+		ENTRY("\x20\x00\x00\x00\x0a\x01\x02\x03", "node"),
+	};
+	struct attach_map wanted[] = { owned(map_of("prefixes", host, ARRAY_SIZE(host))) };
+	struct attach_plan plan = plan_of(wanted, ARRAY_SIZE(wanted));
+	struct plan_map map = ownable_map(BPF_MAP_TYPE_LPM_TRIE, "prefixes", 8, 4, 8);
+	struct map_plan_gap gap;
+	char value[4];
+
+	ASSERT_EQ(bpf_map_update_elem(map.fd, net[0].key, net[0].value, BPF_ANY), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 1);
+	EXPECT_UEQ(gap.stale, 1);
+
+	ASSERT_EQ(plan_maps_write("unit", &plan, &map), 0);
+	gap = gap_of(&map, &wanted[0]);
+	EXPECT_UEQ(gap.missing, 0);
+	EXPECT_UEQ(gap.stale, 0);
+	EXPECT_EQ(bpf_map_lookup_elem(map.fd, host[0].key, value), 0);
+	EXPECT_EQ(bpf_map_lookup_elem(map.fd, "\x20\x00\x00\x00\x0a\x01\x09\x09", value),
+		  -ENOENT);
+}
+
+static void a_plan_owns_no_array_and_no_map_a_program_writes(void)
+{
+	struct attach_map addrs_owned[] = {
+		owned(map_of("node_addrs", addrs, ARRAY_SIZE(addrs))),
+	};
+	struct attach_map slots_owned[] = {
+		owned(map_of("dev_cfg", slots, ARRAY_SIZE(slots))),
+	};
+	struct attach_plan by_addr = plan_of(addrs_owned, ARRAY_SIZE(addrs_owned));
+	struct attach_plan by_slot = plan_of(slots_owned, ARRAY_SIZE(slots_owned));
+	struct plan_map written = plan_map(BPF_MAP_TYPE_HASH, "node_addrs", 4, 8, 16);
+	struct plan_map array = ownable_map(BPF_MAP_TYPE_ARRAY, "dev_cfg", 4, 5, 4);
+	struct map_plan_gap gap;
+	__u32 next_key;
+	char value[8];
+
+	ASSERT_EQ(bpf_map_update_elem(written.fd, "\x7f\x00\x00\x01", "loopback", BPF_ANY), 0);
+	EXPECT_EQ(plan_maps_write("unit", &by_addr, &written), -EINVAL);
+	EXPECT_EQ(map_plan_compare(&written, &addrs_owned[0], &gap), -EINVAL);
+	EXPECT_EQ(bpf_map_lookup_elem(written.fd, "\x7f\x00\x00\x01", value), 0);
+	EXPECT_EQ(bpf_map_get_next_key(written.fd, "\x7f\x00\x00\x01", &next_key), -ENOENT);
+
+	EXPECT_EQ(plan_maps_write("unit", &by_slot, &array), -EINVAL);
+	EXPECT_EQ(map_plan_compare(&array, &slots_owned[0], &gap), -EINVAL);
+	ASSERT_EQ(bpf_map_lookup_elem(array.fd, slots[1].key, value), 0);
+	EXPECT_MEMEQ(value, "\0\0\0\0\0", 5);
 }
 
 static void make_dirs(char *path)
@@ -358,6 +521,12 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_plan_writes_no_index_past_the_end_of_an_array),
 	UNIT_CASE(an_lpm_trie_answers_with_its_longest_prefix),
 	UNIT_CASE(a_write_the_kernel_refuses_is_its_error),
+	UNIT_CASE(an_owned_map_holds_the_entries_of_its_plan_and_no_others),
+	UNIT_CASE(a_map_the_plan_does_not_own_keeps_its_other_entries),
+	UNIT_CASE(an_owned_map_without_an_entry_is_emptied),
+	UNIT_CASE(a_full_owned_map_makes_room_for_the_entries_of_its_plan),
+	UNIT_CASE(an_owned_lpm_trie_is_compared_by_its_keys),
+	UNIT_CASE(a_plan_owns_no_array_and_no_map_a_program_writes),
 	UNIT_CASE(an_lpm_trie_map_is_read_by_its_keys),
 	UNIT_CASE(the_maps_of_a_plan_open_from_the_pins_of_its_upatch),
 	{}

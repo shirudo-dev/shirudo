@@ -536,32 +536,35 @@ static const char *map_name(lua_State *L, const char *what, int nr,
 }
 
 /* The maps stay in the order they come in until the last one is known. */
-static void note_map(lua_State *L, struct attach_plan *plan, const char *name,
-		     size_t len)
+static struct attach_map *note_map(lua_State *L, struct attach_plan *plan,
+				   const char *name, size_t len)
 {
+	struct attach_map *map;
 	__u32 i;
 
 	for (i = 0; i < plan->nr_maps; i++) {
 		if (span_equals_str(name, len, plan->maps[i].name))
-			return;
+			return &plan->maps[i];
 	}
 	if (plan->nr_maps == ATTACH_MAPS_MAX)
 		luaL_error(L, "the plan names more than %d maps",
 			   (int)ATTACH_MAPS_MAX);
-	memcpy(plan->maps[plan->nr_maps++].name, name, len);
+	map = &plan->maps[plan->nr_maps++];
+	memcpy(map->name, name, len);
+	return map;
 }
 
 /*
- * The maps the entries name, sorted, and the bytes of their keys and
- * values together. No script code runs between this pass over the list
- * and the next, so both read the same entries.
+ * The maps the entries name and the bytes of their keys and values
+ * together. No script code runs between this pass over the list and the
+ * next, so both read the same entries.
  */
 static size_t survey_entries(lua_State *L, int list, size_t n,
 			     struct attach_plan *plan)
 {
 	static const char *const bytes[] = { "key", "value" };
 	size_t total = 0, len, i, f;
-	int entry = list + 1;
+	int entry = lua_gettop(L) + 1;
 	const char *name;
 
 	for (i = 0; i < n; i++) {
@@ -585,8 +588,32 @@ static size_t survey_entries(lua_State *L, int list, size_t n,
 		}
 		lua_pop(L, 1);
 	}
-	qsort(plan->maps, plan->nr_maps, sizeof(*plan->maps), map_compare);
 	return total;
+}
+
+/* A plan without the field owns no map. An owned map may have no entry. */
+static void note_owned(lua_State *L, int list, struct attach_plan *plan)
+{
+	struct attach_map *map;
+	const char *name;
+	size_t i, n, len;
+
+	if (lua_isnil(L, list))
+		return;
+	if (!lua_istable(L, list))
+		luaL_error(L, "the owned maps of the plan are no list");
+	n = lua_objlen(L, list);
+	if (table_entries(L, list) != n)
+		luaL_error(L, "the owned maps of the plan are no list");
+	for (i = 0; i < n; i++) {
+		lua_rawgeti(L, list, (int)i + 1);
+		name = map_name(L, "owned map", (int)i + 1, &len);
+		map = note_map(L, plan, name, len);
+		if (map->owned)
+			luaL_error(L, "the plan owns the map %s twice", map->name);
+		map->owned = true;
+		lua_pop(L, 1);
+	}
 }
 
 /* The bytes of the string on top of the stack, behind those at *at. */
@@ -622,25 +649,13 @@ static void read_entry(lua_State *L, struct attach_plan *plan, __u8 **at,
 	lua_pop(L, 3);
 }
 
-static int key_compare(const struct attach_map_entry *x, const void *key,
-		       __u32 len)
-{
-	int order = memcmp(x->key, key, min(x->key_len, len));
-
-	if (order)
-		return order;
-	if (x->key_len != len)
-		return x->key_len < len ? -1 : 1;
-	return 0;
-}
-
 static int entry_compare(const void *a, const void *b)
 {
 	const struct attach_map_entry *x = a, *y = b;
 
 	if (x->map != y->map)
 		return x->map < y->map ? -1 : 1;
-	return key_compare(x, y->key, y->key_len);
+	return attach_key_compare(x, y->key, y->key_len);
 }
 
 static void sort_entries(lua_State *L, struct attach_plan *plan)
@@ -661,18 +676,13 @@ static void sort_entries(lua_State *L, struct attach_plan *plan)
 	}
 }
 
-/* A plan without the field writes no map. */
-static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
+/* The length of the plan's list of map entries, 0 for a plan without one. */
+static size_t entry_list(lua_State *L, int list)
 {
-	int list = lua_gettop(L) + 1;
-	size_t i, n, total;
-	__u8 *at;
+	size_t n;
 
-	raw_field(L, returned, "maps");
-	if (lua_isnil(L, list)) {
-		lua_pop(L, 1);
-		return;
-	}
+	if (lua_isnil(L, list))
+		return 0;
 	if (!lua_istable(L, list))
 		luaL_error(L, "the maps of the plan are no list");
 	n = lua_objlen(L, list);
@@ -681,10 +691,29 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
 	if (n > ATTACH_MAP_ENTRIES_MAX)
 		luaL_error(L, "the plan has more than %d map entries",
 			   (int)ATTACH_MAP_ENTRIES_MAX);
+	return n;
+}
+
+/* A plan without the fields writes no map and owns none. */
+static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
+{
+	int list = lua_gettop(L) + 1, owned = list + 1;
+	size_t i, n, total;
+	__u8 *at;
+
+	raw_field(L, returned, "maps");
+	raw_field(L, returned, "owned");
+	if (lua_isnil(L, list) && lua_isnil(L, owned)) {
+		lua_pop(L, 2);
+		return;
+	}
+	n = entry_list(L, list);
 	plan->maps = xcalloc(ATTACH_MAPS_MAX, sizeof(*plan->maps));
 	if (!plan->maps)
 		luaL_error(L, "out of memory for the plan");
 	total = survey_entries(L, list, n, plan);
+	note_owned(L, owned, plan);
+	qsort(plan->maps, plan->nr_maps, sizeof(*plan->maps), map_compare);
 	/* Entries without a byte still copy from and to an allocation. */
 	plan->bytes_len = total ? total : 1;
 	plan->entries = xcalloc(n, sizeof(*plan->entries));
@@ -699,7 +728,7 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
 		lua_pop(L, 1);
 	}
 	sort_entries(L, plan);
-	lua_pop(L, 1);
+	lua_pop(L, 2);
 }
 
 /*
@@ -709,7 +738,7 @@ static void read_maps(lua_State *L, int returned, struct attach_plan *plan)
 static void read_plan(lua_State *L, const struct attach_script *script,
 		      struct attach_plan *plan)
 {
-	static const char *const fields[] = { "links", "maps" };
+	static const char *const fields[] = { "links", "maps", "owned" };
 	int returned = lua_gettop(L), links = returned + 1;
 	size_t i, n;
 
@@ -825,25 +854,6 @@ const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 		return NULL;
 	return bsearch(&key, plan->links, plan->nr_links, sizeof(key),
 		       link_compare);
-}
-
-const struct attach_map_entry *attach_map_find(const struct attach_map *map,
-					       const void *key, __u32 len)
-{
-	__u32 low = 0, high = map->nr_entries;
-
-	while (low < high) {
-		__u32 mid = low + (high - low) / 2;
-		int order = key_compare(&map->entries[mid], key, len);
-
-		if (!order)
-			return &map->entries[mid];
-		if (order < 0)
-			low = mid + 1;
-		else
-			high = mid;
-	}
-	return NULL;
 }
 
 static size_t script_strings_size(const struct upatch *u,

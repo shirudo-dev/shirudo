@@ -379,10 +379,14 @@ The details that say more than ``OK`` are below, with what each means.
        failed)`` is a upatch whose script gave no plan, so its links
        could not be compared. ``<upatch> (the map <map> lacks <n> of
        the <m> entries of its plan)`` is a map that does not hold what
-       the plan wants in it, ``the map <map> does not take the entries
-       of its plan`` one of another type or with keys or values of
-       another size, and ``its plan writes a map it has not pinned`` a
-       plan that names a map the upatch does not have. A device added
+       the plan wants in it, ``the map <map> holds <n> entries that its
+       plan does not name``, or ``1 entry``, a map the plan owns with
+       entries the next pass deletes, ``the map <map> does not take the
+       entries of its
+       plan`` one of another type, with keys or values of another size,
+       or that the plan owns and cannot own, and ``its plan names a map
+       it has not pinned`` a plan that names a map the upatch does not
+       have. A device added
        in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not

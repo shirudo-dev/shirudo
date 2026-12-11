@@ -303,7 +303,7 @@ signed config image.
        64 KiB; 6,000 devices are read within the budget their answers
        grant, and a rule that fails prints its error and no plan; a
        plan carries the entries of its maps as bytes, by map and by
-       key; an
+       key, and names the maps it owns, each once; an
        export function joins the devices it reads with the links it is
        given, returns the same bytes for the same devices, and prints
        its error and no record when it fails or is not there
@@ -535,11 +535,13 @@ signed config image.
      - A load writes the map entries its plan names before it attaches
        a link, and a reconcile pass those of a device that appears and
        of a value that changed, with no register event; an entry no
-       plan names any more stays; a plan with a value of the wrong size
-       or for a map the upatch does not have fails a load with nothing
-       pinned and a pass with the entries and links as they were, and
-       ``status`` names the map; a upatch without a program for a
-       device gets the entries of its plan from a pass as well
+       plan names any more stays, and leaves a map the plan owns at
+       the next pass, which ``status`` names until then; a plan with a
+       value of the wrong size, for a map the upatch does not have or
+       that owns a map a program writes fails a load with nothing
+       pinned, the first two a pass with the entries and links as they
+       were, and ``status`` names the map; a upatch without a program
+       for a device gets the entries of its plan from a pass as well
 
 ``tpm`` (4)
 ~~~~~~~~~~~

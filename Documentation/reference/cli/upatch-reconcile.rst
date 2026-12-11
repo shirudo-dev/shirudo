@@ -8,8 +8,8 @@
 shirudo upatch reconcile
 ========================
 
-Run the attach script of each loaded upatch that has one, write the map
-entries its plan names and make its device links those of the plan.
+Run the attach script of each loaded upatch that has one and make its
+map entries and device links those of the plan.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
@@ -43,10 +43,12 @@ with the pinned payload, and runs the attach script of that archive for
 its plan (:doc:`/upatches/write/attach-scripts`). A pass leaves a upatch
 without such a program alone when its archive is gone or shows no
 script. When a map of the upatch does
-not answer an entry of the plan with its value, the pass writes the
-entries of the plan into the maps, under the register lock and before
-it attaches a link. It writes and deletes nothing else: an entry no
-plan names any more stays. It then compares the links of
+not answer an entry of the plan with its value, or a map the plan owns
+holds an entry the plan does not name, the pass writes the entries of
+the plan into the maps and then deletes every other entry of each map
+the plan owns, under the register lock and before it attaches a link.
+It writes and deletes nothing else: an entry no plan names any more
+stays in a map the plan does not own. It then compares the links of
 the plan with the device links pinned for the upatch:
 
 .. list-table::
@@ -96,13 +98,14 @@ A script that fails gives no plan. The map entries and the device
 links of its upatch stay as they are, the pass goes on to the other
 upatches and then exits 1, with the phase ``attach_plan`` and the
 category ``attach_script_failed``. A plan with an entry that a map of
-the upatch does not take is a script that failed, and writes none of
-its entries. A write that the kernel refuses, such as a new key for a
-hash map that is full, stops the pass in the phase ``attach_plan`` with
-the kernel's error, and the entries written before it stay.
+the upatch does not take, or that owns a map it cannot own, is a script
+that failed, and changes no entry. A write or a delete that the kernel
+refuses, such as a new key for a hash map that is full, stops the pass
+in the phase ``attach_plan`` with the kernel's error, and what the pass
+wrote and deleted before it stays.
 
-The map entries a pass writes and the links it attaches and removes add
-no event to the register: the
+The map entries a pass writes and deletes and the links it attaches and
+removes add no event to the register: the
 measured state is the upatch, not the devices it reaches. A link that
 its device refuses is recorded, whatever its ``on_refusal``. The pass
 extends the register with a ``link_refused`` event and appends its

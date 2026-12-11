@@ -132,7 +132,8 @@ Find the cause
         - The attach script of the upatch gave no plan, so nothing was
           loaded. The journal has the reason after ``attach script:``,
           or after ``attach plan:`` for a map entry that its map does
-          not take. Fix the script and rebuild
+          not take or a map the plan cannot own. Fix the script and
+          rebuild
           (:doc:`/upatches/write/attach-scripts`).
       * - ``attach_plan``
         - ``tcx_order_cycle``

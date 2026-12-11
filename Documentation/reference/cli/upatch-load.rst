@@ -75,9 +75,9 @@ Description
 #. It runs the loader, which loads the payload programs and maps
    (``payload_load`` phase).
 #. It writes the map entries the plan names into the maps of the upatch
-   (``attach_plan`` phase). A plan with an entry its map does not take
-   refuses the load (``attach_script_failed``), with nothing attached
-   or pinned yet.
+   (``attach_plan`` phase). A plan with an entry its map does not take,
+   or that owns a map it cannot own, refuses the load
+   (``attach_script_failed``), with nothing attached or pinned yet.
 #. It attaches every program and pins the links under
    ``/run/shirudo/bpffs/upatches/<name>/``, where a dot in the name becomes
    ``~d``, with the payload digest in the directory's

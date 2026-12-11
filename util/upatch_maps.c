@@ -853,6 +853,13 @@ static int array_plan_check(const char *upatch, const struct plan_map *map,
 	return 0;
 }
 
+/* An array map holds every index, and a program could write what a pass then deletes. */
+static bool map_plan_ownable(const struct plan_map *map)
+{
+	return map->type != BPF_MAP_TYPE_ARRAY &&
+	       (map->map_flags & BPF_F_RDONLY_PROG);
+}
+
 static int map_plan_check(const char *upatch, const struct plan_map *map,
 			  const struct attach_map *want)
 {
@@ -861,6 +868,16 @@ static int map_plan_check(const char *upatch, const struct plan_map *map,
 	if (!map_plan_type(map->type)) {
 		pr_err("attach plan: the map %s of %s is of the type %s, and a plan writes hash, array and LPM trie maps alone",
 		       want->name, upatch, map_type_name(map->type));
+		return -EINVAL;
+	}
+	if (want->owned && map->type == BPF_MAP_TYPE_ARRAY) {
+		pr_err("attach plan: the map %s of %s is an array map, and a plan owns hash and LPM trie maps alone",
+		       want->name, upatch);
+		return -EINVAL;
+	}
+	if (want->owned && !map_plan_ownable(map)) {
+		pr_err("attach plan: the map %s of %s lacks BPF_F_RDONLY_PROG, and a plan owns only a map that no BPF program writes",
+		       want->name, upatch);
 		return -EINVAL;
 	}
 	misfit = map_plan_misfit(map, want);
@@ -883,53 +900,198 @@ static int map_plan_check(const char *upatch, const struct plan_map *map,
 	       array_plan_check(upatch, map, want) : 0;
 }
 
-int map_plan_missing(const struct plan_map *map, const struct attach_map *want,
-		     __u32 *missing)
+/* Room for two keys and a value of the map, which a walk of it reads into. */
+struct map_scratch {
+	void	*key;
+	void	*next;
+	void	*value;
+	size_t	size;
+};
+
+static int map_scratch_alloc(const struct plan_map *map, struct map_scratch *s)
 {
-	__u32 i, count = 0;
-	int ret = 0;
-	void *value;
-
-	if (!map_plan_type(map->type) || map_plan_misfit(map, want))
-		return -EINVAL;
-	value = xmalloc(max(map->value_size, 1U));
-	if (!value)
+	s->size = (size_t)map->key_size * 2 + map->value_size + 1;
+	s->key = xmalloc(s->size);
+	if (!s->key)
 		return -ENOMEM;
-	for (i = 0; i < want->nr_entries && !ret; i++) {
-		const struct attach_map_entry *entry = &want->entries[i];
+	s->next = (char *)s->key + map->key_size;
+	s->value = (char *)s->next + map->key_size;
+	return 0;
+}
 
-		if (!bpf_map_lookup_elem(map->fd, entry->key, value)) {
-			if (memcmp(value, entry->value, map->value_size))
-				count++;
-		} else if (errno == ENOENT) {
-			count++;
-		} else {
-			ret = -errno;
-		}
+static void map_scratch_free(struct map_scratch *s)
+{
+	xfree(s->key, s->size);
+}
+
+/* 1 with the key after key, or the first key for NULL, and 0 behind the last. */
+static int next_key(int fd, const void *key, void *next)
+{
+	if (!bpf_map_get_next_key(fd, key, next))
+		return 1;
+	return errno == ENOENT ? 0 : -errno;
+}
+
+/* Moves a walk on: 1 with the key after s->key in its place, and 0 behind the last. */
+static int walk_next(const struct plan_map *map, struct map_scratch *s)
+{
+	int more = next_key(map->fd, s->key, s->next);
+
+	if (more > 0)
+		memcpy(s->key, s->next, map->key_size);
+	return more;
+}
+
+/* Whether the map answers the key of the entry with its value. */
+static int entry_held(const struct plan_map *map,
+		      const struct attach_map_entry *entry, void *value)
+{
+	if (!bpf_map_lookup_elem(map->fd, entry->key, value))
+		return !memcmp(value, entry->value, map->value_size);
+	return errno == ENOENT ? 0 : -errno;
+}
+
+static int lookup_compare(const struct plan_map *map,
+			  const struct attach_map *want, struct map_scratch *s,
+			  struct map_plan_gap *gap)
+{
+	__u32 i;
+	int held;
+
+	for (i = 0; i < want->nr_entries; i++) {
+		held = entry_held(map, &want->entries[i], s->value);
+		if (held < 0)
+			return held;
+		if (!held)
+			gap->missing++;
 	}
-	xfree(value, max(map->value_size, 1U));
-	if (!ret)
-		*missing = count;
+	return 0;
+}
+
+/*
+ * By the keys the map holds: an LPM trie that answers a prefix of the
+ * plan from a shorter one holds an entry the plan does not name and
+ * lacks one it names.
+ */
+static int owned_compare(const struct plan_map *map,
+			 const struct attach_map *want, struct map_scratch *s,
+			 struct map_plan_gap *gap)
+{
+	const struct attach_map_entry *entry;
+	__u32 held = 0;
+	int more, ret;
+
+	for (more = next_key(map->fd, NULL, s->key); more > 0;
+	     more = walk_next(map, s)) {
+		entry = attach_map_find(want, s->key, map->key_size);
+		if (!entry) {
+			gap->stale++;
+			continue;
+		}
+		ret = entry_held(map, entry, s->value);
+		if (ret < 0)
+			return ret;
+		held += ret;
+	}
+	/* A walk starts over behind a key that a pass deleted under it, and counts twice. */
+	gap->missing = want->nr_entries - min(held, want->nr_entries);
+	return more;
+}
+
+int map_plan_compare(const struct plan_map *map, const struct attach_map *want,
+		     struct map_plan_gap *gap)
+{
+	struct map_scratch s;
+	int ret;
+
+	*gap = (struct map_plan_gap){};
+	if (!map_plan_type(map->type) || map_plan_misfit(map, want) ||
+	    (want->owned && !map_plan_ownable(map)))
+		return -EINVAL;
+	ret = map_scratch_alloc(map, &s);
+	if (ret)
+		return ret;
+	ret = want->owned ? owned_compare(map, want, &s, gap) :
+			    lookup_compare(map, want, &s, gap);
+	map_scratch_free(&s);
 	return ret;
 }
 
-static int map_plan_write(const char *upatch, int fd,
-			  const struct attach_map *want)
+/* The kernel's error, with the index of the entry it refused in failed. */
+static int map_plan_write(int fd, const struct attach_map *want, __u32 *failed)
 {
 	__u32 i;
 
 	for (i = 0; i < want->nr_entries; i++) {
 		const struct attach_map_entry *entry = &want->entries[i];
-		int err;
 
 		if (!bpf_map_update_elem(fd, entry->key, entry->value, BPF_ANY))
 			continue;
-		err = errno;
-		pr_err("attach plan: cannot write entry %u of %u into the map %s of %s: %s",
-		       i + 1, want->nr_entries, want->name, upatch, strerror(err));
-		return -err;
+		*failed = i;
+		return -errno;
 	}
 	return 0;
+}
+
+/* Deletes the entries of an owned map that the plan does not name. */
+static int map_plan_prune(const char *upatch, const struct plan_map *map,
+			  const struct attach_map *want)
+{
+	struct map_scratch s;
+	int more;
+
+	more = map_scratch_alloc(map, &s);
+	if (more)
+		return more;
+	more = next_key(map->fd, NULL, s.key);
+	while (more > 0) {
+		/* Read before the delete: behind a key that is gone the kernel starts over. */
+		more = next_key(map->fd, s.key, s.next);
+		if (more < 0)
+			break;
+		if (!attach_map_find(want, s.key, map->key_size) &&
+		    bpf_map_delete_elem(map->fd, s.key) && errno != ENOENT) {
+			more = -errno;
+			break;
+		}
+		memcpy(s.key, s.next, map->key_size);
+	}
+	map_scratch_free(&s);
+	if (more < 0)
+		pr_err("attach plan: cannot delete the entries that the plan does not name from the map %s of %s: %s",
+		       want->name, upatch, strerror(-more));
+	return more;
+}
+
+static bool map_is_full(int err)
+{
+	return err == -E2BIG || err == -ENOSPC;
+}
+
+/*
+ * The entries are written before the others of an owned map go, so an
+ * entry the plan keeps is there throughout. A full map has room for the
+ * new ones only once the others are gone.
+ */
+static int plan_map_apply(const char *upatch, const struct plan_map *map,
+			  const struct attach_map *want)
+{
+	__u32 failed = 0;
+	int ret;
+
+	ret = map_plan_write(map->fd, want, &failed);
+	if (want->owned && map_is_full(ret)) {
+		ret = map_plan_prune(upatch, map, want);
+		if (ret)
+			return ret;
+		ret = map_plan_write(map->fd, want, &failed);
+	}
+	if (ret) {
+		pr_err("attach plan: cannot write entry %u of %u into the map %s of %s: %s",
+		       failed + 1, want->nr_entries, want->name, upatch, strerror(-ret));
+		return ret;
+	}
+	return want->owned ? map_plan_prune(upatch, map, want) : 0;
 }
 
 int plan_maps_write(const char *upatch, const struct attach_plan *plan,
@@ -941,7 +1103,7 @@ int plan_maps_write(const char *upatch, const struct attach_plan *plan,
 	for (i = 0; i < plan->nr_maps && !ret; i++)
 		ret = map_plan_check(upatch, &maps[i], &plan->maps[i]);
 	for (i = 0; i < plan->nr_maps && !ret; i++)
-		ret = map_plan_write(upatch, maps[i].fd, &plan->maps[i]);
+		ret = plan_map_apply(upatch, &maps[i], &plan->maps[i]);
 	return ret;
 }
 

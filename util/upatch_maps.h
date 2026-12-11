@@ -168,25 +168,35 @@ int plan_maps_open(const char *upatch, const struct attach_plan *plan,
 		   struct plan_map **maps);
 void plan_maps_close(struct plan_map *maps, __u32 nr);
 
+/* What a map and the entries a plan has for it differ by. */
+struct map_plan_gap {
+	/* Entries of the plan that the map does not answer with their value. */
+	__u32	missing;
+	/* Entries of a map the plan owns that the plan does not name. */
+	__u32	stale;
+};
+
 /*
- * Counts the entries of the plan that the map does not answer with
- * their value. An LPM trie answers with the longest prefix it holds, so
- * an entry it lacks counts as there when a shorter prefix gives its
- * value, which is what a program gets as well. -EINVAL for a map that
- * is no hash, array or LPM trie map or whose keys or values are of
- * another size than an entry's: the kernel is never handed such an
- * entry.
+ * Compares a map with the entries of its plan. An LPM trie answers with
+ * the longest prefix it holds, so an entry it lacks counts as there
+ * when a shorter prefix gives its value, which is what a program gets
+ * as well. A map the plan owns is compared key by key instead, a trie
+ * too. -EINVAL for a map that is no hash, array or LPM trie map, whose
+ * keys or values are of another size than an entry's, or that the plan
+ * owns and is an array map or lacks BPF_F_RDONLY_PROG: the kernel is
+ * never handed an entry of such a plan.
  */
-int map_plan_missing(const struct plan_map *map, const struct attach_map *want,
-		     __u32 *missing);
+int map_plan_compare(const struct plan_map *map, const struct attach_map *want,
+		     struct map_plan_gap *gap);
 
 /*
  * Writes the entries of the plan into its maps, each map in the order
- * of its keys. A plan with an entry one of the maps does not take, as
- * map_plan_missing() says, with more entries than a map holds or with
- * an index past the end of an array map writes nothing: -EINVAL after a
- * message that names the upatch. A write the kernel refuses is its
- * error, after a message, with the entries before it written.
+ * of its keys, and then deletes every other entry of a map the plan
+ * owns. A plan that map_plan_compare() refuses for one of the maps,
+ * with more entries than a map holds or with an index past the end of
+ * an array map changes nothing: -EINVAL after a message that names the
+ * upatch. A write or a delete the kernel refuses is its error, after a
+ * message, with what was done before it left as it is.
  */
 int plan_maps_write(const char *upatch, const struct attach_plan *plan,
 		    const struct plan_map *maps);

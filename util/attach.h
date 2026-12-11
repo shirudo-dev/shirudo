@@ -11,6 +11,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #include <linux/types.h>
 
@@ -80,6 +81,8 @@ struct attach_map {
 	char				name[ATTACH_MAP_NAME_SIZE];
 	const struct attach_map_entry	*entries;
 	__u32				nr_entries;
+	/* The map is to hold these entries and no others. */
+	bool				owned;
 };
 
 /*
@@ -113,9 +116,41 @@ void attach_plan_free(struct attach_plan *plan);
 const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 					   __u32 program, __u32 ifindex);
 
-/* The entry of the map with the len bytes at key for its key, or NULL. */
-const struct attach_map_entry *attach_map_find(const struct attach_map *map,
-					       const void *key, __u32 len);
+/* The order of a map's entries: by the bytes of the key, the shorter of two that agree first. */
+static inline int attach_key_compare(const struct attach_map_entry *entry,
+				     const void *key, __u32 len)
+{
+	int order = memcmp(entry->key, key, entry->key_len < len ? entry->key_len : len);
+
+	if (order)
+		return order;
+	if (entry->key_len != len)
+		return entry->key_len < len ? -1 : 1;
+	return 0;
+}
+
+/*
+ * The entry of the map with the len bytes at key for its key, or NULL.
+ * Here, so that code that reads a plan needs nothing of the interpreter.
+ */
+static inline const struct attach_map_entry *
+attach_map_find(const struct attach_map *map, const void *key, __u32 len)
+{
+	__u32 low = 0, high = map->nr_entries;
+
+	while (low < high) {
+		__u32 mid = low + (high - low) / 2;
+		int order = attach_key_compare(&map->entries[mid], key, len);
+
+		if (!order)
+			return &map->entries[mid];
+		if (order < 0)
+			low = mid + 1;
+		else
+			high = mid;
+	}
+	return NULL;
+}
 
 /* A link as shirudo found it, a row of the export function's input.attached. */
 struct attach_export_link {

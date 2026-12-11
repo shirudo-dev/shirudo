@@ -210,7 +210,8 @@ one usually still compiles and passes tests.
   LSM. The delete of a map entry is left to an authorized shirudo task
   as the update is, and no other map delete command to anyone. The hook
   cannot tell one map from another, so shirudo's userspace deletes only
-  from a upatch map that no BPF program writes. In the `lsm/bpf` hook
+  from a upatch map that no BPF program writes and that the plan of the
+  upatch's attach script owns. In the `lsm/bpf` hook
   the `bool kernel` argument is the
   discriminator: calls from inside a signed loader are allowed,
   userspace calls are filtered.
@@ -235,8 +236,8 @@ one usually still compiles and passes tests.
   script's plan that its device refuses is an event too (`link_refused`),
   one per boot for each upatch, program and failure category, from a
   load or a reconcile pass, never from boot restore; the links a pass
-  attaches and removes and the map entries it writes for a plan are
-  none. A load stopped
+  attaches and removes and the map entries it writes and deletes for a
+  plan are none. A load stopped
   between its pins and its extend leaves pins without a record: `status`
   reports them (`UpatchesMeasured`) and the next upatch load or unload undoes
   them, or refuses when it cannot, under the register lock, which a
