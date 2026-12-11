@@ -160,6 +160,23 @@ jobs:
           path: build/test-vm/cache
           key: test-vm-runtime-and-operator-${{ hashFiles('testing/vm/runtime-packages', 'testing/vm/operator-packages', 'testing/vm/prepare-runtime.sh', 'testing/vm/build-bundle.sh', 'testing/vm/arch.sh', '.github/scripts/install-clang.sh', '.github/scripts/install-static-libcrypto-deps.sh', 'testing/container/Containerfile', 'testing/container/packages', 'Makefile.target-deps') }}
 
+      # Only end-to-end builds the java-pqc-tls agent, in the operator VM,
+      # where fetch-libs.sh finds the jars the runner already has. Maven
+      # Central answers 429 for a while to an address that asked for too
+      # much, and a runner shares its address with other jobs.
+      - name: Restore the libraries of java-pqc-tls
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        id: java-libs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: upatches/java-pqc-tls/target/libs
+          key: java-pqc-tls-libs-${{ hashFiles('upatches/java-pqc-tls/libs.sha256') }}
+
+      - name: Fetch the libraries of java-pqc-tls
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end' && steps.java-libs.outputs.cache-hit != 'true'
+        id: java-libs-fetch
+        run: upatches/java-pqc-tls/fetch-libs.sh
+
       - name: Prepare the test environment
         if: github.event_name != 'merge_group'
         id: setup
@@ -218,6 +235,13 @@ jobs:
         with:
           path: build/host-libtpms
           key: ${{ steps.host-libtpms.outputs.cache-primary-key }}
+
+      - name: Save the libraries of java-pqc-tls
+        if: always() && matrix.suite == 'end2end' && steps.java-libs.outputs.cache-hit != 'true' && steps.java-libs-fetch.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: upatches/java-pqc-tls/target/libs
+          key: ${{ steps.java-libs.outputs.cache-primary-key }}
 
       # Only end-to-end builds the operator image. Save the shared cache
       # from that job once the image's key file marks it complete.

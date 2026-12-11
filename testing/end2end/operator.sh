@@ -109,7 +109,8 @@ publish_cve() {
 # java-base64 and java-pqc-tls shields, which the host signs into their
 # packages, and the programs that show whether a JVM runs them. The
 # java-pqc-tls build takes BouncyCastle and ASM from Maven Central, at
-# the digests its libs.sha256 pins.
+# the digests its libs.sha256 pins, unless the checkout holds them in
+# upatches/java-pqc-tls/target/libs, as it does in the CI suite.
 build_shield_jars() {
 	say "build the java-base64 and java-pqc-tls agents and the test programs"
 	"$REPO/upatches/java-base64/build.sh" --jar-only
