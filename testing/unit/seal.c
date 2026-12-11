@@ -10,10 +10,12 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <shirudo/string.h>
 
+#include "paths.h"
 #include "seal.h"
 #include "unit.h"
 
@@ -228,6 +230,139 @@ static void a_commit_ends_text_with_a_newline_and_leaves_bytes_as_they_are(void)
 	remove_dir();
 }
 
+static const char *path_of(const char *name)
+{
+	static char path[PATH_MAX];
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/%s", dir_path, name) > 0);
+	return path;
+}
+
+static void new_file(const char *name)
+{
+	int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+
+	ASSERT_TRUE(fd >= 0);
+	close(fd);
+}
+
+/* Only root sets a security xattr, and not every file system takes one. */
+static void new_labeled_dir(void)
+{
+	__u64 bits = 0;
+
+	if (geteuid())
+		unit_skip("needs root to set a security xattr");
+	new_dir();
+	new_file("probe");
+	if (setxattr(path_of("probe"), XATTR_POLICY, &bits, sizeof(bits), 0)) {
+		remove_dir();
+		unit_skip("the scratch file system takes no security xattr");
+	}
+}
+
+/* The policy label of the entry itself, 0 for one without a label. */
+static __u64 label_of(const char *name)
+{
+	__u64 bits = 0;
+	ssize_t n;
+
+	n = lgetxattr(path_of(name), XATTR_POLICY, &bits, sizeof(bits));
+	if (n < 0 && errno == ENODATA)
+		return 0;
+	ASSERT_EQ(n, (ssize_t)sizeof(bits));
+	return bits;
+}
+
+static void a_policy_label_takes_the_bits_and_keeps_the_ones_it_had(void)
+{
+	struct policy_labeled labeled;
+	__u64 had = 0x8;
+
+	new_labeled_dir();
+	new_file("server");
+	ASSERT_EQ(symlinkat("server", dir, "link"), 0);
+	EXPECT_EQ(policy_label_set(path_of("server"), NULL, 0x2, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 1);
+	EXPECT_UEQ(labeled.lacking, 0);
+	EXPECT_UEQ(label_of("server"), 0x2);
+
+	ASSERT_EQ(setxattr(path_of("server"), XATTR_POLICY, &had, sizeof(had), 0), 0);
+	EXPECT_EQ(policy_label_set(path_of("link"), NULL, 0x6, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 1);
+	EXPECT_UEQ(label_of("server"), 0xe);
+	EXPECT_UEQ(label_of("link"), 0);
+	remove_dir();
+}
+
+static void a_pattern_labels_the_regular_files_it_matches_and_no_link(void)
+{
+	struct policy_labeled labeled;
+	char path[PATH_MAX];
+
+	new_labeled_dir();
+	new_file("match-a");
+	new_file("match-b");
+	new_file("other");
+	ASSERT_EQ(mkdirat(dir, "match-dir", 0700), 0);
+	ASSERT_EQ(symlinkat("other", dir, "match-link"), 0);
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/match-*", dir_path) > 0);
+	EXPECT_EQ(policy_label_set(path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 2);
+	EXPECT_UEQ(labeled.lacking, 0);
+	EXPECT_UEQ(label_of("match-a"), 0x20);
+	EXPECT_UEQ(label_of("match-b"), 0x20);
+	EXPECT_UEQ(label_of("other"), 0);
+	EXPECT_UEQ(label_of("match-dir"), 0);
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/none-?", dir_path) > 0);
+	EXPECT_EQ(policy_label_set(path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 0);
+	remove_dir();
+}
+
+static void a_read_counts_the_files_without_the_bits_and_changes_none(void)
+{
+	struct policy_labeled labeled;
+	char path[PATH_MAX];
+
+	new_labeled_dir();
+	new_file("match-a");
+	new_file("match-b");
+	EXPECT_EQ(policy_label_read(path_of("match-a"), NULL, 0x1, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 1);
+	EXPECT_UEQ(labeled.lacking, 1);
+	EXPECT_UEQ(label_of("match-a"), 0);
+
+	ASSERT_EQ(policy_label_set(path_of("match-a"), NULL, 0x1, &labeled), 0);
+	EXPECT_EQ(policy_label_read(path_of("match-a"), NULL, 0x1, &labeled), 0);
+	EXPECT_UEQ(labeled.lacking, 0);
+	EXPECT_EQ(policy_label_read(path_of("match-a"), NULL, 0x3, &labeled), 0);
+	EXPECT_UEQ(labeled.lacking, 1);
+
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/match-?", dir_path) > 0);
+	EXPECT_EQ(policy_label_read(path, strrchr(path, '/') + 1, 0x1, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 2);
+	EXPECT_UEQ(labeled.lacking, 1);
+	EXPECT_UEQ(label_of("match-b"), 0);
+	remove_dir();
+}
+
+static void a_label_of_what_is_not_there_is_an_error(void)
+{
+	struct policy_labeled labeled;
+	char path[PATH_MAX];
+
+	new_labeled_dir();
+	EXPECT_EQ(policy_label_set(path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
+	EXPECT_EQ(policy_label_read(path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/gone/match-*", dir_path) > 0);
+	EXPECT_EQ(policy_label_set(path, strrchr(path, '/') + 1, 0x1, &labeled),
+		  -ENOENT);
+	EXPECT_UEQ(labeled.files, 0);
+	remove_dir();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(mkdir_child_makes_or_takes_one_directory),
 	UNIT_CASE(create_child_makes_or_takes_one_regular_file),
@@ -235,6 +370,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_child_on_another_mount_is_refused),
 	UNIT_CASE(output_appears_only_when_published),
 	UNIT_CASE(a_commit_ends_text_with_a_newline_and_leaves_bytes_as_they_are),
+	UNIT_CASE(a_policy_label_takes_the_bits_and_keeps_the_ones_it_had),
+	UNIT_CASE(a_pattern_labels_the_regular_files_it_matches_and_no_link),
+	UNIT_CASE(a_read_counts_the_files_without_the_bits_and_changes_none),
+	UNIT_CASE(a_label_of_what_is_not_there_is_an_error),
 	{}
 };
 

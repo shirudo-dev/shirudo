@@ -5,6 +5,7 @@
  * Inode labelling for the bpf/seal.c filesystem-sealing LSM.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -885,4 +886,117 @@ int seal_write_file_mode(const char *path, const void *data, size_t len,
 			 mode_t mode)
 {
 	return write_file(path, data, len, mode, true);
+}
+
+/*
+ * Whether the label of the file fd is open on holds the bits, which set
+ * ORs into it first.
+ */
+static bool label_holds(int fd, const char *name, __u64 bits, bool set)
+{
+	__u64 current = 0;
+	ssize_t n;
+
+	n = fgetxattr(fd, XATTR_POLICY, &current, sizeof(current));
+	if (n < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) {
+		current = 0;
+	} else if (n != (ssize_t)sizeof(current)) {
+		if (set)
+			pr_warn("upatch: cannot read policy label on %s: %s", name,
+				n < 0 ? strerror(errno) : "invalid length");
+		return false;
+	}
+	if (!set)
+		return (current & bits) == bits;
+	current |= bits;
+	if (!fsetxattr(fd, XATTR_POLICY, &current, sizeof(current), 0))
+		return true;
+	pr_warn("upatch: cannot set policy label on %s: %s", name,
+		strerror(errno));
+	return false;
+}
+
+/*
+ * Root owns the directory and can put a symbolic link under a name the
+ * pattern matches, to a file the signed pattern does not name: a match
+ * counts only where it is a regular file itself.
+ */
+static void label_match(int dir_fd, const char *name, __u64 bits, bool set,
+			struct policy_labeled *labeled)
+{
+	struct stat st;
+	int fd;
+
+	fd = openat(dir_fd, name,
+		    O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	if (!fstat(fd, &st) && S_ISREG(st.st_mode)) {
+		labeled->files++;
+		if (!label_holds(fd, name, bits, set))
+			labeled->lacking++;
+	}
+	close(fd);
+}
+
+static int label_matches(const char *path, const char *pattern, __u64 bits,
+			 bool set, struct policy_labeled *labeled)
+{
+	char dir_path[PATH_MAX];
+	struct dirent *de;
+	int dir_fd, ret;
+	DIR *dir;
+
+	/* The directory with its '/', which a pattern in the root keeps. */
+	if (span_to_str(dir_path, sizeof(dir_path), path, pattern - path) < 0)
+		return -ENAMETOOLONG;
+	dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dir_fd < 0)
+		return -errno;
+	dir = fdopendir(dir_fd);
+	if (!dir) {
+		ret = -errno;
+		close(dir_fd);
+		return ret;
+	}
+	for (;;) {
+		errno = 0;
+		de = readdir(dir);
+		if (!de)
+			break;
+		if (name_glob_match(pattern, de->d_name, strlen(de->d_name)))
+			label_match(dir_fd, de->d_name, bits, set, labeled);
+	}
+	ret = -errno;
+	closedir(dir);
+	return ret;
+}
+
+static int label_files(const char *path, const char *pattern, __u64 bits,
+		       bool set, struct policy_labeled *labeled)
+{
+	int fd;
+
+	*labeled = (struct policy_labeled){};
+	if (pattern)
+		return label_matches(path, pattern, bits, set, labeled);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	labeled->files = 1;
+	labeled->lacking = !label_holds(fd, path, bits, set);
+	close(fd);
+	return 0;
+}
+
+int policy_label_set(const char *path, const char *pattern, __u64 bits,
+		     struct policy_labeled *labeled)
+{
+	return label_files(path, pattern, bits, true, labeled);
+}
+
+int policy_label_read(const char *path, const char *pattern, __u64 bits,
+		      struct policy_labeled *labeled)
+{
+	return label_files(path, pattern, bits, false, labeled);
 }

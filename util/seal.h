@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <sys/types.h>
 
+#include <linux/types.h>
+
 /*
  * The label value: SHA-256 of the xattr name, 64 hex characters, the
  * same for every build. bpf/seal.c takes the label, whatever its value,
@@ -162,5 +164,30 @@ int seal_inherit(int dfd, int fd);
 
 /* The same by path, without following a symlink. */
 int seal_inherit_path(const char *path);
+
+/* What the files a policy label names hold of its bits. */
+struct policy_labeled {
+	/* The file at the path, or the regular files its pattern matches. */
+	__u32	files;
+	/* Of those, the ones whose label is without one of the bits. */
+	__u32	lacking;
+};
+
+/*
+ * The policy label, the xattr security.bpf.shirudo.policy, of the file
+ * at path, through any symbolic link. With pattern, the last component
+ * of path where that is a pattern for name_glob_match(), the label of
+ * each regular file of the directory whose name matches, and of no
+ * symbolic link among them.
+ *
+ * policy_label_set() ORs the bits into each label and warns for a file
+ * it cannot label, which then counts as lacking. policy_label_read()
+ * changes nothing. Both return -errno when the file or the directory
+ * cannot be opened or read.
+ */
+int policy_label_set(const char *path, const char *pattern, __u64 bits,
+		     struct policy_labeled *labeled);
+int policy_label_read(const char *path, const char *pattern, __u64 bits,
+		      struct policy_labeled *labeled);
 
 #endif /* SHIRUDO_SEAL_H */
