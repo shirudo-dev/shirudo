@@ -16,14 +16,21 @@ public final class DeserialGuardAgent {
 
     private DeserialGuardAgent() {}
 
-    /** -javaagent entry: applies the guard as the JVM starts. */
-    public static void premain(String args, Instrumentation instrumentation) throws Exception {
-        install();
+    /** -javaagent entry: applies the guard as the JVM starts, and never stops the JVM. */
+    public static void premain(String args, Instrumentation instrumentation) {
+        try {
+            install();
+        } catch (Throwable t) {
+            System.err.println("Deserialization guard not installed: " + t);
+        }
     }
 
-    /** Dynamic-attach entry: applies the guard to a running JVM. */
+    /**
+     * Dynamic-attach entry: applies the guard to a running JVM, or fails the
+     * attach, so that java -jar java-deserial.jar exits non-zero.
+     */
     public static void agentmain(String args, Instrumentation instrumentation) throws Exception {
-        install();
+        if (!install()) throw new IllegalStateException("Deserialization guard not installed");
     }
 
     /** The feature release of this JVM: 8 for "1.8", 17 for "17". */
@@ -37,15 +44,16 @@ public final class DeserialGuardAgent {
         }
     }
 
-    private static void install() throws Exception {
+    /** Whether the guard is in this JVM; the reason it is not is printed. */
+    private static boolean install() throws Exception {
         int release = release();
         if (release < RELEASE) {
             System.err.println("Deserialization guard not installed: it needs a JVM of release "
                     + RELEASE + " or newer, this one is " + release);
-            return;
+            return false;
         }
         try {
-            Class.forName("com.shirudo.deserialguard.DeserialGuardInstaller")
+            return (Boolean) Class.forName("com.shirudo.deserialguard.DeserialGuardInstaller")
                     .getMethod("install", int.class)
                     .invoke(null, release);
         } catch (java.lang.reflect.InvocationTargetException e) {

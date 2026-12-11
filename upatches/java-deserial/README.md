@@ -41,6 +41,7 @@ The guard rewrites no bytecode. It uses the JDK's own filter API, JEP
 | `com.mchange.v2.naming.ReferenceIndirector$ReferenceSerialized` | C3P0, which loads a class from a remote JNDI reference |
 | `org.springframework.core.SerializableTypeWrapper$MethodInvokeTypeProvider` | Spring1 |
 | `org.springframework.transaction.jta.JtaTransactionManager` | The Spring JtaTransactionManager chain, which looks up a JNDI name the stream gives |
+| `org.python.core.PyFunction` | Jython1, which runs the stream's Python bytecode through a proxy |
 
 These are classes that a service has no reason to deserialize from
 untrusted input, so the list is meant not to break applications. It
@@ -59,7 +60,9 @@ belong in that application's own `jdk.serialFilter`.
 - Classes that are also written to streams legitimately, such as
   `DiskFileItem` of Commons FileUpload and Wicket, JSF view state and
   Vaadin session classes, even though some chains use them.
-- On release 9 to 16, a stream with its own filter, as said above.
+- On release 9 to 16, or after an attach that could only set the
+  JVM-wide filter (see below), a stream with its own filter, as said
+  above.
 - Deserialization outside `ObjectInputStream`: XML, JSON and YAML
   libraries with their own type handling, and `java.beans.XMLDecoder`.
 
@@ -71,12 +74,20 @@ still starts: it prints
 `Deserialization guard not installed: it needs a JVM of release 9 or newer, this one is 8`
 and runs without the guard.
 
-When a filter factory is already set, by `jdk.serialFilterFactory` or
-by the application, or on release 9 to 16 a JVM-wide filter is already
-set, the JDK lets nobody replace it. The guard then prints one
-`Deserialization guard not installed: ...` line and the JVM runs without
-it, rather than not starting. The same holds for an attach to a JVM that
-has already created an `ObjectInputStream`.
+On release 17 and newer the JDK fixes the filter factory once it is
+set, by `jdk.serialFilterFactory` or by the application, and once the
+JVM has created an `ObjectInputStream`, which a running service has
+usually done before an attach. The guard then sets the JVM-wide filter
+instead, as on release 9 to 16, and prints
+`Deserialization guard installed on the JVM-wide filter only (...)`: it
+guards the streams that set no filter of their own.
+
+When it cannot do that either, because a JVM-wide filter is already
+set, or when anything else stops it, such as a security manager without
+`SerializablePermission("serialFilter")`, it prints one
+`Deserialization guard not installed: ...` line. At JVM start the JVM
+then runs without the guard, rather than not starting; an attach fails,
+and `java -jar java-deserial.jar <pid>` exits non-zero.
 
 The agent reaches a JVM two ways:
 

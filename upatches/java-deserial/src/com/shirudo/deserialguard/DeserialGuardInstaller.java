@@ -36,7 +36,8 @@ public final class DeserialGuardInstaller {
             "!com.rometools.rome.feed.impl.ObjectBean",
             "!com.mchange.v2.naming.ReferenceIndirector$ReferenceSerialized",
             "!org.springframework.core.SerializableTypeWrapper$MethodInvokeTypeProvider",
-            "!org.springframework.transaction.jta.JtaTransactionManager");
+            "!org.springframework.transaction.jta.JtaTransactionManager",
+            "!org.python.core.PyFunction");
 
     private static ObjectInputFilter denyFilter;
 
@@ -74,29 +75,45 @@ public final class DeserialGuardInstaller {
         };
     }
 
-    /** Applies the guard; DeserialGuardAgent calls it from premain and agentmain. */
-    public static synchronized void install(int release) throws Exception {
-        if (installed) return;
+    /**
+     * Applies the guard, and returns whether it is in this JVM;
+     * DeserialGuardAgent calls it from premain and agentmain.
+     */
+    public static synchronized boolean install(int release) throws Exception {
+        if (installed) return true;
+        String where = "java.io.ObjectInputStream";
         try {
             denyFilter = ObjectInputFilter.Config.createFilter(DENY);
             if (release >= 17) {
-                installFactory();
+                try {
+                    installFactory();
+                } catch (IllegalStateException e) {
+                    // The factory is fixed once a stream exists, as in a
+                    // running service attached to, or by
+                    // jdk.serialFilterFactory. The JVM-wide filter can still
+                    // be set, and reaches the streams without a filter of
+                    // their own, as on release 9 to 16.
+                    if (ObjectInputFilter.Config.getSerialFilter() != null) throw e;
+                    ObjectInputFilter.Config.setSerialFilter(guard(null));
+                    where = "the JVM-wide filter only (" + e.getMessage() + ")";
+                }
             } else if (ObjectInputFilter.Config.getSerialFilter() != null) {
                 System.err.println("Deserialization guard not installed: a JVM-wide filter is already set");
-                return;
+                return false;
             } else {
                 ObjectInputFilter.Config.setSerialFilter(guard(null));
             }
         } catch (IllegalStateException | LinkageError e) {
-            // jdk.serialFilterFactory, the application, or a stream created
-            // before an attach, set the filter first, or a jdk.serialFilter
-            // or jdk.serialFilterFactory the JDK could not read left
-            // ObjectInputFilter.Config unusable. The JVM keeps running.
+            // jdk.serialFilterFactory or the application set the filter
+            // first, or a jdk.serialFilter or jdk.serialFilterFactory the JDK
+            // could not read left ObjectInputFilter.Config unusable. The JVM
+            // keeps running.
             System.err.println("Deserialization guard not installed: " + e);
-            return;
+            return false;
         }
         installed = true;
-        System.err.println("Deserialization guard installed on java.io.ObjectInputStream");
+        System.err.println("Deserialization guard installed on " + where);
+        return true;
     }
 
     /**
