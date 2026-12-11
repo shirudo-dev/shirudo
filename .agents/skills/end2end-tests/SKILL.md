@@ -169,7 +169,10 @@ Everything a VM goal needs (the `testing` skill, "Before a VM goal" and
 "Run unconfined"), and also: `docker`, which `host.sh` requires;
 tpm2-tools, swtpm-tools, the swtpm TCTI `libtss2-tcti-swtpm0t64` and
 `openssl` for the nodes' vTPM builder; network the first time, for the
-operator VM's image (clang 23 from apt.llvm.org, a JDK);
+operator VM's image (clang 23 from apt.llvm.org, a JDK), and on every
+run for the libraries of `upatches/java-pqc-tls`, which the operator VM
+fetches from Maven Central unless `upatches/java-pqc-tls/fetch-libs.sh`
+has left them in the checkout;
 `TEST_VM_HOST_PRIVATE_DIR` outside the checkout; and the memory of
 three guests at once, about 10 GiB with the defaults, plus five
 containers. `make -C testing end2end` builds the quote checker
