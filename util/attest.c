@@ -2147,3 +2147,35 @@ int attest_parse_name_digest(const char *spec, char name[UPATCH_NAME_MAX + 1],
 	name[len] = '\0';
 	return 0;
 }
+
+int attest_parse_link_refused(const char *spec,
+			      struct attest_link_refused *link)
+{
+	char head[UPATCH_NAME_MAX + sizeof("=") + 2 * sizeof(link->payload)];
+	const char *program, *program_end, *index, *index_end;
+	const char *eq = strchr(spec, '=');
+	/* A name may hold a colon, the digits of the digest hold none. */
+	const char *colon = eq ? strchr(eq, ':') : NULL;
+	__u64 ifindex;
+
+	if (!colon ||
+	    span_to_str(head, sizeof(head), spec, (size_t)(colon - spec)) ||
+	    attest_parse_name_digest(head, link->name, link->payload))
+		return -EINVAL;
+	program = colon + 1;
+	program_end = strchr(program, ':');
+	if (!program_end || program_end == program ||
+	    span_to_str(link->program, sizeof(link->program), program,
+			(size_t)(program_end - program)))
+		return -EINVAL;
+	index = program_end + 1;
+	index_end = strchr(index, ':');
+	if (!index_end ||
+	    parse_u64(index, (size_t)(index_end - index), UINT32_MAX,
+		      &ifindex) || !ifindex ||
+	    strscpy(link->category, index_end + 1,
+		    sizeof(link->category)) <= 0)
+		return -EINVAL;
+	link->ifindex = (__u32)ifindex;
+	return 0;
+}

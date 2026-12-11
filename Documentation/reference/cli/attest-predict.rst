@@ -75,11 +75,25 @@ Events
    * - ``revoke:<label>=<certificate-sha256>``
      - a key revocation. ``<certificate-sha256>`` is the SHA-256 of the
        revoked certificate. ``<label>`` is required and not used.
+   * - ``link-refused:<name>=<payload-sha256>:<program>:<ifindex>:<category>``
+     - a link of the attach script's plan of ``<name>`` that a device
+       refused: ``<program>`` is the program's name, ``<ifindex>`` the
+       device's index in decimal, 1 to 4294967295, and ``<category>``
+       the failure category of the refusal
 
 The eventlog entry of each event (:doc:`/reference/eventlog`)
-carries the values. No ``--event`` stands for a ``link_refused`` record,
-a link that a device refused: ``predict`` cannot give the register of a
-target that recorded one.
+carries the values. Those of a ``link_refused`` record are its
+``upatch.name``, ``upatch.payload_sha256``, ``link.program``,
+``link.ifindex`` and ``link.category``; ``link.device``, the device's
+name, is not part of the event. ``predict`` takes the programs and the
+categories that such a record can name and refuses any other as an
+invalid event.
+
+Which device refuses a link is a fact of the target. Name a refused
+link only where you expect the refusal from what you know of the
+target's devices, a bridge that has no native XDP for one. A refused
+link copied from the target's eventlog checks the target against
+itself.
 
 Output
 ~~~~~~

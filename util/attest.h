@@ -135,4 +135,25 @@ int attest_parse_pcr_value(const char *arg, __u64 *pcr, const char **value);
 int attest_parse_name_digest(const char *spec, char name[UPATCH_NAME_MAX + 1],
 			     __u8 digest[32]);
 
+/* A refused link as an --event of attest predict names it. */
+struct attest_link_refused {
+	char	name[UPATCH_NAME_MAX + 1];
+	__u8	payload[32];
+	char	program[CHAIN_LINK_PROGRAM_MAX + 1];
+	__u32	ifindex;
+	char	category[CHAIN_LINK_CATEGORY_MAX + 1];
+};
+
+/*
+ * "<name>=<digest>:<program>:<ifindex>:<category>", what an --event of
+ * the kind link-refused takes after its kind: the name and digest of
+ * attest_parse_name_digest(), then a program of 1 to
+ * CHAIN_LINK_PROGRAM_MAX bytes without a colon, a device index of 1 to
+ * UINT32_MAX in decimal digits and a category of 1 to
+ * CHAIN_LINK_CATEGORY_MAX bytes. 0 or -EINVAL. Which programs and
+ * categories an event names is chain_link_refused_event()'s to say.
+ */
+int attest_parse_link_refused(const char *spec,
+			      struct attest_link_refused *link);
+
 #endif /* SHIRUDO_ATTEST_H */

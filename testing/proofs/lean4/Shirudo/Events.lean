@@ -77,10 +77,9 @@ extended the register: the 32-byte values the TPM folded in were the
 digests of the events the operator expects, unless SHA-256 collides on
 the 64-byte strings of the two folds, so it asks nothing of the target's
 events, nor that shirudo alone extended the register. `verify_events`
-shows the digests name those events, loads and unloads of any name
-`attest predict --event` takes, 1 to 256 bytes, and the refused links
-`attest verify` reads from their records included, and
-`verify_history` puts the two together for a target that extended
+shows the digests name those events, loads, unloads and refused links
+of any name `attest predict --event` takes, 1 to 256 bytes, included,
+and `verify_history` puts the two together for a target that extended
 events.
 -/
 
@@ -270,6 +269,13 @@ def LinkAdmitted (n g : List UInt8) (i : Nat) (c : List UInt8) : Prop :=
   NameAdmitted n ∧ programValid g = true ∧ 0 < i ∧ i < 4294967296 ∧
     c ∈ refusals
 
+/-- The refused links `attest predict` reads with
+`attest_parse_link_refused()` and `chain_link_refused_event()` then
+hashes: as `LinkAdmitted`, of a name that need only fit. -/
+def LinkPredicted (n g : List UInt8) (i : Nat) (c : List UInt8) : Prop :=
+  NameFits n ∧ programValid g = true ∧ 0 < i ∧ i < 4294967296 ∧
+    c ∈ refusals
+
 /-- The events the encoding is injective on. -/
 def Fields.Fits : Fields → Prop
   | .upatch n _ => NameFits n
@@ -307,10 +313,18 @@ theorem programValid_no_nul {g : List UInt8} (h : programValid g = true) :
 theorem refusals_no_nul : ∀ c ∈ refusals, 0 ∉ c := by
   decide
 
+theorem LinkPredicted.fits {n g : List UInt8} {i : Nat} {c : List UInt8}
+    (h : LinkPredicted n g i c) : LinkFits n g i c :=
+  ⟨h.1, programValid_no_nul h.2.1, h.2.2.2.1,
+    refusals_no_nul c h.2.2.2.2⟩
+
+theorem LinkAdmitted.predicted {n g : List UInt8} {i : Nat}
+    {c : List UInt8} (h : LinkAdmitted n g i c) : LinkPredicted n g i c :=
+  ⟨h.1.fits, h.2⟩
+
 theorem LinkAdmitted.fits {n g : List UInt8} {i : Nat} {c : List UInt8}
     (h : LinkAdmitted n g i c) : LinkFits n g i c :=
-  ⟨h.1.fits, programValid_no_nul h.2.1, h.2.2.2.1,
-    refusals_no_nul c h.2.2.2.2⟩
+  h.predicted.fits
 
 /-! ### Splitting the bytes -/
 
@@ -814,13 +828,12 @@ def Event.Admitted : Event → Prop
   | .linkRefused n _ g i c => LinkAdmitted n g i c
 
 /-- The events the operator can expect: `attest predict --event` takes a
-load or an unload of a name of 1 to 256 bytes, those before the first
-`=`, which need only fit, and a tree operation of a sequence number a
-`__s64` holds; an init event's set passes `measured_set_add()`, whose
-names `upatch_name_valid()` accepts. `attest predict` takes no refused
-link: `attest verify` names one from its record, by the name
-`upatch_name_valid()` accepts and the fields `chain_link_refused_event()`
-hashes. Every admitted event is one. -/
+load, an unload or a refused link of a name of 1 to 256 bytes, those
+before the first `=`, which need only fit, and a tree operation of a
+sequence number a `__s64` holds; an init event's set passes
+`measured_set_add()`, whose names `upatch_name_valid()` accepts. Of a
+refused link it takes the program, the device index and the category
+`chain_link_refused_event()` hashes. Every admitted event is one. -/
 def Event.Predicted : Event → Prop
   | .init _ s _ => ∀ m ∈ s, NameAdmitted m.name
   | .load n _ => NameFits n
@@ -829,7 +842,7 @@ def Event.Predicted : Event → Prop
   | .javaUnload n _ => NameFits n
   | .keyRevoke _ => True
   | .tree s _ => S64 s
-  | .linkRefused n _ g i c => LinkAdmitted n g i c
+  | .linkRefused n _ g i c => LinkPredicted n g i c
 
 theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
     e.Predicted := by
@@ -841,7 +854,7 @@ theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
   | javaUnload n p => exact NameAdmitted.fits h
   | keyRevoke => trivial
   | tree s o => exact h
-  | linkRefused n p g i c => exact h
+  | linkRefused n p g i c => exact LinkAdmitted.predicted h
 
 variable (sha : List UInt8 → Digest)
 
@@ -918,7 +931,7 @@ theorem Event.predicted_fits {e : Event} (h : e.Predicted) :
   | javaUnload n p => exact h
   | keyRevoke => trivial
   | tree s o => exact h
-  | linkRefused n p g i c => exact LinkAdmitted.fits h
+  | linkRefused n p g i c => exact LinkPredicted.fits h
 
 theorem Event.bytes_mem_inputs (e : Event) :
     (e.fields sha).bytes ∈ e.inputs sha := by

@@ -588,6 +588,13 @@ signed config image.
        the entries counted are the entries listed. A ``link_refused``
        record is listed with its program, device and category, in the
        table and as a ``link`` object
+   * - ``t4010-predict-link-refused``
+     - ``attest predict --event=link-refused`` folds a refused link in
+       as the event a target measures, computed apart from shirudo,
+       where the option stands among the events and in the JSON form;
+       each of its five fields changes the register; a link with a
+       field missing or out of bounds, or with a program or category
+       that no record names, is a usage error
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
        messages in the journal once, adoption, PCR 11 after the binding,
@@ -1506,8 +1513,8 @@ Coverage by area
      - ``t4001``, ``t4003``, ``t4101``, ``t4102``, ``t4103``,
        ``t6125``, ``t6128``, ``t6143``, ``t6144``. Unit: ``chain``, ``tpm``
    * - Attestation
-     - ``t2003``, ``t2005``, ``t4003``, ``t4004``, ``t4102``,
-       ``t4104``, ``t9105``, ``t9109``, ``t9112``. Fuzz: ``attest``,
+     - ``t2003``, ``t2005``, ``t4003``, ``t4004``, ``t4010``,
+       ``t4102``, ``t4104``, ``t9105``, ``t9109``, ``t9112``. Fuzz: ``attest``,
        ``attest-report``, ``tpm-wire``. Unit: ``crypto_openssl``
    * - Eventlog
      - ``t4002``, ``t4007``, ``t4102``, ``t5007``, ``t6114``, ``t6128``.
@@ -1616,7 +1623,8 @@ The threats are those of :doc:`/security/threat-model`.
        ``t5010``, ``t5101``, ``t7001``, ``t7003``, ``t7008``, ``t8005``.
        Unit: ``bpm_package``, ``crypto_openssl``, ``keys``
    * - T9 A target lying about its state
-     - ``t4001``, ``t4003``, ``t4004``, ``t4102``, ``t9105``, ``t9112``
+     - ``t4001``, ``t4003``, ``t4004``, ``t4010``, ``t4102``, ``t9105``,
+       ``t9112``
    * - T10 An attempt that leaves no trace
      - ``t6003``, ``t6108``, ``t6118``, ``t6119``, ``t6120``,
        ``t6121``, ``t6124``, ``t6126``, ``t6135``, ``t6137``, ``t6158``

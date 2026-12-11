@@ -94,6 +94,74 @@ static void name_digest_is_a_name_and_64_digits(void)
 	EXPECT_EQ(attest_parse_name_digest(longest, name, digest), -EINVAL);
 }
 
+static void a_refused_link_is_a_name_digest_and_three_fields(void)
+{
+	char longest[UPATCH_NAME_MAX + 2 + 64 + sizeof(":p:1:c")];
+	struct attest_link_refused link;
+
+	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":xdp_main:7:xdp_device_occupied",
+					    &link), 0);
+	EXPECT_STREQ(link.name, "fix");
+	EXPECT_EQ(link.payload[1], 0x11);
+	EXPECT_STREQ(link.program, "xdp_main");
+	EXPECT_UEQ(link.ifindex, 7);
+	EXPECT_STREQ(link.category, "xdp_device_occupied");
+	ASSERT_EQ(attest_parse_link_refused("a:b=" D64 ":p:4294967295:c",
+					    &link), 0);
+	EXPECT_STREQ(link.name, "a:b");
+	EXPECT_UEQ(link.ifindex, UINT32_MAX);
+	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":p:00000000007:a:b",
+					    &link), 0);
+	EXPECT_UEQ(link.ifindex, 7);
+	EXPECT_STREQ(link.category, "a:b");
+	memset(longest, 'n', UPATCH_NAME_MAX);
+	ASSERT_TRUE(strscpy(longest + UPATCH_NAME_MAX, "=" D64 ":p:1:c",
+			    sizeof(longest) - UPATCH_NAME_MAX) > 0);
+	EXPECT_EQ(attest_parse_link_refused(longest, &link), 0);
+	EXPECT_EQ(strlen(link.name), UPATCH_NAME_MAX);
+	memset(longest, 'n', UPATCH_NAME_MAX + 1);
+	ASSERT_TRUE(strscpy(longest + UPATCH_NAME_MAX + 1, "=" D64 ":p:1:c",
+			    sizeof(longest) - UPATCH_NAME_MAX - 1) > 0);
+	EXPECT_EQ(attest_parse_link_refused(longest, &link), -EINVAL);
+}
+
+static void a_refused_link_wants_every_field_within_its_bounds(void)
+{
+	static const char *const refused[] = {
+		"",
+		"fix=" D64,
+		"fix=" D64 ":",
+		"fix=" D64 ":p",
+		"fix=" D64 ":p:1",
+		"fix=" D64 ":p:1:",
+		"fix=" D64 "::1:c",
+		"fix=" D64 ":p::c",
+		"fix=" D64 ":p:0:c",
+		"fix=" D64 ":p:-1:c",
+		"fix=" D64 ":p:99999999999999999999:c",
+		"fix=" D64 ":p:4294967296:c",
+		"fix=" D64 ":p:+1:c",
+		"fix=" D64 ":p:1 :c",
+		"fix=" D64 ":p:0x1:c",
+		"fix=" D64 "0:p:1:c",
+		"fix:" D64 ":p:1:c",
+		"=" D64 ":p:1:c",
+		"fix=" D64 ":0123456789012345678901234567890123456789012345678901234567890123:1:c",
+		"fix=" D64 ":p:1:01234567890123456789012345678901",
+	};
+	struct attest_link_refused link;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		EXPECT_EQ(attest_parse_link_refused(refused[i], &link),
+			  -EINVAL);
+	}
+	EXPECT_EQ(attest_parse_link_refused("fix=" D64 ":012345678901234567890123456789012345678901234567890123456789012:1:0123456789012345678901234567890",
+					    &link), 0);
+	EXPECT_EQ(strlen(link.program), CHAIN_LINK_PROGRAM_MAX);
+	EXPECT_EQ(strlen(link.category), CHAIN_LINK_CATEGORY_MAX);
+}
+
 /* make -C testing runs from testing/, and by hand from the top of the tree. */
 static char *read_seed(const char *path, const char *from_top, size_t *len)
 {
@@ -570,6 +638,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(pcrs_are_a_list_up_to_23),
 	UNIT_CASE(pcr_value_is_a_pcr_and_an_equals),
 	UNIT_CASE(name_digest_is_a_name_and_64_digits),
+	UNIT_CASE(a_refused_link_is_a_name_digest_and_three_fields),
+	UNIT_CASE(a_refused_link_wants_every_field_within_its_bounds),
 	UNIT_CASE(report_ends_its_last_line_at_any_size),
 	UNIT_CASE(verify_passes_an_endorsement_key_on_p384),
 	UNIT_CASE(verify_notes_an_endorsement_key_on_rsa_or_fails_on_request),

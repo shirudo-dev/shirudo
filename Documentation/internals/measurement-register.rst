@@ -310,8 +310,9 @@ and the first reconcile pass after ``init`` records what still stands.
 The device's name is in the record for the reader and not in the digest.
 
 Lean 4 proves that these encodings tell every two events apart, a Java
-event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, load and
-unload names of 1 to 256 bytes as ``attest predict`` takes them,
+event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, the
+names of 1 to 256 bytes that ``attest predict`` takes for a load, an
+unload or a refused link,
 every sequence number, and every program, device index and category of
 a refused link that ``chain_link_refused_event()`` hashes, and that the
 ``init`` listing spells one set of

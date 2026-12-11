@@ -812,6 +812,23 @@ Attestation, event logs, and TPM
        and any 64 bytes
      - The rule of ``attest-name-digest`` at the name's limit of 256
        bytes
+   * - ``attest-link-refused``
+     - ``attest_parse_link_refused()``
+     - Lengths 66 to 75: any 3 bytes, 62 digits and any bytes after
+       them. Lengths 81 and 82, around the limit of an index: any 3
+       bytes, 62 digits, any byte, ``:p:42949672``, any 2 or 3 bytes
+       and ``:c``
+     - Accepted exactly when a name and its 64 hex digits run to a
+       colon, a program of 1 to 63 bytes to the next, decimal digits of
+       a value from 1 to 4294967295 to a third, and 1 to 31 bytes
+       follow, into the name, the digits' value, the program, the index
+       and the category
+   * - ``attest-link-refused-long``
+     - ``attest_parse_link_refused()``
+     - Length 164: any 3 bytes, 62 digits, any 3 bytes, 61 letters,
+       any 6 bytes, 28 letters and any byte
+     - The rule of ``attest-link-refused`` at the limits of a program,
+       63 bytes, and of a category, 31
    * - ``vouch-payload``
      - ``keys_vouch_payload()``, ``keys_verify_vouch()`` and
        ``keys_verify_signature()`` of :src:`util/keys.c`, the signature
@@ -1917,10 +1934,10 @@ Attestation, event logs, and TPM
      - SHA-256 maps no two different strings the histories hash to one
        digest and none to 32 zero bytes, for ``verify_sound`` only the
        64-byte strings of the folds; names ``upatch_name_valid()``
-       accepts, and for a load or an unload ``attest predict`` expects
-       any name of 1 to 256 bytes; sequence numbers of a ``__s64``; of a
-       refused link the categories, programs and device indices
-       ``chain_link_refused_event()`` hashes
+       accepts, and for a load, an unload or a refused link ``attest
+       predict`` expects any name of 1 to 256 bytes; sequence numbers of
+       a ``__s64``; of a refused link the categories, programs and device
+       indices ``chain_link_refused_event()`` hashes
      - CBMC, ``chain-events``, names of up to 8 and of 255 to 257 bytes
        and a refused link's programs of up to 3 bytes;
        the listing of a non-empty set and the NV extend by review
