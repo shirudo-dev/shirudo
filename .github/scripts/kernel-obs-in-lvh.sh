@@ -58,8 +58,39 @@ publish)
 		IFS= read -r BPM_OCI_PASSWORD
 	} < /host/.ci/kernel-obs-registry-credentials
 	export BPM_OCI_USERNAME BPM_OCI_PASSWORD
-	/usr/bin/shirudo bpm push "$package" \
+	pushed=$(/usr/bin/shirudo bpm push "$package" \
 		oci://ghcr.io/shirudo-dev/kernel-obs \
+		--keys-dir "$keys_dir")
+	printf '%s\n' "$pushed"
+	package_reference=${pushed%% *}
+	package_digest=${pushed#* }
+	if [ "$package_reference" != \
+		"oci://ghcr.io/shirudo-dev/kernel-obs:$version" ] ||
+		[ -z "$package_digest" ]; then
+		echo "unexpected bpm push output: $pushed" >&2
+		exit 1
+	fi
+	case "$package_digest" in
+	sha256:*) package_digest_hex=${package_digest#sha256:} ;;
+	*)
+		echo "unexpected bpm push output: $pushed" >&2
+		exit 1
+		;;
+	esac
+	case "$package_digest_hex" in
+	*[!0123456789abcdef]*|'')
+		echo "unexpected bpm push output: $pushed" >&2
+		exit 1
+		;;
+	esac
+	if [ "${#package_digest_hex}" -ne 64 ]; then
+		echo "unexpected bpm push output: $pushed" >&2
+		exit 1
+	fi
+	/usr/bin/shirudo bpm tree append "$package_reference" \
+		--package-digest "$package_digest" \
+		oci://ghcr.io/shirudo-dev/kernel-obs-tree \
+		--tree-id kernel-obs --reference "$version" \
 		--keys-dir "$keys_dir"
 	;;
 esac
