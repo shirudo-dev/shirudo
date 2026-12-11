@@ -66,7 +66,7 @@
 
 struct otel_response {
 	char		buf[OTEL_RESPONSE_MAX];
-	size_t		len;
+	struct curl_sink_buffer body;
 	__u64		retry_after;
 	bool		retry_after_valid;
 };
@@ -963,18 +963,11 @@ static int configure_state(struct otel_state *st, const char *spec,
 	}
 }
 
-static size_t response_write(char *ptr, size_t size, size_t nmemb, void *ctx)
+/* A reply of OTEL_RESPONSE_MAX bytes or more ends the transfer. */
+static void response_init(struct otel_response *r)
 {
-	struct otel_response *r = ctx;
-	size_t n;
-
-	if (check_mul_overflow(size, nmemb, &n) ||
-	    n > sizeof(r->buf) - 1 - r->len)
-		return 0;
-	memcpy(r->buf + r->len, ptr, n);
-	r->len += n;
-	r->buf[r->len] = '\0';
-	return n;
+	r->body = (struct curl_sink_buffer){ .buf = r->buf,
+					     .cap = sizeof(r->buf) - 1 };
 }
 
 static size_t response_header(char *ptr, size_t size, size_t nmemb, void *ctx)
@@ -1245,6 +1238,7 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 		long status = 0;
 		bool retry;
 
+		response_init(&response);
 		if (!curl) {
 			ret = -ENOMEM;
 			break;
@@ -1259,9 +1253,9 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 		    curl_easy_setopt(curl, CURLOPT_USERAGENT,
 				     "shirudo OTel-OTLP-Exporter-C/1") != CURLE_OK ||
 		    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
-				     response_write) != CURLE_OK ||
+				     curl_sink_buffer_write) != CURLE_OK ||
 		    curl_easy_setopt(curl, CURLOPT_WRITEDATA,
-				     &response) != CURLE_OK ||
+				     &response.body) != CURLE_OK ||
 		    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION,
 				     response_header) != CURLE_OK ||
 		    curl_easy_setopt(curl, CURLOPT_HEADERDATA,
@@ -1292,7 +1286,7 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
 		if (cc == CURLE_OK && status == 200) {
 			ret = check_partial_success(st->signal, response.buf,
-						    response.len);
+						    response.body.len);
 			curl_easy_cleanup(curl);
 			break;
 		}
@@ -2004,6 +1998,7 @@ static noinline_for_stack int s3_put(struct otel_s3_state *st,
 		long status = 0;
 		bool retry;
 
+		response_init(&response);
 		if (!curl) {
 			ret = -ENOMEM;
 			break;
@@ -2024,8 +2019,9 @@ static noinline_for_stack int s3_put(struct otel_s3_state *st,
 		curl_easy_setopt(curl, CURLOPT_USERPWD, st->credentials);
 		curl_easy_setopt(curl, CURLOPT_USERAGENT,
 				 "shirudo-S3-Exporter-C/1");
-		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, response_write);
-		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+				 curl_sink_buffer_write);
+		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
 		curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, response_header);
 		curl_easy_setopt(curl, CURLOPT_HEADERDATA, &response);
 		curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);

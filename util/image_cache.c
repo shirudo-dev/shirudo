@@ -20,6 +20,7 @@
 #include "config_image.h"
 #include "config_update.h"
 #include "crypto.h"
+#include "curl.h"
 #include "dm_verity.h"
 #include "hex.h"
 #include "image_cache.h"
@@ -27,13 +28,6 @@
 #include "log.h"
 #include "paths.h"
 #include "seal.h"
-
-struct image_download {
-	int fd;
-	int err;	/* why the last write was refused */
-	__u64 limit;
-	__u64 written;
-};
 
 /* The files of an image, each fetched into staging as image<suffix>. */
 static const struct {
@@ -152,30 +146,7 @@ static int download_perform(CURL *curl, CURLcode *result)
 	return download_interrupted ? IMAGE_FETCH_INTERRUPTED : ret;
 }
 
-static size_t download_write(char *data, size_t size, size_t count, void *ctx)
-{
-	struct image_download *download = ctx;
-	size_t bytes;
-	int ret;
-
-	if (check_mul_overflow(size, count, &bytes)) {
-		download->err = -EFBIG;
-		return 0;
-	}
-	if (bytes > download->limit - download->written) {
-		download->err = -EFBIG;
-		return 0;
-	}
-	ret = write_complete(download->fd, data, bytes);
-	if (ret) {
-		download->err = ret;
-		return 0;
-	}
-	download->written += bytes;
-	return bytes;
-}
-
-static int download_https(const char *source, struct image_download *download)
+static int download_https(const char *source, struct curl_sink_fd *download)
 {
 	CURLcode result = CURLE_FAILED_INIT;
 	CURL *curl;
@@ -198,7 +169,7 @@ static int download_https(const char *source, struct image_download *download)
 	    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L) != CURLE_OK ||
 	    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L) != CURLE_OK ||
 	    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
-			     download_write) != CURLE_OK ||
+			     curl_sink_fd_write) != CURLE_OK ||
 	    curl_easy_setopt(curl, CURLOPT_WRITEDATA, download) != CURLE_OK) {
 		ret = -EINVAL;
 		goto out;
@@ -211,7 +182,7 @@ out:
 	return ret;
 }
 
-static int copy_local(const char *source, struct image_download *download)
+static int copy_local(const char *source, struct curl_sink_fd *download)
 {
 	char buffer[65536];
 	struct stat st;
@@ -237,7 +208,7 @@ static int copy_local(const char *source, struct image_download *download)
 			ret = -errno;
 			break;
 		}
-		if (download_write(buffer, 1, n, download) != (size_t)n) {
+		if (curl_sink_fd_write(buffer, 1, n, download) != (size_t)n) {
 			ret = download->err;
 			break;
 		}
@@ -249,7 +220,7 @@ out:
 
 static int fetch_file(const char *source, const char *destination, __u64 max)
 {
-	struct image_download download = { .limit = max };
+	struct curl_sink_fd download = { .limit = max };
 	int fd, ret;
 
 	fd = open(destination,
