@@ -111,6 +111,9 @@ signed config image.
      - The prerelease tag, assets, and repository token,
        and rejection of missing source, mismatched source and a bundle
        with the wrong checksum
+   * - ``t0011-build-commits``
+     - ``build-commits.sh``: isolation from earlier builds and the caller's
+       existing outputs, staged kernel BTF, and temporary worktree cleanup
    * - ``t0011-main-status``
      - ``main-status.sh``: the issue a failure on main opens, with its
        commit, run, failed jobs and the changes since the last pass, or
