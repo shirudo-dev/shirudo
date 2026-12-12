@@ -31,8 +31,9 @@ publish_java() {
 	mkdir -p "$java/classes" "$W/pkg/e2e-java"
 	say "compile the Java agent e2e-java and sign it into a package"
 	javac --release 11 -d "$java/classes" \
-		"$REPO/testing/end2end/java-agent/Agent.java"
-	printf 'Premain-Class: shirudo.e2e.Agent\n' >"$java/manifest"
+		"$REPO/testing/end2end/java-agent/Agent.java" \
+		"$REPO"/upatches/java-agent/src/com/shirudo/agent/v1/*.java
+	printf 'Premain-Class: shirudo.e2e.Agent\nShirudo-Agent-Version: 1\n' >"$java/manifest"
 	jar --create --file "$W/pkg/e2e-java/e2e-java.jar" \
 		--manifest "$java/manifest" -C "$java/classes" .
 	cat >"$W/pkg/e2e-java/Beefile" <<-'EOF'

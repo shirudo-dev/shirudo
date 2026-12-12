@@ -246,15 +246,16 @@ Guard the JVM
         java-base64                      yes     load    java  fea9e483dd384ec7..
 
    A Java upatch is a signed agent jar. The target verified it as it
-   verifies a BPF upatch, sealed the jar and named it in
-   ``JAVA_TOOL_OPTIONS`` for the JVMs that start from here on.
+   verifies a BPF upatch, sealed the jar, named it in
+   ``JAVA_TOOL_OPTIONS`` for the JVMs that start from here on, and had
+   the JVMs already running load it.
 
 3. Run the crafted input again:
 
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/guarded-jvm.sh /workspace/shirudo/upatches/test/badDecoder.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-base64.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-base64.jar=1:shirudo.agent.java-base64=fea9e483dd384ec7..
       OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
       Base64 guard installed on java.util.Base64$Decoder.decode0
       Base64 guard rejected candidate: length=66, padding=1, remainder=2, alphabet=standard

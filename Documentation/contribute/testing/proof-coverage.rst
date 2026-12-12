@@ -1390,6 +1390,33 @@ Upatch format, metadata, and writers
      - Accepted exactly as the chunk asked for, by index, count, page and
        cursors, of this invocation and format, naming no more bytes than
        a chunk carries; ``-EINVAL`` without a chunk or for invocation 0
+   * - ``java-attach-reply``
+     - ``java_attach_reply_parse()`` of :src:`util/java_attach_wire.c`
+     - Answers of 0 to 8 and 16 bytes of any value, which reach a load
+       that succeeded, one that failed, a refusal and an answer that is
+       none
+     - Nothing read outside the answer; one that does not open with a
+       number is refused; the text of one that parses lies inside it; a
+       load succeeded only with no code and failed only with one; a
+       status of 0 is no refusal
+   * - ``java-attach-property``
+     - ``java_attach_property_parse()`` of :src:`util/java_attach_wire.c`
+     - Answers of 0 to 8 and 16 bytes of any value, which reach a
+       property found, one absent, one on a line cut short and a
+       refusal
+     - Nothing read outside the answer; one that does not open with a
+       number is refused; a value found lies inside the answer, follows
+       the key and its ``=`` at the start of a line and ends at a
+       newline, so a value cut short is not taken
+   * - ``java-attach-proc``
+     - The line of ``/proc/<pid>/status`` that
+       ``java_proc_status_parse()`` takes and
+       ``java_maps_line_is_libjvm()``, of :src:`util/java_attach_wire.c`
+     - Lines of 0 to 10 bytes of any value
+     - Nothing read outside the line; a status line is taken or refused,
+       and a refused one writes no field; a line that is no ``Uid``,
+       ``Gid``, ``Tgid``, ``NSpid`` or ``SigCgt`` marks nothing seen; no line this
+       short is a JVM's mapping
 
 .. _cbmc-coverage-cli:
 
@@ -2019,6 +2046,7 @@ a proof covers.
        :src:`util/image_guards.c`, :src:`util/image_keys.c`,
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
+       :src:`util/java_attach.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,
@@ -2029,7 +2057,8 @@ a proof covers.
        :src:`tools/shirudo-build/uprobe-source.c`
      - Mostly calls into the kernel, which CBMC has no body for: files,
        extended attributes, mounts, the device mapper, keyrings,
-       ``bpf()``, netlink, ``/proc`` and the process's own limits
+       ``bpf()``, netlink, ``/proc``, signals, sockets and the process's
+       own limits
    * - :src:`util/crypto_openssl.c`, :src:`util/curl.c`,
        :src:`util/elf_target.c`, :src:`util/http.c`,
        :src:`util/kernel_abi.c`,
@@ -2045,7 +2074,7 @@ a proof covers.
        through the emitters the proofs cover
    * - :src:`util/loader.c`
      - Data only: the embedded BPF objects
-   * - :src:`tools/shirudo-build/jar.c`
+   * - :src:`util/jar.c`
      - The builder's check of a jar the operator hands it, which reads
        the zip directory and has zlib inflate the manifest. The ``jar``
        unit cases run it on every truncation and every byte flip of a
@@ -2101,9 +2130,8 @@ server's answer: ``bpm-oci-token`` takes every outcome of
 ``json_parse()`` its contract allows, as parsing 17 bytes of any value
 outgrew 6 GB, and the ``bpm_oci`` unit cases and the ``oci-http`` fuzz
 target read real answers. The zip directory walk of
-``jar_premain_class()`` in :src:`tools/shirudo-build/jar.c` has the
-``jar`` fuzz target and no proof; its unit cases cut and flip a jar byte
-by byte.
+``jar_premain_class()`` in :src:`util/jar.c` has the ``jar`` fuzz target
+and no proof; its unit cases cut and flip a jar byte by byte.
 
 Of :src:`util/io.c` the proofs cover ``lines_len()``,
 ``read_text_line()`` and the append of a record. ``pread()`` never fails

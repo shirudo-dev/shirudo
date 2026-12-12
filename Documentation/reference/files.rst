@@ -289,11 +289,20 @@ carries ``/run`` from the initrd into the root file system.
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``
      - A ``-javaagent`` for each jar in ``/run/shirudo-java`` whose
-       archive is a Java load, in name order, appended to
-       ``JAVA_TOOL_OPTIONS``. Rewritten only when that changes it, and
+       archive is a Java load, with a version and the agent's property,
+       ``1:shirudo.agent.<name>=<payload>``, as its options, in name
+       order, appended to ``JAVA_TOOL_OPTIONS``. Rewritten only when that changes it, and
        removed when there is none. It lasts as long as the jars it names. Root can change it.
        systemd's user managers read it; see
        :doc:`/upatches/write/java-agents`.
+   * - ``/tmp/.attach_pid<pid>`` in a JVM's root
+     - ``upatch load``
+     - none, ``0600``, the JVM's user
+     - What has a running JVM open its attach listener on ``SIGQUIT``,
+       created for each JVM the load of a Java upatch asks and removed
+       when that JVM answered or the wait for it ended. ``<pid>`` is the
+       JVM's process ID in its own PID namespace. One that is there
+       already is left alone. See :ref:`java-agents-running`.
 
 Runtime image
 ~~~~~~~~~~~~~

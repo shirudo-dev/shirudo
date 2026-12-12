@@ -3,10 +3,12 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The manifest of a jar, read from its zip central directory, and the
- * Premain-Class attribute a Java agent needs in it.
+ * Premain-Class and Agent-Class attributes that make it a Java agent, with
+ * the version of what shirudo and the agent expect of each other.
  */
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 #include <zlib.h>
 
@@ -15,7 +17,7 @@
 #include <shirudo/string.h>
 
 #include "jar.h"
-#include "util/malloc.h"
+#include "malloc.h"
 
 #define ZIP_END_SIG		0x06054b50u
 #define ZIP_END_LEN		22u
@@ -30,6 +32,8 @@
 
 static const char manifest_name[] = "META-INF/MANIFEST.MF";
 static const char premain_attr[] = "Premain-Class:";
+static const char agent_attr[] = "Agent-Class:";
+static const char version_attr[] = "Shirudo-Agent-Version:";
 
 struct zip_entry {
 	__u16	method;
@@ -192,46 +196,112 @@ static bool line_end(__u8 c)
 	return c == '\n' || c == '\r';
 }
 
-/*
- * Whether the main section, which the first empty line ends, has a
- * Premain-Class with a value.
- */
-static bool manifest_has_premain(const __u8 *m, size_t len)
+static size_t line_after(const __u8 *m, size_t len, size_t at)
 {
-	size_t attr = strlen(premain_attr), at = 0, end;
+	if (at < len && m[at] == '\r')
+		at++;
+	if (at < len && m[at] == '\n')
+		at++;
+	return at;
+}
+
+/*
+ * The value of the attribute attr, named with its colon, in the main
+ * section, which the first empty line ends: where it starts, past the
+ * spaces before it, and in *val_len what its line has of it. NULL when the
+ * section has no such attribute.
+ */
+static const __u8 *manifest_attr(const __u8 *m, size_t len, const char *attr, size_t *val_len)
+{
+	size_t attr_len = strlen(attr), at = 0, end;
 
 	while (at < len && !line_end(m[at])) {
 		for (end = at; end < len && !line_end(m[end]); end++)
 			;
-		if (end - at > attr &&
-		    same_ignoring_case(m + at, premain_attr, attr)) {
-			for (at += attr; at < end; at++) {
-				if (m[at] != ' ')
-					return true;
-			}
-			return false;
+		if (end - at > attr_len && same_ignoring_case(m + at, attr, attr_len)) {
+			for (at += attr_len; at < end && m[at] == ' '; at++)
+				;
+			*val_len = end - at;
+			return m + at;
 		}
-		at = end;
-		if (at < len && m[at] == '\r')
-			at++;
-		if (at < len && m[at] == '\n')
-			at++;
+		at = line_after(m, len, end);
 	}
-	return false;
+	return NULL;
+}
+
+/*
+ * A line that starts with a space continues the value before it, which a
+ * JVM then reads as another number than the one on the attribute's line.
+ */
+static int manifest_agent_version(const __u8 *m, size_t len, __u32 *version)
+{
+	const __u8 *val;
+	size_t val_len, next;
+	__u64 n;
+
+	val = manifest_attr(m, len, version_attr, &val_len);
+	if (!val)
+		return -ENOENT;
+	next = line_after(m, len, (size_t)(val - m) + val_len);
+	if (next < len && m[next] == ' ')
+		return -EBADMSG;
+	while (val_len && val[val_len - 1] == ' ')
+		val_len--;
+	if (!val_len || val[0] == '0' ||
+	    parse_u64((const char *)val, val_len, UINT32_MAX, &n))
+		return -EBADMSG;
+	*version = (__u32)n;
+	return 0;
+}
+
+/* The manifest's bytes, xmalloc'd with one more, *len of them. */
+static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t *len)
+{
+	struct zip_entry e;
+	int ret;
+
+	ret = zip_find(jar, jar_len, manifest_name, &e);
+	if (!ret)
+		ret = zip_entry_read(jar, jar_len, &e, manifest);
+	if (!ret)
+		*len = e.len;
+	return ret;
+}
+
+static int jar_main_attr(const __u8 *jar, size_t len, const char *attr)
+{
+	size_t manifest_len, val_len;
+	__u8 *manifest;
+	int ret;
+
+	ret = jar_manifest(jar, len, &manifest, &manifest_len);
+	if (ret)
+		return ret;
+	ret = manifest_attr(manifest, manifest_len, attr, &val_len) && val_len ? 0 : -ENOENT;
+	xfree(manifest, manifest_len + 1);
+	return ret;
 }
 
 int jar_premain_class(const __u8 *jar, size_t len)
 {
-	struct zip_entry e;
+	return jar_main_attr(jar, len, premain_attr);
+}
+
+int jar_agent_class(const __u8 *jar, size_t len)
+{
+	return jar_main_attr(jar, len, agent_attr);
+}
+
+int jar_agent_version(const __u8 *jar, size_t len, __u32 *version)
+{
+	size_t manifest_len;
 	__u8 *manifest;
 	int ret;
 
-	ret = zip_find(jar, len, manifest_name, &e);
-	if (!ret)
-		ret = zip_entry_read(jar, len, &e, &manifest);
+	ret = jar_manifest(jar, len, &manifest, &manifest_len);
 	if (ret)
 		return ret;
-	ret = manifest_has_premain(manifest, e.len) ? 0 : -ENOENT;
-	xfree(manifest, (size_t)e.len + 1);
+	ret = manifest_agent_version(manifest, manifest_len, version);
+	xfree(manifest, manifest_len + 1);
 	return ret;
 }

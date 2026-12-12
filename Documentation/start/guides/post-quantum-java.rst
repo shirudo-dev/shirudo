@@ -202,11 +202,15 @@ Publish and deliver the agent
         NAME                      LOADED  TYPE    KIND  PAYLOAD
         java-pqc-tls              yes     load    java  4fb08aa0493a0e74..
       target# cat /run/environment.d/shirudo.conf
-      JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/run/shirudo-java/java-pqc-tls.jar"
+      JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74.."
 
    The target verified the jar as it verifies a BPF upatch, sealed it as
    ``/run/shirudo-java/java-pqc-tls.jar`` and named it in
-   ``JAVA_TOOL_OPTIONS`` for the user managers that start from here on.
+   ``JAVA_TOOL_OPTIONS`` for the user managers that start from here on,
+   and had the JVMs already running load it.
+   The value after the jar is the agent's property, with the upatch's
+   payload digest, which the guide cuts short as ``upatch list`` does
+   (:ref:`java-agents-property`).
 
 Run the JVMs under the policy
 -----------------------------
@@ -216,7 +220,7 @@ Run the JVMs under the policy
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh client /workspace/shirudo/upatches/test/pqcTlsProbe.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       default any bc TLSv1.3 X25519MLKEM768
       default pinned bc TLSv1.3 X25519MLKEM768
       x25519 any refused
@@ -226,7 +230,7 @@ Run the JVMs under the policy
       tls12 any refused
       tls12 pinned refused
       target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh server /workspace/shirudo/upatches/test/pqcTlsServer.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       default server bc TLSv1.3 X25519MLKEM768
       x25519 server refused
       p384 server refused
@@ -244,7 +248,7 @@ Run the JVMs under the policy
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/guarded-jvm.sh /workspace/shirudo/upatches/test/pqcTlsProbe.jar | head -3
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-pqc-tls.jar=1:shirudo.agent.java-pqc-tls=4fb08aa0493a0e74..
       OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
       java-pqc-tls: BCJSSE is the first TLS provider, to load at the first TLS use, mode strict, SSLContext rewritten with the Class-File API
 
@@ -259,25 +263,6 @@ Run the JVMs under the policy
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh resident
-      default any sun TLSv1.3 X25519MLKEM768
-      default pinned sun TLSv1.3 X25519MLKEM768
-      x25519 any sun TLSv1.3 X25519
-      x25519 pinned sun TLSv1.3 X25519
-      p384 any sun TLSv1.3 secp384r1
-      p384 pinned sun TLSv1.3 secp384r1
-      tls12 any sun TLSv1.2 -
-      tls12 pinned sun TLSv1.2 -
-
-   Its user manager read ``environment.d`` before the load, so the JVM
-   started without the agent and still takes every server.
-
-4. Restart it with its user manager, and ask it again:
-
-   .. code-block:: console
-
-      target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh resident-stop
-      target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh resident-start /workspace/shirudo/upatches/test/pqcTlsProbe.jar
-      target# sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh resident
       default any bc TLSv1.3 X25519MLKEM768
       default pinned bc TLSv1.3 X25519MLKEM768
       x25519 any refused
@@ -287,12 +272,15 @@ Run the JVMs under the policy
       tls12 any refused
       tls12 pinned refused
 
-   ``resident-stop`` stops the service and lets its user manager exit,
-   and ``resident-start`` starts a new manager, which reads the agent
-   from ``environment.d``. A service restarted under a manager that
-   kept running keeps the environment it had.
+   Its user manager read ``environment.d`` before the load, so the JVM
+   started without the agent. The load had it load the agent through
+   its attach listener (:ref:`java-agents-running`), and it refuses the
+   same three peers. An attach reaches the TLS contexts a JVM makes
+   after it, and the probe makes one for each handshake. A service that
+   keeps a context it made before the load takes the policy fully when
+   it restarts, as :src:`upatches/java-pqc-tls/README.md` says.
 
-5. Load the tree into the backend and read the target's checks:
+4. Load the tree into the backend and read the target's checks:
 
    .. code-block:: console
 
@@ -358,10 +346,11 @@ Take the agent back
       tls12 any refused
       tls12 pinned refused
 
-   A JVM keeps the agent it started with until it exits, so the policy
-   leaves a running JVM only when it restarts, as it reached it. Restart
-   it with ``resident-stop`` and ``resident-start`` and it takes every
-   server again.
+   A JVM keeps an agent until it exits, so the policy leaves a running
+   JVM only when it restarts. ``resident-stop`` stops the service and
+   lets its user manager exit, and ``resident-start`` starts a new
+   manager, which reads ``environment.d`` again. Restart it with the two
+   and it takes every server again.
 
 4. Stop it:
 

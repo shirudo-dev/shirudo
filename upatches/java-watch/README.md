@@ -2,11 +2,13 @@
 
 The `java-watch` package installs the `java-watch` upatch, which lists
 the JVMs running on the host and, for each, the agents of Java upatches
-it opened. A Java upatch reaches only the JVMs that start with its
-`-javaagent` option (`Documentation/upatches/write/java-agents.rst`).
+it opened. A Java upatch reaches the JVMs that start with its
+`-javaagent` option and those its load had take the agent, and no other
+(`Documentation/upatches/write/java-agents.rst`).
 This list shows the ones it did not reach: a JVM started before the
-Java upatch loaded, one a user manager did not start, one in a
-container, one whose `JAVA_TOOL_OPTIONS` another file replaced. Nothing in this package
+Java upatch loaded that did not take the agent from the load, one a user
+manager did not start, one in a container, one whose `JAVA_TOOL_OPTIONS`
+another file replaced. Nothing in this package
 enforces or changes a JVM.
 
 ## What counts
@@ -21,9 +23,11 @@ enforces or changes a JVM.
   Only shirudo can set the label, so a copy of the jar elsewhere, or a
   jar root puts into a directory of that name, does not count. Java
   upatches install their jars in `/run/shirudo-java`.
-- A JVM with at least one such agent is `patched`. The JVM opens a
-  `-javaagent` jar before `main()` runs and stops if the agent's
-  `premain` fails, so a patched JVM that keeps running ran the agent.
+- A JVM with at least one such agent is `patched`, which says that the
+  JVM opened the jar. A JVM opens it to load the agent, at its start or
+  when a load attaches it. The open installs nothing when the agent's
+  `agentmain` throws, when its `premain` returns for options of another
+  version, or when code in the JVM opens the jar without loading it.
 - A JVM the load found running opened its `-javaagent` jars before the
   upatch could see them: its agents are not known. It is `patched` once
   it opens an agent, and has no `patched` until then.
@@ -87,9 +91,9 @@ process ID selects free is not listed and is counted in `overflow`.
   runs without a record, and a process that maps any file of that name
   has one. A statically linked native image has no `libjvm.so` and no
   agents.
-- An opened agent jar says the agent ran at startup, not that it still
-  guards what it patched: the application can undo what Java code in it
-  did. A Java upatch is a mitigation, not a boundary against root.
+- An opened agent jar says neither that the agent was installed nor
+  that it still guards what it patched: the application can undo what
+  Java code in it did. A Java upatch is a mitigation, not a boundary against root.
 
 ## Cost
 

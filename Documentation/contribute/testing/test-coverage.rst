@@ -276,8 +276,10 @@ signed config image.
    * - ``t3014-java-build``
      - A jar signs into a Java load whose signature covers its data, and
        an unload directive of it, by ``build`` and by ``bpm build``; a file
-       that is no jar, a jar without a ``Premain-Class``, ``--java``
-       alone, rodata on a Java upatch and a header relabelled BPF are
+       that is no jar, a jar without a ``Premain-Class``, a jar
+       without a ``Shirudo-Agent-Version`` that is a number or with a
+       later one than ``build`` signs, ``--java`` alone, rodata on a
+       Java upatch and a header relabelled BPF are
        refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
@@ -401,8 +403,9 @@ signed config image.
        its shipped source, lists real JVMs through its serializer and
        decoder: one started before the load, which the load's scan
        lists with its agents unknown, one started without options with
-       no agent, one started with the agent a Java upatch installed
-       with that agent, and one started with a copy of that
+       no agent, both of them with the agent once the load of a Java
+       upatch had them take it, one started with the agent that upatch
+       installed with that agent, and one started with a copy of that
        jar outside the sealed directory with none. A read without
        ``--peek`` takes nothing away, and a JVM that exits leaves the
        list through ``tp_btf/sched_process_exit``
@@ -416,6 +419,20 @@ signed config image.
        file by its signed path. The file rewritten in place, the
        patterns and the reasons a check cannot run are covered by the
        ``upatch_files`` and ``conditions`` unit cases
+   * - ``t3123-java-attach``
+     - The load of a Java upatch whose jar names an ``Agent-Class`` has
+       real JVMs already running load the agent: one of root's and one
+       of another user's are counted ``attached`` in the report, one
+       started with ``-XX:+DisableAttachMechanism`` is counted
+       ``unreached`` and keeps running, one started with ``-Xrs`` is not
+       signalled and keeps running, as does a process that is no JVM,
+       and no trigger file stays in ``/tmp``. A later load of the
+       payload counts the JVMs that took the agent ``present`` and asks
+       none again, and a load of another payload under the name names
+       them as running the earlier agent. A JVM started with options of
+       another version than ``1`` starts without the agent and says so.
+       The load of a jar without an ``Agent-Class`` reports no
+       ``java_attach`` and attaches to nothing
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1005,6 +1022,11 @@ signed config image.
        install refuses: neither the archive nor the version lands in
        what the bind shows, nothing is loaded and no state is written.
        Without a bind it installs again.
+   * - ``t7117-bpm-package-java``
+     - A package with a Java upatch and real JVMs: an install that finds
+       the payload already loaded, as one retried after a stop, has a
+       JVM started since the load take the agent and leaves alone the
+       one that has it
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1153,9 +1175,11 @@ signed config image.
        a JVM server doing their TLS on BouncyCastle and completing a
        handshake only in TLS 1.3 with ``X25519MLKEM768``, refusing the
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
-       and a JVM that ran at the load taking every peer; on SunJSSE
-       taking every peer after, with ``5 head`` and ``6 set`` of the
-       node's status at each step
+       and a JVM that ran at the load doing the same once the load
+       had it load the agent; after the delete a JVM started then
+       taking every peer on SunJSSE and the one that kept running
+       keeping the agent, with ``5 head`` and ``6 set`` of the node's
+       status at each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
@@ -1207,7 +1231,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
 ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``json``, ``kconfig``, ``kernel_abi``,
+``java_agent``, ``java_attach``, ``java_attach_wire``, ``json``, ``kconfig``,
+``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
@@ -1217,10 +1242,14 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
-``shirudo-build`` checks of a Java agent's jar in
-:src:`tools/shirudo-build/jar.c`: stored and deflated manifests, a
-missing or empty ``Premain-Class``, one outside the main section, and
-every truncation and byte flip of a jar. ``quote_check`` covers the rows of
+checks of a Java agent's jar in :src:`util/jar.c`: stored and deflated manifests, a
+missing or empty ``Premain-Class``, one outside the main section, an
+``Agent-Class`` in the main section or only in an entry's, every
+truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
+a jar: read whatever the case of its name, none for a jar that names it
+nowhere or outside the main section, and refused when it is empty,
+continued on a second line or no number from 1 to 2\ :sup:`32` - 1.
+``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
 name, the empty PCR selection and the base64 of each field. The other
@@ -1288,6 +1317,10 @@ output.
    * - ``jar``
      - A Java agent's jar, and a manifest in a jar written around it, as
        ``shirudo-build`` checks them
+   * - ``java-attach``
+     - A HotSpot attach listener's answer to an agent load and to a
+       request for the system properties, and the ``/proc`` status and
+       memory map lines of a JVM
    * - ``json``
      - The JSON parser
    * - ``kconfig``

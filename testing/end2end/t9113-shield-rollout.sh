@@ -17,11 +17,12 @@
 # Without the shield a JVM, as a client on the context any code gets and
 # on one pinned to SunJSSE, and as a server, takes each of them. Once the
 # node has it, a JVM a user manager starts does its TLS on BouncyCastle
-# and completes a handshake only in TLS 1.3 with X25519MLKEM768, while a
-# JVM that ran before the load still takes every peer. Once the node
-# retires it, a JVM is back on SunJSSE and takes every peer again. The
-# JDK of the node negotiates X25519MLKEM768 itself, so the class of the
-# socket, not the group, says whether the shield ran.
+# and completes a handshake only in TLS 1.3 with X25519MLKEM768, and so
+# does a JVM that ran before the load, which the load has load the agent.
+# Once the node retires it, a JVM started after that is back on SunJSSE
+# and takes every peer again, while the one that kept running keeps the
+# agent. The JDK of the node negotiates X25519MLKEM768 itself, so the
+# class of the socket, not the group, says whether the shield ran.
 #
 # end2end/host.sh runs it on the host after t9111, as root, against a
 # third fresh edge node and a registry that holds no tree, with the
@@ -123,6 +124,28 @@ sun_server() {
 	EOT
 }
 
+# What a JVM with java-pqc-tls makes of them, as a client: it completes a
+# handshake only with the peer that offers a hybrid group.
+pqc_client() {
+	cat <<-\EOT
+	default any bc TLSv1.3 X25519MLKEM768
+	default pinned bc TLSv1.3 X25519MLKEM768
+	x25519 any refused
+	x25519 pinned refused
+	p384 any refused
+	p384 pinned refused
+	tls12 any refused
+	tls12 pinned refused
+	EOT
+}
+
+# The first line of $W/tls says that the JVM started with the agent of
+# java-pqc-tls, handed its property with the payload digest.
+picked_up() {
+	sed -n 1p "$W/tls" |
+		grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT=1:shirudo\.agent\.$PQC=[0-9a-f]\{64\}"
+}
+
 test_expect_success 'the node has followed no tree, and the registry holds no tree and no shield' '
 	on edge "[ ! -e $STATE/state.json ] && [ ! -e $STATE/outcomes ]" &&
 	on edge "[ ! -e $AGENT ] && [ ! -e $PQC_AGENT ]" &&
@@ -205,7 +228,7 @@ test_expect_success 'the node pulls the tree and installs the agent' '
 
 test_expect_success 'a JVM a user manager starts refuses the crafted input by the guard' '
 	jvm &&
-	grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$AGENT" "$W/jvm" &&
+	grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$AGENT=1:shirudo\.agent\.$SHIELD=[0-9a-f]\{64\}" "$W/jvm" &&
 	grep -qx "badDecoder: refused by the guard" "$W/jvm" &&
 	grep -qx "status 0" "$W/jvm"
 '
@@ -282,36 +305,28 @@ test_expect_success 'the node pulls it and installs the agent' '
 
 test_expect_success 'a JVM client a user manager starts completes a handshake only in TLS 1.3 with ML-KEM' '
 	tls client &&
-	cat >"$W/expected" <<-EOT &&
-	Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT
-	default any bc TLSv1.3 X25519MLKEM768
-	default pinned bc TLSv1.3 X25519MLKEM768
-	x25519 any refused
-	x25519 pinned refused
-	p384 any refused
-	p384 pinned refused
-	tls12 any refused
-	tls12 pinned refused
-	EOT
-	diff -u "$W/expected" "$W/tls" >&2
+	picked_up &&
+	pqc_client >"$W/expected" &&
+	sed 1d "$W/tls" | diff -u "$W/expected" - >&2
 '
 
 test_expect_success 'and a JVM server too' '
 	tls server &&
+	picked_up &&
 	cat >"$W/expected" <<-EOT &&
-	Picked up JAVA_TOOL_OPTIONS: -javaagent:$PQC_AGENT
 	default server bc TLSv1.3 X25519MLKEM768
 	x25519 server refused
 	p384 server refused
 	tls12 server refused
 	EOT
-	diff -u "$W/expected" "$W/tls" >&2
+	sed 1d "$W/tls" | diff -u "$W/expected" - >&2
 '
 
-# Its user manager read environment.d before the load.
-test_expect_success 'the JVM that ran at the load still takes every peer' '
+# Its user manager read environment.d before the load, so the JVM
+# started without the agent, and the load had it load the agent.
+test_expect_success 'the JVM that ran at the load completes a handshake only with ML-KEM too' '
 	tls resident &&
-	sun_client | diff -u - "$W/tls" >&2
+	pqc_client | diff -u - "$W/tls" >&2
 '
 
 test_expect_success 'the backend sees the node at the head of the tree, java-pqc-tls loaded' '
@@ -340,9 +355,10 @@ test_expect_success 'a JVM started after it takes every peer again, on SunJSSE' 
 	sun_server | diff -u - "$W/tls" >&2
 '
 
-test_expect_success 'the JVM that ran through the load and the delete still takes every peer' '
+# An agent stays in a JVM until the JVM restarts.
+test_expect_success 'the JVM that ran through the load and the delete keeps the agent' '
 	tls resident &&
-	sun_client | diff -u - "$W/tls" >&2 &&
+	pqc_client | diff -u - "$W/tls" >&2 &&
 	tls resident-stop
 '
 

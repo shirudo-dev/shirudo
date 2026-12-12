@@ -12,7 +12,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "tools/shirudo-build/jar.c"
+#include "util/jar.c"
 
 #define MANIFEST_NAME_LEN	(sizeof(manifest_name) - 1)
 #define JAR_OVERHEAD		(ZIP_LOCAL_LEN + MANIFEST_NAME_LEN + \
@@ -138,6 +138,7 @@ static bool documented(int ret)
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
 	int want, stored, deflated;
+	size_t val_len;
 
 	if (!documented(jar_premain_class(data, size)))
 		abort();
@@ -145,7 +146,8 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 
 	if (size > JAR_MANIFEST_MAX)
 		return 0;
-	want = manifest_has_premain(data, size) ? 0 : -ENOENT;
+	want = manifest_attr(data, size, premain_attr, &val_len) && val_len ?
+	       0 : -ENOENT;
 	stored = verdict_of_jar_around(ZIP_STORED, data, (__u32)size,
 				       (__u32)size);
 	deflated = verdict_deflated(data, (__u32)size);
