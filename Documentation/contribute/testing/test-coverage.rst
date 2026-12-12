@@ -486,6 +486,13 @@ signed config image.
        property's value is handed ``x=y,z``.
        The load of a jar without an ``Agent-Class`` reports no
        ``java_attach`` and attaches to nothing.
+   * - ``t3125-func-replace-openssl``
+     - A ``uprobe.multi.s`` upatch built with ``--replace-func`` on
+       ``OpenSSL_version`` of the runtime image's ``libcrypto.so.3``
+       installs its library sealed in ``/run/shirudo-so``. ``ssh -V``,
+       ``openssl version`` and ``ssl.OPENSSL_VERSION`` of ``python3``
+       then print the string of the library's function, and after the
+       unload the version of libcrypto again and the library is gone.
    * - ``t3127-func-replace-many``
      - A upatch built with two ``--replace-func`` attaches one
        ``uprobe.multi.s`` program to a test program and one to the
