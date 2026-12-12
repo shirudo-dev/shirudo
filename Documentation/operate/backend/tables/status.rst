@@ -28,19 +28,28 @@ Views, functions and jobs
    view.
 
    keepalive_latest FINAL joined to nodes: the newest record of every node
-   with node_id and trust.
+   with its tenant, node_id and trust.
+
+``shirudo.node_tenants``
+   view.
+
+   nodes joined to enrollments and keepalive_latest: every node with its
+   node_id, its tenant and the config_root of its newest record. The
+   tenant is the one its key enrolled into, empty for a key that has not
+   enrolled.
 
 ``shirudo.node_label_items``
    view.
 
-   label_sets FINAL joined to nodes and keepalive_latest: one row per
-   node, set and label, from the sets put under the node's ak_name, its
+   label_sets FINAL joined to node_tenants: one row per node, set and
+   label, from the sets the node's tenant put under its ak_name, its
    node_id and the config_root of its newest record, with rank 3, 2 and 1.
 
 ``shirudo.node_labels``
    view.
 
-   node_label_items per node: labels, the union of its sets, where a key
+   node_label_items per node, with its tenant: labels, the union of its
+   sets, where a key
    in several takes the value of the highest rank; sources, per key, the
    name that value was put under; conflicts, how many keys the sets gave
    different values.
@@ -48,8 +57,8 @@ Views, functions and jobs
 ``shirudo.label_conflicts``
    view.
 
-   node_label_items per node and key whose sets give different values:
-   the value of the highest rank, by, its name, and given, every
+   node_label_items per node and key whose sets give different values,
+   with the node's tenant: the value of the highest rank, by, its name, and given, every
    (rank, by, value), highest first.
 
 ``shirudo.history_conflicts``
@@ -114,6 +123,8 @@ shirudo.node_ops
      deduplicate_merge_projection_mode = 'rebuild' is required for a
      ReplacingMergeTree to keep it.
 
+   :tenant: The node's tenant, as in keepalive_latest; the tree is that
+      tenant's.
    :ak_name: Node.
    :tree_id: Tree.
    :seq: Operation.
@@ -136,6 +147,8 @@ shirudo.node_sets
    rows with code 1. This is what the node's history leaves loaded, used by
    check 6 when a window starts past seq 0.
 
+   :tenant: The node's tenant, as in keepalive_latest; the tree is that
+      tenant's.
    :ak_name: Node.
    :tree_id: Tree.
    :id: Upatch.
@@ -160,15 +173,18 @@ shirudo.history_contradictions
    from growing until an operator deletes it.
 
    - The mark is stricter than the record that set it. It holds whatever
-     tree the node's newest record follows and whatever boot it comes from,
-     and it fails check 4 even when check 4 would otherwise skip the node
-     (no tree, no mask, publication unknown).
+     tree of its tenant the node's newest record follows and whatever boot
+     it comes from, and it fails check 4 even when check 4 would otherwise
+     skip the node (no tree, no mask, publication unknown). A mark set
+     under another tenant does not count.
    - Neither a reboot nor a gap clears it, so a node that lied once cannot
      launder the lie by staying silent until its window moves past the
      history.
    - Clear it after looking at the node, for example with shirudo attest:
      DELETE FROM shirudo.history_contradictions WHERE ak_name = '<ak_name>'.
 
+   :tenant: The node's tenant, as in keepalive_latest. The mark holds
+      only for the node's records under this tenant.
    :ak_name: Node.
    :tree_id: Tree whose history it contradicted.
    :seq: First seq where it differed. Shown in check 4 as 'marked: contradicted
@@ -194,7 +210,8 @@ shirudo.node_status
    - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers.
      Each only means something if the ones before it passed.
    - Check 7 compares an enrolled node with enrolled nodes only: untrusted
-     keys cost nothing to make.
+     keys cost nothing to make. It compares a node with the nodes of its
+     own tenant only.
    - Checks 4–7 pass with a reason when the node cannot be held against a
      tree: no tree, no mask, or publication unknown (ingest is behind).
    - A node behind the head is healthy until stuck_seconds after the
@@ -205,6 +222,8 @@ shirudo.node_status
      or the node carries a mark ('marked: contradicted history at seq N'). A
      mark fails it even for a node check 4 would otherwise skip.
 
+   :tenant: The tenant of the newest record, as in keepalive_latest; the
+      first key of the sort.
    :node_id: Label from nodes.
    :ak_name: Identity.
    :host_name: Host name the newest record claimed.

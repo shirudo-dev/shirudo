@@ -54,6 +54,13 @@ static void enroll_bad(struct config *cfg, const char *key,
 	pr_warn("config: %s: bad value '%s' (%s)", key, val, reason);
 }
 
+static void tenant_bad(struct config *cfg, const char *key,
+		       const char *val, const char *reason)
+{
+	cfg->tenant_valid = false;
+	pr_warn("config: %s: bad value '%s' (%s)", key, val, reason);
+}
+
 static bool parse_bool(const char *val, bool *out)
 {
 	if (strcmp(val, "true") == 0) {
@@ -115,16 +122,50 @@ static bool enroll_provider_known(const char *val)
 	return !strcmp(val, "aws") || !strcmp(val, "tpm");
 }
 
-static void set_enroll(struct config *cfg, const char *key, const char *val)
+/*
+ * A user name or password in the URL would reach the journal with every
+ * message that names the URL, so it is refused, and neither the warning
+ * nor the setting keeps it.
+ */
+static bool enroll_url_has_userinfo(const char *host)
 {
+	for (; *host && *host != '/' && *host != '?' && *host != '#'; host++) {
+		if (*host == '@')
+			return true;
+	}
+	return false;
+}
+
+/*
+ * The user information is looked for first, in a URL of any scheme, so
+ * that the warnings below never print it. A refused URL is not kept.
+ */
+static void set_enroll_url(struct config *cfg, const char *key,
+			   const char *val)
+{
+	const char *scheme_end = span_find(val, strlen(val), "://");
 	const char *host = val;
 
+	if (enroll_url_has_userinfo(scheme_end ? scheme_end + 3 : val)) {
+		cfg->enroll_valid = false;
+		pr_warn("config: %s: a URL with a user name or password before its host is refused",
+			key);
+	} else if (!set_string(cfg->enroll_url, sizeof(cfg->enroll_url),
+			       val)) {
+		enroll_bad(cfg, key, val, "value too long");
+	} else if (val[0] &&
+		   (!str_skip_prefix(&host, "https://") || !host[0])) {
+		enroll_bad(cfg, key, val, "expected an https URL");
+	} else {
+		return;
+	}
+	memzero_explicit(cfg->enroll_url, sizeof(cfg->enroll_url));
+}
+
+static void set_enroll(struct config *cfg, const char *key, const char *val)
+{
 	if (!strcmp(key, "enroll.url")) {
-		if (!set_string(cfg->enroll_url, sizeof(cfg->enroll_url), val))
-			enroll_bad(cfg, key, val, "value too long");
-		else if (val[0] &&
-			 (!str_skip_prefix(&host, "https://") || !host[0]))
-			enroll_bad(cfg, key, val, "expected an https URL");
+		set_enroll_url(cfg, key, val);
 	} else if (!strcmp(key, "enroll.ca_file")) {
 		if (!set_string(cfg->enroll_ca_file,
 				sizeof(cfg->enroll_ca_file), val))
@@ -142,12 +183,24 @@ static void set_enroll(struct config *cfg, const char *key, const char *val)
 	}
 }
 
+static void set_tenant(struct config *cfg, const char *key, const char *val)
+{
+	if (strcmp(key, "tenant.token_file"))
+		tenant_bad(cfg, key, val, "unknown key");
+	else if (!set_string(cfg->tenant_token_file,
+			     sizeof(cfg->tenant_token_file), val))
+		tenant_bad(cfg, key, val, "value too long");
+	else if (val[0] && val[0] != '/')
+		tenant_bad(cfg, key, val, "path must be absolute");
+}
+
 static void config_defaults(struct config *cfg)
 {
 	*cfg = (struct config){};
 	cfg->map_export_valid = true;
 	cfg->tls_classical_hosts_valid = true;
 	cfg->enroll_valid = true;
+	cfg->tenant_valid = true;
 	cfg->map_export_otel_retries = 3;
 	cfg->map_export_log_record_max_bytes = MAP_EXPORT_LOG_RECORD_MAX_DEFAULT;
 	cfg->map_export_otlp_max_bytes = MAP_EXPORT_OTLP_MAX_DEFAULT;
@@ -256,15 +309,6 @@ static int config_parse(struct config *cfg, FILE *f,
 			if (!set_string(cfg->map_export_otel_endpoint,
 					sizeof(cfg->map_export_otel_endpoint), val))
 				map_export_bad(cfg, key, val, "value too long");
-		} else if (strcmp(key, "map_export.tenant_id") == 0) {
-			if (val[0] && !tenant_id_valid(val))
-				map_export_bad(cfg, key, val,
-					       "expected 1..128 characters from "
-					       "A-Z, a-z, 0-9, '.', '_', '-'");
-			else if (!set_string(cfg->map_export_tenant_id,
-					     sizeof(cfg->map_export_tenant_id),
-					     val))
-				map_export_bad(cfg, key, val, "value too long");
 		} else if (strcmp(key, "map_export.otel_insecure") == 0) {
 			if (!parse_bool(val,
 					&cfg->map_export_otel_insecure))
@@ -296,6 +340,8 @@ static int config_parse(struct config *cfg, FILE *f,
 				cfg->map_export_otlp_max_bytes = (__u32)v;
 		} else if (str_has_prefix(key, "enroll.")) {
 			set_enroll(cfg, key, val);
+		} else if (str_has_prefix(key, "tenant.")) {
+			set_tenant(cfg, key, val);
 		} else if (str_has_prefix(key, "config.") ||
 			   str_has_prefix(key, "runtime.")) {
 			continue;

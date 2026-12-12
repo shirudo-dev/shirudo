@@ -57,13 +57,24 @@ each field and :doc:`/reference/formats/status-json` the JSON document.
 
 With ``enroll.url`` set, the summary has an ``Enrollment:`` line:
 ``enrolled as <node>, as reported by <url>`` when
-``/var/lib/shirudo/enrolled`` names the configured enrollment service
-and the attestation key of this TPM, ``not enrolled`` otherwise. A
-record that came with a disk image or outlived its TPM names another
-key and counts as not enrolled. When the TPM does not answer for its
-attestation key, the line reads ``unconfirmed, the TPM did not answer
-for its attestation key``: a record the TPM cannot check never counts
-as enrolled. The line repeats what the service answered
+``/var/lib/shirudo/enrolled`` names the configured enrollment service,
+the tenant token ``tenant.token_file`` holds, or none while it is
+unset, and the attestation key of this TPM, ``not enrolled`` otherwise.
+
+- A record that came with a disk image or outlived its TPM names
+  another key and counts as not enrolled.
+- A token file that holds another token, or no valid token, counts as
+  not enrolled: ``attest enroll`` enrolls the target again, or fails on
+  the file.
+- A token file that cannot be opened or read leaves the record as it
+  reads. The file is a secret, so that is the case for a user other
+  than root, and for a file that is missing or that others can read.
+- When the TPM does not answer for its attestation key, the line reads
+  ``unconfirmed, the TPM did not answer for its attestation key``: a
+  record the TPM cannot check never counts as enrolled. A user other
+  than root usually has no access to the TPM either.
+
+The line repeats what the service answered
 ``attest enroll`` (:doc:`attest-enroll`) and is no evidence of
 enrollment, which only the backend holds.
 
@@ -74,7 +85,10 @@ is configured: ``map_export.otel_endpoint``, else
 below, has the TPM's attestation key quote the SHA-256 of the body, and
 sends one OTLP log record named ``shirudo.keepalive`` with the body as a
 string and the quote as its one attribute, ``shirudo.quote``
-(:doc:`/reference/formats/keepalive`). The attestation key is the one
+(:doc:`/reference/formats/keepalive`). When ``tenant.token_file`` names
+a file, the request carries its tenant token as ``Authorization:
+Bearer``, for a backend that checks it.
+``status`` reads the token only when an endpoint is set. The attestation key is the one
 :doc:`attest` uses, created for the quote and flushed after it. When no
 TPM answers or the quote fails, ``status`` sends nothing, says why on
 standard error and exits 1: a keepalive without a quote is worth nothing
@@ -173,8 +187,11 @@ reads ``.status`` and the conditions from the JSON document.
      - The report was produced.
    * - 1
      - With ``--check``: the verdict is ``tampered``. With ``--otel``:
-       the configuration cannot be loaded, the body cannot be built, no
-       TPM answered, the quote failed or the OTLP request failed.
+       the configuration cannot be loaded, the tenant settings are
+       invalid, an endpoint is set and the tenant token cannot be read
+       or would go out without TLS that verifies the collector, the body
+       cannot be built, no TPM answered, the quote failed or the OTLP
+       request failed.
        With ``--json``: the document does not fit the output buffer.
        With ``--keepalive``: the body cannot be built. Also an allocation
        failure.

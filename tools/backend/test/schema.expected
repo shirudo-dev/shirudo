@@ -12,7 +12,7 @@ shirudo	checked_mv	MaterializedView
 shirudo	enrollments	ReplacingMergeTree	ak_name
 shirudo	expected_builds	ReplacingMergeTree	version_id
 shirudo	history_conflicts	View	
-shirudo	history_contradictions	MergeTree	ak_name, tree_id
+shirudo	history_contradictions	MergeTree	tenant, ak_name, tree_id
 shirudo	history_contradictions_mv	MaterializedView	
 shirudo	keepalive	ReplacingMergeTree	ak_name, reset_count, clock
 shirudo	keepalive_latest	ReplacingMergeTree	ak_name
@@ -20,42 +20,45 @@ shirudo	keepalive_latest_mv	MaterializedView
 shirudo	keepalive_mv	MaterializedView	
 shirudo	kernel_vulns	ReplacingMergeTree	vuln_id, introduced
 shirudo	label_conflicts	View	
-shirudo	label_sets	ReplacingMergeTree	by, node
+shirudo	label_sets	ReplacingMergeTree	tenant, by, node
 shirudo	latest	View	
 shirudo	node_label_items	View	
 shirudo	node_labels	View	
-shirudo	node_ops	ReplacingMergeTree	ak_name, tree_id, seq
+shirudo	node_ops	ReplacingMergeTree	tenant, ak_name, tree_id, seq
 shirudo	node_ops_mv	MaterializedView	
-shirudo	node_sets	ReplacingMergeTree	ak_name, tree_id, id
+shirudo	node_sets	ReplacingMergeTree	tenant, ak_name, tree_id, id
 shirudo	node_sets_mv	MaterializedView	
-shirudo	node_status	MergeTree	node_id, ak_name
+shirudo	node_status	MergeTree	tenant, node_id, ak_name
 shirudo	node_status_mv	MaterializedView	
-shirudo	node_vulns	MergeTree	node_id, ak_name, vuln_id, package
+shirudo	node_tenants	View	
+shirudo	node_vulns	MergeTree	tenant, node_id, ak_name, vuln_id, package
 shirudo	node_vulns_mv	MaterializedView	
 shirudo	nodes	AggregatingMergeTree	ak_name
 shirudo	nodes_mv	MaterializedView	
 shirudo	rejected	MergeTree	received
 shirudo	rejected_mv	MaterializedView	
-shirudo	sbom_images	ReplacingMergeTree	image_id, image_version, image_root
-shirudo	sbom_vulns	MergeTree	sbom_sha256, vuln_id, package
+shirudo	sbom_images	ReplacingMergeTree	tenant, image_id, image_version, image_root
+shirudo	sbom_vulns	MergeTree	tenant, sbom_sha256, vuln_id, package
 shirudo	settings	ReplacingMergeTree	id
 shirudo	shield_catalog	ReplacingMergeTree	reference, id
-shirudo	tree_ops	ReplacingMergeTree	tree_id, seq
-shirudo	tree_pubs	ReplacingMergeTree	tree_id, generation
-shirudo	upatch_fixes	ReplacingMergeTree	tree_id, seq, advisory, source
+shirudo	tenants	ReplacingMergeTree	tenant
+shirudo	tree_ops	ReplacingMergeTree	tenant, tree_id, seq
+shirudo	tree_pubs	ReplacingMergeTree	tenant, tree_id, generation
+shirudo	upatch_fixes	ReplacingMergeTree	tenant, tree_id, seq, advisory, source
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192
 keepalive_latest	ReplacingMergeTree(order_key) ORDER BY ak_name SETTINGS index_granularity = 8192
-node_ops	ReplacingMergeTree ORDER BY (ak_name, tree_id, seq) SETTINGS deduplicate_merge_projection_mode = \'rebuild\', index_granularity = 8192
-node_sets	ReplacingMergeTree(last_seq) ORDER BY (ak_name, tree_id, id) SETTINGS index_granularity = 8192
+node_ops	ReplacingMergeTree ORDER BY (tenant, ak_name, tree_id, seq) SETTINGS deduplicate_merge_projection_mode = \'rebuild\', index_granularity = 8192
+node_sets	ReplacingMergeTree(last_seq) ORDER BY (tenant, ak_name, tree_id, id) SETTINGS index_granularity = 8192
 rejected	MergeTree ORDER BY received TTL toDateTime(received) + toIntervalDay(7) SETTINGS index_granularity = 8192
-sbom_images	ReplacingMergeTree(scanned_at) ORDER BY (image_id, image_version, image_root) SETTINGS index_granularity = 8192
-sbom_vulns	MergeTree ORDER BY (sbom_sha256, vuln_id, package) TTL scanned_at + toIntervalDay(7) SETTINGS index_granularity = 8192
+sbom_images	ReplacingMergeTree(scanned_at) ORDER BY (tenant, image_id, image_version, image_root) SETTINGS index_granularity = 8192
+sbom_vulns	MergeTree ORDER BY (tenant, sbom_sha256, vuln_id, package) TTL scanned_at + toIntervalDay(7) SETTINGS index_granularity = 8192
 ak_name	String
 ak_public	SimpleAggregateFunction(max, String)
 node_id	AggregateFunction(argMin, String, DateTime64(3))
 first_seen	SimpleAggregateFunction(min, Nullable(DateTime64(3)))
 trust	SimpleAggregateFunction(max, Enum8(\'untrusted\' = 0, \'enrolled\' = 1))
+tenant	String
 node_id	String
 ak_name	String
 host_name	String
@@ -70,6 +73,7 @@ head_seq	Nullable(UInt64)
 loaded	UInt64
 set_sha256	String
 updated_at	DateTime
+tenant	String
 node_id	String
 ak_name	String
 host_name	String

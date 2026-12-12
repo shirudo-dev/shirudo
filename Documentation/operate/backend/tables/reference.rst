@@ -10,8 +10,8 @@ Reference
 
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
-tables; labels-put loads label_sets; enroll-put loads enrollments and
-raises trust in nodes; the operator writes builds, manual fixes and
+tables; labels-put loads label_sets; tenants-put adds tenants;
+enroll-put loads enrollments and raises trust in nodes; the operator writes builds, manual fixes and
 settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
@@ -36,6 +36,12 @@ Views, functions and jobs
 
    Checks a file of label sets and loads it into label_sets in one insert,
    all or nothing, each row with one put_at later than any before.
+
+``jobs/tenants-put``
+   external job.
+
+   Adds the tenants it is given to tenants, each once. The jobs that
+   file rows under a tenant refuse one tenants does not hold.
 
 ``jobs/enroll-put``
    external job.
@@ -118,7 +124,12 @@ shirudo.tree_pubs
    - The job holds every segment against what is loaded before inserting
      anything. One generation already loaded under a different manifest
      digest refuses the whole run, and nothing loads.
+   - A tree is a tenant's: the same tree_id in two tenants is two trees,
+     and a node is held only against the tree of its own tenant, here, in
+     tree_ops and in upatch_fixes.
 
+   :tenant: The tenant the job loaded the tree for, empty for none; the
+      first key of the sort, here, in tree_ops and in upatch_fixes.
    :tree_id: Tree name.
    :generation: Publication number within the tree.
    :manifest_digest: OCI manifest of this publication.
@@ -148,6 +159,7 @@ shirudo.tree_ops
    - selector is stored as JSON text and never evaluated. Whether it matched
      is read from the node's mask, where code 2 means it did not.
 
+   :tenant: As in tree_pubs.
    :tree_id: Tree name.
    :seq: Position in the tree, from 1.
    :op: Load or remove a upatch.
@@ -176,7 +188,10 @@ shirudo.upatch_fixes
 
    - When both exist for the same operation, fixes (signed in the
      publication) ranks above manual.
+   - An operator's manual row names the tenant of the tree, or it links
+     nothing.
 
+   :tenant: As in tree_pubs.
    :tree_id: Tree name.
    :seq: The add operation that carries the shield.
    :id: Upatch id.
@@ -226,8 +241,9 @@ shirudo.label_sets
    :reference: 10,000 rows ≈ 2 MB
    :bytes: 2e+06
 
-   The labels the operator gives a node out of band, one set per node_id,
-   ak_name or config_root. Not what the node's node.labels holds: tree
+   The labels the operator gives a node out of band, one set per tenant
+   and node_id, ak_name or config_root. A set reaches only the nodes of
+   its tenant, as node_tenants gives it. Not what the node's node.labels holds: tree
    sync matches selectors against that file, and nothing here reaches the
    node; a set by config_root is the one place they can agree.
 
@@ -236,6 +252,7 @@ shirudo.label_sets
    - An empty map clears the set. A node's labels are the union of its
      sets in node_labels; label_conflicts lists the keys they disagree on.
 
+   :tenant: The tenant the file named; the first key of the sort.
    :by: Whether node names a node_id, an ak_name, or the config_root of the nodes that booted that config image.
    :node: The node_id, ak_name or config_root.
    :labels: The whole set, key to value.
@@ -269,6 +286,25 @@ shirudo.shield_catalog
    :description: The package's description.
    :put_at: When shields-put loaded it; the version ReplacingMergeTree keeps the newest of.
 
+shirudo.tenants
+---------------
+
+.. clickhouse-table:: shirudo.tenants
+   :kind: ref
+   :written-by: jobs/tenants-put
+   :row-size: ~40 B (estimate: a tenant's name).
+   :scale: One row per tenant. No TTL.
+   :reference: 1,000 rows ≈ 40 kB
+   :bytes: 4.0e+04
+
+   The tenants the backend knows. enroll-put, labels-put, tree-ingest
+   and sbom-put refuse a tenant this table does not hold.
+
+   - Read with FINAL. Nothing removes a tenant.
+
+   :tenant: The tenant's name.
+   :put_at: When tenants-put added it.
+
 shirudo.enrollments
 -------------------
 
@@ -281,14 +317,17 @@ shirudo.enrollments
    :bytes: 2.5e+06
 
    The attestation keys a builder created in a TPM, as it recorded them:
-   what enrolled each key, where nodes only keeps that it is.
+   what enrolled each key and into which tenant, where nodes only keeps
+   that it is.
 
-   - Read with FINAL. A key's binding is written once; enroll-put refuses
-     another.
+   - Read with FINAL. A key's binding is written once; enroll-put
+     refuses another, in another tenant too.
+   - tenant is where a node's tenant comes from.
    - The row may come before the node's first record.
 
    :ak_name: The attestation key's name.
    :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Nothing checks against it; attest verify --ek-name does.
    :node_id: The name the builder gave the node, empty when it gave none.
    :source: The builder, as the file named it.
+   :tenant: The tenant the node belongs to.
    :put_at: When enroll-put loaded it.

@@ -1957,6 +1957,18 @@ R17 Telemetry has no proof of origin
    turns certificate verification off. Root can withhold, drain or
    forge telemetry. Only ``attest verify`` is evidence.
 
+   The example backend files a keepalive under the tenant its key
+   enrolled into, and under none for a key that has not enrolled. Only
+   the quote ties a record to its key, and so to its tenant. Check 7
+   holds a node only against the nodes of its own tenant, so the records
+   of one tenant's nodes do not make another tenant's node an outlier. A
+   tree is loaded for one tenant, and the checks and ``node_vulns`` hold
+   a node only against its own tenant's tree, so another tenant's
+   publication under the same ``tree_id`` moves neither. An image's SBOM
+   is stored for one tenant, and ``node_vulns`` reads a node's packages
+   only from its own tenant's SBOMs, so another tenant's SBOM under the
+   same image key says nothing of the node.
+
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
    ``kernel`` argument is set. That includes in-kernel light skeletons
@@ -2177,7 +2189,13 @@ R26 An enrollment service is trusted with enrollment
    genuine TPM, and the service's own records that the machine is the
    operator's, so a wrong record enrolls a wrong machine. On the
    ``aws`` provider the EC2 API vouches for the key, and whoever can
-   launch an instance the service accepts can enroll it. Detection: the
+   launch an instance the service accepts can enroll it.
+
+   A node can name its tenant with the tenant's token, which every
+   target of the tenant holds in its config image, so whoever reads one
+   image holds it. A service that enrolls a key into the tenant a token
+   names, without checking that the machine is that tenant's, lets a
+   token that leaks bring a machine into the tenant. Detection: the
    service's records and its log.
 
 R27 Self-enrollment takes input from the network with seal authority

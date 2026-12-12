@@ -284,8 +284,9 @@ before any tree takes them, so that you can choose which to append.
    * - ``VERSION``
      - The version of its package put last.
    * - ``IN TREES``
-     - The trees whose newest operation of the shield is an ``add``;
-       ``—`` when no tree carries it.
+     - The trees whose newest operation of the shield is an ``add``,
+       each ``<tenant>/<tree_id>``, or its ``tree_id`` alone for a tree
+       of no tenant; ``—`` when no tree carries it.
    * - ``PUT``
      - How long ago that version was put.
 
@@ -352,5 +353,6 @@ scanned and the version of the matcher's database. An image a node runs
 that has no SBOM in the store reads ``no_sbom``: store one with
 :doc:`sbom-put`. So does a build a node runs whose root the store does
 not have for that id and version, on a row of its own with that root:
-``node_vulns`` binds such a node ``root_mismatch``. Enter on an image
-shows its findings.
+``node_vulns`` binds such a node ``root_mismatch``. An image two tenants
+stored is two rows, each counting only the nodes of its tenant. Enter
+on an image shows its findings.

@@ -51,9 +51,13 @@ ORDER BY version_id;
 -- segment of its tree, holding the operations past segment_base_seq;
 -- segment_manifest_digest names the sealed segment before it, empty for
 -- the first, and history_root is the tree's history root at
--- segment_base_seq, 64 zeros for the first.
+-- segment_base_seq, 64 zeros for the first. tenant is the tenant the
+-- ingest job loaded the tree for: two tenants can each have a tree of the
+-- same tree_id, and a node's record is held only against the tree of its
+-- own tenant. The same holds for tree_ops and upatch_fixes.
 CREATE TABLE IF NOT EXISTS shirudo.tree_pubs
 (
+    tenant String,
     tree_id String,
     generation UInt64,
     manifest_digest String,
@@ -65,7 +69,7 @@ CREATE TABLE IF NOT EXISTS shirudo.tree_pubs
     published_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree
-ORDER BY (tree_id, generation);
+ORDER BY (tenant, tree_id, generation);
 
 -- One row per operation of a tree. An operation never changes once
 -- published, so loading a publication again replaces rows with equal ones.
@@ -73,6 +77,7 @@ ORDER BY (tree_id, generation);
 -- evaluated: what an operation did on a node is read from the node's mask.
 CREATE TABLE IF NOT EXISTS shirudo.tree_ops
 (
+    tenant String,
     tree_id String,
     seq UInt64,
     op Enum8('add' = 1, 'delete' = 2),
@@ -85,13 +90,14 @@ CREATE TABLE IF NOT EXISTS shirudo.tree_ops
     operation_digest String
 )
 ENGINE = ReplacingMergeTree
-ORDER BY (tree_id, seq);
+ORDER BY (tenant, tree_id, seq);
 
 -- Which advisory an operation's upatch shields against. source is fixes
 -- for a row the ingest job took from the operation's fixes key and
 -- manual for one an operator added.
 CREATE TABLE IF NOT EXISTS shirudo.upatch_fixes
 (
+    tenant String,
     tree_id String,
     seq UInt64,
     id String,
@@ -99,23 +105,26 @@ CREATE TABLE IF NOT EXISTS shirudo.upatch_fixes
     source Enum8('fixes' = 1, 'manual' = 2)
 )
 ENGINE = ReplacingMergeTree
-ORDER BY (tree_id, seq, advisory, source);
+ORDER BY (tenant, tree_id, seq, advisory, source);
 
 -- The labels the operator gives a node, out of band: what jobs/labels-put
 -- loads, not what the node's own node.labels holds, which only its tree
--- sync reads. One row per set, by node_id, by ak_name, or by config_root
--- for every node whose newest record names that config image; a newer
--- put of the same name replaces it, and an empty map clears it. Read it
--- with FINAL, or through shirudo.node_labels.
+-- sync reads. One row per tenant and set, by node_id, by ak_name, or by
+-- config_root for every node whose newest record names that config
+-- image; a set reaches only the nodes of its tenant, so two tenants can
+-- label the same name apart. A newer put of the same tenant and name
+-- replaces it, and an empty map clears it. Read it with FINAL, or
+-- through shirudo.node_labels.
 CREATE TABLE IF NOT EXISTS shirudo.label_sets
 (
+    tenant String,
     by Enum8('node_id' = 1, 'ak_name' = 2, 'config_root' = 3),
     node String,
     labels Map(String, String),
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)
-ORDER BY (by, node);
+ORDER BY (tenant, by, node);
 
 -- The shields published to a registry and available to append to a tree:
 -- one row per [upatches.tree] entry of a pushed package, as jobs/shields-put
@@ -172,17 +181,31 @@ INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window, keepalive_re
 SELECT 600, 3600, 512, 3600, 2592000, 172800
 WHERE (SELECT count() FROM shirudo.settings) = 0;
 
+-- The tenants the backend knows, as jobs/tenants-put adds them. The
+-- jobs that file rows under a tenant refuse one this table does not
+-- hold. Nothing removes a tenant.
+CREATE TABLE IF NOT EXISTS shirudo.tenants
+(
+    tenant String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY tenant;
+
 -- The attestation keys a builder created in a TPM, as jobs/enroll-put
 -- loads its records: the key's name, the endorsement key's name the
--- builder saw beside it, and the node_id it gave the node, empty when it
--- gave none. A key's binding is written once; the job raises the key's
--- trust in shirudo.nodes to enrolled and names its node there.
+-- builder saw beside it, the node_id it gave the node, empty when it gave
+-- none, and the tenant the node belongs to, one of shirudo.tenants. A
+-- key's binding is written once; the job raises the key's trust in
+-- shirudo.nodes to enrolled and names its node there. The tenant is the
+-- one place a node's tenant comes from.
 CREATE TABLE IF NOT EXISTS shirudo.enrollments
 (
     ak_name String,
     ek_name String,
     node_id String,
     source String,
+    tenant String,
     put_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(put_at)

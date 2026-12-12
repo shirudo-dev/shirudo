@@ -6,15 +6,17 @@
 # reach: reading and checking a builder's bindings against the ones
 # shirudo.enrollments already holds.
 #
-#   enroll-rows.py <bindings.json> <enrolled.jsonl> <rows.jsonl>
+#   enroll-rows.py <bindings.json> <enrolled.jsonl> <rows.jsonl> <tenant>
 #
-# Reads {"source": <builder>, "nodes": [{"ak_name": <name>, "ek_name":
-# <name>, "node_id": <name>}, ...]}, where ek_name and node_id may be left
-# out, and the enrollments already loaded, one JSONEachRow object of
-# ak_name, ek_name and node_id per key. Writes one row per binding, with
-# new set to 1 for a key not enrolled yet, and prints a line per binding.
-# A key is bound once: a binding that differs from the one loaded is
-# refused.
+# Reads {"source": <builder>, "tenant": <tenant>, "nodes": [{"ak_name":
+# <name>, "ek_name": <name>, "node_id": <name>}, ...]}, where ek_name and
+# node_id may be left out, and the enrollments already loaded, one
+# JSONEachRow object of ak_name, ek_name, node_id and tenant per key.
+# Writes one row per binding, with new set to 1 for a key not enrolled
+# yet, writes the file's tenant to <tenant> for the job to check, and
+# prints a line per binding.
+# A key is bound once, in one tenant: a binding that differs from the
+# one loaded is refused.
 #
 # Exit status: 0; 1 when the file is refused, named on standard error,
 # with nothing written; 2 for wrong usage.
@@ -23,7 +25,7 @@ import json
 import re
 import sys
 
-from common import Refused, parse_json, printable
+from common import TENANT, TENANT_FORM, Refused, parse_json, printable
 
 PROG = "enroll-put"
 # The attestation key's name is 000b, TPM_ALG_SHA256, and the SHA-256
@@ -51,7 +53,7 @@ def name_of(where, entry, key):
     return name
 
 
-def binding_of(n, entry):
+def binding_of(n, entry, tenant):
     where = "binding %d" % n
     if type(entry) is not dict:
         raise Refused("%s is not an object" % where)
@@ -68,27 +70,30 @@ def binding_of(n, entry):
                                or not TEXT.fullmatch(node_id)):
         raise Refused("%s: node_id is not 1 to 255 characters with no"
                       " control character" % where)
-    return ak_name, ek_name, node_id
+    return ak_name, ek_name, node_id, tenant
 
 
 def bindings_of(doc):
-    if type(doc) is not dict or set(doc) != {"source", "nodes"}:
-        raise Refused('the file is not an object whose keys are "source"'
-                      ' and "nodes"')
+    if type(doc) is not dict or set(doc) != {"source", "tenant", "nodes"}:
+        raise Refused('the file is not an object whose keys are "source",'
+                      ' "tenant" and "nodes"')
     source = doc["source"]
     if type(source) is not str or not TEXT.fullmatch(source):
         raise Refused("source is not 1 to 255 characters with no control"
                       " character")
+    tenant = doc["tenant"]
+    if type(tenant) is not str or not TENANT.fullmatch(tenant):
+        raise Refused("tenant is not " + TENANT_FORM)
     if type(doc["nodes"]) is not list:
         raise Refused("nodes is not an array")
     out, seen = [], set()
     for n, entry in enumerate(doc["nodes"], 1):
-        binding = binding_of(n, entry)
+        binding = binding_of(n, entry, tenant)
         if binding[0] in seen:
             raise Refused("%s is bound twice" % binding[0])
         seen.add(binding[0])
         out.append(binding)
-    return source, out
+    return source, tenant, out
 
 
 def enrolled_of(path):
@@ -97,14 +102,15 @@ def enrolled_of(path):
         for line in f:
             row = json.loads(line)
             enrolled[row["ak_name"]] = (row["ak_name"], row["ek_name"],
-                                        row["node_id"])
+                                        row["node_id"], row["tenant"])
     return enrolled
 
 
 def shown(binding):
-    ak_name, ek_name, node_id = binding
-    return "ek_name %s, node_id %s" % (ek_name or "none",
-                                       printable(node_id) or "none")
+    ak_name, ek_name, node_id, tenant = binding
+    return "ek_name %s, node_id %s, tenant %s" % (
+        ek_name or "none", printable(node_id) or "none",
+        printable(tenant) or "none")
 
 
 def check_against(bindings, enrolled):
@@ -121,14 +127,15 @@ def check_against(bindings, enrolled):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print("usage: enroll-rows.py <bindings.json> <enrolled.jsonl>"
-              " <rows.jsonl>", file=sys.stderr)
+              " <rows.jsonl> <tenant>", file=sys.stderr)
         return 2
-    path, enrolled_path, rows = sys.argv[1:]
+    path, enrolled_path, rows, tenant_path = sys.argv[1:]
     try:
         with open(path, "rb") as f:
-            source, bindings = bindings_of(parse_json(f.read(), "the file"))
+            source, tenant, bindings = bindings_of(parse_json(f.read(),
+                                                              "the file"))
         new = check_against(bindings, enrolled_of(enrolled_path))
     except Refused as reason:
         print("%s: %s, nothing loaded" % (PROG, reason), file=sys.stderr)
@@ -137,10 +144,13 @@ def main():
         print("%s: cannot read %s, nothing loaded"
               % (PROG, printable(error.filename or path)), file=sys.stderr)
         return 1
+    with open(tenant_path, "w", encoding="utf-8") as f:
+        f.write(tenant)
     with open(rows, "w", encoding="utf-8") as f:
-        for ak_name, ek_name, node_id in bindings:
+        for ak_name, ek_name, node_id, tenant in bindings:
             f.write(json.dumps({"ak_name": ak_name, "ek_name": ek_name,
                                 "node_id": node_id, "source": source,
+                                "tenant": tenant,
                                 "new": int(ak_name in new)},
                                ensure_ascii=False, separators=(",", ":")))
             f.write("\n")

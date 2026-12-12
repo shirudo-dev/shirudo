@@ -476,7 +476,8 @@ signed config image.
        the entries counted are the entries listed
    * - ``t4010-systemd-enroll``
      - ``shirudo-enroll.service`` as text: what it runs and after what,
-       its retries, that it does not hold up the boot, and the packages
+       its retries and the exit status it does not retry, that it does
+       not hold up the boot, and the packages
        that enable it
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
@@ -510,8 +511,9 @@ signed config image.
        body altered by one byte is ``body_mismatch``
    * - ``t4105-attest-enroll``
      - ``attest enroll`` with the ``aws`` provider against
-       :src:`testing/helper/enroll-mock.py`: no service,
-       an asset tag that is no instance ID, a service under another
+       :src:`testing/helper/enroll-mock.py`: no service, a token file
+       that holds no token, which exits 3, an asset tag that is no
+       instance ID, a service under another
        authority, a refusal by policy, the request it sends, a challenge
        past its limit, a rebound key, an answer that activates the
        credential under ``attest verify`` and fails under another, a
@@ -1016,8 +1018,7 @@ signed config image.
    * - Test
      - Covers
    * - ``t8001-otel-map``
-     - OTLP mapping, retries, S3 uploads, tenant IDs, the insecure
-       override
+     - OTLP mapping, retries, S3 uploads, the insecure override
    * - ``t8002-map-export-config``
      - Map export and enroll settings
    * - ``t8003-systemd-map-export``
@@ -1036,12 +1037,13 @@ signed config image.
        the refusal of ``secp256r1`` alone, and that the name's address is
        not covered
    * - ``t8006-otel-transport``
-     - OTLP environment variables, headers and limits
+     - OTLP environment variables, headers and limits, the tenant token
+       as a bearer token
    * - ``t8007-keepalive-fixtures``
      - Every digest, root, set hash, mask and tree key of the keepalive
        fixtures recomputes from their example tree
    * - ``t8101-map-export-all``
-     - ``upatch map --all`` and JSON lines
+     - ``upatch map --all`` and JSON lines, the tenant token one map sends
    * - ``t8102-otel-backend``
      - The map-export service and timer with decoders
    * - ``t8103-otel-serialized-metric``
@@ -1211,8 +1213,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``options``,
-``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``tpm``,
-``upatch``,
+``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tenant``,
+``timefmt``, ``tpm``, ``upatch``,
 ``upatch_decode``, ``upatch_files``, ``upatch_pins``, ``upatch_resolve``,
 ``upatch_verify`` and ``xdp``, and
 ``overflow`` the arithmetic of
@@ -1335,23 +1337,32 @@ Backend tests
 
 The SQL tests of :src:`tools/backend/test/` cover the backend's schema
 against a ClickHouse container (:ref:`testing-backend`): the quote
-check of every record and the reasons a record is refused, a key's
+check of every record and the reasons a record is refused, the tenant
+a record is filed under (``test/ingest-tenant-stub``), a key's
 trust from ``untrusted`` to ``enrolled``, each status check and the
-history it reads, ``node_vulns`` and its inputs, the
+history it reads, peers kept within a tenant (``test/status-peers``),
+a node held only against its own tenant's tree (``test/status-head``),
+``node_vulns`` and its inputs, an image's SBOM read only by the nodes
+of its tenant (``test/vulns-cases``), the
 retention script and the views that keep boot baselines, the tree
-ingest job on a single publication and on a walk over sealed segments,
+ingest job on a single publication, for no tenant and for two tenants
+under one ``tree_id``, and on a walk over sealed segments,
 the SBOM scan job on a store that holds an image in every state, the
 SBOM put job into a ``file://`` and an ``s3://`` store, again and with
-another SBOM, and what it refuses (``test/sbom-put``), the label put job
-and the labels each node reads from it (``test/labels-put``), the
+another SBOM, for no tenant and for two tenants each scanned alone, and
+what it refuses (``test/sbom-put``), the label put job
+and the labels each node reads from it, within its tenant
+(``test/labels-put``), the
 enroll put job, a key bound once and what it refuses
-(``test/enroll-put``), the helper that allows builds
+(``test/enroll-put``), the tenants put job, a tenant added once and
+what it refuses (``test/tenants-put``), the helper that allows builds
 (``test/put-shirudo-build``), the shield put job, a second version of
 a shield and what it refuses (``test/shields-put``), and the queries
 of :src:`tools/xtop/sql/`, with the names and types of their columns,
 over nodes healthy, unhealthy, stale and without a tree or an image, a
 tree with one upatch deployed and one still rolling out, the shields
-available to append beside those trees, and the findings and images of
+available to append beside those trees and another tenant's tree of the
+same tree_id, and the findings and images of
 their SBOMs (``test/xtop-nodes``, ``test/xtop-shields``,
 ``test/shields-put``, ``test/xtop-sbom``).
 

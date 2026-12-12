@@ -356,13 +356,14 @@ one QEMU's or libvirt's swtpm will use.
 
 8. If you run the keepalive backend, enroll the key from the builder's
    names with :doc:`/operate/backend/enroll-put`, which also names the
-   node and keeps the binding. It can run before the target first boots;
-   its first keepalive joins it:
+   node, files it under its tenant and keeps the binding. The tenant is
+   one you added with :doc:`/operate/backend/tenants-put`. It can run
+   before the target first boots; its first keepalive joins it:
 
    .. code-block:: console
 
-      operator$ printf '{"source": "%s", "nodes": [{"ak_name": "%s", "ek_name": "%s", "node_id": "%s"}]}' \
-          <builder> <ak-name> <ek-name> <node-id> | tools/backend/jobs/enroll-put -
+      operator$ printf '{"source": "%s", "tenant": "%s", "nodes": [{"ak_name": "%s", "ek_name": "%s", "node_id": "%s"}]}' \
+          <builder> <tenant> <ak-name> <ek-name> <node-id> | tools/backend/jobs/enroll-put -
 
 9. Verify every evidence document with the recorded names, as
    `Verify evidence`_ shows. There is no credential to expect:
@@ -411,15 +412,22 @@ the answer and records the binding in the backend.
       enroll.url = https://enroll.example:8443
       enroll.provider = tpm
       enroll.ca_file = /etc/shirudo/enroll-ca.pem
+      tenant.token_file = /etc/shirudo/tenant-token
 
    ``enroll.provider`` is ``aws`` on an EC2 instance with a NitroTPM and
    ``tpm`` on a machine whose TPM holds an endorsement certificate.
+   ``etc/shirudo/tenant-token`` holds the token of the tenant the node
+   enrolls into, as the service's operator gave it to you, with mode
+   ``0600``: anyone who can read the image can read the token
+   (:doc:`/reference/configuration`). Leave ``tenant.token_file`` out
+   for a service that enrolls keys without a token.
    Build, sign and activate the image
    (:doc:`/operate/run/deliver-packages`).
 
 3. Boot the target. ``shirudo-enroll.service`` runs ``shirudo attest
    enroll`` after ``init`` and tries again until the service has
-   enrolled the key (:doc:`/reference/systemd-units`). To enroll at
+   enrolled the key. It stops when the service refuses the key or the
+   settings are invalid (:doc:`/reference/systemd-units`). To enroll at
    once:
 
    .. code-block:: console
@@ -439,8 +447,9 @@ the answer and records the binding in the backend.
    and in the backend, where the node reads ``enrolled`` in place of
    ``untrusted``.
 
-The target enrolls once for its attestation key and service, and later
-boots find ``/var/lib/shirudo/enrolled`` and send nothing. What the
+The target enrolls once for its attestation key, service and tenant
+token, and later boots find ``/var/lib/shirudo/enrolled`` and send
+nothing. What the
 target reports about its enrollment is what the service told it. The
 evidence that the key is in a TPM of yours is the answer the service
 verified, which verifies again offline with the nonce and the credential

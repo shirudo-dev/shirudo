@@ -917,8 +917,8 @@ which is also its host name, and the ``version_id`` of the bundle's
 shirudo, the build the VM boots, in ``shirudo-build`` beside it.
 ``make vm-enroll`` gathers the ``enroll.json`` of every VM under
 ``build/test-vm/vms/`` into ``build/test-vm/enroll.json`` and loads it
-into the stack's backend with one ``enroll-put``, so that the VMs read
-``enrolled``, then allows their builds with
+into the stack's backend with one ``enroll-put``, after adding its
+tenant with ``tenants-put``, so that the VMs read ``enrolled``, then allows their builds with
 :src:`tools/put-shirudo-build`, so that check 3 does not fail them as
 ``(not expected)``. It prints the file and each command before it runs
 it:
@@ -927,13 +927,16 @@ it:
 
    $ make vm-enroll
    $ cat build/test-vm/enroll.json
-   {"source": "test-vm", "nodes": [
+   {"source": "test-vm", "tenant": "acme", "nodes": [
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-Xa3k9q"},
     {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-pL2m7c"}
    ]}
+   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/tenants-put acme
+   tenants-put: acme: already known
+   tenants-put: added tenants: 0
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/enroll.json
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q): already enrolled
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c): enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q, tenant acme): already enrolled
+   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c, tenant acme): enrolled
    enroll-put: loaded bindings: 2
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e…
    put-shirudo-build: 6e52d48e…: allowed
@@ -964,10 +967,10 @@ it:
 .. code-block:: console
 
    $ make vm-sbom
-   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
-   sbom-put: test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
+   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --tenant - --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
+   sbom-put: -/test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/sbom-scan --store file://build/test-vm/stack/sbom
-   sbom-scan: test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
+   sbom-scan: -/test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
    sbom-scan: loaded images: 1, findings: 2680
    $ docker exec -i shirudo-dev-clickhouse clickhouse-client --query 'SYSTEM REFRESH VIEW shirudo.node_vulns_mv; SYSTEM WAIT VIEW shirudo.node_vulns_mv'
 
@@ -975,6 +978,9 @@ It needs ``trivy`` and its advisory database on the host, which the scan
 never updates: run ``trivy image --download-db-only`` first and whenever
 you want newer advisories. Run it again to rescan; an image already
 stored is left as it is. ``VM_NAME=<name>`` loads that VM's image alone.
+The images are stored for no tenant, which only nodes that have not
+enrolled read; ``SBOM_TENANT=<tenant>`` stores them for the tenant the
+VMs enrolled into, which ``make vm-enroll`` added to ``shirudo.tenants``.
 
 ``make shields`` publishes every shield of :src:`upatches/`, the packages
 whose Beefile has an ``[upatches.tree]`` entry, to the stack's registry
@@ -1772,7 +1778,8 @@ into an ``s3://`` one, runs ``--scan`` on the first, and checks what it
 refuses. ``test/labels-put`` loads label sets with ``jobs/labels-put``
 by ``node_id``, by ``ak_name`` and by ``config_root``, replaces and
 clears some, checks the union each node reads and the conflicts the job
-reports, and checks what it refuses. A script that exits with status 77 skips its test and says
+reports, puts sets of a second tenant under the same names and checks
+that they reach that tenant's node alone, and checks what it refuses. A script that exits with status 77 skips its test and says
 why. ``test/sbom-scan-trivy`` is skipped unless ``trivy`` is on the host
 and ``SBOM_TRIVY_CACHE`` names a Trivy cache directory with a database,
 since its findings would change with every database CI could fetch.
