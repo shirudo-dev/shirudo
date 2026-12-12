@@ -1261,6 +1261,15 @@ Upatch format, metadata, and writers
        absolute path of its stated length without a NUL, one offset for a
        single uprobe, a build ID of 1 to 64 bytes, offsets non-empty and
        strictly rising, everything freed
+   * - ``upatch-usdt-specs``
+     - ``parse_usdt_specs()``
+     - The 56 and 72 bytes of a usdt block after one usdt program whose
+       ``UPUT`` record held one offset: up to 4 specs of up to 2 args and
+       one site
+     - Reads only the block and changes only the usdt fields; a machine
+       it knows, at most 12 args per spec, each of a size of 1, 2, 4 or 8
+       bytes with registers of that machine, a scaled index on x86-64
+       alone, and a site whose spec is in the table; everything freed
    * - ``upatch-prog-kprobes``
      - The kprobe multi target records of ``prog_specs_parse()``
      - Arbitrary tables of 206 to 210 bytes, one program, 2 to 6 bytes
@@ -1384,6 +1393,20 @@ Upatch format, metadata, and writers
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
        below 4 GiB; a refusal leaves nothing written and nothing allocated
+   * - ``upatch-writer-usdt``
+     - The usdt entries, their uprobe target records and the usdt spec
+       block of ``build_prog_metadata()``; the note reader modelled
+     - 15 objects from a table: ``usdt`` and ``usdt.s`` at the path
+       ``/x`` for a binary of each machine, two usdt programs, one behind
+       a uprobe, with two sites each at rising offsets, any semaphore and
+       any spec of up to two args the reader takes for the machine; the
+       sections the writer must refuse, a probe without a provider or a
+       name, a relative path, binaries of two machines, and a reader that
+       fails
+     - A table of the length the format gives, each distinct spec once;
+       the reader takes it and reads back the machine, each site's offset,
+       semaphore and spec; a refusal leaves nothing written and nothing
+       allocated
    * - ``serializer-chunk``
      - ``serial_chunk_validate()``
      - Every chunk
@@ -2051,6 +2074,16 @@ a proof covers.
        unit cases run it on every truncation and every byte flip of a
        jar, and the ``jar`` fuzz target covers it; no proof harness is
        written for it yet
+   * - :src:`util/upatch_usdt.c`
+     - The layout of libbpf's usdt spec map value and the target's
+       ``struct pt_regs`` offsets: data and copies that the kernel and
+       libbpf define, which a harness could only restate
+   * - :src:`util/usdt.c`
+     - The builder's reader of the USDT notes of a binary the operator
+       names, which libelf walks. The ``usdt`` unit cases run its
+       argument parser on each operand form of each architecture and
+       its note walk on a binary they write; no harness is written for
+       it yet
    * - :src:`builtin-attest.c`, :src:`builtin-build.c`,
        :src:`builtin-config.c`, :src:`builtin-genkey.c`,
        :src:`builtin-image.c`, :src:`builtin-init.c`,

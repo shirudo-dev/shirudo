@@ -76,6 +76,10 @@ SHIRUDO_VMLINUX_PATH ?= $(sharedir)/shirudo/vmlinux.h
 SHIRUDO_BACKEND_DIR ?= $(sharedir)/shirudo/backend
 # The clang shirudo-build runs, as it never searches PATH.
 SHIRUDO_CLANG_PATH ?= /usr/bin/clang
+# The build host's multiarch include directory, where Debian keeps the
+# <asm/*.h> that <linux/errno.h> includes; clang does not search it for
+# -target bpf. Empty on a distribution without one.
+SHIRUDO_BPF_SYS_INCDIR ?= $(patsubst %/asm,%,$(wildcard /usr/include/$(shell uname -m)-linux-gnu/asm))
 
 # A warning fails the build, ours and that of the vendored libbpf and
 # the BPF objects alike; WERROR=0 lets a compiler newer than the tree
@@ -318,7 +322,8 @@ UTIL_SRCS := \
     util/upatch_verify.c \
     util/upatch_files.c \
     util/upatch_resolve.c \
-    util/upatch_table.c
+    util/upatch_table.c \
+    util/upatch_usdt.c
 
 BUILTIN_GENKEY_SRC := builtin-genkey.c
 
@@ -339,7 +344,7 @@ BUILTIN_SRCS := \
 # compile rule adds it to the include path so <bpf/...> resolves) and
 # installed for shirudo build on operator hosts.
 BPF_VENDOR_HEADERS := bpf_helpers bpf_helper_defs bpf_tracing \
-                      bpf_core_read bpf_endian
+                      bpf_core_read bpf_endian usdt.bpf
 BPF_LIBBPF_HEADERS := $(addprefix $(LIBBPF_DIR)/,\
                                   $(addsuffix .h,$(BPF_VENDOR_HEADERS)))
 BPF_LIB_HEADERS    := bpf/lib/misc.h \
@@ -363,13 +368,15 @@ BUILD_SRCS := \
     tools/shirudo-build/compile.c \
     tools/shirudo-build/package.c \
     tools/shirudo-build/uprobe-source.c \
+    tools/shirudo-build/usdt-build.c \
     tools/shirudo-build/jar.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
     tools/shirudo-build/bpm-show.c \
     tools/shirudo-build/vouch.c \
-    tools/shirudo-build/image.c
+    tools/shirudo-build/image.c \
+    util/usdt.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
 # with the TPM parsers of util/ and is never linked into shirudo.
@@ -456,6 +463,10 @@ endif
 FORCE_VMLINUX_BTF:
 
 # ----- phase 3: compile rules -------------------------------------
+
+ifneq ($(SHIRUDO_BPF_SYS_INCDIR),)
+tools/shirudo-build/compile.o: CFLAGS += -DBPF_SYS_INCDIR='"$(SHIRUDO_BPF_SYS_INCDIR)"'
+endif
 
 %.o: %.c
 	@printf '  CC      $@\n'
@@ -1184,6 +1195,10 @@ build/unit/quote_check: tools/quote-check/row.o
 build/unit/jar: UNIT_OBJS := tools/shirudo-build/jar.o
 build/unit/jar: tools/shirudo-build/jar.o
 
+# And for the builder's USDT note reader.
+build/unit/usdt: UNIT_OBJS := util/usdt.o
+build/unit/usdt: util/usdt.o
+
 build/unit/image_cache: CFLAGS += -pthread
 
 UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
@@ -1412,7 +1427,8 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
                               util/upatch_resolve.c util/upatch_table.c \
-                              util/upatch_verify.c util/version_id.c \
+                              util/upatch_usdt.c util/upatch_verify.c \
+                              util/version_id.c \
                               util/xdp.c $(FUZZ_SEAL) $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which
 # builtin-upatch.c calls, with LuaJIT alone; upatch info runs no Lua.

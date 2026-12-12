@@ -68,7 +68,11 @@ Building a upatch
    -fno-jump-tables -O2 -g -Wall -Wextra -Wshadow -Wtype-limits
    -Wno-missing-declarations -Wno-unused-parameter`` with the
    ``vmlinux.h`` directory, the libbpf headers and the shirudo BPF
-   headers on the include path, plus ``--extra-cflags``. ``-mcpu=v4``
+   headers on the include path, then ``-idirafter
+   /usr/include/<machine>-linux-gnu`` where the host that built the helper
+   has that multiarch directory, as Debian does, for the
+   ``<asm/errno.h>`` that libbpf's ``usdt.bpf.h`` reaches, plus
+   ``--extra-cflags``. ``-mcpu=v4``
    selects BPF instruction set v4, the newest clang knows and one every
    target kernel runs. ``-fno-jump-tables`` keeps a ``switch`` in
    branches, where clang would otherwise read its results from a table in

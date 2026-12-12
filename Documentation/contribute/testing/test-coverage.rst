@@ -279,6 +279,12 @@ signed config image.
        that is no jar, a jar without a ``Premain-Class``, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
        refused
+   * - ``t3015-usdt-metadata``
+     - ``usdt`` and ``usdt.s`` record each site's file offset, semaphore
+       offset and argument spec, one spec id for identical specs across
+       the programs of a upatch; a missing probe, a binary without a build
+       ID, a relative path, a probe without provider or name, other
+       ``usdt`` forms and a program without ``usdt.bpf.h`` are refused
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -416,6 +422,13 @@ signed config image.
        file by its signed path. The file rewritten in place, the
        patterns and the reasons a check cannot run are covered by the
        ``upatch_files`` and ``conditions`` unit cases
+   * - ``t3123-usdt``
+     - A live ``usdt`` upatch reads a register, a memory and a constant
+       argument at every site of two probes of a host-built target, and
+       the probe's semaphore stays above zero while it is loaded and
+       drops to zero after the unload; a sleepable ``usdt.s`` reads its
+       args too; a target whose build ID changed is refused with
+       ``binary_mismatch`` before any BPF load
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -1214,7 +1227,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``timefmt``, ``tpm``,
 ``upatch``,
 ``upatch_decode``, ``upatch_files``, ``upatch_pins``, ``upatch_resolve``,
-``upatch_verify`` and ``xdp``, and
+``upatch_usdt``,
+``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
 ``shirudo-build`` checks of a Java agent's jar in
@@ -1392,13 +1406,13 @@ Coverage by area
        ``t6116``, ``t6122``, ``t6128``. Unit: ``kernel_abi``
    * - Attach kinds
      - Offline metadata: ``t3006``, ``t3007``, ``t3008``, ``t3009``,
-       ``t3010``. Loaded on a target: fentry (fixtures), ``lsm``
+       ``t3010``, ``t3015``. Loaded on a target: fentry (fixtures), ``lsm``
        (``t9101``), ``cgroup_skb`` and netfilter (``t6116``),
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
-       ``uprobe.multi.s`` (``t3107``), a ``uprobe`` restored at boot
-       (``t5108``) and left out at one (``t5109``), a probed file
-       replaced under a loaded upatch (``t3122``). Unit:
-       ``upatch_files``, ``upatch_pins``
+       ``uprobe.multi.s`` (``t3107``), ``usdt`` and ``usdt.s`` (``t3123``),
+       a ``uprobe`` restored at boot (``t5108``) and left out at one
+       (``t5109``), a probed file replaced under a loaded upatch
+       (``t3122``). Unit: ``upatch_files``, ``upatch_pins``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -1728,7 +1742,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 31 of the 78 modules in :src:`util/` have no unit suite of their own.
+- 31 of the 80 modules in :src:`util/` have no unit suite of their own.
 
 Related
 -------
