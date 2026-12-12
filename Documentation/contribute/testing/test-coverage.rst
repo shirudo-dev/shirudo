@@ -479,6 +479,12 @@ signed config image.
        --bpf`` in its parse phase as ``parser_rejected`` with
        ``ENOEXEC``, and adds no pin, no archive and no eventlog line; its
        program loaded with ``bpf()`` is refused as ``LoadNotLoader``.
+   * - ``t3132-func-replace``
+     - A ``uprobe`` upatch built with ``--replace-func`` installs its
+       library sealed in ``/run/shirudo-so``, a program then runs the
+       library's ``fooFunc`` in place of its own on the main thread and
+       on a second one, and after the unload it runs its own again and
+       the library is gone.
 
 ``tpm`` (4)
 ~~~~~~~~~~~

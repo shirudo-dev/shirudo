@@ -1262,6 +1262,41 @@ build_copyfail_detector_fixture()
 	)
 }
 
+# The libc it names is the runtime image's, which build-bundle.sh copies
+# into the sysroot, since the build host's can be another build.
+build_func_replace_fixture()
+{
+	local source_dir="$REPO_ROOT/upatches/func-replace"
+	local libc=/usr/lib/x86_64-linux-gnu/libc.so.6
+	local keys_dir="$1"
+
+	[ -s "$FIXTURE_WORK/sysroot$libc" ] || return 0
+	"${CC:-cc}" -O2 -fPIC -shared -Wl,--build-id=sha1 \
+		-o "$FIXTURE_WORK/foo-replacement.so" \
+		"$source_dir/foo-replacement.c"
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$source_dir/func-replace.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace.upatch" \
+			--name shirudo-test-func-replace \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--replace-func "$FIXTURE_WORK/foo-replacement.so:fooFunc:$libc" \
+			--uprobe-file "$libc=$FIXTURE_WORK/sysroot$libc" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" &&
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			--unload shirudo-test-func-replace \
+			--payload-sha256 "$("$REPO_ROOT/shirudo" upatch info \
+				"$TMP_DIR/fixtures/shirudo-test-func-replace.upatch" \
+				--json | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')" \
+			-o "$TMP_DIR/fixtures/shirudo-test-func-replace.unload.upatch" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der"
+	)
+}
+
 build_policy_labels_fixture()
 {
 	local source_dir="$FIXTURE_WORK/policy-labels"
@@ -1375,6 +1410,9 @@ mkdir -p "$TMP_DIR/fixtures/decoders" "$FIXTURE_WORK/trusted" \
 "${CC:-cc}" -O2 -g -Wl,--build-id=sha1 \
 	-o /tmp/shirudo-test-usdt-target \
 	"$REPO_ROOT/testing/fixtures/usdt-target.c"
+"${CC:-cc}" -O0 -g -pthread -Wl,--build-id=sha1 \
+	-o /tmp/shirudo-test-func-replace-target \
+	"$REPO_ROOT/testing/fixtures/func-replace-target.c"
 
 pids=()
 queue_fixture build_fixture basic.bpf.c shirudo-test-basic "$FIXTURE_WORK/trusted"
@@ -1428,6 +1466,7 @@ queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
 queue_fixture build_java_watch_fixture
+queue_fixture build_func_replace_fixture "$FIXTURE_WORK/trusted"
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
@@ -1599,6 +1638,8 @@ mv /tmp/shirudo-test-uprobe-target \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe-target"
 mv /tmp/shirudo-test-usdt-target \
 	"$TMP_DIR/fixtures/shirudo-test-usdt-target"
+mv /tmp/shirudo-test-func-replace-target \
+	"$TMP_DIR/fixtures/shirudo-test-func-replace-target"
 
 cp "$REPO_ROOT/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/reproducer/cve-2026-31431-repro.py" \
 	"$TMP_DIR/fixtures/cve-2026-31431-repro.py"
