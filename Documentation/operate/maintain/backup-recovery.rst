@@ -262,12 +262,13 @@ usual cause is a new kernel on which the upatch fails with
 <device>`` before it names a device whose driver refused the program: a
 NIC added since the load, or a setting that survived the reboot, in the
 NIC's firmware or the hypervisor, such as LRO, header-data split or a
-device without multi-buffer XDP. For a upatch with a uprobe, a line
-``uprobe target verification failed`` before it gives
-``binary_mismatch`` for a binary or library that a package upgrade
-replaced with another build since the load, and
-``attach_target_missing`` for one that is gone or lies on a file system
-the initrd does not mount below ``/sysroot``.
+device without multi-buffer XDP. For a upatch with a uprobe, two lines
+before it name the binary or library and the category. ``upatch: uprobe
+target <path> has build ID <hex>, the upatch was built for <hex>`` and
+``binary_mismatch`` stand for a file that a package upgrade replaced
+with another build since the load. ``upatch: uprobe target <path> cannot
+be opened`` and ``attach_target_missing`` stand for a file that is gone
+or lies on a file system the initrd does not mount below ``/sysroot``.
 
 ``init`` restores the same archive at every boot, so a reboot fails the
 same way. These do not work:
