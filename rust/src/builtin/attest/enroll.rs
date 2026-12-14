@@ -10,12 +10,13 @@ use std::io::Read;
 use openssl::x509::X509;
 
 use super::{error, message, strerr};
-use crate::errno::{EFBIG, EINTR, EKEYREJECTED};
+use crate::errno::{EFBIG, EINTR, EINVAL, EKEYREJECTED};
 use crate::util::attest::{PCR_DEFAULT, evidence_config};
+use crate::util::chain::memneq_explicit;
 use crate::util::config::{self, Config, Scrubbed};
 use crate::util::enroll::{
     self, CHALLENGE_MAX, Challenge, EK_CERT_MAX, EnrollResult, INSTANCE_ID_MAX, INSTANCE_ID_PATH,
-    Identity, MARKER_PATH, Marker, RESULT_MAX, Reason,
+    Identity, MARKER_PATH, Marker, RESULT_MAX, Reason, TENANT_DIGEST_LEN,
 };
 use crate::util::eventlog::NV_INDEX;
 use crate::util::help::Help;
@@ -25,6 +26,7 @@ use crate::util::image_runtime;
 use crate::util::keys;
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
 use crate::util::seal;
+use crate::util::tenant;
 use crate::util::tpm::Tpm;
 use crate::util::tpm_wire::NAME_LEN;
 
@@ -315,18 +317,27 @@ fn enroll_evidence(challenge: &Challenge) -> Step<Vec<u8>> {
     }
 }
 
-/// Whether the marker says this key is enrolled with this service.
-fn enroll_recorded(cfg: &Config, id: &Identity) -> bool {
+/// Whether the marker says this key is enrolled with this service, into
+/// the tenant of this token: a target moved to another tenant enrolls
+/// again.
+fn enroll_recorded(cfg: &Config, id: &Identity, tenant_digest: &[u8; TENANT_DIGEST_LEN]) -> bool {
     enroll::marker_read().is_ok_and(|marker| {
-        marker.ak_name == id.ak_name && marker.url == crate::text::cstr(&cfg.enroll_url)
+        marker.ak_name == id.ak_name
+            && marker.url == crate::text::cstr(&cfg.enroll_url)
+            && !memneq_explicit(&marker.tenant_digest, tenant_digest)
     })
 }
 
-fn enroll_record(cfg: &Config, result: &EnrollResult) -> Result<(), c_int> {
+fn enroll_record(
+    cfg: &Config,
+    result: &EnrollResult,
+    tenant_digest: &[u8; TENANT_DIGEST_LEN],
+) -> Result<(), c_int> {
     let marker = Marker {
         ak_name: result.ak_name.unwrap_or([0; NAME_LEN]),
         node_id: result.node_id.clone(),
         url: crate::text::cstr(&cfg.enroll_url).to_vec(),
+        tenant_digest: *tenant_digest,
     };
     let ret =
         enroll::marker_emit(&marker).and_then(|text| seal::write_file(MARKER_PATH, &text, 0o644));
@@ -366,11 +377,49 @@ fn enroll_authority_read(cfg: &Config) -> Result<Option<X509>, ()> {
     })
 }
 
-/// The exit status of a failed enrollment. A refusal, a broken exchange
-/// and invalid settings come back the same until the operator changes
-/// something, so they exit with EXIT_FINAL, which shirudo-enroll.service
-/// does not restart on; a TPM that is not ready or a service that does
-/// not answer can pass on the next try.
+/// The token tenant.token_file names, read as enroll.ca_file is, or none
+/// when it is unset: whether a key enrolls without one is the service's
+/// to decide.
+fn enroll_tenant_read(cfg: &Config, id: &mut Identity) -> Result<(), c_int> {
+    let path = CStr::from_bytes_until_nul(&cfg.tenant_token_file).unwrap_or(c"");
+    if path.is_empty() {
+        return Ok(());
+    }
+    match tenant::token_read(path) {
+        Ok(token) => {
+            id.tenant_token = token;
+            Ok(())
+        }
+        Err(err) => {
+            let from: &[u8] = if image_config::active() {
+                b" from the config image"
+            } else {
+                b""
+            };
+            let why = if err == -EINVAL {
+                &b"it holds no tenant token"[..]
+            } else {
+                strerr(-err)
+            };
+            error(&[
+                b"attest enroll: tenant.token_file ",
+                path.to_bytes(),
+                b" cannot be read",
+                from,
+                b": ",
+                why,
+            ]);
+            Err(err)
+        }
+    }
+}
+
+/// The exit status of a failed enrollment. A refusal, a broken exchange,
+/// invalid settings and a token file that holds no token come back the
+/// same until the operator changes something, so they exit with
+/// EXIT_FINAL, which shirudo-enroll.service does not restart on; a TPM
+/// that is not ready or a service that does not answer can pass on the
+/// next try.
 const EXIT_FINAL: c_int = 3;
 
 fn exit_of(failure: Failure) -> c_int {
@@ -381,41 +430,62 @@ fn exit_of(failure: Failure) -> c_int {
     }
 }
 
-fn enroll(cfg: &Config, force: bool) -> c_int {
-    let mut id = Identity::default();
-    if enroll_ak(&mut id).is_err() {
-        return 1;
-    }
-    if !force && enroll_recorded(cfg, &id) {
-        return 0;
-    }
-    if let Err(failure) = enroll_identify(cfg, &mut id) {
-        return exit_of(failure);
-    }
+/// The exchange with the service, with the token `id` holds.
+fn enroll_exchange(cfg: &Config, id: &Identity) -> Result<EnrollResult, c_int> {
     let Ok(ca) = enroll_authority_read(cfg) else {
-        return 1;
+        return Err(1);
     };
     let service = Service { cfg, ca };
-    let mut ret = service.once(&id);
+    let mut ret = service.once(id);
     if ret == Err(Failure::Again) {
-        ret = service.once(&id);
+        ret = service.once(id);
     }
-    let mut result = match ret {
-        Ok(result) => result,
-        Err(Failure::Again) => {
-            return exit_of(fail(
-                Failure::Unreachable,
-                b"the service lost the session twice",
-            ));
-        }
-        Err(failure) => return exit_of(failure),
+    match ret {
+        Ok(result) => Ok(result),
+        Err(Failure::Again) => Err(exit_of(fail(
+            Failure::Unreachable,
+            b"the service lost the session twice",
+        ))),
+        Err(failure) => Err(exit_of(failure)),
+    }
+}
+
+/// Enrolls with the token `id` holds, unless the marker says it is
+/// enrolled.
+fn enroll_with_token(cfg: &Config, id: &mut Identity, force: bool) -> c_int {
+    let Ok(tenant_digest) = enroll::tenant_digest(&id.tenant_token) else {
+        return 1;
     };
-    if enroll_record(cfg, &result).is_err() {
+    if !force && enroll_recorded(cfg, id, &tenant_digest) {
+        return 0;
+    }
+    if let Err(failure) = enroll_identify(cfg, id) {
+        return exit_of(failure);
+    }
+    let mut result = match enroll_exchange(cfg, id) {
+        Ok(result) => result,
+        Err(code) => return code,
+    };
+    if enroll_record(cfg, &result, &tenant_digest).is_err() {
         return 1;
     }
     crate::text::sanitize(&mut result.node_id, false);
     crate::log::info(&[&b"attest enroll: enrolled as "[..], &result.node_id].concat());
     0
+}
+
+/// The token goes with the identity, which the allocator scrubs when it
+/// is freed.
+fn enroll(cfg: &Config, force: bool) -> c_int {
+    let mut id = Identity::default();
+    if enroll_ak(&mut id).is_err() {
+        return 1;
+    }
+    match enroll_tenant_read(cfg, &mut id) {
+        Err(err) if err == -EINVAL => EXIT_FINAL,
+        Err(_) => 1,
+        Ok(()) => enroll_with_token(cfg, &mut id, force),
+    }
 }
 
 /// `shirudo attest enroll` on `args`, `attest` first.
@@ -447,6 +517,10 @@ pub(super) fn cmd_enroll(args: &[&CStr], help: &'static Help) -> c_int {
     }
     if cfg.enroll_url[0] == 0 {
         return 0;
+    }
+    if !cfg.tenant_valid {
+        error(&[b"attest enroll: the tenant settings are invalid; see shirudo config"]);
+        return EXIT_FINAL;
     }
     enroll(&cfg, force)
 }

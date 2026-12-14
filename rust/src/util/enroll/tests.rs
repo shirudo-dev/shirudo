@@ -84,6 +84,17 @@ fn request_names_the_instance_or_the_endorsement_key() {
     assert!(has(&doc, "\"provider\":\"aws\""));
     assert!(has(&doc, "\"instance\":{\"id\":\"i-0af01c01\"}"));
     assert!(!has(&doc, "\"ek\""));
+    assert!(!has(&doc, "\"tenant_token\""));
+
+    id.tenant_token = b"YWNtZS10ZW5hbnQtdG9rZW4tMDE".to_vec();
+    let doc = request_emit(&id).unwrap();
+    assert!(has(
+        &doc,
+        "\"tenant_token\":\"YWNtZS10ZW5hbnQtdG9rZW4tMDE\""
+    ));
+    id.tenant_token = b"YWNtZS10ZW5hbnQ\"dG9rZW4tMDE".to_vec();
+    assert_eq!(request_emit(&id).err(), Some(-EINVAL));
+    id.tenant_token = vec![b'A'; tenant::TOKEN_MAX];
 
     id.aws = false;
     id.ek_rsa = true;
@@ -319,16 +330,35 @@ fn result_out_of_form_is_refused_whole() {
 }
 
 #[test]
-fn marker_is_three_lines_and_reads_back() {
+fn tenant_digest_is_tagged() {
+    let token = b"YWNtZS10ZW5hbnQtdG9rZW4tMDE";
+    let a = tenant_digest(token).unwrap();
+
+    assert_eq!(tenant_digest(token).unwrap(), a);
+    assert_ne!(tenant_digest(b"YWNtZS10ZW5hbnQtdG9rZW4tMDI").unwrap(), a);
+    // Never the plain SHA-256 a backend may keep of the token.
+    assert_ne!(sha256_parts(token, b"").unwrap(), a);
+}
+
+#[test]
+fn marker_is_four_lines_and_reads_back() {
     let mut marker = Marker {
         ak_name: [0x11; NAME_LEN],
         node_id: b"rack3 node07".to_vec(),
         url: b"https://enroll.example:8443".to_vec(),
+        tenant_digest: [0x22; TENANT_DIGEST_LEN],
     };
     let mut text = marker_emit(&marker).unwrap();
-    assert_eq!(text.len(), 2 * NAME_LEN + 1 + 12 + 1 + 27 + 1);
+    assert_eq!(
+        text.len(),
+        2 * NAME_LEN + 1 + 12 + 1 + 27 + 1 + 2 * TENANT_DIGEST_LEN + 1
+    );
     assert_eq!(text.last(), Some(&b'\n'));
     assert_eq!(marker_parse(&text).unwrap(), marker);
+    assert_eq!(
+        marker_parse(&text[..text.len() - 2 * TENANT_DIGEST_LEN - 1]).err(),
+        Some(-EINVAL)
+    );
 
     assert_eq!(marker_parse(&text[..text.len() - 1]).err(), Some(-EINVAL));
     text.push(b'\n');
