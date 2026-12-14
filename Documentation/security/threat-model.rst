@@ -872,8 +872,11 @@ each reconcile pass, writes no label that holds its bits and clears
 none. A path whose last component is a pattern labels the regular files
 of its directory that match, and no symbolic link among them: root, who
 owns the directory, could otherwise point a matching name at a file the
-pattern does not name. ``status`` counts the files
-a plan names that lack a bit (``t3129``).
+pattern does not name. A label can name a GNU build ID as well: shirudo
+then sets the bit only on a regular file whose note holds that ID, which
+it reads through the descriptor it labels. The ID tells the builds of a
+program apart and authenticates no file, as root writes the note.
+``status`` counts the files a plan names that lack a bit (``t3129``).
 
 A labeled directory takes new entries, by create, mkdir, symlink,
 mknod, hard link or rename, only from authorized tasks (``SealEntry``):
@@ -1146,8 +1149,9 @@ of this load made, or one pinned under the upatch's own directory, which
 it opens beneath the root of the private bpffs and across no mount, so
 that a tree root mounts above the bpffs leads to the maps of no other
 upatch. A
-label of its plan names a path, and shirudo changes there the policy
-xattr alone, by one bit that it sets. A link of its plan into a file
+label of its plan names a path, with a build ID or without, and shirudo
+changes there the policy xattr alone, by one bit that it sets. A link
+of its plan into a file
 names a path, a build ID, an offset and a cookie, all under the
 signature. shirudo opens the file as it does for ``shirudo.build_id()``,
 attaches the program only when the file's build ID is the one the link
@@ -2508,7 +2512,8 @@ R23 Policy labels follow the inode
    that root makes of an inode
    without the seal label moves the policy to another path, and a
    regular file root gives a name a pattern matches is labeled at the
-   next load or pass. A file
+   next load or pass, a label for one build included once root writes
+   that build ID into the file's note. A file
    system that root makes and mounts, a loop image say, carries the
    xattr on its own executables, written where no seal ran, and an
    execution from it takes whatever bits root put there. A task

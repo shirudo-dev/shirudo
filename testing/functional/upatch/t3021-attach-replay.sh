@@ -27,6 +27,8 @@ H="$(pwd)/helper/test-attach-script"
 LIB="$(pwd)/../bpf/lib/netdev.lua"
 FIXTURE="$(pwd)/fixtures/attach-maps"
 LABELS="$(pwd)/fixtures/attach-labels"
+# The build ID of the fixture's label for one build.
+LABEL_BUILD=9512711d8b820c749301e4109ee03871a32a8404
 
 command -v clang >/dev/null 2>&1 || test_skip_all "no clang"
 command -v openssl >/dev/null 2>&1 || test_skip_all "no openssl"
@@ -199,19 +201,20 @@ test_expect_success 'a plan labels no file for a upatch that does not declare th
 		"$WORK/labeling.err"
 '
 
-test_expect_success 'replay prints the files a plan labels, by path and then by bit' '
+test_expect_success 'replay prints the files a plan labels, by path, build ID and bit' '
 	( cd .. && "$SHIRUDO_BUILD" "$LABELS.bpf.c" -o "$WORK/labels.upatch" \
 		--vmlinux vendor/linux/vmlinux.h --name t3021-labels \
 		--key "$WORK/k.pem" --cert "$WORK/c.der" ) >"$WORK/labels.log" 2>&1 &&
 	replay "$WORK/labels.upatch" "$WORK/node.rec" >"$WORK/labels.out" &&
 	{
-		printf "\nPolicy labels (5):\n" &&
-		printf "  %-35s  %s\n" PATH BIT \
-			/tmp/shirudo-attach-labels/absent 0x10 \
-			/tmp/shirudo-attach-labels/denied 0x8 \
-			/tmp/shirudo-attach-labels/server 0x1 \
-			/tmp/shirudo-attach-labels/server 0x4 \
-			"/tmp/shirudo-attach-labels/worker-*" 0x2
+		printf "\nPolicy labels (6):\n" &&
+		printf "  %-35s  %-40s  %s\n" PATH "BUILD ID" BIT \
+			/tmp/shirudo-attach-labels/absent none 0x10 \
+			"/tmp/shirudo-attach-labels/built-*" "$LABEL_BUILD" 0x20 \
+			/tmp/shirudo-attach-labels/denied none 0x8 \
+			/tmp/shirudo-attach-labels/server none 0x1 \
+			/tmp/shirudo-attach-labels/server none 0x4 \
+			"/tmp/shirudo-attach-labels/worker-*" none 0x2
 	} >"$WORK/labels.want" &&
 	{ echo && sed -n "/^Policy labels/,\$p" "$WORK/labels.out"; } >"$WORK/labels.got" &&
 	cmp "$WORK/labels.got" "$WORK/labels.want" >&2 &&
@@ -220,12 +223,12 @@ test_expect_success 'replay prints the files a plan labels, by path and then by 
 import json, sys
 d = json.load(open(sys.argv[1]))
 at = \"/tmp/shirudo-attach-labels/\"
-label = lambda name, bit: {\"path\": at + name, \"bit\": bit}
+label = lambda name, bit, build=None: {\"path\": at + name, \"build_id\": build, \"bit\": bit}
 assert d[\"links\"] == [] and d[\"policy_labels\"] == [
-    label(\"absent\", 16), label(\"denied\", 8), label(\"server\", 1),
-    label(\"server\", 4), label(\"worker-*\", 2),
+    label(\"absent\", 16), label(\"built-*\", 32, sys.argv[2]), label(\"denied\", 8),
+    label(\"server\", 1), label(\"server\", 4), label(\"worker-*\", 2),
 ], d
-" "$WORK/labels.json"
+" "$WORK/labels.json" "$LABEL_BUILD"
 '
 
 cat >"$WORK/addresses/attach-maps.lua" <<'LUA'

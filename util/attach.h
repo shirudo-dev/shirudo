@@ -134,17 +134,22 @@ struct attach_map {
 
 /*
  * A policy bit the plan wants on the file at the path, or on each regular
- * file a pattern in the last component of the path matches.
+ * file a pattern in the last component of the path matches. With a build
+ * ID, only on a regular file among them that has this GNU build ID.
  */
 struct attach_label {
 	char	path[ATTACH_LABEL_PATH_SIZE];
 	__u64	bit;
+	__u8	build_id[UPATCH_BUILD_ID_MAX];
+	/* 0 for a label of any file. */
+	__u32	build_id_len;
 };
 
 /*
  * The links by program, then by device, each at most once, the probes by
  * program, file, build ID, offset and cookie, each at most once, the maps
- * by name, and the labels by path, then by bit, each at most once.
+ * by name, and the labels by path, then by build ID, then by bit, each at
+ * most once.
  */
 struct attach_plan {
 	struct attach_link	*links;
@@ -265,9 +270,10 @@ attach_map_find(const struct attach_map *map, const void *key, __u32 len)
 struct policy_label;
 
 /*
- * The files and the bits of the labels the plan has for the path of the
- * one at first, as policy_label_set() takes them. Returns the index of
- * the first label of another path, or the number of labels.
+ * The files and the bits of the labels the plan has for the path and the
+ * build ID of the one at first, as policy_label_set() takes them. Returns
+ * the index of the first label of another path or build ID, or the number
+ * of labels.
  */
 __u32 attach_plan_label(const struct attach_plan *plan, __u32 first,
 			struct policy_label *label);

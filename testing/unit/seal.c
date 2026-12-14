@@ -394,6 +394,51 @@ static void a_label_is_of_the_file_in_the_root_it_is_given(void)
 	remove_dir();
 }
 
+/* The label is for the file of one inode number. */
+static bool names_inode(int fd, const void *arg)
+{
+	const ino_t *ino = arg;
+	struct stat st;
+
+	return !fstat(fd, &st) && st.st_ino == *ino;
+}
+
+static void a_label_for_some_files_leaves_the_others_as_they_are(void)
+{
+	struct policy_label label = { .bits = 0x3, .names = names_inode };
+	struct policy_labeled labeled;
+	char path[PATH_MAX];
+	struct stat st;
+
+	new_labeled_dir();
+	new_file("match-a");
+	new_file("match-b");
+	ASSERT_EQ(fstatat(dir, "match-a", &st, 0), 0);
+	label.arg = &st.st_ino;
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/match-*", dir_path) > 0);
+	label.path = path;
+	label.pattern = strrchr(path, '/') + 1;
+
+	EXPECT_EQ(policy_label_read(-1, &label, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 2);
+	EXPECT_UEQ(labeled.lacking, 1);
+	EXPECT_EQ(policy_label_set(-1, &label, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 2);
+	EXPECT_UEQ(labeled.changed, 1);
+	EXPECT_UEQ(labeled.lacking, 0);
+	EXPECT_UEQ(label_of("match-a"), 0x3);
+	EXPECT_UEQ(label_of("match-b"), 0);
+
+	label.path = path_of("match-b");
+	label.pattern = NULL;
+	EXPECT_EQ(policy_label_set(-1, &label, &labeled), 0);
+	EXPECT_UEQ(labeled.files, 1);
+	EXPECT_UEQ(labeled.changed, 0);
+	EXPECT_UEQ(labeled.lacking, 0);
+	EXPECT_UEQ(label_of("match-b"), 0);
+	remove_dir();
+}
+
 static void a_label_of_what_is_not_there_is_an_error(void)
 {
 	struct policy_labeled labeled;
@@ -420,6 +465,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_pattern_labels_the_regular_files_it_matches_and_no_link),
 	UNIT_CASE(a_read_counts_the_files_without_the_bits_and_changes_none),
 	UNIT_CASE(a_label_is_of_the_file_in_the_root_it_is_given),
+	UNIT_CASE(a_label_for_some_files_leaves_the_others_as_they_are),
 	UNIT_CASE(a_label_of_what_is_not_there_is_an_error),
 	{}
 };

@@ -130,6 +130,10 @@ that names no binary.
      - The path or the pattern of the files the label is for, as the
        script gave it.
    * -
+     - ``BUILD ID``
+     - The GNU build ID a file must have to get the bit, in lower-case
+       hex, ``none`` for a label of whatever file the path names.
+   * -
      - ``BIT``
      - The policy bit of the label in hex, as ``0x4``.
 
@@ -138,7 +142,8 @@ index, the links into files in the order of the programs and then of
 the path, the build ID, the offset and the cookie, the map entries in
 the order of the maps and then of the keys, which is the order a load
 applies them in. The labels are in the order
-of the paths and then of the bits.
+of the paths, then of the build IDs, a label without one first, and
+then of the bits.
 
 JSON output
 -----------
@@ -182,8 +187,9 @@ JSON output
      - The name of each map the plan owns.
    * - ``policy_labels``
      - array
-     - One object for each label: ``path``, and ``bit`` as a number,
-       the value of the one bit.
+     - One object for each label: ``path``, ``build_id`` as lower-case
+       hex of all its bytes, ``null`` for a label of whatever file the
+       path names, and ``bit`` as a number, the value of the one bit.
 
 A plan whose JSON form is larger than 8 MiB is not printed, and ``plan``
 exits 1.

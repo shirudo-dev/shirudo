@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -16,6 +17,7 @@
 
 #include "attach.h"
 #include "elf_target.h"
+#include "elf_test.h"
 #include "io.h"
 #include "paths.h"
 #include "unit.h"
@@ -469,6 +471,50 @@ static void a_file_short_of_one_of_its_bits_is_reported(void)
 	drop_dir();
 }
 
+static void write_elf(const char *path)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+	ASSERT_TRUE(fd >= 0);
+	elf_test_write(fd);
+	close(fd);
+}
+
+/* The same for the files of the build elf_test_write() gives, or of another. */
+static void label_of_build(struct attach_label *label, const char *path, bool another)
+{
+	label_of(label, path, BIT);
+	memcpy(label->build_id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	label->build_id_len = ELF_TEST_BUILD_ID_LEN;
+	if (another)
+		label->build_id[0] ^= 0xff;
+}
+
+static void a_label_of_a_build_reports_the_files_of_that_build_alone(void)
+{
+	struct attach_label label;
+	char pattern[PATH_MAX];
+	struct seen seen = {};
+
+	use_dir();
+	write_elf(target);
+	write_file(other, "no ELF file, and so of no build");
+	ASSERT_TRUE(strsprintf(pattern, sizeof(pattern), "%s/*", dir) > 0);
+	label_of_build(&label, pattern, false);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.path, target);
+
+	seen = (struct seen){};
+	label_of_build(&label, other, false);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
+	EXPECT_EQ(seen.nr, 0);
+	label_of_build(&label, target, true);
+	EXPECT_EQ(unlabeled(&label, 1, &seen), 0);
+	EXPECT_EQ(seen.nr, 0);
+	drop_dir();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_probed_file_is_covered),
 	UNIT_CASE(a_copy_renamed_over_it_is_reported),
@@ -487,6 +533,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_replaced_file_is_reported_once),
 	UNIT_CASE(labels_are_checked_past_a_short_record),
 	UNIT_CASE(a_file_short_of_one_of_its_bits_is_reported),
+	UNIT_CASE(a_label_of_a_build_reports_the_files_of_that_build_alone),
 	{}
 };
 

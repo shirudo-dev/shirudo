@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 
@@ -735,6 +736,71 @@ static void a_plan_names_the_files_it_labels(void)
 	attach_plan_free(&plan);
 }
 
+static void a_label_names_the_build_its_files_must_have(void)
+{
+	char bytes[sizeof(struct elf_test_file) + 1];
+	struct attach_plan plan = {};
+	struct policy_label label;
+	int elf, text, root, fifo[2];
+
+	ASSERT_EQ(plan_returned("{ links = {}, labels = {"
+				"{ path = '/usr/sbin/nginx', bit = 8,"
+				"  build_id = '" ELF_TEST_BUILD_ID_HEX "' },"
+				"{ path = '/usr/sbin/nginx', bit = 2, build_id = 'ab' },"
+				"{ path = '/usr/sbin/nginx', bit = 4,"
+				"  build_id = '" ELF_TEST_BUILD_ID_HEX "' },"
+				"{ path = '/usr/sbin/nginx', bit = 1 },"
+				"{ path = '/usr/sbin/nginx', bit = 1, build_id = 'ab' },"
+				"{ path = '/usr/sbin/a', bit = 1, build_id = string.rep('ab', 64) } } }",
+				&plan), 0);
+	ASSERT_UEQ(plan.nr_labels, 6);
+	EXPECT_STREQ(plan.labels[0].path, "/usr/sbin/a");
+	EXPECT_UEQ(plan.labels[0].build_id_len, UPATCH_BUILD_ID_MAX);
+	EXPECT_UEQ(plan.labels[1].build_id_len, 0);
+	EXPECT_UEQ(plan.labels[2].build_id_len, 1);
+	EXPECT_UEQ(plan.labels[2].build_id[0], 0xab);
+	EXPECT_UEQ(plan.labels[3].bit, 2);
+	ASSERT_UEQ(plan.labels[4].build_id_len, ELF_TEST_BUILD_ID_LEN);
+	EXPECT_MEMEQ(plan.labels[4].build_id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	EXPECT_UEQ(plan.labels[5].bit, 8);
+
+	elf = memfd_create("elf", MFD_CLOEXEC);
+	ASSERT_TRUE(elf >= 0);
+	elf_test_write(elf);
+	text = memfd_create("text", MFD_CLOEXEC);
+	ASSERT_TRUE(text >= 0);
+	ASSERT_EQ(write_complete(text, "#!/bin/sh\n", 10), 0);
+	root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_TRUE(root >= 0);
+	ASSERT_EQ(pipe2(fifo, O_CLOEXEC | O_NONBLOCK), 0);
+	elf_test_write(fifo[1]);
+
+	EXPECT_UEQ(attach_plan_label(&plan, 1, &label), 2);
+	EXPECT_UEQ(label.bits, 1);
+	EXPECT_TRUE(!label.names);
+	EXPECT_UEQ(attach_plan_label(&plan, 2, &label), 4);
+	EXPECT_UEQ(label.bits, 3);
+	ASSERT_TRUE(label.names);
+	EXPECT_TRUE(!label.names(elf, label.arg));
+	EXPECT_UEQ(attach_plan_label(&plan, 4, &label), 6);
+	EXPECT_STREQ(label.path, "/usr/sbin/nginx");
+	EXPECT_UEQ(label.bits, 0xc);
+	ASSERT_TRUE(label.names);
+	EXPECT_TRUE(label.names(elf, label.arg));
+	EXPECT_TRUE(!label.names(text, label.arg));
+	EXPECT_TRUE(!label.names(root, label.arg));
+	/* A FIFO that holds the bytes of the build is not read. */
+	EXPECT_TRUE(!label.names(fifo[0], label.arg));
+	EXPECT_EQ(read(fifo[0], bytes, sizeof(bytes)), (ssize_t)sizeof(struct elf_test_file));
+
+	close(fifo[0]);
+	close(fifo[1]);
+	close(root);
+	close(text);
+	close(elf);
+	attach_plan_free(&plan);
+}
+
 static void labels_shirudo_cannot_set_are_refused(void)
 {
 	static const char *const refused[] = {
@@ -761,6 +827,17 @@ static void labels_shirudo_cannot_set_are_refused(void)
 		"{ links = {}, labels = { { path = '/a', bit = 1 },"
 		"                         { path = '/b', bit = 1 },"
 		"                         { path = '/a', bit = 1 } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = '' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = 'AB' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = 'abc' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = 'ab\\0' } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = 0xab } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = false } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1,"
+		"                           build_id = string.rep('ab', 65) } } }",
+		"{ links = {}, labels = { { path = '/a', bit = 1, build_id = 'ab' },"
+		"                         { path = '/a', bit = 1 },"
+		"                         { path = '/a', bit = 1, build_id = 'ab' } } }",
 	};
 	struct attach_plan plan = {};
 	size_t i;
@@ -831,7 +908,7 @@ static void a_plan_is_reported_as_links_map_entries_owned_maps_and_labels(void)
 				"maps = { { map = 'peers', key = 'ab', value = '\\1\\2\\255' }, "
 				"{ map = 'nodes', key = shirudo.u32le(7), value = '' } }, "
 				"owned = { 'peers', 'routes' }, "
-				"labels = { { path = '/usr/sbin/php-fpm*', bit = 0x10 }, "
+				"labels = { { path = '/usr/sbin/php-fpm*', bit = 0x10, build_id = '0a1b' }, "
 				"{ path = '/usr/sbin/a-server-with-a-longer-name', bit = 2 ^ 63 } } }",
 				&plan), 0);
 	report_of(&plan, text, sizeof(text));
@@ -848,9 +925,9 @@ static void a_plan_is_reported_as_links_map_entries_owned_maps_and_labels(void)
 		     "  peers\n"
 		     "  routes\n"
 		     "\nPolicy labels (2):\n"
-		     "  PATH                                   BIT\n"
-		     "  /usr/sbin/a-server-with-a-longer-name  0x8000000000000000\n"
-		     "  /usr/sbin/php-fpm*                     0x10\n");
+		     "  PATH                                   BUILD ID  BIT\n"
+		     "  /usr/sbin/a-server-with-a-longer-name  none      0x8000000000000000\n"
+		     "  /usr/sbin/php-fpm*                     0a1b      0x10\n");
 
 	e.buf = json;
 	e.cap = sizeof(json);
@@ -868,8 +945,9 @@ static void a_plan_is_reported_as_links_map_entries_owned_maps_and_labels(void)
 		     "{\"map\":\"peers\",\"key\":\"6162\",\"value\":\"0102ff\"}],"
 		     "\"owned_maps\":[\"peers\",\"routes\"],"
 		     "\"policy_labels\":["
-		     "{\"path\":\"/usr/sbin/a-server-with-a-longer-name\",\"bit\":9223372036854775808},"
-		     "{\"path\":\"/usr/sbin/php-fpm*\",\"bit\":16}]}");
+		     "{\"path\":\"/usr/sbin/a-server-with-a-longer-name\",\"build_id\":null,"
+		     "\"bit\":9223372036854775808},"
+		     "{\"path\":\"/usr/sbin/php-fpm*\",\"build_id\":\"0a1b\",\"bit\":16}]}");
 	attach_plan_free(&plan);
 }
 
@@ -2515,6 +2593,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(encoded_entries_count_toward_the_bytes_of_a_plan),
 	UNIT_CASE(a_plan_names_the_maps_it_owns),
 	UNIT_CASE(a_plan_names_the_files_it_labels),
+	UNIT_CASE(a_label_names_the_build_its_files_must_have),
 	UNIT_CASE(labels_shirudo_cannot_set_are_refused),
 	UNIT_CASE(a_plan_holds_as_many_labels_as_the_cap),
 	UNIT_CASE(a_upatch_without_the_policy_maps_labels_no_file),

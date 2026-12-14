@@ -729,11 +729,17 @@ Each label is a table of these fields:
      - One of the 64 bits of a policy value, as the number with that
        bit alone set: ``0x1``, ``0x2``, ``0x4`` and so on up to
        ``2 ^ 63``.
+   * - ``build_id``
+     - Optional. The GNU build ID a file must have to get the bit, 1 to
+       64 bytes as lower-case hexadecimal text, the form
+       ``shirudo.build_id()`` returns. Without it the label is for
+       whatever file the path names.
 
 A plan has at most 1024 labels. Two labels may give one path two bits,
-and the same path with the same bit twice fails the script, as does a
-label with another field, a path of another form or a ``bit`` that is
-not one of the 64 numbers.
+or one bit to two builds at one path. The same path and build ID with
+the same bit twice fails the script, as does a label with another
+field, a path of another form, a ``bit`` that is not one of the 64
+numbers or a ``build_id`` of another form.
 
 The programs read the bits from the maps ``shirudo_task_policy`` and
 ``shirudo_sock_policy``, which shirudo shares with a upatch whose
@@ -772,9 +778,37 @@ against its own directory each time it sets the labels:
    * - A directory, a device or a FIFO
      - labeled
      - not labeled
+   * - With a ``build_id``
+     - labeled when it is a regular file of that build
+     - only the ones of that build
    * - Nothing to label
      - a warning in the journal at a load and at boot restore
      - the same
+
+A label with a ``build_id`` is for one build of a program, the one a
+rule was written against or the one that has a flaw:
+
+.. code-block:: lua
+
+   labels = {
+   	{ path = "/usr/sbin/nginx", bit = 0x1 },
+   	{ path = "/usr/sbin/nginx", bit = 0x4,
+   	  build_id = "9512711d8b820c749301e4109ee03871a32a8404" },
+   },
+
+The target opens each file the path names, reads its build ID through
+that descriptor and sets the bit where the two are equal. A file of
+another build, a file that is no ELF file or has no build ID, and
+whatever is no regular file get no bit from that label: they lack
+nothing in ``status`` and bring no warning, since a script lists the
+builds a program has on any node. The warning for a path that names no
+file stays. A label without ``build_id`` beside it gives its own bit to
+every build. With a pattern the target reads the build ID of every
+regular file that matches, at a load, at boot restore, in each pass and
+for ``status``, so keep such a pattern to a directory of few files.
+
+The build ID is a note in the file. It tells the builds of a program
+apart and authenticates nothing: root can write a file with any note.
 
 The target ORs the bits into the ``security.bpf.shirudo.policy`` xattr
 of each file at a load, at boot restore and in each reconcile pass, and

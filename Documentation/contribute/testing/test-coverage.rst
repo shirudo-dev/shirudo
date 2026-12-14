@@ -367,9 +367,9 @@ signed config image.
        script gives no plan; a build ID a script reads comes from the
        recording, whatever file the path names by then; the links a
        plan puts into files are printed in a section of their own, with
-       the bytes a link expects; the policy
-       labels of a plan are printed by path and then
-       by bit, and a plan with a label is refused for a upatch that
+       the bytes a link expects; the policy labels of a plan are
+       printed by path, build ID and bit, one of them with a build ID,
+       and a plan with a label is refused for a upatch that
        does not declare the policy maps. Left out without a private
        network namespace or veth and dummy devices
    * - ``t3022-plain-bpf-build``
@@ -626,9 +626,11 @@ signed config image.
      - A load ORs the policy bits of its plan's labels into the file at
        each path and the regular files a pattern matches, over a
        preexisting xattr, and neither into a directory nor through a
-       symbolic link that matches; the upatch declares the policy maps
-       and its program refuses an execution by
-       its bit; ``upatch plan`` prints the labels; a file that replaces
+       symbolic link that matches; a label with a build ID gets its bit
+       into the files of that build alone, at a load and in a pass, and
+       ``status`` lists no file of another build; the upatch declares
+       the policy maps and its program refuses an execution by its bit;
+       ``upatch plan`` prints the labels; a file that replaces
        a labeled one, and one that comes to match the pattern, is
        listed under ``BinariesCovered`` in ``status`` until a reconcile
        pass labels it, with no register event; a pass writes no label

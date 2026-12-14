@@ -136,7 +136,9 @@ errors refuse the exec.
 shirudo sets the xattr for a loaded upatch that shares the policy maps,
 from the labels in the plan of its attach script: at a load, at boot
 restore and in each reconcile pass (:ref:`attach-script-labels`). It
-ORs a bit into the value a file has and never clears one.
+ORs a bit into the value a file has and never clears one. A label that
+names a GNU build ID gives its bit only to a regular file whose build
+ID note holds that ID.
 
 ``socket_post_create`` snapshots a task's committed bits into
 ``shirudo_sock_policy`` when it creates a socket. A socket with no policy

@@ -183,11 +183,33 @@ static int label_missing(const char *path, __u64 bits, bool follow)
 	return n != (ssize_t)sizeof(label) || (label & bits) != bits;
 }
 
-static int label_one(const struct label_walk *w, const char *path, __u64 bits,
-		     bool follow)
+/*
+ * 1 when the label is for the file at path: every file, or the files of
+ * the build it names. 0 when it is not or no file is there, -errno when
+ * the file cannot be opened.
+ */
+static int label_names(const struct policy_label *label, const char *path, bool follow)
 {
-	int ret = label_missing(path, bits, follow);
+	int fd, named;
 
+	if (!label->names)
+		return 1;
+	/* A FIFO root puts at the path would hold status without O_NONBLOCK. */
+	fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+	if (fd < 0)
+		return no_file(-errno) ? 0 : -errno;
+	named = label->names(fd, label->arg);
+	close(fd);
+	return named;
+}
+
+static int label_one(const struct label_walk *w, const struct policy_label *label,
+		     const char *path, bool follow)
+{
+	int ret = label_names(label, path, follow);
+
+	if (ret == 1)
+		ret = label_missing(path, label->bits, follow);
 	if (!ret || reported_as_probed(w->files, path))
 		return 0;
 	return w->cb(path, ret < 0 ? UNREAD : "no policy label", w->ctx);
@@ -195,7 +217,7 @@ static int label_one(const struct label_walk *w, const char *path, __u64 bits,
 
 /* As a load labels them: the regular files of the directory itself. */
 static int label_matches(const struct label_walk *w, DIR *dir,
-			 const char *dir_path, const char *pattern, __u64 bits)
+			 const char *dir_path, const struct policy_label *label)
 {
 	char path[PATH_MAX];
 	struct dirent *de;
@@ -210,14 +232,14 @@ static int label_matches(const struct label_walk *w, DIR *dir,
 		de = readdir(dir);
 		if (!de)
 			return errno ? -errno : 0;
-		if (!name_glob_match(pattern, de->d_name, strlen(de->d_name)) ||
+		if (!name_glob_match(label->pattern, de->d_name, strlen(de->d_name)) ||
 		    fstatat(dfd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
 		    !S_ISREG(st.st_mode))
 			continue;
 		if (strsprintf(path, sizeof(path), "%s%s", dir_path,
 			       de->d_name) < 0)
 			return -ENAMETOOLONG;
-		ret = label_one(w, path, bits, false);
+		ret = label_one(w, label, path, false);
 		if (ret)
 			return ret;
 	}
@@ -237,7 +259,7 @@ static int label_pattern(const struct label_walk *w,
 	dir = opendir(dir_path);
 	if (!dir)
 		return no_file(-errno) ? 0 : w->cb(dir_path, UNREAD, w->ctx);
-	ret = label_matches(w, dir, dir_path, label->pattern, label->bits);
+	ret = label_matches(w, dir, dir_path, label);
 	closedir(dir);
 	return ret;
 }
@@ -256,7 +278,7 @@ static int each_label_missing(const struct label_walk *w)
 		if (label.pattern)
 			ret = label_pattern(w, &label);
 		else
-			ret = label_one(w, label.path, label.bits, true);
+			ret = label_one(w, &label, label.path, true);
 		if (ret)
 			return ret;
 	}

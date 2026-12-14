@@ -900,6 +900,8 @@ static void label_file(int fd, const char *name, const struct policy_label *labe
 	ssize_t n;
 
 	labeled->files++;
+	if (label->names && !label->names(fd, label->arg))
+		return;
 	n = fgetxattr(fd, XATTR_POLICY, &current, sizeof(current));
 	if (n < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) {
 		current = 0;

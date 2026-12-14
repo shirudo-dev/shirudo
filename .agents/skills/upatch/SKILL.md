@@ -64,12 +64,13 @@ walk through every command below.
   of an owned hash map copies it before deciding on it
   (`write/memory-consistency/hazards.rst`).
 - The files whose executions carry a policy bit are the plan's
-  `labels`, each a `path`, whose last component may be a pattern, and
-  a `bit`. The source includes `policy.h` for the two policy maps, or
-  the plan is refused. The target sets the bits at a load, at boot
-  restore and in each reconcile pass and never clears one, so let a
-  bit restrict, and write the paths into the script or its settings,
-  not from what a dump returns.
+  `labels`, each a `path`, whose last component may be a pattern, a
+  `bit`, and where the bit is for one build of a program alone, the
+  `build_id` its files must have. The source includes `policy.h` for
+  the two policy maps, or the plan is refused. The target sets the
+  bits at a load, at boot restore and in each reconcile pass and never
+  clears one, so let a bit restrict, and write the paths into the
+  script or its settings, not from what a dump returns.
 - A tcx program is `SEC("tcx/ingress")` or `SEC("tcx/egress")` and gets
   its devices from the same plan. It runs in the chain of the device
   after the tcx programs of every loaded upatch whose name sorts before

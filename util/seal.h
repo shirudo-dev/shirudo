@@ -176,13 +176,20 @@ struct policy_label {
 	const char	*path;
 	const char	*pattern;
 	__u64		bits;
+	/*
+	 * NULL for a label of every such file. Otherwise whether the label
+	 * is for the file open at fd, asked before the label of that file
+	 * is read: a file it is not for keeps its label and lacks nothing.
+	 */
+	bool		(*names)(int fd, const void *arg);
+	const void	*arg;
 };
 
 /* What the files a policy label names hold of its bits. */
 struct policy_labeled {
 	/* The file at the path, or the regular files its pattern matches. */
 	__u32	files;
-	/* Of those, the ones whose label is without one of the bits. */
+	/* Of those the label is for, the ones whose label is without one of the bits. */
 	__u32	lacking;
 	/* Of those, the ones whose label policy_label_set() changed. */
 	__u32	changed;

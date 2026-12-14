@@ -694,20 +694,39 @@ static void probe_file(lua_State *L, int entry, int nr, struct attach_probe *out
 	lua_pop(L, 1);
 }
 
-/* In lower case alone, so that a script compares what it wrote with what shirudo reports. */
+/*
+ * The build ID that the value at the top of the stack names, in lower
+ * case alone, so that a script compares what it wrote with what shirudo
+ * reports.
+ */
+static bool build_id_named(lua_State *L, __u8 id[UPATCH_BUILD_ID_MAX], __u32 *id_len)
+{
+	size_t len, bytes = 0;
+	const char *hex;
+
+	if (lua_type(L, -1) != LUA_TSTRING)
+		return false;
+	hex = lua_tolstring(L, -1, &len);
+	if (strlen(hex) != len || !hex_is_lower(hex, len) ||
+	    hex_decode_max(hex, id, UPATCH_BUILD_ID_MAX, &bytes) || !bytes)
+		return false;
+	*id_len = (__u32)bytes;
+	return true;
+}
+
+static int build_id_compare(const __u8 *a, __u32 a_len, const __u8 *b, __u32 b_len)
+{
+	if (a_len != b_len)
+		return a_len < b_len ? -1 : 1;
+	return memcmp(a, b, a_len);
+}
+
 static void probe_build_id(lua_State *L, int entry, int nr, struct attach_probe *out)
 {
-	const char *hex = NULL;
-	size_t len = 0, id_len = 0;
-
 	raw_field(L, entry, "build_id");
-	if (lua_type(L, -1) == LUA_TSTRING)
-		hex = lua_tolstring(L, -1, &len);
-	if (!hex || strlen(hex) != len || !hex_is_lower(hex, len) ||
-	    hex_decode_max(hex, out->build_id, sizeof(out->build_id), &id_len) || !id_len)
+	if (!build_id_named(L, out->build_id, &out->build_id_len))
 		luaL_error(L, "link %d names no build ID of 1 to %d bytes in lower-case hexadecimal",
 			   nr, (int)sizeof(out->build_id));
-	out->build_id_len = (__u32)id_len;
 	lua_pop(L, 1);
 }
 
@@ -827,9 +846,7 @@ int attach_probe_compare(const struct attach_probe *a, const struct attach_probe
 	order = strcmp(a->file, b->file);
 	if (order)
 		return order;
-	if (a->build_id_len != b->build_id_len)
-		return a->build_id_len < b->build_id_len ? -1 : 1;
-	order = memcmp(a->build_id, b->build_id, a->build_id_len);
+	order = build_id_compare(a->build_id, a->build_id_len, b->build_id, b->build_id_len);
 	if (order)
 		return order;
 	if (a->offset != b->offset)
@@ -1432,7 +1449,7 @@ static bool policy_bit(lua_Number n, __u64 *bit)
 
 static void read_label(lua_State *L, int nr, struct attach_label *out)
 {
-	static const char *const fields[] = { "path", "bit" };
+	static const char *const fields[] = { "path", "bit", "build_id" };
 	int entry = lua_gettop(L);
 	const char *path;
 	size_t len;
@@ -1454,13 +1471,26 @@ static void read_label(lua_State *L, int nr, struct attach_label *out)
 	    !policy_bit(lua_tonumber(L, -1), &out->bit))
 		luaL_error(L, "label %d has a bit that is not a number with one of 64 bits set",
 			   nr);
-	lua_pop(L, 2);
+	raw_field(L, entry, "build_id");
+	if (!lua_isnil(L, -1) && !build_id_named(L, out->build_id, &out->build_id_len))
+		luaL_error(L, "label %d names a build ID that is not 1 to %d bytes in lower-case hexadecimal",
+			   nr, (int)sizeof(out->build_id));
+	lua_pop(L, 3);
+}
+
+static int label_files_compare(const struct attach_label *a, const struct attach_label *b)
+{
+	int order = strcmp(a->path, b->path);
+
+	if (order)
+		return order;
+	return build_id_compare(a->build_id, a->build_id_len, b->build_id, b->build_id_len);
 }
 
 static int label_compare(const void *a, const void *b)
 {
 	const struct attach_label *x = a, *y = b;
-	int order = strcmp(x->path, y->path);
+	int order = label_files_compare(x, y);
 
 	if (order)
 		return order;
@@ -1856,7 +1886,8 @@ static void print_owned_maps(FILE *out, const struct attach_plan *plan)
 
 static void print_labels(FILE *out, const struct attach_plan *plan)
 {
-	size_t path = NAME_COLUMN_MIN;
+	size_t path = NAME_COLUMN_MIN, id = strlen("BUILD ID");
+	char hex[2 * UPATCH_BUILD_ID_MAX + 1];
 	__u32 i;
 
 	fprintf(out, "\nPolicy labels (%u):\n", plan->nr_labels);
@@ -1864,13 +1895,19 @@ static void print_labels(FILE *out, const struct attach_plan *plan)
 		fputs("  none\n", out);
 		return;
 	}
-	for (i = 0; i < plan->nr_labels; i++)
-		path = max(path, strlen(plan->labels[i].path));
-	fprintf(out, "  %-*s  %s\n", (int)path, "PATH", "BIT");
 	for (i = 0; i < plan->nr_labels; i++) {
+		path = max(path, strlen(plan->labels[i].path));
+		id = max(id, 2 * (size_t)plan->labels[i].build_id_len);
+	}
+	fprintf(out, "  %-*s  %-*s  %s\n", (int)path, "PATH", (int)id, "BUILD ID", "BIT");
+	for (i = 0; i < plan->nr_labels; i++) {
+		const struct attach_label *label = &plan->labels[i];
+
+		hex_encode(label->build_id, label->build_id_len, hex);
 		fputs("  ", out);
-		print_name(out, plan->labels[i].path, path);
-		fprintf(out, "0x%llx\n", plan->labels[i].bit);
+		print_name(out, label->path, path);
+		fprintf(out, "%-*s  0x%llx\n", (int)id, label->build_id_len ? hex : "none",
+			label->bit);
 	}
 }
 
@@ -1958,6 +1995,11 @@ void attach_plan_emit(struct json_emit *e, const struct attach_script *script,
 	for (i = 0; i < plan->nr_labels; i++) {
 		json_obj_open(e);
 		json_kv_string_lossy(e, "path", plan->labels[i].path);
+		if (plan->labels[i].build_id_len)
+			emit_hex(e, "build_id", plan->labels[i].build_id,
+				 plan->labels[i].build_id_len);
+		else
+			json_kv_null(e, "build_id");
 		json_kv_u64(e, "bit", plan->labels[i].bit);
 		json_obj_close(e);
 	}
@@ -1975,19 +2017,35 @@ const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 		       link_compare);
 }
 
+/*
+ * The build ID is read from regular files alone: a directory has none,
+ * and a read from a device or a FIFO that root put at the path can do
+ * more than answer.
+ */
+static bool label_names_build(int fd, const void *arg)
+{
+	const struct attach_label *label = arg;
+	struct stat st;
+
+	return !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+	       !elf_build_id_verify_fd(fd, label->build_id, label->build_id_len);
+}
+
 __u32 attach_plan_label(const struct attach_plan *plan, __u32 first,
 			struct policy_label *label)
 {
-	const char *path = plan->labels[first].path;
+	const struct attach_label *files = &plan->labels[first];
 	__u64 bits = 0;
 	__u32 i;
 
-	for (i = first; i < plan->nr_labels && !strcmp(plan->labels[i].path, path); i++)
+	for (i = first; i < plan->nr_labels && !label_files_compare(&plan->labels[i], files); i++)
 		bits |= plan->labels[i].bit;
 	*label = (struct policy_label){
-		.path = path,
-		.pattern = policy_path_pattern(path),
+		.path = files->path,
+		.pattern = policy_path_pattern(files->path),
 		.bits = bits,
+		.names = files->build_id_len ? label_names_build : NULL,
+		.arg = files,
 	};
 	return i;
 }

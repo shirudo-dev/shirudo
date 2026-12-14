@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -16,6 +17,7 @@
 
 #include "attach.h"
 #include "crypto.h"
+#include "elf_test.h"
 #include "json.h"
 #include "paths.h"
 #include "unit.h"
@@ -590,8 +592,11 @@ static void the_links_of_what_is_not_loaded_are_not_read(void)
 	upatch_link_table_free(&table);
 }
 
-/* A file under dir with a policy label of the bits, or without one for 0. */
-static void labeled_file(const char *dir, const char *name, __u64 bits)
+/*
+ * A file under dir with a policy label of the bits, or without one for 0:
+ * an empty file, or with elf the one elf_test_write() makes.
+ */
+static void labeled_file(const char *dir, const char *name, __u64 bits, bool elf)
 {
 	char path[PATH_MAX];
 	int fd;
@@ -599,6 +604,8 @@ static void labeled_file(const char *dir, const char *name, __u64 bits)
 	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/%s", dir, name) > 0);
 	fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	ASSERT_TRUE(fd >= 0);
+	if (elf)
+		elf_test_write(fd);
 	if (bits)
 		ASSERT_EQ(fsetxattr(fd, XATTR_POLICY, &bits, sizeof(bits), 0), 0);
 	close(fd);
@@ -617,6 +624,20 @@ static void drop_labeled(const char *dir)
 	ASSERT_EQ(rmdir(dir), 0);
 }
 
+/* A directory under /tmp for labeled files; skips where none can be labeled. */
+static void labeled_dir(char *dir)
+{
+	__u64 bits = 0;
+
+	if (geteuid())
+		unit_skip("needs root to set a security xattr");
+	ASSERT_TRUE(mkdtemp(dir));
+	if (setxattr(dir, XATTR_POLICY, &bits, sizeof(bits), 0)) {
+		ASSERT_EQ(rmdir(dir), 0);
+		unit_skip("the scratch file system takes no security xattr");
+	}
+}
+
 static void label_of(struct attach_label *label, const char *dir,
 		     const char *name, __u64 bit)
 {
@@ -631,18 +652,11 @@ static void the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold(void)
 	struct attach_label labels[5];
 	struct attach_plan plan = { .labels = labels };
 	__u32 lacking = 7;
-	__u64 bits = 0;
 
-	if (geteuid())
-		unit_skip("needs root to set a security xattr");
-	ASSERT_TRUE(mkdtemp(dir));
-	if (setxattr(dir, XATTR_POLICY, &bits, sizeof(bits), 0)) {
-		ASSERT_EQ(rmdir(dir), 0);
-		unit_skip("the scratch file system takes no security xattr");
-	}
-	labeled_file(dir, "a-server", 0x1);
-	labeled_file(dir, "b-worker-1", 0x2);
-	labeled_file(dir, "b-worker-2", 0);
+	labeled_dir(dir);
+	labeled_file(dir, "a-server", 0x1, false);
+	labeled_file(dir, "b-worker-1", 0x2, false);
+	labeled_file(dir, "b-worker-2", 0, false);
 
 	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
 	EXPECT_UEQ(lacking, 0);
@@ -661,6 +675,37 @@ static void the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold(void)
 	plan.nr_labels = 4;
 	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
 	EXPECT_UEQ(lacking, 2);
+	drop_labeled(dir);
+}
+
+static void a_label_of_one_build_counts_the_files_of_that_build_alone(void)
+{
+	char dir[] = "/tmp/shirudo-unit-labels-XXXXXX";
+	struct attach_label labels[3] = {};
+	struct attach_plan plan = { .labels = labels, .nr_labels = 3 };
+	__u32 lacking = 7;
+
+	labeled_dir(dir);
+	labeled_file(dir, "a-server", 0, true);
+	labeled_file(dir, "b-worker-1", 0x2, true);
+	labeled_file(dir, "b-worker-2", 0, false);
+
+	/* Another build than the file's, the file's, and each file a pattern matches. */
+	label_of(&labels[0], dir, "a-server", 0x1);
+	labels[0].build_id[0] = 0xab;
+	labels[0].build_id_len = 1;
+	label_of(&labels[1], dir, "a-server", 0x4);
+	memcpy(labels[1].build_id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	labels[1].build_id_len = ELF_TEST_BUILD_ID_LEN;
+	label_of(&labels[2], dir, "b-worker-*", 0x8);
+	memcpy(labels[2].build_id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	labels[2].build_id_len = ELF_TEST_BUILD_ID_LEN;
+	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
+	EXPECT_UEQ(lacking, 2);
+
+	plan.nr_labels = 1;
+	ASSERT_EQ(upatch_labels_lacking(&plan, &lacking), 0);
+	EXPECT_UEQ(lacking, 0);
 	drop_labeled(dir);
 }
 
@@ -689,6 +734,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_table_leaves_out_the_links_a_plan_skips_for_want_of_a_file),
 	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
 	UNIT_CASE(the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold),
+	UNIT_CASE(a_label_of_one_build_counts_the_files_of_that_build_alone),
 	{}
 };
 
