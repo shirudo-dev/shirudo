@@ -2098,6 +2098,13 @@ R21 upatches can be neutralized by changing their targets
    tested; ``t5108`` replaces a probed binary, ``t3122`` reads the
    condition and ``t5109`` reboots with one probed binary gone and
    another replaced by another build.
+   A file of an overlayfs would leave its probes without any of that
+   showing: the kernel puts a probe into the file of the layer that
+   holds the data, the first write copies the file up, and device,
+   inode and build ID of the overlay file stay what they were. A load
+   refuses such a target (``attach_target_overlay``, ``t6161``) and the
+   boot restore leaves its upatch out, so a probe goes only into the
+   file of a layer, named by its path in the file system below.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is

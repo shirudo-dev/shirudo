@@ -143,6 +143,8 @@ static const char *cat_from_target_errno(int e)
 		return "attach_target_missing";
 	case ESTALE:
 		return "binary_mismatch";
+	case EMEDIUMTYPE:
+		return "attach_target_overlay";
 	case EACCES:
 	case EPERM:
 		return "lsm_denied";
@@ -1313,6 +1315,28 @@ static int uprobe_target_unread(const char *path, int err)
 	return -err;
 }
 
+/* 0 for a regular file that a probe stays in, or -errno after a message. */
+static int uprobe_target_fits(const char *path, int path_fd, struct stat *st)
+{
+	int overlay;
+
+	if (fstat(path_fd, st) != 0)
+		return uprobe_target_unread(path, errno);
+	if (!S_ISREG(st->st_mode)) {
+		pr_err("upatch: uprobe target %s is not a regular file", path);
+		return -ESTALE;
+	}
+	overlay = on_overlayfs(path_fd);
+	if (overlay < 0)
+		return uprobe_target_unread(path, -overlay);
+	if (overlay) {
+		pr_err("upatch: uprobe target %s is on overlayfs, where the first write to the file takes it out of its probes; probe the file in the directory of its layer",
+		       path);
+		return -EMEDIUMTYPE;
+	}
+	return 0;
+}
+
 static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 				struct stat *st)
 {
@@ -1325,12 +1349,8 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 		       strerror(-path_fd));
 		return path_fd;
 	}
-	if (fstat(path_fd, st) != 0) {
-		fd = uprobe_target_unread(path, errno);
-	} else if (!S_ISREG(st->st_mode)) {
-		pr_err("upatch: uprobe target %s is not a regular file", path);
-		fd = -ESTALE;
-	} else {
+	fd = uprobe_target_fits(path, path_fd, st);
+	if (!fd) {
 		proc_fd = proc_private_open();
 		fd = proc_fd < 0 ? proc_fd : open_fd_again(proc_fd, path_fd, O_RDONLY);
 		if (proc_fd >= 0)

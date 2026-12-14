@@ -293,8 +293,8 @@ key and before it purges what the key signed; each loaded upatch it
 purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
 ``init`` event's trust set reflects them. A upatch boot restore leaves
-out, because its uprobe target is missing or another build, is no event
-either: the ``init`` event's set is without it.
+out, because its uprobe target is missing, another build or on
+overlayfs, is no event either: the ``init`` event's set is without it.
 
 A node that leaves its upatch tree for another one unloads what the
 tree loaded, each unload an ``upatch_unload`` or a ``java_unload`` with

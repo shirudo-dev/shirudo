@@ -863,6 +863,10 @@ signed config image.
        ships them, with no drop-in, start the runtime image's binary: no
        run of the timer and reconcile services is refused the identity
        pin or counts as ``ObjGet``
+   * - ``t6161-uprobe-overlay``
+     - A ``uprobe`` and a ``uprobe.multi`` whose target is a file of an
+       overlayfs are refused with ``attach_target_overlay`` and pin
+       nothing; the same loads on the file of the layer succeed
 
 ``bpm`` (7)
 ~~~~~~~~~~~
@@ -1653,7 +1657,8 @@ Coverage by area
        ``uprobe.multi.s`` (``t3107``), ``usdt`` and ``usdt.s`` (``t3123``),
        a ``uprobe`` restored at boot (``t5108``) and left out at one
        (``t5109``), a probed file replaced under a loaded upatch
-       (``t3122``). Unit: ``upatch_files``, ``upatch_pins``
+       (``t3122``), a target on overlayfs refused (``t6161``). Unit:
+       ``upatch_files``, ``upatch_pins``
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``

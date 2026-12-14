@@ -680,6 +680,15 @@ int bpffs_mounted_at(const char *path)
 	return ret;
 }
 
+int on_overlayfs(int fd)
+{
+	struct statfs fs;
+
+	if (fstatfs(fd, &fs))
+		return -errno;
+	return fs.f_type == OVERLAYFS_SUPER_MAGIC;
+}
+
 int lock_exclusive(int fd)
 {
 	while (flock(fd, LOCK_EX)) {

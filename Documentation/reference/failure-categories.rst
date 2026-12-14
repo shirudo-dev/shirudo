@@ -216,6 +216,17 @@ Categories
        file and says which, with the build ID of the file and the one the
        upatch was built for.
      - Rebuild the upatch against the installed binary.
+   * - ``attach_target_overlay``
+     - ``target_verify``
+     - ``EMEDIUMTYPE``. The uprobe target is a file of an overlayfs. The
+       kernel puts the probe into the file of the layer that holds the
+       data, and the first write to the overlay file copies it up: the
+       probe stays in the old copy while the device, the inode and the
+       build ID that shirudo can read stay the same. The line ``upatch:
+       uprobe target <path> is on overlayfs ...`` names the file.
+       Nothing was loaded.
+     - Build the upatch for the path of the file in the directory of its
+       layer, which is a file of the file system below.
    * - ``signature_rejected``
      - ``signed_loader_load``, ``java_verify``
      - ``EKEYREJECTED``. The kernel rejected the loader's signature, or

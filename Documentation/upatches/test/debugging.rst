@@ -105,10 +105,11 @@ Find the cause
           directive first; nothing was touched.
       * - ``target_verify``
         - ``attach_target_missing``, ``binary_mismatch``,
-          ``parser_rejected``, ``lsm_denied``
+          ``attach_target_overlay``, ``parser_rejected``, ``lsm_denied``
         - The binary of a ``uprobe``, ``uretprobe``, ``uprobe.multi`` or
           ``uretprobe.multi`` upatch is missing,
-          differs from the one the upatch was built against, is shorter
+          differs from the one the upatch was built against, is a file
+          of an overlayfs, is shorter
           than a recorded offset, or could not be read. The line
           ``upatch: uprobe target <path> ...`` before the failure names
           the binary and which of these it is. Rebuild against the

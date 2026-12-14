@@ -1063,6 +1063,8 @@ static const char *target_left_out(int err)
 	case ESTALE:
 	case ERANGE:
 		return "another build";
+	case EMEDIUMTYPE:
+		return "on overlayfs";
 	default:
 		return NULL;
 	}

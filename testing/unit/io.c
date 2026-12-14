@@ -758,6 +758,45 @@ static void call_in_dir_runs_there_and_comes_back(void)
 	close(named.fd);
 }
 
+static void on_overlayfs_tells_an_overlay_file_from_its_layer(void)
+{
+	char lower[PATH_MAX], upper[PATH_MAX], work[PATH_MAX], merged[PATH_MAX];
+	char options[4 * PATH_MAX];
+	int fd;
+
+	need_root("needs root to mount an overlay");
+	if (unshare(CLONE_NEWNS))
+		unit_skip("cannot make a mount namespace");
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	make_etc();
+	make_dir("lower", 0755);
+	make_dir("upper", 0755);
+	make_dir("work", 0755);
+	make_dir("merged", 0755);
+	make_file("lower/file", 0644);
+	ASSERT_TRUE(strsprintf(lower, sizeof(lower), "%s/lower", etc_dir) > 0);
+	ASSERT_TRUE(strsprintf(upper, sizeof(upper), "%s/upper", etc_dir) > 0);
+	ASSERT_TRUE(strsprintf(work, sizeof(work), "%s/work", etc_dir) > 0);
+	ASSERT_TRUE(strsprintf(merged, sizeof(merged), "%s/merged", etc_dir) > 0);
+	ASSERT_TRUE(strsprintf(options, sizeof(options),
+			       "lowerdir=%s,upperdir=%s,workdir=%s", lower, upper,
+			       work) > 0);
+	if (mount("overlay", merged, "overlay", 0, options))
+		unit_skip("cannot mount an overlay here");
+
+	fd = openat(etc_fd, "lower/file", O_PATH | O_CLOEXEC);
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(on_overlayfs(fd), 0);
+	close(fd);
+	fd = openat(etc_fd, "merged/file", O_PATH | O_CLOEXEC);
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(on_overlayfs(fd), 1);
+	close(fd);
+	EXPECT_EQ(on_overlayfs(-1), -EBADF);
+	ASSERT_EQ(umount(merged), 0);
+	remove_etc();
+}
+
 static void create_beneath_same_mount_makes_one_new_file(void)
 {
 	struct stat st;
@@ -1084,6 +1123,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(open_in_root_resolves_as_the_root_would),
 	UNIT_CASE(open_fd_again_reaches_the_file_under_a_covered_proc),
 	UNIT_CASE(call_in_dir_runs_there_and_comes_back),
+	UNIT_CASE(on_overlayfs_tells_an_overlay_file_from_its_layer),
 	UNIT_CASE(create_beneath_same_mount_makes_one_new_file),
 	UNIT_CASE(lines_len_ends_at_the_last_newline),
 	UNIT_CASE(append_line_adds_one_record),

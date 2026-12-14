@@ -114,5 +114,12 @@ __u32 kernel_dev(dev_t dev);
  * not; 0 when it is not, or there is no such path; else -errno.
  */
 int bpffs_mounted_at(const char *path);
+/*
+ * Whether fd is a file of an overlayfs: 1, 0 or -errno. The kernel maps
+ * and probes such a file as the file of the layer that holds its data. A
+ * copy-up puts another file there, with the device, inode and contents the
+ * overlay shows unchanged.
+ */
+int on_overlayfs(int fd);
 
 #endif /* SHIRUDO_IO_H */

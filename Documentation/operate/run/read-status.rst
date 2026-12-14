@@ -400,10 +400,11 @@ The details other than ``OK`` are below, with what each means.
        label was never applied, the file came to the path after the
        load, or it took the place of the labeled one. A replaced file
        is listed once, for its probes. A path that names no file is not
-       listed. ``not restored at boot: missing`` and ``not restored at
-       boot: another build`` are a upatch this boot's restore left out
-       and unarchived, because the file its uprobe names was gone or
-       not the build it was made for: the upatch is not loaded. See
+       listed. ``not restored at boot: missing``, ``not restored at
+       boot: another build`` and ``not restored at boot: on overlayfs``
+       are a upatch this boot's restore left out and unarchived, because
+       the file its uprobe names was gone, not the build it was made
+       for, or a file of an overlayfs: the upatch is not loaded. See
        :ref:`status-degraded`.
    * - ``BinariesCovered``
      - ``WARN``
@@ -930,11 +931,12 @@ file was replaced keeps the old inode and its probes until it exits. A
 labeled file that was replaced had its label on the old inode, so a
 task that runs the new one takes no policy bit from it.
 
-A reboot in that state does not stop on the upatch. With the file gone
-or another build, the boot's restore leaves the upatch out, removes its
-archive and writes ``boot-restore: <name> is not restored and its
-archive is removed, its uprobe target <path> is another build``, or
-``is missing``, to the journal. ``status`` lists it as ``not restored
+A reboot in that state does not stop on the upatch. With the file gone,
+another build or on overlayfs, the boot's restore leaves the upatch out,
+removes its archive and writes ``boot-restore: <name> is not restored
+and its archive is removed, its uprobe target <path> is another
+build``, ``is missing`` or ``is on overlayfs`` to the journal.
+``status`` lists it as ``not restored
 at boot`` from then on: the upatch is not loaded, the ``Loaded
 upatches`` section and the evidence are without it, and ``attest
 verify`` fails when you name the upatch among the artifacts you expect

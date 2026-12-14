@@ -323,17 +323,25 @@ it reads a copy of the target's binary in place of the one at ``<path>``
 on the operator host (:doc:`/reference/cli/build`), and still records
 ``<path>``.
 
-On the target, shirudo opens ``<path>``, requires a regular file, opens it
-again by its descriptor's entry in a procfs of its own, which no mount
-covers, and compares device and inode, checks that
-every offset lies inside the file, and compares the build ID. A different
-binary fails with ``binary_mismatch`` in phase ``target_verify``, before
-any BPF is loaded, and the journal names both builds:
+On the target, shirudo opens ``<path>``, requires a regular file that is
+not on overlayfs, opens it again by its descriptor's entry in a procfs
+of its own, which no mount covers, and compares device and inode, checks
+that every offset lies inside the file, and compares the build ID. A
+different binary fails with ``binary_mismatch`` in phase
+``target_verify``, before any BPF is loaded, and the journal names both
+builds:
 
 .. code-block:: text
 
    upatch: uprobe target <path> has build ID <hex>, the upatch was built for <hex>
    upatch: uprobe target verification failed (binary_mismatch): Stale file handle
+
+A file of an overlayfs fails with ``attach_target_overlay`` in the same
+phase. The kernel puts a probe into the file of the layer that holds the
+overlay file's data, and the first write to the overlay file copies it
+up: what runs from ``<path>`` afterwards has no probe, while device,
+inode and build ID read as before. Name the file in the directory of its
+layer instead.
 
 shirudo keeps that descriptor open and attaches with
 ``BPF_LINK_CREATE``, ``BPF_TRACE_UPROBE_MULTI`` and
