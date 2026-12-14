@@ -23,7 +23,7 @@ use crate::sys::curl::{
 use crate::sys::libc::Zeroed;
 use crate::sys::libc::{Tm, getrandom, strptime, timegm};
 use crate::text::parse_s64;
-use crate::util::curl::{Easy, Slist, Url, strerror};
+use crate::util::curl::{Easy, SinkBuffer, Slist, Url, sink_buffer_write, strerror};
 use crate::util::json::{JsonField, parse_schema};
 use crate::util::tls_openssl::tls_curl_policy;
 
@@ -268,7 +268,8 @@ pub(super) fn configured_headers(list: &mut Slist, input: &[u8], tenant_given: b
 
 /// What a response brought back: its body, and a Retry-After it asked.
 pub(super) struct Response {
-    body: Vec<u8>,
+    /// The body, refused past RESPONSE_MAX - 1 bytes.
+    pub(super) sink: SinkBuffer,
     retry_after: Option<u64>,
 }
 
@@ -280,29 +281,9 @@ impl Response {
 
     pub(super) fn new() -> Self {
         Response {
-            body: Vec::new(),
+            sink: SinkBuffer::new(RESPONSE_MAX - 1),
             retry_after: None,
         }
-    }
-}
-
-/// curl's write callback: the body, refused past 64 KiB.
-pub(super) unsafe extern "C" fn response_write(
-    ptr: *mut c_char,
-    size: usize,
-    n: usize,
-    ctx: *mut c_void,
-) -> usize {
-    // SAFETY: the response the transfer was given.
-    let r = unsafe { &mut *ctx.cast::<Response>() };
-    match size.checked_mul(n) {
-        Some(len) if len <= RESPONSE_MAX - 1 - r.body.len() => {
-            // SAFETY: curl's len bytes.
-            r.body
-                .extend_from_slice(unsafe { crate::ffi::slice(ptr.cast::<u8>(), len) });
-            len
-        }
-        _ => 0,
     }
 }
 
@@ -743,7 +724,7 @@ impl Transport {
                 }
             };
             if code == CURLE_OK && status == 200 {
-                ret = check_partial_success(self.signal, &response.body);
+                ret = check_partial_success(self.signal, &response.sink.body);
                 break;
             }
             let retry = if code != CURLE_OK {
@@ -801,10 +782,10 @@ impl Transport {
         check(easy.set_post_fields(body))?;
         check(easy.set_headers(&self.headers))?;
         check(easy.set_str(CURLOPT_USERAGENT, c"shirudo OTel-OTLP-Exporter-C/1"))?;
-        // SAFETY: response_write() takes its data for the response, which
-        // outlives the handle and which only the callbacks touch while
-        // the transfer runs.
-        check(unsafe { easy.set_write(response_write, ctx) })?;
+        // SAFETY: sink_buffer_write() takes its data for the response's
+        // sink, which outlives the handle and which only the callbacks
+        // touch while the transfer runs.
+        check(unsafe { easy.set_write(sink_buffer_write, &raw mut (*ctx).sink) })?;
         // SAFETY: response_header() takes its data for the response, as
         // above.
         check(unsafe { easy.set_header(response_header, ctx) })?;

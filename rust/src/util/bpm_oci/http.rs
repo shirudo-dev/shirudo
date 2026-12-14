@@ -7,7 +7,6 @@
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
 use core::ptr;
 use std::ffi::CString;
-use std::os::fd::BorrowedFd;
 
 use super::auth::{
     BearerChallenge, challenge_params, encode_basic, parse_challenge, token_from_body,
@@ -33,9 +32,8 @@ use crate::sys::curl::{
 };
 use crate::sys::libc::{self, SEEK_SET, scrub};
 use crate::util::crypto_openssl::sha256;
-use crate::util::curl::{Easy, Slist, Url, strerror};
+use crate::util::curl::{Easy, SinkFd, Slist, Url, sink_fd_write, strerror};
 use crate::util::hex::encode;
-use crate::util::io::write_complete;
 use crate::util::tls_openssl::tls_curl_policy;
 
 /// Whether libcurl gives both URLs the same origin part. A missing
@@ -66,14 +64,6 @@ pub(super) fn registry_origin(base: &[u8], peer: Option<&[u8]>) -> bool {
         && origin_part_matches(&registry, &peer, CURLUPART_HOST)
         && origin_part_matches(&registry, &peer, CURLUPART_PORT)
         && origin_part_matches(&registry, &peer, CURLUPART_ZONEID)
-}
-
-/// A download bounded by the size its manifest declares.
-pub(super) struct FileSink {
-    fd: c_int,
-    err: c_int,
-    room: u64,
-    overflow: bool,
 }
 
 /// The bytes a buffer holds, none when it has no allocation.
@@ -133,41 +123,17 @@ unsafe extern "C" fn write_memory(
     }
 }
 
-unsafe extern "C" fn write_file(
-    data: *mut c_char,
-    size: usize,
-    nmemb: usize,
-    ud: *mut c_void,
-) -> usize {
-    let n = size.wrapping_mul(nmemb);
-    // SAFETY: the sink the request set as its write data.
-    let s = unsafe { &mut *ud.cast::<FileSink>() };
-
-    if n as u64 > s.room {
-        s.overflow = true;
-        return 0;
-    }
-    s.room -= n as u64;
-    // SAFETY: curl hands over n bytes at data.
-    let data = unsafe { ffi::slice(data.cast::<u8>(), n) };
-    // SAFETY: the sink's fd, which get_file() checked and its caller
-    // holds open through the transfer.
-    let fd = unsafe { BorrowedFd::borrow_raw(s.fd) };
-    s.err = write_complete(fd, data).err().unwrap_or(0);
-    if s.err != 0 { 0 } else { n }
-}
-
 /// The descriptor is the caller's: a body is restarted in place.
-fn sink_restart(s: &mut FileSink, fd: c_int, room: u64) -> c_int {
+fn sink_restart(s: &mut SinkFd, fd: c_int, limit: u64) -> c_int {
     // SAFETY: plain system calls on the caller's descriptor.
     if unsafe { libc::ftruncate(fd, 0) } != 0 || unsafe { libc::lseek(fd, 0, SEEK_SET) } < 0 {
         return -libc::errno();
     }
-    *s = FileSink {
+    *s = SinkFd {
         fd,
         err: 0,
-        room,
-        overflow: false,
+        limit,
+        written: 0,
     };
     0
 }
@@ -306,7 +272,7 @@ fn curl_once(
     req: &Request,
     auth: Option<&[u8]>,
     r: &mut HttpResponse,
-    mut file: Option<&mut FileSink>,
+    mut file: Option<&mut SinkFd>,
     follow: bool,
 ) -> c_int {
     let headers = match request_headers(req, auth) {
@@ -320,7 +286,7 @@ fn curl_once(
     };
     // The package's declared size for a download to disk, the in-memory
     // cap otherwise, and the request body for an upload.
-    let room = file.as_ref().map_or(MAX_HTTP_BODY as u64, |f| f.room)
+    let room = file.as_ref().map_or(MAX_HTTP_BODY as u64, |f| f.limit)
         + req.body.map_or(0, |b| b.len() as u64);
 
     if easy.set_headers(&headers) != CURLE_OK
@@ -365,7 +331,7 @@ fn curl_once(
     if let Some(f) = file
         && cc == CURLE_FILESIZE_EXCEEDED
     {
-        f.overflow = true;
+        f.err = -EFBIG;
     }
     if status < 0 { -EHOSTUNREACH } else { 0 }
 }
@@ -391,20 +357,20 @@ fn configure_request(
 fn configure_response(
     easy: &mut Easy<'_>,
     r: &mut HttpResponse,
-    file: Option<&mut FileSink>,
+    file: Option<&mut SinkFd>,
 ) -> bool {
     let response = ptr::from_mut(r);
     let write = match file {
         Some(file) => {
-            let Ok(room) = CurlOff::try_from(file.room) else {
+            let Ok(room) = CurlOff::try_from(file.limit) else {
                 return false;
             };
             if easy.set_off(CURLOPT_MAXFILESIZE_LARGE, room) != CURLE_OK {
                 return false;
             }
             // SAFETY: the caller holds the sink through the transfer and
-            // only write_file() touches it while the transfer runs.
-            unsafe { easy.set_write(write_file, ptr::from_mut(file)) }
+            // only sink_fd_write() touches it while the transfer runs.
+            unsafe { easy.set_write(sink_fd_write, ptr::from_mut(file)) }
         }
         // SAFETY: the caller holds the response through the transfer and
         // only the callbacks touch it while the transfer runs.
@@ -637,11 +603,11 @@ pub(super) fn get_file(
     size: i64,
 ) -> c_int {
     let mut r = HttpResponse::new();
-    let mut sink = FileSink {
+    let mut sink = SinkFd {
         fd: 0,
         err: 0,
-        room: 0,
-        overflow: false,
+        limit: 0,
+        written: 0,
     };
     let mut auth = [0u8; AUTH_VALUE_SIZE];
 
@@ -700,9 +666,7 @@ pub(super) fn get_file(
     }
     scrub(&mut auth);
     // A failed write ends the transfer too; it, not the transfer, is the cause.
-    if sink.overflow {
-        ret = -EFBIG;
-    } else if sink.err != 0 {
+    if sink.err != 0 {
         ret = sink.err;
     }
     if ret == 0 && !(200..300).contains(&r.status) {

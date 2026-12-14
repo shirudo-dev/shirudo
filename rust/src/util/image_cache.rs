@@ -6,16 +6,14 @@
 //! staging directory, verified through a dm-verity mapping, and published
 //! under the image's root hash.
 
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int};
 use core::mem::MaybeUninit;
 use core::ptr;
 use std::ffi::CString;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::errno::{
-    EEXIST, EFBIG, EINTR, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, ENXIO, text,
-};
+use crate::errno::{EEXIST, EINTR, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, ENXIO, text};
 use crate::sys::curl::{
     CURLE_OK, CURLOPT_CONNECTTIMEOUT, CURLOPT_FAILONERROR, CURLOPT_FOLLOWLOCATION,
     CURLOPT_LOW_SPEED_LIMIT, CURLOPT_LOW_SPEED_TIME, CURLOPT_MAXREDIRS, CURLOPT_PROTOCOLS_STR,
@@ -31,10 +29,10 @@ use crate::sys::libc::{
 use crate::text::strscpy;
 use crate::util::config_image::{ConfigImageOpen, MAX_BYTES, SIG_MAX};
 use crate::util::config_update::ConfigUpdateTarget;
-use crate::util::curl::Easy;
+use crate::util::curl::{Easy, SinkFd, sink_fd_write};
 use crate::util::dm_verity::{self, DmVerity};
 use crate::util::hex::encode;
-use crate::util::io::{DirStream, write_complete};
+use crate::util::io::DirStream;
 use crate::util::seal;
 pub(crate) use crate::util::seal::{LABEL as SEAL_LABEL, XATTR as XATTR_SEAL};
 use crate::util::tls_openssl::tls_curl_policy;
@@ -101,15 +99,6 @@ impl CacheIo for RealCacheIo {
     fn remove_mapping(&mut self, device: &mut DmVerity, deferred: bool) -> c_int {
         dm_verity::remove(device, deferred)
     }
-}
-
-/// `struct image_download`: the file a fetch writes, why its last write
-/// was refused, and how much it may and did write.
-struct Download {
-    fd: c_int,
-    err: c_int,
-    limit: u64,
-    written: u64,
 }
 
 /// A resolver thread may receive a process-directed SIGINT.
@@ -191,49 +180,8 @@ fn download_perform(easy: &mut Easy<'_>) -> Result<c_int, c_int> {
     }
 }
 
-/// `data` written to the download's file: all of it, or 0 with why into
-/// `err`.
-fn download_write(data: &[u8], d: &mut Download) -> usize {
-    let bytes = data.len();
-    if bytes as u64 > d.limit - d.written {
-        d.err = -EFBIG;
-        return 0;
-    }
-    // SAFETY: the download's fd, which fetch_file() opened and holds
-    // open through the transfer.
-    let fd = unsafe { BorrowedFd::borrow_raw(d.fd) };
-    if let Err(err) = write_complete(fd, data) {
-        d.err = err;
-        return 0;
-    }
-    d.written += bytes as u64;
-    bytes
-}
-
-/// download_write() as curl's write callback.
-///
-/// # Safety
-///
-/// `data` holds `size * count` bytes and `ctx` is the download.
-unsafe extern "C" fn curl_write(
-    data: *mut c_char,
-    size: usize,
-    count: usize,
-    ctx: *mut c_void,
-) -> usize {
-    // SAFETY: the download handed to curl, which nothing else touches
-    // during the transfer.
-    let d = unsafe { &mut *ctx.cast::<Download>() };
-    let Some(bytes) = size.checked_mul(count) else {
-        d.err = -EFBIG;
-        return 0;
-    };
-    // SAFETY: the bytes curl hands over.
-    download_write(unsafe { crate::ffi::slice(data.cast::<u8>(), bytes) }, d)
-}
-
 /// The file at the HTTPS URL `source` into the download.
-fn download_https(source: &CStr, d: &mut Download) -> c_int {
+fn download_https(source: &CStr, d: &mut SinkFd) -> c_int {
     let mut easy = match Easy::new() {
         Ok(easy) => easy,
         Err(err) => return err,
@@ -253,10 +201,10 @@ fn download_https(source: &CStr, d: &mut Download) -> c_int {
     {
         return -EINVAL;
     }
-    // SAFETY: curl_write() takes its data for the download, which
+    // SAFETY: sink_fd_write() takes its data for the download, which
     // outlives the handle and which nothing else touches while the
     // transfer runs.
-    if unsafe { easy.set_write(curl_write, ptr::from_mut(d)) } != CURLE_OK {
+    if unsafe { easy.set_write(sink_fd_write, ptr::from_mut(d)) } != CURLE_OK {
         return -EINVAL;
     }
     match download_perform(&mut easy) {
@@ -278,7 +226,7 @@ fn download_https(source: &CStr, d: &mut Download) -> c_int {
 /// # Safety
 ///
 /// `source` is a C string.
-unsafe fn copy_local(source: *const c_char, d: &mut Download) -> c_int {
+unsafe fn copy_local(source: *const c_char, d: &mut SinkFd) -> c_int {
     let mut buffer = [0u8; 65536];
     let mut st = Statx::zeroed();
     let mut ret = 0;
@@ -308,7 +256,7 @@ unsafe fn copy_local(source: *const c_char, d: &mut Download) -> c_int {
                 ret = -errno();
                 break;
             }
-            if download_write(&buffer[..n as usize], d) != n as usize {
+            if d.take(&buffer[..n as usize]) != n as usize {
                 ret = d.err;
                 break;
             }
@@ -331,7 +279,7 @@ unsafe fn fetch_file(
     max: u64,
     ops: &mut impl CacheIo,
 ) -> c_int {
-    let mut d = Download {
+    let mut d = SinkFd {
         fd: 0,
         err: 0,
         limit: max,
