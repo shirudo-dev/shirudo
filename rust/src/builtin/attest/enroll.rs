@@ -366,6 +366,21 @@ fn enroll_authority_read(cfg: &Config) -> Result<Option<X509>, ()> {
     })
 }
 
+/// The exit status of a failed enrollment. A refusal, a broken exchange
+/// and invalid settings come back the same until the operator changes
+/// something, so they exit with EXIT_FINAL, which shirudo-enroll.service
+/// does not restart on; a TPM that is not ready or a service that does
+/// not answer can pass on the next try.
+const EXIT_FINAL: c_int = 3;
+
+fn exit_of(failure: Failure) -> c_int {
+    if matches!(failure, Failure::Refused | Failure::Protocol) {
+        EXIT_FINAL
+    } else {
+        1
+    }
+}
+
 fn enroll(cfg: &Config, force: bool) -> c_int {
     let mut id = Identity::default();
     if enroll_ak(&mut id).is_err() {
@@ -374,8 +389,8 @@ fn enroll(cfg: &Config, force: bool) -> c_int {
     if !force && enroll_recorded(cfg, &id) {
         return 0;
     }
-    if enroll_identify(cfg, &mut id).is_err() {
-        return 1;
+    if let Err(failure) = enroll_identify(cfg, &mut id) {
+        return exit_of(failure);
     }
     let Ok(ca) = enroll_authority_read(cfg) else {
         return 1;
@@ -388,10 +403,12 @@ fn enroll(cfg: &Config, force: bool) -> c_int {
     let mut result = match ret {
         Ok(result) => result,
         Err(Failure::Again) => {
-            fail(Failure::Unreachable, b"the service lost the session twice");
-            return 1;
+            return exit_of(fail(
+                Failure::Unreachable,
+                b"the service lost the session twice",
+            ));
         }
-        Err(_) => return 1,
+        Err(failure) => return exit_of(failure),
     };
     if enroll_record(cfg, &result).is_err() {
         return 1;
@@ -426,7 +443,7 @@ pub(super) fn cmd_enroll(args: &[&CStr], help: &'static Help) -> c_int {
     }
     if !cfg.enroll_valid {
         error(&[b"attest enroll: the enroll settings are invalid; see shirudo config"]);
-        return 1;
+        return EXIT_FINAL;
     }
     if cfg.enroll_url[0] == 0 {
         return 0;
