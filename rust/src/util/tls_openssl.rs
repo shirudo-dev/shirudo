@@ -172,21 +172,17 @@ fn add_ca(ctx: &mut SslContextBuilder, path: &CStr) -> CurlCode {
     CURLE_OK
 }
 
-/// libcurl's `CURLOPT_SSL_CTX_FUNCTION`, before each connection: TLS 1.3,
-/// the hybrid groups, or classical ones as well for an allowed host
-/// whose handshake is then watched, and the client's CA.
+/// The policy on the `SSL_CTX` libcurl hands its callback, before each
+/// connection: TLS 1.3, the hybrid groups, or classical ones as well for
+/// an allowed host whose handshake is then watched.
 ///
 /// # Safety
 ///
-/// `curl` is the handle connecting, `sslctx` its `SSL_CTX`, and
-/// `userptr` NULL or the CA path given to tls_curl_policy().
-unsafe extern "C" fn sslctx_callback(
+/// `curl` is the handle connecting and `sslctx` its `SSL_CTX`.
+unsafe fn ctx_policy(
     curl: *mut Curl,
     sslctx: *mut c_void,
-    userptr: *mut c_void,
-) -> CurlCode {
-    // SAFETY: the client's CA path, a C string, if it has one.
-    let ca = (!userptr.is_null()).then(|| unsafe { CStr::from_ptr(userptr.cast()) });
+) -> Result<ManuallyDrop<SslContextBuilder>, CurlCode> {
     // SAFETY: the context libcurl hands over, which it keeps and frees, so
     // that it is never dropped here.
     let mut ctx = ManuallyDrop::new(unsafe { SslContextBuilder::from_ptr(sslctx.cast()) });
@@ -200,7 +196,7 @@ unsafe extern "C" fn sslctx_callback(
         let kept = easy.set_long(CURLOPT_FORBID_REUSE, 1) == CURLE_OK
             && easy.set_long(CURLOPT_SSL_SESSIONID_CACHE, 0) == CURLE_OK;
         if !kept {
-            return CURLE_SSL_CONNECT_ERROR;
+            return Err(CURLE_SSL_CONNECT_ERROR);
         }
         groups = TLS_CLASSICAL_GROUPS;
         // SAFETY: the context, and a callback of libssl's type.
@@ -210,12 +206,59 @@ unsafe extern "C" fn sslctx_callback(
     let set = ctx.set_min_proto_version(Some(SslVersion::TLS1_3)).is_ok()
         && ctx.set_groups_list(groups).is_ok();
     if !set {
-        return CURLE_SSL_CIPHER;
+        return Err(CURLE_SSL_CIPHER);
     }
+    Ok(ctx)
+}
+
+/// libcurl's `CURLOPT_SSL_CTX_FUNCTION` with the client's CA file.
+///
+/// # Safety
+///
+/// `curl` is the handle connecting, `sslctx` its `SSL_CTX`, and
+/// `userptr` NULL or the CA path given to tls_curl_policy().
+unsafe extern "C" fn sslctx_callback(
+    curl: *mut Curl,
+    sslctx: *mut c_void,
+    userptr: *mut c_void,
+) -> CurlCode {
+    // SAFETY: the client's CA path, a C string, if it has one.
+    let ca = (!userptr.is_null()).then(|| unsafe { CStr::from_ptr(userptr.cast()) });
+    // SAFETY: the caller's handle and context.
+    let mut ctx = match unsafe { ctx_policy(curl, sslctx) } {
+        Ok(ctx) => ctx,
+        Err(code) => return code,
+    };
     match ca {
         Some(path) if !path.is_empty() => add_ca(&mut ctx, path),
         _ => CURLE_OK,
     }
+}
+
+/// libcurl's `CURLOPT_SSL_CTX_FUNCTION` with a certificate already read
+/// as the extra trust anchor.
+///
+/// # Safety
+///
+/// `curl` is the handle connecting, `sslctx` its `SSL_CTX`, and
+/// `userptr` the certificate given to tls_curl_policy_anchor().
+unsafe extern "C" fn sslctx_anchor_callback(
+    curl: *mut Curl,
+    sslctx: *mut c_void,
+    userptr: *mut c_void,
+) -> CurlCode {
+    // SAFETY: the caller's handle and context.
+    let mut ctx = match unsafe { ctx_policy(curl, sslctx) } {
+        Ok(ctx) => ctx,
+        Err(code) => return code,
+    };
+    // SAFETY: the certificate the handle borrows, which outlives it.
+    let Some(anchor) = (unsafe { userptr.cast::<X509>().as_ref() }) else {
+        return CURLE_SSL_CACERT_BADFILE;
+    };
+    // The store takes its own reference, or keeps the one it has.
+    drop(ctx.cert_store_mut().add_cert(anchor.clone()));
+    CURLE_OK
 }
 
 /// The policy on `easy`: TLS 1.3 at least, and the context callback,
@@ -230,6 +273,25 @@ pub(crate) fn tls_curl_policy<'a>(easy: &mut Easy<'a>, ca: Option<&'a CStr>) -> 
     // SAFETY: sslctx_callback() takes its pointer for NULL or a C string,
     // and the path, which the handle borrows, outlives it.
     if unsafe { easy.set_ssl_ctx(sslctx_callback, ca.cast()) } != CURLE_OK {
+        return Err(-EINVAL);
+    }
+    Ok(())
+}
+
+/// tls_curl_policy() with `anchor`, a certificate already read, as the
+/// extra trust anchor, so that the path it came from is not resolved a
+/// second time.
+pub(crate) fn tls_curl_policy_anchor<'a>(
+    easy: &mut Easy<'a>,
+    anchor: &'a X509,
+) -> Result<(), c_int> {
+    if easy.set_long(CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSV1_3) != CURLE_OK {
+        return Err(-EINVAL);
+    }
+    // SAFETY: sslctx_anchor_callback() takes its pointer for the
+    // certificate, which the handle borrows and which outlives it.
+    if unsafe { easy.set_ssl_ctx(sslctx_anchor_callback, ptr::from_ref(anchor).cast()) } != CURLE_OK
+    {
         return Err(-EINVAL);
     }
     Ok(())

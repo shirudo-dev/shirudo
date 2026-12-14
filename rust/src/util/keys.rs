@@ -120,6 +120,34 @@ fn read_der_at(dir: BorrowedFd<'_>, name: &CStr) -> Result<Vec<u8>, c_int> {
     read_der_fd(open_beneath(dir.as_raw_fd(), name, O_RDONLY)?.as_fd())
 }
 
+/// The certificate, DER or PEM, of an authority a setting names with an
+/// absolute path. With a config image active the path is taken beneath
+/// the image's verified root, as image_config::open_relative() opens it,
+/// so a path or a link that leaves the image is refused; otherwise it is
+/// opened as open_trusted() does. -EINVAL for a file that holds no
+/// certificate.
+pub(crate) fn read_authority(path: &CStr) -> Result<X509, c_int> {
+    let der = if image_config::active() {
+        let rel = path
+            .to_bytes()
+            .strip_prefix(b"/")
+            .unwrap_or(path.to_bytes());
+        let rel = CString::new(rel).map_err(|_| -EINVAL)?;
+        let fd = image_config::open_relative(&rel, O_RDONLY);
+        if fd < 0 {
+            return Err(fd);
+        }
+        // SAFETY: open_relative() returned a new descriptor, owned here.
+        let fd = unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) };
+        read_der_fd(fd.as_fd())?
+    } else {
+        read_der(path)?
+    };
+    X509::from_der(&der)
+        .or_else(|_| X509::from_pem(&der))
+        .map_err(|_| -EINVAL)
+}
+
 /// The certificate at `path`, a regular file of 1 to KEYS_DER_MAX bytes
 /// that check_trusted() lets steer trust: -EINVAL for another file,
 /// -EPERM for one check_trusted() refuses, -EIO for a short read, or

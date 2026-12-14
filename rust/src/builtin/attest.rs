@@ -49,7 +49,7 @@ const KEYS_DER_MAX: usize = 1024 * 1024;
 const CHAIN_PCR: u64 = PCR as u64;
 const CHAIN_PHASE_PCR: u64 = PHASE_PCR as u64;
 
-static SUBCMDS: [HelpItem; 3] = [
+static SUBCMDS: [HelpItem; 4] = [
     HelpItem::new(
         c"verify",
         c"check an evidence document against the expected state",
@@ -61,6 +61,10 @@ static SUBCMDS: [HelpItem; 3] = [
     HelpItem::new(
         c"challenge",
         c"make a credential challenge for a target's attestation key",
+    ),
+    HelpItem::new(
+        c"enroll",
+        c"enroll this target's attestation key with the enrollment service",
     ),
 ];
 
@@ -386,12 +390,13 @@ static PREDICT_OPTS: [OptSpec; 8] = [
     ),
 ];
 
-static SECTIONS: [HelpSection; 5] = [
+static SECTIONS: [HelpSection; 6] = [
     HelpSection::items(c"subcommands:", &SUBCMDS),
     HelpSection::options(c"evidence options (target):", &EVIDENCE_OPTS),
     HelpSection::options(c"verify options (operator):", &VERIFY_OPTS),
     HelpSection::options(c"predict options (operator):", &PREDICT_OPTS),
     HelpSection::options(c"challenge options (operator):", &CHALLENGE_OPTS),
+    HelpSection::options(c"enroll options (target):", &enroll::ENROLL_OPTS),
 ];
 
 static HELP: Help = Help::new(
@@ -399,13 +404,16 @@ static HELP: Help = Help::new(
       shirudo attest verify --evidence=<path> --nonce=<hex> --ak-name=<hex> [options]\n       \
       shirudo attest predict --cert=<cert.der> [options]\n       \
       shirudo attest challenge --evidence=<path> --output=<path> \
-      --ek-ca=<bundle>|--ek-name=<hex>|--trust-presented-ek [options]",
+      --ek-ca=<bundle>|--ek-name=<hex>|--trust-presented-ek [options]\n       \
+      shirudo attest enroll [--force]",
     Some(
         c"Without a subcommand: emit a TPM-signed evidence document for this\n\
           target (quote over the PCRs, certification of the measurement register,\n\
           this boot's eventlog, the firmware and systemd measurement logs), activating\n\
           the verifier's challenge when given one.\n\
-          verify, predict and challenge run on the operator and touch no TPM.",
+          verify, predict and challenge run on the operator and touch no TPM.\n\
+          enroll has the enrollment service of enroll.url bind this target's\n\
+          attestation key to its endorsement key, once per key.",
     ),
     &SECTIONS,
     None,
@@ -1229,6 +1237,7 @@ pub(crate) fn cmd_attest(args: &[&CStr]) -> c_int {
             return match sub.to_bytes() {
                 b"verify" => verify(args),
                 b"challenge" => challenge(args),
+                b"enroll" => enroll::cmd_enroll(args, &HELP),
                 _ => predict(args),
             };
         }
@@ -1236,5 +1245,6 @@ pub(crate) fn cmd_attest(args: &[&CStr]) -> c_int {
     evidence(args)
 }
 
+mod enroll;
 #[cfg(test)]
 mod tests;

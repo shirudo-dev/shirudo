@@ -1184,11 +1184,11 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit tests beside the Rust modules cover 36 modules in
+The unit tests beside the Rust modules cover 38 modules in
 :src:`rust/src/util/`: ``attest``, ``bpm_oci``, ``bpm_package``,
 ``bpm_state``, ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``,
 ``chain``, ``conditions``, ``crypto_openssl``, ``curl``, ``decode``, ``dm_verity``,
-``eventlog``, ``format``, ``hex``, ``image_cache``, ``integrity``,
+``enroll``, ``eventlog``, ``format``, ``hex``, ``http``, ``image_cache``, ``integrity``,
 ``io``, ``json``,
 ``keepalive``, ``keepalive_quote``, ``kernel_abi``,
 ``kernel_build_id``, ``kernel_release``, ``measured``, ``options``,
@@ -1281,6 +1281,10 @@ the functional tests run.
      - Map data a Lua decoder reads
    * - ``elf``
      - The build ID of a uprobe target binary
+   * - ``enroll``
+     - The challenge and the result of an enrollment service as a
+       target reads them, and the DMI board asset tag it takes its EC2
+       instance ID from
    * - ``eventlog``
      - The eventlog and its replay
    * - ``image``

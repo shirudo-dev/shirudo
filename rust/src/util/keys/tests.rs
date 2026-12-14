@@ -379,3 +379,13 @@ fn cert_der_wants_a_certificate_a_set_took() {
 
     assert_eq!(cert_der(&stranger).err(), Some(-ENOKEY));
 }
+
+/// Without a config image an authority is a file of the host.
+#[test]
+#[cfg_attr(miri, ignore = "opens a file")]
+fn an_authority_that_is_no_file_is_not_read() {
+    assert_eq!(
+        read_authority(c"/nonexistent/shirudo-unit-ca.pem").err(),
+        Some(-ENOENT)
+    );
+}
