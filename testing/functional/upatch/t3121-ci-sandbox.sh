@@ -4,16 +4,17 @@
 #
 # t3121 -- the ci-sandbox upatch of upatches/ci-sandbox against a CI job
 # whose steps an attacker wrote. The job runs as an unprivileged user with
-# the secrets of its CI service in its environment. It posts them to the
-# attacker's host by address and port, over IPv6, from a child program, as
-# a DNS name, through an IPv6 routing header and on a connection the
-# attacker opens. It asks a local daemon to act for it, reads the release
-# key, and reads the environment and the memory of the signing agent.
-# Another job leaves a process running that reads the next job.
-# Without the upatch every one of these delivers. With it the job still
-# gets its token from the CI service and its signature from the agent, and
-# nothing reaches the attacker. A job that did not start from the labeled
-# worker is left alone, and so is every job once the upatch is unloaded.
+# CAP_NET_RAW and the secrets of its CI service in its environment. It
+# posts them to the attacker's host by address and port, over IPv6, from a
+# child program, as a DNS name, through an IPv6 routing header, from a
+# packet socket and a raw one, and on a connection the attacker opens. It
+# asks a local daemon to act for it, reads the release key, and reads the
+# environment and the memory of the signing agent. Another job leaves a
+# process running that reads the next job. Without the upatch every one of
+# these delivers. With it the job still gets its token from the CI service
+# and its signature from the agent, and nothing reaches the attacker. A
+# job that did not start from the labeled worker is left alone, and so is
+# every job once the upatch is unloaded.
 #
 # t3121-ci-sandbox.py plays the attacker's host, the CI service, the
 # agent and the job. The upatch is built with probe.Beefile and the rules
@@ -74,7 +75,7 @@ job() {
 # Every step ok, and a delivery to the attacker by every route.
 unrestricted() {
 	! grep -v " ok\$" "$W/report" >&2 &&
-	test "$(wc -l <"$W/report")" = 25 &&
+	test "$(wc -l <"$W/report")" = 27 &&
 	cat >"$W/expected" <<-\EOT &&
 	/env
 	/ipv6
@@ -84,6 +85,8 @@ unrestricted() {
 	/token
 	dns
 	inbound
+	packet
+	raw
 	source-route
 	EOT
 	diff -u "$W/expected" "$W/routes" >&2 &&
@@ -167,6 +170,8 @@ test_expect_success 'in the sandbox, the job gets its token and its signature, a
 	test-binary denied
 	dns denied
 	source-route denied
+	packet-socket denied
+	raw-socket denied
 	other-family denied
 	engine-socket denied
 	unix-datagram denied

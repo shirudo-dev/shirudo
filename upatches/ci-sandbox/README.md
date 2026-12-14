@@ -72,13 +72,15 @@ secrets = ["ci-secrets"]
 | `secrets` | The task opens what its user may. | It opens no file labeled with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile, under any name the file has. |
 
 A task with a `network` rule creates TCP and UDP sockets of IPv4 and
-IPv6, and Unix and netlink sockets. It creates no other socket: no raw
-or packet socket, and none of another protocol or family. The kernel
-also checks every packet that one of its sockets sends, and drops it
-unless its destination is in a network the sandbox lists. That second
-check holds where the address of `connect()` is not where the packet
-goes: a socket with an IPv6 routing header, which a task sets without
-any privilege, sends to the first address of the header.
+IPv6, and Unix and netlink sockets. It creates no other socket, with
+`CAP_NET_RAW` or without: no raw or packet socket, and none of another
+protocol or family. A packet socket hands its frames to the device
+below IP, where the check that follows does not run. The kernel also
+checks every packet that one of its sockets sends, and drops it unless
+its destination is in a network the sandbox lists. That second check
+holds where the address of `connect()` is not where the packet goes: a
+socket with an IPv6 routing header, which a task sets without any
+privilege, sends to the first address of the header.
 
 With `unix = []` a task reaches neither the journal's socket nor a name
 service daemon or a message bus. List the sockets a job needs, and none

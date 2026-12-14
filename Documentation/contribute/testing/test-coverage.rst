@@ -405,12 +405,13 @@ signed config image.
        call, another call runs, and the unload detaches all three
    * - ``t3121-ci-sandbox``
      - The ``ci-sandbox`` upatch against a CI job that runs an
-       attacker's steps as an unprivileged user, with the secrets of its
-       CI service in its environment. Without the upatch the job posts
-       them to the attacker's host by IPv4, IPv6 and IPv4-mapped
-       address, on two ports and from a child program, sends them as a
-       DNS name, through an IPv6 routing header whose first hop is the
-       attacker, and on a connection the attacker opens. It has a local
+       attacker's steps as an unprivileged user with ``CAP_NET_RAW``,
+       with the secrets of its CI service in its environment. Without
+       the upatch the job posts them to the attacker's host by IPv4,
+       IPv6 and IPv4-mapped address, on two ports and from a child
+       program, sends them as a DNS name, through an IPv6 routing header
+       whose first hop is the attacker, from a packet socket and a raw
+       one, and on a connection the attacker opens. It has a local
        daemon act for it over a Unix socket, reads the release key by
        its name and by a hard link, and reads the environment and the
        memory of the signing agent and signals it. In the sandbox each
