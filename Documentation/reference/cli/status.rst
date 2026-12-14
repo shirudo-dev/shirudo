@@ -60,8 +60,10 @@ With ``enroll.url`` set, the summary has an ``Enrollment:`` line:
 ``/var/lib/shirudo/enrolled`` names the configured enrollment service
 and the attestation key of this TPM, ``not enrolled`` otherwise. A
 record that came with a disk image or outlived its TPM names another
-key and counts as not enrolled; when the TPM does not answer, the
-record is taken as it reads. The line repeats what the service answered
+key and counts as not enrolled. When the TPM does not answer for its
+attestation key, the line reads ``unconfirmed, the TPM did not answer
+for its attestation key``: a record the TPM cannot check never counts
+as enrolled. The line repeats what the service answered
 ``attest enroll`` (:doc:`attest-enroll`) and is no evidence of
 enrollment, which only the backend holds.
 

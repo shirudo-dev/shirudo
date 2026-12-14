@@ -1223,6 +1223,8 @@ enum Enrollment {
     NotConfigured,
     NotEnrolled,
     Enrolled(Marker),
+    /// The TPM cannot say whose key the marker names.
+    Unconfirmed,
 }
 
 impl Enrollment {
@@ -1231,6 +1233,7 @@ impl Enrollment {
             Enrollment::NotConfigured => b"not_configured",
             Enrollment::NotEnrolled => b"not_enrolled",
             Enrollment::Enrolled(_) => b"enrolled",
+            Enrollment::Unconfirmed => b"unconfirmed",
         }
     }
 
@@ -1240,9 +1243,7 @@ impl Enrollment {
             return Enrollment::NotConfigured;
         }
         match enroll::marker_read() {
-            Ok(marker) if marker.url == cstr(&cfg.enroll_url) && marker_of_this_tpm(&marker) => {
-                Enrollment::Enrolled(marker)
-            }
+            Ok(marker) if marker.url == cstr(&cfg.enroll_url) => marker_state(marker),
             _ => Enrollment::NotEnrolled,
         }
     }
@@ -1271,20 +1272,28 @@ impl Enrollment {
                 unsafe { fputs_sanitized(&marker.url, stdout) };
                 print(b"\n");
             }
+            Enrollment::Unconfirmed => {
+                print(b"unconfirmed, the TPM did not answer for its attestation key\n");
+            }
             _ => print(b"not enrolled\n"),
         }
     }
 }
 
-/// Whether `marker` names the attestation key of this TPM. A marker that
-/// came with a disk image, or that outlived its TPM, names another key. A
-/// TPM that does not answer leaves the marker as it reads: the TPM's own
-/// lines of the report say so.
-fn marker_of_this_tpm(marker: &Marker) -> bool {
+/// Whether `marker` names the attestation key of this TPM: Enrolled, or
+/// NotEnrolled for a marker that came with a disk image or outlived its
+/// TPM. A TPM that does not answer leaves it Unconfirmed, never
+/// enrolled, so that a copied marker does not count while the TPM is
+/// away.
+fn marker_state(marker: Marker) -> Enrollment {
     let Ok(tpm) = tpm::Tpm::open() else {
-        return true;
+        return Enrollment::Unconfirmed;
     };
-    tpm.ak_name().ok().is_none_or(|name| name == marker.ak_name)
+    match tpm.ak_name() {
+        Ok(name) if name == marker.ak_name => Enrollment::Enrolled(marker),
+        Ok(_) => Enrollment::NotEnrolled,
+        Err(_) => Enrollment::Unconfirmed,
+    }
 }
 
 /// Whether a tree sync left an operation incomplete.
