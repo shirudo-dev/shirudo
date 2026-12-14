@@ -4,7 +4,8 @@
 #
 # t3016 -- an attach script reads the devices of a network namespace from
 # the kernel through bpf/lib/netdev.lua, and the plan it returns names
-# them: by kind, by an alternative name, with the facts of each record,
+# them: by kind, by an alternative name, as the end of a pair whose peer
+# is in another namespace, with the facts of each record,
 # behind a device that outgrew the default buffer of a dump and one
 # whose answer fits no datagram of 64 KiB, and on more devices than the
 # constant instruction budget pays for. A plan carries the entries it
@@ -91,6 +92,7 @@ in_netns() {
 rule dummies 'dev.kind == "dummy"'
 rule uplink 'netdev.known_as(dev, "uplink0")'
 rule late 'dev.name == "late"'
+rule endpoints 'netdev.endpoint(dev)'
 
 test_expect_success 'a rule by kind plans a link for each device of the kind' '
 	in_netns "
@@ -116,6 +118,50 @@ test_expect_success 'a device answers to its name and to an alternative one' '
 		plan uplink >\$WORK/name.out &&
 		echo \"link xdp_main \$(ifindex uplink0) fail\" >\$WORK/name.want &&
 		cmp \$WORK/name.out \$WORK/name.want
+	"
+'
+
+# Run in a namespace of its own with the PID of a process in another one:
+# the peer of h0 goes there, and both ends of v0 stay here.
+cat >"$WORK/beside.sh" <<'EOF'
+ip link add d0 type dummy &&
+ip link add v0 type veth peer name v1 &&
+ip link add h0 type veth peer name p0 netns "$1" &&
+"$H" load attach xdp_main=xdp.frags - "$LIB" "$WORK/endpoints.lua" >"$WORK/beside.out" &&
+echo "link xdp_main $(ip -o link show dev h0 | cut -d: -f1) fail" >"$WORK/beside.want"
+EOF
+
+# What the kernel of the test may not build, netkit, and a device that is
+# no end of a pair, from records made up here.
+cat >"$WORK/pairs.lua" <<'EOF'
+-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+function attach(input)
+	local records = {
+		{ { kind = "veth", link_netns = 0 }, true },
+		{ { kind = "netkit", link_netns = 7 }, true },
+		{ { kind = "veth" }, false },
+		{ { kind = "netkit" }, false },
+		{ { kind = "vlan", link_netns = 0 }, false },
+		{ { kind = "", link_netns = 0 }, false },
+	}
+
+	for i, record in ipairs(records) do
+		if netdev.endpoint(record[1]) ~= record[2] then
+			error("record " .. i .. " is " .. tostring(netdev.endpoint(record[1])))
+		end
+	end
+	return { links = {} }
+end
+EOF
+
+test_expect_success 'the end of a pair is an endpoint while its peer is in another namespace' '
+	in_netns "
+		plan pairs &&
+		ip link add v0 type veth peer name v1 &&
+		plan endpoints >\$WORK/here.out &&
+		! test -s \$WORK/here.out &&
+		unshare --net sh \$WORK/beside.sh \$\$ &&
+		cmp \$WORK/beside.out \$WORK/beside.want
 	"
 '
 

@@ -296,25 +296,25 @@ signed config image.
        ID, a relative path, a probe without provider or name, other
        ``usdt`` forms and a program without ``usdt.bpf.h`` are refused
    * - ``t3016-attach-devices``
-     - An attach script reads the devices of a private network
-       namespace through :src:`bpf/lib/netdev.lua` and plans links by
-       kind, by name and by alternative name; a record carries the
-       index, flags, MTU, alias, alternative names, kind and peer the
-       kernel reports, and the XDP features come from the netdev
-       family; a device with 240 alternative names hides none after
-       it, nor does one with all 496, whose answer fits no datagram of
-       64 KiB; 6,000 devices are read within the budget their answers
-       grant, and a rule that fails prints its error and no plan; a
-       plan carries the entries of its maps as bytes, by map and by
-       key, and names the maps it owns, each once; an
-       export function joins the devices it reads with the links it is
-       given, returns the same bytes for the same devices, and prints
-       its error and no record when it fails or is not there; a run
-       records its dumps, and over that recording the rule gives the
-       same plan in a namespace without the devices, another rule its
-       own, a rule that asks for a dump the recording lacks fails, and
-       a file cut short, with a byte added or of other content gives no
-       plan
+     - An attach script reads the devices of a private network namespace
+       through :src:`bpf/lib/netdev.lua` and plans links by kind, by
+       name and by alternative name, and on the end of a veth pair once
+       its peer is in another namespace and on neither end before; a
+       record carries the index, flags, MTU, alias, alternative names,
+       kind and peer the kernel reports, and the XDP features come from
+       the netdev family; a device with 240 alternative names hides none
+       after it, nor does one with all 496, whose answer fits no
+       datagram of 64 KiB; 6,000 devices are read within the budget
+       their answers grant, and a rule that fails prints its error and
+       no plan; a plan carries the entries of its maps as bytes, by map
+       and by key, and names the maps it owns, each once; an export
+       function joins the devices it reads with the links it is given,
+       returns the same bytes for the same devices, and prints its error
+       and no record when it fails or is not there; a run records its
+       dumps, and over that recording the rule gives the same plan in a
+       namespace without the devices, another rule its own, a rule that
+       asks for a dump the recording lacks fails, and a file cut short,
+       with a byte added or of other content gives no plan
    * - ``t3017-tcx-metadata``
      - A ``tcx/ingress`` and a ``tcx/egress`` program build with their
        attach script and sign their direction and no device, each alone

@@ -82,6 +82,11 @@ walk through every command below.
   change the place of the program, and shirudo then removes its link
   and attaches it again: the program misses the packets of that moment
   (`write/attach-kinds.rst`, `write/pitfalls.rst`).
+- The device of a pod is the end of a veth or netkit pair whose peer is
+  in another network namespace: select it with `netdev.endpoint(dev)`,
+  never by its kind alone, or the program can land on the end that
+  moves into the pod. On the end that stayed, `tcx/ingress` sees what
+  the pod sends.
 - A probe into a binary whose build differs from target to target is
   `SEC("uprobe")` or `SEC("uretprobe")`, which names no binary, and the
   plan has a link for each file it goes into: the `file`, the

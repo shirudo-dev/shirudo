@@ -145,6 +145,14 @@ function netdev.known_as(dev, name)
 	return false
 end
 
+-- Whether the device is the end of a veth or netkit pair that stayed
+-- here while its peer is in another namespace, as the end of a pod's
+-- pair on the node is. A pair with both ends here has no such end yet:
+-- either may still be the one that leaves.
+function netdev.endpoint(dev)
+	return (dev.kind == "veth" or dev.kind == "netkit") and dev.link_netns ~= nil
+end
+
 -- The bytes before the network header of a packet on the device.
 function netdev.l2_len(dev)
 	return dev.type == ARPHRD_ETHER and ETH_HLEN or 0

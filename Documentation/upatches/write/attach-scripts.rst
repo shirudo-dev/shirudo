@@ -174,6 +174,9 @@ Read the devices
    * - ``netdev.known_as(dev, name)``
      - Whether the device has the name or an alternative name
        (``altname``) equal to it.
+   * - ``netdev.endpoint(dev)``
+     - Whether the device is the end of a ``veth`` or ``netkit`` pair
+       whose peer is in another network namespace.
    * - ``netdev.l2_len(dev)``
      - The bytes before the network header of a packet on the device:
        14 on Ethernet, else 0.
@@ -219,6 +222,32 @@ A device record has these fields:
    * - ``link_netns``
      - The id this namespace has for the namespace that holds the device
        ``link`` names, ``nil`` while that device is in this namespace.
+
+The device of a pod or a container is the end of a pair that stayed
+on the node while its peer is in the other network namespace, and
+``netdev.endpoint(dev)`` selects it:
+
+.. code-block:: lua
+
+   for _, dev in ipairs(netdev.list()) do
+   	if netdev.endpoint(dev) then
+   		plan.links[#plan.links + 1] = {
+   			program = "from_pod",
+   			ifindex = dev.ifindex,
+   		}
+   	end
+   end
+
+The function is false for both ends of a pair while they are in one
+namespace. A runtime creates the pair there and then moves one end, and
+a link follows its device (:doc:`/upatches/write/attach-kinds`), so a
+rule that took an end by its kind could put the program on the end that
+moves, where it would run inside the pod. The kernel reports the move
+as a change of a device, which starts a reconcile pass, and the plan of
+that pass names the end that stayed. On that end ``tcx/ingress`` sees
+what the pod sends and ``tcx/egress`` what it receives. Root can make
+such a pair as a runtime does: the function tells the ends of pairs
+apart, and does not say that a pod is behind one.
 
 A script reads what the library leaves out with the host function
 ``shirudo.nl_dump(protocol, type, request)``. It sends one netlink dump
