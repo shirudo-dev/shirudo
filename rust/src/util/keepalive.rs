@@ -53,6 +53,7 @@ const COND_ORDER: [&[u8]; CONDITIONS_MAX] = [
     b"TpmMeasured",
     b"ConfigActive",
     b"XdpCovered",
+    b"BinariesCovered",
 ];
 
 const _: () = assert!(CODE_BITS * COND_ORDER.len() <= 16);

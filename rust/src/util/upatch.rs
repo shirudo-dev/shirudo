@@ -47,7 +47,7 @@ pub(crate) const SECTION_JAR: u32 = 0x4156_414a;
 pub(crate) const POLICY_LABELS_MAGIC: u32 = 0x4c50_4853;
 pub(crate) const POLICY_LABELS_VERSION: u32 = 1;
 pub(crate) const MAPS_MAX: u32 = 64;
-const POLICY_NAME_MAX: usize = 64;
+pub(crate) const POLICY_NAME_MAX: usize = 64;
 const POLICY_PATH_MAX: usize = 4096;
 const POLICY_PATH_LEN_MAX: usize = 255;
 
@@ -249,7 +249,7 @@ impl ProgSpec {
         CStr::from_bytes_with_nul(&tail[..=end]).map_err(|_| -EINVAL)
     }
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             role: 0,
             kind: 0,

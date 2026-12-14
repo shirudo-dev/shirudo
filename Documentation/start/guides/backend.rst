@@ -124,12 +124,12 @@ Enroll the target
 
       operator$ make vm-enroll VM_NAME=quickstart
       $ cat build/test-vm/vms/quickstart/enroll.json
-      {"source": "test-vm", "nodes": [{"ak_name": "000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35", "ek_name": "000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0", "node_id": "quickstart"}]}
+      {"source": "test-vm", "nodes": [{"ak_name": "000bebe494caa030f6f3651feedcf666333f0ada84fe125c60e8cf13ce4530c224bc", "ek_name": "000cda3069fd5200cce9a7aa438cd7e3897e8fdcc40f0fb20c11de27f0a03c54bb8693f9c4de4d12f108be8623cb21ddb077", "node_id": "quickstart"}]}
       $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/vms/quickstart/enroll.json
-      enroll-put: 000b384a13035ce74a05397c2df1837c26832060a048f199cebf270b40c6d1a29b35 (ek_name 000b2bcc6ad1b9d260ae30ffb0a3f75dd65bf20d0870c7346aeab39abd295ddda2d0, node_id quickstart): enrolled
+      enroll-put: 000bebe494caa030f6f3651feedcf666333f0ada84fe125c60e8cf13ce4530c224bc (ek_name 000cda3069fd5200cce9a7aa438cd7e3897e8fdcc40f0fb20c11de27f0a03c54bb8693f9c4de4d12f108be8623cb21ddb077, node_id quickstart): enrolled
       enroll-put: loaded bindings: 1
-      $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441
-      put-shirudo-build: 59400f7e494aaa7d25dd4e6205689571ceda217bb77d07ceba6708ed0a372441: allowed
+      $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
+      put-shirudo-build: 63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c: allowed
 
    The backend trusts a keepalive only when the attestation key that
    signed its quote is enrolled. ``make vm`` recorded the names of the
@@ -161,8 +161,8 @@ Enroll the target
 
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 2 s ago
-      3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build 59400f7e
+      2 fresh: pass, last record 5 s ago
+      3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build 63e9e230
       4 chain: no tree
       5 head: no tree
       6 set: no tree

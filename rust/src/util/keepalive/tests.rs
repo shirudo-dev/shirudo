@@ -11,7 +11,9 @@ const APPLIED: u8 = 1;
 const PASSED_OVER: u8 = 2;
 const NOT_ATTACHED: u8 = 3;
 const FIXTURE_BODY_MAX: usize = 1200;
-const ALL_OK: u16 = 5461;
+const ALL_OK: u16 = 21845;
+/// The bodies under the fixtures carry seven conditions.
+const FIXTURE_COND: u16 = 5461;
 const STRING_MAX: usize = 255;
 const VERSION_ID: &[u8] = b"d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f";
 const CONFIG_ROOT_A: &[u8] = b"1d8465c5b17838303fee92b3905420d294d2c22c576a0bdef0f69f190ed22807";
@@ -125,7 +127,7 @@ fn conds(named: &[(&'static CStr, &'static CStr)]) -> Vec<Condition> {
         .collect()
 }
 
-const ALL: [&CStr; 7] = [
+const ALL: [&CStr; 8] = [
     c"LsmAttached",
     c"KeyringSealed",
     c"ChainIntact",
@@ -133,6 +135,7 @@ const ALL: [&CStr; 7] = [
     c"TpmMeasured",
     c"ConfigActive",
     c"XdpCovered",
+    c"BinariesCovered",
 ];
 
 #[test]
@@ -163,8 +166,8 @@ fn cond_of_a_config_warning() {
     let mut reordered = warn.clone();
     reordered.rotate_left(3);
 
-    assert_eq!(cond(&conds(&warn)), 6485);
-    assert_eq!(cond(&conds(&reordered)), 6485);
+    assert_eq!(cond(&conds(&warn)), 22869);
+    assert_eq!(cond(&conds(&reordered)), 22869);
 }
 
 #[test]
@@ -185,9 +188,10 @@ fn cond_places_each_status_by_name() {
         (c"XdpCovered", c"ALERT"),
         (c"Unknown", c"ALERT"),
         (c"LsmAttached", c"ALERT"),
+        (c"BinariesCovered", c"WARN"),
         (c"KeyringSealed", c"WARN"),
     ]);
-    assert_eq!(cond(&c), (3 << 12) | (2 << 2) | 3);
+    assert_eq!(cond(&c), (2 << 14) | (3 << 12) | (2 << 2) | 3);
 }
 
 #[test]
@@ -219,7 +223,7 @@ fn node_a() -> Input<'static> {
         image_version: Some(b"2026.11.1"),
         image_root: Some(IMAGE_ROOT),
         verdict: Some(b"ok"),
-        cond: ALL_OK,
+        cond: FIXTURE_COND,
         flags: 0,
         tamper: Some(&NO_TAMPER),
         integrity: Some(&NO_INTEGRITY),

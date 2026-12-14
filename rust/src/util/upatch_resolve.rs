@@ -25,6 +25,9 @@ use crate::util::upatch_pins::{Pins, each_link, pin_payload, xdp_prog_open, xdp_
 /// BPFFS_UPATCHES_DIR and XATTR_PAYLOAD of util/paths.h.
 pub(crate) const BPFFS_UPATCHES_DIR: &str = "/run/shirudo/bpffs/upatches";
 pub(crate) const XATTR_PAYLOAD: &CStr = c"security.bpf.shirudo.payload";
+/// On the pin directory beside the payload: the file each uprobe program
+/// of the upatch probes. The same guard makes it unforgeable.
+pub(crate) const XATTR_PROBED: &CStr = c"security.bpf.shirudo.probed";
 const PATH_MAX: usize = 4096;
 const LOCATION_MAX: usize = 160;
 

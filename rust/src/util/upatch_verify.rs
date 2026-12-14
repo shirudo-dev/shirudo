@@ -19,6 +19,7 @@ use crate::errno::{
 use crate::util::chain::{memneq_explicit, sha256_parts};
 use crate::util::measured::MeasuredSet;
 use crate::util::upatch::{ATTACH_XDP, ProgSpec, ROLE_ATTACH, Specs, TYPE_JAVA, Upatch};
+use crate::util::upatch_files::{self, Files};
 use crate::util::upatch_pins::{
     PAYLOAD_HASH_LEN, Pins, each_pinned, pin_payload, xdp_prog_open, xdp_prog_pin,
 };
@@ -295,25 +296,31 @@ pub(crate) type Uncovered<'a> = &'a mut dyn FnMut(&[u8], &[u8], &[u8]) -> c_int;
 pub(crate) type Named<'a> = &'a mut dyn FnMut(&[u8]) -> c_int;
 
 /// The checks status makes of the upatches the set holds, in one walk
-/// that reads and hashes each XDP archive once. Each callback that is
-/// there runs for a hit, and a non-zero return ends the walk; the counts
-/// hold what was found even then.
+/// that reads and hashes each archive once. Each callback that is there
+/// runs for a hit, and a non-zero return ends the walk; the counts hold
+/// what was found even then.
 /// changed: an XDP upatch whose archive is not what was loaded.
 /// lost: an upatch missing a link, or whose archive is gone or unusable.
 /// uncovered: a device an XDP upatch selects that does not run it, and
 /// why.
+/// uncovered_binary: a file a upatch labels or probes that runs without
+/// it, and why.
 #[derive(Default)]
 pub(crate) struct Checks<'a> {
     pub(crate) changed: Option<Named<'a>>,
     pub(crate) lost: Option<Named<'a>>,
     pub(crate) uncovered: Option<Uncovered<'a>>,
+    pub(crate) uncovered_binary: Option<Uncovered<'a>>,
     pub(crate) nr_changed: c_int,
     pub(crate) nr_lost: c_int,
     pub(crate) nr_uncovered: c_int,
+    pub(crate) nr_uncovered_binaries: c_int,
     /// The first changed or lost check that could not run.
     pub(crate) check_err: c_int,
     /// The first coverage check that could not run.
     pub(crate) coverage_err: c_int,
+    /// The first check of a labeled or probed file that could not run.
+    pub(crate) binary_coverage_err: c_int,
 }
 
 fn note_err(slot: &mut c_int, err: c_int) {
@@ -460,27 +467,51 @@ impl Walk<'_, '_> {
         ret
     }
 
-    /// One verified read of an XDP upatch's archive serves the three
-    /// checks: its hash, the links its metadata implies and the devices
-    /// it selects.
+    /// The files `u` probes and labels, against what its load recorded.
+    fn binaries(&mut self, name: &[u8], u: &Upatch, specs: &[ProgSpec]) -> c_int {
+        let Some(cb) = self.c.uncovered_binary.as_mut() else {
+            return 0;
+        };
+        let nr_uncovered = &mut self.c.nr_uncovered_binaries;
+        let ret = match upatch_files::pin_probed(name, specs.len()) {
+            Ok(probed) => {
+                let files = Files {
+                    specs,
+                    probed: &probed,
+                    labels: u.policy_labels().map(|p| p.labels),
+                };
+                upatch_files::each_uncovered(&files, &mut |path, why| {
+                    *nr_uncovered += 1;
+                    cb(name, path, why)
+                })
+            }
+            Err(err) => err,
+        };
+        note_err(&mut self.c.binary_coverage_err, ret);
+        ret.max(0)
+    }
+
+    /// One verified read of a upatch's archive serves the checks: its
+    /// hash and the devices it selects where it has XDP programs, the
+    /// links its metadata implies, and the files it labels or probes.
     fn check_one(&mut self, name: &[u8]) -> c_int {
         let Some(payload) = pin_measured(self.s, name) else {
             return 0;
         };
-        match Pins::read(name) {
-            Ok(pins) if pins.nr_xdp_progs == 0 => return self.links_unverified(name),
-            Ok(_) => {}
+        let xdp = match Pins::read(name) {
+            Ok(pins) => pins.nr_xdp_progs != 0,
             Err(err) => {
                 if err != -ENOENT {
                     note_err(&mut self.c.check_err, err);
                     note_err(&mut self.c.coverage_err, err);
+                    note_err(&mut self.c.binary_coverage_err, err);
                 }
                 return self.links_unverified(name);
             }
-        }
+        };
         let u = match archive_verify(name, &payload) {
             Ok(u) => u,
-            Err(err) if err == -ESTALE => {
+            Err(err) if err == -ESTALE && xdp => {
                 let ret = self.changed(name);
                 return if ret != 0 {
                     ret
@@ -489,8 +520,11 @@ impl Walk<'_, '_> {
                 };
             }
             Err(err) => {
-                note_err(&mut self.c.check_err, err);
-                note_err(&mut self.c.coverage_err, err);
+                if xdp {
+                    note_err(&mut self.c.check_err, err);
+                    note_err(&mut self.c.coverage_err, err);
+                }
+                note_err(&mut self.c.binary_coverage_err, err);
                 return self.links_unverified(name);
             }
         };
@@ -499,16 +533,23 @@ impl Walk<'_, '_> {
         match verified_specs(&u) {
             Err(err) if err != -ESTALE => {
                 note_err(&mut self.c.check_err, err);
-                note_err(&mut self.c.coverage_err, err);
+                if xdp {
+                    note_err(&mut self.c.coverage_err, err);
+                }
+                note_err(&mut self.c.binary_coverage_err, err);
                 0
             }
             Err(err) => self.links(name, err),
             Ok(specs) => {
                 let complete = links_complete_specs(name, specs.as_slice());
-                match self.links(name, complete) {
-                    0 => self.coverage(name, specs.as_slice()),
-                    ret => ret,
+                let mut ret = self.links(name, complete);
+                if ret == 0 && xdp {
+                    ret = self.coverage(name, specs.as_slice());
                 }
+                if ret == 0 {
+                    ret = self.binaries(name, &u, specs.as_slice());
+                }
+                ret
             }
         }
     }
@@ -537,6 +578,7 @@ pub(crate) fn checks_run(s: &MeasuredSet, c: &mut Checks<'_>) {
     if ret < 0 {
         note_err(&mut w.c.check_err, ret);
         note_err(&mut w.c.coverage_err, ret);
+        note_err(&mut w.c.binary_coverage_err, ret);
     }
 }
 

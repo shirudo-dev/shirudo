@@ -494,25 +494,23 @@ Boot and verify
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+      Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+        KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 6d5ed552f448.. is active
+        ConfigActive       OK      config 30c34af1c7e9.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
 
       Tamper attempts (this boot):
-        LoadNotLoader            15  program load that is not a signed loader
+        LoadNotLoader            21  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
-        BpfCommand                8  detach, update, delete or unclassified bpf() command
-        BpffsUmount               1  unmount of the private bpffs
-        SealWrite                 1  write open of a sealed file
-        SealEntry                 2  entry into a sealed directory, or a sealed inode linked
+        BpfCommand               10  detach, update, delete or unclassified bpf() command
 
       Integrity attempts (this boot):
         none
@@ -535,11 +533,12 @@ Boot and verify
    .. code-block:: console
 
       target# shirudo image status
-      Config root hash:      6d5ed552f4487728d1ccec8604ddb44b66b18e3430614c20bb4d284995f99f63
+      Config root hash:      30c34af1c7e9b8d451b5937ad278edc9afd7633e2224566a50ba859f915aefa8
+      Next boot root hash:   none
       PCR:                   14
       Sequence:              1
       TPM reset count:       1
-      Restart count:         0
+      Restart count:         1
       Pending:               no
       Consistent:            yes
 

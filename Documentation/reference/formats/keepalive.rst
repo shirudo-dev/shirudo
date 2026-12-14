@@ -184,7 +184,7 @@ carries only the outcomes.
        or ``ok``.
    * - ``cond``
      - integer
-     - The seven conditions, two bits each, 0 to 16383.
+     - The eight conditions, two bits each, 0 to 65535.
    * - ``flags``
      - integer
      - Bits that qualify what the body reports.
@@ -229,9 +229,12 @@ carries only the outcomes.
    * - 6
      - ``XdpCovered``
      - 12 and 13
+   * - 7
+     - ``BinariesCovered``
+     - 14 and 15
 
 Each pair is ``00`` not evaluated, ``01`` ``OK``, ``10`` ``WARN`` or
-``11`` ``ALERT``. All seven ``OK`` is ``5461``.
+``11`` ``ALERT``. All eight ``OK`` is ``21845``.
 
 The bits of ``flags``:
 
@@ -356,7 +359,7 @@ The body of a target with verdict ``ok`` that follows no tree:
 
 .. code-block:: json
 
-   {"schema":"shirudo.keepalive/1","boot_id":"82639935-1127-4dab-91b5-f818eabc7f13","version_id":"d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9","config_root":"6d5ed552f448a1c07e3b9d24f5a86c1e0b7d93f2c4e5a6b7180c9d2e3f4a5b6c","kernel_release":"7.3.0-bpf-next+","image_id":null,"image_version":null,"image_root":null,"verdict":"ok","cond":5461,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,1,0,0,1,0,0,0,0,0,7,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"5f0c2e8b7a1d4c3f9e6b2a0d8c7f1e3b5a9d4c2e6f8b0a1d3c5e7f9b2d4a6c8e","count":1,"not_ok":0}
+   {"schema":"shirudo.keepalive/1","boot_id":"c90a01e2-cb68-4f1e-8ff7-5d4d536338e3","version_id":"63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c","config_root":"30c34af1c7e9b8d451b5937ad278edc9afd7633e2224566a50ba859f915aefa8","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[21,0,0,0,0,1,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0}
 
 Keepalive document
 ------------------

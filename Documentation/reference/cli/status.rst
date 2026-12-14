@@ -36,12 +36,12 @@ report. The roles come from what is present:
   ``init`` froze
 - operator: ``/var/lib/shirudo/keys/signing_key.pem``
 
-The report shows seven conditions, each ``OK``, ``WARN`` or ``ALERT``:
+The report shows eight conditions, each ``OK``, ``WARN`` or ``ALERT``:
 ``LsmAttached``, ``KeyringSealed``, ``ChainIntact``,
-``UpatchesMeasured``, ``TpmMeasured``, ``ConfigActive`` and
-``XdpCovered``. The verdict is the first that applies of ``tampered``,
-``lsm-off``, ``init-pending``, ``reboot-pending``, ``degraded`` and
-``ok``, and its reason the first cause that applies:
+``UpatchesMeasured``, ``TpmMeasured``, ``ConfigActive``, ``XdpCovered``
+and ``BinariesCovered``. The verdict is the first that applies of
+``tampered``, ``lsm-off``, ``init-pending``, ``reboot-pending``,
+``degraded`` and ``ok``, and its reason the first cause that applies:
 :ref:`status-json-verdicts` lists them with the condition each raises.
 
 The human report follows the verdict with the conditions, the tamper
@@ -200,25 +200,23 @@ Show the state of a target:
    Host:                  docs
    Roles:                 target
    Status:                ok
-   Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+   Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
 
    Conditions:
      TYPE               STATUS  DETAIL
      LsmAttached        OK      lsm/bpf link present and pinned
-     KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+     KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
      ChainIntact        OK      live register equals the eventlog replay
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
-     ConfigActive       OK      config 6d5ed552f448.. is active
+     ConfigActive       OK      config 30c34af1c7e9.. is active
      XdpCovered         OK      every device an XDP upatch selects runs it
+     BinariesCovered    OK      every labeled or probed file has its label or its probes
 
    Tamper attempts (this boot):
-     LoadNotLoader            15  program load that is not a signed loader
+     LoadNotLoader            21  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
-     BpfCommand                8  detach, update, delete or unclassified bpf() command
-     BpffsUmount               1  unmount of the private bpffs
-     SealWrite                 1  write open of a sealed file
-     SealEntry                 2  entry into a sealed directory, or a sealed inode linked
+     BpfCommand               10  detach, update, delete or unclassified bpf() command
 
    Integrity attempts (this boot):
      none
@@ -238,57 +236,58 @@ system as well:
    Host:                  docs
    Roles:                 target
    Status:                ok
-   Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+   Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
 
    Conditions:
      TYPE               STATUS  DETAIL
      LsmAttached        OK      lsm/bpf link present and pinned
-     KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+     KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
      ChainIntact        OK      live register equals the eventlog replay
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
-     ConfigActive       OK      config 6d5ed552f448.. is active
+     ConfigActive       OK      config 30c34af1c7e9.. is active
      XdpCovered         OK      every device an XDP upatch selects runs it
+     BinariesCovered    OK      every labeled or probed file has its label or its probes
 
    Tamper attempts (this boot):
-     LoadNotLoader            15  program load that is not a signed loader
+     LoadNotLoader            21  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
-     BpfCommand                8  detach, update, delete or unclassified bpf() command
-     BpffsUmount               1  unmount of the private bpffs
-     SealWrite                 1  write open of a sealed file
-     SealEntry                 2  entry into a sealed directory, or a sealed inode linked
+     BpfCommand               10  detach, update, delete or unclassified bpf() command
 
    Integrity attempts (this boot):
      none
 
    Loaded upatches (1):
      NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-     shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+     shirudo-test-basic        fentry/do_nanosleep               0       0  success                       2s
 
    Keyring (.bpf):
-     Serial:                272801410
-     Frozen serial:         272801410  (matches)
+     Serial:                4288222
+     Frozen serial:         4288222  (matches)
      Certificates:          2 trusted, 0 revoked, 0 unvouched, 2 in the bpf keyring
-       a8be2bb837b0f052f7652f9edf446594a5465eed614d939964ddfcc96e61ba7f
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 465853497  shirudo: 30dee65057025367c4c384928bcf1e4cd8fe0265  (frozen)
-       6bd6b1a28b631295a013102d358d371d52ab1c894587aedceaf02e472c88f858  (primary)
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 91435879  shirudo: 7fa1d435249690766f8b1397122775d26f1ed92e  (frozen)
+       edf4a7c7313fde2c9f42602bd848e1c99a841ec394ee6eec95e93c862bd0caae  (primary)
+         CN=shirudo, ML-DSA-87, issued 2026-12-11
+         key 1050454528  shirudo: 6c1bbf5b18acb3a6a3e28e8e7c3cb1e2b1ec8fce  (frozen)
+       44f9d60ffd4953b3a2a5dbf9992a5add834a64b9a527215d2df777ab3159c3f3
+         CN=shirudo, ML-DSA-87, issued 2026-12-11
+         key 325323650  shirudo: bf8e72dc75da82c1b55947a913ae5278dc40bbb8  (frozen)
 
    Keyring (.dm-verity):
-     Serial:                799624487
-     Frozen serial:         799624487  (matches)
-     Certificates:          1 trusted, 1 in the dm-verity keyring
-       6bd6b1a28b631295a013102d358d371d52ab1c894587aedceaf02e472c88f858  (config)
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 403194297  shirudo: 7fa1d435249690766f8b1397122775d26f1ed92e  (frozen)
+     Serial:                44146502
+     Frozen serial:         44146502  (matches)
+     Certificates:          2 trusted, 2 in the dm-verity keyring
+       4363b630700720b486355fe5bae4439c5fba0ba0ff5b75b05cd8d3240e90d6ef  (config)
+         CN=shirudo, ML-DSA-87, issued 2026-12-11
+         key 24330357  shirudo: 5a3afc2468245e8067074f3652679393c5bed161  (frozen)
+       b82ff5e2f615ab64f91270e933686b0b3f2d1575f66a663c3ec97c93f59431ed  (config)
+         CN=shirudo, ML-DSA-87, issued 2026-12-11
+         key 794976007  shirudo: 6fe1a0b1883d10ee720296a7bd95b521b0fff1a5  (frozen)
 
    TPM measurement:
      TPM:                   reachable (device:/dev/tpmrm0)
      NV index:              0x01818E00 (anchored in PCR 9)
-     Chain:                 7f63313a31ac8ddd3a6a16fce2038322c9c782d5787155d2dc18dfa582dff548
-     Register name:         000b21eb0d45ac9ee1bb0a87dbb069120e3b8cb251b3d40cc2a86a307ab73f728789
+     Chain:                 b9a64c1536a7a6fe3de9e245d0637aacccf1efbb0eea5b1b8ded063e98d6ad51
+     Register name:         000b29ae68257aa6e7effed9c5e16e975364f28412310086806090eeb9c9935d7da7
      Anchored:              yes, name on record
      PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
      Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
@@ -298,8 +297,8 @@ system as well:
 
    Eventlog:
      TIME                 TYPE          DIGEST        DETAIL
-     2026-11-03T14:53:17Z init          377ce174fb1f  set_digest=e3b0c44298fc..
-     2026-11-03T14:54:33Z upatch_load   d979b373d4e5  shirudo-test-basic payload=8aee7072a1a1..
+     2026-12-11T10:07:09Z init          01ce21da3a29  set_digest=e3b0c44298fc..
+     2026-12-11T10:08:04Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
 
    Assets (/var/lib/shirudo):
      keys/cert.der          present
@@ -310,16 +309,16 @@ system as well:
 
    System:
      OS:                    Ubuntu 26.04.1 LTS
-     Kernel:                7.3.0-bpf-next+
-     Kernel version:        #1 SMP PREEMPT Tue Nov  3 13:54:40 UTC 2026
-     Kernel build ID:       132d1451aab18a693c59d5b9519d25a06f2236bf
+     Kernel:                7.4-shirudo-ci-20261123
+     Kernel version:        #202611231625.g2bf3351c5f89 SMP PREEMPT Sat, 21 Nov 2026 23:32:3
+     Kernel build ID:       b411a49a038d5d4f0857d14e72c4ee67101c23c5
      Architecture:          x86_64
-     CPUs:                  4
-     Memory:                314M/3.85G
-     Disk:                  1.99G/6.61G
+     CPUs:                  2
+     Memory:                253M/3.85G
+     Disk:                  2.24G/6.61G
      Uptime:                0d 0h 1m
-     Machine ID:            6bae4cfbc0ed04ed63cc4cf8cb0a1b6c
-     Boot ID:               82639935-1127-4dab-91b5-f818eabc7f13
+     Machine ID:            991016883828272e86bcaaaf1c25b474
+     Boot ID:               c90a01e2-cb68-4f1e-8ff7-5d4d536338e3
 
 Read the verdict in a script:
 
@@ -333,7 +332,7 @@ Print the keepalive body of the same target, which follows no tree:
 .. code-block:: console
 
    target# shirudo status --keepalive
-   {"schema":"shirudo.keepalive/1","boot_id":"82639935-1127-4dab-91b5-f818eabc7f13","version_id":"d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9","config_root":"6d5ed552f448a1c07e3b9d24f5a86c1e0b7d93f2c4e5a6b7180c9d2e3f4a5b6c","kernel_release":"7.3.0-bpf-next+","image_id":null,"image_version":null,"image_root":null,"verdict":"ok","cond":5461,"flags":0,"tamper":[15,0,0,0,0,1,0,0,0,0,0,8,0,0,0,0,0,1,0,0,1,0,0,0,0,0,7,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"5f0c2e8b7a1d4c3f9e6b2a0d8c7f1e3b5a9d4c2e6f8b0a1d3c5e7f9b2d4a6c8e","count":1,"not_ok":0}
+   {"schema":"shirudo.keepalive/1","boot_id":"c90a01e2-cb68-4f1e-8ff7-5d4d536338e3","version_id":"63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c","config_root":"30c34af1c7e9b8d451b5937ad278edc9afd7633e2224566a50ba859f915aefa8","kernel_release":"7.4-shirudo-ci-20261123","image_id":"test-vm","image_version":"20ca4aaf2e1b","image_root":null,"verdict":"ok","cond":21845,"flags":0,"tamper":[21,0,0,0,0,1,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"integrity":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tree_id":null,"generation":null,"base_seq":null,"last_seq":null,"base_root":null,"projection_root":null,"mask":null,"set_sha256":"e464f91ada7cce247eba6d4e32b657ac4c4619c456bef78fa3b37ecc475acf4e","count":1,"not_ok":0}
 
 Add this boot's eventlog to the report:
 
@@ -347,9 +346,9 @@ The eventlog section of that report:
 
    Eventlog:
      TIME                 TYPE          DIGEST        DETAIL
-     2026-11-03T14:53:17Z init          377ce174fb1f  set_digest=e3b0c44298fc..
-     2026-11-03T14:54:33Z upatch_load   d979b373d4e5  shirudo-test-basic payload=8aee7072a1a1..
-     2026-11-03T14:54:35Z upatch_unload 26dae981e9bb  shirudo-test-basic payload=8aee7072a1a1..
+     2026-12-11T10:07:09Z init          01ce21da3a29  set_digest=e3b0c44298fc..
+     2026-12-11T10:08:04Z upatch_load   e318631b0aa5  shirudo-test-basic payload=e58d3918ca67..
+     2026-12-11T10:08:33Z upatch_unload 0c4aa8c914e9  shirudo-test-basic payload=e58d3918ca67..
 
 Related
 -------

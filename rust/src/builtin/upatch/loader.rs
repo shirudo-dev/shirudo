@@ -59,8 +59,11 @@ use crate::util::upatch::{
     POLICY_LABEL_HEADER, ProgSpec, ROLE_ATTACH, ROLE_SERIALIZER, ROLE_TEST_RUN, Specs, Upatch,
     kind_has_uprobe_target, kind_is_kprobe_multi, policy_path_pattern,
 };
+use crate::util::upatch_files::Probed;
 use crate::util::upatch_pins::{LINK_PIN_PREFIX, xdp_prog_pin};
-use crate::util::upatch_resolve::{BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, pin_path, tracing_link_kind};
+use crate::util::upatch_resolve::{
+    BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, XATTR_PROBED, pin_path, tracing_link_kind,
+};
 use crate::util::upatch_verify;
 use crate::util::xdp::{self, XdpDevice};
 
@@ -1285,33 +1288,18 @@ fn open_shared_policy_map(
     Ok(unsafe { OwnedFd::from_raw_fd(copy) })
 }
 
-/// The payload's digest on the pin directory: the value `upatch unload`
-/// checks and every undo compares with the records, unforgeable behind
-/// bpf2's xattr guard. Pins without it are ones no record covers, which
-/// the next upatch command would take out after this load's own record,
-/// so the load is taken out here, before it.
-fn set_pin_payload(name: &[u8], payload: &[u8; 32]) -> Result<(), c_int> {
-    let dir = pin_path(name, &[]).map_err(|_| ENAMETOOLONG)?;
-    // SAFETY: two C strings and the digest.
-    if unsafe {
-        setxattr(
-            dir.as_ptr(),
-            XATTR_PAYLOAD.as_ptr(),
-            payload.as_ptr().cast(),
-            32,
-            0,
-        )
-    } == 0
-    {
-        return Ok(());
-    }
-    let e = errno();
+/// A load that cannot write a record on its pin directory is taken out
+/// here: pins without their payload are ones no record covers, which the
+/// next upatch command would take out after this load's own record.
+fn pin_record_failed(name: &[u8], what: &[u8], err: c_int) -> c_int {
     log_err(
         &[
-            &b"upatch: cannot record the payload on "[..],
-            dir.as_bytes(),
+            &b"upatch: cannot record the "[..],
+            what,
+            b" of ",
+            name,
             b": ",
-            strerr(e),
+            strerr(err),
             b"; undoing the load",
         ]
         .concat(),
@@ -1326,7 +1314,62 @@ fn set_pin_payload(name: &[u8], payload: &[u8; 32]) -> Result<(), c_int> {
             .concat(),
         );
     }
-    Err(e)
+    err
+}
+
+/// On the pin directory, unforgeable behind bpf2's xattr guard.
+fn set_pin_record(name: &[u8], xattr: &CStr, value: &[u8], what: &[u8]) -> Result<(), c_int> {
+    let dir = pin_path(name, &[]).map_err(|_| pin_record_failed(name, what, ENAMETOOLONG))?;
+    // SAFETY: two C strings and the value's bytes.
+    if unsafe {
+        setxattr(
+            dir.as_ptr(),
+            xattr.as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+        )
+    } != 0
+    {
+        return Err(pin_record_failed(name, what, errno()));
+    }
+    Ok(())
+}
+
+/// The file each uprobe program probes, in program order: the inode
+/// prepare_uprobe_targets() checked, which the links keep, so that status
+/// can tell when the path names another.
+fn set_pin_probed(name: &[u8], specs: &[ProgSpec]) -> Result<(), c_int> {
+    let probed = specs
+        .iter()
+        .filter(|s| kind_has_uprobe_target(s.kind))
+        .map(|spec| {
+            let target = spec.target_fd.as_ref().ok_or(EINVAL)?;
+            let st = File::from(target.try_clone().map_err(|e| io_errno(&e))?)
+                .metadata()
+                .map_err(|e| io_errno(&e))?;
+            Ok(Probed {
+                dev: st.dev(),
+                ino: st.ino(),
+            })
+        })
+        .collect::<Result<Vec<_>, c_int>>()
+        .map_err(|err| pin_record_failed(name, b"probed files", err))?;
+    if probed.is_empty() {
+        return Ok(());
+    }
+    set_pin_record(
+        name,
+        XATTR_PROBED,
+        &Probed::encode(&probed),
+        b"probed files",
+    )
+}
+
+/// The value `upatch unload` checks and every undo pass compares with the
+/// records.
+fn set_pin_payload(name: &[u8], payload: &[u8; 32]) -> Result<(), c_int> {
+    set_pin_record(name, XATTR_PAYLOAD, payload, b"payload")
 }
 
 fn warn_label(path: &[u8], policy: &[u8], why: &[u8]) {
@@ -2065,13 +2108,17 @@ pub(crate) fn apply(
         return Err(());
     }
     pin_maps(&cx, skip, name);
-    // After attach and pin, so that the value records a loaded upatch.
-    if let Err(e) = set_pin_payload(name, &h.payload_sha256) {
+    // After attach and pin, so that the payload records a loaded upatch,
+    // and the probed files before it, so that it records one whose files
+    // status can check.
+    if let Err(e) =
+        set_pin_probed(name, specs).and_then(|()| set_pin_payload(name, &h.payload_sha256))
+    {
         rep.fail(
             c"link_create",
             c"unknown",
             e,
-            b"cannot record the payload on the pin directory; the load was undone",
+            b"cannot record the payload or the probed files on the pin directory; the load was undone",
         );
         return Err(());
     }

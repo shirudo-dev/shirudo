@@ -33,17 +33,18 @@ Before you begin
      Host:                  docs
      Roles:                 target
      Status:                ok
-     Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+     Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
 
      Conditions:
        TYPE               STATUS  DETAIL
        LsmAttached        OK      lsm/bpf link present and pinned
-       KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+       KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
        ChainIntact        OK      live register equals the eventlog replay
        UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
        TpmMeasured        OK      NV index 0x01818E00 readable
-       ConfigActive       OK      config 6d5ed552f448.. is active
+       ConfigActive       OK      config 30c34af1c7e9.. is active
        XdpCovered         OK      every device an XDP upatch selects runs it
+       BinariesCovered    OK      every labeled or probed file has its label or its probes
      ...
 
   A verdict other than ``ok`` is followed by its reason in parentheses,
@@ -406,7 +407,7 @@ was built with.
 .. code-block:: console
 
    target# shirudo upatch unload --report=- /mnt/shirudo-bundle/fixtures/shirudo-test-basic-mismatch.unload.upatch
-   upatch unload: signed loader accepted, keyring 272801410, 165 instructions
+   upatch unload: signed loader accepted, keyring 4288222, 165 instructions
    upatch unload: payload_mismatch, the upatch loaded under 'shirudo-test-basic' is not what the directive expects; refused
    upatch unload failed: name=shirudo-test-basic phase=pin category=payload_mismatch err=1 (Operation not permitted) message=loaded payload does not match directive
    {"schema":1,"result":"failed","op":"upatch_unload","phase":"pin","errno":1,"errno_name":"EPERM","category":"payload_mismatch","message":"loaded payload does not match directive",...}

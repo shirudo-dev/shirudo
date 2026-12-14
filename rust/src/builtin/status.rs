@@ -987,8 +987,11 @@ struct Checked {
     links_lost_names: [u8; UNMEASURED_NAMES],
     xdp_uncovered: c_int,
     xdp_uncovered_names: [u8; UNMEASURED_NAMES],
+    binaries_uncovered: c_int,
+    binaries_uncovered_names: [u8; UNMEASURED_NAMES],
     checks_rc: c_int,
     coverage_rc: c_int,
+    binaries_coverage_rc: c_int,
 }
 
 /// `name on dev (why)` fits the C's entry, else `name` alone.
@@ -1008,8 +1011,11 @@ fn check_pins() -> Checked {
         links_lost_names: [0; UNMEASURED_NAMES],
         xdp_uncovered: 0,
         xdp_uncovered_names: [0; UNMEASURED_NAMES],
+        binaries_uncovered: 0,
+        binaries_uncovered_names: [0; UNMEASURED_NAMES],
         checks_rc: 0,
         coverage_rc: 0,
+        binaries_coverage_rc: 0,
     };
     let lock = eventlog::lock();
     let set = match &lock {
@@ -1044,10 +1050,11 @@ fn check_pins() -> Checked {
             let jars = java_agent::unbacked(Some(&mut on_unbacked));
             c.unmeasured = if jars < 0 { jars } else { c.unmeasured + jars };
         }
-        let (tampered, lost, uncovered) = (
+        let (tampered, lost, uncovered, uncovered_binaries) = (
             &mut c.xdp_tampered_names,
             &mut c.links_lost_names,
             &mut c.xdp_uncovered_names,
+            &mut c.binaries_uncovered_names,
         );
         let mut on_changed = |name: &[u8]| {
             note(tampered, name);
@@ -1069,16 +1076,38 @@ fn check_pins() -> Checked {
             );
             0
         };
+        // A path too long for the detail leaves the name of its upatch.
+        let mut on_uncovered_binary = |name: &[u8], path: &[u8], why: &[u8]| {
+            let entry = [name, b" on ", path, b" (", why, b")"].concat();
+            note(
+                uncovered_binaries,
+                if entry.len() < UNMEASURED_NAMES / 2 {
+                    &entry
+                } else {
+                    name
+                },
+            );
+            0
+        };
         let mut checks = Checks {
             changed: Some(&mut on_changed),
             lost: Some(&mut on_lost),
             uncovered: Some(&mut on_uncovered),
+            uncovered_binary: Some(&mut on_uncovered_binary),
             ..Checks::default()
         };
         checks_run(set, &mut checks);
-        let (nr_changed, nr_lost, nr_uncovered) =
-            (checks.nr_changed, checks.nr_lost, checks.nr_uncovered);
-        let (check_err, coverage_err) = (checks.check_err, checks.coverage_err);
+        let (nr_changed, nr_lost, nr_uncovered, nr_uncovered_binaries) = (
+            checks.nr_changed,
+            checks.nr_lost,
+            checks.nr_uncovered,
+            checks.nr_uncovered_binaries,
+        );
+        let (check_err, coverage_err, binary_coverage_err) = (
+            checks.check_err,
+            checks.coverage_err,
+            checks.binary_coverage_err,
+        );
         let unpinned = unpinned(set, |name| {
             note(&mut c.links_lost_names, name);
             0
@@ -1090,8 +1119,10 @@ fn check_pins() -> Checked {
             unpinned + nr_lost
         };
         c.xdp_uncovered = nr_uncovered;
+        c.binaries_uncovered = nr_uncovered_binaries;
         c.checks_rc = check_err;
         c.coverage_rc = coverage_err;
+        c.binaries_coverage_rc = binary_coverage_err;
     }
     drop(set);
     drop(lock);
@@ -1389,6 +1420,9 @@ impl Report {
             xdp_uncovered: c.xdp_uncovered.max(0),
             xdp_uncovered_detail: CStr::from_bytes_until_nul(&c.xdp_uncovered_names).ok(),
             xdp_coverage_rc: c.coverage_rc,
+            binaries_uncovered: c.binaries_uncovered.max(0),
+            binaries_uncovered_detail: CStr::from_bytes_until_nul(&c.binaries_uncovered_names).ok(),
+            binaries_coverage_rc: c.binaries_coverage_rc,
         }
     }
 
