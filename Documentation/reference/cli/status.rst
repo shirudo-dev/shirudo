@@ -55,6 +55,16 @@ key that holds each one, the TPM measurement state and the assets under
 sections that stayed folded. :doc:`/operate/run/read-status` explains
 each field and :doc:`/reference/formats/status-json` the JSON document.
 
+With ``enroll.url`` set, the summary has an ``Enrollment:`` line:
+``enrolled as <node>, as reported by <url>`` when
+``/var/lib/shirudo/enrolled`` names the configured enrollment service
+and the attestation key of this TPM, ``not enrolled`` otherwise. A
+record that came with a disk image or outlived its TPM names another
+key and counts as not enrolled; when the TPM does not answer, the
+record is taken as it reads. The line repeats what the service answered
+``attest enroll`` (:doc:`attest-enroll`) and is no evidence of
+enrollment, which only the backend holds.
+
 With ``--otel``, ``status`` sends the keepalive, only when an endpoint
 is configured: ``map_export.otel_endpoint``, else
 ``OTEL_EXPORTER_OTLP_LOGS_ENDPOINT``, else

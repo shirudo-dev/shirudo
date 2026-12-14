@@ -227,8 +227,8 @@ the label as foreign. In the initrd, ``init`` binds
      - What an enrollment service enrolled this target as: the
        attestation key's name, the node ID and the ``enroll.url`` of the
        service, one per line. ``attest enroll`` sends nothing while it
-       names the TPM's attestation key and the configured service.
-       Removing it makes the target enroll again.
+       names the TPM's attestation key and the configured service, and
+       ``status`` reports it. Removing it makes the target enroll again.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 

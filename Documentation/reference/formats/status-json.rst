@@ -147,6 +147,10 @@ determined, as noted.
    * - ``upatch_tree``
      - object
      - The upatch tree, see `upatch_tree`_.
+   * - ``enrollment``
+     - object
+     - What an enrollment service enrolled the target as, see
+       `enrollment`_.
 
 .. _status-json-verdicts:
 
@@ -722,6 +726,39 @@ upatch_tree
 
 :doc:`upatch-tree` defines the tree state.
 
+enrollment
+----------
+
+The target's own record of what an enrollment service answered
+(``/var/lib/shirudo/enrolled``). It is not evidence that the target is
+enrolled: the backend's ``shirudo.nodes`` and the enrollment service's
+records are.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 18 54
+
+   * - Field
+     - Type
+     - Value
+   * - ``state``
+     - string
+     - ``not_configured`` when ``enroll.url`` is unset or the
+       ``enroll.*`` settings are invalid; ``enrolled`` when the record
+       names the configured service and the attestation key of this
+       TPM, or the TPM does not answer; ``not_enrolled`` otherwise.
+   * - ``node_id``
+     - string
+     - With ``enrolled`` only. The name the service gave the node, with
+       U+FFFD for each byte that is no UTF-8.
+   * - ``ak_name``
+     - string
+     - With ``enrolled`` only. The attestation key the service
+       enrolled, 68 hex digits.
+   * - ``service``
+     - string
+     - With ``enrolled`` only. The ``enroll.url`` of the service.
+
 Optional blocks
 ---------------
 
@@ -1111,6 +1148,9 @@ indented here:
        "state": null,
        "eventlog_projection_root": null,
        "eventlog_matches_state": null
+     },
+     "enrollment": {
+       "state": "not_configured"
      }
    }
 
