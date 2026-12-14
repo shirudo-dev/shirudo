@@ -14,7 +14,11 @@
  * with every device index, and before a name of one byte for every program
  * of up to PROGRAM bytes, and it hashes nothing and gives -EINVAL and zeros
  * for a program that is no identifier of up to 63 bytes, the index 0 and
- * any other category.
+ * any other category. So does chain_uprobe_refused_event() for each of its
+ * categories with every offset, and before a name of one byte for every
+ * build ID of up to BUILD_ID bytes, and it hashes nothing and gives -EINVAL
+ * and zeros for a build ID that is not an even count of up to 128
+ * lower-case hex digits, such a program and any other category.
  */
 
 #include "proof.h"
@@ -27,13 +31,15 @@
 #include "../../../util/chain_history.c"
 #pragma CPROVER check pop
 
-/* The longest string an event hashes: a refused link of a 256-byte name. */
-#define HASHED_MAX	(sizeof("shirudo-link-refused") + 32 + sizeof(__be32) + \
+/* The longest string an event hashes: a link a file refused, of a 256-byte name. */
+#define HASHED_MAX	(sizeof("shirudo-uprobe-refused") + 32 + sizeof(__be32) + \
 			 CHAIN_LINK_CATEGORY_MAX + 1 + CHAIN_LINK_PROGRAM_MAX + 1 + \
-			 UPATCH_NAME_MAX)
+			 CHAIN_LINK_BUILD_ID_MAX + 1 + UPATCH_NAME_MAX)
 
 /* The longest program a symbolic one is; the bound is checked on constants. */
 #define PROGRAM		3
+/* And the longest symbolic build ID. */
+#define BUILD_ID	4
 
 /* What the last hash was given and gave, and the one before it. */
 static __u8 hashed[HASHED_MAX];
@@ -393,6 +399,117 @@ static void link_refused_program_bound(void)
 	check_result(ret, 1, event);
 }
 
+/*
+ * uprobeBytes: the tag and its NUL, the payload, be32 offset, then the
+ * category, the program and the build ID each with its NUL, and the name
+ * up to strnlen(name, UPATCH_NAME_MAX).
+ */
+static void check_uprobe(const __u8 *payload, __u32 offset, const char *category,
+			 const char *program, const char *build_id,
+			 const char *name)
+{
+	size_t cut = min_t(size_t, LEN, UPATCH_NAME_MAX), at = 0, i;
+	__u32 v = 0;
+
+	check_tag("shirudo-uprobe-refused", &at);
+	check_bytes(payload, 32, &at);
+	for (i = 0; i < 4; i++)
+		v = v * 256 + hashed[at + i];
+	__CPROVER_assert(v == offset, "offset, most significant first");
+	at += 4;
+	check_tag(category, &at);
+	check_tag(program, &at);
+	check_tag(build_id, &at);
+	check_bytes(name, cut, &at);
+	check_end(at);
+}
+
+/* One category and any offset; category is a literal, as for a device. */
+static void uprobe_refused_category(const char *category, bool known)
+{
+	__u8 *payload = any_bytes(32), event[32];
+	char *name = any_name();
+	__u32 offset;
+	int ret;
+
+	start();
+	ret = chain_uprobe_refused_event(name, payload, "p", "0f", offset,
+					 category, event);
+	if (!known) {
+		check_link_refusal(ret, event);
+		return;
+	}
+	if (!ret)
+		check_uprobe(payload, offset, category, "p", "0f", name);
+	check_result(ret, 1, event);
+}
+
+static bool build_id_char(char c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+}
+
+/* Any build ID of up to BUILD_ID bytes, under one category. */
+static void uprobe_refused_build_id(void)
+{
+	__u8 *payload = any_bytes(32), event[32];
+	char *build_id = any_bytes(BUILD_ID + 1);
+	char *name = any_name();
+	bool valid = true;
+	size_t n;
+	int ret;
+
+	__CPROVER_assume(!build_id[BUILD_ID]);
+	for (n = 0; n < BUILD_ID && build_id[n]; n++)
+		valid = valid && build_id_char(build_id[n]);
+	start();
+	ret = chain_uprobe_refused_event(name, payload, "p", build_id, 1,
+					 "uprobe_refused", event);
+	if (!valid || !n || n % 2) {
+		check_link_refusal(ret, event);
+		return;
+	}
+	if (!ret)
+		check_uprobe(payload, 1, "uprobe_refused", "p", build_id, name);
+	check_result(ret, 1, event);
+}
+
+#define HEX16	"0123456789abcdef"
+#define HEX64	HEX16 HEX16 HEX16 HEX16
+
+/*
+ * A build ID of CHAIN_LINK_BUILD_ID_MAX digits is the longest, and the
+ * program is held to the bound of a device's.
+ */
+static void uprobe_refused_bounds(void)
+{
+	static const char longest[] = HEX64 HEX64;
+	static const char longer[] = HEX64 HEX64 "01";
+	static const char program[] =
+		"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp";
+	__u8 *payload = any_bytes(32), event[32];
+	char *name = any_name();
+	int ret;
+
+	__CPROVER_assert(sizeof(longest) == CHAIN_LINK_BUILD_ID_MAX + 1 &&
+			 sizeof(longer) == CHAIN_LINK_BUILD_ID_MAX + 3 &&
+			 sizeof(program) == CHAIN_LINK_PROGRAM_MAX + 2,
+			 "128 and 130 digits, and a 64-byte program");
+	start();
+	ret = chain_uprobe_refused_event(name, payload, "p", longer, 1,
+					 "uprobe_refused", event);
+	__CPROVER_assert(ret == -EINVAL && !calls, "a build ID of 130 digits");
+	start();
+	ret = chain_uprobe_refused_event(name, payload, program, "0f", 1,
+					 "uprobe_refused", event);
+	__CPROVER_assert(ret == -EINVAL && !calls, "a 64-byte program");
+	start();
+	ret = chain_uprobe_refused_event(name, payload, "p", longest, 1,
+					 "uprobe_refused", event);
+	__CPROVER_assert(ret || calls == 1, "a build ID of 128 digits is hashed");
+	check_result(ret, 1, event);
+}
+
 /* fold: the register and the event. */
 static void fold(void)
 {
@@ -483,6 +600,16 @@ void harness(void)
 	if (LEN == 1)
 		link_refused_program();
 	link_refused_program_bound();
+	uprobe_refused_category("uprobe_refused", true);
+	if (LEN + 1 < UPATCH_NAME_MAX) {
+		uprobe_refused_category("uprobe_site_mismatch", true);
+		uprobe_refused_category("attach_target_overlay", true);
+		uprobe_refused_category("xdp_device_occupied", false);
+		uprobe_refused_category("", false);
+	}
+	if (LEN == 1)
+		uprobe_refused_build_id();
+	uprobe_refused_bounds();
 	fold();
 	history_step();
 	init_event();

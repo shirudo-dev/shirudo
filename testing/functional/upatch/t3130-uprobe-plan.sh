@@ -13,10 +13,14 @@
 # without the file gives a upatch that waits for it. A link that does not
 # ask waits as well once loaded, `status` counts it, and a load fails
 # while it has no file of its build. A link whose expected bytes the file
-# does not hold fails the load, and so does a link whose file is on
-# overlayfs, where the first write would take the file out of its probes.
-# A pass removes a link its plan stops
-# naming, and an unload removes them all. The script is
+# does not hold fails the load, or is left out of it when the link asks to
+# be skipped; a pass goes on past such a link, `status` counts it as a
+# difference, or as an exception when it asks to be skipped, and the
+# eventlog has one link_refused record of it a boot, with the build ID and
+# the offset. A file on overlayfs refuses its links the same way, as the
+# first write would take it out of its probes, and a pass puts them into
+# the file of the layer. A pass removes a link its plan
+# stops naming, and an unload removes them all. The script is
 # testing/fixtures/uprobe-plan.lua, and the file a copy of the uprobe
 # target of t3107.
 
@@ -92,10 +96,21 @@ load_category() {
 	load --report=- 2>/dev/null | report_field category
 }
 
-# The links into files `upatch get` shows, a line for each: program,
-# file under DIR, state, cookie and reason, None for what a link lacks.
+# The link_refused records of the upatch with the category $1: one a boot,
+# whichever load or pass met the refusal first.
+refusals() {
+	grep "\"type\":\"link_refused\"" "$EVENTLOG" |
+		grep "\"name\":\"$NAME\"" | grep -c "\"category\":\"$1\""
+}
+
+MISMATCH="its file does not hold what the link expects at its offset"
+OVERLAY="its file is on overlayfs"
+
+# file_links [overlaid]: the links into files `upatch get` shows, a line
+# for each: program, file under DIR, state, cookie and reason, None for
+# what a link lacks.
 file_links() {
-	"$SHIRUDO_BIN" upatch get "$NAME" --json | python3 -c '
+	"$@" "$SHIRUDO_BIN" upatch get "$NAME" --json | python3 -c '
 import json, os, sys
 upatch = json.load(sys.stdin)["upatch"]
 assert upatch["links"] == [], upatch["links"]
@@ -268,19 +283,76 @@ test_plan_success 'a load fails while a link that does not ask to be skipped has
 	[ ! -e "$PIN" ]
 '
 
-test_plan_success 'a load fails on a link whose expected bytes the file does not hold' '
+test_plan_success 'a load fails on a link whose expected bytes the file does not hold, and records it' '
 	place target && place mismatch &&
 	[ "$(load_category)" = uprobe_site_mismatch ] &&
-	[ ! -e "$PIN" ]
+	[ ! -e "$PIN" ] &&
+	[ "$(refusals uprobe_site_mismatch)" = 1 ] &&
+	grep "\"type\":\"link_refused\"" "$EVENTLOG" | grep "\"name\":\"$NAME\"" |
+		grep -q "\"link\":{\"program\":\"on_call\",\"build_id\":\"[0-9a-f]\{40\}\",\"offset\":[0-9]*,\"category\":\"uprobe_site_mismatch\"}" &&
+	"$SHIRUDO_BIN" status --include-eventlog |
+		grep -q "link_refused  *$NAME " &&
+	"$SHIRUDO_BIN" status --json --include-eventlog |
+		grep -q "\"link\":{\"program\":\"on_call\",\"build_id\":\"[0-9a-f]\{40\}\",\"offset\":[0-9]*,\"category\":\"uprobe_site_mismatch\"}"
 '
 
-test_plan_success 'a load fails on a link whose file is on overlayfs, and goes through on the file of the layer' '
+test_plan_success 'a link that asks to be skipped is left out of a file without its expected bytes' '
+	place target && place mismatch && place lenient &&
+	load &&
+	[ "$(nr_link_pins)" = 2 ] &&
+	[ "$(file_links)" = "on_call mismatch skipped 0 $MISMATCH
+on_call target attached 42 None
+on_ret target attached 0 None" ] &&
+	plans_applied |
+		grep -q "PlansApplied *OK .*$NAME (skipped: 1 uprobe link that a file of its build refuses)" &&
+	"$SHIRUDO_BIN" status --check &&
+	[ "$(refusals uprobe_site_mismatch)" = 1 ] &&
+	lines=$(wc -l <"$EVENTLOG") &&
+	reconcile &&
+	[ "$(wc -l <"$EVENTLOG")" = "$lines" ] &&
+	[ "$(nr_link_pins)" = 2 ]
+'
+
+test_plan_success 'a pass goes on past a link its file refuses, and status counts the link' '
 	place target &&
+	load &&
+	place mismatch &&
+	[ "$(file_links)" = "on_call mismatch refused 0 $MISMATCH
+on_call target attached 42 None
+on_ret target attached 0 None" ] &&
+	plans_applied |
+		grep -q "PlansApplied *WARN .*$NAME (1 uprobe link of its plan is not attached)" &&
+	reconcile &&
+	[ "$(nr_link_pins)" = 2 ] &&
+	[ "$(refusals uprobe_site_mismatch)" = 1 ] &&
+	"$DIR/target" &&
+	[ "$(hits)" = "1 42 1" ]
+'
+
+test_plan_success 'a link that asks to be skipped is left out of a file on overlayfs, and a pass puts it into the file of the layer' '
+	place target &&
+	overlaid "$SHIRUDO_BIN" upatch load "$LOAD" &&
+	[ "$(nr_link_pins)" = 0 ] &&
+	[ "$(file_links overlaid)" = "on_call target skipped 42 $OVERLAY
+on_ret target skipped 0 $OVERLAY" ] &&
+	[ "$(refusals attach_target_overlay)" = 2 ] &&
+	lines=$(wc -l <"$EVENTLOG") &&
+	overlaid "$SHIRUDO_BIN" upatch reconcile &&
+	[ "$(wc -l <"$EVENTLOG")" = "$lines" ] &&
+	[ "$(nr_link_pins)" = 0 ] &&
+	reconcile &&
+	[ "$(nr_link_pins)" = 2 ] &&
+	"$DIR/target" &&
+	[ "$(hits)" = "1 42 1" ]
+'
+
+test_plan_success 'a load fails on a link into a file on overlayfs that does not ask to be skipped' '
+	place target && place strict && place wanted &&
 	[ "$(overlaid "$SHIRUDO_BIN" upatch load "$LOAD" --report=- 2>/dev/null |
 		report_field category)" = attach_target_overlay ] &&
 	[ ! -e "$PIN" ] &&
 	load &&
-	[ "$(nr_link_pins)" = 2 ]
+	[ "$(nr_link_pins)" = 3 ]
 '
 
 test_plan_success 'an unload removes the links of every file' '

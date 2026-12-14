@@ -243,6 +243,74 @@ int chain_link_refused_event(const char *name, const __u8 payload[32],
 	return sha256_buffer(buf, off, event);
 }
 
+/* A word longer than a record's reader takes fails the build here. */
+static const char uprobe_refusals[][CHAIN_LINK_CATEGORY_MAX + 1] = {
+	"uprobe_refused",
+	"uprobe_site_mismatch",
+	"attach_target_overlay",
+};
+
+bool chain_uprobe_refusal(const char *category)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(uprobe_refusals); i++) {
+		if (!strcmp(category, uprobe_refusals[i]))
+			return true;
+	}
+	return false;
+}
+
+static bool link_build_id_valid(const char *build_id)
+{
+	size_t i;
+
+	for (i = 0; build_id[i]; i++) {
+		char c = build_id[i];
+
+		if (i == CHAIN_LINK_BUILD_ID_MAX ||
+		    !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+			return false;
+	}
+	return i > 0 && !(i % 2);
+}
+
+int chain_uprobe_refused_event(const char *name, const __u8 payload[32],
+			       const char *program, const char *build_id,
+			       __u32 offset, const char *category,
+			       __u8 event[32])
+{
+	__u8 buf[sizeof("shirudo-uprobe-refused") + 32 + sizeof(__be32) +
+		 CHAIN_LINK_CATEGORY_MAX + 1 + CHAIN_LINK_PROGRAM_MAX + 1 +
+		 CHAIN_LINK_BUILD_ID_MAX + 1 + UPATCH_NAME_MAX];
+	size_t taglen = sizeof("shirudo-uprobe-refused"), off = taglen, len;
+	size_t namelen = strnlen(name, UPATCH_NAME_MAX);
+
+	if (!chain_uprobe_refusal(category) || !link_program_valid(program) ||
+	    !link_build_id_valid(build_id)) {
+		memset(event, 0, 32);
+		return -EINVAL;
+	}
+	memcpy(buf, "shirudo-uprobe-refused", taglen);
+	memcpy(buf + off, payload, 32);
+	off += 32;
+	put_be32(buf + off, offset);
+	off += sizeof(__be32);
+	/* None holds a NUL, so its own ends each: the name takes the rest. */
+	len = strlen(category) + 1;
+	memcpy(buf + off, category, len);
+	off += len;
+	len = strlen(program) + 1;
+	memcpy(buf + off, program, len);
+	off += len;
+	len = strlen(build_id) + 1;
+	memcpy(buf + off, build_id, len);
+	off += len;
+	memcpy(buf + off, name, namelen);
+	off += namelen;
+	return sha256_buffer(buf, off, event);
+}
+
 int chain_fold(__u8 chain[32], const __u8 event[32])
 {
 	__u8 cat[64];

@@ -503,7 +503,8 @@ records, never from the target's eventlog.
    record you did not expect has a register that ``--expect-chain``
    cannot name beforehand, and verifies with ``--cert=`` and
    ``--allow-runtime-events``, which notes the refused link in the
-   report.
+   report. So does a target with a record of a link that a file
+   refused, which ``attest predict`` does not take.
 
    ``Set digest:`` covers the boot set, ``Init event:`` is the init
    record's digest and ``Register at boot:`` is the register right after

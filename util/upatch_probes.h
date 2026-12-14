@@ -90,16 +90,26 @@ struct probe_status {
 	int				file_err;
 	/*
 	 * Attached: a pin holds the link in the file the path names, or in
-	 * an earlier one while the path names no file of the build. Pending
-	 * with to_attach: the file is of the build and holds no link.
-	 * Skipped: no file of the build, of a link a refusal leaves out.
-	 * Pending otherwise, which no pass changes.
+	 * an earlier one while the path names no file of the build. With
+	 * to_attach, the file is of the build and holds no link: pending,
+	 * or refused where the file is on overlayfs or probe_site_fits()
+	 * says so, skipped for a link a refusal leaves out; a pass tries
+	 * each again. Without to_attach, no pass changes it: skipped, of a
+	 * link a refusal leaves out whose path names no file of the build,
+	 * and pending otherwise.
 	 */
 	enum upatch_link_state		state;
 	bool				to_attach;
 	/* NULL for an attached link. */
 	const char			*reason;
 };
+
+/*
+ * Whether the file takes the link by what it holds: 0, PROBE_ERR_SITE for
+ * an offset outside the file or other bytes there than the link expects,
+ * or the negative errno of the read.
+ */
+int probe_site_fits(const struct attach_probe *probe, const struct probe_file *file);
 
 struct upatch_probes {
 	struct probe_file	*files;

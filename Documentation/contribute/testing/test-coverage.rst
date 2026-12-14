@@ -645,8 +645,15 @@ signed config image.
        does not ask to be skipped waits once loaded, is counted by
        ``status`` and fails a load, as ``attach_target_missing`` or
        ``binary_mismatch``; a link whose expected bytes the file does
-       not hold fails a load as ``uprobe_site_mismatch``, and one whose
-       file is on overlayfs as ``attach_target_overlay``; a pass
+       not hold fails a load as ``uprobe_site_mismatch`` and leaves one
+       ``link_refused`` record with the build ID and the offset, which
+       ``status --include-eventlog`` lists; the same link is left out
+       of a load when it asks to be skipped, as an exception of
+       ``PlansApplied``, and a pass adds no second record; a pass goes
+       on past such a link and ``status`` counts it; a link whose file
+       is on overlayfs is refused the same way, as
+       ``attach_target_overlay``, and goes into the file of the layer
+       at the next pass that finds it there; a pass
        removes a link its plan stops naming, and an unload removes the
        links of every file
    * - ``t3131-plain-bpf-refused``
@@ -669,6 +676,16 @@ signed config image.
        authority gets no descriptor of the program or the link and
        cannot create a
        link, attach or detach on the chain, which moves ``ObjGet``
+   * - ``t3133-eventlog-room``
+     - With ``eventlog.max_bytes`` set by a config image and room for
+       one record, a load whose plan has a link that its file refuses
+       is undone and fails with ``eventlog_full`` in the phase
+       ``tpm_extend``, with no pin, archive or record left. With no
+       room, a reconcile pass that meets the refusal keeps its links,
+       writes no record and exits 1 with ``eventlog_full``, and a pass
+       records the refusal once a config image lifts the limit. It
+       runs in the VM of ``upatch-many``, whose first test leaves a
+       log to fill from.
 
 ``tpm`` (4)
 ~~~~~~~~~~~
@@ -727,8 +744,10 @@ signed config image.
        NUL in the log hides no record behind it and its line reads as
        ``unparseable``, an append that did not finish is no entry, and
        the entries counted are the entries listed. A ``link_refused``
-       record is listed under its upatch in the table, and with its
-       program, device and category as a ``link`` object in the JSON
+       record is listed under its upatch in the table, and as a ``link``
+       object in the JSON: with its program, device and category for a
+       device, and with its program, build ID, offset and category for a
+       file
    * - ``t4008-predict-tree-events``
      - ``attest predict`` folds the leave of a upatch tree as
        ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
@@ -2180,12 +2199,17 @@ Most of these attacks are open threats in
   lock, so no test can hold it there. ``t3112`` covers the reconcile
   pass, whose second run of the script goes through the same code.
 - A boot restore of a upatch whose plan puts a program into a file:
-  the links it leaves out while the initrd lacks the file, and the
-  warning for one that does not ask to be skipped. ``t3130`` covers the
+  the links it leaves out while the initrd lacks the file, the
+  warning for one that does not ask to be skipped, and a file of the
+  initrd that refuses a link. ``t3130`` covers the
   load and the reconcile pass that attaches them later.
 - A link of a plan into a file whose probe the kernel refuses
   (``uprobe_refused``): no test has a file with the build ID of a link
-  and an offset the kernel takes no probe at.
+  and an offset the kernel takes no probe at, so nothing runs its
+  ``link_refused`` record or the ``refused by the kernel`` reason of
+  ``status`` on a target. The ``chain``, ``measured`` and ``attest``
+  unit suites cover the event and its record under both categories,
+  and ``t3130`` the same path with ``uprobe_site_mismatch``.
 - Loading an older artifact signed by the same key, and an unload
   directive signed by another trusted key than the load.
 - Stopping a running shirudo with ``SIGSTOP``, ``mount_setattr(2)``,
@@ -2225,12 +2249,12 @@ Commands and procedures
 - Exit statuses. ``t8001``, ``t4003`` and ``t4102`` check a few, but no
   test checks the exit status of every command. No test names the
   failure categories ``already_unloaded``, ``attach_target_missing``,
-  ``detach_failed``, ``eventlog_full``, ``kernel_abi_unsupported``,
+  ``detach_failed``, ``kernel_abi_unsupported``,
   ``lsm_denied``, ``signature_unsupported`` or ``verifier_rejected``.
-- A load or a ``upatch reconcile`` pass whose refused links have no room
-  below ``eventlog.max_bytes``: no config image of the test VM sets a
-  limit. The ``eventlog`` unit suite covers the count of records that
-  fit.
+- A load or an unload that ``eventlog.max_bytes`` refuses before it
+  starts, and a reconcile pass that stops while it attaches and records
+  the refusals it met before that. ``t3133`` covers a load and a pass
+  whose refused links have no room.
 - Completion against the parsers. :src:`completion/shirudo.bash` keeps its
   option lists by hand, and no test compares them with the options the
   commands accept.

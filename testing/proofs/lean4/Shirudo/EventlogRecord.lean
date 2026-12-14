@@ -28,10 +28,11 @@ refuse more, are left out.
 For every record the writer gives, with a upatch name that
 `upatch_name_valid()` accepts and its payload's 64 hex digits:
 `read_upatch`, `read_init`, `read_key`, `read_tree`, `read_leave`,
-`read_link` show that the reader returns exactly the events of
-`Measured.Record.events`, whatever the record's other fields hold. A
-`link_refused` record carries a `upatch` member as a load does, and gives
-no event: a refusal neither loads nor unloads. For every line at all,
+`read_link` and `read_file_link` show that the reader returns exactly
+the events of `Measured.Record.events`, whatever the record's other
+fields hold. A `link_refused` record carries a `upatch` member as a load
+does, and gives no event, whether a device or a file refused the link: a
+refusal neither loads nor unloads. For every line at all,
 `load_from_fields` and
 `unload_from_fields` show that a load or an unload comes only from the
 fields that name it: the `type` and the `upatch` member's `name` and
@@ -289,7 +290,8 @@ def leaveRecord (digest ts bootId treeId root chain : Str) (seq : Int) :
       (Events.ascii "projection_root", .str root)]),
      (Events.ascii "chain", .str chain)])
 
-/-- `format_link_refused()` of builtin-upatch.c. -/
+/-- `format_link_refused()` of builtin-upatch.c for a link a device
+refused. -/
 def linkRecord (name payload digest ts bootId program device category : Str)
     (ifindex : Int) : JVal :=
   .obj (openMembers tLinkRefused digest ts bootId ++
@@ -297,6 +299,17 @@ def linkRecord (name payload digest ts bootId program device category : Str)
      (Events.ascii "link", .obj [(Events.ascii "program", .str program),
       (Events.ascii "ifindex", .num ifindex),
       (Events.ascii "device", .str device),
+      (Events.ascii "category", .str category)])])
+
+/-- `format_link_refused()` for a link a file refused: the build ID and
+the offset in place of the device. -/
+def fileLinkRecord (name payload digest ts bootId program buildId category : Str)
+    (offset : Int) : JVal :=
+  .obj (openMembers tLinkRefused digest ts bootId ++
+    [(kUpatch, .obj [(kName, .str name), (kPayload, .str payload)]),
+     (Events.ascii "link", .obj [(Events.ascii "program", .str program),
+      (Events.ascii "build_id", .str buildId),
+      (Events.ascii "offset", .num offset),
       (Events.ascii "category", .str category)])])
 
 /-! ### The keys apart -/
@@ -776,6 +789,57 @@ theorem read_link (name payload digest ts bootId program device category : Str)
   have hnl : tLinkRefused ≠ tLoad := by decide
   have hnu : tLinkRefused ≠ tUnload := by decide
   unfold readLine linkRecord
+  dsimp only
+  rw [hwalk]
+  dsimp only
+  rw [hni]
+  unfold upatchesLine
+  dsimp only
+  rw [htop]
+  simp [hnl, hnu, Measured.Record.events]
+
+/-- So does a link a file refused. -/
+theorem read_file_link
+    (name payload digest ts bootId program buildId category : Str)
+    (offset : Int) (hw : Written name payload)
+    (hb : fits bootId 64 = true) :
+    readLine (fileLinkRecord name payload digest ts bootId program buildId
+      category offset) = some (Measured.Record.events .other) := by
+  have hty : fits tLinkRefused 32 = true := by decide
+  have hwalk := walk_open tLinkRefused digest ts bootId
+    [(kUpatch, .obj [(kName, .str name), (kPayload, .str payload)]),
+     (Events.ascii "link", .obj [(Events.ascii "program", .str program),
+      (Events.ascii "build_id", .str buildId),
+      (Events.ascii "offset", .num offset),
+      (Events.ascii "category", .str category)])] hty hb
+    (by
+      show ([kUpatch, Events.ascii "link"] : List Str).all WalkSkips = true
+      decide)
+  have hentry := entry_pair [] [] name payload (fits_name hw.1)
+    (fits_payload hw.2.1 hw.2.2)
+  have htop : (openMembers tLinkRefused digest ts bootId ++
+      [(kUpatch, JVal.obj [(kName, .str name), (kPayload, .str payload)]),
+       (Events.ascii "link", .obj [(Events.ascii "program", .str program),
+        (Events.ascii "build_id", .str buildId),
+        (Events.ascii "offset", .num offset),
+        (Events.ascii "category", .str category)])]).foldlM
+      (topMember false) {} =
+      some { type := tLinkRefused
+             namedType := true
+             name := name
+             payload := payload
+             namedUpatch := true
+             upatchSeen := true } := by
+    rw [List.foldlM_append, top_open _ _ _ _ _ hty, Option.bind_eq_bind,
+      Option.bind_some, List.foldlM_cons,
+      top_upatch_step _ _ _ _ rfl hentry, Option.bind_eq_bind,
+      Option.bind_some, top_skip _ _ _ (by
+        show ([Events.ascii "link"] : List Str).all Skips = true
+        decide)]
+  have hni : decide (tLinkRefused = tInit) = false := by decide
+  have hnl : tLinkRefused ≠ tLoad := by decide
+  have hnu : tLinkRefused ≠ tUnload := by decide
+  unfold readLine fileLinkRecord
   dsimp only
   rw [hwalk]
   dsimp only

@@ -51,9 +51,10 @@ inductive Kind where
   /-- An init record: its `tpm_reset_count`, negative when it has none,
   and whether its other fields decode. -/
   | init (reset : Int) (fieldsOk : Bool)
-  /-- A load, an unload or a link a device refused, which
-  `on_link_refused()` reads: whether `upatch_name_valid()` takes its name,
-  and the event its fields name if they decode. -/
+  /-- A load, an unload or a link a device or a file refused, which
+  `on_link_refused()` and `on_uprobe_refused()` read: whether
+  `upatch_name_valid()` takes its name, and the event its fields name if
+  they decode. -/
   | upatch (nameOk : Bool) (event : Option Event)
   /-- A tree operation, the leave of a tree, a key revocation or a type
   `on_record()` does not read: the event its fields name if they decode,

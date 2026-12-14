@@ -976,7 +976,7 @@ static int note_probe(struct checks_walk *w, const struct planned_upatch *planne
 		.section = program->section, .state = st->state,
 		.reason = st->reason, .in_file = true, .file = probe->file,
 		.build_id = build_id, .offset = probe->offset,
-		.cookie = probe->cookie,
+		.cookie = probe->cookie, .no_file = st->file_err != 0,
 	}, w->c->link_ctx);
 }
 
@@ -1012,6 +1012,43 @@ static int note_probe_count(struct checks_walk *w, const char *name, __u32 nr,
 }
 
 /*
+ * The links a plan leaves out of files of their build, as one exception
+ * of the upatch: those left out for want of a file are none.
+ */
+static int note_probe_skips(struct checks_walk *w, const char *name, __u32 nr)
+{
+	static const char many[] = "uprobe links that files of their build refuse";
+	char why[96];
+
+	if (!nr)
+		return 0;
+	if (nr == 1)
+		return note_skipped(w, name, NULL,
+				    "1 uprobe link that a file of its build refuses");
+	if (strsprintf(why, sizeof(why), "%u %s", nr, many) < 0)
+		return note_skipped(w, name, NULL, many);
+	return note_skipped(w, name, NULL, why);
+}
+
+/*
+ * The kernel shows no reason for a probe it does not take. A link that a
+ * refusal leaves out is therefore left out once a load or a pass recorded
+ * that refusal for its program. Without the record, no pass may have
+ * reached the file yet.
+ */
+static bool kernel_refusal_noted(const struct checks_walk *w,
+				 const struct planned_upatch *planned,
+				 const struct attach_probe *probe,
+				 const struct probe_status *st)
+{
+	return st->state == UPATCH_LINK_PENDING && st->to_attach &&
+	       probe->skip_refused &&
+	       measured_link_refused(w->s, planned->name, planned->payload_hex,
+				     planned->script->programs[probe->program].name,
+				     "uprobe_refused");
+}
+
+/*
  * A plan can name a link for each build it knows of each path, so the
  * links into files are counted, where a device has a line of its own.
  */
@@ -1019,16 +1056,24 @@ static int note_probe_differences(struct checks_walk *w,
 				  const struct planned_upatch *planned,
 				  const struct attach_plan *plan, __u32 nr_progs)
 {
-	__u32 pending = 0, unplanned = 0, i;
+	__u32 pending = 0, skipped = 0, unplanned = 0, i;
 	struct upatch_probes probes;
 	int ret;
 
 	ret = upatch_probes_read(planned->name, planned->specs, nr_progs, plan,
 				 &probes);
 	for (i = 0; i < probes.nr_status && !ret; i++) {
-		if (probes.status[i].state == UPATCH_LINK_PENDING)
+		struct probe_status st = probes.status[i];
+
+		if (kernel_refusal_noted(w, planned, &plan->probes[i], &st)) {
+			st.state = UPATCH_LINK_SKIPPED;
+			st.reason = "refused by the kernel";
+		}
+		if (st.state == UPATCH_LINK_PENDING || st.state == UPATCH_LINK_REFUSED)
 			pending++;
-		ret = note_probe(w, planned, &plan->probes[i], &probes.status[i]);
+		else if (st.state == UPATCH_LINK_SKIPPED && !st.file_err)
+			skipped++;
+		ret = note_probe(w, planned, &plan->probes[i], &st);
 	}
 	for (i = 0; i < probes.pins.nr && !ret; i++) {
 		if (probes.planned[i])
@@ -1045,6 +1090,8 @@ static int note_probe_differences(struct checks_walk *w,
 		ret = note_probe_count(w, planned->name, unplanned,
 				       "link is not in its plan",
 				       "links are not in its plan");
+	if (!ret)
+		ret = note_probe_skips(w, planned->name, skipped);
 	return ret;
 }
 
@@ -1568,11 +1615,13 @@ static void count_link(const struct upatch_device_link *link, __u64 *attached,
 /*
  * A plan names a link for each build it knows of a path, and a node has
  * one of them there: the links left out for the others say nothing of
- * the node, and would be most of its table.
+ * the node, and would be most of its table. One left out of a file of
+ * its build is a program the node runs without.
  */
 static bool link_in_node_table(const struct upatch_device_link *link)
 {
-	return link->in_file && link->state != UPATCH_LINK_SKIPPED;
+	return link->in_file &&
+	       !(link->state == UPATCH_LINK_SKIPPED && link->no_file);
 }
 
 /*

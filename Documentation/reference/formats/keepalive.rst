@@ -422,8 +422,10 @@ them when it runs each script and compares its plan with the pins
    * - ``attach_missing``
      - integer
      - The links of the table a plan names that no pin holds: those in
-       state ``pending``, ``refused`` and ``skipped``. A skipped link
-       into a file is not in the table and not counted.
+       state ``pending``, ``refused`` and ``skipped``. A link into a
+       file that is skipped because its path holds no file of its build
+       is not in the table and not counted. One that a file of its
+       build refuses is.
 
 The link table is one compact JSON object with two keys, ``schema``,
 which is ``shirudo.attach/1``, and ``links``, an array with one object
@@ -438,15 +440,18 @@ order of the loads was. A target whose upatches attach to no device has the tabl
 ``{"schema":"shirudo.attach/1","links":[]}``.
 
 A table with a link into a file has a third key after ``links``,
-``uprobe_links``, an array with one object for each such link that is
-not in state ``skipped``. Its keys are ``upatch``, ``program``,
+``uprobe_links``, an array with one object for each such link, but
+those in state ``skipped`` whose path holds no file of their build. Its
+keys are ``upatch``, ``program``,
 ``section``, ``file``, ``build_id``, ``offset``, ``cookie``, ``state``
 and ``reason``, in that order, with the values a row of
 ``uprobe_links`` has in :doc:`/reference/cli/upatch-get`. The upatches
 come in the order of their names, the links of each in the order of
 its plan, then the links its plan does not name. A plan names a link
 for every build of a file it knows, of which a node has one, so the
-links it skips there stay out of the table. A table without a link
+links it skips for the other builds stay out of the table. A link it
+skips in a file of its build, which refuses it, is a program the node
+runs without and stays in. A table without a link
 into a file has no ``uprobe_links`` key and keeps the bytes and the
 hash it has on a target without such programs.
 :ref:`keepalive-link-table-record` gives the record that carries the

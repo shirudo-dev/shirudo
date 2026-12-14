@@ -33,7 +33,7 @@ by failing, so `measured_set_log()` gives the set of the last init on.
 `Record.events` is what `upatches_line()` makes of each record shirudo
 writes, a set only in an init record.
 
-The set also keeps the links devices refused this boot.
+The set also keeps the links devices and files refused this boot.
 `verified_upatches()`, the walk of `measured_set_boot()`, hands it each
 record in turn: an init record starts the refusals over
 (`refusals_free()` in `measured_event()`), and a `link_refused` record
@@ -429,7 +429,7 @@ theorem holds_records {records : List Record} {s : List Entry}
       lastAbout name (records.flatMap Record.events) = some (.load name p) :=
   holds_iff h name p
 
-/-! ### The links devices refused this boot -/
+/-! ### The links devices and files refused this boot -/
 
 /-- `MEASURED_REFUSALS_MAX` of util/measured.h. -/
 def refusalsMax : Nat := 4096

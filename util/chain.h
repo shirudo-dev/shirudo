@@ -98,6 +98,29 @@ bool chain_link_refusal(const char *category);
 int chain_link_refused_event(const char *name, const __u8 payload[32],
 			     const char *program, __u32 ifindex,
 			     const char *category, __u8 event[32]) __must_check;
+
+/* The hex digits of a GNU build ID of UPATCH_BUILD_ID_MAX bytes. */
+#define CHAIN_LINK_BUILD_ID_MAX	(2 * UPATCH_BUILD_ID_MAX)
+
+/*
+ * Whether category is a failure category the link_refused event of a
+ * link into a file names: uprobe_refused, uprobe_site_mismatch or
+ * attach_target_overlay.
+ */
+bool chain_uprobe_refusal(const char *category);
+/*
+ * SHA256(tag || NUL || payload || offset || category || NUL || program ||
+ * NUL || build_id || NUL || name), tag "shirudo-uprobe-refused", the file
+ * offset in 4 bytes, most significant first. -EINVAL for a category
+ * chain_uprobe_refusal() does not take, a program as for
+ * chain_link_refused_event(), or a build ID that is not 1 to
+ * UPATCH_BUILD_ID_MAX bytes in lower-case hex digits. The path of the
+ * file is not in it: the build ID names what the probe was refused in.
+ */
+int chain_uprobe_refused_event(const char *name, const __u8 payload[32],
+			       const char *program, const char *build_id,
+			       __u32 offset, const char *category,
+			       __u8 event[32]) __must_check;
 int chain_fold(__u8 chain[32], const __u8 event[32]) __must_check;
 /* A step for every operation, whatever its outcome here; out may be prev. */
 int chain_history_step(const __u8 prev[32], const __u8 operation_digest[32],

@@ -194,6 +194,104 @@ static void link_refused_event_keeps_its_fields_apart(void)
 	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
 }
 
+/*
+ * The offset most significant byte first, then the category, the program
+ * and the build ID, each with its NUL, and the name to the end.
+ */
+static void uprobe_refused_event_hashes_its_documented_input(void)
+{
+	static const __u8 fields[] =
+		"shirudo-uprobe-refused\0"
+		"PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+		"\1\2\3\4"
+		"uprobe_site_mismatch\0"
+		"on_call\0"
+		"9512711d\0"
+		"tls-pqc-kex";
+	__u8 payload[32], want[32], event[32];
+
+	memset(payload, 'P', sizeof(payload));
+	ASSERT_EQ(sha256_buffer(fields, sizeof(fields) - 1, want), 0);
+	ASSERT_EQ(chain_uprobe_refused_event("tls-pqc-kex", payload, "on_call",
+					     "9512711d", 0x01020304,
+					     "uprobe_site_mismatch", event), 0);
+	EXPECT_MEMEQ(event, want, sizeof(want));
+}
+
+static void uprobe_refused_event_takes_its_writers_words_alone(void)
+{
+	char build_id[CHAIN_LINK_BUILD_ID_MAX + 3];
+	__u8 payload[32] = {}, event[32], zero[32] = {};
+
+	EXPECT_TRUE(chain_uprobe_refusal("uprobe_refused"));
+	EXPECT_TRUE(chain_uprobe_refusal("uprobe_site_mismatch"));
+	EXPECT_TRUE(chain_uprobe_refusal("attach_target_overlay"));
+	EXPECT_FALSE(chain_uprobe_refusal("xdp_device_occupied"));
+	EXPECT_FALSE(chain_uprobe_refusal("binary_mismatch"));
+	EXPECT_FALSE(chain_uprobe_refusal(""));
+
+	memset(event, 0xff, sizeof(event));
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "ab", 0,
+					     "xdp_device_occupied", event),
+		  -EINVAL);
+	EXPECT_MEMEQ(event, zero, sizeof(zero));
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p q", "ab", 0,
+					     "uprobe_refused", event), -EINVAL);
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "", 0,
+					     "uprobe_refused", event), -EINVAL);
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "abc", 0,
+					     "uprobe_refused", event), -EINVAL);
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "AB", 0,
+					     "uprobe_refused", event), -EINVAL);
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "a:", 0,
+					     "uprobe_refused", event), -EINVAL);
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", "ab", 0,
+					     "uprobe_refused", event), 0);
+
+	memset(build_id, 'a', sizeof(build_id) - 1);
+	build_id[sizeof(build_id) - 1] = '\0';
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", build_id, 0,
+					     "uprobe_refused", event), -EINVAL);
+	build_id[CHAIN_LINK_BUILD_ID_MAX] = '\0';
+	EXPECT_EQ(chain_uprobe_refused_event("u", payload, "p", build_id, 0,
+					     "uprobe_refused", event), 0);
+}
+
+/* A field that moves from one string to the next changes the event. */
+static void uprobe_refused_event_keeps_its_fields_apart(void)
+{
+	__u8 payload[32] = {}, one[32], two[32];
+
+	ASSERT_EQ(chain_uprobe_refused_event("ab", payload, "c", "ab", 1,
+					     "uprobe_refused", one), 0);
+	ASSERT_EQ(chain_uprobe_refused_event("", payload, "c", "abab", 1,
+					     "uprobe_refused", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+	ASSERT_EQ(chain_uprobe_refused_event("ab", payload, "ca", "ab", 1,
+					     "uprobe_refused", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+	ASSERT_EQ(chain_uprobe_refused_event("ab", payload, "c", "ab", 2,
+					     "uprobe_refused", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+	ASSERT_EQ(chain_uprobe_refused_event("ab", payload, "c", "ab", 1,
+					     "uprobe_site_mismatch", two), 0);
+	EXPECT_TRUE(memcmp(one, two, sizeof(one)) != 0);
+}
+
+/* The index of a device and the offset in a file do not pass for each other. */
+static void a_refusal_of_a_device_is_no_refusal_of_a_file(void)
+{
+	__u8 payload[32] = {}, device[32], file[32];
+
+	ASSERT_EQ(chain_link_refused_event("u", payload, "p", 7,
+					   "xdp_device_occupied", device), 0);
+	ASSERT_EQ(chain_uprobe_refused_event("u", payload, "p", "ab", 7,
+					     "uprobe_refused", file), 0);
+	EXPECT_TRUE(memcmp(device, file, sizeof(device)) != 0);
+	EXPECT_EQ(chain_link_refused_event("u", payload, "p", 7,
+					   "uprobe_refused", device), -EINVAL);
+}
+
 static void chain_fold_extends_like_the_register(void)
 {
 	__u8 chain[32] = {}, event[32], cat[64] = {}, want[32];
@@ -266,6 +364,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(link_refused_event_hashes_its_documented_input),
 	UNIT_CASE(link_refused_event_takes_its_writers_words_alone),
 	UNIT_CASE(link_refused_event_keeps_its_fields_apart),
+	UNIT_CASE(uprobe_refused_event_hashes_its_documented_input),
+	UNIT_CASE(uprobe_refused_event_takes_its_writers_words_alone),
+	UNIT_CASE(uprobe_refused_event_keeps_its_fields_apart),
+	UNIT_CASE(a_refusal_of_a_device_is_no_refusal_of_a_file),
 	UNIT_CASE(chain_fold_extends_like_the_register),
 	UNIT_CASE(chain_log_anchor_appends_a_systemd_record),
 	{}

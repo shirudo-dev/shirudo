@@ -370,29 +370,23 @@ static void record_without_digest_is_refused(void)
 #define NO_CATEGORY	"  FAIL  eventlog: event 2 (link_refused foo) digest does not derive from its fields\n"
 
 /*
- * The evidence with a link_refused record after its last, whose digest
- * is the event of measured_ifindex and "xdp_device_occupied".
+ * The evidence with a link_refused record of foo after its last, with
+ * event as its digest and link as the fields of its link object.
  */
-static size_t evidence_with_refusal(char *doc, size_t cap, __u32 ifindex,
-				    __u32 measured_ifindex,
-				    const char *category)
+static size_t evidence_with_link(char *doc, size_t cap, const __u8 event[32],
+				 const char *link)
 {
 	static const char end[] = "}],\"config\":";
 	char record[1024], digest_hex[65];
-	__u8 payload[32], event[32];
 	const char *full, *tail;
 	size_t len, at;
 	int n;
 
 	full = read_evidence(&len);
-	ASSERT_EQ(hex_decode(REFUSED_PAYLOAD, payload, sizeof(payload)), 0);
-	ASSERT_EQ(chain_link_refused_event("foo", payload, "xdp_main",
-					   measured_ifindex,
-					   "xdp_device_occupied", event), 0);
-	hex_encode(event, sizeof(event), digest_hex);
+	hex_encode(event, 32, digest_hex);
 	n = strsprintf(record, sizeof(record),
-		       ",{\"schema\":1,\"digest\":\"%s\",\"type\":\"link_refused\",\"upatch\":{\"name\":\"foo\",\"payload_sha256\":\"%s\"},\"link\":{\"program\":\"xdp_main\",\"ifindex\":%u,\"device\":\"eth0\",\"category\":\"%s\"}}",
-		       digest_hex, REFUSED_PAYLOAD, ifindex, category);
+		       ",{\"schema\":1,\"digest\":\"%s\",\"type\":\"link_refused\",\"upatch\":{\"name\":\"foo\",\"payload_sha256\":\"%s\"},\"link\":{%s}}",
+		       digest_hex, REFUSED_PAYLOAD, link);
 	ASSERT_TRUE(n > 0);
 	tail = span_find(full, len, end);
 	ASSERT_TRUE(tail);
@@ -402,6 +396,51 @@ static size_t evidence_with_refusal(char *doc, size_t cap, __u32 ifindex,
 	memcpy(doc + at, record, (size_t)n);
 	memcpy(doc + at + (size_t)n, full + at, len - at);
 	return len + (size_t)n;
+}
+
+/*
+ * A record of a link a device refused, whose digest is the event of
+ * measured_ifindex and "xdp_device_occupied".
+ */
+static size_t evidence_with_refusal(char *doc, size_t cap, __u32 ifindex,
+				    __u32 measured_ifindex,
+				    const char *category)
+{
+	__u8 payload[32], event[32];
+	char link[256];
+
+	ASSERT_EQ(hex_decode(REFUSED_PAYLOAD, payload, sizeof(payload)), 0);
+	ASSERT_EQ(chain_link_refused_event("foo", payload, "xdp_main",
+					   measured_ifindex,
+					   "xdp_device_occupied", event), 0);
+	ASSERT_TRUE(strsprintf(link, sizeof(link),
+			       "\"program\":\"xdp_main\",\"ifindex\":%u,\"device\":\"eth0\",\"category\":\"%s\"",
+			       ifindex, category) > 0);
+	return evidence_with_link(doc, cap, event, link);
+}
+
+#define REFUSED_BUILD	"9512711d7e2d4f6c8a3b5d0e1f2a3b4c5d6e7f80"
+#define OTHER_BUILD	"8512711d7e2d4f6c8a3b5d0e1f2a3b4c5d6e7f80"
+#define REFUSED_OFFSET	0x35920
+
+/*
+ * A record of a link a file refused, whose digest is the event of
+ * REFUSED_BUILD, REFUSED_OFFSET and "uprobe_refused"; fields are those of
+ * its link object after the program.
+ */
+static size_t evidence_with_file_refusal(char *doc, size_t cap,
+					 const char *fields)
+{
+	__u8 payload[32], event[32];
+	char link[512];
+
+	ASSERT_EQ(hex_decode(REFUSED_PAYLOAD, payload, sizeof(payload)), 0);
+	ASSERT_EQ(chain_uprobe_refused_event("foo", payload, "on_call",
+					     REFUSED_BUILD, REFUSED_OFFSET,
+					     "uprobe_refused", event), 0);
+	ASSERT_TRUE(strsprintf(link, sizeof(link), "\"program\":\"on_call\",%s",
+			       fields) > 0);
+	return evidence_with_link(doc, cap, event, link);
 }
 
 /*
@@ -449,6 +488,100 @@ static void a_refused_link_names_only_the_writers_words(void)
 	EXPECT_TRUE(str_contains(report, NO_CATEGORY));
 	EXPECT_TRUE(str_contains(report, "  NOTE  event after boot: link_refused foo\n"));
 	EXPECT_FALSE(str_contains(report, "[31m"));
+}
+
+#define IN_FILE(build, offset, category) \
+	"\"build_id\":\"" build "\",\"offset\":" offset ",\"category\":\"" category "\""
+#define FILE_LABEL(offset, category) \
+	"link_refused foo program on_call build 9512711d7e2d4f6c.. offset " offset " " category
+#define DOES_NOT_DERIVE(label) \
+	"  FAIL  eventlog: event 2 (" label ") digest does not derive from its fields\n"
+
+/* The digest of a link a file refused covers its build ID, offset and category. */
+static void a_link_a_file_refused_derives_from_what_its_digest_covers(void)
+{
+	static const char other_build[] =
+		"build 8512711d7e2d4f6c.. offset 0x35920 uprobe_refused) digest does not derive";
+	static char doc[16384], report[ATTEST_REPORT_MAX];
+	static struct attest_expect expect;
+	size_t len;
+
+	expect_seed(&expect);
+	len = evidence_with_file_refusal(doc, sizeof(doc),
+					 IN_FILE(REFUSED_BUILD, "219424", "uprobe_refused"));
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, "  NOTE  event after boot: "
+				 FILE_LABEL("0x35920", "uprobe_refused") "\n"));
+	EXPECT_FALSE(str_contains(report, "does not derive"));
+
+	len = evidence_with_file_refusal(doc, sizeof(doc),
+					 IN_FILE(REFUSED_BUILD, "219425", "uprobe_refused"));
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report,
+				 DOES_NOT_DERIVE(FILE_LABEL("0x35921", "uprobe_refused"))));
+
+	len = evidence_with_file_refusal(doc, sizeof(doc),
+					 IN_FILE(REFUSED_BUILD, "219424", "uprobe_site_mismatch"));
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report,
+				 DOES_NOT_DERIVE(FILE_LABEL("0x35920", "uprobe_site_mismatch"))));
+
+	len = evidence_with_file_refusal(doc, sizeof(doc),
+					 IN_FILE(OTHER_BUILD, "219424", "uprobe_refused"));
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, other_build));
+}
+
+/*
+ * A build ID that is no lower-case hex, a category of a device, an offset
+ * no __u32 holds and a record that names a device as well give no event
+ * and no label.
+ */
+static void a_link_a_file_refused_names_only_the_writers_words(void)
+{
+	static const char *const fields[] = {
+		IN_FILE("\\u001b[31m", "219424", "uprobe_refused"),
+		IN_FILE("9512711D", "219424", "uprobe_refused"),
+		IN_FILE(REFUSED_BUILD, "219424", "xdp_device_occupied"),
+		IN_FILE(REFUSED_BUILD, "4294967296", "uprobe_refused"),
+		IN_FILE(REFUSED_BUILD, "-5", "uprobe_refused"),
+		"\"ifindex\":7," IN_FILE(REFUSED_BUILD, "219424", "uprobe_refused"),
+	};
+	static char doc[16384], report[ATTEST_REPORT_MAX];
+	static struct attest_expect expect;
+	size_t len, i;
+
+	expect_seed(&expect);
+	for (i = 0; i < ARRAY_SIZE(fields); i++) {
+		len = evidence_with_file_refusal(doc, sizeof(doc), fields[i]);
+		EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+			  -EKEYREJECTED);
+		EXPECT_TRUE(str_contains(report, DOES_NOT_DERIVE("link_refused foo")));
+		EXPECT_FALSE(str_contains(report, "[31m"));
+	}
+}
+
+/* The digest covers one shape alone, so the fields of the other are no part of it. */
+static void a_link_a_device_refused_names_no_build_id(void)
+{
+	static char doc[16384], report[ATTEST_REPORT_MAX];
+	static struct attest_expect expect;
+	__u8 payload[32], event[32];
+	size_t len;
+
+	expect_seed(&expect);
+	ASSERT_EQ(hex_decode(REFUSED_PAYLOAD, payload, sizeof(payload)), 0);
+	ASSERT_EQ(chain_link_refused_event("foo", payload, "xdp_main", 7,
+					   "xdp_device_occupied", event), 0);
+	len = evidence_with_link(doc, sizeof(doc), event,
+				 "\"program\":\"xdp_main\",\"build_id\":\"0f\",\"ifindex\":7,\"device\":\"eth0\",\"category\":\"xdp_device_occupied\"");
+	EXPECT_EQ(attest_verify(doc, len, &expect, report, sizeof(report)),
+		  -EKEYREJECTED);
+	EXPECT_TRUE(str_contains(report, DOES_NOT_DERIVE("link_refused foo")));
 }
 
 /* What attest challenge writes, attest --challenge on the target reads. */
@@ -723,6 +856,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(record_without_digest_is_refused),
 	UNIT_CASE(a_refused_link_derives_from_what_its_digest_covers),
 	UNIT_CASE(a_refused_link_names_only_the_writers_words),
+	UNIT_CASE(a_link_a_file_refused_derives_from_what_its_digest_covers),
+	UNIT_CASE(a_link_a_file_refused_names_only_the_writers_words),
+	UNIT_CASE(a_link_a_device_refused_names_no_build_id),
 	UNIT_CASE(a_challenge_reads_back_as_the_target_takes_it),
 	UNIT_CASE(a_challenge_names_its_endorsement_key),
 	UNIT_CASE(challenge_notes_an_endorsement_key_on_rsa_or_refuses_on_request),

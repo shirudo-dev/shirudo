@@ -27,6 +27,12 @@ refused() {
 		"$1" "$1" "$2" "$1" "$3" "$4"
 }
 
+# A link a file refused; $4 is the build ID of the file.
+refused_in_file() {
+	printf '{"schema":1,"ts":"2026-11-20T00:00:0%sZ","type":"link_refused","digest":"%064d","upatch":{"name":"%s","payload_sha256":"%064d"},"link":{"program":"%s","build_id":"%s","offset":219424,"category":"uprobe_refused"}}' \
+		"$1" "$1" "$2" "$1" "$3" "$4"
+}
+
 # How many events of the JSON report have type $1.
 events() {
 	"$SHIRUDO" status --json --include-eventlog 2>/dev/null |
@@ -94,6 +100,23 @@ test_expect_success 'a link a device refused is listed under its upatch, and in 
 		"$W/json" &&
 	"$SHIRUDO" status --include-eventlog >"$W/table" 2>/dev/null &&
 	grep -q "link_refused  *one  *0\{16\}\.\.$" "$W/table"
+'
+
+test_expect_success 'a link a file refused is listed under its upatch, and in the JSON with its program, build ID, offset and category' '
+	{ record 1 upatch_load one; echo
+	  refused_in_file 2 one on_call 9512711d7e2d4f6c8a3b5d0e1f2a3b4c5d6e7f80
+	  echo; refused_in_file 3 one on_ret 9512711d; echo; } \
+		>"$SHIRUDO_EVENTLOG_PATH" &&
+	[ "$(entries)" = 3 ] &&
+	[ "$(events link_refused)" = 2 ] &&
+	"$SHIRUDO" status --json --include-eventlog >"$W/json" 2>/dev/null &&
+	grep -q "\"link\":{\"program\":\"on_call\",\"build_id\":\"9512711d7e2d4f6c8a3b5d0e1f2a3b4c5d6e7f80\",\"offset\":219424,\"category\":\"uprobe_refused\"}" \
+		"$W/json" &&
+	grep -q "\"link\":{\"program\":\"on_ret\",\"build_id\":\"9512711d\",\"offset\":219424,\"category\":\"uprobe_refused\"}" \
+		"$W/json" &&
+	! grep -q "\"ifindex\"" "$W/json" &&
+	"$SHIRUDO" status --include-eventlog >"$W/table" 2>/dev/null &&
+	[ "$(grep -c "link_refused  *one  *0\{16\}\.\.$" "$W/table")" = 2 ]
 '
 
 test_done

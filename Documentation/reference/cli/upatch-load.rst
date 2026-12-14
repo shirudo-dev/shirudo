@@ -15,7 +15,7 @@ register.
 Runs on: target, as root with the runtime binary. Requires: ``init``
 completed this boot. Changes measured state: yes, one ``upatch_load``
 event, and one ``link_refused`` event for each program and failure
-category with which a device refused a link of the plan.
+category with which a device or a file refused a link of the plan.
 
 Usage
 -----
@@ -98,7 +98,13 @@ Description
    build ID the link names. Where it has not, a link whose
    ``on_refusal`` is ``"skip"`` is left out, and any other link fails
    the load (``attach_target_missing``, ``binary_mismatch``;
-   :doc:`/upatches/write/attach-kinds`). After the
+   :doc:`/upatches/write/attach-kinds`). A file of that build can
+   still refuse the link, with other bytes at the offset than the link
+   expects, an offset the kernel takes no probe at, or as a file on
+   overlayfs. A ``"skip"`` link
+   is then left out with a warning in the journal, and any other link
+   fails the load (``uprobe_site_mismatch``, ``uprobe_refused``,
+   ``attach_target_overlay``). After the
    device links of a plan it runs the attach script a second time,
    removes each device link the second plan does not name, or that
    reads as on the same device as another link of its program, and writes
@@ -111,10 +117,11 @@ Description
 #. It extends the register with the ``upatch_load`` event for the name and
    payload digest, and appends the event to the eventlog (``tpm_extend``
    phase).
-#. It records each link of the plan that a device refused, whatever the
-   link's ``on_refusal``: one ``link_refused`` event and eventlog
-   record for each program and failure category, with the first device
-   that refused (:doc:`/reference/eventlog`). A load counts these
+#. It records each link of the plan that a device or a file of the
+   link's build refused, whatever the link's ``on_refusal``: one
+   ``link_refused`` event and eventlog record for each program and
+   failure category, with the first device or file that refused
+   (:doc:`/reference/eventlog`). A load counts these
    records with its own before it writes its archive: when
    ``eventlog.max_bytes`` leaves no room for all of them, it is undone
    and fails with ``eventlog_full`` (``tpm_extend`` phase), as a

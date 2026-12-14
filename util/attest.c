@@ -538,7 +538,7 @@ out:
 
 struct record {
 	char	type[16];
-	char	label[UPATCH_NAME_MAX + 128];
+	char	label[UPATCH_NAME_MAX + 160];
 	__u8	digest[32];
 	bool	derived;	/* digest follows from the record's fields */
 };
@@ -565,6 +565,8 @@ struct signed_fields {
 	char sig_hex[2 * TPM_SIGNATURE_MAX + 1];
 	struct tpm_attestation wire;
 };
+
+#define LINK_OFFSET_NONE	(-1)
 
 struct parse {
 	struct signed_fields quote, reg, reg_after, nvpcr, nvpcr_after;
@@ -611,7 +613,10 @@ struct parse {
 	char		key_sha_hex[65];
 	char		link_program[CHAIN_LINK_PROGRAM_MAX + 1];
 	char		link_category[CHAIN_LINK_CATEGORY_MAX + 1];
+	char		link_build_id[CHAIN_LINK_BUILD_ID_MAX + 1];
 	__s64		link_ifindex;
+	/* LINK_OFFSET_NONE for a record without one: 0 is an offset. */
+	__s64		link_offset;
 	struct record	*recs;
 	size_t		n_recs;
 	__u32		inits;		/* init records this boot */
@@ -654,6 +659,35 @@ static bool tree_id_word(const char *s)
 	return true;
 }
 
+/* The label shows the first digits of a build ID, which can be 128. */
+#define LABEL_BUILD_ID_DIGITS	16
+
+/*
+ * The same for a link a file refused, which the record names by the
+ * build ID of the file and the offset in it: hex digits and a number.
+ */
+static int on_uprobe_refused(const struct parse *p, struct record *r)
+{
+	bool cut = strlen(p->link_build_id) > LABEL_BUILD_ID_DIGITS;
+	__u8 payload[32], event[32];
+
+	if (p->link_ifindex || p->link_offset < 0 ||
+	    p->link_offset > UINT32_MAX ||
+	    hex_decode(p->upatch_payload_hex, payload, 32) ||
+	    chain_uprobe_refused_event(p->upatch_name, payload, p->link_program,
+				       p->link_build_id, (__u32)p->link_offset,
+				       p->link_category, event))
+		return 0;
+	r->derived = !memneq_explicit(event, r->digest, 32);
+	if (strsprintf(r->label, sizeof(r->label),
+		       "%s program %s build %.*s%s offset 0x%llx %s",
+		       p->upatch_name, p->link_program, LABEL_BUILD_ID_DIGITS,
+		       p->link_build_id, cut ? ".." : "", (__u64)p->link_offset,
+		       p->link_category) < 0)
+		return -E2BIG;
+	return 0;
+}
+
 /*
  * A link a device refused is named by all its digest covers once the
  * event computes from them: it takes a program and a category of its own
@@ -667,7 +701,10 @@ static int on_link_refused(const struct parse *p, struct record *r)
 	if (!upatch_name_valid(p->upatch_name) ||
 	    strscpy(r->label, p->upatch_name, sizeof(r->label)) < 0)
 		return -EINVAL;
-	if (p->link_ifindex <= 0 || p->link_ifindex > UINT32_MAX ||
+	if (p->link_offset != LINK_OFFSET_NONE)
+		return on_uprobe_refused(p, r);
+	if (p->link_build_id[0] ||
+	    p->link_ifindex <= 0 || p->link_ifindex > UINT32_MAX ||
 	    hex_decode(p->upatch_payload_hex, payload, 32) ||
 	    chain_link_refused_event(p->upatch_name, payload, p->link_program,
 				     (__u32)p->link_ifindex, p->link_category,
@@ -821,7 +858,9 @@ static int on_record(void *ctx)
 	p->key_sha_hex[0] = '\0';
 	p->link_program[0] = '\0';
 	p->link_category[0] = '\0';
+	p->link_build_id[0] = '\0';
 	p->link_ifindex = 0;
+	p->link_offset = LINK_OFFSET_NONE;
 	p->anchor[0] = '\0';
 	p->writer_public_hex[0] = '\0';
 	p->bound_in[0] = '\0';
@@ -1062,6 +1101,9 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		{ "ifindex", JSON_T_INT, &p->link_ifindex, 0, 0, NULL, 0 },
 		{ "category", JSON_T_STRING, p->link_category,
 		  sizeof(p->link_category), 0, NULL, 0 },
+		{ "build_id", JSON_T_STRING, p->link_build_id,
+		  sizeof(p->link_build_id), 0, NULL, 0 },
+		{ "offset", JSON_T_INT, &p->link_offset, 0, 0, NULL, 0 },
 	};
 	struct json_field rec_sub[] = {
 		{ "type", JSON_T_STRING, p->type,
@@ -1132,6 +1174,7 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 	p->rec_pcr = -1;
 	p->rec_phase_pcr = -1;
 	p->rec_reset = -1;
+	p->link_offset = LINK_OFFSET_NONE;
 	ret = json_parse(evidence, len, top, ARRAY_SIZE(top));
 	if (ret || !top[0].seen || !top[1].seen || !top[2].seen ||
 	    !top[3].seen || !top[4].seen || !top[5].seen ||

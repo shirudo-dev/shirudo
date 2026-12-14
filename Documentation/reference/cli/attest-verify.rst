@@ -71,7 +71,11 @@ checks:
 Each event after boot gets a note with what its digest covers. For a
 link that a device refused it reads ``event after boot: link_refused
 <name> program <program> ifindex <n> <category>``. The device's name is
-in the record and not in the digest, so the note leaves it out.
+in the record and not in the digest, so the note leaves it out. For a
+link that a file refused it reads ``event after boot: link_refused
+<name> program <program> build <build-id> offset 0x<offset>
+<category>``, with the first 16 digits of the build ID and ``..`` after
+them where it has more. The digest covers the whole build ID.
 
 Without ``--ak-name``, the report notes that the key is not pinned, and
 a document from any TPM passes the key checks. Without ``--cert`` or

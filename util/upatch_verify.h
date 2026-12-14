@@ -162,7 +162,9 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * skipped: a device the plan names with on_refusal "skip" that refuses
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it
- * is no difference; without either the device counts as uncovered.
+ * is no difference; without either the device counts as uncovered. With
+ * dev NULL, once for a upatch, the count of its "skip" links into files
+ * that a file of their build refuses.
  * away: a link whose device is in another network namespace, with the
  * index it has there. No plan names that device and the link stays, so
  * it is no difference either.
@@ -188,11 +190,15 @@ enum upatch_link_state {
 	 * link into a file, whatever keeps it out.
 	 */
 	UPATCH_LINK_PENDING,
-	/* In the plan and not pinned, for the reason the device shows. */
+	/*
+	 * In the plan and not pinned, for the reason the device shows, or
+	 * the file where it holds other bytes than the link expects.
+	 */
 	UPATCH_LINK_REFUSED,
 	/*
 	 * The same, of a link the plan leaves out when it is refused, or
-	 * when its path names no file of its build.
+	 * when its path names no file of its build; of a link into a file,
+	 * also when this boot's records hold the kernel's refusal.
 	 */
 	UPATCH_LINK_SKIPPED,
 	/* Pinned, and the plan does not name it for its program. */
@@ -226,6 +232,8 @@ struct upatch_device_link {
 	const char		*build_id;
 	__u32			offset;
 	__u64			cookie;
+	/* Of a link that is not attached: its path holds no file of its build. */
+	bool			no_file;
 };
 
 /* The word for a state in reports: attached, pending, and so on. */

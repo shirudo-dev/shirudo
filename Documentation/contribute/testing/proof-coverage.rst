@@ -1090,14 +1090,18 @@ Attestation, event logs, and TPM
      - ``on_record()``
      - Eventlogs of 1 to 3 records: an init of any reset count, the load
        of a BPF upatch, the unload of a Java one, a tree operation, the
-       leave of a tree, a link that a device refused or another type,
-       each with or without a record word, a digest, fields that decode
-       and a valid name or tree ID; hex decoding and event digests as
+       leave of a tree, a link that a device refused, a link that a file
+       refused or another type, each with or without a record word, a
+       digest, fields that decode and a valid name or tree ID; hex
+       decoding and event digests as
        stubs, the record types and their tags as copies
      - Refuses exactly where ``step`` of ``Shirudo.AttestReplay`` does and
        keeps the records of the last init, their digests, which are
        derived, ``inits_epoch`` and the last init's reset count and digest
-       as it does; a record without a digest is refused
+       as it does; a record without a digest is refused; a link that a
+       file refused derives under the event of a file and not under a
+       device's, and a record that names a device and a build ID
+       derives nothing
    * - ``attest-pcr``
      - ``on_pcr()`` of the evidence parser
      - Every index and 64-byte value text
@@ -1108,13 +1112,15 @@ Attestation, event logs, and TPM
      - ``chain_upatch_tag()``, ``chain_upatch_event()``,
        ``chain_key_event()``, ``chain_tree_event()``,
        ``chain_tree_leave_event()``, ``chain_link_refused_event()``,
-       ``chain_fold()``, ``chain_history_step()``, ``chain_init_event()``
-       of an empty set
+       ``chain_uprobe_refused_event()``, ``chain_fold()``,
+       ``chain_history_step()``, ``chain_init_event()`` of an empty set
      - Names and tree IDs of 0 to 8, 126 to 128 and 255 to 257 bytes;
        every payload, digest, sequence number, register and history root;
        of a refused link each category with every device index, a
        category outside the five, and before a name of one byte every
-       program of up to 3 bytes
+       program of up to 3 bytes; of a link that a file refused each
+       category with every offset, a category of a device, and before a
+       name of one byte every build ID text of up to 4 characters
      - SHA-256 is given exactly the bytes of the Lean model
        ``Shirudo.Events``: the tag and its NUL, then the fixed fields, the
        name cut at 256 bytes, the tree ID at 127 and the sequence number
@@ -1124,6 +1130,11 @@ Attestation, event logs, and TPM
        most significant byte first and its category and program each
        with a NUL, and a category outside the five, the index 0, a
        program that is no identifier and one of 64 bytes hash nothing
+       and give ``-EINVAL`` and zeros; a link that a file refused has its
+       offset most significant byte first and its category, program and
+       build ID each with a NUL, and a category that is none of its
+       three, a build ID that is not an even count of lowercase hex
+       digits, one of 130 digits and a program of 64 bytes hash nothing
        and give ``-EINVAL`` and zeros
    * - ``measured-fold-model``
      - ``measured_event()``, ``measured_holds()``
@@ -2183,7 +2194,9 @@ Attestation, event logs, and TPM
        the events ``attest verify`` expects, in order, or the strings the
        two folds hash hold such a collision; ``verify_events``,
        ``verify_history``: those digests name the events; ``upatch_cut``,
-       ``listing_newline``, ``sorts_tie``: where the domain ends
+       ``listing_newline``, ``sorts_tie``: where the domain ends;
+       ``uprobe_needs_nul``: without the NUL after a build ID, a digit
+       moves into the name and the bytes stay the same
      - SHA-256 maps no two different strings the histories hash to one
        digest and none to 32 zero bytes, for ``verify_sound`` only the
        64-byte strings of the folds; names ``upatch_name_valid()``
@@ -2191,10 +2204,13 @@ Attestation, event logs, and TPM
        predict`` expects any name of 1 to 256 bytes; tree IDs of at most
        127 bytes; sequence numbers of a ``__s64``; of a refused link the
        categories, programs and device indices
-       ``chain_link_refused_event()`` hashes
+       ``chain_link_refused_event()`` hashes; of a link that a file
+       refused the categories, programs and build IDs
+       ``chain_uprobe_refused_event()`` hashes, with a name
+       ``upatch_name_valid()`` accepts
      - CBMC, ``chain-events``, names and tree IDs of up to 8, of 126 to
-       128 and of 255 to 257 bytes, and a refused link's programs of up
-       to 3 bytes;
+       128 and of 255 to 257 bytes, a refused link's programs of up to 3
+       bytes and build ID texts of up to 4 characters;
        the listing of a non-empty set and the NV extend by review
    * - ``Shirudo.Measured``, ``measured_event()`` of
        :src:`util/measured.c` and the refused links
@@ -2218,10 +2234,10 @@ Attestation, event logs, and TPM
        :src:`builtin-upatch.c`, :src:`builtin-init.c`,
        :src:`builtin-keys.c` and :src:`builtin-bpm.c` write
      - ``read_upatch``, ``read_init``, ``read_key``, ``read_tree``,
-       ``read_leave``, ``read_link``: every
+       ``read_leave``, ``read_link``, ``read_file_link``: every
        record the writers give reads back as exactly the events
        ``Shirudo.Measured`` folds, whatever its other fields hold, and
-       the record of a refused link as none;
+       the record of a link that a device or a file refused as none;
        ``load_from_fields``, ``unload_from_fields``, ``init_from_type``:
        from any line, a load or an unload comes only from that line's
        ``type`` and ``upatch`` member, or from an entry of an init

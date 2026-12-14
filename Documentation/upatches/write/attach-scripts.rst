@@ -335,14 +335,18 @@ A link into a file is a table of these fields:
        is attached at its offset unchecked.
    * - ``on_refusal``
      - ``"fail"`` or ``"skip"``, ``"fail"`` when left out: what a path
-       that names no file of the build means.
+       that names no file of the build means, and a file of the build
+       that refuses the link.
 
 A path that names no file, and a path whose file has another build ID,
 is no file of the build. With ``"skip"`` such a link is left out and
 the plan is applied without it. With ``"fail"`` it fails a load, and
 ``status`` reports it until a reconcile pass finds the build at the
-path. :doc:`/upatches/write/attach-kinds` gives what each operation
-does.
+path. A file of the build refuses a link when it does not hold the
+bytes of ``expect`` at the offset, or when the kernel takes no probe
+there. ``on_refusal`` decides the same way, and the measurement
+register and the eventlog record the refusal either way.
+:doc:`/upatches/write/attach-kinds` gives what each operation does.
 
 shirudo holds a link for as long as the plan names it, by program,
 file, build ID, offset and cookie, also when the path names another
@@ -1058,8 +1062,9 @@ loader whose data holds it, so an edited script never runs.
      - Writes, labels and attaches nothing. Under ``PlansApplied`` it
        lists each difference between the plan and the links on devices,
        the count of links into files that are not attached and of those
-       the plan does not name, each map that lacks entries of the plan
-       and each ``"skip"`` link a device refuses, and under
+       the plan does not name, each map that lacks entries of the plan,
+       each ``"skip"`` link a device refuses and the count of ``"skip"``
+       links that files of their build refuse, and under
        ``BinariesCovered`` each file that lacks a policy bit of the
        plan.
    * - ``upatch get``

@@ -157,18 +157,27 @@ Event kinds
        value after the event.
    * - ``link_refused``
      - ``shirudo upatch load`` and ``shirudo upatch reconcile``, when a
-       device refuses a link that the plan of the upatch's attach script
-       names: once per boot for each upatch, program and ``category``,
-       with the first device that refused. A load writes it after its
+       device or a file refuses a link that the plan of the upatch's
+       attach script names: once per boot for each upatch, program and
+       ``category``, with the first device or file that refused. A file
+       refuses a link when it has the build ID the link names and the
+       probe still does not go in; a link whose path holds no file of
+       that build writes no record. A load writes the record after its
        ``upatch_load`` record, or after it took back a load that the
        refusal failed. Boot restore writes none: the first reconcile
        pass after ``init`` records a refusal that still stands.
      - ``upatch``: object with ``name`` and ``payload_sha256``.
-       ``link``: object with ``program`` (the program's name),
-       ``ifindex`` (integer), ``device`` (the device's name at the
-       attach) and ``category``: ``xdp_device_occupied``,
+       ``link``: object with ``program`` (the program's name) and
+       ``category``, and between the two either the device or the file.
+       For a device: ``ifindex`` (integer) and ``device`` (the device's
+       name at the attach), with the category ``xdp_device_occupied``,
        ``xdp_native_unsupported``, ``xdp_multibuf_unsupported``,
-       ``xdp_driver_refused`` or ``tcx_chain_full``, see
+       ``xdp_driver_refused`` or ``tcx_chain_full``. For a file:
+       ``build_id`` (the GNU build ID of the file in lowercase hex) and
+       ``offset`` (the file offset of the probe, an integer), with the
+       category ``uprobe_site_mismatch``, ``uprobe_refused`` or
+       ``attach_target_overlay``. The
+       record does not hold the file's path. See
        :doc:`failure-categories`.
 
 Fields of an init record
@@ -247,7 +256,8 @@ record's own fields and fails a record whose digest does not derive
 from them. Its report names a record by what the digest covers: the
 upatch name, the tree ``seq`` and ``operation_digest``, the
 certificate's ``cert_sha256``, or a refused link's upatch name,
-``program``, ``ifindex`` and ``category``. A tree operation's ``op`` and
+``program``, ``category`` and either ``ifindex`` or the first 16 digits
+of ``build_id`` with ``offset``. A tree operation's ``op`` and
 ``id``, a key's ``fingerprint`` and a refused link's ``device`` are not
 shown, as verify cannot tie them to the digest. Evidence with a record
 ``type`` other than lowercase letters and ``_``, or a upatch or
@@ -278,9 +288,13 @@ document.
    * - ``tree_leave``
      - ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
        tree_id)``
-   * - ``link_refused``
+   * - ``link_refused`` of a device
      - ``SHA256("shirudo-link-refused\0" || payload_sha256 || ifindex ||
        category || "\0" || program || "\0" || name)``
+   * - ``link_refused`` of a file
+     - ``SHA256("shirudo-uprobe-refused\0" || payload_sha256 || offset ||
+       category || "\0" || program || "\0" || build_id || "\0" ||
+       name)``
 
 - ``name`` is the upatch name's bytes without a terminating NUL, at most
   256 bytes.
@@ -289,11 +303,17 @@ document.
 - ``tree_id`` is the tree ID's bytes without a terminating NUL, at most
   127 bytes.
 - ``ifindex`` is the device's interface index as a 4-byte big-endian
-  integer, never 0. ``category`` is one of the four words a
-  ``link_refused`` record takes, and ``program`` 1 to 63 letters,
-  digits and ``_``. Neither holds a NUL, so the one behind each ends
-  it. A ``link_refused`` record with other values has no digest, and
-  every reader that derives digests refuses it.
+  integer, never 0, and ``offset`` the file offset as one, which can be
+  0. ``category`` is one of the words a ``link_refused`` record takes
+  for a device or for a file, ``program`` 1 to 63 letters, digits and
+  ``_``, and ``build_id`` the record's hex digits as text, an even
+  count from 2 to 128 of ``0`` to ``9`` and ``a`` to ``f``. None holds
+  a NUL, so the one behind each ends it. A ``link_refused`` record with
+  other values, with a category of the other kind, or with the fields
+  of a device and of a file has no digest, and every reader that
+  derives digests refuses it. ``attest verify`` reads an ``ifindex`` of
+  0 and an ``offset`` of -1, which no writer gives, as a field the
+  record lacks.
 - ``set_digest`` is the SHA-256 of one line ``<payload_sha256> <name>\n``
   per member of ``set``, prefixed with ``java `` for a member whose
   ``type`` is ``java``, sorted by name, concatenated. An empty set

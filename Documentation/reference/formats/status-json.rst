@@ -352,8 +352,11 @@ written as U+FFFD, and a control character as its JSON escape.
    * -
      - ``OK``
      - ``every attach plan is applied, with exceptions (<n>): ...``,
-       each ``<upatch> on <device> (skipped: <why>)`` or ``<upatch> on
-       ifindex <n> (kept: its device left the namespace)``
+       each ``<upatch> on <device> (skipped: <why>)``, ``<upatch> on
+       ifindex <n> (kept: its device left the namespace)`` or
+       ``<upatch> (skipped: <n> uprobe links that files of their build
+       refuse)``, which reads ``1 uprobe link that a file of its build
+       refuses`` for one
    * -
      - ``WARN``
      - ``<n> differences between attach plans and what is applied:
@@ -800,8 +803,9 @@ Optional blocks
        ``/var/lib/shirudo/eventlog``, all boots, with ``ts``, ``type``
        and ``digest``, plus ``set_digest`` for ``init``, ``upatch``
        (``name``, ``payload_sha256``) for upatch events and for a
-       refused link, and ``link`` (``program``, ``ifindex``, ``device``,
-       ``category``) for a refused link. A line that
+       refused link, and ``link`` for a refused link: ``program`` and
+       ``category``, with ``ifindex`` and ``device`` between them for a
+       device, or ``build_id`` and ``offset`` for a file. A line that
        does not parse, one that holds a NUL byte among them, gives
        ``{"type": "unparseable"}``, and the lines after it follow. A
        last line without its newline, an append that did not finish,

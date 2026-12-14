@@ -6,10 +6,11 @@
 -- node may lack that file, so both links ask to be skipped. The .rodata
 -- of the upatch has the build ID and the offset.
 --
--- Two files are for the tests. While DIR/strict is a file with a build
+-- Three files are for the tests. While DIR/strict is a file with a build
 -- ID, the plan has a link into DIR/wanted that does not ask to be
 -- skipped. While DIR/mismatch is one, the plan has a link into it that
--- expects bytes no function starts with.
+-- expects bytes no function starts with, and that link asks to be skipped
+-- while DIR/lenient is one too.
 
 local DIR = "/tmp/shirudo-uprobe-plan/"
 local COOKIE = 42
@@ -39,6 +40,7 @@ function attach(input)
 		links[#links + 1] = {
 			program = "on_call", file = DIR .. "mismatch", build_id = build,
 			offset = offset, expect = string.rep("\0", 8),
+			on_refusal = shirudo.build_id(DIR .. "lenient") and "skip" or "fail",
 		}
 	end
 	return { links = links }

@@ -198,13 +198,24 @@ Uprobe links
      - The plan names the link and the upatch does not hold it in the
        file at the path. With the reason ``not attached`` the file has
        the link's build, and the next pass of ``upatch reconcile``
-       attaches the link. With ``its file is absent``, ``its file is of
-       another build``, ``its path names no regular file`` or ``its
+       attaches the link, or tries again where the kernel took no
+       probe at the offset. With ``its file is absent``, ``its file is
+       of another build``, ``its path names no regular file`` or ``its
        file cannot be read`` the link waits for a file of its build.
+   * - ``refused``
+     - The file has the link's build and not the bytes the link expects
+       at its offset, or the offset lies outside it, with the reason
+       ``its file does not hold what the link expects at its offset``,
+       or the file is on overlayfs, with ``its file is on overlayfs``.
+       Each pass tries the link again.
    * - ``skipped``
-     - The path names no file of the link's build, and the plan gives
-       the link ``on_refusal = "skip"``. The plan is applied without
-       it. The reason is one of the first three above.
+     - The plan gives the link ``on_refusal = "skip"`` and is applied
+       without it. Either the path names no file of the link's build,
+       with one of the first three reasons of a link that waits. Or the
+       file of its build refuses the link, with the reason of
+       ``refused``, or with ``refused by the kernel`` once this boot's
+       eventlog holds a ``link_refused`` record with ``uprobe_refused``
+       for the program.
    * - ``unplanned``
      - The upatch holds a link that the plan does not name, with the
        reason ``not in the plan``. The next pass removes it.

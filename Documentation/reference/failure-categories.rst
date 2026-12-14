@@ -131,7 +131,7 @@ Categories
          the message ``chain_drift``.
        - The register is not the one ``init`` bound: ``EACCES``. The
          load is undone. A reconcile pass meets it when it records a
-         link that a device refused, and stops.
+         link that a device or a file refused, and stops.
        - This boot's eventlog records do not fold to the register:
          ``EBADMSG``. Nothing changed.
        - From ``upatch reconcile``, the archive of a loaded upatch with
@@ -152,7 +152,7 @@ Categories
      - ``pre_flight``, ``tpm_extend``
      - ``ENOSPC``. The eventlog would exceed ``eventlog.max_bytes``.
        Nothing was loaded or measured. In ``tpm_extend`` the records of
-       the links that devices refused have no room: a load was undone,
+       the links that devices or files refused have no room: a load was undone,
        and a reconcile pass kept the links it attached and recorded no
        refusal that did not fit.
      - Raise ``eventlog.max_bytes`` in the signed config, see
@@ -301,9 +301,10 @@ Categories
        build ID that shirudo can read stay the same. The line ``upatch:
        uprobe target <path> is on overlayfs ...`` names the file.
        Nothing was loaded. In ``link_create``, the file of a link of a
-       plan is one, and the line ``uprobe: cannot attach <program> at
-       offset 0x<offset> of <file>: the file is on overlayfs ...`` names
-       it.
+       plan is one, the link says ``on_refusal = "fail"``, and the line
+       ``uprobe: cannot attach <program> at offset 0x<offset> of
+       <file>: the file is on overlayfs ...`` names it. The load was
+       undone, and the eventlog has a ``link_refused`` record.
      - Build the upatch for the path of the file in the directory of its
        layer, which is a file of the file system below, or name that
        path in the attach script.
@@ -313,9 +314,12 @@ Categories
        lies outside the file, or bytes at its offset, in ``expect``,
        that the file does not hold there, while the file has the build
        ID the link names. The offset in the attach script is not the one
-       of that build. The load was undone, whatever the link's
-       ``on_refusal``; a boot restore failed and a reconcile pass
-       stopped the same way.
+       of that build, or the file does not hold what its build ID
+       stands for. The link's ``on_refusal`` is ``"fail"``: the load
+       was undone. A boot restore leaves the link out with a warning
+       and fails on none. A link whose
+       ``on_refusal`` is ``"skip"`` is left out instead and fails
+       nothing. Either way the refusal is recorded, see below.
      - Read the offset from the build the link names and rebuild the
        upatch. See :doc:`/upatches/write/attach-kinds`.
    * - ``uprobe_refused``
@@ -324,9 +328,11 @@ Categories
        the plan into a file: ``perf_event_open`` gave ``EINVAL``,
        ``ENOEXEC`` or the kernel's error 524, as it does for an offset
        that is not the start of an instruction it can probe in a file
-       that a process maps. The load was undone, whatever the link's
-       ``on_refusal``; a boot restore failed and a reconcile pass
-       stopped the same way.
+       that a process maps. The link's ``on_refusal`` is ``"fail"``:
+       the load was undone. A boot restore leaves the link out with a
+       warning and fails on none. A
+       link whose ``on_refusal`` is ``"skip"`` is left out instead and
+       fails nothing. Either way the refusal is recorded, see below.
      - Check the offset against the build the link names and rebuild
        the upatch. See :doc:`/upatches/write/attach-kinds`.
    * - ``signature_rejected``
@@ -450,12 +456,17 @@ records no event, after removing an archive of the directive's payload.
 
 A link that its device refuses with ``xdp_native_unsupported``,
 ``xdp_multibuf_unsupported``, ``xdp_driver_refused``,
-``xdp_device_occupied`` or ``tcx_chain_full`` is also recorded.
+``xdp_device_occupied`` or ``tcx_chain_full`` is also recorded, and so
+is a link that a file of its build refuses with
+``uprobe_site_mismatch``, ``uprobe_refused`` or
+``attach_target_overlay``.
 ``upatch load`` and ``upatch reconcile`` extend the register with a
 ``link_refused`` event and append its record, once per boot for each
 upatch, program and category, see :doc:`eventlog`. That holds for a link
 whose ``on_refusal`` is ``"skip"`` too, which fails nothing and reports
-``ok``.
+``ok``. A reconcile pass does not stop at a link that a device or a
+file refuses, whatever its ``on_refusal``: it records the refusal,
+reports ``ok`` and tries the link again the next time it runs.
 
 Refusals before a command runs
 ------------------------------

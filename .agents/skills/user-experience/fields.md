@@ -52,12 +52,12 @@ last column, never aligned with the names here.
 | CPUs of a per-CPU map | `CPUs:` | | `n_cpus` | `upatch map` | |
 | Program a link of a plan names | | PROGRAM | `program` | an attach plan, `upatch plan`, `upatch replay`, the eventlog, `status` eventlog, `upatch get` | |
 | Signed section of that program | | SECTION | `section` in a link object | `upatch get`, `upatch plan`, `upatch replay` | |
-| What a plan asks for when a device refuses a link, or a path holds no file of a link's build | | ON REFUSAL | `on_refusal`, `fail` or `skip` | an attach plan, `upatch plan`, `upatch replay` | |
+| What a plan asks for when a device refuses a link, a path holds no file of a link's build, or a file of that build refuses the link | | ON REFUSAL | `on_refusal`, `fail` or `skip` | an attach plan, `upatch plan`, `upatch replay` | |
 | Device links of a plan | `Device links (<n>):` | | `links`, an array of link objects | `upatch plan`, `upatch replay` | |
 | Links of a plan into files | `Uprobe links (<n>):`, only for a upatch with a uprobe program by plan | | `uprobe_links`, an array of link objects, always there | `upatch plan`, `upatch replay` | |
 | Path of the file a link goes into | | FILE, the last column but REASON | `file` | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | `?` and `null` for a link no plan names |
-| GNU build ID a link's file must have | | BUILD ID | `build_id`, lower-case hex of all its bytes | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | `?` and `null` for a link no plan names |
-| File offset of a link's probe | | OFFSET | `offset`, a number | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | an OFFSET cell is hex, `0x35920`; `offset 0x<n>` in messages |
+| GNU build ID a link's file must have | | BUILD ID | `build_id`, lower-case hex of all its bytes | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive, the eventlog, `status` eventlog | `?` and `null` for a link no plan names; `build_id=<hex>` in the DETAIL cell of `status`, cut to 16 digits and `..` |
+| File offset of a link's probe | | OFFSET | `offset`, a number | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive, the eventlog, `status` eventlog | an OFFSET cell is hex, `0x35920`; `offset 0x<n>` in messages; `offset=0x<n>` in the DETAIL cell of `status` |
 | Cookie of a link | | COOKIE | `cookie`, a number | an attach plan, `upatch plan`, `upatch replay`, `upatch get`, the link table of a keepalive | a COOKIE cell is hex, `0x0` |
 | Bytes a link expects at its offset | | | `expect`, lower-case hex, `null` without them | an attach plan (a string), `upatch plan`, `upatch replay` | |
 | Map entries of a plan | `Map entries (<n>):` | MAP, KEY, VALUE | `map_entries`, an array of objects with `map`, and `key` and `value` in hex | `upatch plan`, `upatch replay` | a KEY or VALUE cell shows 32 bytes and `..` |

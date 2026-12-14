@@ -276,12 +276,19 @@ the formulas, ``\0`` is the NUL that ends the tag.
    * - ``key_revoke``
      - ``SHA256("shirudo-key-revoke\0" || cert_sha256)``
      - live config activation that revokes an enrolled key
-   * - ``link_refused``
+   * - ``link_refused`` of a device
      - ``SHA256("shirudo-link-refused\0" || payload_sha256 || ifindex ||
        category || "\0" || program || "\0" || name)``, ``ifindex`` as
        four big-endian bytes
      - ``upatch load`` and ``upatch reconcile``, for a link of an attach
        script's plan that its device refuses
+   * - ``link_refused`` of a file
+     - ``SHA256("shirudo-uprobe-refused\0" || payload_sha256 || offset ||
+       category || "\0" || program || "\0" || build_id || "\0" ||
+       name)``, ``offset`` as four big-endian bytes and ``build_id`` as
+       its lowercase hex digits
+     - ``upatch load`` and ``upatch reconcile``, for a link of an attach
+       script's plan that a file of the link's build refuses
 
 ``cert_sha256`` in the ``init`` event covers the BPF trust set in effect:
 the SHA-256 of the certificate's DER when the set has one member, else
@@ -325,12 +332,29 @@ the register lock. Boot restore records none, which keeps it one event,
 and the first reconcile pass after ``init`` records what still stands.
 The device's name is in the record for the reader and not in the digest.
 
+A link into a file is refused when the file has the build ID the link
+names and the probe still does not go in: the file does not hold the
+bytes the link expects at its offset (``uprobe_site_mismatch``), the
+kernel takes no probe there (``uprobe_refused``), or the file is on
+overlayfs (``attach_target_overlay``). That is an event of
+the same record type under a tag of its own. Its digest covers the
+upatch, the program, the build ID, the offset and the category, so an
+operator can tell which build of a library a program is missing from.
+The path is in neither the record nor the digest: the build ID names
+the file's content wherever it is installed, and a path would put a
+string that root chooses into the evidence. A link whose path holds no
+file, or a file of another build, is no refusal and no event. Which
+files a node has installed is a fact of the node, as its devices are,
+and a plan that names a file a node lacks is applied as it is.
+
 Lean 4 proves that these encodings tell every two events apart, a Java
 event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, the
 names of 1 to 256 bytes that ``attest predict`` takes for a load, an
 unload or a refused link, tree IDs of up to 127 bytes,
-every sequence number, and every program, device index and category of
-a refused link that ``chain_link_refused_event()`` hashes, and that the
+every sequence number, every program, device index and category of
+a refused link that ``chain_link_refused_event()`` hashes, and every
+program, build ID, offset and category of one that
+``chain_uprobe_refused_event()`` hashes, and that the
 ``init`` listing spells one set of
 distinct names whatever order ``qsort()`` leaves. With the register's
 fold, equal registers then come from the same events in the same order

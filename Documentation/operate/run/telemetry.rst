@@ -449,14 +449,16 @@ eventlog, is read with ``shirudo status --json`` on the target.
        pass retries it at a cost to the target until the device or the
        file changes or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes. A link with
-       ``on_refusal = "skip"`` that its device refuses does not raise
-       it: the pair stays ``01``, ``attach_missing`` counts the link and
-       only the detail in ``status`` names it.
+       ``on_refusal = "skip"`` that its device or a file of its build
+       refuses does not raise it: the pair stays ``01``,
+       ``attach_missing`` counts the link and only the detail in
+       ``status`` names it.
    * - ``attach_missing`` above ``0`` while ``PlansApplied`` is ``01``
-     - A device refuses a link whose ``on_refusal`` is ``"skip"``. The
-       signer of the upatch chose to leave such a device out, so the
-       verdict stays ``ok``; whether a node may run without the link is
-       the operator's to decide.
+     - A device, or a file of a link's build, refuses a link whose
+       ``on_refusal`` is ``"skip"``. The signer of the upatch chose to
+       leave such a device or file out, so the verdict stays ``ok``;
+       whether a node may run without the link is the operator's to
+       decide.
    * - ``attach_sha256`` changes
      - A link of a loaded upatch was attached, removed, refused or
        moved in its tcx chain, or a device it is on was renamed. A node

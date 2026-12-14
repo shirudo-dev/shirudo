@@ -497,8 +497,11 @@ static void a_link_into_a_file_is_written_with_its_file_in_place_of_a_device(voi
 		     "\"state\":\"unplanned\",\"reason\":\"not in the plan\"}]");
 }
 
-/* A plan names a link for each build it knows, and a node has one of them. */
-static void a_link_table_leaves_out_the_links_into_files_a_plan_skips(void)
+/*
+ * A plan names a link for each build it knows, and a node has one of them.
+ * A link its plan skips in a file of its build is one the node lacks.
+ */
+static void a_link_table_leaves_out_the_links_a_plan_skips_for_want_of_a_file(void)
 {
 	char file[] = "/usr/lib/libssl.so.3", build_id[] = LIBSSL_BUILD;
 	struct upatch_device_link link = {
@@ -518,6 +521,7 @@ static void a_link_table_leaves_out_the_links_into_files_a_plan_skips(void)
 	ASSERT_EQ(upatch_link_table_add(&device, &table), 0);
 	link.state = UPATCH_LINK_SKIPPED;
 	link.reason = "its file is of another build";
+	link.no_file = true;
 	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
 	EXPECT_UEQ(upatch_link_table_count(&table, false), 1);
 	EXPECT_UEQ(upatch_link_table_count(&table, true), 1);
@@ -528,8 +532,22 @@ static void a_link_table_leaves_out_the_links_into_files_a_plan_skips(void)
 	EXPECT_UEQ(attached, 1);
 	EXPECT_UEQ(missing, 0);
 
+	link.reason = "refused by the kernel";
+	link.no_file = false;
+	link.offset = 32;
+	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
+	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
+	upatch_link_table_emit(&e, &table, &attached, &missing);
+	ASSERT_EQ(e.err, 0);
+	EXPECT_UEQ(attached, 1);
+	EXPECT_UEQ(missing, 1);
+	EXPECT_TRUE(name_has_suffix(buf, e.len,
+				    "\"offset\":32,\"cookie\":0,\"state\":\"skipped\","
+				    "\"reason\":\"refused by the kernel\"}]}"));
+
 	link.state = UPATCH_LINK_ATTACHED;
 	link.reason = NULL;
+	link.offset = 0;
 	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
 	link.state = UPATCH_LINK_PENDING;
 	link.reason = "not attached";
@@ -537,16 +555,16 @@ static void a_link_table_leaves_out_the_links_into_files_a_plan_skips(void)
 	ASSERT_EQ(upatch_link_table_add(&link, &table), 0);
 	memset(file, 'x', sizeof(file) - 1);
 	memset(build_id, 'x', sizeof(build_id) - 1);
-	EXPECT_STREQ(table.rows[2].file, "/usr/lib/libssl.so.3");
-	EXPECT_STREQ(table.rows[2].build_id, LIBSSL_BUILD);
+	EXPECT_STREQ(table.rows[3].file, "/usr/lib/libssl.so.3");
+	EXPECT_STREQ(table.rows[3].build_id, LIBSSL_BUILD);
 	e = (struct json_emit){ .buf = buf, .cap = sizeof(buf) };
 	upatch_link_table_emit(&e, &table, &attached, &missing);
 	upatch_link_table_free(&table);
 	ASSERT_EQ(e.err, 0);
 	EXPECT_UEQ(attached, 2);
-	EXPECT_UEQ(missing, 1);
+	EXPECT_UEQ(missing, 2);
 	EXPECT_TRUE(name_has_suffix(buf, e.len,
-				    "\"reason\":null}],\"uprobe_links\":["
+				    "\"reason\":\"refused by the kernel\"},"
 				    "{\"upatch\":\"tls\",\"program\":\"on_call\","
 				    "\"section\":\"uprobe\","
 				    "\"file\":\"/usr/lib/libssl.so.3\","
@@ -668,7 +686,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_row_is_written_with_null_for_what_it_lacks),
 	UNIT_CASE(a_link_table_is_one_document_that_counts_its_rows),
 	UNIT_CASE(a_link_into_a_file_is_written_with_its_file_in_place_of_a_device),
-	UNIT_CASE(a_link_table_leaves_out_the_links_into_files_a_plan_skips),
+	UNIT_CASE(a_link_table_leaves_out_the_links_a_plan_skips_for_want_of_a_file),
 	UNIT_CASE(the_links_of_what_is_not_loaded_are_not_read),
 	UNIT_CASE(the_files_a_plan_labels_lack_the_bits_their_labels_do_not_hold),
 	{}

@@ -14,9 +14,9 @@ label the files the plan names.
 
 Runs on: target, as root with the runtime binary, after ``init`` has
 finished on the root file system. Requires: the sealed ``.bpf`` keyring.
-Changes measured state: only for a link that a device refuses, by one
-``link_refused`` event per boot for each program and failure category of
-a upatch.
+Changes measured state: only for a link that a device or a file
+refuses, by one ``link_refused`` event per boot for each program and
+failure category of a upatch.
 
 Usage
 -----
@@ -124,11 +124,16 @@ upatch (:doc:`/upatches/write/attach-kinds`):
    * - It is pinned and the plan does not name it
      - Removes the pin, which takes the probe out of its file.
 
-A link that cannot be attached in a file of its build stops the pass in
-the phase ``link_create``: ``uprobe_site_mismatch`` when its offset
-lies outside the file or the file does not hold the bytes it expects
-there, ``uprobe_refused`` when the kernel takes no probe at the
-offset, and ``attach_target_overlay`` when the file is on overlayfs.
+A file of a link's build can still refuse the link:
+``uprobe_site_mismatch`` when the offset lies outside the file or the
+file does not hold the bytes the link expects there,
+``uprobe_refused`` when the kernel takes no probe at the offset, and
+``attach_target_overlay`` when the file is on overlayfs. The
+pass does not stop for it, whatever the link's ``on_refusal``. It
+records the refusal as described below, attaches the other links and
+tries the link again each time it runs. ``status`` counts such a link
+as a difference when its ``on_refusal`` is ``"fail"`` and as an
+exception when it is ``"skip"``.
 
 After the last upatch, a pass looks at each tcx chain that holds a link
 of a loaded upatch. A link that is not at the place the signed orders
@@ -165,12 +170,15 @@ wrote and deleted before it stays.
 The map entries a pass writes and deletes, the files it labels and the
 links it attaches and removes add no event to the register: the
 measured state is the upatch, not the devices it reaches. A link that
-its device refuses is recorded, whatever its ``on_refusal``. The pass
+its device refuses, or that a file of its build refuses, is recorded,
+whatever its ``on_refusal``. The pass
 extends the register with a ``link_refused`` event and appends its
 record (:doc:`/reference/eventlog`), once per boot for each upatch,
-program and failure category, with the first device that refused. A
+program and failure category, with the first device or file that
+refused. A link whose path holds no file of its build is no refusal
+and adds no record. A
 refusal that the load or an earlier pass recorded adds nothing, so a
-device that keeps refusing costs one record a boot. Boot restore
+device or a file that keeps refusing costs one record a boot. Boot restore
 records none, so the first pass after ``init`` records a refusal that
 still stands. A record that ``eventlog.max_bytes`` leaves no room for is
 not written: the pass keeps the links it attached, goes on to the other

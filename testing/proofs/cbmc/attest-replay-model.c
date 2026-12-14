@@ -6,12 +6,13 @@
  * Shirudo.AttestReplay, on every eventlog of up to LEN records: an init
  * record of any reset count, the load of a BPF upatch, the unload of a
  * Java one, a tree operation, the leave of a tree, a link a device
- * refused or a type the verifier does not read, each with or without a
- * word for its type, a digest, fields that decode and a name
- * upatch_name_valid() takes, or for a leave a tree ID the report may
- * print. After each record, on_record() refuses exactly where step does,
- * and keeps the records of the last init, their digests, which of them
- * are derived, inits_epoch and the last init's reset count and digest as
+ * refused, a link a file refused or a type the verifier does not read,
+ * each with or without a word for its type, a digest, fields that decode
+ * and a name upatch_name_valid() takes, or for a leave a tree ID the
+ * report may print. After each record, on_record() refuses exactly where
+ * step does, and keeps the records of the last init, their digests, which
+ * of them are derived, inits_epoch and the last init's reset count and
+ * digest as
  * step does. Digests and decoded fields are one byte each; hex_decode()
  * and the event digests are stubs, as util/hex.c and util/chain.c have
  * proofs of their own, and the record types and their tags copies of
@@ -170,8 +171,25 @@ int chain_link_refused_event(const char *name, const __u8 payload[32],
 	return 0;
 }
 
+/*
+ * A refused link under a build ID, which a record of a device lacks. Its
+ * event is not the one of a device with the same payload and name.
+ */
+int chain_uprobe_refused_event(const char *name, const __u8 payload[32],
+			       const char *program, const char *build_id,
+			       __u32 offset, const char *category,
+			       __u8 event[32])
+{
+	if (!build_id[0]) {
+		memset(event, 0, 32);
+		return -EINVAL;
+	}
+	memset(event, (__u8)(payload[0] ^ (name[0] ^ 'n') ^ 3), 32);
+	return 0;
+}
+
 enum kind {
-	K_INIT, K_LOAD, K_JAVA_UNLOAD, K_TREE, K_LEAVE, K_LINK, K_OTHER
+	K_INIT, K_LOAD, K_JAVA_UNLOAD, K_TREE, K_LEAVE, K_LINK, K_FILE, K_OTHER
 };
 
 /* step's state, each digest its byte. */
@@ -195,15 +213,15 @@ static void fill(char *s, size_t len, char c)
 static void any_record(struct parse *p, enum kind k, bool word, char digest,
 		       char field, bool fields_ok, bool name_ok, __s64 reset)
 {
-	static const char types[8][16] = {
+	static const char types[9][16] = {
 		"init", "upatch_load", "java_unload", "tree_op", "tree_leave",
-		"link_refused",
+		"link_refused", "link_refused",
 		"zz", "Init",
 	};
 	size_t i;
 
 	for (i = 0; i < sizeof(p->type); i++)
-		p->type[i] = types[word ? k : 7][i];
+		p->type[i] = types[word ? k : 8][i];
 	if (digest)
 		fill(p->digest_hex, 64, digest);
 	if (k == K_INIT) {
@@ -216,16 +234,32 @@ static void any_record(struct parse *p, enum kind k, bool word, char digest,
 		fill(p->anchor_digest_hex, 64, 'a');
 		fill(p->chain_hex, 64, 'a');
 		fill(p->writer_public_hex, 2, 'a');
-	} else if (k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK) {
+	} else if (k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK ||
+		   k == K_FILE) {
 		if (name_ok)
 			strscpy_literal(p->upatch_name, "n");
 		else
 			strscpy_literal(p->upatch_name, "!");
 		fill(p->upatch_payload_hex, 64, field);
 		if (k == K_LINK) {
+			bool build_id;
+
 			strscpy_literal(p->link_program, "p");
 			strscpy_literal(p->link_category, "c");
-			p->link_ifindex = fields_ok ? 1 : 0;
+			/* Not ok: the record names no device, or a build ID as well. */
+			p->link_ifindex = fields_ok || build_id ? 1 : 0;
+			if (!fields_ok && build_id)
+				strscpy_literal(p->link_build_id, "0f");
+			else
+				p->link_build_id[0] = '\0';
+			p->link_offset = LINK_OFFSET_NONE;
+		} else if (k == K_FILE) {
+			strscpy_literal(p->link_program, "p");
+			strscpy_literal(p->link_category, "c");
+			strscpy_literal(p->link_build_id, "0f");
+			/* Not ok: the record names a device as well. */
+			p->link_ifindex = fields_ok ? 0 : 1;
+			p->link_offset = 1;
 		}
 	} else if (k == K_TREE) {
 		p->tree_seq = 1;
@@ -267,17 +301,23 @@ static bool model_step(struct model *m, enum kind k, bool word, char digest,
 		m->n = 1;
 		return true;
 	}
-	if ((k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK) && !name_ok)
+	if ((k == K_LOAD || k == K_JAVA_UNLOAD || k == K_LINK || k == K_FILE) &&
+	    !name_ok)
 		return false;
 	/* A leave whose tree ID the report may not print derives nothing. */
 	if (k == K_LOAD || k == K_TREE || k == K_LINK ||
 	    (k == K_LEAVE && name_ok))
 		event = (__u8)field;
-	else if (k == K_JAVA_UNLOAD)
+	else if (k == K_JAVA_UNLOAD || k == K_FILE)
 		event = (__u8)(field ^ 3);
 	m->d[m->n] = (__u8)digest;
-	/* A link without its device index names no event. */
-	m->derived[m->n] = k != K_OTHER && !(k == K_LINK && !fields_ok) &&
+	/*
+	 * A link without its device index names no event, and neither does
+	 * one of a device that names a build ID or of a file that names a
+	 * device.
+	 */
+	m->derived[m->n] = k != K_OTHER &&
+			   !((k == K_LINK || k == K_FILE) && !fields_ok) &&
 			   event == (__u8)digest;
 	m->n++;
 	return true;
@@ -296,6 +336,7 @@ void harness(void)
 	p->rec_pcr = -1;
 	p->rec_phase_pcr = -1;
 	p->rec_reset = -1;
+	p->link_offset = LINK_OFFSET_NONE;
 	for (i = 0; i < LEN; i++) {
 		enum kind k;
 		bool word, fields_ok, name_ok, took, model;

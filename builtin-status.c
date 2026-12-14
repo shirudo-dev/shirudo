@@ -111,11 +111,15 @@ static int note_skipped(const char *name, const char *dev, const char *why,
 			void *ctx)
 {
 	char entry[UPATCH_NAME_MAX + XDP_IFNAME_MAX + 64];
+	int ret;
 
-	if (strsprintf(entry, sizeof(entry), "%s on %s (skipped: %s)", name,
-		       dev, why) < 0)
-		return note_unmeasured(name, ctx);
-	return note_unmeasured(entry, ctx);
+	if (dev)
+		ret = strsprintf(entry, sizeof(entry), "%s on %s (skipped: %s)",
+				 name, dev, why);
+	else
+		ret = strsprintf(entry, sizeof(entry), "%s (skipped: %s)", name,
+				 why);
+	return note_unmeasured(ret < 0 ? name : entry, ctx);
 }
 
 static int note_away(const char *name, __u32 ifindex, void *ctx)
@@ -238,7 +242,11 @@ struct ev_proj {
 	char link_program[CHAIN_LINK_PROGRAM_MAX + 1];
 	char link_device[XDP_IFNAME_MAX];
 	char link_category[CHAIN_LINK_CATEGORY_MAX + 1];
+	char link_build_id[CHAIN_LINK_BUILD_ID_MAX + 1];
 	__s64 link_ifindex;
+	__s64 link_offset;
+	/* Of a link into a file, which has no device. */
+	bool link_in_file;
 };
 
 static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
@@ -265,6 +273,9 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		  sizeof(ev->link_device), 0, NULL, 0 },
 		{ "category", JSON_T_STRING, ev->link_category,
 		  sizeof(ev->link_category), 0, NULL, 0 },
+		{ "build_id", JSON_T_STRING, ev->link_build_id,
+		  sizeof(ev->link_build_id), 0, NULL, 0 },
+		{ "offset", JSON_T_INT, &ev->link_offset, 0, 0, NULL, 0 },
 	};
 	struct json_field f[] = {
 		{ "ts", JSON_T_STRING, ev->ts, sizeof(ev->ts),
@@ -283,8 +294,12 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		{ "link", JSON_T_OBJECT, NULL, 0, 0, link, ARRAY_SIZE(link) },
 	};
 
+	int ret;
+
 	*ev = (struct ev_proj){};
-	return json_parse(line, len, f, ARRAY_SIZE(f));
+	ret = json_parse(line, len, f, ARRAY_SIZE(f));
+	ev->link_in_file = link[4].seen;
+	return ret;
 }
 
 /*
@@ -333,8 +348,13 @@ static void emit_event(const struct ev_proj *ev, void *ctx)
 	if (ev->link_program[0]) {
 		json_obj_open_key(e, "link");
 		json_kv_string(e, "program", ev->link_program);
-		json_kv_int(e, "ifindex", ev->link_ifindex);
-		json_kv_string(e, "device", ev->link_device);
+		if (ev->link_in_file) {
+			json_kv_string(e, "build_id", ev->link_build_id);
+			json_kv_int(e, "offset", ev->link_offset);
+		} else {
+			json_kv_int(e, "ifindex", ev->link_ifindex);
+			json_kv_string(e, "device", ev->link_device);
+		}
 		json_kv_string(e, "category", ev->link_category);
 		json_obj_close(e);
 	}

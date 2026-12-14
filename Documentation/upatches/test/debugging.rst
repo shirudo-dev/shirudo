@@ -88,7 +88,7 @@ Find the cause
         - ``eventlog_full``
         - The eventlog would grow past ``eventlog.max_bytes``. Nothing was
           loaded, or in ``tpm_extend`` the load was undone for the
-          records of links that devices refused. The operator has to
+          records of refused links. The operator has to
           make room.
       * - ``pre_flight``
         - ``upatches_full``
@@ -186,6 +186,17 @@ Find the cause
           its link says ``on_refusal = "fail"``. The load was undone.
           :doc:`/upatches/write/attach-kinds` says what each category
           means and what to change.
+      * - ``link_create``
+        - ``uprobe_site_mismatch``, ``uprobe_refused``,
+          ``attach_target_overlay``
+        - A file with the build ID a link of the plan names refused the
+          link, and the link says ``on_refusal = "fail"``: the file
+          does not hold the bytes the link expects at its offset, the
+          kernel takes no probe there, or the file is on overlayfs. The
+          load was undone, and the
+          eventlog has a ``link_refused`` record with the build ID and
+          the offset. Read the offset from that build, or name the file
+          in the directory of its layer.
       * - ``link_create``
         - ``unknown``
         - Any other error. ``EEXIST``: a upatch of the same name is

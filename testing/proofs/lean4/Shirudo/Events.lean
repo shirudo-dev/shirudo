@@ -29,7 +29,15 @@ hashes them. Every event is SHA-256 of a tag, its NUL and fixed fields:
   byte first, the failure category and its NUL, the program's name and
   its NUL, and the upatch name cut at `strnlen(name, UPATCH_NAME_MAX)`.
   It hashes only a category `chain_link_refusal()` knows, a program
-  `link_program_valid()` accepts and an index that is not 0.
+  `link_program_valid()` accepts and an index that is not 0;
+- `chain_uprobe_refused_event()`: `"shirudo-uprobe-refused"`, the payload
+  digest of the upatch, the offset in the file as a `__u32` most
+  significant byte first, then the failure category, the program's name
+  and the build ID of the file in hex digits, each with its NUL, and the
+  upatch name cut at `strnlen(name, UPATCH_NAME_MAX)`. It hashes only a
+  category `chain_uprobe_refusal()` knows, a program
+  `link_program_valid()` accepts and a build ID `link_build_id_valid()`
+  accepts.
 
 `chain_fold()`, and the TPM's NV extend, set the register to SHA-256 of
 the register and the event, from 32 zero bytes before the first extend.
@@ -46,18 +54,23 @@ NUL. testing/proofs/cbmc/chain-events.c checks that the C hashes exactly
 tree ID of up to 8 bytes, of 126 to 128 and of 255 to 257, every
 payload, digest and sequence number, the init event of an empty set
 included, `fold` for every register and event and `historyBytes` for
-every root and digest, and `linkBytes` for every payload and device
-index, each category and every program of up to 3 bytes.
+every root and digest, `linkBytes` for every payload and device
+index, each category and every program of up to 3 bytes, and
+`uprobeBytes` for every payload and offset, each category and every
+build ID of up to 4 bytes.
 
 On the domain the callers admit, upatch names that `upatch_name_valid()`
 accepts of at most `UPATCH_NAME_MAX` bytes, tree IDs of at most
-`CHAIN_TREE_ID_MAX`, sequence numbers a `__s64` holds, and of a refused
-link the categories, programs and device indices
-`chain_link_refused_event()` hashes, `Fields.bytes` is injective
-(`bytes_injective`): the first NUL ends the tag, no tag holds one and no
-two are equal, and every field after it has a fixed length or ends at a
-NUL it does not hold, but the name or the tree ID, which runs to the
-end. The
+`CHAIN_TREE_ID_MAX`, sequence numbers a `__s64` holds, of a link a device
+refused the categories, programs and device indices
+`chain_link_refused_event()` hashes, and of a link a file refused the
+categories, programs and build IDs `chain_uprobe_refused_event()` hashes,
+`Fields.bytes` is injective (`bytes_injective`): the first NUL ends the
+tag, no tag holds one and no two are equal, and every field after it has
+a fixed length or ends at a NUL it does not hold, but the name or the
+tree ID, which runs to the end. Without the NUL after the build ID, a
+digit moves from it into the name and the bytes stay the same
+(`uprobe_needs_nul`). The
 listing is injective while no name holds a newline (`listing_injective`):
 no hex digit is the `j` of `"java "`, so a Java line cannot pass for a
 BPF one.
@@ -129,6 +142,7 @@ def tagKeyRevoke : List UInt8 := ascii "shirudo-key-revoke"
 def tagTree : List UInt8 := ascii "shirudo-tree"
 def tagTreeLeave : List UInt8 := ascii "shirudo-tree-leave"
 def tagLinkRefused : List UInt8 := ascii "shirudo-link-refused"
+def tagUprobeRefused : List UInt8 := ascii "shirudo-uprobe-refused"
 def tagHistory : List UInt8 := ascii "shirudo-tree-history"
 
 /-- `strnlen(s, max)` of the C string whose bytes, up to its NUL, start
@@ -151,6 +165,8 @@ inductive Fields where
   | leave (treeId : List UInt8) (seq : Int) (root : Digest)
   | linkRefused (name : List UInt8) (payload : Digest)
       (program : List UInt8) (ifindex : Nat) (category : List UInt8)
+  | uprobeRefused (name : List UInt8) (payload : Digest)
+      (program buildId : List UInt8) (offset : Nat) (category : List UInt8)
 
 /-- `chain_init_event()`'s `tag` buffer: `"shirudo-init"` copied with its
 NUL, then the certificate set's digest, the set's and the tree root. -/
@@ -202,6 +218,16 @@ def linkBytes (name : List UInt8) (payload : Digest) (program : List UInt8)
   tagLinkRefused ++ [0] ++ payload.bytes ++ be32 ifindex ++ category ++ [0] ++
     program ++ [0] ++ name.take (strnlen name nameMax)
 
+/-- `chain_uprobe_refused_event()`'s buffer: `"shirudo-uprobe-refused"`
+with its NUL, the payload, the offset, then the category, the program and
+the build ID, each a C string copied with its NUL, and the name up to
+`strnlen(name, UPATCH_NAME_MAX)`. -/
+def uprobeBytes (name : List UInt8) (payload : Digest)
+    (program buildId : List UInt8) (offset : Nat) (category : List UInt8) :
+    List UInt8 :=
+  tagUprobeRefused ++ [0] ++ payload.bytes ++ be32 offset ++ category ++ [0] ++
+    program ++ [0] ++ buildId ++ [0] ++ name.take (strnlen name nameMax)
+
 /-- `chain_history_step()`'s buffer: `"shirudo-tree-history"` with its
 NUL, the history root before the operation and the operation's digest.
 It is no register event: a tree's history root is a chain of its own. -/
@@ -219,6 +245,7 @@ def Fields.bytes : Fields → List UInt8
   | .tree s o => treeBytes s o
   | .leave t s r => leaveBytes t s r
   | .linkRefused n p g i c => linkBytes n p g i c
+  | .uprobeRefused n p g b o c => uprobeBytes n p g b o c
 
 /-! ### The domain the callers admit -/
 
@@ -302,6 +329,40 @@ def LinkPredicted (n g : List UInt8) (i : Nat) (c : List UInt8) : Prop :=
   NameFits n ∧ programValid g = true ∧ 0 < i ∧ i < 4294967296 ∧
     c ∈ refusals
 
+/-- `CHAIN_LINK_BUILD_ID_MAX` of util/chain.h: the hex digits of a GNU
+build ID of `UPATCH_BUILD_ID_MAX` bytes. -/
+def buildIdMax : Nat := 128
+
+/-- A byte `link_build_id_valid()` accepts: `[0-9a-f]`. -/
+def buildIdChar (c : UInt8) : Bool :=
+  (48 ≤ c && c ≤ 57) || (97 ≤ c && c ≤ 102)
+
+/-- `link_build_id_valid()` of util/chain.c: an even count of 2 to
+`CHAIN_LINK_BUILD_ID_MAX` bytes of `buildIdChar`. -/
+def buildIdValid (b : List UInt8) : Bool :=
+  !b.isEmpty && b.all buildIdChar && decide (b.length ≤ buildIdMax) &&
+    decide (b.length % 2 = 0)
+
+/-- `uprobe_refusals[]` of util/chain.c: the categories
+`chain_uprobe_refusal()` knows. -/
+def uprobeRefusals : List (List UInt8) :=
+  [ascii "uprobe_refused", ascii "uprobe_site_mismatch",
+    ascii "attach_target_overlay"]
+
+/-- What the encoding needs of a link a file refused: its name as
+`NameFits`, its program, build ID and category C strings, and its offset
+a `__u32`. -/
+def UprobeFits (n g b : List UInt8) (o : Nat) (c : List UInt8) : Prop :=
+  NameFits n ∧ 0 ∉ g ∧ 0 ∉ b ∧ o < 4294967296 ∧ 0 ∉ c
+
+/-- The links `chain_uprobe_refused_event()` hashes, of a name the
+callers admit: a category it knows, a program `link_program_valid()`
+accepts, a build ID `link_build_id_valid()` accepts and any offset of a
+`__u32`. -/
+def UprobeAdmitted (n g b : List UInt8) (o : Nat) (c : List UInt8) : Prop :=
+  NameAdmitted n ∧ programValid g = true ∧ buildIdValid b = true ∧
+    o < 4294967296 ∧ c ∈ uprobeRefusals
+
 /-- The events the encoding is injective on. -/
 def Fields.Fits : Fields → Prop
   | .upatch n _ => NameFits n
@@ -311,6 +372,7 @@ def Fields.Fits : Fields → Prop
   | .tree s _ => S64 s
   | .leave t s _ => IdFits t ∧ S64 s
   | .linkRefused n _ g i c => LinkFits n g i c
+  | .uprobeRefused n _ g b o c => UprobeFits n g b o c
   | _ => True
 
 theorem nameValid_mem {n : List UInt8} (h : nameValid n = true) :
@@ -352,6 +414,25 @@ theorem LinkAdmitted.predicted {n g : List UInt8} {i : Nat}
 theorem LinkAdmitted.fits {n g : List UInt8} {i : Nat} {c : List UInt8}
     (h : LinkAdmitted n g i c) : LinkFits n g i c :=
   h.predicted.fits
+
+theorem buildIdValid_no_nul {b : List UInt8} (h : buildIdValid b = true) :
+    0 ∉ b := by
+  simp only [buildIdValid, Bool.and_eq_true, List.all_eq_true] at h
+  exact fun h0 => absurd (h.1.1.2 0 h0) (by decide)
+
+theorem uprobeRefusals_no_nul : ∀ c ∈ uprobeRefusals, 0 ∉ c := by
+  decide
+
+theorem UprobeAdmitted.fits {n g b : List UInt8} {o : Nat} {c : List UInt8}
+    (h : UprobeAdmitted n g b o c) : UprobeFits n g b o c :=
+  ⟨h.1.fits, programValid_no_nul h.2.1, buildIdValid_no_nul h.2.2.1,
+    h.2.2.2.1, uprobeRefusals_no_nul c h.2.2.2.2⟩
+
+/-- The domain is not empty: a build ID of two digits at offset 0. -/
+theorem uprobeAdmitted_witness :
+    UprobeAdmitted (ascii "a") (ascii "p") (ascii "0f") 0
+      (ascii "uprobe_refused") := by
+  refine ⟨⟨by decide, by decide⟩, by decide, by decide, by decide, by decide⟩
 
 /-! ### Splitting the bytes -/
 
@@ -461,6 +542,7 @@ def Fields.tag : Fields → List UInt8
   | .tree .. => tagTree
   | .leave .. => tagTreeLeave
   | .linkRefused .. => tagLinkRefused
+  | .uprobeRefused .. => tagUprobeRefused
 
 /-- What follows the tag's NUL. -/
 def Fields.body : Fields → List UInt8
@@ -475,11 +557,14 @@ def Fields.body : Fields → List UInt8
     be64 (u64OfS64 s) ++ r.bytes ++ t.take (strnlen t treeIdMax)
   | .linkRefused n p g i c =>
     p.bytes ++ be32 i ++ c ++ 0 :: (g ++ 0 :: n.take (strnlen n nameMax))
+  | .uprobeRefused n p g b o c =>
+    p.bytes ++ be32 o ++ c ++
+      0 :: (g ++ 0 :: (b ++ 0 :: n.take (strnlen n nameMax)))
 
 theorem Fields.bytes_eq (f : Fields) : f.bytes = f.tag ++ 0 :: f.body := by
   cases f <;>
     simp [Fields.bytes, Fields.tag, Fields.body, initBytes, upatchBytes,
-      keyBytes, treeBytes, leaveBytes, linkBytes]
+      keyBytes, treeBytes, leaveBytes, linkBytes, uprobeBytes]
 
 theorem Fields.tag_no_nul (f : Fields) : 0 ∉ f.tag := by
   cases f <;> simp only [Fields.tag] <;> decide
@@ -537,6 +622,15 @@ theorem Fields.body_injective {f g : Fields} (hf : f.Fits) (hg : g.Fits)
     obtain ⟨hgg, hn⟩ := split_at 0 hf.2.1 hg.2.1 h
     rw [strnlen_fits hf.1, strnlen_fits hg.1] at hn
     rw [hp, hi, hc, hgg, hn]
+  case uprobeRefused.uprobeRefused n p g b o c n' p' g' b' o' c' =>
+    obtain ⟨hp, h⟩ := split_digest h
+    have h' := List.append_inj h (by rw [be32_length, be32_length])
+    have ho := be32_injective hf.2.2.2.1 hg.2.2.2.1 h'.1
+    obtain ⟨hc, h⟩ := split_at 0 hf.2.2.2.2 hg.2.2.2.2 h'.2
+    obtain ⟨hgg, h⟩ := split_at 0 hf.2.1 hg.2.1 h
+    obtain ⟨hb, hn⟩ := split_at 0 hf.2.2.1 hg.2.2.1 h
+    rw [strnlen_fits hf.1, strnlen_fits hg.1] at hn
+    rw [hp, ho, hc, hgg, hb, hn]
 
 /-- Two events whose names and tree IDs `strnlen()` does not cut, and
 whose sequence numbers a `__s64` holds, hash the same bytes only when they
@@ -558,6 +652,7 @@ def Fields.Admitted : Fields → Prop
   | .tree s _ => S64 s
   | .leave t s _ => IdFits t ∧ S64 s
   | .linkRefused n _ g i c => LinkAdmitted n g i c
+  | .uprobeRefused n _ g b o c => UprobeAdmitted n g b o c
   | _ => True
 
 theorem Fields.Admitted.fits {f : Fields} (h : f.Admitted) : f.Fits := by
@@ -569,16 +664,29 @@ theorem Fields.Admitted.fits {f : Fields} (h : f.Admitted) : f.Fits := by
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact LinkAdmitted.fits h
+  | uprobeRefused n p g b o c => exact UprobeAdmitted.fits h
   | init => trivial
   | keyRevoke => trivial
 
 /-- On the domain the callers admit, two events hash the same bytes only
 when they are the same event: no tag or field of one kind can pass for
 another's, and a load for an unload, nor one name, payload, certificate,
-sequence number, digest, program, device index or category for another. -/
+sequence number, digest, program, device index, build ID, offset or
+category for another. A link a file refused is none a device refused,
+whatever the fields of the two. -/
 theorem bytes_injective {f g : Fields} (hf : f.Admitted) (hg : g.Admitted)
     (h : f.bytes = g.bytes) : f = g :=
   bytes_injective_of_fits hf.fits hg.fits h
+
+/-- Without the NUL after the build ID, its last digit could as well be
+the first byte of the name: the two would hash the same bytes. -/
+theorem uprobe_needs_nul (n g b c : List UInt8) (p : Digest) (o : Nat)
+    (x : UInt8) :
+    tagUprobeRefused ++ [0] ++ p.bytes ++ be32 o ++ c ++ [0] ++ g ++ [0] ++
+        (b ++ [x]) ++ n =
+      tagUprobeRefused ++ [0] ++ p.bytes ++ be32 o ++ c ++ [0] ++ g ++ [0] ++
+        b ++ (x :: n) := by
+  simp
 
 /-- Outside the domain: two names that agree on their first
 `UPATCH_NAME_MAX` bytes hash alike, the longer one cut. -/
@@ -850,6 +958,8 @@ with its certificate set's digest, the restored set as `qsort()` left it
 and the tree root; a load or an unload of a BPF or a Java upatch; a key
 revocation; a tree operation; the leave of a tree; a link of a upatch's
 program that a device refused, with the device's index and the failure
+category; a link that a file refused, with the file's build ID, the
+offset in it and the failure
 category. -/
 inductive Event where
   | init (cert : Digest) (set : List Member) (treeRoot : Digest)
@@ -862,6 +972,8 @@ inductive Event where
   | leave (treeId : List UInt8) (seq : Int) (root : Digest)
   | linkRefused (name : List UInt8) (payload : Digest)
       (program : List UInt8) (ifindex : Nat) (category : List UInt8)
+  | uprobeRefused (name : List UInt8) (payload : Digest)
+      (program buildId : List UInt8) (offset : Nat) (category : List UInt8)
 
 /-- The events the callers admit. -/
 def Event.Admitted : Event → Prop
@@ -874,6 +986,7 @@ def Event.Admitted : Event → Prop
   | .tree s _ => S64 s
   | .leave t s _ => IdFits t ∧ S64 s
   | .linkRefused n _ g i c => LinkAdmitted n g i c
+  | .uprobeRefused n _ g b o c => UprobeAdmitted n g b o c
 
 /-- The events the operator can expect: `attest predict --event` takes a
 load, an unload or a refused link of a name of 1 to 256 bytes, those
@@ -882,7 +995,9 @@ sequence number a `__s64` holds and the leave of a tree whose ID has at
 most `CHAIN_TREE_ID_MAX` bytes; an init event's set passes
 `measured_set_add()`, whose names `upatch_name_valid()` accepts. Of a
 refused link it takes the program, the device index and the category
-`chain_link_refused_event()` hashes. Every admitted event is one. -/
+`chain_link_refused_event()` hashes. A link a file refused comes from a
+record of the evidence alone, whose name `upatch_name_valid()` accepts in
+`on_link_refused()`. Every admitted event is one. -/
 def Event.Predicted : Event → Prop
   | .init _ s _ => ∀ m ∈ s, NameAdmitted m.name
   | .load n _ => NameFits n
@@ -893,6 +1008,7 @@ def Event.Predicted : Event → Prop
   | .tree s _ => S64 s
   | .leave t s _ => IdFits t ∧ S64 s
   | .linkRefused n _ g i c => LinkPredicted n g i c
+  | .uprobeRefused n _ g b o c => UprobeAdmitted n g b o c
 
 theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
     e.Predicted := by
@@ -906,6 +1022,7 @@ theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact LinkAdmitted.predicted h
+  | uprobeRefused n p g b o c => exact h
 
 variable (sha : List UInt8 → Digest)
 
@@ -921,6 +1038,7 @@ def Event.fields : Event → Fields
   | .tree s o => .tree s o
   | .leave t s r => .leave t s r
   | .linkRefused n p g i c => .linkRefused n p g i c
+  | .uprobeRefused n p g b o c => .uprobeRefused n p g b o c
 
 /-- The event digest `chain_*_event()` gives. -/
 def Event.digest (e : Event) : Digest := sha (e.fields sha).bytes
@@ -973,6 +1091,7 @@ theorem Event.admitted_fields {e : Event} (h : e.Admitted) :
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact h
+  | uprobeRefused n p g b o c => exact h
 
 theorem Event.predicted_fits {e : Event} (h : e.Predicted) :
     (e.fields sha).Fits := by
@@ -986,6 +1105,7 @@ theorem Event.predicted_fits {e : Event} (h : e.Predicted) :
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact LinkPredicted.fits h
+  | uprobeRefused n p g b o c => exact UprobeAdmitted.fits h
 
 theorem Event.bytes_mem_inputs (e : Event) :
     (e.fields sha).bytes ∈ e.inputs sha := by
@@ -1024,6 +1144,9 @@ theorem Event.digest_injective_on (a b : Event) (ha : a.Predicted)
     | (simp only [Fields.leave.injEq] at hf; rw [hf.1, hf.2.1, hf.2.2])
     | (simp only [Fields.linkRefused.injEq] at hf
        rw [hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2])
+    | (simp only [Fields.uprobeRefused.injEq] at hf
+       rw [hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2.1,
+         hf.2.2.2.2.2])
 
 /-- Equal registers come from the same admitted events, in the same order,
 when SHA-256 maps no two different strings the two histories hash to one

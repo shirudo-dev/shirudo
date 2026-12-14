@@ -186,7 +186,7 @@ static void drop_layers(struct unit_tmpdir *tmp)
 	unit_tmpdir_leave(tmp);
 }
 
-/* The compare still takes the file for one of the build: the attach refuses it. */
+/* The compare still takes the file for one of the build, and says that it takes no link. */
 static void a_file_on_overlayfs_is_marked_as_one(void)
 {
 	struct attach_plan plan = { .nr_probes = 2 };
@@ -217,8 +217,11 @@ static void a_file_on_overlayfs_is_marked_as_one(void)
 	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
 	EXPECT_TRUE(probes.status[0].file->overlay);
 	EXPECT_TRUE(probes.status[0].to_attach);
+	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_REFUSED);
+	EXPECT_STREQ(probes.status[0].reason, "its file is on overlayfs");
 	EXPECT_FALSE(probes.status[1].file->overlay);
 	EXPECT_TRUE(probes.status[1].to_attach);
+	EXPECT_EQ(probes.status[1].state, UPATCH_LINK_PENDING);
 	upatch_probes_free(&probes);
 	EXPECT_EQ(umount("merged"), 0);
 	drop_layers(&tmp);
@@ -386,6 +389,72 @@ static void a_link_without_a_file_of_its_build_is_left_out_or_waits(void)
 	unit_tmpdir_leave(&tmp);
 }
 
+/* What one compare says of a link whose file is there, without pins. */
+static void status_in_its_file(const struct attach_probe *probe,
+			       struct probe_status *status)
+{
+	struct attach_plan plan = { .nr_probes = 1 };
+	struct upatch_probes probes;
+	struct probe_pins none = {};
+
+	plan.probes = (struct attach_probe *)probe;
+	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	*status = probes.status[0];
+	status->file = NULL;
+	EXPECT_FALSE(upatch_probes_applied(&probes));
+	upatch_probes_free(&probes);
+}
+
+/*
+ * The offset of probe_into() is where the program header starts, with
+ * PT_NOTE in its first four bytes. A pass tries a link the file refuses
+ * again, as root can write other bytes into the file.
+ */
+static void a_link_whose_file_holds_other_bytes_is_refused_or_left_out(void)
+{
+	static const char why[] = "its file does not hold what the link expects at its offset";
+	struct probe_status status;
+	struct attach_probe probe;
+	struct unit_tmpdir tmp;
+	struct stat st;
+
+	need_root();
+	unit_tmpdir_enter(&tmp, "shirudo-unit-probes");
+	write_library(LIBRARY, false, &st);
+	probe_into(&probe, LIBRARY);
+	probe.expect[0] = PT_NOTE;
+	probe.expect_len = 4;
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_PENDING);
+	EXPECT_STREQ(status.reason, "not attached");
+
+	probe.expect[3] = 1;
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_REFUSED);
+	EXPECT_TRUE(status.to_attach);
+	EXPECT_EQ(status.file_err, 0);
+	EXPECT_STREQ(status.reason, why);
+	probe.skip_refused = true;
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_SKIPPED);
+	EXPECT_TRUE(status.to_attach);
+	EXPECT_STREQ(status.reason, why);
+
+	probe.expect_len = 0;
+	probe.offset = sizeof(struct elf_test_file);
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_SKIPPED);
+	EXPECT_STREQ(status.reason, why);
+	probe.offset--;
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_PENDING);
+	probe.expect_len = 2;
+	status_in_its_file(&probe, &status);
+	EXPECT_EQ(status.state, UPATCH_LINK_SKIPPED);
+	ASSERT_EQ(unlink(LIBRARY), 0);
+	unit_tmpdir_leave(&tmp);
+}
+
 /* A pin is its link's only when the kernel reports what the plan names. */
 static void a_pin_the_plan_does_not_name_is_not_planned(void)
 {
@@ -512,6 +581,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_link_stays_in_a_file_that_its_path_no_longer_names),
 	UNIT_CASE(a_link_goes_into_a_new_file_of_its_build_as_well),
 	UNIT_CASE(a_link_without_a_file_of_its_build_is_left_out_or_waits),
+	UNIT_CASE(a_link_whose_file_holds_other_bytes_is_refused_or_left_out),
 	UNIT_CASE(a_pin_the_plan_does_not_name_is_not_planned),
 	UNIT_CASE(a_return_probe_is_the_pin_of_a_return_program),
 	UNIT_CASE(the_links_of_a_path_share_one_open_file),

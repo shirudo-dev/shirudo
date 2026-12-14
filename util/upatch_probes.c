@@ -242,6 +242,22 @@ static int probe_file_holds(const struct probe_file *file,
 	return 0;
 }
 
+int probe_site_fits(const struct attach_probe *probe, const struct probe_file *file)
+{
+	__u8 found[ATTACH_PROBE_EXPECT_MAX];
+	ssize_t n;
+
+	if (probe->offset >= file->size)
+		return PROBE_ERR_SITE;
+	if (!probe->expect_len)
+		return 0;
+	n = pread(file->fd, found, probe->expect_len, probe->offset);
+	if (n < 0)
+		return -errno;
+	return (size_t)n == probe->expect_len && !memcmp(found, probe->expect, (size_t)n) ?
+	       0 : PROBE_ERR_SITE;
+}
+
 static bool pin_is(const struct probe_pinned *pinned, const struct probe_status *st,
 		   const struct attach_probe *probe, bool retprobe)
 {
@@ -260,11 +276,23 @@ static const char *file_reason(const struct probe_file *file, int err)
 			      "its file is of another build";
 }
 
+/* Why a file of the link's build takes no link, where that shows without the kernel. */
+static const char *file_refusal(const struct attach_probe *probe,
+				const struct probe_file *file)
+{
+	if (file->overlay)
+		return "its file is on overlayfs";
+	if (probe_site_fits(probe, file) == PROBE_ERR_SITE)
+		return "its file does not hold what the link expects at its offset";
+	return NULL;
+}
+
 static int probe_compare_one(struct upatch_probes *probes,
 			     const struct attach_probe *probe, bool retprobe,
 			     struct probe_status *st)
 {
 	bool here = false, held = false;
+	const char *refusal;
 	int ret;
 	__u32 i;
 
@@ -292,6 +320,12 @@ static int probe_compare_one(struct upatch_probes *probes,
 	if (!st->file_err) {
 		st->to_attach = true;
 		st->reason = "not attached";
+		refusal = file_refusal(probe, st->file);
+		if (refusal) {
+			st->state = probe->skip_refused ? UPATCH_LINK_SKIPPED :
+							  UPATCH_LINK_REFUSED;
+			st->reason = refusal;
+		}
 		return 0;
 	}
 	st->reason = file_reason(st->file, st->file_err);

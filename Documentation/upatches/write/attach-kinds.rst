@@ -560,8 +560,67 @@ names is usually not there. ``shirudo-xdp-reconcile.timer`` runs a pass
 in the root's file. Until that pass a process that maps the file runs
 without the program.
 
-Whatever ``on_refusal`` says, these stop a load and a boot restore of
-the upatch, and a reconcile pass, which exits 1:
+A file of the link's build can still refuse the link, in three ways:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 22 28
+
+   * - Condition
+     - Category
+     - Reason in the journal
+   * - The offset lies outside the file, or the file does not hold the
+       bytes the link expects there
+     - ``uprobe_site_mismatch``
+     - ``the file does not hold what the link expects at its offset``
+   * - The kernel takes no probe at the offset: ``perf_event_open``
+       gives ``EINVAL``, ``ENOEXEC`` or the kernel's own error 524
+     - ``uprobe_refused``
+     - ``the kernel takes no probe at the offset``
+   * - The file is on overlayfs, where the kernel puts the probe into
+       the file of the layer that holds the data and the first write
+       copies the file up, as for ``uprobe.multi``
+     - ``attach_target_overlay``
+     - ``the file is on overlayfs, where the first write takes it out of
+       its probes``
+
+``on_refusal`` decides on such a refusal as on a file that is not
+there. A ``"fail"`` link fails the load, which is undone, and the
+journal has ``uprobe: cannot attach <program> at offset 0x<offset> of
+<file>: <reason>``. A ``"skip"`` link is left out, with the warning
+``uprobe: skipping <program> at offset 0x<offset> of <file>: <reason>``. A
+reconcile pass goes on past either link, writes no line for it, and
+tries it again each time it runs. A boot restore leaves either link
+out and goes on, with the warning ``uprobe: <program> stays out of
+<file> at offset 0x<offset>, and the next reconcile pass records the
+refusal: <reason>`` for a ``"fail"`` link: a restore that failed on a
+file would fail ``init`` at every boot until the file changed.
+
+Unlike a file that is not there, a refusal is recorded whatever
+``on_refusal`` says. A load and a reconcile pass extend the measurement
+register with a ``link_refused`` event and append its record to the
+eventlog, which names the upatch, the program, the build ID of the
+file, the offset and the failure category
+(:doc:`/reference/eventlog`). It does not name the path. Each upatch,
+program and category gives one record per boot, with the first file
+that refused, and a boot restore writes none. ``attest verify`` lists
+the record among the events after boot, so the operator sees which
+build of a library a program is missing from.
+
+``status`` counts a refused ``"fail"`` link as not attached, and the
+node is ``degraded``. A refused ``"skip"`` link is the plan applied:
+``PlansApplied`` stays ``OK`` with the exception ``<upatch> (skipped:
+1 uprobe link that a file of its build refuses)``, or ``<n> uprobe
+links that files of their build refuse``. ``status`` attaches nothing.
+It reads the file system of the file and the bytes at the offset
+itself, so an overlay and a mismatch show at once. The kernel shows no
+reason for a probe it does
+not take, so a ``"skip"`` link the kernel refuses counts as not
+attached until this boot's eventlog holds a ``link_refused`` record
+with ``uprobe_refused`` for its program.
+
+Two more conditions stop a load, a boot restore of the upatch and a
+reconcile pass, which exits 1, whatever ``on_refusal`` says:
 
 .. list-table::
    :header-rows: 1
@@ -570,25 +629,10 @@ the upatch, and a reconcile pass, which exits 1:
    * - Condition
      - Category
      - Journal
-   * - The offset lies outside the file, or the file does not hold the
-       bytes the link expects there
-     - ``uprobe_site_mismatch``
-     - ``uprobe: cannot attach <program> at offset 0x<offset> of
-       <file>: the file does not hold what the link expects at its
-       offset``
-   * - The kernel takes no probe at the offset: ``perf_event_open``
-       gives ``EINVAL``, ``ENOEXEC`` or the kernel's own error 524
-     - ``uprobe_refused``
-     - ``... the kernel takes no probe at the offset``
-   * - The file is on overlayfs, where the kernel puts the probe into
-       the file of the layer that holds the data and the first write
-       copies the file up, as for ``uprobe.multi``
-     - ``attach_target_overlay``
-     - ``... the file is on overlayfs, where the first write to it
-       takes it out of its probes``
    * - The kernel has no uprobe PMU
      - ``kernel_abi_unsupported``
-     - ``... Operation not supported``
+     - ``uprobe: cannot attach <program> at offset 0x<offset> of
+       <file>: Operation not supported``
    * - The link the kernel reports is no uprobe link at the offset with
        the cookie
      - ``attach_scope_mismatch``

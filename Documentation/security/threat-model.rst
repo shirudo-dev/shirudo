@@ -1274,7 +1274,7 @@ counts as this boot's depends on what the caller sees (U9). A load or
 an unload refuses ``eventlog_full`` before it touches the TPM when the
 log would exceed ``eventlog.max_bytes``, and ``init`` checks the limit
 before it binds; each refuses as well when the settings that hold the
-limit cannot be read. A load whose plan has links that devices refused
+limit cannot be read. A load whose plan has links that devices or files refused
 counts their records with its own and is undone when they do not all
 fit, and a reconcile pass that has no room for one fails. The
 ``tree_op``, ``tree_leave`` and ``key_revoke`` events do not check it
@@ -2207,6 +2207,22 @@ R21 upatches can be neutralized by changing their targets
    catch a script whose offset is wrong for a build, not a file that
    root wrote.
 
+   A file of a link's build that refuses the link, by the bytes at the
+   offset or by the kernel's answer, is a ``link_refused`` event with
+   the build ID, the offset and the failure category, once per boot for
+   each upatch, program and category and whatever ``on_refusal`` says.
+   Root brings one about by writing other bytes at the offset of a file
+   that keeps its build ID note, and cannot take the event back. A
+   ``"skip"`` link then leaves ``PlansApplied`` at ``OK`` with a count
+   in its detail, and the keepalive counts the link in
+   ``attach_missing``. The build ID in the record is the note root
+   wrote: the event says that a file claiming the build refused the
+   program, not which code the node runs, and it names no path.
+   ``status`` takes a ``"skip"`` link as refused by the kernel from a
+   ``link_refused`` record of this boot with ``uprobe_refused`` for the
+   program. That record is one for each program, not for each file, so
+   another file that lacks the link reads as skipped as well.
+
    Device coverage, of XDP and of tcx programs, is reconciled, not
    continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -2412,8 +2428,10 @@ R21 upatches can be neutralized by changing their targets
    refusals at most: those past that are in the journal alone. Root brings
    one about with a program of its own on a device, and cannot take the
    event back. The device's name in the record is root's text and
-   outside the digest. ``t3111`` and ``t3112`` exercise plans, reconcile
-   and unload for XDP and ``t3132`` for tcx; driver behavior across a
+   outside the digest. A file that refused a program is covered the
+   same way, by its build ID and the offset, for the first file alone.
+   ``t3111`` and ``t3112`` exercise plans, reconcile and unload for XDP
+   and ``t3132`` for tcx; driver behavior across a
    namespace move is tested only for veth.
 
    Every XDP program is loaded with multi-buffer support and a device

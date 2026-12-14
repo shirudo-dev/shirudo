@@ -148,7 +148,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
 	config-edge config-core config-assign \
 	config-enroll-local config-enroll-badtoken \
-	config-local-stack \
+	config-local-stack config-eventlog-limit \
 	config-builtin config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
@@ -273,6 +273,13 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		;;
 	config-jsonl|config-jsonl-bad)
 		cp "$templates/${name#config-}.conf" "$root/etc/shirudo/shirudo.conf"
+		;;
+	config-eventlog-limit)
+		# The limit t3133 fills the eventlog to, far above what the
+		# tests of its family leave there.
+		sed -i 's/^eventlog\.max_bytes = 0$/eventlog.max_bytes = 131072/' \
+			"$root/etc/shirudo/shirudo.conf"
+		grep -qx 'eventlog.max_bytes = 131072' "$root/etc/shirudo/shirudo.conf"
 		;;
 	config-local-stack)
 		mkdir -p "$root/etc/shirudo/bpm"

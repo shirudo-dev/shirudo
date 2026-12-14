@@ -148,6 +148,41 @@ static void log_refused(const char *name, const char *payload_hex,
 	log_record(&e, event, true);
 }
 
+/*
+ * The same of a link into a file, with the event of measured_offset. An
+ * ifindex other than 0 gives a record that names a device as well, which
+ * no writer does.
+ */
+static void log_file_refused(const char *name, const char *payload_hex,
+			     const char *program, const char *build_id,
+			     __u32 offset, __u32 measured_offset,
+			     const char *category, __u32 ifindex)
+{
+	__u8 payload[32], event[32];
+	char buf[1024];
+	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
+
+	ASSERT_EQ(hex_decode(payload_hex, payload, sizeof(payload)), 0);
+	ASSERT_EQ(chain_uprobe_refused_event(name, payload, program, build_id,
+					     measured_offset, "uprobe_refused",
+					     event), 0);
+	if (chain_uprobe_refusal(category))
+		ASSERT_EQ(chain_uprobe_refused_event(name, payload, program,
+						     build_id, measured_offset,
+						     category, event), 0);
+	eventlog_record_open(&e, "link_refused", event);
+	upatch_fields(&e, name, payload_hex);
+	json_obj_open_key(&e, "link");
+	json_kv_string(&e, "program", program);
+	if (ifindex)
+		json_kv_int(&e, "ifindex", ifindex);
+	json_kv_string(&e, "build_id", build_id);
+	json_kv_int(&e, "offset", offset);
+	json_kv_string(&e, "category", category);
+	json_obj_close(&e);
+	log_record(&e, event, true);
+}
+
 /* An init event lists each upatch once, by a name a upatch can have. */
 static void set_takes_each_upatch_once(void)
 {
@@ -290,6 +325,65 @@ static void refusal_record_must_derive(void)
 	drop_log();
 }
 
+#define BUILD_ID	"9512711d7e2d4f6c8a3b5d0e1f2a3b4c5d6e7f80"
+
+/* A file's refusal is noted as a device's is, by program and category. */
+static void boot_set_holds_a_refusal_of_a_file(void)
+{
+	struct measured_set *set = NULL;
+
+	use_log();
+	log_init();
+	log_load("foo", PAYLOAD);
+	log_file_refused("foo", PAYLOAD, "on_call", BUILD_ID, 0x35920, 0x35920,
+			 "uprobe_refused", 0);
+	log_file_refused("foo", PAYLOAD, "on_ret", BUILD_ID, 0, 0,
+			 "uprobe_site_mismatch", 0);
+	ASSERT_EQ(measured_set_boot(&set), 0);
+	EXPECT_TRUE(measured_holds(set, "foo", PAYLOAD));
+	EXPECT_TRUE(measured_link_refused(set, "foo", PAYLOAD, "on_call",
+					  "uprobe_refused"));
+	EXPECT_TRUE(measured_link_refused(set, "foo", PAYLOAD, "on_ret",
+					  "uprobe_site_mismatch"));
+	EXPECT_FALSE(measured_link_refused(set, "foo", PAYLOAD, "on_call",
+					   "uprobe_site_mismatch"));
+	measured_set_free(set);
+	drop_log();
+}
+
+/*
+ * The digest covers the offset, the build ID and the category, and a
+ * record names a device or a place in a file, never both.
+ */
+static void file_refusal_record_must_derive(void)
+{
+	struct measured_set *set = NULL;
+
+	use_log();
+	log_init();
+	log_file_refused("foo", PAYLOAD, "on_call", BUILD_ID, 0x35921, 0x35920,
+			 "uprobe_refused", 0);
+	EXPECT_EQ(measured_set_boot(&set), -EBADMSG);
+	EXPECT_FALSE(set);
+	drop_log();
+
+	use_log();
+	log_init();
+	log_file_refused("foo", PAYLOAD, "on_call", BUILD_ID, 0x35920, 0x35920,
+			 "xdp_device_occupied", 0);
+	EXPECT_EQ(measured_set_boot(&set), -EINVAL);
+	EXPECT_FALSE(set);
+	drop_log();
+
+	use_log();
+	log_init();
+	log_file_refused("foo", PAYLOAD, "on_call", BUILD_ID, 0x35920, 0x35920,
+			 "uprobe_refused", 3);
+	EXPECT_EQ(measured_set_boot(&set), -EINVAL);
+	EXPECT_FALSE(set);
+	drop_log();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(set_takes_each_upatch_once),
 	UNIT_CASE(member_type_is_bpf_or_java),
@@ -298,6 +392,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(refusal_needs_no_load_record),
 	UNIT_CASE(refusals_before_the_init_record_do_not_count),
 	UNIT_CASE(refusal_record_must_derive),
+	UNIT_CASE(boot_set_holds_a_refusal_of_a_file),
+	UNIT_CASE(file_refusal_record_must_derive),
 	{}
 };
 

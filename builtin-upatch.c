@@ -2076,12 +2076,18 @@ static int device_attach_errno(int err)
 					   xdp_attach_errno(err);
 }
 
-/* A link of a plan that its device refused, as the eventlog records it. */
+/*
+ * A link of a plan that its device or its file refused, as the eventlog
+ * records it. A build ID makes it a link into a file, at offset.
+ */
 struct link_refusal {
 	char	program[CHAIN_LINK_PROGRAM_MAX + 1];
 	char	device[XDP_IFNAME_MAX];
+	char	build_id[CHAIN_LINK_BUILD_ID_MAX + 1];
 	__u32	ifindex;
-	int	err;		/* an enum xdp_attach_err or tcx_attach_err */
+	__u32	offset;
+	/* An enum xdp_attach_err, tcx_attach_err or probe_attach_err. */
+	int	err;
 };
 
 struct link_refusals {
@@ -2111,6 +2117,26 @@ static int link_refusals_add(struct link_refusals *refused,
 	if (strscpy(r->program, program, sizeof(r->program)) < 0 ||
 	    strscpy(r->device, dev->name, sizeof(r->device)) < 0)
 		return -EINVAL;
+	refused->nr++;
+	return 0;
+}
+
+static int link_refusals_add_probe(struct link_refusals *refused,
+				   const char *program,
+				   const struct attach_probe *probe, int err)
+{
+	struct link_refusal *grown, *r;
+
+	grown = xreallocarray(refused->list, refused->nr, refused->nr + 1,
+			      sizeof(*grown));
+	if (!grown)
+		return -ENOMEM;
+	refused->list = grown;
+	r = &grown[refused->nr];
+	*r = (struct link_refusal){ .offset = probe->offset, .err = err };
+	if (strscpy(r->program, program, sizeof(r->program)) < 0)
+		return -EINVAL;
+	hex_encode(probe->build_id, probe->build_id_len, r->build_id);
 	refused->nr++;
 	return 0;
 }
@@ -2423,23 +2449,6 @@ static bool device_attach_gone(int err, const struct device_attach *a)
 	return xdp_attach_device_gone(err, a->ifindex);
 }
 
-static int probe_site_fits(const struct attach_probe *probe,
-			   const struct probe_file *file)
-{
-	__u8 found[ATTACH_PROBE_EXPECT_MAX];
-	ssize_t n;
-
-	if (probe->offset >= file->size)
-		return PROBE_ERR_SITE;
-	if (!probe->expect_len)
-		return 0;
-	n = pread(file->fd, found, probe->expect_len, probe->offset);
-	if (n < 0)
-		return -errno;
-	return (size_t)n == probe->expect_len && !memcmp(found, probe->expect, (size_t)n) ?
-	       0 : PROBE_ERR_SITE;
-}
-
 /* What the kernel answers to a probe at an offset it does not take. */
 #define KERNEL_ENOTSUPP	524
 
@@ -2517,12 +2526,56 @@ static int probe_attach_one(const char *name, int prog_fd, __u32 kind,
 	return ret;
 }
 
+/* Whether a file of the build did not take the link, which is an event. */
+static bool probe_attach_refused(int err)
+{
+	return err == PROBE_ERR_SITE || err == PROBE_ERR_REFUSED ||
+	       err == PROBE_ERR_OVERLAY;
+}
+
+/*
+ * 0 for a refusal the plan leaves the link out for, kept for the eventlog,
+ * and for any refusal at a boot restore, which keeps none: a restore that
+ * failed on a file would fail init at every boot until root replaced the
+ * file. What fails the caller otherwise: err, or the negative errno that
+ * kept the refusal from being kept.
+ */
+static int probe_refusal_skipped(const char *label, const char *function,
+				 const struct attach_probe *probe,
+				 const struct device_plan *by, int err)
+{
+	bool refused = probe_attach_refused(err);
+
+	if (by->refused && refused) {
+		int ret = link_refusals_add_probe(by->refused, function, probe, err);
+
+		if (ret)
+			return ret;
+	}
+	if (refused && probe->skip_refused) {
+		pr_warn("%s: skipping %s at offset 0x%x of %s: %s", label, function,
+			probe->offset, probe->file, probe_attach_strerror(err));
+		return 0;
+	}
+	if (refused && !by->refused) {
+		pr_warn("%s: %s stays out of %s at offset 0x%x, and the next reconcile pass records the refusal: %s",
+			label, function, probe->file, probe->offset,
+			probe_attach_strerror(err));
+		return 0;
+	}
+	pr_err("%s: cannot attach %s at offset 0x%x of %s: %s", label, function,
+	       probe->offset, probe->file, probe_attach_strerror(err));
+	return err;
+}
+
 /*
  * Attaches the links of the plan that put program into files, each pinned
  * for name. A link whose path names no file of its build is left out when
  * it says so and fails a load otherwise. A boot restore goes on without
  * it, since the initrd has other files than the root: status reports the
- * link, and a reconcile pass attaches it once its file is there.
+ * link, and a reconcile pass attaches it once its file is there. A link
+ * that a file of its build refuses is left out or fails either of them,
+ * as the link says.
  */
 static int attach_probe_links(const char *name, __u32 program, __u32 kind,
 			      int prog_fd, const struct device_plan *by,
@@ -2531,7 +2584,7 @@ static int attach_probe_links(const char *name, __u32 program, __u32 kind,
 	const char *function = by->programs[program].name;
 	const struct attach_plan *plan = by->plan;
 	const char *label = attach_kind_name(kind);
-	__u32 made = 0, left_out = 0, i;
+	__u32 made = 0, left_out = 0, refused = 0, i;
 
 	for (i = 0; i < plan->nr_probes; i++) {
 		const struct attach_probe *probe = &plan->probes[i];
@@ -2540,7 +2593,7 @@ static int attach_probe_links(const char *name, __u32 program, __u32 kind,
 
 		if (probe->program != program)
 			continue;
-		if (st->state == UPATCH_LINK_SKIPPED) {
+		if (!st->to_attach && st->state == UPATCH_LINK_SKIPPED) {
 			left_out++;
 			continue;
 		}
@@ -2555,19 +2608,21 @@ static int attach_probe_links(const char *name, __u32 program, __u32 kind,
 			return st->file_err;
 		}
 		ret = probe_attach_one(name, prog_fd, kind, probe, st);
-		if (ret) {
-			pr_err("%s: cannot attach %s at offset 0x%x of %s: %s", label, function,
-			       probe->offset, probe->file, probe_attach_strerror(ret));
-			return ret;
+		if (!ret) {
+			made++;
+			pr_info("%s: attached %s at offset 0x%x of %s", label, function,
+				probe->offset, probe->file);
+			continue;
 		}
-		made++;
-		pr_info("%s: attached %s at offset 0x%x of %s", label, function,
-			probe->offset, probe->file);
+		ret = probe_refusal_skipped(label, function, probe, by, ret);
+		if (ret)
+			return ret;
+		refused++;
 	}
 	if (left_out)
 		pr_info("%s: left out %u %s of %s whose file is absent or of another build",
 			label, left_out, left_out == 1 ? "link" : "links", function);
-	if (!made)
+	if (!made && !refused)
 		pr_info("%s: %s is in no file yet, as no path of its plan holds a file of the build that a link names",
 			label, function);
 	return 0;
@@ -4468,12 +4523,29 @@ static int format_link_refused(const char *name, const __u8 payload[32],
 	json_obj_close(&e);
 	json_obj_open_key(&e, "link");
 	json_kv_string(&e, "program", r->program);
-	json_kv_int(&e, "ifindex", r->ifindex);
-	json_kv_string(&e, "device", device);
+	if (r->build_id[0]) {
+		json_kv_string(&e, "build_id", r->build_id);
+		json_kv_int(&e, "offset", r->offset);
+	} else {
+		json_kv_int(&e, "ifindex", r->ifindex);
+		json_kv_string(&e, "device", device);
+	}
 	json_kv_string(&e, "category", category);
 	json_obj_close(&e);
 	json_obj_close(&e);
 	return e.err;
+}
+
+static int link_refused_event(const char *name, const __u8 payload[32],
+			      const struct link_refusal *r,
+			      const char *category, __u8 event[32])
+{
+	if (r->build_id[0])
+		return chain_uprobe_refused_event(name, payload, r->program,
+						  r->build_id, r->offset,
+						  category, event);
+	return chain_link_refused_event(name, payload, r->program, r->ifindex,
+					category, event);
 }
 
 /*
@@ -4487,29 +4559,29 @@ static int measure_link_refused(const char *op, const char *name,
 				char chain_hex[65])
 {
 	const char *category = cat_from_attach_err(r->err);
+	const char *by = r->build_id[0] ? "file" : "device";
 	char record[EVENTLOG_LINE_MAX];
 	__u8 event[32], chain[32];
 	int ret;
 
-	ret = chain_link_refused_event(name, payload, r->program, r->ifindex,
-				       category, event);
+	ret = link_refused_event(name, payload, r, category, event);
 	if (!ret)
 		ret = format_link_refused(name, payload, r, category, event,
 					  record, sizeof(record));
 	if (ret) {
-		pr_err("upatch %s: cannot write the record of a link of %s that its device refused: %s",
-		       op, name, strerror(-ret));
+		pr_err("upatch %s: cannot write the record of a link of %s that its %s refused: %s",
+		       op, name, by, strerror(-ret));
 		return ret;
 	}
 	ret = chain_extend(event, chain);
 	if (ret == -ENODEV) {
-		pr_err("upatch %s: TPM register unavailable (category: tpm_error): a link of %s that its device refused is not recorded",
-		       op, name);
+		pr_err("upatch %s: TPM register unavailable (category: tpm_error): a link of %s that its %s refused is not recorded",
+		       op, name, by);
 		return ret;
 	}
 	if (ret == -EACCES) {
-		pr_err("upatch %s: register is not the one init bound (category: tampered): a link of %s that its device refused is not recorded",
-		       op, name);
+		pr_err("upatch %s: register is not the one init bound (category: tampered): a link of %s that its %s refused is not recorded",
+		       op, name, by);
 		return ret;
 	}
 	if (ret) {
@@ -4525,9 +4597,14 @@ static int measure_link_refused(const char *op, const char *name,
 		return -EIO;
 	}
 	hex_encode(chain, 32, chain_hex);
-	pr_audit("upatch %s: %s program %s refused on %s (ifindex %u), %s; measured, register %s",
-		 op, name, r->program, r->device[0] ? r->device : "?",
-		 r->ifindex, category, chain_hex);
+	if (r->build_id[0])
+		pr_audit("upatch %s: %s program %s refused at offset 0x%x of a file of build %s, %s; measured, register %s",
+			 op, name, r->program, r->offset, r->build_id, category,
+			 chain_hex);
+	else
+		pr_audit("upatch %s: %s program %s refused on %s (ifindex %u), %s; measured, register %s",
+			 op, name, r->program, r->device[0] ? r->device : "?",
+			 r->ifindex, category, chain_hex);
 	return 0;
 }
 
@@ -4574,8 +4651,8 @@ static bool link_refusal_new(const char *name, const char *payload_hex,
 
 /*
  * One record a boot for each program of the upatch and each kind of
- * refusal, with the first device that gave it: a program can meet one
- * refusal on many devices, and each pass meets a standing one again.
+ * refusal, with the first device or file that gave it: a program can meet
+ * one refusal on many devices, and each pass meets a standing one again.
  * noted holds this boot's records, and the caller the register lock.
  * 0, or the negative errno of the first refusal that was not recorded,
  * -ENOSPC for one the eventlog has no room for: the register and the log
@@ -4602,7 +4679,7 @@ static int note_link_refusals(const char *op, const char *name,
 		ret = eventlog_fits(1);
 		if (ret) {
 			*category = ret == -ENOSPC ? "eventlog_full" : "unknown";
-			pr_err("upatch %s: a link of %s program %s that its device refused is not recorded (category: %s): %s",
+			pr_err("upatch %s: a refused link of %s program %s is not recorded (category: %s): %s",
 			       op, name, r->program, *category,
 			       ret == -ENOSPC ? "no room below eventlog.max_bytes" :
 			       strerror(-ret));
@@ -4618,7 +4695,7 @@ static int note_link_refusals(const char *op, const char *name,
 }
 
 /*
- * A load writes a record for each link a device refused beside its own,
+ * A load writes a record for each refused link beside its own,
  * and only its attach tells how many. One that the eventlog has no room
  * for would be a refusal no verifier sees, so the load is refused as one
  * without room for its own record is. 0 when all of them fit, or 1 after
@@ -4652,10 +4729,10 @@ static int load_records_fit(const char *name, const __u8 payload[32],
 	if (!ret)
 		return 0;
 	if (ret == -ENOSPC) {
-		pr_err("upatch load: eventlog %s has no room below eventlog.max_bytes for the %llu records of %s and of the links that devices refused",
+		pr_err("upatch load: eventlog %s has no room below eventlog.max_bytes for the %llu records of %s and of its refused links",
 		       eventlog_path(), records, name);
 		rep_fail(rep, "tpm_extend", "eventlog_full", ret,
-			 "no room in the eventlog for the links that devices refused; the load was undone");
+			 "no room in the eventlog for the refused links; the load was undone");
 	} else {
 		pr_err("upatch load: configuration unreadable: %s",
 		       strerror(-ret));
@@ -4681,7 +4758,7 @@ static void note_load_refusals(const char *name, const __u8 payload[32],
 		return;
 	ret = measured_set_boot(&noted);
 	if (ret) {
-		pr_err("upatch load: cannot read this boot's records: %s; the links of %s that devices refused are not recorded",
+		pr_err("upatch load: cannot read this boot's records: %s; the links of %s that devices or files refused are not recorded",
 		       strerror(-ret), name);
 		return;
 	}
@@ -7552,10 +7629,15 @@ static int reconcile_remove_probes(const struct xdp_work *w,
 	return 0;
 }
 
-/* 0, or 1 after a report. */
+/*
+ * 0, or 1 after a report. A refusal is about this file alone and stands
+ * until the file changes, so it is no warning here: the eventlog has it
+ * once, and status while it lasts.
+ */
 static int reconcile_attach_probe(const struct xdp_work *w, int prog_fd,
 				  const struct attach_probe *probe,
 				  const struct probe_status *st,
+				  struct missing_links *missing,
 				  struct op_report *rep)
 {
 	const char *function = w->script.script.programs[probe->program].name;
@@ -7568,6 +7650,16 @@ static int reconcile_attach_probe(const struct xdp_work *w, int prog_fd,
 			 attach_kind_name(kind), w->name, function, probe->offset,
 			 probe->file);
 		return 0;
+	}
+	if (probe_attach_refused(ret)) {
+		int err = link_refusals_add_probe(&missing->refused, function,
+						  probe, ret);
+
+		if (!err)
+			return 0;
+		rep_fail(rep, "link_create", "unknown", err,
+			 "cannot keep a refused link for the eventlog");
+		return 1;
 	}
 	pr_err("%s: %s cannot attach %s at offset 0x%x of %s: %s",
 	       attach_kind_name(kind), w->name, function, probe->offset,
@@ -7584,6 +7676,7 @@ static int reconcile_attach_probe(const struct xdp_work *w, int prog_fd,
 static int reconcile_attach_probes(const struct xdp_work *w,
 				   const struct attach_plan *plan,
 				   const struct upatch_probes *probes,
+				   struct missing_links *missing,
 				   struct op_report *rep)
 {
 	__u32 program = UINT32_MAX, id, i;
@@ -7606,7 +7699,7 @@ static int reconcile_attach_probes(const struct xdp_work *w,
 				return reconcile_prog_failed(w->name, prog_fd,
 							     rep);
 		}
-		ret = reconcile_attach_probe(w, prog_fd, probe, st, rep);
+		ret = reconcile_attach_probe(w, prog_fd, probe, st, missing, rep);
 	}
 	if (prog_fd >= 0)
 		close(prog_fd);
@@ -7615,6 +7708,7 @@ static int reconcile_attach_probes(const struct xdp_work *w,
 
 static int reconcile_probes(const struct xdp_work *w,
 			    const struct attach_plan *plan,
+			    struct missing_links *missing,
 			    struct op_report *rep)
 {
 	struct upatch_probes probes;
@@ -7638,7 +7732,7 @@ static int reconcile_probes(const struct xdp_work *w,
 		ret = 1;
 		goto out;
 	}
-	ret = reconcile_attach_probes(w, plan, &probes, rep);
+	ret = reconcile_attach_probes(w, plan, &probes, missing, rep);
 out:
 	upatch_probes_free(&probes);
 	return ret;
@@ -7674,7 +7768,7 @@ static int reconcile_note_refused(const struct xdp_work *w,
 		return 0;
 	if (!reported)
 		rep_fail(rep, "tpm_extend", category, ret,
-			 "cannot record a link that its device refused");
+			 "cannot record a refused link");
 	return ret != -ENOSPC;
 }
 
@@ -7885,7 +7979,7 @@ static int reconcile_apply(const struct xdp_work *w,
 	    reconcile_confirm(w, first, missing.next, script_failed, ret ? NULL : rep))
 		ret = 1;
 	if (!ret)
-		ret = reconcile_probes(w, plan, rep);
+		ret = reconcile_probes(w, plan, &missing, rep);
 	/* So are the refusals it met before one, which the next pass may not meet. */
 	if (reconcile_note_refused(w, &missing.refused, noted, rep, ret))
 		ret = 1;

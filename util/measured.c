@@ -116,14 +116,17 @@ struct record_fields {
 	char			member_type[8];
 	char			program[CHAIN_LINK_PROGRAM_MAX + 1];
 	char			category[CHAIN_LINK_CATEGORY_MAX + 1];
+	char			build_id[CHAIN_LINK_BUILD_ID_MAX + 1];
 	__s64			seq;
 	char			left_tree[CHAIN_TREE_ID_MAX + 1];
 	char			left_root_hex[2 * 32 + 1];
 	__s64			left_seq;
 	__s64			ifindex;
+	__s64			offset;
 	struct measured_upatch	*set;
 	size_t			n;
-	bool			init, upatch, key, tree, leave, link;
+	/* A link names a device or a place in a file, never both. */
+	bool			init, upatch, key, tree, leave, link, file_link;
 };
 
 /* The fields one record's set entries are parsed into, for that record only. */
@@ -186,9 +189,12 @@ static int record_parse(const char *line, size_t len, struct record_fields *r)
 	struct json_field link[] = {
 		{ "program", JSON_T_STRING, r->program, sizeof(r->program), 0,
 		  NULL, 0 },
-		{ "ifindex", JSON_T_INT, &r->ifindex, 0, 0, NULL, 0 },
 		{ "category", JSON_T_STRING, r->category, sizeof(r->category),
 		  0, NULL, 0 },
+		{ "ifindex", JSON_T_INT, &r->ifindex, 0, 0, NULL, 0 },
+		{ "build_id", JSON_T_STRING, r->build_id, sizeof(r->build_id),
+		  0, NULL, 0 },
+		{ "offset", JSON_T_INT, &r->offset, 0, 0, NULL, 0 },
 	};
 	struct record_set entries = { r, entry };
 	struct json_array set = { record_set_entry, &entries };
@@ -220,7 +226,11 @@ static int record_parse(const char *line, size_t len, struct record_fields *r)
 	r->leave = leave[0].seen && leave[1].seen && leave[2].seen &&
 		   r->left_tree[0] && r->left_seq >= 0;
 	r->link = link[0].seen && link[1].seen && link[2].seen &&
+		  !link[3].seen && !link[4].seen &&
 		  r->ifindex > 0 && r->ifindex <= UINT32_MAX;
+	r->file_link = link[0].seen && link[1].seen && !link[2].seen &&
+		       link[3].seen && link[4].seen &&
+		       r->offset >= 0 && r->offset <= UINT32_MAX;
 	return 0;
 }
 
@@ -278,10 +288,14 @@ static int link_event_of(struct record_fields *r, __u8 event[32])
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 
-	if (!r->upatch || !r->link ||
+	if (!r->upatch || !(r->link || r->file_link) ||
 	    !upatch_member_valid(r->name, r->payload_hex) ||
 	    hex_decode(r->payload_hex, payload, sizeof(payload)))
 		return -EINVAL;
+	if (r->file_link)
+		return chain_uprobe_refused_event(r->name, payload, r->program,
+						  r->build_id, (__u32)r->offset,
+						  r->category, event);
 	return chain_link_refused_event(r->name, payload, r->program,
 					(__u32)r->ifindex, r->category, event);
 }
