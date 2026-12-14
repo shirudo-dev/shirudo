@@ -141,6 +141,10 @@ around them:
 6. Leave no service within the rules that acts for its clients: a
    container engine or a message bus on a Unix socket listed, an SSH
    server, a mail relay or a second proxy on a loopback port allowed.
+7. Run each job on a runner of its own. Register the runner with
+   `--ephemeral`, so that it takes one job, and start the next runner
+   on a new machine, VM or container. Give the jobs that sign releases
+   runners that no other workflow can ask for.
 
 ## Build and publish
 
@@ -208,6 +212,18 @@ drops gets no answer.
 - The sandbox does not restrict what a task writes. A file that a
   program outside the sandbox later executes or reads as its
   configuration takes the job's code out of the sandbox.
+- A process that a job leaves running outlives the job on a runner
+  that takes more than one. The runner ends the processes whose
+  environment holds the job's `RUNNER_TRACKING_ID`, and a step that
+  starts a process with another value keeps it alive. That process
+  stays in the sandbox and in its job, so it reads neither the memory
+  nor the environment of a later job and reaches none of its Unix
+  sockets. It still reads the command lines of the later job's
+  processes, which `/proc` shows every task, writes files that a later
+  job reads or runs, connects to what a later job serves on the
+  loopback ports allowed, and asks the agent for signatures for as long
+  as the agent accepts it. Step 7 of "Set up a runner" ends it with its
+  machine.
 - Root is not held by it. Root in a sandbox sends a packet for an
   allowed address somewhere else, with a route or a tunnel, and reads a
   labeled file from its disk. Root outside starts a task from an
