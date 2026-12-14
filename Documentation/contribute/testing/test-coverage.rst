@@ -514,8 +514,9 @@ signed config image.
        body altered by one byte is ``body_mismatch``
    * - ``t4105-attest-enroll``
      - ``attest enroll`` with the ``aws`` provider against
-       :src:`testing/helper/enroll-mock.py`: no service,
-       an asset tag that is no instance ID, a service under another
+       :src:`testing/helper/enroll-mock.py`: no service, a token file
+       that holds no token, which exits 3, an asset tag that is no
+       instance ID, a service under another
        authority, a refusal by policy, the request it sends, a challenge
        past its limit, a rebound key, an answer that activates the
        credential under ``attest verify`` and fails under another, a
@@ -1204,7 +1205,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit tests beside the Rust modules cover 38 modules in
+The unit tests beside the Rust modules cover 39 modules in
 :src:`rust/src/util/`: ``attest``, ``bpm_oci``, ``bpm_package``,
 ``bpm_state``, ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``,
 ``chain``, ``conditions``, ``crypto_openssl``, ``curl``, ``decode``, ``dm_verity``,
@@ -1212,7 +1213,7 @@ The unit tests beside the Rust modules cover 38 modules in
 ``io``, ``json``,
 ``keepalive``, ``keepalive_quote``, ``kernel_abi``,
 ``kernel_build_id``, ``kernel_release``, ``measured``, ``options``,
-``seal``, ``sysinfo``, ``tamper``, ``upatch``, ``upatch_files``, ``upatch_pins``,
+``seal``, ``sysinfo``, ``tamper``, ``tenant``, ``upatch``, ``upatch_files``, ``upatch_pins``,
 ``upatch_resolve``, ``upatch_verify`` and ``xdp``. Tests also cover
 :src:`rust/src/text.rs` and the quote checks in
 :src:`rust/src/quote_check.rs`.

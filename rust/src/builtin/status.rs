@@ -27,6 +27,7 @@ use crate::text::{cstr, name_has_suffix, strscpy, strsprintf};
 use crate::util::bpf_sys::bpf_obj_get;
 use crate::util::bpm_tree::TreePending;
 use crate::util::bpm_tree_state;
+use crate::util::chain::memneq_explicit;
 use crate::util::chain::{self, ChainStatus};
 use crate::util::conditions::{self, CONDITIONS_MAX, Condition, ConditionsInput};
 use crate::util::config::{self, Config, ENROLL_URL_MAX, Scrubbed};
@@ -54,6 +55,7 @@ use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, Op
 use crate::util::otel::OtelOpts;
 use crate::util::sysinfo::{self, Sysinfo};
 use crate::util::tamper::{self, Counters, TamperCounts};
+use crate::util::tenant;
 use crate::util::tpm;
 use crate::util::tpm_wire::NAME_LEN;
 use crate::util::upatch::name_from_pin;
@@ -1243,7 +1245,11 @@ impl Enrollment {
             return Enrollment::NotConfigured;
         }
         match enroll::marker_read() {
-            Ok(marker) if marker.url == cstr(&cfg.enroll_url) => marker_state(marker),
+            Ok(marker)
+                if marker.url == cstr(&cfg.enroll_url) && marker_of_this_token(&cfg, &marker) =>
+            {
+                marker_state(marker)
+            }
             _ => Enrollment::NotEnrolled,
         }
     }
@@ -1278,6 +1284,24 @@ impl Enrollment {
             _ => print(b"not enrolled\n"),
         }
     }
+}
+
+/// Whether `marker` names the token tenant.token_file holds, or no token
+/// when it is unset. For another token, or none that can be read, attest
+/// enroll enrolls again.
+fn marker_of_this_token(cfg: &Config, marker: &Marker) -> bool {
+    if !cfg.tenant_valid {
+        return false;
+    }
+    let path = CStr::from_bytes_until_nul(&cfg.tenant_token_file).unwrap_or(c"");
+    let token = if path.is_empty() {
+        Ok(Vec::new())
+    } else {
+        tenant::token_read(path)
+    };
+    token
+        .and_then(|token| enroll::tenant_digest(&token))
+        .is_ok_and(|digest| !memneq_explicit(&marker.tenant_digest, &digest))
 }
 
 /// Whether `marker` names the attestation key of this TPM: Enrolled, or

@@ -10,12 +10,14 @@ use core::ffi::{CStr, c_int};
 use crate::errno::{E2BIG, EINVAL, ENOSPC};
 use crate::text::cstr;
 use crate::util::attest::{self, AttestChallenge, EK_TYPE};
+use crate::util::chain::sha256_parts;
 use crate::util::config::ENROLL_URL_MAX;
 use crate::util::crypto_openssl::base64;
 use crate::util::hex;
 use crate::util::io::read_fd;
 use crate::util::json::{JsonEmit, JsonField, MAX_BYTES, parse_schema};
 use crate::util::seal;
+use crate::util::tenant;
 use crate::util::tpm::PUBLIC_MAX;
 use crate::util::tpm_wire::{EK_NAME_LEN, ID_OBJECT_SHA384_LEN, NAME_LEN};
 use std::os::fd::AsFd;
@@ -27,9 +29,11 @@ pub(crate) const NONCE_LEN: usize = 32;
 const SESSION_MAX: usize = 1024;
 pub(crate) const NODE_ID_MAX: usize = 255;
 pub(crate) const EK_CERT_MAX: usize = 4096;
+pub(crate) const TENANT_DIGEST_LEN: usize = 32;
 
 pub(crate) const MARKER_PATH: &[u8] = b"/var/lib/shirudo/enrolled";
-const MARKER_MAX: usize = 2 * NAME_LEN + 1 + NODE_ID_MAX + 1 + ENROLL_URL_MAX;
+const MARKER_MAX: usize =
+    2 * NAME_LEN + 1 + NODE_ID_MAX + 1 + ENROLL_URL_MAX + 2 * TENANT_DIGEST_LEN + 1;
 
 pub(crate) const REQUEST_MAX: usize = 8 * 1024;
 pub(crate) const CHALLENGE_MAX: usize = attest::CHALLENGE_MAX + 3 * 1024;
@@ -54,6 +58,8 @@ const SECRET_MAX: usize = 256;
 pub(crate) struct Identity {
     pub(crate) aws: bool,
     pub(crate) ak_name: [u8; NAME_LEN],
+    /// Empty sends none.
+    pub(crate) tenant_token: Vec<u8>,
     /// aws
     pub(crate) instance_id: Vec<u8>,
     /// tpm
@@ -68,6 +74,7 @@ impl Default for Identity {
         Identity {
             aws: false,
             ak_name: [0; NAME_LEN],
+            tenant_token: Vec::new(),
             instance_id: Vec::new(),
             ek_rsa: false,
             ek_public: Vec::new(),
@@ -175,14 +182,21 @@ fn emit_finish(e: JsonEmit<'_>) -> Result<Vec<u8>, c_int> {
         .map_err(|err| if err == -ENOSPC { -E2BIG } else { err })
 }
 
-/// The request: -E2BIG when it would pass REQUEST_MAX.
+/// The request: -E2BIG when it would pass REQUEST_MAX, -EINVAL for a
+/// tenant token out of its form.
 pub(crate) fn request_emit(id: &Identity) -> Result<Vec<u8>, c_int> {
+    if !id.tenant_token.is_empty() && !tenant::token_valid(&id.tenant_token) {
+        return Err(-EINVAL);
+    }
     let mut e = JsonEmit::growing(REQUEST_MAX + 1);
 
     e.obj_open();
     e.kv_string(b"schema", SCHEMA_REQUEST);
     e.kv_string(b"provider", if id.aws { b"aws" } else { b"tpm" });
     kv_hex(&mut e, b"ak_name", &id.ak_name);
+    if !id.tenant_token.is_empty() {
+        e.kv_string(b"tenant_token", &id.tenant_token);
+    }
     if id.aws {
         e.obj_open_key(b"instance");
         e.kv_string(b"id", &id.instance_id);
@@ -370,14 +384,24 @@ pub(crate) fn result_parse(doc: &[u8]) -> Result<EnrollResult, c_int> {
     Ok(parsed)
 }
 
-/// What a service enrolled this target as, kept in MARKER_PATH as three
-/// lines: the attestation key's name in hex, the node ID and the
-/// service's URL. It is what the service said, and proves nothing.
+/// A digest under a tag of its own, so that the marker, which anyone
+/// reads, never holds the plain SHA-256 a backend may keep of the token.
+/// The tag is hashed with its NUL, as main's sizeof() of it gives.
+pub(crate) fn tenant_digest(token: &[u8]) -> Result<[u8; TENANT_DIGEST_LEN], c_int> {
+    sha256_parts(b"shirudo-enroll-tenant\0", token)
+}
+
+/// What a service enrolled this target as, kept in MARKER_PATH as four
+/// lines: the attestation key's name in hex, the node ID, the service's
+/// URL and, in hex, the digest of the tenant token the target enrolled
+/// with, or of the empty token when it sent none. It is what the service
+/// said, and proves nothing.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Marker {
     pub(crate) ak_name: [u8; NAME_LEN],
     pub(crate) node_id: Vec<u8>,
     pub(crate) url: Vec<u8>,
+    pub(crate) tenant_digest: [u8; TENANT_DIGEST_LEN],
 }
 
 impl Default for Marker {
@@ -386,6 +410,7 @@ impl Default for Marker {
             ak_name: [0; NAME_LEN],
             node_id: Vec::new(),
             url: Vec::new(),
+            tenant_digest: [0; TENANT_DIGEST_LEN],
         }
     }
 }
@@ -406,18 +431,20 @@ pub(crate) fn marker_emit(marker: &Marker) -> Result<Vec<u8>, c_int> {
         b"\n",
         &marker.url,
         b"\n",
+        &hex::encode(&marker.tenant_digest),
+        b"\n",
     ]
     .concat())
 }
 
-/// -EINVAL for anything but the three lines, each in its form.
+/// -EINVAL for anything but the four lines, each in its form.
 pub(crate) fn marker_parse(text: &[u8]) -> Result<Marker, c_int> {
     if text.len() > MARKER_MAX {
         return Err(-EINVAL);
     }
     let body = text.strip_suffix(b"\n").ok_or(-EINVAL)?;
     let lines: Vec<&[u8]> = body.split(|&c| c == b'\n').collect();
-    let [ak_hex, node_id, url] = lines[..] else {
+    let [ak_hex, node_id, url, digest_hex] = lines[..] else {
         return Err(-EINVAL);
     };
     let mut marker = Marker {
@@ -426,6 +453,7 @@ pub(crate) fn marker_parse(text: &[u8]) -> Result<Marker, c_int> {
         ..Marker::default()
     };
     if hex::decode(ak_hex, &mut marker.ak_name).is_err()
+        || hex::decode(digest_hex, &mut marker.tenant_digest).is_err()
         || node_id.is_empty()
         || url.is_empty()
         || !line_valid(node_id, NODE_ID_MAX)
