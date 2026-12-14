@@ -17,3 +17,14 @@ network = [
 ]
 unix = []
 secrets = ["ci-secrets"]
+
+# The stages of a GitLab job, with the same peers. The proxy forwards to
+# the GitLab instance and to the storage of the cache, which the stages
+# that fetch the sources and move the cache and the artifacts reach.
+[sandbox.gitlab-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [3128] },
+	{ to = ["@loopback"], ports = ["1024-65535"] },
+]
+unix = []
+secrets = ["ci-secrets"]

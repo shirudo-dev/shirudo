@@ -215,9 +215,10 @@ ci-sandbox
        reads it, a socket-storage map for the job of a Unix socket, and
        an array with the number of the last job
    * - Policy labels
-     - two ``[[upatches.policy]]`` tables: ``ci-job``, the sandbox, with
-       the executable that starts a job, and ``ci-secrets``, the files
-       no job opens
+     - three ``[[upatches.policy]]`` tables: ``ci-job`` and
+       ``gitlab-job``, the sandboxes, with the executable that starts a
+       GitHub Actions job and the shell that runs each stage of a GitLab
+       job, and ``ci-secrets``, the files no job opens
    * - Generated data
      - ``sandbox_policy``, which ``gen_policy.py`` writes from
        ``sandbox.toml`` and the policy bits of the Beefile
@@ -278,11 +279,13 @@ task sends the signal, and the program compares it through
 ``bpf_rdonly_cast()``, as :ref:`hook-arguments-null` explains.
 
 The package's ``README.md`` describes the rule keys, how to set up a
-runner and what the sandbox does not cover: a job can still print a
-secret of its own environment to the job log, which goes to the CI
-service. ``t3015-ci-sandbox-policy`` checks the generator and builds the
-package as it ships. ``t3121-ci-sandbox`` runs a job whose steps try
-each way out, without the upatch, in the sandbox and after the unload.
+GitHub Actions or a GitLab runner and what the sandbox does not cover:
+a job can still print a secret of its own environment to the job log,
+which goes to the CI service. ``t3015-ci-sandbox-policy`` checks the
+generator and builds the package as it ships. ``t3121-ci-sandbox`` runs
+a job whose steps try each way out, without the upatch, in the sandbox
+and after the unload, as a GitHub Actions job and as a stage of a
+GitLab job that ``gitlab-run-exec.sh`` starts.
 :src:`tools/put-shields` publishes the package with the other shields.
 
 tls-pqc-kex

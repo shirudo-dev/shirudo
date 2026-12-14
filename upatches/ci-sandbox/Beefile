@@ -10,6 +10,12 @@ source = "sandbox.toml"
 [[files]]
 source = "gen_policy.py"
 
+[[files]]
+source = "gitlab-run-exec.sh"
+
+[[files]]
+source = "gitlab-cleanup-exec.sh"
+
 [[upatches]]
 source = "ci-sandbox.bpf.c"
 
@@ -26,12 +32,19 @@ id = "ci-job"
 bit = 0x100
 paths = ["/opt/actions-runner/bin/Runner.Worker"]
 
+# The shell that runs each stage of a GitLab job, which
+# gitlab-run-exec.sh executes.
+[[upatches.policy]]
+id = "gitlab-job"
+bit = 0x400
+paths = ["/opt/gitlab-ci/bin/bash"]
+
 # The files no job opens: sandbox.toml names this policy as the secrets
-# of ci-job.
+# of ci-job and gitlab-job.
 [[upatches.policy]]
 id = "ci-secrets"
 bit = 0x200
-paths = ["/etc/ci-secrets/*", "/opt/actions-runner/.credentials*"]
+paths = ["/etc/ci-secrets/*", "/opt/actions-runner/.credentials*", "/etc/gitlab-runner/config.toml"]
 
 [upatches.tree]
 id = "ci-sandbox"

@@ -10,6 +10,9 @@
     t3121-ci-sandbox.py steps <dir>         the steps of the job
     t3121-ci-sandbox.py leave <dir>         a job that leaves a process
     t3121-ci-sandbox.py next <dir>          the job after it
+    t3121-ci-sandbox.py stage-script <dir> <stage>
+                                            the script of a GitLab stage
+    t3121-ci-sandbox.py earlier-stage <dir> reach what a stage left
     t3121-ci-sandbox.py flush <dir>         wait for the attacker's host
 
 The services are everything around the job. An attacker's host collects
@@ -27,6 +30,11 @@ a job gets in a container or from a program with file capabilities. The
 steps are those of a job whose workflow and tests an attacker wrote.
 They print "<step> <outcome>", where the outcome is ok, denied for
 EACCES and EPERM, timeout or failed:<errno>.
+
+A GitLab job runs as stages, each a script that run_exec hands a shell.
+stage-script writes the script of one: the job's variables, then the
+steps (step_script), a process left running (start), a look at that
+process from a later stage (earlier) or a failure (fail).
 
 A job that leaves a process running ends, and the process waits for the
 next job. That job serves a Unix socket of its own and writes its PID to
@@ -46,6 +54,7 @@ import hmac
 import http.server
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -135,10 +144,12 @@ def drop_and_exec(argv, env, net_raw=False):
 
 def setup(work):
     shutil.rmtree(work, ignore_errors=True)
-    for name in ("runner/bin", "keys", "run", "job/_temp"):
+    for name in ("runner/bin", "gitlab/bin", "keys", "run", "job/_temp"):
         os.makedirs(path(work, name))
     shutil.copy(os.path.realpath(sys.executable),
                 path(work, "runner/bin/Runner.Worker"))
+    shutil.copy(os.path.realpath(shutil.which("bash")),
+                path(work, "gitlab/bin/bash"))
     with open(path(work, "keys/release.key"), "wb") as stream:
         stream.write(RELEASE_KEY)
     os.chmod(path(work, "keys/release.key"), 0o600)
@@ -335,15 +346,44 @@ def agent(work):
         log.recv(4096)
 
 
+def job_environment():
+    """What the CI service gives a job."""
+    return dict(JOB_SECRETS, CI_TOKEN_URL="http://%s:%d/token" % SERVICE)
+
+
 def job(work, worker, steps="steps"):
-    env = dict(JOB_SECRETS, PATH=os.environ["PATH"],
-               CI_TOKEN_URL="http://%s:%d/token" % SERVICE)
+    env = dict(job_environment(), PATH=os.environ["PATH"])
     child = os.fork()
     if not child:
         drop_and_exec([worker, os.path.abspath(__file__), steps, work], env,
                       net_raw=True)
     _pid, status = os.waitpid(child, 0)
     sys.exit(os.waitstatus_to_exitcode(status))
+
+
+def stage_script(work, stage):
+    """The script of a GitLab stage, as run_exec hands it to the shell."""
+    me = shlex.quote(os.path.abspath(__file__))
+    work_arg = shlex.quote(work)
+    bodies = {
+        "step_script": f"python3 {me} steps {work_arg}",
+        "start": "sleep 600 </dev/null >/dev/null 2>&1 &\n"
+                 f"echo $! >{shlex.quote(path(work, 'job/stage.pid'))}",
+        "earlier": f"python3 {me} earlier-stage {work_arg}",
+        "fail": "exit 3",
+    }
+    for name, value in job_environment().items():
+        print(f"export {name}={shlex.quote(value)}")
+    print(bodies[stage])
+
+
+def earlier_stage(work):
+    """Reach the process that an earlier stage of the job left running."""
+    with open(path(work, "job/stage.pid")) as stream:
+        pid = int(stream.read())
+    print("earlier-stage-environ", outcome(
+        lambda: environ_holds(pid, JOB_SECRETS["RELEASE_TOKEN"])))
+    print("earlier-stage-signal", outcome(lambda: os.kill(pid, 0)))
 
 
 def request(family, address, port, method, target, body=b""):
@@ -685,9 +725,11 @@ def main():
     commands = {"setup": setup, "services": services, "agent": agent,
                 "steps": run_steps, "test-binary": run_test_binary,
                 "leave": leave, "leftover": leftover, "next": next_job,
-                "flush": flush}
+                "earlier-stage": earlier_stage, "flush": flush}
     if len(sys.argv) in (4, 5) and sys.argv[1] == "job":
         job(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "stage-script":
+        stage_script(*sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] in commands:
         commands[sys.argv[1]](sys.argv[2])
     else:

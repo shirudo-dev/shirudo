@@ -62,21 +62,22 @@ test_expect_success 'the generator writes each rule as the programs read it' '
 	policy = open(sys.argv[1], "rb").read()
 	assert len(policy) == 48 + 32 * 16 + 128 * 48 + 32 * 128, len(policy)
 	header = struct.unpack_from("<QQQQIII", policy)
-	assert header == (0x100, 0x100, 0x100, 0x100, 1, 3, 1), header
-	assert struct.unpack_from("<QQ", policy, 48) == (0x100, 0x200)
+	assert header == (0x500, 0x500, 0x500, 0x500, 2, 3, 1), header
+	secrets = struct.unpack_from("<QQQQ", policy, 48)
+	assert secrets == (0x100, 0x200, 0x400, 0x200), secrets
 	nets = [struct.unpack_from("<Q16s16sHH", policy, 560 + 48 * i)
 	        for i in range(3)]
 	mapped = ipaddress.ip_address("::ffff:127.0.0.1").packed
 	loopback = ipaddress.ip_address("::1").packed
 	ones = b"\xff" * 16
 	assert nets == [
-	    (0x100, loopback, ones, 20080, 20081),
-	    (0x100, mapped, ones, 18080, 18080),
-	    (0x100, mapped, ones, 20080, 20081),
+	    (0x500, loopback, ones, 20080, 20081),
+	    (0x500, mapped, ones, 18080, 18080),
+	    (0x500, mapped, ones, 20080, 20081),
 	], nets
 	path = b"/tmp/shirudo-ci-sandbox/run/agent.sock\0"
 	peer = struct.unpack_from("<QI4x112s", policy, 560 + 128 * 48)
-	assert peer == (0x100, len(path), path.ljust(112, b"\0")), peer
+	assert peer == (0x500, len(path), path.ljust(112, b"\0")), peer
 	PY
 '
 
@@ -190,17 +191,18 @@ test_expect_success 'the generator refuses more rules than the upatch holds' '
 test_expect_success 'the package of upatches/ci-sandbox builds with the rules it ships' '
 	mkdir "$WORK/shipped" &&
 	cp "$PACKAGE/Beefile" "$PACKAGE/sandbox.toml" "$GEN" \
-		"$PACKAGE/ci-sandbox.bpf.c" "$WORK/shipped/" &&
+		"$PACKAGE/ci-sandbox.bpf.c" "$PACKAGE/gitlab-run-exec.sh" \
+		"$PACKAGE/gitlab-cleanup-exec.sh" "$WORK/shipped/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$WORK/shipped/" &&
 	( cd "$WORK" && "$S" bpm build shipped --version 1.0.0 \
 		--keys-dir "$WORK/keys" \
 		--vmlinux "$REPO/vendor/linux/vmlinux.h" ) >&2 &&
 	"$S" bpm info data "$WORK/ci-sandbox-1.0.0.bee" \
 		upatches/ci-sandbox.upatch >"$WORK/shipped.data" &&
-	grep -qF ".sandboxes = (__u64)256," "$WORK/shipped.data" &&
-	grep -qF ".net_enforced = (__u64)256," "$WORK/shipped.data" &&
-	grep -qF ".unix_enforced = (__u64)256," "$WORK/shipped.data" &&
-	grep -qF ".secret_enforced = (__u64)256," "$WORK/shipped.data" &&
+	grep -qF ".sandboxes = (__u64)1280," "$WORK/shipped.data" &&
+	grep -qF ".net_enforced = (__u64)1280," "$WORK/shipped.data" &&
+	grep -qF ".unix_enforced = (__u64)1280," "$WORK/shipped.data" &&
+	grep -qF ".secret_enforced = (__u64)1280," "$WORK/shipped.data" &&
 	grep -qF ".nr_net = (__u32)3," "$WORK/shipped.data"
 '
 

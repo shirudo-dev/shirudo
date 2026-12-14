@@ -19,6 +19,11 @@ bit = 0x100
 paths = ["/tmp/shirudo-ci-sandbox/runner/bin/Runner.Worker"]
 
 [[upatches.policy]]
+id = "gitlab-job"
+bit = 0x400
+paths = ["/tmp/shirudo-ci-sandbox/gitlab/bin/bash"]
+
+[[upatches.policy]]
 id = "ci-secrets"
 bit = 0x200
 paths = ["/tmp/shirudo-ci-sandbox/keys/*"]

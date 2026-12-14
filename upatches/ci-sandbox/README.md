@@ -13,12 +13,13 @@ the tasks those start, in four things:
 - which files it opens: none labeled as one of its secrets;
 - which tasks it reads and signals: those of its own job.
 
-The package ships one sandbox, `ci-job`, for the worker of a GitHub
-Actions runner installed in `/opt/actions-runner`. Its jobs reach a
-proxy on the runner and what they start themselves on the loopback
-device, and they open neither the files of `/etc/ci-secrets` nor the
-runner's own credentials. Replace its paths and rules with those of
-your runner.
+The package ships two sandboxes with the same rules: `ci-job`, for the
+worker of a GitHub Actions runner installed in `/opt/actions-runner`,
+and `gitlab-job`, for the shell that runs each stage of a GitLab job
+("Set up a GitLab runner"). Their jobs reach a proxy on the runner and
+what they start themselves on the loopback device, and they open
+neither the files of `/etc/ci-secrets` nor the runner's own
+credentials. Replace their paths and rules with those of your runner.
 
 The sandbox does not keep an attacker's code out of a job. It keeps
 that code from sending what the job holds to a host of the attacker's,
@@ -148,6 +149,70 @@ around them:
    on a new machine, VM or container. Give the jobs that sign releases
    runners that no other workflow can ask for.
 
+## Set up a GitLab runner
+
+GitLab runs a job as stages, from fetching the sources through the
+script and `after_script` to the upload of the artifacts, and hands each
+stage's script to a shell. The `gitlab-job` sandbox labels a copy of
+bash that only jobs run, and a custom executor runs every stage in it.
+Steps 3 to 6 of "Set up a runner" hold here too, and these take the
+place of the others:
+
+1. Create a user that runs the jobs and nothing else, and the
+   directories of its builds and caches. Run the signing agent and every
+   other service as another user, since the cleanup after each job kills
+   every process of this one.
+
+   ```sh
+   useradd --system --create-home --shell /usr/sbin/nologin gitlab-job
+   install -d -o gitlab-job -g gitlab-job -m 0700 /home/gitlab-job/builds /home/gitlab-job/cache
+   ```
+
+2. Install the shell that the Beefile labels and the two scripts of
+   this package, owned by root:
+
+   ```sh
+   install -d -m 0755 /opt/gitlab-ci/bin
+   install -m 0755 /usr/bin/bash /opt/gitlab-ci/bin/bash
+   install -m 0755 gitlab-run-exec.sh gitlab-cleanup-exec.sh /opt/gitlab-ci/
+   ```
+
+3. Register the runner with the custom executor, run its service as
+   root, and set in `/etc/gitlab-runner/config.toml`:
+
+   ```toml
+   concurrent = 1
+
+   [[runners]]
+     executor = "custom"
+     shell = "bash"
+     builds_dir = "/home/gitlab-job/builds"
+     cache_dir = "/home/gitlab-job/cache"
+     environment = ["HTTPS_PROXY=http://127.0.0.1:3128", "https_proxy=http://127.0.0.1:3128"]
+     [runners.custom]
+       run_exec = "/opt/gitlab-ci/gitlab-run-exec.sh"
+       run_args = ["gitlab-job", "/opt/gitlab-ci/bin/bash"]
+       cleanup_exec = "/opt/gitlab-ci/gitlab-cleanup-exec.sh"
+       cleanup_args = ["gitlab-job"]
+   ```
+
+   `gitlab-run-exec.sh` runs each stage as `gitlab-job`, without new
+   privileges and with none of the runner's environment, in the labeled
+   shell. It starts the shell as no login shell, so no profile that a
+   job wrote runs in a later one. GitLab runs `gitlab-cleanup-exec.sh`
+   after every job, a failed one too, and it kills every process of
+   `gitlab-job`. GitLab Runner itself stops the processes of a stage
+   only when the job times out or is canceled. With `concurrent = 1`
+   the runner takes one job at a time, since the cleanup would kill
+   those of another job too. The proxy forwards to the GitLab instance
+   and to the storage of the cache.
+
+4. Load the upatch once these files exist. The load labels
+   `/opt/gitlab-ci/bin/bash` and `/etc/gitlab-runner/config.toml`.
+   GitLab Runner writes `config.toml` in place, so the label stays when
+   it saves a new token. An editor that writes a new file in its place
+   leaves it without the label until the upatch is loaded again.
+
 ## Build and publish
 
 Build in a directory that holds shirudo's BPF headers and a `vmlinux.h`
@@ -225,7 +290,8 @@ drops gets no answer.
   job reads or runs, connects to what a later job serves on the
   loopback ports allowed, and asks the agent for signatures for as long
   as the agent accepts it. Step 7 of "Set up a runner" ends it with its
-  machine.
+  machine, and on a GitLab runner `gitlab-cleanup-exec.sh` ends it with
+  its job.
 - Root is not held by it. Root in a sandbox sends a packet for an
   allowed address somewhere else, with a route or a tunnel, and reads a
   labeled file from its disk. Root outside starts a task from an
@@ -254,10 +320,22 @@ drops gets no answer.
 - Tasks in and out of the sandbox that share a user still share that
   user's files, shared memory and kernel keyrings, and the command line
   of every task is readable in `/proc/<pid>/cmdline`.
-- The `ci-job` sandbox shipped has run no job of the runner it names.
-  The tests of the package stand in for a runner with an executable
-  under a labeled name, on x86-64 alone. Try the rules on a runner of
-  yours before you rely on them.
+- The sandboxes shipped have run no job of the runners they name. The
+  tests of the package stand in for a runner with an executable under a
+  labeled name, on x86-64 alone, and run `gitlab-run-exec.sh` with
+  scripts of their own, not those of a GitLab instance. Try the rules on
+  a runner of yours before you rely on them.
+- Each stage of a GitLab job executes the labeled shell anew and is a
+  job of its own. A process that the script stage starts, an SSH agent
+  for one, is out of reach of `after_script`; `before_script` and
+  `script` run in one stage.
+- Of GitLab's executors, the sandbox takes the custom one, set up as
+  "Set up a GitLab runner" says. The shell executor runs the `bash` it
+  finds by the runner's `PATH`, as the runner's own user, and with
+  `--user` runs the system's `/bin/bash` through `su`, which the
+  Beefile does not label. The Docker and Kubernetes executors run a job
+  in a container that the container engine starts, outside the
+  sandbox.
 
 ## Stolen HashiCorp release keys
 

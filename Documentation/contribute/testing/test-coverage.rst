@@ -422,8 +422,18 @@ signed config image.
        log. A process that one job leaves running reads the environment
        of the next job, signals it and connects to its Unix socket
        without the upatch, and is refused all three in the sandbox,
-       while the next job still reads its own. A job that an unlabeled
-       program starts, and every job after the unload, is unrestricted
+       while the next job still reads its own. The same steps run as a
+       stage of a GitLab job that ``gitlab-run-exec.sh`` starts, as the
+       custom executor does. Without the upatch they deliver everything
+       but by the packet and raw sockets, which a stage cannot create
+       without capabilities, and in the sandbox they report what the
+       GitHub Actions job reports. A process that one stage leaves is
+       out of a later stage's reach in the sandbox only, a failed stage
+       fails the job with the build failure code, and ``run_exec``
+       refuses to run a job as root. ``gitlab-cleanup-exec.sh`` kills
+       what a stage left and no process of another user, and refuses
+       root. A job that an unlabeled program starts, and every job after
+       the unload, is unrestricted
 
 ``tpm`` (4)
 ~~~~~~~~~~~
