@@ -29,10 +29,11 @@ use crate::util::bpm_tree::TreePending;
 use crate::util::bpm_tree_state;
 use crate::util::chain::{self, ChainStatus};
 use crate::util::conditions::{self, CONDITIONS_MAX, Condition, ConditionsInput};
-use crate::util::config::{self, Config};
+use crate::util::config::{self, Config, ENROLL_URL_MAX, Scrubbed};
 use crate::util::crypto_openssl::{
     Cert, cert_key_algorithm, cert_not_before, cert_read_der, cert_subject,
 };
+use crate::util::enroll::{self, Marker};
 use crate::util::eventlog;
 use crate::util::format::{fputs_sanitized, human_size};
 use crate::util::help::{Help, HelpSection};
@@ -54,6 +55,7 @@ use crate::util::otel::OtelOpts;
 use crate::util::sysinfo::{self, Sysinfo};
 use crate::util::tamper::{self, Counters, TamperCounts};
 use crate::util::tpm;
+use crate::util::tpm_wire::NAME_LEN;
 use crate::util::upatch::name_from_pin;
 use crate::util::upatch_resolve;
 use crate::util::upatch_table::{self, UpatchTableRow};
@@ -1216,6 +1218,78 @@ impl Otel {
     }
 }
 
+/// What the enrollment service told this target, never a check of it.
+enum Enrollment {
+    NotConfigured,
+    NotEnrolled,
+    Enrolled(Marker),
+}
+
+impl Enrollment {
+    fn name(&self) -> &'static [u8] {
+        match self {
+            Enrollment::NotConfigured => b"not_configured",
+            Enrollment::NotEnrolled => b"not_enrolled",
+            Enrollment::Enrolled(_) => b"enrolled",
+        }
+    }
+
+    fn read() -> Self {
+        let mut cfg = Scrubbed::new();
+        if config::load(&mut cfg) != 0 || !cfg.enroll_valid || cfg.enroll_url[0] == 0 {
+            return Enrollment::NotConfigured;
+        }
+        match enroll::marker_read() {
+            Ok(marker) if marker.url == cstr(&cfg.enroll_url) && marker_of_this_tpm(&marker) => {
+                Enrollment::Enrolled(marker)
+            }
+            _ => Enrollment::NotEnrolled,
+        }
+    }
+
+    fn emit_json(&self, e: &mut JsonEmit) {
+        e.obj_open_key(b"enrollment");
+        e.kv_string(b"state", self.name());
+        if let Enrollment::Enrolled(marker) = self {
+            e.kv_string_lossy(b"node_id", &marker.node_id);
+            e.kv_string(b"ak_name", &hex(&marker.ak_name));
+            e.kv_string_lossy(b"service", &marker.url);
+        }
+        e.obj_close();
+    }
+
+    /// The service's word for it, which the line says.
+    fn print(&self) {
+        print(&[&pad(b"Enrollment:", 22)[..], b" "].concat());
+        match self {
+            Enrollment::Enrolled(marker) => {
+                print(b"enrolled as ");
+                // SAFETY: byte slices, and stdout an open stream.
+                unsafe { fputs_sanitized(&marker.node_id, stdout) };
+                print(b", as reported by ");
+                // SAFETY: as above.
+                unsafe { fputs_sanitized(&marker.url, stdout) };
+                print(b"\n");
+            }
+            _ => print(b"not enrolled\n"),
+        }
+    }
+}
+
+/// Whether `marker` names the attestation key of this TPM. A marker that
+/// came with a disk image, or that outlived its TPM, names another key. A
+/// TPM that does not answer leaves the marker as it reads: the TPM's own
+/// lines of the report say so.
+fn marker_of_this_tpm(marker: &Marker) -> bool {
+    let Ok(tpm) = tpm::Tpm::open() else {
+        return true;
+    };
+    match tpm.ak_create() {
+        Ok(ak) => ak.public().name[..] == marker.ak_name[..],
+        Err(_) => true,
+    }
+}
+
 /// Whether a tree sync left an operation incomplete.
 struct TreeView {
     configured: bool,
@@ -1276,6 +1350,7 @@ struct Report {
     config_state: c_int,
     config_root: CString,
     tree: TreeView,
+    enrollment: Enrollment,
     tcti: Vec<u8>,
     cst: ChainStatus,
     chain_rc: c_int,
@@ -1353,6 +1428,7 @@ impl Report {
             Vec::new()
         }]);
 
+        let enrollment = Enrollment::read();
         let tree = TreeView::read();
         let tcti = tpm::tcti().map_or_else(|_| b"?".to_vec(), CString::into_bytes);
         let mut cst = ChainStatus::zeroed();
@@ -1395,6 +1471,7 @@ impl Report {
             config_state,
             config_root,
             tree,
+            enrollment,
             tcti,
             cst,
             chain_rc,
@@ -1489,8 +1566,9 @@ impl Report {
             + self.bpf.links().len()
             + self.dmv.certs.len()
             + self.dmv.links().len();
-        let mut cap =
-            16384 + (self.pins.len() + self.java.len()) * (6 * size_of::<UpatchTableRow>() + 256);
+        let mut cap = 16384
+            + 6 * (NAME_LEN + enroll::NODE_ID_MAX + ENROLL_URL_MAX)
+            + (self.pins.len() + self.java.len()) * (6 * size_of::<UpatchTableRow>() + 256);
 
         cap += entries * (6 * (keyring::DESC_MAX + SUBJECT_MAX) + 512);
         if let (true, Some((_, bytes))) = (include_eventlog, self.eventlog) {
@@ -1604,6 +1682,7 @@ impl Report {
         }
         self.emit_tpm(e, include_eventlog);
         bpm_tree_state::emit_status(e);
+        self.enrollment.emit_json(e);
         e.obj_close();
     }
 
@@ -1715,6 +1794,9 @@ impl Report {
             r => row(b"", b"Status:", &[verdict, b"  (", r, b")"].concat()),
         }
         row(b"", b"Version ID:", version_id());
+        if !matches!(self.enrollment, Enrollment::NotConfigured) {
+            self.enrollment.print();
+        }
         print(b"\n");
         conditions::conditions_print(&conds[..nc]);
         print(b"\nTamper attempts (this boot):\n");
