@@ -92,6 +92,11 @@ fn enroll_invalid(path: &CStr, input: &str) -> bool {
     load(path, Some(input)).is_some_and(|c| !c.enroll_valid && c.map_export_valid)
 }
 
+/// A URL with user information is refused and not kept.
+fn enroll_userinfo(path: &CStr, input: &str) -> bool {
+    enroll_invalid(path, input) && load(path, Some(input)).is_some_and(|c| c.enroll_url[0] == 0)
+}
+
 /// A bad eventlog.max_bytes is ignored, leaving the default of 0.
 fn max_bytes(path: &CStr, value: &str, expected: u64) -> bool {
     load(path, Some(&format!("eventlog.max_bytes = {value}\n")))
@@ -128,6 +133,12 @@ fn run(_: &[&CStr]) -> c_int {
         "enroll.ca_file = ca.pem\n",
         "enroll.unknown = value\n",
     ];
+    let enroll_userinfo_inputs = [
+        "enroll.url = https://svc:pass@enroll.example\nenroll.provider = aws\n",
+        "enroll.url = https://svc@enroll.example/v1\nenroll.provider = aws\n",
+        "enroll.url = http://svc:pass@enroll.example\nenroll.provider = aws\n",
+        "enroll.url = svc:pass@enroll.example\nenroll.provider = aws\n",
+    ];
     let max_bytes_cases = [
         ("1048576", 1_048_576),
         ("010", 10),
@@ -147,6 +158,9 @@ fn run(_: &[&CStr]) -> c_int {
         & enroll_invalid_inputs
             .iter()
             .fold(true, |ok, input| enroll_invalid(path, input) & ok)
+        & enroll_userinfo_inputs
+            .iter()
+            .fold(true, |ok, input| enroll_userinfo(path, input) & ok)
         & max_bytes_cases
             .iter()
             .fold(true, |ok, &(v, n)| max_bytes(path, v, n) & ok);

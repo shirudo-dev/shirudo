@@ -224,17 +224,47 @@ fn enroll_bad(cfg: &mut Config, key: &CStr, val: &CStr, reason: &CStr) {
     );
 }
 
+/// A user name or password in the URL would reach the journal with every
+/// message that names the URL, so it is refused, and neither the warning
+/// nor the setting keeps it.
+fn enroll_url_has_userinfo(host: &[u8]) -> bool {
+    host.iter()
+        .take_while(|&&c| !matches!(c, b'/' | b'?' | b'#'))
+        .any(|&c| c == b'@')
+}
+
+/// The user information is looked for first, in a URL of any scheme, so
+/// that the warnings below never print it. A refused URL is not kept.
+fn set_enroll_url(cfg: &mut Config, key: &CStr, val: &CStr) {
+    let v = val.to_bytes();
+    let host = crate::text::find(v, b"://").map_or(v, |at| &v[at + 3..]);
+
+    if enroll_url_has_userinfo(host) {
+        cfg.enroll_valid = false;
+        crate::log::warn(
+            &[
+                &b"config: "[..],
+                key.to_bytes(),
+                b": a URL with a user name or password before its host is refused",
+            ]
+            .concat(),
+        );
+    } else if !set_string(&mut cfg.enroll_url, val) {
+        enroll_bad(cfg, key, val, c"value too long");
+    } else if !v.is_empty() && v.strip_prefix(b"https://").is_none_or(<[u8]>::is_empty) {
+        enroll_bad(cfg, key, val, c"expected an https URL");
+    } else {
+        return;
+    }
+    // SAFETY: the bytes of the setting.
+    unsafe { explicit_bzero(cfg.enroll_url.as_mut_ptr().cast(), cfg.enroll_url.len()) };
+}
+
 fn set_enroll(cfg: &mut Config, key: &CStr, val: &CStr) {
     let v = val.to_bytes();
 
     match key.to_bytes() {
-        b"enroll.url" => {
-            if !set_string(&mut cfg.enroll_url, val) {
-                enroll_bad(cfg, key, val, c"value too long");
-            } else if !v.is_empty() && v.strip_prefix(b"https://").is_none_or(<[u8]>::is_empty) {
-                enroll_bad(cfg, key, val, c"expected an https URL");
-            }
-        }
+        b"enroll.url" => set_enroll_url(cfg, key, val),
         b"enroll.ca_file" => {
             if !set_string(&mut cfg.enroll_ca_file, val) {
                 enroll_bad(cfg, key, val, c"value too long");
