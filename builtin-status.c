@@ -82,7 +82,7 @@ static int note_unmeasured(const char *name, void *ctx)
 		       used ? ", " : "", name) >= 0 || !used)
 		return 0;
 	if (strscpy(names + used, ", ...", UNMEASURED_NAMES - used) < 0)
-		memcpy(names + UNMEASURED_NAMES - 4, "...", 4);
+		memcpy(names + utf8_cut(names, used, UNMEASURED_NAMES - 4), "...", 4);
 	return 0;
 }
 
@@ -1904,7 +1904,7 @@ static void emit_verdict_json(struct json_emit *e,
 		json_obj_open(e);
 		json_kv_string(e, "type", conds[ci].type);
 		json_kv_string(e, "status", conds[ci].status);
-		json_kv_string(e, "detail", conds[ci].detail);
+		json_kv_string_lossy(e, "detail", conds[ci].detail);
 		json_obj_close(e);
 	}
 	json_arr_close(e);

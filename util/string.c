@@ -277,6 +277,21 @@ size_t utf8_width(const char *s, size_t n)
 	return width;
 }
 
+size_t utf8_cut(const char *s, size_t len, size_t max)
+{
+	size_t back, start;
+
+	if (len <= max)
+		return len;
+	/* A character that a cut at max splits starts at most three bytes before it. */
+	for (back = 1; back < 4 && back <= max; back++) {
+		start = max - back;
+		if (utf8_width(s + start, len - start) > back)
+			return start;
+	}
+	return max;
+}
+
 void text_sanitize(char *s, size_t len, bool lines)
 {
 	size_t i, n;

@@ -249,6 +249,13 @@ bool dns_name_valid(const char *name);
 size_t utf8_width(const char *s, size_t n);
 
 /*
+ * How many of the len bytes at s, max at most, to keep so that the cut
+ * splits no well-formed UTF-8 character. A byte that starts none is a
+ * character of its own here.
+ */
+size_t utf8_cut(const char *s, size_t len, size_t max);
+
+/*
  * Make the len bytes at s, text from outside, safe to print on a
  * terminal: each byte of a control character, C0, DEL or C1 alike, and
  * each byte that starts no well-formed UTF-8 character becomes '?',

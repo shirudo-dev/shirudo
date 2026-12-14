@@ -55,7 +55,10 @@ state or is being left, and the assets under ``/var/lib/shirudo``. On a
 target the keyrings unfold when ``KeyringSealed`` is not ``OK``, the TPM
 measurement when ``ChainIntact`` or ``TpmMeasured`` is not, the config
 when ``ConfigActive`` is not and the upatch tree when ``TreeApplied``
-is not. The last line names the sections that stayed folded. :doc:`/operate/run/read-status` explains
+is not. The last line names the sections that stayed folded. The detail
+of a condition can name a file or a device as root named it: the report
+prints each control character of it, and each byte that starts no UTF-8
+character, as ``?``. :doc:`/operate/run/read-status` explains
 each field and :doc:`/reference/formats/status-json` the JSON document.
 
 With ``enroll.url`` set, the summary has an ``Enrollment:`` line:

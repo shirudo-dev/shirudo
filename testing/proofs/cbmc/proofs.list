@@ -2,6 +2,7 @@
 # --unwind must exceed the longest loop the harness's bound allows.
 string-number		--unwind 24
 string-utf8		--unwind 10
+string-utf8-cut		--unwind 5 LEN=0-8
 string-copy		--unwind 10
 string-span		--unwind 9
 string-suffix		--unwind 8

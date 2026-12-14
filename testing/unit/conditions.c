@@ -3,6 +3,8 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <shirudo/string.h>
 
@@ -227,6 +229,82 @@ static void a_long_list_is_cut_not_dropped(void)
 	EXPECT_STREQ(row->detail + len - 3, "...");
 }
 
+/* Names of two-byte characters, at an offset where the cut would split one. */
+static void a_cut_detail_stays_well_formed(void)
+{
+	char names[256];
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_uncovered = 9,
+		.binaries_uncovered_detail = names,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+	size_t len, i, width;
+	int shift;
+
+	for (shift = 0; shift < 2; shift++) {
+		memset(names, 'x', shift);
+		for (i = shift; i + 2 < sizeof(names); i += 2) {
+			names[i] = '\xc3';
+			names[i + 1] = '\xa9';
+		}
+		names[i] = '\0';
+		row = condition_of(&in, c, "BinariesCovered");
+		ASSERT_TRUE(row);
+		len = strlen(row->detail);
+		ASSERT_TRUE(len >= sizeof(row->detail) - 2);
+		EXPECT_STREQ(row->detail + len - 3, "...");
+		for (i = 0; i < len; i += width) {
+			width = utf8_width(row->detail + i, len - i);
+			ASSERT_TRUE(width);
+		}
+	}
+}
+
+static void a_printed_detail_keeps_no_control_byte(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_uncovered = 1,
+		.binaries_uncovered_detail =
+			"tls on /srv/lib\033[2J\r.so\xff (no policy label)",
+	};
+	struct condition c[CONDITIONS_MAX];
+	char output[4096] = {};
+	int capture, saved;
+	ssize_t len;
+	size_t n;
+
+	n = conditions(&in, c, CONDITIONS_MAX);
+	capture = memfd_create("conditions", MFD_CLOEXEC);
+	ASSERT_TRUE(capture >= 0);
+	fflush(stdout);
+	saved = dup(STDOUT_FILENO);
+	ASSERT_TRUE(saved >= 0);
+	ASSERT_EQ(dup2(capture, STDOUT_FILENO), STDOUT_FILENO);
+	conditions_print(c, n);
+	fflush(stdout);
+	ASSERT_EQ(dup2(saved, STDOUT_FILENO), STDOUT_FILENO);
+	EXPECT_EQ(close(saved), 0);
+	ASSERT_EQ(lseek(capture, 0, SEEK_SET), 0);
+	len = read(capture, output, sizeof(output) - 1);
+	ASSERT_TRUE(len > 0);
+	EXPECT_TRUE(str_contains(output,
+				 "tls on /srv/lib?[2J?.so? (no policy label)\n"));
+	EXPECT_FALSE(memchr(output, '\033', len));
+	EXPECT_FALSE(memchr(output, '\r', len));
+	EXPECT_EQ(close(capture), 0);
+}
+
 static void an_uncovered_file_degrades(void)
 {
 	struct conditions_input in = {
@@ -395,6 +473,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(unchecked_coverage_warns_without_degrading),
 	UNIT_CASE(covered_devices_are_ok),
 	UNIT_CASE(a_long_list_is_cut_not_dropped),
+	UNIT_CASE(a_cut_detail_stays_well_formed),
+	UNIT_CASE(a_printed_detail_keeps_no_control_byte),
 	UNIT_CASE(an_uncovered_file_degrades),
 	UNIT_CASE(unchecked_file_coverage_warns_without_degrading),
 	UNIT_CASE(covered_files_are_ok),

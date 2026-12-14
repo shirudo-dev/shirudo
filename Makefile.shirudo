@@ -893,7 +893,7 @@ TEST_HELPERS += testing/helper/test-tpm-preopened
 TEST_HELPERS += testing/helper/test-keepalive-quote
 
 testing/helper/test-conditions: testing/helper/test-conditions.c util/conditions.o \
-                                util/string.o util/malloc.o
+                                util/format.o util/string.o util/malloc.o
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^
 

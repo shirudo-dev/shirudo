@@ -101,6 +101,13 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 	return (int)n;
 }
 
+/* conditions_print() writes a detail through it: one of a row, whole. */
+void fputs_sanitized(const char *s, FILE *f)
+{
+	__CPROVER_assert(__CPROVER_r_ok(s, sizeof_field(struct condition, detail)),
+			 "a detail printed is that of a row");
+}
+
 /* A text of its own for every error, where CBMC's has one for all. */
 char *strerror(int errnum)
 {

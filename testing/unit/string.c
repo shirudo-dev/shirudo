@@ -424,6 +424,20 @@ static bool sanitized(const char *text, size_t len, bool lines,
 	return same;
 }
 
+static void utf8_cut_splits_no_character(void)
+{
+	/* One, two, three and four bytes: a, U+00E9, U+20AC, U+1F600. */
+	static const char text[] = "a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80";
+	static const size_t kept[] = { 0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 10 };
+	size_t max;
+
+	for (max = 0; max < ARRAY_SIZE(kept); max++)
+		EXPECT_UEQ(utf8_cut(text, strlen(text), max), kept[max]);
+	EXPECT_UEQ(utf8_cut(text, 2, 2), 2);
+	EXPECT_UEQ(utf8_cut("\x80\x80\x80", 3, 2), 2);
+	EXPECT_UEQ(utf8_cut("", 0, 4), 0);
+}
+
 static void text_sanitize_replaces_controls_and_stray_bytes(void)
 {
 	EXPECT_TRUE(sanitized("", 0, false, ""));
@@ -929,6 +943,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(dns_name_is_ldh_labels_and_no_address),
 	UNIT_CASE(utf8_width_takes_well_formed_characters_only),
 	UNIT_CASE(utf8_width_takes_the_scalar_values_alone),
+	UNIT_CASE(utf8_cut_splits_no_character),
 	UNIT_CASE(text_sanitize_replaces_controls_and_stray_bytes),
 	UNIT_CASE(text_sanitize_passes_all_but_the_controls),
 	UNIT_CASE(memzero_explicit_clears_its_span_only),

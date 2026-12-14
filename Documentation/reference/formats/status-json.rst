@@ -224,8 +224,10 @@ is ``OK``, ``WARN`` or ``ALERT``. ``<serial>``, ``<n>`` and ``<root>``
 stand for a keyring serial, a number of links and the first 12 hex
 digits of the config root hash. ``KeyringSealed`` reports the first of
 its details that applies, in the order listed. A detail is at most 191
-bytes: a longer one, such as a long list of names, is cut and ends with
-``...``.
+bytes: a longer one, such as a long list of names, is cut between two
+characters and ends with ``...``. A detail can name a file or a device
+as root named it, so a byte of it that starts no UTF-8 character is
+written as U+FFFD, and a control character as its JSON escape.
 
 .. list-table::
    :header-rows: 1

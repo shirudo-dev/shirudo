@@ -87,6 +87,13 @@ Strings, hex, paths, and file I/O
      - Every input
      - Equals Table 3-7 of the Unicode Standard, the well-formed byte
        sequences, row by row
+   * - ``string-utf8-cut``
+     - ``utf8_cut()``
+     - Lengths 0 to 8, every limit
+     - The whole of a text the limit takes; else no more than the
+       limit, less only before a well-formed character that crosses it,
+       and no well-formed character that starts before the cut ends
+       after it
    * - ``string-sanitize``
      - ``text_sanitize()``
      - Lengths 0 to 6, with and without line breaks
@@ -1661,10 +1668,12 @@ CLI, status, logging, and telemetry
        state's numbers and names; an ``ALERT`` only under ``tampered``,
        that of ``LsmAttached`` also under ``lsm-off``
    * - ``conditions-detail``
-     - ``set_detail()``
+     - ``set_detail()``, ``utf8_cut()``
      - Every text of up to 193 bytes; texts of 832 to 1024 bytes that
        start with a fixed 832
-     - The whole text up to 191 bytes, else its first 188 and ``...``;
+     - The whole text up to 191 bytes, else its first 188 and ``...``,
+       or its first 185 to 187 before a well-formed UTF-8 character
+       that would cross byte 188, with no such character split;
        ``?`` for a text of 1024 bytes
    * - ``keepalive-pack``
      - ``keepalive_mask()``, ``keepalive_cond()``

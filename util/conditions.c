@@ -14,6 +14,7 @@
 #include <shirudo/string.h>
 
 #include "conditions.h"
+#include "format.h"
 
 static bool config_untrusted(const struct conditions_input *in)
 {
@@ -49,6 +50,7 @@ set_detail(struct condition *c, const char *status,
 	   const char *fmt, ...)
 {
 	char full[1024];
+	size_t kept;
 	va_list ap;
 	int ret;
 
@@ -56,10 +58,12 @@ set_detail(struct condition *c, const char *status,
 	va_start(ap, fmt);
 	ret = vstrsprintf(full, sizeof(full), fmt, ap);
 	va_end(ap);
-	if (ret < 0)
+	if (ret < 0) {
 		strscpy_literal(c->detail, "?");
-	else if (strscpy(c->detail, full, sizeof(c->detail)) < 0)
-		memcpy(c->detail + sizeof(c->detail) - 4, "...", 4);
+	} else if (strscpy(c->detail, full, sizeof(c->detail)) < 0) {
+		kept = utf8_cut(full, ret, sizeof(c->detail) - 4);
+		memcpy(c->detail + kept, "...", 4);
+	}
 }
 
 static void keyring_condition(const struct conditions_input *in,
@@ -306,9 +310,12 @@ void conditions_print(const struct condition *c, size_t n)
 
 	printf("Conditions:\n");
 	printf("  %-18s %-7s %s\n", "TYPE", "STATUS", "DETAIL");
-	for (i = 0; i < n; i++)
-		printf("  %-18s %-7s %s\n", c[i].type, c[i].status,
-		       c[i].detail);
+	/* A detail names files and devices as root named them. */
+	for (i = 0; i < n; i++) {
+		printf("  %-18s %-7s ", c[i].type, c[i].status);
+		fputs_sanitized(c[i].detail, stdout);
+		putchar('\n');
+	}
 }
 
 const char *status_verdict(const struct conditions_input *in)
