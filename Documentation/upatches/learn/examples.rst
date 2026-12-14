@@ -279,9 +279,10 @@ task sends the signal, and the program compares it through
 ``bpf_rdonly_cast()``, as :ref:`hook-arguments-null` explains.
 
 The package's ``README.md`` describes the rule keys, how to set up a
-GitHub Actions or a GitLab runner and what the sandbox does not cover:
-a job can still print a secret of its own environment to the job log,
-which goes to the CI service. ``t3015-ci-sandbox-policy`` checks the
+GitHub Actions or a GitLab runner, the work still open for GitLab
+runners and what the sandbox does not cover: a job can still print a
+secret of its own environment to the job log, which goes to the CI
+service. ``t3015-ci-sandbox-policy`` checks the
 generator and builds the package as it ships. ``t3121-ci-sandbox`` runs
 a job whose steps try each way out, without the upatch, in the sandbox
 and after the unload, as a GitHub Actions job and as a stage of a

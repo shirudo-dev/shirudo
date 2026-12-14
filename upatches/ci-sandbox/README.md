@@ -445,3 +445,135 @@ A task in a sandbox pays a scan of the rules on top, at most 128
 network rules or 32 socket addresses of 112 bytes, one read of the
 file's xattr at each `open()`, and a socket-storage entry for each Unix
 socket it creates.
+
+## Open work
+
+These pieces are missing. The third concerns every runner, the others
+GitLab's.
+
+### A demo on a GitLab instance
+
+"Set up a GitLab runner" has not run against a GitLab instance, since
+`t3121` hands `gitlab-run-exec.sh` stage scripts of its own. A demo
+needs a GitLab project, a runner registered with the custom executor on
+a shirudo target that loads this upatch, a forward proxy on
+`127.0.0.1:3128` that allows only the instance and the storage of the
+cache, and a signing agent whose socket the `unix` rule lists.
+
+Its pipeline has a job that signs through the agent, and jobs that try
+what the steps of `testing/functional/upatch/t3121-ci-sandbox.py` try:
+post a variable to a host outside, read `config.toml` and a file of
+`ci-secrets`, read the agent's `/proc/<pid>/environ`, signal the agent,
+and leave a process running for the next job. Those steps expect the
+test's own services and paths, so the demo needs its own. Without the
+upatch every attempt succeeds. With it each should fail in the job log,
+while the signing job still passes.
+
+The demo has to check what the tests do not:
+
+- GitLab's documentation of the custom executor requires the
+  `gitlab-runner` binary in the `PATH` of the stages, for the cache and
+  the artifacts. `gitlab-run-exec.sh` starts each stage with the
+  environment that `setpriv --reset-env` sets, in which util-linux 2.39
+  sets `PATH` to `/usr/local/bin:/usr/bin` and `HOME` to the user's home
+  directory. Check that each stage finds the binary and reaches the
+  instance through the proxy.
+- The cleanup leaves the files of the job's user, as "Limits" says.
+  Check whether a file that one job writes runs in a later one, as a
+  hook that a `~/.gitconfig` names would run in the next `get_sources`
+  stage, and have `gitlab-cleanup-exec.sh` remove what it must.
+
+### A signing agent that checks GitLab ID tokens
+
+The package ships no agent, and an agent that signs for every job signs
+for an attacker's job too. A GitLab job can prove which job it is. A
+job that names an audience under `id_tokens` gets a JWT from the
+instance, signed with RS256, in the variable of that name, and sends it
+with each request. `sign-release` stands for the agent's client:
+
+```yaml
+release:
+  id_tokens:
+    SIGNING_TOKEN:
+      aud: ci-sandbox-signer
+  script:
+    - sign-release "$SIGNING_TOKEN" dist/release.tar.gz
+```
+
+Before it signs, the agent checks:
+
+- the signature, with the keys at the `jwks_uri` of
+  `<instance>/.well-known/openid-configuration`, which is
+  `https://gitlab.com/oauth/discovery/keys` for gitlab.com;
+- `iss`, the instance, `aud`, the agent's own value, `exp` and `nbf`,
+  and that it has not seen the `jti` before;
+- `project_path`, `ref_type`, `ref_protected` and, for a job with an
+  environment, `environment_protected`, against the projects and refs
+  that may sign, protected tags of one project for instance;
+- `ci_config_ref_uri`, so that the pipeline definition comes from that
+  ref of that project and not from another;
+- `runner_id`, this runner's, and `runner_environment`, `self-hosted`,
+  so that a token that a job on another runner got does not sign here.
+
+The token cannot tell whether the code at a protected ref is what its
+maintainers meant. Whoever may push there, and whatever the job pulls
+in, still gets signatures. Run the agent from the service manager as a
+user other than the job's, label its key as one of `ci-secrets` and
+list its socket under `unix`. It fetches the keys from the instance
+itself, outside the sandbox.
+
+### Command lines of other jobs
+
+Every task reads the `/proc/<pid>/cmdline` of every other, as
+`proc_pid_cmdline_read()` checks no access. The `ptrace_access_check`
+hook, which keeps a job out of `environ`, `mem` and `fd`, does not run
+for it. A job that passes a secret as an argument, as
+`curl -H "PRIVATE-TOKEN: $TOKEN"` does, shows the secret to every other
+job and to a process an earlier job left. Mounting `/proc` with
+`hidepid=invisible` hides the tasks of other users only, and the jobs
+share one.
+
+The upatch can refuse the open. In `sandbox_open`, the
+`lsm.s/file_open` program, a task in a sandbox that opens a file named
+`cmdline` on procfs, whose superblock has the magic `PROC_SUPER_MAGIC`
+(`0x9fa0`), gets `EACCES` when the file's task is outside its job. The
+inode is the `vfs_inode` of a `struct proc_inode`, which `vmlinux.h`
+has. Its `pid` gives the number in the initial namespace at
+`numbers[0].nr`, which `bpf_task_from_pid()` turns into a task for
+`outside_job()`, and `bpf_task_release()` drops the task after. Cover
+`/proc/<pid>/task/<tid>/cmdline` too, and decide about `comm` and
+`stat`, which hold the command name without its arguments. `t3121`
+needs a step that reads the command line of the next job's process,
+beside `next-environ`.
+
+### The Docker executor
+
+The Docker and Kubernetes executors run each stage in a container that
+the container engine starts, from the files of an image. Those carry no
+label, so no stage enters the sandbox. Docker-in-Docker needs
+`privileged = true`, which makes a job root, and root is not held.
+
+An approach to try keeps the custom executor and drives the engine from
+its scripts. `prepare_exec` starts a container for the job with a
+statically linked shell of the host bind-mounted read-only, `run_exec`
+runs each stage with `docker exec -i <container> <shell>` and the script
+on standard input, and `cleanup_exec` removes the container. A bind
+mount shows the host's inode with its label, so the exec of the shell
+puts the stage in the sandbox, whatever the image. To check:
+
+- Docker runs a container's processes as root unless told otherwise.
+  Run each stage with `--user` set to an unprivileged id, and the
+  container with `--cap-drop ALL` and
+  `--security-opt no-new-privileges`.
+- A container has a network namespace of its own, where `127.0.0.1` is
+  not the host's. The proxy has to listen on an address of the bridge,
+  and the rules name that address. The egress check is attached to the
+  root cgroup, so it also sees what containers send.
+- The cache and artifact stages need `gitlab-runner` in the container,
+  as the demo entry says.
+- No container gets the engine's socket.
+
+Labeling the engine's runtime instead would put every container of the
+machine in the sandbox, since a task keeps the bits of what it executed
+across a later `execve()`. That fits only a machine that runs nothing
+but jobs.
