@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include <lua.h>
+#include <lauxlib.h>
 
 #include <shirudo/misc.h>
 
@@ -35,6 +36,13 @@ struct lua_sandbox {
 	__u64			stack_top;
 	const char		*what;
 };
+
+/*
+ * luaL_error() never returns, which LuaJIT's header does not declare:
+ * the analyzer otherwise follows a refused value into the code behind
+ * the call.
+ */
+int luaL_error(lua_State *L, const char *fmt, ...) __noreturn;
 
 /*
  * A state with the standard libraries less what reaches the system, runs
