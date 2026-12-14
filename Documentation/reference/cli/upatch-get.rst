@@ -27,7 +27,9 @@ Description
 ``get`` opens the first link of the upatch ``<name>`` and reports:
 
 - ``Location``: the attach point in ``SEC()`` form, for example
-  ``fentry/do_nanosleep``, or ``?`` when it cannot be read.
+  ``fentry/do_nanosleep``, or ``?`` when it cannot be read. A ``uprobe``
+  or ``uretprobe`` is named by its signed path and file offset,
+  ``uprobe/<path>+0x<offset>``.
 - the program ID, the load time and the payload digest recorded on the
   pin.
 - ``Missed runs``: the runs of its programs the kernel skipped since the

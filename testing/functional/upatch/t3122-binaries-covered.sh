@@ -6,8 +6,9 @@
 # without it. BinariesCovered warns for a file that lost its policy label,
 # for a copy renamed over the probed file and for another build in its
 # place, each named once with what happened to it; the verdict is degraded
-# and the keepalive carries the condition. A load of the upatch again
-# clears it.
+# and the keepalive carries the condition. The location keeps naming the
+# probe by its signed path. A load of the upatch again clears the
+# condition.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -60,6 +61,17 @@ print(body["cond"] >> 14 & 3)
 PY
 }
 
+# location: where status says the upatch attaches.
+location() {
+	"$SHIRUDO_BIN" status --json >"$WORK/status.json" &&
+	python3 - "$WORK/status.json" "$NAME" <<'PY'
+import json
+import sys
+rows = json.load(open(sys.argv[1], encoding="utf-8"))["upatches_loaded"]
+print(next(row["location"] for row in rows if row["name"] == sys.argv[2]))
+PY
+}
+
 # replace_with: rename a copy of the file $1 over the probed one.
 replace_with() {
 	cp "$1" "$TARGET.new" &&
@@ -95,6 +107,11 @@ test_expect_success 'a file that lost its policy label is reported' '
 test_expect_success 'a copy renamed over the file is reported once' '
 	replace_with "$BUILD" &&
 	expect_warn "replaced by a copy of the same build"
+'
+
+test_expect_success 'status still names the probe by its signed path' '
+	location >"$WORK/location" &&
+	grep -Eqx "uprobe/$TARGET\\+0x[0-9a-f]+" "$WORK/location"
 '
 
 test_expect_success 'another build in its place is told from a copy' '

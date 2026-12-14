@@ -183,10 +183,14 @@ there. The directory carries the
 ``security.bpf.shirudo.payload`` extended attribute with the payload
 digest, which only a task with runtime authority can set, and for a
 uprobe ``security.bpf.shirudo.probed`` with the device and inode of
-the file each program probes, written before the payload. ``status``
-compares that record with the file the signed path names, and each
-signed policy label with the file's ``security.bpf.shirudo.policy``,
-for its ``BinariesCovered`` condition.
+the file each program probes, written before the payload. A ``uprobe``
+or ``uretprobe`` link reports its file as the descriptor the load
+attached through, so the load also writes the signed path of the first
+such program to ``security.bpf.shirudo.uprobe``, and the location of
+the upatch names that path. ``status`` compares the probed record with
+the file the signed path names, and each signed policy label with the
+file's ``security.bpf.shirudo.policy``, for its ``BinariesCovered``
+condition.
 :doc:`kernel-interfaces` lists the attributes each call sets.
 XDP expands each program's signed class mask into links on matching
 interfaces in the initial network namespace, with one endpoint per veth

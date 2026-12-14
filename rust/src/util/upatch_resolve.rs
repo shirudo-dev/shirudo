@@ -20,7 +20,9 @@ use crate::util::bpf_info::{Info, LINK_INFO_SIZE, PROG_INFO_SIZE};
 use crate::util::bpf_sys::{self, bpf_prog_get_fd_by_id, prog_type_name};
 use crate::util::timefmt::iso8601;
 use crate::util::upatch::{NAME_MAX, pin_name};
-use crate::util::upatch_pins::{Pins, each_link, pin_payload, xdp_prog_open, xdp_prog_pin};
+use crate::util::upatch_pins::{
+    Pins, each_link, pin_payload, pin_uprobe_path, xdp_prog_open, xdp_prog_pin,
+};
 
 /// BPFFS_UPATCHES_DIR and XATTR_PAYLOAD of util/paths.h.
 pub(crate) const BPFFS_UPATCHES_DIR: &str = "/run/shirudo/bpffs/upatches";
@@ -28,6 +30,10 @@ pub(crate) const XATTR_PAYLOAD: &CStr = c"security.bpf.shirudo.payload";
 /// On the pin directory beside the payload: the file each uprobe program
 /// of the upatch probes. The same guard makes it unforgeable.
 pub(crate) const XATTR_PROBED: &CStr = c"security.bpf.shirudo.probed";
+/// Beside them: the signed path of the first uprobe or uretprobe program,
+/// for the location. The kernel names the file of such a link by the
+/// descriptor the load attached through.
+pub(crate) const XATTR_UPROBE_PATH: &CStr = c"security.bpf.shirudo.uprobe";
 /// Boot restore's marks, kept until the next boot: a directory for each
 /// upatch it left out, with the uprobe target it did not find as built
 /// and what it found there, which is the mark. The bpffs guards make
@@ -56,8 +62,6 @@ const LINK_KPROBE_MISSED: usize = 32;
 const LINK_PERF_KPROBE_MISSED: usize = 48;
 const LINK_XDP_IFINDEX: usize = 16;
 const LINK_PERF_EVENT_TYPE: usize = 16;
-const LINK_PERF_UPROBE_FILE_NAME: usize = 24;
-const LINK_PERF_UPROBE_NAME_LEN: usize = 32;
 const LINK_PERF_UPROBE_OFFSET: usize = 36;
 const PROG_TYPE: usize = 0;
 const PROG_ATTACH_BTF_ID: usize = 224;
@@ -303,31 +307,23 @@ fn link_is_uprobe(linfo: &Info<LINK_INFO_SIZE>) -> bool {
         )
 }
 
-/// A uprobe or uretprobe link's location: its binary and offset.
-fn uprobe_location(link: BorrowedFd<'_>, out: &mut [u8]) -> c_int {
-    let mut path = vec![0u8; PATH_MAX];
-    let mut linfo = Info::<LINK_INFO_SIZE>::new();
-    linfo.set(
-        LINK_PERF_UPROBE_FILE_NAME,
-        &(path.as_mut_ptr() as u64).to_ne_bytes(),
-    );
-    linfo.set(LINK_PERF_UPROBE_NAME_LEN, &(PATH_MAX as u32).to_ne_bytes());
-    if let Err(err) = linfo.read(link.as_raw_fd()) {
-        return err;
-    }
-    let Some(end) = path.iter().position(|&c| c == 0) else {
-        return -EINVAL;
+/// The location of the first link of `name` when it is a uprobe or
+/// uretprobe: the kernel has the descriptor path the load attached
+/// through for the file's name, so the path is the signed one the load
+/// recorded. Of the first link only: no other uprobe link has its path
+/// on record.
+fn first_uprobe_location(name: &[u8], linfo: &Info<LINK_INFO_SIZE>, out: &mut [u8]) -> c_int {
+    let path = match pin_uprobe_path(name) {
+        Ok(path) => path,
+        Err(err) => return err,
     };
-    if !link_is_uprobe(&linfo) {
-        return -EINVAL;
-    }
     let kind: &[u8] = if linfo.u32_at(LINK_PERF_EVENT_TYPE) == BPF_PERF_EVENT_URETPROBE {
         b"uretprobe/"
     } else {
         b"uprobe/"
     };
     let offset = format!("+0x{:x}", linfo.u32_at(LINK_PERF_UPROBE_OFFSET));
-    strsprintf(out, &[kind, &path[..end], offset.as_bytes()]).map_or_else(|e| e, |_| 0)
+    strsprintf(out, &[kind, &path, offset.as_bytes()]).map_or_else(|e| e, |_| 0)
 }
 
 /// A copied location is empty when it does not fit, as formatted ones are.
@@ -358,9 +354,6 @@ fn link_location(
     }
     if link_type == BPF_LINK_TYPE_UPROBE_MULTI {
         return uprobe_multi(link, linfo, out);
-    }
-    if link_is_uprobe(linfo) {
-        return uprobe_location(link, out);
     }
     let attach_type = if link_type == BPF_LINK_TYPE_TRACING {
         linfo.u32_at(LINK_TRACING_ATTACH_TYPE)
@@ -438,6 +431,7 @@ fn resolve_location_into(vbtf: Option<&Btf>, name: &[u8], out: &mut [u8]) -> c_i
     match linfo.read(link.as_raw_fd()) {
         Err(err) => err,
         Ok(()) if linfo.u32_at(LINK_PROG_ID) == 0 => -EINVAL,
+        Ok(()) if link_is_uprobe(&linfo) => first_uprobe_location(name, &linfo, out),
         Ok(()) => link_location(vbtf, link.as_fd(), &linfo, None, out),
     }
 }

@@ -57,12 +57,12 @@ use crate::util::upatch::{
     ATTACH_NETFILTER_IPV6_PRE_ROUTING, ATTACH_RAW_TRACEPOINT, ATTACH_UPROBE, ATTACH_UPROBE_MULTI,
     ATTACH_URETPROBE, ATTACH_URETPROBE_MULTI, ATTACH_XDP, MAPS_MAX, POLICY_LABEL_ENTRY,
     POLICY_LABEL_HEADER, ProgSpec, ROLE_ATTACH, ROLE_SERIALIZER, ROLE_TEST_RUN, Specs, Upatch,
-    kind_has_uprobe_target, kind_is_kprobe_multi, policy_path_pattern,
+    kind_has_uprobe_target, kind_is_kprobe_multi, kind_is_uprobe_single, policy_path_pattern,
 };
 use crate::util::upatch_files::Probed;
 use crate::util::upatch_pins::{LINK_PIN_PREFIX, xdp_prog_pin};
 use crate::util::upatch_resolve::{
-    BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, XATTR_PROBED, pin_path, tracing_link_kind,
+    BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, XATTR_PROBED, XATTR_UPROBE_PATH, pin_path, tracing_link_kind,
 };
 use crate::util::upatch_verify;
 use crate::util::xdp::{self, XdpDevice};
@@ -1376,6 +1376,21 @@ fn set_pin_probed(name: &[u8], specs: &[ProgSpec]) -> Result<(), c_int> {
     )
 }
 
+/// The signed path of the first uprobe or uretprobe program, which the
+/// location names when that program is behind the first link: the kernel
+/// knows the file by the descriptor perf_event_open_uprobe() named.
+fn set_pin_uprobe_path(name: &[u8], specs: &[ProgSpec]) -> Result<(), c_int> {
+    match specs.iter().find(|s| kind_is_uprobe_single(s.kind)) {
+        Some(spec) => set_pin_record(
+            name,
+            XATTR_UPROBE_PATH,
+            till_nul(&spec.uprobe_path),
+            b"uprobe path",
+        ),
+        None => Ok(()),
+    }
+}
+
 /// The value `upatch unload` checks and every undo pass compares with the
 /// records.
 fn set_pin_payload(name: &[u8], payload: &[u8; 32]) -> Result<(), c_int> {
@@ -2127,16 +2142,17 @@ pub(crate) fn apply(
     }
     pin_maps(&cx, skip, name);
     // After attach and pin, so that the payload records a loaded upatch,
-    // and the probed files before it, so that it records one whose files
-    // status can check.
-    if let Err(e) =
-        set_pin_probed(name, specs).and_then(|()| set_pin_payload(name, &h.payload_sha256))
+    // and the probed files and the uprobe path before it, so that it
+    // records one whose files status can check and name.
+    if let Err(e) = set_pin_probed(name, specs)
+        .and_then(|()| set_pin_uprobe_path(name, specs))
+        .and_then(|()| set_pin_payload(name, &h.payload_sha256))
     {
         rep.fail(
             c"link_create",
             c"unknown",
             e,
-            b"cannot record the payload or the probed files on the pin directory; the load was undone",
+            b"cannot record the payload, the probed files or the uprobe path on the pin directory; the load was undone",
         );
         return Err(());
     }

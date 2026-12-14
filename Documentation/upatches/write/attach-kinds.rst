@@ -287,6 +287,12 @@ at the recorded offset. The kernel resolves that path to the inode
 shirudo checked, not to whatever ``<path>`` names later. shirudo attaches
 the program to the event with ``BPF_LINK_CREATE`` and ``BPF_PERF_EVENT``.
 
+The kernel reports the descriptor path as the file of the link, so the
+load records ``<path>`` on the pin directory. ``status`` and ``upatch
+get`` show a upatch whose first program is such a probe at
+``uprobe/<path>+0x<offset>`` or ``uretprobe/<path>+0x<offset>``, with
+the file offset in hexadecimal.
+
 ``uprobe.s`` and ``uretprobe.s`` declare sleepable programs, as the
 ``.s`` forms of ``uprobe.multi`` do, with the same attach kinds, 10 and 11.
 
