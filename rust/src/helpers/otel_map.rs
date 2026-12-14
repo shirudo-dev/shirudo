@@ -15,7 +15,7 @@
 //!   test-otel-map send-auto-log|send-auto-metric|send-metric <url>
 //!   test-otel-map send-keepalive <url> <verdict> <body> <quote>
 //!   test-otel-map send-s3|send-s3-large <endpoint> <retries>
-//!   test-otel-map s3-validation|tenant-validation|security
+//!   test-otel-map s3-validation|security
 //!   test-otel-map retry-after <value> <now>
 //!
 //! make links it with testing/helper/version.rs for the version "test-1".
@@ -254,7 +254,6 @@ fn large_serialized(f: &mut MapView) {
 fn opts() -> OtelOpts {
     OtelOpts {
         endpoint: core::ptr::null(),
-        tenant_id: core::ptr::null(),
         tenant_token: core::ptr::null(),
         s3_uri: core::ptr::null(),
         allow_insecure: false,
@@ -406,11 +405,6 @@ fn send_s3(endpoint: &CStr, retries: u32, large: bool) -> c_int {
         .unwrap_or_else(|| c"s3://test-bucket/prefix".to_owned());
     let o = OtelOpts {
         s3_uri: uri.as_ptr(),
-        tenant_id: if large {
-            core::ptr::null()
-        } else {
-            c"tenant-uuid-1234".as_ptr()
-        },
         otlp_max_bytes: if large { 1024 } else { 0 },
         retries,
         ..opts()
@@ -426,39 +420,6 @@ fn send_s3(endpoint: &CStr, retries: u32, large: bool) -> c_int {
         large_serialized(&mut f);
     }
     exit(send(&f, false, false, true, S3, &o))
-}
-
-fn tenant_validation() -> c_int {
-    let Some(f) = fixture(BPF_MAP_TYPE_PERCPU_ARRAY, false, true) else {
-        return 1;
-    };
-    let mut o = OtelOpts {
-        endpoint: c"http://127.0.0.1:1".as_ptr(),
-        ..opts()
-    };
-    let send = |o: &OtelOpts| send_file(None, &f, FORCE_LOG, Some(o));
-    let mut failed = 0;
-    o.tenant_id = c"bad tenant".as_ptr();
-    failed += u32::from(send(&o) != -EINVAL);
-    o.tenant_id = core::ptr::null();
-    set(
-        "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-        "X-Tenant-ID=bad%20tenant",
-    );
-    failed += u32::from(send(&o) != -EINVAL);
-    set(
-        "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-        "X-Tenant-ID=one,x-tenant-id=two",
-    );
-    failed += u32::from(send(&o) != -EINVAL);
-    o.tenant_id = c"tenant-cli-1234".as_ptr();
-    set(
-        "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-        "X-Tenant-ID=ignored%20invalid",
-    );
-    failed += u32::from(send(&o) == -EINVAL);
-    unset("OTEL_EXPORTER_OTLP_LOGS_HEADERS");
-    c_int::from(failed > 0)
 }
 
 fn s3_validation() -> c_int {
@@ -666,7 +627,6 @@ fn run(args: &[&CStr]) -> c_int {
         (b"send-s3", 4) => send_s3(a(2), u32_of(3), false),
         (b"send-s3-large", 4) => send_s3(a(2), u32_of(3), true),
         (b"s3-validation", _) => s3_validation(),
-        (b"tenant-validation", _) => tenant_validation(),
         (b"security", _) => security_check(),
         _ => 2,
     }

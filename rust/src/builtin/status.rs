@@ -1204,7 +1204,6 @@ impl Otel {
 
         OtelOpts {
             endpoint: set(&c.map_export_otel_endpoint),
-            tenant_id: set(&c.map_export_tenant_id),
             tenant_token: self.token.as_deref().map_or(ptr::null(), CStr::as_ptr),
             s3_uri: ptr::null(),
             allow_insecure: c.map_export_otel_insecure,

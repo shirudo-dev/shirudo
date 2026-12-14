@@ -42,7 +42,6 @@ const MAX_TYPE_UNWRAP: usize = 32;
 #[derive(Clone, Copy)]
 pub struct OtelOpts {
     pub endpoint: *const c_char,
-    pub tenant_id: *const c_char,
     /// Sent as "Authorization: Bearer", by which the backend files what
     /// is sent under the tenant; an Authorization header of
     /// OTEL_EXPORTER_OTLP_HEADERS beside it is refused.
@@ -59,7 +58,6 @@ impl OtelOpts {
     const fn defaults() -> Self {
         OtelOpts {
             endpoint: core::ptr::null(),
-            tenant_id: core::ptr::null(),
             tenant_token: core::ptr::null(),
             s3_uri: core::ptr::null(),
             allow_insecure: false,
@@ -73,11 +71,6 @@ impl OtelOpts {
         // SAFETY: the options' strings, NULL or C strings that outlive
         // the export.
         unsafe { opt_cstr(self.endpoint) }
-    }
-
-    fn tenant_id(&self) -> Option<&CStr> {
-        // SAFETY: as endpoint().
-        unsafe { opt_cstr(self.tenant_id) }
     }
 
     fn tenant_token(&self) -> Option<&CStr> {

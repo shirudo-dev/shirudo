@@ -37,12 +37,11 @@ const MAP_SHOW_FULL: c_int = 2;
 const MAP_PEEK: c_int = 3;
 const MAP_OTEL: c_int = 4;
 const MAP_OTEL_ENDPOINT: c_int = 5;
-const MAP_TENANT_ID: c_int = 6;
-const MAP_OTEL_INSECURE: c_int = 7;
-const MAP_OTEL_RETRIES: c_int = 8;
-const MAP_S3_URI: c_int = 9;
+const MAP_OTEL_INSECURE: c_int = 6;
+const MAP_OTEL_RETRIES: c_int = 7;
+const MAP_S3_URI: c_int = 8;
 
-static MAP_OPTS: [OptSpec; 10] = [
+static MAP_OPTS: [OptSpec; 9] = [
     OptSpec::new(
         c"--all",
         0,
@@ -84,13 +83,6 @@ static MAP_OPTS: [OptSpec; 10] = [
         0,
         Some(c"<url>"),
         c"OTLP base URL (signal path is appended)",
-    ),
-    OptSpec::new(
-        c"--tenant-id",
-        0,
-        0,
-        Some(c"<id>"),
-        c"add X-Tenant-ID to OTLP requests",
     ),
     OptSpec::new(
         c"--otel-insecure",
@@ -156,20 +148,11 @@ struct Args<'a> {
     peek: bool,
     otel: bool,
     endpoint: Option<&'a CStr>,
-    tenant_id: Option<&'a CStr>,
     insecure: Option<bool>,
     retries: Option<u32>,
     s3_uri: Option<&'a CStr>,
     upatch: Option<&'a CStr>,
     map: Option<&'a CStr>,
-}
-
-/// A tenant ID: 1 to 128 of `[A-Za-z0-9._-]`.
-fn tenant_id_valid(id: &[u8]) -> bool {
-    (1..=128).contains(&id.len())
-        && id
-            .iter()
-            .all(|&c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
 /// The command line, or how the command exits without running.
@@ -190,13 +173,6 @@ fn parse<'a>(p: &mut OptParser<'a>) -> Result<Args<'a>, c_int> {
             MAP_PEEK => o.peek = true,
             MAP_OTEL => o.otel = true,
             MAP_OTEL_ENDPOINT => o.endpoint = value,
-            MAP_TENANT_ID => {
-                if !value.is_some_and(|v| tenant_id_valid(v.to_bytes())) {
-                    p.usage(b"--tenant-id takes 1..128 characters using A-Z, a-z, 0-9, '.', '_', or '-'");
-                    return Err(EXIT_USAGE);
-                }
-                o.tenant_id = value;
-            }
             MAP_OTEL_INSECURE => o.insecure = Some(true),
             MAP_OTEL_RETRIES => match p.number(0, 10) {
                 Ok(n) => o.retries = Some(n as u32),
@@ -446,7 +422,6 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
     };
     let mut opts = OtelOpts {
         endpoint: core::ptr::null(),
-        tenant_id: core::ptr::null(),
         tenant_token: core::ptr::null(),
         s3_uri: core::ptr::null(),
         allow_insecure: a.insecure.unwrap_or(false),
@@ -475,7 +450,6 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
         a.otel |= configured(&c.map_export_otel_endpoint).is_some();
         if a.otel {
             a.endpoint = a.endpoint.or(configured(&c.map_export_otel_endpoint));
-            a.tenant_id = a.tenant_id.or(configured(&c.map_export_tenant_id));
             a.s3_uri = a.s3_uri.or(configured(&c.map_export_s3_uri));
             opts.allow_insecure = a.insecure.unwrap_or(c.map_export_otel_insecure);
             opts.retries = a.retries.unwrap_or(c.map_export_otel_retries);
@@ -490,14 +464,10 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
     }
     let ptr = |s: Option<&CStr>| s.map_or(core::ptr::null(), CStr::as_ptr);
     opts.endpoint = ptr(a.endpoint);
-    opts.tenant_id = ptr(a.tenant_id);
     opts.s3_uri = ptr(a.s3_uri);
 
-    let otlp_options = a.endpoint.is_some()
-        || a.tenant_id.is_some()
-        || a.insecure.is_some()
-        || a.retries.is_some()
-        || a.s3_uri.is_some();
+    let otlp_options =
+        a.endpoint.is_some() || a.insecure.is_some() || a.retries.is_some() || a.s3_uri.is_some();
     if otlp_options && !a.otel {
         p.usage(b"OTLP options require --otel");
         return EXIT_USAGE;

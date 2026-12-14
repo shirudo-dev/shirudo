@@ -192,10 +192,6 @@ pub(crate) fn cmd_config(args: &[&CStr]) -> c_int {
             c.map_export_otel_endpoint.as_ptr(),
         );
         printf(
-            c"map_export.tenant_id = %s\n".as_ptr(),
-            c.map_export_tenant_id.as_ptr(),
-        );
-        printf(
             c"map_export.otel_insecure = %s\n".as_ptr(),
             if c.map_export_otel_insecure {
                 c"true"

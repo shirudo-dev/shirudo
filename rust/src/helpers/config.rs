@@ -33,7 +33,6 @@ fn defaults(path: &CStr) -> bool {
     load(path, None).is_some_and(|c| {
         c.map_export_valid
             && cstr(&c.map_export_json_path).is_empty()
-            && cstr(&c.map_export_tenant_id).is_empty()
             && c.map_export_otel_retries == 3
             && c.map_export_log_record_max_bytes == LOG_RECORD_MAX_DEFAULT
             && c.map_export_otlp_max_bytes == OTLP_MAX_DEFAULT
@@ -43,7 +42,6 @@ fn defaults(path: &CStr) -> bool {
 fn valid(path: &CStr) -> bool {
     const INPUT: &str = "map_export.json_path = /var/log/shirudo/maps.ndjson\n\
                          map_export.otel_endpoint = https://collector.example:4318\n\
-                         map_export.tenant_id = tenant-uuid-1234\n\
                          map_export.otel_insecure = true\n\
                          map_export.otel_retries = 7\n\
                          map_export.s3_uri = s3://bucket/prefix\n\
@@ -54,7 +52,6 @@ fn valid(path: &CStr) -> bool {
         c.map_export_valid
             && cstr(&c.map_export_json_path) == b"/var/log/shirudo/maps.ndjson"
             && cstr(&c.map_export_otel_endpoint) == b"https://collector.example:4318"
-            && cstr(&c.map_export_tenant_id) == b"tenant-uuid-1234"
             && c.map_export_otel_insecure
             && c.map_export_otel_retries == 7
             && cstr(&c.map_export_s3_uri) == b"s3://bucket/prefix"
@@ -118,7 +115,6 @@ fn run(_: &[&CStr]) -> c_int {
         return 1;
     };
     let path = file.as_c_str();
-    let long_tenant = format!("map_export.tenant_id = {}\n", "a".repeat(129));
     let invalid_inputs = [
         "map_export.json_path = relative.json\n",
         "map_export.otel_retries = 11\n",
@@ -129,9 +125,7 @@ fn run(_: &[&CStr]) -> c_int {
         "map_export.otlp_max_bytes = +1024\n",
         "map_export.otlp_max_bytes = 0x400\n",
         "map_export.otlp_max_bytes = 1024\nmap_export.log_record_max_bytes = 2048\n",
-        "map_export.tenant_id = tenant uuid\n",
-        "map_export.tenant_id = tenant/id\n",
-        &long_tenant,
+        "map_export.tenant_id = tenant\n",
         "map_export.unknown = value\n",
     ];
     let enroll_invalid_inputs = [
