@@ -71,7 +71,9 @@ Description
    ``~d``, with the payload digest in the directory's
    ``security.bpf.shirudo.payload`` extended attribute and, for a
    uprobe, the file each program probes in
-   ``security.bpf.shirudo.probed`` (``link_create`` phase).
+   ``security.bpf.shirudo.probed`` and the signed path of the first
+   ``uprobe`` or ``uretprobe`` program in
+   ``security.bpf.shirudo.uprobe`` (``link_create`` phase).
 #. It copies the artifact to ``/var/lib/shirudo/upatches/<name>.upatch``,
    the archive that ``init`` restores at boot (``persist`` phase).
 #. It extends the register with the ``upatch_load`` event for the name and

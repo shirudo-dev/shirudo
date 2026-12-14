@@ -219,3 +219,24 @@ fn a_failed_read_leaves_no_partial_pins() {
     // Result has no Pins value to inspect or act on after this error.
     assert_eq!(read_entries(found).err(), Some(-EIO));
 }
+
+#[test]
+fn a_uprobe_path_with_a_nul_is_refused() {
+    assert_eq!(
+        uprobe_path_text(b"/usr/lib\0/libunit.so.3".to_vec()),
+        Err(-EINVAL)
+    );
+    assert_eq!(
+        uprobe_path_text(b"/usr/lib/libunit.so.3\0".to_vec()),
+        Err(-EINVAL)
+    );
+    assert_eq!(
+        uprobe_path_text(b"/usr/lib/libunit.so.3".to_vec()),
+        Ok(b"/usr/lib/libunit.so.3".to_vec())
+    );
+}
+
+#[test]
+fn a_uprobe_path_of_a_name_too_long_is_refused() {
+    assert_eq!(pin_uprobe_path(&[b'a'; 4095]), Err(-ENAMETOOLONG));
+}

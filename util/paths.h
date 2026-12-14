@@ -155,6 +155,13 @@
 #define XATTR_PROBED		"security.bpf.shirudo.probed"
 
 /*
+ * Beside them: the signed path of the first uprobe or uretprobe program,
+ * for the location. The kernel names the file of such a link by the
+ * descriptor the load attached through.
+ */
+#define XATTR_UPROBE_PATH	"security.bpf.shirudo.uprobe"
+
+/*
  * Boot restore's marks, kept until the next boot: a directory for each
  * upatch it left out, with the uprobe target it did not find as built
  * and what it found there, which is the mark. The bpffs guards make them

@@ -15,8 +15,8 @@ use crate::errno::{EINVAL, EIO, ENAMETOOLONG, ENOENT, ESTALE};
 use crate::sys::libc::{errno, getxattr};
 use crate::util::bpf_info::{Info, PROG_INFO_SIZE};
 use crate::util::bpf_sys::bpf_obj_get;
-use crate::util::upatch::{NAME_MAX, pin_name};
-use crate::util::upatch_resolve::{BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, pin_path};
+use crate::util::upatch::{NAME_MAX, UPROBE_PATH_MAX, pin_name};
+use crate::util::upatch_resolve::{BPFFS_UPATCHES_DIR, XATTR_PAYLOAD, XATTR_UPROBE_PATH, pin_path};
 
 /// `UPATCH_PAYLOAD_HASH_LEN`.
 pub(crate) const PAYLOAD_HASH_LEN: usize = 32;
@@ -199,6 +199,37 @@ pub(crate) fn pin_payload(name: &[u8]) -> Result<[u8; PAYLOAD_HASH_LEN], c_int> 
         return Err(-EINVAL);
     }
     Ok(out)
+}
+
+/// The path a load recorded for the first uprobe or uretprobe program of
+/// upatch `name`: -ENAMETOOLONG, -ENODATA when the upatch has none,
+/// -EINVAL for a NUL in it, -ERANGE when it is longer than a uprobe path
+/// may be, or the -errno of the read.
+pub(crate) fn pin_uprobe_path(name: &[u8]) -> Result<Vec<u8>, c_int> {
+    let dir = pin_path(name, &[]).map_err(|_| -ENAMETOOLONG)?;
+    let mut out = vec![0u8; UPROBE_PATH_MAX as usize - 1];
+    // SAFETY: two C strings and room for `out.len()` bytes.
+    let n = unsafe {
+        getxattr(
+            dir.as_ptr(),
+            XATTR_UPROBE_PATH.as_ptr(),
+            out.as_mut_ptr().cast(),
+            out.len(),
+        )
+    };
+    if n < 0 {
+        return Err(-errno());
+    }
+    out.truncate(n as usize);
+    uprobe_path_text(out)
+}
+
+/// A recorded uprobe path as text: one with a NUL is no path.
+fn uprobe_path_text(raw: Vec<u8>) -> Result<Vec<u8>, c_int> {
+    if raw.contains(&0) {
+        return Err(-EINVAL);
+    }
+    Ok(raw)
 }
 
 /// Calls `cb` with each `link_<n>` pin of upatch `name`, in directory
