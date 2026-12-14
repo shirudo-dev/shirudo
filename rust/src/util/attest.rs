@@ -2040,6 +2040,13 @@ struct ChallengeJson {
 /// The challenge an operator made, from the file at `path`: -EINVAL for
 /// a document that is not one, or the error of reading it.
 pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
+    challenge_parse(&io::read(path, CHALLENGE_MAX)?)
+}
+
+/// The challenge an operator made, from the document `doc`: -EINVAL for
+/// one that is not a shirudo-credential challenge or is longer than
+/// CHALLENGE_MAX.
+pub(crate) fn challenge_parse(doc: &[u8]) -> Result<AttestChallenge, c_int> {
     let mut json = ChallengeJson {
         blob_hex: [0; 2 * ID_OBJECT_SHA384_LEN + 1],
         secret_hex: [0; 2 * SECRET_MAX + 1],
@@ -2063,8 +2070,10 @@ pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
     let mut secret = [0u8; SECRET_MAX];
     let mut blob = [0u8; ID_OBJECT_SHA384_LEN];
 
-    let doc = io::read(path, CHALLENGE_MAX)?;
-    let parsed = parse_schema(&doc, &top, &mut json);
+    if doc.len() > CHALLENGE_MAX {
+        return Err(-EINVAL);
+    }
+    let parsed = parse_schema(doc, &top, &mut json);
     if parsed.is_err()
         || !top[0].seen()
         || cstr(&json.kind) != b"shirudo-credential"

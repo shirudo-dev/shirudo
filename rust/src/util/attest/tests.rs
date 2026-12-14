@@ -645,3 +645,54 @@ fn a_challenge_names_its_endorsement_key() {
         );
     }
 }
+
+/// A challenge document with `kind`, an endorsement key of type `ty` and
+/// a blob of `blob_digits` hex digits.
+fn challenge_doc(kind: &str, ty: &str, blob_digits: usize) -> String {
+    // Each key has a name of one length, as it has a blob of one.
+    let name_digits = 2 * if ty == "rsa" { NAME_LEN } else { EK_NAME_LEN };
+    format!(
+        "{{\"kind\":\"{kind}\",\"ek\":{{\"type\":\"{ty}\",\"name\":\"{}\"}},\
+         \"ak_name\":\"000b{}\",\"credential_blob\":\"{}\",\"secret\":\"0102\"}}",
+        "a".repeat(name_digits),
+        "0".repeat(64),
+        "a".repeat(blob_digits)
+    )
+}
+
+#[test]
+fn challenge_parses_from_a_buffer() {
+    let (rsa_blob, blob) = (2 * ID_OBJECT_LEN, 2 * ID_OBJECT_SHA384_LEN);
+    let c =
+        challenge_parse(challenge_doc("shirudo-credential", "rsa", rsa_blob).as_bytes()).unwrap();
+    assert!(c.ek_rsa);
+    assert_eq!(c.blob.len(), ID_OBJECT_LEN);
+    assert_eq!(c.secret, [1, 2]);
+    assert_eq!(c.ak_name[1], 0x0b);
+    let c =
+        challenge_parse(challenge_doc("shirudo-credential", "ecc-p384", blob).as_bytes()).unwrap();
+    assert!(!c.ek_rsa);
+
+    for (kind, ty, digits) in [
+        ("shirudo-evidence", "ecc-p384", blob),
+        ("shirudo-credential", "dsa", blob),
+        ("shirudo-credential", "ecc-p384", blob - 2),
+        ("shirudo-credential", "ecc-p384", blob + 2),
+        // A blob of the other key's size.
+        ("shirudo-credential", "ecc-p384", rsa_blob),
+    ] {
+        assert_eq!(
+            challenge_parse(challenge_doc(kind, ty, digits).as_bytes()).err(),
+            Some(-EINVAL),
+            "{kind} {ty} {digits}"
+        );
+    }
+    assert_eq!(challenge_parse(b"{}").err(), Some(-EINVAL));
+    assert_eq!(challenge_parse(b"").err(), Some(-EINVAL));
+
+    let mut big = vec![b' '; CHALLENGE_MAX + 1];
+    let doc = challenge_doc("shirudo-credential", "ecc-p384", blob);
+    big[..doc.len()].copy_from_slice(doc.as_bytes());
+    assert!(challenge_parse(&big[..CHALLENGE_MAX]).is_ok());
+    assert_eq!(challenge_parse(&big).err(), Some(-EINVAL));
+}
