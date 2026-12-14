@@ -83,11 +83,9 @@ fn enroll_keys(with_endorsement: bool, id: &mut Identity) -> Step<()> {
             b"the register is not bound this boot",
         ));
     }
-    match tpm.ak_create() {
-        Ok(ak) if ak.public().name.len() == id.ak_name.len() => {
-            id.ak_name.copy_from_slice(&ak.public().name);
-        }
-        _ => return Err(fail(Failure::NotReady, b"the TPM made no attestation key")),
+    match tpm.ak_name() {
+        Ok(name) => id.ak_name = name,
+        Err(_) => return Err(fail(Failure::NotReady, b"the TPM made no attestation key")),
     }
     if !with_endorsement {
         return Ok(());
