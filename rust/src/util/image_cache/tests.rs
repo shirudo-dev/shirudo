@@ -135,7 +135,7 @@ fn failed_dns_reports_io_error() {
     default_sigint();
     let dir = crate::testutil::TempDir::new();
     let file = std::fs::File::create(dir.join("download")).expect("download file");
-    let mut download = Download {
+    let mut download = SinkFd {
         fd: std::os::fd::AsRawFd::as_raw_fd(&file),
         err: 0,
         limit: 65,

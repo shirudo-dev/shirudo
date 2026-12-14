@@ -13,8 +13,7 @@ use std::os::unix::ffi::OsStringExt;
 
 use super::http::{
     self, DEFAULT_TIMEOUT_MS, ENDPOINT_MAX, Response, Transport, attempt_error, curl_error,
-    loopback_host, response_header, response_write, retry_wait, retryable_curl, retryable_http,
-    url_parts,
+    loopback_host, response_header, retry_wait, retryable_curl, retryable_http, url_parts,
 };
 use super::{LOG, MapView, OtelOpts, eprint, otlp};
 use crate::errno::{
@@ -28,7 +27,7 @@ use crate::sys::curl::{
 use crate::util::crypto_openssl::{
     Sha256Ctx, base64_encode, sha256_final, sha256_free, sha256_init, sha256_update,
 };
-use crate::util::curl::{Easy, Slist};
+use crate::util::curl::{Easy, Slist, sink_buffer_write};
 use crate::util::decode::decode_map;
 use crate::util::gzip::GzWrite;
 use crate::util::tls_openssl::tls_curl_policy;
@@ -532,10 +531,10 @@ impl S3 {
         easy.set_str(CURLOPT_AWS_SIGV4, sigv4);
         easy.set_str(CURLOPT_USERPWD, &self.credentials);
         easy.set_str(CURLOPT_USERAGENT, c"shirudo-S3-Exporter-C/1");
-        // SAFETY: response_write() takes its data for the response, which
-        // outlives the handle and which only the callbacks touch while
-        // the transfer runs.
-        unsafe { easy.set_write(response_write, ctx) };
+        // SAFETY: sink_buffer_write() takes its data for the response's
+        // sink, which outlives the handle and which only the callbacks
+        // touch while the transfer runs.
+        unsafe { easy.set_write(sink_buffer_write, &raw mut (*ctx).sink) };
         // SAFETY: response_header() takes its data for the response, as
         // above.
         unsafe { easy.set_header(response_header, ctx) };

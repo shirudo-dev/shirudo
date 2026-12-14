@@ -150,3 +150,74 @@ fn url_libcurl_refuses_is_invalid() {
     assert_eq!(Url::parse(b"https://a\0b/").err(), Some(-EINVAL));
     assert_eq!(Url::parse(b"no scheme").err(), Some(-EINVAL));
 }
+
+/// A reply up to its cap is held whole; a byte more ends the transfer.
+#[test]
+fn buffer_sink_takes_up_to_its_cap() {
+    let mut data = *b"abcdefgh";
+    let mut sink = SinkBuffer::new(8);
+    let at = data.as_mut_ptr().cast::<c_char>();
+    let ctx = (&raw mut sink).cast::<c_void>();
+
+    // SAFETY: the data's bytes and the sink, which the calls borrow.
+    unsafe {
+        assert_eq!(sink_buffer_write(at, 1, 5, ctx), 5);
+        assert_eq!(sink_buffer_write(at.add(5), 3, 1, ctx), 3);
+    }
+    assert_eq!(sink.body, b"abcdefgh");
+    assert!(!sink.too_big);
+    // SAFETY: as above.
+    assert_eq!(unsafe { sink_buffer_write(at, 1, 1, ctx) }, 0);
+    assert!(sink.too_big);
+    assert_eq!(sink.body.len(), 8);
+}
+
+/// A size and count whose product overflows is refused, not wrapped.
+#[test]
+fn buffer_sink_refuses_an_overflowing_count() {
+    let mut data = *b"a";
+    let mut sink = SinkBuffer::new(8);
+
+    // SAFETY: the count overflows before any byte is read.
+    let taken = unsafe {
+        sink_buffer_write(
+            data.as_mut_ptr().cast(),
+            usize::MAX / 2 + 1,
+            2,
+            (&raw mut sink).cast(),
+        )
+    };
+    assert_eq!(taken, 0);
+    assert!(sink.too_big);
+    assert!(sink.body.is_empty());
+}
+
+/// A body up to the limit reaches the descriptor; past it -EFBIG, and a
+/// write that fails leaves its error.
+#[test]
+#[cfg_attr(miri, ignore = "writes a file")]
+fn fd_sink_writes_up_to_its_limit() {
+    let dir = TempDir::new();
+    let file = std::fs::File::create(dir.join("body")).unwrap();
+    let mut sink = SinkFd {
+        fd: std::os::fd::AsRawFd::as_raw_fd(&file),
+        err: 0,
+        limit: 6,
+        written: 0,
+    };
+
+    assert_eq!(sink.take(b"abcdef"), 6);
+    assert_eq!((sink.written, sink.err), (6, 0));
+    assert_eq!(sink.take(b"g"), 0);
+    assert_eq!(sink.err, -EFBIG);
+    assert_eq!(std::fs::read(dir.join("body")).unwrap(), b"abcdef");
+
+    let mut sink = SinkFd {
+        fd: -1,
+        err: 0,
+        limit: 6,
+        written: 0,
+    };
+    assert_eq!(sink.take(b"a"), 0);
+    assert_eq!((sink.err, sink.written), (-EBADF, 0));
+}

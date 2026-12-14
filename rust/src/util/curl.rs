@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! libcurl's easy handles, header lists and URLs, released when they go.
+//! libcurl's easy handles, header lists and URLs, released when they go,
+//! and the write callbacks that cap what a transfer receives.
 //! A handle borrows what libcurl keeps a pointer to across its transfers.
 //! A list is scrubbed before it is freed: libcurl copies a line
 //! curl_slist_append() takes, so a Basic or bearer authorization would
@@ -14,7 +15,7 @@ use core::ptr::{self, NonNull};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::errno::{EINTR, EINVAL, EIO, ENOMEM};
+use crate::errno::{EBADF, EFBIG, EINTR, EINVAL, EIO, ENOMEM};
 use crate::sys::curl::{
     CURL_ERROR_SIZE, CURL_VERSION_ASYNCHDNS, CURLE_BAD_FUNCTION_ARGUMENT, CURLE_OK,
     CURLINFO_EFFECTIVE_URL, CURLINFO_RESPONSE_CODE, CURLM_OK, CURLMOPT_QUICK_EXIT, CURLMSG_DONE,
@@ -30,6 +31,113 @@ use crate::sys::curl::{
     curl_slist_append, curl_slist_free_all, curl_url, curl_url_cleanup, curl_url_get, curl_url_set,
     curl_version_info,
 };
+use crate::util::io::write_complete;
+use std::os::fd::BorrowedFd;
+
+/// A reply held in memory, at most `cap` bytes, for
+/// [`sink_buffer_write`]. A longer reply ends the transfer and sets
+/// `too_big`; nothing terminates the bytes held.
+pub(crate) struct SinkBuffer {
+    pub(crate) body: Vec<u8>,
+    cap: usize,
+    pub(crate) too_big: bool,
+}
+
+impl SinkBuffer {
+    pub(crate) fn new(cap: usize) -> Self {
+        SinkBuffer {
+            body: Vec::new(),
+            cap,
+            too_big: false,
+        }
+    }
+}
+
+/// CURLOPT_WRITEFUNCTION for a [`SinkBuffer`] as CURLOPT_WRITEDATA.
+///
+/// # Safety
+///
+/// `data` holds `size * count` bytes and `ctx` is the sink.
+pub(crate) unsafe extern "C" fn sink_buffer_write(
+    data: *mut c_char,
+    size: usize,
+    count: usize,
+    ctx: *mut c_void,
+) -> usize {
+    // SAFETY: the sink handed to curl, which nothing else touches during
+    // the transfer.
+    let sink = unsafe { &mut *ctx.cast::<SinkBuffer>() };
+    match size.checked_mul(count) {
+        Some(len) if len <= sink.cap - sink.body.len() => {
+            // SAFETY: the bytes curl hands over.
+            sink.body
+                .extend_from_slice(unsafe { crate::ffi::slice(data.cast::<u8>(), len) });
+            len
+        }
+        _ => {
+            sink.too_big = true;
+            0
+        }
+    }
+}
+
+/// A body written to `fd`, at most `limit` bytes, for [`sink_fd_write`].
+/// A longer body, or a write that fails, ends the transfer and leaves
+/// -EFBIG or the write's error in `err`; `written` counts the bytes
+/// written.
+pub(crate) struct SinkFd {
+    pub(crate) fd: c_int,
+    pub(crate) err: c_int,
+    pub(crate) limit: u64,
+    pub(crate) written: u64,
+}
+
+impl SinkFd {
+    /// `data` written to the descriptor: its length, or 0 with the error
+    /// in `err`.
+    pub(crate) fn take(&mut self, data: &[u8]) -> usize {
+        let bytes = data.len();
+        if bytes as u64 > self.limit - self.written {
+            self.err = -EFBIG;
+            return 0;
+        }
+        if self.fd < 0 {
+            self.err = -EBADF;
+            return 0;
+        }
+        // SAFETY: the sink's descriptor, which its owner holds open
+        // through the transfer.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.fd) };
+        if let Err(err) = write_complete(fd, data) {
+            self.err = err;
+            return 0;
+        }
+        self.written += bytes as u64;
+        bytes
+    }
+}
+
+/// CURLOPT_WRITEFUNCTION for a [`SinkFd`] as CURLOPT_WRITEDATA.
+///
+/// # Safety
+///
+/// `data` holds `size * count` bytes and `ctx` is the sink.
+pub(crate) unsafe extern "C" fn sink_fd_write(
+    data: *mut c_char,
+    size: usize,
+    count: usize,
+    ctx: *mut c_void,
+) -> usize {
+    // SAFETY: the sink handed to curl, which nothing else touches during
+    // the transfer.
+    let sink = unsafe { &mut *ctx.cast::<SinkFd>() };
+    let Some(bytes) = size.checked_mul(count) else {
+        sink.err = -EFBIG;
+        return 0;
+    };
+    // SAFETY: the bytes curl hands over.
+    sink.take(unsafe { crate::ffi::slice(data.cast::<u8>(), bytes) })
+}
 
 /// A libcurl easy handle, cleaned up when it goes. libcurl keeps a
 /// pointer to what a header list, a body or an error buffer option
