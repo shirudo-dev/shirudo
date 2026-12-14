@@ -10,7 +10,7 @@ use std::ffi::CString;
 
 use crate::errno::{EEXIST, EINVAL, EIO, EKEYREJECTED, ENODATA, ENODEV, ENXIO};
 use crate::ffi;
-use crate::sys::libc::{fwrite, stdout, strerror};
+use crate::sys::libc::{STDIN_FILENO, fwrite, stderr, stdout, strerror};
 use crate::sys::tss2::NV_WRITTEN;
 use crate::text::{cstr, parse_u64};
 use crate::util::attest::{
@@ -40,6 +40,7 @@ use crate::util::tpm_wire::{
     EK_NAME_LEN, NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy,
 };
 use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch};
+use std::os::fd::BorrowedFd;
 
 const MEMBERS_MAX: usize = 256;
 const REPORT_MAX: usize = 8192;
@@ -93,7 +94,7 @@ static EVIDENCE_OPTS: [OptSpec; 4] = [
         0,
         0,
         Some(c"<path>"),
-        c"a challenge from the verifier to activate while attesting",
+        c"a challenge from the verifier to activate while attesting, - for stdin",
     ),
     OptSpec::new(
         c"--output",
@@ -131,7 +132,7 @@ static VERIFY_OPTS: [OptSpec; 20] = [
         0,
         0,
         Some(c"<path>"),
-        c"the document a target produced",
+        c"the document a target produced, - for stdin",
     ),
     OptSpec::new(
         c"--nonce",
@@ -282,7 +283,7 @@ static CHALLENGE_OPTS: [OptSpec; 7] = [
         0,
         0,
         Some(c"<path>"),
-        c"a document the target produced, carrying its keys",
+        c"a target's document carrying its keys, - for stdin",
     ),
     OptSpec::new(
         c"--ak-name",
@@ -324,7 +325,7 @@ static CHALLENGE_OPTS: [OptSpec; 7] = [
         b'o',
         0,
         Some(c"<path>"),
-        c"write the challenge there (0600)",
+        c"write the challenge there (0600), - for stdout",
     ),
 ];
 
@@ -422,6 +423,11 @@ static HELP: Help = Help::new(
 fn print(text: &[u8]) {
     // SAFETY: the bytes, to the C library's stdout.
     unsafe { fwrite(text.as_ptr().cast(), 1, text.len(), stdout) };
+}
+
+fn print_err(text: &[u8]) {
+    // SAFETY: the bytes, to the C library's stderr.
+    unsafe { fwrite(text.as_ptr().cast(), 1, text.len(), stderr) };
 }
 
 fn message(parts: &[&[u8]]) -> CString {
@@ -879,14 +885,29 @@ fn report_json(report: &[u8], verdict: &[u8]) -> c_int {
     0
 }
 
+/// How a message names a file, which is standard input for "-".
+fn input_name(path: &[u8]) -> &[u8] {
+    if path == b"-" {
+        b"standard input"
+    } else {
+        path
+    }
+}
+
 fn read_evidence(path: &[u8]) -> Result<Vec<u8>, c_int> {
-    let ret = match read(path, MAX_BYTES) {
+    let read = if path == b"-" {
+        // SAFETY: standard input, open for the life of the process.
+        io::read_stream(unsafe { BorrowedFd::borrow_raw(STDIN_FILENO) }, MAX_BYTES)
+    } else {
+        read(path, MAX_BYTES)
+    };
+    let ret = match read {
         Ok(f) if f.is_empty() => Err(-ENODATA),
         r => r,
     };
 
     ret.map_err(|err| {
-        error(&[b"attest: evidence ", path, b": ", strerr(-err)]);
+        error(&[b"attest: evidence ", input_name(path), b": ", strerr(-err)]);
         EXIT_USAGE
     })
 }
@@ -1080,39 +1101,57 @@ fn challenge(args: &[&CStr]) -> c_int {
     };
     let mut report = Report::new(REPORT_MAX);
     let made = attest::challenge_make(&evidence, &pol, &mut report);
-    print(report.text());
+    // With the challenge on stdout, what a reader sees goes to stderr.
+    let info = if out_path == b"-" { print_err } else { print };
+    info(report.text());
     match made {
-        Ok(made) => challenge_write(out_path, &made),
+        Ok(made) => challenge_write(out_path, &made, info),
         Err(err) if err == -EINVAL => {
             error(&[
                 b"attest challenge: ",
-                evidence_path,
+                input_name(evidence_path),
                 b" carries no endorsement key",
             ]);
             EXIT_USAGE
         }
         Err(_) => {
-            print(b"verdict: fail\n");
+            info(b"verdict: fail\n");
             1
         }
     }
 }
 
-/// The challenge made into the file at `out_path`, and the credential it
-/// carries printed.
-fn challenge_write(out_path: &[u8], made: &MadeChallenge) -> c_int {
-    let out = match seal::Output::create(out_path, 0o600) {
-        Ok(out) => out,
-        Err(e) => {
-            error(&[b"attest challenge: open ", out_path, b": ", strerr(-e)]);
+/// The challenge made into the file at `out_path`, or to standard output
+/// for "-", and the credential it carries printed with `info`.
+fn challenge_write(out_path: &[u8], made: &MadeChallenge, info: fn(&[u8])) -> c_int {
+    if out_path == b"-" {
+        let doc = [&made.document[..], b"\n"].concat();
+        // SAFETY: the bytes, to the C library's stdout, flushed.
+        let written = unsafe {
+            fwrite(doc.as_ptr().cast(), 1, doc.len(), stdout) == doc.len()
+                && crate::sys::libc::fflush(stdout) == 0
+        };
+        if !written {
+            error(&[
+                b"attest challenge: write standard output: ",
+                strerr(crate::sys::libc::errno()),
+            ]);
             return 1;
         }
-    };
-    if let Err(e) = out.commit(&made.document) {
-        error(&[b"attest challenge: write ", out_path, b": ", strerr(-e)]);
-        return 1;
+    } else {
+        let out = match seal::Output::create(out_path, 0o600) {
+            Ok(out) => out,
+            Err(e) => {
+                error(&[b"attest challenge: open ", out_path, b": ", strerr(-e)]);
+                return 1;
+            }
+        };
+        if let Err(e) = out.commit(&made.document) {
+            error(&[b"attest challenge: write ", out_path, b": ", strerr(-e)]);
+            return 1;
+        }
     }
-    print(
+    info(
         &[
             b"challenge: ",
             out_path,
@@ -1163,7 +1202,11 @@ fn evidence(args: &[&CStr]) -> c_int {
         match challenge_read(&message(&[path])) {
             Ok(read) => challenge = Some(read),
             Err(_) => {
-                error(&[b"attest: ", path, b" is not a shirudo credential challenge"]);
+                error(&[
+                    b"attest: ",
+                    input_name(path),
+                    b" is not a shirudo credential challenge",
+                ]);
                 return 2;
             }
         }

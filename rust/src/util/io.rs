@@ -497,6 +497,27 @@ fn open_regular(path: &CStr, flags: c_int) -> Result<OwnedFd, c_int> {
     Ok(fd)
 }
 
+/// What `fd` gives until its end, a pipe or a terminal as well as a
+/// file, at most `max` bytes: -EFBIG past `max`. Nothing about `fd` is
+/// checked, so what it carries must prove itself, as a signed document
+/// or a credential the TPM activates does.
+pub(crate) fn read_stream(fd: BorrowedFd<'_>, max: usize) -> Result<Vec<u8>, c_int> {
+    let mut file = std::mem::ManuallyDrop::new(
+        // SAFETY: the caller's descriptor, borrowed for this read and never
+        // closed here.
+        unsafe { std::fs::File::from_raw_fd(fd.as_raw_fd()) },
+    );
+    let mut body = Vec::new();
+    // A byte past max tells a longer input.
+    let limit = u64::try_from(max).map_or(u64::MAX, |m| m.saturating_add(1));
+    std::io::Read::read_to_end(&mut std::io::Read::take(&mut *file, limit), &mut body)
+        .map_err(|e| errno_of(&e))?;
+    if body.len() > max {
+        return Err(-EFBIG);
+    }
+    Ok(body)
+}
+
 /// The regular file at `path`, of at most `max` bytes; one under
 /// /var/lib/shirudo opened through its seal.
 pub(crate) fn read(path: &CStr, max: usize) -> Result<Vec<u8>, c_int> {

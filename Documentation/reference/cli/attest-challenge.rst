@@ -56,7 +56,9 @@ to the target's endorsement key:
 #. It makes a random 32-byte credential, protects it for the endorsement
    key and the attestation key name, writes the challenge to ``--output``
    with mode 0600 and prints ``challenge: <path>`` and
-   ``credential: <hex>``.
+   ``credential: <hex>``. With ``--output=-`` it writes the challenge to
+   standard output, and the report, ``challenge: -`` and the credential
+   to standard error.
 
 Give the challenge to ``shirudo attest --challenge=<challenge>`` on the
 target. Its evidence then carries the recovered credential, and
@@ -73,11 +75,13 @@ Options
      - Argument
      - Description
    * - ``--evidence``
-     - ``<evidence>``, a file
-     - Required. Evidence from the target.
+     - ``<evidence>``, a file, or ``-``
+     - Required. Evidence from the target; ``-`` reads it from standard
+       input.
    * - ``--output``, ``-o``
-     - ``<challenge>``, a path
-     - Required. Where to write the challenge.
+     - ``<challenge>``, a path, or ``-``
+     - Required. Where to write the challenge; ``-`` writes it to
+       standard output.
    * - ``--ak-name``
      - ``<name>``, 68 hex characters
      - The attestation key the challenge is for.

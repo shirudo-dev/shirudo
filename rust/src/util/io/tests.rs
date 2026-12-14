@@ -7,7 +7,7 @@ use crate::sys::libc::O_WRONLY;
 use crate::testutil::TempDir;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
@@ -1123,4 +1123,40 @@ fn open_at_root_resolves_as_the_root_would() {
 
     let fd = open_at_root(None, &outside, O_RDONLY).unwrap();
     assert!(same_file(&fd, &want));
+}
+
+/// A pipe of `n` bytes of `c`, written from a thread; its read end.
+fn pipe_of(n: usize, c: u8) -> (OwnedFd, std::thread::JoinHandle<()>) {
+    let mut fds = [0; 2];
+    // SAFETY: room for the two descriptors.
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: pipe() gave both, each owned from here.
+    let (rd, wr) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let writer = std::thread::spawn(move || {
+        let mut file = File::from(wr);
+        let _ = file.write_all(&vec![c; n]);
+    });
+    (rd, writer)
+}
+
+/// A pipe read to its end, across the buffer's growth, up to max and no
+/// further: a byte past max is -EFBIG.
+#[test]
+#[cfg_attr(miri, ignore = "pipes and threads call libc")]
+fn read_stream_takes_a_pipe_up_to_max() {
+    for n in [0, 1, 4095, 4096, 10000, 65536] {
+        let (rd, writer) = pipe_of(n, b'x');
+        let body = read_stream(rd.as_fd(), 65536).unwrap();
+        writer.join().unwrap();
+        assert_eq!(body.len(), n);
+        assert!(body.iter().all(|&b| b == b'x'));
+    }
+    let (rd, writer) = pipe_of(65537, b'x');
+    assert_eq!(read_stream(rd.as_fd(), 65536).err(), Some(-EFBIG));
+    drop(rd);
+    writer.join().unwrap();
+    let (rd, writer) = pipe_of(1, b'x');
+    assert_eq!(read_stream(rd.as_fd(), 0).err(), Some(-EFBIG));
+    drop(rd);
+    writer.join().unwrap();
 }
