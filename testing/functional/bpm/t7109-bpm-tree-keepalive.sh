@@ -4,9 +4,11 @@
 #
 # t7109 -- status --keepalive reads the tree keys and the loaded set of
 # one point: a body taken while a sync is stopped between its load and its
-# state says so in flags bit 4, and one taken after a sync carries the mask
-# and roots of the outcomes record and state.json and the set the applied
-# operations fold to.
+# state says so in flags bit 4 and the verdict degraded, and one taken
+# after a sync carries the mask and roots of the outcomes record and
+# state.json and the set the applied operations fold to. status names the
+# operation the stopped sync left under TreeApplied until a sync finishes
+# it.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -171,6 +173,8 @@ flags = body["flags"]
 if mode == "pending":
     if not flags & TREE_OP_PENDING:
         sys.exit(f"flags {flags} lack the pending operation")
+    if body["verdict"] != "degraded":
+        sys.exit(f"the verdict is {body['verdict']}, not degraded")
     sys.exit(0)
 if flags & (TREE_LOG_MISMATCH | TREE_OP_PENDING | SNAPSHOT_UNSETTLED):
     sys.exit(f"flags {flags} say the tree is busy or does not agree")
@@ -225,6 +229,38 @@ keepalive()
 	"$SHIRUDO_BIN" status --keepalive >"$1"
 }
 
+# The TreeApplied row of status --json, written to $1. With pending as
+# $2, a warning that names the operation of pending.json and the verdict
+# degraded; with settled, OK and a verdict for another reason or none.
+tree_applied()
+{
+	"$SHIRUDO_BIN" status --json >"$1" &&
+	python3 - "$1" "$2" "$PENDING" <<'PY'
+import json
+import sys
+
+status = json.load(open(sys.argv[1], encoding="utf-8"))
+mode = sys.argv[2]
+rows = [c for c in status["conditions"] if c["type"] == "TreeApplied"]
+if len(rows) != 1:
+    sys.exit(f"{len(rows)} TreeApplied rows")
+row = rows[0]
+if mode == "pending":
+    pending = json.load(open(sys.argv[3], encoding="utf-8"))
+    want = f"operation {pending['seq']} for {pending['id']} did not complete"
+    if row["status"] != "WARN" or row["detail"] != want:
+        sys.exit(f"TreeApplied is {row}, not WARN {want}")
+    if status["status"] != "degraded" or \
+       status["reason"] != "a tree operation did not complete":
+        sys.exit(f"the verdict is {status['status']}: {status['reason']}")
+    sys.exit(0)
+if row["status"] != "OK" or row["detail"] != "no operation left incomplete":
+    sys.exit(f"TreeApplied is {row}")
+if status["reason"] == "a tree operation did not complete":
+    sys.exit("the verdict still names the tree")
+PY
+}
+
 # set -e reaches into $(...) under dash, so the status is caught here
 # rather than read from $? after a failing command.
 exit_status()
@@ -277,6 +313,12 @@ test_expect_success 'a body taken after a sync is killed after its load has flag
 	keepalive_agrees "$WORK/stopped-body.json" pending
 '
 
+test_expect_success 'status names the operation the killed sync left and degrades' '
+	[ "$STOPPED" = yes ] &&
+	[ "$(report_field seq <"$PENDING")" = 17 ] &&
+	tree_applied "$WORK/stopped-status.json" pending
+'
+
 test_expect_success 'a body taken after the sync finishes has the set its mask folds to' '
 	tree_sync "$WORK/finished.json" &&
 	[ "$(report_field last_seq <"$WORK/finished.json")" = 19 ] &&
@@ -284,7 +326,8 @@ test_expect_success 'a body taken after the sync finishes has the set its mask f
 	[ -e "$MATCH_PIN" ] &&
 	keepalive "$WORK/finished-body.json" &&
 	keepalive_agrees "$WORK/finished-body.json" settled keepalive &&
-	[ "$(mask_of "$WORK/finished-body.json" 17 19)" = VA== ]
+	[ "$(mask_of "$WORK/finished-body.json" 17 19)" = VA== ] &&
+	tree_applied "$WORK/finished-status.json" settled
 '
 
 test_expect_success 'operations the node passes over give the mask of node B' '

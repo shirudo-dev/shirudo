@@ -147,6 +147,14 @@ fn cond_of_all_ok() {
 }
 
 #[test]
+fn cond_has_no_pair_for_the_tree() {
+    let mut named: Vec<_> = ALL.iter().map(|k| (*k, c"OK")).collect();
+    named.push((c"TreeApplied", c"WARN"));
+
+    assert_eq!(cond(&conds(&named)), ALL_OK);
+}
+
+#[test]
 fn cond_of_a_config_warning() {
     let warn: Vec<_> = ALL
         .iter()
@@ -205,7 +213,8 @@ fn cond_follows_the_order_conditions_returns() {
     let word = cond(&c[..n]);
 
     assert_eq!(n, CONDITIONS_MAX);
-    for i in 0..n {
+    assert_eq!(c[n - 1].kind, c"TreeApplied");
+    for i in 0..n - 1 {
         assert_ne!((word >> (2 * i)) & 3, 0, "{i}");
     }
     assert_eq!(word & 3, 1);

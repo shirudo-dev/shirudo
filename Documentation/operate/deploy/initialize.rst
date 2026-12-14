@@ -78,30 +78,31 @@ Check that init worked
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 4288222, dm-verity serial 44146502, pins match
+        KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 30c34af1c7e9.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
         BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
-        LoadNotLoader            21  program load that is not a signed loader
+        LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
-        BpfCommand               10  detach, update, delete or unclassified bpf() command
+        BpfCommand                8  detach, update, delete or unclassified bpf() command
 
       Integrity attempts (this boot):
         none
 
       Loaded upatches (1):
         NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       2s
 
       Folded: keyrings, TPM measurement, assets (--show-full)
 
@@ -119,8 +120,8 @@ Check that init worked
       TPM measurement:
         TPM:                   reachable (device:/dev/tpmrm0)
         NV index:              0x01818E00 (anchored in PCR 9)
-        Chain:                 b9a64c1536a7a6fe3de9e245d0637aacccf1efbb0eea5b1b8ded063e98d6ad51
-        Register name:         000b29ae68257aa6e7effed9c5e16e975364f28412310086806090eeb9c9935d7da7
+        Chain:                 6f6a0b5cdcfe12ad13bb711286984c347952dee69a0c83a1979f60012dcd67b0
+        Register name:         000b724675a5fab9d764014241d56a29cbc2741c8904232bad1b6ee6917a8f11c5d6
         Anchored:              yes, name on record
         PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
         Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)

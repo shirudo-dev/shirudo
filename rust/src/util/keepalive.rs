@@ -45,7 +45,8 @@ const CODE_MAX: u8 = 3;
 const CODES_PER_BYTE: usize = 4;
 
 /// The backend reads a pair by its place here: append, never reorder.
-const COND_ORDER: [&[u8]; CONDITIONS_MAX] = [
+/// TreeApplied has none: the flag tree_op_pending reads the same file.
+const COND_ORDER: [&[u8]; CONDITIONS_MAX - 1] = [
     b"LsmAttached",
     b"KeyringSealed",
     b"ChainIntact",
