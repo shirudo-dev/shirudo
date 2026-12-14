@@ -254,6 +254,51 @@ PY
 	grep -q "the challenge was made for another endorsement key" "$W/other-ek.err"
 '
 
+# Each stage takes the config operation lock on the target and waits for
+# it before it reads, so the evidence goes in from a file: past the pipe's
+# buffer, attest would block holding the lock. A challenge fits.
+test_expect_success 'a challenge goes through a pipe from attest challenge to attest' '
+	"$SHIRUDO_BIN" attest challenge --evidence=- --ak-name="$AK" --ek-name="$EK" \
+		--output=- <"$W/evidence.json" 2>"$W/pipe.report" |
+	"$SHIRUDO_BIN" attest --nonce=1113 --challenge=- \
+		--output="$W/evidence-pipe.json" &&
+	grep -qx "challenge: -" "$W/pipe.report" &&
+	credential=$(sed -n "s/^credential: //p" "$W/pipe.report") &&
+	[ "${#credential}" = 64 ] &&
+	"$SHIRUDO_BIN" attest verify --evidence=- --nonce=1113 --ak-name="$AK" \
+		--ek-name="$EK" --allow-runtime-events \
+		--expect-credential="$credential" <"$W/evidence-pipe.json" \
+		>"$W/pipe-verify.report" &&
+	grep -qx "verdict: ok" "$W/pipe-verify.report"
+'
+
+test_expect_success 'attest challenge --output=- writes the challenge alone to stdout' '
+	"$SHIRUDO_BIN" attest challenge --evidence="$W/evidence.json" \
+		--ak-name="$AK" --ek-name="$EK" --output=- \
+		>"$W/stdout-challenge.json" 2>"$W/stdout-challenge.report" &&
+	python3 -c "import json, sys; assert json.load(open(sys.argv[1]))[\"ak_name\"] == sys.argv[2]" \
+		"$W/stdout-challenge.json" "$AK" &&
+	grep -q "^credential: " "$W/stdout-challenge.report" &&
+	! grep -q "^credential: " "$W/stdout-challenge.json"
+'
+
+test_expect_success 'standard input that is no challenge, or too long a one, is refused' '
+	! printf "not a challenge" |
+		"$SHIRUDO_BIN" attest --nonce=1114 --challenge=- \
+		--output="$W/no-challenge.json" 2>"$W/no-challenge.err" &&
+	grep -q "attest: standard input is not a shirudo credential challenge" \
+		"$W/no-challenge.err" &&
+	[ ! -e "$W/no-challenge.json" ] &&
+	! head -c 17000 /dev/zero |
+		"$SHIRUDO_BIN" attest --nonce=1114 --challenge=- \
+		--output="$W/long-challenge.json" 2>"$W/long-challenge.err" &&
+	grep -q "attest: standard input is not a shirudo credential challenge" \
+		"$W/long-challenge.err" &&
+	! "$SHIRUDO_BIN" attest challenge --evidence=- --ak-name="$AK" \
+		--ek-name="$EK" --output=- </dev/null >/dev/null 2>"$W/no-evidence.err" &&
+	grep -q "attest: evidence standard input: " "$W/no-evidence.err"
+'
+
 test_expect_success 'the evidence carries the endorsement key tpm2_createek -G ecc384 makes, and it activates the challenge' '
 	tpm2_createek -T device:/dev/tpmrm0 -G ecc384 -c "$W/ek.ctx" -u "$W/ek-public" &&
 	python3 - "$W/ek-public" "$W/evidence.json" "$W/ek.json" <<"PY" &&

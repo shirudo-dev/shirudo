@@ -2039,8 +2039,17 @@ struct ChallengeJson {
 
 /// The challenge an operator made, from the file at `path`: -EINVAL for
 /// a document that is not one, or the error of reading it.
+/// Standard input for a path of "-". Nothing vouches for either: only
+/// this TPM can activate the credential.
 pub(crate) fn challenge_read(path: &CStr) -> Result<AttestChallenge, c_int> {
-    challenge_parse(&io::read(path, CHALLENGE_MAX)?)
+    let doc = if path.to_bytes() == b"-" {
+        // SAFETY: standard input, open for the life of the process.
+        let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(crate::sys::libc::STDIN_FILENO) };
+        io::read_stream(stdin, CHALLENGE_MAX)?
+    } else {
+        io::read(path, CHALLENGE_MAX)?
+    };
+    challenge_parse(&doc)
 }
 
 /// The challenge an operator made, from the document `doc`: -EINVAL for

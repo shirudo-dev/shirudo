@@ -146,9 +146,10 @@ Options
      - 0-7, 9, 11-15
      - PCRs to quote.
    * - ``--challenge``
-     - ``<challenge>``, a file
+     - ``<challenge>``, a file, or ``-``
      - none
-     - Credential challenge from ``attest challenge`` to activate.
+     - Credential challenge from ``attest challenge`` to activate; ``-``
+       reads it from standard input.
    * - ``--output``, ``-o``
      - ``<path>``
      - standard output
