@@ -77,8 +77,8 @@ Exit status
      - The configuration was printed and is valid.
    * - 1
      - ``/etc/shirudo/shirudo.conf`` exists and cannot be loaded, or the
-       printed ``map_export`` or ``tls.classical_hosts`` settings are
-       invalid. In the second case the configuration is still printed.
+       printed ``map_export``, ``enroll`` or ``tls.classical_hosts``
+       settings are invalid. In the second case the configuration is still printed.
    * - 2
      - An option or an argument: ``config`` takes none.
 
@@ -147,6 +147,13 @@ The command prints:
    map_export.s3_uri =
    map_export.log_record_max_bytes = 1048576
    map_export.otlp_max_bytes = 4194304
+
+   # Self-enrollment of the attestation key through an
+   # enrollment service. An empty URL leaves it off. The provider
+   # is aws or tpm, and the CA file is the service's trust anchor.
+   enroll.url =
+   enroll.provider =
+   enroll.ca_file =
 
 Related
 -------

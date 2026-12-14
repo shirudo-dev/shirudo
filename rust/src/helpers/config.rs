@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! test-config: map_export.* and eventlog.max_bytes of shirudo.conf
-//! parsed, each case a file the parser reads; exits 0 when every one
-//! parses as it should.
+//! test-config: map_export.*, enroll.* and eventlog.max_bytes of
+//! shirudo.conf parsed, each case a file the parser reads; exits 0 when
+//! every one parses as it should.
 
 use core::ffi::{CStr, c_int};
 use std::ffi::CString;
@@ -68,6 +68,30 @@ fn invalid(path: &CStr, input: &str) -> bool {
     load(path, Some(input)).is_some_and(|c| !c.map_export_valid)
 }
 
+fn enroll_valid(path: &CStr) -> bool {
+    const INPUT: &str = "enroll.url = https://enroll.example:8443\n\
+                         enroll.provider = tpm\n\
+                         enroll.ca_file = /etc/shirudo/enroll-ca.pem\n";
+    load(path, Some(INPUT)).is_some_and(|c| {
+        c.enroll_valid
+            && cstr(&c.enroll_url) == b"https://enroll.example:8443"
+            && cstr(&c.enroll_provider) == b"tpm"
+            && cstr(&c.enroll_ca_file) == b"/etc/shirudo/enroll-ca.pem"
+    })
+}
+
+/// Unset, self-enrollment is off and the settings are valid.
+fn enroll_off(path: &CStr) -> bool {
+    load(path, Some("enroll.url =\nenroll.provider =\n"))
+        .is_some_and(|c| c.enroll_valid && c.enroll_url[0] == 0)
+}
+
+/// A file that loads with its enroll settings refused and its map export
+/// left alone.
+fn enroll_invalid(path: &CStr, input: &str) -> bool {
+    load(path, Some(input)).is_some_and(|c| !c.enroll_valid && c.map_export_valid)
+}
+
 /// A bad eventlog.max_bytes is ignored, leaving the default of 0.
 fn max_bytes(path: &CStr, value: &str, expected: u64) -> bool {
     load(path, Some(&format!("eventlog.max_bytes = {value}\n")))
@@ -95,6 +119,15 @@ fn run(_: &[&CStr]) -> c_int {
         &long_tenant,
         "map_export.unknown = value\n",
     ];
+    let enroll_invalid_inputs = [
+        "enroll.url = https://enroll.example\n",
+        "enroll.url = http://enroll.example\nenroll.provider = aws\n",
+        "enroll.url = https://\nenroll.provider = aws\n",
+        "enroll.provider = gcp\n",
+        "enroll.provider = AWS\n",
+        "enroll.ca_file = ca.pem\n",
+        "enroll.unknown = value\n",
+    ];
     let max_bytes_cases = [
         ("1048576", 1_048_576),
         ("010", 10),
@@ -109,6 +142,11 @@ fn run(_: &[&CStr]) -> c_int {
         & invalid_inputs
             .iter()
             .fold(true, |ok, input| invalid(path, input) & ok)
+        & enroll_valid(path)
+        & enroll_off(path)
+        & enroll_invalid_inputs
+            .iter()
+            .fold(true, |ok, input| enroll_invalid(path, input) & ok)
         & max_bytes_cases
             .iter()
             .fold(true, |ok, &(v, n)| max_bytes(path, v, n) & ok);

@@ -25,6 +25,9 @@ const MAP_EXPORT_PATH_MAX: usize = 4096;
 const MAP_EXPORT_ENDPOINT_MAX: usize = 2048;
 const MAP_EXPORT_URI_MAX: usize = 2048;
 const TENANT_ID_MAX: usize = 128;
+const ENROLL_URL_MAX: usize = 2048;
+const ENROLL_CA_FILE_MAX: usize = 4096;
+const ENROLL_PROVIDER_MAX: usize = 8;
 pub(crate) const LOG_RECORD_MAX_DEFAULT: u32 = 1024 * 1024;
 pub(crate) const OTLP_MAX_DEFAULT: u32 = 4 * 1024 * 1024;
 pub(crate) const CONF_PATH: &CStr = c"/etc/shirudo/shirudo.conf";
@@ -46,6 +49,11 @@ pub struct Config {
     pub(crate) map_export_s3_uri: [u8; MAP_EXPORT_URI_MAX],
     pub(crate) map_export_log_record_max_bytes: u32,
     pub(crate) map_export_otlp_max_bytes: u32,
+    /// An empty URL leaves self-enrollment off.
+    pub(crate) enroll_valid: bool,
+    pub(crate) enroll_url: [u8; ENROLL_URL_MAX],
+    pub(crate) enroll_ca_file: [u8; ENROLL_CA_FILE_MAX],
+    pub(crate) enroll_provider: [u8; ENROLL_PROVIDER_MAX],
 }
 
 /// A configuration scrubbed when it goes, as `__cleanup(config_clear)`
@@ -100,6 +108,7 @@ impl Config {
         let mut cfg = Self::zeroed();
         cfg.map_export_valid = true;
         cfg.tls_classical_hosts_valid = true;
+        cfg.enroll_valid = true;
         cfg.map_export_otel_retries = 3;
         cfg.map_export_log_record_max_bytes = LOG_RECORD_MAX_DEFAULT;
         cfg.map_export_otlp_max_bytes = OTLP_MAX_DEFAULT;
@@ -198,6 +207,52 @@ fn set_string(dst: &mut [u8], val: &CStr) -> bool {
     strscpy(dst, val.to_bytes()).is_ok()
 }
 
+/// A setting of self-enrollment refused: the settings are invalid.
+fn enroll_bad(cfg: &mut Config, key: &CStr, val: &CStr, reason: &CStr) {
+    cfg.enroll_valid = false;
+    crate::log::warn(
+        &[
+            &b"config: "[..],
+            key.to_bytes(),
+            b": bad value '",
+            val.to_bytes(),
+            b"' (",
+            reason.to_bytes(),
+            b")",
+        ]
+        .concat(),
+    );
+}
+
+fn set_enroll(cfg: &mut Config, key: &CStr, val: &CStr) {
+    let v = val.to_bytes();
+
+    match key.to_bytes() {
+        b"enroll.url" => {
+            if !set_string(&mut cfg.enroll_url, val) {
+                enroll_bad(cfg, key, val, c"value too long");
+            } else if !v.is_empty() && v.strip_prefix(b"https://").is_none_or(<[u8]>::is_empty) {
+                enroll_bad(cfg, key, val, c"expected an https URL");
+            }
+        }
+        b"enroll.ca_file" => {
+            if !set_string(&mut cfg.enroll_ca_file, val) {
+                enroll_bad(cfg, key, val, c"value too long");
+            } else if !v.is_empty() && v[0] != b'/' {
+                enroll_bad(cfg, key, val, c"path must be absolute");
+            }
+        }
+        b"enroll.provider" => {
+            if !v.is_empty() && !matches!(v, b"aws" | b"tpm") {
+                enroll_bad(cfg, key, val, c"expected aws or tpm");
+            } else if !set_string(&mut cfg.enroll_provider, val) {
+                enroll_bad(cfg, key, val, c"value too long");
+            }
+        }
+        _ => enroll_bad(cfg, key, val, c"unknown key"),
+    }
+}
+
 /// The terminated text at `start` of `buf`.
 fn text_at(buf: &[u8], start: usize) -> &CStr {
     CStr::from_bytes_until_nul(&buf[start..]).unwrap_or(c"")
@@ -287,6 +342,7 @@ fn apply(cfg: &mut Config, key: &CStr, val: &CStr) {
                 _ => map_export_bad(cfg, key, val, c"expected 1..8388608 bytes"),
             }
         }
+        _ if k.starts_with(b"enroll.") => set_enroll(cfg, key, val),
         _ if k.starts_with(b"config.") || k.starts_with(b"runtime.") => {}
         _ if k.starts_with(b"map_export.") => map_export_bad(cfg, key, val, c"unknown key"),
         _ if k.starts_with(b"tls.") => {
@@ -402,6 +458,12 @@ fn finish(cfg: &mut Config, ret: c_int) -> c_int {
             c"",
             c"must not exceed otlp_max_bytes",
         );
+    }
+    if cfg.enroll_url[0] != 0 && cfg.enroll_provider[0] == 0 {
+        let url = CStr::from_bytes_until_nul(&cfg.enroll_url)
+            .unwrap_or(c"")
+            .to_owned();
+        enroll_bad(cfg, c"enroll.url", &url, c"requires enroll.provider");
     }
     ret
 }

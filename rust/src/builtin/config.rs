@@ -220,6 +220,16 @@ pub(crate) fn cmd_config(args: &[&CStr]) -> c_int {
             c"map_export.otlp_max_bytes = %u\n".as_ptr(),
             c.map_export_otlp_max_bytes,
         );
+        printf(
+            c"\n# Self-enrollment of the attestation key through an\n# enrollment service. An empty URL leaves it off. The provider\n# is aws or tpm, and the CA file is the service's trust anchor.\n"
+                .as_ptr(),
+        );
+        printf(c"enroll.url = %s\n".as_ptr(), c.enroll_url.as_ptr());
+        printf(
+            c"enroll.provider = %s\n".as_ptr(),
+            c.enroll_provider.as_ptr(),
+        );
+        printf(c"enroll.ca_file = %s\n".as_ptr(), c.enroll_ca_file.as_ptr());
     }
-    c_int::from(!(c.map_export_valid && c.tls_classical_hosts_valid))
+    c_int::from(!(c.map_export_valid && c.tls_classical_hosts_valid && c.enroll_valid))
 }
