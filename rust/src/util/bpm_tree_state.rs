@@ -494,6 +494,11 @@ fn pending_parse(body: &[u8]) -> Result<TreePending, c_int> {
     Ok(record)
 }
 
+/// Where a sync records the operation it started.
+pub(crate) fn pending_path() -> CString {
+    tree_path(PENDING)
+}
+
 /// The pending record, -ENOENT for none.
 pub(crate) fn pending_read() -> Result<TreePending, c_int> {
     pending_parse(&read(&tree_path(PENDING), 64 * 1024)?)

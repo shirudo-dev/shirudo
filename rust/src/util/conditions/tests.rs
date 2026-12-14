@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 
 use super::*;
-use crate::errno::{EACCES, EBADMSG, ENODATA, ENOENT, ESTALE, EXDEV};
+use crate::errno::{EACCES, EBADMSG, EINVAL, ENODATA, ENOENT, ESTALE, EXDEV};
 use crate::text::{cstr, find};
 
 /// A reachable, parsed status with the LSM attached.
@@ -227,4 +227,59 @@ fn covered_files_are_ok() {
     assert_eq!(condition_of(&i, c"BinariesCovered").unwrap().0, b"OK");
     assert_eq!(status_verdict(&i), c"ok");
     assert_eq!(reason(&i), b"");
+}
+
+#[test]
+fn an_incomplete_tree_operation_degrades() {
+    let mut i = healthy();
+    i.tree_configured = 1;
+    i.tree_pending = 1;
+    i.tree_pending_seq = 9;
+    i.tree_pending_id = Some(c"tls-pqc-kex");
+    let (status, detail) = condition_of(&i, c"TreeApplied").unwrap();
+
+    assert_eq!(status, b"WARN");
+    assert_eq!(detail, b"operation 9 for tls-pqc-kex did not complete");
+    assert_eq!(status_verdict(&i), c"degraded");
+    assert_eq!(reason(&i), b"a tree operation did not complete");
+    i.tree_pending_id = None;
+    i.tree_pending_rc = -EINVAL;
+    assert_eq!(
+        condition_of(&i, c"TreeApplied").unwrap().1,
+        b"an operation did not complete, pending.json unreadable"
+    );
+    assert_eq!(status_verdict(&i), c"degraded");
+    i.binaries_uncovered = 1;
+    assert_eq!(
+        reason(&i),
+        b"a file a upatch labels or probes runs without it"
+    );
+}
+
+#[test]
+fn an_unchecked_tree_warns_without_degrading() {
+    let mut i = healthy();
+    i.tree_configured = 1;
+    i.tree_pending_rc = -EACCES;
+    let (status, detail) = condition_of(&i, c"TreeApplied").unwrap();
+
+    assert_eq!(status, b"WARN");
+    assert!(has(&detail, b"incomplete operations not checked: "));
+    assert_eq!(status_verdict(&i), c"ok");
+}
+
+#[test]
+fn a_finished_or_absent_tree_is_ok() {
+    let mut i = healthy();
+
+    assert_eq!(
+        condition_of(&i, c"TreeApplied").unwrap(),
+        (b"OK".to_vec(), b"no upatch tree configured".to_vec())
+    );
+    i.tree_configured = 1;
+    assert_eq!(
+        condition_of(&i, c"TreeApplied").unwrap(),
+        (b"OK".to_vec(), b"no operation left incomplete".to_vec())
+    );
+    assert_eq!(status_verdict(&i), c"ok");
 }

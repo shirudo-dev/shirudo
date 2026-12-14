@@ -211,18 +211,19 @@ Change to your checkout inside the guest:
       Host:                  quickstart
       Roles:                 target
       Status:                ok
-      Version ID:            63e9e2307180cdc1cf8995f4a0a725dc1fba3d94b2294e1e972e1a7de45e342c
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 1003987876, dm-verity serial 179388631, pins match
+        KeyringSealed      OK      bpf serial 447765470, dm-verity serial 227038234, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config bb7a8ceb3ca6.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
         BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
         LoadNotLoader            15  program load that is not a signed loader
@@ -258,21 +259,21 @@ Change to your checkout inside the guest:
       target# shirudo status --show-full
       ...
       Keyring (.bpf):
-        Serial:                1003987876
-        Frozen serial:         1003987876  (matches)
+        Serial:                447765470
+        Frozen serial:         447765470  (matches)
         Certificates:          2 trusted, 0 revoked, 0 unvouched, 2 in the bpf keyring
-          edf4a7c7313fde2c9f42602bd848e1c99a841ec394ee6eec95e93c862bd0caae  (primary)
+          b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8
             CN=shirudo, ML-DSA-87, issued 2026-12-11
-            key 1012994465  shirudo: 6c1bbf5b18acb3a6a3e28e8e7c3cb1e2b1ec8fce  (frozen)
-          44f9d60ffd4953b3a2a5dbf9992a5add834a64b9a527215d2df777ab3159c3f3
+            key 339833178  shirudo: ac503d1d4549af97f120b364345f9b44beece361  (frozen)
+          af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158  (primary)
             CN=shirudo, ML-DSA-87, issued 2026-12-11
-            key 502176709  shirudo: bf8e72dc75da82c1b55947a913ae5278dc40bbb8  (frozen)
+            key 1032436648  shirudo: 7c9c3997362817b28db8da4de13994332a76e04d  (frozen)
       ...
       TPM measurement:
         TPM:                   reachable (device:/dev/tpmrm0)
         NV index:              0x01818E00 (anchored in PCR 9)
-        Chain:                 82e4d2d57c690ca56f3c9b25a4892637c4a7c73b1486ac5289756a07b2f832de
-        Register name:         000bd4fe0ce780328571cab3009da6b846f6485f9b8318274f3d54a683b4e59c53c1
+        Chain:                 847d30d222b3d4395daad0b0b7fd80d071a35a57f3b2d704a6e8c296b3991f88
+        Register name:         000b41f74a85e6bae353502b187470ed87cb8590166c058eed268806de6d50a7a9b6
         Anchored:              yes, name on record
         PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
         Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
@@ -418,11 +419,11 @@ Change to your checkout inside the guest:
    .. code-block:: console
 
       target# shirudo upatch load basic.upatch
-      upatch load: signed loader accepted, keyring 1003987876, 124 instructions
+      upatch load: signed loader accepted, keyring 447765470, 124 instructions
       upatch load: loader ran, 0 maps and 1 programs
       upatch load: program 0 (fentry) pinned at /run/shirudo/bpffs/upatches/basic/link
-      upatch load: basic loaded, 1 programs, keyring 1003987876
-      upatch load: basic measured, register 8dc67399a44d8b5dab51aa13115772cae6836156039b952039e5bebb7fb78790
+      upatch load: basic loaded, 1 programs, keyring 447765470
+      upatch load: basic measured, register e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
 
    The kernel checked the loader's signature against the ``.bpf`` keyring
    (the serial from the status report) before it accepted the load. The
@@ -457,7 +458,7 @@ Change to your checkout inside the guest:
       ...
       TPM measurement:
         ...
-        Chain:                 8dc67399a44d8b5dab51aa13115772cae6836156039b952039e5bebb7fb78790
+        Chain:                 e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
         ...
         Eventlog:              /var/lib/shirudo/eventlog  (2 entries, 2311 bytes)
       ...
@@ -480,7 +481,7 @@ nothing but the evidence, your certificates and your artifacts.
 
       operator$ NONCE=$(openssl rand -hex 32)
       operator$ echo "$NONCE"
-      a3a45ebeadd8a863246b4acd5a283a07f946c323be97ab1d371a08344fffbf7c
+      49896130573a6fe87c0b9d292a018b4f6004eb7d30b57500a60d4b6f26c377dd
 
 2. Ask the target for evidence that answers this nonce:
 
@@ -509,9 +510,9 @@ nothing but the evidence, your certificates and your artifacts.
 
       operator$ shirudo attest predict --cert="$KEYS/cert.der" --cert="$OWN" --event=load:basic="$PAYLOAD"
       set_digest: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      init_event: 01ce21da3a290ed15f03f6523efa3bca863ad7d3954b7f70ecef7d55b3e0edb1
-      register_at_boot: 82e4d2d57c690ca56f3c9b25a4892637c4a7c73b1486ac5289756a07b2f832de
-      register_after_events: 8dc67399a44d8b5dab51aa13115772cae6836156039b952039e5bebb7fb78790
+      init_event: 781f2bbe0f72ef349b4a908c0d31357509d4633dbcfd9d68b01cf829882d76e6
+      register_at_boot: 847d30d222b3d4395daad0b0b7fd80d071a35a57f3b2d704a6e8c296b3991f88
+      register_after_events: e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
 
    ``register_at_boot`` is the ``Chain`` that ``status --show-full``
    printed before the load, and ``register_after_events`` the ``Chain``
@@ -595,9 +596,9 @@ Change to your checkout inside the guest:
    .. code-block:: console
 
       target# shirudo upatch unload basic.unload.upatch
-      upatch unload: signed loader accepted, keyring 1003987876, 165 instructions
+      upatch unload: signed loader accepted, keyring 447765470, 165 instructions
       upatch unload: basic carries the directive's payload
-      upatch unload: basic measured, register 6605b782df1dfafada9dae75001a6ff5942a90a006ca9cba9b562a28cedcc264
+      upatch unload: basic measured, register ac94c0deca16ab944e2ff898792728ba5470ba47050917e0f5c485ef89756d7c
       upatch unload: basic detached and unpinned
 
    The target ran the signed directive, checked that the loaded payload is

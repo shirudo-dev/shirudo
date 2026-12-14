@@ -447,6 +447,13 @@ eventlog, is read with ``shirudo status --json`` on the target.
    * - Bit 2 of ``flags``, ``tree_log_mismatch``
      - The tree eventlog or the outcomes record does not agree with the
        tree state.
+   * - Bit 4 of ``flags``, ``tree_op_pending``, in several keepalives
+     - A tree operation did not complete, and the verdict is
+       ``degraded``. A sync that was killed or could not fetch the
+       artifact finishes it within a minute; a load the target refuses
+       fails again at every sync. Run ``shirudo status`` on the target
+       for the operation, ``TreeApplied``, and read
+       :doc:`/operate/run/read-status`.
    * - ``version_id`` is not the build you deployed
      - The target runs another shirudo build.
 

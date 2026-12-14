@@ -65,6 +65,15 @@ pub struct ConditionsInput<'a> {
     pub(crate) binaries_uncovered_detail: Option<&'a CStr>,
     /// -errno when that could not be checked.
     pub(crate) binaries_coverage_rc: c_int,
+    /// The node follows a upatch tree.
+    pub(crate) tree_configured: c_int,
+    /// pending.json is there: an operation did not complete.
+    pub(crate) tree_pending: c_int,
+    pub(crate) tree_pending_seq: i64,
+    /// None when pending.json could not be read.
+    pub(crate) tree_pending_id: Option<&'a CStr>,
+    /// -errno when it could not be read or looked for.
+    pub(crate) tree_pending_rc: c_int,
 }
 
 /// One row in the status display. Names and status labels are static.
@@ -86,7 +95,7 @@ impl Condition {
 }
 
 /// `CONDITIONS_MAX`: the conditions there are.
-pub(crate) const CONDITIONS_MAX: usize = 8;
+pub(crate) const CONDITIONS_MAX: usize = 9;
 
 const OK: &CStr = c"OK";
 const WARN: &CStr = c"WARN";
@@ -244,8 +253,8 @@ fn set_fixed(c: &mut Condition, status: &'static CStr, detail: &CStr) {
 
 /// The conditions, as many as `out` holds, in their order: LsmAttached,
 /// KeyringSealed, ChainIntact, UpatchesMeasured, TpmMeasured,
-/// ConfigActive, XdpCovered and BinariesCovered; returns how many it
-/// wrote.
+/// ConfigActive, XdpCovered, BinariesCovered and TreeApplied; returns how
+/// many it wrote.
 pub(crate) fn conditions(i: &ConditionsInput<'_>, out: &mut [Condition]) -> usize {
     let n = out.len().min(CONDITIONS_MAX);
     let mut it = out[..n].iter_mut();
@@ -393,7 +402,38 @@ pub(crate) fn conditions(i: &ConditionsInput<'_>, out: &mut [Condition]) -> usiz
     if let Some(c) = it.next() {
         binaries_condition(i, c);
     }
+    if let Some(c) = it.next() {
+        tree_condition(i, c);
+    }
     n
+}
+
+fn tree_condition(i: &ConditionsInput<'_>, c: &mut Condition) {
+    c.kind = c"TreeApplied";
+    if let (true, Some(id)) = (i.tree_pending != 0, i.tree_pending_id) {
+        set_detail!(
+            c,
+            WARN,
+            c"operation %lld for %s did not complete",
+            i.tree_pending_seq,
+            id.as_ptr(),
+        );
+    } else if i.tree_pending != 0 {
+        set_fixed(
+            c,
+            WARN,
+            c"an operation did not complete, pending.json unreadable",
+        );
+    } else if i.tree_pending_rc != 0 {
+        // SAFETY: a call that takes no pointer.
+        let reason = unsafe { strerror(-i.tree_pending_rc) };
+
+        set_detail!(c, WARN, c"incomplete operations not checked: %s", reason);
+    } else if i.tree_configured == 0 {
+        set_fixed(c, OK, c"no upatch tree configured");
+    } else {
+        set_fixed(c, OK, c"no operation left incomplete");
+    }
 }
 
 fn binaries_condition(i: &ConditionsInput<'_>, c: &mut Condition) {
@@ -479,7 +519,11 @@ pub(crate) fn status_verdict(i: &ConditionsInput<'_>) -> &'static CStr {
         c"init-pending"
     } else if i.config_seen != 0 && i.config_state == -EINPROGRESS {
         c"reboot-pending"
-    } else if i.chain_seen == 0 || i.xdp_uncovered != 0 || i.binaries_uncovered != 0 {
+    } else if i.chain_seen == 0
+        || i.xdp_uncovered != 0
+        || i.binaries_uncovered != 0
+        || i.tree_pending != 0
+    {
         c"degraded"
     } else {
         c"ok"
@@ -525,7 +569,10 @@ pub(crate) fn status_reason<'a>(i: &ConditionsInput<'a>) -> &'a CStr {
         b"degraded" if i.chain_seen == 0 && i.tpm_reachable != 0 => c"no register bound this boot",
         b"degraded" if i.chain_seen == 0 => c"no TPM answered",
         b"degraded" if i.xdp_uncovered != 0 => c"a device an XDP upatch selects does not run it",
-        b"degraded" => c"a file a upatch labels or probes runs without it",
+        b"degraded" if i.binaries_uncovered != 0 => {
+            c"a file a upatch labels or probes runs without it"
+        }
+        b"degraded" => c"a tree operation did not complete",
         _ => c"",
     }
 }

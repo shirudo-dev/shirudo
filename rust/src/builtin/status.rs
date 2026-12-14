@@ -20,11 +20,12 @@ use crate::errno::{EINPROGRESS, ENAMETOOLONG, ENODEV, ENOENT, ENOKEY};
 use crate::ffi;
 use crate::sys::identity::Identity;
 use crate::sys::libc::{
-    access, close, explicit_bzero, fwrite, gethostname, stderr, stdout, strerror,
+    F_OK, access, close, errno, explicit_bzero, fwrite, gethostname, stderr, stdout, strerror,
 };
 use crate::sys::version::shirudo_version_id;
 use crate::text::{cstr, name_has_suffix, strscpy, strsprintf};
 use crate::util::bpf_sys::bpf_obj_get;
+use crate::util::bpm_tree::TreePending;
 use crate::util::bpm_tree_state;
 use crate::util::chain::{self, ChainStatus};
 use crate::util::conditions::{self, CONDITIONS_MAX, Condition, ConditionsInput};
@@ -1215,6 +1216,43 @@ impl Otel {
     }
 }
 
+/// Whether a tree sync left an operation incomplete.
+struct TreeView {
+    configured: bool,
+    pending: bool,
+    /// The operation pending.json names, when it reads.
+    op: Option<TreePending>,
+    /// -errno when it could not be read or looked for.
+    rc: c_int,
+}
+
+impl TreeView {
+    /// Every target command holds the config operation lock, a tree sync
+    /// included, so pending.json here is an operation a sync did not
+    /// finish.
+    fn read() -> Self {
+        let mut view = TreeView {
+            configured: bpm_tree_state::configured(),
+            pending: false,
+            op: None,
+            rc: 0,
+        };
+        let path = bpm_tree_state::pending_path();
+        // SAFETY: a C string.
+        if unsafe { access(path.as_ptr(), F_OK) } != 0 {
+            let err = errno();
+            view.rc = if err == ENOENT { 0 } else { -err };
+            return view;
+        }
+        view.pending = true;
+        match bpm_tree_state::pending_read() {
+            Ok(op) => view.op = Some(op),
+            Err(err) => view.rc = err,
+        }
+        view
+    }
+}
+
 /// What this host looks like.
 struct Report {
     hostname: Vec<u8>,
@@ -1237,6 +1275,7 @@ struct Report {
     integrity: Result<IntegrityCounts, c_int>,
     config_state: c_int,
     config_root: CString,
+    tree: TreeView,
     tcti: Vec<u8>,
     cst: ChainStatus,
     chain_rc: c_int,
@@ -1314,6 +1353,7 @@ impl Report {
             Vec::new()
         }]);
 
+        let tree = TreeView::read();
         let tcti = tpm::tcti().map_or_else(|_| b"?".to_vec(), CString::into_bytes);
         let mut cst = ChainStatus::zeroed();
         let mut chain_rc = chain::status(&mut cst);
@@ -1354,6 +1394,7 @@ impl Report {
             integrity,
             config_state,
             config_root,
+            tree,
             tcti,
             cst,
             chain_rc,
@@ -1423,6 +1464,15 @@ impl Report {
             binaries_uncovered: c.binaries_uncovered.max(0),
             binaries_uncovered_detail: CStr::from_bytes_until_nul(&c.binaries_uncovered_names).ok(),
             binaries_coverage_rc: c.binaries_coverage_rc,
+            tree_configured: self.tree.configured.into(),
+            tree_pending: self.tree.pending.into(),
+            tree_pending_seq: self.tree.op.as_ref().map_or(0, |op| op.seq),
+            tree_pending_id: self
+                .tree
+                .op
+                .as_ref()
+                .and_then(|op| CStr::from_bytes_until_nul(&op.id).ok()),
+            tree_pending_rc: self.tree.rc,
         }
     }
 
