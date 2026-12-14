@@ -12,7 +12,7 @@ use super::{
 use core::ffi::{CStr, c_int};
 use std::sync::OnceLock;
 
-use crate::builtin::attest::cmd_attest;
+use crate::builtin::attest::cmd_attest_unentered as cmd_attest;
 use crate::fuzzing::{StdoutCapture, fuzz_target, input_file};
 use crate::util::json::{Visit, walk};
 

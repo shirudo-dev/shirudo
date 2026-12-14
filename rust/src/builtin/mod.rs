@@ -20,6 +20,6 @@ mod version;
 /// The commands and the parts of them the test helpers run.
 #[cfg(feature = "test-helpers")]
 pub(crate) use {
-    attest::cmd_attest, bpm::cmd_bpm, bpm::source_key_open, config::cmd_config, keys::cmd_keys,
-    status::cmd_status,
+    attest::cmd_attest_unentered, bpm::cmd_bpm, bpm::source_key_open, config::cmd_config,
+    keys::cmd_keys, status::cmd_status,
 };

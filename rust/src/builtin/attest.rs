@@ -41,6 +41,7 @@ use crate::util::tpm_wire::{
 };
 use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch};
 use std::os::fd::BorrowedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MEMBERS_MAX: usize = 256;
 const REPORT_MAX: usize = 8192;
@@ -885,6 +886,28 @@ fn report_json(report: &[u8], verdict: &[u8]) -> c_int {
     0
 }
 
+/// Set for a test fixture that runs attest on a target before init:
+/// attest_enter() then leaves the image state alone.
+static UNENTERED: AtomicBool = AtomicBool::new(false);
+
+/// Takes the config operation lock and the image state, which the
+/// dispatcher leaves to attest, once the command has read its input. On
+/// a target every shirudo command waits for the lock: one that held it
+/// while it waited for its standard input would stall a writer in the
+/// same pipeline, such as attest challenge --output=- or attest, waiting
+/// for the lock in turn.
+fn attest_enter(args: &[&CStr]) -> c_int {
+    if UNENTERED.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let words: Vec<&[u8]> = args.iter().map(|w| w.to_bytes()).collect();
+    let ret = image_runtime::enter(b"attest", &words);
+    if ret != 0 {
+        error(&[b"shirudo: image state: ", strerr(-ret)]);
+    }
+    ret
+}
+
 /// How a message names a file, which is standard input for "-".
 fn input_name(path: &[u8]) -> &[u8] {
     if path == b"-" {
@@ -1034,6 +1057,9 @@ fn verify_against(args: &[&CStr], x: &mut AttestExpect) -> Result<c_int, c_int> 
         x.init_event = Some(digests.event);
     }
     let evidence = read_evidence(evidence_path)?;
+    if attest_enter(args) != 0 {
+        return Err(1);
+    }
     let mut report = Report::new(REPORT_MAX);
     let err = match attest::verify(&evidence, x, &mut report) {
         Ok(()) => 0,
@@ -1099,6 +1125,9 @@ fn challenge(args: &[&CStr]) -> c_int {
         Ok(evidence) => evidence,
         Err(code) => return code,
     };
+    if attest_enter(args) != 0 {
+        return 1;
+    }
     let mut report = Report::new(REPORT_MAX);
     let made = attest::challenge_make(&evidence, &pol, &mut report);
     // With the challenge on stdout, what a reader sees goes to stderr.
@@ -1211,6 +1240,9 @@ fn evidence(args: &[&CStr]) -> c_int {
             }
         }
     }
+    if attest_enter(args) != 0 {
+        return 1;
+    }
     // SAFETY: the journal of the runtime's state, this thread's, which
     // nothing else touches while attest reads it, or none.
     let update = unsafe { image_runtime::update_context().as_ref() };
@@ -1277,6 +1309,9 @@ pub(crate) fn cmd_attest(args: &[&CStr]) -> c_int {
             let Some(sub) = resolve_subcommand(c"attest", word, &SUBCMDS) else {
                 return EXIT_USAGE;
             };
+            if matches!(sub.to_bytes(), b"enroll" | b"predict") && attest_enter(args) != 0 {
+                return 1;
+            }
             return match sub.to_bytes() {
                 b"verify" => verify(args),
                 b"challenge" => challenge(args),
@@ -1289,5 +1324,13 @@ pub(crate) fn cmd_attest(args: &[&CStr]) -> c_int {
 }
 
 mod enroll;
+/// attest without the config operation lock and the image state, for a
+/// test fixture that runs it on a target before init.
+#[cfg(any(feature = "test-helpers", shirudo_fuzz))]
+pub(crate) fn cmd_attest_unentered(args: &[&CStr]) -> c_int {
+    UNENTERED.store(true, Ordering::Relaxed);
+    cmd_attest(args)
+}
+
 #[cfg(test)]
 mod tests;

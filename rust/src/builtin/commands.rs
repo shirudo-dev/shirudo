@@ -230,7 +230,12 @@ fn run(args: &[&CStr]) -> c_int {
         }
     };
     let words: Vec<&[u8]> = rest.iter().map(|w| w.to_bytes()).collect();
-    let ret = image_runtime::enter(c.name.to_bytes(), &words);
+    // attest enters once it has read its input: attest_enter().
+    let ret = if c.name == c"attest" {
+        0
+    } else {
+        image_runtime::enter(c.name.to_bytes(), &words)
+    };
     if ret != 0 {
         // SAFETY: strerror() gives a C string.
         let why = unsafe { ffi::c_str(strerror(-ret)) };

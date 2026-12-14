@@ -10,7 +10,7 @@
 use core::ffi::{CStr, c_char, c_int};
 
 use super::err;
-use crate::builtin::{cmd_attest, cmd_status};
+use crate::builtin::{cmd_attest_unentered, cmd_status};
 use crate::util::harden::{harden_self, harden_stdio};
 use crate::util::identity::enforcement_active;
 
@@ -33,14 +33,14 @@ pub unsafe extern "C" fn shirudo_helper_test_register_cli(
     let command = |run: fn(&[&CStr]) -> c_int| run(args.get(1..).unwrap_or_default());
 
     if word(1) == Some(b"attest") && word(2) == Some(b"predict") {
-        return command(cmd_attest);
+        return command(cmd_attest_unentered);
     }
     if enforcement_active() != 0 {
         err("register CLI fixture requires an uninitialized target\n");
         return 1;
     }
     match word(1) {
-        Some(b"attest") => command(cmd_attest),
+        Some(b"attest") => command(cmd_attest_unentered),
         Some(b"status") => command(cmd_status),
         _ => {
             err("usage: test-register-cli attest|status [options]\n");
