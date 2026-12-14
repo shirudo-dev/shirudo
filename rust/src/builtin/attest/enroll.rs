@@ -69,8 +69,9 @@ fn fail(failure: Failure, why: &[u8]) -> Failure {
     failure
 }
 
-/// The keys this TPM enrolls with, once its register is bound.
-fn enroll_keys(with_endorsement: bool, id: &mut Identity) -> Step<()> {
+/// The name of this TPM's attestation key, once init bound the
+/// register.
+fn enroll_ak(id: &mut Identity) -> Step<()> {
     let Ok(tpm) = Tpm::open() else {
         return Err(fail(Failure::NotReady, b"no TPM answered"));
     };
@@ -84,12 +85,20 @@ fn enroll_keys(with_endorsement: bool, id: &mut Identity) -> Step<()> {
         ));
     }
     match tpm.ak_name() {
-        Ok(name) => id.ak_name = name,
-        Err(_) => return Err(fail(Failure::NotReady, b"the TPM made no attestation key")),
+        Ok(name) => {
+            id.ak_name = name;
+            Ok(())
+        }
+        Err(_) => Err(fail(Failure::NotReady, b"the TPM made no attestation key")),
     }
-    if !with_endorsement {
-        return Ok(());
-    }
+}
+
+/// The endorsement certificate and key the tpm provider names the target
+/// by.
+fn enroll_ek(id: &mut Identity) -> Step<()> {
+    let Ok(tpm) = Tpm::open() else {
+        return Err(fail(Failure::NotReady, b"no TPM answered"));
+    };
     let Ok((cert, rsa)) = tpm.ek_certificate(EK_CERT_MAX) else {
         return Err(fail(
             Failure::Refused,
@@ -139,13 +148,17 @@ fn enroll_instance(id: &mut Identity) -> Step<()> {
     }
 }
 
+/// What enroll.provider names the target by, read only once the marker
+/// turned out not to name this key: a target that is enrolled reads
+/// neither, so an endorsement certificate it cannot read does not fail
+/// the boot unit, which restarts on failure without a limit.
 fn enroll_identify(cfg: &Config, id: &mut Identity) -> Step<()> {
     id.aws = crate::text::cstr(&cfg.enroll_provider) == b"aws";
-    enroll_keys(!id.aws, id)?;
     if id.aws {
-        enroll_instance(id)?;
+        enroll_instance(id)
+    } else {
+        enroll_ek(id)
     }
-    Ok(())
 }
 
 /// The service's reason, when its refusal reads as one.
@@ -355,11 +368,14 @@ fn enroll_authority_read(cfg: &Config) -> Result<Option<X509>, ()> {
 
 fn enroll(cfg: &Config, force: bool) -> c_int {
     let mut id = Identity::default();
-    if enroll_identify(cfg, &mut id).is_err() {
+    if enroll_ak(&mut id).is_err() {
         return 1;
     }
     if !force && enroll_recorded(cfg, &id) {
         return 0;
+    }
+    if enroll_identify(cfg, &mut id).is_err() {
+        return 1;
     }
     let Ok(ca) = enroll_authority_read(cfg) else {
         return 1;
