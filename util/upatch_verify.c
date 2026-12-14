@@ -1149,16 +1149,14 @@ static int note_map_differences(struct checks_walk *w, const char *name,
 int upatch_labels_lacking(const struct attach_plan *plan, __u32 *lacking)
 {
 	struct policy_labeled labeled;
+	struct policy_label label;
 	__u32 i, next;
 	int ret;
 
 	*lacking = 0;
 	for (i = 0; i < plan->nr_labels; i = next) {
-		const char *path = plan->labels[i].path;
-		__u64 bits = attach_label_bits(plan, i, &next);
-
-		ret = policy_label_read(-1, path, policy_path_pattern(path),
-					bits, &labeled);
+		next = attach_plan_label(plan, i, &label);
+		ret = policy_label_read(-1, &label, &labeled);
 		if (ret == -ENOENT || ret == -ENOTDIR)
 			continue;
 		if (ret)

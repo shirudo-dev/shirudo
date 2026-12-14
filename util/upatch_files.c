@@ -23,6 +23,7 @@
 #include "attach.h"
 #include "elf_target.h"
 #include "paths.h"
+#include "seal.h"
 #include "upatch.h"
 #include "upatch_files.h"
 
@@ -222,20 +223,21 @@ static int label_matches(const struct label_walk *w, DIR *dir,
 	}
 }
 
-static int label_pattern(const struct label_walk *w, const char *path,
-			 const char *pattern, __u64 bits)
+static int label_pattern(const struct label_walk *w,
+			 const struct policy_label *label)
 {
 	char dir_path[PATH_MAX];
 	DIR *dir;
 	int ret;
 
 	/* The directory with its '/', which a pattern in the root keeps. */
-	if (span_to_str(dir_path, sizeof(dir_path), path, pattern - path) < 0)
+	if (span_to_str(dir_path, sizeof(dir_path), label->path,
+			label->pattern - label->path) < 0)
 		return -ENAMETOOLONG;
 	dir = opendir(dir_path);
 	if (!dir)
 		return no_file(-errno) ? 0 : w->cb(dir_path, UNREAD, w->ctx);
-	ret = label_matches(w, dir, dir_path, pattern, bits);
+	ret = label_matches(w, dir, dir_path, label->pattern, label->bits);
 	closedir(dir);
 	return ret;
 }
@@ -243,21 +245,18 @@ static int label_pattern(const struct label_walk *w, const char *path,
 static int each_label_missing(const struct label_walk *w)
 {
 	const struct attach_plan *plan = w->files->plan;
-	const char *pattern, *path;
+	struct policy_label label;
 	__u32 i, next;
-	__u64 bits;
 	int ret;
 
 	if (!plan)
 		return 0;
 	for (i = 0; i < plan->nr_labels; i = next) {
-		path = plan->labels[i].path;
-		bits = attach_label_bits(plan, i, &next);
-		pattern = policy_path_pattern(path);
-		if (pattern)
-			ret = label_pattern(w, path, pattern, bits);
+		next = attach_plan_label(plan, i, &label);
+		if (label.pattern)
+			ret = label_pattern(w, &label);
 		else
-			ret = label_one(w, path, bits, true);
+			ret = label_one(w, label.path, label.bits, true);
 		if (ret)
 			return ret;
 	}

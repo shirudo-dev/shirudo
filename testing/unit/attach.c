@@ -24,6 +24,7 @@
 #include "json.h"
 #include "lua_sandbox.h"
 #include "netlink_test.h"
+#include "seal.h"
 #include "upatch.h"
 #include "upatch_test.h"
 /* After netlink_test.h, whose kernel takes the allocator of libc. */
@@ -703,7 +704,7 @@ static void a_plan_names_the_maps_it_owns(void)
 static void a_plan_names_the_files_it_labels(void)
 {
 	struct attach_plan plan = {};
-	__u32 next;
+	struct policy_label label;
 
 	ASSERT_EQ(plan_returned("{ links = {}, labels = {"
 				"{ path = '/usr/sbin/php-fpm*', bit = 0x2 },"
@@ -716,10 +717,14 @@ static void a_plan_names_the_files_it_labels(void)
 	EXPECT_UEQ(plan.labels[1].bit, 1ULL << 63);
 	EXPECT_STREQ(plan.labels[2].path, "/usr/sbin/php-fpm*");
 	EXPECT_UEQ(plan.labels[2].bit, 2);
-	EXPECT_UEQ(attach_label_bits(&plan, 0, &next), 1ULL << 63 | 1);
-	EXPECT_UEQ(next, 2);
-	EXPECT_UEQ(attach_label_bits(&plan, 2, &next), 2);
-	EXPECT_UEQ(next, 3);
+	EXPECT_UEQ(attach_plan_label(&plan, 0, &label), 2);
+	EXPECT_STREQ(label.path, "/usr/sbin/nginx");
+	EXPECT_TRUE(!label.pattern);
+	EXPECT_UEQ(label.bits, 1ULL << 63 | 1);
+	EXPECT_UEQ(attach_plan_label(&plan, 2, &label), 3);
+	EXPECT_STREQ(label.path, "/usr/sbin/php-fpm*");
+	EXPECT_STREQ(label.pattern, "php-fpm*");
+	EXPECT_UEQ(label.bits, 2);
 	attach_plan_free(&plan);
 
 	ASSERT_EQ(plan_returned("{ links = {}, labels = {} }", &plan), 0);

@@ -892,9 +892,10 @@ int seal_write_file_mode(const char *path, const void *data, size_t len,
  * Counts the file fd is open on, after ORing the bits into its label
  * with set.
  */
-static void label_file(int fd, const char *name, __u64 bits, bool set,
+static void label_file(int fd, const char *name, const struct policy_label *label, bool set,
 		       struct policy_labeled *labeled)
 {
+	__u64 bits = label->bits;
 	__u64 current = 0;
 	ssize_t n;
 
@@ -927,8 +928,8 @@ static void label_file(int fd, const char *name, __u64 bits, bool set,
  * pattern matches, to a file the signed pattern does not name: a match
  * counts only where it is a regular file itself.
  */
-static void label_match(int dir_fd, const char *name, __u64 bits, bool set,
-			struct policy_labeled *labeled)
+static void label_match(int dir_fd, const char *name, const struct policy_label *label,
+			bool set, struct policy_labeled *labeled)
 {
 	struct stat st;
 	int fd;
@@ -938,12 +939,12 @@ static void label_match(int dir_fd, const char *name, __u64 bits, bool set,
 	if (fd < 0)
 		return;
 	if (!fstat(fd, &st) && S_ISREG(st.st_mode))
-		label_file(fd, name, bits, set, labeled);
+		label_file(fd, name, label, set, labeled);
 	close(fd);
 }
 
-static int label_matches(int root_fd, const char *path, const char *pattern,
-			 __u64 bits, bool set, struct policy_labeled *labeled)
+static int label_matches(int root_fd, const struct policy_label *label, bool set,
+			 struct policy_labeled *labeled)
 {
 	char dir_path[PATH_MAX];
 	struct dirent *de;
@@ -951,7 +952,7 @@ static int label_matches(int root_fd, const char *path, const char *pattern,
 	DIR *dir;
 
 	/* The directory with its '/', which a pattern in the root keeps. */
-	if (span_to_str(dir_path, sizeof(dir_path), path, pattern - path) < 0)
+	if (span_to_str(dir_path, sizeof(dir_path), label->path, label->pattern - label->path) < 0)
 		return -ENAMETOOLONG;
 	dir_fd = open_in_root(root_fd, dir_path, O_RDONLY | O_DIRECTORY);
 	if (dir_fd < 0)
@@ -967,39 +968,39 @@ static int label_matches(int root_fd, const char *path, const char *pattern,
 		de = readdir(dir);
 		if (!de)
 			break;
-		if (name_glob_match(pattern, de->d_name, strlen(de->d_name)))
-			label_match(dir_fd, de->d_name, bits, set, labeled);
+		if (name_glob_match(label->pattern, de->d_name, strlen(de->d_name)))
+			label_match(dir_fd, de->d_name, label, set, labeled);
 	}
 	ret = -errno;
 	closedir(dir);
 	return ret;
 }
 
-static int label_files(int root_fd, const char *path, const char *pattern,
-		       __u64 bits, bool set, struct policy_labeled *labeled)
+static int label_files(int root_fd, const struct policy_label *label, bool set,
+		       struct policy_labeled *labeled)
 {
 	int fd;
 
 	*labeled = (struct policy_labeled){};
-	if (pattern)
-		return label_matches(root_fd, path, pattern, bits, set, labeled);
+	if (label->pattern)
+		return label_matches(root_fd, label, set, labeled);
 	/* A FIFO root puts at the path would hold a pass or status without O_NONBLOCK. */
-	fd = open_in_root(root_fd, path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
+	fd = open_in_root(root_fd, label->path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
 	if (fd < 0)
 		return fd;
-	label_file(fd, path, bits, set, labeled);
+	label_file(fd, label->path, label, set, labeled);
 	close(fd);
 	return 0;
 }
 
-int policy_label_set(int root_fd, const char *path, const char *pattern,
-		     __u64 bits, struct policy_labeled *labeled)
+int policy_label_set(int root_fd, const struct policy_label *label,
+		     struct policy_labeled *labeled)
 {
-	return label_files(root_fd, path, pattern, bits, true, labeled);
+	return label_files(root_fd, label, true, labeled);
 }
 
-int policy_label_read(int root_fd, const char *path, const char *pattern,
-		      __u64 bits, struct policy_labeled *labeled)
+int policy_label_read(int root_fd, const struct policy_label *label,
+		      struct policy_labeled *labeled)
 {
-	return label_files(root_fd, path, pattern, bits, false, labeled);
+	return label_files(root_fd, label, false, labeled);
 }

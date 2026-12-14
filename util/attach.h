@@ -262,22 +262,15 @@ attach_map_find(const struct attach_map *map, const void *key, __u32 len)
 	return NULL;
 }
 
-/*
- * The bits the labels of the plan give the path of the one at first, and
- * at *next the first label of another path, or the number of labels.
- */
-static inline __u64 attach_label_bits(const struct attach_plan *plan,
-				      __u32 first, __u32 *next)
-{
-	const char *path = plan->labels[first].path;
-	__u64 bits = 0;
-	__u32 i;
+struct policy_label;
 
-	for (i = first; i < plan->nr_labels && !strcmp(plan->labels[i].path, path); i++)
-		bits |= plan->labels[i].bit;
-	*next = i;
-	return bits;
-}
+/*
+ * The files and the bits of the labels the plan has for the path of the
+ * one at first, as policy_label_set() takes them. Returns the index of
+ * the first label of another path, or the number of labels.
+ */
+__u32 attach_plan_label(const struct attach_plan *plan, __u32 first,
+			struct policy_label *label);
 
 /*
  * A link as shirudo found it, a row of the export function's

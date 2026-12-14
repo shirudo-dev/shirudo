@@ -3210,26 +3210,24 @@ static void plan_labels_set(const char *upatch, const struct attach_plan *plan,
 			    int root_fd, bool name_absent)
 {
 	struct policy_labeled labeled;
+	struct policy_label label;
 	__u32 i, next;
 	int ret;
 
 	for (i = 0; i < plan->nr_labels; i = next) {
-		const char *path = plan->labels[i].path;
-		__u64 bits = attach_label_bits(plan, i, &next);
-
-		ret = policy_label_set(root_fd, path, policy_path_pattern(path),
-				       bits, &labeled);
+		next = attach_plan_label(plan, i, &label);
+		ret = policy_label_set(root_fd, &label, &labeled);
 		if (labeled.changed)
 			pr_audit("upatch: %s labeled %u %s at %s with the policy bits 0x%llx",
 				 upatch, labeled.changed,
-				 labeled.changed == 1 ? "file" : "files", path,
-				 bits);
+				 labeled.changed == 1 ? "file" : "files", label.path,
+				 label.bits);
 		if (ret == -ENOENT || ret == -ENOTDIR || (!ret && !labeled.files)) {
 			if (name_absent)
 				pr_warn("upatch: %s labels no file at %s", upatch,
-					path);
+					label.path);
 		} else if (ret) {
-			pr_warn("upatch: cannot label %s for %s: %s", path,
+			pr_warn("upatch: cannot label %s for %s: %s", label.path,
 				upatch, strerror(-ret));
 		}
 	}

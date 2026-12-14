@@ -274,6 +274,22 @@ static __u64 label_of(const char *name)
 	return bits;
 }
 
+static int set_label(const char *path, const char *pattern, __u64 bits,
+		     struct policy_labeled *labeled)
+{
+	const struct policy_label label = { .path = path, .pattern = pattern, .bits = bits };
+
+	return policy_label_set(-1, &label, labeled);
+}
+
+static int read_label(const char *path, const char *pattern, __u64 bits,
+		      struct policy_labeled *labeled)
+{
+	const struct policy_label label = { .path = path, .pattern = pattern, .bits = bits };
+
+	return policy_label_read(-1, &label, labeled);
+}
+
 static void a_policy_label_takes_the_bits_and_keeps_the_ones_it_had(void)
 {
 	struct policy_labeled labeled;
@@ -282,13 +298,13 @@ static void a_policy_label_takes_the_bits_and_keeps_the_ones_it_had(void)
 	new_labeled_dir();
 	new_file("server");
 	ASSERT_EQ(symlinkat("server", dir, "link"), 0);
-	EXPECT_EQ(policy_label_set(-1, path_of("server"), NULL, 0x2, &labeled), 0);
+	EXPECT_EQ(set_label(path_of("server"), NULL, 0x2, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 1);
 	EXPECT_UEQ(labeled.lacking, 0);
 	EXPECT_UEQ(label_of("server"), 0x2);
 
 	ASSERT_EQ(setxattr(path_of("server"), XATTR_POLICY, &had, sizeof(had), 0), 0);
-	EXPECT_EQ(policy_label_set(-1, path_of("link"), NULL, 0x6, &labeled), 0);
+	EXPECT_EQ(set_label(path_of("link"), NULL, 0x6, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 1);
 	EXPECT_UEQ(label_of("server"), 0xe);
 	EXPECT_UEQ(label_of("link"), 0);
@@ -307,7 +323,7 @@ static void a_pattern_labels_the_regular_files_it_matches_and_no_link(void)
 	ASSERT_EQ(mkdirat(dir, "match-dir", 0700), 0);
 	ASSERT_EQ(symlinkat("other", dir, "match-link"), 0);
 	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/match-*", dir_path) > 0);
-	EXPECT_EQ(policy_label_set(-1, path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
+	EXPECT_EQ(set_label(path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 2);
 	EXPECT_UEQ(labeled.lacking, 0);
 	EXPECT_UEQ(label_of("match-a"), 0x20);
@@ -316,7 +332,7 @@ static void a_pattern_labels_the_regular_files_it_matches_and_no_link(void)
 	EXPECT_UEQ(label_of("match-dir"), 0);
 
 	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/none-?", dir_path) > 0);
-	EXPECT_EQ(policy_label_set(-1, path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
+	EXPECT_EQ(set_label(path, strrchr(path, '/') + 1, 0x20, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 0);
 	remove_dir();
 }
@@ -329,19 +345,19 @@ static void a_read_counts_the_files_without_the_bits_and_changes_none(void)
 	new_labeled_dir();
 	new_file("match-a");
 	new_file("match-b");
-	EXPECT_EQ(policy_label_read(-1, path_of("match-a"), NULL, 0x1, &labeled), 0);
+	EXPECT_EQ(read_label(path_of("match-a"), NULL, 0x1, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 1);
 	EXPECT_UEQ(labeled.lacking, 1);
 	EXPECT_UEQ(label_of("match-a"), 0);
 
-	ASSERT_EQ(policy_label_set(-1, path_of("match-a"), NULL, 0x1, &labeled), 0);
-	EXPECT_EQ(policy_label_read(-1, path_of("match-a"), NULL, 0x1, &labeled), 0);
+	ASSERT_EQ(set_label(path_of("match-a"), NULL, 0x1, &labeled), 0);
+	EXPECT_EQ(read_label(path_of("match-a"), NULL, 0x1, &labeled), 0);
 	EXPECT_UEQ(labeled.lacking, 0);
-	EXPECT_EQ(policy_label_read(-1, path_of("match-a"), NULL, 0x3, &labeled), 0);
+	EXPECT_EQ(read_label(path_of("match-a"), NULL, 0x3, &labeled), 0);
 	EXPECT_UEQ(labeled.lacking, 1);
 
 	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/match-?", dir_path) > 0);
-	EXPECT_EQ(policy_label_read(-1, path, strrchr(path, '/') + 1, 0x1, &labeled), 0);
+	EXPECT_EQ(read_label(path, strrchr(path, '/') + 1, 0x1, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 2);
 	EXPECT_UEQ(labeled.lacking, 1);
 	EXPECT_UEQ(label_of("match-b"), 0);
@@ -351,6 +367,13 @@ static void a_read_counts_the_files_without_the_bits_and_changes_none(void)
 static void a_label_is_of_the_file_in_the_root_it_is_given(void)
 {
 	static const char matches[] = "/match-*";
+	const struct policy_label by_pattern = {
+		.path = matches, .pattern = matches + 1, .bits = 0x1,
+	};
+	const struct policy_label outside = { .path = path_of("server"), .bits = 0x4 };
+	const struct policy_label relative = { .path = "server", .bits = 0x4 };
+	const struct policy_label by_link = { .path = "/link", .bits = 0x4 };
+	const struct policy_label server = { .path = "/server", .bits = 0x4 };
 	struct policy_labeled labeled;
 
 	new_labeled_dir();
@@ -358,17 +381,16 @@ static void a_label_is_of_the_file_in_the_root_it_is_given(void)
 	new_file("match-a");
 	/* An absolute link, which a process with that root follows inside it. */
 	ASSERT_EQ(symlinkat("/server", dir, "link"), 0);
-	EXPECT_EQ(policy_label_set(dir, "/link", NULL, 0x4, &labeled), 0);
+	EXPECT_EQ(policy_label_set(dir, &by_link, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 1);
 	EXPECT_UEQ(label_of("server"), 0x4);
-	EXPECT_EQ(policy_label_set(dir, matches, matches + 1, 0x1, &labeled), 0);
+	EXPECT_EQ(policy_label_set(dir, &by_pattern, &labeled), 0);
 	EXPECT_UEQ(labeled.files, 1);
 	EXPECT_UEQ(label_of("match-a"), 0x1);
-	EXPECT_EQ(policy_label_read(dir, "/server", NULL, 0x4, &labeled), 0);
+	EXPECT_EQ(policy_label_read(dir, &server, &labeled), 0);
 	EXPECT_UEQ(labeled.lacking, 0);
-	EXPECT_EQ(policy_label_read(dir, path_of("server"), NULL, 0x4, &labeled),
-		  -ENOENT);
-	EXPECT_EQ(policy_label_read(dir, "server", NULL, 0x4, &labeled), -EINVAL);
+	EXPECT_EQ(policy_label_read(dir, &outside, &labeled), -ENOENT);
+	EXPECT_EQ(policy_label_read(dir, &relative, &labeled), -EINVAL);
 	remove_dir();
 }
 
@@ -378,10 +400,10 @@ static void a_label_of_what_is_not_there_is_an_error(void)
 	char path[PATH_MAX];
 
 	new_labeled_dir();
-	EXPECT_EQ(policy_label_set(-1, path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
-	EXPECT_EQ(policy_label_read(-1, path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
+	EXPECT_EQ(set_label(path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
+	EXPECT_EQ(read_label(path_of("gone"), NULL, 0x1, &labeled), -ENOENT);
 	ASSERT_TRUE(strsprintf(path, sizeof(path), "%s/gone/match-*", dir_path) > 0);
-	EXPECT_EQ(policy_label_set(-1, path, strrchr(path, '/') + 1, 0x1, &labeled),
+	EXPECT_EQ(set_label(path, strrchr(path, '/') + 1, 0x1, &labeled),
 		  -ENOENT);
 	EXPECT_UEQ(labeled.files, 0);
 	remove_dir();

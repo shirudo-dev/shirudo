@@ -38,6 +38,7 @@
 #include "lua_sandbox.h"
 #include "malloc.h"
 #include "netlink.h"
+#include "seal.h"
 #include "upatch.h"
 #include "upatch_rodata.h"
 
@@ -1972,6 +1973,23 @@ const struct attach_link *attach_plan_find(const struct attach_plan *plan,
 		return NULL;
 	return bsearch(&key, plan->links, plan->nr_links, sizeof(key),
 		       link_compare);
+}
+
+__u32 attach_plan_label(const struct attach_plan *plan, __u32 first,
+			struct policy_label *label)
+{
+	const char *path = plan->labels[first].path;
+	__u64 bits = 0;
+	__u32 i;
+
+	for (i = first; i < plan->nr_labels && !strcmp(plan->labels[i].path, path); i++)
+		bits |= plan->labels[i].bit;
+	*label = (struct policy_label){
+		.path = path,
+		.pattern = policy_path_pattern(path),
+		.bits = bits,
+	};
+	return i;
 }
 
 static size_t script_strings_size(const struct upatch *u,
