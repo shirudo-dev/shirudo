@@ -16,7 +16,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 
-use crate::errno::{EINPROGRESS, ENAMETOOLONG, ENODEV, ENOENT, ENOKEY};
+use crate::errno::{EINPROGRESS, EINVAL, ENAMETOOLONG, ENODEV, ENOENT, ENOKEY};
 use crate::ffi;
 use crate::sys::identity::Identity;
 use crate::sys::libc::{
@@ -1292,20 +1292,23 @@ impl Enrollment {
 }
 
 /// Whether `marker` names the token tenant.token_file holds, or no token
-/// when it is unset. For another token, or none that can be read, attest
-/// enroll enrolls again.
+/// while it is unset: for another token attest enroll enrolls again. A
+/// file that cannot be read, as the secret it is by anyone but root,
+/// leaves the marker as it reads; one that holds no token does not.
 fn marker_of_this_token(cfg: &Config, marker: &Marker) -> bool {
     if !cfg.tenant_valid {
         return false;
     }
     let path = CStr::from_bytes_until_nul(&cfg.tenant_token_file).unwrap_or(c"");
     let token = if path.is_empty() {
-        Ok(Vec::new())
+        Vec::new()
     } else {
-        tenant::token_read(path)
+        match tenant::token_read(path) {
+            Ok(token) => token,
+            Err(err) => return err != -EINVAL,
+        }
     };
-    token
-        .and_then(|token| enroll::tenant_digest(&token))
+    enroll::tenant_digest(&token)
         .is_ok_and(|digest| !memneq_explicit(&marker.tenant_digest, &digest))
 }
 
