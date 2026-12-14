@@ -1849,8 +1849,9 @@ Upatch format, metadata, and writers
        ``recorded_runs``: every name the records hold is pinned with one
        link of that payload; ``commands_need_init``: every command runs
        in a boot whose init record is on the log;
-       ``init_restores_exactly``: ``init`` loads exactly the labeled
-       archive files whose last record is a load of that payload, and the
+       ``init_restores_exactly``: an ``init`` whose every restore
+       succeeds loads exactly the labeled archive files, of those the
+       boot left, whose last record is a load of that payload, and the
        new boot's records hold exactly those; ``log_sublist_register``,
        ``register_length``, ``register_eq_log_iff``, ``replay_differs``:
        this boot's records are a sublist of the register's events, equal
@@ -1862,7 +1863,10 @@ Upatch format, metadata, and writers
        files; pin directory removals, archive renames and appends are
        whole; a reboot clears pins and register and ``init`` runs as one
        step; root changes only unlabeled archive files and brings files
-       back; the hash of ``Shirudo.Chain`` for ``replay_differs``
+       back; an archive file a boot removes without a record, for a
+       revoked key before the restore or for a uprobe target that is
+       missing or another build during it, goes in a step of its own, at
+       any time; the hash of ``Shirudo.Chain`` for ``replay_differs``
      - Review; the CBMC harness ``measured-fold-model`` of
        ``measured_event()`` and ``measured_holds()`` went with
        ``util/measured.c`` in the port to Rust

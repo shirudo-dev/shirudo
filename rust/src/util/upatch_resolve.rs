@@ -28,6 +28,13 @@ pub(crate) const XATTR_PAYLOAD: &CStr = c"security.bpf.shirudo.payload";
 /// On the pin directory beside the payload: the file each uprobe program
 /// of the upatch probes. The same guard makes it unforgeable.
 pub(crate) const XATTR_PROBED: &CStr = c"security.bpf.shirudo.probed";
+/// Boot restore's marks, kept until the next boot: a directory for each
+/// upatch it left out, with the uprobe target it did not find as built
+/// and what it found there, which is the mark. The bpffs guards make
+/// them unforgeable.
+pub(crate) const BPFFS_UNRESTORED_DIR: &str = "/run/shirudo/bpffs/unrestored";
+pub(crate) const XATTR_UNRESTORED_TARGET: &CStr = c"security.bpf.shirudo.target";
+pub(crate) const XATTR_UNRESTORED_WHY: &CStr = c"security.bpf.shirudo.why";
 const PATH_MAX: usize = 4096;
 const LOCATION_MAX: usize = 160;
 

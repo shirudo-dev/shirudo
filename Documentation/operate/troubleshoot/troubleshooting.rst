@@ -618,13 +618,13 @@ Causes
    it names a device whose driver refused the program: a NIC added since
    the load, or a setting that survived the reboot, in the NIC's firmware
    or the hypervisor, such as LRO, header-data split or a device without
-   multi-buffer XDP. For a upatch with a uprobe, a line ``upatch: uprobe
-   target <path> ...`` before it names the binary and what the check
-   found, and the line ``uprobe target verification failed`` the
-   category: ``binary_mismatch`` after a package upgrade replaced the
-   probed binary with another build, with both build IDs in the first
-   line, ``attach_target_missing`` when the binary is gone or on a file
-   system the initrd does not mount.
+   multi-buffer XDP. A upatch whose uprobe target is gone, lies on a
+   file system the initrd does not mount, or is another build since a
+   package upgrade does not stop ``init``: the restore leaves it out,
+   see :ref:`status-degraded`. A uprobe target that cannot be read, for
+   another reason than those, stops it, and a line ``upatch: uprobe
+   target <path> ...`` before this message names the binary and what
+   the check found.
 
 Action
    A reboot restores the same archive and fails the same way.

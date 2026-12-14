@@ -304,7 +304,7 @@ pub(crate) type Named<'a> = &'a mut dyn FnMut(&[u8]) -> c_int;
 /// uncovered: a device an XDP upatch selects that does not run it, and
 /// why.
 /// uncovered_binary: a file a upatch labels or probes that runs without
-/// it, and why.
+/// it, and why, a upatch boot restore left out for its file included.
 #[derive(Default)]
 pub(crate) struct Checks<'a> {
     pub(crate) changed: Option<Named<'a>>,
@@ -578,6 +578,16 @@ pub(crate) fn checks_run(s: &MeasuredSet, c: &mut Checks<'_>) {
     if ret < 0 {
         note_err(&mut w.c.check_err, ret);
         note_err(&mut w.c.coverage_err, ret);
+        note_err(&mut w.c.binary_coverage_err, ret);
+    }
+    if ret == 0
+        && let Some(cb) = w.c.uncovered_binary.as_mut()
+    {
+        let nr = &mut w.c.nr_uncovered_binaries;
+        let ret = upatch_files::each_unrestored(&mut |name, path, why| {
+            *nr += 1;
+            cb(name, path, why)
+        });
         note_err(&mut w.c.binary_coverage_err, ret);
     }
 }

@@ -334,12 +334,17 @@ unprobed while the upatch stays loaded. ``status`` names the file under
 is loaded again; :doc:`/operate/run/read-status` gives each reason.
 
 Boot restore runs in the initrd and opens ``<path>`` in the root file
-system below ``/sysroot``, with the same checks. The restore fails, and
-``init`` with it, when the binary is gone, lies on a file system the
-initrd does not mount, or has another build ID than at the load, as
-after a package upgrade. Unload a upatch before you upgrade a binary it
-probes, and load one built for the new binary afterwards.
-:ref:`boot-restore-lockout` describes the state and the way out.
+system below ``/sysroot``, with the same checks. When the binary is
+gone, lies on a file system the initrd does not mount, or has another
+build ID than at the load, as after a package upgrade, the restore
+leaves the upatch out and removes its archive: the target boots without
+it, ``status`` lists it under ``BinariesCovered`` until the next boot,
+and it stays unloaded until someone loads it again. Unload a upatch
+before you upgrade a binary it probes, and load one built for the new
+binary afterwards. A upatch for a binary on a file system the initrd
+does not mount does not survive a reboot: keep such a binary on the
+root file system. A tree sync does not load the upatch again, since it
+applies an operation once.
 
 ``uprobe.multi.s`` and ``uretprobe.multi.s`` declare sleepable programs,
 which may call ``bpf_copy_from_user()`` and fault in the user memory they

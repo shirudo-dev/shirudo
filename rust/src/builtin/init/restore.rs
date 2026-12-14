@@ -6,13 +6,17 @@
 //! event, extended once and recorded in the eventlog.
 
 use core::ffi::c_int;
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 
-use super::{Init, cat, error, hex, info, strerr, warn};
-use crate::builtin::upatch::loader;
-use crate::errno::{EACCES, EEXIST, EINVAL, ENAMETOOLONG, ENODEV, ENOENT, ENOSPC, EPERM, ESTALE};
+use super::{Init, audit, cat, error, hex, info, strerr, warn};
+use crate::builtin::upatch::loader::{self, TargetErr};
+use crate::errno::{
+    EACCES, EEXIST, EINVAL, EIO, ENAMETOOLONG, ENODEV, ENOENT, ENOSPC, ENOTDIR, EPERM, ERANGE,
+    ESTALE,
+};
 use crate::sys::libc::{O_CLOEXEC, O_DIRECTORY, O_PATH, errno, explicit_bzero, open};
 use crate::text::{cstr, name_has_suffix};
 use crate::util::bpm_tree_state::state_read;
@@ -26,6 +30,7 @@ use crate::util::keys;
 use crate::util::measured::{MeasuredSet, upatch_of};
 use crate::util::seal;
 use crate::util::upatch::{TYPE_JAVA, Upatch};
+use crate::util::upatch_files;
 use crate::util::upatch_pins::loaded_pins;
 use crate::util::upatch_resolve;
 use crate::util::upatch_verify::links_complete;
@@ -98,7 +103,7 @@ fn java_restore(
         ));
         return Err(-EPERM);
     }
-    if loader::apply(u, file, false, None, root).is_err() {
+    if loader::apply(u, file, false, None, root, None).is_err() {
         error(&cat!("boot-restore: failed to install ", name));
         return Err(-EINVAL);
     }
@@ -188,11 +193,69 @@ fn restore_one(
         ));
         return Err(-EPERM);
     }
-    if loader::apply(&u, &file, false, None, root).is_err() {
-        error(&cat!("boot-restore: failed to apply ", name));
-        return Err(-EINVAL);
+    Ok(restore_or_leave_out(upatch, name, &u, &file, root)?.then_some(e))
+}
+
+/// What a uprobe target whose check failed with `err` is, or None.
+fn target_left_out(err: c_int) -> Option<&'static [u8]> {
+    match err {
+        ENOENT | ENOTDIR => Some(b"missing"),
+        ESTALE | ERANGE => Some(b"another build"),
+        _ => None,
     }
-    Ok(Some(e))
+}
+
+/// A upatch whose uprobe target is gone or another build than it was
+/// made for loads at no boot until the old file is back, and a restore
+/// that fails on it every time leaves a host no command can take the
+/// upatch from. It is left out of the set this boot measures and its
+/// archive removed, as a later boot would find an archive without a
+/// record of its load; the mark tells status until then. The mark comes
+/// first: a run stopped after it tries the restore again.
+/// Ok(true) when upatch `name` of the archive `file` was restored,
+/// Ok(false) when it was left out, or -errno.
+fn restore_or_leave_out(
+    name: &[u8],
+    file: &[u8],
+    u: &Upatch,
+    path: &CString,
+    root: Option<BorrowedFd<'_>>,
+) -> Result<bool, c_int> {
+    let mut target = TargetErr::default();
+    if loader::apply(u, path, false, None, root, Some(&mut target)).is_ok() {
+        return Ok(true);
+    }
+    let Some(found) = target_left_out(target.err) else {
+        error(&cat!("boot-restore: failed to apply ", file));
+        return Err(-EINVAL);
+    };
+    let why = cat!("not restored at boot: ", found);
+    let left_out = upatch_files::unrestored_note(name, &target.path, &why).and_then(|()| {
+        std::fs::remove_file(OsStr::from_bytes(path.as_bytes()))
+            .map_err(|e| -e.raw_os_error().unwrap_or(EIO))
+    });
+    if let Err(err) = left_out {
+        error(&cat!(
+            "boot-restore: cannot leave out ",
+            file,
+            ", whose uprobe target ",
+            &target.path[..],
+            " is ",
+            found,
+            ": ",
+            strerr(-err)
+        ));
+        return Err(err);
+    }
+    audit(&cat!(
+        "boot-restore: ",
+        name,
+        " is not restored and its archive is removed, its uprobe target ",
+        &target.path[..],
+        " is ",
+        found
+    ));
+    Ok(false)
 }
 
 /// All or nothing: one failure leaves init incomplete and the register
@@ -207,7 +270,8 @@ fn restore_one(
 /// register covers what it loaded, so an archived artifact that is not
 /// loaded cannot be applied any more: nothing would measure it. It was
 /// renamed into the archive since, or left behind by an unload cut
-/// short, and either is for the operator to resolve.
+/// short, and either is for the operator to resolve. A upatch
+/// restore_or_leave_out() leaves out is no failure.
 fn restore_locked(
     recorded: bool,
     root: Option<BorrowedFd<'_>>,

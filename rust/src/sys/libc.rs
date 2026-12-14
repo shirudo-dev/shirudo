@@ -16,10 +16,10 @@ pub use libc::{
     getsockopt, getxattr, gmtime_r, if_indextoname, ioctl, lgetxattr, linkat, lseek, lsetxattr,
     memfd_create, mkdirat, mkdtemp, mknod, mkstemp, mkstemps, mlockall, mount, open, openat,
     opendir, openlog, personality, posix_memalign, prctl, pread, printf, putchar, raise, read,
-    readdir, readlinkat, recvmsg, renameat, renameat2, sendto, setenv, setitimer, setrlimit,
-    setsockopt, setxattr, sigaction, sigemptyset, snprintf, socket, statfs, statvfs, statx,
-    strerror, strftime, strlen, strptime, syscall, sysconf, syslog, timegm, umount2, uname, unlink,
-    unlinkat, unsetenv, write,
+    readdir, readlinkat, recvmsg, removexattr, renameat, renameat2, sendto, setenv, setitimer,
+    setrlimit, setsockopt, setxattr, sigaction, sigemptyset, snprintf, socket, statfs, statvfs,
+    statx, strerror, strftime, strlen, strptime, syscall, sysconf, syslog, timegm, umount2, uname,
+    unlink, unlinkat, unsetenv, write,
 };
 
 /// explicit_bzero(3), for Miri, which cannot call the C library: the `n`

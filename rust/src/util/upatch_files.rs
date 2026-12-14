@@ -2,26 +2,31 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! Whether the files a loaded upatch labels or probes still carry its
-//! label or its probes.
+//! label or its probes, and the mark boot restore leaves for a upatch
+//! whose file it did not find as built.
 
 use core::ffi::c_int;
 use std::ffi::{CString, OsStr};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
-use crate::errno::{EINVAL, ENAMETOOLONG, ENODATA, ENOENT, ENOTDIR, EOPNOTSUPP};
-use crate::sys::libc::{O_NOCTTY, O_NONBLOCK, errno, getxattr, lgetxattr};
+use crate::errno::{EEXIST, EINVAL, ENAMETOOLONG, ENODATA, ENOENT, ENOTDIR, EOPNOTSUPP};
+use crate::sys::libc::{O_NOCTTY, O_NONBLOCK, errno, getxattr, lgetxattr, removexattr, setxattr};
 use crate::text::name_glob_match;
 use crate::util::elf_target;
 use crate::util::io::dir_names_at;
+use crate::util::measured::name_from_bpffs;
 use crate::util::paths::XATTR_POLICY;
+use crate::util::upatch::{NAME_MAX, pin_name};
 use crate::util::upatch::{
-    POLICY_LABEL_ENTRY, POLICY_LABEL_HEADER, POLICY_NAME_MAX, ProgSpec, kind_has_uprobe_target,
-    policy_path_pattern, policy_path_valid,
+    POLICY_LABEL_ENTRY, POLICY_LABEL_HEADER, POLICY_NAME_MAX, ProgSpec, UPROBE_PATH_MAX,
+    kind_has_uprobe_target, policy_path_pattern, policy_path_valid,
 };
-use crate::util::upatch_resolve::{XATTR_PROBED, pin_path};
+use crate::util::upatch_resolve::{
+    BPFFS_UNRESTORED_DIR, XATTR_PROBED, XATTR_UNRESTORED_TARGET, XATTR_UNRESTORED_WHY, pin_path,
+};
 
 /// The file the probes of a program are in, as stat() names it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -347,6 +352,134 @@ pub(crate) fn each_uncovered(files: &Files<'_>, cb: Uncovered<'_>) -> c_int {
     } else {
         probed
     }
+}
+
+/// The longest reason a mark holds.
+const WHY_MAX: usize = 64;
+
+fn unrestored_dir(name: &[u8]) -> Result<CString, c_int> {
+    let dir = [BPFFS_UNRESTORED_DIR.as_bytes(), b"/", &pin_name(name)].concat();
+    CString::new(dir).map_err(|_| -ENAMETOOLONG)
+}
+
+fn mkdir_private(path: &[u8]) -> Result<(), c_int> {
+    match DirBuilder::new().mode(0o700).create(os(path)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(EEXIST) => Ok(()),
+        Err(e) => Err(-e.raw_os_error().unwrap_or(EINVAL)),
+    }
+}
+
+fn set_text(dir: &CString, xattr: &core::ffi::CStr, text: &[u8]) -> Result<(), c_int> {
+    // SAFETY: two C strings and the text's bytes.
+    if unsafe {
+        setxattr(
+            dir.as_ptr(),
+            xattr.as_ptr(),
+            text.as_ptr().cast(),
+            text.len(),
+            0,
+        )
+    } != 0
+    {
+        return Err(-errno());
+    }
+    Ok(())
+}
+
+/// Boot restore's mark, kept in the private bpffs until the next boot,
+/// for the upatch `name` it left out: the uprobe target at `path`, and
+/// in `why` what it found there. The reason is the mark, so it goes on
+/// last. -errno with no mark left.
+pub(crate) fn unrestored_note(name: &[u8], path: &[u8], why: &[u8]) -> Result<(), c_int> {
+    let dir = unrestored_dir(name)?;
+    mkdir_private(BPFFS_UNRESTORED_DIR.as_bytes())?;
+    mkdir_private(dir.as_bytes())?;
+    set_text(&dir, XATTR_UNRESTORED_TARGET, path)?;
+    set_text(&dir, XATTR_UNRESTORED_WHY, why)
+}
+
+/// Ok when the mark of `name` is gone or was never there, or -errno. Its
+/// directory stays, without the reason that makes it a mark: the bpffs
+/// guards let one go only with the pins of a upatch, under a grant for
+/// its pin directory.
+pub(crate) fn unrestored_clear(name: &[u8]) -> Result<(), c_int> {
+    let dir = unrestored_dir(name)?;
+    // SAFETY: two C strings.
+    if unsafe { removexattr(dir.as_ptr(), XATTR_UNRESTORED_WHY.as_ptr()) } != 0 {
+        let err = errno();
+        if err != ENODATA && err != ENOENT {
+            return Err(-err);
+        }
+    }
+    Ok(())
+}
+
+/// The value of `xattr` on `dir`, of fewer than `cap` bytes, without a
+/// NUL.
+fn mark_text(dir: &CString, xattr: &core::ffi::CStr, cap: usize) -> Result<Vec<u8>, c_int> {
+    let mut out = vec![0u8; cap - 1];
+    // SAFETY: two C strings and room for `out.len()` bytes.
+    let n = unsafe {
+        getxattr(
+            dir.as_ptr(),
+            xattr.as_ptr(),
+            out.as_mut_ptr().cast(),
+            out.len(),
+        )
+    };
+    if n < 0 {
+        return Err(-errno());
+    }
+    out.truncate(n as usize);
+    if out.contains(&0) {
+        return Err(-EINVAL);
+    }
+    Ok(out)
+}
+
+/// A name, a path and why: what a mark says.
+pub(crate) type Mark<'a> = &'a mut dyn FnMut(&[u8], &[u8], &[u8]) -> c_int;
+
+fn unrestored_one(entry: &[u8], cb: Mark<'_>) -> c_int {
+    let mut name = [0u8; NAME_MAX + 1];
+    let ret = name_from_bpffs(&mut name, entry);
+    if ret != 0 {
+        return ret;
+    }
+    let Ok(dir) = CString::new([BPFFS_UNRESTORED_DIR.as_bytes(), b"/", entry].concat()) else {
+        return -ENAMETOOLONG;
+    };
+    let why = match mark_text(&dir, XATTR_UNRESTORED_WHY, WHY_MAX) {
+        Ok(why) => why,
+        Err(err) if err == -ENODATA => return 0,
+        Err(err) => return err,
+    };
+    match mark_text(&dir, XATTR_UNRESTORED_TARGET, UPROBE_PATH_MAX as usize) {
+        Ok(path) => cb(crate::text::cstr(&name), &path, &why),
+        Err(err) => err,
+    }
+}
+
+/// Calls `cb` for each mark with the upatch it names, and stops at the
+/// first non-zero return, which it returns; -errno when the marks cannot
+/// be read.
+pub(crate) fn each_unrestored(cb: Mark<'_>) -> c_int {
+    let entries = match fs::read_dir(BPFFS_UNRESTORED_DIR) {
+        Ok(entries) => entries,
+        Err(e) if e.raw_os_error() == Some(ENOENT) => return 0,
+        Err(e) => return -e.raw_os_error().unwrap_or(EINVAL),
+    };
+    for entry in entries {
+        let ret = match entry {
+            Ok(entry) => unrestored_one(entry.file_name().as_bytes(), cb),
+            Err(e) => -e.raw_os_error().unwrap_or(EINVAL),
+        };
+        if ret != 0 {
+            return ret;
+        }
+    }
+    0
 }
 
 #[cfg(test)]
