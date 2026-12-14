@@ -94,6 +94,7 @@ int upatch_decode_map_file_otel(const char *path,
 #define LUA_INSN_LIMIT		1000000
 #define LUA_HOOK_COUNT		10000
 #define LUA_MEMORY_LIMIT	(32u * 1024u * 1024u)
+#define LUA_CSTACK_LIMIT	(256u * 1024u)
 #define LUA_JSON_MAX_DEPTH	32
 #define LUA_SLOT_MT		"shirudo.slot"
 
@@ -113,6 +114,7 @@ struct lua_slot {
 
 struct lua_budget {
 	int	remaining;
+	__u64	stack_top;
 };
 
 struct lua_memory {
@@ -1002,24 +1004,46 @@ static void lua_disable_globals(lua_State *L)
 }
 
 /*
+ * A call from Lua to Lua takes no C stack, but one that passes a C
+ * function does, a comparison of table.sort() or the body of a coroutine,
+ * and LuaJIT bounds only the Lua stack, which every coroutine has anew.
+ * The stack grows down on every architecture shirudo runs on.
+ */
+static bool lua_cstack_spent(const struct lua_budget *budget)
+{
+	__u64 here = ptr_to_u64(__builtin_frame_address(0));
+
+	return budget->stack_top - here > LUA_CSTACK_LIMIT;
+}
+
+/*
  * pcall() catches the error, so once the budget is spent every
- * instruction raises it again: no protected call runs past it.
+ * instruction raises it again: no protected call runs past it. The
+ * error for the C stack is raised again by the next call down.
  */
 static void lua_budget_hook(lua_State *L, lua_Debug *ar)
 {
 	struct lua_budget *budget;
 
 	budget = current_lua_budget;
-	if (!budget || --budget->remaining > 0)
+	if (!budget)
 		return;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, 1);
+	if (ar->event != LUA_HOOKCOUNT) {
+		if (lua_cstack_spent(budget))
+			luaL_error(L, "decoder calls nest too deep");
+		return;
+	}
+	if (--budget->remaining > 0)
+		return;
+	lua_sethook(L, lua_budget_hook, LUA_MASKCALL | LUA_MASKCOUNT, 1);
 	luaL_error(L, "decoder instruction limit exceeded");
 }
 
 static void lua_install_budget(lua_State *L, struct lua_budget *budget)
 {
 	current_lua_budget = budget;
-	lua_sethook(L, lua_budget_hook, LUA_MASKCOUNT, LUA_HOOK_COUNT);
+	lua_sethook(L, lua_budget_hook, LUA_MASKCALL | LUA_MASKCOUNT,
+		    LUA_HOOK_COUNT);
 }
 
 static __u64 decoder_realtime_ns(void)
@@ -1215,6 +1239,7 @@ static int run_lua_decoder(const struct upatch_decoder_view *d,
 	};
 	struct lua_budget budget = {
 		.remaining = LUA_INSN_LIMIT / LUA_HOOK_COUNT,
+		.stack_top = ptr_to_u64(__builtin_frame_address(0)),
 	};
 	struct lua_memory memory = {
 		.limit = LUA_MEMORY_LIMIT,

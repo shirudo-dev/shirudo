@@ -203,7 +203,9 @@ The decoder runs in a restricted LuaJIT state:
   instruction. One snapshot may take 1,000,000 virtual machine
   instructions, loading the chunk included, and 32 MiB of memory, and the
   result may nest 32 levels deep. ``pcall`` catches the error the limit
-  raises, but from then on every instruction raises it again.
+  raises, but from then on every instruction raises it again. Calls that
+  pass a C function, as a comparison function of ``table.sort`` and a
+  resumed coroutine do, may take 256 KiB of C stack between them.
 - ``io``, ``os``, ``package``, ``require``, ``debug``, ``jit``, ``ffi``,
   ``dofile``, ``loadfile``, ``load``, ``loadstring``, ``module``,
   ``collectgarbage``, ``newproxy``, ``xpcall`` and ``print`` are
@@ -262,7 +264,8 @@ Run it on a target
    failed: <message>``, ``upatch map: decoder entrypoint <name> not
    found``, ``upatch map: decoder failed: <message>`` or ``upatch map:
    decoder encode failed: <message>``, the instruction limit shows as
-   ``decoder instruction limit exceeded``, and the command exits 1.
+   ``decoder instruction limit exceeded``, the limit of the C stack as
+   ``decoder calls nest too deep``, and the command exits 1.
 
 8. Send one snapshot to a collector:
 

@@ -130,6 +130,17 @@ exceeded`` and from then on runs at every instruction, raising it again:
 instruction of their caller raises it anew, so the decoder unwinds to
 shirudo.
 
+The same hook runs at every call and bounds the C stack. A call from
+one Lua function to another takes none, but a call that passes a C
+function does: each comparison of ``table.sort`` that calls a function
+of the decoder, and each coroutine that resumes another. LuaJIT bounds
+only the Lua stack, and every coroutine has one of its own, so nested
+coroutines that each recurse through such calls would run the process
+out of stack. Once the calls of a decoder have taken 256 KiB of C stack,
+the hook raises ``decoder calls nest too deep`` at the next call. That
+is about 1,000 nested comparisons or 3,000 nested coroutines on x86-64,
+far more than a decoder needs.
+
 The entry point receives one table: the upatch and map names, the start
 and current time as decimal nanosecond strings, the map's type and sizes,
 and either its entries as hex strings or the serializer's pages. A global

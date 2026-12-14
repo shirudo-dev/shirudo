@@ -192,8 +192,8 @@ Larger inputs raise the peak. These limits bound it:
    * - JSON documents, the repository index and the eventlog among them
      - 8 MiB, read whole.
    * - Lua decoder
-     - 32 MiB of heap, which holds the copy of the map it decodes, and
-       1,000,000 instructions per run.
+     - 32 MiB of heap, which holds the copy of the map it decodes,
+       1,000,000 instructions and 256 KiB of C stack per run.
    * - OTLP request
      - ``map_export.otlp_max_bytes``, 4 MiB by default and 8 MiB at most.
        One decoded record: ``map_export.log_record_max_bytes``, 1 MiB by

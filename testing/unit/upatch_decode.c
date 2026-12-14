@@ -183,9 +183,9 @@ static void fixed_records_keep_the_first_slot_of_a_chunked_page(void)
 	       0, "{\"got\":\"7,true\"}");
 }
 
-static void decoder_error_is_sanitized(void)
+/* What a decoder that fails with source wrote to standard error. */
+static void failed_decode(const char *source, char *output, size_t size)
 {
-	char output[256] = {};
 	int capture, saved;
 	ssize_t len;
 
@@ -194,16 +194,49 @@ static void decoder_error_is_sanitized(void)
 	saved = dup(STDERR_FILENO);
 	ASSERT_TRUE(saved >= 0);
 	ASSERT_EQ(dup2(capture, STDERR_FILENO), STDERR_FILENO);
-	decode("function decode(input) error('\\27]0;title\\7', 0) end",
-	       -EINVAL, NULL);
+	decode(source, -EINVAL, NULL);
 	ASSERT_EQ(dup2(saved, STDERR_FILENO), STDERR_FILENO);
 	EXPECT_EQ(close(saved), 0);
 	ASSERT_EQ(lseek(capture, 0, SEEK_SET), 0);
-	len = read(capture, output, sizeof(output) - 1);
+	len = read(capture, output, size - 1);
 	ASSERT_TRUE(len > 0);
-	EXPECT_TRUE(str_contains(output, "decoder failed: ?]0;title?\n"));
-	EXPECT_FALSE(memchr(output, '\033', len));
+	output[len] = '\0';
 	EXPECT_EQ(close(capture), 0);
+}
+
+static void decoder_error_is_sanitized(void)
+{
+	char output[256];
+
+	failed_decode("function decode(input) error('\\27]0;title\\7', 0) end",
+		      output, sizeof(output));
+	EXPECT_TRUE(str_contains(output, "decoder failed: ?]0;title?\n"));
+	EXPECT_FALSE(strchr(output, '\033'));
+}
+
+/*
+ * Each comparison of table.sort() is a C frame, and each coroutine has
+ * a Lua stack of its own: 2000 levels in each of a few coroutines are
+ * more C stack than a process has.
+ */
+static void decoder_cannot_overflow_the_c_stack(void)
+{
+	char output[256];
+
+	failed_decode("local function dive(n) "
+		      "if n == 0 then "
+		      "return coroutine.wrap(function() dive(2000) end)() end "
+		      "table.sort({2, 1}, function(a, b) dive(n - 1) "
+		      "return a < b end) end "
+		      "function decode(input) dive(2000) end",
+		      output, sizeof(output));
+	EXPECT_TRUE(str_contains(output, "decoder calls nest too deep"));
+	failed_decode("local function dive() "
+		      "local ok, e = coroutine.resume(coroutine.create(dive)) "
+		      "return ok or error(e, 0) end "
+		      "function decode(input) dive() end",
+		      output, sizeof(output));
+	EXPECT_TRUE(str_contains(output, "decoder calls nest too deep"));
 }
 
 static const struct unit_case cases[] = {
@@ -216,6 +249,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(decoder_cannot_reach_unbudgeted_code),
 	UNIT_CASE(fixed_records_keep_the_first_slot_of_a_chunked_page),
 	UNIT_CASE(decoder_error_is_sanitized),
+	UNIT_CASE(decoder_cannot_overflow_the_c_stack),
 	{}
 };
 
