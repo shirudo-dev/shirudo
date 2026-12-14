@@ -80,8 +80,8 @@ shirudo.keepalive_latest
    :image_root: Verity root of the image. When it matches the SBOM's root the binding
       is verified.
    :verdict: The node's own overall verdict. Check 3 requires ok.
-   :cond: Condition pairs, two bits each. Check 3 requires the low seven pairs
-      to read 0x1555 (all OK).
+   :cond: Condition pairs, two bits each. Check 3 requires the low eight pairs
+      to read 0x5555 (all OK).
    :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
       bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
       snapshot unsettled.

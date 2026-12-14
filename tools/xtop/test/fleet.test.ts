@@ -14,7 +14,7 @@ const BUILD = "d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f"
 const LOG = [
   "1 signed: pass, untrusted, 0 rejected in the last hour",
   "2 fresh: pass, last record 12 s ago",
-  "3 reported: pass, verdict ok, cond 0x1555, flags 0, tamper +0, build d6d918ad",
+  "3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad",
   "4 chain: pass, root 15452248",
   "5 head: pass, seq 3 of 3, generation 3",
   "6 set: pass, 1 loaded",
@@ -91,7 +91,7 @@ const ROWS: NodeRow[] = [
     host_name: "edge-02",
     status: "unhealthy",
     failed_check: 3,
-    log: LOG.map((l, i) => (i === 2 ? "3 reported: FAIL, verdict degraded, cond 0x1555, flags 0, tamper +0, build d6d918ad" : l)),
+    log: LOG.map((l, i) => (i === 2 ? "3 reported: FAIL, verdict degraded, cond 0x5555, flags 0, tamper +0, build d6d918ad" : l)),
   }),
   row({ labels: {}, label_sources: {}, node_id: "node-e", ak_name: "000b0e", host_name: "core-02", status: "stale", failed_check: 2, last_seq: 2, loaded: 0, shields_applied: 0, shields_idle: 1, exposed: 2 }),
 ];
