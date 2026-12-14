@@ -211,9 +211,9 @@ Block the kernel flaw
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 1 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +22, build 59400f7e
-      4 chain: pass, root 4de4d83c
+      2 fresh: pass, last record 7 s ago
+      3 reported: FAIL, verdict ok, cond 0x5555, flags 0, tamper +22, build 63e9e230
+      4 chain: pass, root 4bceeb7c
       5 head: pass, seq 1 of 1, generation 1
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
@@ -304,9 +304,9 @@ Take the shields back
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
-      2 fresh: pass, last record 10 s ago
-      3 reported: FAIL, verdict ok, cond 0x1555, flags 0, tamper +50, build 59400f7e
-      4 chain: pass, root 75c9c1c3
+      2 fresh: pass, last record 7 s ago
+      3 reported: FAIL, verdict ok, cond 0x5555, flags 0, tamper +50, build 63e9e230
+      4 chain: pass, root bf2aa1ff
       5 head: pass, seq 4 of 4, generation 4
       6 set: pass, 0 loaded
       7 peers: no peers, 1 in group

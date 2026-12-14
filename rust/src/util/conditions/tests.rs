@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 
 use super::*;
-use crate::errno::{EACCES, EBADMSG, ENOENT, EXDEV};
+use crate::errno::{EACCES, EBADMSG, ENODATA, ENOENT, ESTALE, EXDEV};
 use crate::text::{cstr, find};
 
 /// A reachable, parsed status with the LSM attached.
@@ -176,4 +176,55 @@ fn a_long_list_is_cut_not_dropped() {
     assert_eq!(detail.len(), 191);
     assert!(has(&detail, b"fw on eth1"));
     assert!(detail.ends_with(b"..."));
+}
+
+#[test]
+fn an_uncovered_file_degrades() {
+    let mut i = healthy();
+    i.binaries_uncovered = 1;
+    i.binaries_uncovered_detail = Some(c"tls on /usr/lib/libssl.so.3 (replaced by another build)");
+    let (status, detail) = condition_of(&i, c"BinariesCovered").unwrap();
+
+    assert_eq!(status, b"WARN");
+    assert_eq!(
+        detail,
+        b"1 files run without their upatch: tls on /usr/lib/libssl.so.3 (replaced by another build)"
+    );
+    assert_eq!(status_verdict(&i), c"degraded");
+    assert_eq!(
+        reason(&i),
+        b"a file a upatch labels or probes runs without it"
+    );
+    i.xdp_uncovered = 1;
+    assert!(has(&reason(&i), b"XDP upatch selects"));
+}
+
+#[test]
+fn unchecked_file_coverage_warns_without_degrading() {
+    let mut i = healthy();
+    i.binaries_coverage_rc = -EACCES;
+    let (status, detail) = condition_of(&i, c"BinariesCovered").unwrap();
+
+    assert_eq!(status, b"WARN");
+    assert!(has(&detail, b"file coverage not checked: "));
+    assert_eq!(status_verdict(&i), c"ok");
+    i.binaries_coverage_rc = -ESTALE;
+    assert_eq!(
+        condition_of(&i, c"BinariesCovered").unwrap().1,
+        b"file coverage not checked: an archive differs from the loaded payload"
+    );
+    i.binaries_coverage_rc = -ENODATA;
+    assert_eq!(
+        condition_of(&i, c"BinariesCovered").unwrap().1,
+        b"file coverage not checked: a load left no record of the files it probes"
+    );
+}
+
+#[test]
+fn covered_files_are_ok() {
+    let i = healthy();
+
+    assert_eq!(condition_of(&i, c"BinariesCovered").unwrap().0, b"OK");
+    assert_eq!(status_verdict(&i), c"ok");
+    assert_eq!(reason(&i), b"");
 }

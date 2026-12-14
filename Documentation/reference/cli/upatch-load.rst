@@ -69,8 +69,9 @@ Description
 #. It attaches every program and pins the links under
    ``/run/shirudo/bpffs/upatches/<name>/``, where a dot in the name becomes
    ``~d``, with the payload digest in the directory's
-   ``security.bpf.shirudo.payload`` extended attribute (``link_create``
-   phase).
+   ``security.bpf.shirudo.payload`` extended attribute and, for a
+   uprobe, the file each program probes in
+   ``security.bpf.shirudo.probed`` (``link_create`` phase).
 #. It copies the artifact to ``/var/lib/shirudo/upatches/<name>.upatch``,
    the archive that ``init`` restores at boot (``persist`` phase).
 #. It extends the register with the ``upatch_load`` event for the name and

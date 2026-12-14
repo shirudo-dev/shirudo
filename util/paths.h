@@ -149,6 +149,12 @@
 #define XATTR_PAYLOAD		"security.bpf.shirudo.payload"
 
 /*
+ * On the pin directory beside the payload: the file each uprobe program
+ * of the upatch probes. The same guard makes it unforgeable.
+ */
+#define XATTR_PROBED		"security.bpf.shirudo.probed"
+
+/*
  * TPM2 NV index of the measurement register (owner-defined range).
  * A build that changes it, where it collides with site policy, changes
  * the Rust copy too, as the assertion below insists. An NV

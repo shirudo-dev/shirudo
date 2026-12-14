@@ -420,6 +420,15 @@ eventlog, is read with ``shirudo status --json`` on the target.
        pass retries it at a cost to the target until the device changes
        or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes.
+   * - ``BinariesCovered``, the eighth pair of ``cond``, at ``10``,
+       ``WARN``
+     - A file a loaded upatch labels or probes runs without it, most
+       often because an upgrade replaced the binary, or the check could
+       not run. The upatch stays loaded and its evidence unchanged, so
+       this pair and the ``degraded`` verdict are what shows it. Run
+       ``shirudo status`` on the target for the file and the reason,
+       and load the upatch again as :doc:`/operate/run/read-status`
+       describes.
    * - A counter of ``tamper`` rises
      - Something on the target tried an operation the guards refused.
        The counters start at zero each boot. See

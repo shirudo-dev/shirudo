@@ -7,7 +7,7 @@
 
 use core::ffi::{CStr, c_char, c_int};
 
-use crate::errno::{EBADMSG, EINPROGRESS, EKEYREJECTED, ENOENT, ESTALE, EXDEV};
+use crate::errno::{EBADMSG, EINPROGRESS, EKEYREJECTED, ENODATA, ENOENT, ESTALE, EXDEV};
 use crate::sys::libc::{printf, snprintf, strerror};
 use crate::text::strscpy;
 
@@ -59,6 +59,12 @@ pub struct ConditionsInput<'a> {
     pub(crate) xdp_uncovered_detail: Option<&'a CStr>,
     /// -errno when that could not be checked.
     pub(crate) xdp_coverage_rc: c_int,
+    /// Labeled or probed files without their upatch: upatch, path and
+    /// why.
+    pub(crate) binaries_uncovered: c_int,
+    pub(crate) binaries_uncovered_detail: Option<&'a CStr>,
+    /// -errno when that could not be checked.
+    pub(crate) binaries_coverage_rc: c_int,
 }
 
 /// One row in the status display. Names and status labels are static.
@@ -80,7 +86,7 @@ impl Condition {
 }
 
 /// `CONDITIONS_MAX`: the conditions there are.
-pub(crate) const CONDITIONS_MAX: usize = 7;
+pub(crate) const CONDITIONS_MAX: usize = 8;
 
 const OK: &CStr = c"OK";
 const WARN: &CStr = c"WARN";
@@ -238,7 +244,8 @@ fn set_fixed(c: &mut Condition, status: &'static CStr, detail: &CStr) {
 
 /// The conditions, as many as `out` holds, in their order: LsmAttached,
 /// KeyringSealed, ChainIntact, UpatchesMeasured, TpmMeasured,
-/// ConfigActive and XdpCovered; returns how many it wrote.
+/// ConfigActive, XdpCovered and BinariesCovered; returns how many it
+/// wrote.
 pub(crate) fn conditions(i: &ConditionsInput<'_>, out: &mut [Condition]) -> usize {
     let n = out.len().min(CONDITIONS_MAX);
     let mut it = out[..n].iter_mut();
@@ -383,7 +390,46 @@ pub(crate) fn conditions(i: &ConditionsInput<'_>, out: &mut [Condition]) -> usiz
             set_fixed(c, OK, c"every device an XDP upatch selects runs it");
         }
     }
+    if let Some(c) = it.next() {
+        binaries_condition(i, c);
+    }
     n
+}
+
+fn binaries_condition(i: &ConditionsInput<'_>, c: &mut Condition) {
+    c.kind = c"BinariesCovered";
+    if i.binaries_uncovered != 0 {
+        set_detail!(
+            c,
+            WARN,
+            c"%d files run without their upatch: %s",
+            i.binaries_uncovered,
+            or_unknown(i.binaries_uncovered_detail),
+        );
+    } else if i.binaries_coverage_rc == -ESTALE {
+        set_fixed(
+            c,
+            WARN,
+            c"file coverage not checked: an archive differs from the loaded payload",
+        );
+    } else if i.binaries_coverage_rc == -ENODATA {
+        set_fixed(
+            c,
+            WARN,
+            c"file coverage not checked: a load left no record of the files it probes",
+        );
+    } else if i.binaries_coverage_rc != 0 {
+        // SAFETY: a call that takes no pointer.
+        let reason = unsafe { strerror(-i.binaries_coverage_rc) };
+
+        set_detail!(c, WARN, c"file coverage not checked: %s", reason);
+    } else {
+        set_fixed(
+            c,
+            OK,
+            c"every labeled or probed file has its label or its probes",
+        );
+    }
 }
 
 /// The conditions as the table `shirudo status` prints.
@@ -433,7 +479,7 @@ pub(crate) fn status_verdict(i: &ConditionsInput<'_>) -> &'static CStr {
         c"init-pending"
     } else if i.config_seen != 0 && i.config_state == -EINPROGRESS {
         c"reboot-pending"
-    } else if i.chain_seen == 0 || i.xdp_uncovered != 0 {
+    } else if i.chain_seen == 0 || i.xdp_uncovered != 0 || i.binaries_uncovered != 0 {
         c"degraded"
     } else {
         c"ok"
@@ -476,9 +522,10 @@ pub(crate) fn status_reason<'a>(i: &ConditionsInput<'a>) -> &'a CStr {
         b"lsm-off" => c"LSM not attached, enforcement off",
         b"init-pending" => c".bpf keyring absent before init",
         b"reboot-pending" => c"a config activation is pending until the next reboot",
-        b"degraded" if i.chain_seen != 0 => c"a device an XDP upatch selects does not run it",
-        b"degraded" if i.tpm_reachable != 0 => c"no register bound this boot",
-        b"degraded" => c"no TPM answered",
+        b"degraded" if i.chain_seen == 0 && i.tpm_reachable != 0 => c"no register bound this boot",
+        b"degraded" if i.chain_seen == 0 => c"no TPM answered",
+        b"degraded" if i.xdp_uncovered != 0 => c"a device an XDP upatch selects does not run it",
+        b"degraded" => c"a file a upatch labels or probes runs without it",
         _ => c"",
     }
 }

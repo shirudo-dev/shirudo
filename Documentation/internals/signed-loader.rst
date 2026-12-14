@@ -181,7 +181,12 @@ serializers under ``serializers/``, maps under ``maps/`` and the test-run
 program at ``test`` beside it. A dot in the name is written as ``~d``
 there. The directory carries the
 ``security.bpf.shirudo.payload`` extended attribute with the payload
-digest, which only a task with runtime authority can set.
+digest, which only a task with runtime authority can set, and for a
+uprobe ``security.bpf.shirudo.probed`` with the device and inode of
+the file each program probes, written before the payload. ``status``
+compares that record with the file the signed path names, and each
+signed policy label with the file's ``security.bpf.shirudo.policy``,
+for its ``BinariesCovered`` condition.
 :doc:`kernel-interfaces` lists the attributes each call sets.
 XDP expands each program's signed class mask into links on matching
 interfaces in the initial network namespace, with one endpoint per veth
