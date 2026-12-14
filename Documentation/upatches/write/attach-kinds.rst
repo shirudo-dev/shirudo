@@ -553,11 +553,14 @@ the upatch does not load there, and ``bpm tree sync`` takes the failed
 ``add`` as applied and does not try it again, see `Missing attach
 targets`_.
 
-A boot restore does not fail on a ``"fail"`` link because it runs in
-the initrd, which holds other files than the root: the library a link
-names is usually not there. ``shirudo-xdp-reconcile.timer`` runs a pass
-5 seconds after boot and then every 60 seconds, which attaches the link
-in the root's file. Until that pass a process that maps the file runs
+A boot restore runs in the initrd and reads each file of a plan in the
+root file system below ``/sysroot``, so it attaches a link whose path
+holds a file of its build there before the first process of the root
+runs. It does not fail on a ``"fail"`` link whose path holds none: the
+file can have changed since the load, and ``init`` does not fail for
+that. ``shirudo-xdp-reconcile.timer`` runs a pass 5 seconds after boot
+and then every 60 seconds, which attaches the link once a file of its
+build is at the path. Until then a process that maps the file runs
 without the program.
 
 A file of the link's build can still refuse the link, in three ways:
@@ -590,11 +593,12 @@ journal has ``uprobe: cannot attach <program> at offset 0x<offset> of
 <file>: <reason>``. A ``"skip"`` link is left out, with the warning
 ``uprobe: skipping <program> at offset 0x<offset> of <file>: <reason>``. A
 reconcile pass goes on past either link, writes no line for it, and
-tries it again each time it runs. A boot restore leaves either link
-out and goes on, with the warning ``uprobe: <program> stays out of
-<file> at offset 0x<offset>, and the next reconcile pass records the
-refusal: <reason>`` for a ``"fail"`` link: a restore that failed on a
-file would fail ``init`` at every boot until the file changed.
+tries it again each time it runs. A boot restore, which reads the file
+in the root file system, leaves either link out and goes on, with the
+warning ``uprobe: <program> stays out of <file> at offset 0x<offset>,
+and the next reconcile pass records the refusal: <reason>`` for a
+``"fail"`` link: a restore that failed on a file would fail ``init`` at
+every boot until the file changed.
 
 Unlike a file that is not there, a refusal is recorded whatever
 ``on_refusal`` says. A load and a reconcile pass extend the measurement

@@ -1247,8 +1247,12 @@ uprobe_plan_build_id="$(readelf -n /tmp/shirudo-test-uprobe-target |
 [[ -n "$uprobe_plan_build_id" ]] || die "the uprobe target has no build ID"
 uprobe_plan_offset="$(function_offset /tmp/shirudo-test-uprobe-target fooFunc)" ||
 	die "cannot find the file offset of fooFunc in the uprobe target"
+uprobe_plan_cflags="-DUPROBE_PLAN_FOO_OFFSET=$uprobe_plan_offset -DUPROBE_PLAN_BUILD_ID=\"$uprobe_plan_build_id\""
 queue_fixture build_fixture uprobe-plan.bpf.c shirudo-test-uprobe-plan "$FIXTURE_WORK/trusted" \
-	"-DUPROBE_PLAN_FOO_OFFSET=$uprobe_plan_offset -DUPROBE_PLAN_BUILD_ID=\"$uprobe_plan_build_id\""
+	"$uprobe_plan_cflags"
+# The same upatch for a boot restore, which finds only the root disk.
+queue_fixture build_fixture uprobe-plan.bpf.c shirudo-test-uprobe-plan-root "$FIXTURE_WORK/trusted" \
+	"$uprobe_plan_cflags -DUPROBE_PLAN_DIR=\"/usr/local/lib/shirudo-test/uprobe-plan/\""
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
@@ -1334,7 +1338,7 @@ observability_anomaly_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 for device_fixture in xdp-virtual xdp-conflict xdp-vm tcx-a tcx-b \
 		tcx-order-a tcx-order-b tcx-order-c attach-maps \
-		attach-maps-plain attach-labels uprobe-plan; do
+		attach-maps-plain attach-labels uprobe-plan uprobe-plan-root; do
 	device_name="shirudo-test-$device_fixture"
 	device_payload="$("$REPO_ROOT/shirudo" upatch info \
 		"$TMP_DIR/fixtures/$device_name.upatch" --json | \

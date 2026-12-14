@@ -1239,7 +1239,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		attach_script_close(&script);
 		return 0;
 	}
-	ret = attach_script_plan(&script.script, u, ATTACH_REASON_EVENT, plan);
+	ret = attach_script_plan(-1, &script.script, u, ATTACH_REASON_EVENT, plan);
 	if (ret == -EINVAL) {
 		attach_script_close(&script);
 		w->c->nr_failed_scripts++;
@@ -1501,7 +1501,7 @@ static int plan_of_archive(const char *name,
 		return attach_script_record(script, &planned->u,
 					    ATTACH_REASON_EVENT, recorder,
 					    &planned->plan);
-	return attach_script_plan(script, &planned->u, ATTACH_REASON_EVENT,
+	return attach_script_plan(-1, script, &planned->u, ATTACH_REASON_EVENT,
 				  &planned->plan);
 }
 

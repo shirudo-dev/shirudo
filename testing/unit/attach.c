@@ -40,6 +40,8 @@ static const struct attach_program programs[] = {
 
 /* Whether the upatch of the next script shares the policy maps. */
 static bool shares_policy = true;
+/* The root the next script reads its files in. */
+static int files_root = -1;
 
 static int plan_of_sources(const struct attach_source *sources, __u32 nr,
 			   struct attach_plan *plan)
@@ -53,7 +55,7 @@ static int plan_of_sources(const struct attach_source *sources, __u32 nr,
 		.policy = shares_policy,
 	};
 
-	return attach_script_plan(&script, NULL, ATTACH_REASON_BOOT, plan);
+	return attach_script_plan(files_root, &script, NULL, ATTACH_REASON_BOOT, plan);
 }
 
 static int plan_of(const char *text, struct attach_plan *plan)
@@ -102,7 +104,7 @@ static void a_script_reads_the_rodata_of_its_upatch(void)
 	/* make -C testing runs from testing/, and by hand from the top of the tree. */
 	if (upatch_open(RODATA_UPATCH, &u))
 		ASSERT_EQ(upatch_open("testing/" RODATA_UPATCH, &u), 0);
-	ASSERT_EQ(attach_script_plan(&script, &u, ATTACH_REASON_BOOT, &plan), 0);
+	ASSERT_EQ(attach_script_plan(-1, &script, &u, ATTACH_REASON_BOOT, &plan), 0);
 	attach_plan_free(&plan);
 	upatch_close(&u);
 }
@@ -397,7 +399,7 @@ static int typed_plan(const char *entries, struct attach_plan *plan)
 	/* make -C testing runs from testing/, and by hand from the top of the tree. */
 	if (upatch_open(TYPED_UPATCH, &u))
 		ASSERT_EQ(upatch_open("testing/" TYPED_UPATCH, &u), 0);
-	ret = attach_script_plan(&script, &u, ATTACH_REASON_BOOT, plan);
+	ret = attach_script_plan(-1, &script, &u, ATTACH_REASON_BOOT, plan);
 	upatch_close(&u);
 	return ret;
 }
@@ -1105,7 +1107,7 @@ static void a_name_two_programs_share_names_neither(void)
 	};
 	struct attach_plan plan = {};
 
-	EXPECT_EQ(attach_script_plan(&script, NULL, ATTACH_REASON_LOAD, &plan), -EINVAL);
+	EXPECT_EQ(attach_script_plan(-1, &script, NULL, ATTACH_REASON_LOAD, &plan), -EINVAL);
 }
 
 static void a_plan_holds_as_many_links_as_the_cap(void)
@@ -1154,7 +1156,7 @@ static int placed_plan_of(const char *text, struct attach_plan *plan)
 		.nr_programs = ARRAY_SIZE(placed),
 	};
 
-	return attach_script_plan(&script, NULL, ATTACH_REASON_LOAD, plan);
+	return attach_script_plan(-1, &script, NULL, ATTACH_REASON_LOAD, plan);
 }
 
 static int probes_returned(const char *links, struct attach_plan *plan)
@@ -1756,6 +1758,29 @@ static void a_script_reads_the_build_id_of_a_file(void)
 	unlink("libssl.so.3.5");
 	unlink("notes.txt");
 	unlink("empty");
+	unit_tmpdir_leave(&tmp);
+}
+
+static void a_build_id_is_read_in_the_root_a_run_is_given(void)
+{
+	struct attach_plan plan = {};
+	struct unit_tmpdir tmp;
+
+	need_root();
+	unit_tmpdir_enter(&tmp, "shirudo-unit-attach");
+	file_of("libssl.so.3.5", NULL);
+	/* An absolute link, which a process with that root follows inside it. */
+	ASSERT_EQ(symlink("/libssl.so.3.5", "libssl.so.3"), 0);
+	files_root = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_TRUE(files_root >= 0);
+	EXPECT_EQ(plan_of(BODY("assert(shirudo.build_id('/libssl.so.3') == '"
+			       ELF_TEST_BUILD_ID_HEX "') "
+			       "assert(shirudo.build_id('/absent') == nil) "
+			       "return " ONE_LINK), &plan), 0);
+	attach_plan_free(&plan);
+	close(files_root);
+	unlink("libssl.so.3");
+	unlink("libssl.so.3.5");
 	unit_tmpdir_leave(&tmp);
 }
 
@@ -2622,6 +2647,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_dump_that_fails_is_an_error_of_the_script),
 	UNIT_CASE(a_run_makes_sixteen_dumps),
 	UNIT_CASE(a_script_reads_the_build_id_of_a_file),
+	UNIT_CASE(a_build_id_is_read_in_the_root_a_run_is_given),
 	UNIT_CASE(a_build_id_is_of_a_regular_file_at_an_absolute_path),
 	UNIT_CASE(a_run_reads_sixteen_build_ids),
 	UNIT_CASE(a_run_replays_the_build_ids_another_recorded),

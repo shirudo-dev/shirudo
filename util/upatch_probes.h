@@ -134,16 +134,17 @@ void probe_pins_free(struct probe_pins *pins);
 
 /*
  * Compares the links into files of the plan with the pins, which it takes
- * over, and with the files their paths name now, which stay open until
- * upatch_probes_free(): 0 or a negative errno. A link is its pin's when
- * the pin names its id and the kernel reports its program, offset and
- * cookie, as a uretprobe for a program of that kind.
+ * over, and with the files their paths name now in root_fd, -1 for the
+ * caller's root, which stay open until upatch_probes_free(): 0 or a
+ * negative errno. A link is its pin's when the pin names its id and the
+ * kernel reports its program, offset and cookie, as a uretprobe for a
+ * program of that kind.
  */
-int upatch_probes_compare(const struct attach_plan *plan,
+int upatch_probes_compare(int root_fd, const struct attach_plan *plan,
 			  const struct prog_spec *specs,
 			  struct probe_pins *pins, struct upatch_probes *out);
 
-/* upatch_probe_pins(), then upatch_probes_compare(). */
+/* upatch_probe_pins(), then upatch_probes_compare() in the caller's root. */
 int upatch_probes_read(const char *name, const struct prog_spec *specs,
 		       __u32 nr_progs, const struct attach_plan *plan,
 		       struct upatch_probes *out);

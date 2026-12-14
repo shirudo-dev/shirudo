@@ -373,7 +373,7 @@ int main(int argc, char **argv)
 	else if (!ret && replay)
 		ret = plan_replayed(&script, upatch, reason, replay, &plan);
 	else if (!ret)
-		ret = attach_script_plan(&script, upatch, reason, &plan);
+		ret = attach_script_plan(-1, &script, upatch, reason, &plan);
 	if (!ret && !export)
 		ret = print_plan(&script, &plan);
 	attach_plan_free(&plan);

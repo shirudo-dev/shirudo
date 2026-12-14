@@ -110,12 +110,13 @@ the switch to the root file system. It needs
    while that file stays, so the restore leaves it out of the set the
    register measures, removes its archive and leaves a mark for
    ``status`` under ``unrestored/`` in the private bpffs, which lasts
-   until the next boot. A path the signed metadata of a upatch names,
-   the binary of
-   a uprobe or a file that takes a policy label, is opened in the root
-   file system below ``/sysroot``, where a symbolic link resolves as it
-   does after the switch. The initrd has no file at such a path, or a
-   copy that no process of the root file system runs.
+   until the next boot. A path that the signed metadata of a upatch or
+   the plan of its attach script names, the binary of a uprobe, a file
+   a link of the plan goes into, a file whose build ID the script reads
+   or a file that takes a policy label, is opened in the root file
+   system below ``/sysroot``, where a symbolic link resolves as it does
+   after the switch. The initrd has no file at such a path, or a copy
+   that no process of the root file system runs.
 #. Bind the measurement register, extend it with one ``init`` event that
    covers the trust set, the restored set and the tree root, extend
    PCR 9 with the anchor, and write the record to

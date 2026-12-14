@@ -188,13 +188,13 @@ void probe_pins_free(struct probe_pins *pins)
 	*pins = (struct probe_pins){};
 }
 
-static void probe_file_read(struct probe_file *file, const char *path)
+static void probe_file_read(struct probe_file *file, int root_fd, const char *path)
 {
 	struct stat st;
 	int ret;
 
 	*file = (struct probe_file){ .path = path };
-	file->fd = elf_target_open(-1, path, &st);
+	file->fd = elf_target_open(root_fd, path, &st);
 	if (file->fd < 0)
 		return;
 	ret = on_overlayfs(file->fd);
@@ -217,7 +217,7 @@ static void probe_file_read(struct probe_file *file, const char *path)
 
 /* The list has room for a file of each link, so no entry moves. */
 static const struct probe_file *probe_file_of(struct upatch_probes *probes,
-					      const char *path)
+					      int root_fd, const char *path)
 {
 	__u32 i;
 
@@ -225,7 +225,7 @@ static const struct probe_file *probe_file_of(struct upatch_probes *probes,
 		if (!strcmp(probes->files[i].path, path))
 			return &probes->files[i];
 	}
-	probe_file_read(&probes->files[probes->nr_files], path);
+	probe_file_read(&probes->files[probes->nr_files], root_fd, path);
 	return &probes->files[probes->nr_files++];
 }
 
@@ -287,7 +287,7 @@ static const char *file_refusal(const struct attach_probe *probe,
 	return NULL;
 }
 
-static int probe_compare_one(struct upatch_probes *probes,
+static int probe_compare_one(struct upatch_probes *probes, int root_fd,
 			     const struct attach_probe *probe, bool retprobe,
 			     struct probe_status *st)
 {
@@ -299,7 +299,7 @@ static int probe_compare_one(struct upatch_probes *probes,
 	ret = upatch_probe_id(probe, st->id);
 	if (ret)
 		return ret;
-	st->file = probe_file_of(probes, probe->file);
+	st->file = probe_file_of(probes, root_fd, probe->file);
 	st->file_err = probe_file_holds(st->file, probe);
 	for (i = 0; i < probes->pins.nr; i++) {
 		const struct probe_pinned *pinned = &probes->pins.links[i];
@@ -335,7 +335,7 @@ static int probe_compare_one(struct upatch_probes *probes,
 	return 0;
 }
 
-int upatch_probes_compare(const struct attach_plan *plan,
+int upatch_probes_compare(int root_fd, const struct attach_plan *plan,
 			  const struct prog_spec *specs,
 			  struct probe_pins *pins, struct upatch_probes *out)
 {
@@ -353,8 +353,8 @@ int upatch_probes_compare(const struct attach_plan *plan,
 		const struct attach_probe *probe = &plan->probes[i];
 		__u32 kind = specs[probe->program].kind;
 
-		ret = probe_compare_one(out, probe, kind == UPATCH_ATTACH_URETPROBE_PLAN,
-					&out->status[i]);
+		ret = probe_compare_one(out, root_fd, probe,
+					kind == UPATCH_ATTACH_URETPROBE_PLAN, &out->status[i]);
 	}
 	return ret;
 }
@@ -369,7 +369,7 @@ int upatch_probes_read(const char *name, const struct prog_spec *specs,
 	*out = (struct upatch_probes){};
 	ret = upatch_probe_pins(name, specs, nr_progs, &pins);
 	if (!ret)
-		ret = upatch_probes_compare(plan, specs, &pins, out);
+		ret = upatch_probes_compare(-1, plan, specs, &pins, out);
 	probe_pins_free(&pins);
 	return ret;
 }

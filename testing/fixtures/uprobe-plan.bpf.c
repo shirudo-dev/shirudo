@@ -14,14 +14,21 @@ const struct attach_manifest uprobe_plan_attach SEC(".rodata") = {
 	.entrypoint = "attach",
 };
 
+/* A boot restore finds no file under /tmp, so its fixture names a directory of the root disk. */
+#ifndef UPROBE_PLAN_DIR
+#define UPROBE_PLAN_DIR "/tmp/shirudo-uprobe-plan/"
+#endif
+
 /*
  * The build of uprobe-target.c that the bundle ships: its build ID in
- * hex and the file offset of fooFunc, which the bundle's build passes in.
+ * hex and the file offset of fooFunc, which the bundle's build passes in,
+ * then the directory of the files the script reads.
  */
 const volatile struct {
 	__u32	foo_offset;
 	char	build_id[129];
-} uprobe_plan_target = { UPROBE_PLAN_FOO_OFFSET, UPROBE_PLAN_BUILD_ID };
+	char	dir[64];
+} uprobe_plan_target = { UPROBE_PLAN_FOO_OFFSET, UPROBE_PLAN_BUILD_ID, UPROBE_PLAN_DIR };
 
 enum {
 	HIT_CALLS,

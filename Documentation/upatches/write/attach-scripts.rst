@@ -272,7 +272,9 @@ Which build of a library a node has is not on netlink.
 ``shirudo.build_id(path)`` returns the GNU build ID of the regular file
 at an absolute path as lower-case hexadecimal text. It returns ``nil``
 when no file is there, and when the file is no ELF file with a build ID
-of 1 to 64 bytes. Nothing else of the file reaches the script:
+of 1 to 64 bytes. Nothing else of the file reaches the script. A boot
+restore, which runs in the initrd, resolves the path in the root file
+system the node boots into, as it does the path of a link into a file:
 
 .. code-block:: lua
 
@@ -1110,10 +1112,11 @@ loader whose data holds it, so an edited script never runs.
        name and writes the map entries of the second plan. Then labels
        the files of that plan, in the order of the paths.
    * - Boot restore
-     - The same with one run of the script, except that a ``"fail"``
-       link whose path names no file of its build does not fail the
-       restore: the initrd holds other files than the root, and a
-       reconcile pass attaches the link later.
+     - The same with one run of the script and the files read in the
+       root file system, except that a ``"fail"`` link whose path names
+       no file of its build does not fail the restore: the file can
+       have changed since the load, and a reconcile pass attaches the
+       link once a file of its build is there.
    * - ``upatch reconcile``
      - Writes the map entries when a map lacks one, and labels the
        files that lack a bit. Then attaches the links the upatch lacks

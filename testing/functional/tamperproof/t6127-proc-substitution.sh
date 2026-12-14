@@ -30,7 +30,7 @@ TARGET="$FIXTURES/shirudo-test-uprobe-target"
 RUNTIME=/tmp/shirudo-test-uprobe-target
 PLAN=shirudo-test-uprobe-plan
 PLAN_PIN="/run/shirudo/bpffs/upatches/$PLAN"
-# The directory testing/fixtures/uprobe-plan.lua names.
+# The directory the plan of that fixture reads.
 PLAN_DIR=/tmp/shirudo-uprobe-plan
 [ -s "$LOAD" ] && [ -s "$UNLOAD" ] || test_skip_all "missing lifecycle fixture"
 [ -s "$FIXTURES/$UPROBE.upatch" ] && [ -s "$FIXTURES/$UPROBE.unload.upatch" ] &&

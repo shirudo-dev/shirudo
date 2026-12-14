@@ -62,6 +62,8 @@ struct attach_run {
 	__u32				nr_attached;
 	struct json_emit		*body;
 	const struct upatch		*upatch;
+	/* Where the run reads the build ID of a file, -1 for the caller's root. */
+	int				root_fd;
 	/* The BTF of the upatch, NULL for a run without one. */
 	struct btf			*btf;
 	struct rodata_vars		rodata;
@@ -307,13 +309,14 @@ static int host_nl_dump(lua_State *L)
  * is there or the file is no ELF file with one. A file of another kind is
  * -ESTALE.
  */
-static int file_build_id(const char *path, __u8 id[UPATCH_BUILD_ID_MAX], __u32 *id_len)
+static int file_build_id(int root_fd, const char *path, __u8 id[UPATCH_BUILD_ID_MAX],
+			 __u32 *id_len)
 {
 	struct stat st;
 	int fd;
 
 	*id_len = 0;
-	fd = elf_target_open(-1, path, &st);
+	fd = elf_target_open(root_fd, path, &st);
 	if (fd == -ENOENT || fd == -ENOTDIR)
 		return 0;
 	if (fd < 0)
@@ -341,7 +344,7 @@ static int read_build_id(struct attach_run *run, const char *path, size_t path_l
 		*id_len = recorded->id_len;
 		return 0;
 	}
-	ret = file_build_id(path, id, id_len);
+	ret = file_build_id(run->root_fd, path, id, id_len);
 	if (ret)
 		return ret;
 	if (run->recorder)
@@ -2353,13 +2356,14 @@ static int plan_of_run(struct attach_run *run, struct attach_plan *plan)
 	return 0;
 }
 
-int attach_script_plan(const struct attach_script *script,
+int attach_script_plan(int root_fd, const struct attach_script *script,
 		       const struct upatch *u, enum attach_reason reason,
 		       struct attach_plan *plan)
 {
 	struct attach_run run = {
 		.script = script,
 		.upatch = u,
+		.root_fd = root_fd,
 		.reason = reason,
 	};
 
@@ -2375,6 +2379,7 @@ int attach_script_record(const struct attach_script *script,
 		.script = script,
 		.upatch = u,
 		.reason = reason,
+		.root_fd = -1,
 		.recorder = recorder,
 	};
 
@@ -2390,6 +2395,7 @@ int attach_script_replay(const struct attach_script *script,
 		.script = script,
 		.upatch = u,
 		.reason = reason,
+		.root_fd = -1,
 		.recording = recording,
 	};
 
@@ -2408,6 +2414,7 @@ int attach_script_export(const struct attach_script *script,
 		.upatch = u,
 		.attached = links,
 		.nr_attached = nr_links,
+		.root_fd = -1,
 		.body = &body,
 	};
 	int ret;

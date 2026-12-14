@@ -892,7 +892,13 @@ signed config image.
        uprobe and a policy label on a file of the root disk: the next
        boot restores it from the initrd, which has no file at that
        path, ``init`` completes, and the probe and the label are in the
-       file the boot finds, a copy renamed over the loaded one
+       file the boot finds, a copy renamed over the loaded one. A
+       second upatch whose plan names files of the root disk: the boot
+       puts its links into the file of their build, leaves out with a
+       warning in the journal a link without a file and one that its
+       file refuses, neither of which asks to be skipped, and
+       completes; the first reconcile pass records one
+       ``link_refused`` event and attaches the link whose file arrived
    * - ``t5109-restore-leaves-out``
      - In ``functional/image-reboot/``, with ``t5106``. Two upatches
        whose uprobe target the next boot does not find as built, one
@@ -1937,13 +1943,14 @@ Coverage by area
        ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi`` and
        ``uprobe.multi.s`` (``t3107``), ``usdt`` and ``usdt.s`` (``t3123``),
        ``uprobe`` and ``uretprobe`` by plan (``t3130``), a ``uprobe``
-       restored at boot (``t5108``) and left out at one (``t5109``), a
-       probed file replaced under a loaded upatch (``t3122``), a target
-       on overlayfs refused (``t6161``). Unit:
+       and the links of a plan restored at boot (``t5108``), a
+       ``uprobe`` left out at one (``t5109``), a probed file replaced
+       under a loaded upatch (``t3122``), a target on overlayfs refused
+       (``t6161``). Unit:
        ``elf_target``, the open and the build ID check of a uprobe's
        binary, ``upatch_files``, ``upatch_pins``, and
        ``upatch_probes``, the links of a plan into files against the
-       pins
+       pins, with the files read in the root a boot restore is given
    * - bpffs pins and mounts
      - ``t4101``, ``t6105``, ``t6106``, ``t6108``, ``t6120``,
        ``t6121``
@@ -2203,11 +2210,10 @@ Most of these attacks are open threats in
   a load and its links: the load runs its script under the register
   lock, so no test can hold it there. ``t3112`` covers the reconcile
   pass, whose second run of the script goes through the same code.
-- A boot restore of a upatch whose plan puts a program into a file:
-  the links it leaves out while the initrd lacks the file, the
-  warning for one that does not ask to be skipped, and a file of the
-  initrd that refuses a link. ``t3130`` covers the
-  load and the reconcile pass that attaches them later.
+- A boot restore of a upatch whose plan puts a program into a file on
+  overlayfs, or into one whose probe the kernel refuses: ``t5108``
+  boots with a link that a file refuses for the bytes at its offset,
+  and the three refusals take the same path through the restore.
 - A link of a plan into a file whose probe the kernel refuses
   (``uprobe_refused``): no test has a file with the build ID of a link
   and an offset the kernel takes no probe at, so nothing runs its

@@ -159,7 +159,7 @@ static void a_link_whose_file_is_of_its_build_is_to_attach(void)
 	write_library(LIBRARY, false, &st);
 	probe_into(&probe, LIBRARY);
 	plan.probes = &probe;
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
 	ASSERT_UEQ(probes.nr_status, 1);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_PENDING);
 	EXPECT_TRUE(probes.status[0].to_attach);
@@ -214,7 +214,7 @@ static void a_file_on_overlayfs_is_marked_as_one(void)
 	probe_into(&probe[0], "merged/" LIBRARY);
 	probe_into(&probe[1], "lower/" LIBRARY);
 	plan.probes = probe;
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
 	EXPECT_TRUE(probes.status[0].file->overlay);
 	EXPECT_TRUE(probes.status[0].to_attach);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_REFUSED);
@@ -244,7 +244,7 @@ static void a_link_with_a_pin_in_its_file_is_attached(void)
 	plan.probes = &probe;
 	pinned_in(&pinned, &probe, &st);
 	pins_of(&pins, &pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_UEQ(pins.nr, 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_ATTACHED);
 	EXPECT_FALSE(probes.status[0].to_attach);
@@ -277,7 +277,7 @@ static void a_link_stays_in_a_file_that_its_path_no_longer_names(void)
 
 	write_library(LIBRARY, true, &after);
 	pins_of(&pins, &pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_ATTACHED);
 	EXPECT_EQ(probes.status[0].file_err, -ESTALE);
 	EXPECT_TRUE(probes.planned[0]);
@@ -286,7 +286,7 @@ static void a_link_stays_in_a_file_that_its_path_no_longer_names(void)
 
 	ASSERT_EQ(unlink(LIBRARY), 0);
 	pins_of(&pins, &pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_ATTACHED);
 	EXPECT_EQ(probes.status[0].file_err, -ENOENT);
 	EXPECT_TRUE(upatch_probes_applied(&probes));
@@ -314,7 +314,7 @@ static void a_link_goes_into_a_new_file_of_its_build_as_well(void)
 	plan.probes = &probe;
 	pinned_in(&pinned[0], &probe, &before);
 	pins_of(&pins, pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_PENDING);
 	EXPECT_TRUE(probes.status[0].to_attach);
 	EXPECT_TRUE(probes.planned[0]);
@@ -323,7 +323,7 @@ static void a_link_goes_into_a_new_file_of_its_build_as_well(void)
 
 	pinned_in(&pinned[1], &probe, &after);
 	pins_of(&pins, pinned, 2);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_ATTACHED);
 	EXPECT_TRUE(probes.planned[0] && probes.planned[1]);
 	EXPECT_TRUE(upatch_probes_applied(&probes));
@@ -341,7 +341,7 @@ static void status_without_pins(const struct attach_probe *probe,
 	struct probe_pins none = {};
 
 	plan.probes = (struct attach_probe *)probe;
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
 	*status = probes.status[0];
 	status->file = NULL;
 	EXPECT_TRUE(upatch_probes_applied(&probes));
@@ -398,7 +398,7 @@ static void status_in_its_file(const struct attach_probe *probe,
 	struct probe_pins none = {};
 
 	plan.probes = (struct attach_probe *)probe;
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
 	*status = probes.status[0];
 	status->file = NULL;
 	EXPECT_FALSE(upatch_probes_applied(&probes));
@@ -455,6 +455,37 @@ static void a_link_whose_file_holds_other_bytes_is_refused_or_left_out(void)
 	unit_tmpdir_leave(&tmp);
 }
 
+static void the_files_of_a_plan_are_those_of_the_root_given(void)
+{
+	static const char library[] = "/shirudo-unit-probes-" LIBRARY;
+	struct attach_plan plan = { .nr_probes = 1 };
+	struct upatch_probes probes;
+	struct probe_pins none = {};
+	struct attach_probe probe;
+	struct unit_tmpdir tmp;
+	struct stat st;
+	int root;
+
+	need_root();
+	unit_tmpdir_enter(&tmp, "shirudo-unit-probes");
+	write_library(library + 1, false, &st);
+	probe_into(&probe, library);
+	plan.probes = &probe;
+	root = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_TRUE(root >= 0);
+	ASSERT_EQ(upatch_probes_compare(root, &plan, specs, &none, &probes), 0);
+	EXPECT_TRUE(probes.status[0].to_attach);
+	ASSERT_TRUE(probes.status[0].file->fd >= 0);
+	EXPECT_TRUE(probes.status[0].file->ino == st.st_ino);
+	upatch_probes_free(&probes);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
+	EXPECT_EQ(probes.status[0].file_err, -ENOENT);
+	upatch_probes_free(&probes);
+	close(root);
+	ASSERT_EQ(unlink(library + 1), 0);
+	unit_tmpdir_leave(&tmp);
+}
+
 /* A pin is its link's only when the kernel reports what the plan names. */
 static void a_pin_the_plan_does_not_name_is_not_planned(void)
 {
@@ -480,7 +511,7 @@ static void a_pin_the_plan_does_not_name_is_not_planned(void)
 	pinned[3].retprobe = true;
 	pinned[4].program = UINT32_MAX;
 	pins_of(&pins, pinned, ARRAY_SIZE(pinned));
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	for (i = 0; i < ARRAY_SIZE(pinned); i++)
 		EXPECT_FALSE(probes.planned[i]);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_PENDING);
@@ -510,7 +541,7 @@ static void a_return_probe_is_the_pin_of_a_return_program(void)
 	pinned_in(&pinned, &probe, &st);
 	EXPECT_TRUE(pinned.retprobe);
 	pins_of(&pins, &pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_EQ(probes.status[0].state, UPATCH_LINK_ATTACHED);
 	upatch_probes_free(&probes);
 	unlink(LIBRARY);
@@ -534,7 +565,7 @@ static void the_links_of_a_path_share_one_open_file(void)
 	probe[1].offset = 0x80;
 	probe_into(&probe[2], "libcrypto.so.3");
 	plan.probes = probe;
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &none, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &none, &probes), 0);
 	EXPECT_UEQ(probes.nr_files, 2);
 	EXPECT_TRUE(probes.status[0].file == probes.status[1].file);
 	EXPECT_TRUE(probes.status[0].file != probes.status[2].file);
@@ -551,12 +582,12 @@ static void a_plan_without_links_into_files_has_nothing_to_do(void)
 	struct probe_pinned pinned = { .program = 0 };
 	struct probe_pins pins = {};
 
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_TRUE(upatch_probes_applied(&probes));
 	upatch_probes_free(&probes);
 
 	pins_of(&pins, &pinned, 1);
-	ASSERT_EQ(upatch_probes_compare(&plan, specs, &pins, &probes), 0);
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, specs, &pins, &probes), 0);
 	EXPECT_FALSE(upatch_probes_applied(&probes));
 	upatch_probes_free(&probes);
 }
@@ -585,6 +616,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_pin_the_plan_does_not_name_is_not_planned),
 	UNIT_CASE(a_return_probe_is_the_pin_of_a_return_program),
 	UNIT_CASE(the_links_of_a_path_share_one_open_file),
+	UNIT_CASE(the_files_of_a_plan_are_those_of_the_root_given),
 	UNIT_CASE(a_plan_without_links_into_files_has_nothing_to_do),
 	UNIT_CASE(a_refusal_has_a_text_and_an_errno),
 	{}

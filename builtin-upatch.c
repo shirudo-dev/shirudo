@@ -2149,6 +2149,7 @@ struct device_plan {
 	const struct attach_program	*programs;	/* of the script */
 	struct link_refusals		*refused;	/* NULL at boot restore */
 	struct tcx_links		*tcx;
+	int				root_fd;	/* of the files its links go into */
 };
 
 /*
@@ -2572,10 +2573,10 @@ static int probe_refusal_skipped(const char *label, const char *function,
  * Attaches the links of the plan that put program into files, each pinned
  * for name. A link whose path names no file of its build is left out when
  * it says so and fails a load otherwise. A boot restore goes on without
- * it, since the initrd has other files than the root: status reports the
- * link, and a reconcile pass attaches it once its file is there. A link
- * that a file of its build refuses is left out or fails either of them,
- * as the link says.
+ * it, since the file can have changed after the load and init is not to
+ * fail for that: a reconcile pass attaches the link once a file of its
+ * build is there. A link that a file of its build refuses is left out or
+ * fails either of them, as the link says.
  */
 static int attach_probe_links(const char *name, __u32 program, __u32 kind,
 			      int prog_fd, const struct device_plan *by,
@@ -2762,7 +2763,7 @@ static int attach_and_pin_progs(const struct prog_desc *progs,
 		struct probe_pins none = {};
 
 		/* A load starts without a pin, so each link is to attach or to leave out. */
-		ret = upatch_probes_compare(by->plan, specs, &none, &probes);
+		ret = upatch_probes_compare(by->root_fd, by->plan, specs, &none, &probes);
 		if (ret)
 			goto out;
 	}
@@ -3795,7 +3796,7 @@ static int upatch_attach_plan(struct signed_load *sl)
 			 "not in the initial network namespace");
 		return 1;
 	}
-	ret = attach_script_plan(&sl->script.script, sl->u,
+	ret = attach_script_plan(sl->root_fd, &sl->script.script, sl->u,
 				 rep ? ATTACH_REASON_LOAD : ATTACH_REASON_BOOT,
 				 &sl->plan);
 	if (!ret) {
@@ -3959,6 +3960,7 @@ static int upatch_attach(struct signed_load *sl)
 		.programs	= sl->script.script.programs,
 		.refused	= sl->refused,
 		.tcx		= &sl->tcx,
+		.root_fd	= sl->root_fd,
 	};
 	int ret;
 
@@ -4044,7 +4046,7 @@ static int device_links_confirm(const char *name,
 	__u32 next;
 	int ret;
 
-	*script_err = attach_script_plan(script, u, reason, second);
+	*script_err = attach_script_plan(-1, script, u, reason, second);
 	ret = upatch_device_pins(name, specs, u->hdr.nr_progs, &pins, &next);
 	if (!ret)
 		ret = unconfirmed_links_remove(name, specs,
@@ -8040,7 +8042,7 @@ static int reconcile_upatch(const struct xdp_work *w, bool *script_failed,
 	struct attach_plan plan;
 	int ret;
 
-	ret = attach_script_plan(&w->script.script, &w->u, ATTACH_REASON_EVENT,
+	ret = attach_script_plan(-1, &w->script.script, &w->u, ATTACH_REASON_EVENT,
 				 &plan);
 	if (ret == -EINVAL) {
 		pr_err("upatch reconcile: the attach script of %s failed, so its map entries and links stay as they are",

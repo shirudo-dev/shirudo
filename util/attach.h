@@ -177,15 +177,18 @@ struct attach_plan {
  * u is the upatch of the script, whose .rodata variables the function
  * reads as input.rodata, or NULL for an empty table. The run parses the
  * BTF of u, so its caller has the bytes verified first.
+ *
+ * The script reads the build ID of a file in root_fd, where
+ * open_in_root() resolves its path: -1 for the caller's root.
  */
-int attach_script_plan(const struct attach_script *script,
+int attach_script_plan(int root_fd, const struct attach_script *script,
 		       const struct upatch *u, enum attach_reason reason,
 		       struct attach_plan *plan);
 void attach_plan_free(struct attach_plan *plan);
 
 /*
- * As attach_script_plan(), and adds each dump the kernel answers to the
- * recorder, the dumps of a run that fails among them. A dump the recorder
+ * As attach_script_plan() in the caller's root, and adds each dump the
+ * kernel answers to the recorder, the dumps of a run that fails among them. A dump the recorder
  * cannot take changes nothing of the run: attach_recorder_bytes() says so.
  */
 int attach_script_record(const struct attach_script *script,
