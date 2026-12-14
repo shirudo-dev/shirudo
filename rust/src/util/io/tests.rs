@@ -1111,10 +1111,11 @@ fn open_at_root_resolves_as_the_root_would() {
     let fd = open_at_root(root, c"/up", O_RDONLY).unwrap();
     assert!(same_file(&fd, &want));
     assert_eq!(open_at_root(root, &outside, O_RDONLY).err(), Some(-ENOENT));
-    assert_eq!(
-        open_at_root(root, c"/proc/self/exe", O_RDONLY).err(),
-        Some(-ENOENT)
-    );
+    // QEMU user emulation, which CI runs riscv64 under, answers an open of
+    // /proc/self/exe itself, with ELOOP under RESOLVE_NO_MAGICLINKS, where
+    // the kernel resolves the path in the root and finds nothing.
+    let err = open_at_root(root, c"/proc/self/exe", O_RDONLY).err();
+    assert!(err == Some(-ENOENT) || err == Some(-ELOOP), "{err:?}");
     assert_eq!(
         open_at_root(root, c"usr/lib", O_RDONLY).err(),
         Some(-EINVAL)
