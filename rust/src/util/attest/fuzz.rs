@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Authors of shirudo
 
 //! fuzz-attest: evidence verified against a nonce, made a credential
-//! challenge of with presented keys trusted, and read as a challenge.
+//! challenge of with presented keys trusted, and parsed and read as a
+//! challenge.
 
-use super::{AttestChallengePolicy, AttestExpect, Report, challenge_make, challenge_read, verify};
+use super::{
+    AttestChallengePolicy, AttestExpect, Report, challenge_make, challenge_parse, challenge_read,
+    verify,
+};
 use core::ffi::{CStr, c_int};
 use std::sync::OnceLock;
 
@@ -27,6 +31,7 @@ fuzz_target!(shirudo_fuzz_attest, shirudo_fuzz_attest_init, |data| {
     };
     let _ = verify(data, &expect, &mut Report::new(REPORT_MAX));
     let _ = challenge_make(data, &pol, &mut Report::new(REPORT_MAX));
+    let _ = challenge_parse(data);
     if let Some(input) = input_file(data) {
         let _ = challenge_read(&input.path);
     }
