@@ -2081,17 +2081,17 @@ R21 upatches can be neutralized by changing their targets
    That entry lasts for the boot; from the next boot on only the loaded
    set shows that the upatch is missing, so an operator who reads the
    verdict alone does not see it. Before a reboot the evidence does not
-   show a replaced file: the register
-   records the load, not the file its probes are in, and ``attest
-   verify`` gives the verdict it gave before. ``status`` does:
-   ``BinariesCovered`` compares the file the path names with the device
-   and inode the load recorded on the pin directory, lists a file that
-   was replaced or rewritten and gives the verdict ``degraded``, which
-   the keepalive carries in its TPM-quoted body. A file root moves away
-   from the path is not listed, and a process root starts from the copy
-   it kept elsewhere runs without the probes: the condition says what
-   the signed path names, not what runs. Root can stop the keepalive,
-   which its collector sees as silence.
+   show a replaced file: the register records the load, not the file its
+   probes are in, and ``attest verify`` gives the verdict it gave
+   before. ``status`` does: ``BinariesCovered`` compares the file the
+   path names with the device and inode the load recorded on the pin
+   directory, lists a file that was replaced or rewritten, or a path it
+   cannot read, and gives the verdict ``degraded``, which the keepalive
+   carries in its TPM-quoted body. A file root moves away from the path
+   is not listed, and a process root starts from the copy it kept
+   elsewhere runs without the probes: the condition says what the signed
+   path names, not what runs. Root can stop the keepalive, which its
+   collector sees as silence.
    Disabling kprobes through debugfs is
    a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
    and debugfs cases are readings of the kernel source and are not

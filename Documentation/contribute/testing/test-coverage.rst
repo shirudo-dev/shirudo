@@ -430,14 +430,15 @@ signed config image.
        list through ``tp_btf/sched_process_exit``
    * - ``t3122-binaries-covered``
      - ``status`` lists under ``BinariesCovered`` a file that lost its
-       policy label, a copy renamed over a probed file and another
-       build in its place, each once with what happened to it, gives
-       the verdict ``degraded`` and sets the condition's pair in the
-       keepalive body; a load of the upatch again clears it, and a path
-       that names no file is not listed. The location names a replaced
-       file by its signed path. The file rewritten in place, the
-       patterns and the reasons a check cannot run are covered by the
-       ``upatch_files`` and ``conditions`` unit cases
+       policy label, a copy renamed over a probed file, another build in
+       its place and a path that cannot be read, each once with what
+       happened to it, gives the verdict ``degraded`` and sets the
+       condition's pair in the keepalive body; a load of the upatch
+       again clears it, and a path that names no file is not listed. The
+       location names a replaced file by its signed path. The file
+       rewritten in place, the patterns and the reasons a check cannot
+       run are covered by the ``upatch_files`` and ``conditions`` unit
+       cases
    * - ``t3123-usdt``
      - A live ``usdt`` upatch reads a register, a memory and a constant
        argument at every site of two probes of a host-built target, and

@@ -84,31 +84,35 @@ static bool no_file(int err)
 }
 
 /*
- * Sets why for a file to report and leaves it NULL for none; -errno
- * when the file cannot be checked. The probes are in the inode the load
- * found, at the offsets of its build: another inode at the path has
- * none, and other bytes in that inode have them where that build had
- * its functions.
+ * A path that names something the walk cannot look at is reported like a
+ * file without its probes, and the walk goes on. Ending the walk there
+ * would let root hide a replaced file behind a link to itself at a path
+ * that is checked before it.
  */
-static int probed_changed(const struct prog_spec *spec,
-			  const struct upatch_probed *file, const char **why)
+#define UNREAD	"cannot be read"
+
+/*
+ * Why the file at the path of spec is one to report, or NULL. The probes
+ * are in the inode the load found, at the offsets of its build: another
+ * inode at the path has none, and other bytes in that inode have them
+ * where that build had its functions.
+ */
+static const char *probed_changed(const struct prog_spec *spec,
+				  const struct upatch_probed *file)
 {
 	int same_build = 0;
 	struct stat st;
 
-	*why = NULL;
 	if (stat(spec->uprobe_path, &st))
-		return no_file(-errno) ? 0 : -errno;
+		return no_file(-errno) ? NULL : UNREAD;
 	if (S_ISREG(st.st_mode))
 		same_build = build_matches(spec);
 	if (same_build < 0)
-		return no_file(same_build) ? 0 : same_build;
+		return no_file(same_build) ? NULL : UNREAD;
 	if (st.st_dev != file->dev || st.st_ino != file->ino)
-		*why = same_build ? "replaced by a copy of the same build" :
+		return same_build ? "replaced by a copy of the same build" :
 				    "replaced by another build";
-	else if (!same_build)
-		*why = "rewritten in place";
-	return 0;
+	return same_build ? NULL : "rewritten in place";
 }
 
 static int each_probed_changed(const struct upatch_files *files,
@@ -125,12 +129,10 @@ static int each_probed_changed(const struct upatch_files *files,
 			continue;
 		if (nr_seen == files->nr_probed)
 			return -ENODATA;
-		why = NULL;
-		ret = path_of_earlier_spec(specs, i) ? 0 :
-		      probed_changed(&specs[i], &files->probed[nr_seen], &why);
+		why = path_of_earlier_spec(specs, i) ? NULL :
+		      probed_changed(&specs[i], &files->probed[nr_seen]);
 		nr_seen++;
-		if (why)
-			ret = cb(specs[i].uprobe_path, why, ctx);
+		ret = why ? cb(specs[i].uprobe_path, why, ctx) : 0;
 		if (ret)
 			return ret;
 	}
@@ -146,16 +148,13 @@ static bool reported_as_probed(const struct upatch_files *files,
 {
 	const struct prog_spec *specs = files->specs;
 	size_t nr_seen = 0;
-	const char *why;
 	__u32 i;
 
 	for (i = 0; i < files->nr_progs && nr_seen < files->nr_probed; i++) {
 		if (!kind_has_uprobe_target(specs[i].kind))
 			continue;
 		if (!strcmp(specs[i].uprobe_path, path))
-			return !probed_changed(&specs[i],
-					       &files->probed[nr_seen],
-					       &why) && why;
+			return probed_changed(&specs[i], &files->probed[nr_seen]);
 		nr_seen++;
 	}
 	return false;
@@ -167,7 +166,10 @@ struct label_walk {
 	void				*ctx;
 };
 
-/* 1 when the file at path lacks bit, 0 when it has it or is not there. */
+/*
+ * 1 when the file at path lacks bit, 0 when it has it or is not there,
+ * -errno when its label cannot be read.
+ */
 static int label_missing(const char *path, __u64 bit, bool follow)
 {
 	__u64 label = 0;
@@ -187,9 +189,9 @@ static int label_one(const struct label_walk *w, const char *path, __u64 bit,
 {
 	int ret = label_missing(path, bit, follow);
 
-	if (ret != 1 || reported_as_probed(w->files, path))
-		return min(ret, 0);
-	return w->cb(path, "no policy label", w->ctx);
+	if (!ret || reported_as_probed(w->files, path))
+		return 0;
+	return w->cb(path, ret < 0 ? UNREAD : "no policy label", w->ctx);
 }
 
 /* As a load labels them: the regular files of the directory itself. */
@@ -235,7 +237,7 @@ static int label_pattern(const struct label_walk *w,
 	dir_path[pattern - entry->path] = '\0';
 	dir = opendir(dir_path);
 	if (!dir)
-		return no_file(-errno) ? 0 : -errno;
+		return no_file(-errno) ? 0 : w->cb(dir_path, UNREAD, w->ctx);
 	ret = label_matches(w, dir, dir_path, pattern,
 			    le64_to_cpu(entry->bit));
 	closedir(dir);

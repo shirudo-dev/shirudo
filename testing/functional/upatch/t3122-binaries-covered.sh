@@ -4,8 +4,9 @@
 #
 # t3122 -- status tells when a file a loaded upatch labels or probes runs
 # without it. BinariesCovered warns for a file that lost its policy label,
-# for a copy renamed over the probed file and for another build in its
-# place, each named once with what happened to it; the verdict is degraded
+# for a copy renamed over the probed file, for another build in its place
+# and for a path that cannot be read, such as a symbolic link to itself,
+# each named once with what happened to it; the verdict is degraded
 # and the keepalive carries the condition. The location keeps naming the
 # probe by its signed path. A load of the upatch again clears the
 # condition.
@@ -116,6 +117,12 @@ test_expect_success 'status still names the probe by its signed path' '
 test_expect_success 'another build in its place is told from a copy' '
 	replace_with /bin/true &&
 	expect_warn "replaced by another build"
+'
+
+test_expect_success 'a path that cannot be read is reported' '
+	rm "$TARGET" &&
+	ln -s "$TARGET" "$TARGET" &&
+	expect_warn "cannot be read"
 '
 
 test_expect_success 'a load of the upatch again covers the file' '

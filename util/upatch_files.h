@@ -52,11 +52,11 @@ typedef int (*upatch_file_cb)(const char *path, const char *why, void *ctx);
  * why: one a uprobe program names that is not the inode probed or no
  * longer the build the program was made for, and one a label names, or
  * a regular file a label's pattern matches, without the bit of its
- * entry. A path that names no file is none: nothing runs from it.
- * Both walks run, and the first to fail gives the result: -ENODATA when
- * probed holds fewer files than specs has uprobe programs, -EINVAL for
- * labels that do not parse, or the -errno of a path that cannot be
- * looked at.
+ * entry. A path that names no file is none: nothing runs from it, and
+ * one that names something the walk cannot look at is reported like a
+ * file, as "cannot be read". Both walks run, and the first to fail gives
+ * the result: -ENODATA when probed holds fewer files than specs has
+ * uprobe programs, -EINVAL for labels that do not parse.
  */
 int upatch_files_each_uncovered(const struct upatch_files *files,
 				upatch_file_cb cb, void *ctx) __must_check;

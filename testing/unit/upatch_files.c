@@ -197,6 +197,30 @@ static void a_path_without_a_file_is_not_reported(void)
 	drop_dir();
 }
 
+/* Root makes such a path with a symbolic link to itself. */
+static void a_path_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
+{
+	struct upatch_probed probed[2];
+	struct prog_spec specs[2];
+	struct seen seen = {};
+
+	probe_target(&specs[1], &probed[1]);
+	specs[0] = specs[1];
+	specs[0].uprobe_path = other;
+	probed[0] = probed[1];
+	ASSERT_EQ(symlink(other, other), 0);
+	EXPECT_EQ(uncovered(specs, 2, probed, 2, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.path, other);
+	EXPECT_STREQ(seen.why, "cannot be read");
+	write_file(target, "written over the probed file");
+	EXPECT_EQ(uncovered(specs, 2, probed, 2, &seen), 0);
+	EXPECT_EQ(seen.nr, 3);
+	EXPECT_STREQ(seen.path, target);
+	EXPECT_STREQ(seen.why, "rewritten in place");
+	drop_dir();
+}
+
 static void two_programs_on_one_path_report_it_once(void)
 {
 	struct upatch_probed probed[2];
@@ -315,6 +339,43 @@ static void a_label_on_no_file_is_not_reported(void)
 	drop_dir();
 }
 
+static void a_label_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
+{
+	__u8 labels[LABELS_LEN + sizeof(struct upatch_policy_label_entry)];
+	__u8 second[LABELS_LEN];
+	struct seen seen = {};
+
+	use_dir();
+	ASSERT_EQ(symlink(other, other), 0);
+	write_file(target, "a file without its label");
+	labels_of(labels, other, 2);
+	labels_of(second, target, 1);
+	memcpy(labels + LABELS_LEN,
+	       second + sizeof(struct upatch_policy_label_header),
+	       sizeof(struct upatch_policy_label_entry));
+	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	EXPECT_EQ(seen.nr, 2);
+	EXPECT_STREQ(seen.path, target);
+	EXPECT_STREQ(seen.why, "no policy label");
+	drop_dir();
+}
+
+static void a_pattern_in_a_directory_that_cannot_be_read_is_reported(void)
+{
+	__u8 labels[LABELS_LEN];
+	char pattern[PATH_MAX];
+	struct seen seen = {};
+
+	use_dir();
+	ASSERT_EQ(symlink(other, other), 0);
+	ASSERT_TRUE(strsprintf(pattern, sizeof(pattern), "%s/*.so", other) > 0);
+	labels_of(labels, pattern, 1);
+	EXPECT_EQ(unlabeled(labels, sizeof(labels), &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.why, "cannot be read");
+	drop_dir();
+}
+
 static void a_pattern_reports_its_regular_files(void)
 {
 	char pattern[PATH_MAX], lib[PATH_MAX], link[PATH_MAX];
@@ -410,11 +471,14 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(another_file_renamed_over_it_is_reported),
 	UNIT_CASE(other_bytes_in_the_same_inode_are_reported),
 	UNIT_CASE(a_path_without_a_file_is_not_reported),
+	UNIT_CASE(a_path_that_cannot_be_read_is_reported_and_the_walk_goes_on),
 	UNIT_CASE(two_programs_on_one_path_report_it_once),
 	UNIT_CASE(a_record_short_of_the_programs_is_refused),
 	UNIT_CASE(a_file_without_its_bit_is_reported),
 	UNIT_CASE(a_file_with_its_bit_is_covered),
 	UNIT_CASE(a_label_on_no_file_is_not_reported),
+	UNIT_CASE(a_label_that_cannot_be_read_is_reported_and_the_walk_goes_on),
+	UNIT_CASE(a_pattern_in_a_directory_that_cannot_be_read_is_reported),
 	UNIT_CASE(a_pattern_reports_its_regular_files),
 	UNIT_CASE(a_replaced_file_is_reported_once),
 	UNIT_CASE(labels_are_checked_past_a_short_record),
