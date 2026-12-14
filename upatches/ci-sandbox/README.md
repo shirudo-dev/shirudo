@@ -286,16 +286,25 @@ drops gets no answer.
   stays in the sandbox and in its job, so it reads neither the memory
   nor the environment of a later job and reaches none of its Unix
   sockets. It still reads the command lines of the later job's
-  processes, which `/proc` shows every task, writes files that a later
-  job reads or runs, connects to what a later job serves on the
-  loopback ports allowed, and asks the agent for signatures for as long
-  as the agent accepts it. Step 7 of "Set up a runner" ends it with its
+  processes, which `/proc` shows every task, reads the files of the
+  later job, which can hold credentials, writes files that a later job
+  reads or runs, connects to what a later job serves on the loopback
+  ports allowed, and asks the agent for signatures for as long as the
+  agent accepts it. Step 7 of "Set up a runner" ends it with its
   machine, and on a GitLab runner `gitlab-cleanup-exec.sh` ends it with
   its job.
+- `gitlab-cleanup-exec.sh` kills every process of the job's user, those
+  of a second job and of a service that runs as that user included. It
+  removes no file, so the home directory of the job's user,
+  `builds_dir` and `cache_dir` keep what one job writes, for the jobs
+  after it to read and to run.
 - Root is not held by it. Root in a sandbox sends a packet for an
   allowed address somewhere else, with a route or a tunnel, and reads a
   labeled file from its disk. Root outside starts a task from an
   unlabeled file, which is in no sandbox.
+- The sandbox limits no CPU time, memory, number of processes or disk
+  space. A job that uses them up starves the agent and the runner as
+  well, so set those limits on the runner's service.
 - A path that does not exist at the load is not labeled, and a file
   that replaces a labeled one, as an upgrade does, is a new file without
   the label, whether a path or a pattern named it. Load the upatch
@@ -328,7 +337,9 @@ drops gets no answer.
 - Each stage of a GitLab job executes the labeled shell anew and is a
   job of its own. A process that the script stage starts, an SSH agent
   for one, is out of reach of `after_script`; `before_script` and
-  `script` run in one stage.
+  `script` run in one stage. A process that an earlier stage leaves
+  runs until the cleanup after the job, and reads the files that the
+  later stages write.
 - Of GitLab's executors, the sandbox takes the custom one, set up as
   "Set up a GitLab runner" says. The shell executor runs the `bash` it
   finds by the runner's `PATH`, as the runner's own user, and with
