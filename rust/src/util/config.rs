@@ -28,6 +28,7 @@ const TENANT_ID_MAX: usize = 128;
 pub(crate) const ENROLL_URL_MAX: usize = 2048;
 const ENROLL_CA_FILE_MAX: usize = 4096;
 const ENROLL_PROVIDER_MAX: usize = 8;
+const TENANT_TOKEN_FILE_MAX: usize = 4096;
 pub(crate) const LOG_RECORD_MAX_DEFAULT: u32 = 1024 * 1024;
 pub(crate) const OTLP_MAX_DEFAULT: u32 = 4 * 1024 * 1024;
 pub(crate) const CONF_PATH: &CStr = c"/etc/shirudo/shirudo.conf";
@@ -54,6 +55,9 @@ pub struct Config {
     pub(crate) enroll_url: [u8; ENROLL_URL_MAX],
     pub(crate) enroll_ca_file: [u8; ENROLL_CA_FILE_MAX],
     pub(crate) enroll_provider: [u8; ENROLL_PROVIDER_MAX],
+    /// The file of the token the backend's services know the tenant by.
+    pub(crate) tenant_valid: bool,
+    pub(crate) tenant_token_file: [u8; TENANT_TOKEN_FILE_MAX],
 }
 
 /// A configuration scrubbed when it goes, as `__cleanup(config_clear)`
@@ -109,6 +113,7 @@ impl Config {
         cfg.map_export_valid = true;
         cfg.tls_classical_hosts_valid = true;
         cfg.enroll_valid = true;
+        cfg.tenant_valid = true;
         cfg.map_export_otel_retries = 3;
         cfg.map_export_log_record_max_bytes = LOG_RECORD_MAX_DEFAULT;
         cfg.map_export_otlp_max_bytes = OTLP_MAX_DEFAULT;
@@ -283,6 +288,33 @@ fn set_enroll(cfg: &mut Config, key: &CStr, val: &CStr) {
     }
 }
 
+fn set_tenant(cfg: &mut Config, key: &CStr, val: &CStr) {
+    let bad = |cfg: &mut Config, reason: &CStr| {
+        cfg.tenant_valid = false;
+        crate::log::warn(
+            &[
+                &b"config: "[..],
+                key.to_bytes(),
+                b": bad value '",
+                val.to_bytes(),
+                b"' (",
+                reason.to_bytes(),
+                b")",
+            ]
+            .concat(),
+        );
+    };
+    let v = val.to_bytes();
+
+    if key.to_bytes() != b"tenant.token_file" {
+        bad(cfg, c"unknown key");
+    } else if !set_string(&mut cfg.tenant_token_file, val) {
+        bad(cfg, c"value too long");
+    } else if !v.is_empty() && v[0] != b'/' {
+        bad(cfg, c"path must be absolute");
+    }
+}
+
 /// The terminated text at `start` of `buf`.
 fn text_at(buf: &[u8], start: usize) -> &CStr {
     CStr::from_bytes_until_nul(&buf[start..]).unwrap_or(c"")
@@ -373,6 +405,7 @@ fn apply(cfg: &mut Config, key: &CStr, val: &CStr) {
             }
         }
         _ if k.starts_with(b"enroll.") => set_enroll(cfg, key, val),
+        _ if k.starts_with(b"tenant.") => set_tenant(cfg, key, val),
         _ if k.starts_with(b"config.") || k.starts_with(b"runtime.") => {}
         _ if k.starts_with(b"map_export.") => map_export_bad(cfg, key, val, c"unknown key"),
         _ if k.starts_with(b"tls.") => {
