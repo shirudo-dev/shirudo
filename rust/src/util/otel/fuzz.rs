@@ -36,7 +36,7 @@ fuzz_target!(shirudo_fuzz_otel, shirudo_fuzz_otel_init, |data| {
         return;
     }
     let mut headers = Slist::default();
-    if http::configured_headers(&mut headers, data, false) != 0 {
+    if http::configured_headers(&mut headers, data, false, false) != 0 {
         return;
     }
     let mut h = headers.raw().cast::<SlistNode>();

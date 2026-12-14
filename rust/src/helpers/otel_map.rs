@@ -255,6 +255,7 @@ fn opts() -> OtelOpts {
     OtelOpts {
         endpoint: core::ptr::null(),
         tenant_id: core::ptr::null(),
+        tenant_token: core::ptr::null(),
         s3_uri: core::ptr::null(),
         allow_insecure: false,
         retries: 0,
@@ -543,7 +544,19 @@ fn security_check() -> c_int {
         endpoint: c"http://collector.example".as_ptr(),
         ..opts()
     };
-    c_int::from(send_file(None, &f, FORCE_LOG, Some(&o)) != -EPERM)
+    let mut failed = send_file(None, &f, FORCE_LOG, Some(&o)) != -EPERM;
+    // --otel-insecure allows both, but not with the tenant token, which
+    // is refused before anything is sent.
+    for endpoint in [c"http://collector.example", c"https://collector.example"] {
+        let o = OtelOpts {
+            endpoint: endpoint.as_ptr(),
+            allow_insecure: true,
+            tenant_token: c"YWNtZS10ZW5hbnQtdG9rZW4tMDE".as_ptr(),
+            ..opts()
+        };
+        failed |= send_file(None, &f, FORCE_LOG, Some(&o)) != -EPERM;
+    }
+    c_int::from(failed)
 }
 
 fn run(args: &[&CStr]) -> c_int {
@@ -563,14 +576,20 @@ fn run(args: &[&CStr]) -> c_int {
             };
             send_percpu(false, FORCE_LOG, &o)
         }
-        (b"send-log-env", 3) => send_percpu(
-            false,
-            FORCE_LOG,
-            &OtelOpts {
-                retries: u32_of(2),
-                ..opts()
-            },
-        ),
+        (b"send-log-env", 3) => {
+            // What tenant.token_file would give, for t8006.
+            let token = std::env::var_os("SHIRUDO_TEST_TENANT_TOKEN")
+                .and_then(|t| CString::new(std::os::unix::ffi::OsStringExt::into_vec(t)).ok());
+            send_percpu(
+                false,
+                FORCE_LOG,
+                &OtelOpts {
+                    retries: u32_of(2),
+                    tenant_token: token.as_deref().map_or(core::ptr::null(), CStr::as_ptr),
+                    ..opts()
+                },
+            )
+        }
         (b"send-metric-env", 2) => send_percpu(true, FORCE_METRIC, &opts()),
         (b"send-keepalive", 6) => send_keepalive(a(2), a(3), a(4), a(5)),
         (b"retry-after", 4) => {

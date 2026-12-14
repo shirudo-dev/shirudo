@@ -18,8 +18,12 @@ use crate::bpf::btf::{
 };
 use crate::errno::{E2BIG, EINVAL, ENODATA, EOPNOTSUPP};
 use crate::sys::libc::{fwrite, stderr};
+use crate::util::config::Config;
+use crate::util::image_config;
 use crate::util::map_format;
 use crate::util::map_read::MapView;
+use crate::util::tenant;
+use std::ffi::CString;
 
 /// `enum otel_signal`, the values of SHIRUDO_UPATCH_DECODER_EXPORT_*.
 pub(crate) const LOG: c_int = 1;
@@ -39,6 +43,10 @@ const MAX_TYPE_UNWRAP: usize = 32;
 pub struct OtelOpts {
     pub endpoint: *const c_char,
     pub tenant_id: *const c_char,
+    /// Sent as "Authorization: Bearer", by which the backend files what
+    /// is sent under the tenant; an Authorization header of
+    /// OTEL_EXPORTER_OTLP_HEADERS beside it is refused.
+    pub tenant_token: *const c_char,
     pub s3_uri: *const c_char,
     pub allow_insecure: bool,
     pub retries: u32,
@@ -52,6 +60,7 @@ impl OtelOpts {
         OtelOpts {
             endpoint: core::ptr::null(),
             tenant_id: core::ptr::null(),
+            tenant_token: core::ptr::null(),
             s3_uri: core::ptr::null(),
             allow_insecure: false,
             retries: 3,
@@ -71,9 +80,64 @@ impl OtelOpts {
         unsafe { opt_cstr(self.tenant_id) }
     }
 
+    fn tenant_token(&self) -> Option<&CStr> {
+        // SAFETY: as endpoint().
+        unsafe { opt_cstr(self.tenant_token) }
+    }
+
     fn s3_uri(&self) -> Option<&CStr> {
         // SAFETY: as endpoint().
         unsafe { opt_cstr(self.s3_uri) }
+    }
+}
+
+/// The token tenant.token_file names, read as attest enroll reads it, or
+/// none when the setting is empty. Logs why it cannot be read, after
+/// `who`. The CString is the allocator's to scrub when it goes.
+pub(crate) fn tenant_token_load(cfg: &Config, who: &[u8]) -> Result<Option<CString>, c_int> {
+    if !cfg.tenant_valid {
+        crate::log::err(
+            &[
+                who,
+                b": the tenant settings are invalid; see shirudo config",
+            ]
+            .concat(),
+        );
+        return Err(-EINVAL);
+    }
+    let path = CStr::from_bytes_until_nul(&cfg.tenant_token_file).unwrap_or(c"");
+    if path.is_empty() {
+        return Ok(None);
+    }
+    match tenant::token_read(path) {
+        Ok(token) => Ok(CString::new(token).ok()),
+        Err(err) => {
+            let from: &[u8] = if image_config::active() {
+                b" from the config image"
+            } else {
+                b""
+            };
+            // SAFETY: strerror() gives a C string.
+            let why = unsafe { crate::ffi::c_str(crate::sys::libc::strerror(-err)) };
+            let why: &[u8] = if err == -EINVAL {
+                b"it holds no tenant token"
+            } else {
+                why
+            };
+            crate::log::err(
+                &[
+                    who,
+                    b": tenant.token_file ",
+                    path.to_bytes(),
+                    b" cannot be read",
+                    from,
+                    b": ",
+                    why,
+                ]
+                .concat(),
+            );
+            Err(err)
+        }
     }
 }
 

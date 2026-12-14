@@ -52,7 +52,7 @@ use crate::util::keys::{self, TrustedSet};
 use crate::util::map_read;
 use crate::util::measured::MeasuredSet;
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
-use crate::util::otel::OtelOpts;
+use crate::util::otel::{self, OtelOpts};
 use crate::util::sysinfo::{self, Sysinfo};
 use crate::util::tamper::{self, Counters, TamperCounts};
 use crate::util::tenant;
@@ -1160,6 +1160,8 @@ impl Assets {
 /// The OTLP export the configuration names, scrubbed when it goes.
 struct Otel {
     cfg: Box<Config>,
+    /// The tenant token, sent with an export to a configured endpoint.
+    token: Option<CString>,
 }
 
 impl Drop for Otel {
@@ -1172,7 +1174,7 @@ impl Drop for Otel {
 impl Otel {
     fn load() -> Result<Self, c_int> {
         let cfg = Box::new(Config::zeroed());
-        let mut o = Otel { cfg };
+        let mut o = Otel { cfg, token: None };
 
         let err = config::load(&mut o.cfg);
         if err != 0 {
@@ -1183,6 +1185,9 @@ impl Otel {
         if !o.cfg.map_export_valid {
             crate::log::err(b"status: invalid OTEL configuration");
             return Err(2);
+        }
+        if o.endpoint_configured() {
+            o.token = otel::tenant_token_load(&o.cfg, b"status").map_err(|_| 1)?;
         }
         Ok(o)
     }
@@ -1200,6 +1205,7 @@ impl Otel {
         OtelOpts {
             endpoint: set(&c.map_export_otel_endpoint),
             tenant_id: set(&c.map_export_tenant_id),
+            tenant_token: self.token.as_deref().map_or(ptr::null(), CStr::as_ptr),
             s3_uri: ptr::null(),
             allow_insecure: c.map_export_otel_insecure,
             retries: c.map_export_otel_retries,

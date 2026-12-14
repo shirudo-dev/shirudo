@@ -25,6 +25,7 @@ use crate::sys::libc::{Tm, getrandom, strptime, timegm};
 use crate::text::parse_s64;
 use crate::util::curl::{Easy, SinkBuffer, Slist, Url, sink_buffer_write, strerror};
 use crate::util::json::{JsonField, parse_schema};
+use crate::util::tenant;
 use crate::util::tls_openssl::tls_curl_policy;
 
 /// OTEL_ENDPOINT_MAX, OTEL_RESPONSE_MAX and the rest of the C's limits.
@@ -224,8 +225,15 @@ fn tenant_id_valid(id: &[u8]) -> bool {
 
 /// The `name=value,...` of OTEL_EXPORTER_OTLP_HEADERS as header lines,
 /// the values percent-decoded. A tenant ID the options give wins over
-/// the setting's, which then is skipped.
-pub(super) fn configured_headers(list: &mut Slist, input: &[u8], tenant_given: bool) -> c_int {
+/// the setting's, which then is skipped; with a tenant token an
+/// Authorization header is refused, so that no second credential can
+/// stand in for it.
+pub(super) fn configured_headers(
+    list: &mut Slist,
+    input: &[u8],
+    tenant_given: bool,
+    token_given: bool,
+) -> c_int {
     if input.len() > MAX_HEADER_BYTES {
         return -E2BIG;
     }
@@ -236,7 +244,10 @@ pub(super) fn configured_headers(list: &mut Slist, input: &[u8], tenant_given: b
         };
         let (name, value) = (trim(&pair[..eq]), trim(&pair[eq + 1..]));
         let tenant = name.eq_ignore_ascii_case(b"x-tenant-id");
-        if !header_name_ok(name) || reserved_header(name) {
+        if !header_name_ok(name)
+            || reserved_header(name)
+            || (token_given && name.eq_ignore_ascii_case(b"authorization"))
+        {
             return -EINVAL;
         }
         let Some(mut value) = percent_decode(value) else {
@@ -515,6 +526,8 @@ pub(super) struct Transport {
     timeout_ms: c_long,
     gzip: bool,
     insecure_tls: bool,
+    /// http:// to a host other than loopback, by --otel-insecure.
+    cleartext_remote: bool,
     /// The log points at a snapshot in S3, so it is not held to the
     /// OTLP size limit of a map's own log.
     pub(super) s3_reference: bool,
@@ -561,6 +574,7 @@ impl Transport {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             gzip: false,
             insecure_tls: false,
+            cleartext_remote: false,
             s3_reference: false,
             headers: Slist::default(),
             global: false,
@@ -603,6 +617,7 @@ impl Transport {
                 if !loopback_host(&host) && !self.opts.allow_insecure {
                     return Err(-EPERM);
                 }
+                self.cleartext_remote = !loopback_host(&host);
                 if self.opts.allow_insecure {
                     eprint(
                         format!(
@@ -654,6 +669,21 @@ impl Transport {
         self.timeout_ms = parse_timeout(otel_env(self.signal, "TIMEOUT").as_deref())?;
         self.endpoint = CString::new(self.endpoint_from(spec)?).map_err(|_| -EINVAL)?;
         self.validate_endpoint()?;
+        // The token is a secret every node of the tenant holds: whoever
+        // reads it asks the tree service and files telemetry as the
+        // tenant.
+        if self.opts.tenant_token().is_some() && (self.cleartext_remote || self.insecure_tls) {
+            let (_, host) = url_parts(self.endpoint.as_bytes())?;
+            crate::log::err(
+                &[
+                    &b"otel: the tenant token is not sent to "[..],
+                    &host,
+                    b" without TLS that verifies the collector; drop map_export.otel_insecure and --otel-insecure",
+                ]
+                .concat(),
+            );
+            return Err(-EPERM);
+        }
         let ret = self.headers.append(b"Content-Type: application/json");
         if ret != 0 {
             return Err(ret);
@@ -665,8 +695,20 @@ impl Transport {
             }
         }
         let tenant = self.opts.tenant_id().map(CStr::to_bytes);
+        let token = self.opts.tenant_token().map(CStr::to_bytes);
         if let Some(h) = headers {
-            let ret = configured_headers(&mut self.headers, &h, tenant.is_some());
+            let ret = configured_headers(&mut self.headers, &h, tenant.is_some(), token.is_some());
+            if ret != 0 {
+                return Err(ret);
+            }
+        }
+        if let Some(token) = token {
+            if !tenant::token_valid(token) {
+                return Err(-EINVAL);
+            }
+            let mut line = [b"Authorization: Bearer ", token].concat();
+            let ret = self.headers.append(&line);
+            line.fill(0);
             if ret != 0 {
                 return Err(ret);
             }
