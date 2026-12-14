@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! `shirudo attest enroll`: the enrollment service of enroll.url binds
+//! this target's attestation key to its endorsement key, once per key.
+
+use core::ffi::{CStr, c_int};
+use std::io::Read;
+
+use openssl::x509::X509;
+
+use super::{error, message, strerr};
+use crate::errno::{EFBIG, EINTR, EKEYREJECTED};
+use crate::util::attest::{PCR_DEFAULT, evidence_config};
+use crate::util::config::{self, Config, Scrubbed};
+use crate::util::enroll::{
+    self, CHALLENGE_MAX, Challenge, EK_CERT_MAX, EnrollResult, INSTANCE_ID_MAX, INSTANCE_ID_PATH,
+    Identity, MARKER_PATH, Marker, RESULT_MAX, Reason,
+};
+use crate::util::eventlog::NV_INDEX;
+use crate::util::help::Help;
+use crate::util::http::{self, HttpReply};
+use crate::util::image_config;
+use crate::util::image_runtime;
+use crate::util::keys;
+use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
+use crate::util::seal;
+use crate::util::tpm::Tpm;
+use crate::util::tpm_wire::NAME_LEN;
+
+const ENROLL_FORCE: c_int = 0;
+
+pub(super) static ENROLL_OPTS: [OptSpec; 1] = [OptSpec::new(
+    c"--force",
+    0,
+    0,
+    None,
+    c"enroll although this key is recorded as enrolled",
+)];
+
+/// How an enrollment ended short of success. Each but Again is a word
+/// the message carries in parentheses, as tpm_error is in attest's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// The session is gone: start over.
+    Again,
+    NotReady,
+    Unreachable,
+    Refused,
+    Protocol,
+}
+
+impl Failure {
+    fn name(self) -> &'static [u8] {
+        match self {
+            Failure::Again => b"",
+            Failure::NotReady => b"enroll_not_ready",
+            Failure::Unreachable => b"enroll_unreachable",
+            Failure::Refused => b"enroll_refused",
+            Failure::Protocol => b"enroll_protocol",
+        }
+    }
+}
+
+type Step<T> = Result<T, Failure>;
+
+fn fail(failure: Failure, why: &[u8]) -> Failure {
+    error(&[b"attest enroll: ", why, b" (", failure.name(), b")"]);
+    failure
+}
+
+/// The keys this TPM enrolls with, once its register is bound.
+fn enroll_keys(with_endorsement: bool, id: &mut Identity) -> Step<()> {
+    let Ok(tpm) = Tpm::open() else {
+        return Err(fail(Failure::NotReady, b"no TPM answered"));
+    };
+    if !tpm
+        .nv_info(NV_INDEX)
+        .is_ok_and(|nv| nv.defined && nv.written)
+    {
+        return Err(fail(
+            Failure::NotReady,
+            b"the register is not bound this boot",
+        ));
+    }
+    match tpm.ak_create() {
+        Ok(ak) if ak.public().name.len() == id.ak_name.len() => {
+            id.ak_name.copy_from_slice(&ak.public().name);
+        }
+        _ => return Err(fail(Failure::NotReady, b"the TPM made no attestation key")),
+    }
+    if !with_endorsement {
+        return Ok(());
+    }
+    let Ok((cert, rsa)) = tpm.ek_certificate(EK_CERT_MAX) else {
+        return Err(fail(
+            Failure::Refused,
+            b"the TPM holds no endorsement certificate, which the tpm provider needs",
+        ));
+    };
+    id.ek_cert = cert;
+    id.ek_rsa = rsa;
+    match tpm.ek_create(rsa) {
+        Ok(ek)
+            if ek.public().name.len() <= crate::util::tpm_wire::EK_NAME_LEN
+                && ek.public().area.len() <= crate::util::tpm::PUBLIC_MAX =>
+        {
+            id.ek_public = ek.public().area.clone();
+            id.ek_name = ek.public().name.clone();
+            Ok(())
+        }
+        _ => Err(fail(Failure::NotReady, b"the TPM made no endorsement key")),
+    }
+}
+
+fn enroll_instance(id: &mut Identity) -> Step<()> {
+    let Ok(mut file) = std::fs::File::open(std::ffi::OsStr::new(
+        INSTANCE_ID_PATH.to_str().unwrap_or_default(),
+    )) else {
+        return Err(fail(
+            Failure::Refused,
+            b"no DMI board asset tag, which the aws provider reads the instance ID from",
+        ));
+    };
+    let mut tag = [0u8; INSTANCE_ID_MAX + 2];
+    let n = loop {
+        match file.read(&mut tag) {
+            Err(e) if e.raw_os_error() == Some(EINTR) => {}
+            read => break read,
+        }
+    };
+    match n.ok().map(|n| enroll::instance_id(&tag[..n])) {
+        Some(Ok(instance)) => {
+            id.instance_id = instance;
+            Ok(())
+        }
+        _ => Err(fail(
+            Failure::Refused,
+            b"the DMI board asset tag is no EC2 instance ID",
+        )),
+    }
+}
+
+fn enroll_identify(cfg: &Config, id: &mut Identity) -> Step<()> {
+    id.aws = crate::text::cstr(&cfg.enroll_provider) == b"aws";
+    enroll_keys(!id.aws, id)?;
+    if id.aws {
+        enroll_instance(id)?;
+    }
+    Ok(())
+}
+
+/// The service's reason, when its refusal reads as one.
+fn enroll_refusal(reply: &HttpReply) -> Failure {
+    let result = match enroll::result_parse(&reply.body) {
+        Ok(result) if !result.enrolled => result,
+        _ => return fail(Failure::Protocol, b"the service refused without a result"),
+    };
+    if result.reason == Reason::Expired {
+        return Failure::Again;
+    }
+    error(&[
+        b"attest enroll: the service refused: ",
+        result.reason.name(),
+        b" (",
+        Failure::Refused.name(),
+        b")",
+    ]);
+    Failure::Refused
+}
+
+/// The service: its settings and the authority enroll.ca_file names.
+struct Service<'a> {
+    cfg: &'a Config,
+    ca: Option<X509>,
+}
+
+impl Service<'_> {
+    /// One request to the service: the body of a 200 in reply.
+    fn post(&self, path: &[u8], body: &[u8], max: usize) -> Step<Vec<u8>> {
+        let base = crate::text::cstr(&self.cfg.enroll_url);
+        let base = &base[..base.iter().rposition(|&c| c != b'/').map_or(0, |i| i + 1)];
+        let url = message(&[base, path]);
+        let shown = url.to_bytes();
+        let reply = match http::post_json(&url, self.ca.as_ref(), body, max) {
+            Ok(reply) => reply,
+            Err(err) if err == -EFBIG => {
+                return Err(fail(
+                    Failure::Protocol,
+                    b"the service's reply is larger than its limit",
+                ));
+            }
+            Err(err) => {
+                error(&[
+                    b"attest enroll: ",
+                    shown,
+                    b": ",
+                    strerr(-err),
+                    b" (",
+                    Failure::Unreachable.name(),
+                    b")",
+                ]);
+                return Err(Failure::Unreachable);
+            }
+        };
+        let status = reply.status.to_string();
+        match reply.status {
+            200 => Ok(reply.body),
+            403 | 409 | 410 => Err(enroll_refusal(&reply)),
+            400 | 413 => {
+                error(&[
+                    b"attest enroll: ",
+                    shown,
+                    b": the service did not take the message, HTTP ",
+                    status.as_bytes(),
+                    b" (",
+                    Failure::Protocol.name(),
+                    b")",
+                ]);
+                Err(Failure::Protocol)
+            }
+            _ => {
+                error(&[
+                    b"attest enroll: ",
+                    shown,
+                    b": HTTP ",
+                    status.as_bytes(),
+                    b" (",
+                    Failure::Unreachable.name(),
+                    b")",
+                ]);
+                Err(Failure::Unreachable)
+            }
+        }
+    }
+
+    fn request(&self, id: &Identity) -> Step<Challenge> {
+        let Ok(doc) = enroll::request_emit(id) else {
+            return Err(fail(
+                Failure::Protocol,
+                b"the request does not fit its limit",
+            ));
+        };
+        let body = self.post(b"/v1/enroll", &doc, CHALLENGE_MAX)?;
+        enroll::challenge_parse(&body)
+            .map_err(|_| fail(Failure::Protocol, b"the service's reply is no challenge"))
+    }
+
+    fn answer(&self, challenge: &Challenge) -> Step<EnrollResult> {
+        let evidence = enroll_evidence(challenge)?;
+        let Ok(doc) = enroll::answer_emit(&challenge.session, &evidence) else {
+            return Err(fail(
+                Failure::Protocol,
+                b"the answer does not fit its limit",
+            ));
+        };
+        drop(evidence);
+        let body = self.post(b"/v1/enroll/answer", &doc, RESULT_MAX)?;
+        match enroll::result_parse(&body) {
+            Ok(result) if result.enrolled => Ok(result),
+            _ => Err(fail(Failure::Protocol, b"the service's reply is no result")),
+        }
+    }
+
+    fn once(&self, id: &Identity) -> Step<EnrollResult> {
+        let challenge = self.request(id)?;
+        let result = self.answer(&challenge)?;
+        if result.ak_name != Some(id.ak_name) {
+            return Err(fail(
+                Failure::Protocol,
+                b"the service enrolled another attestation key",
+            ));
+        }
+        Ok(result)
+    }
+}
+
+/// The evidence that answers the challenge, with the credential in it.
+fn enroll_evidence(challenge: &Challenge) -> Step<Vec<u8>> {
+    // SAFETY: the journal of the runtime's state, this thread's, which
+    // nothing else touches while attest reads it, or none.
+    let update = unsafe { image_runtime::update_context().as_ref() };
+    match evidence_config(
+        &challenge.nonce,
+        PCR_DEFAULT,
+        Some(&challenge.challenge),
+        update,
+    ) {
+        Ok(doc) => Ok(doc),
+        Err(err) if err == -EKEYREJECTED => Err(fail(
+            Failure::Refused,
+            b"the TPM refused the challenge; the service made it for another attestation key or endorsement key",
+        )),
+        Err(err) => {
+            error(&[
+                b"attest enroll: evidence failed: ",
+                strerr(-err),
+                b" (",
+                Failure::NotReady.name(),
+                b")",
+            ]);
+            Err(Failure::NotReady)
+        }
+    }
+}
+
+/// Whether the marker says this key is enrolled with this service.
+fn enroll_recorded(cfg: &Config, id: &Identity) -> bool {
+    enroll::marker_read().is_ok_and(|marker| {
+        marker.ak_name == id.ak_name && marker.url == crate::text::cstr(&cfg.enroll_url)
+    })
+}
+
+fn enroll_record(cfg: &Config, result: &EnrollResult) -> Result<(), c_int> {
+    let marker = Marker {
+        ak_name: result.ak_name.unwrap_or([0; NAME_LEN]),
+        node_id: result.node_id.clone(),
+        url: crate::text::cstr(&cfg.enroll_url).to_vec(),
+    };
+    let ret =
+        enroll::marker_emit(&marker).and_then(|text| seal::write_file(MARKER_PATH, &text, 0o644));
+    if let Err(err) = ret {
+        error(&[
+            b"attest enroll: enrolled, but ",
+            MARKER_PATH,
+            b" was not written: ",
+            strerr(-err),
+        ]);
+    }
+    ret
+}
+
+/// The authority enroll.ca_file names, when it names one. With a config
+/// image active it is read from the image: the image is signed, and a
+/// path is root's to mount over.
+fn enroll_authority_read(cfg: &Config) -> Result<Option<X509>, ()> {
+    let ca = CStr::from_bytes_until_nul(&cfg.enroll_ca_file).unwrap_or(c"");
+    if ca.is_empty() {
+        return Ok(None);
+    }
+    keys::read_authority(ca).map(Some).map_err(|err| {
+        let from: &[u8] = if image_config::active() {
+            b" from the config image"
+        } else {
+            b""
+        };
+        error(&[
+            b"attest enroll: enroll.ca_file ",
+            ca.to_bytes(),
+            b" cannot be read",
+            from,
+            b": ",
+            strerr(-err),
+        ]);
+    })
+}
+
+fn enroll(cfg: &Config, force: bool) -> c_int {
+    let mut id = Identity::default();
+    if enroll_identify(cfg, &mut id).is_err() {
+        return 1;
+    }
+    if !force && enroll_recorded(cfg, &id) {
+        return 0;
+    }
+    let Ok(ca) = enroll_authority_read(cfg) else {
+        return 1;
+    };
+    let service = Service { cfg, ca };
+    let mut ret = service.once(&id);
+    if ret == Err(Failure::Again) {
+        ret = service.once(&id);
+    }
+    let mut result = match ret {
+        Ok(result) => result,
+        Err(Failure::Again) => {
+            fail(Failure::Unreachable, b"the service lost the session twice");
+            return 1;
+        }
+        Err(_) => return 1,
+    };
+    if enroll_record(cfg, &result).is_err() {
+        return 1;
+    }
+    crate::text::sanitize(&mut result.node_id, false);
+    crate::log::info(&[&b"attest enroll: enrolled as "[..], &result.node_id].concat());
+    0
+}
+
+/// `shirudo attest enroll` on `args`, `attest` first.
+pub(super) fn cmd_enroll(args: &[&CStr], help: &'static Help) -> c_int {
+    let mut p = OptParser::new(c"attest enroll", &ENROLL_OPTS, Some(help), args, 2);
+    let mut force = false;
+
+    loop {
+        match p.next() {
+            OPT_END => break,
+            ENROLL_FORCE => force = true,
+            OPT_ARG => {
+                p.usage_arg(b"unexpected argument ");
+                return EXIT_USAGE;
+            }
+            OPT_DONE => return 0,
+            _ => return EXIT_USAGE,
+        }
+    }
+    let mut cfg = Scrubbed::new();
+    let ret = config::load(&mut cfg);
+    if ret != 0 {
+        error(&[b"attest enroll: settings: ", strerr(-ret)]);
+        return 1;
+    }
+    if !cfg.enroll_valid {
+        error(&[b"attest enroll: the enroll settings are invalid; see shirudo config"]);
+        return 1;
+    }
+    if cfg.enroll_url[0] == 0 {
+        return 0;
+    }
+    enroll(&cfg, force)
+}

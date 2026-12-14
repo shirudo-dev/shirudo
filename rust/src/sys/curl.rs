@@ -98,6 +98,9 @@ impl StrOption {
 }
 
 pub const CURLE_OK: CurlCode = 0;
+pub const CURLE_UNSUPPORTED_PROTOCOL: CurlCode = 1;
+pub const CURLE_OUT_OF_MEMORY: CurlCode = 27;
+pub const CURLE_OPERATION_TIMEDOUT: CurlCode = 28;
 pub const CURLM_OK: CurlMCode = 0;
 pub const CURLMSG_DONE: c_int = 1;
 pub const CURL_VERSION_ASYNCHDNS: c_int = 1 << 7;

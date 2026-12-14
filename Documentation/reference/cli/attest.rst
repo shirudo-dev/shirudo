@@ -25,12 +25,15 @@ Usage
    shirudo attest verify ...
    shirudo attest predict ...
    shirudo attest challenge ...
+   shirudo attest enroll ...
    shirudo attest --list-cmds
 
 Every option takes its value after ``=`` or as the next argument, and
 ``-o`` is ``--output``. ``attest`` with no argument produces evidence. It
-does not print help. The subcommands run on the operator host:
+does not print help. Three subcommands run on the operator host:
 :doc:`attest-verify`, :doc:`attest-predict`, :doc:`attest-challenge`.
+:doc:`attest-enroll` runs on the target and has an enrollment service
+enroll its attestation key.
 
 Description
 -----------

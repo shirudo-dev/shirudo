@@ -58,7 +58,7 @@ const QUOTE_ATTEMPTS: u32 = 3;
 const RECORDS_MAX: usize = 4096;
 const EK_CERT_B64_MAX: usize = 4 * EK_CERT_MAX.div_ceil(3) + 1;
 /// The "type" of the endorsement key in evidence and in a challenge.
-const EK_TYPE: &[u8] = b"ecc-p384";
+pub(crate) const EK_TYPE: &[u8] = b"ecc-p384";
 /// restricted | sign | fixedTPM | fixedParent | sensitiveDataOrigin
 const AK_ATTRS_REQUIRED: u32 = 0x0005_0032;
 /// The longest nonce.
@@ -67,7 +67,7 @@ pub(crate) const NONCE_MAX: usize = 64;
 /// the operator names none.
 pub(crate) const PCR_DEFAULT: u32 = 0x0000_FAFF;
 /// The longest challenge.
-const CHALLENGE_MAX: usize = 16 * 1024;
+pub(crate) const CHALLENGE_MAX: usize = 16 * 1024;
 /// The longest challenge made.
 const CHALLENGE_DOC_MAX: usize = 4096;
 /// The longest secret of a challenge, an RSA-2048 key's OAEP.
@@ -82,9 +82,9 @@ const IDENTITY: &CStr = c"IDENTITY";
 pub(crate) struct AttestChallenge {
     pub(crate) ek_rsa: bool,
     pub(crate) ek_name: Vec<u8>,
-    ak_name: [u8; NAME_LEN],
-    blob: Vec<u8>,
-    secret: Vec<u8>,
+    pub(crate) ak_name: [u8; NAME_LEN],
+    pub(crate) blob: Vec<u8>,
+    pub(crate) secret: Vec<u8>,
 }
 
 /// What the operator vouches for when making a challenge.

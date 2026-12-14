@@ -221,6 +221,14 @@ the label as foreign. In the initrd, ``init`` binds
      - none
      - Staging directory of a fetch. The next fetch removes one that a
        killed fetch left behind.
+   * - ``enrolled``
+     - ``attest enroll``
+     - ``0644``
+     - What an enrollment service enrolled this target as: the
+       attestation key's name, the node ID and the ``enroll.url`` of the
+       service, one per line. ``attest enroll`` sends nothing while it
+       names the TPM's attestation key and the configured service.
+       Removing it makes the target enroll again.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 
