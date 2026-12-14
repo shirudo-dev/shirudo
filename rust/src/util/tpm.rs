@@ -2050,6 +2050,13 @@ impl Tpm {
         self.endorsement_primary(&in_pub, c"attestation key")
     }
 
+    /// The name of the key ak_create() makes, which is flushed again:
+    /// -EPROTO for a name of another length.
+    pub(crate) fn ak_name(&self) -> Result<[u8; NAME_LEN], c_int> {
+        let ak = self.ak_create()?;
+        <[u8; NAME_LEN]>::try_from(ak.public().name.as_slice()).map_err(|_| -EPROTO)
+    }
+
     /// The ECC endorsement key template on P-384. Only
     /// TPM2_StartAuthSession recovers a salt with it: TPM2_ECDH_ZGen
     /// refuses a restricted key, and credential activation and import use

@@ -599,6 +599,9 @@ fn attestation_key_case(t: &Tpm) -> Result<(), ()> {
     check!(parsed.pcr_digest == digest);
     let again = take!(t.ak_create());
     check!(again.public().area == *area);
+    // Two keys loaded leave a software TPM no room for a third.
+    drop(again);
+    check!(t.ak_name().is_ok_and(|n| n[..] == ak.public().name[..]));
     Ok(())
 }
 

@@ -1284,10 +1284,7 @@ fn marker_of_this_tpm(marker: &Marker) -> bool {
     let Ok(tpm) = tpm::Tpm::open() else {
         return true;
     };
-    match tpm.ak_create() {
-        Ok(ak) => ak.public().name[..] == marker.ak_name[..],
-        Err(_) => true,
-    }
+    tpm.ak_name().ok().is_none_or(|name| name == marker.ak_name)
 }
 
 /// Whether a tree sync left an operation incomplete.
