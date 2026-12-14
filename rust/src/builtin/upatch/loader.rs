@@ -451,6 +451,44 @@ fn perf_event_open_uprobe(spec: &ProgSpec) -> Result<OwnedFd, c_int> {
     )
 }
 
+/// The target of `spec` opened for reading in the tree under `root`,
+/// through the O_PATH descriptor whose status lands in the returned
+/// metadata, so that the file read is the one the path named.
+fn uprobe_target_reopen(
+    spec: &ProgSpec,
+    root: Option<BorrowedFd<'_>>,
+) -> Result<(File, fs::Metadata), c_int> {
+    let path = CStr::from_bytes_with_nul(&spec.uprobe_path).map_err(|_| EINVAL)?;
+    let at = File::from(open_at_root(root, path, O_PATH).map_err(|e| -e)?);
+    let st = at.metadata().map_err(|e| io_errno(&e))?;
+    if !st.file_type().is_file() {
+        return Err(ESTALE);
+    }
+    let file = File::open(format!("/proc/self/fd/{}", at.as_raw_fd())).map_err(|e| io_errno(&e))?;
+    Ok((file, st))
+}
+
+/// Whether `file` is the inode `st` describes, long enough for every
+/// probed offset and of the build ID the upatch was built for.
+fn uprobe_target_check(spec: &ProgSpec, file: &File, st: &fs::Metadata) -> Result<(), c_int> {
+    let opened = file.metadata().map_err(|e| io_errno(&e))?;
+    if opened.dev() != st.dev() || opened.ino() != st.ino() {
+        return Err(ESTALE);
+    }
+    if spec.uprobe_offsets.iter().any(|&o| o >= opened.size()) {
+        return Err(ERANGE);
+    }
+    let id = match elf_target::build_id(file) {
+        Ok(id) => id,
+        Err(r) if r == -EACCES || r == -EPERM => return Err(-r),
+        Err(_) => return Err(ESTALE),
+    };
+    if id.len() != spec.build_id_len as usize || id[..] != spec.build_id[..id.len()] {
+        return Err(ESTALE);
+    }
+    Ok(())
+}
+
 /// Each uprobe target opened and bound to its recorded GNU build ID
 /// before any program loads. The descriptor stays open in its spec
 /// through the link's creation, so that the path cannot be replaced in
@@ -460,31 +498,8 @@ fn prepare_uprobe_targets(
     root: Option<BorrowedFd<'_>>,
 ) -> Result<(), c_int> {
     for spec in specs.iter_mut().filter(|s| kind_has_uprobe_target(s.kind)) {
-        let path = CStr::from_bytes_with_nul(&spec.uprobe_path).map_err(|_| EINVAL)?;
-        let at = File::from(open_at_root(root, path, O_PATH).map_err(|e| -e)?);
-        let st = at.metadata().map_err(|e| io_errno(&e))?;
-        if !st.file_type().is_file() {
-            return Err(ESTALE);
-        }
-        let file =
-            File::open(format!("/proc/self/fd/{}", at.as_raw_fd())).map_err(|e| io_errno(&e))?;
-        drop(at);
-        let opened = file.metadata().map_err(|e| io_errno(&e))?;
-        if opened.dev() != st.dev() || opened.ino() != st.ino() {
-            return Err(ESTALE);
-        }
-        let offsets = &spec.uprobe_offsets;
-        if offsets.iter().any(|&o| o >= opened.size()) {
-            return Err(ERANGE);
-        }
-        let id = match elf_target::build_id(&file) {
-            Ok(id) => id,
-            Err(r) if r == -EACCES || r == -EPERM => return Err(-r),
-            Err(_) => return Err(ESTALE),
-        };
-        if id.len() != spec.build_id_len as usize || id[..] != spec.build_id[..id.len()] {
-            return Err(ESTALE);
-        }
+        let (file, st) = uprobe_target_reopen(spec, root)?;
+        uprobe_target_check(spec, &file, &st)?;
         spec.target_fd = Some(file.into());
     }
     Ok(())
