@@ -19,10 +19,12 @@
 #include "elf_target.h"
 #include "elf_test.h"
 #include "io.h"
+#include "malloc.h"
 #include "paths.h"
 #include "unit.h"
 #include "upatch.h"
 #include "upatch_files.h"
+#include "upatch_probes.h"
 
 #define BIT	0x100ULL
 
@@ -515,6 +517,209 @@ static void a_label_of_a_build_reports_the_files_of_that_build_alone(void)
 	drop_dir();
 }
 
+static const struct prog_spec plan_specs[] = {
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_UPROBE_PLAN },
+	{ .role = UPATCH_PROG_ROLE_ATTACH, .kind = UPATCH_ATTACH_UPROBE_PLAN },
+};
+
+/* A link of the program into target, for the build elf_test_write() gives or another. */
+static void link_of(struct attach_probe *probe, __u32 program, bool another)
+{
+	*probe = (struct attach_probe){
+		.program = program, .build_id_len = ELF_TEST_BUILD_ID_LEN,
+		.offset = 0x40, .skip_refused = true,
+	};
+	memcpy(probe->build_id, elf_test_build_id, ELF_TEST_BUILD_ID_LEN);
+	if (another)
+		probe->build_id[0] ^= 0xff;
+	ASSERT_TRUE(strscpy(probe->file, target, sizeof(probe->file)) > 0);
+}
+
+/*
+ * What the links of the plan leave uncovered, with the first nr_pinned of
+ * them pinned in the file target names now.
+ */
+static int unprobed(struct attach_probe *links, __u32 nr, __u32 nr_pinned,
+		    struct seen *seen)
+{
+	struct attach_plan plan = { .probes = links, .nr_probes = nr };
+	struct upatch_files files = { .plan = &plan };
+	struct upatch_probes probes;
+	struct probe_pins pins = {};
+	struct stat st = {};
+	__u32 i;
+	int ret;
+
+	if (nr_pinned) {
+		ASSERT_EQ(stat(target, &st), 0);
+		pins.links = xcalloc(nr_pinned, sizeof(*pins.links));
+		if (!pins.links)
+			abort();
+		pins.nr = nr_pinned;
+	}
+	for (i = 0; i < nr_pinned; i++) {
+		pins.links[i] = (struct probe_pinned){
+			.named = { .dev = st.st_dev, .ino = st.st_ino },
+			.program = links[i].program, .offset = links[i].offset,
+			.cookie = links[i].cookie,
+		};
+		ASSERT_EQ(upatch_probe_id(&links[i], pins.links[i].named.id), 0);
+	}
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, plan_specs, &pins, &probes), 0);
+	files.probes = &probes;
+	ret = upatch_files_each_uncovered(&files, note, seen);
+	upatch_probes_free(&probes);
+	return ret;
+}
+
+static void a_file_with_the_links_of_its_build_is_covered(void)
+{
+	struct attach_probe links[4];
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	write_elf(target);
+	/* A table of two builds for two programs, the file's build first. */
+	link_of(&links[0], 0, false);
+	link_of(&links[1], 1, false);
+	link_of(&links[2], 0, true);
+	link_of(&links[3], 1, true);
+	EXPECT_EQ(unprobed(links, 4, 2, &seen), 0);
+	EXPECT_EQ(seen.nr, 0);
+	drop_dir();
+}
+
+static void a_file_short_of_a_link_of_its_build_is_reported(void)
+{
+	struct attach_probe links[2];
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	write_elf(target);
+	link_of(&links[0], 0, false);
+	link_of(&links[1], 1, false);
+	EXPECT_EQ(unprobed(links, 2, 1, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.path, target);
+	EXPECT_STREQ(seen.why, "a link of its plan is not attached");
+
+	/* A copy that took the place of the file holds none of them. */
+	seen = (struct seen){};
+	ASSERT_EQ(unlink(target), 0);
+	write_elf(other);
+	ASSERT_EQ(rename(other, target), 0);
+	EXPECT_EQ(unprobed(links, 2, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	drop_dir();
+}
+
+static void a_file_of_a_build_without_a_link_is_reported_whatever_the_link_asks(void)
+{
+	struct attach_probe links[3];
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	write_elf(target);
+	link_of(&links[0], 0, true);
+	EXPECT_EQ(unprobed(links, 1, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.path, target);
+	EXPECT_STREQ(seen.why, "a build its plan does not cover");
+	links[0].skip_refused = false;
+	EXPECT_EQ(unprobed(links, 1, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 2);
+
+	/* The plan has the file's build for one of its two programs alone. */
+	seen = (struct seen){};
+	link_of(&links[0], 0, false);
+	link_of(&links[1], 0, true);
+	link_of(&links[2], 1, true);
+	EXPECT_EQ(unprobed(links, 3, 1, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.why, "a build its plan does not cover");
+	drop_dir();
+}
+
+static void a_file_that_refuses_a_link_is_reported(void)
+{
+	struct attach_probe link;
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	write_elf(target);
+	link_of(&link, 0, false);
+	link.expect_len = 1;
+	link.expect[0] = 0xcc;
+	EXPECT_EQ(unprobed(&link, 1, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.why, "refuses a link of its plan");
+	drop_dir();
+}
+
+static void a_planned_path_without_a_regular_file_is_not_reported(void)
+{
+	struct attach_probe link;
+	struct seen seen = {};
+
+	use_dir();
+	link_of(&link, 0, false);
+	EXPECT_EQ(unprobed(&link, 1, 0, &seen), 0);
+	ASSERT_EQ(mkdir(target, 0700), 0);
+	EXPECT_EQ(unprobed(&link, 1, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 0);
+	ASSERT_EQ(rmdir(target), 0);
+	drop_dir();
+}
+
+static void a_planned_path_that_cannot_be_read_is_reported_and_the_walk_goes_on(void)
+{
+	struct attach_probe links[2];
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	ASSERT_EQ(symlink(other, other), 0);
+	write_elf(target);
+	link_of(&links[0], 0, false);
+	ASSERT_TRUE(strscpy(links[0].file, other, sizeof(links[0].file)) > 0);
+	link_of(&links[1], 0, false);
+	EXPECT_EQ(unprobed(links, 2, 0, &seen), 0);
+	EXPECT_EQ(seen.nr, 2);
+	EXPECT_STREQ(seen.path, target);
+	EXPECT_STREQ(seen.why, "a link of its plan is not attached");
+	drop_dir();
+}
+
+static void a_file_reported_for_its_links_is_not_reported_for_its_label(void)
+{
+	struct attach_plan plan = { .nr_probes = 1, .nr_labels = 1 };
+	struct upatch_files files = { .plan = &plan };
+	struct upatch_probes probes;
+	struct probe_pins none = {};
+	struct attach_label label;
+	struct attach_probe link;
+	struct seen seen = {};
+
+	need_root();
+	use_dir();
+	write_elf(target);
+	link_of(&link, 0, false);
+	label_of(&label, target, BIT);
+	plan.probes = &link;
+	plan.labels = &label;
+	ASSERT_EQ(upatch_probes_compare(-1, &plan, plan_specs, &none, &probes), 0);
+	files.probes = &probes;
+	EXPECT_EQ(upatch_files_each_uncovered(&files, note, &seen), 0);
+	EXPECT_EQ(seen.nr, 1);
+	EXPECT_STREQ(seen.why, "a link of its plan is not attached");
+	upatch_probes_free(&probes);
+	drop_dir();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_probed_file_is_covered),
 	UNIT_CASE(a_copy_renamed_over_it_is_reported),
@@ -534,6 +739,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(labels_are_checked_past_a_short_record),
 	UNIT_CASE(a_file_short_of_one_of_its_bits_is_reported),
 	UNIT_CASE(a_label_of_a_build_reports_the_files_of_that_build_alone),
+	UNIT_CASE(a_file_with_the_links_of_its_build_is_covered),
+	UNIT_CASE(a_file_short_of_a_link_of_its_build_is_reported),
+	UNIT_CASE(a_file_of_a_build_without_a_link_is_reported_whatever_the_link_asks),
+	UNIT_CASE(a_file_that_refuses_a_link_is_reported),
+	UNIT_CASE(a_planned_path_without_a_regular_file_is_not_reported),
+	UNIT_CASE(a_planned_path_that_cannot_be_read_is_reported_and_the_walk_goes_on),
+	UNIT_CASE(a_file_reported_for_its_links_is_not_reported_for_its_label),
 	{}
 };
 

@@ -10,8 +10,9 @@
 # plan of its attach script, which names files of the root disk as well:
 # the boot puts them into the file of their build and completes, and it
 # leaves out with a warning a link that has no file and one that its file
-# refuses, neither of which asks to be skipped. The first reconcile pass
-# records the refusal and attaches the link whose file arrived.
+# refuses, neither of which asks to be skipped. `status` lists the file
+# that refuses under BinariesCovered, and the first reconcile pass records
+# the refusal and attaches the link whose file arrived.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -127,6 +128,10 @@ PY
 			"$work/journal" |
 			grep -qF "and the next reconcile pass records the refusal: the file does not hold what the link expects at its offset" &&
 		[ "$(refusals)" = 0 ]
+	'
+	test_expect_success 'status lists the file that refuses its link' '
+		"$SHIRUDO_BIN" status |
+			grep -q "BinariesCovered *WARN .*$PLAN on $PLAN_DIR/mismatch (refuses a link of its plan)"
 	'
 	test_expect_success 'the first pass records the refusal and attaches the link whose file arrived' '
 		cp "$BUILD" "$PLAN_DIR/wanted" &&

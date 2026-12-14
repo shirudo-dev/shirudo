@@ -260,17 +260,17 @@ verdict is derived from them.
      - The config PCR, the activation records and the mounted config
        image agree.
    * - ``PlansApplied``
-     - The device links and the links into files of every loaded
-       upatch are those its attach script plans. ``status`` runs each
-       script to compare. A link with ``on_refusal = "skip"`` that its
-       device refuses is the plan applied: the condition stays ``OK``
-       and its detail names the link. So is a ``"skip"`` link into a
-       file whose path holds no file of its build, or whose file
-       refuses it, which the detail does not name.
+     - The device links and the map entries of every loaded upatch are
+       those its attach script plans, and it holds no link into a file
+       that the plan does not name. ``status`` runs each script to
+       compare. A link with ``on_refusal = "skip"`` that its device
+       refuses is the plan applied: the condition stays ``OK`` and its
+       detail names the link.
    * - ``BinariesCovered``
      - Every file a loaded upatch probes is the inode its load put the
-       probes in and still the build they were made for, and every file
-       it labels carries the policy label.
+       probes in and still the build they were made for, every file a
+       link of its attach plan names holds the links the plan has for
+       its build, and every file it labels carries the policy label.
    * - ``TreeApplied``
      - No ``bpm tree sync`` left an operation of the upatch tree
        unfinished: there is no ``pending.json``.
@@ -375,10 +375,8 @@ The details that say more than ``OK`` are below, with what each means.
    * - ``PlansApplied``
      - ``OK``
      - ``every attach plan is applied, with exceptions (<n>):``, then
-       ``<upatch> on <device> (skipped: <why>)``, ``<upatch> on
-       ifindex <n> (kept: its device left the namespace)`` or
-       ``<upatch> (skipped: <n> uprobe links that files of their build
-       refuse)`` for each
+       ``<upatch> on <device> (skipped: <why>)`` or ``<upatch> on
+       ifindex <n> (kept: its device left the namespace)`` for each
      - A skipped entry is a device that refuses a link whose
        ``on_refusal`` is ``"skip"``. The plan allows that, so the
        verdict stays ``ok``, and the device runs without the upatch.
@@ -393,15 +391,6 @@ The details that say more than ``OK`` are below, with what each means.
        chain is full`` while the chain of its device and direction
        holds 63 programs. Each reconcile pass tries a skipped link
        again.
-
-       A count of uprobe links is the ``"skip"`` links into files that
-       a file of their build refuses: the file does not hold the bytes
-       the link expects at its offset, which ``status`` reads itself,
-       or the kernel took no probe there, which this boot's eventlog
-       holds as a ``link_refused`` record with ``uprobe_refused`` for
-       the program. Processes that run the file run without the
-       program. ``shirudo upatch get <upatch>`` lists each link with
-       its file.
 
        A kept entry is a link whose device was moved to another network
        namespace, with the index the device has there. No plan names
@@ -434,16 +423,12 @@ The details that say more than ``OK`` are below, with what each means.
        plan`` one of another type, with keys or values of another size,
        or that the plan owns and cannot own, and ``its plan names a map
        it has not pinned`` a plan that names a map the upatch does not
-       have. ``<upatch> (<n> uprobe links of its plan are not
-       attached)``, or ``1 uprobe link of its plan is not attached``,
-       counts the links into files that the next pass attaches or tries
-       again, and the ``"fail"`` links whose path holds no file of their
-       build or whose file does not hold the bytes they expect, and
-       ``<upatch> (<n> uprobe links are not in its plan)``, or ``1
-       uprobe link is not in its plan``, the links the upatch holds
-       that its plan no longer names, which the next pass removes;
-       ``upatch get`` lists each with its file and reason. A device added
-       in the last seconds shows
+       have. ``<upatch> (<n> uprobe links are not in its plan)``, or
+       ``1 uprobe link is not in its plan``, counts the links into
+       files that the upatch holds and its plan no longer names, which
+       the next pass removes; ``upatch get`` lists each. A file that
+       lacks a link of its plan is listed under ``BinariesCovered``. A
+       device added in the last seconds shows
        ``not attached`` until ``upatch reconcile`` attaches it, and for
        up to a minute where ``shirudo-xdp-reconcile.socket`` is not
        running. One that stays listed is unfiltered: its
@@ -472,11 +457,29 @@ The details that say more than ``OK`` are below, with what each means.
        names, or a regular file its pattern matches, without the bits
        the plan gives it: the file came to the path after the last
        reconcile pass, it took the place of the labeled one, or the
-       pass could not label it. A replaced file is listed once, for its
-       probes. A path that names no file is not listed. ``cannot be
-       read`` is a path that names something ``status`` could not open,
-       such as a symbolic link to itself, or the directory of a pattern
-       in that state: what runs from it is not checked.
+       pass could not label it. The next three are a file that a link
+       of an attach plan names by its path. ``a link of its plan is not
+       attached`` is a file of a build the plan has a link for, without
+       that link: it came to the path after the last reconcile pass, as
+       a package upgrade leaves it, and the next pass attaches the
+       link. ``refuses a link of its plan`` is such a file that is on
+       overlayfs or does not hold the bytes the link expects at its
+       offset, both of which ``status`` reads itself, or at whose
+       offset the kernel took no probe, which this boot's eventlog
+       holds as a ``link_refused`` record with ``uprobe_refused`` for
+       the program. ``a build its
+       plan does not cover`` is a file whose build the plan has no link
+       for, from one of the programs it puts at the path or from any:
+       the attach script does not know that build. The three are listed
+       whatever ``on_refusal`` the links have, which only decides
+       whether a load or a pass fails; ``shirudo upatch get <upatch>``
+       lists each link with its file and reason. A replaced file is
+       listed once, for its probes. A path that names no file is not
+       listed.
+       ``cannot be read`` is a path that names something ``status``
+       could not open, such as a symbolic link to itself, or the
+       directory of a pattern in that state: what runs from it is not
+       checked.
        ``not restored at boot: missing``, ``not restored at
        boot: another build`` and ``not restored at boot: on overlayfs``
        are a upatch this boot's restore left out and unarchived, because
@@ -996,23 +999,8 @@ does not take what the plan names, and the journal of that pass has the
 reason after ``attach plan:``: fix the script or the map and rebuild
 the upatch.
 
-Links into files that are counted as not attached get attached at the
-next reconcile pass, and ``shirudo upatch get <upatch>`` lists each
-with its file and reason. A count that stays is one of four. ``its
-file is absent`` or ``its file is of another build`` on a ``pending``
-link is a link with ``on_refusal = "fail"`` that waits for a file the
-node does not have: install the build, or ship a plan that names the
-build the node has. ``its file does not hold what the link expects at
-its offset`` is a file of the right build ID with other bytes at the
-offset, which a plan with a wrong offset for that build gives, and so
-does a file changed on disk. ``its file is on overlayfs`` is a path
-that names a file of an overlay: ship a plan that names the file in the
-directory of its layer. ``not attached`` that stays means the
-kernel takes no probe at the offset. For the last three the eventlog
-holds a ``link_refused`` record with the build ID, the offset and
-``uprobe_site_mismatch``, ``attach_target_overlay`` or
-``uprobe_refused``, one for each program
-and category a boot, and each pass tries the link again.
+A count of uprobe links that are not in the plan goes away with the next
+reconcile pass, which removes them.
 
 A device listed as ``another XDP program attached`` because a second
 loaded upatch holds it does not wait for a reconcile pass alone when its
@@ -1059,6 +1047,28 @@ file was replaced keeps the old inode and its probes until it exits. A
 labeled file that was replaced had its label on the old inode, so a
 task that runs the new one before a pass labels it takes no policy bit
 from it.
+
+The other three reasons are of a file that a link of an attach plan
+names, and ``shirudo upatch get <upatch>`` lists each link with its
+file and reason. For ``a link of its plan is not attached``, the next
+reconcile pass attaches the link; a process that mapped the file before
+that pass runs without the program until it is restarted. One that
+stays listed is a file at whose offset the kernel takes no probe. For
+``refuses a link of its plan``, the file has the build ID the link
+names and other bytes at the offset than the link expects, which a plan
+with a wrong offset for that build gives, and so does a file changed on
+disk, or the kernel took no probe there, or the file is on overlayfs,
+where a plan has to name the file in the directory of its layer. The
+eventlog holds a
+``link_refused`` record with the build ID, the offset and
+``uprobe_site_mismatch``, ``uprobe_refused`` or
+``attach_target_overlay``, one for each program
+and category a boot, and each pass tries the link again. For ``a build
+its plan does not cover``, the node has a build of the file that the
+attach script has no offsets for: load a version of the upatch whose
+script names that build, or install a build it names. A link with
+``on_refusal = "skip"`` keeps a load and a pass from failing on such a
+file, and the file is listed all the same.
 
 A reboot in that state does not stop on the upatch. With the file gone,
 another build or on overlayfs, the boot's restore leaves the upatch out,

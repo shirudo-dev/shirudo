@@ -376,10 +376,10 @@ the first key share and 100 under `TLS 1.2 or older`.
 - An upgrade of libssl replaces the file, and the probes stay in the
   old one. The next reconcile pass, which a timer starts 60 seconds
   after the previous one, puts them into the new file when the table
-  has its build, and `shirudo status` counts the upatch under
-  `PlansApplied` until then. A server that the upgrade restarts onto
-  the new file before that pass runs without the policy: restart it
-  again after the pass.
+  has its build, and `shirudo status` names the file under
+  `BinariesCovered` as `a link of its plan is not attached` until then.
+  A server that the upgrade restarts onto the new file before that pass
+  runs without the policy: restart it again after the pass.
 - After an upgrade to a build the table lacks, the script gives no
   plan, and each reconcile pass leaves the probes of the upatch where
   they are, in the old file. The journal has the build ID, `shirudo

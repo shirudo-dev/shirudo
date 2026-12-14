@@ -1012,25 +1012,6 @@ static int note_probe_count(struct checks_walk *w, const char *name, __u32 nr,
 }
 
 /*
- * The links a plan leaves out of files of their build, as one exception
- * of the upatch: those left out for want of a file are none.
- */
-static int note_probe_skips(struct checks_walk *w, const char *name, __u32 nr)
-{
-	static const char many[] = "uprobe links that files of their build refuse";
-	char why[96];
-
-	if (!nr)
-		return 0;
-	if (nr == 1)
-		return note_skipped(w, name, NULL,
-				    "1 uprobe link that a file of its build refuses");
-	if (strsprintf(why, sizeof(why), "%u %s", nr, many) < 0)
-		return note_skipped(w, name, NULL, many);
-	return note_skipped(w, name, NULL, why);
-}
-
-/*
  * The kernel shows no reason for a probe it does not take. A link that a
  * refusal leaves out is therefore left out once a load or a pass recorded
  * that refusal for its program. Without the record, no pass may have
@@ -1049,49 +1030,44 @@ static bool kernel_refusal_noted(const struct checks_walk *w,
 }
 
 /*
- * A plan can name a link for each build it knows of each path, so the
- * links into files are counted, where a device has a line of its own.
+ * Gives each link into a file its row and leaves the comparison to the
+ * caller, for the files check: a file that lacks a link of its plan runs
+ * without the upatch, which is that check's to report. A pinned link the
+ * plan does not name is a difference of the plan, counted for all of its
+ * upatch, as a plan can name a link for each build it knows of a path.
  */
 static int note_probe_differences(struct checks_walk *w,
 				  const struct planned_upatch *planned,
-				  const struct attach_plan *plan, __u32 nr_progs)
+				  const struct attach_plan *plan, __u32 nr_progs,
+				  struct upatch_probes *probes)
 {
-	__u32 pending = 0, skipped = 0, unplanned = 0, i;
-	struct upatch_probes probes;
+	__u32 unplanned = 0, i;
 	int ret;
 
 	ret = upatch_probes_read(planned->name, planned->specs, nr_progs, plan,
-				 &probes);
-	for (i = 0; i < probes.nr_status && !ret; i++) {
-		struct probe_status st = probes.status[i];
+				 probes);
+	for (i = 0; i < probes->nr_status && !ret; i++) {
+		struct probe_status *st = &probes->status[i];
 
-		if (kernel_refusal_noted(w, planned, &plan->probes[i], &st)) {
-			st.state = UPATCH_LINK_SKIPPED;
-			st.reason = "refused by the kernel";
+		if (kernel_refusal_noted(w, planned, &plan->probes[i], st)) {
+			st->state = UPATCH_LINK_SKIPPED;
+			st->reason = "refused by the kernel";
 		}
-		if (st.state == UPATCH_LINK_PENDING || st.state == UPATCH_LINK_REFUSED)
-			pending++;
-		else if (st.state == UPATCH_LINK_SKIPPED && !st.file_err)
-			skipped++;
-		ret = note_probe(w, planned, &plan->probes[i], &st);
+		ret = note_probe(w, planned, &plan->probes[i], st);
 	}
-	for (i = 0; i < probes.pins.nr && !ret; i++) {
-		if (probes.planned[i])
+	for (i = 0; i < probes->pins.nr && !ret; i++) {
+		if (probes->planned[i])
 			continue;
 		unplanned++;
-		ret = note_unplanned_probe(w, planned, &probes.pins.links[i]);
+		ret = note_unplanned_probe(w, planned, &probes->pins.links[i]);
 	}
-	upatch_probes_free(&probes);
-	if (!ret)
-		ret = note_probe_count(w, planned->name, pending,
-				       "link of its plan is not attached",
-				       "links of its plan are not attached");
 	if (!ret)
 		ret = note_probe_count(w, planned->name, unplanned,
 				       "link is not in its plan",
 				       "links are not in its plan");
-	if (!ret)
-		ret = note_probe_skips(w, planned->name, skipped);
+	/* A comparison that stopped part way says nothing of a file. */
+	if (ret < 0)
+		upatch_probes_free(probes);
 	return ret;
 }
 
@@ -1208,7 +1184,7 @@ static int check_coverage(struct checks_walk *w, const char *name,
 			  const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
 			  const struct upatch *u,
 			  const struct prog_spec *specs,
-			  struct attach_plan *plan)
+			  struct attach_plan *plan, struct upatch_probes *probes)
 {
 	struct planned_upatch planned = { .name = name, .specs = specs };
 	struct attach_upatch_script script;
@@ -1255,7 +1231,8 @@ static int check_coverage(struct checks_walk *w, const char *name,
 		ret = note_plan_differences(w, &planned, plan, &pins);
 	}
 	if (!ret)
-		ret = note_probe_differences(w, &planned, plan, u->hdr.nr_progs);
+		ret = note_probe_differences(w, &planned, plan, u->hdr.nr_progs,
+					     probes);
 	if (!ret)
 		ret = note_map_differences(w, name, plan);
 	if (!ret && w->export)
@@ -1264,6 +1241,9 @@ static int check_coverage(struct checks_walk *w, const char *name,
 	attach_script_close(&script);
 	if (ret < 0) {
 		note_err(&w->c->coverage_err, ret);
+		/* The files of links that were not compared are not checked either. */
+		if (plan->nr_probes && !probes->nr_status)
+			note_err(&w->c->binary_coverage_err, ret);
 		return 0;
 	}
 	return ret;
@@ -1281,12 +1261,14 @@ static int note_uncovered_binary(const char *path, const char *why, void *ctx)
 /* The files u probes and labels, against what its load recorded. */
 static int check_binaries(struct checks_walk *w, const char *name,
 			  const struct upatch *u, const struct prog_spec *specs,
-			  const struct attach_plan *plan)
+			  const struct attach_plan *plan,
+			  const struct upatch_probes *probes)
 {
 	struct upatch_files files = {
 		.specs = specs,
 		.nr_progs = u->hdr.nr_progs,
 		.plan = plan,
+		.probes = probes->nr_status ? probes : NULL,
 	};
 	struct upatch_probed *probed;
 	int ret;
@@ -1322,6 +1304,7 @@ static int check_one(const char *name, void *ctx)
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	struct checks_walk *w = ctx;
 	struct prog_spec *specs = NULL;
+	struct upatch_probes probes = {};
 	struct attach_plan plan = {};
 	struct upatch_pins pins;
 	struct upatch u;
@@ -1375,9 +1358,10 @@ static int check_one(const char *name, void *ctx)
 	ret = note_links(w, name, links_complete_specs(name, specs,
 						       u.hdr.nr_progs));
 	if (!ret && with_plan)
-		ret = check_coverage(w, name, payload, &u, specs, &plan);
+		ret = check_coverage(w, name, payload, &u, specs, &plan, &probes);
 	if (!ret)
-		ret = check_binaries(w, name, &u, specs, &plan);
+		ret = check_binaries(w, name, &u, specs, &plan, &probes);
+	upatch_probes_free(&probes);
 	attach_plan_free(&plan);
 	prog_specs_free(specs, u.hdr.nr_progs);
 	upatch_close(&u);

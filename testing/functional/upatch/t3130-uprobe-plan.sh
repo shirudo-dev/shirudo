@@ -8,19 +8,21 @@
 # each, `upatch get` and `upatch plan` show them, and a run of the file
 # runs both programs. A copy that takes the place of the file gets its own
 # links at the next reconcile pass, which records nothing, and the file it
-# replaced keeps its own. A file of another build is left alone: a link
-# that asks to be skipped is then no difference for `status`, and a load
-# without the file gives a upatch that waits for it. A link that does not
-# ask waits as well once loaded, `status` counts it, and a load fails
-# while it has no file of its build. A link whose expected bytes the file
-# does not hold fails the load, or is left out of it when the link asks to
-# be skipped; a pass goes on past such a link, `status` counts it as a
-# difference, or as an exception when it asks to be skipped, and the
-# eventlog has one link_refused record of it a boot, with the build ID and
-# the offset. A file on overlayfs refuses its links the same way, as the
-# first write would take it out of its probes, and a pass puts them into
-# the file of the layer. A pass removes a link its plan
-# stops naming, and an unload removes them all. The script is
+# replaced keeps its own. A file of another build is left alone, and a
+# load without the file gives a upatch that waits for it. A link that does
+# not ask to be skipped waits as well once loaded, and a load fails while
+# it has no file of its build. A link whose expected bytes the file does
+# not hold fails the load, or is left out of it when the link asks to be
+# skipped; a pass goes on past such a link, and the eventlog has one
+# link_refused record of it a boot, with the build ID and the offset. A
+# file on overlayfs refuses its links the same way, as the first write
+# would take it out of its probes, and a pass puts them into the file of
+# the layer.
+# `status` lists under BinariesCovered each file that lacks a link of its
+# build, holds a build the plan has no link for or refuses a link,
+# whatever the link asks, and no path without a file. A pass removes a
+# link its plan stops naming, which `status` counts under PlansApplied,
+# and an unload removes them all. The script is
 # testing/fixtures/uprobe-plan.lua, and the file a copy of the uprobe
 # target of t3107.
 
@@ -144,6 +146,22 @@ plans_applied() {
 	"$SHIRUDO_BIN" status | grep "PlansApplied"
 }
 
+# runs_without <file> <why>: status lists DIR/<file> as running without
+# the upatch, and the node as degraded for it.
+runs_without() {
+	"$SHIRUDO_BIN" status |
+		grep -q "BinariesCovered *WARN .*$NAME on $DIR/$1 ($2)" &&
+	"$SHIRUDO_BIN" status --json | grep -q "\"status\": *\"degraded\""
+}
+
+all_covered() {
+	"$SHIRUDO_BIN" status | grep -q "BinariesCovered *OK" &&
+	plans_applied | grep -q "PlansApplied *OK"
+}
+
+NOT_ATTACHED="a link of its plan is not attached"
+NOT_COVERED="a build its plan does not cover"
+
 fresh() {
 	if [ -e "$PIN" ]; then
 		unload >/dev/null 2>&1 || true
@@ -169,7 +187,7 @@ test_plan_success 'a load puts both programs into the file its plan names' '
 on_ret target attached 0 None" ] &&
 	"$SHIRUDO_BIN" upatch plan "$NAME" >"$WORK/plan" &&
 	grep -q "^Uprobe links (2):" "$WORK/plan" &&
-	plans_applied | grep -q "PlansApplied *OK" &&
+	all_covered &&
 	"$SHIRUDO_BIN" status --check
 '
 
@@ -188,8 +206,8 @@ test_plan_success 'a pass gives a copy at the path its links, and the file it re
 	load &&
 	ln "$DIR/target" "$DIR/replaced" &&
 	place target &&
-	plans_applied |
-		grep -q "PlansApplied *WARN .*$NAME (2 uprobe links of its plan are not attached)" &&
+	runs_without target "$NOT_ATTACHED" &&
+	plans_applied | grep -q "PlansApplied *OK" &&
 	[ "$(file_links)" = "on_call target pending 42 not attached
 on_ret target pending 0 not attached" ] &&
 	"$DIR/target" &&
@@ -199,7 +217,7 @@ on_ret target pending 0 not attached" ] &&
 	[ "$(wc -l <"$EVENTLOG")" = "$before" ] &&
 	[ "$(nr_link_pins)" = 4 ] &&
 	[ "$(location)" = "uprobe (4 links)" ] &&
-	plans_applied | grep -q "PlansApplied *OK" &&
+	all_covered &&
 	"$DIR/target" &&
 	[ "$(hits)" = "1 42 1" ] &&
 	"$DIR/replaced" &&
@@ -208,10 +226,11 @@ on_ret target pending 0 not attached" ] &&
 	[ "$(nr_link_pins)" = 4 ]
 '
 
-test_plan_success 'a file of another build at the path is left alone' '
+test_plan_success 'a file of another build at the path is left alone and listed' '
 	place target &&
 	load &&
 	place target /bin/true &&
+	runs_without target "$NOT_COVERED" &&
 	plans_applied | grep -q "PlansApplied *OK" &&
 	[ "$(file_links)" = "on_call target attached 42 None
 on_ret target attached 0 None" ] &&
@@ -227,35 +246,35 @@ test_plan_success 'a load without a file of the build gives a upatch that waits 
 	[ "$(location)" = "uprobe (waiting for a file)" ] &&
 	[ "$(file_links)" = "on_call target skipped 42 its file is absent
 on_ret target skipped 0 its file is absent" ] &&
-	plans_applied | grep -q "PlansApplied *OK" &&
+	all_covered &&
 	place target /bin/true &&
 	[ "$(file_links)" = "on_call target skipped 42 its file is of another build
 on_ret target skipped 0 its file is of another build" ] &&
-	plans_applied | grep -q "PlansApplied *OK" &&
+	runs_without target "$NOT_COVERED" &&
 	place target &&
-	plans_applied |
-		grep -q "PlansApplied *WARN .*$NAME (2 uprobe links of its plan are not attached)" &&
+	runs_without target "$NOT_ATTACHED" &&
 	reconcile &&
+	all_covered &&
 	[ "$(nr_link_pins)" = 2 ] &&
 	"$DIR/target" &&
 	[ "$(hits)" = "1 42 1" ]
 '
 
-test_plan_success 'a link that does not ask to be skipped waits for its file, and status counts it' '
+test_plan_success 'a link that does not ask to be skipped waits for its file, which status lists once there' '
 	place target &&
 	load &&
 	place strict &&
-	plans_applied |
-		grep -q "PlansApplied *WARN .*$NAME (1 uprobe link of its plan is not attached)" &&
+	all_covered &&
 	reconcile &&
 	[ "$(nr_link_pins)" = 2 ] &&
 	[ "$(file_links)" = "on_call target attached 42 None
 on_call wanted pending 43 its file is absent
 on_ret target attached 0 None" ] &&
 	place wanted &&
+	runs_without wanted "$NOT_ATTACHED" &&
 	reconcile &&
 	[ "$(nr_link_pins)" = 3 ] &&
-	plans_applied | grep -q "PlansApplied *OK" &&
+	all_covered &&
 	"$DIR/wanted" &&
 	[ "$(hits)" = "1 43 0" ]
 '
@@ -296,15 +315,15 @@ test_plan_success 'a load fails on a link whose expected bytes the file does not
 		grep -q "\"link\":{\"program\":\"on_call\",\"build_id\":\"[0-9a-f]\{40\}\",\"offset\":[0-9]*,\"category\":\"uprobe_site_mismatch\"}"
 '
 
-test_plan_success 'a link that asks to be skipped is left out of a file without its expected bytes' '
+test_plan_success 'a link that asks to be skipped is left out of a file without its expected bytes, which status lists' '
 	place target && place mismatch && place lenient &&
 	load &&
 	[ "$(nr_link_pins)" = 2 ] &&
 	[ "$(file_links)" = "on_call mismatch skipped 0 $MISMATCH
 on_call target attached 42 None
 on_ret target attached 0 None" ] &&
-	plans_applied |
-		grep -q "PlansApplied *OK .*$NAME (skipped: 1 uprobe link that a file of its build refuses)" &&
+	runs_without mismatch "refuses a link of its plan" &&
+	plans_applied | grep -q "PlansApplied *OK" &&
 	"$SHIRUDO_BIN" status --check &&
 	[ "$(refusals uprobe_site_mismatch)" = 1 ] &&
 	lines=$(wc -l <"$EVENTLOG") &&
@@ -313,15 +332,14 @@ on_ret target attached 0 None" ] &&
 	[ "$(nr_link_pins)" = 2 ]
 '
 
-test_plan_success 'a pass goes on past a link its file refuses, and status counts the link' '
+test_plan_success 'a pass goes on past a link its file refuses, and status lists the file' '
 	place target &&
 	load &&
 	place mismatch &&
 	[ "$(file_links)" = "on_call mismatch refused 0 $MISMATCH
 on_call target attached 42 None
 on_ret target attached 0 None" ] &&
-	plans_applied |
-		grep -q "PlansApplied *WARN .*$NAME (1 uprobe link of its plan is not attached)" &&
+	runs_without mismatch "refuses a link of its plan" &&
 	reconcile &&
 	[ "$(nr_link_pins)" = 2 ] &&
 	[ "$(refusals uprobe_site_mismatch)" = 1 ] &&
@@ -335,6 +353,8 @@ test_plan_success 'a link that asks to be skipped is left out of a file on overl
 	[ "$(nr_link_pins)" = 0 ] &&
 	[ "$(file_links overlaid)" = "on_call target skipped 42 $OVERLAY
 on_ret target skipped 0 $OVERLAY" ] &&
+	overlaid "$SHIRUDO_BIN" status |
+		grep -q "BinariesCovered *WARN .*$NAME on $DIR/target (refuses a link of its plan)" &&
 	[ "$(refusals attach_target_overlay)" = 2 ] &&
 	lines=$(wc -l <"$EVENTLOG") &&
 	overlaid "$SHIRUDO_BIN" upatch reconcile &&

@@ -2204,28 +2204,31 @@ R21 upatches can be neutralized by changing their targets
    the ID of a known build, which then takes the probes at the offsets
    the script has for that build, in code they were not read from.
    ``status`` compares the plan with the pins on the same node, from
-   the build IDs it reads itself. A link whose ``on_refusal`` is
-   ``"skip"`` and whose path holds no file of its build is the plan
-   applied, so the verdict stays ``ok`` when root replaces the library
-   with a build the plan skips. The bytes a link expects at its offset
-   catch a script whose offset is wrong for a build, not a file that
-   root wrote.
+   the build IDs it reads itself. A file whose build ID no link of the
+   plan names is listed under ``BinariesCovered`` and the verdict is
+   ``degraded``, whatever ``on_refusal`` the links have, so a library
+   that root replaces with a build the plan does not know shows there.
+   The check goes by the note as the plan does: a file that root gave
+   the ID of a build the plan names, and that holds its links, is
+   covered. The bytes a link expects at its offset catch a script whose
+   offset is wrong for a build, not a file that root wrote.
 
    A file of a link's build that refuses the link, by the bytes at the
    offset or by the kernel's answer, is a ``link_refused`` event with
    the build ID, the offset and the failure category, once per boot for
    each upatch, program and category and whatever ``on_refusal`` says.
    Root brings one about by writing other bytes at the offset of a file
-   that keeps its build ID note, and cannot take the event back. A
-   ``"skip"`` link then leaves ``PlansApplied`` at ``OK`` with a count
-   in its detail, and the keepalive counts the link in
+   that keeps its build ID note, and cannot take the event back.
+   ``status`` then lists the file under ``BinariesCovered``, for a
+   ``"skip"`` link as well, and the keepalive counts the link in
    ``attach_missing``. The build ID in the record is the note root
    wrote: the event says that a file claiming the build refused the
    program, not which code the node runs, and it names no path.
    ``status`` takes a ``"skip"`` link as refused by the kernel from a
    ``link_refused`` record of this boot with ``uprobe_refused`` for the
    program. That record is one for each program, not for each file, so
-   another file that lacks the link reads as skipped as well.
+   another file that lacks the link reads as refused as well; either
+   way the file is listed.
 
    Device coverage, of XDP and of tcx programs, is reconciled, not
    continuous. A device added after load

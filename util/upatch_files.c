@@ -26,6 +26,7 @@
 #include "seal.h"
 #include "upatch.h"
 #include "upatch_files.h"
+#include "upatch_probes.h"
 
 int upatch_pin_probed(const char *name, struct upatch_probed *out, size_t max)
 {
@@ -159,6 +160,93 @@ static bool reported_as_probed(const struct upatch_files *files,
 	return false;
 }
 
+/* Whether a link of the build the file holds puts the program into it. */
+static bool build_has_program(const struct upatch_files *files,
+			      const struct probe_file *file, __u32 program)
+{
+	const struct upatch_probes *probes = files->probes;
+	__u32 i;
+
+	for (i = 0; i < probes->nr_status; i++) {
+		if (probes->status[i].file == file && !probes->status[i].file_err &&
+		    files->plan->probes[i].program == program)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Why the file is one to report, as probed_changed() says it, or NULL.
+ * The file a link of the plan names
+ * runs with the upatch when it holds each link the plan has for its
+ * build, and the plan has one for it from each program that it puts at
+ * the path: whether a link asks to be left out decides what a load and a
+ * pass do, not what the file runs without.
+ */
+static const char *planned_uncovered(const struct upatch_files *files,
+				     const struct probe_file *file)
+{
+	const struct upatch_probes *probes = files->probes;
+	const char *why = NULL;
+	__u32 i;
+
+	/* Nothing maps what is no regular file. */
+	if (file->fd < 0)
+		return no_file(file->fd) || file->fd == -ESTALE ? NULL : UNREAD;
+	if (file->read_err)
+		return UNREAD;
+	for (i = 0; i < probes->nr_status; i++) {
+		const struct probe_status *st = &probes->status[i];
+
+		if (st->file != file)
+			continue;
+		if (st->file_err) {
+			if (!build_has_program(files, file, files->plan->probes[i].program))
+				why = "a build its plan does not cover";
+		} else if (st->state != UPATCH_LINK_ATTACHED && !why) {
+			why = st->state == UPATCH_LINK_PENDING ?
+			      "a link of its plan is not attached" :
+			      "refuses a link of its plan";
+		}
+	}
+	return why;
+}
+
+static int each_planned_uncovered(const struct upatch_files *files,
+				  upatch_file_cb cb, void *ctx)
+{
+	const struct upatch_probes *probes = files->probes;
+	const char *why;
+	__u32 i;
+	int ret;
+
+	if (!probes)
+		return 0;
+	for (i = 0; i < probes->nr_files; i++) {
+		const struct probe_file *file = &probes->files[i];
+
+		why = reported_as_probed(files, file->path) ? NULL :
+		      planned_uncovered(files, file);
+		ret = why ? cb(file->path, why, ctx) : 0;
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* Whether each_planned_uncovered() reports path. */
+static bool reported_as_planned(const struct upatch_files *files, const char *path)
+{
+	const struct upatch_probes *probes = files->probes;
+	__u32 i;
+
+	for (i = 0; probes && i < probes->nr_files; i++) {
+		if (!strcmp(probes->files[i].path, path))
+			return planned_uncovered(files, &probes->files[i]);
+	}
+	return false;
+}
+
 struct label_walk {
 	const struct upatch_files	*files;
 	upatch_file_cb			cb;
@@ -210,7 +298,8 @@ static int label_one(const struct label_walk *w, const struct policy_label *labe
 
 	if (ret == 1)
 		ret = label_missing(path, label->bits, follow);
-	if (!ret || reported_as_probed(w->files, path))
+	if (!ret || reported_as_probed(w->files, path) ||
+	    reported_as_planned(w->files, path))
 		return 0;
 	return w->cb(path, ret < 0 ? UNREAD : "no policy label", w->ctx);
 }
@@ -289,13 +378,20 @@ int upatch_files_each_uncovered(const struct upatch_files *files,
 				upatch_file_cb cb, void *ctx)
 {
 	struct label_walk w = { .files = files, .cb = cb, .ctx = ctx };
-	int probed, labels;
+	int probed, planned, labels;
 
 	probed = each_probed_changed(files, cb, ctx);
 	if (probed > 0)
 		return probed;
+	planned = each_planned_uncovered(files, cb, ctx);
+	if (planned > 0)
+		return planned;
 	labels = each_label_missing(&w);
-	return labels > 0 || !probed ? labels : probed;
+	if (labels > 0)
+		return labels;
+	if (probed)
+		return probed;
+	return planned ? planned : labels;
 }
 
 #define WHY_MAX	64

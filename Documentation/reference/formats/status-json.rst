@@ -352,19 +352,15 @@ written as U+FFFD, and a control character as its JSON escape.
    * -
      - ``OK``
      - ``every attach plan is applied, with exceptions (<n>): ...``,
-       each ``<upatch> on <device> (skipped: <why>)``, ``<upatch> on
-       ifindex <n> (kept: its device left the namespace)`` or
-       ``<upatch> (skipped: <n> uprobe links that files of their build
-       refuse)``, which reads ``1 uprobe link that a file of its build
-       refuses`` for one
+       each ``<upatch> on <device> (skipped: <why>)`` or ``<upatch> on
+       ifindex <n> (kept: its device left the namespace)``
    * -
      - ``WARN``
      - ``<n> differences between attach plans and what is applied:
        ...``, each ``<upatch> on <device> (<why>)`` for a device link
        or ``<upatch> (<why>)`` for a script that failed, a map that
        lacks entries of its plan or, when the plan owns it, holds
-       others, uprobe links of its plan that are not attached, or uprobe
-       links that are not in its plan
+       others, or uprobe links that are not in its plan
    * -
      - ``WARN``
      - ``attach plans not checked: <error>``
@@ -376,10 +372,11 @@ written as U+FFFD, and a control character as its JSON escape.
      - ``<n> files run without their upatch: <upatch> on <path>
        (<why>), ...``, with ``<why>`` one of ``replaced by a copy of
        the same build``, ``replaced by another build``, ``rewritten in
-       place``, ``no policy label``, ``cannot be read``, ``not restored
-       at boot: missing``,
-       ``not restored at boot: another build`` and ``not restored at
-       boot: on overlayfs``
+       place``, ``no policy label``, ``a link of its plan is not
+       attached``, ``refuses a link of its plan``, ``a build its plan
+       does not cover``, ``cannot be read``, ``not restored at boot:
+       missing``, ``not restored at boot: another build`` and ``not
+       restored at boot: on overlayfs``
    * -
      - ``WARN``
      - ``file coverage not checked: <error>``, with ``<error>`` an

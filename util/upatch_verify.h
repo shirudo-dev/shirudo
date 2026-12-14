@@ -162,9 +162,7 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * skipped: a device the plan names with on_refusal "skip" that refuses
  * the program, and why: the device shows the reason, or the set holds
  * its driver's refusal of that program. That is the plan applied, so it
- * is no difference; without either the device counts as uncovered. With
- * dev NULL, once for a upatch, the count of its "skip" links into files
- * that a file of their build refuses.
+ * is no difference; without either the device counts as uncovered.
  * away: a link whose device is in another network namespace, with the
  * index it has there. No plan names that device and the link stays, so
  * it is no difference either.
@@ -173,12 +171,14 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
  * the ones the plan names and no pin holds, in the plan's order. A link
  * whose device is gone has no row. Then each link into a file: the ones
  * the plan names, in the plan's order, then the pinned ones it does not
- * name. A link into a file that is not attached counts as one difference
- * for all of its upatch, and so does one the plan does not name; one the
- * plan leaves out for a file that is absent or of another build is
- * neither a difference nor an exception.
+ * name. A pinned link into a file that the plan does not name counts as
+ * one difference for all of its upatch. A link of the plan that is not
+ * in its file is no difference: its file is uncovered_binary's.
  * uncovered_binary: a file a upatch labels or probes that runs without
- * it, and why, a upatch boot restore left out for its file included.
+ * it, and why, a upatch boot restore left out for its file included. A
+ * file that a link of the plan names is one when it lacks a link the plan
+ * has for its build, or holds a build the plan does not cover, whatever
+ * on_refusal its links have.
  * With only set, the walk checks that upatch alone, and not the order of
  * the chains, which is of all of them.
  */

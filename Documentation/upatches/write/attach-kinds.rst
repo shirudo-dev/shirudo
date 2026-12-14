@@ -542,11 +542,20 @@ says what that means:
      - fails the load, which is undone, with ``attach_target_missing``
        for a path that names no file and ``binary_mismatch`` for
        another build. A boot restore warns and goes on without the
-       link, a reconcile pass leaves it, and ``status`` counts it as
-       not attached.
+       link, and a reconcile pass leaves it.
    * - ``"skip"``
      - is left out, and the load, the boot restore or the pass goes on
-       with the other links. ``status`` takes the plan as applied.
+       with the other links.
+
+``on_refusal`` decides what a load, a boot restore and a pass do, not
+what ``status`` reports. A path that names no file is not listed, as
+nothing runs from it. A file of a build the plan has no link for, from
+one of the programs it puts at the path or from any, runs without the
+upatch: ``status`` lists it under ``BinariesCovered`` as ``a build its
+plan does not cover`` and the node is ``degraded``, for ``"skip"`` and
+``"fail"`` alike. A script that names a link for each build it knows,
+as a table of builds does, has the node at ``ok`` while the file holds
+the links of its own build.
 
 Give a link ``"skip"`` when a node may lack the file. With ``"fail"``
 the upatch does not load there, and ``bpm tree sync`` takes the failed
@@ -611,17 +620,16 @@ that refused, and a boot restore writes none. ``attest verify`` lists
 the record among the events after boot, so the operator sees which
 build of a library a program is missing from.
 
-``status`` counts a refused ``"fail"`` link as not attached, and the
-node is ``degraded``. A refused ``"skip"`` link is the plan applied:
-``PlansApplied`` stays ``OK`` with the exception ``<upatch> (skipped:
-1 uprobe link that a file of its build refuses)``, or ``<n> uprobe
-links that files of their build refuse``. ``status`` attaches nothing.
-It reads the file system of the file and the bytes at the offset
-itself, so an overlay and a mismatch show at once. The kernel shows no
-reason for a probe it does
-not take, so a ``"skip"`` link the kernel refuses counts as not
-attached until this boot's eventlog holds a ``link_refused`` record
-with ``uprobe_refused`` for its program.
+``status`` lists the file under ``BinariesCovered`` as ``refuses a link
+of its plan``, and the node is ``degraded``, for a ``"skip"`` link as
+for a ``"fail"`` one: processes that map the file run without the
+program. ``status`` attaches nothing. It reads the file system of the
+file and the bytes at the offset itself, so an overlay and a mismatch
+show at once. The kernel shows no reason for a
+probe it does not take, so a file the kernel refuses a ``"skip"`` link
+in reads ``a link of its plan is not attached`` until this boot's
+eventlog holds a ``link_refused`` record with ``uprobe_refused`` for
+the program.
 
 Two more conditions stop a load, a boot restore of the upatch and a
 reconcile pass, which exits 1, whatever ``on_refusal`` says:

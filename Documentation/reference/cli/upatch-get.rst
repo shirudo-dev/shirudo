@@ -215,7 +215,8 @@ Uprobe links
        file of its build refuses the link, with the reason of
        ``refused``, or with ``refused by the kernel`` once this boot's
        eventlog holds a ``link_refused`` record with ``uprobe_refused``
-       for the program.
+       for the program. ``status`` lists the file at the path, when one
+       is there, under ``BinariesCovered``.
    * - ``unplanned``
      - The upatch holds a link that the plan does not name, with the
        reason ``not in the plan``. The next pass removes it.

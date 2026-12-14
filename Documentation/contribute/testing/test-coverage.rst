@@ -640,24 +640,24 @@ signed config image.
        into the file their plan names by build ID, and a run of the
        file runs both, the first with the cookie of its link; ``upatch
        get`` and ``upatch plan`` show the links; a copy that replaces
-       the file is a difference in ``status`` until a reconcile pass
-       gives it links, with no register event, and the file it replaced
-       keeps its own; a file of another build is left alone, and a load
-       without the file gives a upatch that waits for it; a link that
-       does not ask to be skipped waits once loaded, is counted by
-       ``status`` and fails a load, as ``attach_target_missing`` or
-       ``binary_mismatch``; a link whose expected bytes the file does
-       not hold fails a load as ``uprobe_site_mismatch`` and leaves one
-       ``link_refused`` record with the build ID and the offset, which
-       ``status --include-eventlog`` lists; the same link is left out
-       of a load when it asks to be skipped, as an exception of
-       ``PlansApplied``, and a pass adds no second record; a pass goes
-       on past such a link and ``status`` counts it; a link whose file
-       is on overlayfs is refused the same way, as
-       ``attach_target_overlay``, and goes into the file of the layer
-       at the next pass that finds it there; a pass
-       removes a link its plan stops naming, and an unload removes the
-       links of every file
+       the file is listed under ``BinariesCovered`` in ``status`` until
+       a reconcile pass gives it links, with no register event, and the
+       file it replaced keeps its own; a file of another build is left
+       alone and listed, whatever its links ask, and a load without the
+       file gives a upatch that waits for it, with nothing listed; a
+       link that does not ask to be skipped waits once loaded and fails
+       a load, as ``attach_target_missing`` or ``binary_mismatch``; a
+       link whose expected bytes the file does not hold fails a load as
+       ``uprobe_site_mismatch`` and leaves one ``link_refused`` record
+       with the build ID and the offset, which ``status
+       --include-eventlog`` lists; the same link is left out of a load
+       when it asks to be skipped, and a pass adds no second record; a
+       pass goes on past such a link, and ``status`` lists its file
+       either way; a link whose file is on overlayfs is refused the
+       same way, as ``attach_target_overlay``, and goes into the file
+       of the layer at the next pass that finds it there; a pass
+       removes a link its plan stops naming, which ``PlansApplied``
+       counts, and an unload removes the links of every file
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -897,7 +897,8 @@ signed config image.
        puts its links into the file of their build, leaves out with a
        warning in the journal a link without a file and one that its
        file refuses, neither of which asks to be skipped, and
-       completes; the first reconcile pass records one
+       completes; ``status`` lists the file that refuses under
+       ``BinariesCovered``, and the first reconcile pass records one
        ``link_refused`` event and attaches the link whose file arrived
    * - ``t5109-restore-leaves-out``
      - In ``functional/image-reboot/``, with ``t5106``. Two upatches

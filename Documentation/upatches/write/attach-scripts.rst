@@ -371,12 +371,14 @@ A link into a file is a table of these fields:
 
 A path that names no file, and a path whose file has another build ID,
 is no file of the build. With ``"skip"`` such a link is left out and
-the plan is applied without it. With ``"fail"`` it fails a load, and
-``status`` reports it until a reconcile pass finds the build at the
-path. A file of the build refuses a link when it does not hold the
-bytes of ``expect`` at the offset, or when the kernel takes no probe
-there. ``on_refusal`` decides the same way, and the measurement
-register and the eventlog record the refusal either way.
+the load goes on without it. With ``"fail"`` it fails a load. Either
+way a reconcile pass attaches the link once a file of the build is at
+the path, and ``status`` lists under ``BinariesCovered`` a file whose
+build no link of the plan names. A file of the build refuses a link
+when it does not hold the bytes of ``expect`` at the offset, or when
+the kernel takes no probe there. ``on_refusal`` decides the same way,
+the measurement register and the eventlog record the refusal, and
+``status`` lists the file, either way.
 :doc:`/upatches/write/attach-kinds` gives what each operation does.
 
 shirudo holds a link for as long as the plan names it, by program,
@@ -1127,12 +1129,11 @@ loader whose data holds it, so an edited script never runs.
    * - ``status``
      - Writes, labels and attaches nothing. Under ``PlansApplied`` it
        lists each difference between the plan and the links on devices,
-       the count of links into files that are not attached and of those
-       the plan does not name, each map that lacks entries of the plan,
-       each ``"skip"`` link a device refuses and the count of ``"skip"``
-       links that files of their build refuse, and under
-       ``BinariesCovered`` each file that lacks a policy bit of the
-       plan.
+       the count of links into files that the plan does not name, each
+       map that lacks entries of the plan and each ``"skip"`` link a
+       device refuses, and under ``BinariesCovered`` each file that
+       lacks a link the plan has for its build, holds a build the plan
+       has no link for, or lacks a policy bit of the plan.
    * - ``upatch get``
      - Writes and attaches nothing. Under ``Device links`` and ``Uprobe
        links`` it lists each link the plan names and each link the
