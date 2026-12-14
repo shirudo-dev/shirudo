@@ -437,6 +437,8 @@ fn summary(a: &Args, maps: &Summaries) -> c_int {
 /// `upatch map`, from `map` on.
 pub(super) fn run(args: &[&CStr]) -> c_int {
     let mut cfg = Scrubbed::new();
+    // Sent with an export, and scrubbed by the allocator when it goes.
+    let mut token: Option<std::ffi::CString>;
     let mut p = OptParser::new(c"upatch map", &MAP_OPTS, Some(&MAP_HELP), args, 1);
     let mut a = match parse(&mut p) {
         Ok(a) => a,
@@ -445,6 +447,7 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
     let mut opts = OtelOpts {
         endpoint: core::ptr::null(),
         tenant_id: core::ptr::null(),
+        tenant_token: core::ptr::null(),
         s3_uri: core::ptr::null(),
         allow_insecure: a.insecure.unwrap_or(false),
         retries: a.retries.unwrap_or(3),
@@ -478,6 +481,11 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
             opts.retries = a.retries.unwrap_or(c.map_export_otel_retries);
             opts.log_record_max_bytes = c.map_export_log_record_max_bytes;
             opts.otlp_max_bytes = c.map_export_otlp_max_bytes;
+            match otel::tenant_token_load(c, b"upatch map") {
+                Ok(t) => token = t,
+                Err(_) => return 1,
+            }
+            opts.tenant_token = token.as_deref().map_or(core::ptr::null(), CStr::as_ptr);
         }
     }
     let ptr = |s: Option<&CStr>| s.map_or(core::ptr::null(), CStr::as_ptr);
@@ -510,6 +518,20 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
         return EXIT_USAGE;
     }
     if let (Some(u), Some(m)) = (a.upatch, a.map) {
+        // --all loaded the configuration above; one map loads it here.
+        if a.otel {
+            let mut one = Scrubbed::new();
+            let e = config::load(&mut one);
+            if e != 0 {
+                log_err(&[b"upatch map: load export configuration: ", strerr(-e)].concat());
+                return 1;
+            }
+            match otel::tenant_token_load(&one, b"upatch map") {
+                Ok(t) => token = t,
+                Err(_) => return 1,
+            }
+            opts.tenant_token = token.as_deref().map_or(core::ptr::null(), CStr::as_ptr);
+        }
         return export(u, m, &a, &opts, detail);
     }
     let maps = Summaries::of(a.upatch);
