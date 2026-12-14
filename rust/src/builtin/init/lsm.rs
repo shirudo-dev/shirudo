@@ -266,7 +266,7 @@ fn record_bpffs_mount(obj: &Skeleton) -> Result<(), c_int> {
     }
     if super::initrd::in_initrd() {
         rec.initrd_root_id = mount_id_unique(c"/")?;
-        rec.sysroot_id = mount_id_unique(super::initrd::sysroot())?;
+        rec.sysroot_id = mount_id_unique(super::initrd::SYSROOT)?;
         if rec.initrd_root_id == rec.sysroot_id {
             return Err(-EINVAL);
         }

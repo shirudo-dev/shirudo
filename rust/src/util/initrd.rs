@@ -38,9 +38,7 @@ pub(crate) fn in_initrd() -> bool {
 }
 
 /// Where the initrd mounts the root file system.
-pub(crate) fn sysroot() -> &'static CStr {
-    test_override(c"SHIRUDO_SYSROOT").unwrap_or(c"/sysroot")
-}
+pub(crate) const SYSROOT: &CStr = c"/sysroot";
 
 /// The keys init enrols: the runtime image's under a config image, the
 /// initrd's own measured copies while the initrd runs, and the state
