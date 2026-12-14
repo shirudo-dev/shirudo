@@ -24,7 +24,6 @@ const TLS_HOSTS_MAX: usize = 1024;
 const MAP_EXPORT_PATH_MAX: usize = 4096;
 const MAP_EXPORT_ENDPOINT_MAX: usize = 2048;
 const MAP_EXPORT_URI_MAX: usize = 2048;
-const TENANT_ID_MAX: usize = 128;
 pub(crate) const ENROLL_URL_MAX: usize = 2048;
 const ENROLL_CA_FILE_MAX: usize = 4096;
 const ENROLL_PROVIDER_MAX: usize = 8;
@@ -44,7 +43,6 @@ pub struct Config {
     pub(crate) map_export_valid: bool,
     pub(crate) map_export_json_path: [u8; MAP_EXPORT_PATH_MAX],
     pub(crate) map_export_otel_endpoint: [u8; MAP_EXPORT_ENDPOINT_MAX],
-    pub(crate) map_export_tenant_id: [u8; TENANT_ID_MAX + 1],
     pub(crate) map_export_otel_insecure: bool,
     pub(crate) map_export_otel_retries: u32,
     pub(crate) map_export_s3_uri: [u8; MAP_EXPORT_URI_MAX],
@@ -119,15 +117,6 @@ impl Config {
         cfg.map_export_otlp_max_bytes = OTLP_MAX_DEFAULT;
         cfg
     }
-}
-
-/// A tenant ID: 1 to 128 of `[A-Za-z0-9._-]`.
-fn tenant_id_valid(id: &[u8]) -> bool {
-    !id.is_empty()
-        && id.len() <= TENANT_ID_MAX
-        && id
-            .iter()
-            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
 /// A list of exact DNS names apart by single commas, or none.
@@ -361,18 +350,6 @@ fn apply(cfg: &mut Config, key: &CStr, val: &CStr) {
         b"map_export.otel_endpoint" => {
             if !set_string(&mut cfg.map_export_otel_endpoint, val) {
                 map_export_bad(cfg, key, val, c"value too long");
-            }
-        }
-        b"map_export.tenant_id" => {
-            if !v.is_empty() && !tenant_id_valid(v) {
-                map_export_bad(
-                    cfg,
-                    key,
-                    val,
-                    c"expected 1..128 characters from A-Z, a-z, 0-9, '.', '_', '-'",
-                );
-            } else {
-                set_string(&mut cfg.map_export_tenant_id, val);
             }
         }
         b"map_export.otel_insecure" => match v {

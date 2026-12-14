@@ -35,7 +35,6 @@ pub(super) const DEFAULT_TIMEOUT_MS: c_long = 10_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const MAX_HEADER_BYTES: usize = 16384;
 const HOST_MAX: usize = 256;
-const TENANT_ID_MAX: usize = 128;
 const LOG_RECORD_MAX_DEFAULT: u32 = 1024 * 1024;
 const OTLP_MAX_DEFAULT: u32 = 4 * 1024 * 1024;
 
@@ -215,35 +214,18 @@ fn trim(mut s: &[u8]) -> &[u8] {
     s
 }
 
-fn tenant_id_valid(id: &[u8]) -> bool {
-    !id.is_empty()
-        && id.len() <= TENANT_ID_MAX
-        && id
-            .iter()
-            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
-}
-
 /// The `name=value,...` of OTEL_EXPORTER_OTLP_HEADERS as header lines,
-/// the values percent-decoded. A tenant ID the options give wins over
-/// the setting's, which then is skipped; with a tenant token an
-/// Authorization header is refused, so that no second credential can
-/// stand in for it.
-pub(super) fn configured_headers(
-    list: &mut Slist,
-    input: &[u8],
-    tenant_given: bool,
-    token_given: bool,
-) -> c_int {
+/// the values percent-decoded. With a tenant token an Authorization
+/// header is refused, so that no second credential can stand in for it.
+pub(super) fn configured_headers(list: &mut Slist, input: &[u8], token_given: bool) -> c_int {
     if input.len() > MAX_HEADER_BYTES {
         return -E2BIG;
     }
-    let mut tenant_seen = false;
     for pair in input.split(|&c| c == b',').filter(|p| !p.is_empty()) {
         let Some(eq) = pair.iter().position(|&c| c == b'=') else {
             return -EINVAL;
         };
         let (name, value) = (trim(&pair[..eq]), trim(&pair[eq + 1..]));
-        let tenant = name.eq_ignore_ascii_case(b"x-tenant-id");
         if !header_name_ok(name)
             || reserved_header(name)
             || (token_given && name.eq_ignore_ascii_case(b"authorization"))
@@ -256,17 +238,7 @@ pub(super) fn configured_headers(
         if !header_value_ok(&value) {
             return -EINVAL;
         }
-        if tenant {
-            if tenant_given {
-                continue;
-            }
-            if tenant_seen || !tenant_id_valid(&value) {
-                return -EINVAL;
-            }
-            tenant_seen = true;
-        }
-        let header: &[u8] = if tenant { b"X-Tenant-ID" } else { name };
-        let mut line = [header, b": ", &value].concat();
+        let mut line = [name, b": ", &value].concat();
         let ret = list.append(&line);
         line.fill(0);
         value.fill(0);
@@ -694,10 +666,9 @@ impl Transport {
                 return Err(ret);
             }
         }
-        let tenant = self.opts.tenant_id().map(CStr::to_bytes);
         let token = self.opts.tenant_token().map(CStr::to_bytes);
         if let Some(h) = headers {
-            let ret = configured_headers(&mut self.headers, &h, tenant.is_some(), token.is_some());
+            let ret = configured_headers(&mut self.headers, &h, token.is_some());
             if ret != 0 {
                 return Err(ret);
             }
@@ -713,16 +684,7 @@ impl Transport {
                 return Err(ret);
             }
         }
-        let Some(tenant) = tenant else {
-            return Ok(());
-        };
-        if !tenant_id_valid(tenant) {
-            return Err(-EINVAL);
-        }
-        match self.headers.append(&[b"X-Tenant-ID: ", tenant].concat()) {
-            0 => Ok(()),
-            err => Err(err),
-        }
+        Ok(())
     }
 
     /// POSTs the document, retrying what a retry can mend.
