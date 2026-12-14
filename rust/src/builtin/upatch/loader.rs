@@ -43,6 +43,7 @@ use crate::util::bpf_sys::{
 use crate::util::chain::{memneq_explicit, sha256_parts};
 use crate::util::crypto_openssl::{cms_check_signers, sha256_into};
 use crate::util::elf_target;
+use crate::util::hex;
 use crate::util::identity;
 use crate::util::io::{dir_names_at, open_at_root};
 use crate::util::java_agent;
@@ -451,6 +452,15 @@ fn perf_event_open_uprobe(spec: &ProgSpec) -> Result<OwnedFd, c_int> {
     )
 }
 
+fn uprobe_target_error(path: &[u8], what: &[u8]) {
+    log_err(&[&b"upatch: uprobe target "[..], path, b" ", what].concat());
+}
+
+fn uprobe_target_unread(path: &[u8], err: c_int) -> c_int {
+    uprobe_target_error(path, &[&b"cannot be read: "[..], strerr(err)].concat());
+    err
+}
+
 /// The target of `spec` opened for reading in the tree under `root`,
 /// through the O_PATH descriptor whose status lands in the returned
 /// metadata, so that the file read is the one the path named.
@@ -459,34 +469,78 @@ fn uprobe_target_reopen(
     root: Option<BorrowedFd<'_>>,
 ) -> Result<(File, fs::Metadata), c_int> {
     let path = CStr::from_bytes_with_nul(&spec.uprobe_path).map_err(|_| EINVAL)?;
-    let at = File::from(open_at_root(root, path, O_PATH).map_err(|e| -e)?);
-    let st = at.metadata().map_err(|e| io_errno(&e))?;
+    let name = path.to_bytes();
+    let at = match open_at_root(root, path, O_PATH) {
+        Ok(fd) => File::from(fd),
+        Err(err) => {
+            uprobe_target_error(name, &[&b"cannot be opened: "[..], strerr(-err)].concat());
+            return Err(-err);
+        }
+    };
+    let st = at
+        .metadata()
+        .map_err(|e| uprobe_target_unread(name, io_errno(&e)))?;
     if !st.file_type().is_file() {
+        uprobe_target_error(name, b"is not a regular file");
         return Err(ESTALE);
     }
-    let file = File::open(format!("/proc/self/fd/{}", at.as_raw_fd())).map_err(|e| io_errno(&e))?;
+    let file = File::open(format!("/proc/self/fd/{}", at.as_raw_fd()))
+        .map_err(|e| uprobe_target_unread(name, io_errno(&e)))?;
     Ok((file, st))
 }
 
 /// Whether `file` is the inode `st` describes, long enough for every
-/// probed offset and of the build ID the upatch was built for.
+/// probed offset and of the build ID the upatch was built for. Each
+/// failure says which target and what was found.
 fn uprobe_target_check(spec: &ProgSpec, file: &File, st: &fs::Metadata) -> Result<(), c_int> {
-    let opened = file.metadata().map_err(|e| io_errno(&e))?;
+    let path = till_nul(&spec.uprobe_path);
+    let opened = file
+        .metadata()
+        .map_err(|e| uprobe_target_unread(path, io_errno(&e)))?;
     if opened.dev() != st.dev() || opened.ino() != st.ino() {
+        uprobe_target_error(path, b"was replaced while it was opened");
         return Err(ESTALE);
     }
-    if spec.uprobe_offsets.iter().any(|&o| o >= opened.size()) {
+    if let Some(&offset) = spec.uprobe_offsets.iter().find(|&&o| o >= opened.size()) {
+        uprobe_target_error(
+            path,
+            format!(
+                "has {} bytes, the upatch probes offset {offset:#x}",
+                opened.size()
+            )
+            .as_bytes(),
+        );
         return Err(ERANGE);
     }
     let id = match elf_target::build_id(file) {
         Ok(id) => id,
-        Err(r) if r == -EACCES || r == -EPERM => return Err(-r),
-        Err(_) => return Err(ESTALE),
+        Err(r) => {
+            uprobe_target_error(path, b"has no build ID shirudo can read");
+            return Err(if r == -EACCES || r == -EPERM {
+                -r
+            } else {
+                ESTALE
+            });
+        }
     };
-    if id.len() != spec.build_id_len as usize || id[..] != spec.build_id[..id.len()] {
-        return Err(ESTALE);
+    let want = spec
+        .build_id
+        .get(..spec.build_id_len as usize)
+        .unwrap_or_default();
+    if id[..] == *want {
+        return Ok(());
     }
-    Ok(())
+    uprobe_target_error(
+        path,
+        &[
+            &b"has build ID "[..],
+            &hex::encode(&id),
+            b", the upatch was built for ",
+            &hex::encode(want),
+        ]
+        .concat(),
+    );
+    Err(ESTALE)
 }
 
 /// Each uprobe target opened and bound to its recorded GNU build ID

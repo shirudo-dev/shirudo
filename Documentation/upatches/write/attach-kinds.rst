@@ -314,7 +314,14 @@ On the target, shirudo opens ``<path>``, requires a regular file, opens it
 again through ``/proc/self/fd`` and compares device and inode, checks that
 every offset lies inside the file, and compares the build ID. A different
 binary fails with ``binary_mismatch`` in phase ``target_verify``, before
-any BPF is loaded. shirudo keeps that descriptor open and attaches with
+any BPF is loaded, and the journal names both builds:
+
+.. code-block:: text
+
+   upatch: uprobe target <path> has build ID <hex>, the upatch was built for <hex>
+   uprobe target verification failed (binary_mismatch): Stale file handle
+
+shirudo keeps that descriptor open and attaches with
 ``BPF_LINK_CREATE``, ``BPF_TRACE_UPROBE_MULTI`` and
 ``BPF_F_UPROBE_MULTI_PATH_FD``, and ``BPF_F_UPROBE_MULTI_RETURN`` for
 ``uretprobe.multi``, so the probes land in the inode it checked, not in
