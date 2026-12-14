@@ -105,15 +105,16 @@ static void a_refused_link_is_a_name_digest_and_three_fields(void)
 	EXPECT_EQ(link.payload[1], 0x11);
 	EXPECT_STREQ(link.program, "xdp_main");
 	EXPECT_UEQ(link.ifindex, 7);
+	EXPECT_STREQ(link.build_id, "");
 	EXPECT_STREQ(link.category, "xdp_device_occupied");
 	ASSERT_EQ(attest_parse_link_refused("a:b=" D64 ":p:4294967295:c",
 					    &link), 0);
 	EXPECT_STREQ(link.name, "a:b");
 	EXPECT_UEQ(link.ifindex, UINT32_MAX);
-	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":p:00000000007:a:b",
+	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":p:00000000007:a",
 					    &link), 0);
 	EXPECT_UEQ(link.ifindex, 7);
-	EXPECT_STREQ(link.category, "a:b");
+	EXPECT_STREQ(link.category, "a");
 	memset(longest, 'n', UPATCH_NAME_MAX);
 	ASSERT_TRUE(strscpy(longest + UPATCH_NAME_MAX, "=" D64 ":p:1:c",
 			    sizeof(longest) - UPATCH_NAME_MAX) > 0);
@@ -122,6 +123,40 @@ static void a_refused_link_is_a_name_digest_and_three_fields(void)
 	memset(longest, 'n', UPATCH_NAME_MAX + 1);
 	ASSERT_TRUE(strscpy(longest + UPATCH_NAME_MAX + 1, "=" D64 ":p:1:c",
 			    sizeof(longest) - UPATCH_NAME_MAX - 1) > 0);
+	EXPECT_EQ(attest_parse_link_refused(longest, &link), -EINVAL);
+}
+
+/* A fourth field makes it a link into a file: a build ID and an offset in place of the index. */
+static void a_link_a_file_refused_is_a_name_digest_and_four_fields(void)
+{
+	char longest[sizeof("fix=" D64 ":p:") + CHAIN_LINK_BUILD_ID_MAX + sizeof("0:1:c")];
+	size_t at = sizeof("fix=" D64 ":p:") - 1;
+	struct attest_link_refused link;
+
+	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":on_call:9512711d:219424:uprobe_refused",
+					    &link), 0);
+	EXPECT_STREQ(link.name, "fix");
+	EXPECT_EQ(link.payload[1], 0x11);
+	EXPECT_STREQ(link.program, "on_call");
+	EXPECT_STREQ(link.build_id, "9512711d");
+	EXPECT_UEQ(link.offset, 219424);
+	EXPECT_UEQ(link.ifindex, 0);
+	EXPECT_STREQ(link.category, "uprobe_refused");
+	ASSERT_EQ(attest_parse_link_refused("a:b=" D64 ":p:7:0:c", &link), 0);
+	EXPECT_STREQ(link.name, "a:b");
+	EXPECT_STREQ(link.build_id, "7");
+	EXPECT_UEQ(link.offset, 0);
+	ASSERT_EQ(attest_parse_link_refused("fix=" D64 ":p:0f:4294967295:c",
+					    &link), 0);
+	EXPECT_UEQ(link.offset, UINT32_MAX);
+
+	memcpy(longest, "fix=" D64 ":p:", at);
+	memset(longest + at, 'a', CHAIN_LINK_BUILD_ID_MAX);
+	memcpy(longest + at + CHAIN_LINK_BUILD_ID_MAX, ":1:c", sizeof(":1:c"));
+	EXPECT_EQ(attest_parse_link_refused(longest, &link), 0);
+	EXPECT_EQ(strlen(link.build_id), CHAIN_LINK_BUILD_ID_MAX);
+	memset(longest + at, 'a', CHAIN_LINK_BUILD_ID_MAX + 1);
+	memcpy(longest + at + CHAIN_LINK_BUILD_ID_MAX + 1, ":1:c", sizeof(":1:c"));
 	EXPECT_EQ(attest_parse_link_refused(longest, &link), -EINVAL);
 }
 
@@ -137,6 +172,17 @@ static void a_refused_link_wants_every_field_within_its_bounds(void)
 		"fix=" D64 "::1:c",
 		"fix=" D64 ":p::c",
 		"fix=" D64 ":p:0:c",
+		"fix=" D64 ":p:1:c:",
+		"fix=" D64 ":p:0f:1:c:",
+		"fix=" D64 ":p:0f:1:c:d",
+		"fix=" D64 ":p:0f:1:",
+		"fix=" D64 ":p:0f::c",
+		"fix=" D64 ":p::1:c",
+		"fix=" D64 "::0f:1:c",
+		"fix=" D64 ":p:0f:-1:c",
+		"fix=" D64 ":p:0f:0x1:c",
+		"fix=" D64 ":p:0f:4294967296:c",
+		"fix=" D64 ":p:0f:1:01234567890123456789012345678901",
 		"fix=" D64 ":p:-1:c",
 		"fix=" D64 ":p:99999999999999999999:c",
 		"fix=" D64 ":p:4294967296:c",
@@ -848,6 +894,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(pcr_value_is_a_pcr_and_an_equals),
 	UNIT_CASE(name_digest_is_a_name_and_64_digits),
 	UNIT_CASE(a_refused_link_is_a_name_digest_and_three_fields),
+	UNIT_CASE(a_link_a_file_refused_is_a_name_digest_and_four_fields),
 	UNIT_CASE(a_refused_link_wants_every_field_within_its_bounds),
 	UNIT_CASE(report_ends_its_last_line_at_any_size),
 	UNIT_CASE(verify_passes_an_endorsement_key_on_p384),

@@ -202,7 +202,8 @@ static const struct opt_spec predict_opts[] = {
 		"a load, unload, java-load, java-unload, tree:<seq>, "
 		"tree-leave:<tree-id>@<seq>, revoke:<fingerprint> or "
 		"link-refused event after boot; link-refused adds "
-		":<program>:<ifindex>:<category>" },
+		":<program>:<ifindex>:<category> for a device and "
+		":<program>:<build-id>:<offset>:<category> for a file" },
 	[PREDICT_BIND_PCR] = { "--bind-pcr", 0, OPT_REPEAT, "<n>=<hex>",
 		"PCR 9 and 11 values at binding, for the register name" },
 	[PREDICT_JSON] = { "--json", 0, 0, NULL,
@@ -399,6 +400,11 @@ static int link_refused_event(const char *spec, __u8 event[32])
 
 	if (attest_parse_link_refused(spec, &link))
 		return -EINVAL;
+	if (link.build_id[0])
+		return chain_uprobe_refused_event(link.name, link.payload,
+						  link.program, link.build_id,
+						  link.offset, link.category,
+						  event);
 	return chain_link_refused_event(link.name, link.payload, link.program,
 					link.ifindex, link.category, event);
 }
@@ -624,7 +630,7 @@ static int predict_compute(struct predict *pr, struct predict_values *v)
 		int ret = apply_event(pr->events[i], chain);
 
 		if (ret == -EINVAL && str_has_prefix(pr->events[i], "link-refused:")) {
-			pr_err("attest predict: --event '%s' is not link-refused:<name>=<hex>:<program>:<ifindex>:<category>",
+			pr_err("attest predict: --event '%s' is not link-refused:<name>=<hex>:<program>:<ifindex>:<category> or link-refused:<name>=<hex>:<program>:<build-id>:<offset>:<category>",
 			       pr->events[i]);
 			return EXIT_USAGE;
 		}

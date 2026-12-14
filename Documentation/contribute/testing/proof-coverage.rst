@@ -932,10 +932,23 @@ Attestation, event logs, and TPM
        bytes, 62 digits, any byte, ``:p:42949672``, any 2 or 3 bytes
        and ``:c``
      - Accepted exactly when a name and its 64 hex digits run to a
-       colon, a program of 1 to 63 bytes to the next, decimal digits of
-       a value from 1 to 4294967295 to a third, and 1 to 31 bytes
-       follow, into the name, the digits' value, the program, the index
-       and the category
+       colon, a program of 1 to 63 bytes to the next, and either
+       decimal digits of a value from 1 to 4294967295 run to a third
+       and 1 to 31 bytes without a colon follow, or a build ID of at
+       least 1 byte runs to a third, decimal digits of a value up to
+       4294967295 to a fourth, and 1 to 31 bytes without a colon
+       follow; into the name, the digits' value, the program, the
+       index or the build ID and the offset, and the category. The
+       limit of a build ID, 128 bytes, is past these lengths: the
+       ``attest`` unit suite holds the parser to it
+   * - ``attest-link-refused-file``
+     - ``attest_parse_link_refused()``
+     - Lengths 76 and 77: any 3 bytes, 62 digits and any bytes after
+       them. Lengths 84 and 85, around the limit of an offset: any 3
+       bytes, 62 digits, any byte, ``:p:0f:42949672``, any 2 or 3
+       bytes and ``:c``
+     - The rule of ``attest-link-refused`` for a link into a file whose
+       fields are longer than one byte, and at the limit of an offset
    * - ``attest-link-refused-long``
      - ``attest_parse_link_refused()``
      - Length 164: any 3 bytes, 62 digits, any 3 bytes, 61 letters,
@@ -2206,8 +2219,7 @@ Attestation, event logs, and TPM
        categories, programs and device indices
        ``chain_link_refused_event()`` hashes; of a link that a file
        refused the categories, programs and build IDs
-       ``chain_uprobe_refused_event()`` hashes, with a name
-       ``upatch_name_valid()`` accepts
+       ``chain_uprobe_refused_event()`` hashes
      - CBMC, ``chain-events``, names and tree IDs of up to 8, of 126 to
        128 and of 255 to 257 bytes, a refused link's programs of up to 3
        bytes and build ID texts of up to 4 characters;

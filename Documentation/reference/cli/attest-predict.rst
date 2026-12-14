@@ -84,20 +84,28 @@ Events
        refused: ``<program>`` is the program's name, ``<ifindex>`` the
        device's index in decimal, 1 to 4294967295, and ``<category>``
        the failure category of the refusal
+   * - ``link-refused:<name>=<payload-sha256>:<program>:<build-id>:<offset>:<category>``
+     - a link of that plan that a file of its build refused:
+       ``<build-id>`` is the GNU build ID of the file, 2 to 128
+       lowercase hex digits, ``<offset>`` the file offset of the probe
+       in decimal, 0 to 4294967295, and ``<category>``
+       ``uprobe_site_mismatch``, ``uprobe_refused`` or
+       ``attach_target_overlay``
 
 The eventlog entry of each event (:doc:`/reference/eventlog`)
 carries the values. Those of a ``link_refused`` record are its
-``upatch.name``, ``upatch.payload_sha256``, ``link.program``,
-``link.ifindex`` and ``link.category``; ``link.device``, the device's
-name, is not part of the event. ``predict`` takes the programs and the
-categories that such a record can name and refuses any other as an
-invalid event.
+``upatch.name``, ``upatch.payload_sha256``, ``link.program`` and
+``link.category``, with ``link.ifindex`` for a device and
+``link.build_id`` and ``link.offset`` for a file; ``link.device``, the
+device's name, is not part of the event. A fourth field after the
+digest makes the link one into a file. ``predict`` takes the programs,
+the build IDs and the categories that such a record can name and
+refuses any other as an invalid event.
 
-Which device refuses a link is a fact of the target. Name a refused
-link only where you expect the refusal from what you know of the
-target's devices, a bridge that has no native XDP for one. A refused
-link copied from the target's eventlog checks the target against
-itself.
+Which device or file refuses a link is a fact of the target. Name a
+refused link only where you expect the refusal from what you know of
+the target, a bridge that has no native XDP for one. A refused link
+copied from the target's eventlog checks the target against itself.
 
 Output
 ~~~~~~

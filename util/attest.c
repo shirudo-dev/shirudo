@@ -2253,12 +2253,13 @@ int attest_parse_name_digest(const char *spec, char name[UPATCH_NAME_MAX + 1],
 int attest_parse_link_refused(const char *spec,
 			      struct attest_link_refused *link)
 {
+	const char *program, *program_end, *second, *second_end, *third, *third_end;
 	char head[UPATCH_NAME_MAX + sizeof("=") + 2 * sizeof(link->payload)];
-	const char *program, *program_end, *index, *index_end;
 	const char *eq = strchr(spec, '=');
 	/* A name may hold a colon, the digits of the digest hold none. */
 	const char *colon = eq ? strchr(eq, ':') : NULL;
-	__u64 ifindex;
+	const char *category;
+	__u64 number;
 
 	if (!colon ||
 	    span_to_str(head, sizeof(head), spec, (size_t)(colon - spec)) ||
@@ -2270,14 +2271,33 @@ int attest_parse_link_refused(const char *spec,
 	    span_to_str(link->program, sizeof(link->program), program,
 			(size_t)(program_end - program)))
 		return -EINVAL;
-	index = program_end + 1;
-	index_end = strchr(index, ':');
-	if (!index_end ||
-	    parse_u64(index, (size_t)(index_end - index), UINT32_MAX,
-		      &ifindex) || !ifindex ||
-	    strscpy(link->category, index_end + 1,
-		    sizeof(link->category)) <= 0)
+	second = program_end + 1;
+	second_end = strchr(second, ':');
+	if (!second_end)
 		return -EINVAL;
-	link->ifindex = (__u32)ifindex;
+	third = second_end + 1;
+	third_end = strchr(third, ':');
+	link->build_id[0] = '\0';
+	link->ifindex = 0;
+	link->offset = 0;
+	if (!third_end) {
+		if (parse_u64(second, (size_t)(second_end - second), UINT32_MAX,
+			      &number) || !number)
+			return -EINVAL;
+		link->ifindex = (__u32)number;
+		category = third;
+	} else {
+		if (second_end == second ||
+		    span_to_str(link->build_id, sizeof(link->build_id), second,
+				(size_t)(second_end - second)) ||
+		    parse_u64(third, (size_t)(third_end - third), UINT32_MAX,
+			      &number))
+			return -EINVAL;
+		link->offset = (__u32)number;
+		category = third_end + 1;
+	}
+	if (strchr(category, ':') ||
+	    strscpy(link->category, category, sizeof(link->category)) <= 0)
+		return -EINVAL;
 	return 0;
 }

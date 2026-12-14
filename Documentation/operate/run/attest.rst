@@ -497,14 +497,15 @@ records, never from the target's eventlog.
    ``revoke:<label>=<cert-sha256>``, ``tree:<seq>=<digest>`` or
    ``tree-leave:<tree-id>@<seq>=<projection-root>``.
    A link that a device of the target refused is an event too,
-   ``link-refused:<name>=<payload-sha256>:<program>:<ifindex>:<category>``.
+   ``link-refused:<name>=<payload-sha256>:<program>:<ifindex>:<category>``,
+   and so is one that a file refused,
+   ``link-refused:<name>=<payload-sha256>:<program>:<build-id>:<offset>:<category>``.
    Pass it only for a refusal you expect from what you know of the
-   target's devices. A target whose eventlog holds a ``link_refused``
-   record you did not expect has a register that ``--expect-chain``
-   cannot name beforehand, and verifies with ``--cert=`` and
-   ``--allow-runtime-events``, which notes the refused link in the
-   report. So does a target with a record of a link that a file
-   refused, which ``attest predict`` does not take.
+   target's devices and files. A target whose eventlog holds a
+   ``link_refused`` record you did not expect has a register that
+   ``--expect-chain`` cannot name beforehand, and verifies with
+   ``--cert=`` and ``--allow-runtime-events``, which notes the refused
+   link in the report.
 
    ``Set digest:`` covers the boot set, ``Init event:`` is the init
    record's digest and ``Register at boot:`` is the register right after

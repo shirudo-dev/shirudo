@@ -763,10 +763,11 @@ signed config image.
    * - ``t4011-predict-link-refused``
      - ``attest predict --event=link-refused`` folds a refused link in
        as the event a target measures, computed apart from shirudo,
-       where the option stands among the events and in the JSON form;
-       each of its five fields changes the register; a link with a
-       field missing or out of bounds, or with a program or category
-       that no record names, is a usage error
+       where the option stands among the events and in the JSON form,
+       for a link on a device and for one into a file; each of its five
+       or six fields changes the register; a link with a field missing
+       or out of bounds, or with a program, build ID or category that
+       no record names, is a usage error
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
        messages in the journal once, adoption, PCR 11 after the binding,

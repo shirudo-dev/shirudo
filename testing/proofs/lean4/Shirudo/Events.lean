@@ -363,6 +363,13 @@ def UprobeAdmitted (n g b : List UInt8) (o : Nat) (c : List UInt8) : Prop :=
   NameAdmitted n ∧ programValid g = true ∧ buildIdValid b = true ∧
     o < 4294967296 ∧ c ∈ uprobeRefusals
 
+/-- The links into files `attest predict` reads with
+`attest_parse_link_refused()` and `chain_uprobe_refused_event()` then
+hashes: as `UprobeAdmitted`, of a name that need only fit. -/
+def UprobePredicted (n g b : List UInt8) (o : Nat) (c : List UInt8) : Prop :=
+  NameFits n ∧ programValid g = true ∧ buildIdValid b = true ∧
+    o < 4294967296 ∧ c ∈ uprobeRefusals
+
 /-- The events the encoding is injective on. -/
 def Fields.Fits : Fields → Prop
   | .upatch n _ => NameFits n
@@ -423,10 +430,19 @@ theorem buildIdValid_no_nul {b : List UInt8} (h : buildIdValid b = true) :
 theorem uprobeRefusals_no_nul : ∀ c ∈ uprobeRefusals, 0 ∉ c := by
   decide
 
+theorem UprobePredicted.fits {n g b : List UInt8} {o : Nat}
+    {c : List UInt8} (h : UprobePredicted n g b o c) : UprobeFits n g b o c :=
+  ⟨h.1, programValid_no_nul h.2.1, buildIdValid_no_nul h.2.2.1,
+    h.2.2.2.1, uprobeRefusals_no_nul c h.2.2.2.2⟩
+
+theorem UprobeAdmitted.predicted {n g b : List UInt8} {o : Nat}
+    {c : List UInt8} (h : UprobeAdmitted n g b o c) :
+    UprobePredicted n g b o c :=
+  ⟨h.1.fits, h.2⟩
+
 theorem UprobeAdmitted.fits {n g b : List UInt8} {o : Nat} {c : List UInt8}
     (h : UprobeAdmitted n g b o c) : UprobeFits n g b o c :=
-  ⟨h.1.fits, programValid_no_nul h.2.1, buildIdValid_no_nul h.2.2.1,
-    h.2.2.2.1, uprobeRefusals_no_nul c h.2.2.2.2⟩
+  h.predicted.fits
 
 /-- The domain is not empty: a build ID of two digits at offset 0. -/
 theorem uprobeAdmitted_witness :
@@ -995,9 +1011,9 @@ sequence number a `__s64` holds and the leave of a tree whose ID has at
 most `CHAIN_TREE_ID_MAX` bytes; an init event's set passes
 `measured_set_add()`, whose names `upatch_name_valid()` accepts. Of a
 refused link it takes the program, the device index and the category
-`chain_link_refused_event()` hashes. A link a file refused comes from a
-record of the evidence alone, whose name `upatch_name_valid()` accepts in
-`on_link_refused()`. Every admitted event is one. -/
+`chain_link_refused_event()` hashes, or the program, the build ID, the
+offset and the category `chain_uprobe_refused_event()` hashes. Every
+admitted event is one. -/
 def Event.Predicted : Event → Prop
   | .init _ s _ => ∀ m ∈ s, NameAdmitted m.name
   | .load n _ => NameFits n
@@ -1008,7 +1024,7 @@ def Event.Predicted : Event → Prop
   | .tree s _ => S64 s
   | .leave t s _ => IdFits t ∧ S64 s
   | .linkRefused n _ g i c => LinkPredicted n g i c
-  | .uprobeRefused n _ g b o c => UprobeAdmitted n g b o c
+  | .uprobeRefused n _ g b o c => UprobePredicted n g b o c
 
 theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
     e.Predicted := by
@@ -1022,7 +1038,7 @@ theorem Event.Admitted.predicted {e : Event} (h : e.Admitted) :
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact LinkAdmitted.predicted h
-  | uprobeRefused n p g b o c => exact h
+  | uprobeRefused n p g b o c => exact UprobeAdmitted.predicted h
 
 variable (sha : List UInt8 → Digest)
 
@@ -1105,7 +1121,7 @@ theorem Event.predicted_fits {e : Event} (h : e.Predicted) :
   | tree s o => exact h
   | leave t s r => exact h
   | linkRefused n p g i c => exact LinkPredicted.fits h
-  | uprobeRefused n p g b o c => exact UprobeAdmitted.fits h
+  | uprobeRefused n p g b o c => exact UprobePredicted.fits h
 
 theorem Event.bytes_mem_inputs (e : Event) :
     (e.fields sha).bytes ∈ e.inputs sha := by
