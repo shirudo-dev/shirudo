@@ -8,16 +8,18 @@
 use core::ffi::c_int;
 use std::ffi::CString;
 use std::fs::File;
+use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
 
 use super::{Init, cat, error, hex, info, strerr, warn};
 use crate::builtin::upatch::loader;
 use crate::errno::{EACCES, EEXIST, EINVAL, ENAMETOOLONG, ENODEV, ENOENT, ENOSPC, EPERM, ESTALE};
-use crate::sys::libc::explicit_bzero;
+use crate::sys::libc::{O_CLOEXEC, O_DIRECTORY, O_PATH, errno, explicit_bzero, open};
 use crate::text::{cstr, name_has_suffix};
 use crate::util::bpm_tree_state::state_read;
 use crate::util::chain::{self, ChainInitInfo, MeasuredUpatch};
 use crate::util::config::{self, Config};
 use crate::util::eventlog;
+use crate::util::initrd;
 use crate::util::java_agent;
 use crate::util::json::JsonEmit;
 use crate::util::keys;
@@ -65,7 +67,13 @@ fn archived() -> Result<Option<Vec<Vec<u8>>>, c_int> {
     Ok(Some(names))
 }
 
-fn java_restore(name: &[u8], file: &CString, u: &Upatch, recorded: bool) -> Result<(), c_int> {
+fn java_restore(
+    name: &[u8],
+    file: &CString,
+    u: &Upatch,
+    recorded: bool,
+    root: Option<BorrowedFd<'_>>,
+) -> Result<(), c_int> {
     match java_agent::payload(name) {
         Ok(_) => {
             info(&cat!("boot-restore: ", name, " already installed"));
@@ -90,7 +98,7 @@ fn java_restore(name: &[u8], file: &CString, u: &Upatch, recorded: bool) -> Resu
         ));
         return Err(-EPERM);
     }
-    if loader::apply(u, file, false, None).is_err() {
+    if loader::apply(u, file, false, None, root).is_err() {
         error(&cat!("boot-restore: failed to install ", name));
         return Err(-EINVAL);
     }
@@ -103,6 +111,7 @@ fn restore_one(
     name: &[u8],
     measured: &MeasuredSet,
     recorded: bool,
+    root: Option<BorrowedFd<'_>>,
 ) -> Result<Option<MeasuredUpatch>, c_int> {
     let file = cat!(UPATCHES_DIR, "/", name);
     if file.len() >= PATH_MAX {
@@ -137,7 +146,7 @@ fn restore_one(
         return Ok(None);
     }
     if e.ty == TYPE_JAVA {
-        java_restore(upatch, &file, &u, recorded)?;
+        java_restore(upatch, &file, &u, recorded, root)?;
         return Ok(Some(e));
     }
     // By the pins' names alone: an XDP upatch with no device yet has its
@@ -179,7 +188,7 @@ fn restore_one(
         ));
         return Err(-EPERM);
     }
-    if loader::apply(&u, &file, false, None).is_err() {
+    if loader::apply(&u, &file, false, None, root).is_err() {
         error(&cat!("boot-restore: failed to apply ", name));
         return Err(-EINVAL);
     }
@@ -199,7 +208,10 @@ fn restore_one(
 /// loaded cannot be applied any more: nothing would measure it. It was
 /// renamed into the archive since, or left behind by an unload cut
 /// short, and either is for the operator to resolve.
-fn restore_locked(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int> {
+fn restore_locked(
+    recorded: bool,
+    root: Option<BorrowedFd<'_>>,
+) -> Result<Vec<MeasuredUpatch>, c_int> {
     let names = match archived() {
         Ok(Some(names)) if !names.is_empty() => names,
         Ok(_) => return Ok(Vec::new()),
@@ -235,7 +247,7 @@ fn restore_locked(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int> {
     ));
     let mut restored = Vec::with_capacity(n);
     for name in &names {
-        if let Some(e) = restore_one(name, &measured, recorded)? {
+        if let Some(e) = restore_one(name, &measured, recorded, root)? {
             restored.push(e);
         }
     }
@@ -255,7 +267,21 @@ fn restore_locked(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int> {
 /// beside the upatch commands the completed activation admits, so it
 /// takes their lock: an unload between the archive scan and the pin
 /// check is otherwise taken for an archived upatch that is not loaded.
-pub(super) fn boot_restore(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int> {
+/// From the initrd, the files a upatch probes or labels are the root file
+/// system's, which is below it at the sysroot until the switch.
+pub(super) fn boot_restore(recorded: bool, initrd: bool) -> Result<Vec<MeasuredUpatch>, c_int> {
+    let sysroot = match initrd.then(open_sysroot).transpose() {
+        Ok(root) => root,
+        Err(err) => {
+            error(&cat!(
+                "boot-restore: cannot open ",
+                initrd::sysroot().to_bytes(),
+                ": ",
+                strerr(-err)
+            ));
+            return Err(err);
+        }
+    };
     let lock = match recorded.then(eventlog::lock).transpose() {
         Ok(lock) => lock,
         Err(err) => {
@@ -266,7 +292,7 @@ pub(super) fn boot_restore(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int>
             return Err(err);
         }
     };
-    let ret = restore_locked(recorded);
+    let ret = restore_locked(recorded, sysroot.as_ref().map(AsFd::as_fd));
     if ret.is_ok()
         && let Err(err) = java_agent::sync()
     {
@@ -277,6 +303,17 @@ pub(super) fn boot_restore(recorded: bool) -> Result<Vec<MeasuredUpatch>, c_int>
     }
     drop(lock);
     ret
+}
+
+fn open_sysroot() -> Result<OwnedFd, c_int> {
+    let path = initrd::sysroot();
+    // SAFETY: a C string and flags.
+    let fd = unsafe { open(path.as_ptr(), O_PATH | O_DIRECTORY | O_CLOEXEC) };
+    if fd < 0 {
+        return Err(-errno());
+    }
+    // SAFETY: open() returned a new descriptor, owned from here.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 /// The binding a verifier needs to recompute the register's public area,

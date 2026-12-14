@@ -40,7 +40,7 @@ has it already, or should. The basics:
 | Sizes and lengths | `checked_add()`, `checked_mul()` and kin, `div_ceil()` |
 | Memory | `Vec` and `Box`, from the scrubbing global allocator of `rust/src/heap.rs`; wrap a buffer returned by a C library in an owning type with `Drop` |
 | Secrets | `explicit_bzero()` (`rust/src/sys/libc.rs`), `memneq_explicit()` (`rust/src/util/chain.rs`) |
-| Files | `read()`, `read_whole()`, `write_complete()`, `append_line()`, `dir_names()`, `dir_names_at()`, `open_beneath()`, `lock_exclusive()` (`rust/src/util/io.rs`) |
+| Files | `read()`, `read_whole()`, `write_complete()`, `append_line()`, `dir_names()`, `dir_names_at()`, `open_beneath()`, `open_at_root()`, `lock_exclusive()` (`rust/src/util/io.rs`) |
 | Sealed state and paths root names | `open()`, `open_read()`, `open_sealed()`, `lock()`, `append()`, `mkdir_p()`, `write_file()`; `Output::create()` and `Output::commit()` for a report or export, `output_open()` for one appended to (`rust/src/util/seal.rs`) |
 | Bytes on the wire | `from_le_bytes()`, `to_be_bytes()` and kin; `encode()`, `decode()` and `decode_max()` for hex (`rust/src/util/hex.rs`) |
 | SHA-256 | `sha256()` or `sha256_into()` of a slice, or a `Sha256Ctx` through `sha256_init()`, `sha256_update()` and `sha256_final()` over pieces (`rust/src/util/crypto_openssl.rs`); `sha256_digest_encode()` and `decode_sha256_digest()` for the `sha256:<hex>` form (`rust/src/util/hex.rs`), `sha256_hex()` for its bare hex (`rust/src/util/bpm_oci/http.rs`) |
