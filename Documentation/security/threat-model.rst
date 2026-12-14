@@ -894,6 +894,12 @@ checks it where it opened it, for the image's device and the root inode
 of its file system: a path checked and then opened is root's to swap in
 between, and a directory of the image bound in place of its mount has
 the image's device but leads every relative path elsewhere (``t6149``).
+The binary a ``uprobe`` or ``uretprobe`` goes into is named to the kernel
+by its descriptor's entry in ``/proc``, which root can mount over in a
+namespace of its own to send the probe into another file of the same
+build while the load reports the signed path. shirudo opens the binary
+again and has the kernel resolve it from a procfs it mounts nowhere, which
+no mount of root's covers (``t6127``).
 
 The ``.bpf`` and ``.dm-verity`` keyrings are sealed with
 ``KEYCTL_RESTRICT_KEYRING`` and no restriction type, so the kernel

@@ -677,6 +677,87 @@ static void open_in_root_resolves_as_the_root_would(void)
 	remove_etc();
 }
 
+/* A /proc where the entry of every descriptor names /dev/null. */
+static void cover_proc(void)
+{
+	char link[64];
+	int n;
+
+	need_root("needs root to mount over /proc");
+	if (unshare(CLONE_NEWNS))
+		unit_skip("cannot make a mount namespace");
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	ASSERT_EQ(mount("tmpfs", "/proc", "tmpfs", 0, NULL), 0);
+	ASSERT_EQ(mkdir("/proc/self", 0755), 0);
+	ASSERT_EQ(mkdir("/proc/self/fd", 0755), 0);
+	for (n = 0; n < 64; n++) {
+		ASSERT_TRUE(strsprintf(link, sizeof(link), "/proc/self/fd/%d", n) > 0);
+		ASSERT_EQ(symlink("/dev/null", link), 0);
+	}
+}
+
+static void open_fd_again_reaches_the_file_under_a_covered_proc(void)
+{
+	int fd = log_with("x\n", 2), proc_fd, again;
+	struct stat st, want;
+	char path[64];
+
+	cover_proc();
+	ASSERT_EQ(fstat(fd, &want), 0);
+	ASSERT_TRUE(strsprintf(path, sizeof(path), "/proc/self/fd/%d", fd) > 0);
+	ASSERT_EQ(stat(path, &st), 0);
+	EXPECT_TRUE(st.st_ino != want.st_ino || st.st_dev != want.st_dev);
+
+	proc_fd = proc_private_open();
+	ASSERT_TRUE(proc_fd >= 0);
+	again = open_fd_again(proc_fd, fd, O_RDONLY);
+	ASSERT_TRUE(again >= 0);
+	ASSERT_EQ(fstat(again, &st), 0);
+	EXPECT_UEQ(st.st_ino, want.st_ino);
+	EXPECT_UEQ(st.st_dev, want.st_dev);
+	EXPECT_EQ(open_fd_again(proc_fd, again + 100, O_RDONLY), -ENOENT);
+	close(again);
+	close(proc_fd);
+	close(fd);
+}
+
+struct named_fd {
+	int		fd;
+	struct stat	st;
+};
+
+static int stat_by_name(void *ctx)
+{
+	struct named_fd *named = ctx;
+	char name[32];
+
+	if (strsprintf(name, sizeof(name), "self/fd/%d", named->fd) < 0)
+		return -E2BIG;
+	return stat(name, &named->st) ? -errno : 7;
+}
+
+static void call_in_dir_runs_there_and_comes_back(void)
+{
+	struct named_fd named = { .fd = log_with("x\n", 2) };
+	struct stat before, after, want;
+	int proc_fd;
+
+	cover_proc();
+	ASSERT_EQ(fstat(named.fd, &want), 0);
+	ASSERT_EQ(stat(".", &before), 0);
+	proc_fd = proc_private_open();
+	ASSERT_TRUE(proc_fd >= 0);
+	EXPECT_EQ(call_in_dir(proc_fd, stat_by_name, &named), 7);
+	EXPECT_UEQ(named.st.st_ino, want.st_ino);
+	EXPECT_UEQ(named.st.st_dev, want.st_dev);
+	ASSERT_EQ(stat(".", &after), 0);
+	EXPECT_UEQ(after.st_ino, before.st_ino);
+	EXPECT_UEQ(after.st_dev, before.st_dev);
+	EXPECT_EQ(call_in_dir(named.fd, stat_by_name, &named), -ENOTDIR);
+	close(proc_fd);
+	close(named.fd);
+}
+
 static void create_beneath_same_mount_makes_one_new_file(void)
 {
 	struct stat st;
@@ -1001,6 +1082,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(open_beneath_same_mount_stops_at_proc),
 	UNIT_CASE(open_beneath_same_mount_refuses_a_bind),
 	UNIT_CASE(open_in_root_resolves_as_the_root_would),
+	UNIT_CASE(open_fd_again_reaches_the_file_under_a_covered_proc),
+	UNIT_CASE(call_in_dir_runs_there_and_comes_back),
 	UNIT_CASE(create_beneath_same_mount_makes_one_new_file),
 	UNIT_CASE(lines_len_ends_at_the_last_newline),
 	UNIT_CASE(append_line_adds_one_record),

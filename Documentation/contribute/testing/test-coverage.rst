@@ -746,7 +746,8 @@ signed config image.
      - ``kexec_file_load`` and, where available, ``kexec_load`` are
        refused and counted
    * - ``t6127-proc-substitution``
-     - Config read through a substituted ``/proc``
+     - Config read through a substituted ``/proc``, and a uprobe that
+       still goes into the file its path names
    * - ``t6128-register-lock``
      - The lock that keeps register and eventlog in step, the same in a
        mount namespace of root's own

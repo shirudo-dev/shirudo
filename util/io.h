@@ -55,6 +55,20 @@ int create_beneath_same_mount(int dirfd, const char *rel, int flags,
  * initrd reads the root file system's files this way before the switch.
  */
 int open_in_root(int root_fd, const char *path, int flags);
+/*
+ * A procfs of the caller's own that is mounted nowhere, as a descriptor of
+ * its root, or -errno. No mount of the caller's namespace lies on the way
+ * to its entries, which /proc is only as far as root left it alone.
+ */
+int proc_private_open(void);
+/* The file behind fd, opened again by its entry in that procfs, or -errno. */
+int open_fd_again(int proc_fd, int fd, int flags);
+/*
+ * What call returned with dirfd as the working directory, or the -errno
+ * that kept the directory from being entered or left. In the second case
+ * call may have run: what it made is found through ctx alone.
+ */
+int call_in_dir(int dirfd, int (*call)(void *ctx), void *ctx);
 int read_text_line(FILE *f, char **line, size_t *cap, size_t max);
 
 /*

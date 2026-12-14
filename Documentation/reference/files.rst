@@ -528,7 +528,7 @@ Extended attributes
        payload. ``status``, ``upatch get`` and the map export read it
        for the location of a upatch whose first link is that program's,
        because the kernel names the file of such a link
-       ``/proc/self/fd/<n>``, the descriptor the load attached through.
+       ``self/fd/<n>``, the descriptor the load attached through.
        Guarded as the payload is (``PinXattr``).
    * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
      - Each ``unrestored/<bpffs-name>/`` directory in the private bpffs.

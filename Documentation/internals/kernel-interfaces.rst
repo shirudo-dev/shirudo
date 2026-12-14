@@ -303,8 +303,12 @@ A kprobe link's perf event comes from ``perf_event_open(2)`` with
 ``.../kprobe/format/retprobe`` set in ``config`` for a kretprobe, ``pid``
 -1, ``cpu`` 0 and ``PERF_FLAG_FD_CLOEXEC``. A uprobe link's comes from
 the same call on the uprobe PMU, ``/sys/bus/event_source/devices/uprobe``,
-with ``config1`` the path ``/proc/self/fd/<n>`` of the target binary's
-checked descriptor and ``config2`` the recorded file offset.
+with ``config1`` the path ``self/fd/<n>`` of the target binary's checked
+descriptor and ``config2`` the recorded file offset. The kernel resolves
+that path as the caller would, so shirudo makes the call from the root of
+a procfs of its own, which it creates with ``fsopen(2)``, ``fsconfig(2)``
+and ``fsmount(2)`` and mounts nowhere: no mount of the caller's namespace
+lies on the way to the descriptor's entry.
 
 An unload directive makes the first four calls and no others.
 

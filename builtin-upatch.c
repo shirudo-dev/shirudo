@@ -1317,8 +1317,7 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 				struct stat *st)
 {
 	const char *path = spec->uprobe_path;
-	char proc_path[64];
-	int path_fd, fd;
+	int path_fd, proc_fd, fd;
 
 	path_fd = open_in_root(root_fd, path, O_PATH);
 	if (path_fd < 0) {
@@ -1331,13 +1330,13 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 	} else if (!S_ISREG(st->st_mode)) {
 		pr_err("upatch: uprobe target %s is not a regular file", path);
 		fd = -ESTALE;
-	} else if (strsprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d",
-			      path_fd) < 0) {
-		fd = -E2BIG;
 	} else {
-		fd = open(proc_path, O_RDONLY | O_CLOEXEC);
+		proc_fd = proc_private_open();
+		fd = proc_fd < 0 ? proc_fd : open_fd_again(proc_fd, path_fd, O_RDONLY);
+		if (proc_fd >= 0)
+			close(proc_fd);
 		if (fd < 0)
-			fd = uprobe_target_unread(path, errno);
+			fd = uprobe_target_unread(path, -fd);
 	}
 	close(path_fd);
 	return fd;
@@ -1472,21 +1471,56 @@ static int prog_attach_uprobe_multi(int prog_fd,
 	return (int)fd;
 }
 
+struct uprobe_event {
+	__u64	offset;
+	int	target_fd;
+	bool	retprobe;
+	int	perf_fd;
+};
+
+static int uprobe_event_open(void *ctx)
+{
+	struct uprobe_event *event = ctx;
+	char path[32];
+
+	if (strsprintf(path, sizeof(path), "self/fd/%d", event->target_fd) < 0)
+		return -E2BIG;
+	event->perf_fd = perf_event_open_probe("uprobe", path, event->offset,
+					       event->retprobe);
+	return min(event->perf_fd, 0);
+}
+
 /*
- * The kernel resolves the binary from a path, so name the descriptor
- * prepare_uprobe_targets() checked: the probe lands in that inode, not in
- * whatever spec->uprobe_path names by now.
+ * The kernel takes the binary of a uprobe event as a path and resolves it
+ * as the caller would. /proc/self/fd/<n> names the checked descriptor only
+ * where no mount of the caller's namespace covers /proc, so the path is
+ * resolved from a procfs that is mounted nowhere: the probe lands in the
+ * inode behind target_fd, whatever its path names by now.
  */
+static int perf_event_open_uprobe_fd(int target_fd, __u64 offset, bool retprobe)
+{
+	struct uprobe_event event = {
+		.offset = offset, .target_fd = target_fd, .retprobe = retprobe,
+		.perf_fd = -1,
+	};
+	int proc_fd, ret;
+
+	proc_fd = proc_private_open();
+	if (proc_fd < 0)
+		return proc_fd;
+	ret = call_in_dir(proc_fd, uprobe_event_open, &event);
+	close(proc_fd);
+	if (ret && event.perf_fd >= 0)
+		close(event.perf_fd);
+	return ret ? ret : event.perf_fd;
+}
+
 static int perf_event_open_uprobe(const struct prog_spec *spec)
 {
-	char path[64];
-
 	if (spec->target_fd < 0 || !spec->uprobe_offsets || spec->nr_uprobe_offsets != 1)
 		return -EINVAL;
-	if (strsprintf(path, sizeof(path), "/proc/self/fd/%d", spec->target_fd) < 0)
-		return -E2BIG;
-	return perf_event_open_probe("uprobe", path, spec->uprobe_offsets[0],
-				     spec->kind == UPATCH_ATTACH_URETPROBE);
+	return perf_event_open_uprobe_fd(spec->target_fd, spec->uprobe_offsets[0],
+					 spec->kind == UPATCH_ATTACH_URETPROBE);
 }
 
 static int prog_attach_kprobe_multi(int prog_fd, const struct prog_spec *spec)

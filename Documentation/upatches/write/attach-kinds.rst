@@ -287,10 +287,12 @@ On the target, shirudo opens and checks the binary as for
 ``uprobe.multi``, then reads the uprobe PMU's type from
 ``/sys/bus/event_source/devices/uprobe/type`` and, for a return probe, the
 return-probe bit from ``.../uprobe/format/retprobe``, and opens a perf
-event on every CPU for ``/proc/self/fd/<n>``, the descriptor it checked,
-at the recorded offset. The kernel resolves that path to the inode
-shirudo checked, not to whatever ``<path>`` names later. shirudo attaches
-the program to the event with ``BPF_LINK_CREATE`` and ``BPF_PERF_EVENT``.
+event on every CPU for ``self/fd/<n>``, the descriptor it checked, at the
+recorded offset. shirudo has the kernel resolve that path from a procfs
+of its own that is mounted nowhere, so it leads to the inode shirudo
+checked, whatever ``<path>`` names later and whatever a mount namespace
+has over ``/proc``. shirudo attaches the program to the event with
+``BPF_LINK_CREATE`` and ``BPF_PERF_EVENT``.
 
 The kernel reports the descriptor path as the file of the link, so the
 load records ``<path>`` on the pin directory. ``status`` and ``upatch
@@ -322,7 +324,8 @@ on the operator host (:doc:`/reference/cli/build`), and still records
 ``<path>``.
 
 On the target, shirudo opens ``<path>``, requires a regular file, opens it
-again through ``/proc/self/fd`` and compares device and inode, checks that
+again by its descriptor's entry in a procfs of its own, which no mount
+covers, and compares device and inode, checks that
 every offset lies inside the file, and compares the build ID. A different
 binary fails with ``binary_mismatch`` in phase ``target_verify``, before
 any BPF is loaded, and the journal names both builds:

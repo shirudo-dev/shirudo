@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <linux/magic.h>
+#include <linux/mount.h>
 #include <linux/openat2.h>
 
 #include <shirudo/misc.h>
@@ -179,6 +180,54 @@ int open_in_root(int root_fd, const char *path, int flags)
 	else
 		fd = syscall(SYS_openat2, root_fd, path, &how, sizeof(how));
 	return fd < 0 ? -errno : (int)fd;
+}
+
+int proc_private_open(void)
+{
+	int fs, mnt, err;
+
+	fs = (int)syscall(SYS_fsopen, "proc", FSOPEN_CLOEXEC);
+	if (fs < 0)
+		return -errno;
+	if (syscall(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0)) {
+		err = -errno;
+		close(fs);
+		return err;
+	}
+	mnt = (int)syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, 0);
+	err = mnt < 0 ? -errno : mnt;
+	close(fs);
+	return err;
+}
+
+int open_fd_again(int proc_fd, int fd, int flags)
+{
+	char name[32];
+	int again;
+
+	if (strsprintf(name, sizeof(name), "self/fd/%d", fd) < 0)
+		return -E2BIG;
+	again = openat(proc_fd, name, flags | O_CLOEXEC);
+	return again < 0 ? -errno : again;
+}
+
+int call_in_dir(int dirfd, int (*call)(void *ctx), void *ctx)
+{
+	int back, ret;
+
+	back = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (back < 0)
+		return -errno;
+	if (fchdir(dirfd)) {
+		ret = -errno;
+		close(back);
+		return ret;
+	}
+	ret = call(ctx);
+	if (fchdir(back))
+		ret = -errno;
+	close(back);
+	return ret;
 }
 
 /* The whole regular file behind the descriptor, from its start, xmalloc'd. */
