@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
 
-//! test-config: map_export.*, enroll.* and eventlog.max_bytes of
-//! shirudo.conf parsed, each case a file the parser reads; exits 0 when
-//! every one parses as it should.
+//! test-config: map_export.*, enroll.*, tenant.* and eventlog.max_bytes
+//! of shirudo.conf parsed, each case a file the parser reads; exits 0
+//! when every one parses as it should.
 
 use core::ffi::{CStr, c_int};
 use std::ffi::CString;
@@ -97,6 +97,16 @@ fn enroll_userinfo(path: &CStr, input: &str) -> bool {
     enroll_invalid(path, input) && load(path, Some(input)).is_some_and(|c| c.enroll_url[0] == 0)
 }
 
+fn tenant(path: &CStr) -> bool {
+    load(
+        path,
+        Some("tenant.token_file = /etc/shirudo/tenant-token\n"),
+    )
+    .is_some_and(|c| c.tenant_valid && cstr(&c.tenant_token_file) == b"/etc/shirudo/tenant-token")
+        && load(path, Some("tenant.token_file = tenant-token\n")).is_some_and(|c| !c.tenant_valid)
+        && load(path, Some("tenant.token = x\n")).is_some_and(|c| !c.tenant_valid)
+}
+
 /// A bad eventlog.max_bytes is ignored, leaving the default of 0.
 fn max_bytes(path: &CStr, value: &str, expected: u64) -> bool {
     load(path, Some(&format!("eventlog.max_bytes = {value}\n")))
@@ -161,6 +171,7 @@ fn run(_: &[&CStr]) -> c_int {
         & enroll_userinfo_inputs
             .iter()
             .fold(true, |ok, input| enroll_userinfo(path, input) & ok)
+        & tenant(path)
         & max_bytes_cases
             .iter()
             .fold(true, |ok, &(v, n)| max_bytes(path, v, n) & ok);

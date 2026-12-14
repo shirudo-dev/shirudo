@@ -245,7 +245,10 @@ fn setting_ok(line: &[u8]) -> c_int {
         if parse_u64(&line[v..end], u64::MAX).is_err() {
             return -EINVAL;
         }
-    } else if !key.starts_with(b"map_export.") && !key.starts_with(b"enroll.") {
+    } else if !key.starts_with(b"map_export.")
+        && !key.starts_with(b"enroll.")
+        && !key.starts_with(b"tenant.")
+    {
         return -EPERM;
     }
     0
@@ -335,7 +338,12 @@ pub(crate) fn validate(root_fd: c_int) -> c_int {
         ret = load_root(&mut candidate, root_fd);
         let c = &*candidate;
 
-        if ret == 0 && (!c.map_export_valid || !c.enroll_valid || !c.tls_classical_hosts_valid) {
+        if ret == 0
+            && (!c.map_export_valid
+                || !c.enroll_valid
+                || !c.tenant_valid
+                || !c.tls_classical_hosts_valid)
+        {
             ret = -EINVAL;
         }
     }
@@ -366,7 +374,12 @@ pub(crate) fn set(bootstrap: &Config, root_fd: c_int) -> c_int {
         let ret = load_root(&mut candidate, fd);
         let (c, b) = (&mut *candidate, bootstrap);
 
-        if ret != 0 || !c.map_export_valid || !c.enroll_valid || !c.tls_classical_hosts_valid {
+        if ret != 0
+            || !c.map_export_valid
+            || !c.enroll_valid
+            || !c.tenant_valid
+            || !c.tls_classical_hosts_valid
+        {
             // SAFETY: the copy fcntl() gave, closed once.
             unsafe { close(fd) };
             return if ret != 0 { ret } else { -EINVAL };

@@ -230,6 +230,16 @@ pub(crate) fn cmd_config(args: &[&CStr]) -> c_int {
             c.enroll_provider.as_ptr(),
         );
         printf(c"enroll.ca_file = %s\n".as_ptr(), c.enroll_ca_file.as_ptr());
+        printf(
+            c"\n# The file of the token the backend's services know the\n# tenant by. Empty sends none.\n"
+                .as_ptr(),
+        );
+        printf(
+            c"tenant.token_file = %s\n".as_ptr(),
+            c.tenant_token_file.as_ptr(),
+        );
     }
-    c_int::from(!(c.map_export_valid && c.tls_classical_hosts_valid && c.enroll_valid))
+    c_int::from(
+        !(c.map_export_valid && c.tls_classical_hosts_valid && c.enroll_valid && c.tenant_valid),
+    )
 }
