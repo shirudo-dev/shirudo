@@ -4,8 +4,8 @@
  *
  * ci-sandbox: a task that carries a sandbox's policy bit sends only to
  * the peers its sandbox names, opens no file labeled as one of its
- * secrets, and neither reads the memory of a task outside the sandbox
- * nor signals it. gen_policy.py writes sandbox_policy.
+ * secrets, and neither reads the memory of a task outside its job nor
+ * signals it. gen_policy.py writes sandbox_policy.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_core_read.h>
@@ -24,6 +24,7 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 
 #define ANY_PORT		(-1)
 
+#define ENOMEM			12
 #define EACCES			13
 #define ENODATA			61
 #define EOPNOTSUPP		95
@@ -89,6 +90,38 @@ struct sandbox_label {
 	__u64	bits;
 };
 
+/*
+ * A task starts a job when an exec brings it a sandbox it was not in, and
+ * the tasks it starts are in that job. Job 0 holds the tasks that entered
+ * a sandbox before the load.
+ */
+struct sandbox_job {
+	__u64	id;
+	__u64	sandboxes;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct sandbox_job);
+} sandbox_jobs SEC(".maps");
+
+/* The job of the task that created a Unix socket. */
+struct {
+	__uint(type, BPF_MAP_TYPE_SK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, __u64);
+} sandbox_sock_jobs SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u64);
+} sandbox_last_job SEC(".maps");
+
 /* bpf_dynptr_from_mem() takes map memory only, and the open hook sleeps. */
 struct {
 	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
@@ -112,6 +145,75 @@ static __always_inline __u64 task_sandboxes(struct task_struct *task)
 static __always_inline __u64 current_sandboxes(void)
 {
 	return task_sandboxes(bpf_get_current_task_btf());
+}
+
+static __always_inline __u64 task_job(struct task_struct *task)
+{
+	struct sandbox_job *job;
+
+	job = bpf_task_storage_get(&sandbox_jobs, task, NULL, 0);
+	return job ? job->id : 0;
+}
+
+static __always_inline __u64 current_job(void)
+{
+	return task_job(bpf_get_current_task_btf());
+}
+
+static __always_inline __u64 next_job(void)
+{
+	__u32 key = 0;
+	__u64 *last;
+
+	last = bpf_map_lookup_elem(&sandbox_last_job, &key);
+	return last ? __sync_fetch_and_add(last, 1) + 1 : 0;
+}
+
+/*
+ * The seal moves the policy bits of an exec from candidate to active in
+ * this hook too, and runs before or after this program, so the bits of
+ * the new program are in one of the two.
+ */
+SEC("lsm.s/bprm_committed_creds")
+void BPF_PROG(sandbox_exec, const struct linux_binprm *bprm)
+{
+	struct task_struct *task = bpf_get_current_task_btf();
+	struct task_policy *policy;
+	struct sandbox_job *job;
+	__u64 sandboxes;
+
+	policy = bpf_task_storage_get(&shirudo_task_policy, task, NULL, 0);
+	if (!policy)
+		return;
+	sandboxes = (policy->candidate | policy->active) &
+		    sandbox_policy.sandboxes;
+	if (!sandboxes)
+		return;
+	job = bpf_task_storage_get(&sandbox_jobs, task, NULL,
+				   BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!job || !(sandboxes & ~job->sandboxes))
+		return;
+	job->sandboxes = sandboxes;
+	job->id = next_job();
+}
+
+SEC("lsm/task_alloc")
+int BPF_PROG(sandbox_task_alloc, struct task_struct *child, __u64 clone_flags,
+	     int ret)
+{
+	struct sandbox_job *parent_job, job;
+
+	if (ret)
+		return ret;
+	parent_job = bpf_task_storage_get(&sandbox_jobs,
+					  bpf_get_current_task_btf(), NULL, 0);
+	if (!parent_job || !parent_job->id)
+		return 0;
+	job = *parent_job;
+	if (!bpf_task_storage_get(&sandbox_jobs, child, &job,
+				  BPF_LOCAL_STORAGE_GET_F_CREATE))
+		return -ENOMEM;
+	return 0;
 }
 
 static __always_inline bool
@@ -338,7 +440,14 @@ static __always_inline bool unix_peer_listed(__u64 sandboxes, struct sock *peer)
 	return !(sandboxes & ~listed);
 }
 
-/* A socket carries the sandboxes of the task that created it. */
+static __always_inline __u64 sock_job(struct sock *sk)
+{
+	__u64 *job = bpf_sk_storage_get(&sandbox_sock_jobs, sk, NULL, 0);
+
+	return job ? *job : 0;
+}
+
+/* A socket carries the sandboxes and the job of the task that created it. */
 static __always_inline int unix_peer_verdict(struct sock *peer)
 {
 	__u64 sandboxes = current_sandboxes() & sandbox_policy.unix_enforced;
@@ -349,11 +458,32 @@ static __always_inline int unix_peer_verdict(struct sock *peer)
 	if (!peer)
 		return -EACCES;
 	peer_bits = bpf_sk_storage_get(&shirudo_sock_policy, peer, NULL, 0);
-	if (peer_bits)
+	if (peer_bits && sock_job(peer) == current_job())
 		sandboxes &= ~*peer_bits;
 	if (!sandboxes)
 		return 0;
 	return unix_peer_listed(sandboxes, peer) ? 0 : -EACCES;
+}
+
+SEC("lsm/socket_post_create")
+int BPF_PROG(sandbox_socket_post_create, struct socket *sock, int family,
+	     int type, int protocol, int kern, int ret)
+{
+	struct sock *sk;
+	__u64 job;
+
+	if (ret || kern || family != AF_UNIX)
+		return ret;
+	job = current_job();
+	if (!job)
+		return 0;
+	sk = sock->sk;
+	if (!sk)
+		return -ENOMEM;
+	if (!bpf_sk_storage_get(&sandbox_sock_jobs, sk, &job,
+				BPF_LOCAL_STORAGE_GET_F_CREATE))
+		return -ENOMEM;
+	return 0;
 }
 
 SEC("lsm/unix_stream_connect")
@@ -425,12 +555,15 @@ int BPF_PROG(sandbox_open, struct file *file, int ret)
 	return file_bits & secret_labels(sandboxes) ? -EACCES : 0;
 }
 
-/* The sandboxes of the current task that @task is not in. */
-static __always_inline __u64 sandboxes_without(struct task_struct *task)
+/* The current task is in a sandbox, and @task is not in its job. */
+static __always_inline bool outside_job(struct task_struct *task)
 {
 	__u64 sandboxes = current_sandboxes();
 
-	return sandboxes ? sandboxes & ~task_sandboxes(task) : 0;
+	if (!sandboxes)
+		return false;
+	return (sandboxes & ~task_sandboxes(task)) ||
+	       task_job(task) != current_job();
 }
 
 /* /proc/<pid>/mem, environ and fd, process_vm_readv() and ptrace(). */
@@ -440,7 +573,7 @@ int BPF_PROG(sandbox_ptrace, struct task_struct *child, unsigned int mode,
 {
 	if (ret)
 		return ret;
-	return sandboxes_without(child) ? -EACCES : 0;
+	return outside_job(child) ? -EACCES : 0;
 }
 
 /*
@@ -457,5 +590,5 @@ int BPF_PROG(sandbox_kill, struct task_struct *p, struct kernel_siginfo *info,
 	cred = bpf_rdonly_cast(cred, bpf_core_type_id_kernel(struct cred));
 	if (cred)
 		return 0;
-	return sandboxes_without(p) ? -EACCES : 0;
+	return outside_job(p) ? -EACCES : 0;
 }

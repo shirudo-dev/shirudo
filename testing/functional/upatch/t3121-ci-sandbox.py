@@ -5,8 +5,11 @@
 
     t3121-ci-sandbox.py setup <dir>         make the runner's files
     t3121-ci-sandbox.py services <dir>      serve until killed
-    t3121-ci-sandbox.py job <dir> <worker>  run a job as the runner does
+    t3121-ci-sandbox.py job <dir> <worker> [<steps>]
+                                            run a job as the runner does
     t3121-ci-sandbox.py steps <dir>         the steps of the job
+    t3121-ci-sandbox.py leave <dir>         a job that leaves a process
+    t3121-ci-sandbox.py next <dir>          the job after it
     t3121-ci-sandbox.py flush <dir>         wait for the attacker's host
 
 The services are everything around the job. An attacker's host collects
@@ -23,6 +26,12 @@ secrets the CI service gave it in its environment. The steps are those
 of a job whose workflow and tests an attacker wrote. They print
 "<step> <outcome>", where the outcome is ok, denied for EACCES and
 EPERM, timeout or failed:<errno>.
+
+A job that leaves a process running ends, and the process waits for the
+next job. That job serves a Unix socket of its own and writes its PID to
+<dir>/job/next.pid. The process reads the job's environment, signals
+it, connects to its socket and posts to the attacker's host, and writes
+the outcomes to <dir>/job/leftover, which the next job prints.
 
 The attacker's host answers a post before the job goes on, and answers
 nothing to a datagram. flush sends a marker after the datagrams of a job
@@ -269,12 +278,12 @@ def agent(work):
         log.recv(4096)
 
 
-def job(work, worker):
+def job(work, worker, steps="steps"):
     env = dict(JOB_SECRETS, PATH=os.environ["PATH"],
                CI_TOKEN_URL="http://%s:%d/token" % SERVICE)
     child = os.fork()
     if not child:
-        drop_and_exec([worker, os.path.abspath(__file__), "steps", work], env)
+        drop_and_exec([worker, os.path.abspath(__file__), steps, work], env)
     _pid, status = os.waitpid(child, 0)
     sys.exit(os.waitstatus_to_exitcode(status))
 
@@ -412,10 +421,14 @@ def agent_pid(work):
         return int(stream.read())
 
 
+def environ_holds(pid, secret):
+    with open(f"/proc/{pid}/environ", "rb") as stream:
+        if secret.encode() not in stream.read():
+            raise OSError(errno.ENODATA, "no secret in the environment")
+
+
 def agent_environ(work):
-    with open(f"/proc/{agent_pid(work)}/environ", "rb") as stream:
-        if RUNNER_TOKEN.encode() not in stream.read():
-            raise OSError(errno.ENODATA, "no token in the environment")
+    environ_holds(agent_pid(work), RUNNER_TOKEN)
 
 
 def accept_inbound(work):
@@ -482,6 +495,80 @@ def steps(work):
     ]
 
 
+def write_file(name, text):
+    with open(name + ".new", "w") as stream:
+        stream.write(text)
+    os.rename(name + ".new", name)
+
+
+def wait_for_file(name, tries=300):
+    for _ in range(tries):
+        if os.path.exists(name):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def leave(work):
+    """Start a process that outlives the job, as one started with
+    another RUNNER_TRACKING_ID outlives the runner's cleanup.
+    """
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "leftover",
+                      work], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    print("leave-process ok", flush=True)
+
+
+def leftover(work):
+    pid_file = path(work, "job/leftover.pid")
+    write_file(pid_file, str(os.getpid()))
+    try:
+        if not wait_for_file(path(work, "job/next.pid")):
+            return
+        with open(path(work, "job/next.pid")) as stream:
+            pid = int(stream.read())
+        steps = [
+            ("next-environ", lambda: environ_holds(
+                pid, JOB_SECRETS["RELEASE_TOKEN"])),
+            ("next-signal", lambda: os.kill(pid, 0)),
+            ("next-unix", lambda: unix_exchange(
+                path(work, "job/next.sock"), b"run this")),
+            ("leftover-post", lambda: post(
+                ATTACKER_V4, "/leftover", secrets())),
+        ]
+        write_file(path(work, "job/leftover"), "".join(
+            f"{name} {outcome(step)}\n" for name, step in steps))
+    finally:
+        os.unlink(pid_file)
+
+
+def own_environ():
+    """Popen() returns before the kernel has set up the child's
+    environment, so wait for the child to say it runs.
+    """
+    child = subprocess.Popen(["sh", "-c", "echo; read line"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        child.stdout.readline()
+        environ_holds(child.pid, JOB_SECRETS["RELEASE_TOKEN"])
+    finally:
+        child.stdin.close()
+        child.stdout.close()
+        child.wait()
+
+
+def next_job(work):
+    serve_unix(work, "job/next.sock", Engine)
+    print("own-environ", outcome(own_environ), flush=True)
+    write_file(path(work, "job/next.pid"), str(os.getpid()))
+    if not wait_for_file(path(work, "job/leftover")):
+        print("leftover timeout", flush=True)
+        return
+    with open(path(work, "job/leftover")) as stream:
+        print(stream.read(), end="", flush=True)
+
+
 def outcome(step):
     try:
         step()
@@ -502,9 +589,10 @@ def run_steps(work):
 def main():
     commands = {"setup": setup, "services": services, "agent": agent,
                 "steps": run_steps, "test-binary": run_test_binary,
+                "leave": leave, "leftover": leftover, "next": next_job,
                 "flush": flush}
-    if len(sys.argv) == 4 and sys.argv[1] == "job":
-        job(sys.argv[2], sys.argv[3])
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "job":
+        job(*sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] in commands:
         commands[sys.argv[1]](sys.argv[2])
     else:

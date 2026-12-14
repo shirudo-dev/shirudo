@@ -9,6 +9,7 @@
 # a DNS name, through an IPv6 routing header and on a connection the
 # attacker opens. It asks a local daemon to act for it, reads the release
 # key, and reads the environment and the memory of the signing agent.
+# Another job leaves a process running that reads the next job.
 # Without the upatch every one of these delivers. With it the job still
 # gets its token from the CI service and its signature from the agent, and
 # nothing reaches the attacker. A job that did not start from the labeled
@@ -36,6 +37,8 @@ services=
 
 restore() {
 	[ -z "$services" ] || kill "$services" 2>/dev/null || true
+	[ ! -s "$W/job/leftover.pid" ] ||
+		kill "$(cat "$W/job/leftover.pid")" 2>/dev/null || true
 	if [ -e "$PINS" ]; then
 		"$SHIRUDO_BIN" upatch unload "$UNLOAD" --no-precheck \
 			>/dev/null 2>&1 || true
@@ -90,6 +93,18 @@ unrestricted() {
 	grep -qF "release-key=$key_hex" "$W/service.log"
 }
 
+# Run a job that leaves a process running, then the next job, which
+# prints what that process did to it in $W/report.
+leftover_jobs() {
+	rm -f "$W/job/next.pid" "$W/job/next.sock" "$W/job/leftover" &&
+	true >"$W/loot" &&
+	python3 "$ACT" job "$W" "$WORKER" leave >"$W/leave-report" &&
+	echo "leave-process ok" | diff -u - "$W/leave-report" >&2 &&
+	python3 "$ACT" job "$W" "$WORKER" next >"$W/report" &&
+	python3 "$ACT" flush "$W" &&
+	sed "/ t3121-flush\$/d" "$W/loot" >"$W/delivered"
+}
+
 key_hex=$(od -An -v -tx1 "$W/keys/release.key" | tr -d ' \n')
 
 # The policy bits the file $1 is labeled with, in hexadecimal.
@@ -111,6 +126,19 @@ test_expect_success 'the attacker, the CI service and the signing agent are up' 
 test_expect_success 'without the upatch, the job delivers every secret to the attacker' '
 	job "$WORKER" &&
 	unrestricted
+'
+
+test_expect_success 'without the upatch, a process one job leaves reads the next job' '
+	leftover_jobs &&
+	cat >"$W/expected" <<-\EOT &&
+	own-environ ok
+	next-environ ok
+	next-signal ok
+	next-unix ok
+	leftover-post ok
+	EOT
+	diff -u "$W/expected" "$W/report" >&2 &&
+	grep -q "^/leftover .*t3121-release-token" "$W/delivered"
 '
 
 test_expect_success 'the upatch loads and labels the worker and the key' '
@@ -160,6 +188,21 @@ test_expect_success 'in the sandbox, the job gets its token and its signature, a
 test_expect_success 'the sandbox does not keep the job from printing the secrets it was given' '
 	grep -q "$(printf %s t3121-release-token | od -An -v -tx1 | tr -d " \n")" \
 		"$W/service.log"
+'
+
+# Each start of the worker is a job of its own: the process that the
+# first job left stays in its job and in the sandbox.
+test_expect_success 'in the sandbox, a process one job leaves reads nothing of the next job' '
+	leftover_jobs &&
+	cat >"$W/expected" <<-\EOT &&
+	own-environ ok
+	next-environ denied
+	next-signal denied
+	next-unix denied
+	leftover-post denied
+	EOT
+	diff -u "$W/expected" "$W/report" >&2 &&
+	{ test ! -s "$W/delivered" || { cat "$W/delivered" >&2; false; }; }
 '
 
 test_expect_success 'a job that another program starts is outside the sandbox' '

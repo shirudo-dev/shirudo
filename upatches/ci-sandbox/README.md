@@ -8,10 +8,10 @@ own. A sandbox restricts every task that executed one of its files, and
 the tasks those start, in four things:
 
 - where it connects and sends: the networks and ports it names;
-- which Unix sockets it connects and sends to: those of its own tasks
+- which Unix sockets it connects and sends to: those of its own job
   and those it names;
 - which files it opens: none labeled as one of its secrets;
-- which tasks it reads: those in the sandbox.
+- which tasks it reads and signals: those of its own job.
 
 The package ships one sandbox, `ci-job`, for the worker of a GitHub
 Actions runner installed in `/opt/actions-runner`. Its jobs reach a
@@ -68,7 +68,7 @@ secrets = ["ci-secrets"]
 | Key | Without it | With it |
 |---|---|---|
 | `network` | The task connects anywhere. | It connects and sends only to the peers listed. An entry is a table: `to` lists networks, IPv4 or IPv6 in CIDR form, or `@<name>` for a list of `[networks]`, and `ports` lists ports and `"<first>-<last>"` ranges. An entry without `ports` covers every port. An IPv4 network also covers its IPv4-mapped IPv6 form. `network = []` allows no IP peer. |
-| `unix` | The task connects to any Unix socket. | It connects and sends only to the Unix sockets that tasks of the sandbox created, and to those bound to an address listed: an absolute path, as the server bound it, or `@<name>` for an abstract address. `unix = []` allows its own alone. |
+| `unix` | The task connects to any Unix socket. | It connects and sends only to the Unix sockets that tasks of its own job created, and to those bound to an address listed: an absolute path, as the server bound it, or `@<name>` for an abstract address. `unix = []` allows its own alone. |
 | `secrets` | The task opens what its user may. | It opens no file labeled with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile, under any name the file has. |
 
 A task with a `network` rule creates TCP and UDP sockets of IPv4 and
@@ -84,12 +84,16 @@ With `unix = []` a task reaches neither the journal's socket nor a name
 service daemon or a message bus. List the sockets a job needs, and none
 of a service that acts for its clients.
 
-Every sandbox keeps its tasks from the memory of the tasks outside it. A
-task in a sandbox does not read the memory, the environment or the
-descriptors of a task outside, by `/proc/<pid>/mem`,
+A task starts a job when it enters a sandbox, at the `execve()` of a
+file that gives it the sandbox's bit, and every task it starts is in
+that job: for `ci-job`, each start of the worker is a job of the
+runner. A task in a sandbox does not read the memory, the environment
+or the descriptors of a task outside its job, by `/proc/<pid>/mem`,
 `/proc/<pid>/environ`, `/proc/<pid>/fd`, `process_vm_readv()` or
 `ptrace()`, and does not send it a signal with `kill()`. Among the tasks
-of its own sandbox it does all of that.
+of its own job it does all of that. A process that one job leaves
+running stays under the job's rules, reads nothing of the jobs after it
+and reaches none of their Unix sockets.
 
 The package holds up to 32 sandboxes with `secrets`, 128 network rules,
 one for each network and port range of an entry, and 32 Unix socket
@@ -214,7 +218,9 @@ drops gets no answer.
   again after the runner is installed or upgraded, and after a key is
   replaced.
 - A job that runs during the load stays outside the sandbox: a task
-  enters it when it executes a labeled file, not before.
+  enters it when it executes a labeled file, not before. A task that
+  got a sandbox's bit before the load, from a label an earlier load
+  left, is in no job of its own: all such tasks count as one job.
 - The rules cover what a task does itself. A descriptor or a socket
   that was open before the task entered the sandbox, or that a process
   outside passes to it, works as before.
@@ -314,15 +320,21 @@ the rules and was not tested.
 
 ## Kernels and cost
 
-The programs keep no state that runs share: they read the policy bits
-of a task or a socket and the rules, which never change after the load,
-so they are right on every preemption model. The open hook reads the
-label into a buffer of the task's own.
+The programs read the policy bits of a task or a socket and the rules,
+which never change after the load. The one value that runs share is
+the number of the last job, which an exec that enters a sandbox raises
+with an atomic add. The job of a task is written as it executes and as
+its parent forks it, and that of a Unix socket as it is created: one
+64-bit value, which another task reads whole. So the programs are right
+on every preemption model. The open hook reads the label into a buffer
+of the task's own.
 
 A task in no sandbox pays one task-storage lookup at each hook: the LSM
-hooks of `socket()`, `connect()`, `sendmsg()` with an address, a Unix
-socket's `connect()` and datagram send, `open()`, an access to another
-task's memory and `kill()`. Every packet the machine sends from a
-socket pays one socket-storage lookup. A task in a sandbox pays a scan
-of the rules on top, at most 128 network rules or 32 socket addresses
-of 112 bytes, and one read of the file's xattr at each `open()`.
+hooks of `execve()`, `fork()`, `socket()`, `connect()`, `sendmsg()`
+with an address, a Unix socket's creation, `connect()` and datagram
+send, `open()`, an access to another task's memory and `kill()`. Every
+packet the machine sends from a socket pays one socket-storage lookup.
+A task in a sandbox pays a scan of the rules on top, at most 128
+network rules or 32 socket addresses of 112 bytes, one read of the
+file's xattr at each `open()`, and a socket-storage entry for each Unix
+socket it creates.

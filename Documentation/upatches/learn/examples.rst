@@ -209,9 +209,11 @@ ci-sandbox
    * - Package
      - ``ci-sandbox``, from :src:`upatches/ci-sandbox/Beefile`
    * - upatch
-     - ``ci-sandbox``, built from ``ci-sandbox.bpf.c``: eight ``lsm``
-       programs, a ``cgroup_skb/egress`` program and one task-storage
-       map, which holds a file's label while the open hook reads it
+     - ``ci-sandbox``, built from ``ci-sandbox.bpf.c``: eleven ``lsm``
+       programs, a ``cgroup_skb/egress`` program, two task-storage maps,
+       for the job of a task and for a file's label while the open hook
+       reads it, a socket-storage map for the job of a Unix socket, and
+       an array with the number of the last job
    * - Policy labels
      - two ``[[upatches.policy]]`` tables: ``ci-job``, the sandbox, with
        the executable that starts a job, and ``ci-secrets``, the files
@@ -227,8 +229,14 @@ wrote, with the secrets its CI service hands it, on a machine that
 keeps secrets of its own. The sandbox does not keep such code out of a
 job. It keeps the code from sending what the job holds anywhere but to
 the peers listed, from opening a key the runner keeps, and from reading
-the memory of the tasks around the job. The programs read the policy
-bits of the task, or of the socket, and the rules of ``sandbox_policy``:
+the memory of the tasks around the job, a process an earlier job left
+behind included. A task starts a job when an exec brings it a sandbox
+it was not in, and the tasks it starts are in that job:
+``lsm.s/bprm_committed_creds`` gives it the next number,
+``lsm/task_alloc`` gives a child the job of its parent, and
+``lsm/socket_post_create`` gives a Unix socket the job of the task that
+creates it. The other programs read the policy bits of the task, or of
+the socket, its job and the rules of ``sandbox_policy``:
 
 .. list-table::
    :header-rows: 1
@@ -247,16 +255,16 @@ bits of the task, or of the socket, and the rules of ``sandbox_policy``:
      - a packet to a destination outside those networks, from a socket
        that a task of the sandbox created: the kernel drops it
    * - ``lsm/unix_stream_connect``, ``lsm/unix_may_send``
-     - a Unix socket that no task of the sandbox created and whose
-       address its ``unix`` rule does not list
+     - a Unix socket that no task of its job created and whose address
+       its ``unix`` rule does not list
    * - ``lsm.s/file_open``
      - a file labeled with a policy that its ``secrets`` rule names,
        under any name
    * - ``lsm/ptrace_access_check``
      - reading the memory, the environment or the descriptors of a task
-       outside the sandbox
+       outside its job
    * - ``lsm/task_kill``
-     - a signal to a task outside the sandbox
+     - a signal to a task outside its job
 
 The address a task gives ``connect()`` is not always where its packets
 go: a socket with an IPv6 routing header, which needs no privilege,

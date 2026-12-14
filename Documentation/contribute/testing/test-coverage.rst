@@ -418,8 +418,11 @@ signed config image.
        attacker. The job still gets a token from the CI service, a
        signature from the agent and its own loopback and Unix sockets,
        and can still print the secrets of its environment to the job
-       log. A job that an unlabeled program starts, and every job after
-       the unload, is unrestricted
+       log. A process that one job leaves running reads the environment
+       of the next job, signals it and connects to its Unix socket
+       without the upatch, and is refused all three in the sandbox,
+       while the next job still reads its own. A job that an unlabeled
+       program starts, and every job after the unload, is unrestricted
 
 ``tpm`` (4)
 ~~~~~~~~~~~
