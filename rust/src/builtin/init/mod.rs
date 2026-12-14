@@ -383,7 +383,7 @@ fn init_bpffs() -> c_int {
 /// binds.
 fn state_source(initrd: bool) -> Vec<u8> {
     if initrd {
-        cat!(initrd::sysroot().to_bytes(), VAR_LIB)
+        cat!(initrd::SYSROOT.to_bytes(), VAR_LIB)
     } else {
         VAR_LIB.to_bytes().to_vec()
     }
@@ -403,7 +403,7 @@ fn initrd_enter() -> c_int {
         error(b"initrd: the root file system is not an initramfs");
         return -ENOTBLK;
     }
-    let sysroot = initrd::sysroot().to_bytes();
+    let sysroot = initrd::SYSROOT.to_bytes();
     let src = state_source(true);
     if src.len() >= PATH_MAX {
         return -ENAMETOOLONG;

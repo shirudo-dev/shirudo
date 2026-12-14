@@ -1073,14 +1073,13 @@ pub(crate) fn update_context() -> *mut ConfigUpdate<'static> {
 }
 
 fn reject_overrides() -> c_int {
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 8] = [
         "SHIRUDO_KEYS_DIR",
         "SHIRUDO_TPM_TCTI",
         "SHIRUDO_TPM_OWNER_AUTH",
         "SHIRUDO_EVENTLOG_PATH",
         "SHIRUDO_EVENTLOG_PENDING_PATH",
         "SHIRUDO_INITRD_RELEASE",
-        "SHIRUDO_SYSROOT",
         "TSS2_LOGFILE",
         "SSLKEYLOGFILE",
     ];

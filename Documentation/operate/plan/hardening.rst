@@ -239,8 +239,8 @@ Host files
        installs.
      - partly: the overrides ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
        ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
-       ``SHIRUDO_EVENTLOG_PENDING_PATH``, ``SHIRUDO_INITRD_RELEASE`` and
-       ``SHIRUDO_SYSROOT`` are refused
+       ``SHIRUDO_EVENTLOG_PENDING_PATH`` and ``SHIRUDO_INITRD_RELEASE``
+       are refused
    * - ``/etc/shirudo/init.env`` absent
      - ``shirudo.service`` reads it unless the drop-in from
        ``shirudo-gen-runtime`` clears it, as

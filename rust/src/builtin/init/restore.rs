@@ -339,7 +339,7 @@ pub(super) fn boot_restore(recorded: bool, initrd: bool) -> Result<Vec<MeasuredU
         Err(err) => {
             error(&cat!(
                 "boot-restore: cannot open ",
-                initrd::sysroot().to_bytes(),
+                initrd::SYSROOT.to_bytes(),
                 ": ",
                 strerr(-err)
             ));
@@ -370,7 +370,7 @@ pub(super) fn boot_restore(recorded: bool, initrd: bool) -> Result<Vec<MeasuredU
 }
 
 fn open_sysroot() -> Result<OwnedFd, c_int> {
-    let path = initrd::sysroot();
+    let path = initrd::SYSROOT;
     // SAFETY: a C string and flags.
     let fd = unsafe { open(path.as_ptr(), O_PATH | O_DIRECTORY | O_CLOEXEC) };
     if fd < 0 {
