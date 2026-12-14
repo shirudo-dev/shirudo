@@ -1796,35 +1796,40 @@ A TLS server held to ML-KEM and released
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``t9115`` takes the ``tls-pqc-kex`` upatch of :src:`upatches/tls-pqc-kex/`
-through the whole pipeline, built against the node's own ``libssl``, to
-a node that holds a TLS server to TLS 1.3 with ML-KEM, and back.
+through the whole pipeline to a node whose ``libssl`` is a build the
+package's table has, where it holds a TLS server to TLS 1.3 with ML-KEM,
+and back.
 ``host.sh`` runs it last, on x86-64 alone, whose registers the upatch
 writes, against a sixth fresh edge node, a registry that holds no tree,
 and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
 The package it publishes is the shipped source with ``probe.Beefile``
-and the attach script of :src:`testing/fixtures/tls-pqc-kex/`. The
-Beefile gives it a tree entry, and the script labels one file of the
-test under the ``nginx`` bit, ``0x4``: a copy of the node's ``openssl`` at
+and ``servers.lua`` of :src:`testing/fixtures/tls-pqc-kex/`. The
+Beefile gives it a tree entry, and ``servers.lua``, in place of the
+package's own, labels one file of the test under the ``nginx`` bit,
+``0x4``: a copy of the node's ``openssl`` at
 ``/tmp/shirudo-tls-pqc-kex/server``, which serves TLS with ``s_server``.
 :src:`testing/end2end/tls_probe.sh` runs four handshakes against it with
 ``curl``: the default, which offers ML-KEM, ``X25519`` alone, ``P-384``
 and ``X25519``, and TLS 1.2. The test:
 
-#. copies the node's ``libssl.so.3`` to the host and stops if the copy
-   fails or its build ID differs from the one the offsets of
-   ``tls-pqc-kex.bpf.c`` belong to;
+#. checks with ``readelf`` that the node's ``libssl.so.3`` has a build
+   ID that ``attach/libssl.lua`` of the package holds, and stops if it
+   has none;
 #. checks that the node has no tree state and no pins, and that the
    registry holds neither the tree nor an index, and empties the
    keepalive backend;
 #. starts the server and runs the probe: every handshake completes;
-#. builds the package with ``bpm build --uprobe-file``, which reads the
-   copy in place of the host's ``libssl.so.3``, and checks that the
-   upatch carries the copy's build ID;
+#. builds the package with ``bpm build``, which reads no ``libssl.so.3``,
+   and checks that the upatch carries the attach script with that build
+   ID and the path of the test's server, and both programs in the
+   section ``uprobe``;
 #. pushes the package with ``bpm push``, creates
    ``shirudo/pipeline-tree`` with ``bpm tree append`` of it by reference
    and ``--package-digest``, and loads the tree with the ingest job;
 #. syncs the node, which reaches seq 1, pins the upatch and labels the
-   server's file with ``0x4``;
+   server's file with ``0x4``, and checks with ``upatch get`` that both
+   probes are attached in the node's ``libssl.so.3``, under its build
+   ID;
 #. runs the probe against the server that ran before the load: every
    handshake still completes;
 #. restarts the server and runs the probe: the default handshake
@@ -1840,9 +1845,9 @@ and ``X25519``, and TLS 1.2. The test:
 #. sends a keepalive and checks ``seq 2 of 2`` and ``0 loaded``.
 
 A node whose ``libssl`` is another build fails the second step: the
-offsets of ``tls-pqc-kex.bpf.c`` then have to be read again, as the
-package's ``README.md`` says. Like ``t9113``, it does not check that the
-node is ``healthy``.
+build then needs an entry in ``attach/libssl.lua``, as the package's
+``README.md`` says. Like ``t9113``, it does not check that the node is
+``healthy``.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~

@@ -82,6 +82,17 @@ walk through every command below.
   change the place of the program, and shirudo then removes its link
   and attaches it again: the program misses the packets of that moment
   (`write/attach-kinds.rst`, `write/pitfalls.rst`).
+- A probe into a binary whose build differs from target to target is
+  `SEC("uprobe")` or `SEC("uretprobe")`, which names no binary, and the
+  plan has a link for each file it goes into: the `file`, the
+  `build_id` the file must have and the `offset`, with the bytes the
+  file holds there as `expect` and what the program needs of that
+  build as the link's `cookie`, which it reads with
+  `bpf_get_attach_cookie()`. Name every build the upatch knows with
+  `on_refusal = "skip"`, not the one `shirudo.build_id()` finds alone:
+  a process that started before an upgrade still runs the old file.
+  `upatches/tls-pqc-kex/attach/` is the template, and the package's
+  `README.md` says how to read the values of a build.
 - Refuse an operation in an `lsm` program wherever a hook covers it:
   the kernel can skip a run of an `fmod_ret` program, and the call then
   goes through (`write/pitfalls.rst`). `fmod_ret` is for the functions

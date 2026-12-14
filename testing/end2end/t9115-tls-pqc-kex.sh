@@ -3,16 +3,17 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t9115 -- the tls-pqc-kex upatch through the whole pipeline. The
-# operator copies the node's libssl, the library the upatch probes,
-# checks that it is the build the constants of the source belong to,
-# and builds the package against it with --uprobe-file, with
-# probe.Beefile and the attach script of fixtures/tls-pqc-kex, which
-# puts a copy of openssl under the policy of nginx. It publishes the
-# package and appends it to a new tree by its reference and digest. The
-# node pulls it, and the copy, restarted as s_server, then completes a
-# TLS handshake only in TLS 1.3 with ML-KEM, and the counters show each
-# handshake. The operator deletes the package from the tree, the node
-# unloads it, and the server takes X25519 and TLS 1.2 again.
+# operator builds the package from the shipped source, with
+# probe.Beefile and the servers.lua of fixtures/tls-pqc-kex, which puts
+# a copy of openssl under the policy of nginx. It publishes the package
+# and appends it to a new tree by its reference and digest. The node,
+# whose libssl is a build the table of the upatch has, pulls it and
+# holds both probes in that library, with the links of the table's other
+# builds skipped. The copy, restarted as s_server,
+# then completes a TLS handshake only in TLS 1.3 with ML-KEM, and the
+# counters show each handshake. The operator deletes the package from
+# the tree, the node unloads it, and the server takes X25519 and TLS 1.2
+# again.
 #
 # end2end/host.sh runs it on the host after t9122, as root, on x86-64,
 # whose registers the upatch writes, against a fresh edge node of its
@@ -37,9 +38,7 @@ RUNTIME=/usr/local/bin/shirudo-runtime
 STATE=/var/lib/shirudo/bpm/upatch-tree
 PINS=/run/shirudo/bpffs/upatches/$UPATCH
 LIBSSL=/usr/lib/x86_64-linux-gnu/libssl.so.3
-# The build of libssl whose offsets tls-pqc-kex.bpf.c holds.
-LIBSSL_BUILD_ID=4c487b8b84eb5ad27969aa0c9a49bf58b9730e84
-# The attach script of fixtures/tls-pqc-kex labels the server under it.
+# The servers.lua of fixtures/tls-pqc-kex labels the server under it.
 SERVER_DIR=/tmp/shirudo-tls-pqc-kex
 PORT=4433
 PROBE=/workspace/shirudo/testing/end2end/tls_probe.sh
@@ -59,6 +58,11 @@ command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 node_wait edge 0 || test_skip_all "the fresh edge node is not up"
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
+
+# The build ID of the node's libssl, once the case that reads it has run.
+libssl_build() {
+	cat "$W/build-id"
+}
 
 # Start the server in the node from the copy of openssl, in a session of
 # its own, and wait until it takes a connection. The wait opens no TLS
@@ -86,6 +90,16 @@ value = os.getxattr(sys.argv[1], \"security.bpf.shirudo.policy\")
 print(hex(int.from_bytes(value, sys.byteorder)))' $1"
 }
 
+# The node's links into files, a line for each: program, file, build ID
+# and state.
+probes() {
+	on edge "$RUNTIME upatch get $UPATCH --json" >"$W/get.json" &&
+	python3 -c "import json, sys
+for link in json.load(open(sys.argv[1]))[\"upatch\"][\"uprobe_links\"]:
+    print(link[\"program\"], link[\"file\"], link[\"build_id\"], link[\"state\"])" \
+		"$W/get.json" | LC_ALL=C sort
+}
+
 # One handshake of each kind against the server, into $W/probe.
 probe() {
 	on edge "sh $PROBE $PORT" >"$W/probe"
@@ -100,18 +114,14 @@ unrestricted() {
 	EOT
 }
 
-test_expect_success 'the copied node library has the build ID the upatch offsets require' '
-	on edge "cat $LIBSSL" >"$W/libssl.so.3" &&
-	test "$(sha256sum <"$W/libssl.so.3")" = \
-		"$(on edge "sha256sum <$LIBSSL")" &&
-	readelf -n "$W/libssl.so.3" >"$W/notes" &&
-	{
-		grep -q "Build ID: $LIBSSL_BUILD_ID\$" "$W/notes" || {
-			grep "Build ID:" "$W/notes" >&2
-			echo "expected libssl build ID $LIBSSL_BUILD_ID" >&2
-			echo "read the offsets in tls-pqc-kex.bpf.c from the node library" >&2
-			false
-		}
+test_expect_success 'the node runs a build of libssl the table of the upatch has' '
+	on edge "readelf -n $LIBSSL" >"$W/notes" &&
+	sed -n "s/^ *Build ID: \([0-9a-f]\{40\}\)\$/\1/p" "$W/notes" >"$W/build-id" &&
+	[ -s "$W/build-id" ] &&
+	grep -qF "[\"$(libssl_build)\"]" "$REPO/upatches/$UPATCH/attach/libssl.lua" || {
+		cat "$W/notes" >&2
+		echo "the node runs another build of libssl: add it to attach/libssl.lua of the upatch, as its README.md says" >&2
+		false
 	}
 '
 [ "$TAP_FAILED" -eq 0 ] || test_done
@@ -149,20 +159,26 @@ test_expect_success 'the node has the server, which completes every handshake be
 	unrestricted | diff -u - "$W/probe" >&2
 '
 
-test_expect_success 'the package builds against the node library, whose build ID it signs' '
+test_expect_success 'the package builds without a libssl, with the table of builds and the server of the test' '
 	mkdir -p "$W/pkg/$UPATCH" &&
 	cp "$PWD/fixtures/$UPATCH/probe.Beefile" "$W/pkg/$UPATCH/Beefile" &&
-	cp "$PWD/fixtures/$UPATCH/$UPATCH.lua" "$W/pkg/$UPATCH/" &&
-	cp -R "$REPO/upatches/$UPATCH/$UPATCH.bpf.c" \
+	cp -R "$REPO/upatches/$UPATCH/$UPATCH.bpf.c" "$REPO/upatches/$UPATCH/attach" \
 		"$REPO/upatches/$UPATCH/decoders" "$W/pkg/$UPATCH/" &&
+	cp "$PWD/fixtures/$UPATCH/servers.lua" "$W/pkg/$UPATCH/attach/servers.lua" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$W/pkg/$UPATCH/" &&
 	(cd "$W/pkg" && "$S" bpm build "$UPATCH" --version "$VERSION" \
-		--keys-dir "$KEYS" \
-		--uprobe-file "$LIBSSL=$W/libssl.so.3") >"$W/build.log" 2>&1 &&
-	grep -qF "uprobe target $LIBSSL: reading $W/libssl.so.3" "$W/build.log" &&
+		--keys-dir "$KEYS") >"$W/build.log" 2>&1 &&
+	! grep -q "uprobe target" "$W/build.log" &&
 	tar -xOf "$W/pkg/$UPATCH-$VERSION.bee" \
 		"$UPATCH-$VERSION/upatches/$UPATCH.upatch" >"$W/load.upatch" &&
-	od -An -tx1 -v "$W/load.upatch" | tr -d " \n" | grep -q "$LIBSSL_BUILD_ID"
+	"$S" upatch info "$W/load.upatch" >"$W/info" &&
+	grep -q "^  Source file: *attach/libssl.lua\$" "$W/info" &&
+	grep -A1 "^  Name: *refuse_classical\$" "$W/info" |
+		grep -q "^  Section: *uprobe\$" &&
+	grep -A1 "^  Name: *count_blocked\$" "$W/info" |
+		grep -q "^  Section: *uprobe\$" &&
+	grep -qF "$(libssl_build)" "$W/load.upatch" &&
+	grep -qF "$SERVER_DIR/server" "$W/load.upatch"
 '
 
 test_expect_success 'the operator publishes the package and creates the tree with it' '
@@ -184,6 +200,17 @@ test_expect_success 'the node pulls the tree, loads the upatch and labels the se
 	sync_to 1 1 &&
 	on edge "[ -d $PINS ]" &&
 	test "$(policy_bits "$SERVER_DIR/server")" = 0x4
+'
+
+# The plan names the links of every build of the table, and the file takes
+# those of its own.
+test_expect_success 'the node holds both probes in its libssl' '
+	printf "%s %s %s attached\n" count_blocked "$LIBSSL" "$(libssl_build)" \
+		refuse_classical "$LIBSSL" "$(libssl_build)" >"$W/expected" &&
+	probes >"$W/probes" &&
+	grep -F " $(libssl_build) " "$W/probes" >"$W/held" &&
+	diff -u "$W/expected" "$W/held" >&2 &&
+	! grep -vF " $(libssl_build) " "$W/probes" | grep -qv " skipped\$"
 '
 
 # The server executed its file before the load labeled it.

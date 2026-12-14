@@ -1725,10 +1725,10 @@ static const struct help bpm_build_help = {
 	.footer	    = "Examples:\n"
 		      "  shirudo bpm build upatches/kernel-obs --version 1.0.0 "
 		      "--keys-dir <keys-dir>\n"
-		      "  shirudo bpm build upatches/tls-pqc-kex --version 1.0.0 "
-		      "\\\n"
-		      "      --keys-dir <keys-dir> --uprobe-file \\\n"
-		      "      /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>",
+		      "  shirudo bpm build <context> --version 1.0.0 "
+		      "--keys-dir <keys-dir> \\\n"
+		      "      --uprobe-file "
+		      "/usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>",
 };
 
 enum config_update_opt {

@@ -4,8 +4,9 @@
  *
  * tls-pqc-kex: nginx and Apache httpd on OpenSSL 3.5 refuse a TLS key
  * exchange without ML-KEM, and kex counts the handshakes they answered
- * by key exchange, passed or blocked. README.md says how it works and
- * how to read the constants of another libssl build.
+ * by key exchange, passed or blocked. attach/attach.lua puts the two
+ * probes into the libssl of the node, from what attach/libssl.lua holds
+ * of each build. README.md says how it works.
  */
 #define __TARGET_ARCH_x86
 #include "vmlinux.h"
@@ -19,17 +20,13 @@
 char _license[] SEC("license") = "Dual BSD/GPL";
 
 /*
- * The x86-64 libssl.so.3 of Ubuntu's libssl3t64 3.5.5-1ubuntu3.8, build ID
- * 4c487b8b84eb5ad27969aa0c9a49bf58b9730e84, gives the file offsets of
- * ssl_security_default_callback() and ossl_statem_fatal(), the distance
- * from the callback's entry to its ret, and
+ * What refuse_classical knows of the libssl build it sits in, from the
+ * cookie attach/attach.lua gives its link: the distance from the entry
+ * of ssl_security_default_callback() to its ret, and
  * offsetof(struct ssl_connection_st, server).
  */
-#define LIBSSL				"/usr/lib/x86_64-linux-gnu/libssl.so.3"
-#define SECURITY_CALLBACK		"0x35920"
-#define STATEM_FATAL			"0xbabc0"
-#define CALLBACK_RET			0x8b
-#define SSL_CONNECTION_SERVER		0x78
+#define BUILD_CALLBACK_RET(build)	((build) & 0xffff)
+#define BUILD_CONNECTION_SERVER(build)	(((build) >> 16) & 0xffff)
 
 /* openssl/ssl.h, openssl/sslerr.h and openssl/prov_ssl.h */
 #define SSL_SECOP_VERSION		9
@@ -43,7 +40,7 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 #define KEX_OLD_TLS			0x10000
 
 /*
- * The policy bits tls-pqc-kex.lua labels the servers with, which
+ * The policy bits attach/servers.lua labels the servers with, which
  * decoders/kex.lua names. A task that executed a server's binary carries
  * its bit, and so does every task it started.
  */
@@ -56,8 +53,9 @@ const struct attach_manifest kex_attach SEC(".rodata") = {
 	.version = UPATCH_ATTACH_SCRIPT_VERSION,
 	.language = UPATCH_ATTACH_LANG_LUA,
 	.api_version = 1,
-	.sources = { "tls-pqc-kex.lua" },
+	.sources = { "attach/libssl.lua", "attach/servers.lua", "attach/attach.lua" },
 	.entrypoint = "attach",
+	.export = "export",
 };
 
 const struct decoder_manifest kex_decoder SEC(".rodata") = {
@@ -114,12 +112,12 @@ static __always_inline __u64 task_servers(struct task_struct *task)
 	return policy ? policy->active & POLICY_SERVERS : 0;
 }
 
-static __always_inline bool ssl_is_server(__u64 ssl)
+static __always_inline bool ssl_is_server(__u64 ssl, __u64 build)
 {
 	__s32 server = 0;
 
 	bpf_probe_read_user(&server, sizeof(server),
-			    (void *)(ssl + SSL_CONNECTION_SERVER));
+			    (void *)(ssl + BUILD_CONNECTION_SERVER(build)));
 	return server;
 }
 
@@ -185,7 +183,7 @@ static __always_inline bool group_has_mlkem(__u16 group)
  * drops what it answers 0 for. For a version, nid is the version. For
  * a group, other points at its ID, two bytes on the caller's stack.
  */
-SEC("uprobe/" LIBSSL ":" SECURITY_CALLBACK)
+SEC("uprobe")
 int refuse_classical(struct pt_regs *ctx)
 {
 	struct task_struct *task = bpf_get_current_task_btf();
@@ -194,6 +192,7 @@ int refuse_classical(struct pt_regs *ctx)
 	struct kex_key key = {};
 	struct handshake *hs;
 	__be16 id = 0;
+	__u64 build;
 	bool refuse;
 
 	if (op != SSL_SECOP_VERSION && op != SSL_SECOP_CURVE_SUPPORTED &&
@@ -202,6 +201,7 @@ int refuse_classical(struct pt_regs *ctx)
 	key.servers = task_servers(task);
 	if (!key.servers)
 		return 0;
+	build = bpf_get_attach_cookie(ctx);
 	hs = bpf_task_storage_get(&handshakes, task, NULL,
 				  BPF_LOCAL_STORAGE_GET_F_CREATE);
 
@@ -214,7 +214,7 @@ int refuse_classical(struct pt_regs *ctx)
 		 * asks about its own groups, not about a peer's.
 		 */
 		if (hs) {
-			hs->ssl = ssl_is_server(ssl) ? ssl : 0;
+			hs->ssl = ssl_is_server(ssl, build) ? ssl : 0;
 			hs->refused = 0;
 			hs->passed = false;
 			hs->old_tls = refuse;
@@ -232,7 +232,7 @@ int refuse_classical(struct pt_regs *ctx)
 
 	/* The stack is still the caller's: ret returns the 0 to it. */
 	ctx->ax = 0;
-	ctx->ip += CALLBACK_RET;
+	ctx->ip += BUILD_CALLBACK_RET(build);
 	return 0;
 }
 
@@ -244,7 +244,7 @@ int refuse_classical(struct pt_regs *ctx)
  * refused ends with no suitable key share, one for TLS 1.2 or older
  * with an unsupported protocol.
  */
-SEC("uprobe/" LIBSSL ":" STATEM_FATAL)
+SEC("uprobe")
 int count_blocked(struct pt_regs *ctx)
 {
 	struct task_struct *task = bpf_get_current_task_btf();

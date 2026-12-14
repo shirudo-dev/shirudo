@@ -1639,13 +1639,15 @@ signed config image.
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node
-       and an empty registry: the test stops if the copied
-       ``libssl.so.3`` has a different build ID from the one the source's
-       offsets require, then ``bpm build --uprobe-file`` signs the copy's
-       build ID,
-       ``bpm push`` and ``bpm tree append`` by reference and
-       ``--package-digest``, the node loading it at seq 1 and labeling a
-       copy of ``openssl``, the copy's ``s_server`` refusing every TLS
+       and an empty registry: the test stops if the node's
+       ``libssl.so.3`` has no build ID of the package's table, then
+       ``bpm build`` without a library and the upatch carrying the
+       attach script and its two ``uprobe`` programs, ``bpm push`` and
+       ``bpm tree append`` by reference and ``--package-digest``, the
+       node loading it at seq 1, labeling a copy of ``openssl`` and
+       holding both probes in its ``libssl.so.3`` with the links of the
+       table's other builds skipped, the copy's ``s_server`` refusing
+       every TLS
        handshake but TLS 1.3 with ML-KEM once restarted and not before,
        the ``kex`` counters by server and key exchange, then ``--op
        delete`` and every handshake completing at seq 2, with ``5 head``

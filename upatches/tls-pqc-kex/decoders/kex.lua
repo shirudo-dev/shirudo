@@ -22,7 +22,7 @@ local groups = {
 	[0x10000] = "TLS 1.2 or older",
 }
 
--- The servers tls-pqc-kex.lua labels, by their bit.
+-- The servers attach/servers.lua labels, by their bit.
 local servers = {
 	{bit = 0x1, name = "apache"},
 	{bit = 0x4, name = "nginx"},

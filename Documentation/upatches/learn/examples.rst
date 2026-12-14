@@ -216,12 +216,19 @@ tls-pqc-kex
      - ``tls-pqc-kex``, built from ``tls-pqc-kex.bpf.c``: two ``uprobe``
        programs
    * - Attach kinds
-     - ``uprobe/<path>:0x<offset>`` at the entry of two static functions
-       of OpenSSL's ``libssl.so.3``, ``ssl_security_default_callback()``
-       and ``ossl_statem_fatal()``
+     - ``uprobe`` without a binary: the plan of the attach script puts
+       each program at the entry of a static function of OpenSSL's
+       ``libssl.so.3``, ``ssl_security_default_callback()`` and
+       ``ossl_statem_fatal()``
+   * - Attach script
+     - ``attach/libssl.lua``, a table of the builds of ``libssl.so.3``
+       the package knows, ``attach/servers.lua`` and
+       ``attach/attach.lua``, whose plan has a link for each program in
+       each build and whose export function reports the library and its
+       probes
    * - Policy labels
-     - an attach script, ``tls-pqc-kex.lua``, whose plan labels the
-       binary of each server, Apache httpd and nginx, with a bit
+     - the plan labels the binary of each server, Apache httpd and
+       nginx, with a bit
    * - Counters
      - ``kex``, a per-CPU hash map with a metric decoder: the TLS
        handshakes that passed and the ones the upatch blocked, by server
@@ -233,7 +240,8 @@ tls-pqc-kex
      - in the tasks that carry the bit of a server, a TLS handshake
        completes only in TLS 1.3 and with a group that has ML-KEM
    * - Tree entry
-     - none: the package is for one build of libssl on x86-64
+     - none: the package is for x86-64 nodes whose build of libssl its
+       table has
 
 OpenSSL asks its security callback before it uses a protocol version or
 a group. The first program runs at the entry of the default callback
@@ -250,21 +258,32 @@ server's bit. A task carries the bit once it executed the server's
 binary, which the load labels, and so do the tasks it starts. The
 counters take the server from the same bits.
 
-Both functions are static, so the sections name file offsets, and the
-source keeps them with two more constants of that build of libssl in
-one place. The builder signs the build ID of the library into the
-upatch, and a target with another build refuses the load with
-``binary_mismatch``. The package's ``README.md`` says how to read the
-constants of another build, what the counters count, what the upatch
-costs and what it does not cover: it removes key exchanges and adds
-none, leaves certificates as they are, needs a restart of the servers
-after its first load, and no longer applies to a server restarted onto
-a libssl that a package upgrade replaced, or onto a replaced binary
-before a reconcile pass labeled it.
-``t9115-tls-pqc-kex`` builds the package against a node's ``libssl``
-with a Beefile that adds a tree entry and an attach script that labels
-a server of its own, and takes it through a tree to the node and back
-(:ref:`testing-tls`).
+Both functions are static, so no symbol names them, and their file
+offsets differ from one build of libssl to the next. The programs are
+in the section ``uprobe``, which names no binary, and the attach script
+places them (:doc:`/upatches/write/attach-scripts`).
+``attach/libssl.lua`` holds, under the GNU build ID of each build the
+package knows, the two file offsets, the bytes the file holds at each,
+and two more values of that build that the first program needs. The
+plan has a link for each program in each build, with the bytes as
+``expect`` and the two values as the cookie of the link, so one signed
+object serves every build of the table. A target attaches the links of
+the build its library has and leaves out the others. A node without
+the library gets no probe, and a node whose build the table lacks fails
+the load with the build ID in the message. After an upgrade of libssl
+to a build of the table, the next reconcile pass puts the probes into
+the new file and keeps the ones in the old file, which a server that
+started before the upgrade still runs.
+
+The package's ``README.md`` says how to add a build to the table, what
+the counters count, what the upatch costs and what it does not cover:
+it removes key exchanges and adds none, leaves certificates as they
+are, needs a restart of the servers after its first load, and does not
+apply to a server restarted onto a replaced libssl or a replaced binary
+before a reconcile pass reached the new file.
+``t9115-tls-pqc-kex`` builds the package with a Beefile that adds a
+tree entry and a ``servers.lua`` that labels a server of its own, and
+takes it through a tree to the node and back (:ref:`testing-tls`).
 :doc:`/start/guides/post-quantum-tls` takes it through the same steps by
 hand on the test VM, with nginx.
 

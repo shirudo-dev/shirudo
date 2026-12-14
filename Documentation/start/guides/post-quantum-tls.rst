@@ -21,10 +21,13 @@ the upatch refuses TLS 1.2 and any TLS 1.3 group without ML-KEM. The
 where the upatch counts what was blocked. It counts each handshake it
 passes or blocks.
 
-A uprobe is written for one build of a library: the upatch names its
-functions by file offset. So you build the package against a copy of
-the target's own ``libssl.so.3``, publish it, deliver it through the
-upatch tree to the targets of that architecture, and take it back.
+Both functions are static, so the upatch finds them by file offset,
+and an offset belongs to one build of the library. The package holds a
+table of the builds it knows, and a target puts the probes into its
+``libssl.so.3`` when the table has the build of that file. You check
+that the table has the target's build, build the package, publish it,
+deliver it through the upatch tree to the targets of that architecture,
+and take it back.
 
 Before you begin
 ----------------
@@ -81,7 +84,7 @@ Install the web server
       nginx	1.28.3-2ubuntu1.14
 
    ``--no-upgrade`` keeps ``libssl3t64`` at the version the VM image
-   has, the build the upatch is written for. ``ssl-cert`` makes the
+   has, a build the table of the package has. ``ssl-cert`` makes the
    certificate the ``snakeoil`` snippet of nginx names.
 
 2. Serve TLS on port 443 and reload nginx:
@@ -119,29 +122,30 @@ Install the web server
 Build the package for the target's libssl
 -----------------------------------------
 
-1. Check the build ID of the target's library and copy the library to
-   the operator host:
+1. Check that the package knows the build of the target's library:
 
    .. code-block:: console
 
       target# readelf -n /usr/lib/x86_64-linux-gnu/libssl.so.3 | grep 'Build ID'
           Build ID: 4c487b8b84eb5ad27969aa0c9a49bf58b9730e84
-      target# cp /usr/lib/x86_64-linux-gnu/libssl.so.3 /mnt/shirudo-out/
+      operator$ grep -c 4c487b8b84eb5ad27969aa0c9a49bf58b9730e84 upatches/tls-pqc-kex/attach/libssl.lua
+      1
 
-   The offsets defined at the beginning of
-   :src:`upatches/tls-pqc-kex/tls-pqc-kex.bpf.c` match the
-   ``libssl3t64`` 3.5.5-1ubuntu3.8 build. A target running a different
-   build needs those offsets re-read from its binary before we sign
-   anything, as :src:`upatches/tls-pqc-kex/README.md` describes. The
-   builder signs the build ID into the package, but cannot verify the
-   offsets are right. The guest sees
-   ``build/test-vm/vms/quickstart/result/`` of your checkout as
-   ``/mnt/shirudo-out``.
+   :src:`upatches/tls-pqc-kex/attach/libssl.lua` holds what the upatch
+   needs of each build under its build ID: the file offsets of the two
+   functions, the bytes the file holds there, and two more values the
+   first program reads. Its entries are the builds of ``libssl3t64``
+   3.5.5-1ubuntu3.7 and 3.5.5-1ubuntu3.8. A target running another
+   build needs an entry of its own before you sign anything, as
+   :src:`upatches/tls-pqc-kex/README.md` describes. A target checks
+   the build ID and the bytes at each offset before it attaches a
+   probe, but cannot check the two other values.
 
    .. note::
 
-      Without the library copy step, the load on the target machine
-      fails with ``binary_mismatch`` in phase ``target_verify``.
+      On a target whose build the table lacks, the load fails with
+      ``attach_script_failed`` in phase ``attach_plan``, and the journal
+      names the build ID.
 
 2. Copy the package, link the checkout's vendored headers into the copy
    and give it a tree entry for x86-64:
@@ -167,33 +171,27 @@ Build the package for the target's libssl
    link.
 
    :src:`upatches/tls-pqc-kex/Beefile` ships without a tree entry, so
-   that no tool publishes it to a tree built against whatever
-   ``libssl.so.3`` its own host has. Its attach script,
-   :src:`upatches/tls-pqc-kex/tls-pqc-kex.lua`, labels
-   ``/usr/sbin/nginx`` with bit ``0x4`` and ``/usr/sbin/apache2`` with
-   bit ``0x1``. The selector sends the package to x86-64 targets
-   only; the build ID, which the selector cannot express, is checked by
-   each target at the load.
+   ``tools/put-shields`` leaves the package out of the tree it
+   publishes. The attach script labels ``/usr/sbin/nginx`` with bit
+   ``0x4`` and ``/usr/sbin/apache2`` with bit ``0x1``, as
+   :src:`upatches/tls-pqc-kex/attach/servers.lua` lists them. The
+   selector sends the package to x86-64 targets only; the build of the
+   library, which the selector cannot express, is checked by each
+   target at the load.
 
-3. Build the package against the copy, from the root of your checkout,
-   where the helper finds ``vmlinux.h`` and shirudo's own BPF headers:
+3. Build the package from the root of your checkout, where the helper
+   finds ``vmlinux.h`` and shirudo's own BPF headers:
 
    .. code-block:: console
 
-      operator$ shirudo bpm build build/tutorial/tls-pqc-kex --version 1.0.0 --keys-dir "$KEYS" --uprobe-file /usr/lib/x86_64-linux-gnu/libssl.so.3=build/test-vm/vms/quickstart/result/libssl.so.3
-      uprobe target /usr/lib/x86_64-linux-gnu/libssl.so.3: reading /home/user/shirudo/build/test-vm/vms/quickstart/result/libssl.so.3
-      uprobe target /usr/lib/x86_64-linux-gnu/libssl.so.3: reading /home/user/shirudo/build/test-vm/vms/quickstart/result/libssl.so.3
+      operator$ shirudo bpm build build/tutorial/tls-pqc-kex --version 1.0.0 --keys-dir "$KEYS"
       /home/user/shirudo/tls-pqc-kex-1.0.0.bee
 
-   ``--uprobe-file`` has the builder read the copy wherever a section
-   names ``/usr/lib/x86_64-linux-gnu/libssl.so.3``, once for each of the
-   two probes. The builder signs the copy's build ID into the upatch and
-   checks the offsets against the file; the upatch still records the
-   path on the target. Without the option the builder reads the
-   operator host's own ``libssl.so.3``, and a target refuses the load
-   with ``binary_mismatch`` unless it has that same build.
-   :doc:`/reference/cli/build` describes the option and ``--sysroot``,
-   which reads every probed binary inside a copy of the target's root.
+   The builder reads no ``libssl.so.3``. The two programs are in the
+   section ``uprobe``, which names no binary, and the builder signs the
+   attach script with its table of builds into the upatch.
+   :doc:`/upatches/write/attach-scripts` describes how a script puts
+   such a program into a file.
 
 Publish and deliver the policy
 ------------------------------
@@ -226,8 +224,10 @@ Publish and deliver the policy
         NAME                      LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
         tls-pqc-kex               yes     yes       load    bpf   cc661dfabd397f85..
 
-   The target loaded the upatch because its ``libssl.so.3`` has the
-   build ID the package signs.
+   The load put the two probes into the target's ``libssl.so.3``,
+   whose build the table has. ``shirudo upatch get tls-pqc-kex`` lists
+   them under ``Uprobe links``, and the links of the table's other
+   build as ``skipped``.
 
 4. Read the label the load put on the server's binary:
 
@@ -358,19 +358,19 @@ go on to another one.
       operator$ rm -r build/tutorial/tls-pqc-kex tls-pqc-kex-1.0.0.bee
 
    Stopping the VM ends the target shell. The VM's disk and TPM state,
-   the copy of its ``libssl.so.3``, the registry with the tree in it,
-   the backend's tables and the CA are gone. The first lines of this
-   guide start again from nothing.
+   the registry with the tree in it, the backend's tables and the CA
+   are gone. The first lines of this guide start again from nothing.
 
 Next steps
 ----------
 
 - :src:`upatches/tls-pqc-kex/README.md` describes how the upatch
   refuses a key exchange, what the servers need, its counters, its
-  limits and its cost, and how to read the offsets of another build of
-  ``libssl``.
-- :doc:`/upatches/write/attach-kinds` describes uprobes and how a
-  upatch records the binary it probes.
+  limits and its cost, and how to add another build of ``libssl`` to
+  its table.
+- :doc:`/upatches/write/attach-kinds` describes uprobes, and
+  :doc:`/upatches/write/attach-scripts` how a script puts a uprobe
+  program into the files of the builds it knows.
 - :doc:`/upatches/publish/publishing` describes the tree, its selectors
   and its segments.
 - :doc:`live-patching`, :doc:`system-hardening` and

@@ -25,10 +25,14 @@ It refuses every other group, X25519, X448, the NIST curves and the
 finite-field groups among them, and TLS 1.2 and older, which has none
 of the groups above.
 
-The package is written for one build of OpenSSL, the `libssl.so.3` of
-Ubuntu 26.04 on x86-64 (`libssl3t64` 3.5.5-1ubuntu3.8), and was tried
-there with nginx 1.28.3 and Apache httpd 2.4.66. "Build and publish"
-says how to take it to another build.
+The probes go into `libssl.so.3` at offsets that belong to one build of
+the library, and the package holds them in a table of the builds it
+knows, `attach/libssl.lua`. The table has two builds of the
+`libssl.so.3` of Ubuntu 26.04 on x86-64: `libssl3t64` 3.5.5-1ubuntu3.7,
+on which the upatch was tried with nginx 1.28.3 and Apache httpd 2.4.66,
+and 3.5.5-1ubuntu3.8, on which `testing/end2end/t9115-tls-pqc-kex.sh`
+runs it under `openssl s_server`. "Another build of libssl" says how to
+add one.
 
 Each server can be configured to the same policy: nginx with
 `ssl_protocols TLSv1.3` and `ssl_ecdh_curve X25519MLKEM768`, Apache
@@ -69,19 +73,16 @@ OpenSSL then answers the client as a server configured that way does:
   `HelloRetryRequest`, and completes with ML-KEM.
 
 The program acts in the tasks that carry the policy bit of a server.
-The attach script of the upatch, `tls-pqc-kex.lua`, names the servers,
-each with the path of its binary and a bit
-(`Documentation/upatches/write/attach-scripts.rst`):
+The attach script of the upatch
+(`Documentation/upatches/write/attach-scripts.rst`) names the servers in
+`attach/servers.lua`, each with the path of its binary and a bit, and
+returns them as the labels of its plan:
 
 ```lua
-local servers = {
+servers = {
 	{ path = "/usr/sbin/apache2", bit = 0x1 },
 	{ path = "/usr/sbin/nginx", bit = 0x4 },
 }
-
-function attach(input)
-	return { links = {}, labels = servers }
-end
 ```
 
 The load labels each binary with its bit, in the
@@ -98,6 +99,46 @@ leaves free.
 
 A second program, at the entry of `ossl_statem_fatal()`, where OpenSSL
 ends a handshake, counts the handshakes that ended on a refusal.
+
+Both functions are static, so no symbol of the library names them, and
+the two programs are in the section `uprobe`, which names no binary.
+The attach script says where they go. `attach/libssl.lua` has the paths
+of the library and, under the GNU build ID of each build it knows, what
+the upatch needs of that build, here with the values of `libssl3t64`
+3.5.5-1ubuntu3.7:
+
+| Field | Value | Holds |
+|---|---|---|
+| `security_callback` | `0x35920` | the file offset of `ssl_security_default_callback()` |
+| `security_callback_bytes` | 32 bytes in hex | what the file holds at that offset |
+| `statem_fatal` | `0xbaa40` | the file offset of `ossl_statem_fatal()` |
+| `statem_fatal_bytes` | 32 bytes in hex | what the file holds at that offset |
+| `callback_ret` | `0x8b` | the distance from the entry of the callback to its `ret` |
+| `connection_server` | `0x78` | the offset of `server` in `struct ssl_connection_st` |
+
+`attach()` in `attach/attach.lua` reads the build ID of the library on
+the node with `shirudo.build_id()` and returns two links for every
+build of the table, each with the path, the build ID, the offset and
+the bytes shirudo is to find there. The link of the first program
+carries the last two values as its cookie, which the program reads with
+`bpf_get_attach_cookie()`, so one signed object serves every build.
+
+- shirudo puts a link into the file at the path when the file has the
+  link's build ID and holds the link's bytes at the offset. It leaves
+  out the link of a build the node does not have.
+- A node without the library gets no probe and no error.
+- A node whose library has a build the table lacks fails the load, or
+  the reconcile pass, with `libssl build <build ID> at <path> is not in
+  libssl.lua`.
+- A link stays for as long as the plan names it, also when the path
+  names another file by then. That is why the plan names every build
+  and not the one it found alone: a server that started before an
+  upgrade of libssl still runs the old file.
+
+`export()` in the same file returns the body of the log record that the
+map export sends for the upatch: each path, the build ID found there,
+and the probes shirudo holds or the build at the path refused, each
+with its build, its state and whether that is the build at the path.
 
 ## What the servers need
 
@@ -119,54 +160,19 @@ ends a handshake, counts the handshakes that ended on a refusal.
 
 ## Build and publish
 
-Five constants at the top of `tls-pqc-kex.bpf.c` belong to the build of
-libssl:
-
-| Constant | Value | Holds |
-|---|---|---|
-| `LIBSSL` | `/usr/lib/x86_64-linux-gnu/libssl.so.3` | the path of the library |
-| `SECURITY_CALLBACK` | `0x35920` | the file offset of `ssl_security_default_callback()` |
-| `STATEM_FATAL` | `0xbabc0` | the file offset of `ossl_statem_fatal()` |
-| `CALLBACK_RET` | `0x8b` | the distance from the entry of the callback to its `ret` |
-| `SSL_CONNECTION_SERVER` | `0x78` | the offset of `server` in `struct ssl_connection_st` |
-
-Both functions are static, so no symbol of the library names them and
-the sections give file offsets.
-
-The builder reads a copy of that library, signs its build ID into the
-upatch and checks the offsets against it. A target loads the upatch
-only when its own `LIBSSL` has that build ID, and fails with
-`binary_mismatch` otherwise, in a message that gives both build IDs.
-By default the builder reads `LIBSSL` on the machine it runs on.
-`--uprobe-file` names another copy, the targets' library copied to the
-operator host for instance, and `--sysroot` a copy of the targets'
-root. Check the build ID of the copy first:
-
-```console
-operator$ readelf -n <libssl.so.3> | grep 'Build ID'
-    Build ID: 4c487b8b84eb5ad27969aa0c9a49bf58b9730e84
-```
-
-The builder cannot tell that the constants belong to another build.
-With another libssl the build succeeds, and the upatch then loads on
-targets with that other library and puts its probes at whatever
-instructions lie at those offsets, which can crash the servers. Do not
-sign a build whose ID differs from the one above before you have read
-the constants again.
-
 Build the package in a directory that holds shirudo's BPF headers and a
 `vmlinux.h` (see `Documentation/start/guides/publish-package.rst`):
 
 ```sh
-shirudo bpm build upatches/tls-pqc-kex --version 1.0.0 --keys-dir <keys> \
-    --uprobe-file /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>
+shirudo bpm build upatches/tls-pqc-kex --version 1.0.0 --keys-dir <keys>
 shirudo bpm push tls-pqc-kex-1.0.0.bee oci://<registry>/<namespace>/tls-pqc-kex --keys-dir <keys>
 ```
 
-Leave out `--uprobe-file` where `LIBSSL` on the operator host is the
-library of the targets.
+The builder reads no libssl. The table of builds is in the upatch it
+signs, and each target compares its own library with it.
 
-A target installs it with `shirudo bpm install <source>/tls-pqc-kex`.
+A target installs the package with `shirudo bpm install
+<source>/tls-pqc-kex`.
 
 To load by hand as under "Try it", take the upatch and its unload
 directive out of the package:
@@ -177,15 +183,24 @@ tar -xOf tls-pqc-kex-1.0.0.bee tls-pqc-kex-1.0.0/upatches/tls-pqc-kex.unload.upa
 ```
 
 The Beefile has no `[upatches.tree]` entry, so `tools/put-shields`
-leaves the package out: it would build it against the libssl of its own
-host. To roll the package out through a upatch tree, add an entry with
-a selector for the nodes that run this build of libssl, as
-`Documentation/start/guides/post-quantum-tls.rst` does on the test VM.
+leaves the package out. To roll the package out through a upatch tree,
+add an entry with a selector for the x86-64 nodes whose libssl the
+table knows, as `Documentation/start/guides/post-quantum-tls.rst` does
+on the test VM: the load fails on a node with another build.
 
 ### Another build of libssl
 
-The constants of another build of OpenSSL 3.5 on x86-64 come from its
-debug symbols, which a distribution serves by build ID, Ubuntu at
+Another build of OpenSSL 3.5 on x86-64 is one more entry in
+`attach/libssl.lua` and a new version of the package. The object stays
+the same. Read the build ID of the library first:
+
+```console
+operator$ readelf -n <libssl.so.3> | grep 'Build ID'
+    Build ID: 9512711d8b820c749301e4109ee03871a32a8404
+```
+
+The values of the entry come from the library and its debug symbols,
+which a distribution serves by build ID, Ubuntu at
 `https://debuginfod.ubuntu.com/buildid/<build ID>/debuginfo`:
 
 ```sh
@@ -194,22 +209,41 @@ readelf -SW libssl.so.3 | grep ' \.text '
 objdump -d --start-address=0x<callback> libssl.so.3 | grep -m1 -w ret
 llvm-dwarfdump --name=ssl_connection_st --show-children libssl.debug |
 	grep -m1 -A6 '("server")'
+od -An -v -tx1 -j $((0x<offset>)) -N 32 libssl.so.3 | tr -d ' \n'
 ```
 
 - `nm` prints the address of each function. `readelf` prints the
   address and the file offset of `.text`: where they are equal, as in
   the build above, the address of a function is its file offset, and
-  where they differ, subtract the difference.
+  where they differ, subtract the difference. These are
+  `security_callback` and `statem_fatal`.
 - `objdump` prints the first `ret` after the entry of the callback.
-  `CALLBACK_RET` is its address minus that of the entry: 0x359ab minus
+  `callback_ret` is its address minus that of the entry: 0x359ab minus
   0x35920 in the build above. Check that it lies before the next
   function.
-- `SSL_CONNECTION_SERVER` is the `DW_AT_data_member_location` that
+- `connection_server` is the `DW_AT_data_member_location` that
   `llvm-dwarfdump` prints for `server`.
+- `od`, run once for each of the two offsets, prints
+  `security_callback_bytes` and `statem_fatal_bytes`.
 
-Then try the upatch on a test machine as below. A wrong
-`SSL_CONNECTION_SERVER` leaves the counters wrong and the refusals
-right.
+shirudo compares the build ID and the bytes of an entry with the file
+before it attaches. An entry whose offsets were read from another build
+is refused on the node: the links are left out, the measurement register
+and the eventlog record a `link_refused` event, and `shirudo upatch get
+tls-pqc-kex` shows both links as `skipped` with the reason. shirudo
+cannot check `callback_ret` and `connection_server`. A wrong
+`callback_ret` continues the server at another instruction and can
+crash it at its first handshake. A wrong `connection_server` leaves the
+counters wrong and the refusals right. So try a new entry on a test
+machine as below before it is published.
+
+A node that runs the package shows what a new version would do there
+before it is loaded. `shirudo upatch plan tls-pqc-kex --record <path>`
+on the node writes what the script read, the build ID of the library
+among it, also when the script fails for a build the table lacks.
+`shirudo upatch replay <tls-pqc-kex.upatch> <recording>` on the
+operator host then prints the plan of the new upatch for that node
+(`Documentation/reference/cli/upatch-replay.rst`).
 
 The program names registers of x86-64. Another architecture needs
 its own, in a kernel that lets a `uprobe` program write them.
@@ -228,18 +262,13 @@ target# curl -vsk -o /dev/null --tls-max 1.2 https://127.0.0.1:8443/ 2>&1 | grep
 * SSL connection using TLSv1.2 / ECDHE-RSA-AES256-GCM-SHA384 / x25519 / RSASSA-PSS
 ```
 
-Load the upatch, which labels the two binaries:
+Load the upatch with `shirudo upatch load tls-pqc-kex.upatch`, which
+puts the two probes into the library and labels the two binaries.
+`shirudo upatch get tls-pqc-kex` lists the probes under `Uprobe links`,
+and the links of the table's other builds as `skipped`.
+Read the labels:
 
 ```console
-target# shirudo upatch load tls-pqc-kex.upatch
-upatch load: signed loader accepted, keyring 956370747, 294 instructions
-upatch load: loader ran, 5 maps and 2 programs
-upatch load: program 0 (uprobe) pinned at /run/shirudo/bpffs/upatches/tls-pqc-kex/link_0
-upatch load: program 1 (uprobe) pinned at /run/shirudo/bpffs/upatches/tls-pqc-kex/link_1
-upatch load: map 0 (handshakes) pinned at /run/shirudo/bpffs/upatches/tls-pqc-kex/maps/handshakes
-upatch load: map 3 (kex) pinned at /run/shirudo/bpffs/upatches/tls-pqc-kex/maps/kex
-upatch load: tls-pqc-kex loaded, 2 programs, keyring 956370747
-upatch load: tls-pqc-kex measured, register a979f12160a236b12d7efc5811a5a006907632779d7e6fe26a86a4819df026b1
 target# python3 -c 'import os, sys
 for path in sys.argv[1:]:
 	print(path, os.getxattr(path, "security.bpf.shirudo.policy").hex())' /usr/sbin/nginx /usr/sbin/apache2
@@ -344,20 +373,24 @@ the first key share and 100 under `TLS 1.2 or older`.
   the groups above alone, and `proxy_pass` to an upstream without them
   answers 502.
 - It has no mode that counts without refusing.
-- The probes are in the file the load found at `LIBSSL`. A package
-  upgrade that replaces the file leaves them in the old one: a server
-  restarted onto the new file runs without the policy, while `shirudo
-  status` still lists the upatch as loaded. Its `BinariesCovered`
-  condition names the file as `replaced by another build` and the
-  verdict is `degraded`. After an upgrade of
-  libssl, read the constants of the new build, build the package for
-  it and load that. Do it before the next reboot: the boot restores
-  the upatch into the libssl it finds, and one with another build ID
-  it leaves out. The target then boots without the policy, with the
-  archive of the upatch removed and `shirudo status` at `degraded`
-  until the boot after.
+- An upgrade of libssl replaces the file, and the probes stay in the
+  old one. The next reconcile pass, which a timer starts 60 seconds
+  after the previous one, puts them into the new file when the table
+  has its build, and `shirudo status` counts the upatch under
+  `PlansApplied` until then. A server that the upgrade restarts onto
+  the new file before that pass runs without the policy: restart it
+  again after the pass.
+- After an upgrade to a build the table lacks, the script gives no
+  plan, and each reconcile pass leaves the probes of the upatch where
+  they are, in the old file. The journal has the build ID, `shirudo
+  status` reports the failed script under `PlansApplied`, and the map
+  export sends no link record for the upatch. A server restarted onto
+  the new file runs without the policy until a version of the package
+  with that build is loaded.
+- A probe holds its file. A library that an upgrade replaced stays
+  allocated until its build leaves the table or the upatch is unloaded.
 - A server is under the policy only once it executed a labeled file.
-  The load labels the paths of `tls-pqc-kex.lua` that exist then. A
+  The load labels the paths of `attach/servers.lua` that exist then. A
   file that replaces a labeled one, as an upgrade of the server's
   package does, is a new file without the label until the next
   reconcile pass, which a timer starts 60 seconds after the previous
@@ -366,7 +399,7 @@ the first key share and 100 under `TLS 1.2 or older`.
   new file before that pass runs without the policy: restart it again
   once the file has its label.
 - A server at another path, `/usr/sbin/httpd` for instance, is not
-  labeled until the path is in `tls-pqc-kex.lua`. A server with a bit
+  labeled until the path is in `attach/servers.lua`. A server with a bit
   of its own takes a free one, which also goes into `POLICY_SERVERS` in
   the source and into `servers` in `decoders/kex.lua`.
 - Every task a server starts carries its bit. A program it starts, a
