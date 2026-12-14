@@ -351,7 +351,9 @@ the first key share and 100 under `TLS 1.2 or older`.
   restarted onto the new file runs without the policy, while `shirudo
   status` still lists the upatch as loaded. After an upgrade of
   libssl, read the constants of the new build, build the package for
-  it and load that.
+  it and load that. Do it before the next reboot: the boot restores
+  the upatch into the libssl it finds, refuses one with another build
+  ID, and `shirudo init` stops there.
 - A server is under the policy only once it executed a labeled file.
   The load labels the paths of the Beefile that exist then. A file that
   replaces a labeled one, as an upgrade of the server's package does,

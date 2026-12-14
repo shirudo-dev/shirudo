@@ -1,0 +1,12 @@
+[package]
+name = "root-targets"
+description = "boot restore of root file system targets"
+license = "GPL-2.0 OR BSD-2-Clause"
+
+[[upatches]]
+source = "root-targets.bpf.c"
+
+[[upatches.policy]]
+id = "target"
+bit = 0x100
+paths = ["/usr/local/lib/shirudo-test/uprobe-target"]

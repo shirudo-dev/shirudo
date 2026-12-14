@@ -1142,7 +1142,7 @@ fn load_steps(
         }
         Err(_) => {}
     }
-    if super::loader::apply(&u, file, false, Some(&mut *rep)).is_err() {
+    if super::loader::apply(&u, file, false, Some(&mut *rep), None).is_err() {
         return 1;
     }
 
@@ -1440,7 +1440,7 @@ fn unload_steps(
         return 1;
     }
     // A bad signature fails here, before anything is removed.
-    if super::loader::apply(&u, file, true, Some(&mut *rep)).is_err() {
+    if super::loader::apply(&u, file, true, Some(&mut *rep), None).is_err() {
         log_err(b"upatch unload: signature verification failed; refusing");
         return 1;
     }

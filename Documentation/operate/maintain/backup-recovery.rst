@@ -159,8 +159,9 @@ Find the state from what the target shows, then follow its section.
      - Fix the cause and reboot.
    * - ``boot-restore: failed to apply <file>`` at every boot
      - :ref:`boot-restore-lockout`
-     - Boot the previous kernel, remove the upatch, boot the new one. If
-       no kernel loads it, decommission.
+     - Boot the previous kernel, remove the upatch, boot the new one.
+       For a uprobe on an upgraded binary, install the previous build
+       and reboot. If nothing loads it, decommission.
    * - ``tampered`` with ``the config activation record does not belong
        to this TPM boot``, and ``shirudo: image state: Stale file
        handle``
@@ -261,7 +262,12 @@ usual cause is a new kernel on which the upatch fails with
 <device>`` before it names a device whose driver refused the program: a
 NIC added since the load, or a setting that survived the reboot, in the
 NIC's firmware or the hypervisor, such as LRO, header-data split or a
-device without multi-buffer XDP.
+device without multi-buffer XDP. For a upatch with a uprobe, a line
+``uprobe target verification failed`` before it gives
+``binary_mismatch`` for a binary or library that a package upgrade
+replaced with another build since the load, and
+``attach_target_missing`` for one that is gone or lies on a file system
+the initrd does not mount below ``/sysroot``.
 
 ``init`` restores the same archive at every boot, so a reboot fails the
 same way. These do not work:
@@ -274,8 +280,10 @@ same way. These do not work:
 
 For an XDP device, undo the setting or remove the device, and reboot. A
 device that cannot take XDP needs a upatch signed with a class mask
-that leaves it out. Otherwise remove the upatch from a boot on which it
-loads:
+that leaves it out. For a uprobe, install the package version the
+upatch was built for again and reboot; then unload the upatch, upgrade
+the package and load a upatch built for the new binary. Otherwise
+remove the upatch from a boot on which it loads:
 
 #. Before you reboot, read the name of the failed upatch:
 
@@ -300,7 +308,8 @@ loads:
 #. Boot the new kernel's UKI and check init as described in
    :doc:`/operate/deploy/initialize`.
 
-If no kernel loads the upatch, shirudo offers no recovery in place.
+If no kernel loads the upatch and no earlier build of a probed binary
+does, shirudo offers no recovery in place.
 Decommission the target and provision it again. To avoid the state,
 make sure every archived upatch loads on a new kernel before you reboot
 into it (:doc:`/operate/maintain/upgrade`).

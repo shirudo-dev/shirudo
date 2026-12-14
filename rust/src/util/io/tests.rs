@@ -1082,3 +1082,44 @@ fn checked_read_takes_one_complete_renamed_file() {
     let body = fd_contents(final_fd);
     assert!(body == b"a\n" || body == b"b\n");
 }
+
+fn same_file(fd: &OwnedFd, want: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let st = File::from(fd.try_clone().unwrap()).metadata().unwrap();
+
+    st.dev() == want.dev() && st.ino() == want.ino()
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "needs procfs and openat2")]
+fn open_at_root_resolves_as_the_root_would() {
+    let tree = TempDir::new();
+    make_dirs(&tree, "usr", 0o755);
+    make_file(&tree, "usr/lib", b"", 0o644);
+    make_link(&tree, "/usr/lib", "abs");
+    make_link(&tree, "../../../usr/lib", "up");
+    let want = std::fs::metadata(tree.join("usr/lib")).unwrap();
+    let outside = tree.cpath("usr/lib");
+    let root = File::open(tree.join("")).unwrap();
+    let root = Some(root.as_fd());
+
+    let fd = open_at_root(root, c"/usr/lib", O_RDONLY).unwrap();
+    assert!(same_file(&fd, &want));
+    // The host has a directory at /usr/lib, the tree a file.
+    let fd = open_at_root(root, c"/abs", O_RDONLY).unwrap();
+    assert!(same_file(&fd, &want));
+    let fd = open_at_root(root, c"/up", O_RDONLY).unwrap();
+    assert!(same_file(&fd, &want));
+    assert_eq!(open_at_root(root, &outside, O_RDONLY).err(), Some(-ENOENT));
+    assert_eq!(
+        open_at_root(root, c"/proc/self/exe", O_RDONLY).err(),
+        Some(-ENOENT)
+    );
+    assert_eq!(
+        open_at_root(root, c"usr/lib", O_RDONLY).err(),
+        Some(-EINVAL)
+    );
+
+    let fd = open_at_root(None, &outside, O_RDONLY).unwrap();
+    assert!(same_file(&fd, &want));
+}

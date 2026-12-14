@@ -556,7 +556,7 @@ fn run(init: &mut Init) -> c_int {
         return ret;
     }
     let recorded = ret == 0 || chain::bound();
-    let mut set = match restore::boot_restore(recorded) {
+    let mut set = match restore::boot_restore(recorded, init.initrd) {
         Ok(set) => set,
         Err(ret) => {
             error(b"init: boot-restore failed; further changes and attestation remain blocked");

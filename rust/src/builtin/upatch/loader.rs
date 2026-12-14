@@ -18,7 +18,7 @@ use core::ffi::{CStr, c_int, c_long};
 use std::ffi::{CString, OsStr};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixDatagram;
@@ -44,7 +44,7 @@ use crate::util::chain::{memneq_explicit, sha256_parts};
 use crate::util::crypto_openssl::{cms_check_signers, sha256_into};
 use crate::util::elf_target;
 use crate::util::identity;
-use crate::util::io::dir_names_at;
+use crate::util::io::{dir_names_at, open_at_root};
 use crate::util::java_agent;
 use crate::util::kernel_btf;
 use crate::util::keyring;
@@ -455,14 +455,13 @@ fn perf_event_open_uprobe(spec: &ProgSpec) -> Result<OwnedFd, c_int> {
 /// before any program loads. The descriptor stays open in its spec
 /// through the link's creation, so that the path cannot be replaced in
 /// between.
-fn prepare_uprobe_targets(specs: &mut [ProgSpec]) -> Result<(), c_int> {
+fn prepare_uprobe_targets(
+    specs: &mut [ProgSpec],
+    root: Option<BorrowedFd<'_>>,
+) -> Result<(), c_int> {
     for spec in specs.iter_mut().filter(|s| kind_has_uprobe_target(s.kind)) {
         let path = CStr::from_bytes_with_nul(&spec.uprobe_path).map_err(|_| EINVAL)?;
-        let at = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_PATH)
-            .open(os(path.to_bytes()))
-            .map_err(|e| io_errno(&e))?;
+        let at = File::from(open_at_root(root, path, O_PATH).map_err(|e| -e)?);
         let st = at.metadata().map_err(|e| io_errno(&e))?;
         if !st.file_type().is_file() {
             return Err(ESTALE);
@@ -1330,11 +1329,19 @@ fn label_fd(file: &File, path: &[u8], bit: u64) {
     }
 }
 
-fn label_path(bit: u64, policy: &[u8], path: &[u8]) {
-    match File::open(os(path)) {
+fn label_path(bit: u64, policy: &[u8], path: &[u8], root: Option<BorrowedFd<'_>>) {
+    match open_label_path(root, path, O_RDONLY) {
         Ok(file) => label_fd(&file, path, bit),
-        Err(err) => warn_label(path, policy, strerr(io_errno(&err))),
+        Err(err) => warn_label(path, policy, strerr(err)),
     }
+}
+
+/// `path` opened in the tree under `root`, or the positive errno.
+fn open_label_path(root: Option<BorrowedFd<'_>>, path: &[u8], flags: c_int) -> Result<File, c_int> {
+    let path = CString::new(path).map_err(|_| EINVAL)?;
+    open_at_root(root, &path, flags)
+        .map(File::from)
+        .map_err(|e| -e)
 }
 
 /*
@@ -1366,16 +1373,18 @@ fn label_match(dir: &File, name: &[u8], bit: u64) -> bool {
     regular
 }
 
-fn label_pattern(bit: u64, policy: &[u8], path: &[u8], pattern: &[u8]) {
+fn label_pattern(
+    bit: u64,
+    policy: &[u8],
+    path: &[u8],
+    pattern: &[u8],
+    root: Option<BorrowedFd<'_>>,
+) {
     let dir_path = &path[..path.len() - pattern.len()];
-    let dir = match OpenOptions::new()
-        .read(true)
-        .custom_flags(O_DIRECTORY)
-        .open(os(dir_path))
-    {
+    let dir = match open_label_path(root, dir_path, O_RDONLY | O_DIRECTORY) {
         Ok(dir) => dir,
         Err(err) => {
-            warn_label(path, policy, strerr(io_errno(&err)));
+            warn_label(path, policy, strerr(err));
             return;
         }
     };
@@ -1397,8 +1406,8 @@ fn label_pattern(bit: u64, policy: &[u8], path: &[u8], pattern: &[u8]) {
 
 /// The policy labels the signature covered, set on their files: from
 /// the copy the kernel checked, not from the file again, which may hold
-/// other labels by now.
-fn apply_policy_labels(u: &Upatch) {
+/// other labels by now. The paths are resolved in the tree under `root`.
+fn apply_policy_labels(u: &Upatch, root: Option<BorrowedFd<'_>>) {
     let Some(labels) = u.policy_labels().map(|p| p.labels) else {
         return;
     };
@@ -1413,9 +1422,9 @@ fn apply_policy_labels(u: &Upatch) {
         let policy = till_nul(&e[8..8 + POLICY_NAME_MAX]);
         let path = till_nul(&e[8 + POLICY_NAME_MAX..]);
         if let Some(pattern) = policy_path_pattern(path) {
-            label_pattern(bit, policy, path, pattern);
+            label_pattern(bit, policy, path, pattern, root);
         } else {
-            label_path(bit, policy, path);
+            label_path(bit, policy, path, root);
         }
     }
 }
@@ -1559,12 +1568,15 @@ fn java_apply(
 /// then measures and archives are all those bytes, which `label` names
 /// in messages. With `verify_only` the kernel checks the signature
 /// alone: the unload directive's gate, which accepts an UNLOAD directive
-/// and stops before the loader runs. What failed goes in `rep`.
+/// and stops before the loader runs. What failed goes in `rep`. The
+/// uprobe targets and policy label paths are opened in the tree under
+/// `root`, the caller's own with None.
 pub(crate) fn apply(
     u: &Upatch,
     label: &CStr,
     verify_only: bool,
     rep: Option<&mut OpReport>,
+    root: Option<BorrowedFd<'_>>,
 ) -> Result<(), ()> {
     if u.is_java() {
         return java_apply(u, label, verify_only, rep);
@@ -1674,7 +1686,7 @@ pub(crate) fn apply(
                 return Err(());
             }
         };
-        if let Err(e) = prepare_uprobe_targets(parsed.as_mut_slice()) {
+        if let Err(e) = prepare_uprobe_targets(parsed.as_mut_slice(), root) {
             let cat = target_category(e);
             log_err(
                 &[
@@ -1994,7 +2006,7 @@ pub(crate) fn apply(
         );
         return Err(());
     }
-    apply_policy_labels(u);
+    apply_policy_labels(u, root);
     log_audit(
         &[
             &b"upatch load: "[..],

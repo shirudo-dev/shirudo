@@ -315,6 +315,50 @@ pub(crate) fn create_beneath_same_mount(
     open_resolved(dirfd, rel, flags | O_CREAT | O_EXCL, mode, RESOLVE_NO_XDEV)
 }
 
+/// The file the absolute `path` names in the tree under `root`, as a
+/// process with that directory as its root resolves it: an absolute
+/// symbolic link and ".." stay inside, and magic links are refused. With
+/// no `root` the tree is the caller's own. The initrd reads the root file
+/// system's files this way before the switch. -EINVAL for a relative
+/// path, or the negative errno of the open.
+pub(crate) fn open_at_root(
+    root: Option<BorrowedFd<'_>>,
+    path: &CStr,
+    flags: c_int,
+) -> Result<OwnedFd, c_int> {
+    if path.to_bytes().first() != Some(&b'/') {
+        return Err(-EINVAL);
+    }
+    let fd = match root {
+        // SAFETY: a C string and flags.
+        None => core::ffi::c_long::from(unsafe { open(path.as_ptr(), flags | O_CLOEXEC) }),
+        Some(root) => {
+            let how = OpenHow {
+                flags: flags as u64 | O_CLOEXEC as u64,
+                mode: 0,
+                resolve: RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS,
+            };
+            // SAFETY: the directory's descriptor, the caller's C string,
+            // and the open_how and its size.
+            unsafe {
+                syscall(
+                    SYS_OPENAT2,
+                    root.as_raw_fd(),
+                    path.as_ptr(),
+                    &raw const how,
+                    size_of::<OpenHow>(),
+                )
+            }
+        }
+    };
+    if fd < 0 {
+        return Err(-errno());
+    }
+    // SAFETY: open() or openat2() returned a new descriptor, which this
+    // owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd as c_int) })
+}
+
 /// Opens `path` to read inside the directory `root`, as though `root`
 /// were the root directory: an absolute path, and an absolute link or
 /// ".." on the way, resolve within it rather than to the caller's root.
