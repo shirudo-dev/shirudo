@@ -546,17 +546,27 @@ fn uprobe_target_check(spec: &ProgSpec, file: &File, st: &fs::Metadata) -> Resul
     Err(ESTALE)
 }
 
+/// The uprobe target whose check stopped a load before it loaded
+/// anything: `err` is the errno of the check, 0 when no target stopped
+/// it.
+#[derive(Default)]
+pub(crate) struct TargetErr {
+    pub(crate) err: c_int,
+    pub(crate) path: Vec<u8>,
+}
+
 /// Each uprobe target opened and bound to its recorded GNU build ID
 /// before any program loads. The descriptor stays open in its spec
 /// through the link's creation, so that the path cannot be replaced in
-/// between.
+/// between. The error names the path of the first target that fails.
 fn prepare_uprobe_targets(
     specs: &mut [ProgSpec],
     root: Option<BorrowedFd<'_>>,
-) -> Result<(), c_int> {
+) -> Result<(), (c_int, Vec<u8>)> {
     for spec in specs.iter_mut().filter(|s| kind_has_uprobe_target(s.kind)) {
-        let (file, st) = uprobe_target_reopen(spec, root)?;
-        uprobe_target_check(spec, &file, &st)?;
+        let failed = |err| (err, till_nul(&spec.uprobe_path).to_vec());
+        let (file, st) = uprobe_target_reopen(spec, root).map_err(failed)?;
+        uprobe_target_check(spec, &file, &st).map_err(failed)?;
         spec.target_fd = Some(file.into());
     }
     Ok(())
@@ -1682,13 +1692,15 @@ fn java_apply(
 /// alone: the unload directive's gate, which accepts an UNLOAD directive
 /// and stops before the loader runs. What failed goes in `rep`. The
 /// uprobe targets and policy label paths are opened in the tree under
-/// `root`, the caller's own with None.
+/// `root`, the caller's own with None, and `target`, where boot restore
+/// gives one, says whether a uprobe target stopped the load.
 pub(crate) fn apply(
     u: &Upatch,
     label: &CStr,
     verify_only: bool,
     rep: Option<&mut OpReport>,
     root: Option<BorrowedFd<'_>>,
+    target: Option<&mut TargetErr>,
 ) -> Result<(), ()> {
     if u.is_java() {
         return java_apply(u, label, verify_only, rep);
@@ -1798,7 +1810,7 @@ pub(crate) fn apply(
                 return Err(());
             }
         };
-        if let Err(e) = prepare_uprobe_targets(parsed.as_mut_slice(), root) {
+        if let Err((e, failed)) = prepare_uprobe_targets(parsed.as_mut_slice(), root) {
             let cat = target_category(e);
             log_err(
                 &[
@@ -1815,6 +1827,12 @@ pub(crate) fn apply(
                 e,
                 b"uprobe target verification failed",
             );
+            if let Some(target) = target {
+                *target = TargetErr {
+                    err: e,
+                    path: failed,
+                };
+            }
             return Err(());
         }
         specs = Some(parsed);

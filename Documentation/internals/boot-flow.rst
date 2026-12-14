@@ -104,7 +104,13 @@ the switch to the root file system. It needs
    seal label, one that is not a valid artifact, or one whose load the
    eventlog does not record as still loaded, is ignored. The
    first failure stops the restore; upatches restored before it stay
-   loaded. A path the signed metadata of a upatch names, the binary of
+   loaded. A upatch whose uprobe target is missing or another build
+   than it was made for is no failure: no later boot loads it either
+   while that file stays, so the restore leaves it out of the set the
+   register measures, removes its archive and leaves a mark for
+   ``status`` under ``unrestored/`` in the private bpffs, which lasts
+   until the next boot. A path the signed metadata of a upatch names,
+   the binary of
    a uprobe or a file that takes a policy label, is opened in the root
    file system below ``/sysroot``, where a symbolic link resolves as it
    does after the switch. The initrd has no file at such a path, or a

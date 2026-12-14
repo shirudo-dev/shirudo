@@ -140,6 +140,10 @@ pub(super) fn info(text: &[u8]) {
     say(crate::log::info, text);
 }
 
+pub(super) fn audit(text: &[u8]) {
+    say(crate::log::audit, text);
+}
+
 pub(super) fn strerr(err: c_int) -> &'static [u8] {
     // SAFETY: strerror() gives a C string that outlives the message.
     unsafe { ffi::c_str(strerror(err)) }

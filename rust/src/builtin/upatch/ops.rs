@@ -49,6 +49,7 @@ use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, Op
 use crate::util::report::{OpReport, report_emit};
 use crate::util::seal;
 use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch, name_valid, pin_name};
+use crate::util::upatch_files;
 use crate::util::upatch_resolve::XATTR_PAYLOAD;
 use crate::util::upatch_verify::{archive_verify, loaded_payload};
 
@@ -313,6 +314,25 @@ fn os(b: &[u8]) -> &OsStr {
 
 fn io_err(e: &std::io::Error) -> c_int {
     -e.raw_os_error().unwrap_or(crate::errno::EIO)
+}
+
+/// The mark of a upatch boot restore left out goes once it is loaded
+/// again, or once its signer's directive says that it is to stay
+/// unloaded.
+fn unrestored_forget(op: &[u8], name: &[u8]) {
+    if let Err(err) = upatch_files::unrestored_clear(name) {
+        log_warn(
+            &[
+                &b"upatch "[..],
+                op,
+                b": cannot remove the mark boot restore left for ",
+                name,
+                b": ",
+                strerr(-err),
+            ]
+            .concat(),
+        );
+    }
 }
 
 // A sync failure leaves jars or options temporarily out of step. It
@@ -1142,7 +1162,7 @@ fn load_steps(
         }
         Err(_) => {}
     }
-    if super::loader::apply(&u, file, false, Some(&mut *rep), None).is_err() {
+    if super::loader::apply(&u, file, false, Some(&mut *rep), None, None).is_err() {
         return 1;
     }
 
@@ -1198,6 +1218,7 @@ fn load_steps(
     if payload_type == TYPE_JAVA {
         java_options_sync(b"load");
     }
+    unrestored_forget(b"load", &name);
     rep.ok = true;
     rep.phase = c"done";
     rep.tpm_present = rep.chain_after[0] != 0;
@@ -1440,7 +1461,7 @@ fn unload_steps(
         return 1;
     }
     // A bad signature fails here, before anything is removed.
-    if super::loader::apply(&u, file, true, Some(&mut *rep), None).is_err() {
+    if super::loader::apply(&u, file, true, Some(&mut *rep), None, None).is_err() {
         log_err(b"upatch unload: signature verification failed; refusing");
         return 1;
     }
@@ -1578,6 +1599,7 @@ fn unload_steps(
             }
             Err(_) => {}
         }
+        unrestored_forget(b"unload", &name);
         log_info(&[b"upatch unload: ", &name[..], b" already unloaded (no pin)"].concat());
         log_audit(&[b"upatch unload: name=", &name[..], b" already_unloaded"].concat());
         rep.ok = true;
