@@ -15,7 +15,7 @@ LOAD="$FIXTURES/shirudo-test-policy-labels.upatch"
 UNLOAD="$FIXTURES/shirudo-test-policy-labels.unload.upatch"
 PROBE=/run/shirudo/runtime/usr/bin/shirudo-policy-probe
 WORK=/tmp/shirudo-policy-label-test
-PIN=/run/shirudo/bpffs/upatches/policy-labels/link
+PIN=/run/shirudo/bpffs/upatches/policy-labels
 
 restore()
 {
