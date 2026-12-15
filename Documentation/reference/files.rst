@@ -73,6 +73,13 @@ Operator host
      - Checks keepalive quotes for a telemetry backend. A static PIE.
        It reads standard input alone and writes no file. See
        :doc:`/reference/cli/quote-check`.
+   * - ``/usr/share/doc/shirudo-operator/copyright`` in the Debian
+       package, ``/usr/share/licenses/shirudo-operator/THIRD-PARTY-NOTICES``
+       in the RPM one
+     - operator package
+     - ``0644``
+     - License notices of the third-party components the package's
+       binaries link statically.
    * - ``/tmp/shirudo-build-XXXXXX.bpf.o``
      - ``build``
      - none

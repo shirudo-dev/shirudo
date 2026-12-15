@@ -25,6 +25,7 @@ release=$4
 arch=$5
 maint=$6
 out=$7
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 
 case "$version" in
 *-*|'') printf 'buildrpm: invalid rpm version "%s"\n' "$version" >&2; exit 2 ;;
@@ -56,6 +57,13 @@ command -v rpmbuild >/dev/null 2>&1 || {
 }
 
 stage=$(CDPATH= cd "$stage" && pwd)
+
+# The third-party notices of the statically linked components ride along
+# as a %license file under the distribution's license directory.
+install -d "$stage/usr/share/licenses/$pkg"
+install -m 0644 "$here/../THIRD-PARTY-NOTICES" \
+	"$stage/usr/share/licenses/$pkg/THIRD-PARTY-NOTICES"
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/shirudo-rpm.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 spec=$work/$pkg.spec
@@ -64,7 +72,10 @@ mkdir -p "$work/BUILD" "$work/RPMS" "$work/buildroot"
 # Every staged file, plus the directories shirudo itself owns. The FHS
 # directories (/usr/bin, the systemd unit dir, ...) belong to the base
 # system's filesystem package and are not claimed.
-files=$(cd "$stage" && find . -mindepth 1 \( -type f -o -type l \) | sed 's#^\.##' | sort)
+files=$(cd "$stage" && find . -mindepth 1 \( -type f -o -type l \) \
+	! -path './usr/share/licenses/*' | sed 's#^\.##' | sort)
+licenses=$(cd "$stage" && find . -mindepth 1 \( -type f -o -type l \) \
+	-path './usr/share/licenses/*' | sed 's#^\.##' | sort)
 dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.#%dir #' | sort)
 [ -n "$files" ] || { printf 'buildrpm: nothing staged under %s\n' "$stage" >&2; exit 1; }
 
@@ -116,6 +127,7 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 	printf '%%defattr(-,root,root,-)\n'
 	[ -z "$dirs" ] || printf '%s\n' "$dirs"
 	printf '%s\n' "$files"
+	[ -z "$licenses" ] || printf '%s\n' "$licenses" | sed 's#^#%license #'
 	# Target-only: enable the reboot-persistence service and target timers
 	# on first install, then disable them on the last removal. They
 	# activate on the next boot but are never auto-started by rpm, since

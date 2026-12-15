@@ -90,6 +90,12 @@ Build the packages
    which writes ``shirudo-target-<version>-<release>.<arch>.rpm`` and
    ``shirudo-operator-<version>-<release>.<arch>.rpm``.
 
+   The packages also install the license notices of the third-party
+   components the binaries link statically:
+   ``/usr/share/doc/<package>/copyright`` in the ``.deb`` and
+   ``/usr/share/licenses/<package>/THIRD-PARTY-NOTICES`` in the
+   ``.rpm``.
+
 2. To build the operator package for another distribution, build only
    that package on a host of that distribution:
 
@@ -169,7 +175,9 @@ Install the target from a tarball
 ``make -C packaging bintar-pkg`` builds two target tarballs,
 ``shirudo.tar.gz`` and ``shirudo-static.tar.gz``. Both carry the same
 static target binary and the other files of the target package, with the
-binaries under ``/usr/local/bin``.
+binaries under ``/usr/local/bin``. A ``THIRD-PARTY-NOTICES`` beside the
+installer lists the statically linked components' licenses and installs
+as ``/usr/local/share/doc/shirudo/copyright``.
 
 1. Unpack the tarball on the target:
 

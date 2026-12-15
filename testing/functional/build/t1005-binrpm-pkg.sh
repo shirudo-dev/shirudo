@@ -81,9 +81,11 @@ test_expect_success 'target package lists the binary, every unit and the complet
 	grep -qx /usr/lib/systemd/system/shirudo-bpm-tree-sync.timer "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-enroll.service "$WORK/target.files" &&
 	grep -qx /usr/share/bash-completion/completions/shirudo "$WORK/target.files" &&
+	grep -qx /usr/share/licenses/shirudo-target "$WORK/target.files" &&
+	grep -qx /usr/share/licenses/shirudo-target/THIRD-PARTY-NOTICES "$WORK/target.files" &&
 	! grep -qx /usr/bin "$WORK/target.files" &&
 	! grep -q "libexec/shirudo" "$WORK/target.files" &&
-	test "$(wc -l <"$WORK/target.files")" -eq 12
+	test "$(wc -l <"$WORK/target.files")" -eq 14
 '
 
 test_expect_success 'library requirements come from the ELF dependency generator' '
@@ -121,6 +123,7 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx llvm &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx cryptsetup &&
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
+	grep -qx /usr/share/licenses/shirudo-operator/THIRD-PARTY-NOTICES "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo/shirudo-build "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/vmlinux.h "$WORK/operator.files" &&
@@ -138,6 +141,10 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 			"Test <test@example.invalid>" "$WORK/operator.deb" >/dev/null &&
 		dpkg-deb -f "$WORK/target.deb" Depends >"$WORK/target.deb.requires" &&
 		dpkg-deb -f "$WORK/operator.deb" Depends >"$WORK/operator.deb.requires" &&
+		dpkg-deb -c "$WORK/target.deb" |
+			grep -q 'usr/share/doc/shirudo-target/copyright' &&
+		dpkg-deb -c "$WORK/operator.deb" |
+			grep -q 'usr/share/doc/shirudo-operator/copyright' &&
 		! grep -q cryptsetup "$WORK/target.deb.requires" &&
 		! grep -q clang "$WORK/target.deb.requires" &&
 		grep -Eq "(^|, )cryptsetup-bin(,|$)" "$WORK/operator.deb.requires" &&
