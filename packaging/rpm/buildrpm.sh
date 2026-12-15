@@ -39,11 +39,18 @@ target)
 	pkg=shirudo-target
 	other=shirudo-operator
 	short="signed-BPF lockdown LSM platform (target node)"
+	# shirudo's own license and those of the statically linked
+	# components, taking the permissive branch of each dual-licensed
+	# one (libbpf, libelf, zstd); see packaging/THIRD-PARTY-NOTICES.
+	lic="BSD-2-Clause AND Apache-2.0 AND curl AND MIT AND Zlib AND BSD-3-Clause AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)"
 	;;
 operator)
 	pkg=shirudo-operator
 	other=shirudo-target
 	short="signed-BPF lockdown LSM platform (operator tools)"
+	# libbpf under its BSD-2-Clause branch, and the static
+	# shirudo-quote-check's OpenSSL, C library and GCC runtime.
+	lic="BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)"
 	;;
 *)
 	printf 'buildrpm: unknown role "%s"\n' "$role" >&2
@@ -91,7 +98,7 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 	printf 'Version: %s\n' "$version"
 	printf 'Release: %s\n' "$release"
 	printf 'Summary: %s\n' "$short"
-	printf 'License: BSD-2-Clause\n'
+	printf 'License: %s\n' "$lic"
 	printf 'Group: System Environment/Base\n'
 	printf 'Packager: %s\n' "$maint"
 	printf 'Conflicts: %s\n' "$other"

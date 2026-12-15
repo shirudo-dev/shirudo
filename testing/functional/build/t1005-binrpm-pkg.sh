@@ -68,7 +68,8 @@ test_expect_success 'buildrpm.sh builds the target package' '
 test_expect_success 'target package metadata names, conflicts and version' '
 	rpm -qp --qf "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n" "$WORK/target.rpm" \
 		>"$WORK/target.info" 2>/dev/null &&
-	grep -qx "shirudo-target 1.2.3 1.5.gabc123 $ARCH BSD-2-Clause" "$WORK/target.info" &&
+	grep -qx "shirudo-target 1.2.3 1.5.gabc123 $ARCH BSD-2-Clause AND Apache-2.0 AND curl AND MIT AND Zlib AND BSD-3-Clause AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)" \
+		"$WORK/target.info" &&
 	rpm -qp --conflicts "$WORK/target.rpm" | grep -qx "shirudo-operator" &&
 	rpm -qp --qf "%{PACKAGER}\n" "$WORK/target.rpm" | grep -q "test@example.invalid"
 '
@@ -122,6 +123,8 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "clang >= 23" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx llvm &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx cryptsetup &&
+	rpm -qp --qf "%{LICENSE}\n" "$WORK/operator.rpm" | grep -qx \
+		"BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)" &&
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
 	grep -qx /usr/share/licenses/shirudo-operator/THIRD-PARTY-NOTICES "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
