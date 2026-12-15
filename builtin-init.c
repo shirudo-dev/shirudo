@@ -1069,6 +1069,45 @@ static const char *target_left_out(int err)
 }
 
 /*
+ * A config upatch whose base is not loaded when its turn comes, as the
+ * base was left out this boot or an earlier one, is left out as well:
+ * its slot went with the base. A base whose archive is still there is
+ * only not restored yet, when the order of the restore could not read
+ * the config as one, and the restore fails rather than remove the
+ * config's archive.
+ */
+static int leave_out_config(const char *name, const char *file,
+			    const char *path, const struct upatch_config *config)
+{
+	char base_path[PATH_MAX];
+	int ret;
+
+	ret = upatch_loaded_pins(config->base);
+	if (ret)
+		return min(ret, 0);
+	if (strsprintf(base_path, sizeof(base_path), "%s/%s.upatch",
+		       UPATCHES_DIR, config->base) < 0)
+		return -ENAMETOOLONG;
+	if (path_exists(base_path)) {
+		pr_err("boot-restore: %s comes before its base %s, whose archive is not restored yet",
+		       file, config->base);
+		return -EAGAIN;
+	}
+	ret = upatch_unrestored_note(name, config->base,
+				     "not restored at boot: base not loaded");
+	if (!ret && unlink(path))
+		ret = -errno;
+	if (ret) {
+		pr_err("boot-restore: cannot leave out %s, whose base %s is not loaded: %s",
+		       file, config->base, strerror(-ret));
+		return ret;
+	}
+	pr_audit("boot-restore: %s is not restored and its archive is removed, its base %s is not loaded",
+		 name, config->base);
+	return 1;
+}
+
+/*
  * A upatch whose uprobe target is gone or another build than it was
  * made for loads at no boot until the old file is back, and a restore
  * that fails on it every time leaves a host no command can take the
@@ -1080,13 +1119,19 @@ static const char *target_left_out(int err)
  * or -errno.
  */
 static int restore_or_leave_out(const char *name, const char *file,
-				const char *path, int root_fd)
+				const char *path, int root_fd,
+				const struct upatch_config *config)
 {
 	struct upatch_target_err target = {};
 	const char *found;
 	char why[64];
 	int ret;
 
+	if (config) {
+		ret = leave_out_config(name, file, path, config);
+		if (ret)
+			return ret;
+	}
 	if (!upatch_restore(path, root_fd, &target))
 		return 0;
 	found = target_left_out(target.err);
@@ -1152,7 +1197,10 @@ static int boot_restore_locked(bool recorded, int root_fd,
 	}
 
 	set = xcalloc((size_t)n, sizeof(*set));
-	if (!set) {
+	/* A config fills a slot of its base, which has to be loaded. */
+	if (!set || upatch_order_configs(UPATCHES_DIR, names, n, false,
+					 seal_open_read)) {
+		xfree(set, (size_t)n * sizeof(*set));
 		for (i = 0; i < n; i++)
 			libc_free(names[i]);
 		libc_free(names);
@@ -1174,8 +1222,10 @@ static int boot_restore_locked(bool recorded, int root_fd,
 
 	for (i = 0; i < n; i++) {
 		char pinned_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+		struct upatch_config config;
 		char path[PATH_MAX];
 		struct upatch u;
+		bool is_config;
 		int loaded;
 
 		if (ret)
@@ -1198,6 +1248,7 @@ static int boot_restore_locked(bool recorded, int root_fd,
 			goto next;
 		}
 		measured_upatch_of(&set[cnt], &u);
+		is_config = upatch_signed_config(&u, &config);
 		upatch_close(&u);
 		if (!measured_holds(measured, set[cnt].name,
 				    set[cnt].payload_hex)) {
@@ -1246,7 +1297,8 @@ static int boot_restore_locked(bool recorded, int root_fd,
 			goto next;
 		}
 		ret = restore_or_leave_out(set[cnt].name, names[i]->d_name,
-					   path, root_fd);
+					   path, root_fd,
+					   is_config ? &config : NULL);
 		if (!ret)
 			cnt++;
 		ret = min(ret, 0);

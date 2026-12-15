@@ -363,8 +363,10 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``<n> files run without their upatch: <upatch> on <path>
        (<why>), ...``, with ``<why>`` one of ``replaced by a copy of
        the same build``, ``replaced by another build``, ``rewritten in
-       place``, ``no policy label``, ``not restored at boot: missing``
-       and ``not restored at boot: another build``
+       place``, ``no policy label``, ``not restored at boot: missing``,
+       ``not restored at boot: another build`` and ``not restored at
+       boot: base not loaded``, the last with the base's name for
+       ``<path>``
    * -
      - ``WARN``
      - ``file coverage not checked: <error>``, with ``<error>`` an

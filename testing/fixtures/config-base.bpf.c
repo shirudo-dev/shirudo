@@ -4,6 +4,8 @@
  *
  * A base upatch with a slot for each config upatch, keyed by slot
  * number: it copies the mode of the config in slot 0 into config_seen.
+ * Built with -DCONFIG_BASE_UPROBE it probes a file the bpm family's VM
+ * does not have, for a tree to skip.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
@@ -35,8 +37,13 @@ struct {
 	__type(value, __u32);
 } config_seen SEC(".maps");
 
+#ifdef CONFIG_BASE_UPROBE
+SEC("uprobe.multi//tmp/shirudo-test-uprobe-target:*Func")
+int shirudo_test_config_base(struct pt_regs *ctx)
+#else
 SEC("fentry/do_nanosleep")
 int BPF_PROG(shirudo_test_config_base)
+#endif
 {
 	const struct test_config *cfg;
 	__u32 zero = 0, *seen;

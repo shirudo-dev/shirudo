@@ -281,15 +281,15 @@ Symptoms:
   ``status`` and ``image status`` fail with ``<command>: image state:
   Operation now in progress``.
 
-Cause: ``init`` restores the archive in name order and stops at the
-first upatch that fails, without unloading what it already loaded. The
-usual cause is a new kernel on which the upatch fails with
-``verifier_rejected``, ``attach_target_missing`` or
-``kernel_abi_unsupported``. For an XDP upatch, a line ``xdp: the driver
-of <device> refused the program`` before it names that device: a
-NIC added since the load, or a setting that survived the reboot, in the
-NIC's firmware or the hypervisor, such as LRO, header-data split or a
-device without multi-buffer XDP.
+Cause: ``init`` restores the archive in name order, config upatches
+after the others, and stops at the first upatch that fails, without
+unloading what it already loaded. The usual cause is a new kernel on
+which the upatch fails with ``verifier_rejected``,
+``attach_target_missing`` or ``kernel_abi_unsupported``. For an XDP
+upatch, a line ``xdp: the driver of <device> refused the program``
+before it names that device: a NIC added since the load, or a setting
+that survived the reboot, in the NIC's firmware or the hypervisor, such
+as LRO, header-data split or a device without multi-buffer XDP.
 
 ``init`` restores the same archive at every boot, so a reboot fails the
 same way. These do not work:

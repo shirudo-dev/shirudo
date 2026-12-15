@@ -2569,9 +2569,12 @@ upatch format, metadata and writers
        refused (:ref:`A9 <tm-a9>` of :doc:`/security/threat-model`);
        root changes only unlabeled archive files and brings files back;
        an archive file a boot removes without a record, for a revoked
-       key before the restore or for a uprobe target that is missing or
-       another build during it, goes in a separate step, at any time.
-       For ``replay_differs`` the idealized hash of
+       key before the restore, for a uprobe target that is missing or
+       another build during it, or for a config upatch whose base it left
+       out, goes in a separate step, at any time; a config upatch's slot
+       is one of its pins, and its refusals come before any write, but for
+       the slot's refusal of its map, which is undone as a failed attach
+       is. For ``replay_differs`` the idealized hash of
        ``register_injective``; for the undo pass, which reads the set
        only when this boot's records fold to the register's value, those
        records taken as the register's events. Left out: the boot in

@@ -492,7 +492,9 @@ signed config image.
        outer map, a config for another slot loads, and the
        base's unload is refused while configs are loaded
        (``base_in_use``). A config's unload puts zeros in its slot, so the
-       second config then loads.
+       second config then loads. ``t5110`` covers the order of boot
+       restore, and the ``upatch`` unit cases cover it and that of the
+       key purge.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -707,7 +709,15 @@ signed config image.
        their archives are gone, the journal names each with its reason,
        and ``status`` lists both as not restored under
        ``BinariesCovered`` with the verdict ``degraded``; the unload
-       directive of one and a load of the other take their entries away
+       directive of one and a load of the other take their entries away.
+       A base upatch on the gone file and a config upatch of it: the
+       config is left out with its base and listed with the base's name,
+       until the unload directives of the two take their entries away
+   * - ``t5110-restore-configs``
+     - In ``functional/image-reboot/``, with ``t5106``. A base upatch
+       and a config upatch in its slot whose name sorts before the
+       base's: the next boot restores the config after its base, and the
+       base reads it again
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~

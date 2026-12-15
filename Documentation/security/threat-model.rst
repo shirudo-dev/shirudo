@@ -2953,10 +2953,11 @@ U15 Certificates are fetched without a pin
 
 U16 Boot restore is not all or nothing
    :Affects: ``init`` (:ref:`T6 <tm-t6>`).
-   :Consequence: ``init`` restores archived upatches in name order and
-      stops at the first failure, other than a uprobe target that is
-      missing or another build, for which it leaves the upatch out. The
-      upatches it already restored stay
+   :Consequence: ``init`` restores archived upatches in name order,
+      config upatches last, and stops at the first failure, other than a
+      uprobe target that is missing or another build, for which it
+      leaves the upatch out, and a config whose base it left out, which
+      it leaves out with its base. The upatches it already restored stay
       attached and pinned while no register is bound, so they run
       unmeasured.
    :Status: Confirmed in code.

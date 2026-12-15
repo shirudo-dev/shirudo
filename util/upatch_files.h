@@ -63,8 +63,9 @@ int upatch_files_each_uncovered(const struct upatch_files *files,
 
 /*
  * Boot restore's mark, kept in the private bpffs until the next boot,
- * for the upatch name it left out: the uprobe target at path, and in why
- * what it found there. 0, or -errno with no mark left.
+ * for the upatch name it left out: in path its uprobe target, or the
+ * name of the base of a config upatch, and in why what it found there.
+ * 0, or -errno with no mark left.
  */
 int upatch_unrestored_note(const char *name, const char *path,
 			   const char *why) __must_check;

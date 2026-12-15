@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <shirudo/string.h>
 
 #include "config_test.h"
+#include "io.h"
+#include "malloc.h"
 #include "unit.h"
 #include "upatch.h"
 
@@ -822,6 +830,67 @@ static void config_section_names_its_own_map_and_no_program(void)
 	EXPECT_FALSE(config_opens_as_config(&f));
 }
 
+static void write_archive(const char *name, const void *p, size_t len)
+{
+	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(write_complete(fd, p, len), 0);
+	ASSERT_EQ(close(fd), 0);
+}
+
+static int open_read(const char *path)
+{
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+
+	return fd < 0 ? -errno : fd;
+}
+
+static void expect_order(struct dirent **names, int n, const char *want)
+{
+	char got[64] = "";
+	size_t len = 0;
+
+	for (int i = 0; i < n; i++)
+		len += (size_t)strsprintf(got + len, sizeof(got) - len, "%c",
+					  names[i]->d_name[0]);
+	EXPECT_STREQ(got, want);
+}
+
+static void configs_go_last_to_load_and_first_to_unload(void)
+{
+	static const char *const files[] = {
+		"a.upatch", "b.upatch", "c.upatch", "d.upatch", "e.upatch",
+		"f.upatch",
+	};
+	static const char junk[512] = "not a upatch";
+	struct unit_tmpdir tmp;
+	struct dirent **names;
+	int n;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-order");
+	config_write(AT_FDCWD, "a.upatch");
+	write_archive("b.upatch", junk, sizeof(junk));
+	config_write(AT_FDCWD, "c.upatch");
+	write_archive("d.upatch", junk, sizeof(junk));
+	/* Neither is followed nor waited on, so neither is a config. */
+	ASSERT_EQ(symlink("a.upatch", "e.upatch"), 0);
+	ASSERT_EQ(mkfifo("f.upatch", 0600), 0);
+	n = scandir(".", &names, upatch_select, alphasort);
+	ASSERT_EQ(n, 6);
+	ASSERT_EQ(upatch_order_configs(".", names, n, false, open_read), 0);
+	expect_order(names, n, "bdefac");
+	ASSERT_EQ(upatch_order_configs(".", names, n, true, open_read), 0);
+	expect_order(names, n, "acbdef");
+	EXPECT_EQ(upatch_order_configs(".", names, 0, true, open_read), 0);
+	for (int i = 0; i < n; i++)
+		libc_free(names[i]);
+	libc_free(names);
+	for (size_t i = 0; i < ARRAY_SIZE(files); i++)
+		EXPECT_EQ(unlink(files[i]), 0);
+	unit_tmpdir_leave(&tmp);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
@@ -851,6 +920,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
 	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
 	UNIT_CASE(config_section_names_its_own_map_and_no_program),
+	UNIT_CASE(configs_go_last_to_load_and_first_to_unload),
 	{}
 };
 

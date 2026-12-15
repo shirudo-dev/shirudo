@@ -8,7 +8,9 @@
 # both out instead of failing init: the boot completes, neither is loaded
 # or archived, and status names the file each was left out for under
 # BinariesCovered, with the verdict degraded. The unload directive of one
-# and a load of the other take their marks away.
+# and a load of the other take their marks away. A config upatch of a
+# third, a base whose file is gone too, is left out with its base, and
+# status names the base for it.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -18,6 +20,8 @@ command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 : "${SHIRUDO_TEST_RESULTS:?results that outlive the reboot are required}"
 GONE=shirudo-test-uprobe
 OTHER=shirudo-test-uprobe-root
+CBASE=shirudo-test-config-absent
+CONFIG=shirudo-test-config-absent-a
 BUILD=$SHIRUDO_TEST_FIXTURES_DIR/shirudo-test-uprobe-target
 GONE_TARGET=/tmp/shirudo-test-uprobe-target
 OTHER_TARGET=/usr/local/lib/shirudo-test-other/uprobe-target
@@ -26,7 +30,7 @@ ARCHIVE=/var/lib/shirudo/upatches
 LEFT_OUT="is not restored and its archive is removed, its uprobe target"
 work=$SHIRUDO_TEST_RESULTS/restore-leaves-out
 mkdir -p "$work"
-for f in "$GONE" "$OTHER"; do
+for f in "$GONE" "$OTHER" "$CBASE" "$CONFIG"; do
 	[ -s "$SHIRUDO_TEST_FIXTURES_DIR/$f.upatch" ] ||
 		test_skip_all "missing $f fixture"
 	[ -s "$SHIRUDO_TEST_FIXTURES_DIR/$f.unload.upatch" ] ||
@@ -67,6 +71,14 @@ case ${SHIRUDO_TEST_BOOT:-1} in
 		[ -d "$PINS/$GONE" ] && [ -d "$PINS/$OTHER" ] &&
 		[ -e "$ARCHIVE/$GONE.upatch" ] && [ -e "$ARCHIVE/$OTHER.upatch" ]
 	'
+	test_expect_success 'a base on the same file takes a config' '
+		"$SHIRUDO_BIN" upatch load \
+			"$SHIRUDO_TEST_FIXTURES_DIR/$CBASE.upatch" &&
+		"$SHIRUDO_BIN" upatch load \
+			"$SHIRUDO_TEST_FIXTURES_DIR/$CONFIG.upatch" &&
+		[ -e "$PINS/$CONFIG/config" ] &&
+		[ -e "$ARCHIVE/$CONFIG.upatch" ]
+	'
 	test_expect_success 'another build takes the place of the one on the root disk' '
 		replace_with /bin/true
 	'
@@ -101,6 +113,26 @@ PY
 			"$work/journal" &&
 		grep -qF "boot-restore: $OTHER $LEFT_OUT $OTHER_TARGET is another build" \
 			"$work/journal"
+	'
+	test_expect_success 'the config is left out with its base' '
+		[ ! -e "$PINS/$CBASE" ] && [ ! -e "$PINS/$CONFIG" ] &&
+		[ ! -e "$ARCHIVE/$CBASE.upatch" ] &&
+		[ ! -e "$ARCHIVE/$CONFIG.upatch" ] &&
+		grep -qF "boot-restore: $CBASE $LEFT_OUT $GONE_TARGET is missing" \
+			"$work/journal" &&
+		grep -qF "boot-restore: $CONFIG is not restored and its archive is removed, its base $CBASE is not loaded" \
+			"$work/journal" &&
+		covered >"$work/got" &&
+		sed -n 3p "$work/got" |
+			grep -qF "$CONFIG on $CBASE (not restored at boot: base not loaded)"
+	'
+	test_expect_success 'their unload directives take their marks away' '
+		"$SHIRUDO_BIN" upatch unload \
+			"$SHIRUDO_TEST_FIXTURES_DIR/$CONFIG.unload.upatch" &&
+		"$SHIRUDO_BIN" upatch unload \
+			"$SHIRUDO_TEST_FIXTURES_DIR/$CBASE.unload.upatch" &&
+		covered >"$work/got" &&
+		! grep -q "$CBASE\|$CONFIG" "$work/got"
 	'
 	test_expect_success 'status counts both' '
 		covered >"$work/got" &&

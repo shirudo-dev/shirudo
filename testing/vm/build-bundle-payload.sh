@@ -267,13 +267,20 @@ build_config_fixture()
 }
 
 # The base, a config for each of its first two slots, a second config for
-# slot 0 and one with another enrolled signer, and their directives.
+# slot 0, one with another enrolled signer, one for a key past the end of
+# the base's map and one whose base is a config, and their directives. Then
+# a base whose uprobe target the bpm family's VM lacks, with a config,
+# for the tree.
 build_config_fixtures()
 {
 	local name payload
 
 	build_fixture config-base.bpf.c shirudo-test-config-base \
 		"$FIXTURE_WORK/trusted" >/dev/null
+	build_fixture config-base.bpf.c shirudo-test-config-absent \
+		"$FIXTURE_WORK/trusted" -DCONFIG_BASE_UPROBE >/dev/null
+	build_config_fixture shirudo-test-config-absent-a 0 \
+		"$FIXTURE_WORK/trusted" shirudo-test-config-absent
 	build_config_fixture shirudo-test-config-a 0 "$FIXTURE_WORK/trusted"
 	build_config_fixture shirudo-test-config-b 0 "$FIXTURE_WORK/trusted"
 	build_config_fixture shirudo-test-config-c 1 "$FIXTURE_WORK/trusted"
@@ -282,7 +289,8 @@ build_config_fixtures()
 	build_config_fixture shirudo-test-config-nested 0 \
 		"$FIXTURE_WORK/trusted" shirudo-test-config-a
 	for name in shirudo-test-config-base shirudo-test-config-a \
-		    shirudo-test-config-b shirudo-test-config-c; do
+		    shirudo-test-config-b shirudo-test-config-c \
+		    shirudo-test-config-absent shirudo-test-config-absent-a; do
 		payload="$($REPO_ROOT/shirudo upatch info \
 			"$TMP_DIR/fixtures/$name.upatch" --json |
 			python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"

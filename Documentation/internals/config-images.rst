@@ -260,7 +260,9 @@ It then activates it:
 #. Apply the revocations: unlink each revoked certificate that is in the
    ``.bpf`` keyring, extend the register with a ``key_revoke`` event,
    and purge the archived upatches the certificate signed, unloading
-   those that are loaded. Each purge checks the signer again under the
+   those that are loaded, config upatches first: a config and its base
+   share their signer, and the base's unload waits for its configs.
+   Each purge checks the signer again under the
    register lock, so a upatch an upgrade replaced in the meantime with
    one another key signed stays.
 #. Mount the candidate at ``/run/shirudo/config``.

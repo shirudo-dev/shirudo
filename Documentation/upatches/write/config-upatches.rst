@@ -112,3 +112,6 @@ A base stays loaded while a config of its is: its unload is refused
 with ``base_in_use``, and so are the purge of its key and a tree leave
 that would take it before its configs. Upgrading a base means unloading
 its configs, then the base, and loading them again in the other order.
+
+Boot restore loads configs after every other archived upatch, and a
+key purge unloads configs first.

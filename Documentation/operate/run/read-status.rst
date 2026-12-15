@@ -403,7 +403,9 @@ The details other than ``OK`` are below, with what each means.
        listed. ``not restored at boot: missing`` and ``not restored at
        boot: another build`` are a upatch this boot's restore left out
        and unarchived, because the file its uprobe names was gone or
-       not the build it was made for: the upatch is not loaded. See
+       not the build it was made for: the upatch is not loaded. ``not
+       restored at boot: base not loaded`` is a config upatch left out
+       with its base, with the base's name in place of a path. See
        :ref:`status-degraded`.
    * - ``BinariesCovered``
      - ``WARN``

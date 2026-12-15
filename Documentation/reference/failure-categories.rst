@@ -225,7 +225,8 @@ Categories
      - ``ENOENT``. The base upatch a config upatch names is not loaded,
        or does not pin the outer map the config names. Nothing was
        loaded.
-     - Load the base first.
+     - Load the base first. Boot restore loads every config after
+       every other upatch.
    * - ``base_mismatch``
      - ``target_verify``, ``link_create``
      - - The base was not signed by the config's key, or either
@@ -308,8 +309,9 @@ Categories
      - ``EBUSY``. Config upatches are loaded into the base the directive
        unloads; the message names one of them. Nothing was detached. A
        key purge and a tree leave refuse such a base the same way.
-     - Unload the config upatches first. A tree leave unloads the
-       configs before the other upatches of the tree.
+     - Unload the config upatches first. A key purge unloads the
+       configs before the other upatches the key signed, and a tree leave
+       the configs before the other upatches of the tree.
    * - ``detach_failed``
      - ``pin``
      - The errno of the removal. The unload was measured, then removing the

@@ -81,6 +81,22 @@ every move. The assumptions, each a step or the absence of one:
   `init_restores_exactly` holds of the archive those removals left, and
   only of a run whose every restore succeeds; one that fails is
   `rebootFail`.
+- A config upatch is a upatch like the others to the model. Its load
+  (`config_prepare()`, `config_attach()`) pins its map and sets its
+  binding xattr in place of `attach_and_pin_progs()`, then fills the
+  slot, which the model's pinning step stands for; its refusals,
+  `base_missing` and `base_mismatch`, and the `base_in_use` refusal of
+  an unload, a purge or a tree leave of its base, come before any
+  write, as the refusal of a pinned name does. The one exception is the
+  slot refusing the config's map (`base_mismatch` in `link_create`),
+  which comes after the pins and is undone as a failed attach is; an
+  undo that fails leaves pins without a record, the model's stopped
+  load. `remove_pin_dir()`
+  empties the slot before the pins go, inside the one removal step.
+  `boot_restore()` restores the configs after the others
+  (`upatch_order_configs()`), an order the model's one-step `init`
+  does not see, and removes the archive of a config whose base it left
+  out, which is `bootDrop` too.
 - Root starts and kills commands at will, adds, replaces and deletes
   unlabeled archive files and brings back a file of any content under a
   free name. The seal stops every other change to the archive, the

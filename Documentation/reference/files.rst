@@ -555,7 +555,9 @@ Extended attributes
      - Each ``unrestored/<bpffs-name>/`` directory in the private bpffs.
      - The path of the uprobe target boot restore left the upatch out
        for, and ``not restored at boot: missing`` or ``not restored at
-       boot: another build``. Set by ``init``, read by ``status`` for
+       boot: another build``; for a config upatch left out with its
+       base, the base's name and ``not restored at boot: base not
+       loaded``. Set by ``init``, read by ``status`` for
        ``BinariesCovered``, guarded the same way. A load of the upatch
        or its unload directive removes the second, and the directory
        stays until the next boot.

@@ -723,6 +723,63 @@ int upatch_select(const struct dirent *e)
 	return name_has_suffix(e->d_name, strlen(e->d_name), ".upatch");
 }
 
+static bool archive_is_config(const char *dir, const char *file,
+			      int (*open_read)(const char *path))
+{
+	struct upatch_config config;
+	char path[PATH_MAX];
+	struct upatch u;
+	struct stat st;
+	bool ret;
+	int fd;
+
+	if (strsprintf(path, sizeof(path), "%s/%s", dir, file) < 0)
+		return false;
+	fd = open_read(path);
+	if (fd < 0)
+		return false;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || upatch_open_fd(fd, &u)) {
+		close(fd);
+		return false;
+	}
+	close(fd);
+	ret = upatch_signed_config(&u, &config);
+	upatch_close(&u);
+	return ret;
+}
+
+int upatch_order_configs(const char *dir, struct dirent **names, int n,
+			 bool configs_first,
+			 int (*open_read)(const char *path))
+{
+	struct dirent **sorted;
+	bool *config;
+	int i, j = 0;
+
+	if (n <= 0)
+		return 0;
+	config = xcalloc((size_t)n, sizeof(*config));
+	sorted = xcalloc((size_t)n, sizeof(*sorted));
+	if (!config || !sorted) {
+		xfree(config, (size_t)n * sizeof(*config));
+		xfree(sorted, (size_t)n * sizeof(*sorted));
+		return -ENOMEM;
+	}
+	for (i = 0; i < n; i++)
+		config[i] = archive_is_config(dir, names[i]->d_name,
+					      open_read);
+	for (i = 0; i < n; i++)
+		if (config[i] == configs_first)
+			sorted[j++] = names[i];
+	for (i = 0; i < n; i++)
+		if (config[i] != configs_first)
+			sorted[j++] = names[i];
+	memcpy(names, sorted, (size_t)n * sizeof(*names));
+	xfree(config, (size_t)n * sizeof(*config));
+	xfree(sorted, (size_t)n * sizeof(*sorted));
+	return 0;
+}
+
 void prog_specs_free(struct prog_spec *specs, __u32 nr_progs)
 {
 	__u32 i;

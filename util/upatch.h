@@ -171,6 +171,18 @@ bool upatch_name_valid(const char *name);
 
 /* A scandir() filter for the archived .upatch files. */
 int upatch_select(const struct dirent *e);
+/*
+ * Reorder the n entries of the directory dir that upatch_select() took
+ * so that the config upatches come last, for loads to find their base,
+ * or first with configs_first, for unloads to free it; each group keeps
+ * the order it had. open_read opens an entry, as the reader of the
+ * archives does, without following a link or waiting on a FIFO; an
+ * entry it refuses or that is no regular upatch file counts as no
+ * config, for that reader to refuse. 0 or -ENOMEM.
+ */
+int upatch_order_configs(const char *dir, struct dirent **names, int n,
+			 bool configs_first,
+			 int (*open_read)(const char *path));
 
 struct prog_spec {
 	__u32 role;
