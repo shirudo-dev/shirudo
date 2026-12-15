@@ -31,8 +31,8 @@ use crate::errno::{
     EXDEV,
 };
 use crate::sys::libc::{
-    O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, O_RDONLY, close, errno, fcntl, fgetxattr, fsetxattr,
-    getsockopt, openat, setxattr, syscall,
+    O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_PATH, O_RDONLY, close, errno, fcntl,
+    fgetxattr, fsetxattr, getsockopt, openat, setxattr, syscall,
 };
 use crate::text::{digits, name_glob_match, parse_u64};
 use crate::util::bpf_info::{Info, LINK_INFO_SIZE, MAP_INFO_SIZE, PROG_INFO_SIZE};
@@ -120,8 +120,6 @@ const SOL_SOCKET: c_int = 1;
 const SO_NETNS_COOKIE: c_int = 71;
 const PERF_FLAG_FD_CLOEXEC: c_long = 8;
 const F_DUPFD_CLOEXEC: c_int = 1030;
-const O_DIRECTORY: c_int = 0o200000;
-const O_PATH: c_int = 0o10000000;
 
 /// Where the fields read sit in `struct bpf_prog_info`, `bpf_map_info`
 /// and `bpf_link_info`.
