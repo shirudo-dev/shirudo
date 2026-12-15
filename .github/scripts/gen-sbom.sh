@@ -190,9 +190,18 @@ for pkg; do
 	case ${pkg##*/} in
 	shirudo-target_*.deb|shirudo-target-*.rpm|shirudo.tar.gz|shirudo-static.tar.gz)
 		role=target
+		# The license the binaries ship under: shirudo's own plus the
+		# statically linked components', taking the permissive branch of
+		# each dual-licensed one (libbpf, libelf, zstd). Mirrors the rpm
+		# License tag and packaging/THIRD-PARTY-NOTICES.
+		license='BSD-2-Clause AND Apache-2.0 AND curl AND MIT AND Zlib AND BSD-3-Clause AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)'
 		;;
 	shirudo-operator_*.deb|shirudo-operator-*.rpm)
 		role=operator
+		# libbpf under its BSD-2-Clause branch, and OpenSSL, the C
+		# library and the GCC runtime statically linked into
+		# shirudo-quote-check.
+		license='BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)'
 		;;
 	*)
 		die "$pkg: not a shirudo package"
@@ -220,7 +229,7 @@ for pkg; do
 	jq -n --slurpfile comps "$work/components" --arg name "shirudo-$role" \
 		--arg file "$base" --arg ver "$version" --arg sum "$sum" \
 		--arg created "$created" --arg home "$HOMEPAGE" \
-		--arg ns "$HOMEPAGE/spdx/$base-$sum" '
+		--arg ns "$HOMEPAGE/spdx/$base-$sum" --arg lic "$license" '
 		($comps | unique_by(.SPDXID)) as $c |
 		"SPDXRef-Package-\($name)" as $id |
 		{
@@ -243,7 +252,7 @@ for pkg; do
 				filesAnalyzed: false,
 				checksums: [{algorithm: "SHA256", checksumValue: $sum}],
 				licenseConcluded: "NOASSERTION",
-				licenseDeclared: "BSD-2-Clause",
+				licenseDeclared: $lic,
 				copyrightText: "NOASSERTION",
 				primaryPackagePurpose: "INSTALL"
 			}] + $c),

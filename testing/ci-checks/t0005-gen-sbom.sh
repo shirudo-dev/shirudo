@@ -104,6 +104,7 @@ test_expect_success 'the document describes the package by its checksum and vers
 	sum=$(sha256sum "$W/out/$T" | cut -d" " -f1) &&
 	doc $T ".spdxVersion == \"SPDX-2.3\" and .creationInfo.created == \"1970-01-01T00:00:00Z\"" &&
 	doc $T ".packages[0].checksums[0].checksumValue == \"$sum\" and .packages[0].versionInfo == \"v1.0\"" &&
+	doc $T ".packages[0].licenseDeclared == \"BSD-2-Clause AND Apache-2.0 AND curl AND MIT AND Zlib AND BSD-3-Clause AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)\"" &&
 	doc $T ".relationships[0] == {spdxElementId: \"SPDXRef-DOCUMENT\", relationshipType: \"DESCRIBES\", relatedSpdxElement: \"SPDXRef-Package-shirudo-target\"}"
 '
 
@@ -134,7 +135,8 @@ test_expect_success 'a compiler runtime without distribution provenance fails' '
 test_expect_success 'an operator package lists libbpf alone and needs no target build' '
 	run env -u SHIRUDO_TARGET_PKG_CONFIG_PATH -u SHIRUDO_TARGET_STATIC_LIBDIR \
 		sh "$S" "$W/out/shirudo-operator_1.0_amd64.deb" &&
-	doc shirudo-operator_1.0_amd64.deb "[.packages[].name] | sort == [\"libbpf\", \"shirudo-operator\"]"
+	doc shirudo-operator_1.0_amd64.deb "[.packages[].name] | sort == [\"libbpf\", \"shirudo-operator\"]" &&
+	doc shirudo-operator_1.0_amd64.deb ".packages[0].licenseDeclared == \"BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)\""
 '
 
 test_expect_success 'a static archive no package installed fails' '
