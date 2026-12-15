@@ -1072,6 +1072,10 @@ signed config image.
        tree; ``bpm tree append`` extends the tree from sequence number 1
        and carries its ``accepts`` list into the segment and the head
        it signs.
+   * - ``t7014-bpm-tree-config-order``
+     - ``bpm tree append`` publishes the ``add`` of a config upatch after
+       its base and the ``delete`` before it, though the Beefile lists
+       the config first.
    * - ``t7015-bpm-tree-merge``
      - ``bpm tree create --merge-from`` publishes a merged tree whose
        first generation names its sources, each with a cursor at 0, a

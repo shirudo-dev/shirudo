@@ -448,8 +448,10 @@ config upatch, as ``shirudo build --config-base`` does
 ``bpm build`` refuses the table on a ``java`` upatch and on one with
 ``[[upatches.policy]]``. The base can ship in the same package or in
 another one installed first: ``bpm install`` loads a package's config
-upatches after its other upatches, and the target refuses a config
-whose base is not loaded or was signed by another key.
+upatches after its other upatches, ``bpm tree append`` publishes their
+``add`` after the others and their ``delete`` before them, and the
+target refuses a config whose base is not loaded or was signed by
+another key.
 
 .. code-block:: toml
 

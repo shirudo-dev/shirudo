@@ -452,6 +452,14 @@ Upgrade packages
 The repository timer runs both steps every minute, so you need them only
 to upgrade before the timer does.
 
+``bpm upgrade`` cannot upgrade a base upatch while a config upatch from
+another package fills its slot. The unload of the old base fails with
+``base_in_use``, ``bpm upgrade`` loads back what it unloaded and exits 1,
+and the packages it would take after the base are not upgraded either.
+The timer fails the same way every minute until you upgrade the base by
+hand, as :ref:`upgrade-a-base` describes: uninstall the config's
+package, run ``bpm upgrade`` and install the config's package again.
+
 Uninstall a package
 -------------------
 

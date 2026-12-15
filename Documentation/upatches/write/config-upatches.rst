@@ -117,6 +117,49 @@ its configs, then the base, and loading them again in the other order.
 
 The commands that load several upatches put configs after the others:
 boot restore after every other archived upatch, ``bpm install`` after
-the package's other upatches. ``bpm uninstall`` and a key purge unload
-configs first. A config in another package than its base therefore
-needs the base's package installed first, and its own removed first.
+the package's other upatches. ``bpm uninstall``, a key purge and a tree
+leave unload configs first, and ``bpm tree append`` publishes the
+``add`` of a package's configs after its other upatches and their
+``delete`` before them. A config in another package than its base
+therefore needs the base's package installed or appended first, and its
+own removed first.
+
+A config whose base is not there goes with it:
+
+- Boot restore leaves out a base whose uprobe target is missing or is
+  another build. Its configs are left out with it: their archives are
+  removed and ``status`` reports each as not restored, ``base not
+  loaded``, until the next boot. Load the base and then the configs
+  again.
+- A tree sync that skips the ``add`` of a base for its attach target
+  skips the ``add`` of a config of that base too, and records it as
+  ``skipped: base not loaded`` (:doc:`/reference/formats/upatch-tree`).
+
+.. _upgrade-a-base:
+
+Upgrade a base
+--------------
+
+The upgrade of a base whose configs ship in another package goes
+through the configs. ``bpm upgrade`` of the base's package starts with
+the unload of the old base, which ``base_in_use`` refuses while a
+config is loaded. Uninstall the configs' package, upgrade the base's
+package, and install the configs' package again. The repository timer
+does not take these steps: it stops at the base every minute and holds
+back the packages after it (:doc:`/operate/run/deliver-packages`).
+
+A tree takes the same order, as four appends:
+
+#. ``bpm tree append --op delete`` of the configs' package.
+#. ``bpm tree append --op delete`` of the old version of the base's
+   package.
+#. ``bpm tree append`` of the new version of the base's package.
+#. ``bpm tree append`` of the configs' package.
+
+A node that syncs past the first append and not yet past the last runs
+with the slots empty, or without the base, and an empty slot means to
+the base what its author chose. The appends can follow one another
+before any node syncs, and a node that then syncs once passes through
+that window within the one sync. A delete of the base while its configs
+are loaded gives every node an operation it refuses with
+``base_in_use``, and the sync stops there.
