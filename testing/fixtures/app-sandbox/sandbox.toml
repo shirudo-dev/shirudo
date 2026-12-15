@@ -3,6 +3,10 @@
 #
 # The sandbox t9114 puts end2end/app_sandbox_probe.py in.
 
+[policies]
+probe = 0x1
+probe-helpers = 0x2
+
 [networks]
 loopback = ["127.0.0.0/8", "::1/128"]
 

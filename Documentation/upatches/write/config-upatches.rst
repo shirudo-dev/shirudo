@@ -158,8 +158,21 @@ A tree takes the same order, as four appends:
 
 A node that syncs past the first append and not yet past the last runs
 with the slots empty, or without the base, and an empty slot means to
-the base what its author chose. The appends can follow one another
-before any node syncs, and a node that then syncs once passes through
-that window within the one sync. A delete of the base while its configs
-are loaded gives every node an operation it refuses with
-``base_in_use``, and the sync stops there.
+the base what its author chose: for ``app-sandbox``, no restriction. The
+appends can follow one another before any node syncs, and a node that
+then syncs once passes through that window within the one sync. A
+delete of the base while its configs are loaded gives every node an
+operation it refuses with ``base_in_use``, and the sync stops there.
+
+An example
+----------
+
+``app-sandbox`` of :src:`upatches/app-sandbox/` is a base with one
+slot: its programs restrict the tasks of each sandbox by the rules they
+find in slot 0 of ``sandbox_slots``, and nothing while the slot is
+empty. The rules are the config upatch ``app-sandbox-policy``, a
+separate package in :src:`upatches/app-sandbox/policy/`, so that a
+new version of the rules replaces the old one on a target while the
+programs stay attached. :src:`upatches/app-sandbox/sandbox.h` declares
+the layout of the rules for both, and :doc:`/upatches/learn/examples`
+describes the two packages.

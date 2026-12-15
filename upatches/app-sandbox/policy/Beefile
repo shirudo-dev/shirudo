@@ -1,0 +1,32 @@
+[package]
+name = "app-sandbox-policy"
+description = "The rules of the app-sandbox sandboxes: what each executes, where it connects and which files it may not write."
+license = "GPL-2.0 OR BSD-2-Clause"
+authors = ["Authors of shirudo"]
+
+[[files]]
+source = "sandbox.toml"
+
+[[files]]
+source = "gen_policy.py"
+
+# The rules of sandbox.toml, in slot 0 of the sandbox_slots of the
+# app-sandbox upatch. The build checks the policy bits they name against
+# the Beefile of app-sandbox in the directory above.
+[[upatches]]
+source = "app-sandbox-policy.bpf.c"
+
+[[upatches.rodata]]
+symbol = "sandbox_policy"
+input = "sandbox.toml"
+generator = ["python3", "gen_policy.py", "--base-beefile", "../Beefile"]
+update = ["python3", "gen_policy.py"]
+
+[upatches.config]
+base = "app-sandbox"
+map = "sandbox_slots"
+key = 0
+
+[upatches.tree]
+id = "app-sandbox-policy"
+fixes = ["CVE-2026-109618", "CVE-2026-109619"]

@@ -2007,18 +2007,19 @@ An application sandboxed and released
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``t9114`` takes the ``app-sandbox`` upatch of :src:`upatches/app-sandbox/`
-through the whole pipeline, from its sources to a node that enforces it
-and back. ``host.sh`` runs it after ``t9113``, on every architecture,
-against a fourth fresh edge node, a registry that holds no tree, and the
-same backend. Its output is ``build/test-vm/end2end/t9114.log``. The package
-it publishes is the shipped one with ``probe.Beefile`` as its Beefile
+and its rules, the config upatch ``app-sandbox-policy`` of
+:src:`upatches/app-sandbox/policy/`, through the whole pipeline, from
+their sources to a node that enforces them and back. ``host.sh`` runs
+it after ``t9113``, on every architecture, against a fourth fresh edge
+node, a registry that holds no tree, and the same backend. Its output
+is ``build/test-vm/end2end/t9114.log``. The packages it publishes are
+the shipped ones with ``probe.Beefile`` as the Beefile of the programs
 and the rules of :src:`testing/fixtures/app-sandbox/`, whose one
-sandbox, ``probe``,
-labels a file of the test: a copy of the node's ``python3`` at
-``/tmp/shirudo-app-sandbox/app``. It may execute the files labeled
-``probe-helpers`` beside it, which the Beefile names by the pattern
-``helper*``, reach the loopback networks, and not create, rename or
-write ``*.php``. That copy runs
+sandbox, ``probe``, labels a file of the test: a copy of the node's
+``python3`` at ``/tmp/shirudo-app-sandbox/app``. It may execute the
+files labeled ``probe-helpers`` beside it, which the Beefile names by
+the pattern ``helper*``, reach the loopback networks, and not create,
+rename or write ``*.php``. That copy runs
 :src:`testing/end2end/app_sandbox_probe.py`, which tries 28 operations
 and prints which of them the kernel denied. The test:
 
@@ -2028,20 +2029,25 @@ and prints which of them the kernel denied. The test:
    and ``helper-b``, and one it may not, ``other``, to the node, with a
    symbolic link ``helper-link`` to the last, and runs the probe:
    nothing is denied;
-#. builds the package as it ships and reads the rules of its two
+#. builds both packages as they ship and reads the rules of their two
    sandboxes back with ``bpm info data``, and checks that ``bpm build``
-   fails for rules that name a sandbox the Beefile has no policy for;
-#. publishes the package with :src:`tools/put-shields`, which builds it
-   and pushes it to the ``sandboxes`` namespace, and loads the catalog
-   with :doc:`/operate/backend/run/jobs/shields-put`;
+   of the rules fails for a sandbox without a bit in ``[policies]`` and
+   for a bit the Beefile of the programs gives no policy of that name;
+#. publishes both packages with :src:`tools/put-shields`, which builds
+   them and pushes them to the ``sandboxes`` namespace, the programs
+   first, and loads the catalog, a row for each, with
+   :doc:`/operate/backend/run/jobs/shields-put`;
 #. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
-   package by the reference and manifest digest ``put-shields`` printed,
-   reads it back with ``bpm tree show`` and loads it with the ingest
-   job;
-#. syncs the node, which reaches seq 1, pins the upatch and labels the
-   application with policy bit ``0x1`` and both programs the pattern
-   matches with ``0x2``, and not ``other``, though the link to it
-   matches too;
+   programs by the reference and manifest digest ``put-shields``
+   printed, reads it back with ``bpm tree show`` and loads it with the
+   ingest job;
+#. syncs the node, which reaches seq 1, pins the programs and labels
+   the application with policy bit ``0x1`` and both programs the
+   pattern matches with ``0x2``, and not ``other``, though the link to
+   it matches too, and runs the probe: without the rules no call of the
+   probe is denied;
+#. appends the rules, and syncs the node, which reaches seq 2 and puts
+   them in the slot of the programs;
 #. runs the probe in the application: 17 operations are denied, the
    other program by its name and by the link, the connections and
    datagrams to addresses outside the loopback networks, a raw socket
@@ -2050,13 +2056,18 @@ and prints which of them the kernel denied. The test:
    a ``.php`` file;
 #. runs the probe with the node's own ``python3``, which no policy
    labels: nothing is denied;
-#. sends a keepalive and checks ``5 head: pass, seq 1 of 1`` and ``6
-   set: pass, 1 loaded`` in the node's status;
-#. appends the package again with ``--op delete``, loads the tree and
-   syncs the node, which reaches seq 2 and removes the pins while the
-   label stays, and runs the probe in the application a third time:
-   nothing is denied;
-#. sends a keepalive and checks ``seq 2 of 2`` and ``0 loaded``.
+#. sends a keepalive and checks ``5 head: pass, seq 2 of 2`` and ``6
+   set: pass, 2 loaded`` in the node's status;
+#. publishes version 1.0.1 of the rules without the file rules, appends
+   the delete of 1.0.0 and the add of 1.0.1, and syncs the node, which
+   reaches seq 4 with the pin directory of the programs unchanged; the
+   probe in the application is denied the 8 operations of the exec and
+   network rules alone;
+#. appends the delete of the rules, then of the programs, loads the
+   tree and syncs the node, which reaches seq 6 and removes both pin
+   directories while the label stays, and runs the probe in the
+   application a last time: nothing is denied;
+#. sends a keepalive and checks ``seq 6 of 6`` and ``0 loaded``.
 
 Like ``t9113``, it does not check that the node is ``healthy``.
 

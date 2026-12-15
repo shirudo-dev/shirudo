@@ -9,19 +9,29 @@ one of its files, and the tasks those start, in three things:
 - which files it creates, renames and opens for writing or truncates:
   none whose name matches a pattern it denies.
 
-The package ships sandboxes for Apache httpd and PHP-FPM that keep a web
-application from writing the PHP files it serves, from starting other
-programs and from reaching beyond private networks: what an attacker
-who found a hole in the application does first. Replace them with
-sandboxes for your own applications.
+The upatch holds the programs and the files that put a task in each
+sandbox. The rules of the sandboxes come from the `app-sandbox-policy`
+package of `policy/`, a config upatch that fills slot 0 of the
+programs' `sandbox_slots` map. Rules change more often than programs,
+and a new version of `app-sandbox-policy` replaces them on a target
+without a load of the programs, which stay attached. Until the rules
+are loaded, and between their unload and the next load, the programs
+restrict nothing.
 
-Its tree entry names the PHP2Shell advisories, CVE-2026-109618 and
-CVE-2026-109619, as `fixes`, so that a backend that reads the tree
-counts a node that loaded the upatch as shielded against them. The
-sandboxes do not close the hole in PHP: a request can still run the
-attacker's code in the application. They keep that code from leaving a
-PHP file behind, from running another program and from connecting out.
-Upgrade PHP as well.
+The packages ship sandboxes for Apache httpd and PHP-FPM that keep a
+web application from writing the PHP files it serves, from starting
+other programs and from reaching beyond private networks: what an
+attacker who found a hole in the application does first. Replace them
+with sandboxes for your own applications.
+
+The tree entry of `app-sandbox-policy` names the PHP2Shell advisories,
+CVE-2026-109618 and CVE-2026-109619, as `fixes`, so that a backend that
+reads the tree counts a node that loaded the rules as shielded against
+them: a node loads them only after the programs, and keeps the programs
+while the rules are loaded. The sandboxes do not close the hole in PHP:
+a request can still run the attacker's code in the application. They
+keep that code from leaving a PHP file behind, from running another
+program and from connecting out. Upgrade PHP as well.
 
 A sandbox restricts and never grants: a task in it keeps every limit it
 had. It is not a boundary against root outside the sandbox, and a file
@@ -29,9 +39,10 @@ replaced after the load is a new file without the label, see "Limits".
 
 ## Define a sandbox
 
-A sandbox has two parts. The `Beefile` gives it a name, a policy bit and
-the executables that put a task in it, as a `[[upatches.policy]]` table
-(see `Documentation/reference/formats/beefile.rst`):
+A sandbox has two parts. The `Beefile` of this package gives it a name,
+a policy bit and the executables that put a task in it, as a
+`[[upatches.policy]]` table (see
+`Documentation/reference/formats/beefile.rst`):
 
 ```toml
 [[upatches.policy]]
@@ -44,88 +55,96 @@ The last component of a path may be a pattern, as in
 `/usr/sbin/php-fpm*` for the PHP-FPM of any version: the target labels
 every regular file of the directory that matches it.
 
-`sandbox.toml` gives the rules of the sandbox of that name:
+`policy/sandbox.toml` names the same bit under `[policies]` and gives
+the rules of the sandbox, as the `README.md` of `policy/` describes.
+`bpm build` of `policy/` fails when a bit there is not the one this
+`Beefile` gives the policy of that name.
 
-```toml
-[networks]
-localnet = ["127.0.0.0/8", "10.0.0.0/8", "::1/128"]
-
-[sandbox.apache]
-exec = ["apache-helpers"]
-network = ["@localnet", "192.0.2.10/32"]
-
-[sandbox.apache.deny]
-create = ["*.php"]
-rename = ["*.php"]
-write = ["*.php"]
-```
-
-| Key | Without it | With it |
-|---|---|---|
-| `exec` | The task executes anything. | It executes only files labeled with its own policy or with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile. `exec = []` allows its own files alone. |
-| `network` | The task connects anywhere. | It connects and sends only to the networks listed, IPv4 or IPv6 in CIDR form, or `@<name>` for a list of `[networks]`. An IPv4 network also covers its IPv4-mapped IPv6 form. It creates no raw and no packet socket. `network = []` allows no IP peer. |
-| `deny.create` | | It creates no file, directory, device, symbolic link or hard link with a matching name. |
-| `deny.rename` | | It renames no file from or to a matching name. |
-| `deny.write` | | It opens no file with a matching name for writing and does not truncate one. |
-
-A pattern is matched against the last component of the path. It is the
-name itself, or holds one `*` for any run of bytes, and `?` for any one
-byte, with at most 32 bytes on each side of the `*`.
-
-A script is executed with its interpreter, and the kernel asks for
-both: a sandbox with `exec` runs a script only when the script and its
-interpreter are each labeled with a policy the sandbox allows.
-
-The package holds up to 32 sandboxes with `exec`, 128 networks and 64
+The rules hold up to 32 sandboxes with `exec`, 128 networks and 64
 patterns. A task in two sandboxes, one that executed files of both, is
 held to the rules of each.
-
-`gen_policy.py` turns `sandbox.toml` into the `sandbox_policy` variable
-of the upatch when `shirudo bpm build` runs, and fails the build for a
-sandbox the Beefile declares no policy for, a network or a pattern it
-cannot read and a table it does not know. Read back what a build holds
-with:
-
-```sh
-shirudo bpm info data app-sandbox-<version>.bee upatches/app-sandbox.upatch
-```
 
 ## Build and publish
 
 Build in a directory that holds shirudo's BPF headers and a `vmlinux.h`
-(see `Documentation/start/guides/publish-package.rst`):
+(see `Documentation/start/guides/publish-package.rst`), the programs
+before the rules:
 
 ```sh
 shirudo bpm build upatches/app-sandbox --version 1.0.0 --keys-dir <keys>
+shirudo bpm build upatches/app-sandbox/policy --version 1.0.0 --keys-dir <keys>
 shirudo bpm push app-sandbox-1.0.0.bee oci://<registry>/<namespace>/app-sandbox --keys-dir <keys>
+shirudo bpm push app-sandbox-policy-1.0.0.bee oci://<registry>/<namespace>/app-sandbox-policy --keys-dir <keys>
 shirudo bpm tree append app-sandbox-1.0.0.bee oci://<registry>/<tree> --keys-dir <keys>
+shirudo bpm tree append app-sandbox-policy-1.0.0.bee oci://<registry>/<tree> --keys-dir <keys>
 ```
 
-The Beefile has a tree entry without a selector, with the advisories
-above as its `fixes`, so every node that syncs the tree loads the
-upatch; on a node without the applications it labels no file and
-restricts no process. Add a selector to load it only where they run:
+Sign both with the same key: a target refuses rules that another key
+signed than the programs. Append the programs first and delete them
+last, because a target refuses rules whose programs are not loaded and
+the unload of programs whose rules are; `tree sync` stops at either.
+
+The tree entries have no selector, and the rules' entry has the
+advisories above as its `fixes`, so every node that syncs the tree loads
+the programs and the rules; on a node without the applications they
+label no file and restrict no process. Add the same selector to both to
+load them only where the applications run:
 
 ```toml
 [upatches.tree.selector.labels]
 role = ["web"]
 ```
 
-`tools/put-shields`, and `make shields` with it, publishes the package
-with the other shields of `upatches/`.
+`tools/put-shields`, and `make shields` with it, publishes both
+packages with the other shields of `upatches/`, the programs first.
 
-`--rodata-input sandbox=<file>` builds with other rules for the
-policies of the Beefile, and `shirudo bpm config update` signs new rules
-into a package already built, without compiling it again.
+## Change the rules
+
+Build a new version of `policy/` with the new rules, or sign them into
+the package already built with `shirudo bpm config update`, then
+replace the old rules in the tree:
+
+```sh
+shirudo bpm tree append app-sandbox-policy-1.0.0.bee oci://<registry>/<tree> --op delete --keys-dir <keys>
+shirudo bpm tree append app-sandbox-policy-1.1.0.bee oci://<registry>/<tree> --keys-dir <keys>
+```
+
+A target unloads the old rules and loads the new ones in one `tree
+sync`. The sandboxes restrict nothing between the two, and the
+programs, their labels and the tasks' policy bits stay as they are.
+
+## Upgrade the programs
+
+The programs cannot be unloaded while the rules are loaded, so a new
+version of `app-sandbox` goes in between a delete and an add of the
+rules:
+
+```sh
+shirudo bpm tree append app-sandbox-policy-1.0.0.bee oci://<registry>/<tree> --op delete --keys-dir <keys>
+shirudo bpm tree append app-sandbox-1.0.0.bee oci://<registry>/<tree> --op delete --keys-dir <keys>
+shirudo bpm tree append app-sandbox-1.1.0.bee oci://<registry>/<tree> --keys-dir <keys>
+shirudo bpm tree append app-sandbox-policy-1.0.0.bee oci://<registry>/<tree> --keys-dir <keys>
+```
+
+A target that syncs past the first append and not yet past the last
+restricts no process. A delete of `app-sandbox` alone, with the rules
+loaded, stops `tree sync` at that operation on every target. On a
+target without a tree, `bpm uninstall app-sandbox-policy`, then `bpm
+upgrade` and `bpm install <source>/app-sandbox-policy` do the same;
+`bpm upgrade` with the rules installed stops at `app-sandbox` with
+`base_in_use`.
 
 ## What a load does
 
-The load labels each path of the Beefile that exists on the target with
-its policy bit, in the `security.bpf.shirudo.policy` xattr. shirudo
+The load of `app-sandbox` labels each path of the Beefile that exists
+on the target with its policy bit, in the `security.bpf.shirudo.policy`
+xattr. shirudo
 gives a task the bits of every file it executes, and its children
 inherit them, so a task enters a sandbox at its next `execve()` of a
-labeled file: restart the application after the first load. An unload
-leaves the labels, which restrict nothing once the upatch is gone.
+labeled file: restart the application after the first load. The load
+of `app-sandbox-policy` puts the rules in the programs' slot, and they
+apply from the next hook a task reaches. An unload leaves the labels,
+which restrict nothing once the upatch is gone.
 
 Every refusal is `EACCES`.
 
@@ -144,8 +163,12 @@ walks through it.
 
 - A path that does not exist at the load is not labeled, and a file
   that replaces a labeled one, as a package upgrade does, is a new file
-  without the label, whether a path or a pattern named it. Load the upatch again after the application is
-  installed or upgraded.
+  without the label, whether a path or a pattern named it. Load
+  `app-sandbox` again after the application is installed or upgraded:
+  unload the rules, then the programs, and load them in the other order.
+- While the rules are replaced, between the unload of the old ones and
+  the load of the new ones, a task in a sandbox is restricted in
+  nothing.
 - The file rules name files, not their contents: a descriptor that was
   open for writing before the task entered the sandbox, or that another
   process passes to it, still writes.
@@ -159,11 +182,14 @@ walks through it.
 ## Kernels and cost
 
 The programs keep no state of their own: they read the task's policy
-bits and the rules, which never change after the load, so they are
-right on every preemption model.
+bits and the rules in the slot. A run takes the rules of one config
+upatch whole, the old ones or the new ones, because the kernel keeps a map
+taken from the slot until the run ends, so the programs are right on
+every preemption model.
 
-A task in no sandbox pays one task-storage lookup at each hook, and
-none when it opens a file for reading. The hooks are the LSM hooks of
+A task without a policy bit pays one task-storage lookup at each hook,
+and none when it opens a file for reading; a task with one pays the two
+lookups of the slot and its rules on top. The hooks are the LSM hooks of
 `execve()`, `connect()`, `sendmsg()`, `socket()`, the creation, linking
 and renaming of a directory entry, an open for writing and a change of
 size. A task in a sandbox pays a scan of the rules on top: at most 128

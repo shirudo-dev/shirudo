@@ -166,11 +166,11 @@ requests() {
 }
 
 # Append the package put-shields pushed to the tree, by the reference and
-# digest of the command it printed to $W/append, as an add or with $1 as
-# --op.
+# digest of the command it printed to $W/append, or to the file $2, as an
+# add or with $1 as --op.
 tree_append_pushed() {
 	read -r _shirudo _bpm _tree _append reference _option digest _rest \
-		<"$W/append" &&
+		<"${2:-$W/append}" &&
 	"$S" bpm tree append "$reference" --package-digest "$digest" "$TREE" \
 		--keys-dir "$KEYS" --tree-id "$TREE_ID" ${1:+--op "$1"} >&2
 }

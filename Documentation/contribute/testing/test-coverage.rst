@@ -1535,20 +1535,25 @@ signed config image.
        keeping the agent, with ``5 head`` and ``6 set`` of the node's
        status at each step
    * - ``t9114-app-sandbox``
-     - The ``app-sandbox`` upatch from its sources to a node and back,
+     - The ``app-sandbox`` upatch and its rules, the config upatch
+       ``app-sandbox-policy``, from their sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
-       registry: ``bpm build`` generating its rules with the Beefile's
-       ``[[upatches.rodata]]`` generator and refusing rules for a
-       sandbox without a ``[[upatches.policy]]`` table, ``put-shields``
-       and ``shields-put``, ``bpm tree append`` by reference and
-       ``--package-digest``, the node loading it at seq 1 and labeling
-       the sandbox's files, those a pattern of the Beefile matches and
-       not the target of a symbolic link it matches, a labeled program denied the executions,
-       connections, datagrams, raw socket and ``.php`` creations,
-       renames and writes its sandbox rules out and allowed the rest, an
-       unlabeled program allowed all of them, then ``--op delete`` and
-       the program unrestricted at seq 2, with ``5 head`` and ``6 set``
-       of the node's status at each step
+       registry: ``bpm build`` generating the rules with the
+       ``[[upatches.rodata]]`` generator and refusing a sandbox without
+       a bit in ``[policies]`` and a bit the programs' Beefile does not
+       give that policy, ``put-shields`` of two packages and
+       ``shields-put``, ``bpm tree append`` by reference and
+       ``--package-digest``, the node loading the programs at seq 1 and
+       labeling the sandbox's files, those a pattern of the Beefile
+       matches and not the target of a symbolic link it matches, a
+       labeled program the programs alone did not restrict denied the
+       executions, connections, datagrams, raw socket and ``.php``
+       creations, renames and writes its sandbox rules out once the
+       rules fill the slot at seq 2, and allowed the rest, an
+       unlabeled program allowed all of them, other rules replacing them
+       at seq 4 without a load of the programs, then the deletes of the
+       rules and the programs and the program unrestricted at seq 6, with
+       ``5 head`` and ``6 set`` of the node's status at each step
    * - ``t9123-tree-merge``
      - A merged tree whose sources hold one upatch name with two
        payloads, run by ``host.sh`` after ``t9122`` on a third fresh

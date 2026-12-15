@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
-"""Generate sandbox_policy of app-sandbox as a raw BTF variable value.
+"""Generate sandbox_policy of app-sandbox-policy as a raw BTF variable value.
 
-The rules of each sandbox come from the input, the policy bit of each
-from the [[upatches.policy]] table of the Beefile that has its name.
+The rules of each sandbox and its policy bit come from the input. With
+--base-beefile, every bit must be the one the [[upatches.policy]] table
+of that name in the Beefile of app-sandbox gives.
 """
 
 import argparse
@@ -28,7 +29,11 @@ def strings(value, where):
 	return value
 
 
-def policy_bits(beefile):
+def one_hot(bit):
+	return type(bit) is int and bit > 0 and not bit & (bit - 1) and not bit >> 64
+
+
+def beefile_bits(beefile):
 	"""The bit of every policy ID the Beefile declares."""
 	with beefile.open("rb") as stream:
 		upatches = tomllib.load(stream).get("upatches", [])
@@ -39,11 +44,30 @@ def policy_bits(beefile):
 			# shirudo reads a bit as hexadecimal, TOML reads it as
 			# decimal without 0x: only a one-hot value is the same bit
 			# to both.
-			if not isinstance(bit, int) or bit <= 0 or bit & (bit - 1) or bit >> 64:
+			if not one_hot(bit):
 				raise ValueError(f"{beefile}: policy {name}: write the bit as "
 						 "one-hot hexadecimal with 0x")
 			if bits.setdefault(name, bit) != bit:
 				raise ValueError(f"{beefile}: policy {name} has two bits")
+	return bits
+
+
+def policy_bits(path, config, base_beefile):
+	"""The bit of every policy ID of [policies], checked against the base."""
+	bits = config.get("policies", {})
+	if not isinstance(bits, dict):
+		raise ValueError(f"{path}: policies: expected a table")
+	for name, bit in bits.items():
+		if not one_hot(bit):
+			raise ValueError(f"{path}: policies.{name}: expected a one-hot bit")
+	if len(set(bits.values())) != len(bits):
+		raise ValueError(f"{path}: policies: two policies have one bit")
+	if base_beefile:
+		base = beefile_bits(base_beefile)
+		for name, bit in bits.items():
+			if base.get(name) != bit:
+				raise ValueError(f"{path}: policies.{name}: {base_beefile} "
+						 f"has no policy {name} with bit {bit:#x}")
 	return bits
 
 
@@ -83,19 +107,20 @@ def glob_rule(pattern, where):
 	return prefix, suffix, bool(star)
 
 
-def read_policy(path, bits):
+def read_policy(path, base_beefile):
 	with path.open("rb") as stream:
 		config = tomllib.load(stream)
-	unknown = set(config) - {"networks", "sandbox"}
+	unknown = set(config) - {"policies", "networks", "sandbox"}
 	if unknown:
 		raise ValueError(f"{path}: unknown table {sorted(unknown)[0]}")
+	bits = policy_bits(path, config, base_beefile)
 	sets = config.get("networks", {})
 	policy = {"sandboxes": 0, "exec_enforced": 0, "net_enforced": 0,
 		  "exec": [], "net": {}, "fim": {}}
 	for name, sandbox in config.get("sandbox", {}).items():
 		where = f"{path}: sandbox.{name}"
 		if name not in bits:
-			raise ValueError(f"{where}: the Beefile has no policy {name}")
+			raise ValueError(f"{where}: [policies] has no policy {name}")
 		unknown = set(sandbox) - SANDBOX_KEYS
 		if unknown:
 			raise ValueError(f"{where}: unknown key {sorted(unknown)[0]}")
@@ -105,7 +130,7 @@ def read_policy(path, bits):
 			allowed = bit
 			for other in strings(sandbox["exec"], f"{where}.exec"):
 				if other not in bits:
-					raise ValueError(f"{where}.exec: the Beefile has no "
+					raise ValueError(f"{where}.exec: [policies] has no "
 							 f"policy {other}")
 				allowed |= bits[other]
 			policy["exec_enforced"] |= bit
@@ -133,7 +158,7 @@ def table(entries, limit, size, what):
 
 
 def encode(policy):
-	"""struct sandbox_policy of app-sandbox.bpf.c, little-endian."""
+	"""struct sandbox_policy of sandbox.h, little-endian."""
 	execs = [struct.pack("<QQ", bit, allowed) for bit, allowed in policy["exec"]]
 	nets = [struct.pack("<Q16s16s", sandboxes, address, mask)
 		for (address, mask), sandboxes in sorted(policy["net"].items())]
@@ -154,12 +179,12 @@ def main():
 	parser.add_argument("--input", required=True, type=Path)
 	parser.add_argument("--symbol", required=True)
 	parser.add_argument("--output", required=True, type=Path)
-	parser.add_argument("--beefile", type=Path, default=Path("Beefile"))
+	parser.add_argument("--base-beefile", type=Path)
 	args = parser.parse_args()
 	try:
 		if args.symbol != "sandbox_policy":
 			raise ValueError(f"unsupported symbol: {args.symbol}")
-		policy = read_policy(args.input, policy_bits(args.beefile))
+		policy = read_policy(args.input, args.base_beefile)
 		args.output.write_bytes(encode(policy))
 	except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
 		parser.error(str(error))

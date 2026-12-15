@@ -13,7 +13,8 @@ complete observability package with arena tables, serializers, decoders
 and generated ``.rodata``, in ``kernel-cve`` three small CVE
 detectors exported from a mitigation campaign and one CVE mitigation,
 each a separate package, ``app-sandbox``, which enforces with
-policy labels and generated ``.rodata``, ``tls-pqc-kex``, which
+policy labels and takes its rules from a config upatch of generated
+``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
 its policy labels select, ``java-pqc-tls``, a Java agent, and
 ``java-watch``, which keeps a table of state rather than of events in
@@ -146,27 +147,34 @@ app-sandbox
 
    * - Item
      - Content
-   * - Package
-     - ``app-sandbox``, from :src:`upatches/app-sandbox/Beefile`
-   * - upatch
+   * - Packages
+     - ``app-sandbox``, from :src:`upatches/app-sandbox/Beefile`, and
+       ``app-sandbox-policy``, from
+       :src:`upatches/app-sandbox/policy/Beefile`
+   * - upatches
      - ``app-sandbox``, built from ``app-sandbox.bpf.c``: twelve ``lsm``
-       programs and no state
+       programs and the outer map ``sandbox_slots`` of one slot, and no
+       other state; ``app-sandbox-policy``, a config
+       upatch for that slot built from ``app-sandbox-policy.bpf.c``
    * - Policy labels
-     - one ``[[upatches.policy]]`` table per sandbox, ``apache`` and
-       ``php-fpm``, each a bit and the executables that put a task in
-       the sandbox, those of PHP-FPM by the pattern
-       ``/usr/sbin/php-fpm*``
+     - one ``[[upatches.policy]]`` table per sandbox in the Beefile of
+       ``app-sandbox``, ``apache`` and ``php-fpm``, each a bit and the
+       executables that put a task in the sandbox, those of PHP-FPM by
+       the pattern ``/usr/sbin/php-fpm*``
    * - Generated data
-     - ``sandbox_policy``, which ``gen_policy.py`` writes from
-       ``sandbox.toml`` and the policy bits of the Beefile
-   * - Tree entry
-     - ``app-sandbox``, without a selector, with ``fixes`` naming the
-       PHP2Shell advisories, CVE-2026-109618 and CVE-2026-109619, which
-       its two sandboxes contain rather than close
+     - ``sandbox_policy`` of ``app-sandbox-policy``, which
+       ``gen_policy.py`` writes from ``sandbox.toml``; ``sandbox.h``
+       declares its layout for both upatches
+   * - Tree entries
+     - ``app-sandbox`` and ``app-sandbox-policy``, without a selector;
+       the second has ``fixes`` naming the PHP2Shell advisories,
+       CVE-2026-109618 and CVE-2026-109619, which its two sandboxes
+       contain rather than close
 
 A task that executed a file of a sandbox carries its policy bit in
 ``shirudo_task_policy``, and so do its children. The programs read that
-bit and the rules of ``sandbox_policy``, and refuse with ``EACCES``:
+bit and the rules of ``sandbox_policy`` in the slot, and refuse with
+``EACCES``; with the slot empty they refuse nothing:
 
 .. list-table::
    :header-rows: 1
@@ -190,13 +198,17 @@ bit and the rules of ``sandbox_policy``, and refuse with ``EACCES``:
      - opening for writing, or truncating, a name that matches a
        ``deny.write`` pattern
 
-``gen_policy.py`` joins the two halves of a sandbox by its name: it
-reads the bit from the Beefile and the rules from ``sandbox.toml``, and
-fails the build for rules without a policy table. The package's
-``README.md`` describes the rule keys and what the sandboxes do not
-cover. ``t9114-app-sandbox`` takes the package from its sources to a
-node and back (:ref:`testing-sandbox`), and :src:`tools/put-shields`
-publishes it with the shields of ``kernel-cve``.
+``sandbox.toml`` names the bit of each sandbox under ``[policies]``,
+and ``gen_policy.py`` fails the build for rules without a bit there, or
+with a bit the Beefile of ``app-sandbox`` does not give that policy.
+The rules change without the programs: a new version of
+``app-sandbox-policy`` replaces the old one in the slot
+(:doc:`/upatches/write/config-upatches`). The ``README.md`` of each
+package describes its keys, and that of ``app-sandbox`` what the
+sandboxes do not cover. ``t9114-app-sandbox`` takes both packages from
+their sources to a node and back, and replaces the rules there
+(:ref:`testing-sandbox`), and :src:`tools/put-shields` publishes them
+with the shields of ``kernel-cve``.
 
 tls-pqc-kex
 -----------
