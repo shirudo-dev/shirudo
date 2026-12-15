@@ -51,6 +51,8 @@ both in signed sections (see :doc:`build`). ``unload``:
    directory and compares it with the signed one. A difference, or a
    digest that cannot be read, is refused with ``payload_mismatch``. A
    directive signed with an all-zero digest never matches.
+#. Refuses a base upatch that loaded config upatches still name
+   (``base_in_use``): their slots are in its outer map.
 #. When the upatch has no pin, it removes the archive copy if it holds
    the directive's payload and is a BPF upatch, reports
    ``already_unloaded`` and exits with 0 without measuring. An archive of
@@ -60,7 +62,10 @@ both in signed sections (see :doc:`build`). ``unload``:
    it to the eventlog. The event comes first: a failed extend leaves the
    upatch attached.
 #. It removes the pin directory, which detaches the links, and then
-   ``/var/lib/shirudo/upatches/<name>.upatch``. When the pin cannot be
+   ``/var/lib/shirudo/upatches/<name>.upatch``. For a config upatch it
+   first puts an empty map of the config's shape, all zeros, into the
+   slot of the base's outer map when the slot still holds the config's
+   map. When the pin cannot be
    removed after the event was measured, the report says
    ``detach_failed``. Repeat the unload.
 
@@ -130,7 +135,7 @@ Exit status and failure categories
 ``kernel_abi_unsupported``, ``keyring_missing``, ``tampered``,
 ``eventlog_full``, ``parser_rejected``, ``signature_rejected``,
 ``signature_unsupported``, ``lsm_denied``, ``verifier_rejected``,
-``payload_mismatch``, ``detach_failed``, ``tpm_error``,
+``payload_mismatch``, ``base_in_use``, ``detach_failed``, ``tpm_error``,
 ``already_unloaded`` and ``unknown``. See
 :doc:`/reference/failure-categories`.
 

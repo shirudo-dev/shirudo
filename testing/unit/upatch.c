@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "config_test.h"
 #include "unit.h"
 #include "upatch.h"
 
@@ -749,6 +750,78 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 	upatch_close(&u);
 }
 
+static bool config_takes(const char *base, const char *map)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, base, map);
+	return upatch_config_parse(&b, sizeof(b), &c);
+}
+
+static void config_binding_names_a_upatch_and_a_pinned_map(void)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, "policy-base", "cfg_slots");
+	ASSERT_TRUE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_STREQ(c.base, "policy-base");
+	EXPECT_STREQ(c.map, "cfg_slots");
+	EXPECT_UEQ(c.key, 7);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b) - 1, &c));
+	b.version = cpu_to_le32(2);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_FALSE(config_takes(".base", "cfg_slots"));
+	EXPECT_FALSE(config_takes("", "cfg_slots"));
+	EXPECT_FALSE(config_takes("base", ""));
+	EXPECT_FALSE(config_takes("base", "cfg.rodata"));
+	EXPECT_FALSE(config_takes("base", "cfg/slots"));
+	EXPECT_FALSE(config_takes("base", "obs_i_slots"));
+	EXPECT_FALSE(config_takes("base", "a_sixteen_chars_"));
+	EXPECT_TRUE(config_takes("base", "fifteen_chars_x"));
+}
+
+/* A section that breaks a rule leaves the upatch no signed section. */
+static bool config_opens_as_config(const struct config_fixture *f)
+{
+	struct upatch_config c;
+	struct upatch u;
+	bool ret;
+
+	if (upatch_open_memory(f, sizeof(*f), &u))
+		return false;
+	ret = upatch_signed_config(&u, &c) && upatch_signed_name(&u);
+	upatch_close(&u);
+	return ret;
+}
+
+static void config_section_names_its_own_map_and_no_program(void)
+{
+	struct config_fixture f;
+	struct upatch_config c;
+	struct upatch u;
+
+	config_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_TRUE(upatch_signed_config(&u, &c));
+	EXPECT_STREQ(c.base, "base");
+	EXPECT_UEQ(c.map_idx, 0);
+	upatch_close(&u);
+	config_load(&f);
+	f.binding.map_idx = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.header.nr_progs = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.binding.map[0] = '.';
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.dir[1].len = cpu_to_le32(sizeof(f.binding) - 1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
@@ -776,6 +849,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
+	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
+	UNIT_CASE(config_section_names_its_own_map_and_no_program),
 	{}
 };
 

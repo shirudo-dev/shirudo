@@ -26,6 +26,7 @@
 #include "malloc.h"
 #include "paths.h"
 #include "hex.h"
+#include "upatch.h"
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
 #include "timefmt.h"
@@ -339,11 +340,16 @@ static int link_location(struct btf *vbtf, int link_fd,
 	return location_copy(out, cap, prefix);
 }
 
+/* The location of a config: config/<base>/<map>/<key>. */
+BUILD_BUG_ON(sizeof("config///4294967295") + UPATCH_NAME_MAX +
+	     UPATCH_CONFIG_MAP_MAX - 2 > UPATCH_LOCATION_MAX);
+
 int upatch_resolve_location(struct btf *vbtf, const char *name,
 			    char *out, size_t cap)
 {
 	struct bpf_link_info linfo = {};
 	__u32 len = sizeof(linfo);
+	struct upatch_config config;
 	struct upatch_pins pins;
 	int link_fd, ret;
 
@@ -351,6 +357,9 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 	ret = upatch_pins_read(name, &pins);
 	if (ret)
 		return ret;
+	if (!upatch_pin_config(name, &config))
+		return strsprintf(out, cap, "config/%s/%s/%u", config.base,
+				  config.map, config.key) < 0 ? -E2BIG : 0;
 	if (pins.nr_xdp_progs)
 		return xdp_location(name, out, cap);
 	link_fd = upatch_open_first_link(name);

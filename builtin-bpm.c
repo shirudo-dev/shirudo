@@ -4489,18 +4489,37 @@ static int tree_leave_items_repaired(struct tree_leave_item **out,
 	return tree_leave_items(out, n_out, &damaged);
 }
 
+static bool tree_leave_item_is_config(const struct tree_leave_item *item)
+{
+	struct upatch_config config;
+
+	return item->type != UPATCH_TYPE_JAVA &&
+	       !upatch_pin_config(item->name, &config);
+}
+
 static int tree_leave_unload(void)
 {
+	bool config[MEASURED_MAX];
 	struct tree_leave_item *items;
 	size_t n, i;
-	int ret;
+	int pass, ret;
 
 	ret = tree_leave_items_repaired(&items, &n);
 	if (ret)
 		return ret;
-	for (i = 0; i < n && ret >= 0; i++)
-		ret = upatch_leave(items[i].name, items[i].type,
-				   items[i].payload);
+	/*
+	 * A base is refused while a config upatch of its is loaded: the
+	 * tree's configs leave first. Which items are configs is read
+	 * before either pass, as a config that left has no binding left.
+	 */
+	for (i = 0; i < n; i++)
+		config[i] = tree_leave_item_is_config(&items[i]);
+	for (pass = 0; pass < 2 && ret >= 0; pass++)
+		for (i = 0; i < n && ret >= 0; i++)
+			if (config[i] == !pass)
+				ret = upatch_leave(items[i].name,
+						   items[i].type,
+						   items[i].payload);
 	xfree(items, MEASURED_MAX * sizeof(*items));
 	return min(ret, 0);
 }

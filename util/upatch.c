@@ -202,6 +202,42 @@ static bool parse_policy_labels(const __u8 *p, __u32 len, __u32 nr_maps,
 	return true;
 }
 
+/* A map name pin_upatch_maps() pins: [A-Za-z0-9_]+, not obs_i_... */
+static bool config_map_valid(const char *map, size_t size)
+{
+	size_t i;
+
+	if (!has_nul(map, size) || !map[0] || str_has_prefix(map, "obs_i_"))
+		return false;
+	for (i = 0; map[i]; i++) {
+		char c = map[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '_'))
+			return false;
+	}
+	return true;
+}
+
+bool upatch_config_parse(const void *p, size_t len, struct upatch_config *out)
+{
+	struct upatch_config_binding b;
+
+	if (len != sizeof(b))
+		return false;
+	memcpy(&b, p, sizeof(b));
+	if (le32_to_cpu(b.magic) != UPATCH_CONFIG_MAGIC ||
+	    le32_to_cpu(b.version) != UPATCH_CONFIG_VERSION ||
+	    !has_nul(b.base, sizeof(b.base)) || !upatch_name_valid(b.base) ||
+	    !config_map_valid(b.map, sizeof(b.map)))
+		return false;
+	out->map_idx = le32_to_cpu(b.map_idx);
+	out->key = le32_to_cpu(b.key);
+	memcpy(out->base, b.base, sizeof(out->base));
+	memcpy(out->map, b.map, sizeof(out->map));
+	return true;
+}
+
 /* The DECODERS section: entries and sources within the blob. */
 static bool parse_decoders(struct upatch *u, const __u8 *bp,
 			   __u32 decoder_len)
@@ -271,6 +307,22 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_type = NULL;
 	u->signed_jar = NULL;
 	u->signed_jar_len = 0;
+	u->signed_config = NULL;
+}
+
+/*
+ * A config's binding names one of its own maps, and the config has no
+ * programs or policy labels: a load fills one slot and attaches no
+ * program.
+ */
+static bool config_section_valid(const struct upatch *u, const __u8 *p,
+				 __u32 len)
+{
+	struct upatch_config c;
+
+	return upatch_config_parse(p, len, &c) &&
+	       c.map_idx < u->hdr.nr_maps && c.map_idx < UPATCH_MAPS_MAX &&
+	       u->hdr.nr_progs == 0;
 }
 
 /*
@@ -368,6 +420,12 @@ static void parse_signed_sections(struct upatch *u)
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
 			break;
+		case UPATCH_SECTION_CONFIG:
+			bit = 128;
+			if (!config_section_valid(u, data + off, len))
+				goto reject;
+			u->signed_config = data + off;
+			break;
 		default:
 			goto reject;
 		}
@@ -375,6 +433,10 @@ static void parse_signed_sections(struct upatch *u)
 			goto reject;
 		seen |= bit;
 	}
+	if (u->signed_config &&
+	    (u->signed_policy_labels || u->signed_unload_payload ||
+	     u->signed_type || u->signed_jar))
+		goto reject;
 	return;
 reject:
 	forget_signed_sections(u);
@@ -585,6 +647,14 @@ const void *upatch_signed_jar(const struct upatch *u, __u32 *len)
 {
 	*len = u->map ? u->signed_jar_len : 0;
 	return u->map ? u->signed_jar : NULL;
+}
+
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out)
+{
+	if (!u->map || !u->signed_config)
+		return false;
+	return upatch_config_parse(u->signed_config,
+				   sizeof(struct upatch_config_binding), out);
 }
 
 bool upatch_has_decoders(const struct upatch *u)

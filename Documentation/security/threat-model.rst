@@ -1191,6 +1191,26 @@ when its bytes hash to the payload digest on the pin directory, so a
 decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
+A config upatch's binding to its base, the base's name, its outer map
+and the key of the slot, is in the signed ``UCFG`` section too.
+shirudo puts the config's map into that slot only, and only when the
+config's signature and the archive of the loaded base each have one
+signer and the two name the same key identifier (``base_mismatch``).
+The kernel finds the key it verifies a signature with by that
+identifier, so a config whose identifier root changed fails
+``BPF_PROG_LOAD``, and a config another enrolled key signed cannot fill
+a base's slot. A signature with several signers is refused: the kernel
+accepts one that a single signer verifies and skips a signer whose
+digest it lacks, so the other signers name no key it used. Root cannot
+fill or empty a slot itself: ``BPF_MAP_UPDATE_ELEM`` needs runtime
+authority (``MapWrite``, T13), and ``BPF_MAP_DELETE_ELEM`` is refused to
+every userspace caller (``BpfCommand``), so shirudo empties a slot with
+an update too, of an empty map it creates. The
+binding recorded on the config's pin directory,
+``security.bpf.shirudo.config``, which an unload reads to empty the slot
+and to refuse the base's unload (``base_in_use``), is guarded as the
+payload is (``PinXattr``).
+
 .. rst-class:: facts
 
 :Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
@@ -1198,10 +1218,11 @@ test makes the two differ, which takes runtime authority.
 :Enforced at: ``lsm/bpf_prog_load``, ``lsm/inode_setxattr``,
    ``lsm/inode_removexattr``
 :Refusal: the kernel's signature error for a modified loader;
-   ``payload_mismatch`` and ``parser_rejected`` from ``shirudo upatch``
-:Counters: ``PinXattr`` for a forged payload binding; none for a
-   modified loader, which the kernel refuses first
-:Tests: ``t2002``, ``t3104``, ``t6117``, ``t6138``
+   ``payload_mismatch``, ``parser_rejected`` and ``base_mismatch`` from
+   ``shirudo upatch``
+:Counters: ``PinXattr`` for a forged payload or config binding; none
+   for a modified loader, which the kernel refuses first
+:Tests: ``t2002``, ``t3104``, ``t3125``, ``t6117``, ``t6138``
 :Proofs: ``upatch-header``, ``upatch-signed-sections``,
    ``upatch-signed-name``, ``upatch-name``, ``upatch-prog-specs``,
    ``upatch-prog-uprobes``, ``upatch-uprobe-targets``,

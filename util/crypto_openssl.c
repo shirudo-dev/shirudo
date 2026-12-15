@@ -512,6 +512,54 @@ done:
 	return ret;
 }
 
+static bool signer_ids_equal(CMS_SignerInfo *a, CMS_SignerInfo *b)
+{
+	ASN1_OCTET_STRING *a_keyid = NULL, *b_keyid = NULL;
+	ASN1_INTEGER *a_serial = NULL, *b_serial = NULL;
+	X509_NAME *a_issuer = NULL, *b_issuer = NULL;
+
+	if (CMS_SignerInfo_get0_signer_id(a, &a_keyid, &a_issuer,
+					  &a_serial) != 1 ||
+	    CMS_SignerInfo_get0_signer_id(b, &b_keyid, &b_issuer,
+					  &b_serial) != 1)
+		return false;
+	return a_keyid && b_keyid && !ASN1_OCTET_STRING_cmp(a_keyid, b_keyid);
+}
+
+/* The signer infos of cms, -1 for a cms that has none. */
+static int nr_signers(CMS_ContentInfo *cms)
+{
+	return sk_CMS_SignerInfo_num(CMS_get0_SignerInfos(cms));
+}
+
+static CMS_SignerInfo *signer(CMS_ContentInfo *cms, int i)
+{
+	return sk_CMS_SignerInfo_value(CMS_get0_SignerInfos(cms), i);
+}
+
+int cms_same_signer(const __u8 *a, size_t a_len, const __u8 *b,
+		    size_t b_len)
+{
+	CMS_ContentInfo *a_cms = NULL, *b_cms = NULL;
+	int ret = -EINVAL;
+
+	if (!a || !b || a_len > INT_MAX || b_len > INT_MAX)
+		return -EINVAL;
+	a_cms = read_cms(a, a_len);
+	b_cms = read_cms(b, b_len);
+	if (!a_cms || !b_cms || nr_signers(a_cms) <= 0 ||
+	    nr_signers(b_cms) <= 0)
+		goto done;
+	ret = nr_signers(a_cms) == 1 && nr_signers(b_cms) == 1 &&
+	      signer_ids_equal(signer(a_cms, 0), signer(b_cms, 0));
+done:
+	if (ret < 0)
+		ERR_clear_error();
+	CMS_ContentInfo_free(a_cms);
+	CMS_ContentInfo_free(b_cms);
+	return ret;
+}
+
 static int hmac(const char *digest, const __u8 *key, size_t key_len,
 		const void *data, size_t len, __u8 *out, size_t out_len)
 {

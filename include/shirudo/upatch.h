@@ -77,7 +77,8 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * the name of its target and the payload digest it expects, and a LOAD
  * carries decoders when its programs declare any. A Java upatch carries
  * its payload type, which the header's type must match, and a Java LOAD
- * its agent .jar.
+ * its agent .jar. A config LOAD carries its binding to the base whose
+ * outer map takes its .rodata, and no programs.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -91,6 +92,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
+	UPATCH_SECTION_CONFIG	= 0x47464355u,	/* "UCFG" le */
 };
 
 #define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
@@ -117,6 +119,25 @@ struct upatch_policy_label_entry {
 
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_header) != 20);
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_entry) != 4168);
+
+#define UPATCH_CONFIG_MAGIC		0x47464355u	/* "UCFG" le */
+#define UPATCH_CONFIG_VERSION		1u
+#define UPATCH_CONFIG_MAP_MAX		16u		/* BPF_OBJ_NAME_LEN */
+
+/*
+ * A config upatch puts its map at map_idx, its .rodata, into the slot
+ * key of the outer map named map that the loaded upatch base pinned.
+ */
+struct upatch_config_binding {
+	__le32	magic;
+	__le32	version;
+	__le32	map_idx;	/* in the loader's map descriptors */
+	__le32	key;
+	char	base[UPATCH_NAME_MAX];
+	char	map[UPATCH_CONFIG_MAP_MAX];
+};
+
+BUILD_BUG_ON(sizeof(struct upatch_config_binding) != 288);
 
 struct upatch_signed_section {
 	__le32		tag;		/* enum upatch_section_tag */

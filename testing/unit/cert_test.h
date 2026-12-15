@@ -113,14 +113,15 @@ static inline bool test_signer_new(struct test_signer *s,
 
 /*
  * A detached CMS signature of s over the payload, with signed attributes
- * and SHA-512 as shirudo-build writes one with OpenSSL 3, into *sig for
- * OPENSSL_free(); false when it fails.
+ * and SHA-512 as shirudo-build writes one with OpenSSL 3, and the CMS
+ * flags extra, into *sig for OPENSSL_free(); false when it fails.
  */
-static inline bool test_sign(const struct test_signer *s, const void *payload,
-			     size_t len, __u8 **sig, size_t *sig_len)
+static inline bool test_sign_flags(const struct test_signer *s,
+				   const void *payload, size_t len,
+				   __u32 extra, __u8 **sig, size_t *sig_len)
 {
 	const __u32 flags = CMS_DETACHED | CMS_BINARY | CMS_NOCERTS |
-			    CMS_NOSMIMECAP;
+			    CMS_NOSMIMECAP | extra;
 	CMS_ContentInfo *cms;
 	bool ok = false;
 	BIO *data;
@@ -142,6 +143,47 @@ out:
 	CMS_ContentInfo_free(cms);
 	BIO_free(data);
 	return ok;
+}
+
+/* The same, with the signer named by issuer and serial. */
+static inline bool test_sign(const struct test_signer *s, const void *payload,
+			     size_t len, __u8 **sig, size_t *sig_len)
+{
+	return test_sign_flags(s, payload, len, 0, sig, sig_len);
+}
+
+/*
+ * A signer as shirudo genkey makes one, whose certificate carries the
+ * subject key identifier a signature names it by; false when it fails.
+ */
+static inline bool test_signer_keyid(struct test_signer *s)
+{
+	X509_EXTENSION *ext;
+	X509V3_CTX ctx;
+	int len;
+
+	if (!test_signer_new(s, "ML-DSA-87"))
+		return false;
+	X509V3_set_ctx_nodb(&ctx);
+	X509V3_set_ctx(&ctx, s->x509, s->x509, NULL, NULL, 0);
+	ext = X509V3_EXT_conf_nid(NULL, &ctx, NID_subject_key_identifier,
+				  "hash");
+	if (!ext || !X509_add_ext(s->x509, ext, -1) ||
+	    !X509_sign(s->x509, s->key, NULL)) {
+		X509_EXTENSION_free(ext);
+		test_signer_free(s);
+		return false;
+	}
+	X509_EXTENSION_free(ext);
+	OPENSSL_free(s->der);
+	s->der = NULL;
+	len = i2d_X509(s->x509, &s->der);
+	if (len <= 0) {
+		test_signer_free(s);
+		return false;
+	}
+	s->der_len = (size_t)len;
+	return true;
 }
 
 #endif /* SHIRUDO_TEST_CERT_H */

@@ -11,21 +11,22 @@
  * directive, a blob that is no upatch, one that is no longer the bytes
  * its name addresses or one that cannot be read, and for every first
  * failing call or none, the read of what is loaded under an artifact's
- * name among them: it unloads exactly what the tree loaded, in name
- * order, and takes away an archive the tree left without a load, before
- * it measures the leave; on an artifact the cache no longer holds whole
- * it reads the tree again where the state says the node synced it, when
- * the state says so, from the segment the node joined at and none before
- * it, with the snapshot that segment names when the node joined through
- * one, whichever of the two names an artifact, writes to the cache only
- * an artifact that is damaged, as the bytes its name addresses, and goes
- * on as if the cache had held it whole once the registry served every
- * such artifact; it fails, with nothing unloaded or measured, while one
- * is still damaged, because a call failed, the state names no place, or
- * the registry does not serve the tree, the snapshot or the artifact; it
- * measures the leave once, and not again when the leave is this boot's
- * last tree record; it marks the tree as left only once the leave is
- * measured,
+ * name among them, and each loaded as a config upatch or not, a read
+ * that does not fail: it unloads exactly what the tree loaded, the
+ * configs first and each part in name order, and takes away an archive
+ * the tree left without a load, before it measures the leave; on an
+ * artifact the cache no longer holds whole it reads the tree again where
+ * the state says the node synced it, when the state says so, from the
+ * segment the node joined at and none before it, with the snapshot that
+ * segment names when the node joined through one, whichever of the two
+ * names an artifact, writes to the cache only an artifact that is
+ * damaged, as the bytes its name addresses, and goes on as if the cache
+ * had held it whole once the registry served every such artifact; it
+ * fails, with nothing unloaded or measured, while one is still damaged,
+ * because a call failed, the state names no place, or the registry does
+ * not serve the tree, the snapshot or the artifact; it measures the
+ * leave once, and not again when the leave is this boot's last tree
+ * record; it marks the tree as left only once the leave is measured,
  * renames the tree's directory away only once it is marked, writes the
  * state of the tree joined, at the segment the record names, with
  * nothing applied and with the join through a snapshot the record names
@@ -79,7 +80,7 @@ static bool by_snapshot;
 static bool state_unreadable;
 static bool loaded[ITEMS], other_payload[ITEMS], directive[ITEMS];
 static bool garbage[ITEMS], changed[ITEMS], archived[ITEMS];
-static bool unreadable[ITEMS];
+static bool unreadable[ITEMS], config[ITEMS], asked_config[ITEMS];
 static bool swapped;
 /*
  * The repair: whether the state says where the node synced the tree, and
@@ -528,6 +529,20 @@ bool upatch_name_valid(const char *name)
 	return true;
 }
 
+int upatch_pin_config(const char *name, struct upatch_config *out)
+{
+	int k = name[0] - 'a';
+
+	asked_config[k] = config[k] && loaded[k];
+	return asked_config[k] ? 0 : -ENOENT;
+}
+
+/* The configs leave first, then the rest, each in name order. */
+static int leave_rank(int k)
+{
+	return (asked_config[k] ? 0 : ITEMS) + k;
+}
+
 int upatch_loaded_as(const char *name, __u32 type,
 		     const __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
@@ -557,11 +572,12 @@ int upatch_leave(const char *name, __u32 type,
 	__CPROVER_assert(k >= 0 && k < ITEMS && is_item(k) &&
 			 payload[0] == (__u8)name[0] && payload[31] == payload[0],
 			 "only what the tree loaded, with its payload");
-	__CPROVER_assert(k > last_unloaded, "in name order, each once");
+	__CPROVER_assert(leave_rank(k) > last_unloaded,
+			 "the configs first, each part in name order, each once");
 	__CPROVER_assert(!extends, "every unload before the leave is measured");
 	if (fail_here())
 		return -EIO;
-	last_unloaded = k;
+	last_unloaded = leave_rank(k);
 	archived[k] = false;
 	if (!loaded_as(k))
 		return 0;
@@ -814,9 +830,11 @@ static void any_leave(void)
 	marked = mark;
 	for (k = 0; k < ITEMS; k++) {
 		bool is_loaded, other, unload, no_upatch, damaged, archive;
-		bool no_read;
+		bool no_read, is_config;
 
 		loaded[k] = is_loaded;
+		config[k] = is_config;
+		asked_config[k] = false;
 		other_payload[k] = other;
 		directive[k] = unload;
 		garbage[k] = no_upatch;

@@ -97,6 +97,18 @@ int cms_check_signers(const __u8 *signature, size_t len) __must_check;
  */
 int cms_signed_by(const __u8 *signature, size_t signature_len,
 		  const struct cert *cert) __must_check;
+/*
+ * Whether the CMS blobs a and b each have one signer and the two name
+ * the same key by its key id, as shirudo-build signs: 1 when they do, 0
+ * when not, -EINVAL when either does not parse or has no signer. A blob
+ * with more signers gives 0: the kernel accepts a signature when one of
+ * them verifies and skips one whose digest it lacks, so any other
+ * signer could be the one it took. Issuer and serial do not count:
+ * genkey gives every certificate the same. Does not check that either
+ * signature is valid.
+ */
+int cms_same_signer(const __u8 *a, size_t a_len, const __u8 *b,
+		    size_t b_len) __must_check;
 
 /* An extra trust anchor: cert when it is set, else the file at path. */
 struct tls_ca {

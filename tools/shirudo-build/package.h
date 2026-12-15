@@ -12,14 +12,21 @@
 
 #include <shirudo/misc.h>
 
+struct upatch_config;
 struct upatch_policy_label_entry;
 struct uprobe_source;
 
-/* uprobe_src says which file to read for a uprobe's binary; NULL its path. */
+/*
+ * uprobe_src says which file to read for a uprobe's binary; NULL its path.
+ * config makes a config upatch of an object without programs, whose
+ * .rodata goes into the slot config->key of config->map of the base
+ * config->base; its map_idx is not read. NULL for any other upatch.
+ */
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_upatch, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       __u32 nr_policies, const struct upatch_config *config,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path);
 
 int build_package_unload(const char *name,

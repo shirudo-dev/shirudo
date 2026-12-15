@@ -845,10 +845,12 @@ Package tree
        not, with each artifact named by that snapshot or by the
        segment, and the snapshot served or not;
        every first failing call or none, the read of what is loaded
-       under an artifact's name among them, and a second run that
-       nothing fails.
-     - Unloads exactly what the tree loaded, in name order, each once,
-       and removes an archive the tree left without a load, before the
+       under an artifact's name among them; each artifact loaded as a
+       config upatch or not, a read that does not fail; and a second run
+       that nothing fails.
+     - Unloads exactly what the tree loaded, the configs first and each
+       part in name order, each once, and removes an archive the tree
+       left without a load, before the
        leave is measured; on a damaged artifact reads the tree again
        only where the state says, from the segment the node joined at,
        which the tag serves, and fetches no segment by digest, and the
@@ -1434,7 +1436,22 @@ upatch format, metadata and writers
        where the trailer begins, so that the signed trailer gives the
        length of the data, each section inside the data below the
        directory; none of a directory with a reserved word set or a tag
-       unknown or repeated; nothing kept on refusal
+       unknown or repeated; no ``CONFIG`` binding without a map; nothing
+       kept on refusal
+   * - ``upatch-config-binding``
+     - ``upatch_config_parse()``, ``config_section_valid()`` and the
+       ``UCFG`` rules of ``parse_signed_sections()``
+     - A binding of up to 576 bytes; a valid binding with any map index
+       for any header counts, beside a second section of 4 or 32 bytes
+       of each other tag
+     - A refused binding writes no output; an accepted one is 288 bytes with
+       its magic and version, a terminated base of upatch name
+       characters that is not empty and does not start with a dot, and a
+       terminated map name a upatch pins; a valid binding makes a valid
+       section exactly when its map index is below the map count and 64
+       in a upatch without programs, and is kept only then and without
+       policy labels, an unload digest, a payload type or a jar, and it
+       is the section the directory names
    * - ``upatch-signed-name``
      - The ``NAME`` and ``DECODERS`` sections of
        ``parse_signed_sections()``

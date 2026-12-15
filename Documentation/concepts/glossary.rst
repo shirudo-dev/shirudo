@@ -78,6 +78,12 @@ it.
       settings; no config image can change them. See
       :doc:`/internals/config-images`.
 
+   base upatch
+      A upatch whose programs read their settings from the slots of an
+      outer map of maps that it declares and pins, filled by config
+      upatches. A base unloads only once no config is in its slots. See
+      :doc:`/upatches/write/config-upatches`.
+
    bpm package
       A versioned ``.bee`` file that ``shirudo bpm build`` makes from a
       Beefile: a gzip-compressed tar archive with the Beefile, the
@@ -108,6 +114,15 @@ it.
       new config image without a reboot and measures it into a dedicated
       PCR.
       See :doc:`/internals/config-images`.
+
+   config upatch
+      A upatch without programs whose ``.rodata`` goes into one slot of
+      a base upatch's outer map, with the base, the map and the key named
+      in its signed ``UCFG`` section. Its pin directory holds a
+      ``config`` pin, and its binding the
+      ``security.bpf.shirudo.config`` xattr. Neither has to do with the
+      config image, the node's signed settings. See
+      :doc:`/upatches/write/config-upatches`.
 
    decoder
       A Lua function shipped inside a upatch that turns a snapshot of one
@@ -442,6 +457,14 @@ it.
       ``BPF_PROG_LOAD`` against the ``.bpf`` keyring. After ``init``, it
       is the only way BPF from userspace enters the kernel. See
       :doc:`/internals/signed-loader`.
+
+   slot
+      One key of a base upatch's outer map of maps, which holds the
+      ``.rodata`` map of the one config upatch loaded for it. An empty
+      slot holds no map before the first config, and an empty map whose
+      value is all zeros after a config's unload. The base decides what
+      an empty slot means. See
+      :doc:`/upatches/write/config-upatches`.
 
    snapshot
       The operations of a upatch tree still in effect at one ``seq``.

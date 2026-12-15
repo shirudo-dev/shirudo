@@ -67,6 +67,83 @@ static void signers_need_a_complete_envelope(void)
 	cert_free(&cert);
 }
 
+/* A detached CMS signature with a signer info from each of s and t. */
+static bool sign_twice(const struct test_signer *s,
+		       const struct test_signer *t, __u8 **sig,
+		       size_t *sig_len)
+{
+	const __u32 flags = CMS_DETACHED | CMS_BINARY | CMS_NOCERTS |
+			    CMS_NOSMIMECAP | CMS_USE_KEYID;
+	CMS_ContentInfo *cms;
+	bool ok = false;
+	BIO *data;
+	int n;
+
+	*sig = NULL;
+	data = BIO_new_mem_buf("config", 6);
+	cms = CMS_sign(NULL, NULL, NULL, NULL, flags | CMS_PARTIAL);
+	if (!data || !cms ||
+	    !CMS_add1_signer(cms, t->x509, t->key, EVP_sha512(), flags) ||
+	    !CMS_add1_signer(cms, s->x509, s->key, EVP_sha512(), flags) ||
+	    !CMS_final(cms, data, NULL, flags))
+		goto out;
+	n = i2d_CMS_ContentInfo(cms, sig);
+	if (n > 0) {
+		*sig_len = (size_t)n;
+		ok = true;
+	}
+out:
+	CMS_ContentInfo_free(cms);
+	BIO_free(data);
+	return ok;
+}
+
+static void same_signer_is_the_same_key(void)
+{
+	size_t one_len, two_len, other_len;
+	struct test_signer s, t;
+	__u8 *one, *two, *other;
+
+	ASSERT_TRUE(test_signer_keyid(&s));
+	ASSERT_TRUE(test_signer_keyid(&t));
+	ASSERT_TRUE(test_sign_flags(&s, "base", 4, CMS_USE_KEYID, &one,
+				    &one_len));
+	ASSERT_TRUE(test_sign_flags(&s, "config", 6, CMS_USE_KEYID, &two,
+				    &two_len));
+	ASSERT_TRUE(test_sign_flags(&t, "config", 6, CMS_USE_KEYID, &other,
+				    &other_len));
+	EXPECT_EQ(cms_same_signer(one, one_len, two, two_len), 1);
+	EXPECT_EQ(cms_same_signer(two, two_len, one, one_len), 1);
+	EXPECT_EQ(cms_same_signer(one, one_len, other, other_len), 0);
+	EXPECT_EQ(cms_same_signer(one, one_len - 1, two, two_len), -EINVAL);
+	EXPECT_EQ(cms_same_signer(one, one_len, NULL, 0), -EINVAL);
+	OPENSSL_free(other);
+	/*
+	 * The kernel takes a signature that one signer info verifies and
+	 * skips one whose digest it lacks: a second signer info that names
+	 * s does not show which key verified.
+	 */
+	ASSERT_TRUE(sign_twice(&s, &t, &other, &other_len));
+	EXPECT_EQ(cms_check_signers(other, other_len), 0);
+	EXPECT_EQ(cms_same_signer(one, one_len, other, other_len), 0);
+	EXPECT_EQ(cms_same_signer(other, other_len, one, one_len), 0);
+	EXPECT_EQ(cms_same_signer(other, other_len, other, other_len), 0);
+	OPENSSL_free(one);
+	OPENSSL_free(two);
+	OPENSSL_free(other);
+	/*
+	 * genkey gives every certificate serial 1 and one name, so issuer
+	 * and serial tell no two keys apart.
+	 */
+	ASSERT_TRUE(test_sign(&s, "base", 4, &one, &one_len));
+	ASSERT_TRUE(test_sign(&s, "config", 6, &two, &two_len));
+	EXPECT_EQ(cms_same_signer(one, one_len, two, two_len), 0);
+	OPENSSL_free(one);
+	OPENSSL_free(two);
+	test_signer_free(&s);
+	test_signer_free(&t);
+}
+
 static bool is_mldsa87(const char *algorithm)
 {
 	struct cert cert = {};
@@ -518,6 +595,7 @@ static void cert_pubkey_takes_an_rsa_or_a_p384_key(void)
 
 static const struct unit_case cases[] = {
 	UNIT_CASE(signers_need_a_complete_envelope),
+	UNIT_CASE(same_signer_is_the_same_key),
 	UNIT_CASE(sha256_matches_fips_180_vector),
 	UNIT_CASE(sha256_buffer_zeroes_a_failed_digest),
 	UNIT_CASE(only_an_mldsa87_certificate_is_one),

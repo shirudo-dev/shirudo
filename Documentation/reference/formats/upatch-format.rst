@@ -352,11 +352,18 @@ Section tags
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``UCFG``
+     - ``0x47464355``
+     - 288
+     - The binding of a config upatch to its base, see `UCFG section`_.
+       Present in a load artifact that ``shirudo build --config-base``
+       made, never beside ``SHPL``.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
-directive, or ``UPGM`` and optional ``DCDB`` and ``SHPL`` sections for a
-load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
-``UNLD`` for an unload directive or ``JAVA`` for a load artifact.
+directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``UCFG``
+sections for a load artifact. For a Java payload it emits ``NAME`` and
+``PTYP``, then ``UNLD`` for an unload directive or ``JAVA`` for a load
+artifact.
 
 Java payloads
 ~~~~~~~~~~~~~
@@ -929,6 +936,58 @@ the pattern matches, without following a symbolic link there. It takes
 the entries from the copy of the artifact the kernel verified, not from
 the file again.
 
+UCFG section
+~~~~~~~~~~~~
+
+``UCFG`` makes a load artifact a config upatch. A config has no programs:
+its loader creates its maps, ``.rodata`` among them, and attaches
+nothing. The target then puts the map the section names into one slot of
+an outer map of the base upatch, a ``BPF_MAP_TYPE_ARRAY_OF_MAPS`` with
+4-byte keys that the base pins under the name the section gives. The base's programs read the config's values
+through that slot. An unload of the config puts an empty map of the
+same shape, whose value is all zeros, into the slot.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 24 62
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x47464355``, the bytes ``UCFG``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``map_idx``
+     - Index of the config's map in the loader's map descriptor array,
+       less than ``nr_maps`` and 64. The builder takes the ``.rodata``
+       map.
+   * - +12
+     - 4
+     - ``key``
+     - The key of the slot in the base's outer map.
+   * - +16
+     - 256
+     - ``base``
+     - The name of the base upatch, NUL-padded, a valid upatch name.
+   * - +272
+     - 16
+     - ``map``
+     - The name of the base's pinned outer map, NUL-padded: letters,
+       digits and ``_``, not starting with ``obs_i_``.
+
+The target loads a config only when its base is loaded and was signed by
+the same key, the outer map the section names is pinned with a suitable
+type, and its slot is empty; :doc:`/reference/failure-categories` gives
+the refusal for each. A base with a config loaded cannot be unloaded.
+
 Header fields outside the signature
 -----------------------------------
 
@@ -1010,14 +1069,18 @@ unload later refuses for the section it lacks, and
    ``dir_off`` and end where the trailer begins.
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
-#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``
-   or ``JAVA``, and appears at most once.
+#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
+   ``JAVA`` or ``UCFG``, and appears at most once, and ``UCFG`` not with
+   ``SHPL``, ``UNLD``, ``PTYP`` or ``JAVA``.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
    ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` is not empty.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
    inside the section behind the entries.
+#. ``UCFG`` is 288 bytes with magic ``UCFG`` and version 1, a valid
+   ``base`` and ``map``, and a ``map_idx`` below ``nr_maps`` and 64, in an
+   artifact whose ``nr_progs`` is 0.
 
 Last, the reader rejects the file unless the header ``type`` equals the
 ``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java file

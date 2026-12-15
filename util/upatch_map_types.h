@@ -38,6 +38,10 @@ static inline const char *map_type_name(__u32 type)
 		return "prog_array";
 	case BPF_MAP_TYPE_ARENA:
 		return "arena";
+	case BPF_MAP_TYPE_ARRAY_OF_MAPS:
+		return "array_of_maps";
+	case BPF_MAP_TYPE_HASH_OF_MAPS:
+		return "hash_of_maps";
 	default:
 		return "unknown";
 	}
@@ -58,6 +62,9 @@ static inline const char *map_skip_reason(__u32 type)
 		return "prog-array carries function pointers; not dumpable";
 	case BPF_MAP_TYPE_ARENA:
 		return "arena map contents require a serializer";
+	case BPF_MAP_TYPE_ARRAY_OF_MAPS:
+	case BPF_MAP_TYPE_HASH_OF_MAPS:
+		return "map of maps: read the maps of its config upatches";
 	default:
 		return NULL;
 	}

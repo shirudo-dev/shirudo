@@ -16,7 +16,7 @@
 struct bpf_link_info;
 struct btf;
 
-#define UPATCH_LOCATION_MAX	160
+#define UPATCH_LOCATION_MAX	320
 
 /*
  * Open the first pinned link for a upatch. Single-program upatches use

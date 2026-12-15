@@ -1929,6 +1929,7 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 			   const char *upatch_name, __u32 flags,
 			   const __u8 *unload_payload, const char *src_path,
 			   const void *policy_labels, __u32 policy_labels_len,
+			   const struct upatch_config_binding *config,
 			   struct uprobe_source *uprobe_src,
 			   const char *pkey_path, const char *cert_path)
 {
@@ -2056,6 +2057,10 @@ static int finalize_object(struct bpf_object *obj, const char *out_path,
 				UPATCH_SECTION_POLICY_LABELS,
 				policy_labels, policy_labels_len,
 			};
+		if (config)
+			sections[nr_sections++] = (struct signed_section){
+				UPATCH_SECTION_CONFIG, config, sizeof(*config),
+			};
 	}
 	err = compose_signed_data(opts.data, (__u32)opts.data_sz, sections,
 				  nr_sections, &signed_data, &signed_data_len);
@@ -2146,6 +2151,21 @@ out:
 	return err;
 }
 
+/* Locate the BPF .rodata map. libbpf names it "<objname>.rodata". */
+static struct bpf_map *find_rodata(struct bpf_object *obj)
+{
+	struct bpf_map *m;
+
+	bpf_object__for_each_map(m, obj) {
+		const char *name = bpf_map__name(m);
+		size_t n = strlen(name);
+
+		if (n >= 7 && strcmp(name + n - 7, ".rodata") == 0)
+			return m;
+	}
+	return NULL;
+}
+
 /* Every target refuses a name upatch_name_valid() does not take. */
 static int check_upatch_name(const char *name)
 {
@@ -2156,15 +2176,73 @@ static int check_upatch_name(const char *name)
 	return -EINVAL;
 }
 
+/*
+ * A config upatch carries its .rodata and no program for the target to
+ * attach: the binding names that map by its place among the object's.
+ */
+static int config_binding(struct bpf_object *obj, const char *upatch_name,
+			  const struct upatch_config *config,
+			  struct upatch_config_binding *out)
+{
+	struct bpf_map *map, *rodata;
+	struct upatch_config parsed;
+	struct bpf_program *prog;
+	__u32 map_idx = 0;
+
+	bpf_object__for_each_program(prog, obj) {
+		pr_err("config upatch %s has a program, %s; a config has only its .rodata",
+		       upatch_name, bpf_program__name(prog));
+		return -EINVAL;
+	}
+	rodata = find_rodata(obj);
+	if (!rodata) {
+		pr_err("config upatch %s has no .rodata to put in its base",
+		       upatch_name);
+		return -EINVAL;
+	}
+	bpf_object__for_each_map(map, obj) {
+		if (map == rodata)
+			break;
+		map_idx++;
+	}
+	if (!strcmp(config->base, upatch_name)) {
+		pr_err("config upatch %s names itself as its base", upatch_name);
+		return -EINVAL;
+	}
+	*out = (struct upatch_config_binding){
+		.magic		= cpu_to_le32(UPATCH_CONFIG_MAGIC),
+		.version	= cpu_to_le32(UPATCH_CONFIG_VERSION),
+		.map_idx	= cpu_to_le32(map_idx),
+		.key		= cpu_to_le32(config->key),
+	};
+	if (map_idx >= UPATCH_MAPS_MAX) {
+		pr_err("config upatch %s has more than %u maps", upatch_name,
+		       UPATCH_MAPS_MAX);
+		return -E2BIG;
+	}
+	if (check_upatch_name(config->base))
+		return -EINVAL;
+	if (strscpy(out->base, config->base, sizeof(out->base)) < 0 ||
+	    strscpy(out->map, config->map, sizeof(out->map)) < 0 ||
+	    !upatch_config_parse(out, sizeof(*out), &parsed)) {
+		pr_err("config upatch %s: map '%s' is not 1 to 15 characters of [A-Za-z0-9_] that a upatch pins, not starting with obs_i_",
+		       upatch_name, config->map);
+		return -EINVAL;
+	}
+	return 0;
+}
+
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_path, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies, struct uprobe_source *uprobe_src,
+		       __u32 nr_policies, const struct upatch_config *config,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path)
 {
 	__u32 label_len = 0, policy_map_idx = 0, socket_policy_map_idx = 0;
 	struct upatch_policy_label_header *label_blob = NULL;
 	struct bpf_map *map, *task_map, *sock_map;
+	struct upatch_config_binding binding;
 	int handler_ids[3] = { -1, -1, -1 };
 	struct bpf_object *obj;
 	__u32 map_idx = 0;
@@ -2186,6 +2264,17 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		pr_err("%s: open %s: %d", build_cmd, bpf_o, err);
 		unregister_target_attach_types(handler_ids);
 		return err;
+	}
+	if (config && nr_policies) {
+		pr_err("config upatch %s carries policy labels; a config has none",
+		       upatch_name);
+		err = -EINVAL;
+		goto out;
+	}
+	if (config) {
+		err = config_binding(obj, upatch_name, config, &binding);
+		if (err)
+			goto out;
 	}
 	if (nr_policies) {
 		task_map = bpf_object__find_map_by_name(obj,
@@ -2257,29 +2346,14 @@ int build_package_load(const char *bpf_o, const char *src_path,
 		       label_len - sizeof(*label_blob));
 	}
 	err = finalize_object(obj, out_path, upatch_name, 0, NULL, src_path,
-			      label_blob, label_len, uprobe_src, pkey_path,
-			      cert_path);
+			      label_blob, label_len, config ? &binding : NULL,
+			      uprobe_src, pkey_path, cert_path);
 	obj = NULL;
 out:
 	bpf_object__close(obj);
 	xfree(label_blob, label_len);
 	unregister_target_attach_types(handler_ids);
 	return err;
-}
-
-/* Locate the BPF .rodata map. libbpf names it "<objname>.rodata". */
-static struct bpf_map *find_rodata(struct bpf_object *obj)
-{
-	struct bpf_map *m;
-
-	bpf_object__for_each_map(m, obj) {
-		const char *name = bpf_map__name(m);
-		size_t n = strlen(name);
-
-		if (n >= 7 && strcmp(name + n - 7, ".rodata") == 0)
-			return m;
-	}
-	return NULL;
 }
 
 int build_package_unload(const char *upatch_name,
@@ -2336,7 +2410,8 @@ int build_package_unload(const char *upatch_name,
 	 */
 	return finalize_object(obj, out_upatch, upatch_name,
 			       DIRECTIVE_UNLOAD, payload_sha256,
-			       NULL, NULL, 0, NULL, pkey_path, cert_path);
+			       NULL, NULL, 0, NULL, NULL, pkey_path,
+			       cert_path);
 }
 
 /*

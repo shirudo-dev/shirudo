@@ -62,6 +62,15 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_config;	/* binding */
+};
+
+/* A struct upatch_config_binding in host order. */
+struct upatch_config {
+	__u32		map_idx;
+	__u32		key;
+	char		base[UPATCH_NAME_MAX];
+	char		map[UPATCH_CONFIG_MAP_MAX];
 };
 
 struct upatch_decoder_view {
@@ -145,6 +154,13 @@ const void *upatch_signed_policy_labels(const struct upatch *u,
 __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
+/* Whether u is a config upatch, with its binding in out when it is. */
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out);
+/*
+ * Decode a struct upatch_config_binding of len bytes: false unless it
+ * names a valid upatch and a map a upatch pins by its name.
+ */
+bool upatch_config_parse(const void *p, size_t len, struct upatch_config *out);
 
 /*
  * A upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that

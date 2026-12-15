@@ -54,8 +54,10 @@ text = open(sys.argv[3]).read()
 assert set(doc) == {"schema", "upatch"} and doc["schema"] == 1, doc
 u = doc["upatch"]
 assert set(u) == {"name", "location", "program_id", "loaded_at", "age_sec",
-                  "payload_sha256", "missed_runs", "programs", "source",
+                  "payload_sha256", "config_base", "config_map",
+                  "config_key", "missed_runs", "programs", "source",
                   "maps"}, u
+assert u["config_base"] is None and u["config_key"] is None, u
 assert u["name"] == "shirudo-test-marker"
 assert u["location"] == "fentry/do_nanosleep"
 assert u["program_id"] > 0

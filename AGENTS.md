@@ -213,9 +213,10 @@ one usually still compiles and passes tests.
   The embedded LSM bootstrap loads during `init`, before its admission
   gates attach. Production deployments authenticate it through the initrd.
   Authorized shirudo tasks may attach, pin and run the signed-loader data-map
-  pattern, because none of those can introduce unsigned code; detach,
-  update and corruption of BPF objects from userspace are denied by the
-  LSM. In the `lsm/bpf` hook the `bool kernel` argument is the
+  pattern, because none of those can introduce unsigned code, and put a
+  config upatch's map, or on its unload a frozen empty map, into a slot
+  of its base's outer map; detach, other updates and corruption of BPF
+  objects from userspace are denied by the LSM. In the `lsm/bpf` hook the `bool kernel` argument is the
   discriminator: calls from inside a signed loader are allowed,
   userspace calls are filtered.
 - **The operator never touches the kernel keyring or the TPM; the

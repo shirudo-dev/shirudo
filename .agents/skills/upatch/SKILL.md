@@ -204,6 +204,12 @@ shirudo build --unload <name> --keys-dir <keys> -o <name>.unload.upatch \
   in an unsigned `.upatch`. It also accepts a precompiled `.bpf.o`.
   Every command that reads a `.upatch` refuses these artifacts, and
   `upatch load` and `upatch info` say what the file is.
+- A config upatch carries only `.rodata` for a base upatch's outer map
+  of maps: `--config-base <base> --config-map <outer-map> --config-key
+  <n>`.
+  `Documentation/upatches/write/config-upatches.rst` says how the base
+  declares the map and reads the slot, and why it must handle an empty
+  one.
 
 ## Build a package
 

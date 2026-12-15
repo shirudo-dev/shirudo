@@ -129,7 +129,7 @@ static void lowest_index_is_kept_in_any_order(void)
 	EXPECT_UEQ(pins.first_xdp_prog, 1);
 }
 
-static void loaded_needs_the_first_link_or_a_program(void)
+static void loaded_needs_the_first_link_a_program_or_a_config(void)
 {
 	struct upatch_pins pins = {};
 
@@ -145,6 +145,14 @@ static void loaded_needs_the_first_link_or_a_program(void)
 	memset(&pins, 0, sizeof(pins));
 	upatch_pins_note(&pins, "xdp_prog_4");
 	EXPECT_TRUE(upatch_pins_loaded(&pins));
+
+	memset(&pins, 0, sizeof(pins));
+	upatch_pins_note(&pins, "configs");
+	EXPECT_FALSE(upatch_pins_loaded(&pins));
+	upatch_pins_note(&pins, "config");
+	EXPECT_TRUE(pins.has_config);
+	EXPECT_TRUE(upatch_pins_loaded(&pins));
+	EXPECT_TRUE(upatch_pins_complete(&pins, 0));
 }
 
 static void complete_means_every_link(void)
@@ -407,7 +415,7 @@ static void a_failed_read_leaves_no_pins(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(names_are_parsed_strictly),
 	UNIT_CASE(lowest_index_is_kept_in_any_order),
-	UNIT_CASE(loaded_needs_the_first_link_or_a_program),
+	UNIT_CASE(loaded_needs_the_first_link_a_program_or_a_config),
 	UNIT_CASE(complete_means_every_link),
 	UNIT_CASE(absent_upatch_has_no_pins),
 	UNIT_CASE(xdp_program_pins_have_one_name),

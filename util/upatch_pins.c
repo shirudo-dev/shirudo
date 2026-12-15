@@ -21,6 +21,7 @@
 #include <shirudo/upatch.h>
 
 #include "paths.h"
+#include "upatch.h"
 #include "upatch_pins.h"
 
 static bool pin_index(const char *entry, const char *prefix, __u32 *out)
@@ -44,6 +45,8 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 
 	if (!strcmp(entry, "link")) {
 		pins->has_link = true;
+	} else if (!strcmp(entry, CONFIG_PIN)) {
+		pins->has_config = true;
 	} else if (pin_index(entry, LINK_PIN_PREFIX, &index)) {
 		if (!pins->nr_links || index < pins->first_link)
 			pins->first_link = index;
@@ -66,7 +69,7 @@ void upatch_pins_note(struct upatch_pins *pins, const char *entry)
 bool upatch_pins_loaded(const struct upatch_pins *pins)
 {
 	return pins->has_link || (pins->nr_links && !pins->first_link) ||
-	       pins->nr_xdp_progs;
+	       pins->nr_xdp_progs || pins->has_config;
 }
 
 bool upatch_pins_complete(const struct upatch_pins *pins, __u32 nr_attach)
@@ -129,6 +132,68 @@ int upatch_pinned(const char *name)
 	if (stat(dir, &st) == 0)
 		return 1;
 	return errno == ENOENT ? 0 : -errno;
+}
+
+int upatch_pin_config(const char *name, struct upatch_config *out)
+{
+	struct upatch_config_binding binding;
+	char dir[PATH_MAX];
+	ssize_t len;
+
+	if (upatch_pin_path(dir, sizeof(dir), name, NULL))
+		return -ENAMETOOLONG;
+	len = getxattr(dir, XATTR_CONFIG, &binding, sizeof(binding));
+	if (len < 0)
+		return errno == ERANGE ? -EINVAL : -errno;
+	if (!upatch_config_parse(&binding, (size_t)len, out))
+		return -EINVAL;
+	return 0;
+}
+
+static int config_of(const char *entry, const char *base, char *first,
+		     size_t cap, int count)
+{
+	char name[UPATCH_NAME_MAX];
+	struct upatch_config config;
+	int ret;
+
+	if (upatch_name_from_bpffs(name, sizeof(name), entry) ||
+	    !upatch_name_valid(name))
+		return count;
+	ret = upatch_pin_config(name, &config);
+	if (ret == -ENODATA || ret == -ENOENT)
+		return count;
+	if (ret)
+		return ret;
+	if (strcmp(config.base, base))
+		return count;
+	ret = upatch_loaded_pins(name);
+	if (ret <= 0)
+		return ret < 0 ? ret : count;
+	if (!count && strscpy(first, name, cap) < 0)
+		return -ENAMETOOLONG;
+	return count + 1;
+}
+
+int upatch_configs_of(const char *base, char *first, size_t cap)
+{
+	struct dirent *e;
+	int count = 0;
+	DIR *d;
+
+	d = opendir(BPFFS_UPATCHES_DIR);
+	if (!d)
+		return errno == ENOENT ? 0 : -errno;
+	errno = 0;
+	while (count >= 0 && (e = readdir(d))) {
+		if (e->d_name[0] != '.')
+			count = config_of(e->d_name, base, first, cap, count);
+		errno = 0;
+	}
+	if (count >= 0 && errno)
+		count = -errno;
+	closedir(d);
+	return count;
 }
 
 int upatch_each_link(const char *name,

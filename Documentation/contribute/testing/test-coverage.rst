@@ -480,6 +480,19 @@ signed config image.
        property's value is handed ``x=y,z``.
        The load of a jar without an ``Agent-Class`` reports no
        ``java_attach`` and attaches to nothing.
+   * - ``t3125-config``
+     - A config upatch is refused before its base is loaded
+       (``base_missing``), then fills its slot of the base's outer map,
+       where the base's program reads its ``.rodata``. A second config
+       for the same slot, a config another key signed, a config for a
+       key past the end of the base's map and a config whose base is a
+       config are refused (``base_mismatch``), ``upatch get`` of a
+       config shows the slot as its location and its binding, in text
+       and JSON, ``upatch map`` and ``upatch map --all`` skip the base's
+       outer map, a config for another slot loads, and the
+       base's unload is refused while configs are loaded
+       (``base_in_use``). A config's unload puts zeros in its slot, so the
+       second config then loads.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with

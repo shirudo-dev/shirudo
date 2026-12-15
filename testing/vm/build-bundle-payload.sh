@@ -245,6 +245,55 @@ build_many_fixture()
 		--cert "$FIXTURE_WORK/trusted/cert.der" >/dev/null
 }
 
+# A config upatch for slot $2 of the base, or of base $4, signed with the
+# key in $3.
+build_config_fixture()
+{
+	local name="$1" key="$2" keys_dir="$3"
+	local base="${4:-shirudo-test-config-base}"
+
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/testing/fixtures/config.bpf.c" \
+			-o "$TMP_DIR/fixtures/$name.upatch" \
+			--name "$name" --vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--config-base "$base" \
+			--config-map config_slots --config-key "$key" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" >/dev/null
+	)
+}
+
+# The base, a config for each of its first two slots, a second config for
+# slot 0 and one with another enrolled signer, and their directives.
+build_config_fixtures()
+{
+	local name payload
+
+	build_fixture config-base.bpf.c shirudo-test-config-base \
+		"$FIXTURE_WORK/trusted" >/dev/null
+	build_config_fixture shirudo-test-config-a 0 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-b 0 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-c 1 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-own 2 "$FIXTURE_WORK/own"
+	build_config_fixture shirudo-test-config-far 4 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-nested 0 \
+		"$FIXTURE_WORK/trusted" shirudo-test-config-a
+	for name in shirudo-test-config-base shirudo-test-config-a \
+		    shirudo-test-config-b shirudo-test-config-c; do
+		payload="$($REPO_ROOT/shirudo upatch info \
+			"$TMP_DIR/fixtures/$name.upatch" --json |
+			python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" --unload \
+			"$name" --payload-sha256 "$payload" \
+			-o "$TMP_DIR/fixtures/$name.unload.upatch" \
+			--key "$FIXTURE_WORK/trusted/signing_key.pem" \
+			--cert "$FIXTURE_WORK/trusted/cert.der" >/dev/null
+	done
+}
+
 build_tree_test_registry()
 {
 	local registry_dir="$TMP_DIR/fixtures/tree-oci"
@@ -1448,6 +1497,7 @@ queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
 queue_fixture build_java_watch_fixture
+queue_fixture build_config_fixtures
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \

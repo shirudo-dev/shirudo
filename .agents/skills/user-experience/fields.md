@@ -29,6 +29,9 @@ last column, never aligned with the names here.
 | Payload kind | `Payload type:` | KIND, as TYPE is taken | `payload_type`, `bpf` or `java` | `upatch info`, `upatch list` | |
 | Payload digest | `Payload sha256:` | PAYLOAD | `payload_sha256` | `upatch info`, `upatch get`, `upatch list` | |
 | Payload an unload names | `Unload payload:` | | `unload_payload_sha256` | `upatch info` | |
+| Base a config upatch goes into | `Config base:`, under `Signed sections:` in `upatch info` | | `config_base` | `upatch info`, `upatch get` | |
+| Outer map of that base | `Config map:`, under `Signed sections:` in `upatch info` | | `config_map` | `upatch info`, `upatch get` | |
+| Key of the config's slot in it | `Config key:`, under `Signed sections:` in `upatch info` | | `config_key` | `upatch info`, `upatch get` | |
 | Path of the file | `Path:` | | `path` | `upatch info`, `keys` | |
 | Version of the container format | `Format version:` | | `format_version` | `upatch info` | |
 | Verifier log size the writer set | `Log buffer size:` | | `log_buffer_size` | `upatch info` | `log_buf_sz` in the header, as the format names it |
