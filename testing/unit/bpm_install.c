@@ -17,6 +17,7 @@
 
 #include "archive_test.h"
 #include "bpm_install.h"
+#include "config_test.h"
 #include "bpm_state.h"
 #include "upatch.h"
 #include "unit.h"
@@ -221,6 +222,29 @@ static void an_upgrade_unloads_the_old_version_first(void)
 	remove_root();
 }
 
+/*
+ * A config upatch fills a slot of its base, so it goes in after the
+ * other members and out before them, whatever its name. Its archive
+ * starts with the byte P.
+ */
+static void configs_load_last_and_unload_first(void)
+{
+	struct bpm_install in;
+
+	new_root();
+	make_dir("bpm/packages/sample/1/upatches");
+	config_write(root, "bpm/packages/sample/1/upatches/a.upatch");
+	put_file("bpm/packages/sample/1/upatches/a.unload.upatch", 'Y');
+	put_file("bpm/packages/sample/1/upatches/c.upatch", 'q');
+	put_file("bpm/packages/sample/1/upatches/c.unload.upatch", 'Q');
+	open_and_extract(&in);
+	config_write(root, "bpm/packages/sample/2/upatches/a.upatch");
+	ASSERT_EQ(bpm_install_load(&in, "1"), 0);
+	EXPECT_STREQ(order, "-Y-Q+b+P");
+	ASSERT_EQ(bpm_install_close(&in, 0), 0);
+	remove_root();
+}
+
 static void a_failed_upgrade_loads_the_old_version_again(void)
 {
 	struct bpm_install in;
@@ -344,6 +368,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_name_that_is_no_single_entry_is_refused),
 	UNIT_CASE(a_refused_load_is_undone_and_the_version_removed),
 	UNIT_CASE(an_upgrade_unloads_the_old_version_first),
+	UNIT_CASE(configs_load_last_and_unload_first),
 	UNIT_CASE(a_failed_upgrade_loads_the_old_version_again),
 	UNIT_CASE(nothing_is_reached_through_a_symbolic_link),
 	UNIT_CASE(a_mount_below_the_state_root_is_refused),

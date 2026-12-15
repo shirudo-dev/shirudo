@@ -4523,9 +4523,12 @@ done:
 	/* Outside the register lock: a JVM may take its time to answer. */
 	if (java_attach)
 		java_attach_loaded(&u, name, args->no_java_attach, &rep);
-	if (ret == 1 && rep.category &&
-	    !strcmp(rep.category, "attach_target_missing"))
-		ret = UPATCH_INSTALL_TARGET_MISSING;
+	if (ret == 1 && rep.category) {
+		if (!strcmp(rep.category, "attach_target_missing"))
+			ret = UPATCH_INSTALL_TARGET_MISSING;
+		else if (!strcmp(rep.category, "base_missing"))
+			ret = UPATCH_INSTALL_BASE_MISSING;
+	}
 	upatch_close(&u);
 	xfree(buf, len + 1);
 	if (report)
@@ -4545,8 +4548,14 @@ static int cmd_upatch_load(int argc, const char **argv)
 	if (err)
 		return err == OPT_DONE ? 0 : err;
 	err = upatch_load(&args, -1);
-	/* Only the tree sync tells a missing target apart; 2 is a usage error. */
-	return err == UPATCH_INSTALL_TARGET_MISSING ? 1 : err;
+	/*
+	 * Only the tree sync tells a missing target or base apart; 2 is a
+	 * usage error.
+	 */
+	if (err == UPATCH_INSTALL_TARGET_MISSING ||
+	    err == UPATCH_INSTALL_BASE_MISSING)
+		return 1;
+	return err;
 }
 
 /*

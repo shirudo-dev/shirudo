@@ -399,6 +399,41 @@ static bool build_version_ok(const char *s)
 	return s && strlen(s) < 128 && bpm_semver_valid(s);
 }
 
+/* A name of [upatches.config], given once and not empty. */
+static int build_parse_config_name(const char *value, char *out, size_t cap)
+{
+	if (out[0] || build_parse_string(value, out, cap) || !out[0])
+		return -EINVAL;
+	return 0;
+}
+
+static int build_parse_config(struct bpm_build_upatch *u, const char *key,
+			      const char *value)
+{
+	__u64 slot;
+
+	if (!strcmp(key, "base"))
+		return build_parse_config_name(value, u->config.base,
+					       sizeof(u->config.base));
+	if (!strcmp(key, "map"))
+		return build_parse_config_name(value, u->config.map,
+					       sizeof(u->config.map));
+	if (strcmp(key, "key") || u->config_key_set ||
+	    parse_u64(value, strlen(value), UINT32_MAX, &slot))
+		return -EINVAL;
+	u->config.key = (__u32)slot;
+	u->config_key_set = true;
+	return 0;
+}
+
+/* A config names its base, the map and the key, and is BPF. */
+static bool build_config_ok(const struct bpm_build_upatch *u)
+{
+	return !u->config_present ||
+	       (u->config.base[0] && u->config.map[0] && u->config_key_set &&
+		!strcmp(u->type, "bpf") && !u->n_policies);
+}
+
 /*
  * A BPF upatch, or a Java agent jar, which has no maps to rewrite or
  * label and no programs for the tree's device classes.
@@ -466,6 +501,7 @@ static bool build_bare_key(const char *key, bool dots)
 static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 {
 	struct bpm_build_upatch *upatch = NULL, *tree_owner = NULL;
+	struct bpm_build_upatch *config = NULL;
 	struct bpm_build_policy *policy = NULL;
 	struct bpm_build_rodata *rodata = NULL;
 	struct bpm_build_file *file = NULL;
@@ -508,6 +544,7 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				return -EINVAL;
 			file = NULL;
 			upatch = NULL;
+			config = NULL;
 			rodata = NULL;
 			policy = NULL;
 			tree_section = !array &&
@@ -550,6 +587,11 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				policy = &tree_owner->policies[tree_owner->n_policies++];
 			} else if (array) {
 				return -EINVAL;
+			} else if (!strcmp(section, "upatches.config")) {
+				if (!tree_owner || tree_owner->config_present)
+					return -EINVAL;
+				tree_owner->config_present = true;
+				config = tree_owner;
 			} else if (tree_section) {
 				/* The tree tables qualify the preceding [[upatches]]. */
 				if (!tree_owner)
@@ -624,6 +666,9 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				return -EINVAL;
 			}
 			if (build_parse_string(value, dst, cap))
+				return -EINVAL;
+		} else if (config) {
+			if (build_parse_config(config, key, value))
 				return -EINVAL;
 		} else if (policy) {
 			if (!strcmp(key, "id")) {
@@ -756,7 +801,8 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			strscpy_literal(u->type, "bpf");
 		for (p = u->type; *p; p++)
 			*p = (char)tolower((__u8)*p);
-		if (!build_upatch_type_ok(u) || build_default_targets(u))
+		if (!build_upatch_type_ok(u) || !build_config_ok(u) ||
+		    build_default_targets(u))
 			return -EINVAL;
 		for (size_t j = 0; j < u->n_rodata; j++) {
 			struct bpm_build_rodata *r = &u->rodata[j];
@@ -1515,7 +1561,8 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			}
 		}
 		ret = build_package_load(bpf_o, src_path, load, name,
-					 labels, nr_labels, NULL,
+					 labels, nr_labels,
+					 u->config_present ? &u->config : NULL,
 					 usrc, pkey, cert);
 		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
 		if (bpf_o == object)

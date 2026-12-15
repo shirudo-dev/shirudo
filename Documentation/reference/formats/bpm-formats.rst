@@ -156,10 +156,11 @@ reserved and cannot be ``[[files]]`` or upatch targets.
 
 On install the target loads every regular file in the archive's
 ``upatches/`` whose name ends in ``.upatch`` but not in
-``.unload.upatch``, in name order. Uninstall
-and upgrade apply the package's ``<base>.unload.upatch`` files in reverse
-name order, and a rolled back install or upgrade reloads each one's
-``<base>.upatch``. A name that starts with ``.`` is neither.
+``.unload.upatch``, in name order, config upatches after the others.
+Uninstall and upgrade apply the package's ``<base>.unload.upatch`` files
+in reverse name order, those of config upatches first, and a rolled back
+install or upgrade reloads each one's ``<base>.upatch``. A name that
+starts with ``.`` is neither.
 
 Archive reader rules
 ~~~~~~~~~~~~~~~~~~~~

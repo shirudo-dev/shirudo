@@ -89,12 +89,14 @@ globals and no program:
            .limit  = 42,
    };
 
-``shirudo build --config-base`` names the base, its outer map and the
-key of the config's slot (:doc:`/reference/cli/build`). The helper
-refuses an object with a program or without ``.rodata``. The binding
-rides in the signed ``UCFG`` section
+``shirudo build --config-base``, or a ``[upatches.config]`` table in a
+Beefile, names the base, its outer map and the key of the config's slot
+(:doc:`/reference/cli/build`, :doc:`/reference/formats/beefile`). The
+helper refuses an object with a program or without ``.rodata``. The
+binding is in the signed ``UCFG`` section
 (:doc:`/reference/formats/upatch-format`), so the slot a config fills
-is the one its signer chose.
+is the one its signer chose. ``[[upatches.rodata]]`` entries generate
+the values as they do for any upatch.
 
 Load, unload and order
 ----------------------
@@ -113,5 +115,8 @@ with ``base_in_use``, and so are the purge of its key and a tree leave
 that would take it before its configs. Upgrading a base means unloading
 its configs, then the base, and loading them again in the other order.
 
-Boot restore loads configs after every other archived upatch, and a
-key purge unloads configs first.
+The commands that load several upatches put configs after the others:
+boot restore after every other archived upatch, ``bpm install`` after
+the package's other upatches. ``bpm uninstall`` and a key purge unload
+configs first. A config in another package than its base therefore
+needs the base's package installed first, and its own removed first.

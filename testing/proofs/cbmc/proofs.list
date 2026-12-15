@@ -158,7 +158,7 @@ bpm-beefile-string	--unwind 15 LEN=0-12
 bpm-beefile-array	--unwind 12 --unwindset build_parse_string_array.4:5
 bpm-beefile-array-long	--max-field-sensitivity-array-size 1028 --unwind 12 --unwindset harness.0:1024,memcpy.0:1025,build_parse_string_array.2:1026,build_parse_string.1:257 LEN=1023-1025
 bpm-beefile-lines	--unwind 14 LEN=0-10
-bpm-beefile-tables	--unwind 40 LEN=0-7
+bpm-beefile-tables	--unwind 40 --unwindset strlen.0:60 LEN=0-12
 bpm-beefile-names	--unwind 131
 bpm-beefile-version	--unwind 13 LEN=5-9
 bpm-beefile-targets	--unwind 11 --unwindset strlen.0:24 LEN=0-8

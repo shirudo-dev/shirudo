@@ -322,7 +322,10 @@ build_tree_test_registry()
 		"$tree_skip_unload_payload" "$uprobe_payload" \
 		"$TMP_DIR/fixtures/shirudo-test-java.upatch" \
 		"$TMP_DIR/fixtures/shirudo-test-java.unload.upatch" \
-		"$java_payload" "$java_unload_payload" <<'PY'
+		"$java_payload" "$java_unload_payload" \
+		"$TMP_DIR/fixtures/shirudo-test-config-absent.upatch" \
+		"$TMP_DIR/fixtures/shirudo-test-config-absent-a.upatch" \
+		"$config_absent_payload" "$config_absent_a_payload" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -335,6 +338,8 @@ skip_unload_path, absent_path = map(pathlib.Path, sys.argv[10:12])
 skip_unload_payload, absent_payload = sys.argv[12:14]
 java_path, java_unload_path = map(pathlib.Path, sys.argv[14:16])
 java_payload, java_unload_payload = sys.argv[16:18]
+config_absent_path, config_absent_a_path = map(pathlib.Path, sys.argv[18:20])
+config_absent_payload, config_absent_a_payload = sys.argv[20:22]
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -409,6 +414,15 @@ java_artifact = artifact("shirudo/tree-java", java_path,
 java_unload_artifact = artifact("shirudo/tree-java-unload", java_unload_path,
                                 "shirudo-test-java.unload.upatch",
                                 java_unload_payload)
+# A base whose uprobe target the VM lacks, and a config of it.
+config_absent_artifact = artifact("shirudo/tree-config-absent",
+                                  config_absent_path,
+                                  "shirudo-test-config-absent.upatch",
+                                  config_absent_payload)
+config_absent_a_artifact = artifact("shirudo/tree-config-absent-a",
+                                    config_absent_a_path,
+                                    "shirudo-test-config-absent-a.upatch",
+                                    config_absent_a_payload)
 
 this_node = {"architecture": [node_arch], "labels": {"env": ["tree-test"]}}
 other_node = {"architecture": [node_arch],
@@ -459,11 +473,16 @@ operations = [
     operation(23, "shirudo-test-java", this_node, java_artifact),
     operation(24, "shirudo-test-java", this_node, java_unload_artifact,
               op="delete"),
+    # t7127: a base the node skips for its uprobe target, then its config.
+    operation(25, "shirudo-test-config-absent", this_node,
+              config_absent_artifact),
+    operation(26, "shirudo-test-config-absent-a", this_node,
+              config_absent_a_artifact),
 ]
 heads = {"stable": 2, "updated": 3, "deleted": 4, "restored": 5,
          "kconfig": 6, "reloaded": 7, "outcomes": 10, "stopped": 12,
          "fetched": 13, "fixes": 16, "keepalive": 19, "unmatched": 22,
-         "java-added": 23, "java-deleted": 24}
+         "java-added": 23, "java-deleted": 24, "config-skipped": 26}
 for generation, (reference, head) in enumerate(heads.items(), start=1):
     publication = {
         "schema": 1,
@@ -508,7 +527,8 @@ PY
 
 	for reference in stable updated deleted restored kconfig reloaded \
 			 outcomes stopped fetched fixes keepalive unmatched \
-			 java-added java-deleted move-stable move-accepting; do
+			 java-added java-deleted config-skipped move-stable \
+			 move-accepting; do
 		openssl cms -sign -binary -md sha512 \
 			-in "$payloads-$reference.json" \
 			-signer "$FIXTURE_WORK/trusted/cert.der" \
@@ -538,7 +558,7 @@ empty_config = b"{}"
 for reference in ("stable", "updated", "deleted", "restored", "kconfig",
                   "reloaded", "outcomes", "stopped", "fetched", "fixes",
                   "keepalive", "unmatched", "java-added", "java-deleted",
-                  "move-stable", "move-accepting"):
+                  "config-skipped", "move-stable", "move-accepting"):
     # The second tree has a repository of its own.
     repo = registry / "shirudo" / "upatch-tree"
     tag = reference
@@ -1528,6 +1548,12 @@ tree_skip_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uprobe_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe-multi.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+config_absent_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-config-absent.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+config_absent_a_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-config-absent-a.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uretprobe_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uretprobe-multi.upatch" --json |

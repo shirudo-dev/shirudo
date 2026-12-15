@@ -815,19 +815,54 @@ void upatch_close(struct upatch *u)
 {
 }
 
-/* The operation pending.json names is the one sync installs. */
+/* Whether the base of the config being installed has a status file. */
+static bool base_skipped;
+
+/*
+ * The operation pending.json names is the one sync installs. An absent
+ * one is a upatch whose module is not loaded, or a config whose base the
+ * tree skipped; a config refused for its base otherwise is a failure.
+ */
 int upatch_install(const char *path)
 {
+	bool config;
 	int ret;
 
 	__CPROVER_assert(installing >= 0 && installing < NOPS,
 			 "an install follows its pending record");
-	if (installing >= 0 && installing < NOPS && module_absent[installing])
-		return UPATCH_INSTALL_TARGET_MISSING;
-	__CPROVER_assume(ret == 0 || ret == 1 || ret == -EIO);
+	base_skipped = false;
+	if (installing >= 0 && installing < NOPS && module_absent[installing]) {
+		base_skipped = config;
+		return config ? UPATCH_INSTALL_BASE_MISSING :
+				UPATCH_INSTALL_TARGET_MISSING;
+	}
+	__CPROVER_assume(ret == 0 || ret == 1 || ret == -EIO ||
+			 ret == UPATCH_INSTALL_BASE_MISSING);
 	if (ret)
 		failed = true;
 	return ret;
+}
+
+int seal_open_read(const char *path)
+{
+	return 3;
+}
+
+int upatch_open_fd(int fd, struct upatch *out)
+{
+	return 0;
+}
+
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out)
+{
+	out->base[0] = 'b';
+	out->base[1] = '\0';
+	return true;
+}
+
+bool seal_owns(const char *path)
+{
+	return base_skipped;
 }
 
 int upatch_remove(const char *path)

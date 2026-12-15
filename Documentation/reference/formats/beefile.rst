@@ -40,6 +40,8 @@ a package may have:
        update
      [[upatches.policy]]              up to 64 per upatch
        id, bit, paths                 signed policy labels
+     [upatches.config]                once per upatch
+       base, map, key                 the slot of a config upatch
      [upatches.tree]                  once per upatch
        id                             the operation's identity
        load_artifact, unload_artifact what add and delete publish
@@ -76,7 +78,8 @@ File
    * - Array
      - Of quoted strings, on the same line.
    * - Number
-     - Only for a policy ``bit``, read as hexadecimal.
+     - Only for a policy ``bit``, read as hexadecimal, and a config
+       ``key``, read as decimal.
    * - Comment
      - ``#`` outside a string, to the end of the line.
    * - Not supported
@@ -95,8 +98,8 @@ read the publication.
 Nesting
 ~~~~~~~
 
-``[[upatches.rodata]]``, ``[[upatches.policy]]`` and the
-``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
+``[[upatches.rodata]]``, ``[[upatches.policy]]``, ``[upatches.config]``
+and the ``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
 them. Write an entry's own keys before its first sub-table: a key after
 ``[upatches.tree]`` belongs to that table.
 
@@ -237,9 +240,10 @@ from the artifact's payload digest, so a package always ships both.
 
 Keep both targets directly under ``upatches/``. On a target, ``bpm
 install`` loads every file in the package's ``upatches/`` directory whose
-name contains ``.upatch`` but not ``.unload.upatch``, in name order, and
-``bpm uninstall`` applies every ``upatches/*.unload.upatch`` in reverse
-name order. ``bpm upgrade`` applies the old version's unload directives
+name contains ``.upatch`` but not ``.unload.upatch``, in name order with
+config upatches after the others, and ``bpm uninstall`` applies every
+``upatches/*.unload.upatch`` in reverse name order with those of config
+upatches first. ``bpm upgrade`` applies the old version's unload directives
 before it loads the new version, and pairs ``<x>.unload.upatch`` with
 ``<x>.upatch`` to restore the old version when the new one fails. An
 artifact elsewhere is shipped but never loaded.
@@ -409,6 +413,53 @@ treat them as read-only by contract. Root can give its own processes
 any bit, through a file system it mounts whose executables carry the
 xattr, so let a bit restrict what a task may do, never exempt it from a
 rule.
+
+``[upatches.config]``
+~~~~~~~~~~~~~~~~~~~~~
+
+Optional, once per upatch, with each key once. Makes the upatch a
+config upatch, as ``shirudo build --config-base`` does
+(:doc:`/reference/cli/build`): a BPF object without programs whose
+``.rodata`` goes into one slot of an outer map of its base upatch.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 14 10 58
+
+   * - Key
+     - Type
+     - Required
+     - Rules
+   * - ``base``
+     - string
+     - yes
+     - The name of the base upatch, a valid upatch name other than this
+       one's.
+   * - ``map``
+     - string
+     - yes
+     - The base's pinned outer map: 1 to 15 letters, digits and ``_``,
+       not starting with ``obs_i_``.
+   * - ``key``
+     - number
+     - yes
+     - The key of the slot, 0 to 4294967295, in decimal.
+
+``bpm build`` refuses the table on a ``java`` upatch and on one with
+``[[upatches.policy]]``. The base can ship in the same package or in
+another one installed first: ``bpm install`` loads a package's config
+upatches after its other upatches, and the target refuses a config
+whose base is not loaded or was signed by another key.
+
+.. code-block:: toml
+
+   [[upatches]]
+   source = "policy.bpf.c"
+
+   [upatches.config]
+   base = "<base-upatch>"
+   map = "<outer-map>"
+   key = 0
 
 ``[upatches.tree]``
 ~~~~~~~~~~~~~~~~~~~

@@ -493,8 +493,9 @@ signed config image.
        base's unload is refused while configs are loaded
        (``base_in_use``). A config's unload puts zeros in its slot, so the
        second config then loads. ``t5110`` covers the order of boot
-       restore, and the ``upatch`` unit cases cover it and that of the
-       key purge.
+       restore, the ``upatch`` unit cases cover it and that of the key
+       purge, and the ``bpm_install`` and ``bpm_cleanup`` ones that of
+       ``bpm``.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1357,6 +1358,12 @@ signed config image.
        the payload already loaded, as one retried after a stop, has a
        JVM started since the load take the agent and leaves alone the
        one that has it.
+   * - ``t7127-bpm-tree-config-skipped``
+     - After ``t7117``. The node skips the ``add`` of a base upatch
+       whose uprobe target it lacks, and the ``add`` of that base's
+       config upatch after it: both get outcome 3, the config the
+       status ``skipped: base not loaded``, and the next sync has
+       nothing left to apply.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

@@ -449,12 +449,15 @@ Packages, archives and Beefiles
    * - ``bpm-beefile-tables``
      - ``build_parse_spec()``, ``build_add_target()``
      - One table header after every count of its kind up to the limit;
-       ``[upatches.tree]`` and the sub-tables without a upatch; four
-       fixed targets
+       ``[upatches.tree]``, ``[upatches.config]`` and the sub-tables
+       without a upatch; two ``[upatches.config]`` of one upatch, and
+       ``base``, ``map`` or ``key`` twice in one; four fixed targets
      - ``[[files]]``, ``[[upatches]]``, ``[[upatches.rodata]]`` and
        ``[[upatches.policy]]`` are counted below 128, 128, 16 and 64 and
        refused there; a table without its upatch is refused and counted
-       nowhere; ``Beefile``, ``README.md``, ``cert.der`` and
+       nowhere; a second ``[upatches.config]`` is refused, and so is a
+       second ``base``, ``map`` or ``key`` in one, which keeps the
+       first; ``Beefile``, ``README.md``, ``cert.der`` and
        ``build-environment.json`` are no targets, nor is a path below
        one of them
 

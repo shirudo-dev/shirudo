@@ -201,7 +201,8 @@ the label as foreign. In the initrd, ``init`` binds
      - ``bpm tree sync``
      - ``0600``
      - ``skipped: module not loaded`` for an ``add`` operation whose
-       target is absent.
+       target is absent, ``skipped: base not loaded`` for the ``add`` of
+       a config upatch whose base the tree skipped.
    * - ``bpm/tree-leaving.json``
      - ``bpm tree sync``
      - ``0600``

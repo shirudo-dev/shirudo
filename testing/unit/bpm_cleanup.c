@@ -12,6 +12,7 @@
 
 #include "bpm_cleanup.h"
 #include "bpm_state.h"
+#include "config_test.h"
 #include "upatch.h"
 #include "unit.h"
 
@@ -111,6 +112,21 @@ static void load_without_directive_stops_uninstall(void)
 	finish_package(&p);
 }
 
+/* The directive of a config upatch goes first, its archive the P. */
+static void a_config_unloads_before_the_others(void)
+{
+	struct package p = {};
+
+	new_package(&p);
+	config_write(p.fd, "sample/1/upatches/a.upatch");
+	put_file(p.fd, "sample/1/upatches/a.unload.upatch", 'a');
+	put_file(p.fd, "sample/1/upatches/b.upatch", 'l');
+	put_file(p.fd, "sample/1/upatches/b.unload.upatch", 'b');
+	ASSERT_EQ(bpm_uninstall_at(p.fd, &p.st), 0);
+	EXPECT_STREQ(order, "ab");
+	finish_package(&p);
+}
+
 static void retry_finishes_a_partly_removed_package(void)
 {
 	struct package p = {};
@@ -146,6 +162,7 @@ static void cleanup_requires_a_single_child_directory(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(uninstall_retires_all_versions_after_detach),
 	UNIT_CASE(load_without_directive_stops_uninstall),
+	UNIT_CASE(a_config_unloads_before_the_others),
 	UNIT_CASE(retry_finishes_a_partly_removed_package),
 	UNIT_CASE(cleanup_requires_a_single_child_directory),
 	{}

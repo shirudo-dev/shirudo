@@ -297,6 +297,8 @@ int upatch_remove_fd(const char *path, int fd);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2
+/* A config upatch whose base is not loaded, which a tree skips with it. */
+#define UPATCH_INSTALL_BASE_MISSING	3
 
 struct cert;
 
