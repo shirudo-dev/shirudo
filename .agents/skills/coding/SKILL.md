@@ -63,6 +63,11 @@ Read [shape.md](shape.md) before changing a function body, an
 interface, a parser of outside bytes, or code that shares state. It
 covers functions, resources, errors, types, bounds and hot paths.
 
+Before adding or changing an external library or its version source,
+check `.github/dependabot.yml` and the supported dependency manifests in
+the tree. Add any uncovered manifest directory to Dependabot, or record
+why the dependency source needs a different update path.
+
 ## Use rust/src/util/, and grow it
 
 Read [util.md](util.md) before writing a parser, a check, a path, a
