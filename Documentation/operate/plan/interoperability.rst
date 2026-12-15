@@ -135,6 +135,59 @@ What common software sees:
    * - systemd
      - Starts units without its BPF-based settings, see the next section.
 
+Other BPF users in shared enforcement
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Mechanism: A runtime image built with ``enforcement.mode = shared``
+   leaves ``bpf()`` to root for objects of its own, and keeps shirudo's
+   maps, programs, links and private bpffs out of its reach, see
+   :doc:`/internals/enforcement`. Use it only where root is trusted with
+   BPF (A17 in :doc:`/security/threat-model`).
+:Still refused: an LSM program, a modify-return (``fmod_ret``)
+   program and a program that calls ``bpf_override_return()``
+   (``LoadNotLoader``), opening a pin in ``/run/shirudo/bpffs``
+   (``ObjGet``), creating a pin or any other entry there
+   (``PinEntry``), a descriptor of a map, program or link shirudo owns,
+   which fails with ``ENOENT`` as if it did not exist and moves no
+   counter, and every command shirudo has not classified
+   (``BpfCommand``). Tokens work: root may delegate BPF to a user
+   namespace, and the tasks there get what root gets. The kexec,
+   lockdown, keyring, TPM, image and seal guards are those of
+   ``strict``, so ``bpf_probe_write_user()`` stays unavailable.
+:What to do: Load datapaths and tracing tools as on any host.
+
+What common software sees in shared enforcement:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - Software
+     - Effect
+   * - Cilium and other BPF datapaths
+     - Create their maps, load and attach their tc, XDP, cgroup and
+       socket programs, and pin under ``/sys/fs/bpf``. An agent that
+       walks every id, as Cilium's does at each metrics collection,
+       skips shirudo's objects without moving a counter.
+   * - ``bpftool``
+     - ``prog show``, ``map show`` and ``link show`` list root's objects
+       and leave out shirudo's.
+   * - bcc, bpftrace, ``perf`` with BPF
+     - Work, older ones that attach with ``PERF_EVENT_IOC_SET_BPF``
+       included, except tools that attach LSM or ``fmod_ret`` programs
+       or call ``bpf_override_return()``.
+   * - Tetragon, Falco's eBPF drivers, bpfjailer
+     - The parts that load LSM or ``fmod_ret`` programs fail; the rest
+       works.
+   * - systemd
+     - Its BPF-based settings work except ``RestrictFileSystems=``,
+       which is an LSM program; units that set it start without it.
+       ``PrivateBPF=`` and ``BPFDelegate*=`` delegate BPF to the unit
+       with a token, and the unit gets what root gets.
+   * - LXD, Incus
+     - ``security.delegate_bpf`` delegates BPF to a container with a
+       token, and the container gets what root gets.
+
 systemd's BPF-based settings
 ----------------------------
 
@@ -412,10 +465,12 @@ Hibernation and suspend
 Containers and Kubernetes
 -------------------------
 
-:BPF: The gates apply in every namespace. ``BPF_TOKEN_CREATE`` is refused
-   (``BpfCommand``), so a bpffs mounted with ``delegate_cmds=`` and its
-   kin gives a container nothing. A container may mount a bpffs of its
-   own, but nothing can be pinned there (``ObjPin``).
+:BPF: The gates apply in every namespace. In strict enforcement
+   ``BPF_TOKEN_CREATE`` is refused (``BpfCommand``), so a bpffs mounted
+   with ``delegate_cmds=`` and its kin gives a container nothing; in
+   shared enforcement the container gets what root gets. A container
+   may mount a bpffs of its own, but in strict enforcement nothing can
+   be pinned there (``ObjPin``).
 :Device rules: On cgroup v2, container runtimes and systemd enforce
    device access with ``BPF_PROG_TYPE_CGROUP_DEVICE`` programs, and their
    loads are refused (``LoadNotLoader``). How a runtime reacts is up to
