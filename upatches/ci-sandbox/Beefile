@@ -39,8 +39,15 @@ id = "gitlab-job"
 bit = 0x400
 paths = ["/opt/gitlab-ci/bin/bash"]
 
+# The Gitea runner itself, which starts its jobs as its own children:
+# see "Set up a Gitea runner" in README.md.
+[[upatches.policy]]
+id = "gitea-job"
+bit = 0x800
+paths = ["/opt/gitea-ci/bin/gitea-runner"]
+
 # The files no job opens: sandbox.toml names this policy as the secrets
-# of ci-job and gitlab-job.
+# of ci-job, gitlab-job and gitea-job.
 [[upatches.policy]]
 id = "ci-secrets"
 bit = 0x200

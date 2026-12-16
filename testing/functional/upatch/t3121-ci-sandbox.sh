@@ -16,9 +16,11 @@
 # same steps run as a stage of a GitLab job, which gitlab-run-exec.sh
 # starts as the custom executor does. A later stage reaches a process that
 # an earlier one left only without the upatch, and gitlab-cleanup-exec.sh
-# ends that process with the job. A job that did not start from the
-# labeled worker is left alone, and so is every job once the upatch is
-# unloaded.
+# ends that process with the job. The jobs of a Gitea runner, which
+# starts them as its own children, get the same rules but share one job
+# with the runner: they read its token and each other. A job that did not
+# start from the labeled worker is left alone, and so is every job once
+# the upatch is unloaded.
 #
 # t3121-ci-sandbox.py plays the attacker's host, the CI service, the
 # agent and the job. The upatch is built with probe.Beefile and the rules
@@ -37,6 +39,7 @@ ACT="$PWD/functional/upatch/t3121-ci-sandbox.py"
 W=/tmp/shirudo-ci-sandbox
 WORKER=$W/runner/bin/Runner.Worker
 GITLAB_SHELL=$W/gitlab/bin/bash
+GITEA_RUNNER=$W/gitea/bin/gitea-runner
 RUN_EXEC="$PWD/../upatches/ci-sandbox/gitlab-run-exec.sh"
 CLEANUP_EXEC="$PWD/../upatches/ci-sandbox/gitlab-cleanup-exec.sh"
 ATTACKER_V4=198.51.100.7
@@ -139,6 +142,17 @@ leftover_jobs() {
 	sed "/ t3121-flush\$/d" "$W/loot" >"$W/delivered"
 }
 
+# Run three jobs of a Gitea runner: the first leaves a process that
+# reads the second, and the third reads the runner. $W/report gets what
+# each printed.
+gitea_jobs() {
+	rm -f "$W/job/next.pid" "$W/job/next.sock" "$W/job/leftover" &&
+	true >"$W/loot" &&
+	python3 "$ACT" gitea "$W" "$GITEA_RUNNER" >"$W/report" &&
+	python3 "$ACT" flush "$W" &&
+	sed "/ t3121-flush\$/d" "$W/loot" >"$W/delivered"
+}
+
 # What the steps of a job report in the sandbox.
 sandboxed() {
 	cat <<-\EOT
@@ -235,11 +249,12 @@ test_expect_success 'without the upatch, a GitLab stage reaches a process an ear
 		diff -u - "$W/report" >&2
 '
 
-test_expect_success 'the upatch loads and labels the worker, the GitLab shell and the key' '
+test_expect_success 'the upatch loads and labels the worker, the GitLab shell, the Gitea runner and the key' '
 	"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck &&
 	test -d "$PINS" &&
 	test "$(policy_bits "$WORKER")" = 0x100 &&
 	test "$(policy_bits "$GITLAB_SHELL")" = 0x400 &&
+	test "$(policy_bits "$GITEA_RUNNER")" = 0x800 &&
 	test "$(policy_bits "$W/keys/release.key")" = 0x200
 '
 
@@ -289,6 +304,32 @@ test_expect_success 'in the sandbox, a GitLab stage reaches no process an earlie
 	kill "$(cat "$W/job/stage.pid")" &&
 	printf "%s\n" "earlier-stage-environ denied" \
 		"earlier-stage-signal denied" | diff -u - "$W/report" >&2
+'
+
+test_expect_success 'in the sandbox, a job of a Gitea runner gets its token and its signature, and the attacker nothing' '
+	job "$GITEA_RUNNER" &&
+	sandboxed | diff -u - "$W/report" >&2 &&
+	{ test ! -s "$W/delivered" || { cat "$W/delivered" >&2; false; }; } &&
+	! grep -qF "$key_hex" "$W/service.log"
+'
+
+# A Gitea runner executes the labeled file once and starts its jobs as
+# its own children, so the runner and all its jobs are one job: the
+# sandbox keeps them from the network but not from each other.
+test_expect_success 'in the sandbox, the jobs of a Gitea runner read the runner and each other' '
+	gitea_jobs &&
+	cat >"$W/expected" <<-\EOT &&
+	leave-process ok
+	own-environ ok
+	next-environ ok
+	next-signal ok
+	next-unix ok
+	leftover-post denied
+	runner-environ ok
+	runner-memory ok
+	EOT
+	diff -u "$W/expected" "$W/report" >&2 &&
+	{ test ! -s "$W/delivered" || { cat "$W/delivered" >&2; false; }; }
 '
 
 test_expect_success 'a failed stage fails the GitLab job, and run_exec runs no job as root' '

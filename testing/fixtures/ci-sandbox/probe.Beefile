@@ -24,6 +24,11 @@ bit = 0x400
 paths = ["/tmp/shirudo-ci-sandbox/gitlab/bin/bash"]
 
 [[upatches.policy]]
+id = "gitea-job"
+bit = 0x800
+paths = ["/tmp/shirudo-ci-sandbox/gitea/bin/gitea-runner"]
+
+[[upatches.policy]]
 id = "ci-secrets"
 bit = 0x200
 paths = ["/tmp/shirudo-ci-sandbox/keys/*"]

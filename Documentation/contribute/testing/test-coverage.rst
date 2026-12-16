@@ -432,8 +432,12 @@ signed config image.
        fails the job with the build failure code, and ``run_exec``
        refuses to run a job as root. ``gitlab-cleanup-exec.sh`` kills
        what a stage left and no process of another user, and refuses
-       root. A job that an unlabeled program starts, and every job after
-       the unload, is unrestricted
+       root. The steps of a job that a Gitea runner starts report what
+       the GitHub Actions job reports, but the runner's jobs share its
+       sandbox job: a process one job leaves reads the next, and a job
+       reads the runner's environment and memory, while neither reaches
+       the attacker. A job that an unlabeled program starts, and every
+       job after the unload, is unrestricted
 
 ``tpm`` (4)
 ~~~~~~~~~~~

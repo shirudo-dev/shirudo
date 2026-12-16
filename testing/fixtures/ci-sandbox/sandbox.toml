@@ -2,9 +2,9 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # The sandboxes t3121 puts its jobs in, one for the worker of a GitHub
-# runner and one for the shell of a GitLab job: a job reaches the CI
-# service, what it starts itself on two ports of the loopback and the
-# signing agent.
+# runner, one for the shell of a GitLab job and one for a Gitea runner:
+# a job reaches the CI service, what it starts itself on two ports of
+# the loopback and the signing agent.
 
 [networks]
 loopback = ["127.0.0.1/32", "::1/128"]
@@ -18,6 +18,14 @@ unix = ["/tmp/shirudo-ci-sandbox/run/agent.sock"]
 secrets = ["ci-secrets"]
 
 [sandbox.gitlab-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [18080] },
+	{ to = ["@loopback"], ports = ["20080-20081"] },
+]
+unix = ["/tmp/shirudo-ci-sandbox/run/agent.sock"]
+secrets = ["ci-secrets"]
+
+[sandbox.gitea-job]
 network = [
 	{ to = ["127.0.0.1/32"], ports = [18080] },
 	{ to = ["@loopback"], ports = ["20080-20081"] },

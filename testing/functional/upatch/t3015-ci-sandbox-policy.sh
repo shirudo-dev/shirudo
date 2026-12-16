@@ -62,22 +62,22 @@ test_expect_success 'the generator writes each rule as the programs read it' '
 	policy = open(sys.argv[1], "rb").read()
 	assert len(policy) == 48 + 32 * 16 + 128 * 48 + 32 * 128, len(policy)
 	header = struct.unpack_from("<QQQQIII", policy)
-	assert header == (0x500, 0x500, 0x500, 0x500, 2, 3, 1), header
-	secrets = struct.unpack_from("<QQQQ", policy, 48)
-	assert secrets == (0x100, 0x200, 0x400, 0x200), secrets
+	assert header == (0xd00, 0xd00, 0xd00, 0xd00, 3, 3, 1), header
+	secrets = struct.unpack_from("<QQQQQQ", policy, 48)
+	assert secrets == (0x100, 0x200, 0x400, 0x200, 0x800, 0x200), secrets
 	nets = [struct.unpack_from("<Q16s16sHH", policy, 560 + 48 * i)
 	        for i in range(3)]
 	mapped = ipaddress.ip_address("::ffff:127.0.0.1").packed
 	loopback = ipaddress.ip_address("::1").packed
 	ones = b"\xff" * 16
 	assert nets == [
-	    (0x500, loopback, ones, 20080, 20081),
-	    (0x500, mapped, ones, 18080, 18080),
-	    (0x500, mapped, ones, 20080, 20081),
+	    (0xd00, loopback, ones, 20080, 20081),
+	    (0xd00, mapped, ones, 18080, 18080),
+	    (0xd00, mapped, ones, 20080, 20081),
 	], nets
 	path = b"/tmp/shirudo-ci-sandbox/run/agent.sock\0"
 	peer = struct.unpack_from("<QI4x112s", policy, 560 + 128 * 48)
-	assert peer == (0x500, len(path), path.ljust(112, b"\0")), peer
+	assert peer == (0xd00, len(path), path.ljust(112, b"\0")), peer
 	PY
 '
 
@@ -199,10 +199,10 @@ test_expect_success 'the package of upatches/ci-sandbox builds with the rules it
 		--vmlinux "$REPO/vendor/linux/vmlinux.h" ) >&2 &&
 	"$S" bpm info data "$WORK/ci-sandbox-1.0.0.bee" \
 		upatches/ci-sandbox.upatch >"$WORK/shipped.data" &&
-	grep -qF ".sandboxes = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".net_enforced = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".unix_enforced = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".secret_enforced = (__u64)1280," "$WORK/shipped.data" &&
+	grep -qF ".sandboxes = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".net_enforced = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".unix_enforced = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".secret_enforced = (__u64)3328," "$WORK/shipped.data" &&
 	grep -qF ".nr_net = (__u32)3," "$WORK/shipped.data"
 '
 

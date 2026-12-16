@@ -10,6 +10,8 @@
     t3121-ci-sandbox.py steps <dir>         the steps of the job
     t3121-ci-sandbox.py leave <dir>         a job that leaves a process
     t3121-ci-sandbox.py next <dir>          the job after it
+    t3121-ci-sandbox.py gitea <dir> <runner>
+                                            run jobs as a Gitea runner does
     t3121-ci-sandbox.py stage-script <dir> <stage>
                                             the script of a GitLab stage
     t3121-ci-sandbox.py earlier-stage <dir> reach what a stage left
@@ -144,10 +146,13 @@ def drop_and_exec(argv, env, net_raw=False):
 
 def setup(work):
     shutil.rmtree(work, ignore_errors=True)
-    for name in ("runner/bin", "gitlab/bin", "keys", "run", "job/_temp"):
+    for name in ("runner/bin", "gitlab/bin", "gitea/bin", "keys", "run",
+                 "job/_temp"):
         os.makedirs(path(work, name))
     shutil.copy(os.path.realpath(sys.executable),
                 path(work, "runner/bin/Runner.Worker"))
+    shutil.copy(os.path.realpath(sys.executable),
+                path(work, "gitea/bin/gitea-runner"))
     shutil.copy(os.path.realpath(shutil.which("bash")),
                 path(work, "gitlab/bin/bash"))
     with open(path(work, "keys/release.key"), "wb") as stream:
@@ -359,6 +364,37 @@ def job(work, worker, steps="steps"):
                       net_raw=True)
     _pid, status = os.waitpid(child, 0)
     sys.exit(os.waitstatus_to_exitcode(status))
+
+
+def gitea(work, runner):
+    """Start a Gitea runner as its service does, with its own token."""
+    env = {"RUNNER_TOKEN": RUNNER_TOKEN, "PATH": os.environ["PATH"]}
+    child = os.fork()
+    if not child:
+        drop_and_exec([runner, os.path.abspath(__file__), "runner-jobs",
+                       work], env)
+    _pid, status = os.waitpid(child, 0)
+    sys.exit(os.waitstatus_to_exitcode(status))
+
+
+def runner_jobs(work):
+    """Run three jobs as a Gitea runner in host mode does: as its own
+    children, which execute no labeled file. The first leaves a process,
+    the second is the job after it, and the third reads the runner.
+    """
+    python = shutil.which("python3")
+    env = dict(job_environment(), PATH=os.environ["PATH"])
+    for command in ("leave", "next", "read-runner"):
+        subprocess.run([python, os.path.abspath(__file__), command, work],
+                       env=env, check=True)
+
+
+def read_runner(_work):
+    runner = os.getppid()
+    print("runner-environ", outcome(
+        lambda: environ_holds(runner, RUNNER_TOKEN)), flush=True)
+    print("runner-memory", outcome(
+        lambda: open(f"/proc/{runner}/mem", "rb").close()), flush=True)
 
 
 def stage_script(work, stage):
@@ -725,9 +761,12 @@ def main():
     commands = {"setup": setup, "services": services, "agent": agent,
                 "steps": run_steps, "test-binary": run_test_binary,
                 "leave": leave, "leftover": leftover, "next": next_job,
-                "earlier-stage": earlier_stage, "flush": flush}
+                "earlier-stage": earlier_stage, "flush": flush,
+                "runner-jobs": runner_jobs, "read-runner": read_runner}
     if len(sys.argv) in (4, 5) and sys.argv[1] == "job":
         job(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "gitea":
+        gitea(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "stage-script":
         stage_script(*sys.argv[2:])
     elif len(sys.argv) == 3 and sys.argv[1] in commands:
