@@ -28,3 +28,14 @@ network = [
 ]
 unix = []
 secrets = ["ci-secrets"]
+
+# A Gitea Actions runner and every job it starts, with the same peers.
+# The runner polls the Gitea instance through the proxy, which forwards
+# to the instance and to the hosts the jobs fetch actions from.
+[sandbox.gitea-job]
+network = [
+	{ to = ["127.0.0.1/32"], ports = [3128] },
+	{ to = ["@loopback"], ports = ["1024-65535"] },
+]
+unix = []
+secrets = ["ci-secrets"]
