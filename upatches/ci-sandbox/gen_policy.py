@@ -11,6 +11,7 @@ Beefile that has its name.
 import argparse
 import ipaddress
 from pathlib import Path
+import re
 import struct
 import tomllib
 
@@ -21,7 +22,17 @@ UNIX_MAX = 32
 PATH_MAX = 107
 PATH_BYTES = 112
 PORT_MAX = 65535
-SANDBOX_KEYS = {"network", "unix", "secrets"}
+ENV_MAX = 32
+# "<NAME>=" fills the 64 bytes the object compares.
+ENV_NAME_MAX = 63
+ENV_BYTES = 64
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The dynamic loader and bash run code that these variables name, and
+# bash defines a function for each variable whose name starts with
+# BASH_FUNC_, so no program gets one beside a listed variable.
+LOADER_VARIABLES = ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH", "BASH_ENV")
+LOADER_PREFIXES = ("BASH_FUNC_",)
+SANDBOX_KEYS = {"network", "unix", "secrets", "environment"}
 NETWORK_KEYS = {"to", "ports"}
 MAPPED_V4 = ipaddress.ip_network("::ffff:0:0/96")
 
@@ -133,6 +144,30 @@ def unix_peer(text, where):
 	return raw + b"\0"
 
 
+def environment(table, bits, where):
+	"""(name, policy bits of the programs bound to it) of each variable."""
+	if not isinstance(table, dict):
+		raise ValueError(f"{where}: expected a table of variable names")
+	variables = []
+	for name, programs in table.items():
+		here = f"{where}.{name}"
+		if not ENV_NAME.fullmatch(name) or len(name) > ENV_NAME_MAX:
+			raise ValueError(f"{here}: a variable name is a letter or an "
+					 "underscore, then letters, digits and underscores, "
+					 f"at most {ENV_NAME_MAX} bytes")
+		if name in LOADER_VARIABLES or name.startswith(LOADER_PREFIXES):
+			raise ValueError(f"{here}: no program gets {name} beside a "
+					 "listed variable")
+		labels = 0
+		for program in strings(programs, here):
+			if program not in bits:
+				raise ValueError(f"{here}: the Beefile has no policy "
+						 f"{program}")
+			labels |= bits[program]
+		variables.append((name, labels))
+	return variables
+
+
 def read_policy(path, bits):
 	with path.open("rb") as stream:
 		config = tomllib.load(stream)
@@ -141,7 +176,8 @@ def read_policy(path, bits):
 		raise ValueError(f"{path}: unknown table {sorted(unknown)[0]}")
 	sets = config.get("networks", {})
 	policy = {"sandboxes": 0, "net_enforced": 0, "unix_enforced": 0,
-		  "secret": [], "net": {}, "unix": {}}
+		  "env_enforced": 0, "secret": [], "net": {}, "unix": {},
+		  "env": {}, "loaders": {}}
 	for name, sandbox in config.get("sandbox", {}).items():
 		where = f"{path}: sandbox.{name}"
 		if name not in bits:
@@ -172,6 +208,17 @@ def read_policy(path, bits):
 			labels |= bits[secret]
 		if labels:
 			policy["secret"].append((bit, labels))
+		variables = environment(sandbox.get("environment", {}), bits,
+					f"{where}.environment")
+		if variables:
+			policy["env_enforced"] |= bit
+			for name, labels in variables:
+				rule = ((name + "=").encode(), labels)
+				policy["env"][rule] = policy["env"].get(rule, 0) | bit
+			for text in ([name + "=" for name in LOADER_VARIABLES] +
+				     list(LOADER_PREFIXES)):
+				rule = text.encode()
+				policy["loaders"][rule] = policy["loaders"].get(rule, 0) | bit
 	return policy
 
 
@@ -179,6 +226,14 @@ def table(entries, limit, size, what):
 	if len(entries) > limit:
 		raise ValueError(f"{len(entries)} {what}; the object holds {limit}")
 	return b"".join(entries).ljust(limit * size, b"\0")
+
+
+def env_rule(text, sandboxes, programs):
+	"""A name or prefix as the object compares it, zero-padded, and the
+	mask of its bytes.
+	"""
+	return struct.pack(f"<QQ{ENV_BYTES}s{ENV_BYTES}s", sandboxes, programs,
+			   text, b"\xff" * len(text))
 
 
 def encode(policy):
@@ -189,15 +244,25 @@ def encode(policy):
 		in sorted(policy["net"].items())]
 	peers = [struct.pack(f"<QI4x{PATH_BYTES}s", sandboxes, len(path), path)
 		 for path, sandboxes in sorted(policy["unix"].items())]
+	envs = [env_rule(text, sandboxes, programs)
+		for (text, programs), sandboxes in sorted(policy["env"].items())]
+	env_loaders = 0
+	for text, sandboxes in policy["loaders"].items():
+		env_loaders |= 1 << len(envs)
+		envs.append(env_rule(text, sandboxes, 0))
 	secret_enforced = 0
 	for bit, _labels in policy["secret"]:
 		secret_enforced |= bit
-	header = struct.pack("<QQQQIII4x", policy["sandboxes"],
+	env_rules = table(envs, ENV_MAX, 16 + 2 * ENV_BYTES,
+			  "environment variables and prefixes")
+	header = struct.pack("<QQQQQQIIII", policy["sandboxes"],
 			     policy["net_enforced"], policy["unix_enforced"],
-			     secret_enforced, len(secrets), len(nets), len(peers))
+			     secret_enforced, policy["env_enforced"], env_loaders,
+			     len(secrets), len(nets), len(peers), len(envs))
 	return (header + table(secrets, SANDBOX_MAX, 16, "sandboxes with secrets") +
 		table(nets, NET_MAX, 48, "network and port rules") +
-		table(peers, UNIX_MAX, 16 + PATH_BYTES, "Unix socket addresses"))
+		table(peers, UNIX_MAX, 16 + PATH_BYTES, "Unix socket addresses") +
+		env_rules)
 
 
 def main():

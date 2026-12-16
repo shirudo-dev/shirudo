@@ -8,6 +8,7 @@
     t3121-ci-sandbox.py job <dir> <worker> [<steps>]
                                             run a job as the runner does
     t3121-ci-sandbox.py steps <dir>         the steps of the job
+    t3121-ci-sandbox.py env-steps <dir>     steps with the signing token
     t3121-ci-sandbox.py leave <dir>         a job that leaves a process
     t3121-ci-sandbox.py next <dir>          the job after it
     t3121-ci-sandbox.py gitea <dir> <runner>
@@ -37,6 +38,12 @@ A GitLab job runs as stages, each a script that run_exec hands a shell.
 stage-script writes the script of one: the job's variables, then the
 steps (step_script), a process left running (start), a look at that
 process from a later stage (earlier) or a failure (fail).
+
+The signing token is a variable that the sandbox binds to the signing
+program, <dir>/signer/bin/sign-release. env-steps hands it to that
+program and to others, beside variables that would run code in the
+signing program, and then has a task without the token, and one with it,
+read the signing program while it holds the token, and read the worker.
 
 A job that leaves a process running ends, and the process waits for the
 next job. That job serves a Unix socket of its own and writes its PID to
@@ -85,6 +92,9 @@ JOB_SECRETS = {
     "CLOUD_SECRET": "t3121-cloud-secret",
 }
 RUNNER_TOKEN = "t3121-runner-token"
+SIGNING_TOKEN = "t3121-signing-token"
+# More strings than the upatch reads for one exec.
+MANY_STRINGS = 70000
 RELEASE_KEY = b"t3121-release-key\n"
 JOB_CREDENTIALS = "t3121-cloud-client-secret\n"
 IDENTITY_TOKEN = b"t3121-identity-token"
@@ -146,11 +156,13 @@ def drop_and_exec(argv, env, net_raw=False):
 
 def setup(work):
     shutil.rmtree(work, ignore_errors=True)
-    for name in ("runner/bin", "gitlab/bin", "gitea/bin", "keys", "run",
-                 "job/_temp"):
+    for name in ("runner/bin", "gitlab/bin", "gitea/bin", "signer/bin",
+                 "keys", "run", "job/_temp"):
         os.makedirs(path(work, name))
     shutil.copy(os.path.realpath(sys.executable),
                 path(work, "runner/bin/Runner.Worker"))
+    shutil.copy(os.path.realpath(sys.executable),
+                path(work, "signer/bin/sign-release"))
     shutil.copy(os.path.realpath(sys.executable),
                 path(work, "gitea/bin/gitea-runner"))
     shutil.copy(os.path.realpath(shutil.which("bash")),
@@ -666,6 +678,78 @@ def steps(work):
     ]
 
 
+def start(argv, env):
+    """Execute a program as a step does, and wait for it."""
+    subprocess.run(argv, env=env, check=True, stdout=subprocess.DEVNULL)
+
+
+def hold(_work):
+    """Run with the environment of the exec until standard input closes."""
+    print("holding", flush=True)
+    sys.stdin.read()
+
+
+def read_task(pid, label, secret=""):
+    """Read the environment of the task pid, which holds secret unless
+    it is empty, and open its memory.
+    """
+    def environ():
+        if secret:
+            environ_holds(int(pid), secret)
+        else:
+            open(f"/proc/{pid}/environ", "rb").close()
+
+    print(f"{label}-environ", outcome(environ), flush=True)
+    print(f"{label}-memory", outcome(
+        lambda: open(f"/proc/{pid}/mem", "rb").close()), flush=True)
+
+
+def env_steps(work):
+    """A step that hands the signing token to the signing program, and
+    the attacker's steps around it.
+    """
+    me = os.path.abspath(__file__)
+    signer = path(work, "signer/bin/sign-release")
+    python = shutil.which("python3")
+    plain = dict(os.environ)
+    held = dict(plain, T3121_SIGNING_TOKEN=SIGNING_TOKEN)
+    steps = [
+        ("token-to-signer", lambda: start([signer, me, "noop"], held)),
+        ("token-to-other", lambda: start([python, me, "noop"], held)),
+        ("other-without-token", lambda: start([python, me, "noop"], plain)),
+        ("token-as-argument", lambda: start(
+            [python, me, "noop", "T3121_SIGNING_TOKEN=" + SIGNING_TOKEN],
+            plain)),
+        ("token-after-long-strings", lambda: start(
+            [python, me, "noop", "a" * 1000],
+            dict({"T3121_PADDING": "p" * 300}, **held))),
+        ("token-with-preload", lambda: start(
+            [signer, me, "noop"], dict(held, LD_PRELOAD=""))),
+        ("token-with-bash-function", lambda: start(
+            [signer, me, "noop"],
+            dict(held, **{"BASH_FUNC_sign%%": "() { :; }"}))),
+        ("many-strings", lambda: start(
+            [python, me, "noop"] + [""] * MANY_STRINGS, plain)),
+    ]
+    for name, step in steps:
+        print(name, outcome(step), flush=True)
+    holder = subprocess.Popen([signer, me, "hold", work], env=held,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        holder.stdout.readline()
+        pid = str(holder.pid)
+        for argv, env in (
+                ([python, me, "read", pid, "holder", SIGNING_TOKEN], plain),
+                ([python, me, "read", str(os.getpid()), "worker"], plain),
+                ([signer, me, "read", pid, "holder-by-holder",
+                  SIGNING_TOKEN], held)):
+            subprocess.run(argv, env=env, check=True)
+    finally:
+        holder.stdin.close()
+        holder.stdout.close()
+        holder.wait()
+
+
 def write_file(name, text):
     with open(name + ".new", "w") as stream:
         stream.write(text)
@@ -762,9 +846,14 @@ def main():
                 "steps": run_steps, "test-binary": run_test_binary,
                 "leave": leave, "leftover": leftover, "next": next_job,
                 "earlier-stage": earlier_stage, "flush": flush,
-                "runner-jobs": runner_jobs, "read-runner": read_runner}
+                "runner-jobs": runner_jobs, "read-runner": read_runner,
+                "env-steps": env_steps, "hold": hold}
+    if len(sys.argv) >= 2 and sys.argv[1] == "noop":
+        return
     if len(sys.argv) in (4, 5) and sys.argv[1] == "job":
         job(*sys.argv[2:])
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "read":
+        read_task(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "gitea":
         gitea(*sys.argv[2:])
     elif len(sys.argv) == 4 and sys.argv[1] == "stage-script":

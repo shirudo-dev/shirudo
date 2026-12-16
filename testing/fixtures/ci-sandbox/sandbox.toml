@@ -4,7 +4,8 @@
 # The sandboxes t3121 puts its jobs in, one for the worker of a GitHub
 # runner, one for the shell of a GitLab job and one for a Gitea runner:
 # a job reaches the CI service, what it starts itself on two ports of
-# the loopback and the signing agent.
+# the loopback and the signing agent. A job of the worker starts only the
+# signing program with the signing token.
 
 [networks]
 loopback = ["127.0.0.1/32", "::1/128"]
@@ -16,6 +17,7 @@ network = [
 ]
 unix = ["/tmp/shirudo-ci-sandbox/run/agent.sock"]
 secrets = ["ci-secrets"]
+environment = { T3121_SIGNING_TOKEN = ["ci-signer"] }
 
 [sandbox.gitlab-job]
 network = [

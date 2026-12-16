@@ -209,10 +209,10 @@ ci-sandbox
    * - Package
      - ``ci-sandbox``, from :src:`upatches/ci-sandbox/Beefile`
    * - upatch
-     - ``ci-sandbox``, built from ``ci-sandbox.bpf.c``: eleven ``lsm``
+     - ``ci-sandbox``, built from ``ci-sandbox.bpf.c``: twelve ``lsm``
        programs, a ``cgroup_skb/egress`` program, two task-storage maps,
-       for the job of a task and for a file's label while the open hook
-       reads it, a socket-storage map for the job of a Unix socket, and
+       for the job of a task and for a file's label while the open or
+       the exec hook reads it, a socket-storage map for the job of a Unix socket, and
        an array with the number of the last job
    * - Policy labels
      - four ``[[upatches.policy]]`` tables: ``ci-job``, ``gitlab-job``
@@ -237,8 +237,11 @@ it was not in, and the tasks it starts are in that job:
 ``lsm.s/bprm_committed_creds`` gives it the next number,
 ``lsm/task_alloc`` gives a child the job of its parent, and
 ``lsm/socket_post_create`` gives a Unix socket the job of the task that
-creates it. The other programs read the policy bits of the task, or of
-the socket, its job and the rules of ``sandbox_policy``:
+creates it. ``lsm.s/bprm_committed_creds`` also records which
+variables of an ``environment`` table the task holds, those its exec
+brought or, for the task that starts the job, all of them. The other
+programs read the policy bits of the task, or of the socket, its job
+and the rules of ``sandbox_policy``:
 
 .. list-table::
    :header-rows: 1
@@ -262,9 +265,16 @@ the socket, its job and the rules of ``sandbox_policy``:
    * - ``lsm.s/file_open``
      - a file labeled with a policy that its ``secrets`` rule names,
        under any name
+   * - ``lsm.s/bprm_creds_for_exec``
+     - executing a file with a variable that its ``environment`` table
+       lists, unless the file carries a policy the variable is bound
+       to, and executing any file with such a variable beside
+       ``LD_PRELOAD``, ``LD_AUDIT``, ``LD_LIBRARY_PATH``, ``BASH_ENV``
+       or a ``BASH_FUNC_`` variable
    * - ``lsm/ptrace_access_check``
      - reading the memory, the environment or the descriptors of a task
-       outside its job
+       outside its job, or of a task that holds a listed variable it
+       does not hold
    * - ``lsm/task_kill``
      - a signal to a task outside its job
 
@@ -279,16 +289,25 @@ The ``cred`` argument of ``task_kill`` is ``NULL`` when the current
 task sends the signal, and the program compares it through
 ``bpf_rdonly_cast()``, as :ref:`hook-arguments-null` explains.
 
+The strings of an exec are in the new address space, ``bprm->mm``,
+before ``execve()`` commits, where no task uses it yet.
+``bprm_creds_for_exec`` reads them with ``bpf_copy_from_user_mm_str()``
+one string at a time from ``bprm->p``, the arguments first, so that
+``execve()`` fails with ``EACCES`` while the old program still runs.
+
 The package's ``README.md`` describes the rule keys, how to set up a
 GitHub Actions, a GitLab or a Gitea runner, the work still open for
 GitLab runners and what the sandbox does not cover: a job can still
 print a secret of its own environment to the job log, which goes to
-the CI service, and the jobs of a Gitea runner read the runner's token.
+the CI service, the jobs of a Gitea runner read the runner's token, and
+a variable bound to an interpreter reaches every script it runs.
 ``t3015-ci-sandbox-policy`` checks the generator and builds the package
 as it ships. ``t3121-ci-sandbox`` runs a job whose steps try each way
 out, without the upatch, in the sandbox and after the unload, as a
 GitHub Actions job, as a stage of a GitLab job that
-``gitlab-run-exec.sh`` starts and as a job of a Gitea runner.
+``gitlab-run-exec.sh`` starts and as a job of a Gitea runner, and a job
+that hands a signing token to programs and reads the tasks that hold
+it.
 :src:`tools/put-shields` publishes the package with the other shields.
 
 tls-pqc-kex

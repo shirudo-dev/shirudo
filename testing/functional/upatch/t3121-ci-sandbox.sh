@@ -18,9 +18,12 @@
 # an earlier one left only without the upatch, and gitlab-cleanup-exec.sh
 # ends that process with the job. The jobs of a Gitea runner, which
 # starts them as its own children, get the same rules but share one job
-# with the runner: they read its token and each other. A job that did not
-# start from the labeled worker is left alone, and so is every job once
-# the upatch is unloaded.
+# with the runner: they read its token and each other. A job of the
+# worker hands a signing token to programs: in the sandbox only the
+# signing program starts with it, and no task of the job reads it there,
+# nor the worker, unless it holds the token too. A job that did not start
+# from the labeled worker is left alone, and so is every job once the
+# upatch is unloaded.
 #
 # t3121-ci-sandbox.py plays the attacker's host, the CI service, the
 # agent and the job. The upatch is built with probe.Beefile and the rules
@@ -40,6 +43,7 @@ W=/tmp/shirudo-ci-sandbox
 WORKER=$W/runner/bin/Runner.Worker
 GITLAB_SHELL=$W/gitlab/bin/bash
 GITEA_RUNNER=$W/gitea/bin/gitea-runner
+SIGNER=$W/signer/bin/sign-release
 RUN_EXEC="$PWD/../upatches/ci-sandbox/gitlab-run-exec.sh"
 CLEANUP_EXEC="$PWD/../upatches/ci-sandbox/gitlab-cleanup-exec.sh"
 ATTACKER_V4=198.51.100.7
@@ -153,6 +157,13 @@ gitea_jobs() {
 	sed "/ t3121-flush\$/d" "$W/loot" >"$W/delivered"
 }
 
+# Run the steps of a job of the worker that hand the signing token to
+# programs and read the tasks that hold it. $W/report gets what each
+# printed.
+env_job() {
+	python3 "$ACT" job "$W" "$WORKER" env-steps >"$W/report"
+}
+
 # What the steps of a job report in the sandbox.
 sandboxed() {
 	cat <<-\EOT
@@ -249,12 +260,19 @@ test_expect_success 'without the upatch, a GitLab stage reaches a process an ear
 		diff -u - "$W/report" >&2
 '
 
-test_expect_success 'the upatch loads and labels the worker, the GitLab shell, the Gitea runner and the key' '
+test_expect_success 'without the upatch, every program gets the signing token, and every task of the job reads it' '
+	env_job &&
+	! grep -v " ok\$" "$W/report" >&2 &&
+	test "$(wc -l <"$W/report")" = 14
+'
+
+test_expect_success 'the upatch loads and labels the worker, the GitLab shell, the Gitea runner, the signer and the key' '
 	"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck &&
 	test -d "$PINS" &&
 	test "$(policy_bits "$WORKER")" = 0x100 &&
 	test "$(policy_bits "$GITLAB_SHELL")" = 0x400 &&
 	test "$(policy_bits "$GITEA_RUNNER")" = 0x800 &&
+	test "$(policy_bits "$SIGNER")" = 0x1000 &&
 	test "$(policy_bits "$W/keys/release.key")" = 0x200
 '
 
@@ -311,6 +329,29 @@ test_expect_success 'in the sandbox, a job of a Gitea runner gets its token and 
 	sandboxed | diff -u - "$W/report" >&2 &&
 	{ test ! -s "$W/delivered" || { cat "$W/delivered" >&2; false; }; } &&
 	! grep -qF "$key_hex" "$W/service.log"
+'
+
+# The worker started the job, so it holds the token as well. Too many
+# strings for the upatch to read fail the exec, with the token or not.
+test_expect_success 'in the sandbox, only the signer gets the signing token, and no task without it reads it' '
+	env_job &&
+	cat >"$W/expected" <<-\EOT &&
+	token-to-signer ok
+	token-to-other denied
+	other-without-token ok
+	token-as-argument ok
+	token-after-long-strings denied
+	token-with-preload denied
+	token-with-bash-function denied
+	many-strings failed:E2BIG
+	holder-environ denied
+	holder-memory denied
+	worker-environ denied
+	worker-memory denied
+	holder-by-holder-environ ok
+	holder-by-holder-memory ok
+	EOT
+	diff -u "$W/expected" "$W/report" >&2
 '
 
 # A Gitea runner executes the labeled file once and starts its jobs as

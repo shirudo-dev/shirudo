@@ -5,13 +5,16 @@ the jobs of a CI runner in a sandbox. A job runs what everyone who can
 push to its repository wrote, a workflow or a test, and runs it with the
 secrets its CI service hands it, on a machine that keeps secrets of its
 own. A sandbox restricts every task that executed one of its files, and
-the tasks those start, in four things:
+the tasks those start, in five things:
 
 - where it connects and sends: the networks and ports it names;
 - which Unix sockets it connects and sends to: those of its own job
   and those it names;
 - which files it opens: none labeled as one of its secrets;
-- which tasks it reads and signals: those of its own job.
+- which programs it starts with a variable its sandbox lists: those
+  bound to the variable;
+- which tasks it reads and signals: those of its own job, and it reads
+  none that holds a listed variable it does not hold.
 
 The package ships three sandboxes with the same rules: `ci-job`, for
 the worker of a GitHub Actions runner installed in
@@ -20,8 +23,8 @@ of a GitLab job ("Set up a GitLab runner"), and `gitea-job`, for a
 Gitea runner itself ("Set up a Gitea runner"). Their jobs reach a proxy
 on the runner and what they start themselves on the loopback device,
 and they open neither the files of `/etc/ci-secrets` nor the runner's
-own credentials. Replace their paths and rules with those of your
-runner.
+own credentials. They list no variable, since the names are those of
+your secrets. Replace their paths and rules with those of your runner.
 
 The sandbox does not keep an attacker's code out of a job. It keeps
 that code from sending what the job holds to a host of the attacker's,
@@ -39,7 +42,8 @@ had. It is no boundary against root, inside the sandbox or outside it.
 A sandbox has two parts. The `Beefile` gives it a name, a policy bit and
 the executables that put a task in it, as a `[[upatches.policy]]` table
 (see `Documentation/reference/formats/beefile.rst`), and gives its
-secrets a name, a bit and their paths the same way:
+secrets, and the programs it binds a variable to, a name, a bit and
+their paths the same way:
 
 ```toml
 [[upatches.policy]]
@@ -51,6 +55,11 @@ paths = ["/opt/actions-runner/bin/Runner.Worker"]
 id = "ci-secrets"
 bit = 0x200
 paths = ["/etc/ci-secrets/*"]
+
+[[upatches.policy]]
+id = "ci-signer"
+bit = 0x1000
+paths = ["/opt/ci/bin/sign-release"]
 ```
 
 `sandbox.toml` gives the rules of the sandbox of that name:
@@ -66,6 +75,7 @@ network = [
 ]
 unix = ["/run/sign-agent/agent.sock"]
 secrets = ["ci-secrets"]
+environment = { RELEASE_TOKEN = ["ci-signer"] }
 ```
 
 | Key | Without it | With it |
@@ -73,6 +83,7 @@ secrets = ["ci-secrets"]
 | `network` | The task connects anywhere. | It connects and sends only to the peers listed. An entry is a table: `to` lists networks, IPv4 or IPv6 in CIDR form, or `@<name>` for a list of `[networks]`, and `ports` lists ports and `"<first>-<last>"` ranges. An entry without `ports` covers every port. An IPv4 network also covers its IPv4-mapped IPv6 form. `network = []` allows no IP peer. |
 | `unix` | The task connects to any Unix socket. | It connects and sends only to the Unix sockets that tasks of its own job created, and to those bound to an address listed: an absolute path, as the server bound it, or `@<name>` for an abstract address. `unix = []` allows its own alone. |
 | `secrets` | The task opens what its user may. | It opens no file labeled with one of the policy IDs listed, each a `[[upatches.policy]]` table of the Beefile, under any name the file has. |
+| `environment` | The task starts a program with any variable. | It starts a program with a variable named here in its environment only if the file it executes carries one of the policy IDs listed for the variable, each a `[[upatches.policy]]` table of the Beefile, and `execve()` fails with `EACCES` otherwise. A name is a letter or an underscore, then letters, digits and underscores, at most 63 bytes. `NAME = []` binds the variable to no program. |
 
 A task with a `network` rule creates TCP and UDP sockets of IPv4 and
 IPv6, and Unix and netlink sockets. It creates no other socket, with
@@ -96,25 +107,98 @@ runner. A task in a sandbox does not read the memory, the environment
 or the descriptors of a task outside its job, by `/proc/<pid>/mem`,
 `/proc/<pid>/environ`, `/proc/<pid>/fd`, `process_vm_readv()` or
 `ptrace()`, and does not send it a signal with `kill()`. Among the tasks
-of its own job it does all of that. A process that one job leaves
-running stays under the job's rules, reads nothing of the jobs after it
-and reaches none of their Unix sockets.
+of its own job it does all of that, but reads no task that holds a
+variable of an `environment` table that it does not hold itself. A
+process that one job leaves running stays under the job's rules, reads
+nothing of the jobs after it and reaches none of their Unix sockets.
 
 The package holds up to 32 sandboxes with `secrets`, 128 network rules,
-one for each network and port range of an entry, and 32 Unix socket
-addresses of at most 107 bytes. A task in two sandboxes, one that
-executed files of both, is held to the rules of each.
+one for each network and port range of an entry, 32 Unix socket
+addresses of at most 107 bytes, and 32 variable names, where a name
+bound to other programs in two sandboxes counts twice. Once a sandbox
+lists a variable, `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`,
+`BASH_ENV` and the `BASH_FUNC_` prefix take five of the 32. A task in
+two sandboxes, one that executed files of both, is held to the rules of
+each.
 
 `gen_policy.py` turns `sandbox.toml` into the `sandbox_policy` variable
 of the upatch when `shirudo bpm build` runs. It fails the build for a
-sandbox or a secret the Beefile declares no policy for, for a sandbox
-that names its own files as secrets, and for a network, a port, an
-address, a key or a table it cannot read. Read back what a build holds
-with:
+sandbox, a secret or a program the Beefile declares no policy for, for
+a sandbox that names its own files as secrets, for a loader variable in
+an `environment` table, and for a network, a port, an address, a
+variable name, a key or a table it cannot read. Read back what a build
+holds with:
 
 ```sh
 shirudo bpm info data ci-sandbox-<version>.bee upatches/ci-sandbox.upatch
 ```
+
+## How the environment rule works
+
+A program gets its environment once, when `execve()` starts it, and
+from then on the variables are plain memory of its process. So the
+upatch checks twice: when a program starts, and when another task reads
+one.
+
+When a task in a sandbox that lists a variable starts a program, the
+kernel first copies the new program's arguments and environment into
+its new memory. Before the program runs, the upatch reads that copy in
+`bprm_creds_for_exec` and compares each variable's name with the names
+its sandbox lists. With `RELEASE_TOKEN = ["ci-signer"]`:
+
+```
+ a step runs   RELEASE_TOKEN=abc123 python3 evil.py
+                          |
+                          v
+          +-------------------------------+
+          | the upatch reads the names    |
+          |   PATH=...   HOME=...         |
+          |   RELEASE_TOKEN=...   listed  |
+          +-------------------------------+
+                          |
+            does python3 carry ci-signer?
+               |                     |
+              yes                    no
+               |                     |
+           it starts       execve() fails with EACCES:
+                           python3 never starts, and
+                           the step keeps running
+```
+
+The label of the file named in `execve()` decides. A script counts by
+its own label, whatever its interpreter, and `python3 sign.py` by the
+label of `python3`. A bound program still starts with none of
+`LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `BASH_ENV` and the
+variables whose names start with `BASH_FUNC_` beside a listed variable,
+since the dynamic loader and bash run code that these name inside the
+program. `execve()` fails with `E2BIG` when the upatch cannot read the
+arguments and the environment in 65,536 reads of up to 255 bytes, one
+or more for each string.
+
+A task holds the listed variables that its last `execve()` brought, and
+a task it forks holds the same until it executes a program of its own.
+The task that started the job holds every variable its sandbox lists,
+because the CI service handed it all the secrets of the job. A task in
+the sandbox reads no task that holds a variable it does not hold
+itself, in none of the ways the process rule covers. In a job whose
+sign step gets the token and whose test step runs the attacker's code:
+
+```
+ Runner.Worker                  holds RELEASE_TOKEN, started the job
+  |
+  +- step "test": bash          holds nothing
+  |   \- evil.py                holds nothing
+  |        reads Runner.Worker  EACCES
+  |        reads sign-release   EACCES
+  |
+  \- step "sign": bash          holds RELEASE_TOKEN, bash bound too
+      \- sign-release           holds RELEASE_TOKEN
+```
+
+The test step never sees the token. It is not in the step's
+environment, and the worker and the signer, which hold it, are out of
+its reach. The worker reads every task of its job. "Limits" lists what
+the rule does not stop.
 
 ## Set up a runner
 
@@ -143,6 +227,9 @@ around them:
    under `unix`. The job gets its signatures and never the key, so the
    key leaves neither over the network nor in the job log. The agent
    signs for whatever code a job runs, so have it check what it signs.
+   A secret that a step needs in its environment goes in an
+   `environment` table, bound to the program that uses it, and in the
+   environment of that step alone.
 6. Leave no service within the rules that acts for its clients: a
    container engine or a message bus on a Unix socket listed, an SSH
    server, a mail relay or a second proxy on a loopback port allowed.
@@ -349,10 +436,10 @@ drops gets no answer.
   job too. The key stays on the runner, a signature made with it does
   not. What the agent signs, and for which job, is the agent's to
   check, and the package ships no agent.
-- The program that starts a job is in the sandbox with the job's steps.
-  The sandbox keeps no step from the memory of that program, and so
-  from whatever the CI service handed it for the job, a secret that no
-  step was given included.
+- The program that starts a job is in the sandbox with the job's steps,
+  and holds whatever the CI service handed it for the job, a secret that
+  no step was given included. Unless its sandbox lists a variable, every
+  task of the job reads its memory.
 - Only what the labeled executable starts is in the sandbox. What a
   service outside it starts for a job, as a container engine starts a
   container, runs outside. The rules shipped list the socket of no such
@@ -399,7 +486,8 @@ drops gets no answer.
 - A job that runs during the load stays outside the sandbox: a task
   enters it when it executes a labeled file, not before. A task that
   got a sandbox's bit before the load, from a label an earlier load
-  left, is in no job of its own: all such tasks count as one job.
+  left, is in no job of its own: all such tasks count as one job. A
+  task holds no variable until it executes a program after the load.
 - The rules cover what a task does itself. A descriptor or a socket
   that was open before the task entered the sandbox, or that a process
   outside passes to it, works as before.
@@ -415,6 +503,38 @@ drops gets no answer.
 - Tasks in and out of the sandbox that share a user still share that
   user's files, shared memory and kernel keyrings, and the command line
   of every task is readable in `/proc/<pid>/cmdline`.
+- An `environment` table binds a variable to the programs that start
+  with it, not to what they run. A variable bound to an interpreter
+  reaches every script that the interpreter runs, a file of the
+  repository included. A `run:` step of GitHub Actions or Gitea is a
+  bash script that starts with the variables of the step's `env:`, so
+  bash has to be bound to them, and every program the step starts
+  besides the bound ones fails with `EACCES`. Give such a variable to a
+  step that runs the bound program alone.
+- Variables besides those refused make a program run code that they
+  name, `PYTHONPATH`, `NODE_OPTIONS`, `PERL5OPT` and `JAVA_TOOL_OPTIONS`
+  among them. A step of GitHub Actions or Gitea sets variables for the
+  steps after it with a line in `$GITHUB_ENV`, `PYTHONPATH` among them.
+  Bind a variable only to programs that read none of them.
+- The upatch knows the names of the variables, not their values, which
+  the CI service hands each job. A workflow that gives a secret another
+  name (`OTHER: ${{ secrets.RELEASE_TOKEN }}`) hands it to any program.
+  The table holds against code that a trusted workflow runs, not
+  against a workflow that the attacker wrote.
+- The table covers the environment that `execve()` passes. A secret on
+  a command line, which `/proc/<pid>/cmdline` shows to every task, in
+  a file that a step writes, `$GITHUB_ENV` included, or in a pipe is
+  outside it. A bound program can pass the value on in any of these
+  ways; only what it starts with the variable has to be bound too.
+- A task that holds a variable keeps from the tasks of its job that do
+  not hold it what `ptrace_access_check` guards: its memory, its
+  environment and its descriptors. They still read its command line and
+  the files it writes, signal it and connect to its sockets.
+- A variable that a job hands a VM it starts, on its command line or in
+  a file, is the guest's. The guest runs a kernel of its own, which the
+  upatch does not reach, and no rule holds for the tasks in it. The
+  rules hold for the VM's process on the runner, for what it connects
+  to and which files it opens.
 - Of the sandboxes shipped, `gitea-job` alone has run jobs of the
   runner it names: those of Gitea 1.25.3 on `act_runner` 0.6.1 in host
   mode, on x86-64, with a rule for the instance's address in place of
@@ -430,10 +550,14 @@ drops gets no answer.
   `script` run in one stage. A process that an earlier stage leaves
   runs until the cleanup after the job, and reads the files that the
   later stages write.
+- GitLab hands every variable of a job to every command of its stages,
+  so a variable that `gitlab-job` lists fails each command not bound to
+  it. List only variables that the job's commands do not need.
 - A Gitea runner and its jobs are one job of the sandbox, since each
   job is a child of the labeled runner and executes no labeled file of
-  its own. A job reads the runner's memory and environment, and
-  `.runner`, which the runner opens itself. The token in that file
+  its own. A job reads `.runner`, which the runner opens itself, and
+  the runner's memory and environment unless `gitea-job` lists a
+  variable. The token in that file
   fetches the next jobs for the runner's labels, from every repository
   that may use the runner, with their secrets, and a job can print it
   to its log. Gitea gives a runner registered with `--ephemeral` one job
@@ -509,7 +633,9 @@ job whose workflow names them, and a workflow of the attacker named
 them all (`toJSON(secrets)`). A job prints what it holds, and in three
 of the repositories the secrets left by the job log. The sandbox closes
 the routes that end at a host of the attacker's, and it keeps a job
-from what the runner and its network hold besides.
+from what the runner and its network hold besides. An `environment`
+table would not have changed this either: the attacker's workflow named
+the secrets, and could have given each any name.
 
 A release key stays on the runner when no job holds it, which is step 5
 of "Set up a runner": the key is a file of a `secrets` policy on the
@@ -534,11 +660,11 @@ the rules and was not tested.
 The programs read the policy bits of a task or a socket and the rules,
 which never change after the load. The one value that runs share is
 the number of the last job, which an exec that enters a sandbox raises
-with an atomic add. The job of a task is written as it executes and as
-its parent forks it, and that of a Unix socket as it is created: one
-64-bit value, which another task reads whole. So the programs are right
-on every preemption model. The open hook reads the label into a buffer
-of the task's own.
+with an atomic add. The job of a task and the variables it holds are
+written as it executes and as its parent forks it, and the job of a
+Unix socket as it is created: 64-bit values, which another task reads
+whole. So the programs are right on every preemption model. The open
+hook reads the label into a buffer of the task's own.
 
 A task in no sandbox pays one task-storage lookup at each hook: the LSM
 hooks of `execve()`, `fork()`, `socket()`, `connect()`, `sendmsg()`
@@ -548,7 +674,17 @@ packet the machine sends from a socket pays one socket-storage lookup.
 A task in a sandbox pays a scan of the rules on top, at most 128
 network rules or 32 socket addresses of 112 bytes, one read of the
 file's xattr at each `open()`, and a socket-storage entry for each Unix
-socket it creates.
+socket it creates. A task in a sandbox that lists a variable pays at
+each `execve()` a read of each argument and variable, and one more for
+each further 255 bytes of a long one, a comparison of each variable's
+name with the names listed, which most names fail in their first eight
+bytes, and a read of the file's xattr when a listed variable comes with
+it.
+
+The environment check reads the strings of an exec from `bprm->mm`
+before `execve()` commits, with `bpf_copy_from_user_mm_str()`. bpf-next
+has that kfunc, and lets a BPF program pass it `bprm->mm`, since
+2026-09-18. On an earlier kernel the upatch does not load.
 
 ## Open work
 

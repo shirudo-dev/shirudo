@@ -32,3 +32,8 @@ paths = ["/tmp/shirudo-ci-sandbox/gitea/bin/gitea-runner"]
 id = "ci-secrets"
 bit = 0x200
 paths = ["/tmp/shirudo-ci-sandbox/keys/*"]
+
+[[upatches.policy]]
+id = "ci-signer"
+bit = 0x1000
+paths = ["/tmp/shirudo-ci-sandbox/signer/bin/sign-release"]

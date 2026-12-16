@@ -279,13 +279,16 @@ signed config image.
        refused
    * - ``t3015-ci-sandbox-policy``
      - ``gen_policy.py`` of ``upatches/ci-sandbox`` writes the network,
-       port, Unix socket and secret rules of a ``sandbox.toml`` into
-       ``sandbox_policy`` as the programs read them. It refuses a
-       sandbox or a secret without a policy of the Beefile, a sandbox
-       that names its own files as secrets, a key or a table it does
-       not know, a network, a port or a socket address it cannot read,
-       and more rules than the upatch holds. The package builds with
-       the Beefile and the rules it ships
+       port, Unix socket, secret and environment rules of a
+       ``sandbox.toml`` into ``sandbox_policy`` as the programs read
+       them, the loader variables beside the variables a sandbox lists,
+       and one rule for a variable two sandboxes bind to one program. It
+       refuses a sandbox, a secret or a program without a policy of the
+       Beefile, a sandbox that names its own files as secrets, a key or
+       a table it does not know, a network, a port, a socket address or
+       a variable name it cannot read, a loader variable in an
+       ``environment`` table, and more rules than the upatch holds. The
+       package builds with the Beefile and the rules it ships
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports
@@ -436,8 +439,15 @@ signed config image.
        the GitHub Actions job reports, but the runner's jobs share its
        sandbox job: a process one job leaves reads the next, and a job
        reads the runner's environment and memory, while neither reaches
-       the attacker. A job that an unlabeled program starts, and every
-       job after the unload, is unrestricted
+       the attacker. A job of the worker hands a signing token to
+       programs. Without the upatch every program gets it and every
+       task of the job reads it. In the sandbox only the program bound
+       to it starts with it, and not beside ``LD_PRELOAD`` or a bash
+       function. A task without the token reads neither the task that
+       holds it nor the worker, while one with it does, and an exec
+       with more strings than the upatch reads fails with ``E2BIG``. A
+       job that an unlabeled program starts, and every job after the
+       unload, is unrestricted
 
 ``tpm`` (4)
 ~~~~~~~~~~~

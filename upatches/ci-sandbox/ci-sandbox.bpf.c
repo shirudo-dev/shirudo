@@ -4,8 +4,9 @@
  *
  * ci-sandbox: a task that carries a sandbox's policy bit sends only to
  * the peers its sandbox names, opens no file labeled as one of its
- * secrets, and neither reads the memory of a task outside its job nor
- * signals it. gen_policy.py writes sandbox_policy.
+ * secrets, starts a program with a variable its sandbox lists only if the
+ * program is bound to it, and reads no task outside its job or holding a
+ * variable it does not. gen_policy.py writes sandbox_policy.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_core_read.h>
@@ -21,9 +22,14 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 #define SANDBOX_UNIX_MAX	32
 #define SANDBOX_PATH_MAX	108
 #define SANDBOX_PATH_WORDS	14
+#define SANDBOX_ENV_MAX		32
+#define SANDBOX_ENV_WORDS	8
+#define SANDBOX_STRING_READ	256
+#define SANDBOX_STRING_READS	65536
 
 #define ANY_PORT		(-1)
 
+#define E2BIG			7
 #define ENOMEM			12
 #define EACCES			13
 #define ENODATA			61
@@ -70,18 +76,33 @@ struct sandbox_unix_rule {
 	__u64	path[SANDBOX_PATH_WORDS];
 };
 
+/*
+ * A variable that an environment table lists, or one of env_loaders, which
+ * no program gets beside a listed one. name holds "<NAME>=", or a prefix
+ * alone, zero-padded, and mask covers its bytes.
+ */
+struct sandbox_env_rule {
+	__u64	sandboxes;
+	__u64	programs;
+	__u64	name[SANDBOX_ENV_WORDS];
+	__u64	mask[SANDBOX_ENV_WORDS];
+};
+
 struct sandbox_policy {
 	__u64	sandboxes;
 	__u64	net_enforced;
 	__u64	unix_enforced;
 	__u64	secret_enforced;
+	__u64	env_enforced;
+	__u64	env_loaders;
 	__u32	nr_secret;
 	__u32	nr_net;
 	__u32	nr_unix;
-	__u32	reserved;
+	__u32	nr_env;
 	struct sandbox_secret_rule	secret[SANDBOX_MAX];
 	struct sandbox_net_rule		net[SANDBOX_NET_MAX];
 	struct sandbox_unix_rule	peer[SANDBOX_UNIX_MAX];
+	struct sandbox_env_rule		env[SANDBOX_ENV_MAX];
 };
 
 const volatile struct sandbox_policy sandbox_policy = {};
@@ -93,11 +114,15 @@ struct sandbox_label {
 /*
  * A task starts a job when an exec brings it a sandbox it was not in, and
  * the tasks it starts are in that job. Job 0 holds the tasks that entered
- * a sandbox before the load.
+ * a sandbox before the load. A task holds the listed variables that its
+ * last exec brought, or all of its sandboxes' when that exec started the
+ * job, and execing has those of the exec under way.
  */
 struct sandbox_job {
 	__u64	id;
 	__u64	sandboxes;
+	__u64	held;
+	__u64	execing;
 };
 
 struct {
@@ -133,6 +158,9 @@ struct {
 int bpf_get_file_xattr(struct file *file, const char *name__str,
 		       struct bpf_dynptr *value_p) __ksym;
 void *bpf_rdonly_cast(const void *obj__ign, __u32 btf_id__k) __ksym;
+int bpf_copy_from_user_mm_str(void *dst, __u32 dst__sz,
+			      const void *unsafe_ptr__ign, struct mm_struct *mm,
+			      __u64 flags) __ksym;
 
 static __always_inline __u64 task_sandboxes(struct task_struct *task)
 {
@@ -169,10 +197,27 @@ static __always_inline __u64 next_job(void)
 	return last ? __sync_fetch_and_add(last, 1) + 1 : 0;
 }
 
+/* The variables that the environment tables of @sandboxes list. */
+static __always_inline __u64 env_rules_listed(__u64 sandboxes)
+{
+	__u32 nr_env = sandbox_policy.nr_env;
+	__u64 listed = 0;
+	__u32 i;
+
+	for (i = 0; i < SANDBOX_ENV_MAX; i++) {
+		if (i >= nr_env)
+			break;
+		if (sandbox_policy.env[i].sandboxes & sandboxes)
+			listed |= 1ULL << i;
+	}
+	return listed & ~sandbox_policy.env_loaders;
+}
+
 /*
  * The seal moves the policy bits of an exec from candidate to active in
  * this hook too, and runs before or after this program, so the bits of
- * the new program are in one of the two.
+ * the new program are in one of the two. The program that starts a job
+ * got every secret of the job from the CI service.
  */
 SEC("lsm.s/bprm_committed_creds")
 void BPF_PROG(sandbox_exec, const struct linux_binprm *bprm)
@@ -191,10 +236,15 @@ void BPF_PROG(sandbox_exec, const struct linux_binprm *bprm)
 		return;
 	job = bpf_task_storage_get(&sandbox_jobs, task, NULL,
 				   BPF_LOCAL_STORAGE_GET_F_CREATE);
-	if (!job || !(sandboxes & ~job->sandboxes))
+	if (!job)
 		return;
+	if (!(sandboxes & ~job->sandboxes)) {
+		job->held = job->execing;
+		return;
+	}
 	job->sandboxes = sandboxes;
 	job->id = next_job();
+	job->held = env_rules_listed(sandboxes);
 }
 
 SEC("lsm/task_alloc")
@@ -555,6 +605,137 @@ int BPF_PROG(sandbox_open, struct file *file, int ret)
 	return file_bits & secret_labels(sandboxes) ? -EACCES : 0;
 }
 
+static __always_inline bool env_rule_names(const volatile struct sandbox_env_rule *rule,
+					   const __u64 *words)
+{
+	__u32 i;
+
+	for (i = 0; i < SANDBOX_ENV_WORDS; i++) {
+		if ((words[i] & rule->mask[i]) != rule->name[i])
+			return false;
+	}
+	return true;
+}
+
+/* The rules of @sandboxes that name the variable at the start of @words. */
+static __always_inline __u64 env_rules_named(const __u64 *words,
+					     __u64 sandboxes)
+{
+	const volatile struct sandbox_env_rule *rule;
+	__u32 nr_env = sandbox_policy.nr_env;
+	__u64 named = 0;
+	__u32 i;
+
+	for (i = 0; i < SANDBOX_ENV_MAX; i++) {
+		if (i >= nr_env)
+			break;
+		rule = &sandbox_policy.env[i];
+		if ((rule->sandboxes & sandboxes) && env_rule_names(rule, words))
+			named |= 1ULL << i;
+	}
+	return named;
+}
+
+/*
+ * The strings of an exec lie one after the other from bprm->p in the new
+ * address space, the arguments first, then the environment. A read that
+ * fills the buffer copies all but its last byte from the string and
+ * leaves the rest to the next read. A walk that runs out of reads before
+ * the last variable refuses the exec.
+ */
+static __always_inline int env_rules_present(struct linux_binprm *bprm,
+					     __u64 sandboxes, __u64 *present)
+{
+	__u64 words[SANDBOX_STRING_READ / sizeof(__u64)] = {};
+	__u32 argc = bprm->argc, strings = argc + bprm->envc;
+	struct mm_struct *mm = bprm->mm;
+	unsigned long addr = bprm->p;
+	bool string_start = true;
+	__u32 index = 0, reads;
+	int len;
+
+	if (!mm)
+		return -EACCES;
+	for (reads = 0; reads < SANDBOX_STRING_READS; reads++) {
+		if (index >= strings)
+			return 0;
+		len = bpf_copy_from_user_mm_str(words, sizeof(words),
+						(const void *)addr, mm,
+						BPF_F_PAD_ZEROS);
+		if (len <= 0)
+			return -EACCES;
+		if (string_start && index >= argc)
+			*present |= env_rules_named(words, sandboxes);
+		string_start = (__u32)len < sizeof(words);
+		if (string_start) {
+			addr += len;
+			index++;
+		} else {
+			addr += len - 1;
+		}
+	}
+	return -E2BIG;
+}
+
+/* Whether a file with @file_bits is bound to every variable of @listed. */
+static __always_inline bool env_programs_allowed(__u64 listed,
+						 __u64 file_bits)
+{
+	__u32 nr_env = sandbox_policy.nr_env;
+	__u32 i;
+
+	for (i = 0; i < SANDBOX_ENV_MAX; i++) {
+		if (i >= nr_env)
+			break;
+		if ((listed & (1ULL << i)) &&
+		    !(sandbox_policy.env[i].programs & file_bits))
+			return false;
+	}
+	return true;
+}
+
+/*
+ * The file the task executes decides, a script by its own label, so the
+ * interpreter of a bound script does not have to be bound too. The
+ * address space of the exec holds its strings from before this hook on,
+ * and execve() can still fail here.
+ */
+SEC("lsm.s/bprm_creds_for_exec")
+int BPF_PROG(sandbox_exec_env, struct linux_binprm *bprm, int ret)
+{
+	struct task_struct *task = bpf_get_current_task_btf();
+	__u64 sandboxes, present = 0, listed, file_bits;
+	struct sandbox_job *job;
+	int err;
+
+	if (ret)
+		return ret;
+	sandboxes = current_sandboxes();
+	if (!sandboxes)
+		return 0;
+	job = bpf_task_storage_get(&sandbox_jobs, task, NULL,
+				   BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!job)
+		return -ENOMEM;
+	job->execing = 0;
+	sandboxes &= sandbox_policy.env_enforced;
+	if (!sandboxes)
+		return 0;
+	err = env_rules_present(bprm, sandboxes, &present);
+	if (err)
+		return err;
+	listed = present & ~sandbox_policy.env_loaders;
+	if (!listed)
+		return 0;
+	if (present & sandbox_policy.env_loaders)
+		return -EACCES;
+	if (file_policy_bits(bprm->file, &file_bits) ||
+	    !env_programs_allowed(listed, file_bits))
+		return -EACCES;
+	job->execing = listed;
+	return 0;
+}
+
 /* The current task is in a sandbox, and @task is not in its job. */
 static __always_inline bool outside_job(struct task_struct *task)
 {
@@ -566,6 +747,22 @@ static __always_inline bool outside_job(struct task_struct *task)
 	       task_job(task) != current_job();
 }
 
+static __always_inline __u64 task_held(struct task_struct *task)
+{
+	struct sandbox_job *job;
+
+	job = bpf_task_storage_get(&sandbox_jobs, task, NULL, 0);
+	return job ? job->held : 0;
+}
+
+/* The current task is in a sandbox, and @task holds a variable it does not. */
+static __always_inline bool holds_more(struct task_struct *task)
+{
+	if (!current_sandboxes())
+		return false;
+	return task_held(task) & ~task_held(bpf_get_current_task_btf());
+}
+
 /* /proc/<pid>/mem, environ and fd, process_vm_readv() and ptrace(). */
 SEC("lsm/ptrace_access_check")
 int BPF_PROG(sandbox_ptrace, struct task_struct *child, unsigned int mode,
@@ -573,7 +770,7 @@ int BPF_PROG(sandbox_ptrace, struct task_struct *child, unsigned int mode,
 {
 	if (ret)
 		return ret;
-	return outside_job(child) ? -EACCES : 0;
+	return outside_job(child) || holds_more(child) ? -EACCES : 0;
 }
 
 /*
