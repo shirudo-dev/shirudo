@@ -48,7 +48,7 @@ use crate::util::measured::MeasuredSet;
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
 use crate::util::report::{OpReport, report_emit};
 use crate::util::seal;
-use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch, name_valid, pin_name};
+use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, name_valid, pin_name};
 use crate::util::upatch_files;
 use crate::util::upatch_resolve::XATTR_PAYLOAD;
 use crate::util::upatch_verify::{archive_verify, loaded_payload};
@@ -536,7 +536,7 @@ fn unload_unmeasured(name: &[u8], ty: u32) {
 /// An undo pass callback: the rest are still undone when one fails, and
 /// `failed` keeps the first error.
 fn undo_pin(name: &[u8], failed: &mut c_int) -> c_int {
-    match undo_load(name, TYPE_BPF) {
+    match undo_load(name, TYPE_SIGNED_BPF) {
         0 => log_audit(
             &[
                 b"upatch: ",
@@ -1560,7 +1560,7 @@ fn unload_steps(
     };
     if !pinned {
         match archive_verify(&name, &payload) {
-            Ok(u) if u.hdr.ty == TYPE_BPF => unarchive(),
+            Ok(u) if u.hdr.ty == TYPE_SIGNED_BPF => unarchive(),
             Ok(_) => {
                 log_err(
                     &[
@@ -1615,7 +1615,7 @@ fn unload_steps(
     // shield the register says is gone, which the next status reports and
     // the operator can repeat.
     let (err, _) = measure(
-        TYPE_BPF,
+        TYPE_SIGNED_BPF,
         false,
         b"unload",
         &name,

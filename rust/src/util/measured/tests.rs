@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::util::eventlog::UPATCH_LOAD;
-use crate::util::upatch::{TYPE_BPF, TYPE_JAVA};
+use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF};
 
 const PAYLOAD: &CStr = c"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
@@ -15,24 +15,24 @@ fn set_takes_each_upatch_once() {
     let mut add = |name: &[u8], payload: &[u8], ty| set_add(&mut set, 2, name, payload, ty);
     let crafted = [&b"a\n"[..], p, b" b"].concat();
 
-    assert_eq!(add(b"a", p, TYPE_BPF), Ok(()));
-    assert_eq!(add(b"a", p, TYPE_BPF), Err(-EEXIST));
+    assert_eq!(add(b"a", p, TYPE_SIGNED_BPF), Ok(()));
+    assert_eq!(add(b"a", p, TYPE_SIGNED_BPF), Err(-EEXIST));
     assert_eq!(add(b"a", p, TYPE_JAVA), Err(-EEXIST));
-    assert_eq!(add(&crafted, p, TYPE_BPF), Err(-EINVAL));
-    assert_eq!(add(b"b", b"00", TYPE_BPF), Err(-EINVAL));
+    assert_eq!(add(&crafted, p, TYPE_SIGNED_BPF), Err(-EINVAL));
+    assert_eq!(add(b"b", b"00", TYPE_SIGNED_BPF), Err(-EINVAL));
     assert_eq!(add(b"b", p, 3), Err(-EINVAL));
     assert_eq!(add(b"b", p, TYPE_JAVA), Ok(()));
-    assert_eq!(add(b"c", p, TYPE_BPF), Err(-E2BIG));
+    assert_eq!(add(b"c", p, TYPE_SIGNED_BPF), Err(-E2BIG));
     assert_eq!(set.len(), 2);
     assert_eq!(cstr(&set[0].name), b"a");
-    assert_eq!(set[0].ty, TYPE_BPF);
+    assert_eq!(set[0].ty, TYPE_SIGNED_BPF);
     assert_eq!(cstr(&set[1].payload_hex), p);
     assert_eq!(set[1].ty, TYPE_JAVA);
 }
 
 #[test]
 fn member_type_is_bpf_or_java() {
-    assert_eq!(member_type(b""), Ok(TYPE_BPF));
+    assert_eq!(member_type(b""), Ok(TYPE_SIGNED_BPF));
     assert_eq!(member_type(b"java"), Ok(TYPE_JAVA));
     assert_eq!(member_type(b"bpf"), Err(-EINVAL));
     assert_eq!(member_type(b"Java"), Err(-EINVAL));
@@ -45,7 +45,7 @@ fn init_event_tells_java_from_bpf() {
     let (cert, root) = ([0u8; 32], [0u8; 32]);
     let mut set = Vec::new();
 
-    set_add(&mut set, 1, b"a", p, TYPE_BPF).unwrap();
+    set_add(&mut set, 1, b"a", p, TYPE_SIGNED_BPF).unwrap();
     let bpf = crate::util::chain::init_event(&cert, &mut set, &root).unwrap();
     set[0].ty = TYPE_JAVA;
     let java = crate::util::chain::init_event(&cert, &mut set, &root).unwrap();

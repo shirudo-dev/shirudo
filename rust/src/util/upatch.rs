@@ -30,7 +30,7 @@ pub(crate) const MAGIC: u64 = 0x5348_5244_554e_4150;
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const HEADER_SIZE: usize = 360;
 pub(crate) const DIRECTIVE_UNLOAD: u32 = 1;
-pub(crate) const TYPE_BPF: u32 = 1;
+pub(crate) const TYPE_SIGNED_BPF: u32 = 1;
 pub(crate) const TYPE_JAVA: u32 = 2;
 
 pub(crate) const SIGNED_TRAILER_MAGIC: u32 = 0x5254_4753;
@@ -414,7 +414,7 @@ fn validate_bounds(h: &UpatchHostHeader, n: usize) -> Result<(), c_int> {
         return Err(-EINVAL);
     }
     match h.ty {
-        TYPE_BPF => validate_bpf_bounds(h, n),
+        TYPE_SIGNED_BPF => validate_bpf_bounds(h, n),
         TYPE_JAVA => validate_java_bounds(h),
         _ => Err(-EINVAL),
     }
@@ -844,7 +844,7 @@ impl Upatch<'_> {
     pub(crate) fn signed_type(&self) -> u32 {
         self.signed_section(self.signed.ty.as_ref())
             .map(|ty| le32(ty, 0))
-            .unwrap_or(TYPE_BPF)
+            .unwrap_or(TYPE_SIGNED_BPF)
     }
 
     /// The signed Java agent jar.

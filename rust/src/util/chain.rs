@@ -23,7 +23,7 @@ use crate::util::tpm::{Branches, NvInfo, PcrValues, REGISTER_ATTRS, Tpm};
 use crate::util::tpm_wire::{
     DIGEST_LEN, NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy,
 };
-use crate::util::upatch::{NAME_MAX, PAYLOAD_HASH_LEN, TYPE_BPF, TYPE_JAVA};
+use crate::util::upatch::{NAME_MAX, PAYLOAD_HASH_LEN, TYPE_JAVA, TYPE_SIGNED_BPF};
 
 /// `CHAIN_NAME`, the register's name in its anchor.
 const CHAIN_NAME: &[u8] = b"shirudo";
@@ -215,8 +215,8 @@ pub(crate) fn key_event(
 /// The domain tag of a BPF or Java load or unload.
 pub(crate) fn upatch_tag(ty: u32, load: bool) -> Option<&'static CStr> {
     match (ty, load) {
-        (TYPE_BPF, true) => Some(c"shirudo-upatch"),
-        (TYPE_BPF, false) => Some(c"shirudo-unload"),
+        (TYPE_SIGNED_BPF, true) => Some(c"shirudo-upatch"),
+        (TYPE_SIGNED_BPF, false) => Some(c"shirudo-unload"),
         (TYPE_JAVA, true) => Some(c"shirudo-java"),
         (TYPE_JAVA, false) => Some(c"shirudo-java-unload"),
         _ => None,
