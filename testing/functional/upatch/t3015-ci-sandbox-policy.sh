@@ -199,10 +199,10 @@ test_expect_success 'the package of upatches/ci-sandbox builds with the rules it
 		--vmlinux "$REPO/vendor/linux/vmlinux.h" ) >&2 &&
 	"$S" bpm info data "$WORK/ci-sandbox-1.0.0.bee" \
 		upatches/ci-sandbox.upatch >"$WORK/shipped.data" &&
-	grep -qF ".sandboxes = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".net_enforced = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".unix_enforced = (__u64)1280," "$WORK/shipped.data" &&
-	grep -qF ".secret_enforced = (__u64)1280," "$WORK/shipped.data" &&
+	grep -qF ".sandboxes = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".net_enforced = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".unix_enforced = (__u64)3328," "$WORK/shipped.data" &&
+	grep -qF ".secret_enforced = (__u64)3328," "$WORK/shipped.data" &&
 	grep -qF ".nr_net = (__u32)3," "$WORK/shipped.data"
 '
 

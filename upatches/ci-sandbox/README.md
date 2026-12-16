@@ -13,10 +13,11 @@ the tasks those start, in four things:
 - which files it opens: none labeled as one of its secrets;
 - which tasks it reads and signals: those of its own job.
 
-The package ships two sandboxes with the same rules: `ci-job`, for the
-worker of a GitHub Actions runner installed in `/opt/actions-runner`,
-and `gitlab-job`, for the shell that runs each stage of a GitLab job
-("Set up a GitLab runner"). Their jobs reach a proxy on the runner and
+The package ships three sandboxes with the same rules: `ci-job`, for
+the worker of a GitHub Actions runner installed in `/opt/actions-runner`,
+`gitlab-job`, for the shell that runs each stage of a GitLab job ("Set
+up a GitLab runner"), and `gitea-job`, for a Gitea Actions runner
+itself ("Set up a Gitea runner"). Their jobs reach a proxy on the runner and
 what they start themselves on the loopback device, and they open
 neither the files of `/etc/ci-secrets` nor the runner's own
 credentials. Replace their paths and rules with those of your runner.
@@ -213,6 +214,53 @@ place of the others:
    it saves a new token. An editor that writes a new file in its place
    leaves it without the label until the upatch is loaded again.
 
+## Set up a Gitea runner
+
+Gitea's runner, `act_runner`, starts the steps of a job as its own
+children when the job asks for a label of its host mode, and has no
+worker that it executes for each job. The `gitea-job` sandbox labels
+`act_runner` itself, so the runner and every job it starts are one job
+of the sandbox. Steps 2 to 6 of "Set up a runner" hold here too, and
+these take the place of the others:
+
+1. Create a user that runs the runner and its jobs and nothing else:
+
+   ```sh
+   useradd --system --create-home --shell /usr/sbin/nologin gitea-job
+   ```
+
+2. Install `act_runner` where the Beefile labels it, owned by root,
+   and keep its configuration and its registration in the home
+   directory of `gitea-job`:
+
+   ```sh
+   install -d -m 0755 /opt/gitea-ci/bin
+   install -m 0755 act_runner /opt/gitea-ci/bin/act_runner
+   ```
+
+3. Register the runner with labels of the host mode alone, such as
+   `ubuntu-latest:host`, so that no job runs in a container, and give
+   it one job at a time and the proxy in its `config.yaml`:
+
+   ```yaml
+   runner:
+     file: /home/gitea-job/.runner
+     capacity: 1
+     envs:
+       HTTPS_PROXY: http://127.0.0.1:3128
+       https_proxy: http://127.0.0.1:3128
+   ```
+
+   Run `act_runner daemon --config /home/gitea-job/config.yaml` from a
+   unit with `User=gitea-job` and `NoNewPrivileges=yes`, and with
+   `HTTPS_PROXY` in its environment, since the runner reaches the
+   instance through the proxy as its jobs do.
+
+4. Load the upatch once `act_runner` is installed, and restart the
+   runner's service after the load. A runner that was running at the
+   load has not executed the labeled file since, and it and its jobs
+   stay outside the sandbox until it starts again.
+
 ## Build and publish
 
 Build in a directory that holds shirudo's BPF headers and a `vmlinux.h`
@@ -329,10 +377,13 @@ drops gets no answer.
 - Tasks in and out of the sandbox that share a user still share that
   user's files, shared memory and kernel keyrings, and the command line
   of every task is readable in `/proc/<pid>/cmdline`.
-- The sandboxes shipped have run no job of the runners they name. The
-  tests of the package stand in for a runner with an executable under a
-  labeled name, on x86-64 alone, and run `gitlab-run-exec.sh` with
-  scripts of their own, not those of a GitLab instance. Try the rules on
+- Of the sandboxes shipped, `gitea-job` alone has run jobs of the
+  runner it names: those of Gitea 1.25.3 on `act_runner` 0.6.1 in host
+  mode, on x86-64, with a rule for the instance's address in place of
+  the proxy. The tests of the package stand in for a runner with an
+  executable under a labeled name, on x86-64 alone, and run
+  `gitlab-run-exec.sh` with scripts of their own, not those of a GitLab
+  instance. Try the rules on
   a runner of yours before you rely on them.
 - Each stage of a GitLab job executes the labeled shell anew and is a
   job of its own. A process that the script stage starts, an SSH agent
@@ -340,6 +391,19 @@ drops gets no answer.
   `script` run in one stage. A process that an earlier stage leaves
   runs until the cleanup after the job, and reads the files that the
   later stages write.
+- A Gitea runner and its jobs are one job of the sandbox, since each
+  job is a child of the labeled `act_runner` and executes no labeled
+  file of its own. Every rule that keeps a job from the tasks outside it
+  keeps none of its steps from the runner or from another job of that
+  runner: a job reads the memory and the environment of the runner, and
+  so its registration token in `.runner`, of a job that runs beside it
+  with `capacity` above 1, and of a process that an earlier job left.
+  The `secrets` rule is the one that still holds between them. Run one
+  job at a time, on a runner of its own as step 7 of "Set up a runner"
+  says, where that matters.
+- Of Gitea's runner modes, the sandbox takes the host mode. A job with
+  a label of the Docker mode runs in a container that the container
+  engine starts, outside the sandbox.
 - Of GitLab's executors, the sandbox takes the custom one, set up as
   "Set up a GitLab runner" says. The shell executor runs the `bash` it
   finds by the runner's `PATH`, as the runner's own user, and with

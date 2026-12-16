@@ -215,10 +215,11 @@ ci-sandbox
        reads it, a socket-storage map for the job of a Unix socket, and
        an array with the number of the last job
    * - Policy labels
-     - three ``[[upatches.policy]]`` tables: ``ci-job`` and
-       ``gitlab-job``, the sandboxes, with the executable that starts a
-       GitHub Actions job and the shell that runs each stage of a GitLab
-       job, and ``ci-secrets``, the files no job opens
+     - four ``[[upatches.policy]]`` tables: ``ci-job``, ``gitlab-job``
+       and ``gitea-job``, the sandboxes, with the executable that starts
+       a GitHub Actions job, the shell that runs each stage of a GitLab
+       job and the Gitea Actions runner, and ``ci-secrets``, the files no
+       job opens
    * - Generated data
      - ``sandbox_policy``, which ``gen_policy.py`` writes from
        ``sandbox.toml`` and the policy bits of the Beefile
