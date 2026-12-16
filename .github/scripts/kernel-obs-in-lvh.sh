@@ -60,7 +60,7 @@ publish)
 	export BPM_OCI_USERNAME BPM_OCI_PASSWORD
 	pushed=$(/usr/bin/shirudo bpm push "$package" \
 		oci://ghcr.io/shirudo-dev/kernel-obs \
-		--keys-dir "$keys_dir")
+		--keys-dir "$keys_dir" --new-index)
 	printf '%s\n' "$pushed"
 	package_reference=${pushed%% *}
 	package_digest=${pushed#* }
