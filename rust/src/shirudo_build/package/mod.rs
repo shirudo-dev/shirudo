@@ -22,8 +22,11 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 use super::uprobe_source::UprobeSource;
 use super::{KeyFiles, error, info, strerr};
+use crate::bpf::elf::Elf;
 use crate::bpf::object::{self, GenOpts, Object};
-use crate::errno::{E2BIG, EBADMSG, EFBIG, EINVAL, ENAMETOOLONG, ENOENT, EOPNOTSUPP, EOVERFLOW};
+use crate::errno::{
+    E2BIG, EBADMSG, EFBIG, EINVAL, EIO, ENAMETOOLONG, ENOENT, EOPNOTSUPP, EOVERFLOW,
+};
 use crate::util::bpm_package::verify_cms;
 use crate::util::crypto_openssl::sha256;
 use crate::util::help::{Help, HelpSection, print_help};
@@ -34,7 +37,7 @@ use crate::util::upatch::{
     POLICY_LABEL_ENTRY, POLICY_LABEL_HEADER, POLICY_LABELS_MAGIC, POLICY_LABELS_VERSION,
     SECTION_ATTACH, SECTION_DECODERS, SECTION_JAR, SECTION_NAME, SECTION_POLICY_LABELS,
     SECTION_TYPE, SECTION_UNLOAD, SIGNED_SECTION, SIGNED_SECTIONS_MAX, SIGNED_TRAILER,
-    SIGNED_TRAILER_MAGIC, SIGNED_VERSION, TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, VERSION,
+    SIGNED_TRAILER_MAGIC, SIGNED_VERSION, TYPE_BPF, TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, VERSION,
 };
 use crate::util::upatch_rodata::{self, RodataRange};
 
@@ -1046,6 +1049,83 @@ pub(super) fn unload_directive(
     } else {
         unload(name, payload, out, (pkey, cert))
     }
+}
+
+/// Whether `buf` is a 64-bit relocatable ELF object for EM_BPF.
+fn is_bpf_object(buf: &[u8]) -> bool {
+    const EM_BPF: u16 = 247;
+
+    Elf::parse(buf).is_ok() && buf[18..20] == EM_BPF.to_le_bytes()
+}
+
+/// The BPF object at `obj_path` as upatch `name` at `out`, unsigned: the
+/// header and then the object as it is, with no loader and no signature.
+pub(super) fn bpf_object(obj_path: &CStr, out: &CStr, name: &CStr) -> Result<(), c_int> {
+    let p = obj_path.to_bytes();
+
+    check_name(name.to_bytes())?;
+    let obj = match io::read(obj_path, FILE_MAX - HEADER_SIZE) {
+        Ok(obj) => obj,
+        Err(err) => {
+            error(&[b"read ", p, b": ", strerr(-err)].concat());
+            return Err(err);
+        }
+    };
+    if !is_bpf_object(&obj) {
+        error(&[p, b" is not a relocatable BPF ELF object"].concat());
+        return Err(-EINVAL);
+    }
+    let Ok(digest) = sha256(&obj) else {
+        error(&[b"build: cannot hash BPF object ", p].concat());
+        return Err(-EIO);
+    };
+    let hdr = Header {
+        name: name.to_bytes(),
+        ty: TYPE_BPF,
+        flags: 0,
+        payload_sha256: &digest,
+        loader: (0, 0),
+        signature: (0, 0),
+        data: (HEADER_SIZE as u32, obj.len() as u32),
+        log_buf_sz: 0,
+        rodata_data_off: 0,
+        nr_maps: 0,
+        nr_progs: 0,
+    };
+    let out_path = super::path(out.to_bytes());
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(out_path);
+    let mut file = match file {
+        Ok(f) => f,
+        Err(e) => {
+            let err = io::errno_of(&e);
+            error(&[b"open ", out.to_bytes(), b": ", strerr(-err)].concat());
+            return Err(err);
+        }
+    };
+    let written = [&hdr.bytes()[..], &obj]
+        .iter()
+        .try_for_each(|b| file.write_all(b))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(out_path);
+        return Err(io::errno_of(&e));
+    }
+    info(
+        format!(
+            "wrote {} (bpf data={} name={})",
+            String::from_utf8_lossy(out.to_bytes()),
+            obj.len(),
+            String::from_utf8_lossy(name.to_bytes()),
+        )
+        .as_bytes(),
+    );
+    Ok(())
 }
 
 #[cfg(test)]

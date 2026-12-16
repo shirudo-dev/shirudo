@@ -22,11 +22,11 @@ const LIBEXEC_DIR: &str = match option_env!("SHIRUDO_LIBEXEC_DIR") {
 };
 const INSTALLED: &CStr = c_splice!(LIBEXEC_DIR, "/shirudo-build");
 const USAGE: &CStr = c_splice!(
-    "shirudo build <input.bpf.c|.bpf.o> [-o <output.upatch>] [options]\n",
+    "shirudo build <input.bpf.c|.bpf.o|.jar> [-o <output.upatch>] [options]\n",
     "       shirudo build --unload <upatch-name> [-o <output.upatch>] [options]",
 );
 const SUMMARY: &CStr = c_splice!(
-    "Build a signed BPF .upatch artifact ready\nfor target-side loading. Operator-only: \
+    "Build a signed .upatch or use --bpf to embed an unsigned BPF object.\nOperator-only: \
      dispatches to the separate\nshirudo-build binary. The helper is resolved in this order:\n\
      SHIRUDO_BUILD, ",
     LIBEXEC_DIR,

@@ -94,16 +94,17 @@ const BUILD_EXTRA_CFLAGS: c_int = 6;
 const BUILD_UNLOAD: c_int = 7;
 const BUILD_PAYLOAD_SHA256: c_int = 8;
 const BUILD_JAVA: c_int = 9;
-const BUILD_EMIT_ARTIFACTS: c_int = 10;
-const BUILD_SYSROOT: c_int = 11;
-const BUILD_UPROBE_FILE: c_int = 12;
+const BUILD_BPF: c_int = 10;
+const BUILD_EMIT_ARTIFACTS: c_int = 11;
+const BUILD_SYSROOT: c_int = 12;
+const BUILD_UPROBE_FILE: c_int = 13;
 
 const VMLINUX_HELP: &CStr = ffi::c_splice!(
     "compile against it instead of ./vmlinux.h, ./vendor/linux/vmlinux.h or ",
     compile::VMLINUX_PATH
 );
 
-static BUILD_OPTS: [OptSpec; 13] = [
+static BUILD_OPTS: [OptSpec; 14] = [
     OptSpec::new(
         c"--output",
         b'o',
@@ -169,6 +170,13 @@ static BUILD_OPTS: [OptSpec; 13] = [
         c"with --unload and --payload-sha256, sign the directive of a Java upatch, which the archive tells otherwise",
     ),
     OptSpec::new(
+        c"--bpf",
+        0,
+        0,
+        None,
+        c"embed an unsigned BPF ELF object without a loader",
+    ),
+    OptSpec::new(
         c"--emit-artifacts",
         0,
         0,
@@ -207,6 +215,7 @@ static BUILD_HELP: Help = Help::new(
           bpm commands and keys vouch; each takes --help.\n\n\
           Examples:\n  \
           shirudo build basic.bpf.c --keys-dir <keys-dir> -o basic.upatch\n  \
+          shirudo build --bpf basic.bpf.o -o basic.upatch\n  \
           shirudo build uprobe.bpf.c --keys-dir <keys-dir> --sysroot <target-root>\n  \
           shirudo build --unload basic --payload-sha256 <payload-sha256> \\\n      \
           --keys-dir <keys-dir>",
@@ -406,6 +415,7 @@ struct Opts<'a> {
     output: Option<&'a CStr>,
     name: Option<&'a CStr>,
     java: bool,
+    bpf: bool,
     keys_dir: Option<&'a CStr>,
     pkey: Option<&'a CStr>,
     cert: Option<&'a CStr>,
@@ -611,7 +621,11 @@ fn load(o: &Opts, input: &CStr, pkey: &CStr, cert: &CStr) -> c_int {
         error(b"input must be .bpf.c, .bpf.o or .jar");
         return 2;
     };
-    let ret = package::load_object(bpf_o, src, output, name, (pkey, cert), &o.uprobes);
+    let ret = if o.bpf {
+        package::bpf_object(bpf_o, output, name)
+    } else {
+        package::load_object(bpf_o, src, output, name, (pkey, cert), &o.uprobes)
+    };
     drop(temp);
     if ret.is_ok() && o.emit_artifacts {
         let obj: &[u8] = match emitted {
@@ -669,6 +683,7 @@ fn run(args: &[&CStr]) -> c_int {
             BUILD_UNLOAD => o.unload = value,
             BUILD_PAYLOAD_SHA256 => o.payload_sha256 = value,
             BUILD_JAVA => o.java = true,
+            BUILD_BPF => o.bpf = true,
             BUILD_EMIT_ARTIFACTS => o.emit_artifacts = true,
             BUILD_SYSROOT => {
                 let dir = value.map_or(&b""[..], CStr::to_bytes);
@@ -714,8 +729,12 @@ fn run(args: &[&CStr]) -> c_int {
         p.usage(b"--java takes --unload and --payload-sha256");
         return EXIT_USAGE;
     }
-    if o.uprobes.is_set() && (o.unload.is_some() || o.input.is_some_and(|i| has_suffix(i, c".jar")))
-    {
+    let jar = o.input.is_some_and(|i| has_suffix(i, c".jar"));
+    if o.bpf && (o.unload.is_some() || jar || o.uprobes.is_set()) {
+        p.usage(b"--bpf takes a BPF input without --sysroot or --uprobe-file");
+        return EXIT_USAGE;
+    }
+    if o.uprobes.is_set() && (o.unload.is_some() || jar) {
         p.usage(b"--sysroot and --uprobe-file go with a .bpf.c or .bpf.o input");
         return EXIT_USAGE;
     }
@@ -728,12 +747,15 @@ fn run(args: &[&CStr]) -> c_int {
     if let Some(c) = o.cert {
         keys.set_cert(c);
     }
-    if let Err((dir, err)) = keys.resolve(o.keys_dir) {
-        error(&[b"invalid keys dir ", &dir[..], b": ", strerr(-err)].concat());
-        return 2;
-    }
-    if check_keys(&keys.pkey, &keys.cert) != 0 {
-        return 1;
+    // An unsigned object needs neither the key nor the certificate.
+    if !o.bpf {
+        if let Err((dir, err)) = keys.resolve(o.keys_dir) {
+            error(&[b"invalid keys dir ", &dir[..], b": ", strerr(-err)].concat());
+            return 2;
+        }
+        if check_keys(&keys.pkey, &keys.cert) != 0 {
+            return 1;
+        }
     }
     match (o.unload, o.input) {
         (Some(name), _) => unload(&p, &o, name, &keys.pkey, &keys.cert),
