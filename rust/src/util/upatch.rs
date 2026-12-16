@@ -32,6 +32,8 @@ pub(crate) const HEADER_SIZE: usize = 360;
 pub(crate) const DIRECTIVE_UNLOAD: u32 = 1;
 pub(crate) const TYPE_SIGNED_BPF: u32 = 1;
 pub(crate) const TYPE_JAVA: u32 = 2;
+/// An unsigned BPF object after the header, which no reader opens.
+pub(crate) const TYPE_BPF: u32 = 3;
 
 pub(crate) const SIGNED_TRAILER_MAGIC: u32 = 0x5254_4753;
 pub(crate) const SIGNED_VERSION: u32 = 1;
