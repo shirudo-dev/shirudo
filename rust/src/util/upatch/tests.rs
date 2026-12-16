@@ -318,7 +318,7 @@ fn container(name: &[u8], sections: &[(u32, &[u8])]) -> Vec<u8> {
         0,
         0,
         0,
-        TYPE_BPF,
+        TYPE_SIGNED_BPF,
         0,
     ]));
     c.resize(HEADER_SIZE + 16, 0);
@@ -473,7 +473,7 @@ fn split_container(shift: usize) -> Vec<u8> {
         0,
         0,
         0,
-        TYPE_BPF,
+        TYPE_SIGNED_BPF,
         0,
     ]));
     c.resize(HEADER_SIZE + 8, 0);
@@ -523,7 +523,7 @@ fn java_load_opens_with_its_jar() {
 #[test]
 fn java_header_needs_the_signed_type() {
     assert_eq!(
-        Upatch::from_bytes(&java_container(Some(TYPE_BPF))).err(),
+        Upatch::from_bytes(&java_container(Some(TYPE_SIGNED_BPF))).err(),
         Some(-EINVAL)
     );
     assert_eq!(

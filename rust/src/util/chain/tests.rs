@@ -29,8 +29,8 @@ fn chain_events_hash_their_documented_input() {
 #[test]
 fn upatch_tags_are_distinct() {
     let tags = [
-        upatch_tag(TYPE_BPF, true),
-        upatch_tag(TYPE_BPF, false),
+        upatch_tag(TYPE_SIGNED_BPF, true),
+        upatch_tag(TYPE_SIGNED_BPF, false),
         upatch_tag(TYPE_JAVA, true),
         upatch_tag(TYPE_JAVA, false),
     ]

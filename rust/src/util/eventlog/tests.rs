@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::testutil::TempDir;
-use crate::util::upatch::{TYPE_BPF, TYPE_JAVA};
+use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF};
 
 /// This thread's log, in `dir`.
 fn use_log(dir: &TempDir) {
@@ -285,7 +285,7 @@ fn upatch_event_record(ty: &[u8], name: &[u8]) -> Vec<u8> {
 #[test]
 fn upatch_records_name_type_and_direction() {
     assert_eq!(
-        records::upatch_record(TYPE_BPF, true),
+        records::upatch_record(TYPE_SIGNED_BPF, true),
         Some(&b"upatch_load"[..])
     );
     assert_eq!(
@@ -299,7 +299,7 @@ fn upatch_records_name_type_and_direction() {
     );
     assert_eq!(
         records::upatch_record_parse(b"upatch_unload"),
-        Some((TYPE_BPF, false))
+        Some((TYPE_SIGNED_BPF, false))
     );
     assert_eq!(records::upatch_record_parse(b"java_loa"), None);
     assert_eq!(records::upatch_record_parse(b"upatch_load "), None);

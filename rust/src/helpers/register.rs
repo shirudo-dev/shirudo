@@ -39,7 +39,7 @@ use crate::util::json::JsonEmit;
 use crate::util::nv_writer;
 use crate::util::tpm::{Attestation, Branches, KeyPublic, NvInfo, Tpm};
 use crate::util::tpm_wire::{NV_RSA_BYTES, RegisterPolicy, register_policy};
-use crate::util::upatch::{TYPE_BPF, TYPE_JAVA};
+use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF};
 
 helper_main!(shirudo_helper_test_register, run);
 
@@ -670,7 +670,7 @@ fn run(args: &[&CStr]) -> c_int {
             Some(event) => print_init(&event),
             None => 2,
         },
-        (b"load", 4) => load(args[2], args[3], TYPE_BPF),
+        (b"load", 4) => load(args[2], args[3], TYPE_SIGNED_BPF),
         (b"java-load", 4) => load(args[2], args[3], TYPE_JAVA),
         (b"tree", 6) => tree(args),
         (b"extend-raw", 3) => match digest(args[2]) {

@@ -34,7 +34,7 @@ use crate::util::upatch::{
     POLICY_LABEL_ENTRY, POLICY_LABEL_HEADER, POLICY_LABELS_MAGIC, POLICY_LABELS_VERSION,
     SECTION_ATTACH, SECTION_DECODERS, SECTION_JAR, SECTION_NAME, SECTION_POLICY_LABELS,
     SECTION_TYPE, SECTION_UNLOAD, SIGNED_SECTION, SIGNED_SECTIONS_MAX, SIGNED_TRAILER,
-    SIGNED_TRAILER_MAGIC, SIGNED_VERSION, TYPE_BPF, TYPE_JAVA, Upatch, VERSION,
+    SIGNED_TRAILER_MAGIC, SIGNED_VERSION, TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, VERSION,
 };
 use crate::util::upatch_rodata::{self, RodataRange};
 
@@ -659,7 +659,7 @@ fn finalize(mut obj: Object, out: &CStr, c: &Contents, keys: (&CStr, &CStr)) -> 
     }
     let hdr = Header {
         name,
-        ty: TYPE_BPF,
+        ty: TYPE_SIGNED_BPF,
         flags: c.flags,
         payload_sha256: &digest,
         loader: (HEADER_SIZE as u32, insns.len() as u32),
@@ -1057,7 +1057,7 @@ mod tests {
         let hash = [0u8; 32];
         let h = Header {
             name: b"test",
-            ty: TYPE_BPF,
+            ty: TYPE_SIGNED_BPF,
             flags: 0,
             payload_sha256: &hash,
             loader: (360, 8),

@@ -4,7 +4,7 @@
 use super::*;
 use crate::testutil::{TempDir, serial};
 use crate::util::upatch::{
-    DECODER_MAGIC, HEADER_SIZE, MAGIC, SECTION_DECODERS, SIGNED_TRAILER_MAGIC, TYPE_BPF,
+    DECODER_MAGIC, HEADER_SIZE, MAGIC, SECTION_DECODERS, SIGNED_TRAILER_MAGIC, TYPE_SIGNED_BPF,
 };
 use std::os::fd::AsRawFd;
 use std::sync::{Mutex, MutexGuard};
@@ -49,7 +49,7 @@ fn container(upatch: &[u8], decoder_upatch: &[u8], source: &str) -> Vec<u8> {
     {
         put32(&mut b, header + 4 * i, *v as u32);
     }
-    put32(&mut b, HEADER_SIZE - 8, TYPE_BPF);
+    put32(&mut b, HEADER_SIZE - 8, TYPE_SIGNED_BPF);
     // BPF_JMP | BPF_EXIT.
     b[LOADER] = 0x95;
     for (i, v) in [DECODER_MAGIC, 1, 1].iter().enumerate() {

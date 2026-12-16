@@ -39,7 +39,7 @@ use crate::util::tpm::REGISTER_ATTRS;
 use crate::util::tpm_wire::{
     EK_NAME_LEN, NAME_LEN, NV_RSA_BYTES, RegisterPolicy, nv_name, register_policy,
 };
-use crate::util::upatch::{TYPE_BPF, TYPE_JAVA, Upatch};
+use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF, Upatch};
 use std::os::fd::BorrowedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -559,7 +559,7 @@ impl Members {
     fn add_spec(&mut self, spec: &[u8]) -> Result<(), c_int> {
         let (ty, rest) = match spec.strip_prefix(b"java:") {
             Some(rest) => (TYPE_JAVA, rest),
-            None => (TYPE_BPF, spec),
+            None => (TYPE_SIGNED_BPF, spec),
         };
         let added = parse_name_digest(rest)
             .and_then(|(name, payload)| self.add(name, &hex::encode(&payload), ty));

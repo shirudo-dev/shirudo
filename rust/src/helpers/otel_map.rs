@@ -39,7 +39,7 @@ use crate::util::otel::{
 };
 use crate::util::upatch::{
     DECODER_MAGIC, HEADER_SIZE, MAGIC, SECTION_DECODERS, SIGNED_TRAILER_MAGIC, SIGNED_VERSION,
-    TYPE_BPF, VERSION,
+    TYPE_SIGNED_BPF, VERSION,
 };
 
 helper_main!(shirudo_helper_test_otel_map, run);
@@ -125,7 +125,7 @@ fn make_decoder(metric: bool, counter: bool, snapshot: bool) -> Result<Decoder, 
     {
         put32(&mut f, 304 + 4 * i, v as u32);
     }
-    put32(&mut f, HEADER_SIZE - 8, TYPE_BPF);
+    put32(&mut f, HEADER_SIZE - 8, TYPE_SIGNED_BPF);
     let d = data_off;
     for (i, v) in [DECODER_MAGIC, 1, 1].into_iter().enumerate() {
         put32(&mut f, d + 4 * i, v);

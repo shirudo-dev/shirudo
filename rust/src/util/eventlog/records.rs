@@ -12,7 +12,7 @@ use crate::errno::{EINVAL, ENOENT};
 use crate::text::cstr;
 use crate::util::hex;
 use crate::util::json::{JsonField, parse_schema};
-use crate::util::upatch::{NAME_MAX, PAYLOAD_HASH_LEN, TYPE_BPF, TYPE_JAVA, name_valid};
+use crate::util::upatch::{NAME_MAX, PAYLOAD_HASH_LEN, TYPE_JAVA, TYPE_SIGNED_BPF, name_valid};
 
 const NAME_LEN: usize = 34;
 const NV_RSA_BYTES: usize = 384;
@@ -33,13 +33,13 @@ const UPATCH_RECORDS: [UpatchRecord; 4] = [
     UpatchRecord {
         record: b"upatch_load",
         kind: b"load",
-        ty: TYPE_BPF,
+        ty: TYPE_SIGNED_BPF,
         load: true,
     },
     UpatchRecord {
         record: b"upatch_unload",
         kind: b"unload",
-        ty: TYPE_BPF,
+        ty: TYPE_SIGNED_BPF,
         load: false,
     },
     UpatchRecord {

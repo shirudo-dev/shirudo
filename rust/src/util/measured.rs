@@ -15,7 +15,9 @@ use crate::util::chain::MeasuredUpatch;
 use crate::util::eventlog::{self, UPATCH_INIT, UPATCH_UNLOAD};
 use crate::util::hex;
 use crate::util::seal;
-use crate::util::upatch::{NAME_MAX, PAYLOAD_HASH_LEN, TYPE_BPF, TYPE_JAVA, Upatch, member_valid};
+use crate::util::upatch::{
+    NAME_MAX, PAYLOAD_HASH_LEN, TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, member_valid,
+};
 
 /// `MEASURED_MAX`: the most upatches a set holds.
 const MEASURED_MAX: usize = 4096;
@@ -128,7 +130,7 @@ pub(crate) fn upatch_of(u: &Upatch) -> MeasuredUpatch {
 /// legacy BPF type.
 pub(crate) fn member_type(text: &[u8]) -> Result<u32, c_int> {
     match text {
-        b"" => Ok(TYPE_BPF),
+        b"" => Ok(TYPE_SIGNED_BPF),
         b"java" => Ok(TYPE_JAVA),
         _ => Err(-EINVAL),
     }
