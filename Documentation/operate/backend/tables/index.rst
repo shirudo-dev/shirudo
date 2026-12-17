@@ -33,7 +33,7 @@ A keepalive that a target sends enters the backend at
 :table:`keepalive_latest` and :table:`boot_first`. Refreshed views then
 build :table:`node_ops`, :table:`history_contradictions` and
 :table:`node_status` every minute and :table:`node_vulns` every 5
-minutes. Each box links to its table.
+minutes, as Figure 1 shows.
 
 Metrics bypass quote checking and land directly in
 ``otel.otel_metrics_sum``, ``otel.otel_metrics_gauge``,
@@ -41,44 +41,25 @@ Metrics bypass quote checking and land directly in
 ``otel.otel_metrics_exponential_histogram`` or
 ``otel.otel_metrics_summary``.
 
-.. clickhouse-flow::
-   :alt: Data flow from otel_logs through checked into keepalive,
-      rejected, nodes, keepalive_latest and boot_first, then into
-      node_ops, node_sets, history_contradictions, node_status and
-      node_vulns
+.. figure:: /images/operate-backend-flow.svg
+   :alt: otel.otel_logs feeds checked through the quote check. On
+         insert, checked writes the refused records to rejected and the
+         accepted ones to nodes, keepalive, boot_first and
+         keepalive_latest, and node_ops writes node_sets. Refreshed
+         views write boot_first from keepalive_latest every hour;
+         node_ops and history_contradictions every minute, each from the
+         other, keepalive_latest and tree_ops; node_status every minute
+         from nodes, rejected, boot_first, keepalive_latest, tree_pubs,
+         tree_ops, node_ops, node_sets and history_contradictions; and
+         node_vulns every 5 minutes from nodes, keepalive_latest,
+         tree_ops, node_ops, node_status, sbom_images, sbom_vulns and
+         kernel_vulns. A legend gives the color of each kind of table:
+         Null engine, stored, reference, derived and read by the UI.
 
-   box  otel     10  30 140 otel.otel_logs | otel_logs
-   box  checked 240  30 130 checked
-   box  rej     240 130 130 rejected
-   box  ka      420  10 150 keepalive
-   box  nodes   420  70 150 nodes
-   box  latest  420 130 150 keepalive_latest
-   box  boot    420 190 150 boot_first
-   box  tree     10 250 150 tree_pubs tree_ops
-   box  ops     420 270 150 node_ops
-   box  sets    420 330 150 node_sets
-   box  status  640 160 150 node_status
-   box  contra  610 240 180 history_contradictions
-   box  sbom    640 330 150 sbom_images sbom_vulns kernel_vulns | sbom_* / kernel_vulns
-   box  vulns   840 250 150 node_vulns
-   edge otel    r checked l quote check
-   edge checked b rej     t refused
-   edge checked r ka      l
-   edge checked r nodes   l
-   edge checked r latest  l accepted
-   edge checked r boot    l
-   edge latest  b ops     t
-   edge tree    r ops     l 1 min
-   edge ops     b sets    t
-   edge latest  r status  l 1 min
-   edge boot    r status  l
-   edge ops     r status  l
-   edge rej     r status  l
-   edge sets    r status  l
-   edge ops     r contra  l
-   edge contra  t status  b
-   edge status  r vulns   l 5 min
-   edge sbom    r vulns   l
+   Figure 1. The tables of the backend and the views between them,
+   solid where a view writes on insert and dashed where it is refreshed.
+   Where lines join, every table before the join feeds every table after
+   it.
 
 Where the bytes go
 ------------------

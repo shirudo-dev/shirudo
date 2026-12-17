@@ -28,6 +28,28 @@ deployment.
 What it does
 ------------
 
+Figure 1 shows the parts of the backend, which the paragraphs below
+follow from a target to xtop.
+
+.. figure:: /images/operate-backend-architecture.svg
+   :alt: A target runs shirudo status --otel and upatch map --all from
+         systemd timers and sends keepalives and map exports to the
+         OpenTelemetry Collector, configured by otelcol.yaml, which
+         writes them to otel_logs and otel_metrics_* in ClickHouse.
+         shirudo-quote-check, as the function tpm_quote_check, checks
+         each keepalive into keepalive, keepalive_latest, rejected and
+         boot_first, which feed node_status every minute and node_vulns
+         every 5 minutes. Jobs load the reference tables, each from the
+         input named on its arrow: tree-ingest from an OCI registry
+         through bpm tree show, sbom-put and sbom-scan from CycloneDX
+         SBOMs and an advisory database, labels-put, tenants-put,
+         enroll-put, shields-put and put-shirudo-build. The reference
+         tables feed node_status and node_vulns too. xtop reads
+         ClickHouse over HTTP on port 8123.
+
+   Figure 1. The parts of the backend: what targets send, what the jobs
+   load, and where ``node_status`` and ``node_vulns`` are computed.
+
 Once a minute ``shirudo status --otel`` on a target sends a keepalive,
 and the OpenTelemetry Collector writes it to ClickHouse. There a
 materialized view checks the keepalive's TPM quote with

@@ -131,6 +131,22 @@ Checks
   until ``stuck_seconds`` have passed since the oldest publication it has
   not finished was loaded: that is a rollout, and line 5 says ``behind``.
 
+Figure 1 shows the seven checks in order, what each reads, and the
+status that the first check to fail gives.
+
+.. figure:: /images/operate-backend-checks.svg
+   :alt: The newest record of a node, from latest, goes through checks 1
+         signed to 7 peers in order, each with what it reads beside it.
+         Check 1 never fails and gives the trust, untrusted or enrolled.
+         A failure of check 2, fresh, gives stale. A failure of check 3
+         reported, 4 chain, 5 head (stuck), 6 set (drift) or 7 peers
+         (outlier) gives unhealthy. When all pass, the node is healthy.
+
+   Figure 1. The checks of ``node_status`` in order, what each reads, and
+   the status that the first check to fail gives. Checks 4 to 7 pass for
+   a node with no tree, no mask or an unknown publication, but a marked
+   node still fails check 4.
+
 The checks, in order. Each means something only if those before it
 passed. Checks 3 to 6 have a section each below.
 
@@ -398,7 +414,7 @@ and the ``last_payload`` of that operation.
 
 Once a minute the backend holds each node's newest record against its
 stored history, ``node_ops_mv`` to add rows and
-``history_contradictions_mv`` to mark the node. Figure 1 shows the three
+``history_contradictions_mv`` to mark the node. Figure 2 shows the three
 outcomes: the record extends the history, its window starts past it and
 leaves a gap, or it contradicts it.
 
@@ -413,7 +429,7 @@ leaves a gap, or it contradicts it.
          root differs from the stored row at 412, nothing is added and
          the node is marked.
 
-   Figure 1. What a node's newest record does to its stored history, for
+   Figure 2. What a node's newest record does to its stored history, for
    a tree whose head is 700 and a window of the last 512 operations.
 
 A record extends the history by the operations it reaches past the
@@ -435,7 +451,7 @@ is new to the backend or was not heard from while its tree moved on by
 more than the window, leaves a gap: the operations in between are in no
 record the node will send. The history starts again at the record's
 ``base_seq`` with a gap row, code 0, which holds the record's
-``base_root``, as the middle row of Figure 1 shows. Rows are only ever
+``base_root``, as the middle row of Figure 2 shows. Rows are only ever
 added past the last one, so the history up to a ``seq`` is whole when it
 reaches that ``seq`` and has no gap at or below it. For a record whose
 ``base_seq`` is above 0:
@@ -485,7 +501,7 @@ decide when it fails:
 
 1. Where a record's window overlaps the node's stored history, it has
    to match the stored rows at every seq they share, as the top row of
-   Figure 1 compares them: ``base_root`` the root at ``base_seq``, and up
+   Figure 2 compares them: ``base_root`` the root at ``base_seq``, and up
    to the lower of ``last_seq`` and the end of the history the mask's
    code and the folded root the stored ones. A gap row has no code, so
    only its root is compared. This holds for a window from seq 0 too. A
