@@ -227,6 +227,8 @@ int tree_snapshot_advance(struct tree_publication *snap,
 		else if (fixes)
 			fixes[snap->n_operations - 1] = copy;
 	}
+	if (ret)
+		goto out;
 	snap->schema = 1;
 	snap->base_seq = segment->head_seq;
 	snap->head_seq = segment->head_seq;
