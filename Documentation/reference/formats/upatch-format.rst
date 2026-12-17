@@ -230,7 +230,7 @@ check.
 Signed sections
 ---------------
 
-What the target needs beyond the loader rides inside ``data``, behind the
+``data`` also holds what the target needs beyond the loader, after the
 loader's own bytes, so the signature covers it, as Figure 1 shows. The
 loader addresses only its own prefix of ``data``. The writer aligns each
 section and the directory to 8 bytes from the start of ``data`` and fills

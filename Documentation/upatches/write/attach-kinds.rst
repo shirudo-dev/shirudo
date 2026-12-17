@@ -643,8 +643,9 @@ it skips what a load skips and fails where a load fails, and ``init``
 then stops with the register unbound. A device that a upatch restored
 before this one holds fails the restore like any other, also one that
 reconcile only warned about before the reboot.
-A setting root makes after boot is the reconcile pass's to meet, which
-leaves the device unattached, warns, and lets ``status`` list it.
+When root makes such a setting after boot, the reconcile pass finds it
+instead, leaves the device unattached, warns, and lets ``status`` list
+it.
 
 Device classification and peer identity are rechecked around
 attachment, and the returned link's ifindex is checked before pinning.

@@ -362,12 +362,12 @@ therefore holds the register lock at least from its extension to its
 append: an ``flock`` on the root of the private bpffs,
 ``/run/shirudo/bpffs``. That directory is the same inode in every mount
 namespace, and root can neither mount over it nor add an entry to it,
-where a lock file beside the eventlog is root's to cover with another
+whereas root could cover a lock file beside the eventlog with another
 labeled inode in a namespace of its own. A command opens the directory,
 reads the identity record pinned in it and checks that the directory
-lies on the device the record names before it locks. Figure 3 shows the three that change the
-loaded set, which hold it longer, the order of their steps and what a
-failure or a stop between two of them leaves.
+lies on the device the record names before it locks. Figure 3 shows the
+three that change the loaded set, which hold it longer, the order of
+their steps and what a failure or a stop between two of them leaves.
 
 .. figure:: /images/internals-register-lock.svg
    :alt: Three lanes. A upatch load takes the lock, undoes what the

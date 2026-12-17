@@ -8,10 +8,10 @@
 Back up, recover and decommission a target
 ==========================================
 
-shirudo refuses to paper over a state it cannot vouch for, so several
-failures have one way out: a reboot. One has no way out in place. This
-page lists what to back up, how to get a target out of each state that
-blocks it, and how to take a target out of service.
+shirudo refuses to go on from a state it cannot verify, so a reboot is
+the only way out of several failures, and one failure has no way out in
+place. This page lists what to back up, how to get a target out of each
+state that blocks it, and how to take a target out of service.
 
 Every procedure here works with shirudo as it is. Where no recovery
 exists, the page says so.

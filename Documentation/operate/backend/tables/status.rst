@@ -178,7 +178,7 @@ shirudo.history_contradictions
      skip the node (no tree, no mask, publication unknown). A mark set
      under another tenant does not count.
    - Neither a reboot nor a gap clears it, so a node that lied once cannot
-     launder the lie by staying silent until its window moves past the
+     lose its mark by staying silent until its window moves past the
      history.
    - Clear it after looking at the node, for example with shirudo attest:
      DELETE FROM shirudo.history_contradictions WHERE ak_name = '<ak_name>'.

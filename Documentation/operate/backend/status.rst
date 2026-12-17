@@ -491,15 +491,15 @@ decide when it fails:
    not loaded (3) in another: both chain the operation.
    ``shirudo.history_conflicts`` finds these records.
 2. A node whose record once contradicted its history keeps failing
-   until an operator clears its mark, so that a later gap cannot
-   launder it: without the mark, a node whose window has moved past its
-   stored history would start a gap like one not heard from, and pass.
-   Once a minute ``history_contradictions_mv`` adds a row to
+   until an operator clears its mark, so that a later gap does not clear
+   the contradiction. Without the mark, a node whose window has moved
+   past its stored history would start a gap like one not heard from,
+   and pass. Once a minute ``history_contradictions_mv`` adds a row to
    ``shirudo.history_contradictions`` for every node and tree in
    ``history_conflicts`` that has none. While a node has a mark, check 4
    fails as ``marked: contradicted history at seq <seq>``, unless its
-   record contradicts its history now, which the line names instead,
-   and ``node_ops_mv`` adds nothing to its history, gap rows included.
+   record contradicts its history now, which the line names instead, and
+   ``node_ops_mv`` adds nothing to its history, gap rows included.
 
 The mark is stricter than the record that set it in three ways: it
 holds for the node whatever tree of its tenant its newest record follows

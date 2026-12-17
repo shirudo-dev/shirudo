@@ -179,11 +179,11 @@ commands it names come from the base package and run on the operator
 host: take base packages only from sources you trust. An ``oci://``
 base package needs ``--base-digest``, the manifest digest ``bpm push``
 printed when you published it, and the command refuses another
-manifest: a tag is the registry's to point at any package your key
-signed, an older one included, whose loaders and Beefile the command
-would take. ``--base-digest`` with a local base package is refused. The output is
-``<name>-<version>.bee`` in the current directory. Options take their
-value as the next argument only.
+manifest. The registry can point a tag at any package your key signed,
+an older one included, and the command would take that package's loaders
+and Beefile. The command refuses ``--base-digest`` with a local base
+package. The output is ``<name>-<version>.bee`` in the current
+directory. Options take their value as the next argument only.
 
 repo update
 -----------

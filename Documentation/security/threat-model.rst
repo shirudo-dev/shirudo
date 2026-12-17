@@ -889,9 +889,9 @@ root with ``openat2(2)`` and ``RESOLVE_BENEATH``, or one component at a
 time without following links, never through a ``/proc/<pid>/fd`` path
 that root could mount over. shirudo opens that descriptor once and
 checks it where it opened it, for the image's device and the root inode
-of its file system: a path checked and then opened is root's to swap in
-between, and a directory of the image bound in place of its mount has
-the image's device but leads every relative path elsewhere (``t6149``).
+of its file system. Root could swap a path between its check and its
+open, and a directory of the image bound in place of its mount has the
+image's device but leads every relative path elsewhere (``t6149``).
 
 The ``.bpf`` and ``.dm-verity`` keyrings are sealed with
 ``KEYCTL_RESTRICT_KEYRING`` and no restriction type, so the kernel
@@ -917,8 +917,9 @@ A task that dumps core loses its authority (``SealCoreDump``). The
 kernel's dump code runs as the task and unlinks and creates the file
 ``kernel.core_pattern`` names, root's choice. An exec can fail after
 its mark was committed, when root gives it a stack too small for its
-arguments, and the task then dumps core before shirudo has run: a pin
-or a sealed file at that path was the dump's to remove (``t6145``).
+arguments, and the task then dumps core before shirudo has run. If the
+task kept its authority, the dump could remove a pin or a sealed file
+at that path (``t6145``).
 
 A task whose memory a uprobe reaches loses its authority as well
 (``SealUprobe``, ``t6146``). Root sets uprobes on the runtime binary
@@ -984,8 +985,8 @@ it opens and checks again a file renamed over in between. Anything else
 is refused with ``EPERM``, or ``ESTALE`` for a name that keeps
 changing. The check holds another user, not root, who passes it and is
 held by the seal and the config image instead. It applies to a path as
-the command was given it: one that the environment or an option points
-elsewhere is the caller's to vouch for (U3).
+the command was given it. The caller has to vouch for a path that the
+environment or an option points elsewhere (U3).
 
 .. note::
 
@@ -1747,9 +1748,9 @@ R1 Unload runs in userspace, and directives are reusable
    the signer of the load either. Any key in the ``.bpf`` keyring that
    signed a directive with the right name and payload digest, both
    visible in ``shirudo status`` and the eventlog, unloads the upatch.
-   Two paths unload without a directive, both on the word of a signed
-   config: a revocation purges what the revoked key signed, and a config
-   whose ``upatch-tree.conf`` names another tree by ``tree_id`` makes the
+   A signed config can unload without a directive in two ways: a
+   revocation purges what the revoked key signed, and a config whose
+   ``upatch-tree.conf`` names another tree by ``tree_id`` makes the
    target leave its tree, which unloads what that tree loaded
    (``t7118``). Detection: every application is an unload event in the
    register, with the reason ``key_revoke`` or ``tree_leave`` when no
@@ -1776,23 +1777,23 @@ R2 The command interface of the runtime binary is the boundary
 R3 Pins depend on the mount tree
    The pins hold the links through the bpffs superblock. The guards of
    T2 cover unmounts of the bpffs and of mounts above it in ``init``'s
-   namespace. A private copy of the tree in another namespace is any
-   process's to drop, which releases nothing. On the pinned kernel,
+   namespace. Any process can drop a private copy of the tree in another
+   namespace, and that releases no pin. On the pinned kernel,
    ``mount_setattr(2)`` has no propagation hook, so root can change
    mount attributes and propagation, making the bpffs read-only or the
-   mounts above it private for instance. A private parent no longer
-   lets the bpffs move: ``lsm/sb_mount`` refuses every legacy move in
-   that namespace and ``lsm/move_mount`` a move of the bpffs or of a
-   mount above it. A mount over ``/run`` or an ancestor hides the pins without
+   mounts above it private for instance. A private parent no longer lets
+   the bpffs move: ``lsm/sb_mount`` refuses every legacy move in that
+   namespace and ``lsm/move_mount`` a move of the bpffs or of a mount
+   above it. A mount over ``/run`` or an ancestor hides the pins without
    releasing them: enforcement continues, ``shirudo status`` reports the
    LSM as not attached, and ``upatch load`` and ``upatch unload`` refuse
-   ``tampered`` with the message ``lsm_detached`` in their pre-flight.
-   A second mount of the bpffs, which root binds with the legacy
+   ``tampered`` with the message ``lsm_detached`` in their pre-flight. A
+   second mount of the bpffs, which root binds with the legacy
    ``mount(2)``, holds the same pins under the same guards, the one on
    its unmount included: an unmount of it is refused as one of the first
-   is, so it stays for as long as the mount it sits on.
-   The walk's bounds refuse every unmount of a tree they cannot cover.
-   Mitigations: D7, D11.
+   is, so it stays for as long as the mount it sits on. The walk's
+   bounds refuse every unmount of a tree they cannot cover. Mitigations:
+   D7, D11.
 
 R4 Config PCR writers are not authenticated
    The config PCR, one of 0 to 15 other than 9 and 11 chosen in the

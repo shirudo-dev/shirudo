@@ -298,7 +298,7 @@ this boot's records the same way:
 The upatches this boot measured are folded from the records the register
 vouches for, which the undo pass of ``upatch load`` and ``upatch
 unload``, ``upatch reconcile`` and the ``UpatchesMeasured`` condition of
-``status`` read. A boot ID read by path is root's to replace in a mount
+``status`` read. Root can replace a boot ID read by path in a mount
 namespace of its own, so they select the boot by the TPM instead:
 
 - They start at the last ``init`` record whose ``nv_name`` is the name

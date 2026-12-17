@@ -155,14 +155,14 @@ Bootstrap seed
 ~~~~~~~~~~~~~~
 
 ``init`` in the initrd runs before any runtime image is recorded, so it
-cannot have earned a mark by exec. Before it freezes ``shirudo_tasks``,
-it writes a bootstrap mark for its own process through a pidfd. The
-bootstrap mark has the same authority as an exec mark. It is also exempt
-from the executable-memory checks of ``lsm/mmap_file`` and
-``lsm/file_mprotect``, because the initrd binary is not on the runtime
-image. The seed lives as long as that process and the children it forks;
-the root file system's ``init`` runs from the runtime image and earns its
-mark by exec.
+cannot have received a mark at exec. Before it freezes
+``shirudo_tasks``, it writes a bootstrap mark for its own process
+through a pidfd. The bootstrap mark has the same authority as an exec
+mark. It is also exempt from the executable-memory checks of
+``lsm/mmap_file`` and ``lsm/file_mprotect``, because the initrd binary
+is not on the runtime image. The seed lives as long as that process and
+the children it forks; the root file system's ``init`` runs from the
+runtime image and gets its mark at exec.
 
 Protecting marked tasks
 ~~~~~~~~~~~~~~~~~~~~~~~
