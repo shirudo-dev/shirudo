@@ -650,16 +650,8 @@ nor from the worker's memory, and one that the job hands every step
 with a job-wide `env:`, which fails the test step before the test
 binary starts. The report names no such secret.
 
-A release key stays on the runner when no job holds it, which is step 5
-of "Set up a runner": the key is a file of a `secrets` policy on the
-runner and no secret of a repository, and an agent signs with it. A
-workflow then has nothing to name. The attacker's job cannot open the
-file, under its name or through a link to it, and cannot read the
-agent's memory or environment. For as long as it runs it can ask the
-agent for signatures, so the agent has to check what it signs for. One
-way is to have a job show the agent an identity token of the CI
-service, whose claims name the repository, the branch and the workflow,
-and to sign for a release branch alone. The package ships no agent.
+"Keep secrets from an attacker's jobs" says what would have kept these
+secrets from such jobs.
 
 `t3121-ci-sandbox` of shirudo's tests replays the posts, the test
 binary, the key file, the agent and steps with and without the signing
@@ -668,6 +660,230 @@ the runner, the CI service and the attacker. It runs no proxy, no CI
 service and no `go test`, so what is said above of the tunnel and
 webhook hosts, of the Vault, of the minted tokens and of the test
 binary that `go test` builds follows from the rules and was not tested.
+
+## Keep secrets from an attacker's jobs
+
+An attacker reaches the secrets of a CI job in two ways: with a
+workflow of their own, which takes no more than the right to push a
+branch, and with their code under a workflow of yours, in a pull
+request or a dependency. The HashiCorp jobs did both. The CI service
+hands a job the secrets that its workflow names, on its own runners
+too, where no upatch loads, and no rule of the sandbox tells an
+attacker's workflow from yours. So most steps below are settings of
+the CI service, which hold on every runner, and the others hold on a
+runner of yours that loads this upatch. Each says what the sandbox
+adds.
+
+A step that is given a credential can print it to the job log, in any
+encoding, and the log goes to the CI service. A test of a pull request
+that needs a cloud credential gets it, whoever wrote the test. Only a
+review of the code before the job runs keeps such a credential, and
+the environments below are where a review fits in.
+
+| Step | What it keeps from the attacker | Where |
+|---|---|---|
+| Keep release secrets in a deployment environment | the secrets of a release, from a workflow on a branch | GitHub, every runner |
+| Tie cloud identities to a reviewed environment | cloud credentials, from code nobody reviewed | GitHub and the cloud |
+| Limit where a cloud credential works | the use of a leaked credential away from the runner | the cloud, and a runner with this upatch |
+| Limit a runner group to selected workflows | your runners, from workflows not listed | GitHub, documented for Enterprise Cloud |
+| Block pushes of workflow files | the repository, from a branch with a new workflow | GitHub, private and internal repositories |
+| Protect runners and variables on GitLab | protected variables and runners, from unprotected refs | GitLab |
+| Keep the release key on the runner | the release key, from every job | a runner with this upatch |
+
+### Keep release secrets in a deployment environment
+
+GitHub hands a job every secret of its repository and its organization
+that the workflow names, and `toJSON(secrets)` names them all. A secret
+of an environment goes only to a job that names the environment, and
+only once the environment's rules pass. Limit the environment to the
+refs that release, and a workflow on any other branch gets none of its
+secrets:
+
+1. In the repository's settings, under Environments, create an
+   environment, `release` for instance.
+2. Under Deployment branches and tags, choose Selected branches and
+   tags, and add a rule for the branch `main` and one for the tags
+   `v*`. GitHub matches them against the ref of the run.
+3. Under Required reviewers, add the people who approve a release, and
+   select Prevent self-review, so that whoever started the run cannot
+   approve it.
+4. Add the secrets of the release under Environment secrets, and
+   delete them from the secrets of the repository and the organization.
+5. Name the environment in the job that releases:
+
+   ```yaml
+   jobs:
+     release:
+       environment: release
+       runs-on: [self-hosted, release]
+   ```
+
+A run of `main` or of a `v*` tag still gets the secrets once a reviewer
+approves it, so protect the branch and the tags with rulesets as well,
+and read what you approve. GitHub Free, Pro and Team offer required
+reviewers in public repositories alone, and deployment branches and
+tags in private repositories from Pro and Team on.
+
+The sandbox plays no part in this. On a runner of yours the environment
+decides which secrets a job gets, and the sandbox where the job can
+send them.
+
+### Tie cloud identities to a reviewed environment
+
+A job with `permissions: id-token: write` mints identity tokens, which
+a cloud exchanges for the credentials of an identity that trusts them.
+The cloud decides by the token's `sub` claim, which GitHub sets from
+the job:
+
+| The job | `sub` |
+|---|---|
+| names an environment | `repo:ORG/REPO:environment:NAME` |
+| runs for a pull request | `repo:ORG/REPO:pull_request` |
+| runs for a branch or a tag | `repo:ORG/REPO:ref:refs/heads/BRANCH`, `repo:ORG/REPO:ref:refs/tags/TAG` |
+
+An identity that trusts `repo:ORG/REPO:pull_request` hands its
+credentials to the tests of every pull request, those of an attacker
+included. Have it trust an environment that a person approves:
+
+1. Create an environment for the tests that need the cloud,
+   `acceptance` for instance, with required reviewers, as the previous
+   section says.
+2. In the cloud, trust that environment's subject alone,
+   `repo:ORG/REPO:environment:acceptance`: on Azure as the subject of
+   the federated credential, on AWS in the trust policy of the role,
+   with `token.actions.githubusercontent.com:sub` equal to it, and on
+   Google Cloud in the attribute condition of the workload identity
+   provider, on `assertion.sub`.
+3. Name the environment, with `permissions: id-token: write`, in the job
+   that runs those tests, and run the other tests in jobs without it.
+4. Give the identity an account or a subscription of its own, used by
+   these tests alone, with the rights they need and no more.
+
+GitHub's OIDC reference also lists forms that hold the IDs of the owner
+and the repository, so copy the exact subject from a token of your
+repository. A reviewer who approves a run hands the credentials to the
+code of that run, so read the change first. The sandbox plays no part
+in the token's subject.
+
+### Limit where a cloud credential works
+
+A credential that a job holds can leave in the job log, as in the
+HashiCorp jobs. A cloud that accepts it only from the runner's address
+refuses it everywhere else:
+
+1. Give the proxy of step 4 of "Set up a runner" a fixed public address
+   for the connections it makes. A job in the sandbox reaches no host
+   but the proxy, so every request with the credential comes from that
+   address.
+2. On AWS, deny the role every request from another address, in a
+   policy of the role:
+
+   ```json
+   {
+     "Effect": "Deny",
+     "Action": "*",
+     "Resource": "*",
+     "Condition": {
+       "NotIpAddress": { "aws:SourceIp": "203.0.113.7/32" },
+       "Bool": { "aws:ViaAWSService": "false" }
+     }
+   }
+   ```
+
+   `aws:ViaAWSService` leaves out the requests that an AWS service makes
+   for the role. A request through a VPC endpoint carries no
+   `aws:SourceIp`, and there the condition takes `aws:VpcSourceIp`.
+3. On Azure, a Conditional Access policy for workload identities blocks
+   a service principal from outside the named locations you give it,
+   the proxy's address among them. It needs Workload Identities Premium
+   licenses, and covers the service principals registered in your
+   tenant, not managed identities.
+
+The code of the job still uses the credential from the runner, through
+the proxy, for as long as the credential lasts and for whatever the
+identity may do, so keep its rights small and its lifetime short.
+Without the sandbox the address proves less. A job could open a tunnel
+to a host of the attacker's, who would then send requests through it
+from the runner's address.
+
+### Limit a runner group to selected workflows
+
+GitHub documents this for Enterprise Cloud. A runner group whose
+workflow access is limited runs only the jobs that the listed workflows
+define themselves:
+
+1. In the organization's settings, under Actions, open Runner groups
+   and select the group of the release runners, or create one.
+2. Under Workflow access, choose Selected workflows, select the gear
+   icon and enter the workflows, separated by commas, each with its
+   owner, repository and branch:
+   `my-org/my-repo/.github/workflows/release.yml@main`.
+3. Save, and move the release runners into the group.
+
+The sandbox holds for the jobs that the group's runners take, whichever
+workflow they come from.
+
+### Block pushes of workflow files
+
+A push ruleset refuses a push whose commits change the paths it names.
+GitHub offers push rulesets for private and internal repositories, from
+the Team plan on, and none for a public repository such as HashiCorp's.
+
+1. In the repository's settings, under Rules, create a push ruleset.
+2. Under Restrict file paths, add `.github/workflows/**`, and the paths
+   of the local actions that workflows run, `.github/actions/**` for
+   instance.
+3. Put the people who maintain the workflows in the bypass list, and
+   set the enforcement to Active.
+
+The ruleset holds for the repository's forks too. It keeps a new
+workflow off a branch, not the code that a workflow already runs, the
+tests of a pull request among it. The sandbox plays no part in this.
+
+### Protect runners and variables on GitLab
+
+GitLab has both halves: a protected variable goes only to pipelines on
+protected branches and tags, and a protected runner runs only their
+jobs.
+
+1. Protect the refs that release. Under Settings > Repository > Branch
+   rules, add a rule for `main` and limit Allowed to push and merge to
+   maintainers. Under Protected tags, add `v*` with Create wildcard, and
+   limit Allowed to create to maintainers.
+2. Under Settings > CI/CD > Variables, edit each secret and select
+   Protect variable.
+3. Under Settings > CI/CD > Runners, edit the runner of "Set up a GitLab
+   runner" and select Protected.
+
+A merge request pipeline gets neither, unless Allow merge request
+pipelines to access protected variables and runners is set, and then
+only when both branches are protected and in the project and whoever
+started it may merge into the target. Leave it off. The `gitlab-job`
+sandbox holds for the jobs that the protected runner takes.
+
+### Keep the release key on the runner
+
+A release key that is no secret of the CI service is one that no
+workflow can name, the attacker's included. Step 5 of "Set up a runner"
+keeps it on the runner:
+
+1. Put the key in a file of a `secrets` policy, under `/etc/ci-secrets/`
+   with the shipped Beefile, readable by the agent's user alone.
+2. Run an agent from the service manager, as a user other than the
+   job's, that signs with the key and listens on a Unix socket, and list
+   the socket under `unix` of the sandbox.
+3. Load the upatch again, so that the key file carries its label.
+
+A job cannot open the file, under its name or through a link to it,
+and cannot read the agent's memory or environment. For as long as it
+runs it can ask the agent for signatures, so the agent has to check
+what it signs for. The package ships no agent.
+
+Three more steps need code that the package does not have yet, and
+"Open work" describes them: an agent that checks the identity token of
+a job before it signs, a rule that holds the files a task writes while
+it holds a variable, and a broker that keeps a cloud credential and
+adds it to the requests of a job.
 
 ## Kernels and cost
 
@@ -702,8 +918,8 @@ has that kfunc, and lets a BPF program pass it `bprm->mm`, since
 
 ## Open work
 
-These pieces are missing. The third concerns every runner, the others
-GitLab's.
+These pieces are missing. The demo and the Docker executor concern
+GitLab's runners alone.
 
 ### A demo on a GitLab instance
 
@@ -737,7 +953,7 @@ The demo has to check what the tests do not:
   hook that a `~/.gitconfig` names would run in the next `get_sources`
   stage, and have `gitlab-cleanup-exec.sh` remove what it must.
 
-### A signing agent that checks GitLab ID tokens
+### A signing agent that checks ID tokens
 
 The package ships no agent, and an agent that signs for every job signs
 for an attacker's job too. A GitLab job can prove which job it is. A
@@ -775,6 +991,17 @@ in, still gets signatures. Run the agent from the service manager as a
 user other than the job's, label its key as one of `ci-secrets` and
 list its socket under `unix`. It fetches the keys from the instance
 itself, outside the sandbox.
+
+A GitHub job gets such a token when its workflow grants
+`id-token: write`. It asks for one at `ACTIONS_ID_TOKEN_REQUEST_URL`,
+with `&audience=ci-sandbox-signer` appended and
+`ACTIONS_ID_TOKEN_REQUEST_TOKEN` as its bearer token. The agent takes
+the keys from the `jwks_uri` of
+`https://token.actions.githubusercontent.com/.well-known/openid-configuration`
+and checks `iss`, `aud`, `exp` and `nbf` as above. GitHub's claims for
+the rest are `repository`, `ref`, `environment`, `workflow_ref`, which
+holds the workflow's path and ref, and `runner_environment`, which is
+`self-hosted` on a runner of yours.
 
 ### Command lines of other jobs
 
@@ -831,3 +1058,32 @@ Labeling the engine's runtime instead would put every container of the
 machine in the sandbox, since a task keeps the bits of what it executed
 across a later `execve()`. That fits only a machine that runs nothing
 but jobs.
+
+### Files that a holder writes
+
+An `environment` table keeps a variable from the tasks that do not hold
+it, but not the files that a holder writes. A bound program that saves
+the credential it got, as `docker login` writes
+`~/.docker/config.json`, leaves it to every later step of the job. A
+rule could hold such a file as its writer holds the variable. The
+upatch would label each file that a holder creates or opens for
+writing with the variables it holds, and refuse its open to a task
+that does not hold them all, as `ptrace_access_check` refuses the
+holder's memory. The label has to last, so it is an extended attribute
+in the `security.bpf.shirudo` namespace and not a mark of the inode,
+which the kernel drops with the inode. `rename()` and `link()` need the
+same check as the open. The rule would not have kept the credential
+files of the HashiCorp jobs, which the tests were meant to read.
+
+### A broker for cloud credentials
+
+A test that needs a cloud credential gets it, and can print it. A
+broker could hold the credential instead, as the signing agent holds
+the key: a program that the service manager starts, outside the job,
+reads the credential from a file of a `secrets` policy and adds it to
+each request for the cloud's API that a job sends it. The job uses the
+credential while it runs, for whatever the identity may do, and never
+holds it. On AWS the broker signs each request with Signature Version
+4. Azure and Google Cloud take a bearer token, which the broker can add
+only to a request it decrypts, so the job has to trust a certificate
+authority of the broker's for the hosts of those APIs.

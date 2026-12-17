@@ -296,11 +296,12 @@ one string at a time from ``bprm->p``, the arguments first, so that
 ``execve()`` fails with ``EACCES`` while the old program still runs.
 
 The package's ``README.md`` describes the rule keys, how to set up a
-GitHub Actions, a GitLab or a Gitea runner, the work still open for
-GitLab runners and what the sandbox does not cover: a job can still
-print a secret of its own environment to the job log, which goes to
-the CI service, the jobs of a Gitea runner read the runner's token, and
-a variable bound to an interpreter reaches every script it runs.
+GitHub Actions, a GitLab or a Gitea runner, the settings of the CI
+service and of the runner that keep secrets from an attacker's jobs,
+the work still open and what the sandbox does not cover: a job can
+still print a secret of its own environment to the job log, which goes
+to the CI service, the jobs of a Gitea runner read the runner's token,
+and a variable bound to an interpreter reaches every script it runs.
 ``t3015-ci-sandbox-policy`` checks the generator and builds the package
 as it ships. ``t3121-ci-sandbox`` runs a job whose steps try each way
 out, without the upatch, in the sandbox and after the unload, as a
