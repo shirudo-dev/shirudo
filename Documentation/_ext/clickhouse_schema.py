@@ -28,16 +28,8 @@
 # of every table in one table with their total, and :table:`name` links
 # a table from prose.
 #
-# .. clickhouse-flow:: draws how a record moves between tables. The page
-# places the boxes and names the arrows; each arrow must be a view of
-# sql/ that writes a table of the one box from a table of the other,
-# and is solid when that view runs on insert and dashed when it is
-# refreshed. A box takes the colour of its tables' kind.
-#
-#   box  <key> <x> <y> <width> <table>... [| <label>]
-#   edge <from> <r|l|t|b> <to> <r|l|t|b> [<label>]
-#
-# The TikZ figure of the same flow, FLOW_FIGURE, has a line
+# The TikZ figure of how a record moves between tables, FLOW_FIGURE,
+# has a line
 #
 #   % flow: <table> -> <table> via <view> on-insert|refreshed
 #
@@ -49,7 +41,6 @@
 import glob
 import os
 import re
-from html import escape
 
 from docutils import nodes
 from docutils.parsers.rst import directives
@@ -217,10 +208,6 @@ def read_schema(root):
 
 class tableref(nodes.Inline, nodes.Element):
     """A table name, linked to its section once every page is read."""
-
-
-class flow(nodes.General, nodes.Element):
-    """Filled with the diagram once every page is read."""
 
 
 class sizes(nodes.General, nodes.Element):
@@ -467,57 +454,6 @@ class ClickHouseSizes(SphinxDirective):
         return [sizes()]
 
 
-class ClickHouseFlow(SphinxDirective):
-
-    has_content = True
-    option_spec = {"alt": directives.unchanged_required}
-
-    def run(self):
-        schema = schema_of(self.env)
-        boxes, edges = {}, []
-        for line in self.content:
-            words = line.split("|", 1)
-            fields = words[0].split()
-            if not fields:
-                continue
-            if fields[0] == "box" and len(fields) >= 6:
-                names = [n if "." in n else "shirudo." + n for n in fields[5:]]
-                for n in names:
-                    if schema.get(n, {}).get("what") != "table":
-                        logger.warning("clickhouse-flow: %s is not a table "
-                                       "of the schema", n,
-                                       location=self.get_location())
-                label = words[1].strip() if len(words) > 1 else \
-                    " / ".join(short(n) for n in names)
-                boxes[fields[1]] = {"x": int(fields[2]), "y": int(fields[3]),
-                                    "w": int(fields[4]), "tables": names,
-                                    "label": label}
-            elif fields[0] == "edge" and len(fields) >= 5:
-                a, b = fields[1], fields[3]
-                if a not in boxes or b not in boxes:
-                    logger.warning("clickhouse-flow: edge %s -> %s names an "
-                                   "unknown box", a, b,
-                                   location=self.get_location())
-                    continue
-                views = edge_views(schema, boxes[a]["tables"],
-                                   boxes[b]["tables"])
-                if not views:
-                    logger.warning("clickhouse-flow: no view of the schema writes "
-                                   "%s from %s", boxes[b]["label"],
-                                   boxes[a]["label"],
-                                   location=self.get_location())
-                edges.append({"from": a, "fs": fields[2], "to": b,
-                              "ts": fields[4],
-                              "label": " ".join(fields[5:]),
-                              "refresh": bool(views) and
-                              all(v["refresh"] for v in views)})
-            else:
-                logger.warning("clickhouse-flow: cannot read %r", line,
-                               location=self.get_location())
-        return [flow(boxes=boxes, edges=edges,
-                     alt=self.options.get("alt", ""))]
-
-
 # The tables a view reads, with the tables behind any view it reads.
 def reads(schema, view, seen=()):
     out = set()
@@ -534,77 +470,6 @@ def reads(schema, view, seen=()):
 # it fires on, a refreshed one every table it reads.
 def view_inputs(schema, view):
     return reads(schema, view) if view["refresh"] else {triggered_by(view)}
-
-
-# The views that write a table of dst from a table of src.
-def edge_views(schema, src, dst):
-    found = []
-    for v in schema.values():
-        if v["what"] != "mv" or v["to"] not in dst:
-            continue
-        if view_inputs(schema, v) & set(src):
-            found.append(v)
-    return found
-
-
-BOX_H = 30
-
-
-def side(box, where):
-    x, y, w = box["x"], box["y"], box["w"]
-    return {"r": (x + w, y + BOX_H / 2), "l": (x, y + BOX_H / 2),
-            "b": (x + w / 2, y + BOX_H), "t": (x + w / 2, y)}[where]
-
-
-def flow_svg(app, docname, node):
-    boxes, edges = node["boxes"], node["edges"]
-    tables = getattr(app.env, "clickhouse_tables", {})
-    width = max(b["x"] + b["w"] for b in boxes.values()) + 10
-    height = max(b["y"] for b in boxes.values()) + BOX_H + 10
-    out = ['<figure class="flow"><div class="flow-scroll">'
-           '<svg viewBox="0 0 %d %d" role="img" aria-label="%s">'
-           '<defs><marker id="flow-ah" viewBox="0 0 10 10" refX="9" '
-           'refY="5" markerWidth="7" markerHeight="7" orient="auto-start-'
-           'reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>'
-           % (width, height, escape(node["alt"]))]
-    for e in edges:
-        (x1, y1) = side(boxes[e["from"]], e["fs"])
-        (x2, y2) = side(boxes[e["to"]], e["ts"])
-        if e["fs"] == "r" and e["ts"] == "l":
-            mx = (x1 + x2) / 2
-            d = "M%g,%g C%g,%g %g,%g %g,%g" % (x1, y1, mx, y1, mx, y2,
-                                               x2 - 2, y2)
-        else:
-            d = "M%g,%g L%g,%g" % (x1, y1, x2, y2 + (-2 if y2 > y1 else 2))
-        out.append('<path class="edge%s" d="%s" marker-end="url(#flow-ah)"/>'
-                   % (" dash" if e["refresh"] else "", d))
-        if e["label"]:
-            down = e["fs"] == "b"
-            out.append('<text class="lbl" x="%g" y="%g" text-anchor="%s">%s'
-                       '</text>' % ((x1 + x2) / 2 + (6 if down else 0),
-                                    (y1 + y2) / 2 - (0 if down else 6),
-                                    "start" if down else "middle",
-                                    escape(e["label"])))
-    for b in boxes.values():
-        kind = tables.get(b["tables"][0], {}).get("kind", "store")
-        box = ('<rect class="box k-%s" x="%d" y="%d" width="%d" height="%d" '
-               'rx="4"/><text x="%g" y="%g" text-anchor="middle">%s</text>'
-               % (kind, b["x"], b["y"], b["w"], BOX_H, b["x"] + b["w"] / 2,
-                  b["y"] + BOX_H / 2 + 4, escape(b["label"])))
-        entry = tables.get(b["tables"][0])
-        if entry:
-            uri = app.builder.get_relative_uri(docname, entry["docname"])
-            if entry["anchor"]:
-                uri += "#" + entry["anchor"]
-            box = '<a href="%s">%s</a>' % (escape(uri), box)
-        out.append(box)
-    out.append('</svg></div><figcaption><span class="key k-null"></span>Null '
-               '<span class="key k-store"></span>stored '
-               '<span class="key k-ref"></span>reference '
-               '<span class="key k-derived"></span>derived '
-               '<span class="key k-ui"></span>read by the UI · solid: on '
-               'insert · dashed: refreshed</figcaption></figure>')
-    return "".join(out)
 
 
 class TableRole(SphinxRole):
@@ -719,12 +584,6 @@ def resolve(app, doctree, docname):
     for node in list(doctree.findall(tableref)):
         node.replace_self(link(app, docname, node["target"],
                                node.children[0].deepcopy()))
-    for node in list(doctree.findall(flow)):
-        if app.builder.format == "html":
-            node.replace_self(nodes.raw("", flow_svg(app, docname, node),
-                                        format="html"))
-        else:
-            node.replace_self(nodes.paragraph(text=node["alt"]))
     tables = getattr(app.env, "clickhouse_tables", {})
     schema = schema_of(app.env)
     for node in list(doctree.findall(sizes)):
@@ -782,11 +641,9 @@ def reread_schema(app, env, added, changed, removed):
 
 def setup(app):
     app.add_node(tableref)
-    app.add_node(flow)
     app.add_node(sizes)
     app.add_directive("clickhouse-table", ClickHouseTable)
     app.add_directive("clickhouse-sizes", ClickHouseSizes)
-    app.add_directive("clickhouse-flow", ClickHouseFlow)
     app.add_role("table", TableRole())
     app.connect("env-get-outdated", reread_schema)
     app.connect("doctree-resolved", resolve)
