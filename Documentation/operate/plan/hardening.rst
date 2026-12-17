@@ -241,7 +241,8 @@ Host files
      - partly: the overrides ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
        ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
        ``SHIRUDO_EVENTLOG_PENDING_PATH`` and ``SHIRUDO_INITRD_RELEASE``
-       are refused
+       are refused, and so are ``TSS2_LOGFILE`` and ``SSLKEYLOGFILE``,
+       which name a file
 
 Related
 -------
