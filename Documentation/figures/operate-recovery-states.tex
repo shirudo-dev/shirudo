@@ -1,0 +1,66 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The states a target can be in across boots, the step that brings each
+% back to ok, and the two that end only in provisioning the target again
+% (operate/maintain/backup-recovery.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A state: left edge, top, title, first and second line of its note.
+\newcommand\figstate[5]{%
+  \draw[box, rounded corners=8bp] (#1,#2) rectangle ++(190,70);
+  \node[title, anchor=base] at (#1+95,#2+26) {#3};
+  \node[small, note, anchor=base] at (#1+95,#2+45) {#4};
+  \node[small, note, anchor=base] at (#1+95,#2+61) {#5};}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,480);
+
+  \figstate{15}{15}{reboot-pending}{a config activation}{is pending}
+  \figstate{325}{15}{tampered}{register, keyring or}{config not as recorded}
+  \figstate{635}{15}{degraded}{a device, a file or a tree}{operation not covered}
+  \figstate{15}{205}{boot-restore fails}{an archived upatch}{fails at every boot}
+  \figstate{325}{205}{ok}{enforcement up,}{register bound}
+  \figstate{635}{205}{bad config image}{activated, with wrong}{settings or revocations}
+  \figstate{325}{395}{/var/lib/shirudo lost}{archive, eventlog,}{journal and images}
+  \figstate{635}{395}{TPM lost or replaced}{init fails without a TPM;}{a new TPM has new keys}
+
+  \draw[draw=fig-accent, fill=fig-accent, fill opacity=0.08,
+    rounded corners=8bp] (15,395) rectangle ++(190,70);
+  \node[title, anchor=base, color=fig-accent] at (110,421) {provision again};
+  \node[small, anchor=base, color=fig-accent] at (110,440) {no recovery};
+  \node[small, anchor=base, color=fig-accent] at (110,456) {in place};
+
+  \draw[flow] (185,85) -- (335,203);
+  \draw[flow] (110,85) -- (110,203);
+  \draw[flow] (420,85) -- (420,203);
+  \draw[flow] (655,85) -- (505,203);
+  \draw[flow] (205,240) -- (323,240);
+  \draw[flow, draw=fig-accent] (110,275) -- (110,393);
+  \draw[flow] (635,240) -- (517,240);
+  \draw[flow, draw=fig-accent] (325,430) -- (207,430);
+  \draw[flow] (655,395) -- (505,277);
+
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (272,136) {reboot};
+    \node at (120,149) {next boot};
+    \node at (430,134) {keep the evidence,};
+    \node at (430,150) {verify, reboot};
+    \node at (602,134) {reconcile, sync,};
+    \node at (602,150) {reload or reboot};
+    \node at (120,330) {no kernel};
+    \node at (120,346) {loads it};
+    \node at (602,320) {reboot,};
+    \node at (602,336) {enroll again};
+  \end{scope}
+  \begin{scope}[every node/.append style={small, note, anchor=base}]
+    \node at (264,232) {previous kernel,};
+    \node at (264,260) {remove it};
+    \node at (576,232) {image update,};
+    \node at (576,260) {or stage, reboot};
+    \node at (266,422) {rebuild};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

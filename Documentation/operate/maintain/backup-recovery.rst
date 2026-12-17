@@ -140,6 +140,32 @@ images with the ``--size`` option of ``shirudo-gen-image``.
 Recover a target
 ----------------
 
+Figure 1 shows the states a target can be in after a failure, the step
+that brings each back to ``ok``, and the two states that end only in
+provisioning the target again. This page covers the pending activation,
+the failed restore and the lost state. :ref:`status-degraded` covers
+``degraded`` and
+:doc:`/operate/troubleshoot/incident-tampered` covers ``tampered``.
+Replace a bad config with ``image update``, or with ``image stage`` and
+a reboot when the config revoked a key you need again
+(:doc:`/reference/cli/image`). A target without a TPM fails ``init`` at
+boot and reports ``lsm-off`` (:ref:`status-lsm-off`); with a new TPM it
+boots, and its new attestation key needs a new enrollment
+(:doc:`/reference/cli/attest-enroll`).
+
+.. figure:: /images/operate-recovery-states.svg
+   :alt: Eight states around ok. reboot-pending returns to ok with a
+         reboot, or at the next boot becomes boot-restore fails, which
+         returns when you boot the previous kernel and remove the
+         upatch, and ends in provisioning again when no kernel loads it.
+         tampered returns after you keep the evidence, verify and
+         reboot; degraded after a reconcile, a sync, a reload or a
+         reboot; a bad config image after an image update, or a stage
+         and a reboot; a lost or replaced TPM after a reboot and a new
+         enrollment. A lost /var/lib/shirudo ends in provisioning again.
+
+   Figure 1. Recovery states across boots.
+
 Find the state from what the target shows, then follow its section.
 
 .. list-table::
