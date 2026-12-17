@@ -200,11 +200,12 @@ lsm
 
 ``lsm/<hook>`` attaches a program to the LSM hook ``security_<hook>``
 calls, for example ``lsm/file_open`` or ``lsm/socket_connect``. The
-program receives the hook's arguments and the return value of the BPF LSM
-programs that ran before it on the same hook. A non-zero return on a hook
-that returns ``int`` refuses the operation. ``lsm.s/<hook>`` declares a
-sleepable program, which the kernel admits only on hooks it lists as
-sleepable.
+program receives the hook's arguments and one more, ``ret``. A non-zero
+return on a hook that returns ``int`` refuses the operation. The kernel
+then runs no later BPF LSM program on the hook and returns that value,
+so ``ret`` is ``0`` in every program that runs
+(:ref:`bpf-lsm-order-figure`). ``lsm.s/<hook>`` declares a sleepable
+program, which the kernel admits only on hooks it lists as sleepable.
 
 shirudo attaches with ``BPF_LINK_CREATE`` and ``BPF_LSM_MAC``. Every
 target that runs shirudo has the BPF LSM active, because shirudo's own
