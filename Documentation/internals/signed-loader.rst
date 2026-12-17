@@ -121,9 +121,9 @@ made inside the test run, reach it with ``kernel`` true.
        the frozen identity record, and ``lsm_link`` is pinned. With
        ``--expect-chain``, the register equals the given value.
    * - take the register lock, undo
-     - The register lock is held from here to the append. The undo pass
-       removes pins and archives this boot's records do not cover, and
-       refuses when the records do not fold to the register.
+     - The undo pass removes pins and archives this boot's records do
+       not cover, and refuses when the records do not fold to the
+       register.
    * - check the artifact
      - The signed name must equal the header name, ``payload_sha256``
        must equal SHA-256 of ``loader_insns || data``, and the signed
@@ -160,7 +160,7 @@ made inside the test run, reach it with ``kernel`` true.
    * - archive, extend, append
      - The artifact is copied to ``/var/lib/shirudo/upatches/``, the
        register is extended with the load event and the eventlog takes
-       the record. A failed copy or a refused extension undoes the load.
+       the record.
 
 ``shirudo bpm`` installs, upgrades and tree operations skip the
 pre-flight row; the keyring comparison runs again inside the load, so
@@ -202,6 +202,42 @@ no matching device succeeds and attaches nothing until ``upatch
 reconcile`` finds one. Devices without native XDP, and devices that
 vanish or change during the attach, are skipped; any other attachment
 failure removes all links the load created.
+
+.. _signed-loader-phases:
+
+Phases and failures
+-------------------
+
+The operation report of a load that fails names the phase it stopped in
+and a failure category. Figure 2 shows the steps of ``shirudo upatch
+load`` in order, with the phase each reports, the categories each can
+end in, and what a failure or a stop leaves behind. A Java upatch takes
+``java_verify`` in place of ``signed_loader_load``, and
+``java_install`` in place of ``payload_load`` and ``link_create``.
+:doc:`/reference/failure-categories` says what each category means.
+
+.. figure:: /images/internals-load-phases.svg
+   :alt: The steps of shirudo upatch load from top to bottom, each with
+         its phase and the failure categories it can end in: the
+         --expect-version-id check in pre_flight; reading the file and
+         its header in parse; the kernel ABI, keyring, lsm_link,
+         --expect-chain and eventlog checks in pre_flight; the register
+         lock and the undo pass in tpm_extend; refusing a loaded name in
+         pin; the signed name, payload digest and attach metadata in
+         parse; the uprobe and usdt targets in target_verify;
+         __loader.map and the loader's BPF_PROG_LOAD in
+         signed_loader_load; the test run in payload_load; attaching
+         and pinning in link_create; the archive copy in persist; the
+         extend and the append in tpm_extend; then done. A failure
+         before link_create leaves nothing pinned or archived, one in
+         link_create removes the pins it made, and one in persist, or in
+         tpm_extend before the extend, removes pins and archive. After
+         the extend the load stays. A stop between the pins and the
+         extend leaves them to the undo pass of the next load or unload.
+
+   Figure 2. The steps of ``shirudo upatch load``, the phase each
+   reports a failure in, and what a failure leaves. The tinted steps run
+   under the register lock.
 
 Telling the loader apart from root
 ----------------------------------

@@ -18,15 +18,13 @@ enroll`` ends its message with one of four words, which
 Phases
 ------
 
-The table lists the phases in the order a load first reaches them. A
-load runs the ``--expect-version-id`` check of ``pre_flight``, reads the
-artifact and checks its header in ``parse``, runs the other
-``pre_flight`` checks, refuses a name that is loaded in ``pin``, checks
-the rest of the artifact in ``parse``, and then goes from
-``target_verify`` to ``done``. An unload passes ``parse`` and
-``pre_flight``, verifies the directive's signature in
-``signed_loader_load``, compares the payload in ``pin``, measures in
-``tpm_extend`` and removes the pins in ``pin``.
+The table lists the phases in the order a load first reaches them.
+:ref:`Figure 2 of Signed loader path <signed-loader-phases>` shows each
+step of a load with its phase, the categories it can end in and what a
+failure leaves. An unload passes ``parse`` and ``pre_flight``, verifies
+the directive's signature in ``signed_loader_load``, compares the
+payload in ``pin``, measures in ``tpm_extend`` and removes the pins in
+``pin``.
 
 .. list-table::
    :header-rows: 1
