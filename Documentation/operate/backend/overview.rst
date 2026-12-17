@@ -95,7 +95,6 @@ per node per export adds about 600,000 rows per hour at that fleet size.
 
 .. clickhouse-sizes::
 
-.. admonition:: TODO
-
-   :table:`node_ops` grows unbounded with the number of tree operations.
-   The figure above is for 65,000.
+:table:`node_ops` has no TTL and keeps a row for every tree operation
+each node reaches, so it grows with every operation published. The
+figure above is for 65,000 operations.
