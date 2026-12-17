@@ -58,8 +58,9 @@ build
 - The output is ``<name>-<version>.bee`` in the current directory, and
   ``build`` prints its path.
 
-Options take the value as the next argument or after ``=``, except
-``--rodata-input``.
+Options take the value as the next argument or after ``=``. The value
+starts after the first ``=``, so ``--rodata-input=<name>=<path>`` works
+too.
 
 push
 ~~~~
