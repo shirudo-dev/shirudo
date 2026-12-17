@@ -280,7 +280,7 @@ interruption leaves the selection pending.
 .. figure:: /images/internals-config-activation.svg
    :alt: image stage verifies and caches a config and writes the
          next-boot record; after a reboot by hand, init at boot selects
-         the record's target or the staged one. Both init and image
+         the record's target or the staged config. Both init and image
          update run the same eight steps: verify, map, mount and check
          the candidate; read the TPM's counts and the config PCR; record
          the selection pending; extend the config PCR; read it back and
