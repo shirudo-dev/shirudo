@@ -9,6 +9,18 @@
 #include "bpm.h"
 #include "util/bpm_tree.h"
 
+/* An operation with no fixes has a NULL slot. */
+struct tree_fixes {
+	int n;
+	char ids[][TREE_STRING_MAX];
+};
+
+/* Put the IDs in an empty slot, allocating only when there are any. */
+int tree_fixes_set(struct tree_fixes **slot,
+		   const char (*ids)[TREE_STRING_MAX], int n) __must_check;
+void tree_fixes_clear(struct tree_fixes **slots, size_t n);
+void tree_fixes_free(struct tree_fixes **slots, size_t n);
+
 /*
  * The snapshot of a tree at the head of segment, from snap, its snapshot
  * at the base of segment, which is empty at base 0. An operation is in
@@ -44,21 +56,21 @@ int tree_snapshot_copy(struct tree_publication *copy,
 int tree_snapshot_count(const struct tree_publication *snap,
 			const struct tree_publication *segment) __must_check;
 int tree_snapshot_advance(struct tree_publication *snap,
-			  struct bpm_fixes *fixes,
+			  struct tree_fixes **fixes,
 			  const struct tree_publication *segment,
-			  const struct bpm_fixes *segment_fixes) __must_check;
+			  struct tree_fixes *const *segment_fixes) __must_check;
 int tree_snapshot_fits(const struct tree_publication *snap,
-		       const struct bpm_fixes *fixes,
+		       struct tree_fixes *const *fixes,
 		       const struct tree_publication *segment,
-		       const struct bpm_fixes *segment_fixes) __must_check;
+		       struct tree_fixes *const *segment_fixes) __must_check;
 int tree_snapshot_emit_fixes(const struct tree_publication *snap,
-			     const struct bpm_fixes *fixes,
+			     struct tree_fixes *const *fixes,
 			     char **out, size_t *out_len) __must_check;
 
 /*
  * The "fixes" key of an operation, in a publication or a snapshot;
  * nothing for an operation that fixes none.
  */
-void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes);
+void tree_emit_fixes(struct json_emit *e, const struct tree_fixes *fixes);
 
 #endif /* SHIRUDO_BUILD_TREE_SNAPSHOT_H */

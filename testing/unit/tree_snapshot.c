@@ -568,9 +568,10 @@ static bool strstr_fixes(const char *doc, size_t len)
 
 static void a_snapshot_keeps_the_fixes_of_the_operations_it_keeps(void)
 {
-	struct bpm_fixes *held = xcalloc(TREE_MAX_LIVE_OPS, sizeof(*held));
+	struct tree_fixes **held = xcalloc(TREE_MAX_LIVE_OPS, sizeof(*held));
 	struct tree_publication first, second, snap, back;
-	struct bpm_fixes of_first[4], of_second[1] = {};
+	struct tree_fixes *of_first[4] = {}, *of_second[1] = {};
+	struct bpm_fixes fix;
 	size_t len;
 	char *doc;
 
@@ -581,13 +582,16 @@ static void a_snapshot_keeps_the_fixes_of_the_operations_it_keeps(void)
 	then(&first, "add", "b", NULL);
 	then(&first, "delete", "a", NULL);
 	then(&first, "add", "c", NULL);
-	for (int i = 0; i < 4; i++)
-		fixes_of(&of_first[i], i + 1);
-	of_first[2].n = 0;
+	for (int i = 0; i < 4; i++) {
+		if (i == 2)
+			continue;
+		fixes_of(&fix, i + 1);
+		ASSERT_EQ(tree_fixes_set(&of_first[i], fix.ids, fix.n), 0);
+	}
 	ASSERT_EQ(tree_snapshot_advance(&snap, held, &first, of_first), 0);
 	EXPECT_STREQ(held_ops(&snap), "2:add:b 4:add:c");
-	EXPECT_STREQ(held[0].ids[0], "CVE-2026-2");
-	EXPECT_STREQ(held[1].ids[0], "CVE-2026-4");
+	EXPECT_STREQ(held[0]->ids[0], "CVE-2026-2");
+	EXPECT_STREQ(held[1]->ids[0], "CVE-2026-4");
 
 	/* The fixes move with their operation when one before it goes. */
 	segment_after(&first, &second);
@@ -595,8 +599,8 @@ static void a_snapshot_keeps_the_fixes_of_the_operations_it_keeps(void)
 	EXPECT_EQ(tree_snapshot_fits(&snap, held, &second, of_second), 0);
 	ASSERT_EQ(tree_snapshot_advance(&snap, held, &second, of_second), 0);
 	EXPECT_STREQ(held_ops(&snap), "4:add:c");
-	EXPECT_EQ(held[0].n, 1);
-	EXPECT_STREQ(held[0].ids[0], "CVE-2026-4");
+	EXPECT_EQ(held[0]->n, 1);
+	EXPECT_STREQ(held[0]->ids[0], "CVE-2026-4");
 
 	/* A node's parser reads past the key. */
 	ASSERT_EQ(tree_snapshot_emit_fixes(&snap, held, &doc, &len), 0);
@@ -610,7 +614,8 @@ static void a_snapshot_keeps_the_fixes_of_the_operations_it_keeps(void)
 	tree_publication_free(&snap);
 	tree_publication_free(&second);
 	tree_publication_free(&first);
-	xfree(held, TREE_MAX_LIVE_OPS * sizeof(*held));
+	tree_fixes_clear(of_first, ARRAY_SIZE(of_first));
+	tree_fixes_free(held, TREE_MAX_LIVE_OPS);
 }
 
 static const struct unit_case cases[] = {
