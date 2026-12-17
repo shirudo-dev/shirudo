@@ -2544,11 +2544,11 @@ a proof covers.
    * - :src:`tools/shirudo-build/tree-snapshot.c`
      - The publisher's choice of the operations a tree's snapshot
        keeps, with the rule of ``tree_add_live()`` and
-       ``tree_add_withdrawn()`` that ``bpm-tree-overlap-live`` proves. The ``tree_snapshot`` unit cases
-       run it over full and partial deletes, segments out of order and
-       the limits on its operations and its document, and ``t7009``
-       recomputes each published snapshot; no
-       proof harness is written for it yet
+       ``tree_add_withdrawn()`` that ``bpm-tree-overlap-live`` proves.
+       The ``tree_snapshot`` unit cases run it over full and partial
+       deletes, segments out of order and the limits on its operations
+       and its document, and ``t7009`` recomputes each published
+       snapshot; no proof harness is written for it yet
    * - :src:`builtin-attest.c`, :src:`builtin-build.c`,
        :src:`builtin-config.c`, :src:`builtin-genkey.c`,
        :src:`builtin-image.c`, :src:`builtin-init.c`,
