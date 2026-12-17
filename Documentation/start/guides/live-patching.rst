@@ -8,27 +8,24 @@
 Live patch a kernel and a JVM
 =============================
 
-In this tutorial we walk through the end-to-end workflow to close two
-vulnerabilities on a running target without a reboot and without a
-restart of the kernel or the JDK. For example purposes we picked two
-vulnerabilities that were both well documented and fixes have been
-published and available for some time. First for a kernel based example
-we pick Copy Fail (CVE-2026-31431) a vulnerability in the kernel's ``AF_ALG``
-sockets. A BPF upatch will block and record when processes try to open
-potentially exploitable socket types. The second is java2shell (CVE-2026-114938)
-an exploit in the Base64 decoder of the JDK, which a Java agent guards.
-To protect against this vulnerability we sanitize input arguments which
-should only block inputs that match the input structure described in the
-bug fix.
+In this tutorial you close two vulnerabilities on a running target with
+upatches, without a reboot and without replacing the kernel or the JDK.
+Both vulnerabilities are well documented, and their fixes have been
+published for some time.
 
-We publish both as packages, append them to the upatch tree the target
-follows, and watch the target pull them. We then pop the upatch off the
-tree which is the final stage used once the kernel and JVM source updates
-have been rolled out.
+The first is Copy Fail (CVE-2026-31431), a vulnerability in the
+kernel's ``AF_ALG`` sockets. A BPF upatch refuses the zero-copy splice
+into such a socket that the exploit builds on, and every other use of
+the socket goes on as before. The second is java2shell
+(CVE-2026-114938), an exploit of the JDK's Base64 decoder. A Java agent
+checks the decoder's input and refuses only input with the structure
+that the JDK's fix describes.
 
-Both examples are shipped in the source code and tested as part of the
-end-to-end CI and can be found in :src:`upatches/`. We call these upatch
-fixes "shields".
+You publish both upatches as packages, append them to the upatch tree
+the target follows and watch the target pull them. At the end you
+delete both from the tree, as you would once kernel and JDK updates
+with the fixes are rolled out. This guide calls such a upatch a shield.
+Both shields ship in :src:`upatches/`, and the end-to-end CI tests them.
 
 Before you begin
 ----------------
