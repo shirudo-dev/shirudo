@@ -15,6 +15,13 @@ tags. This page states the parts of that process that apply here. The
 kernel's ``Documentation/process/submitting-patches.rst`` is the
 reference for anything not covered.
 
+The rules for every contribution are in :src:`CONTRIBUTING.md` at the
+repository root. They say that you understand every line you submit
+and answer the review yourself, that a new feature or a change to the
+design starts as a GitHub issue or a discussion, that an external
+contributor has at most one pull request open, and when the maintainers
+close a pull request without review.
+
 Participation in the project is governed by the Code of Conduct in
 :src:`CODE_OF_CONDUCT.md` at the repository root. Conduct concerns go to
 conduct@shirudo.dev.

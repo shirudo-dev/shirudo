@@ -12,8 +12,9 @@ tests, its build and this documentation. Start with
 on one machine and take a package through its life, and
 :doc:`/contribute/testing/testing` to run the tests in the test VM that
 plays a target. :doc:`/contribute/testing/test-coverage` shows what the
-tests cover and what they do not. Before you send a change, read
-:doc:`/contribute/code/contributing` and
+tests cover and what they do not. Every contribution follows the rules
+in :src:`CONTRIBUTING.md` at the repository root. Before you send a
+change, read :doc:`/contribute/code/contributing` and
 :doc:`/contribute/code/coding-style`, and read
 :doc:`/security/threat-model` first when the change touches a
 security-relevant path. :doc:`/contribute/support` lists where to ask
