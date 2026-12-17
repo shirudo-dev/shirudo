@@ -636,14 +636,30 @@ static void tree_selector_canonicalize(struct tree_selector *s)
 /* An add uploads its load artifact and its unload directive. */
 #define TREE_APPEND_MAX_UPLOADS (2 * BPM_BUILD_MAX_ENTRIES)
 
+/* The longest tag the OCI distribution spec allows. */
+#define TREE_TAG_MAX	128
+
 /* An artifact that is described for its operation and not uploaded yet. */
 struct tree_upload {
 	__u8	*body;
 	size_t	body_len;
-	char	tag[160];
+	char	tag[TREE_TAG_MAX + 1];
 	char	*manifest;
 	size_t	manifest_len;
 };
+
+/*
+ * The tag of an artifact of upatch id: kind, the name and the first 16
+ * hex digits of its payload digest, which payload_hex starts with.
+ */
+static int tree_artifact_tag(char tag[TREE_TAG_MAX + 1], const char *kind,
+			     const char *id, const char *payload_hex)
+{
+	if (strsprintf(tag, TREE_TAG_MAX + 1, "%s-%s-%.16s", kind, id,
+		       payload_hex) < 0)
+		return -ENAMETOOLONG;
+	return 0;
+}
 
 static int tree_describe_blob(const void *body, size_t len, const char *media,
 			      struct bpm_descriptor *out)
@@ -809,9 +825,9 @@ static int tree_describe_artifact(const char *raw_repository,
 			    is_unload ? "an unload" : "a load", name);
 		return ret;
 	}
-	if (strsprintf(up->tag, sizeof(up->tag), "upatch-%s-%.16s", id, hex) < 0 ||
-	    strlen(up->tag) > 128)
-		return -ENAMETOOLONG;
+	ret = tree_artifact_tag(up->tag, "upatch", id, hex);
+	if (ret)
+		return ret;
 	if (strsprintf(title, sizeof(title), "%s.upatch", id) < 0)
 		return -ENAMETOOLONG;
 	ret = tree_describe_blob(body, len, BPM_UPATCH_MEDIA, &layer);
@@ -879,18 +895,14 @@ static int tree_unload_directive_of(const __u8 *body, size_t len,
 
 /*
  * The tag a reader of an add finds its unload directive under, in the
- * repository of the add's artifact: the name and the first 16 hex
- * digits of the add's payload digest.
+ * repository of the add's artifact, by the add's payload digest.
  */
-static int tree_unload_tag(const struct tree_operation *add, char *tag,
-			   size_t size)
+static int tree_unload_tag(const struct tree_operation *add,
+			   char tag[TREE_TAG_MAX + 1])
 {
 	const char *hex = add->artifact.payload_sha256 + strlen("sha256:");
 
-	if (strsprintf(tag, size, "unload-%s-%.16s", add->id, hex) < 0 ||
-	    strlen(tag) > 128)
-		return -ENAMETOOLONG;
-	return 0;
+	return tree_artifact_tag(tag, "unload", add->id, hex);
 }
 
 static int tree_upload_artifact(struct bpm_oci_client *c, const char *repository,
@@ -2170,7 +2182,7 @@ static int tree_append_unload_of(struct tree_append *ta,
 	ret = tree_describe_artifact(ta->repo_ref, body, body_len, add->id,
 				     true, &directive, up);
 	if (!ret)
-		ret = tree_unload_tag(add, up->tag, sizeof(up->tag));
+		ret = tree_unload_tag(add, up->tag);
 	return ret;
 }
 
@@ -3448,15 +3460,16 @@ static int tree_merge_unload_artifact(struct tree_append *ta,
 				      struct tree_artifact *out)
 {
 	struct bpm_oci_client elsewhere __cleanup(bpm_oci_client_clear) = {};
-	char repository[BPM_MAX_ENDPOINT], url[PATH_MAX], tag[160], hex[65];
+	char repository[BPM_MAX_ENDPOINT], url[PATH_MAX], hex[65];
 	struct bpm_buffer manifest = {}, blob = {};
 	struct bpm_oci_client *c = &ta->c;
 	struct bpm_descriptor layers[2];
+	char tag[TREE_TAG_MAX + 1];
 	struct upatch u;
 	int nl = 0, ret;
 
 	bpm_copy_string(repository, sizeof(repository), ta->repository);
-	ret = tree_unload_tag(add, tag, sizeof(tag));
+	ret = tree_unload_tag(add, tag);
 	if (!ret && strcmp(add->artifact.repository, ta->repo_ref)) {
 		ret = bpm_oci_parse_tree_repo(add->artifact.repository,
 					      &elsewhere, repository,
