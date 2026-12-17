@@ -181,3 +181,18 @@ is the tool for a policy that root must not be able to step around.
 A Java agent cannot report to a BPF upatch: the BPF LSM refuses
 ``BPF_OBJ_GET`` and ``BPF_PROG_TEST_RUN`` to every task but shirudo, so
 an agent's telemetry goes through the JVM's own logging.
+
+Related
+-------
+
+- :doc:`/start/guides/post-quantum-java` to hold the JVMs of a target to
+  post-quantum TLS with ``java-pqc-tls``
+- :doc:`/upatches/learn/examples` for the ``java-pqc-tls`` and
+  ``java-watch`` packages
+- :doc:`/reference/cli/upatch-load` for the phases and failure
+  categories of a Java upatch's load
+- :doc:`/upatches/test/debugging` for a JVM that starts without the
+  agent
+- :ref:`T15 <tm-t15>` and :ref:`R24 <tm-r24>` in
+  :doc:`/security/threat-model` for what checks a Java upatch and the
+  JVMs it does not reach
