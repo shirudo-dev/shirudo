@@ -1,0 +1,76 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The seven checks node_status_mv runs on the newest record of each node,
+% in order, what each reads and the status the first failing one gives
+% (operate/backend/status.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A check: number, top, name, and the two lines of what it reads.
+\newcommand\figcheck[5]{%
+  \draw[box, rounded corners=3bp] (340,#2) rectangle ++(130,34);
+  \node[code, anchor=base west] at (354,#2+21) {#1 #3};
+  \node[small, note, anchor=base east] at (325,#2+14) {#4};
+  \node[small, note, anchor=base east] at (325,#2+29) {#5};}
+
+% A status: center, color, name.
+\newcommand\figstatus[3]{%
+  \draw[draw=#2, fill=#2, fill opacity=0.12, text opacity=1,
+    rounded corners=3bp] (650,#1-20) rectangle ++(150,40);
+  \node[title, anchor=base] at (725,#1+5) {#3};}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,528);
+
+  \draw[box, rounded corners=3bp] (320,15) rectangle (490,57);
+  \node[anchor=base] at (405,33) {newest record of a node};
+  \node[mono, anchor=base] at (405,49) {latest};
+  \draw[flow] (405,57) -- (405,83);
+
+  \figcheck{1}{85}{signed}{\texttt{trust} from \texttt{nodes}; records of the}
+    {key refused in the last hour, from \texttt{rejected}}
+  \figcheck{2}{143}{fresh}{when the record was first received,}
+    {\texttt{boot\_first}, \texttt{stale\_seconds}}
+  \figcheck{3}{201}{reported}{\texttt{verdict}, \texttt{cond}, \texttt{flags}, \texttt{tamper},}
+    {\texttt{version\_id}, \texttt{boot\_first}, \texttt{expected\_builds}}
+  \figcheck{4}{259}{chain}{\texttt{mask} and roots, \texttt{tree\_ops},}
+    {\texttt{node\_ops}, \texttt{history\_contradictions}}
+  \figcheck{5}{317}{head}{\texttt{last\_seq}, \texttt{tree\_pubs},}
+    {\texttt{stuck\_seconds}}
+  \figcheck{6}{375}{set}{\texttt{set\_sha256}, \texttt{flags}, \texttt{tree\_ops},}
+    {\texttt{node\_ops}, \texttt{node\_sets}}
+  \figcheck{7}{433}{peers}{\texttt{base\_root} and \texttt{mask} of its peers,}
+    {enrolled peers only for an enrolled node}
+
+  % Passed: on to the next check.
+  \foreach \y in {119, 177, 235, 293, 351, 409}
+    \draw[flow] (405,\y) -- (405,\y+22);
+  \draw[flow] (405,467) -- (405,500) -- (648,500);
+
+  % Failed: the status.
+  \draw[flow] (470,160) -- (648,160);
+  \foreach \y in {218, 276, 334, 392, 450}
+    \draw[link] (470,\y) -- (585,\y);
+  \draw[link] (585,218) -- (585,450);
+  \draw[flow] (585,334) -- (648,334);
+
+  \figstatus{160}{fig-line}{stale}
+  \figstatus{334}{fig-s2}{unhealthy}
+  \figstatus{500}{fig-s3}{healthy}
+
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (482,99) {never fails; gives the \texttt{trust},};
+    \node at (482,114) {\texttt{untrusted} or \texttt{enrolled}};
+    \node at (480,154) {FAIL};
+    \node at (480,212) {FAIL};
+    \node at (480,270) {FAIL};
+    \node at (480,328) {FAIL stuck};
+    \node at (480,386) {FAIL drift};
+    \node at (480,444) {FAIL outlier};
+    \node at (413,253) {pass};
+    \node at (480,494) {all pass};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
