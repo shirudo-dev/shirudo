@@ -266,9 +266,9 @@ yet, and none loses a upatch before its replacement exists:
 
 Your automation has to handle what a target does during a rollout:
 
-- ``image update`` prints nothing and exits 0 when it succeeds, and
-  exits 1 when it refuses or fails. Check the exit status of each
-  step.
+- ``image update`` exits 0 when it succeeds and 1 when it refuses or
+  fails, and prints no line that confirms a success. Check the exit
+  status of each step.
 - Every target command holds the config operation lock for its whole
   run and waits at most 30 seconds for it. A step that runs during a
   long tree sync or package download fails with a message that names the

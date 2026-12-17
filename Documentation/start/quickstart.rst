@@ -351,8 +351,8 @@ VM enrolled its certificate. You sign with that key on the host.
               return 0;
       }
 
-   It attaches to the kernel function ``do_nanosleep()`` and does nothing,
-   which makes it a safe first load.
+   It attaches to the kernel function ``do_nanosleep()`` and only
+   returns 0, which makes it a safe first load.
 
 3. Build and sign it:
 

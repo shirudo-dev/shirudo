@@ -374,7 +374,7 @@ activation it finds pending stays pending until the next reboot.
 If you know the TPM was reset or restarted, reboot. Do not run ``init``
 again: after a TPM reset it binds the register from the root file
 system, which a verifier that pins PCR 11 rejects, and after a restart
-it records nothing and refuses to bind. If you do not know why the
+it records no event and refuses to bind. If you do not know why the
 counts changed, handle the target as in
 :doc:`/operate/troubleshoot/incident-tampered` before you reboot.
 :doc:`/operate/plan/hardening` covers turning hibernation off.
@@ -434,8 +434,8 @@ service is a reboot into a boot path without shirudo.
    boot entry. Without the module, ``shirudo-initrd.service`` does not
    run. Without the parameters, the kernel seals the ``.bpf`` and
    ``.dm-verity`` keyrings empty at boot. Regenerating the initrd on the
-   target alone changes nothing a UKI boots. If the shirudo installer
-   added the parameters, it wrote them through ``grubby``, to
+   target alone does not change the initrd a UKI carries. If the shirudo
+   installer added the parameters, it wrote them through ``grubby``, to
    ``/etc/default/grub.d/shirudo.cfg`` or to ``/etc/kernel/cmdline``;
    remove them there too.
 

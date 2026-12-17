@@ -245,14 +245,14 @@ key. After each append to a source, bring the merged tree up to date:
    operator$ shirudo bpm tree merge oci://<registry>/<namespace>/<merged> \
        --tree-id <merged-id> --keys-dir <keys-dir>
 
-The run copies into the next generation what the sources hold, deletes
-what they no longer hold, and prints nothing when the merged tree holds
-it all already. Until it runs, the merged tree lags its sources. It
-fails before it publishes anything when two sources hold a upatch for a
-node both select, and not the same operations of it. Delete the upatch
-from one of them, or narrow its selector. ``bpm tree append`` refuses a
-merged tree: append to a source instead. :doc:`/reference/cli/bpm` has
-the exact rules.
+The run copies into the next generation what the sources hold and
+deletes what they no longer hold. When the merged tree holds it all
+already, the run publishes no generation and prints no line. Until it
+runs, the merged tree lags its sources. It fails before it publishes
+anything when two sources hold a upatch for a node both select, and not
+the same operations of it. Delete the upatch from one of them, or narrow
+its selector. ``bpm tree append`` refuses a merged tree: append to a
+source instead. :doc:`/reference/cli/bpm` has the exact rules.
 
 Back out a bad version
 ----------------------

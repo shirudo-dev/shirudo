@@ -58,8 +58,8 @@ otel.otel_logs
    :bytes: 0
 
    Landing table for the OpenTelemetry Collector's ClickHouse exporter. It
-   holds nothing; it exists so the exporter has a target and checked_mv has
-   a source.
+   stores no row; it exists so the exporter has a target and checked_mv
+   has a source.
 
    - The columns match what the exporter inserts. Only Timestamp,
      ResourceAttributes['host.name'], LogAttributes['shirudo.quote'], Body

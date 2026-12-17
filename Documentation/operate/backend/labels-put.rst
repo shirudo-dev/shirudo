@@ -36,7 +36,7 @@ config images, after each change, or the two drift apart.
         {"ak_name": "000b9d72e08380a1", "labels": {"role": "core"}}
       ]}
 
-2. Check it, which loads nothing:
+2. Check it, which inserts no row:
 
    .. code-block:: console
 

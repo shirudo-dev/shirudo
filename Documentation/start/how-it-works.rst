@@ -29,16 +29,17 @@ depth.
 Before the first upatch
 -----------------------
 
-A target enforces nothing until ``shirudo init`` has run. In production,
-systemd runs it from the initrd of a measured unified kernel image (UKI),
-before the root file system starts other workloads. ``init`` mounts the
-runtime image whose dm-verity root hash the UKI carries, and the config
-image whose signed root hash the kernel checks against its trusted keys,
-among them the sealed ``.dm-verity`` keyring. It enrolls the trusted certificates in the kernel's
-``.bpf`` keyring and seals it, loads the BPF LSM programs embedded in the
-binary, restores the upatches archived on earlier boots and binds this
-boot's measurement register in the TPM. The root file system runs ``init``
-a second time to take over what the initrd set up.
+A target enforces only once ``shirudo init`` has run. In production,
+systemd runs it from the initrd of a measured unified kernel image
+(UKI), before the root file system starts other workloads. ``init``
+mounts the runtime image whose dm-verity root hash the UKI carries, and
+the config image whose signed root hash the kernel checks against its
+trusted keys, among them the sealed ``.dm-verity`` keyring. It enrolls
+the trusted certificates in the kernel's ``.bpf`` keyring and seals it,
+loads the BPF LSM programs embedded in the binary, restores the upatches
+archived on earlier boots and binds this boot's measurement register in
+the TPM. The root file system runs ``init`` a second time to take over
+what the initrd set up.
 
 From then on, the kernel accepts BPF programs from userspace only through
 a signed loader. :doc:`/internals/boot-flow` describes the two runs, and

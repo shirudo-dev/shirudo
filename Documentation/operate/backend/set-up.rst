@@ -39,10 +39,11 @@ ClickHouse host. The package installs the backend files under
       $ for file in sql/*.sql; do clickhouse-client <"$file"; done
       $ sql/apply-retention.sh
 
-   Loading it again changes nothing. ``sql/apply-retention.sh`` gives
-   ``shirudo.keepalive`` and ``shirudo.boot_first`` the retention that
-   ``shirudo.settings`` names (:doc:`maintain`). It runs
-   ``clickhouse-client``, or the command given as its arguments:
+   Loading it again leaves the existing tables, views and rows as they
+   are. ``sql/apply-retention.sh`` gives ``shirudo.keepalive`` and
+   ``shirudo.boot_first`` the retention that ``shirudo.settings`` names
+   (:doc:`maintain`). It runs ``clickhouse-client``, or the command
+   given as its arguments:
 
    .. code-block:: console
 

@@ -341,7 +341,7 @@ maps stay empty or its counters stay at 0.
    outcome 2 in ``/var/lib/shirudo/bpm/upatch-tree/outcomes`` and never
    comes back to it, also after a kernel upgrade or a label change. An
    ``add`` whose kprobe symbol, its module or uprobe binary is absent
-   gets outcome 3 and loads nothing.
+   gets outcome 3, and the target does not load its upatch.
    :doc:`/reference/formats/upatch-tree` lists the outcomes.
 
 2. Read where each program is attached:

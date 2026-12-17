@@ -313,10 +313,10 @@ Before you answer:
 
 3. Look up the tree you chose for that key, and answer ``assigned``
    with it, or ``unassigned`` for a key you assign no tree. On
-   ``unassigned`` the sync ends with exit status 0 and unloads nothing.
-   A target that follows a tree stays on it, with what it loaded, and
-   applies nothing appended to it as long as the service answers
-   ``unassigned``.
+   ``unassigned`` the sync ends with exit status 0 and unloads no
+   upatch. A target that follows a tree stays on it, with what it
+   loaded, and applies no operation appended to it as long as the
+   service answers ``unassigned``.
 
 4. Before you assign a target a tree other than the one it follows,
    publish the other tree with ``--accept-from <the-tree-it-follows>``,

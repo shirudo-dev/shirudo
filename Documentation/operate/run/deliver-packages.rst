@@ -291,10 +291,10 @@ Add a repository
 
       target# shirudo bpm repo update <name>
 
-   The command prints nothing when it succeeds. When it fails, it prints
-   ``bpm repo update: <reason>`` and exits 1. Without ``<name>`` it
-   updates every repository, continues past one that fails and exits 1
-   at the end.
+   The command prints no output when it succeeds. When it fails, it
+   prints ``bpm repo update: <reason>`` and exits 1. Without ``<name>``
+   it updates every repository, continues past one that fails and exits
+   1 at the end.
 
 .. _deliver-packages-config-update:
 
@@ -408,10 +408,11 @@ Install a package
    This target holds one upatch, loaded by hand. A package's upatches
    appear the same way, one line each.
 
-``bpm install`` does nothing and exits 0 when a package of that name is
-already installed, whatever its version. The repository timer moves an
-installed package to the highest version in its index at its next run,
-so ``@<version>`` does not hold a package at that version.
+When a package of that name is already installed, whatever its
+version, ``bpm install`` leaves it as it is and exits 0. The repository
+timer moves an installed package to the highest version in its index at
+its next run, so ``@<version>`` does not hold a package at that
+version.
 
 A package can also be installed straight from a registry reference:
 
@@ -477,12 +478,11 @@ Follow the upatch tree
 The upatch tree is a signed, ordered list of ``add`` and ``delete``
 operations that you append on the operator host with
 ``shirudo bpm tree append``. ``shirudo bpm tree create`` publishes a
-tree before its first operation, which a target follows and loads
-nothing from. Each operation can carry selectors on the
-kernel release, kernel build ID, architecture, kernel configuration and
-node labels, so one publication serves a mixed fleet.
-:doc:`/concepts/upatch-trees` explains trees, tree services and
-tenants.
+tree before its first operation, which a target follows without loading
+a upatch from it. Each operation can carry selectors on the kernel
+release, kernel build ID, architecture, kernel configuration and node
+labels, so one publication serves a mixed fleet.
+:doc:`/concepts/upatch-trees` explains trees, tree services and tenants.
 
 #. In the config source directory, create
    ``etc/shirudo/bpm/upatch-tree.conf``:
@@ -516,12 +516,13 @@ tenants.
 
    The command prints a JSON report with the counts ``selected``,
    ``skipped``, ``applied`` and ``module_skipped`` and the sequence
-   number ``last_seq`` the target has reached. A dry run changes
-   nothing.
+   number ``last_seq`` the target has reached. A dry run applies no
+   operation.
 
 ``shirudo-bpm-tree-sync.timer`` runs ``bpm tree sync`` 60 seconds after
 boot and every 60 seconds after that. Without a tree configuration the
-command exits 0 and does nothing. Each applied operation is measured.
+command exits 0 without fetching a publication. Each applied operation
+is measured.
 
 Keep these rules of the tree in mind. Figure 2 shows them on one
 publication:
@@ -579,8 +580,8 @@ answer.
       tenant.token_file = /etc/shirudo/tenant-token
 
    The target sends the token with every query. Without it, every
-   sync fails under ``assignment_identity`` and asks the service
-   nothing. Anyone who can read the image can read the token
+   sync fails under ``assignment_identity`` and sends the service no
+   query. Anyone who can read the image can read the token
    (:doc:`/reference/configuration`).
 #. Build, sign and activate the config
    (:ref:`deliver-packages-config-update`).

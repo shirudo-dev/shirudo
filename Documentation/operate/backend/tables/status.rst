@@ -115,9 +115,9 @@ shirudo.node_ops
      base_root of that record.
    - Rows are appended only when every operation is in tree_ops, none up to
      last_seq is unreached, and the fold ends at the record's
-     projection_root. An inconsistent record adds nothing.
+     projection_root. An inconsistent record adds no row.
    - A record that contradicts the stored rows (history_conflicts) adds
-     nothing, and neither does any record of a node marked in
+     no row, and neither does any record of a node marked in
      history_contradictions, gap rows included.
    - Projection reach keeps max(seq), argMax(root, seq) and the first gap
      per (ak_name, tree_id), so a refresh reads one row per node.
@@ -210,9 +210,9 @@ shirudo.node_status
 
    - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers.
      Each means something only if the ones before it passed.
-   - Check 7 compares an enrolled node with enrolled nodes only: untrusted
-     keys cost nothing to make. It compares a node with the nodes of its
-     tenant only.
+   - Check 7 compares an enrolled node with enrolled nodes only,
+     because a sender can make any number of untrusted keys. It compares
+     a node with the nodes of its tenant only.
    - Checks 4 to 7 pass with a reason when the node cannot be held
      against a tree: no tree, no mask, or publication unknown (ingest is
      behind).

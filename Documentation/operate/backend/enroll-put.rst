@@ -38,7 +38,7 @@ the key. Take the names from the builder, never from the node.
    pipeline, a batch. ``tenant`` names the tenant every node of the file
    belongs to, one the backend knows (:doc:`tenants-put`).
 
-2. Check it against the bindings already loaded, which loads nothing:
+2. Check it against the bindings already loaded, which inserts no row:
 
    .. code-block:: console
 
@@ -69,7 +69,7 @@ signed the records, not that what they say is true: only
 ``shirudo attest verify`` confirms a node's state.
 
 A key is bound once. The same binding loaded again, from a builder that
-sends its whole inventory each time, changes nothing and prints
+sends its whole inventory each time, records no new binding and prints
 ``already enrolled``. A binding that gives an enrolled key another
 ``ek_name``, ``node_id`` or ``tenant`` refuses the whole file: the
 builder saw one TPM create the key, and a second answer means one of the
@@ -79,8 +79,8 @@ The ``node_id`` names the node in ``shirudo.nodes`` in place of the host
 name its first record claimed, and is the name ``labels-put`` and xtop
 use. A rename (:doc:`maintain`) still wins over it. Without one the node
 keeps the host name. The ``ek_name`` is kept for the inventory that
-``shirudo attest verify --ek-name`` reads; the backend checks nothing
-against it.
+``shirudo attest verify --ek-name`` reads; no check of the backend
+reads it.
 
 What it refuses
 ---------------

@@ -247,8 +247,8 @@ systemd-keyring-setup
    keyring with one of
    ``initrd boot keys: add config verification certificate: <error>``,
    ``initrd boot keys: check dm-verity verification keys: Key was rejected
-   by service`` or, when the tool enrolled
-   nothing, ``initrd boot keys: dm-verity keyring sealed empty at boot;
+   by service`` or, when the tool enrolled no certificate,
+   ``initrd boot keys: dm-verity keyring sealed empty at boot;
    boot with dm_verity.keyring_unsealed=1: Required key not available``,
    which names the boot parameter even when it is set. ``init: BPF
    keyring initialization failed`` follows. The boot then continues
@@ -415,9 +415,9 @@ Containers and Kubernetes
 -------------------------
 
 :BPF: The gates apply in every namespace. ``BPF_TOKEN_CREATE`` is refused
-   (``BpfCommand``), so a bpffs mounted with ``delegate_cmds=`` and its
-   kin gives a container nothing. A container may mount another bpffs,
-   but nothing can be pinned there (``ObjPin``).
+   (``BpfCommand``), so a container gets no BPF token from a bpffs
+   mounted with ``delegate_cmds=`` and its kin. A container may mount
+   another bpffs, but nothing can be pinned there (``ObjPin``).
 :Device rules: On cgroup v2, container runtimes and systemd enforce
    device access with ``BPF_PROG_TYPE_CGROUP_DEVICE`` programs, and their
    loads are refused (``LoadNotLoader``). How a runtime reacts is up to

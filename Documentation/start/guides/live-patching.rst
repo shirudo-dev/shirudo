@@ -182,8 +182,8 @@ Block the kernel flaw
    ``shirudo-bpm-tree-sync.timer`` ran ``shirudo bpm tree sync``, which
    fetched the tree, verified its signature against the sealed keyring,
    pulled the package and loaded the upatch through the signed loader,
-   with the load extended into the TPM register. You ran nothing on the
-   target.
+   with the load extended into the TPM register. You ran no command on
+   the target.
 
 3. Run the probe again:
 

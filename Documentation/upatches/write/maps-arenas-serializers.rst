@@ -178,7 +178,7 @@ the last one stopped.
 The serializer of ``java-watch``, in
 :src:`upatches/java-watch/java-watch.bpf.c`, renders its table of JVMs
 into one chunk per page. Its cursor is the next slot of the table, and a
-read takes nothing away, with or without the peek flag:
+read frees no slot, with or without the peek flag:
 
 .. literalinclude:: ../../../upatches/java-watch/java-watch.bpf.c
    :language: c
@@ -197,13 +197,13 @@ the next slot as ``next_cursor``. ``jw_serial_error()`` puts a negative
 Draining and peeking
 --------------------
 
-Whether a read consumes the data is the serializer's decision. shirudo
-passes one flag, ``SERIAL_CTX_F_PEEK``, and nothing else. The
-convention every shipped serializer follows: without the flag, the read
-drains. It hands over the interval collected since the previous export
-and resets it, as ``obs_table.h`` does with its swap and clear. With the
-flag, it reads the interval that is still being collected and changes
-nothing, and ``obs_table.h`` marks such a page header as a peek.
+Whether a read consumes the data is the serializer's decision. The only
+flag shirudo passes is ``SERIAL_CTX_F_PEEK``. The convention every
+shipped serializer follows: without the flag, the read drains. It hands
+over the interval collected since the previous export and resets it, as
+``obs_table.h`` does with its swap and clear. With the flag, it reads
+the interval that is still being collected and leaves it unchanged, and
+``obs_table.h`` marks such a page header as a peek.
 
 On a target, ``shirudo-map-export.timer`` runs ``shirudo upatch map
 --all`` 60 seconds after each previous run, and every such run drains.

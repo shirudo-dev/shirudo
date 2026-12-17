@@ -189,7 +189,7 @@ shirudo.upatch_fixes
    - When both exist for the same operation, fixes (signed in the
      publication) ranks above manual.
    - An operator's manual row names the tenant of the tree, or it links
-     nothing.
+     no operation to an advisory.
 
    :tenant: As in tree_pubs.
    :tree_id: Tree name.

@@ -386,7 +386,7 @@ Network
 ~~~~~~~
 
 With no repository, tree or export endpoint configured, shirudo sends
-nothing.
+no request.
 
 .. list-table::
    :header-rows: 1

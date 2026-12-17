@@ -80,7 +80,7 @@ temporary file when ``premain`` runs and pass it to
 classes alone, so the rest of the agent stays off the bootstrap class
 path.
 
-The target installs the agent's jar and nothing beside it, so the jar
+The target installs the agent's jar and no other file, so the jar
 carries every class the agent runs apart from the JDK's.
 ``java-pqc-tls`` nests BouncyCastle and ASM as jars and reads them
 through a private ``URLClassLoader`` whose parent is the platform class
@@ -124,18 +124,18 @@ package, or a ``bpm tree sync`` that takes its ``add``:
    ``environment.d`` files sorting before it set.
 
 ``shirudo upatch unload agent.unload.upatch``, or a tree ``delete``,
-measures a ``java_unload`` event, replaces the jar with one whose agent
-does nothing, removes the archive, and rewrites the options without the
-agent. At boot ``init`` verifies each archived Java upatch the eventlog
-records as loaded and writes its jar and the options, which ``/run``
-carries to the root file system. A later run of ``init`` in the same
-boot leaves a jar that is the archived one in place, and refuses one
-that is missing or another as tampered, as it refuses a BPF upatch
-without its pins. ``upatch list`` and ``status`` show a Java
-upatch loaded while its installed jar is the archived one; ``status``
-reports one whose jar is missing or another under ``UpatchesMeasured``,
-and a jar no archive backs, which a load stopped before its archive
-leaves until the next upatch command replaces it.
+measures a ``java_unload`` event, replaces the jar with a placeholder
+jar whose ``premain`` is empty, removes the archive, and rewrites the
+options without the agent. At boot ``init`` verifies each archived Java
+upatch the eventlog records as loaded and writes its jar and the
+options, which ``/run`` carries to the root file system. A later run of
+``init`` in the same boot leaves a jar that is the archived one in
+place, and refuses one that is missing or another as tampered, as it
+refuses a BPF upatch without its pins. ``upatch list`` and ``status``
+show a Java upatch loaded while its installed jar is the archived one;
+``status`` reports one whose jar is missing or another under
+``UpatchesMeasured``, and a jar no archive backs, which a load stopped
+before its archive leaves until the next upatch command replaces it.
 
 A BPF and a Java upatch share one name space: a load is refused as
 ``already_loaded`` when a upatch of either kind is loaded under its name.
@@ -156,8 +156,8 @@ reads it is outside shirudo:
 - A user manager reads ``environment.d`` when it starts. One started
   before a load does not name the agent in the JVMs it starts, and one
   started before an unload still names it. A JVM does not start when a
-  ``-javaagent`` jar is missing, so an unload leaves a jar in place whose
-  agent does nothing, until the next boot.
+  ``-javaagent`` jar is missing, so an unload leaves a placeholder jar
+  with an empty ``premain`` in place until the next boot.
 - An ``environment.d`` file that sorts after ``shirudo.conf`` and sets
   ``JAVA_TOOL_OPTIONS`` without ``${JAVA_TOOL_OPTIONS}`` in its value
   drops the agents.

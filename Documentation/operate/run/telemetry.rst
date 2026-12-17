@@ -35,7 +35,8 @@ What a target sends
    * - ``shirudo-keepalive.timer``
      - ``shirudo status --otel``
      - One log record, ``shirudo.keepalive``: the keepalive body and its
-       TPM quote, when an OTLP endpoint is configured. Nothing otherwise.
+       TPM quote, when an OTLP endpoint is configured. No record
+       otherwise.
    * - ``shirudo-map-export.timer``
      - ``shirudo upatch map --all``
      - One record per pinned map to every destination the config names:
@@ -63,11 +64,11 @@ A keepalive and a ``bpm tree sync`` stall each other rather than run at
 once. Every target command holds the config operation lock for its whole
 run, and a sync holds it until its last operation is applied. A
 keepalive that starts during a sync waits up to 30 seconds for the lock;
-when the sync is still running then, that run fails and sends nothing,
-and the next run of the timer tries again. A sync that fetches and
-applies for minutes therefore leaves a gap of about that length in the
-node's keepalives, which a backend's threshold for a stale node must
-allow for. See :doc:`/reference/systemd-units`.
+when the sync is still running then, that run fails and sends no
+keepalive, and the next run of the timer tries again. A sync that
+fetches and applies for minutes therefore leaves a gap of about that
+length in the node's keepalives, which a backend's threshold for a stale
+node must allow for. See :doc:`/reference/systemd-units`.
 
 The keepalive record has the event name ``shirudo.keepalive``. Its body
 is a string, the keepalive body that ``shirudo status --keepalive``
@@ -267,7 +268,7 @@ decide where keepalives go. Set the endpoint in the config image's
 Set up the collector
 --------------------
 
-The target speaks OTLP/HTTP with JSON bodies and nothing else:
+The target speaks OTLP/HTTP with JSON bodies and no other protocol:
 ``POST <base>/v1/logs`` and ``POST <base>/v1/metrics`` with
 ``Content-Type: application/json``, optional ``Content-Encoding: gzip``,
 and ``Authorization: Bearer`` with the tenant token when
@@ -345,11 +346,12 @@ Check the pipeline
 
       target# shirudo status --otel
 
-   The command prints nothing. When no TPM answers or the quote fails,
-   it prints ``status: quote the keepalive: <reason>; nothing is sent``
-   and exits 1. When the send fails, it prints ``status: send the
+   The command prints no output when it sends the keepalive. When no TPM
+   answers or the quote fails, it prints
+   ``status: quote the keepalive: <reason>; nothing is sent`` and
+   exits 1. When the send fails, it prints ``status: send the
    keepalive: <reason>`` and exits 1. When no endpoint is configured, it
-   sends nothing and exits 0. See
+   sends no keepalive and exits 0. See
    :ref:`Telemetry in Troubleshoot by symptom <troubleshoot-telemetry>`
    for what each reason means.
 

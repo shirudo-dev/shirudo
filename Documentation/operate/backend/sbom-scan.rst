@@ -152,9 +152,9 @@ When something fails
 An image whose scan fails, or whose report is refused, is named on
 standard error and left out of the run, as is an ``image.json`` out of
 place: its row stays that of its last scan, which turns stale. The job
-loads the rest and exits with status 1. A store it cannot read, a copy
-from S3 that fails or a matcher that cannot say its version loads
-nothing, with status 1. Wrong usage is status 2.
+loads the rest and exits with status 1. When the job cannot read the
+store, a copy from S3 fails or the matcher cannot say its version, the
+job loads no row and exits with status 1. Wrong usage is status 2.
 
 Connection
 ----------

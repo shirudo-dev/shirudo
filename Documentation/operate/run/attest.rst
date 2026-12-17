@@ -59,7 +59,7 @@ What a verifier must pin
 ``shirudo attest verify`` checks that the evidence is consistent and
 signed by a TPM. Whether it is the right TPM and the right state is up
 to the options you pass. Without them, any TPM that signs a consistent
-document passes, as `A verify that pins nothing`_ shows.
+document passes, as `A verify that pins no key or state`_ shows.
 
 .. list-table::
    :header-rows: 1
@@ -188,8 +188,8 @@ nonce, and a challenge in between.
 
       target# shirudo attest --nonce=<nonce> --output=enroll.json
 
-   ``<nonce>`` is the hex string from step 1. The command prints nothing
-   on success and writes the file with mode ``0600``. Copy
+   ``<nonce>`` is the hex string from step 1. The command prints no
+   output on success and writes the file with mode ``0600``. Copy
    ``enroll.json`` to the operator host.
 
 3. Read the names of the attestation key and the endorsement key:
@@ -438,9 +438,9 @@ the answer and records the binding in the backend.
 
       target# shirudo attest enroll
 
-   The command prints nothing on success and logs ``attest enroll:
-   enrolled as <node>``. A failure names its kind in parentheses
-   (:doc:`/reference/cli/attest-enroll`).
+   On success the command leaves standard output empty and logs
+   ``attest enroll: enrolled as <node>``. A failure names its kind in
+   parentheses (:doc:`/reference/cli/attest-enroll`).
 
 4. Read the result on the target:
 
@@ -452,12 +452,11 @@ the answer and records the binding in the backend.
    ``untrusted``.
 
 The target enrolls once for its attestation key, service and tenant
-token, and later boots find ``/var/lib/shirudo/enrolled`` and send
-nothing. What the
-target reports about its enrollment is what the service told it. The
-evidence that the key is in a TPM of yours is the answer the service
-verified, which verifies again offline with the nonce and the credential
-of its challenge.
+token, and later boots find ``/var/lib/shirudo/enrolled`` and send the
+service no request. What the target reports about its enrollment is
+what the service told it. The evidence that the key is in a TPM of yours
+is the answer the service verified, which verifies again offline with
+the nonce and the credential of its challenge.
 
 Every later verification still pins the names, as after the other two
 paths: take ``ak_name`` and ``ek_name`` from ``shirudo.enrollments``.
@@ -564,8 +563,9 @@ Verify evidence
    and 2 for a usage error or a file that is not an evidence document.
 
 The report prints one line per check, ``OK`` or ``FAIL``, and ``NOTE``
-lines that check nothing. This is a real report from a test target,
-verified with ``--ak-name`` and ``--expect-chain`` only:
+lines, which are not checks and do not count toward the verdict. This
+is a real report from a test target, verified with ``--ak-name`` and
+``--expect-chain`` only:
 
 .. code-block:: console
 
@@ -672,8 +672,8 @@ tell you which side is wrong. Compare the notes with your records before
 you conclude anything, and follow :doc:`/operate/troubleshoot/incident-tampered`
 when the target ran something you did not install.
 
-A verify that pins nothing
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+A verify that pins no key or state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Evidence from the second test target above, verified with only the
 evidence and the nonce:
@@ -820,10 +820,10 @@ only which of them to pass:
       ORDER BY seq;
 
    A row gives the ``seq`` the node had reached at boot. Rows with the
-   same root differ by operations the node passed over, which change
-   nothing it loaded. When no row holds the root, your records do not
-   have the node in that state. Stop there and compare the node's
-   history with the tree.
+   same root differ by operations the node passed over, which neither
+   loaded nor unloaded a upatch on it. When no row holds the root, your
+   records do not have the node in that state. Stop there and compare
+   the node's history with the tree.
 
 5. Compute the boot set at that ``seq`` and compare it with the init
    record's set:

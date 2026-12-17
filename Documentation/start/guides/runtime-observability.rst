@@ -16,8 +16,8 @@ the target exports the tables over OpenTelemetry every minute, and
 you query the records in the collector's ClickHouse. Nothing on the
 target listens, and no agent runs between exports.
 
-Every hook of ``kernel-obs`` observes. It refuses nothing, so loading it
-changes no behavior of the target.
+Every hook of ``kernel-obs`` observes. It refuses no operation, so
+loading it changes no behavior of the target.
 
 Before you begin
 ----------------

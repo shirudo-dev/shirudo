@@ -337,8 +337,8 @@ Attach points for upatches
 
 shirudo runs without these options. They decide where the upatches a
 fleet runs can attach. ``fentry``, ``fexit``, ``lsm`` and ``tp_btf``
-upatches need nothing beyond the table above. A upatch whose attach
-point is missing fails to load.
+upatches need no kernel option beyond those of `Kernel configuration`_.
+A upatch whose attach point is missing fails to load.
 
 .. list-table::
    :header-rows: 1

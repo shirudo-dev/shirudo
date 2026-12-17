@@ -74,7 +74,7 @@ Enforce in lsm programs
 -----------------------
 
 ``fmod_ret`` refuses a call when its program returns non-zero. A run the
-kernel skips returns nothing, and the call goes through as if the
+kernel skips returns no value, and the call goes through as if the
 program had returned 0. Another task can make that happen on purpose: it
 calls the function on a CPU where a run of the program waits, which an
 ``fmod_ret.s`` run that sleeps leaves on any kernel and a preempted
@@ -92,8 +92,8 @@ LSM hook order and outcome
 program never sees an operation that an LSM before the BPF LSM refused,
 such as SELinux, AppArmor or Landlock. It runs before shirudo's programs
 on the same hook, which attached earlier, so its refusal keeps them and
-the LSMs after the BPF LSM from seeing the operation. Hooks that return
-nothing run every LSM.
+the LSMs after the BPF LSM from seeing the operation. On a hook that
+returns no value, the kernel runs every LSM.
 
 A hook runs before the operation it guards, which can still fail after
 it: an LSM later in the order refuses it, memory runs out, the network

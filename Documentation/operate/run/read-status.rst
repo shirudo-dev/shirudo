@@ -670,7 +670,7 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
    * - ``ok``
      - Enforcement is up, the keyring is the sealed one, the register
        replays from the eventlog and the config is active.
-     - Nothing. Verify with the TPM regularly, see
+     - No fix is needed. Verify with the TPM regularly, see
        :doc:`/operate/run/attest`.
    * - ``degraded``
      - Enforcement is up, but this report has no register to check, a

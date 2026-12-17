@@ -154,10 +154,10 @@ Install the target package
    The package enables ``shirudo.service``, ``shirudo-enroll.service``
    and the five timers for the next boot and starts none of them. The
    ``.deb`` enables them again on every upgrade; mask a unit to keep it
-   off. Starting ``shirudo.service`` by hand does nothing yet, whatever
-   the message says: the unit runs only when ``/run/shirudo/runtime`` is
-   mounted, and the shirudo initrd mounts it at boot. Removing the
-   package disables the units again.
+   off. Starting ``shirudo.service`` by hand does not run
+   ``shirudo init`` yet, whatever the message says. The unit runs only
+   when ``/run/shirudo/runtime`` is mounted, and the shirudo initrd
+   mounts it at boot. Removing the package disables the units again.
 
 2. Check the pre-flight on the target:
 

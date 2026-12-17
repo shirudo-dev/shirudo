@@ -211,14 +211,14 @@ says, and the newest operation of the upatch in the tree.
      - Applied
      - Any
      - ``shielded``
-     - Nothing: the upatch is loaded.
+     - No fix is needed, because the upatch is loaded.
    * - The add the node applied
      - That ``add``
      - Attach module not loaded
      - Any
      - ``shield_module_absent``
-     - The shield does nothing here until the module it attaches to is
-       loaded.
+     - The node skipped the shield, because the module it attaches to
+       was not loaded when the node applied the add.
    * - The add the node applied
      - That ``add``
      - Selector did not match

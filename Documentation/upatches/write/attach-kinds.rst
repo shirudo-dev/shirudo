@@ -109,9 +109,10 @@ the link against the metadata and pins it.
      - not attached, run once at load
      - the base requirements
 
-The base requirements are the kernel options shirudo itself needs, listed
-in :doc:`/operate/plan/system-requirements`. They include BPF trampolines, BTF
-and the BPF LSM, which is why the BTF-based kinds need nothing more.
+The base requirements are the kernel options shirudo itself needs,
+listed in :doc:`/operate/plan/system-requirements`. They include BPF
+trampolines, BTF and the BPF LSM, which is why the BTF-based kinds need
+no other kernel option.
 
 Every attached program becomes one link pinned at
 ``/run/shirudo/bpffs/upatches/<name>/link`` when the upatch has one attach
@@ -314,14 +315,14 @@ The glob has libbpf's syntax: ``*`` matches any sequence and ``?`` one
 character. A return program reads the return value with
 ``PT_REGS_RC()``; by then the registers no longer hold the arguments.
 
-These kinds are resolved on the operator host. The builder opens the binary
-at ``<path>``, matches the glob against its function symbols, converts the
-matches to sorted file offsets and records them with the binary's GNU
-build ID in the signed metadata. It refuses a glob that matches nothing
-and a binary without a build ID. With ``--sysroot`` or ``--uprobe-file``,
-it reads a copy of the target's binary in place of the one at ``<path>``
-on the operator host (:doc:`/reference/cli/build`), and still records
-``<path>``.
+These kinds are resolved on the operator host. The builder opens the
+binary at ``<path>``, matches the glob against its function symbols,
+converts the matches to sorted file offsets and records them with the
+binary's GNU build ID in the signed metadata. It refuses a glob that
+matches no function symbol and a binary without a build ID. With
+``--sysroot`` or ``--uprobe-file``, it reads a copy of the target's
+binary in place of the one at ``<path>`` on the operator host
+(:doc:`/reference/cli/build`), and still records ``<path>``.
 
 On the target, shirudo opens ``<path>``, requires a regular file, opens it
 again through ``/proc/self/fd`` and compares device and inode, checks that
@@ -700,10 +701,11 @@ These drivers report multi-buffer XDP in Linux bpf-next at 53435562a725:
      - When every slave supports it
 
 The list is a guide. What counts is what the device reports when it is
-attached, and that can depend on its configuration: a ``veth`` with fewer
-rx queues than its peer has tx queues reports nothing. ``ena``, ``gve``,
-``mana``, ``netvsc``, ``vmxnet3``, ``xen-netfront``, ``igb``, ``igc``,
-``ixgbe`` and ``mlx4`` have native XDP without multi-buffer.
+attached, and that can depend on its configuration: a ``veth`` with
+fewer rx queues than its peer has tx queues reports no XDP feature.
+``ena``, ``gve``, ``mana``, ``netvsc``, ``vmxnet3``, ``xen-netfront``,
+``igb``, ``igc``, ``ixgbe`` and ``mlx4`` have native XDP without
+multi-buffer.
 
 Reconcile
 ~~~~~~~~~

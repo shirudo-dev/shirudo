@@ -18,7 +18,7 @@ analysis in SQL, and Grafana charts them from Loki and Prometheus.
 keepalive's quote and each target's state against its upatch tree.
 
 Targets speak OTLP over HTTP with JSON bodies and TLS 1.3 with a hybrid
-post-quantum key exchange, and nothing else. Each page puts an
+post-quantum key exchange, and no other protocol. Each page puts an
 OpenTelemetry Collector between the targets and one backend: the
 collector accepts the targets' requests, batches and retries, and speaks
 the backend's own protocol over ordinary TLS, so the backend needs no

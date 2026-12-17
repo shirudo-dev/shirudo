@@ -113,18 +113,19 @@ Checks
   A record received again counts from when it came first. Its quote
   still checks, so whoever holds a node's last record, a collector or a
   reader of ``shirudo.keepalive``, can send it again, but a node that
-  sends nothing new turns stale all the same: only a quote with a later
-  ``clock`` or ``reset_count`` is news, and only the node's TPM signs
-  one. ``shirudo.boot_first`` keeps that first time for the newest
+  sends no new record turns stale all the same: only a quote with a
+  later ``clock`` or ``reset_count`` is news, and only the node's TPM
+  signs one. ``shirudo.boot_first`` keeps that first time for the newest
   record of each boot.
 
   A node sends a record a minute, but not while it syncs its tree:
   every shirudo command on a target holds the config operation lock for
   its whole run, and ``bpm tree sync`` holds it until its last operation
-  is applied. A keepalive that cannot take the lock within 30 seconds
-  sends nothing, so a sync that runs for minutes leaves a gap of that
-  length. The default allows for syncs of a few minutes; it is a first
-  guess, to be tuned against the sync durations seen on real clusters.
+  is applied. A keepalive run that cannot take the lock within 30
+  seconds sends no record, so a sync that runs for minutes leaves a gap
+  of that length. The default allows for syncs of a few minutes; it is
+  a first guess, to be tuned against the sync durations seen on real
+  clusters.
 - ``unhealthy`` when the record is fresh and one of checks 3 to 7 fails.
 - ``healthy`` otherwise. A node behind the head of its tree is healthy
   until ``stuck_seconds`` have passed since the oldest publication it has
@@ -418,9 +419,9 @@ A record extends the history by the operations it reaches past the
 last stored row, up to ``last_seq``, with their codes from the mask and
 their roots folded from the last stored root. They are added only when
 every one of them is in ``tree_ops``, none is marked 0 and the fold ends
-at the record's ``projection_root``: a record that does not extend the
-history consistently adds nothing, nor does one that contradicts it,
-see `Contradictions`_, or any record of a marked node. The rows of an
+at the record's ``projection_root``. A record that does not extend the
+history consistently adds no row, nor does one that contradicts it, see
+`Contradictions`_, or any record of a marked node. The rows of an
 operation never change once added.
 ``node_sets_mv`` follows every row with code 1. The fold runs once per
 distinct path and starting point, not per node.
@@ -502,7 +503,7 @@ decide when it fails:
    ``history_conflicts`` that has none. While a node has a mark, check 4
    fails as ``marked: contradicted history at seq <seq>``, unless its
    record contradicts its history now, which the line names instead, and
-   ``node_ops_mv`` adds nothing to its history, gap rows included.
+   ``node_ops_mv`` adds no row to its history, gap rows included.
 
 The mark is stricter than the record that set it in three ways: it
 holds for the node whatever tree of its tenant its newest record follows

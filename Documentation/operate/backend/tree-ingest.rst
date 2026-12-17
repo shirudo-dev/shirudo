@@ -129,8 +129,8 @@ That is yours to choose; the job is one shot and keeps no state, so both
 of these work, also together:
 
 - *On a timer.* Run it every minute or so for each tree, from cron or a
-  systemd timer. A run that finds nothing new costs one fetch and one
-  query. For example, with the environment above in
+  systemd timer. A run that finds no new generation costs one fetch and
+  one query. For example, with the environment above in
   ``/etc/shirudo-backend/fleet-base.env``:
 
   .. code-block:: ini
@@ -148,10 +148,11 @@ of these work, also together:
      WantedBy=timers.target
 
 - *On a registry webhook.* Have the registry's push notification for the
-  tree's repository start the same command, through whatever receives
-  your webhooks. The job takes nothing from the notification: it
+  tree's repository start the same command, through the service that
+  receives your webhooks. The job reads no data from the notification. It
   fetches the publication and has it verified like any other run, so a
-  forged notification loads nothing that is not signed.
+  forged notification can start a run but cannot make it load a segment
+  that is not signed.
 
 A timer reads the newest publication and the sealed segments behind it,
 so a generation published and replaced within its segment between two

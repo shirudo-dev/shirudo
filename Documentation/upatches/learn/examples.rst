@@ -58,7 +58,7 @@ kernel-obs
      - ``obs_watch_v4`` and ``obs_watch_v6``, generated from
        ``watch.list`` by ``gen_watch_rodata.py``
    * - Enforces
-     - nothing, every hook observes
+     - no rule; every hook observes and refuses no operation
 
 ``kernel-obs`` is the reference for the conventions in
 :doc:`/upatches/write/maps-arenas-serializers` and
@@ -335,16 +335,15 @@ java-watch
      - ``shirudo_test__java_watch`` allocates the table at load and
        lists the JVMs already running, with their agents unknown
    * - Enforces
-     - nothing, every hook observes
+     - no rule; every hook observes and refuses no operation
 
 ``kernel-obs`` tables hold one export interval of events, and an export
 drains them. ``java-watch`` holds the JVMs that run now: a slot is taken
 when a JVM maps ``libjvm.so`` and freed when its process exits or
-executes another program, so every read returns the whole list and
-takes nothing away. A slot's sequence word carries its state and a
-generation, and the serializer reads it as a seqlock reader.
-``t3121-java-watch`` loads it with real JVMs
-(:doc:`/contribute/testing/test-coverage`).
+executes another program, so every read returns the whole list and frees
+no slot. A slot's sequence word carries its state and a generation, and
+the serializer reads it as a seqlock reader. ``t3121-java-watch`` loads
+it with real JVMs (:doc:`/contribute/testing/test-coverage`).
 
 .. include:: ../../../upatches/java-watch/README.md
    :parser: myst_parser.sphinx_

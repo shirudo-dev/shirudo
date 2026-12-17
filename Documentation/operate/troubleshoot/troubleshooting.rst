@@ -317,8 +317,9 @@ Meaning
    one opened. A file renamed over once, as a configuration manager, a
    package or shirudo's own state writes replace one, is opened again
    and checked in full, up to three more times; only a name that
-   changes on every attempt ends here. The command uses nothing from the
-   files it opened, and fails, most commands with ``Stale file handle``.
+   changes on every attempt ends here. The command closes each file it
+   opened without reading it and fails, most commands with
+   ``Stale file handle``.
 
 Causes
    Something renames new files over the file, or over a link on its
@@ -659,7 +660,8 @@ Meaning
    then fails with ``init: BPF keyring initialization failed: Key was
    rejected by service`` before it enrolls a certificate, and the target
    runs without enforcement. ``shirudo image update`` refuses such a
-   config and changes nothing.
+   config before it extends the config PCR, and the active config stays
+   as it was.
 
 Causes
    The image was built with a certificate that ``shirudo genkey`` did
@@ -756,11 +758,10 @@ Action
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Meaning
-   The registry answered 404: it serves nothing under the repository,
-   tag or digest asked for. ``bpm install`` reports the same error when
-   the source is not registered, when its cached index does not list
-   the package or the version, or when no ``bpm repo update`` has
-   cached the index yet.
+   The registry answered 404 for the repository, tag or digest asked
+   for. ``bpm install`` reports the same error when the source is not
+   registered, when its cached index does not list the package or the
+   version, or when no ``bpm repo update`` has cached the index yet.
 
 Causes
    - ``endpoint``, ``index_repository`` or ``reference`` in the signed
@@ -890,10 +891,10 @@ seq <seq>, operation <id>: <error>``, or ``bpm tree sync: <phase>
 failed: <error>`` when it failed before it reached an operation, often
 after a line that says what it refused, and exits 1.
 :doc:`/reference/failure-categories` says what each phase covers. The
-sync applies nothing past the failure, and the target keeps loaded what
-the tree loaded before it. ``shirudo-bpm-tree-sync.timer`` starts the
-next sync a minute after the failed sync started, so a sync that fails
-the same way at every run holds the node at its ``last_seq``. The
+sync applies no operation past the failure, and the target keeps loaded
+what the tree loaded before it. ``shirudo-bpm-tree-sync.timer`` starts
+the next sync a minute after the failed sync started, so a sync that
+fails the same way at every run holds the node at its ``last_seq``. The
 entries below group the phases by what to do.
 
 Before you change anything, compare what the node recorded with what the
@@ -1070,8 +1071,8 @@ Action
    its limit is refused at every sync of the tree, see
    :ref:`upatch-tree-limits`. Moving the node to another tree, as "Move
    a target to another tree" in :doc:`/operate/run/deliver-packages`
-   shows, unloads what this tree loaded and joins the other as a node
-   that has applied nothing of it.
+   shows, unloads what this tree loaded and joins the other tree as a
+   node that has applied none of its operations.
 
 ``tree_state_read``, ``outcomes_check``, ``pending_recovery``, ``leave_pending``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1180,8 +1181,8 @@ Meaning
    ``leave_check`` prints ``bpm tree sync: the node follows tree <id>
    and cannot join tree <id>; it stays``: nothing is unloaded.
    ``leave_unload`` reports an unload of what the old tree loaded that
-   failed, or a node that cannot tell what to unload and unloads
-   nothing: ``bpm tree sync: cannot tell what tree <id> loaded; the
+   failed, or a node that cannot tell what to unload and unloads no
+   upatch: ``bpm tree sync: cannot tell what tree <id> loaded; the
    node stays on it``.
 
 Causes
@@ -1279,9 +1280,10 @@ Each request the collector does not accept prints a warning first:
 came, or ``otel: export attempt <n>/<attempts> received HTTP
 <status>``. The target retries timeouts, connection errors and the
 statuses 429, 502, 503 and 504, as often as ``map_export.otel_retries``
-allows, and no other failure. A keepalive that waits more than 30
-seconds for the config operation lock sends nothing, as the entry on
-the lock under `Commands refused before they run`_ describes.
+allows, and no other failure. When ``status --otel`` waits more than
+30 seconds for the config operation lock, it gives up and sends no
+keepalive, as the entry on the lock under
+`Commands refused before they run`_ describes.
 
 ``status: quote the keepalive: <reason>; nothing is sent``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1374,7 +1376,7 @@ Meaning
    config image is used only when its activation record vouches for it;
    OTEL_EXPORTER_OTLP_ENDPOINT in the config image's map-export.env
    still names one``, where ``<state>`` is ``pending`` or
-   ``unverifiable``. ``status`` sent nothing and exits 0.
+   ``unverifiable``. ``status`` sends no keepalive and exits 0.
 
 Causes
    - ``pending``: a config activation waits for a reboot, and ``status``
@@ -1392,12 +1394,13 @@ Action
 
 Meaning
    A ``map_export`` setting in ``shirudo.conf`` holds a value the target
-   refuses, and ``status --otel`` or ``upatch map --all`` sends nothing.
-   A line before names it: ``config: <key>: bad value '<value>'
-   (<reason>)``. The tenant settings stop both commands the same way,
-   with ``<command>: the tenant settings are invalid; see shirudo
-   config`` or ``<command>: tenant.token_file <path> cannot be read from
-   the config image: <error>``.
+   refuses, so ``status --otel`` sends no keepalive and
+   ``upatch map --all`` sends no map snapshot. A line before names it:
+   ``config: <key>: bad value '<value>' (<reason>)``. The tenant
+   settings stop both commands the same way, with ``<command>: the
+   tenant settings are invalid; see shirudo config`` or ``<command>:
+   tenant.token_file <path> cannot be read from the config image:
+   <error>``.
 
 Action
    Print the settings the target uses with ``shirudo config``. Correct

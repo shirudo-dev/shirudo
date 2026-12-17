@@ -102,7 +102,7 @@ A reboot, step by step
 
 1. The node sends records with ``boot_id`` X. The table has a row for X
    with baseline 3, and the keep view writes it again every hour.
-2. The node reboots. The backend sees nothing.
+2. The node reboots. The backend receives no record of the reboot.
 3. The first record after the reboot carries ``boot_id`` Y.
    ``boot_first_mv`` writes a row for Y at ingest, with that record's
    total as the baseline.
@@ -156,5 +156,5 @@ to be ordered by the TPM's ``reset_count``. That is right only when every
 new ``boot_id`` comes with a higher ``reset_count``. Where a node could
 start a new boot without a TPM reset, the earlier baseline would stay
 while the counters start again from zero, and a rise would go unseen
-until it passed the old total. Keying by ``boot_id`` assumes nothing about
+until it passed the old total. Keying by ``boot_id`` does not depend on
 ``reset_count``, at the cost of the keep view.

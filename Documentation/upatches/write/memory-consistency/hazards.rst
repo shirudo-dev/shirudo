@@ -253,7 +253,7 @@ that a softirq runs needs the atomic.
 Inserting a missing key
 -----------------------
 
-A lookup that finds nothing followed by an update with ``BPF_ANY``
+A lookup that finds no element, followed by an update with ``BPF_ANY``,
 races with another CPU doing the same: both find the key missing, both
 insert, and the later insert overwrites what the first one stored, and
 any update made to it in between. Insert with ``BPF_NOEXIST``, and when
@@ -271,7 +271,7 @@ valid, not its contents. Read or copy what the code needs before the
 delete. ``bpf_map_use_after_delete`` refuses a read through the pointer
 after a delete from the same map; it cannot tell whether the two keys
 are equal and takes any delete. Testing the pointer against ``NULL``
-reads nothing and is left alone.
+does not dereference it and is left alone.
 
 An update of a key the hash map already holds does the same to the old
 element: the map links a new element in its place and hands the old one
@@ -318,11 +318,12 @@ Which accesses order what:
   ``__atomic_exchange_n()`` and a successful compare-and-swap are full
   barriers. clang 20 and later emit the value-returning instruction for
   ``__sync_fetch_and_add()`` and its kin even when the result is unused.
-  Older clang emits the atomic without fetch there, which orders nothing.
+  Older clang emits the atomic without fetch there, which orders no
+  other memory access.
 - ``__atomic_fetch_add(p, v, __ATOMIC_RELAXED)`` with its result unused
-  orders nothing, nor does a failed compare-and-swap. With its result
-  used, clang emits the value-returning instruction, which orders more
-  than the source asks for.
+  orders no other memory access, nor does a failed compare-and-swap.
+  With its result used, clang emits the value-returning instruction,
+  which orders more than the source asks for.
 - A release store orders the accesses before it, and a load-acquire the
   accesses after it. ``__sync_lock_release()`` is a release store. clang
   refuses ``__atomic_load_n()`` and ``__atomic_store_n()`` with

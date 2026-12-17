@@ -245,7 +245,7 @@ Install the kernel on a target
 
       target# cmp config-<release> /boot/config-<release>
 
-   ``cmp`` prints nothing when the files are the same.
+   ``cmp`` prints no output when the files are the same.
 
 3. Build the initrd and the UKI for ``<release>`` as
    :doc:`/operate/deploy/boot-integration` describes, or as
@@ -296,11 +296,12 @@ Where fixes come from
 
 ``build-kernel.sh`` fetches bpf-next at the commit in
 :src:`kernel/bpf-next.commit` and applies :src:`kernel/patches/`. It
-adds nothing else, no fix from a stable kernel series either. A kernel
-fix reaches the production kernel when that file moves to a bpf-next
-commit that contains it, and ``git log -- kernel/bpf-next.commit``
-lists the moves. The nightly CI build rebuilds the commit that ``main``
-names and does not follow bpf-next.
+applies no other patch, no fix from a stable kernel series either. A
+kernel fix reaches the production kernel when that file moves to a
+bpf-next commit that contains it, and
+``git log -- kernel/bpf-next.commit`` lists the moves. The nightly CI
+build rebuilds the commit that ``main`` names and does not follow
+bpf-next.
 
 To build a later bpf-next commit before the tree moves to it, write its
 40-digit hash to ``kernel/bpf-next.commit`` in your checkout and run

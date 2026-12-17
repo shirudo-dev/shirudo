@@ -132,7 +132,7 @@ Only to the endpoints you set up and configure. The operator host pushes
 what you publish to the registry you name, and a target pulls from that
 registry and sends telemetry to the collector you name, as in the
 end-to-end pipeline above. That collector can run in your local
-network. With none configured, shirudo sends nothing.
+network. With none configured, shirudo sends no request.
 :doc:`/operate/plan/overhead` lists each request a target makes.
 
 Is there a daemon or an open port?
@@ -173,7 +173,7 @@ it again (:doc:`/upatches/test/testing`).
 
 On a fleet, ship a version that only observes before the one that
 refuses. It counts the calls the refusing version would block and
-blocks nothing, so you see what it would hit before anything is
+blocks none of them, so you see what it would hit before anything is
 refused. The detectors in :doc:`/upatches/learn/examples` work that way.
 
 How do I roll out a upatch to part of a fleet?

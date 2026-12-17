@@ -179,7 +179,7 @@ one.
    * - Fixture
      - What it shows
    * - ``shirudo-test-basic``, ``shirudo-test-marker``
-     - an ``fentry`` program on ``do_nanosleep`` and nothing else
+     - only an ``fentry`` program on ``do_nanosleep``
    * - ``shirudo-test-map-export``
      - two maps, one with a log decoder and one with a metric decoder
    * - ``shirudo-test-otel-backend``

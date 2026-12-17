@@ -16,11 +16,16 @@ node, or one per image; Shields sends :src:`tools/xtop/sql/shields.sql`,
 over the tree tables, ``shirudo.node_ops`` and ``shirudo.node_vulns``,
 and shows one row per upatch, or, with
 :src:`tools/xtop/sql/shields-available.sql` over
-``shirudo.shield_catalog``, one per shield available to append; SBOM sends :src:`tools/xtop/sql/sbom.sql`,
-over ``shirudo.node_vulns``, and shows one row per finding, or, with
+``shirudo.shield_catalog``, one per shield available to append; SBOM
+sends :src:`tools/xtop/sql/sbom.sql`, over ``shirudo.node_vulns``, and
+shows one row per finding, or, with
 :src:`tools/xtop/sql/sbom-images.sql` over ``shirudo.sbom_images``, one
-per image. Every query is sent with ``readonly=1``, or without it to a user whose profile is read-only at another level and may not set it, and it changes nothing unless it is given the operator's keys to create a tree with. It is a `Bun <https://bun.sh>`_ program built on
-Ink and React, and runs on an operator's host, never on a target.
+per image. Every query is sent with ``readonly=1``, or without it to a
+user whose profile is read-only at another level and may not set it,
+and xtop writes no table and publishes no tree unless it is given the
+operator's keys to create a tree with. It is a
+`Bun <https://bun.sh>`_ program built on Ink and React, and runs on an
+operator's host, never on a target.
 
 Build and run
 -------------
@@ -116,7 +121,7 @@ key the operator has recorded as a TPM's.
    * - ``SHIELDS``
      - From ``node_vulns``, counted by upatch: ``✓`` loaded and
        shielding (``shielded``), ``…`` coming (``shield_pending``),
-       ``✗`` published but doing nothing on the node
+       ``✗`` published but not shielding the node
        (``shield_module_absent``, ``shield_excludes_node``,
        ``shield_withdrawn``).
    * - ``EXPOSED``
@@ -243,7 +248,8 @@ variable only on the operator's host.
      - Value
    * - ``XTOP_KEYS_DIR``
      - The operator's keys directory, with ``signing_key.pem`` and
-       ``cert.der``. Unset, xtop runs nothing.
+       ``cert.der``. Unset, xtop shows the operator's commands and
+       runs none of them.
    * - ``SHIRUDO``
      - The ``shirudo`` to run. Default ``shirudo``.
    * - ``XTOP_TREE_INGEST``

@@ -41,7 +41,7 @@ read the file, so the host that runs it needs ``python3`` and
          "description": "Counts RPL source routing headers whose n + 1 exceeds 127, CVE-2026-63984"}
       ]}
 
-2. Check it, which loads nothing:
+2. Check it, which inserts no row:
 
    .. code-block:: console
 
@@ -65,10 +65,10 @@ replaces its row, and every other row stays, so each version you push is
 kept: xtop shows the newest put of each ``id``, and how many versions it
 has. The file is loaded in one insert, whole or not at all.
 
-The job refuses a file, and loads nothing, when it is not the form
-above, or when a value is one ``bpm build`` or ``bpm push`` would not
-have made: an ``id`` that is not a upatch name, a package name or
-version out of their rules (:doc:`/reference/formats/bpm-formats`), a
+The job refuses a file, and loads none of its shields, when it is not
+the form above, or when a value is one ``bpm build`` or ``bpm push``
+would not have made: an ``id`` that is not a upatch name, a package name
+or version out of their rules (:doc:`/reference/formats/bpm-formats`), a
 digest that is not ``sha256:`` and 64 lowercase hex digits, a reference
 that is not ``oci://<registry>/<repository>:<version>`` of that package
 and version, more than 16 advisories or one out of the ``fixes`` rule

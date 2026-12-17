@@ -21,8 +21,8 @@ that asks for the JDK's provider by name gets BouncyCastle's too, and
 the agent allows TLS 1.3 with a hybrid ML-KEM group only.
 
 The JDK 25 of the test VM offers ``X25519MLKEM768`` first, but takes
-X25519 alone, P-384 alone or TLS 1.2 from a peer that offers nothing
-better. The agent refuses those peers.
+X25519 alone, P-384 alone or TLS 1.2 from a peer that shares no hybrid
+ML-KEM group with it. The agent refuses those peers.
 
 Before you begin
 ----------------
@@ -168,7 +168,8 @@ Build the package
       /home/user/shirudo/java-pqc-tls-1.0.0.bee
 
    A Java upatch is a signed agent jar. Its unload directive replaces
-   the jar on the target with one whose agent does nothing.
+   the jar on the target with a placeholder jar whose ``premain`` is
+   empty.
 
 Publish and deliver the agent
 -----------------------------

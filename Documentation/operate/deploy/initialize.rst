@@ -313,7 +313,8 @@ the config BOOT event, init refuses with
 ``image: activation is pending; further changes are blocked`` and
 ``init: loading authenticated boot settings failed: Operation now in
 progress``. Only a reboot clears the pending activation. A re-run after a
-successful init changes nothing.
+successful init loads no upatch and extends neither the register nor the
+config PCR.
 
 Do not run init from the root file system to make up for a failed initrd
 run either. Workloads have already run without enforcement by then, and

@@ -73,8 +73,8 @@ table lists every key.
        runtime primary or a vouched certificate with any other.
    * - Revocation records
      - ``keys/revoked/<fingerprint>.der`` in the config image.
-     - Nothing. Each record removes the certificate it holds from the
-       set.
+     - No signature. Each record removes the certificate it holds from
+       the set.
    * - Config verification certificate
      - ``etc/shirudo/config-cert.der`` in the runtime image, named by
        the repeatable ``config.verification_key`` setting.
@@ -485,7 +485,8 @@ from the kernel at once.
       target# shirudo image update <path>/revoke-1
 
    ``<path>`` is where you copied the files. ``image update`` also takes
-   an ``https://`` prefix. It prints nothing on success.
+   an ``https://`` prefix. On success it exits 0 and logs the revocation
+   and each upatch it purges.
 
 6. Check the result:
 
@@ -504,7 +505,8 @@ in the ``.bpf`` keyring until the next boot. Revoke it with a record.
 ``image update`` validates the whole config before it measures anything.
 It refuses a config whose set would be empty after the revocation, a
 certificate under ``keys/trusted`` without a valid vouch, and a member
-that is not in the ``.bpf`` keyring. A refused config changes nothing.
+that is not in the ``.bpf`` keyring. A refused config leaves the active
+config, the ``.bpf`` keyring and the config PCR as they were.
 
 What a revocation does
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -764,12 +766,12 @@ Limits
 - A config with revocation records is not activated while
   ``/var/lib/shirudo/upatches`` holds an archive no signer can be read
   from. ``shirudo image update`` then prints ``keys revoke:
-  <name>.upatch names no signer: <error>; nothing revoked`` and changes
-  nothing: no key is unlinked and nothing is measured. A boot does not
-  refuse: ``init`` logs ``keys revoke: <name>.upatch is left for
-  boot-restore to ignore`` and completes. An archive that does not parse
-  is then not restored, and ``shirudo status`` does not report it: the
-  node reads ``ok`` with a loaded set, in ``status`` and in the
+  <name>.upatch names no signer: <error>; nothing revoked`` and refuses
+  the config before it unlinks a key or measures the revocation. A boot
+  does not refuse: ``init`` logs ``keys revoke: <name>.upatch is left
+  for boot-restore to ignore`` and completes. An archive that does not
+  parse is then not restored, and ``shirudo status`` does not report it:
+  the node reads ``ok`` with a loaded set, in ``status`` and in the
   keepalive, that is one upatch short.
 - Vouches are historical authorizations. Revoking A does not
   automatically revoke B merely because A vouched for it. After a
