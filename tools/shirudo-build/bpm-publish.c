@@ -2340,6 +2340,8 @@ static int tree_upload_artifacts(struct tree_append *ta)
  * garbage collection keeps it; nodes fetch it by digest. The tag names
  * the digest, as two trees of one repository reach the same seq and a
  * tag named for it would move from one tree's snapshot to the other's.
+ * The manifest names the empty config, which tree_push_document()
+ * pushes before it calls this.
  */
 static int tree_push_snapshot(struct tree_append *ta)
 {
