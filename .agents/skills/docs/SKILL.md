@@ -78,11 +78,12 @@ make -C Documentation check       # DOCS_CONTAINER=0 without podman or docker
 make docs                         # renders, serves on 127.0.0.1:8000 and watches until stopped: run it in the background
 ```
 
-`check-docs.sh` checks the options of console examples, the failure
-categories, tamper and integrity counters, hooks, tests, proofs and
-units the pages name, the whole of each field of a threat's fact box
-with a hook by its section name, and that every proof has a row on the
-proof coverage page and every source file a proof that reads it or a
-line among the files without one, and that every figure is what its
-TikZ source makes. It cannot check the prose: read each changed
-paragraph against the code.
+`check-docs.sh` checks the options of console examples, the usage and
+option tables of each page of `reference/cli/` against the parser of
+its command, the failure categories, tamper and integrity counters,
+hooks, tests, proofs and units the pages name, the whole of each field
+of a threat's fact box with a hook by its section name, and that every
+proof has a row on the proof coverage page and every source file a
+proof that reads it or a line among the files without one, and that
+every figure is what its TikZ source makes. It cannot check the prose:
+read each changed paragraph against the code.

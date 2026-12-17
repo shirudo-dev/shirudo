@@ -349,6 +349,14 @@ that the commands, options, failure categories, tamper counters, hooks,
 tests and units a page names exist in the tree, and that every figure is
 what its TikZ source makes.
 
+It also holds each command page to the option table of the command's
+parser, both ways. The page titled ``shirudo <command>`` lists every
+option of the command in the code block of its Usage section or in the
+first column of a table under a heading that ends in "Options", and no
+other. A program other than ``shirudo``, such as a generator, is
+described in a section titled with its name, whose first code block is
+its usage.
+
 Related
 -------
 

@@ -4,8 +4,10 @@
 #
 # t0008 -- .github/scripts/check-docs.sh: the options of a console
 # example on every line of its command, under each name of the binary
-# and of a generator, and none of another program's, the whole of each
-# field of a threat's fact box, a hook by its section, the programs and
+# and of a generator, and none of another program's, the options of a
+# command page against its parser, with a name taken from a help, a
+# program's section and a script's subcommand, the whole of each field
+# of a threat's fact box, a hook by its section, the programs and
 # counters no threat names, the source files a proof reads or the
 # coverage page lists as read by none, and a figure against its TikZ
 # source, on a throwaway repository, and the tree itself.
@@ -19,6 +21,7 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 R=$W/repo
 TM=Documentation/security/threat-model.rst
+CLI=Documentation/reference/cli
 COV=Documentation/contribute/testing/proof-coverage.rst
 
 # A file with the given lines, each argument one line.
@@ -210,6 +213,78 @@ test_expect_success 'a generator is checked against its script' '
 	refuses "no parser accepts --kverr" &&
 	console "   operator\$ tools/gen-image/shirudo-gen-image --bogus" &&
 	refuses "no parser accepts --bogus"
+'
+
+# A tree with two command pages, a command that builds its name and so
+# takes it from its help, and a program a page describes in a section
+# titled with its name.
+commands() {
+	good &&
+	put builtin-upatch.c 'static const char *option = "--json";' \
+		'static const struct opt_spec list_opts[] = {' \
+		'	[0] = { "--json", 0, 0, NULL, "x" },' '};' \
+		'static const struct opt_spec op_opts[] = {' \
+		'	[0] = { "--report", 0, 0, "<path>", "x" },' '};' \
+		'static const struct help_section op_sections[] = {' \
+		'	HELP_OPTIONS("options:", op_opts),' '};' \
+		'static const struct help load_help = {' \
+		'	.usage    = "shirudo upatch load [--report <path>] <file>",' \
+		'	.sections = op_sections,' '};' \
+		'	OPT_INIT(&p, "upatch list", list_opts, NULL, argc, argv, 1);' \
+		'	OPT_INIT(&p, command, op_opts, help, argc, argv, 1);' &&
+	put tools/gen-image/shirudo-gen-thing '#!/bin/sh' \
+		'usage: shirudo-gen-thing --kver <version>' \
+		'case $1 in' '--kver) ;;' '-h|--help) ;;' 'esac' &&
+	put "$CLI/upatch-list.rst" 'shirudo upatch list' '===================' \
+		'' 'Usage' '-----' '' '.. code-block:: none' '' \
+		'   shirudo upatch list [--json]' '' 'Options' '-------' '' \
+		'.. list-table::' '' '   * - ``--json``' '     - The JSON form.' &&
+	put "$CLI/upatch-load.rst" 'shirudo upatch load' '===================' \
+		'' 'Usage' '-----' '' '.. code-block:: none' '' \
+		'   shirudo upatch load [--report <path>] <file>' &&
+	put "$CLI/gen.rst" 'Generators' '==========' '' 'shirudo-gen-thing' \
+		'-----------------' '' '.. code-block:: none' '' \
+		'   shirudo-gen-thing --kver <version>'
+}
+
+test_expect_success 'a command page lists the options its parser takes' '
+	commands && check &&
+	commands && sed -i "s/ \[--json\]//; s/\`\`--json/\`\`--all/" \
+		"$R/$CLI/upatch-list.rst" &&
+	refuses "upatch list takes --json, which neither the usage nor an option table lists" &&
+	grep -qF "lists --all, which none of upatch list parses" "$W/err"
+'
+
+test_expect_success 'a command that builds its name takes it from its help' '
+	commands && sed -i "s/\"--report\"/\"--reportx\"/" "$R/builtin-upatch.c" &&
+	refuses "upatch load takes --reportx, which neither the usage nor an option table lists" &&
+	grep -qF "lists --report, which none of upatch load parses" "$W/err" &&
+	commands && sed -i "/HELP_OPTIONS/d" "$R/builtin-upatch.c" &&
+	refuses "builtin-upatch.c: line 15 builds the name of its command, and no help lists its option table"
+'
+
+test_expect_success 'a program is checked in the section titled with its name' '
+	commands && sed -i "s/^--kver) ;;/&\n--kmod) ;;/" \
+		"$R/tools/gen-image/shirudo-gen-thing" &&
+	refuses "shirudo-gen-thing takes --kmod, which neither the usage nor an option table lists" &&
+	commands && sed -i "s/--kver <version>\$/& --bogus/" "$R/$CLI/gen.rst" &&
+	refuses "lists --bogus, which none of shirudo-gen-thing parses"
+'
+
+test_expect_success 'a script parses the subcommand its usage names' '
+	commands && put tools/gen-image/shirudo-gen-other "#!/bin/sh" \
+		"usage: shirudo image build <img> [--salt <hex>]" \
+		"case \$1 in" "--salt) ;;" "esac" &&
+	refuses "no page gives the usage of image build" &&
+	grep -qF "no page gives the usage of shirudo-gen-other" "$W/err"
+'
+
+test_expect_success 'a command is held to its own page and needs one' '
+	commands && put "$CLI/upatch.rst" "shirudo upatch" "==============" "" \
+		"Usage" "-----" "" ".. code-block:: none" "" "   shirudo upatch list" &&
+	check &&
+	commands && rm "$R/$CLI/upatch-list.rst" &&
+	refuses "no page gives the usage of upatch list"
 '
 
 test_expect_success 'a hook on a continuation line is checked, by its section' '
