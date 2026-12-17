@@ -82,6 +82,18 @@ prose they share.
 - Two thoughts joined by a colon reveal ("the fix arrives only when a
   machine boots a kernel that carries it: days or weeks later") become
   two plain sentences.
+- A sentence that strings a step, a short aside and a closing clause in
+  which an event acts ("the kernel calls every LSM that has a function
+  for it, in a fixed order, and the first refusal ends the call") hides
+  who does what. The aside leaves open what sets the order, and the
+  closing clause leaves open who stops and what the caller gets. Write
+  each step as a sentence with its actor, and replace the aside with
+  what it stands for: "The kernel calls every LSM that has a function
+  for the hook, in the order of the boot's LSM list. When one returns an
+  error, the kernel returns that error from the hook and calls none of
+  the LSMs after it." An event as the subject of any action goes the
+  same way: "a failure ends the command" becomes "if the call fails,
+  shirudo exits with status 1".
 
 ## Let the content set the shape
 
@@ -272,7 +284,7 @@ added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b"
 added | grep -n -i -E \
 	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
@@ -281,7 +293,8 @@ added | grep -n -P '[^\x00-\x7F]'
 ```
 
 The second grep finds verdicts, sayings, figures, possession in place of
-an actor, "of its own" and a bare "another", the third the grammar,
+an actor, "of its own", a bare "another", an aside that leaves its
+meaning open and an event that acts, the third the grammar,
 spelling and units of the sections above; a manner "as" or a decimal
 size is a fair hit. The `awk` line prints a page heading in title case;
 a proper name such as Linux trips it too. The last grep finds every byte
