@@ -68,17 +68,16 @@ before it reads the list, and lockdown then runs before capability.
 ``/sys/kernel/security/lsm`` lists the active LSMs of the running
 kernel.
 
-For a shirudo target, the most minimal and ideal setting is ``lsm=bpf``,
-which enables the BPF LSM alone among the listed LSMs; the production
-kernel sets ``CONFIG_LSM="bpf"``. No other LSM then refuses an
-operation before shirudo's programs see and count it, and on an
-upstream kernel without the carried xattr patch none can hide a seal
-label by refusing the read of it (see :doc:`/security/threat-model`).
-The security code the target runs shrinks to what shirudo uses.
-Lockdown is an LSM as well, and shirudo's ``bpf2`` object refuses what
-its integrity mode refuses from ``init`` on, so the target needs no
-lockdown LSM. Where one is started early, ``lsm=bpf`` keeps it, and it
-decides before shirudo.
+For a target, shirudo recommends ``lsm=bpf``, which enables the BPF LSM
+alone among the listed LSMs, and the production kernel sets
+``CONFIG_LSM="bpf"``. No other LSM then refuses an operation before
+shirudo's programs see and count it, and on an upstream kernel without
+the carried xattr patch none can hide a seal label by refusing the read
+of it (see :doc:`/security/threat-model`). The security code the target
+runs shrinks to what shirudo uses. Lockdown is an LSM as well, and
+shirudo's ``bpf2`` object refuses what its integrity mode refuses from
+``init`` on, so the target needs no lockdown LSM. Where one is started
+early, ``lsm=bpf`` keeps it, and it decides before shirudo.
 
 BPF programs on LSM hooks
 -------------------------
