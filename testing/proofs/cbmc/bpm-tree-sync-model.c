@@ -52,7 +52,8 @@
 /*
  * The model's checks run as the C has them; the digest check is a stub.
  * The copy of tree_publication_verify() in util/bpm_tree.c would call the
- * real one, so it is given here as the C has it, calling the stub.
+ * real one, so it is given here as the C has it, with
+ * tree_operations_validate() written out, calling the stub.
  */
 #define tree_operation_validate tree_operation_validate_unused
 #define tree_publication_verify tree_publication_verify_unused
@@ -63,6 +64,7 @@ int tree_operation_validate(const struct tree_operation *op);
 
 int tree_publication_verify(const struct tree_publication *pub, int *bad_op)
 {
+	__s64 before = 0;
 	int ret;
 
 	if (bad_op)
@@ -73,12 +75,17 @@ int tree_publication_verify(const struct tree_publication *pub, int *bad_op)
 	if (ret)
 		return ret;
 	for (int i = 0; i < pub->n_operations; i++) {
-		ret = tree_operation_validate(&pub->operations[i]);
+		const struct tree_operation *op = &pub->operations[i];
+
+		ret = tree_operation_validate(op);
+		if (!ret && (op->seq <= before || op->seq > pub->head_seq))
+			ret = -EINVAL;
 		if (ret) {
 			if (bad_op)
 				*bad_op = i;
 			return ret;
 		}
+		before = op->seq;
 	}
 	return 0;
 }

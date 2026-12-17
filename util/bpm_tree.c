@@ -989,6 +989,32 @@ int tree_publication_check(const struct tree_publication *pub)
 	return 0;
 }
 
+/*
+ * Each operation of pub passes tree_operation_validate(), in rising seq
+ * up to last: 0 or the first failure, with its index in *bad_op.
+ */
+static int tree_operations_validate(const struct tree_publication *pub,
+				    __s64 last, int *bad_op)
+{
+	__s64 before = 0;
+	int ret;
+
+	for (int i = 0; i < pub->n_operations; i++) {
+		const struct tree_operation *op = &pub->operations[i];
+
+		ret = tree_operation_validate(op);
+		if (!ret && (op->seq <= before || op->seq > last))
+			ret = -EINVAL;
+		if (ret) {
+			if (bad_op)
+				*bad_op = i;
+			return ret;
+		}
+		before = op->seq;
+	}
+	return 0;
+}
+
 int tree_publication_verify(const struct tree_publication *pub, int *bad_op)
 {
 	int ret;
@@ -1005,22 +1031,12 @@ int tree_publication_verify(const struct tree_publication *pub, int *bad_op)
 	ret = tree_publication_check(pub);
 	if (ret)
 		return ret;
-	for (int i = 0; i < pub->n_operations; i++) {
-		ret = tree_operation_validate(&pub->operations[i]);
-		if (ret) {
-			if (bad_op)
-				*bad_op = i;
-			return ret;
-		}
-	}
-	return 0;
+	return tree_operations_validate(pub, pub->head_seq, bad_op);
 }
 
 int tree_snapshot_verify(const struct tree_publication *snap, int *bad_op)
 {
 	__u8 root[32];
-	__s64 before = 0;
-	int ret;
 
 	if (bad_op)
 		*bad_op = -1;
@@ -1028,20 +1044,7 @@ int tree_snapshot_verify(const struct tree_publication *snap, int *bad_op)
 	    snap->n_operations < 0 || snap->n_operations > TREE_MAX_LIVE_OPS ||
 	    hex_decode(snap->history_root, root, sizeof(root)))
 		return -EINVAL;
-	for (int i = 0; i < snap->n_operations; i++) {
-		const struct tree_operation *op = &snap->operations[i];
-
-		ret = tree_operation_validate(op);
-		if (!ret && (op->seq <= before || op->seq > snap->base_seq))
-			ret = -EINVAL;
-		if (ret) {
-			if (bad_op)
-				*bad_op = i;
-			return ret;
-		}
-		before = op->seq;
-	}
-	return 0;
+	return tree_operations_validate(snap, snap->base_seq, bad_op);
 }
 
 int tree_snapshot_at(const struct tree_publication *snap, const char *tree_id,
