@@ -2049,15 +2049,16 @@ Package tree
        ``unionBlocks`` against ``union_by_selectors()`` and of
        ``unionNames`` against ``union_of_sources()``, which the
        ``tree_merge`` unit cases run on two sources
-   * - ``Shirudo.TreeMerge``, ``union_steps_of_name()`` of
-       :src:`tools/shirudo-build/tree-merge.c`, ``tree_merge_apply()``
-       and ``tree_merge_unload_artifact()`` of
+   * - ``Shirudo.TreeMerge``, the deletes ``union_steps_of_name()`` of
+       :src:`tools/shirudo-build/tree-merge.c` makes,
+       ``tree_merge_apply()`` and ``tree_merge_unload_artifact()`` of
        :src:`tools/shirudo-build/bpm-publish.c`, and a node's sync
        through ``tree_apply_operations()`` of :src:`builtin-bpm.c` with
        ``upatch_install()`` and ``upatch_remove()`` of
        :src:`builtin-upatch.c`
      - ``run_holds``, ``steps_holds``: a node that follows a merged tree
-       and then a run holds of a upatch the payload the union gives it;
+       and then a run that takes each name whole holds of a upatch the
+       payload the union gives it;
        ``run_go``, ``steps_go``: a node that followed the merged tree
        without stopping never stops at the run's steps when a node that
        holds nothing would not stop at the union's block, as the run
@@ -2075,12 +2076,70 @@ Package tree
        reason; the directive of a delete the run makes unloads the
        payload of its add, as ``tree_merge_unload_artifact()`` holds the
        tag to it; a generation takes the steps of one name whole, which
-       it does unless the name has more than a segment holds
-     - Review of ``steps`` against ``union_steps_of_name()``, which the
-       ``tree_merge`` unit cases run, and of ``take`` against
-       ``upatch_load()`` and ``cmd_upatch_unload()``. ``t7015`` follows
-       a run's operations on the nodes of two sites, and ``t3104``
-       refuses a directive of another payload on a target
+       it does unless the name has more than a segment holds. ``steps``
+       takes a name whole, which the C does of a union of one part
+       alone: ``Shirudo.TreeParts`` follows the run the C makes
+     - Review of ``unloads`` against the deletes of
+       ``union_steps_of_name()``, which the ``tree_merge`` unit cases
+       run, and of ``take`` against ``upatch_load()`` and
+       ``cmd_upatch_unload()``. ``steps`` follows no C;
+       ``steps_eq_partStepsBy`` of ``Shirudo.TreeParts`` gives it as a
+       run by parts. ``t7015`` follows a run's operations on the nodes
+       of two sites, and ``t3104`` refuses a directive of another
+       payload on a target
+   * - ``Shirudo.TreeParts``, ``union_claim()``, ``union_mark_held()``,
+       ``union_keep_in_place()`` and ``union_steps_of_name()`` of
+       :src:`tools/shirudo-build/tree-merge.c`
+     - ``partRun_holds``, ``partStepsBy_holds``: a node that follows a
+       merged tree and then a run that takes each name part by part
+       holds of a upatch the payload a source gives it, whichever of
+       the parts in place the run leaves; ``partRun_go``,
+       ``partStepsBy_go``: a node that followed the merged tree without
+       stopping never stops at that run when a node that holds nothing
+       would not stop at the union's block; ``unionPartsBy_apart``: no
+       node is reached by two parts of a union, taken by its classes or
+       by its selectors; ``partSteps_no_loose``, ``partSteps_held``: a
+       tree whose operations of a name are each claimed by a part gets
+       no delete, and one that holds every part whole gets no step,
+       whatever the order it holds their operations in;
+       ``steps_eq_partStepsBy``, ``steps_leaves_inPlace``: the run of
+       ``Shirudo.TreeMerge`` is the run of a union taken as one part
+       and left only where the tree holds a start of it, where that
+       part is in place; ``east_leaves``, ``east_leaves_whole``,
+       ``east_left``: of two builds for two architectures, the run that
+       takes one source's out is one delete, where ``steps`` deletes
+       both adds and takes the other again, and the next run from the
+       tree's snapshot appends nothing; ``both_extend``,
+       ``both_extended``: two sources that each extend their part get
+       the two adds, and the next run appends nothing to a tree that
+       holds the parts' operations in turn;
+       ``loose_delete_resets``, ``loose_delete_needs_inPlace``: a part
+       that shares a node with a delete no part claims is deleted and
+       taken again, and a run that left it would end a node without the
+       build the union gives it
+     - A node as ``Shirudo.TreeOverlap`` takes one, operations as
+       ``Shirudo.TreeUnion`` reads them, the sync of
+       ``Shirudo.TreeMerge`` and the parts of ``Shirudo.TreeClass``.
+       The run leaves only parts in place, the hypothesis ``hok``:
+       ``union_keep_in_place()`` leaves a part once
+       ``union_disjoint()`` told every unclaimed operation from every
+       one the part claimed, and past the limit on comparisons
+       ``union_disjoint()`` tells none apart. An operation is its
+       value, where the C marks each one the tree holds by its place:
+       the two differ only for a selector that
+       ``tree_selectors_disjoint()`` tells from itself or that matches
+       no node. Not proved: that the run after a run appends nothing,
+       beyond the two examples
+     - Review of ``claim`` against ``union_claim()``, of ``claims``
+       against ``union_mark_held()``, of ``inPlace`` against
+       ``union_keep_in_place()`` and of ``partStepsBy`` against
+       ``union_steps_of_name()``. The ``tree_merge`` unit cases run
+       them on two sources: the exhaustive ones follow a node of each
+       site through the plan, and one plans again from the snapshot of
+       each run. The ``tree-union`` fuzz target follows the nodes
+       through the plan of three sources, ``t7015`` checks the
+       operations of a run and the empty run after it, and ``t9123``
+       the two nodes of a part that changed and a part in place
    * - ``Shirudo.TreeSpec``, the union ``tree_union_plan()`` of
        :src:`tools/shirudo-build/tree-merge.c` takes, against a union
        stated from what each source loads on a node, and the classes

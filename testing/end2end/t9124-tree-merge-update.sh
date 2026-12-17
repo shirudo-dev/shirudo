@@ -10,8 +10,8 @@
 # site-edge deletes net-guard and adds xfs-fix 1.0.0 for role=edge, and
 # site-core adds net-audit for role=core. The second merge deletes
 # net-guard, which neither source holds now, takes net-audit, and takes
-# only the add of xfs-fix that extends what it holds of the name, so node
-# B keeps xfs-fix 1.1.0 loaded while the edge node loads 1.0.0.
+# of xfs-fix only the add of site-edge, as it holds the one of site-core,
+# so node B keeps xfs-fix 1.1.0 loaded while the edge node loads 1.0.0.
 #
 # end2end/host.sh runs it on the host after t9123, against a fourth fresh
 # pair of an edge node and node B and a registry that holds no tree.
@@ -202,8 +202,8 @@ test_expect_success 'the edge node loads net-guard, and node B net-guard and xfs
 '
 
 # Every delete the merge makes comes before its copies. What it holds of
-# xfs-fix is the start of what its sources hold of it now, so it takes
-# the rest alone.
+# xfs-fix is the add of site-core, one of the two parts its sources hold
+# of the name now, so it takes the other alone.
 test_expect_success 'after the sources change, the merge deletes net-guard and takes net-audit and the rest of xfs-fix' '
 	append "$EDGE" "$EDGE_ID" net-guard 1.0.0 --op delete &&
 	append "$EDGE" "$EDGE_ID" xfs-fix 1.0.0 &&

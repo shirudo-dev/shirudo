@@ -4,19 +4,23 @@
 import Shirudo.TreeUnion
 
 /-!
-What a merge run appends of one upatch name, and a node that follows
-it. `steps` follows `union_steps_of_name()` of
-tools/shirudo-build/tree-merge.c: the rest of the union's block when it
-starts with the block the merged tree holds, and otherwise a delete of
-each add held, the newest first, then the union's block. A delete the
-run makes (`unloadOf`) has the selector of the add and, as its
-artifact, the add's unload directive, which
-`tree_merge_unload_artifact()` of tools/shirudo-build/bpm-publish.c
-holds to the add's payload: `dir` gives the directive's payload and
-`undoes` the payload a directive unloads. `tree_merge_apply()` appends
-every delete a run makes before any copy, which keeps the steps of one
-name in their order, and a node holds of a name what that name's
-operations leave it.
+What a merge run appends of one upatch name when it takes the name's
+block as a whole, and a node that follows it. `steps` is that run: the
+rest of the union's block when it starts with the block the merged tree
+holds, and otherwise a delete of each add held, the newest first, then
+the union's block. tools/shirudo-build/tree-merge.c takes a name part by
+part, which `Shirudo.TreeParts` follows, and `steps` is that run for a
+union taken as one part and left only where the tree holds a start of it
+(`steps_eq_partStepsBy` there). A delete the run makes (`unloadOf`) has
+the selector of the add and, as its artifact, the add's unload
+directive, which `tree_merge_unload_artifact()` of
+tools/shirudo-build/bpm-publish.c holds to the add's payload: `dir`
+gives the directive's payload and `undoes` the payload a directive
+unloads. `tree_merge_apply()` appends every delete a run makes before
+any copy, which keeps the steps of one name in their order, and a node
+holds of a name what that name's operations leave it. `unloads` is the
+order `union_steps_of_name()` appends those deletes in, from the newest
+add to the oldest.
 
 `take` is one operation of a sync on a node, as `tree_apply_operations()`
 of builtin-bpm.c applies it with `upatch_install()` and
@@ -49,8 +53,8 @@ def unloadOf (dir : Str → Str) (a : Op) : Op :=
 def unloads (dir : Str → Str) (held : List Op) : List Op :=
   (held.filter (!·.delete)).reverse.map (unloadOf dir)
 
-/-- `union_steps_of_name()`: what takes the tree from the block it holds
-of one name to the union's block. -/
+/-- What takes the tree from the block it holds of one name to the
+union's block, the name taken whole. -/
 def steps (dir : Str → Str) (held want : List Op) : List Op :=
   if held.isPrefixOf want then want.drop held.length
   else unloads dir held ++ want
@@ -392,8 +396,7 @@ theorem run_go (dir undoes : Str → Str) (hdir : ∀ p, undoes (dir p) = p)
 
 /-! ### The deletes from the oldest add -/
 
-/-- `union_steps_of_name()` with the deletes from the oldest add held to
-the newest. -/
+/-- `steps` with the deletes from the oldest add held to the newest. -/
 def stepsOldest (dir : Str → Str) (held want : List Op) : List Op :=
   if held.isPrefixOf want then want.drop held.length
   else (held.filter (!·.delete)).map (unloadOf dir) ++ want

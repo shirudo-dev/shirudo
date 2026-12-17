@@ -19,13 +19,15 @@
 # that merges none, a source replaced by a shorter tree and one whose
 # history was rewritten. It takes two payloads of one upatch name when
 # no node is selected by both, and a source that replaced a build on
-# some nodes beside one that holds the new build. A node of any site
-# follows a run that deletes what the tree holds of a name and takes it
-# again, as the deletes start from the newest add. Deciding on classes
-# of nodes, it takes once a canary one source took back beside a source
-# that never ran it, and an add again after a delete beside the add
-# alone, and refuses an add for both sites beside an add for each; past
-# 4,096 classes it compares operations and refuses the add again.
+# some nodes beside one that holds the new build. Of a name that
+# changed it deletes the part a source left and leaves the part beside
+# it, and the next run publishes nothing. A node of any site follows a
+# run that deletes a part of a name and takes it again, as the deletes
+# start from the newest add. Deciding on classes of nodes, it takes once
+# a canary one source took back beside a source that never ran it, and
+# an add again after a delete beside the add alone, and refuses an add
+# for both sites beside an add for each; past 4,096 classes it compares
+# operations and refuses the add again.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -457,21 +459,25 @@ assert [o["from"]["tree_id"] for o in e["document"]["operations"]] == \
 PY
 '
 
-test_expect_success 'what the tree holds of a name that changed is deleted and taken again' '
+# b went from x on site a to the x that a holds on site b.
+test_expect_success 'of a name that changed, the part a source left is deleted and the other stays' '
 	append x-site-a "$B" b --op delete &&
 	append x-site-b "$B" b &&
 	merge "$C" --tree-id c &&
-	show "$C" c && show "$A" a &&
-	copies c | tail -n 3 >"$WORK/copies" &&
-	printf "%s\n" "7 delete t7015x -" "8 delete t7015x -" \
-		"9 add t7015x a:$(shown "$A" head | tr -dc 0-9)" |
-		cmp - "$WORK/copies" &&
+	show "$C" c &&
+	[ "$(copies c | tail -n 1)" = "7 delete t7015x -" ] &&
 	python3 - "$WORK/c.json" <<'"'"'PY'"'"'
 import json, sys
 ops = json.load(open(sys.argv[1]))["document"]["operations"]
-# Each delete goes to the nodes of the add it unloads, the newest first.
-assert [o["selector"] for o in ops[6:8]] == [o["selector"] for o in ops[5:3:-1]], ops
+# The delete goes to the nodes of site a alone, and no node of site b
+# gets an operation.
+assert [(o["op"], o["selector"]["labels"]["site"]) for o in ops[4:]] == [
+    ("add", ["b"]), ("add", ["a"]), ("delete", ["a"])], ops
 PY
+	registry_sum >"$WORK/before" &&
+	merge "$C" --tree-id c &&
+	[ ! -s "$WORK/out" ] && [ ! -s "$WORK/err" ] &&
+	registry_sum | cmp -s - "$WORK/before"
 '
 
 test_expect_success 'a full segment is sealed, and a merge reads a source from its snapshot' '

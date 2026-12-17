@@ -1000,10 +1000,12 @@ signed config image.
        of one name included; takes a merged tree of two such payloads
        and the source of one of them, that payload once; takes a
        source that replaced a build on some nodes beside one that holds
-       the new build; deletes and
-       takes again what it holds of a name that changed, the newest
-       add first, so that a node of any site follows the run and ends
-       with what a node of the source holds; takes once, from the lower
+       the new build; of a name that changed, deletes the part a source
+       left under that part's selector and leaves the part beside it,
+       and the next run publishes nothing; deletes and takes again a
+       part that changed on some of its nodes, the newest add first, so
+       that a node of any site follows the run and ends with what a
+       node of the source holds; takes once, from the lower
        tree ID, a canary one source took back beside a source that never
        ran it, and an add again after a delete beside the add alone, a
        node of each site and of neither holding what the sources give
@@ -1411,9 +1413,9 @@ signed config image.
        tree merge`` takes both and each node loads the one that selects
        it; with a build for every node in the first source the merge is
        refused and tree and nodes stay; with a newer build for
-       ``role=edge`` there the merge deletes both adds it held, the
-       newer first, and takes both again, so that the edge node changes
-       build and node B unloads its own and loads it again; and a merge
+       ``role=edge`` there the merge deletes the add it held for that
+       role and takes the new one, so that the edge node changes build
+       and node B keeps its own and measures no operation; and a merge
        with nothing new publishes nothing
    * - ``t9124-tree-merge-update``
      - A merged tree that follows its sources as they add and delete
@@ -1425,8 +1427,8 @@ signed config image.
        first source deletes ``net-guard`` and adds ``xfs-fix`` for
        ``role=edge`` and the second adds ``net-audit`` for
        ``role=core``, the merge deletes ``net-guard``, takes
-       ``net-audit`` and only the rest of ``xfs-fix``, so that the edge
-       node trades ``net-guard`` for ``xfs-fix``, node B trades it for
+       ``net-audit`` and only the new part of ``xfs-fix``, so that the
+       edge node trades ``net-guard`` for ``xfs-fix``, node B trades it for
        ``net-audit`` and keeps its ``xfs-fix`` loaded, each with the
        ``tree_op`` events it applied; and a merge with nothing new
        publishes nothing
@@ -1550,14 +1552,23 @@ the same on every node taken once, a name of more than 4,096 classes
 taken by its selectors, an add for two sites refused beside an add for
 each, operations that share a node kept as one part,
 no step for a tree that holds the union, the
-rest of a block the union extends, a delete of each held add, the
-newest first, before any other block is taken again, the steps a
+rest of a block the union extends, the rest of a part the tree holds in
+another order than the union's, a part in place left when the part
+beside it leaves or changes, a part taken again when a delete no part
+claims shares a node with it, a delete of each add no part in place
+claims, the newest first, before any part is taken, every part taken
+again once their comparisons pass the limit, the steps a
 generation takes without parting a name, and a union of operations at
 every label a selector can name taken below its limit of comparisons
-and refused past it. The exhaustive cases hold the plan to the theorems of
-``Shirudo.TreeClass`` on pairs of sources whose operations add one of
-two payloads or delete, for every node, for either of two sites or for
-both. For a merged tree that holds nothing yet they take every pair of
+and refused past it. One case takes the snapshot of what the tree held
+and a run's steps, as ``tree_snapshot_advance()`` makes it, and plans
+again: the next run has no step, for sources of up to two operations
+between them, each a snapshot, and a tree that holds a snapshot of up to
+two, one in 13 where a source holds two and the tree two. The
+exhaustive cases hold the plan to the theorems of ``Shirudo.TreeClass``
+and ``Shirudo.TreeParts`` on pairs of sources whose operations add one
+of two payloads or delete, for every node, for either of two sites or
+for both. For a merged tree that holds nothing yet they take every pair of
 up to three operations between them, and one in 13 of four. They also
 check every pair of up to three operations over architectures, kernel
 build IDs, release prefixes, kconfig values and selectors combining
