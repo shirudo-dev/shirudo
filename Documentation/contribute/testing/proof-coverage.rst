@@ -633,9 +633,8 @@ Package tree
        for the nodes ``uname()`` fails on; every node in the class of
        its values, and a selector reaches the class of each node it
        matches and no other; a refusal only for want of memory or work,
-       leaving no classes. Not reached in the bound: a field of more
-       than four values, ``TREE_CLASS_FIELDS`` and
-       ``TREE_CLASSES_MAX``, which the ``tree_classes`` unit cases run.
+       leaving no classes. The table reaches its production limits in
+       the ``tree_classes`` unit cases.
    * - ``bpm-tree-classes-keys``
      - The same
      - As ``bpm-tree-classes``, with 0 to 2 values of kconfig options and
@@ -645,6 +644,15 @@ Package tree
      - As ``bpm-tree-classes``, with a field for each kconfig option and
        label key: one for a key both selectors name, two for an option
        and a label of one name.
+   * - ``bpm-tree-classes-limits``
+     - ``class_name()``, ``class_choice()`` and ``class_key()``
+     - Nine values in one field, 13 named fields and a choice
+       product on either side of the class limit.
+     - A fifth and a ninth value grow the field and keep the old
+       indexes. At ``TREE_CLASS_FIELDS`` an existing key is still
+       found and a new field is refused. A product of 4095 leaves
+       room for the blind class at ``TREE_CLASSES_MAX``, and a
+       product of 4096 is refused.
    * - ``bpm-tree-union``
      - ``union_classes_drop_idle()``, ``union_classes_parts()`` and
        ``union_classes_take()``, against ``dropB``, ``partsFromB``,
