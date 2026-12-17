@@ -34,7 +34,7 @@ Each server can be configured to the same policy: nginx with
 `ssl_protocols TLSv1.3` and `ssl_ecdh_curve X25519MLKEM768`, Apache
 httpd with `SSLProtocol TLSv1.3` and `SSLOpenSSLConfCmd Groups
 X25519MLKEM768`. A configuration does not depend on the build of
-libssl, costs nothing per handshake and takes effect with a reload. The
+libssl, adds no work to a handshake and takes effect with a reload. The
 upatch is for the machines that do not have that configuration yet: it
 applies to every virtual host without a change to a server's
 configuration, its load is measured like that of every upatch, and its

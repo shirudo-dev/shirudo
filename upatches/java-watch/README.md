@@ -46,7 +46,7 @@ sudo shirudo upatch map java-watch jvms --json
 ```
 
 The table is the set of JVMs running now, not an interval of events: a
-read takes nothing away, with or without `--peek`, and the map-export
+read removes no JVM from it, with or without `--peek`, and the map-export
 timer sends the whole list every time it runs. The decoder returns:
 
 | Field | Content |

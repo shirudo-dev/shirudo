@@ -103,8 +103,8 @@ shirudo bpm tree append app-sandbox-1.0.0.bee oci://<registry>/<tree> --keys-dir
 
 The Beefile has a tree entry without a selector, with the advisories
 above as its `fixes`, so every node that syncs the tree loads the
-upatch; on a node without the applications it labels nothing and
-restricts nothing. Add a selector to load it only where they run:
+upatch; on a node without the applications it labels no file and
+restricts no process. Add a selector to load it only where they run:
 
 ```toml
 [upatches.tree.selector.labels]

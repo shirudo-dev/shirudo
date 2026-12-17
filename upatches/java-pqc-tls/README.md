@@ -151,7 +151,7 @@ For each JDK it checks that:
   its context or on its socket, or for X25519 in `jdk.tls.namedGroups`
   or in its `SSLParameters`, and replaces those properties when the JVM
   starts with them, while `prefer` still takes TLS 1.2 from a server
-  that has nothing newer;
+  that supports no newer version;
 - after an attach to a running JVM, the handshake before it keeps the
   JDK's group and the one after it is hybrid, `HttpsURLConnection`
   follows unless the application set its own socket factory, a context
