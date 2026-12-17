@@ -1554,24 +1554,30 @@ rest of a block the union extends, a delete of each held add, the
 newest first, before any other block is taken again, the steps a
 generation takes without parting a name, and a union of operations at
 every label a selector can name taken below its limit of comparisons
-and refused past it. Three cases hold the plan to the theorems of
+and refused past it. The exhaustive cases hold the plan to the theorems of
 ``Shirudo.TreeClass`` on pairs of sources whose operations add one of
 two payloads or delete, for every node, for either of two sites or for
 both. For a merged tree that holds nothing yet they take every pair of
-up to three operations between them, and one in 13 of four. For one
+up to three operations between them, and one in 13 of four. They also
+check every pair of up to three operations over architectures, kernel
+build IDs, release prefixes, kconfig values and selectors combining
+architecture and site. For one
 that already holds such operations they take every pair of up to two
 with every one it may hold, one in 29 with two it holds, and one in 13
 of up to one with three it holds. Each is checked against the parts
 and the nodes themselves, not the classes: a node at either site or at
 neither that follows what the merged tree holds and then the plan ends
-holding what a source gives it, and its sync stops only where a
-source or what the tree held stops one, and the C refuses exactly the
-sources with two parts that share a node and differ on one, naming a
-pair of their operations that share it. ``tree_classes`` covers the classes of nodes in
+holding what a source gives it. A node that can replay both what the
+merged tree holds and the wanted union can replay the plan. The C
+refuses exactly the sources with two parts that share a node and
+differ on one, naming a pair of their operations that share it.
+``tree_classes`` covers the classes of nodes in
 :src:`tools/shirudo-build/tree-classes.c`: the wildcard and a node
 ``uname()`` fails on, a class of each machine named and one of the
 rest, of each release prefix, of each value of each label key and
 kconfig option, and the limits of 4096 classes and of the work.
+``bpm_tree`` pins the canonical operation digest for a simple label,
+a label that needs JSON escapes and a full list of long escaped labels.
 ``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
@@ -1677,11 +1683,12 @@ output.
        which ``tree_union_plan()`` takes the union and the steps to it,
        held on a node of each kind their selectors tell apart to the
        union ``Shirudo.TreeClass`` states: it is taken only where it is
-       defined and, decided on classes, refused only where it is not,
-       naming two operations that share a node; the steps leave each
-       node what the union holds and stop its sync only where a source
-       or the merged tree does; and the order of the sources changes
-       nothing
+       defined. Cases past the class limit compare the fallback with
+       the selector model of overlaps and identical parts. Refusals
+       name two operations that share a node. Each node that can replay
+       both the wanted union and the held tree can replay the steps.
+       Each ends with what the union holds, and reversing the sources
+       preserves the plan.
    * - ``tree-service``
      - The assignment of a tree service as a target reads it, and the
        ``shirudo://`` endpoint that names one

@@ -273,6 +273,25 @@ static int build_parse_string_array(const char *value,
 	return 0;
 }
 
+static int build_parse_selector_values(const char *value,
+				       char (**dst)[TREE_STRING_MAX], int *n)
+{
+	char rows[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX] = {};
+	int count, ret;
+
+	if (*n)
+		return -EINVAL;
+	ret = build_parse_string_array(value, rows, ARRAY_SIZE(rows), &count);
+	if (ret)
+		return ret;
+	*dst = xcalloc((size_t)count, sizeof(**dst));
+	if (!*dst)
+		return -ENOMEM;
+	memcpy(*dst, rows, (size_t)count * sizeof(**dst));
+	*n = count;
+	return 0;
+}
+
 static int build_parse_selector_kv(const char *key, const char *value,
 				   struct tree_selector_kv **kvs,
 				   int max, int *n)
@@ -297,11 +316,7 @@ static int build_parse_selector_kv(const char *key, const char *value,
 		return ret;
 	memcpy(kv->key, key, key_len);
 	kv->key[key_len] = '\0';
-	if (build_parse_string_array(value, kv->values,
-				     TREE_MAX_SELECTOR_VALUES,
-				     &kv->n_values))
-		return -EINVAL;
-	return 0;
+	return build_parse_selector_values(value, &kv->values, &kv->n_values);
 }
 
 bool bpm_fix_id_ok(const char *id)
@@ -691,23 +706,22 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			if (build_parse_string(value, dst, cap))
 				return -EINVAL;
 		} else if (tree_section && !strcmp(section, "upatches.tree.selector")) {
-			char (*dst)[TREE_STRING_MAX];
+			char (**dst)[TREE_STRING_MAX];
 			int *n;
 
 			if (!strcmp(key, "kernel_release_prefix")) {
-				dst = sel->kernel_release_prefix;
+				dst = &sel->kernel_release_prefix;
 				n = &sel->n_kernel_release_prefix;
 			} else if (!strcmp(key, "kernel_build_id")) {
-				dst = sel->kernel_build_id;
+				dst = &sel->kernel_build_id;
 				n = &sel->n_kernel_build_id;
 			} else if (!strcmp(key, "architecture")) {
-				dst = sel->architecture;
+				dst = &sel->architecture;
 				n = &sel->n_architecture;
 			} else {
 				return -EINVAL;
 			}
-			if (*n || build_parse_string_array(value, dst,
-							   TREE_MAX_SELECTOR_VALUES, n))
+			if (build_parse_selector_values(value, dst, n))
 				return -EINVAL;
 		} else if (tree_section && !strcmp(section, "upatches.tree.selector.kconfig")) {
 			if (build_parse_selector_kv(key, value, &sel->kconfig,

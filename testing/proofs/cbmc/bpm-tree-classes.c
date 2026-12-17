@@ -140,6 +140,9 @@ static int short_pairs(const struct tree_selector_kv *kv, int n)
 struct held_selector {
 	int			pad;
 	struct tree_selector	s;
+	char release[LIST_MAX][TREE_STRING_MAX];
+	char build[LIST_MAX][TREE_STRING_MAX];
+	char arch[LIST_MAX][TREE_STRING_MAX];
 };
 
 struct held_labels {
@@ -375,6 +378,19 @@ void harness(void)
 	int pick, class, ret;
 	__u64 reach[1];
 
+	char kconfig_values[2][LIST_MAX][TREE_STRING_MAX];
+	char label_values[2][LIST_MAX][TREE_STRING_MAX];
+
+	held0.s.kernel_release_prefix = held0.release;
+	held0.s.kernel_build_id = held0.build;
+	held0.s.architecture = held0.arch;
+	held1.s.kernel_release_prefix = held1.release;
+	held1.s.kernel_build_id = held1.build;
+	held1.s.architecture = held1.arch;
+	kconfig0.values = kconfig_values[0];
+	kconfig1.values = kconfig_values[1];
+	labels0.values = label_values[0];
+	labels1.values = label_values[1];
 	__CPROVER_assume(short_selector(&held0.s, &kconfig0, &labels0) +
 			 short_selector(&held1.s, &kconfig1, &labels1) <= LEN);
 	sel[0] = &held0.s;

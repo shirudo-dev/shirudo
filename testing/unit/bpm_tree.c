@@ -12,6 +12,7 @@
 #include "hex.h"
 #include "json.h"
 #include "malloc.h"
+#include "tree-test.h"
 #include "unit.h"
 
 #define DIGEST "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -44,9 +45,38 @@ static struct tree_operation *operation(void)
 				       &op->selector.n_labels, TREE_MAX_LABELS,
 				       &label), 0);
 	set(label->key, sizeof(label->key), "site");
-	label->n_values = 1;
-	set(label->values[0], sizeof(label->values[0]), "a b");
+	tree_test_value(&label->values, &label->n_values, "a b");
 	return op;
+}
+
+/* Digests of compact JSON with an ordinary, escaped and full label. */
+static void operation_digest_keeps_its_canonical_bytes(void)
+{
+	struct tree_operation *op = operation();
+	struct tree_selector_kv *label = &op->selector.labels[0];
+	size_t row_size = sizeof(*label->values);
+	char actual[72];
+
+	ASSERT_EQ(tree_operation_digest(op, actual), 0);
+	EXPECT_STREQ(actual,
+		     "sha256:d28f85b49f8e495760edadb49dbdacb746338cc0e1936199f74b399e529604be");
+	set(label->values[0], sizeof(*label->values), "a\"\\b");
+	ASSERT_EQ(tree_operation_digest(op, actual), 0);
+	EXPECT_STREQ(actual,
+		     "sha256:5c9d17aa21d56b12bc3f1399341730c1ae3dd9e15f6abaf611cbaafb3be403dd");
+
+	xfree(label->values, row_size);
+	label->n_values = TREE_MAX_SELECTOR_VALUES;
+	label->values = xcalloc(label->n_values, row_size);
+	ASSERT_FALSE(!label->values);
+	for (int i = 0; i < label->n_values; i++)
+		memset(label->values[i], '"', sizeof(*label->values) - 1);
+	ASSERT_EQ(tree_operation_digest(op, actual), 0);
+	EXPECT_STREQ(actual,
+		     "sha256:74fba27408a792951cf72d08cdf1b3512fab144224333217fa5036f301ebfff6");
+
+	tree_selector_free(&op->selector);
+	xfree(op, sizeof(*op));
 }
 
 /*
@@ -918,6 +948,7 @@ static void history_folds_from_the_base(void)
 }
 
 static const struct unit_case cases[] = {
+	UNIT_CASE(operation_digest_keeps_its_canonical_bytes),
 	UNIT_CASE(operation_takes_no_control_character),
 	UNIT_CASE(publication_reads_back),
 	UNIT_CASE(publication_carries_keys_outside_the_digest),

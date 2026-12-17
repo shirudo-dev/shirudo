@@ -10,6 +10,7 @@
 #include "json.h"
 #include "malloc.h"
 #include "tools/shirudo-build/tree-merge.h"
+#include "tree-test.h"
 #include "unit.h"
 
 #define DIGEST "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -339,8 +340,7 @@ static void holds(struct tree_publication *state, const char *kind,
 
 	if (site) {
 		label = label_of(op, "site");
-		label->n_values = 1;
-		set(label->values[0], sizeof(label->values[0]), site);
+		tree_test_value(&label->values, &label->n_values, site);
 	}
 	take_operation(state, op);
 }
@@ -359,6 +359,8 @@ static void holds_wide(struct tree_publication *state, int i)
 		ASSERT_TRUE(strsprintf(key, sizeof(key), "k%d", k) >= 0);
 		label = label_of(op, key);
 		label->n_values = TREE_MAX_SELECTOR_VALUES;
+		label->values = xcalloc(label->n_values, sizeof(*label->values));
+		ASSERT_FALSE(!label->values);
 		for (int v = 0; v < TREE_MAX_SELECTOR_VALUES; v++)
 			ASSERT_TRUE(strsprintf(label->values[v],
 					       sizeof(label->values[v]), "%d",
@@ -546,13 +548,11 @@ static void holds_keys(struct tree_publication *state, int n)
 	char key[8];
 
 	label = label_of(op, "site");
-	label->n_values = 1;
-	set(label->values[0], sizeof(label->values[0]), "west");
+	tree_test_value(&label->values, &label->n_values, "west");
 	for (int k = 0; k < n; k++) {
 		ASSERT_TRUE(strsprintf(key, sizeof(key), "k%d", k) >= 0);
 		label = label_of(op, key);
-		label->n_values = 1;
-		set(label->values[0], sizeof(label->values[0]), "1");
+		tree_test_value(&label->values, &label->n_values, "1");
 	}
 	take_operation(state, op);
 }
@@ -592,9 +592,8 @@ static void an_add_for_both_sites_and_one_per_site_are_refused(void)
 
 	op = next_operation(&s->states[SOURCE_A], "add", "x", P1);
 	label = label_of(op, "site");
-	label->n_values = 2;
-	set(label->values[0], sizeof(label->values[0]), "east");
-	set(label->values[1], sizeof(label->values[1]), "west");
+	tree_test_value(&label->values, &label->n_values, "east");
+	tree_test_value(&label->values, &label->n_values, "west");
 	take_operation(&s->states[SOURCE_A], op);
 	holds(&s->states[SOURCE_B], "add", "x", "east", P1);
 	holds(&s->states[SOURCE_B], "add", "x", "west", P1);
@@ -606,7 +605,13 @@ static void an_add_for_both_sites_and_one_per_site_are_refused(void)
  * The nodes of the exhaustive case: east, west and a node of neither
  * site, which stands for every other node, one uname() fails on too.
  */
-enum { NODE_EAST, NODE_WEST, NODE_OTHER, N_NODES };
+enum { NODE_EAST, NODE_WEST, NODE_OTHER, NODE_FOURTH, NODE_ABSENT, N_NODES };
+
+enum selector_fixture {
+	SITES, MACHINES, BUILD_IDS, RELEASES, OPTIONS, SITE_AND_MACHINE,
+};
+
+static enum selector_fixture fixture;
 
 #define EVERY_NODE	((1 << N_NODES) - 1)
 #define RUN_MAX		3
@@ -623,6 +628,19 @@ static int symbol_nodes(int sym)
 		1 << NODE_EAST | 1 << NODE_WEST,
 	};
 
+	static const int release[] = {
+		EVERY_NODE, 1 << NODE_EAST | 1 << NODE_WEST,
+		1 << NODE_WEST, 1 << NODE_OTHER,
+	};
+	static const int mixed[] = {
+		EVERY_NODE, 1 << NODE_EAST | 1 << NODE_WEST,
+		1 << NODE_EAST | 1 << NODE_OTHER, 1 << NODE_EAST,
+	};
+
+	if (fixture == RELEASES)
+		return release[sym / 3];
+	if (fixture == SITE_AND_MACHINE)
+		return mixed[sym / 3];
 	return nodes[sym / 3];
 }
 
@@ -637,22 +655,73 @@ static int symbol_leaves(int sym)
 	return symbol_add(sym) ? 1 + sym % 3 : 0;
 }
 
-static void holds_symbol(struct tree_publication *state, int sym)
+static void append_fixture_values(char (**rows)[TREE_STRING_MAX], int *n,
+				  const char *const values[2], int shape)
+{
+	for (int i = 0; i < 2; i++)
+		if (shape & (1 << i))
+			tree_test_value(rows, n, values[i]);
+}
+
+static void selector_of_symbol(struct tree_operation *op, int shape)
 {
 	static const char *const sites[] = { "east", "west" };
+	static const char *const machines[] = { "x86_64", "aarch64" };
+	static const char *const builds[] = {
+		"0000000000000000000000000000000000000001",
+		"0000000000000000000000000000000000000002",
+	};
+	static const char *const releases[] = { "6.1", "6.1.5", "6.10" };
+	static const char *const config[] = { "y", "m" };
+	struct tree_selector *s = &op->selector;
+	struct tree_selector_kv *kv;
+
+	if (!shape)
+		return;
+	switch (fixture) {
+	case SITES:
+		kv = label_of(op, "site");
+		append_fixture_values(&kv->values, &kv->n_values, sites, shape);
+		break;
+	case MACHINES:
+		append_fixture_values(&s->architecture, &s->n_architecture,
+				      machines, shape);
+		break;
+	case BUILD_IDS:
+		append_fixture_values(&s->kernel_build_id, &s->n_kernel_build_id,
+				      builds, shape);
+		break;
+	case RELEASES:
+		tree_test_value(&s->kernel_release_prefix,
+				&s->n_kernel_release_prefix, releases[shape - 1]);
+		break;
+	case OPTIONS:
+		ASSERT_EQ(tree_selector_kv_add(&s->kconfig, &s->n_kconfig,
+					       TREE_MAX_KCONFIG, &kv), 0);
+		set(kv->key, sizeof(kv->key), "CONFIG_TEST");
+		append_fixture_values(&kv->values, &kv->n_values, config, shape);
+		break;
+	case SITE_AND_MACHINE:
+		if (shape & 1) {
+			kv = label_of(op, "site");
+			tree_test_value(&kv->values, &kv->n_values, sites[0]);
+		}
+		if (shape & 2)
+			tree_test_value(&s->architecture, &s->n_architecture,
+					machines[0]);
+		break;
+	default:
+		ASSERT_TRUE(false);
+	}
+}
+
+static void holds_symbol(struct tree_publication *state, int sym)
+{
 	struct tree_operation *op;
-	struct tree_selector_kv *label;
-	int nodes = symbol_nodes(sym);
 
 	op = next_operation(state, symbol_add(sym) ? "add" : "delete", "x",
 			    sym % 3 == 1 ? P2 : P1);
-	if (nodes != EVERY_NODE) {
-		label = label_of(op, "site");
-		for (int k = 0; k < 2; k++)
-			if (nodes & 1 << k)
-				set(label->values[label->n_values++],
-				    sizeof(label->values[0]), sites[k]);
-	}
+	selector_of_symbol(op, sym / 3);
 	take_operation(state, op);
 }
 
@@ -772,20 +841,33 @@ static int follow(int holds, bool add, int payload)
 	return add ? payload : 0;
 }
 
-/* Whether the run stops the sync of a node. */
-static bool run_stops(const struct run *r)
+static bool run_goes(const struct run *r, int node)
 {
-	for (int node = 0; node < N_NODES; node++) {
-		int holds = 0;
+	int holds = 0;
 
-		for (int i = 0; i < r->len; i++)
-			if (symbol_nodes(r->sym[i]) & 1 << node)
-				holds = follow(holds, symbol_add(r->sym[i]),
-					       symbol_payload(r->sym[i]));
-		if (holds < 0)
-			return true;
+	for (int i = 0; i < r->len; i++)
+		if (symbol_nodes(r->sym[i]) & 1 << node)
+			holds = follow(holds, symbol_add(r->sym[i]),
+				       symbol_payload(r->sym[i]));
+	return holds >= 0;
+}
+
+static struct run wanted_run(const struct run *a, const struct run *b)
+{
+	struct run parts[2 * RUN_MAX], want = {};
+	int n = run_parts(a, parts);
+
+	n += run_parts(b, &parts[n]);
+	for (int i = 0; i < n; i++) {
+		bool twice = false;
+
+		for (int j = 0; j < i && !twice; j++)
+			twice = parts_alike(&parts[j], &parts[i]);
+		if (!twice)
+			for (int j = 0; j < parts[i].len; j++)
+				want.sym[want.len++] = parts[i].sym[j];
 	}
-	return false;
+	return want;
 }
 
 /* An operation a node follows: one the merged tree holds, or a step. */
@@ -837,14 +919,15 @@ static int plan_events(const struct tree_union_plan *plan,
 
 /*
  * unionBy_on from what the merged tree holds: a node that follows h and
- * then the steps holds what a source gives it, and its sync stops only
- * where a, b or h stop one.
+ * then the steps holds what a source gives it. Its sync runs through
+ * the plan if it can replay both h and the wanted block.
  */
 static bool steps_hold(const struct tree_union_plan *plan,
 		       const struct run *a, const struct run *b,
 		       const struct run *h)
 {
 	struct event events[4 * RUN_MAX];
+	struct run want = wanted_run(a, b);
 	int n, ha, hb, last, holds;
 
 	if (plan->n_steps > (size_t)(a->len + b->len + h->len))
@@ -864,11 +947,36 @@ static bool steps_hold(const struct tree_union_plan *plan,
 		ha = run_leaves(a, node);
 		hb = run_leaves(b, node);
 		if ((ha && hb && ha != hb) || last != (ha ? ha : hb) ||
-		    (holds < 0 && !run_stops(a) && !run_stops(b) &&
-		     !run_stops(h)))
+		    (holds < 0 && run_goes(&want, node) && run_goes(h, node)))
 			return false;
 	}
 	return true;
+}
+
+static void replay_is_checked_on_each_node(void)
+{
+	struct run a = { .sym = { 3, 4 }, .len = 2 };
+	struct run b = { .sym = { 7 }, .len = 1 };
+	struct run h = { .sym = { 6 }, .len = 1 };
+	struct tree_union_step steps[] = {
+		{ .source = MADE, .index = 0 },
+		{ .source = SOURCE_A, .index = 0 },
+		{ .source = SOURCE_A, .index = 1 },
+		{ .source = SOURCE_B, .index = 0 },
+	};
+	struct tree_union_plan plan = {
+		.steps = steps, .n_steps = ARRAY_SIZE(steps),
+	};
+
+	EXPECT_TRUE(steps_hold(&plan, &a, &b, &h));
+
+	/*
+	 * West would still end with P2 if sync could continue past the
+	 * first add of P2. The wanted run stops in east only.
+	 */
+	steps[0] = steps[3];
+	steps[1] = (struct tree_union_step){ .source = MADE, .index = 0 };
+	EXPECT_FALSE(steps_hold(&plan, &a, &b, &h));
 }
 
 /*
@@ -1012,6 +1120,17 @@ static void a_union_of_three_operations_holds_to_the_model(void)
 
 	for (int ops = 0; ops <= 3; ops++)
 		unions_hold_to_the_model(ops, 0, 1, &t);
+	EXPECT_EQ(t.failed, 0);
+}
+
+static void short_unions_cover_each_selector_field(void)
+{
+	struct tally t = {};
+
+	for (fixture = MACHINES; fixture <= SITE_AND_MACHINE; fixture++)
+		for (int ops = 0; ops <= 3; ops++)
+			unions_hold_to_the_model(ops, 0, 1, &t);
+	fixture = SITES;
 	EXPECT_EQ(t.failed, 0);
 }
 
@@ -1286,6 +1405,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_name_of_too_many_classes_is_taken_by_its_selectors),
 	UNIT_CASE(an_add_for_both_sites_and_one_per_site_are_refused),
 	UNIT_CASE(a_union_of_three_operations_holds_to_the_model),
+	UNIT_CASE(short_unions_cover_each_selector_field),
+	UNIT_CASE(replay_is_checked_on_each_node),
 	UNIT_CASE(a_union_of_four_operations_holds_to_the_model),
 	UNIT_CASE(a_union_from_a_held_tree_holds_to_the_model),
 	UNIT_CASE(a_merged_source_is_taken_by_the_parts_of_its_sources),

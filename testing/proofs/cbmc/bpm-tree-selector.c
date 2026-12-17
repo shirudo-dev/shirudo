@@ -18,7 +18,6 @@
 #include "../../../util/malloc.c"
 #include "../../../util/string.c"
 
-#define KEY_MAX		3
 #define TEXT_MAX	8
 
 static void text(void)
@@ -34,18 +33,14 @@ static void text(void)
 			 "a tree string has no control byte");
 }
 
-static struct tree_selector_kv *pairs(int n)
+static void pair(struct tree_selector_kv *kv,
+		 char (*values)[TREE_STRING_MAX])
 {
-	struct tree_selector_kv *kvs;
-	int i;
+	int count;
 
-	if (!n)
-		return NULL;
-	kvs = __CPROVER_allocate((size_t)n * sizeof(*kvs), 0);
-	__CPROVER_assume(kvs);
-	for (i = 0; i < n; i++)
-		__CPROVER_assume(!kvs[i].key[KEY_MAX]);
-	return kvs;
+	__CPROVER_assume(count > 0 && count <= TREE_MAX_SELECTOR_VALUES);
+	kv->n_values = count;
+	kv->values = values;
 }
 
 /* A byte of every part of a pair, at any place. */
@@ -68,11 +63,20 @@ struct sample {
 	int	n_values;
 };
 
+/* Read a byte of the allocated array without forming a symbolic row. */
+static char value_at(const struct tree_selector_kv *kv, struct probe p)
+{
+	const char *bytes = (const char *)kv->values;
+
+	return p.j < (size_t)kv->n_values ?
+	       bytes[p.j * TREE_STRING_MAX + p.i] : 0;
+}
+
 static struct sample sample(const struct tree_selector_kv *kv,
 			    struct probe p)
 {
 	struct sample s = {
-		kv->key[p.i], kv->values[p.j][p.i], kv->n_values,
+		kv->key[p.i], value_at(kv, p), kv->n_values,
 	};
 
 	return s;
@@ -81,13 +85,13 @@ static struct sample sample(const struct tree_selector_kv *kv,
 static bool same(const struct tree_selector_kv *kv, struct sample s,
 		 struct probe p)
 {
-	return kv->key[p.i] == s.key && kv->values[p.j][p.i] == s.value &&
+	return kv->key[p.i] == s.key && value_at(kv, p) == s.value &&
 	       kv->n_values == s.n_values;
 }
 
 static bool zeroed(const struct tree_selector_kv *kv, struct probe p)
 {
-	return !kv->key[p.i] && !kv->values[p.j][p.i] && !kv->n_values;
+	return !kv->key[p.i] && !kv->values && !kv->n_values;
 }
 
 static void add(void)
@@ -95,13 +99,19 @@ static void add(void)
 	struct tree_selector_kv *kvs, *was, *kv = NULL;
 	struct probe p = any_probe();
 	int n = LEN, max, ret, e;
+	char values[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	struct sample kept;
 
 	__CPROVER_assume(max >= 0 && e >= 0 && e < LEN + !LEN);
-	kvs = pairs(n);
+	kvs = NULL;
+	if (LEN) {
+		kvs = xcalloc(1, sizeof(*kvs));
+		if (!kvs)
+			__CPROVER_assume(false);
+		pair(kvs, values);
+		kept = sample(kvs, p);
+	}
 	was = kvs;
-	if (n)
-		kept = sample(&kvs[e], p);
 	ret = tree_selector_kv_add(&kvs, &n, max, &kv);
 	if (ret) {
 		__CPROVER_assert(kvs == was && n == LEN && !kv,
@@ -117,19 +127,32 @@ static void add(void)
 			 "the pairs before it kept");
 }
 
+static bool selector_empty(const struct tree_selector *s)
+{
+	return !s->kconfig && !s->labels && !s->n_kconfig && !s->n_labels &&
+	       !s->kernel_release_prefix && !s->n_kernel_release_prefix &&
+	       !s->kernel_build_id && !s->n_kernel_build_id &&
+	       !s->architecture && !s->n_architecture;
+}
+
 static void copy(void)
 {
+	char options[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char values[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	struct tree_selector_kv option, label;
 	struct sample kconfig, labels;
 	struct probe p = any_probe();
-	struct tree_selector src, dst;
+	struct tree_selector src = {}, dst;
 	int ret, e;
 
 	__CPROVER_assume(e >= 0 && e < LEN + !LEN);
 	src.n_kconfig = LEN;
 	src.n_labels = LEN;
-	src.kconfig = pairs(LEN);
-	src.labels = pairs(LEN);
 	if (LEN) {
+		pair(&option, options);
+		pair(&label, values);
+		src.kconfig = &option;
+		src.labels = &label;
 		kconfig = sample(&src.kconfig[e], p);
 		labels = sample(&src.labels[e], p);
 	}
@@ -138,18 +161,20 @@ static void copy(void)
 				  same(&src.labels[e], labels, p)),
 			 "the source keeps its pairs");
 	if (ret) {
-		__CPROVER_assert(!dst.kconfig && !dst.labels && !dst.n_kconfig &&
-				 !dst.n_labels, "a failed copy holds nothing");
+		__CPROVER_assert(selector_empty(&dst), "a failed copy holds nothing");
 		return;
 	}
 	__CPROVER_assert(dst.n_kconfig == LEN && dst.n_labels == LEN,
 			 "as many pairs");
 	__CPROVER_assert(!LEN || (dst.kconfig != src.kconfig &&
-				  dst.labels != src.labels),
-			 "pairs of its own");
+				  dst.labels != src.labels &&
+				  dst.kconfig[e].values != src.kconfig[e].values &&
+				  dst.labels[e].values != src.labels[e].values &&
+				  same(&dst.kconfig[e], kconfig, p) &&
+				  same(&dst.labels[e], labels, p)),
+			 "pairs and values of its own");
 	tree_selector_free(&dst);
-	__CPROVER_assert(!dst.kconfig && !dst.labels && !dst.n_kconfig &&
-			 !dst.n_labels, "a freed selector holds nothing");
+	__CPROVER_assert(selector_empty(&dst), "a freed selector holds nothing");
 }
 
 void harness(void)

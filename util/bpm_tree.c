@@ -34,12 +34,13 @@ int tree_selector_kv_add(struct tree_selector_kv **kvs, int *n, int max,
 	return 0;
 }
 
-static int tree_kvs_copy(struct tree_selector_kv **dst,
-			 const struct tree_selector_kv *src, int n)
+static int tree_selector_values_copy(char (**dst)[TREE_STRING_MAX],
+				     const char (*src)[TREE_STRING_MAX], int n)
 {
-	*dst = NULL;
 	if (!n)
 		return 0;
+	if (n < 0 || n > TREE_MAX_SELECTOR_VALUES)
+		return -E2BIG;
 	*dst = xcalloc((size_t)n, sizeof(**dst));
 	if (!*dst)
 		return -ENOMEM;
@@ -47,34 +48,79 @@ static int tree_kvs_copy(struct tree_selector_kv **dst,
 	return 0;
 }
 
+static int tree_kvs_copy(struct tree_selector_kv **dst,
+			 const struct tree_selector_kv *src, int n)
+{
+	int ret = 0;
+
+	if (!n)
+		return 0;
+	*dst = xcalloc((size_t)n, sizeof(**dst));
+	if (!*dst)
+		return -ENOMEM;
+	for (int i = 0; !ret && i < n; i++) {
+		struct tree_selector_kv *kv = &(*dst)[i];
+
+		memcpy(kv->key, src[i].key, sizeof(kv->key));
+		kv->n_values = src[i].n_values;
+		ret = tree_selector_values_copy(&kv->values, src[i].values,
+						kv->n_values);
+	}
+	return ret;
+}
+
 int tree_selector_copy(struct tree_selector *dst,
 		       const struct tree_selector *src)
 {
-	*dst = *src;
-	/*
-	 * The struct copy leaves dst with the arrays of src, which the free
-	 * of a failed copy must not reach.
-	 */
-	dst->kconfig = NULL;
-	dst->labels = NULL;
-	if (tree_kvs_copy(&dst->kconfig, src->kconfig, src->n_kconfig) ||
-	    tree_kvs_copy(&dst->labels, src->labels, src->n_labels)) {
+	int ret;
+
+	*dst = (struct tree_selector){
+		.n_kernel_release_prefix = src->n_kernel_release_prefix,
+		.n_kernel_build_id = src->n_kernel_build_id,
+		.n_architecture = src->n_architecture,
+		.n_kconfig = src->n_kconfig, .n_labels = src->n_labels,
+	};
+	ret = tree_selector_values_copy(&dst->kernel_release_prefix,
+					src->kernel_release_prefix,
+					src->n_kernel_release_prefix);
+	if (!ret)
+		ret = tree_selector_values_copy(&dst->kernel_build_id,
+						src->kernel_build_id,
+						src->n_kernel_build_id);
+	if (!ret)
+		ret = tree_selector_values_copy(&dst->architecture,
+						src->architecture,
+						src->n_architecture);
+	if (!ret)
+		ret = tree_kvs_copy(&dst->kconfig, src->kconfig, src->n_kconfig);
+	if (!ret)
+		ret = tree_kvs_copy(&dst->labels, src->labels, src->n_labels);
+	if (ret)
 		tree_selector_free(dst);
-		return -ENOMEM;
-	}
-	return 0;
+	return ret;
+}
+
+static void tree_kvs_free(struct tree_selector_kv *kvs, int n)
+{
+	for (int i = 0; kvs && i < n; i++)
+		xfree(kvs[i].values,
+		      (size_t)kvs[i].n_values * sizeof(*kvs[i].values));
+	xfree(kvs, (size_t)n * sizeof(*kvs));
 }
 
 void tree_selector_free(struct tree_selector *s)
 {
 	if (!s)
 		return;
-	xfree(s->kconfig, (size_t)s->n_kconfig * sizeof(*s->kconfig));
-	xfree(s->labels, (size_t)s->n_labels * sizeof(*s->labels));
-	s->kconfig = NULL;
-	s->labels = NULL;
-	s->n_kconfig = 0;
-	s->n_labels = 0;
+	xfree(s->kernel_release_prefix,
+	      (size_t)s->n_kernel_release_prefix * sizeof(*s->kernel_release_prefix));
+	xfree(s->kernel_build_id,
+	      (size_t)s->n_kernel_build_id * sizeof(*s->kernel_build_id));
+	xfree(s->architecture,
+	      (size_t)s->n_architecture * sizeof(*s->architecture));
+	tree_kvs_free(s->kconfig, s->n_kconfig);
+	tree_kvs_free(s->labels, s->n_labels);
+	*s = (struct tree_selector){};
 }
 
 void tree_publication_free(struct tree_publication *pub)
@@ -152,6 +198,9 @@ struct tree_reader {
 	struct tree_operation	op;
 	struct json_field	*lists;		/* the selector's three lists */
 	char			value[TREE_STRING_MAX];
+	char			release[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char			build_id[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char			arch[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	char			pair[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	int			n_pair;
 };
@@ -190,6 +239,8 @@ static int tree_map_pair(void *ctx, const char *key)
 	struct tree_map *m = ctx;
 	struct tree_reader *r = m->r;
 	struct tree_selector_kv *kv;
+	char (*values)[TREE_STRING_MAX] = NULL;
+	size_t key_len = strlen(key);
 	int ret;
 
 	if (!r->n_pair)
@@ -197,12 +248,18 @@ static int tree_map_pair(void *ctx, const char *key)
 	for (int i = 0; i < *m->n; i++)
 		if (!strcmp((*m->kvs)[i].key, key))
 			return -EINVAL;
-	ret = tree_selector_kv_add(m->kvs, m->n, m->max, &kv);
+	if (*m->n >= m->max || key_len >= TREE_STRING_MAX)
+		return -E2BIG;
+	ret = tree_selector_values_copy(&values, r->pair, r->n_pair);
 	if (ret)
 		return ret;
-	if (strscpy(kv->key, key, sizeof(kv->key)) < 0)
-		return -E2BIG;
-	memcpy(kv->values, r->pair, sizeof(kv->values));
+	ret = tree_selector_kv_add(m->kvs, m->n, m->max, &kv);
+	if (ret) {
+		xfree(values, (size_t)r->n_pair * sizeof(*values));
+		return ret;
+	}
+	memcpy(kv->key, key, key_len + 1);
+	kv->values = values;
 	kv->n_values = r->n_pair;
 	r->n_pair = 0;
 	return 0;
@@ -212,7 +269,7 @@ static int tree_take_operation(void *ctx)
 {
 	struct tree_reader *r = ctx;
 	struct tree_operation *o = &r->op;
-	const struct tree_selector *s = &o->selector;
+	struct tree_selector *s = &o->selector;
 	const int counts[] = {
 		s->n_kernel_release_prefix, s->n_kernel_build_id,
 		s->n_architecture,
@@ -229,7 +286,16 @@ static int tree_take_operation(void *ctx)
 	for (size_t i = 0; i < ARRAY_SIZE(counts); i++)
 		if (r->lists[i].seen && !counts[i])
 			return -EINVAL;
-	ret = tree_operations_reserve(r->pub, r->max_operations);
+	ret = tree_selector_values_copy(&s->kernel_release_prefix, r->release,
+					s->n_kernel_release_prefix);
+	if (!ret)
+		ret = tree_selector_values_copy(&s->kernel_build_id, r->build_id,
+						s->n_kernel_build_id);
+	if (!ret)
+		ret = tree_selector_values_copy(&s->architecture, r->arch,
+						s->n_architecture);
+	if (!ret)
+		ret = tree_operations_reserve(r->pub, r->max_operations);
 	if (ret)
 		return ret;
 	/* The publication takes over the operation's pairs. */
@@ -265,15 +331,15 @@ static int tree_read(const char *body, size_t len,
 	o = &r->op;
 	{
 		struct tree_list release = {
-			r, o->selector.kernel_release_prefix,
+			r, r->release,
 			&o->selector.n_kernel_release_prefix,
 		};
 		struct tree_list build_id = {
-			r, o->selector.kernel_build_id,
+			r, r->build_id,
 			&o->selector.n_kernel_build_id,
 		};
 		struct tree_list arch = {
-			r, o->selector.architecture, &o->selector.n_architecture,
+			r, r->arch, &o->selector.n_architecture,
 		};
 		struct tree_list pair = { r, r->pair, &r->n_pair };
 		struct tree_map kconfig = {

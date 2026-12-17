@@ -67,6 +67,7 @@ static bool model_ends(const struct tree_operation *add,
 static void add_live(void)
 {
 	struct tree_operation ops[OPS_MAX];
+	char arch[OPS_MAX][1][TREE_STRING_MAX];
 	struct tree_publication pub;
 
 	pub.operations = ops;
@@ -77,6 +78,7 @@ static void add_live(void)
 		/* "delete" and every other string of up to 7 bytes. */
 		__CPROVER_assume(!ops[i].op[7]);
 		short_text(ops[i].id);
+		s->architecture = arch[i];
 		short_list(s->architecture, s->n_architecture, 1);
 		s->n_kernel_release_prefix = 0;
 		s->n_kernel_build_id = 0;
@@ -119,9 +121,23 @@ void harness(void)
 {
 	struct tree_selector_kv kconfig[2][LEN], labels[2][LEN];
 	struct tree_operation ops[2];
+	char lists[2][3][LEN][TREE_STRING_MAX];
+	char kvalues[2][LEN][LEN][TREE_STRING_MAX];
+	char lvalues[2][LEN][LEN][TREE_STRING_MAX];
 	const struct tree_selector *a = &ops[0].selector;
 	const struct tree_selector *b = &ops[1].selector;
 
+	for (int i = 0; i < 2; i++) {
+		struct tree_selector *s = &ops[i].selector;
+
+		s->kernel_release_prefix = lists[i][0];
+		s->kernel_build_id = lists[i][1];
+		s->architecture = lists[i][2];
+		for (int j = 0; j < LEN; j++) {
+			kconfig[i][j].values = kvalues[i][j];
+			labels[i][j].values = lvalues[i][j];
+		}
+	}
 	short_selector(&ops[0].selector, kconfig[0], labels[0]);
 	short_selector(&ops[1].selector, kconfig[1], labels[1]);
 	__CPROVER_assert(tree_selectors_disjoint(a, b) == model_disjoint(a, b),
