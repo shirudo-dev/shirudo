@@ -327,6 +327,8 @@ On an enforcing target every command except ``init``, ``genkey``,
 ``build``, ``help``, ``version``, ``image build`` and ``image verify``
 passes a gate first. A refusal prints ``<command>: image state:
 <strerror>``, or names the option it refuses, and exits 1.
+:ref:`Figure 1 of Troubleshooting <troubleshoot-gate-figure>` shows the
+checks of the gate in order and what each refusal prints.
 
 .. list-table::
    :header-rows: 1

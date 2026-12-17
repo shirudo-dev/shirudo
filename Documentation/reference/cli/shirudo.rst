@@ -186,30 +186,20 @@ Image gate
 
 Before every command except ``init``, ``genkey``, ``build``, ``help``,
 ``version``, ``image build`` and ``image verify``, ``shirudo`` checks the
-state of the target:
+state of the target. On a host where enforcement is not up and the
+identity pin ``/run/shirudo/bpffs/identity`` does not exist or cannot be
+read, the gate does nothing. Operator hosts are in this state.
 
-- On a host where enforcement is not up and the identity pin
-  ``/run/shirudo/bpffs/identity`` does not exist or cannot be read, the
-  gate does nothing. Operator hosts are in this state.
-- Where enforcement is up, the gate reads the frozen identity, loads the
-  authenticated bootstrap and runtime settings, and then refuses the
-  following:
-
-  - with ``EPERM``, any of the environment variables
-    ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
-    ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
-    ``SHIRUDO_EVENTLOG_PENDING_PATH`` and ``SHIRUDO_INITRD_RELEASE``,
-    with ``bootstrap override <name> is forbidden``,
-  - any argument that begins with ``--keys-dir``, ``--cert`` or
-    ``--tcti``, with ``<command>: <option> is refused on a target,
-    which takes keys and TPM settings only from its authenticated
-    images``.
-
-- The gate then requires a config activation that is complete and
-  consistent with its records. While an activation is pending or cannot
-  be verified, only ``status`` runs.
-
-A refusal prints ``<command>: image state: <error>`` and exits with 1.
+Where enforcement is up, the gate checks the guard links and the
+runtime image, refuses the environment variables that
+:doc:`/reference/environment` lists as refused on a target and any
+argument that begins with ``--keys-dir``, ``--cert`` or ``--tcti``,
+checks the TPM, takes the config operation lock and requires a config
+activation that is complete and consistent with its records. While an
+activation is pending or cannot be verified, ``status`` and ``image
+status`` are the only gated commands that run. :ref:`Figure 1 of
+Troubleshooting <troubleshoot-gate-figure>` shows the checks in order
+and what each refusal prints. A refusal exits with 1.
 
 Operator helper
 ~~~~~~~~~~~~~~~

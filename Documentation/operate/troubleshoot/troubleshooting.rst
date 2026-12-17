@@ -74,10 +74,39 @@ Before you begin
 Commands refused before they run
 --------------------------------
 
-On a production target every target command except ``init`` first
-checks its runtime authority, the TPM and the config activation. A
-refusal prints ``<command>: image state:`` and the error, and the
-command exits 1 without doing anything.
+Every ``shirudo`` command passes the checks of Figure 1, in order,
+before it acts. The left of the figure names what skips the checks
+below the point where its line leaves, and ``attest`` reaches the check
+of the identity pin only once it has read its input. A refusal prints
+the lines the figure shows and exits 1, or 2 for a name that is not a
+command, without doing anything. ``<command>`` stands for the command
+and its subcommand, such as ``upatch load``. The entries below give the
+causes of each refusal and what to do.
+
+.. _troubleshoot-gate-figure:
+
+.. figure:: /images/operate-command-gate.svg
+   :alt: The checks from top to bottom, each with what its refusal
+         prints: harden the process; find the command, which prints
+         shirudo: '<name>' is not a command and exits 2; skip the rest
+         for init, genkey, build, help, version, image build and image
+         verify; read the identity pin, where no enforcement and no pin
+         skips the rest, enforcement without a readable pin prints
+         image state: Permission denied and a pin without enforcement
+         Protocol error; check the guard links and the runtime image;
+         refuse the nine environment variables with bootstrap override
+         <name> is forbidden and Operation not permitted; refuse
+         --keys-dir, --cert and --tcti; check the TPM, Permission
+         denied after tpm: not the TPM init bound; take the config
+         operation lock, which image skips the rest after, waiting
+         after 1 s and Resource temporarily unavailable after 30 s;
+         check the config activation, Operation now in progress,
+         Structure needs cleaning, Stale file handle or Key was
+         rejected by service, in which status still runs; then the
+         command runs.
+
+   Figure 1. The checks a command passes before it acts, and the lines
+   each refusal prints.
 
 ``<command>: image state: Permission denied``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
