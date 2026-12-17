@@ -282,7 +282,8 @@ directory in turn, so a subtree created in one go needs no reopen.
 (``SealCopyUp``).
 Like every map of shirudo's, ``seal_dir_marks`` is refused to tasks
 without runtime authority, so userspace can neither read nor change a
-record. See :doc:`/internals/seal`.
+record. :doc:`/internals/seal` explains the seal and draws these steps
+for a file created in a labeled directory.
 
 The second xattr, ``security.bpf.shirudo.payload``, sits on each upatch
 directory in the private bpffs, ``/run/shirudo/bpffs/upatches/<name>``.

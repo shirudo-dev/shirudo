@@ -369,6 +369,26 @@ seal's counts as no label here.
 A read open by a task without authority, and the hooks that only decide,
 leave marks alone.
 
+Figure 2 follows a file created in a labeled directory. The entry hook
+decides on the label it reads and refreshes the directory's mark on the
+way, and ``lsm/inode_init_security`` labels the new inode from that mark
+in the same operation. The label decides; the mark carries it to the
+one hook that cannot read it.
+
+.. figure:: /images/internals-seal-create.svg
+   :alt: A task makes an entry in a labeled directory. lsm.s/inode_create,
+         or another entry hook, reads the directory's label, the
+         security.bpf.shirudo xattr on disk, and refuses the entry with
+         EACCES, counted as SealEntry, to a task without authority. It
+         sets the directory's mark in seal_dir_marks from that read.
+         lsm/inode_init_security, inside the file system's creation
+         transaction, reads the mark and passes its label to the file
+         system, which writes it with the new inode, and gives the new
+         inode a mark.
+
+   Figure 2. Creating a file in a labeled directory. The label on disk
+   decides; the mark in inode storage is a cache of it.
+
 shirudo's writers keep the mark in place. They open the parent directory
 and create files relative to that descriptor, which holds the inode in
 memory for the duration, and they set the label from userspace as well
