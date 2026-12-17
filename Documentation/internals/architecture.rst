@@ -209,12 +209,12 @@ Runtime services start ``/run/shirudo/runtime/usr/bin/shirudo`` directly.
 library lookup. A dynamic extra binary needs the fixed runtime interpreter
 and its complete library closure from the same image.
 
-Starting the runtime through its dynamic loader made the loader the
-executable. The guard could not tell that from a direct loader invocation
-on any other binary of the image, which then got the full shirudo role.
-Fresh full authority is now granted only on exec of an executable the
+Fresh full authority is granted only on exec of an executable the
 bootstrap bound from the image's ``usr/bin``; the loader started directly
-from the image gets none.
+from the image gets none. A runtime started through its dynamic loader
+has the loader as its executable, and the guard cannot tell it from the
+loader started on any other binary of the image. Authority granted there
+would give that binary the full shirudo role.
 
 The bootstrap binds the entry after it creates the final runtime mapping:
 the mapping's device number, its disk sequence and the inodes of the

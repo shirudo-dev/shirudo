@@ -1743,19 +1743,19 @@ R1 Unload runs in userspace, and directives are reusable
    The kernel's ``bpf_sys_bpf()`` cannot detach a link or remove a pin,
    so a signed unload directive authorizes and shirudo removes the pins
    in userspace. The directive's target name and expected payload are
-   signed, so root cannot aim it at another upatch. Root keeps the
-   moment: every directive ever published is root's to apply at any
-   time. A directive is not bound to the signer of the load either. Any
-   key in the ``.bpf`` keyring that signed a directive with the right
-   name and payload digest, both visible in ``shirudo status`` and the
-   eventlog, unloads the upatch. Two paths unload without a directive,
-   both on the word of a signed config: a revocation purges what the
-   revoked key signed, and a config whose ``upatch-tree.conf`` names
-   another tree by ``tree_id`` makes the target leave its tree, which
-   unloads what that tree loaded (``t7118``). Detection: every
-   application is an unload event in the register, with the reason
-   ``key_revoke`` or ``tree_leave`` when no directive was applied, and a
-   leave adds a ``tree_leave`` event. Mitigation: D5.
+   signed, so root cannot aim it at another upatch. Root can apply any
+   directive ever published, at any time. A directive is not bound to
+   the signer of the load either. Any key in the ``.bpf`` keyring that
+   signed a directive with the right name and payload digest, both
+   visible in ``shirudo status`` and the eventlog, unloads the upatch.
+   Two paths unload without a directive, both on the word of a signed
+   config: a revocation purges what the revoked key signed, and a config
+   whose ``upatch-tree.conf`` names another tree by ``tree_id`` makes the
+   target leave its tree, which unloads what that tree loaded
+   (``t7118``). Detection: every application is an unload event in the
+   register, with the reason ``key_revoke`` or ``tree_leave`` when no
+   directive was applied, and a leave adds a ``tree_leave`` event.
+   Mitigation: D5.
 
 R2 The command interface of the runtime binary is the boundary
    Root can run any command of the runtime binary. It can load any

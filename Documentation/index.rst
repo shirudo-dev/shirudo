@@ -30,7 +30,7 @@ developers write on top of shirudo.
 
       Security mitigations that block vulnerable code paths. They
       complement traditional kernel live patching with a faster rollout
-      and bridge kernel and userspace deployment cycles.
+      and cover the time until a fixed kernel or application is deployed.
 
    .. container::
 
