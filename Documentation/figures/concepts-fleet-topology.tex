@@ -1,0 +1,94 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The hosts and services of a deployment, the direction of each
+% connection, and the credential and the authority the client takes for
+% each: the operator pushes, the targets pull and send, and your
+% automation reaches each target (concepts/operator-and-target.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (760,520);
+
+  % Operator host and your automation.
+  \draw[box, rounded corners=3bp] (10,40) rectangle ++(180,136);
+  \draw[frame] (10,262) rectangle ++(180,92);
+  \begin{scope}[note]
+    \node[anchor=base west, title] at (20,32) {Operator host};
+    \foreach \y/\t in {64/BPF signing keys, 82/config signing key,
+        100/index signing key, 118/registry credential,
+        146/{attest verify, predict}, 164/{and the pinned AK names}}
+      \node[anchor=base west, small] at (22,\y) {\t};
+    \node[anchor=base west, title] at (20,254) {Your automation};
+    \foreach \y/\t in {286/runs image update,
+        304/{copies images and UKIs},
+        322/{carries evidence to},
+        340/the operator host}
+      \node[anchor=base west, small] at (22,\y) {\t};
+  \end{scope}
+
+  % Registry and services.
+  \foreach \y in {40, 128, 216, 304, 392}
+    \draw[box, rounded corners=3bp] (240,\y) rectangle ++(190,66);
+  \begin{scope}[note, small]
+    \foreach \y/\t/\a/\b in {
+        40/OCI registry/{packages, indexes,}/tree publications,
+        128/Config image server/{HTTPS, or the files}/{your automation copies},
+        216/Tree service/{tenant tokens, the tree}/of each AK,
+        304/Enrollment service/{tenant tokens, inventory,}/{attest challenge, verify},
+        392/Backend/{OTLP collector,}/{ClickHouse, quote check}} {
+      \node[anchor=base west, large, color=fig-ink] at (252,\y+22) {\t};
+      \node[anchor=base west] at (252,\y+40) {\a};
+      \node[anchor=base west] at (252,\y+56) {\b};
+    }
+  \end{scope}
+
+  % Targets.
+  \draw[box, rounded corners=3bp] (570,40) rectangle ++(180,418);
+  \begin{scope}[note, small]
+    \node[anchor=base west, title] at (580,32) {Targets};
+    \foreach \y/\t in {74/.bpf keyring, 140/.dm-verity keyring,
+        206/config image, 324/{bpm/environment}, 390/TPM}
+      \node[anchor=base west, color=fig-ink] at (582,\y) {\t};
+    \foreach \y/\t in {92/BPF signing,
+        108/certificates,
+        158/config verification,
+        174/certificates,
+        224/{repository certificates,},
+        240/{tree-ca.pem, enroll-ca.pem,},
+        256/{tenant token,},
+        272/map-export.env with the,
+        288/{collector's CA and headers},
+        342/registry credential,
+        358/{host file, root writes it},
+        408/{EK and AK, whose private},
+        424/keys never leave it}
+      \node[anchor=base west] at (582,\y) {\t};
+  \end{scope}
+
+  % Connections: the arrow points away from the party that opens it.
+  \draw[flow] (190,73) -- (238,73);
+  \draw[flow] (160,260) -- (160,178);
+  \draw[flow] (260,370) -- (260,390);
+  \foreach \y in {73, 161, 249, 337, 425}
+    \draw[flow] (570,\y) -- (432,\y);
+  \draw[flow] (100,356) -- (100,494) -- (660,494) -- (660,460);
+
+  \begin{scope}[note, small]
+    \node[anchor=base] at (214,65) {push};
+    \node[anchor=base east] at (154,223) {evidence};
+    \node[anchor=base west] at (268,384) {enroll-put};
+    \foreach \y/\a/\b in {73/registry credential/{CA: BPM\_OCI\_CA\_FILE},
+        161/no credential/{CA: the system's},
+        249/{tenant token, AK name}/{CA: tree-ca.pem},
+        337/{tenant token, AK, EK}/{CA: enroll-ca.pem},
+        425/{tenant token}/{CA: map-export.env}} {
+      \node[anchor=base] at (501,\y-7) {\a};
+      \node[anchor=base] at (501,\y+15) {\b};
+    }
+    \node[anchor=base] at (380,488) {your access to each target, as root};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
