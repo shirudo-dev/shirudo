@@ -40,7 +40,8 @@ _shirudo_value()
 		COMPREPLY=( $(compgen -d -- "$cur") ) ;;
 	'<hex>'|'<64-hex>'|'<n>'|'<0-10>'|'<id>'|'<url>'|'<uri>'|'<version>'|\
 	'<version-id>'|'<register>'|'<ref>'|'<list>'|'<upatch-name>'|\
-	'<tree-id>'|'<repository>'|*'=<hex>'|*':'*|sha256:*|"'<flags>'")
+	'<tree-id>'|'<repository>'|'<repository>#<tree-id>'|*'=<hex>'|*':'*|\
+	sha256:*|"'<flags>'")
 		;;
 	*)
 		COMPREPLY=( $(compgen -f -- "$cur") ) ;;
