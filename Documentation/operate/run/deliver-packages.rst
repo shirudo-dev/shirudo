@@ -361,6 +361,8 @@ tree before its first operation, which a target follows and loads
 nothing from. Each operation can carry selectors on the
 kernel release, kernel build ID, architecture, kernel configuration and
 node labels, so one publication serves a mixed fleet.
+:doc:`/concepts/upatch-trees` explains trees, tree services and
+tenants.
 
 #. In the config source directory, create
    ``etc/shirudo/bpm/upatch-tree.conf``:
@@ -520,3 +522,4 @@ Next steps
 - :doc:`/reference/formats/bpm-formats` for the index and package
   formats
 - :doc:`/reference/formats/upatch-tree` for the tree format
+- :doc:`/concepts/upatch-trees` for upatch trees and tenants

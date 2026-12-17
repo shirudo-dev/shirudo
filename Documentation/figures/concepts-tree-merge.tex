@@ -1,0 +1,104 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% Two runs of bpm tree merge over the sources base and net: the first
+% copies the operations in effect, the second replaces the build of
+% kernel-obs that base replaced (concepts/upatch-trees.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}[
+    op/.style={box, rounded corners=3bp},
+    gone/.style={draw=fig-line, dash pattern=on 3bp off 3bp,
+      rounded corners=3bp},
+    run1/.style={draw=fig-s1, fill=fig-s1, fill opacity=0.12,
+      text opacity=1, rounded corners=3bp},
+    run2/.style={draw=fig-s2, fill=fig-s2, fill opacity=0.12,
+      text opacity=1, rounded corners=3bp},
+    copy1/.style={draw=fig-s1, ->},
+    copy2/.style={draw=fig-s2, ->},
+    cut/.style={draw=fig-line, thin, dash pattern=on 3bp off 3bp}]
+  \useasboundingbox (0,0) rectangle (840,430);
+
+  \node[anchor=base west, note] at (16,24)
+    {two source trees and the tree that merges them, signed by one key};
+
+  % The three trees.
+  \draw[frame] (16,46) rectangle (246,268);
+  \draw[frame] (290,46) rectangle (550,268);
+  \draw[frame] (594,46) rectangle (824,182);
+  \draw[op] (28,80) rectangle ++(206,26);
+  \draw[gone] (28,112) rectangle ++(206,26);
+  \draw[gone] (28,144) rectangle ++(206,26);
+  \draw[gone] (28,200) rectangle ++(206,26);
+  \draw[op] (28,232) rectangle ++(206,26);
+  \draw[run1] (302,80) rectangle ++(236,26);
+  \draw[run1] (302,112) rectangle ++(236,26);
+  \draw[run1] (302,144) rectangle ++(236,26);
+  \draw[run2] (302,200) rectangle ++(236,26);
+  \draw[run2] (302,232) rectangle ++(236,26);
+  \draw[op] (606,112) rectangle ++(206,26);
+  \draw[op] (606,144) rectangle ++(206,26);
+  \draw[cut] (28,178) -- (234,178);
+  \draw[cut] (302,178) -- (538,178);
+
+  % Copies, each named in from.
+  \draw[copy1] (235,93) -- (301,93);
+  \draw[copy1] (605,125) -- (539,125);
+  \draw[copy1] (605,157) -- (539,157);
+  \draw[copy2] (235,245) -- (301,245);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \node[code] at (28,68) {tree base};
+    \node[code] at (302,68) {tree merged};
+    \node[code] at (606,68) {tree net};
+    \node[note, small] at (606,86) {a second source};
+    \node[note, small] at (28,194) {appended after run 1};
+    \node[note, small] at (302,194) {appended by run 2};
+    \foreach \x/\y/\t in {28/80/1 add kernel-obs, 28/112/2 add xfs-fix,
+        28/144/3 delete xfs-fix, 28/200/4 delete kernel-obs,
+        28/232/5 add kernel-obs, 302/80/1 add kernel-obs,
+        302/112/2 add net-guard, 302/144/3 add rpl-detector,
+        302/200/4 delete kernel-obs, 302/232/5 add kernel-obs,
+        606/112/1 add net-guard, 606/144/2 add rpl-detector}
+      \node[mono] at (\x+8,\y+17) {\t};
+  \end{scope}
+  \begin{scope}[every node/.append style={anchor=base east, note, small}]
+    \foreach \x/\y/\t in {28/112/kernel 7.4, 28/144/kernel 7.4,
+        28/232/build 2, 606/112/role=edge}
+      \node at (\x+198,\y+17) {\t};
+    \foreach \y/\t in {80/from base 1, 112/from net 1, 144/from net 2,
+        200/no from, 232/from base 5}
+      \node at (530,\y+17) {\t};
+  \end{scope}
+
+  % What each column shows.
+  \begin{scope}[every node/.append style={anchor=base west, note, small}]
+    \node at (16,292) {xfs-fix is added and then deleted for};
+    \node at (16,308) {every target the add reaches, so neither};
+    \node at (16,324) {is in effect at seq 3, and run 1 copies};
+    \node at (16,340) {neither.};
+    \node at (290,292) {Seq 4 has no from. Its artifact is the};
+    \node at (290,308) {unload directive tagged};
+    \node[mono] at (290,324) {unload-kernel-obs-<payload16>};
+    \node at (290,340) {that bpm tree append pushed with the};
+    \node at (290,356) {add of base 1.};
+    \node at (594,206) {Cursors in merge.sources:};
+    \node at (594,222) {after run 1, base 3 and net 2;};
+    \node at (594,238) {after run 2, base 5 and net 2.};
+  \end{scope}
+
+  % Legend.
+  \draw[run1] (16,396) rectangle ++(18,14);
+  \draw[run2] (176,396) rectangle ++(18,14);
+  \draw[gone] (336,396) rectangle ++(18,14);
+  \draw[copy1] (594,403) -- (622,403);
+  \begin{scope}[every node/.append style={anchor=base west, note, small}]
+    \node at (42,408) {appended by run 1};
+    \node at (202,408) {appended by run 2};
+    \node at (362,408) {not in effect, not copied};
+    \node at (630,408) {a copy, named in from};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

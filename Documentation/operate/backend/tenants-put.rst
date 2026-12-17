@@ -9,7 +9,8 @@ Add a tenant
 ============
 
 The backend files a node's records, label sets, trees and SBOMs under a
-tenant, and knows its tenants from ``shirudo.tenants``.
+tenant (:doc:`/concepts/upatch-trees`), and knows its tenants from
+``shirudo.tenants``.
 :src:`tools/backend/jobs/tenants-put` adds them there. ``enroll-put``,
 ``labels-put``, ``tree-ingest --tenant`` and ``sbom-put --tenant``
 refuse a tenant the table does not hold, so a misspelled name stops the

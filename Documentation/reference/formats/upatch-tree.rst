@@ -1177,6 +1177,8 @@ chained.
 Related
 -------
 
+- :doc:`/concepts/upatch-trees` for why a target follows a tree, and
+  for snapshots, merged trees and tenants
 - :doc:`beefile` for the ``[upatches.tree]`` keys
 - :doc:`bpm-formats` for packages and the repository index
 - :doc:`keepalive` for what a node reports of its walk

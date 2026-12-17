@@ -117,6 +117,16 @@ it.
       and ``shirudo upatch map`` runs it under LuaJIT. See
       :doc:`/upatches/write/decoders`.
 
+   enrollment service
+      An HTTPS service, run beside shirudo and not part of it, that
+      ``shirudo attest enroll`` asks to enroll a target's attestation key.
+      It challenges the target with a credential for its endorsement key,
+      checks the evidence of the answer, binds the attestation key to the
+      endorsement key, names the node and enrolls it into the tenant the
+      tenant token names. ``enroll.url`` names it. See
+      :doc:`/reference/cli/attest-enroll` and
+      :doc:`/reference/formats/enroll`.
+
    endorsement key
       A key that identifies a TPM, derived from its endorsement seed with
       a template the TCG fixes, and often described by a certificate from
@@ -217,6 +227,15 @@ it.
       position and the events since boot. See
       :doc:`/concepts/measurement-register`.
 
+   merged tree
+      A upatch tree that takes its operations from other trees, its
+      sources, rather than from ``shirudo bpm tree append``. ``shirudo
+      bpm tree merge`` appends to it what brings it to the union of the
+      operations in effect at each source's head: copies that name their
+      original in ``from``, and a ``delete`` of each upatch the sources no
+      longer hold. To a target it is a tree like any other. See
+      :doc:`/concepts/upatch-trees`.
+
    metadata map
       The array map ``__loader.map`` that holds a signed loader's data
       during a load. shirudo creates it exclusive to the loader, by the
@@ -292,7 +311,7 @@ it.
       in its tree state. The next boot's ``init`` event includes it, so
       the predicted register covers the tree, and ``shirudo attest predict
       --tree-root`` takes it as input. See
-      :doc:`/concepts/upatches-and-packages`.
+      :doc:`/concepts/upatch-trees`.
 
    repository
       A named OCI registry endpoint together with the certificate that
@@ -343,13 +362,21 @@ it.
       authority, so copying it onto a binary grants nothing. See
       :doc:`/internals/seal`.
 
+   segment
+      A part of a upatch tree of up to 64 operations, or the number
+      ``bpm tree append --segment-ops`` gives, published as one signed
+      publication. Once it is full, ``shirudo bpm tree append`` seals it,
+      tags it ``segment-<k>`` and starts the next segment, which names
+      it by manifest digest. A target that is behind walks back through
+      the sealed segments by digest. See :doc:`/concepts/upatch-trees`.
+
    selector
       The condition on a upatch tree operation: lists of architectures,
       kernel release prefixes, kernel build IDs, kernel configuration
       values and node labels. ``shirudo bpm tree sync`` evaluates it on
       the target and applies only matching operations, and a
       non-matching operation is skipped for good. See
-      :doc:`/upatches/publish/publishing`.
+      :doc:`/concepts/upatch-trees`.
 
    serializer
       A ``SEC("syscall")`` program in a upatch, named
@@ -376,6 +403,16 @@ it.
       --expect-version-id=<id>`` refuses with ``version_mismatch`` when
       the target's differs. See :doc:`/reference/cli/version`.
 
+   shield
+      A upatch that closes a known vulnerability until the kernel or JDK
+      update that fixes it is rolled out, and the package that ships it.
+      Its Beefile has an ``[upatches.tree]`` entry, whose ``fixes`` list
+      names the advisories. :src:`tools/put-shields` publishes every such
+      package to a tree, and the example backend reports for each node
+      and advisory whether a upatch of its tree shields it. See
+      :doc:`/start/guides/live-patching` and
+      :doc:`/operate/backend/exposure`.
+
    signed index
       The JSON document at ``<namespace>/bpm-index:stable`` in a registry that
       lists each package's name, version, manifest digest and package
@@ -392,6 +429,14 @@ it.
       ``BPF_PROG_LOAD`` against the ``.bpf`` keyring. After ``init``, it
       is the only way BPF from userspace enters the kernel. See
       :doc:`/internals/signed-loader`.
+
+   snapshot
+      The operations of a upatch tree still in effect where a sealed
+      segment ends, which ``shirudo bpm tree append`` writes when it
+      seals the segment and which the next segment names by digest. A
+      target that joins the tree applies the snapshot's operations in
+      place of every sealed segment. Only the segment's signature vouches
+      for it. See :doc:`/concepts/upatch-trees`.
 
    integrity counter
       A counter for one way to change or read the running kernel that
@@ -424,14 +469,33 @@ it.
       failed exec leaves it unchanged. The enforcement programs consult it
       instead of the task's path or user. See :doc:`/internals/seal`.
 
+   tenant
+      A group of targets that the services beside shirudo keep apart, such
+      as the targets of one organization. The target names no tenant. It
+      sends the tenant token, from the file ``tenant.token_file`` names,
+      to the enrollment service, the tree service and the OTLP collector,
+      and each of them decides what the token means. Every config image of
+      the tenant holds the same token. See :doc:`/concepts/upatch-trees`.
+
    tree publication
       One generation of a upatch tree: a JSON document with the tree ID,
       the generation number, the digest of the manifest it replaces and
-      the ordered operations, published with a detached CMS signature
-      under a tag of the tree repository, ``stable`` by default. ``shirudo
-      bpm tree append`` publishes the next generation, and targets verify
-      it against the active config's trusted set. See
-      :doc:`/reference/formats/bpm-formats`.
+      the operations of the tree's newest segment, published with a
+      detached CMS signature under a tag of the tree repository,
+      ``stable`` by default. ``shirudo bpm tree append`` publishes the
+      next generation, and targets verify it against the active config's
+      trusted set. See :doc:`/reference/formats/upatch-tree`.
+
+   tree service
+      An HTTPS service, run beside shirudo and not part of it, that tells
+      a target which upatch tree to follow. A subscription with a
+      ``shirudo://`` endpoint names it, and ``shirudo bpm tree sync`` asks
+      it at every run with the target's attestation key name and tenant
+      token. Its answer is not signed, so the target holds the tree it
+      names to the signer set of its config, and leaves the tree it
+      follows only for a tree that accepts it. See
+      :doc:`/concepts/upatch-trees` and
+      :doc:`/reference/formats/tree-service`.
 
    trusted set
       The certificates a target enrolls in the ``.bpf`` keyring at boot:
@@ -457,10 +521,11 @@ it.
 
    upatch tree
       A signed, append-only, ordered list of operations, each adding or
-      deleting one upatch on the targets its selector matches. Targets
-      subscribe through their config image, and ``shirudo bpm tree sync``
-      applies new matching operations in sequence and measures each. See
-      :doc:`/concepts/upatches-and-packages`.
+      deleting one upatch on the targets its selector matches. A target
+      follows the tree its config image or a tree service names, and
+      ``shirudo bpm tree sync`` applies new matching operations in
+      sequence and measures each. See
+      :doc:`/concepts/upatch-trees`.
 
    verdict
       The one-word result of a check. ``shirudo status`` reports an

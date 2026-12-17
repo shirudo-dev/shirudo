@@ -169,34 +169,27 @@ An index says which versions exist. The upatch tree says which target
 should run what, and in which order.
 
 The tree is an append-only, ordered list of operations. Each operation
-adds or deletes one upatch and carries a selector over the target's
-architecture, kernel release prefix, kernel build ID, kernel configuration
-values and node labels. ``shirudo bpm tree append`` pushes each upatch
-as a separate OCI manifest and publishes the next generation of the
-list, the tree publication, as a JSON document with a detached CMS
-signature. Each generation names the one it replaces.
+adds or deletes one upatch on the targets its selector matches.
+``shirudo bpm tree append`` pushes each upatch as a separate OCI
+manifest and publishes the next generation of the list, the tree
+publication, as a JSON document with a detached CMS signature. Each
+generation names the one it replaces.
 
-A target subscribes to a tree through its config image, which names the
-tree's repository or a tree service that says which tree the target
-follows, and it follows one tree at a time. A config image that names
-another tree by its ID, or a tree service that does and whose tree
-accepts the target's, makes the target leave the tree it follows: it
-unloads what that tree loaded, measures the leave and joins the new
-tree as a target that has applied nothing of it.
-``shirudo bpm
-tree sync`` verifies the publication against the active config's non-revoked BPF
-signer set, evaluates each new operation's selector on the target, and
-applies the matching operations in sequence order. Each applied operation
-loads or unloads the upatch and is then measured as a tree operation
-event. An operation whose selector does not match is passed over for good:
-the target's position moves beyond it, and a later kernel or label change
-does not bring it back.
-
+A target follows one tree at a time, which its config image or a tree
+service names. ``shirudo bpm tree sync`` verifies the publication
+against the active config's signer set and applies the new operations
+that match the target in sequence order. Each applied operation loads
+or unloads the upatch and is then measured as a tree operation event.
 The target keeps a projection root, a hash chain over the operations it
-applied, and the next boot's init event includes it. The register value
-an operator predicts therefore covers the tree as well as the archived
-upatches. :doc:`/upatches/publish/publishing` shows how to publish to a tree,
-and :doc:`/reference/formats/upatch-tree` gives the document formats.
+applied, and the next boot's ``init`` event includes it, so the
+register value an operator predicts covers the tree as well as the
+archived upatches.
+
+:doc:`/concepts/upatch-trees` explains selectors, segments and
+snapshots, merged trees, tree services and tenants, and how a target
+leaves a tree. :doc:`/upatches/publish/publishing` shows how to publish
+to a tree, and :doc:`/reference/formats/upatch-tree` gives the document
+formats.
 
 How the objects relate
 ----------------------
@@ -278,4 +271,5 @@ Related
 - :doc:`/start/how-it-works` for the path of one upatch
 - :doc:`/upatches/learn/concepts` for authoring upatches
 - :doc:`/concepts/measurement-register` for the events
+- :doc:`/concepts/upatch-trees` for upatch trees and tenants
 - :doc:`/internals/signed-loader` for the load in detail

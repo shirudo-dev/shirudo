@@ -339,5 +339,7 @@ Next steps
 - :doc:`/reference/formats/bpm-formats` for the index
 - :doc:`/reference/formats/upatch-tree` for the tree
   documents
+- :doc:`/concepts/upatch-trees` for what a tree, a snapshot and a
+  merged tree are
 - :doc:`/operate/run/deliver-packages` to configure targets
 - :doc:`/operate/run/attest` to verify what targets loaded
