@@ -34,8 +34,9 @@ What ships and what you build
    * - ``shirudo attest challenge`` and ``shirudo attest verify``, which
        make and check a credential challenge
      - The operator package
-   * - ``bpm tree create``, ``bpm tree append`` and ``bpm tree show``,
-       which publish and read the trees a service names
+   * - ``bpm tree create``, ``bpm tree append``, ``bpm tree merge`` and
+       ``bpm tree show``, which publish and read the trees a service
+       names
      - The operator package
    * - ``enroll-put``, ``tenants-put`` and ``tree-ingest``, and the
        tables ``shirudo.enrollments`` and ``shirudo.tree_ops`` they write
