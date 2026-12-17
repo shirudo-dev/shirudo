@@ -47,6 +47,10 @@ Every entry has a stable ID that commits, issues and other pages cite:
    * - D1 to D12
      - Deferred mitigations that are in scope.
 
+An entry that a change closes leaves the page, and its ID is not given
+to a new entry, so a citation never points at a different entry. R15,
+U2 and D6 are such IDs.
+
 Figure 1 in `Trust boundaries`_ places each threat on the boundary it
 crosses. Each threat is explained in prose and then summarized in a
 fact box.
