@@ -105,7 +105,7 @@ A document goes to standard output unless the row names a file.
        segment.
      - :doc:`/reference/cli/bpm-tree-show`,
        :doc:`/reference/formats/upatch-tree`
-     - none
+     - ``1``
    * - ``attest [--output=<path>]``
      - The evidence. With ``--output=<path>``, in a file of mode
        ``0600``.
@@ -183,11 +183,11 @@ Values
 - A document starts with ``schema``, which is the integer ``1``, or in
   the keepalive body the string ``shirudo.keepalive/1``. The evidence and
   the challenge have ``kind`` after it, ``shirudo-attestation`` or
-  ``shirudo-credential``. Three outputs start without ``schema``.
-  ``bpm tree show`` prints ``manifest_digest`` and ``document``, the
-  signed publication with its ``schema``. ``shirudo-quote-check`` prints
-  ``ok`` first. The line of a map with a decoder is the value that the
-  decoder returns.
+  ``shirudo-credential``. ``bpm tree show`` follows it with
+  ``manifest_digest`` and ``document``, and the signed publication in
+  ``document`` starts with a ``schema`` too. Two outputs start without
+  ``schema``: ``shirudo-quote-check`` prints ``ok`` first, and the line
+  of a map with a decoder is the value that the decoder returns.
 - The keys of a document come in a fixed order, the same in every
   document of its kind. Some pages give that order, as
   :doc:`/reference/formats/status-json` and the keepalive body do. The

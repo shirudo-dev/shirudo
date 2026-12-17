@@ -10,6 +10,10 @@ tree-ingest: input refused: base.seq of segment 2 of the walk is not the seq of 
 two objects: status 1
 tree-ingest: input refused: the input has no manifest_digest
 a line per value: status 1
+tree-ingest: input refused: the input has no schema
+no schema: status 1
+tree-ingest: input refused: schema of the input is not 1
+input schema 2: status 1
 tree-ingest: input refused: the input has no manifest_digest
 no manifest digest: status 1
 tree-ingest: input refused: the input has no document

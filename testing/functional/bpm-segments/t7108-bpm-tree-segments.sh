@@ -189,7 +189,8 @@ def walked(path):
         raw = manifest("g%d" % k)
         layers = json.loads(raw)["layers"]
         blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
-        expected += (b'{"manifest_digest":"' + digest(raw).encode() +
+        expected += (b'{"schema":1,"manifest_digest":"' +
+                     digest(raw).encode() +
                      b'","document":' +
                      (repo / "blobs" / blob["digest"]).read_bytes() + b"}\n")
     shown = path.read_bytes()

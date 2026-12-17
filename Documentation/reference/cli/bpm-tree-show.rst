@@ -35,8 +35,10 @@ as it was. It prints one JSON object and a newline:
 
 .. code-block:: none
 
-   {"manifest_digest":"sha256:<hex>","document":<document>}
+   {"schema":1,"manifest_digest":"sha256:<hex>","document":<document>}
 
+``schema`` is ``1``, the version of this object's format, and the
+document starts with the ``schema`` of the publication format.
 ``manifest_digest`` is the digest of the publication's manifest, and
 ``document`` the signed document's bytes as published, not emitted
 again, so keys a node ignores, such as ``fixes``, appear as signed. The
@@ -130,7 +132,7 @@ first 8 hex digits:
 
    operator$ export BPM_OCI_SCHEME=http
    operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/tree --cert ~/shirudo-keys/cert.der
-   {"manifest_digest":"sha256:3731d4e9...","document":{"schema":1,"tree_id":"local-tree","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/tree","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:dcb9e8da..."}],"head":{"seq":1}}}
+   {"schema":1,"manifest_digest":"sha256:3731d4e9...","document":{"schema":1,"tree_id":"local-tree","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/tree","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:dcb9e8da..."}],"head":{"seq":1}}}
 
 The document is the tree's first generation, from ``base.seq`` 0 to
 ``head.seq`` 1, and its one operation carries the ``fixes`` of the
@@ -143,8 +145,8 @@ A tree of an ``add`` and its ``delete``, each appended with
 .. code-block:: console
 
    operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/segs --cert ~/shirudo-keys/cert.der --walk
-   {"manifest_digest":"sha256:41350005...","document":{"schema":1,"tree_id":"local-segs","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:ca46b424..."}],"head":{"seq":1}}}
-   {"manifest_digest":"sha256:7d917ac0...","document":{"schema":1,"tree_id":"local-segs","generation":2,"parent_manifest_digest":"sha256:41350005...","base":{"seq":1,"segment_manifest_digest":"sha256:41350005...","history_root":"14fd42fe...","snapshot":{"manifest_digest":"sha256:4e9bdbd6...","operations":1}},"operations":[{"seq":2,"op":"delete","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:e2f6791e...","layer_digest":"sha256:d6beec0e...","payload_sha256":"sha256:b0dd1b78..."},"operation_digest":"sha256:2fe5b38d..."}],"head":{"seq":2}}}
+   {"schema":1,"manifest_digest":"sha256:41350005...","document":{"schema":1,"tree_id":"local-segs","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:ca46b424..."}],"head":{"seq":1}}}
+   {"schema":1,"manifest_digest":"sha256:7d917ac0...","document":{"schema":1,"tree_id":"local-segs","generation":2,"parent_manifest_digest":"sha256:41350005...","base":{"seq":1,"segment_manifest_digest":"sha256:41350005...","history_root":"14fd42fe...","snapshot":{"manifest_digest":"sha256:4e9bdbd6...","operations":1}},"operations":[{"seq":2,"op":"delete","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:e2f6791e...","layer_digest":"sha256:d6beec0e...","payload_sha256":"sha256:b0dd1b78..."},"operation_digest":"sha256:2fe5b38d..."}],"head":{"seq":2}}}
 
 The second object is the publication ``stable`` names. Its
 ``base.segment_manifest_digest`` is the ``manifest_digest`` of the first

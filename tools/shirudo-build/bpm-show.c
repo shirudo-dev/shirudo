@@ -116,6 +116,7 @@ static int tree_show_print(const char *manifest_digest,
 	int ret;
 
 	json_obj_open(&e);
+	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "manifest_digest", manifest_digest);
 	json_kv_raw(&e, "document", (const char *)document->data,
 		    document->len);

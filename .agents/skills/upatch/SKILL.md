@@ -257,16 +257,16 @@ the `segment-*` and `snapshot-*` tags in the registry: a target that
 joins loads the snapshot, and one that is behind walks back through the
 sealed segments by digest, up to 65,536 operations from where it is,
 past which `bpm tree sync` refuses with the `segment_walk` phase. A
-target refuses
-a segment that does not start from its own `history_root`, or whose
-operations up to its cursor differ from the ones it processed
-(`history_base`, `history_prefix`), so never republish a sealed segment
-or rewrite an operation a target may have taken. `tree
-show` prints the publication verified as a target verifies it, as
-`{"manifest_digest":...,"document":...}` with the signed document
-verbatim, `fixes` included: the check that an append published what
-was meant. `--walk` prints one such object per segment, oldest first,
-after checking the chain back to `base.seq` 0 as a joining target does.
+target refuses a segment that does not start from its own
+`history_root`, or whose operations up to its cursor differ from the
+ones it processed (`history_base`, `history_prefix`), so never
+republish a sealed segment or rewrite an operation a target may have
+taken. `tree show` prints the publication verified as a target
+verifies it, as `{"schema":1,"manifest_digest":...,"document":...}`
+with the signed document verbatim, `fixes` included: the check that an
+append published what was meant. `--walk` prints one such object per
+segment, oldest first, after checking the chain back to `base.seq` 0
+as a joining target does.
 
 ## Load it on a target
 

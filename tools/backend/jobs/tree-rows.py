@@ -91,6 +91,8 @@ def segment_base(doc):
 
 def rows(show):
     typed(show, dict, "the input")
+    if member(show, "schema", int, "the input") != 1:
+        raise Refused("schema of the input is not 1")
     manifest_digest = digest(show, "manifest_digest", "the input")
     doc = member(show, "document", dict, "the input")
 

@@ -43,7 +43,7 @@ What it reads
 
 One JSON object per segment, oldest first, from the segment whose
 ``base.seq`` is 0 to the publication the tag names, each
-``{"manifest_digest":"sha256:<hex>","document":<publication document>}``
+``{"schema":1,"manifest_digest":"sha256:<hex>","document":<publication document>}``
 followed by a newline, as ``bpm tree show --walk`` prints them once it
 has fetched every segment and verified its signature against the
 certificate. A document may span lines, so the job reads a stream of
@@ -61,8 +61,9 @@ one has both, at least one operation, the same ``tree_id``, a
 ``segment_manifest_digest`` naming the manifest of the one before and a
 higher ``generation``; and every operation's ``seq`` is above its
 segment's ``base.seq`` and at most its ``head.seq``. Input of another
-shape, or a walk that does not join up, is refused with a message and
-exit status 1, and nothing is inserted.
+shape, an object or a document whose ``schema`` is not 1, or a walk
+that does not join up, is refused with a message and exit status 1,
+and nothing is inserted.
 
 What it writes
 --------------

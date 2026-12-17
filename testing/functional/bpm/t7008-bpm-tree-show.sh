@@ -126,10 +126,11 @@ test_expect_success 'show prints the digest and the document bytes verbatim' '
 	layer = [l for l in manifest["layers"] if l["mediaType"].endswith("+json")][0]
 	document = (repo / "blobs" / layer["digest"]).read_bytes()
 	text = out.read_bytes()
-	assert text == (b"{\"manifest_digest\":\"" + digest.encode() +
-	                b"\",\"document\":" + document + b"}\n"), text
+	assert text == (b"{\"schema\":1,\"manifest_digest\":\"" +
+	                digest.encode() + b"\",\"document\":" + document +
+	                b"}\n"), text
 	shown = json.loads(text)
-	assert list(shown) == ["manifest_digest", "document"], shown
+	assert list(shown) == ["schema", "manifest_digest", "document"], shown
 	op = shown["document"]["operations"][0]
 	assert op["fixes"] == ["EXAMPLE-0101"], op
 	PY
@@ -326,7 +327,8 @@ test_expect_success 'show --walk prints every segment, oldest first, as show pri
 	    manifest = json.loads(raw)
 	    layer = [l for l in manifest["layers"] if l["mediaType"].endswith("+json")][0]
 	    document = (repo / "blobs" / layer["digest"]).read_bytes()
-	    expected += (b"{\"manifest_digest\":\"" + digest.encode() +
+	    expected += (b"{\"schema\":1,\"manifest_digest\":\"" +
+	                 digest.encode() +
 	                 b"\",\"document\":" + document + b"}\n")
 	text = out.read_bytes()
 	assert text == expected, text
@@ -342,8 +344,8 @@ test_expect_success 'show --walk prints every segment, oldest first, as show pri
 test_expect_success 'show --walk from a sealed segment stops at seq 0' '
 	g2=$(manifest_digest "$WORK/g2") &&
 	show "$SEGS" --cert "$CERT" --walk --reference "$g2" &&
-	test "$(grep -c "^{\"manifest_digest\"" "$WORK/out")" -eq 2 &&
-	tail -n1 "$WORK/out" | grep -q "^{\"manifest_digest\":\"$g2\""
+	test "$(grep -c "^{\"schema\":1,\"manifest_digest\"" "$WORK/out")" -eq 2 &&
+	tail -n1 "$WORK/out" | grep -q "^{\"schema\":1,\"manifest_digest\":\"$g2\""
 '
 
 test_expect_success 'show --walk refuses a tree whose sealed segment is gone' '
