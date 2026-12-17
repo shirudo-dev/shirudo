@@ -172,8 +172,11 @@ nothing, and ``obs_table.h`` marks such a page header as a peek.
 
 On a target, ``shirudo-map-export.timer`` runs ``shirudo upatch map
 --all`` 60 seconds after each previous run, and every such run drains.
-A manual ``shirudo upatch map <upatch> <map>`` drains too and takes the
-records away from the exporter. Add ``--peek`` to look without taking.
+A manual ``shirudo upatch map <upatch> <map>`` that prints to standard
+output peeks, so the records stay for the export timer. A run with
+``--json=<path>``, ``--otel`` or ``--all`` exports and drains like the
+timer's run, and takes the records away from it unless you add
+``--peek``.
 
 What the export reads
 ---------------------
