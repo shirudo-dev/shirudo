@@ -87,11 +87,13 @@ LSM hook order and outcome
 --------------------------
 
 ``security_<hook>()`` calls the LSMs in the order ``lsm=`` or
-``CONFIG_LSM`` gives and stops at the first one that refuses. An ``lsm``
+``CONFIG_LSM`` gives and stops at the first one that refuses, as
+:ref:`Figure 1 of BPF LSM <bpf-lsm-order-figure>` shows. An ``lsm``
 program never sees an operation that an LSM before the BPF LSM refused,
-such as SELinux, AppArmor or Landlock, and a refusal by the program
-keeps the LSMs after it from seeing it. Hooks that return nothing run
-every LSM.
+such as SELinux, AppArmor or Landlock. It runs before shirudo's programs
+on the same hook, which attached earlier, so its refusal keeps them and
+the LSMs after the BPF LSM from seeing the operation. Hooks that return
+nothing run every LSM.
 
 A hook runs before the operation it guards, which can still fail after
 it: an LSM later in the order refuses it, memory runs out, the network

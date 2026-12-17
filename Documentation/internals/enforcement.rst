@@ -277,23 +277,22 @@ guards attached so far stay until the next reboot.
 Order at run time
 -----------------
 
-The order in which programs run on one hook is the reverse of the order
-in which they attached. The kernel's BPF trampoline puts a new program at
-the head of the list, and for an LSM hook that returns a value, a
-non-zero return ends the list. Where ``bpf2`` and ``seal`` share a hook
+The programs on one hook run in the reverse of the order in which they
+attached, and the first refusal ends the call, as
+:ref:`Figure 1 of BPF LSM <bpf-lsm-order-figure>` shows for one
+``open()``. Where ``bpf2`` and ``seal`` share a hook
 (``bprm_check_security``, ``file_open``, ``inode_unlink``,
 ``inode_rmdir``, ``inode_rename``, ``inode_setxattr``,
 ``inode_removexattr``, ``inode_mkdir``, ``inode_symlink``,
-``inode_link``), the ``seal``
-program runs first, and when it refuses, its errno and counter are the
-ones the caller sees. A traced exec of a runtime file, for example, fails with
-``EACCES`` from ``seal`` rather than ``EPERM`` from ``bpf2``.
+``inode_link``), the ``seal`` program runs first, and when it refuses,
+its errno and counter are the ones the caller sees. A traced exec of a
+runtime file, for example, fails with ``EACCES`` from ``seal`` rather
+than ``EPERM`` from ``bpf2``. A upatch's ``lsm`` program attaches
+after both and runs before them.
 
-The BPF LSM is one LSM among those the kernel runs. The kernel stops at
-the first LSM that refuses, and each shirudo program returns an earlier
-refusal unchanged. shirudo's verdicts can only add refusals to those of
-SELinux, AppArmor, Smack or Yama; they never turn one of their refusals
-into a permission.
+The BPF LSM is one LSM among those the kernel runs. shirudo's verdicts
+can only add refusals to those of SELinux, AppArmor, Smack or Yama; they
+never turn one of their refusals into a permission.
 
 Counters
 --------

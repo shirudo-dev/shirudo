@@ -1,0 +1,81 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% One open() for writing through the LSM hook it reaches: the permission
+% check, the active LSMs in their order, the BPF LSM's programs newest
+% first, and the first refusal, which ends the call
+% (concepts/background/bpf-lsm.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A step: left, top, right, bottom, first and second line.
+\newcommand\figrow[6]{%
+  \draw[box, rounded corners=3bp] (#1,#2) rectangle (#3,#4);
+  \node[anchor=base] at ({(#1+#3)/2},#2+17) {#5};
+  \node[small, note, anchor=base] at ({(#1+#3)/2},#2+33) {#6};}
+% An LSM without a function for the hook: the call passes it.
+\newcommand\figskip[3]{%
+  \draw[frame] (196,#1) rectangle (486,#1+40);
+  \node[note, anchor=base] at (341,#1+17) {#2};
+  \node[small, note, anchor=base] at (341,#1+33) {#3};}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,742);
+
+  % The hook and the BPF LSM's programs on it.
+  \draw[frame] (184,128) rectangle (498,670);
+  \draw[box, rounded corners=3bp] (192,306) rectangle (490,546);
+
+  \figrow{196}{10}{486}{54}{open() for writing}
+    {a sealed file, by root without authority}
+  \figrow{196}{72}{486}{112}{permission check}
+    {mode bits or CAP\_DAC\_OVERRIDE; root passes}
+  \figskip{140}{lockdown}{if started early; no file\_open function}
+  \figskip{196}{capability}{first but for an early LSM; no file\_open function}
+  \figrow{196}{252}{486}{292}{LSMs listed before bpf}
+    {SELinux, AppArmor, Landlock, or none}
+  \figrow{206}{322}{476}{362}{lsm programs of upatches}
+    {attached after init}
+  \figrow{206}{378}{476}{418}{\texttt{lsm.s/file\_open}}{seal}
+  \figrow{206}{434}{476}{474}{\texttt{lsm/file\_open}}{bpf2}
+  \figrow{206}{490}{476}{530}{\texttt{bpf\_lsm\_file\_open()}}
+    {the default function, returns 0}
+  \figrow{196}{562}{486}{602}{LSMs listed after bpf}{or none}
+  \figskip{618}{IMA, EVM}{always last; no file\_open function}
+  \figrow{196}{692}{486}{732}{the file opens}{open() returns a descriptor}
+  \figrow{540}{692}{830}{732}{refused}{the call fails with that errno}
+
+  % The call, down the stack.
+  \foreach \a/\b in {54/72, 112/140, 180/196, 236/252, 292/322, 362/378,
+      418/434, 474/490, 530/562, 602/618, 658/692}
+    \draw[flow] (341,\a) -- (341,\b-2);
+
+  % Each refusal ends the call.
+  \draw[link] (486,92) -- (660,92) -- (660,690);
+  \draw[flow] (660,600) -- (660,690);
+  \foreach \y/\x in {272/486, 342/476, 454/476, 582/486}
+    \draw[link] (\x,\y) -- (660,\y);
+  \draw[fig-accent] (476,398) -- (660,398);
+
+  \begin{scope}[every node/.append style={small, note, anchor=base}]
+    \node at (573,86) {EACCES};
+    \node at (579,266) {shirudo counts nothing};
+    \node at (579,336) {seal and bpf2 do not run};
+    \node[text=fig-accent] at (579,392) {EACCES, SealWrite};
+    \node at (579,448) {EACCES or EPERM};
+  \end{scope}
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \node[title] at (10,148) {file\_open hook};
+    \node[small, note] at (10,166) {each active LSM with};
+    \node[small, note] at (10,180) {a function for the};
+    \node[small, note] at (10,194) {hook, in this order};
+    \node[title] at (10,330) {BPF LSM};
+    \node[small, note] at (10,348) {its programs run};
+    \node[small, note] at (10,362) {newest first, and the};
+    \node[small, note] at (10,376) {first non-zero return};
+    \node[small, note] at (10,390) {ends the list};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

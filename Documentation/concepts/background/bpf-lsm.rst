@@ -36,30 +36,49 @@ Stacking and order
 
 Several LSMs can be active at once: SELinux or AppArmor, Yama, Landlock,
 IMA, the BPF LSM and others. For each hook, the kernel calls every active
-LSM that implements it, in order, and stops at the first one that
-returns a refusal. The capability checks always run first, and IMA and
-EVM always run last.
+LSM that has a function for it, in a fixed order, and the first refusal
+ends the call. Figure 1 follows one ``open()`` for writing through the
+``file_open`` hook.
 
-The order of the others comes from ``CONFIG_LSM`` or, if given, the
+.. _bpf-lsm-order-figure:
+
+.. figure:: /images/background-lsm-order.svg
+   :alt: An open() for writing of a sealed file by root passes the
+         permission check and reaches the file_open hook. The hook's
+         order is lockdown and capability, which have no function for
+         it, the LSMs listed before bpf, the BPF LSM's programs newest
+         first (the lsm programs of upatches, seal's lsm.s/file_open,
+         bpf2's lsm/file_open and the default function), the LSMs
+         listed after bpf, and IMA and EVM, which have no function for
+         it either. Every step that can refuse has an exit to the
+         refusal, which ends the call. seal's program refuses this open
+         with EACCES and counts SealWrite.
+
+   Figure 1. One ``open()`` for writing, by root, of a file the seal
+   labels. Dashed boxes are LSMs without a ``file_open`` function,
+   which the call passes. ``seal`` refuses it, so ``bpf2``'s program,
+   the default function and every LSM after ``bpf`` never see it.
+
+The order of the listed LSMs comes from ``CONFIG_LSM`` or, if given, the
 ``lsm=`` kernel parameter, which overrides it. An LSM that is built in
-but missing from that list does not run. ``/sys/kernel/security/lsm``
-lists the active LSMs of the running kernel.
-
-Because the first refusal ends the walk, an LSM placed late in the list
-does not see an operation that an earlier one already refused.
+but missing from that list does not run, except the capability LSM,
+which always comes first, and IMA and EVM, which always come last. A
+kernel built with ``CONFIG_SECURITY_LOCKDOWN_LSM_EARLY`` starts lockdown
+before it reads the list, and lockdown then runs before capability.
+``/sys/kernel/security/lsm`` lists the active LSMs of the running
+kernel.
 
 For a shirudo target, the most minimal and ideal setting is ``lsm=bpf``,
-which enables the BPF LSM alone; the capability checks still run first,
-and IMA and EVM, when built in, still run last. No other LSM then
-refuses an operation before shirudo's programs see and count it, and
-on an upstream kernel without the carried xattr patch none can hide a
-seal label by refusing the read of it (see :doc:`/security/threat-model`).
+which enables the BPF LSM alone among the listed LSMs; the production
+kernel sets ``CONFIG_LSM="bpf"``. No other LSM then refuses an
+operation before shirudo's programs see and count it, and on an
+upstream kernel without the carried xattr patch none can hide a seal
+label by refusing the read of it (see :doc:`/security/threat-model`).
 The security code the target runs shrinks to what shirudo uses.
 Lockdown is an LSM as well, and shirudo's ``bpf2`` object refuses what
 its integrity mode refuses from ``init`` on, so the target needs no
-lockdown LSM. Where one runs, a kernel built with
-``CONFIG_SECURITY_LOCKDOWN_LSM_EARLY`` starts it before it reads the
-list, so ``lsm=bpf`` keeps it, and it decides before shirudo.
+lockdown LSM. Where one is started early, ``lsm=bpf`` keeps it, and it
+decides before shirudo.
 
 BPF programs on LSM hooks
 -------------------------
@@ -76,11 +95,13 @@ takes no BPF programs at all.
 If ``bpf`` is missing from the active list, the kernel never calls the
 BPF LSM's functions, so programs attached there never run.
 
-On a hook that returns an integer, a program receives the hook's
-arguments plus one more, ``ret``: the value the previous BPF program on
-the same hook returned, or ``0`` for the first. By convention, a program
-that sees a non-zero ``ret`` returns it unchanged, so that one refusal is
-not overwritten by a later program.
+The programs on one hook run newest first, because the trampoline puts
+a program it attaches at the head of its list. On a hook that returns
+an integer, a program receives the hook's arguments plus one more,
+``ret``, which is ``0`` for the first program. A non-zero return ends
+the list, as Figure 1 shows. The trampoline then runs no later program
+and skips the default function, and the hook returns that value, so
+``ret`` is ``0`` in every program that runs.
 
 Return values
 -------------
@@ -165,9 +186,9 @@ Limits
 
 The BPF LSM refuses only what reaches its hooks. Operations without a
 hook, and access to the machine below the kernel, are outside it. When
-an earlier LSM in the list refuses an operation, shirudo's program for
-that hook does not run, so the refusal moves none of shirudo's tamper
-counters. Inode storage is lost when an inode leaves the cache, which is
-why the seal's marks are a cache its hooks refresh from the label and
-never the decision. :doc:`/security/threat-model` lists the residual
-risks.
+an earlier LSM in the list, or a upatch's ``lsm`` program on the same
+hook, refuses an operation, shirudo's program for that hook does not
+run, so the refusal moves none of shirudo's tamper counters. Inode
+storage is lost when an inode leaves the cache, which is why the seal's
+marks are a cache its hooks refresh from the label and never the
+decision. :doc:`/security/threat-model` lists the residual risks.
