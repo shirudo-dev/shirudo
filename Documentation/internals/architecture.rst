@@ -30,7 +30,7 @@ a boundary against root (:doc:`/security/threat-model`,
 
 The operator side has the opposite problem. It holds the only secret, the
 ML-DSA-87 signing key, and it must not need any state about the targets,
-so that losing or rebuilding an operator host loses nothing but the key.
+so that losing or rebuilding an operator host loses only the key.
 
 Operator and target
 -------------------

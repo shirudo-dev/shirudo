@@ -97,7 +97,7 @@ Build the package
       # hello
 
       The hello package installs the hello upatch, an fentry program on
-      do_nanosleep that does nothing.
+      do_nanosleep that only returns 0.
 
    ``shirudo bpm info`` prints this file from a package archive or an
    ``oci://`` reference, for whoever inspects the package.
