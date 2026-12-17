@@ -132,6 +132,39 @@ executable. Root has all of those, and a path can be replaced.
 What the hooks guard
 --------------------
 
+Figure 1 sorts the routes by which root could reach what shirudo
+protects into the areas of the list below it, with the hook that guards
+each route and the object behind it. The list says whom each hook
+refuses and what it lets through, and the hook reference at the end of
+the page gives every program.
+
+.. figure:: /images/internals-enforcement-routes.svg
+   :alt: Three columns: what root does, the hook that guards it, and the
+         protected object, in nine bands. The BPF system call: program
+         loads, map, run, link and pin commands go through lsm/bpf and
+         lsm/bpf_prog_load to loaded BPF code. Descriptors and pins:
+         lsm/bpf, lsm/bpf_map, lsm/bpf_prog, lsm/file_open and
+         lsm/file_ioctl guard shirudo's maps and links. The private
+         bpffs and /run/shirudo: the inode hooks and the mount hooks
+         guard the pins and the bpffs mount. Keyrings and the register:
+         lsm/key_permission guards the keyrings and keys,
+         lsm/tpm_command the measurement register. Images and device
+         mapper: lsm.s/bdev_setintegrity, lsm/file_ioctl and the mount
+         hooks guard the runtime and config images. Exec and processes:
+         ptrace, perf, rlimit, signal, exec, prctl and mapping hooks
+         guard tasks with authority. Kexec: lsm/kernel_load_data and
+         lsm/kernel_read_file guard this boot's evidence. Lockdown:
+         lsm/locked_down and lsm/file_open guard the running kernel.
+         Writable state: seal's lsm.s/file_open and inode hooks and
+         lsm/file_ioctl guard /var/lib/shirudo.
+
+   Figure 1. Routes to what shirudo protects, and the hooks on them.
+   ``<operation>`` stands for each operation its row names, so
+   ``lsm/inode_<operation>`` is ``lsm/inode_unlink``,
+   ``lsm/inode_rmdir`` and so on. ``lsm/file_ioctl`` stands for
+   ``lsm/file_ioctl_compat`` too. Hooks that only record state, such
+   as ``lsm/task_alloc``, are not drawn.
+
 The BPF system call
     ``lsm/bpf`` admits a userspace ``BPF_PROG_LOAD`` only for a
     ``BPF_PROG_TYPE_SYSCALL`` program with a signature, and
@@ -168,13 +201,12 @@ Descriptors and pins
 The private bpffs and /run/shirudo
     The pins are the only reference that keeps the enforcement links and
     the upatch links attached once ``init`` exits. The inode hooks of
-    ``bpf2`` refuse unlink, rmdir, mkdir, symlink, hard link, rename and
-    extended attribute changes in the private bpffs and in the
-    ``/run/shirudo`` tmpfs to tasks without runtime authority. The mount
-    hooks refuse to every caller, shirudo included, the unmount, move,
-    remount and mount-over of the bpffs, and any unmount that would take
-    the recorded bpffs mount down with it, through its subtree or through
-    mount propagation.
+    ``bpf2`` refuse the operations of Figure 1 in the private bpffs and
+    in the ``/run/shirudo`` tmpfs to tasks without runtime authority.
+    The mount hooks refuse to every caller, shirudo included, the
+    unmount, move, remount and mount-over of the bpffs, and any unmount
+    that would take the recorded bpffs mount down with it, through its
+    subtree or through mount propagation.
 
 Keyrings and the register
     ``lsm/key_permission`` refuses write, setattr, unlink and

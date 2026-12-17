@@ -1,0 +1,193 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The routes by which root could reach what shirudo protects, the LSM
+% hook that guards each, and the protected object, in the areas of
+% "What the hooks guard" (internals/enforcement.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}[title-s/.style={font=\figsmall\bfseries}]
+  \useasboundingbox (0,0) rectangle (840,915);
+
+  \draw[grid] (10,44) -- (830,44);
+  \draw[grid] (10,119) -- (830,119);
+  \draw[grid] (10,216) -- (830,216);
+  \draw[grid] (10,319) -- (830,319);
+  \draw[grid] (10,400) -- (830,400);
+  \draw[grid] (10,493) -- (830,493);
+  \draw[grid] (10,658) -- (830,658);
+  \draw[grid] (10,715) -- (830,715);
+  \draw[grid] (10,790) -- (830,790);
+  \draw[grid] (10,911) -- (830,911);
+
+  \begin{scope}[every node/.append style={note, anchor=base west}]
+    \node[small, title-s] at (10,28) {What root does};
+    \node[small, title-s] at (328,28) {Hook};
+    \node[small, title-s] at (630,28) {Protected object};
+  \end{scope}
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \node[small, title-s] at (10,61) {The BPF system call};
+    \node[small] at (10,77) {a program load from userspace};
+    \node[mono] at (328,77) {lsm/bpf, lsm/bpf\_prog\_load};
+    \node[small] at (10,95) {map create and write, test run, link,};
+    \node[small] at (10,109) {pin; every unclassified command};
+    \node[mono] at (328,95) {lsm/bpf};
+    \node[small, title-s] at (10,136) {Descriptors and pins};
+    \node[small] at (10,152) {BPF\_OBJ\_GET, a map or link by ID};
+    \node[mono] at (328,152) {lsm/bpf};
+    \node[small] at (10,170) {any map descriptor, an XDP program's};
+    \node[mono] at (328,170) {lsm/bpf\_map, lsm/bpf\_prog};
+    \node[small] at (10,188) {open() of a pin as a file};
+    \node[mono] at (328,188) {lsm/file\_open};
+    \node[small] at (10,206) {PERF\_EVENT\_IOC\_SET\_BPF};
+    \node[mono] at (328,206) {lsm/file\_ioctl};
+    \node[small, title-s] at (10,233) {The private bpffs and /run/shirudo};
+    \node[small] at (10,249) {unlink, rmdir, mkdir, symlink, link,};
+    \node[small] at (10,263) {rename, setxattr, removexattr};
+    \node[mono] at (328,249) {lsm/inode\_\textless{}operation\textgreater{}};
+    \node[small] at (10,281) {unmount, move, remount, mount over,};
+    \node[small] at (10,295) {pivot\_root};
+    \node[mono] at (328,281) {lsm/sb\_umount, lsm/move\_mount,};
+    \node[mono] at (328,295) {lsm/sb\_mount, lsm/sb\_remount,};
+    \node[mono] at (328,309) {lsm/sb\_pivotroot};
+    \node[small, title-s] at (10,336) {Keyrings and the register};
+    \node[small] at (10,352) {keyctl write, setattr, unlink, search};
+    \node[mono] at (328,352) {lsm/key\_permission};
+    \node[small] at (10,384) {TPM2\_NV\_Extend of shirudo's index};
+    \node[mono] at (328,384) {lsm/tpm\_command};
+    \node[small, title-s] at (10,417) {Images and device mapper};
+    \node[small] at (10,433) {a dm-verity mapping};
+    \node[mono] at (328,433) {lsm.s/bdev\_setintegrity};
+    \node[small] at (10,451) {device-mapper control commands};
+    \node[mono] at (328,451) {lsm/file\_ioctl};
+    \node[small] at (10,469) {unmount, move, remount or cover};
+    \node[small] at (10,483) {an image};
+    \node[mono] at (328,469) {lsm/sb\_umount, lsm/move\_mount,};
+    \node[mono] at (328,483) {lsm/sb\_mount, lsm/sb\_remount};
+    \node[small, title-s] at (10,510) {Exec and processes};
+    \node[small] at (10,526) {ptrace, /proc/\textless{}pid\textgreater{}/mem, pidfd\_getfd()};
+    \node[mono] at (328,526) {lsm/ptrace\_access\_check};
+    \node[small] at (10,544) {/proc/\textless{}pid\textgreater{}/environ and maps};
+    \node[mono] at (328,544) {lsm/mm\_read\_access};
+    \node[small] at (10,562) {a perf event bound to the task};
+    \node[mono] at (328,562) {lsm/perf\_event\_alloc};
+    \node[small] at (10,580) {prlimit(); a signal, counted only};
+    \node[mono] at (328,580) {lsm/task\_setrlimit, lsm/task\_kill};
+    \node[small] at (10,598) {a traced exec of a runtime file};
+    \node[mono] at (328,598) {lsm/bprm\_check\_security,};
+    \node[mono] at (328,612) {lsm.s/bprm\_check\_security};
+    \node[small] at (10,630) {PR\_SET\_MM\_EXE\_FILE, PR\_SET\_MM\_MAP};
+    \node[mono] at (328,630) {lsm/task\_prctl};
+    \node[small] at (10,648) {executable memory not from the image};
+    \node[mono] at (328,648) {lsm/mmap\_file, lsm/file\_mprotect};
+    \node[small, title-s] at (10,675) {Kexec};
+    \node[small] at (10,691) {kexec\_load(), kexec\_file\_load()};
+    \node[mono] at (328,691) {lsm/kernel\_load\_data,};
+    \node[mono] at (328,705) {lsm/kernel\_read\_file};
+    \node[small, title-s] at (10,732) {Lockdown};
+    \node[small] at (10,748) {an unsigned module, /dev/mem,};
+    \node[small] at (10,762) {/proc/kcore, hibernation};
+    \node[mono] at (328,748) {lsm/locked\_down};
+    \node[small] at (10,780) {a write of HibernateLocation};
+    \node[mono] at (328,780) {lsm/file\_open};
+    \node[small, title-s] at (10,807) {Writable state};
+    \node[small] at (10,823) {a write open of a labeled file};
+    \node[mono] at (328,823) {lsm.s/file\_open};
+    \node[small] at (10,841) {unlink, rmdir, rename, create, mkdir,};
+    \node[small] at (10,855) {symlink, mknod, link, setattr,};
+    \node[small] at (10,869) {file\_setattr, setxattr, removexattr,};
+    \node[small] at (10,883) {set\_acl, remove\_acl, copy\_up};
+    \node[mono] at (328,841) {lsm.s/inode\_\textless{}operation\textgreater{}};
+    \node[small] at (10,901) {attribute changes by XFS handle};
+    \node[mono] at (328,901) {lsm/file\_ioctl};
+  \end{scope}
+  \draw[flow, thin] (302,73) -- (322,73);
+  \draw[flow, thin] (302,91) -- (322,91);
+  \draw[link, thin] (588,73) -- (596,73);
+  \draw[link, thin] (588,91) -- (596,91);
+  \draw[link, thin] (596,73) -- (596,91);
+  \draw[flow] (596,82) -- (628,82);
+  \draw[box, rounded corners=3bp] (630,69) rectangle (830,95);
+  \draw[flow, thin] (302,148) -- (322,148);
+  \draw[flow, thin] (302,166) -- (322,166);
+  \draw[flow, thin] (302,184) -- (322,184);
+  \draw[flow, thin] (302,202) -- (322,202);
+  \draw[link, thin] (588,148) -- (596,148);
+  \draw[link, thin] (588,166) -- (596,166);
+  \draw[link, thin] (588,184) -- (596,184);
+  \draw[link, thin] (588,202) -- (596,202);
+  \draw[link, thin] (596,148) -- (596,202);
+  \draw[flow] (596,175) -- (628,175);
+  \draw[box, rounded corners=3bp] (630,162) rectangle (830,188);
+  \draw[flow, thin] (302,245) -- (322,245);
+  \draw[flow, thin] (302,277) -- (322,277);
+  \draw[link, thin] (588,245) -- (596,245);
+  \draw[link, thin] (588,277) -- (596,277);
+  \draw[link, thin] (596,245) -- (596,277);
+  \draw[flow] (596,261) -- (628,261);
+  \draw[box, rounded corners=3bp] (630,248) rectangle (830,274);
+  \draw[flow, thin] (302,348) -- (322,348);
+  \draw[flow] (588,348) -- (628,348);
+  \draw[box, rounded corners=3bp] (630,335) rectangle (830,361);
+  \draw[flow, thin] (302,380) -- (322,380);
+  \draw[flow] (588,380) -- (628,380);
+  \draw[box, rounded corners=3bp] (630,367) rectangle (830,393);
+  \draw[flow, thin] (302,429) -- (322,429);
+  \draw[flow, thin] (302,447) -- (322,447);
+  \draw[flow, thin] (302,465) -- (322,465);
+  \draw[link, thin] (588,429) -- (596,429);
+  \draw[link, thin] (588,447) -- (596,447);
+  \draw[link, thin] (588,465) -- (596,465);
+  \draw[link, thin] (596,429) -- (596,465);
+  \draw[flow] (596,447) -- (628,447);
+  \draw[box, rounded corners=3bp] (630,434) rectangle (830,460);
+  \draw[flow, thin] (302,522) -- (322,522);
+  \draw[flow, thin] (302,540) -- (322,540);
+  \draw[flow, thin] (302,558) -- (322,558);
+  \draw[flow, thin] (302,576) -- (322,576);
+  \draw[flow, thin] (302,594) -- (322,594);
+  \draw[flow, thin] (302,626) -- (322,626);
+  \draw[flow, thin] (302,644) -- (322,644);
+  \draw[link, thin] (588,522) -- (596,522);
+  \draw[link, thin] (588,540) -- (596,540);
+  \draw[link, thin] (588,558) -- (596,558);
+  \draw[link, thin] (588,576) -- (596,576);
+  \draw[link, thin] (588,594) -- (596,594);
+  \draw[link, thin] (588,626) -- (596,626);
+  \draw[link, thin] (588,644) -- (596,644);
+  \draw[link, thin] (596,522) -- (596,644);
+  \draw[flow] (596,583) -- (628,583);
+  \draw[box, rounded corners=3bp] (630,570) rectangle (830,596);
+  \draw[flow, thin] (302,687) -- (322,687);
+  \draw[flow] (588,687) -- (628,687);
+  \draw[box, rounded corners=3bp] (630,674) rectangle (830,700);
+  \draw[flow, thin] (302,744) -- (322,744);
+  \draw[flow, thin] (302,776) -- (322,776);
+  \draw[link, thin] (588,744) -- (596,744);
+  \draw[link, thin] (588,776) -- (596,776);
+  \draw[link, thin] (596,744) -- (596,776);
+  \draw[flow] (596,760) -- (628,760);
+  \draw[box, rounded corners=3bp] (630,747) rectangle (830,773);
+  \draw[flow, thin] (302,819) -- (322,819);
+  \draw[flow, thin] (302,837) -- (322,837);
+  \draw[flow, thin] (302,897) -- (322,897);
+  \draw[link, thin] (588,819) -- (596,819);
+  \draw[link, thin] (588,837) -- (596,837);
+  \draw[link, thin] (588,897) -- (596,897);
+  \draw[link, thin] (596,819) -- (596,897);
+  \draw[flow] (596,858) -- (628,858);
+  \draw[box, rounded corners=3bp] (630,845) rectangle (830,871);
+  \node[small, anchor=base] at (730,86) {loaded BPF code};
+  \node[small, anchor=base] at (730,179) {shirudo's maps and links};
+  \node[small, anchor=base] at (730,265) {the pins, the bpffs mount};
+  \node[small, anchor=base] at (730,352) {.bpf, .dm-verity and keys};
+  \node[small, anchor=base] at (730,384) {the measurement register};
+  \node[small, anchor=base] at (730,451) {runtime and config images};
+  \node[small, anchor=base] at (730,587) {tasks with authority};
+  \node[small, anchor=base] at (730,691) {this boot's evidence};
+  \node[small, anchor=base] at (730,764) {the running kernel};
+  \node[small, anchor=base] at (730,862) {/var/lib/shirudo};
+\end{tikzpicture}
+\end{document}
